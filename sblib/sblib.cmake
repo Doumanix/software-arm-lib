@@ -32,6 +32,7 @@ set(SBLIB_CORE_SRC
         inc/sblib/serial.h
         inc/sblib/soft_uart.h
         inc/sblib/spi.h
+        inc/sblib/spi_eeprom.h
         inc/sblib/stream.h
         inc/sblib/timeout.h
         inc/sblib/timer.h
@@ -67,6 +68,7 @@ set(SBLIB_CORE_SRC
         src/serial0.cpp
         src/soft_uart.cpp
         src/spi.cpp
+        src/spi_eeprom.cpp
         src/stream.cpp
         src/timer.cpp
         src/utils.cpp
@@ -260,6 +262,8 @@ set(SBLIB_RP2350_EXCLUDED_SRC
         src/serial0.cpp
         src/soft_uart.cpp
         src/spi.cpp
+        # SPI memory chips of the 25xx family: the driver uses the SSP port of the LPC11xx, no RP2350 SPI driver yet
+        src/spi_eeprom.cpp
 )
 set(SBLIB_RP2350_SRC ${SBLIB_SRC} ${SBLIB_RP2350_PLATFORM_SRC})
 list(REMOVE_DUPLICATES SBLIB_RP2350_SRC)
