@@ -573,19 +573,34 @@ bool PropertiesBCU2::propertyValueWriteTelegram(const int objectIdx, const Prope
         }
 
         DB_PROPERTIES(serial.print("propertyValueWriteTelegram: "); printObjectIdx(objectIdx); serial.print(" "); printPropertyID(propertyId);serial.println(););
-        if (memory)
+        if (type < PDT_CHAR_BLOCK)
         {
-            const uint32_t address = def->valueAddress(bcu) + start * size;
-            for (int i = 0; i < len; ++i)
+            if (memory)
             {
-                memory->setUInt8(address + i, data[len - 1 - i]);
+                const uint32_t address = def->valueAddress(bcu) + start * size;
+                for (int i = 0; i < len; ++i)
+                {
+                    memory->setUInt8(address + i, data[len - 1 - i]);
+                }
             }
+            else
+            {
+                reverseCopy(valuePtr + start * size, data, len);
+            }
+            reverseCopy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), valuePtr + start * size, len);
         }
         else
         {
-            reverseCopy(valuePtr + start * size, data, len);
+            if (memory)
+            {
+                memory->write(def->valueAddress(bcu) + start * size, data, len);
+            }
+            else
+            {
+                memcpy(valuePtr + start * size, data, len);
+            }
+            memcpy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), valuePtr + start * size, len);
         }
-        reverseCopy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), valuePtr + start * size, len);
         if (def->isEepromPointer())
             bcu->userEeprom->modified(true);
     }
