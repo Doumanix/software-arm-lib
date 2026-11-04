@@ -70,6 +70,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_mask0701_persistence.cpp
         src/knx/test_mask0701_master_reset.cpp
         src/knx/test_mask0701_send.cpp
+        src/knx/test_mask0701_receive.cpp
 )
 # Group objects with values above 14 octets need L_Data_Extended frames (preset x64_lf254)
 if(SBLIB_MAX_APDU_LENGTH GREATER 15)
