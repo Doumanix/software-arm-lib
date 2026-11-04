@@ -396,7 +396,10 @@ bool BcuDefault::processApciMemoryOperation(unsigned int addressStart, uint8_t* 
             const int copyCount = addressEnd - addressStart + 1;
             if (readMem)
             {
-                memcpy(&payLoad[0], this->userMemoryPtr(addressStart), copyCount);
+                if (!userEeprom->read(addressStart, &payLoad[0], copyCount))
+                {
+                    return (false);
+                }
             }
             else
             {
@@ -415,7 +418,10 @@ bool BcuDefault::processApciMemoryOperation(unsigned int addressStart, uint8_t* 
             const int copyCount = (userEeprom->endAddr() - addressStart + 1);
             if (readMem)
             {
-                memcpy(&payLoad[0], this->userMemoryPtr(addressStart), copyCount);
+                if (!userEeprom->read(addressStart, &payLoad[0], copyCount))
+                {
+                    return (false);
+                }
             }
             else
             {
