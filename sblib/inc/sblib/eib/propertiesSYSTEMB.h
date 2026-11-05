@@ -39,10 +39,18 @@ private:
     SYSTEMB* bcu;
 
     /**
+     * PID_VERSION of the device object: sblib version as DPT_Version (217.001, U5U5U6, KNX Spec 03_07_02 3.42),
+     * magic number 0, version number = high byte and revision number = low byte of SBLIB_VERSION
+     */
+    static constexpr uint16_t versionDpt217 = ((SBLIB_VERSION >> 8) << 6) | (SBLIB_VERSION & 0xFF);
+    static_assert((SBLIB_VERSION >> 8) <= 31, "the high byte of SBLIB_VERSION must fit into the 5 bit version number");
+    static_assert((SBLIB_VERSION & 0xFF) <= 63, "the low byte of SBLIB_VERSION must fit into the 6 bit revision number");
+
+    /**
      * The properties of the device object (index 0)
      * See KNX Spec 06 Profiles/Annex A.2 (07B0h)
      */
-    const PropertyDef deviceObjectProps[13] =
+    const PropertyDef deviceObjectProps[16] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_DEVICE},
         {PID_DEVICE_CONTROL, PDT_GENERIC_01 | PC_WRITABLE | PC_POINTER, PD_USER_RAM_OFFSET(_deviceControlOffset)},
@@ -61,6 +69,14 @@ private:
         {PID_HARDWARE_TYPE, PDT_GENERIC_06 | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(orderOffset)},
         // 2 bytes, 15..254 (KNX 03_05_01 4.3.7)
         {PID_MAX_APDULENGTH, PDT_UNSIGNED_INT, SBLIB_MAX_APDU_LENGTH},
+        // PDT_VERSION does not fit into PropertyDef::control (bit 5 is PC_POINTER), so PDT_GENERIC_02 is used (alt. in
+        // 03_05_01 4.2.25). Bytes of PDT_GENERIC_02 are sent as stored, so the constant is stored byte swapped.
+        {PID_VERSION, PDT_GENERIC_02, ((versionDpt217 & 0xFF) << 8) | (versionDpt217 >> 8)},
+        // stored at 010Eh and 010Fh like in a BCU, the property format differs from the stored one for
+        // PID_MAX_RETRY_COUNT, see propertyValueReadTelegram() and propertyValueWriteTelegram()
+        {PID_ROUTING_COUNT, PDT_UNSIGNED_CHAR | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(routeCntOffset)},
+        {PID_MAX_RETRY_COUNT, PDT_GENERIC_01 | PC_WRITABLE | PC_POINTER,
+         PD_USER_EEPROM_SYSTEMB_OFFSET(maxRetransmitOffset)},
         PROPERTY_DEF_TABLE_END
     };
 

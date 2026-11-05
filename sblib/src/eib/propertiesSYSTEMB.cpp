@@ -418,6 +418,69 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
     return LS_LOADING;
 }
 
+/**
+ * Properties of the device object that are not stored in the format of the property
+ * (KNX Spec 03_05_01 4.3.2 PID_ROUTING_COUNT, 4.3.3 PID_MAX_RETRY_COUNT).
+ */
+static bool isConvertedDeviceProperty(const int objectIdx, const PropertyID propertyId)
+{
+    return (objectIdx == OT_DEVICE) && ((propertyId == PID_ROUTING_COUNT) || (propertyId == PID_MAX_RETRY_COUNT));
+}
+
+// PID_ROUTING_COUNT: routing counter in bit 4..6, the other bits are reserved (Table 14). A BCU holds the routing
+// count in the same bits of 010Eh, so the stored byte is the property value with the reserved bits kept.
+static constexpr uint8_t ROUTING_COUNT_MASK = 0x70;
+
+// PID_MAX_RETRY_COUNT: busy_retry in bit 4..6 and nak_retry in bit 0..2, bit 3 and bit 7 are 0 (Format in 4.3.3).
+// A BCU holds them at 010Fh in bit 7..5 and 2..0, so busy_retry is shifted by one bit.
+static constexpr uint8_t MAX_RETRY_BUSY_MASK = 0x70;
+static constexpr uint8_t MAX_RETRY_NAK_MASK = 0x07;
+static constexpr uint8_t MAX_RETRY_STORED_MASK = 0xE7;
+
+/** Get the value of a converted property of the device object in the format of the property */
+static uint8_t convertedDeviceValue(const PropertyID propertyId, const uint8_t stored)
+{
+    uint8_t value = 0;
+    switch (propertyId)
+    {
+        case PID_ROUTING_COUNT:
+            value = stored & ROUTING_COUNT_MASK;
+            break;
+
+        case PID_MAX_RETRY_COUNT:
+            value = ((stored >> 1) & MAX_RETRY_BUSY_MASK) | (stored & MAX_RETRY_NAK_MASK);
+            break;
+
+        default:
+            break;
+    }
+    return value;
+}
+
+/** Write a converted property of the device object, reserved bits of the value are ignored and the reserved bits of
+ * the stored byte are kept.
+ */
+static void writeConvertedDeviceValue(BcuBase* bcu, const PropertyDef* def, const uint8_t value)
+{
+    uint8_t stored = *def->valuePointer(bcu);
+    switch (def->id)
+    {
+        case PID_ROUTING_COUNT:
+            stored = (stored & ~ROUTING_COUNT_MASK) | (value & ROUTING_COUNT_MASK);
+            break;
+
+        case PID_MAX_RETRY_COUNT:
+            stored = (stored & ~MAX_RETRY_STORED_MASK) | ((value & MAX_RETRY_BUSY_MASK) << 1) |
+                     (value & MAX_RETRY_NAK_MASK);
+            break;
+
+        default:
+            break;
+    }
+
+    def->valueMemory(bcu)->setUInt8(def->valueAddress(bcu), stored);
+}
+
 bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const PropertyID propertyId, const int count, int start, uint8_t* sendBuffer)
 {
     // DB_PROPERTIES(serial.print("propertyValueReadTelegram: "); printObjectIdx(objectIdx); serial.print(" "); printPropertyID(propertyId);serial.println(););
@@ -450,7 +513,11 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
     if (len > PROPERTY_MAX_VALUE_LENGTH)
         return false; // length error
 
-    if (type == PDT_UNSIGNED_LONG)
+    if (isConvertedDeviceProperty(objectIdx, propertyId))
+    {
+        sendBuffer[telegramTpciIndex(sendBuffer) + 6] = convertedDeviceValue(propertyId, *valuePtr);
+    }
+    else if (type == PDT_UNSIGNED_LONG)
     {
         // the 4 byte value is backed by a 16 bit address in the EEPROM, the upper 16 bit are 0 (KNX 03_05_01 4.2.7)
         if ((start != 0) || (count != 1))
@@ -522,7 +589,12 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
         }
 
         DB_PROPERTIES(serial.print("propertyValueWriteTelegram: "); printObjectIdx(objectIdx); serial.print(" "); printPropertyID(propertyId); serial.println(););
-        if (type >= PDT_CHAR_BLOCK) // byte arrays are stored in telegram order, like in propertyValueReadTelegram()
+        if (isConvertedDeviceProperty(objectIdx, propertyId))
+        {
+            writeConvertedDeviceValue(bcu, def, data[0]);
+            sendBuffer[telegramTpciIndex(sendBuffer) + 6] = convertedDeviceValue(propertyId, *valuePtr);
+        }
+        else if (type >= PDT_CHAR_BLOCK) // byte arrays are stored in telegram order, like in propertyValueReadTelegram()
         {
             if (memory)
             {
