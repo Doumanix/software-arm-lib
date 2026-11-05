@@ -39,6 +39,32 @@ private:
     SYSTEMB* bcu;
 
     /**
+     * The properties of the device object (index 0)
+     * See KNX Spec 06 Profiles/Annex A.2 (07B0h)
+     */
+    const PropertyDef deviceObjectProps[13] =
+    {
+        {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_DEVICE},
+        {PID_DEVICE_CONTROL, PDT_GENERIC_01 | PC_WRITABLE | PC_POINTER, PD_USER_RAM_OFFSET(_deviceControlOffset)},
+        {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
+         PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + OT_DEVICE)},
+        {PID_SERVICE_CONTROL, PDT_UNSIGNED_INT | PC_WRITABLE | PC_POINTER,
+         PD_USER_EEPROM_FIELD_OFFSET(serviceControlOffset)},
+        {PID_FIRMWARE_REVISION, PDT_UNSIGNED_CHAR, SBLIB_VERSION},
+        {PID_SERIAL_NUMBER, PDT_GENERIC_06 | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(serialOffset)},
+        // PDT_GENERIC_02 and not PDT_UNSIGNED_INT to avoid swapping the byte order
+        {PID_MANUFACTURER_ID, PDT_GENERIC_02 | PC_POINTER, PD_USER_EEPROM_OFFSET(manufacturerHOffset)},
+        // the last two bytes represent the sblib version in hex
+        {PID_ORDER_INFO, PDT_GENERIC_10 | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(orderInfoOffset)},
+        {PID_PEI_TYPE, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_RAM_OFFSET(_peiTypeOffset)},
+        {PID_PORT_CONFIGURATION, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_EEPROM_OFFSET(portADDROffset)},
+        {PID_HARDWARE_TYPE, PDT_GENERIC_06 | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(orderOffset)},
+        // 2 bytes, 15..254 (KNX 03_05_01 4.3.7)
+        {PID_MAX_APDULENGTH, PDT_UNSIGNED_INT, SBLIB_MAX_APDU_LENGTH},
+        PROPERTY_DEF_TABLE_END
+    };
+
+    /**
      * The properties of the address table object (index 1)
      * See KNX Spec 03_05_03 3.9.3.3 and 06 Profiles/Annex A.2 (07B0h)
      *
@@ -110,7 +136,7 @@ private:
      */
     const PropertyDef* const propertiesTabSystemB[NUM_PROP_OBJECTS] =
     {
-        deviceObjectProps,    //!> Interface Object 0, device
+        deviceObjectProps,    //!> Interface Object 0, device (own table, hides the one of PropertiesBCU2)
         addrTabProps,         //!> Interface Object 1, address table
         assocTabProps,        //!> Interface Object 2, association table
         groupObjectTabProps,  //!> Interface Object 3, group object table
