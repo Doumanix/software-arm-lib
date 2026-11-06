@@ -420,11 +420,12 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
 
 /**
  * Properties of the device object that are not stored in the format of the property
- * (KNX Spec 03_05_01 4.3.2 PID_ROUTING_COUNT, 4.3.3 PID_MAX_RETRY_COUNT).
+ * (KNX Spec 03_05_01 4.3.2 PID_ROUTING_COUNT, 4.3.3 PID_MAX_RETRY_COUNT, 4.3.5 PID_PROGMODE).
  */
 static bool isConvertedDeviceProperty(const int objectIdx, const PropertyID propertyId)
 {
-    return (objectIdx == OT_DEVICE) && ((propertyId == PID_ROUTING_COUNT) || (propertyId == PID_MAX_RETRY_COUNT));
+    return (objectIdx == OT_DEVICE) && ((propertyId == PID_ROUTING_COUNT) || (propertyId == PID_MAX_RETRY_COUNT) ||
+                                        (propertyId == PID_PROGMODE));
 }
 
 // PID_ROUTING_COUNT: routing counter in bit 4..6, the other bits are reserved (Table 14). A BCU holds the routing
@@ -438,7 +439,7 @@ static constexpr uint8_t MAX_RETRY_NAK_MASK = 0x07;
 static constexpr uint8_t MAX_RETRY_STORED_MASK = 0xE7;
 
 /** Get the value of a converted property of the device object in the format of the property */
-static uint8_t convertedDeviceValue(const PropertyID propertyId, const uint8_t stored)
+static uint8_t convertedDeviceValue(BcuBase* bcu, const PropertyID propertyId, const uint8_t stored)
 {
     uint8_t value = 0;
     switch (propertyId)
@@ -451,16 +452,23 @@ static uint8_t convertedDeviceValue(const PropertyID propertyId, const uint8_t s
             value = ((stored >> 1) & MAX_RETRY_BUSY_MASK) | (stored & MAX_RETRY_NAK_MASK);
             break;
 
-        default:
+        default: // PID_PROGMODE: bit 0 is the programming mode, the other bits are reserved and 0 (4.3.5)
+            if (bcu->programmingMode())
+            {
+                value = 1;
+            }
             break;
     }
     return value;
 }
 
-/** Write a converted property of the device object, reserved bits of the value are ignored and the reserved bits of
+/**
+ * Write a converted property of the device object, reserved bits of the value are ignored and the reserved bits of
  * the stored byte are kept.
+ *
+ * @return true if written, false if not (PID_PROGMODE without a programming pin)
  */
-static void writeConvertedDeviceValue(BcuBase* bcu, const PropertyDef* def, const uint8_t value)
+static bool writeConvertedDeviceValue(SYSTEMB* bcu, const PropertyDef* def, const uint8_t value)
 {
     uint8_t stored = *def->valuePointer(bcu);
     switch (def->id)
@@ -474,11 +482,12 @@ static void writeConvertedDeviceValue(BcuBase* bcu, const PropertyDef* def, cons
                      (value & MAX_RETRY_NAK_MASK);
             break;
 
-        default:
-            break;
+        default: // PID_PROGMODE: same as the programming button, setting the parity bit and the LED
+            return bcu->setProgrammingMode((value & 0x01) != 0);
     }
 
     def->valueMemory(bcu)->setUInt8(def->valueAddress(bcu), stored);
+    return true;
 }
 
 bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const PropertyID propertyId, const int count, int start, uint8_t* sendBuffer)
@@ -515,7 +524,7 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
 
     if (isConvertedDeviceProperty(objectIdx, propertyId))
     {
-        sendBuffer[telegramTpciIndex(sendBuffer) + 6] = convertedDeviceValue(propertyId, *valuePtr);
+        sendBuffer[telegramTpciIndex(sendBuffer) + 6] = convertedDeviceValue(bcu, propertyId, *valuePtr);
     }
     else if (type == PDT_UNSIGNED_LONG)
     {
@@ -591,8 +600,11 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
         DB_PROPERTIES(serial.print("propertyValueWriteTelegram: "); printObjectIdx(objectIdx); serial.print(" "); printPropertyID(propertyId); serial.println(););
         if (isConvertedDeviceProperty(objectIdx, propertyId))
         {
-            writeConvertedDeviceValue(bcu, def, data[0]);
-            sendBuffer[telegramTpciIndex(sendBuffer) + 6] = convertedDeviceValue(propertyId, *valuePtr);
+            if (!writeConvertedDeviceValue(bcu, def, data[0]))
+            {
+                return false; // no programming pin, the programming mode can not be set
+            }
+            sendBuffer[telegramTpciIndex(sendBuffer) + 6] = convertedDeviceValue(bcu, propertyId, *valuePtr);
         }
         else if (type >= PDT_CHAR_BLOCK) // byte arrays are stored in telegram order, like in propertyValueReadTelegram()
         {

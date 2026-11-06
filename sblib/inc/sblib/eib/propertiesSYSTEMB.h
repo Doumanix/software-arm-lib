@@ -50,7 +50,7 @@ private:
      * The properties of the device object (index 0)
      * See KNX Spec 06 Profiles/Annex A.2 (07B0h)
      */
-    const PropertyDef deviceObjectProps[16] =
+    const PropertyDef deviceObjectProps[17] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_DEVICE},
         {PID_DEVICE_CONTROL, PDT_GENERIC_01 | PC_WRITABLE | PC_POINTER, PD_USER_RAM_OFFSET(_deviceControlOffset)},
@@ -77,6 +77,9 @@ private:
         {PID_ROUTING_COUNT, PDT_UNSIGNED_CHAR | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(routeCntOffset)},
         {PID_MAX_RETRY_COUNT, PDT_GENERIC_01 | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_SYSTEMB_OFFSET(maxRetransmitOffset)},
+        // not stored, bit 0 is the programming mode of the BCU, see propertyValueReadTelegram(). PDT_BITSET8 does not fit
+        // into PropertyDef::control (bit 5 is PC_POINTER), so PDT_GENERIC_01 is used.
+        {PID_PROGMODE, PDT_GENERIC_01 | PC_WRITABLE, 0},
         PROPERTY_DEF_TABLE_END
     };
 
