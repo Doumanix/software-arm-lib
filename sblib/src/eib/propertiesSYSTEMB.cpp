@@ -496,6 +496,38 @@ static bool writeConvertedDeviceValue(SYSTEMB* bcu, const PropertyDef* def, cons
     return true;
 }
 
+static constexpr uint8_t PD_TYPE_WRITE_ENABLE = 0x80; // bit 7 of the type octet of the property description
+
+bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const PropertyID propertyId, const int index, uint8_t* sendBuffer)
+{
+    // the base class sends PDT_VERSION and PDT_BITSET8 as PDT_GENERIC_02 and PDT_GENERIC_01, because PropertyDef::control
+    // has no room for them
+    const bool found = PropertiesMASK0701::propertyDescReadTelegram(objectIdx, propertyId, index, sendBuffer);
+    if (!found || (objectIdx != OT_DEVICE))
+    {
+        return found;
+    }
+
+    const int tpciIndex = telegramTpciIndex(sendBuffer);
+    uint8_t& typeOctet = sendBuffer[tpciIndex + 5];
+
+    switch (sendBuffer[tpciIndex + 3]) // the property id, propertyId is 0 if the property is selected by the index
+    {
+        case PID_VERSION: // 03_05_01 4.2.25
+            typeOctet = (typeOctet & PD_TYPE_WRITE_ENABLE) | PDT_VERSION;
+            break;
+
+        case PID_PROGMODE: // 03_05_01 4.3.5
+            typeOctet = (typeOctet & PD_TYPE_WRITE_ENABLE) | PDT_BITSET8;
+            break;
+
+        default:
+            break;
+    }
+
+    return true;
+}
+
 bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const PropertyID propertyId, const int count, int start, uint8_t* sendBuffer)
 {
     // DB_PROPERTIES(serial.print("propertyValueReadTelegram: "); printObjectIdx(objectIdx); serial.print(" "); printPropertyID(propertyId);serial.println(););
