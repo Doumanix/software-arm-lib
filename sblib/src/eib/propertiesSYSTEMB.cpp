@@ -452,11 +452,14 @@ static uint8_t convertedDeviceValue(BcuBase* bcu, const PropertyID propertyId, c
             value = ((stored >> 1) & MAX_RETRY_BUSY_MASK) | (stored & MAX_RETRY_NAK_MASK);
             break;
 
-        default: // PID_PROGMODE: bit 0 is the programming mode, the other bits are reserved and 0 (4.3.5)
+        case PID_PROGMODE: // bit 0 is the programming mode, the other bits are reserved and 0 (4.3.5)
             if (bcu->programmingMode())
             {
                 value = 1;
             }
+            break;
+
+        default:
             break;
     }
     return value;
@@ -482,8 +485,11 @@ static bool writeConvertedDeviceValue(SYSTEMB* bcu, const PropertyDef* def, cons
                      (value & MAX_RETRY_NAK_MASK);
             break;
 
-        default: // PID_PROGMODE: same as the programming button, setting the parity bit and the LED
+        case PID_PROGMODE: // same as the programming button, setting the parity bit and the LED
             return bcu->setProgrammingMode((value & 0x01) != 0);
+
+        default:
+            return false;
     }
 
     def->valueMemory(bcu)->setUInt8(def->valueAddress(bcu), stored);
