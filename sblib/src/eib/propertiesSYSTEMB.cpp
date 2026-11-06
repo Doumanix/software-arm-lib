@@ -496,12 +496,19 @@ static bool writeConvertedDeviceValue(SYSTEMB* bcu, const PropertyDef* def, cons
     return true;
 }
 
+// Access byte of the property description: read level in bit 7..4, write level in bit 3..0 (KNX Spec 03_04_01 4.3.2.2,
+// Table 1: level 3 read access for runtime, level 3 for adjustable parameters, level 2 for the ETS). The levels of the
+// device object follow KNX Spec 06 Profiles A.2.3, column 07B0h: read level 3 for all properties, write level 3 for
+// the writable ones except PID_HARDWARE_TYPE (3/1). Read only properties (3/x) get the write level 0.
+static constexpr uint8_t ACCESS_READ_LEVEL_3 = 0x30;
+static constexpr uint8_t ACCESS_WRITE_LEVEL_3 = 0x03;
+static constexpr uint8_t ACCESS_WRITE_LEVEL_1 = 0x01;
 static constexpr uint8_t PD_TYPE_WRITE_ENABLE = 0x80; // bit 7 of the type octet of the property description
 
 bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const PropertyID propertyId, const int index, uint8_t* sendBuffer)
 {
     // the base class sends PDT_VERSION and PDT_BITSET8 as PDT_GENERIC_02 and PDT_GENERIC_01, because PropertyDef::control
-    // has no room for them
+    // has no room for them, and the access byte F1h/50h for all properties (K5.8)
     const bool found = PropertiesMASK0701::propertyDescReadTelegram(objectIdx, propertyId, index, sendBuffer);
     if (!found || (objectIdx != OT_DEVICE))
     {
@@ -510,6 +517,8 @@ bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const Prop
 
     const int tpciIndex = telegramTpciIndex(sendBuffer);
     uint8_t& typeOctet = sendBuffer[tpciIndex + 5];
+    uint8_t& accessOctet = sendBuffer[tpciIndex + 8];
+    const bool writable = (typeOctet & PD_TYPE_WRITE_ENABLE) != 0;
 
     switch (sendBuffer[tpciIndex + 3]) // the property id, propertyId is 0 if the property is selected by the index
     {
@@ -525,6 +534,18 @@ bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const Prop
             break;
     }
 
+    accessOctet = ACCESS_READ_LEVEL_3;
+    if (writable)
+    {
+        if (sendBuffer[tpciIndex + 3] == PID_HARDWARE_TYPE)
+        {
+            accessOctet |= ACCESS_WRITE_LEVEL_1;
+        }
+        else
+        {
+            accessOctet |= ACCESS_WRITE_LEVEL_3;
+        }
+    }
     return true;
 }
 

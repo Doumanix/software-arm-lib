@@ -24,9 +24,13 @@
 
 #define PROG_PIN_TEST (PIO2_0) // a valid pin, BcuBase treats pin value 0 as "no programming pin"
 
-// access byte of the property description of the lib: read only 50h, writable F1h
-#define ACCESS_RO (0x50)
-#define ACCESS_RW (0xF1)
+// access byte of the property description of the device object (KNX Spec 06 Profiles A.2.3, column 07B0h): read level
+// in the high nibble, write level in the low nibble; read only 3/x, writable 3/3, PID_HARDWARE_TYPE 3/1
+#define ACCESS_RO (0x30)
+#define ACCESS_RW (0x33)
+#define ACCESS_HW (0x31)
+// the other interface objects keep the access byte of the base class
+#define ACCESS_OTHER_RW (0xF1)
 
 static void tc_setup(Telegram* tel, uint16_t telCount)
 {
@@ -111,7 +115,7 @@ static Telegram descriptionTelegrams[] =
     TEL_DESC_READ(7, 0, 0x0F), TEL_DESC_RESPONSE(7, 0, 0x0F, 0x1A, 1, ACCESS_RO),  // PID_ORDER_INFO
     TEL_DESC_READ(8, 0, 0x10), TEL_DESC_RESPONSE(8, 0, 0x10, 0x02, 1, ACCESS_RO),  // PID_PEI_TYPE
     TEL_DESC_READ(9, 0, 0x11), TEL_DESC_RESPONSE(9, 0, 0x11, 0x02, 1, ACCESS_RO),  // PID_PORT_CONFIGURATION
-    TEL_DESC_READ(10, 0, 0x4E), TEL_DESC_RESPONSE(10, 0, 0x4E, 0x96, 1, ACCESS_RW), // PID_HARDWARE_TYPE
+    TEL_DESC_READ(10, 0, 0x4E), TEL_DESC_RESPONSE(10, 0, 0x4E, 0x96, 1, ACCESS_HW), // PID_HARDWARE_TYPE
     TEL_DESC_READ(11, 0, 0x38), TEL_DESC_RESPONSE(11, 0, 0x38, 0x04, 1, ACCESS_RO), // PID_MAX_APDULENGTH
     // the new ones, PID_VERSION is PDT_VERSION, PID_PROGMODE is PDT_BITSET8 and writable
     TEL_DESC_READ(12, 0, 0x19), TEL_DESC_RESPONSE(12, 0, 0x19, 0x30, 1, ACCESS_RO), // PID_VERSION
@@ -127,8 +131,8 @@ static Telegram descriptionTelegrams[] =
     TEL_ACK_TX(17),
     {TEL_TX, 15, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(17), 0xD9, 0x00, 0x19, 12, 0x30, 0x00, 0x01, ACCESS_RO}},
     TEL_ACK_RX(17),
-    // an object other than the device object
-    TEL_DESC_READ(18, 1, 0x05), TEL_DESC_RESPONSE(18, 1, 0x05, 0x80, 1, ACCESS_RW),
+    // the group address table object keeps the access byte of the base class
+    TEL_DESC_READ(18, 1, 0x05), TEL_DESC_RESPONSE(18, 1, 0x05, 0x80, 1, ACCESS_OTHER_RW),
     {END, 0, 0, 0, nullptr, {0}}
 };
 
