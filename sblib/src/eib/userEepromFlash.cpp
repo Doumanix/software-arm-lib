@@ -107,6 +107,7 @@ bool UserEepromFlash::flush()
 
 void UserEepromFlash::load(const uint32_t page)
 {
+    cachedPage = NO_PAGE; // the bus interrupt may read meanwhile, from the flash then
     if (valid)
     {
         memcpy(cache, flashAddress(page * FLASH_PAGE_SIZE), FLASH_PAGE_SIZE);
