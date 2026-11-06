@@ -310,6 +310,10 @@ TEST_CASE("UserEeprom::writeDelayElapsed() waits for the write delay of a modifi
 {
     F f;
     UserEeprom* eeprom = f.bcu->userEeprom;
+    if (eeprom->backend() != nullptr)
+    {
+        REQUIRE(eeprom->backend()->flush()); // begin() formatted an empty SPI chip, wait for its write cycle
+    }
     setMillis(1000);
 
     SECTION("modified: elapsed after the 50ms delay")

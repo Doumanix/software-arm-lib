@@ -43,6 +43,7 @@ Mask0701Fixture::Mask0701Fixture(std::vector<Range> ranges, const bool mask0705)
     bootMask0705(mask0705)
 {
     IAP_Init_Flash(0xff);
+    spiChip().powerOff(); // a power cycle: no write cycle, chip select or write enable of the test before is left
     std::fill(spiChip().memory.begin(), spiChip().memory.end(), 0xff);
     spiChip().powerOn();
     boot();
