@@ -107,6 +107,17 @@ inline void BCU2::begin(const int manufacturer, const int deviceType, const int 
     static_cast<ComObjectsBCU2*>(this->comObjects)->printObjectConfigTable();
 }
 
+bool BCU2::storeLoadState(const uint8_t objectIdx, const uint8_t state)
+{
+    if ((memMapper != nullptr) && memMapper->isModified())
+    {
+        flashGuard.pauseForFlash();
+        static_cast<void>(memMapper->doFlash());
+        flashGuard.resumeAfterFlash();
+    }
+    return userEeprom->setLoadState(objectIdx, state); // marks the user EEPROM as modified only on a change
+}
+
 void BCU2::begin(const int manufacturer, const int deviceType, const int version)
 {
     begin(manufacturer, deviceType, version, 0);

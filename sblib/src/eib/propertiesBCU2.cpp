@@ -549,7 +549,10 @@ bool PropertiesBCU2::propertyValueWriteTelegram(const int objectIdx, const Prope
     {
         len = bcu->bus->telegramLen - (dataIndex + 1);
         const int state = loadProperty(objectIdx, data, len);
-        bcu->userEeprom->setLoadState(objectIdx, state);
+        if (!bcu->storeLoadState(objectIdx, state))
+        {
+            return false; // load state not set
+        }
         sendBuffer[telegramTpciIndex(sendBuffer) + 6] = state;
         len = 1;
     }

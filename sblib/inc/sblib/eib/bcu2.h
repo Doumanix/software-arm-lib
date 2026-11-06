@@ -83,6 +83,17 @@ public:
     [[nodiscard]] virtual bool applicationLoaded() const;
 
     /**
+     * Sets the load state of an interface object, the user EEPROM is modified only if the state changes.
+     *
+     * @details Unwritten parameters of the MemMapper go to the flash before (bus paused). A backend of the user
+     *          EEPROM may persist the load state right away (@ref UserEepromSpi, a page of @ref UserEepromFlash), and
+     *          a power loss must not leave a loaded state with missing parameters. With the RAM mirror,
+     *          @ref flushUserMemory kept this order alone.
+     * @return false if the load state could not be set (see @ref UserEepromBCU2::setLoadState)
+     */
+    bool storeLoadState(uint8_t objectIdx, uint8_t state);
+
+    /**
      * Set our own physical address. Normally the physical address is set by ETS when
      * programming the device.
      *
