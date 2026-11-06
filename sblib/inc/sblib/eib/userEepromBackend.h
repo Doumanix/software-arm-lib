@@ -51,6 +51,9 @@ protected:
  *          All offsets are relative to the start of the user EEPROM. Without a backend the @ref UserEeprom keeps
  *          its fixed RAM mirror (default of all masks, the only choice of the BCU1: no vtable, no virtual call).
  *          Only the user EEPROM of BCU2 and the masks derived from it can take a backend.
+ *          Implementations: @ref UserEepromFlash (reads directly from the flash, writes through a cache of one
+ *          flash page, which further backends, e.g. a @ref UserMemoryExtension in the flash, may share) and
+ *          @ref UserEepromSpi (in an external SPI EEPROM or FRAM, nothing in RAM).
  */
 class UserEepromBackend
 {

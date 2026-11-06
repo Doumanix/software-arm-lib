@@ -92,7 +92,7 @@ void Mask0701Fixture::boot()
     }
     else if (flashBackend())
     {
-        bcu = new MASK0701(new UserEepromFlash(UserEepromMASK0701::SIZE));
+        bcu = new MASK0701(new UserEepromFlash(UserEepromMASK0701::SIZE, *new FlashPageCache())); // lives like the bcu
     }
     else
     {
