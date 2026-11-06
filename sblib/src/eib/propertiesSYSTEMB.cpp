@@ -606,6 +606,11 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
         DB_PROPERTIES(serial.print("propertyValueWriteTelegram: "); printObjectIdx(objectIdx); serial.print(" "); printPropertyID(propertyId); serial.println(););
         if (isConvertedDeviceProperty(objectIdx, propertyId))
         {
+            if (count != 1)
+            {
+                return false; // the properties hold one octet, there is no data to write for count 0
+            }
+
             if (!writeConvertedDeviceValue(bcu, def, data[0]))
             {
                 return false; // no programming pin, the programming mode can not be set
