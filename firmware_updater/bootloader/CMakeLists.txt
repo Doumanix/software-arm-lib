@@ -128,6 +128,10 @@ if(CMAKE_CROSSCOMPILING)
     add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -DIMAGE=$<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.bin -P ${CMAKE_CURRENT_SOURCE_DIR}/check_crp_word.cmake
     )
+    # Release only: stop if the bootloader reaches the application descriptor page at 0x2F00
+    add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -DIMAGE=$<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.bin -DCONFIG=$<CONFIG> -P ${CMAKE_CURRENT_SOURCE_DIR}/check_bootloader_size.cmake
+    )
     # Create a second copy of the binary with the name expected by the BootloaderUpdater (bootloader.bin)
     add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
         COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${TARGET_ARM}> $<TARGET_FILE_DIR:${TARGET_ARM}>/bootloader.bin
