@@ -41,7 +41,7 @@ uint16_t crc16(const uint8_t* data, const uint32_t length)
 }
 
 UserEepromSpi::UserEepromSpi(SpiEeprom& eeprom, const uint32_t size, const uint32_t chipAddress) :
-    UserEepromBackend(size),
+    UserEepromBackend(size, false), // an SPI transfer in an interrupt would break one of the main program
     eeprom(eeprom),
     chipAddress(chipAddress)
 {

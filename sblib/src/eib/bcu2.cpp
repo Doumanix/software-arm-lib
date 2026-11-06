@@ -99,6 +99,12 @@ inline void BCU2::begin(const int manufacturer, const int deviceType, const int 
     userEeprom->setOrderInfo(userEeprom->orderInfoSize() - 2, HIGH_BYTE(SBLIB_VERSION));
     userEeprom->setOrderInfo(userEeprom->orderInfoSize() - 1, lowByte(SBLIB_VERSION));
 
+    // Before the bus starts: its interrupt looks up group addresses. The mirror (no backend) is always readable.
+    if ((backend != nullptr) && !backend->readableInInterrupt())
+    {
+        static_cast<AddrTablesBCU2*>(addrTables)->enableGroupAddressCache();
+    }
+
     BcuDefault::_begin();
     if (backend != nullptr)
     {
@@ -115,7 +121,13 @@ bool BCU2::storeLoadState(const uint8_t objectIdx, const uint8_t state)
         static_cast<void>(memMapper->doFlash());
         flashGuard.resumeAfterFlash();
     }
-    return userEeprom->setLoadState(objectIdx, state); // marks the user EEPROM as modified only on a change
+    // marks the user EEPROM as modified only on a change
+    const bool stored = userEeprom->setLoadState(objectIdx, state);
+    if (objectIdx == OT_ADDR_TABLE)
+    {
+        static_cast<AddrTablesBCU2*>(addrTables)->refreshGroupAddresses();
+    }
+    return stored;
 }
 
 void BCU2::begin(const int manufacturer, const int deviceType, const int version)

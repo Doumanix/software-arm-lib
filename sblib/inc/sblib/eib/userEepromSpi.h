@@ -47,6 +47,9 @@
  * @note A write waits for the write cycle of the previous one, @ref flush for the last one. @ref busy tells
  *       without waiting whether the chip is still in a write cycle, so @ref UserEeprom::writeDelayElapsed
  *       doesn't let @ref BcuDefault::loop block in @ref flush.
+ * @note Not readable in an interrupt (@ref readableInInterrupt is false): an SPI transfer there would break one of the
+ *       main program. @ref BCU2 keeps the group addresses in RAM then,
+ *       see @ref AddrTablesBCU2::enableGroupAddressCache.
  */
 class UserEepromSpi : public UserEepromBackend
 {
