@@ -62,6 +62,20 @@ unsigned int IAP_Emu_GetEraseCount(unsigned int page);
 /** Set all erase counters to 0. IAP_Init_Flash() does it, too. */
 void IAP_Emu_ResetEraseCounts(void);
 
+// Part ID of the default part LPC1115/303 (LPC11xx.xml, match_ID)
+#define IAP_EMU_PART_ID_LPC1115_303  0x00050080
+// Part ID of LPC1114/302, a part without page erase (LPC11xx.xml, match_ID)
+#define IAP_EMU_PART_ID_LPC1114_302  0x2540102B
+
+/** Part ID that IAP_READ_PART_ID reports. IAP_Init_Flash() sets IAP_EMU_PART_ID_LPC1115_303. */
+void IAP_Emu_SetPartId(uint32_t partId);
+
+/**
+ * Select whether the part knows IAP_ERASE_PAGE (command 59, LPC1100XL series only). If not, the command ends with
+ * INVALID_COMMAND. IAP_Init_Flash() sets true.
+ */
+void IAP_Emu_SetPageEraseSupported(bool supported);
+
 /** How the write operation that is hit by a power cut ends. */
 typedef enum
 {

@@ -78,6 +78,8 @@ static unsigned int cutRemaining = 0;
 static IAP_Emu_CutMode cutMode = IAP_EMU_CUT_DROP;
 static bool cutOccurred = false;
 static unsigned int eraseCount[FLASH_SIZE / FLASH_PAGE_SIZE];
+static uint32_t partId = IAP_EMU_PART_ID_LPC1115_303;
+static bool pageEraseSupported = true;
 
 void IAP_Init_Flash(unsigned char value)
 {
@@ -87,6 +89,18 @@ void IAP_Init_Flash(unsigned char value)
     cutRemaining = 0;
     cutOccurred = false;
     IAP_Emu_ResetEraseCounts();
+    partId = IAP_EMU_PART_ID_LPC1115_303;
+    pageEraseSupported = true;
+}
+
+void IAP_Emu_SetPartId(uint32_t id)
+{
+    partId = id;
+}
+
+void IAP_Emu_SetPageEraseSupported(bool supported)
+{
+    pageEraseSupported = supported;
 }
 
 unsigned int IAP_Emu_GetEraseCount(unsigned int page)
@@ -341,8 +355,18 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
         break;
     }
 
+    case IAP_READ_PART_ID:
+        // the result starts behind cmd[5] (stat), like in IAP_Parameter
+        *(cmd + 6) = partId;
+        break;
+
     case IAP_ERASE_PAGE:
         iap_calls [I_ERASE_PAGE]++;
+        if (!pageEraseSupported)
+        {
+            * stat = INVALID_COMMAND;
+            break;
+        }
         if (iapFails())
         {
             * stat = BUSY;
@@ -350,6 +374,16 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
         }
         i =  *(cmd + 1) * FLASH_PAGE_SIZE;        // start page number
         end = (*(cmd + 2) + 1) * FLASH_PAGE_SIZE; // end page number
+        if (*(cmd + 1) > *(cmd + 2))
+        {
+            * stat = INVALID_COMMAND;
+            break;
+        }
+        if (end > FLASH_SIZE)
+        {
+            * stat = INVALID_SECTOR;
+            break;
+        }
         eraseBytes(i, end);
         break;
 

@@ -409,3 +409,98 @@ TEST_CASE("IAP emulation: page erase has its own call counter", "[iap_emu]")
     REQUIRE(I_COMPARE == 4);
     REQUIRE(I_READ_UID == 5);
 }
+
+// Part ID and page erase support
+
+TEST_CASE("IAP emulation: part ID", "[iap_emu]")
+{
+    unsigned int id = 0;
+
+    IAP_Init_Flash(0xFF);
+
+    REQUIRE(iapReadPartID(&id) == IAP_SUCCESS);
+    REQUIRE(id == 0x00050080); // LPC1115/303
+    REQUIRE(id == IAP_EMU_PART_ID_LPC1115_303);
+
+    IAP_Emu_SetPartId(IAP_EMU_PART_ID_LPC1114_302);
+    REQUIRE(iapReadPartID(&id) == IAP_SUCCESS);
+    REQUIRE(id == 0x2540102B);
+
+    IAP_Emu_SetPartId(0x12345678);
+    REQUIRE(iapReadPartID(&id) == IAP_SUCCESS);
+    REQUIRE(id == 0x12345678);
+
+    // Init restores the default
+    IAP_Init_Flash(0xFF);
+    REQUIRE(iapReadPartID(&id) == IAP_SUCCESS);
+    REQUIRE(id == IAP_EMU_PART_ID_LPC1115_303);
+}
+
+TEST_CASE("IAP emulation: part without page erase", "[iap_emu]")
+{
+    IAP_Init_Flash(0x00);
+    uint8_t* page = testRom();
+
+    // supported by default
+    REQUIRE(iapErasePage(testSector * 16) == IAP_SUCCESS);
+    REQUIRE(page[0] == 0xFF);
+
+    IAP_Init_Flash(0x00);
+    IAP_Emu_SetPageEraseSupported(false);
+    REQUIRE(callErasePage(testSector * 16, testSector * 16) == IAP_INVALID_COMMAND);
+    REQUIRE(iapErasePage(testSector * 16) == IAP_INVALID_COMMAND);
+    REQUIRE(page[0] == 0x00);
+    REQUIRE(IAP_Emu_GetEraseCount(testSector * 16) == 0);
+
+    // the sector erase still works
+    REQUIRE(iapEraseSector(testSector) == IAP_SUCCESS);
+    REQUIRE(page[0] == 0xFF);
+
+    // Init restores the default
+    IAP_Init_Flash(0x00);
+    REQUIRE(iapErasePage(testSector * 16) == IAP_SUCCESS);
+    IAP_Init_Flash(0xFF);
+}
+
+TEST_CASE("IAP emulation: bounds of the page erase", "[iap_emu]")
+{
+    const unsigned int pages = FLASH_SIZE / FLASH_PAGE_SIZE;
+
+    IAP_Init_Flash(0x00);
+
+    SECTION("last page of the flash")
+    {
+        REQUIRE(iapErasePage(pages - 1) == IAP_SUCCESS);
+        REQUIRE(FLASH[FLASH_SIZE - 1] == 0xFF);
+        REQUIRE(FLASH[FLASH_SIZE - FLASH_PAGE_SIZE] == 0xFF);
+        REQUIRE(FLASH[FLASH_SIZE - FLASH_PAGE_SIZE - 1] == 0x00);
+    }
+
+    SECTION("page behind the flash")
+    {
+        REQUIRE(iapErasePage(pages) == IAP_INVALID_SECTOR);
+        REQUIRE(callErasePage(pages, pages) == IAP_INVALID_SECTOR);
+        REQUIRE(FLASH[FLASH_SIZE - 1] == 0x00);
+    }
+
+    SECTION("range reaching behind the flash erases nothing")
+    {
+        REQUIRE(callErasePage(pages - 1, pages) == IAP_INVALID_SECTOR);
+        REQUIRE(FLASH[FLASH_SIZE - 1] == 0x00);
+        REQUIRE(IAP_Emu_GetEraseCount(pages - 1) == 0);
+    }
+
+    SECTION("start behind end")
+    {
+        REQUIRE(callErasePage(testSector * 16 + 3, testSector * 16 + 2) == IAP_INVALID_COMMAND);
+        REQUIRE(testRom()[3 * FLASH_PAGE_SIZE] == 0x00);
+    }
+
+    SECTION("an invalid call is no writing operation for the power cut")
+    {
+        IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_DROP);
+        REQUIRE(callErasePage(pages, pages) == IAP_INVALID_SECTOR);
+        REQUIRE_FALSE(IAP_Emu_PowerCutOccurred());
+    }
+    IAP_Init_Flash(0xFF);
+}
