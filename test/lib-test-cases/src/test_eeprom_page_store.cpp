@@ -15,7 +15,6 @@
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
 #include <sblib/eib/eepromPageStore.h>
-#include <sblib/eib/userEepromBCU1.h>
 #include <sblib/eib/userEepromBCU2.h>
 #include <sblib/eib/userEepromMASK0701.h>
 #include <sblib/eib/userEepromSYSTEMB.h>
@@ -149,7 +148,7 @@ TEST_CASE("EepromPageStore: configuration", "[EEPROM][PageStore]")
 
     SECTION("valid sizes")
     {
-        REQUIRE(makeStore(Bcu1)->begin(256));
+        REQUIRE(makeStore(Bcu1)->begin(0));
         REQUIRE(makeStore(Bcu2)->begin(1024));
         REQUIRE(makeStore(Mask0701)->begin(4096));
         REQUIRE(makeStore(Sector4k)->begin(0));
@@ -176,6 +175,10 @@ TEST_CASE("EepromPageStore: configuration", "[EEPROM][PageStore]")
         REQUIRE_FALSE(makeStore(Bcu2)->begin(256));
         REQUIRE_FALSE(makeStore(Bcu2)->begin(768));
         REQUIRE_FALSE(makeStore(Bcu2)->begin(1000));
+        // BCU1 with the legacy format: every unit of 256 bytes holds the last byte of a legacy copy
+        auto bcu1 = makeStore(Bcu1);
+        REQUIRE_FALSE(bcu1->begin(256));
+        REQUIRE(bcu1->isFailed());
         // a write after a failed begin
         uint8_t value = 1;
         REQUIRE_FALSE(tooSmall.write(0, &value, 1));
@@ -753,9 +756,6 @@ namespace
     };
 
     const MigrationCase migrationCases[] = {
-            {"BCU1 copy 0", &Bcu1, 0, 1, 0, writeLegacy<UserEepromBCU1>},
-            {"BCU1 copy 3", &Bcu1, 3, 4, 0, writeLegacy<UserEepromBCU1>},
-            {"BCU1 copy 15 (last)", &Bcu1, 15, 0, 1, writeLegacy<UserEepromBCU1>},
             {"BCU2 copy 0", &Bcu2, 0, 4, 0, writeLegacy<UserEepromBCU2>},
             {"BCU2 copy 1", &Bcu2, 1, 8, 0, writeLegacy<UserEepromBCU2>},
             {"BCU2 copy 3 (last)", &Bcu2, 3, 0, 1, writeLegacy<UserEepromBCU2>},
@@ -823,12 +823,6 @@ TEST_CASE("EepromPageStore: power cut in every step of the migration", "[EEPROM]
         {
             for (const auto mode: modes)
             {
-                // BCU1: every unit above the valid copy holds the marker byte of a newer copy. A cut that leaves
-                // a pattern there would make that copy valid; real flash keeps bytes programmed with 0xFF erased.
-                if (config.legacyCopySize == FLASH_PAGE_SIZE && test.erases == 0 && mode == IAP_EMU_CUT_PATTERN)
-                {
-                    continue;
-                }
                 INFO(test.name << " step " << step << " mode " << mode);
                 initFlash();
                 const Content legacy = test.legacy(test.validCopy + 1, 21);
@@ -870,4 +864,130 @@ TEST_CASE("EepromPageStore: failed migration", "[EEPROM][PageStore][Migration]")
     REQUIRE(store->startKind() == EepromPageStore::StartKind::Migrated);
     checkAfterMigration(store, config, legacy);
     finish();
+}
+
+namespace
+{
+    // Run one commit step by step. The erase of step i fails if failAt[i - 1] is set (no page erase for that step).
+    // A power cut with mode hits step cutAt (0: none).
+    void stepCommit(EepromPageStore& store, const std::vector<bool>& failAt, const unsigned int cutAt,
+                    const IAP_Emu_CutMode mode)
+    {
+        REQUIRE(store.startCommit());
+        unsigned int step = 0;
+        while (store.isBusy() && step < 10)
+        {
+            step++;
+            IAP_Emu_SetPageEraseSupported(step > failAt.size() || !failAt[step - 1]);
+            if (step == cutAt)
+            {
+                IAP_Emu_PowerCutAfter(1, mode);
+            }
+            store.loop();
+            IAP_Emu_SetPageEraseSupported(true);
+        }
+    }
+
+    // First commit of BCU2 on an empty flash: with the retries of the data and the directory phase the store
+    // would reach unit 3, which holds the last byte of legacy copy 0
+    const std::vector<bool> retriesBothPhases = {true, false, false, true, false, false};
+} // namespace
+
+TEST_CASE("EepromPageStore: no legacy marker unit before the first directory", "[EEPROM][PageStore][Migration]")
+{
+    const Config& config = Bcu2;
+    const IAP_Emu_CutMode modes[] = {IAP_EMU_CUT_DROP, IAP_EMU_CUT_HALF, IAP_EMU_CUT_PATTERN};
+    const Content page = pattern(41, config.unitSize);
+
+    for (const auto mode: modes)
+    {
+        INFO("mode " << mode);
+        initFlash();
+        auto store = makeStore(config);
+        REQUIRE(store->begin(config.legacyCopySize));
+        REQUIRE(store->write(0, page.data(), config.unitSize));
+        stepCommit(*store, retriesBothPhases, 6, mode); // cut while D(1) is programmed
+        REQUIRE(IAP_Emu_PowerCutOccurred());
+
+        store = restart(config);
+        REQUIRE(store->startKind() != EepromPageStore::StartKind::Migrated);
+        const Content now = readAll(*store, config.size);
+        const bool isOld = samePage(now, Content(config.size, 0), 0, config.unitSize);
+        Content after(config.size, 0);
+        memcpy(after.data(), page.data(), config.unitSize);
+        const bool isNew = samePage(now, after, 0, config.unitSize);
+        REQUIRE((isOld || isNew));
+        REQUIRE(Content(now.begin() + config.unitSize, now.end()) == Content(config.size - config.unitSize, 0));
+        CHECK(IAP_Emu_GetProgramOnDirty() == 0);
+    }
+    finish();
+}
+
+namespace
+{
+    // A defect bit in the reserved field of every erased unit: a directory programmed there differs from its RAM
+    // image. Programming onto that byte is the simulated defect and is counted as program on dirty.
+    void injectDefect(const Config& config)
+    {
+        for (uint8_t unit = 0; unit < config.units; unit++)
+        {
+            const uint8_t* p = config.region + unit * config.unitSize;
+            bool blank = true;
+            for (uint32_t i = 0; i < config.unitSize; i++)
+            {
+                blank = blank && p[i] == 0xFF;
+            }
+            if (blank)
+            {
+                config.region[unit * config.unitSize + 6] = 0x7F;
+            }
+        }
+    }
+} // namespace
+
+TEST_CASE("EepromPageStore: verification of D(1) fails", "[EEPROM][PageStore][Migration]")
+{
+    const Config& config = Bcu2;
+    const Content page = pattern(43, config.unitSize);
+    Content after(config.size, 0);
+    memcpy(after.data(), page.data(), config.unitSize);
+    initFlash();
+    auto store = makeStore(config);
+    REQUIRE(store->begin(config.legacyCopySize));
+    REQUIRE(store->write(0, page.data(), config.unitSize));
+    REQUIRE(store->startCommit());
+
+    SECTION("the retry writes D(1) to another unit")
+    {
+        while (store->state() != EepromPageStore::State::ProgDir)
+        {
+            store->loop();
+        }
+        injectDefect(config);
+        REQUIRE(store->flush());
+        REQUIRE(store->sequence() == 1);
+        REQUIRE(IAP_Emu_GetProgramOnDirty() == 1);
+        store = restart(config);
+        REQUIRE(store->startKind() == EepromPageStore::StartKind::Directory);
+        REQUIRE(readAll(*store, config.size) == after);
+    }
+
+    SECTION("after the retries of both phases: Fail, the restart reads the old content")
+    {
+        for (unsigned int step = 1; step <= 5; step++)
+        {
+            IAP_Emu_SetPageEraseSupported(!retriesBothPhases[step - 1]);
+            store->loop();
+            IAP_Emu_SetPageEraseSupported(true);
+        }
+        REQUIRE(store->state() == EepromPageStore::State::ProgDir);
+        injectDefect(config);
+        store->loop();
+        REQUIRE(store->isFailed());
+        REQUIRE(IAP_Emu_GetProgramOnDirty() == 1);
+        store = restart(config);
+        REQUIRE(store->startKind() == EepromPageStore::StartKind::Empty);
+        REQUIRE(readAll(*store, config.size) == Content(config.size, 0));
+    }
+    IAP_Init_Flash(0xFF); // no finish(): the defect is a program onto a not erased byte
 }

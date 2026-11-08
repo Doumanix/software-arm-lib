@@ -49,6 +49,7 @@ EepromPageStore::EepromPageStore(uint8_t* regionStart, const uint8_t unitCount, 
     unitSize(unitSize),
     size(logicalSize),
     seq(0),
+    legacySize(0),
     unitCount(unitCount),
     pageCount(0),
     dirUnit(NoUnit),
@@ -96,6 +97,7 @@ bool EepromPageStore::begin(const uint32_t legacyCopySize)
     bufPage = NoUnit;
     redirty = false;
     retried = false;
+    legacySize = legacyCopySize;
 
     pageCount = 0;
     if (unitSize == FLASH_PAGE_SIZE || unitSize == FLASH_SECTOR_SIZE)
@@ -116,6 +118,20 @@ bool EepromPageStore::begin(const uint32_t legacyCopySize)
         // the legacy copies fill one flash sector at the start of the region, a copy covers whole units
         valid = legacyCopySize >= size && (legacyCopySize % unitSize) == 0 &&
                 (FLASH_SECTOR_SIZE % legacyCopySize) == 0 && unitCount * unitSize >= FLASH_SECTOR_SIZE;
+    }
+    if (valid && legacyCopySize != 0)
+    {
+        // Without a directory, units with a legacy marker byte are not used. The first commit needs F, G and
+        // one unit for the retry. BCU1 (E = 256, copy 256): every unit holds a marker, so this fails.
+        uint32_t usable = 0;
+        for (uint8_t unit = 0; unit < unitCount; unit++)
+        {
+            if (!isMarkerUnit(unit))
+            {
+                usable++;
+            }
+        }
+        valid = usable >= 3;
     }
     if (!valid)
     {
@@ -182,9 +198,8 @@ bool EepromPageStore::migrate(const uint32_t legacyCopySize)
     }
 
     // D(1) goes to an erased unit outside of the units of the copy that hold data (MASK0701: 0-11 of 0-15),
-    // else a unit of an outdated copy is erased first.
-    // Until D(1) is programmed, the next start finds the legacy format again: the copy is not touched,
-    // and a unit below it cannot hide it.
+    // else a unit of an outdated copy is erased first. Units with a legacy marker byte are never used: a cut there
+    // could make another copy look valid. Until D(1) is programmed, the next start finds the same copy again.
     memset(buffer, 0xFF, unitSize); // keeps every legacy marker byte behind the directory erased
     uint8_t tried = NoUnit;
     for (uint8_t attempt = 0; attempt < 2; attempt++)
@@ -192,7 +207,8 @@ bool EepromPageStore::migrate(const uint32_t legacyCopySize)
         uint8_t target = NoUnit;
         for (uint8_t unit = 0; unit < unitCount && target == NoUnit; unit++)
         {
-            if (unit != tried && (unit < firstUnit || unit >= firstUnit + pageCount) && isBlank(unit))
+            if (unit != tried && (unit < firstUnit || unit >= firstUnit + pageCount) && !isMarkerUnit(unit) &&
+                isBlank(unit))
             {
                 target = unit;
             }
@@ -202,10 +218,14 @@ bool EepromPageStore::migrate(const uint32_t legacyCopySize)
         {
             for (uint8_t unit = 0; unit < unitCount && target == NoUnit; unit++)
             {
-                if (unit != tried && (unit < firstUnit || unit >= firstUnit + pageCount))
+                if (unit != tried && (unit < firstUnit || unit >= firstUnit + pageCount) && !isMarkerUnit(unit))
                 {
                     target = unit;
                 }
+            }
+            if (target == NoUnit)
+            {
+                break;
             }
             ok = eraseUnit(target);
         }
@@ -581,13 +601,31 @@ bool EepromPageStore::isBlank(const uint8_t unit) const
     return true;
 }
 
+bool EepromPageStore::isMarkerUnit(const uint8_t unit) const
+{
+    if (legacySize == 0)
+    {
+        return false;
+    }
+    // the marker of copy k is its last byte, at k * legacySize + size - 1 (UserEeprom::findValidPage())
+    for (uint32_t copy = 0; copy < FLASH_SECTOR_SIZE / legacySize; copy++)
+    {
+        if ((copy * legacySize + size - 1) / unitSize == unit)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 uint8_t EepromPageStore::nextFreeUnit(const uint8_t after, const uint8_t exclude) const
 {
-    // Free is every unit that is neither the current directory nor mapped by it (ring order behind after)
+    // Free is every unit that is neither the current directory nor mapped by it (ring order behind after).
+    // Before the first directory, the next start would read a unit with a legacy marker byte as legacy copy.
     for (uint32_t i = 1; i < unitCount; i++)
     {
         const uint8_t unit = static_cast<uint8_t>((after + i) % unitCount);
-        if (unit != dirUnit && unit != exclude && !isMapped(unit))
+        if (unit != dirUnit && unit != exclude && !isMapped(unit) && !(seq == 0 && isMarkerUnit(unit)))
         {
             return unit;
         }

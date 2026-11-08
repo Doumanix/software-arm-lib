@@ -90,7 +90,9 @@ public:
      *        else start empty.
      * @param legacyCopySize size of one copy in the legacy format (UserEeprom::flashSize(): 256, 1024 or 4096),
      *                       0 if there is no legacy format. The copies lie in the first FLASH_SECTOR_SIZE bytes
-     *                       of the region.
+     *                       of the region. As long as there is no directory, no unit with the last byte of a
+     *                       legacy copy is used; fewer than 3 other units are a configuration error (BCU1 with
+     *                       E = 256: every unit holds such a byte).
      * @return true if the store is ready, false on an invalid configuration or a failed migration (@ref State::Fail)
      * @note A migration programs the flash synchronously (at most one erase and one program, with one retry).
      */
@@ -165,6 +167,7 @@ private:
     [[nodiscard]] uint8_t* unitAddress(uint8_t unit) const;
     [[nodiscard]] bool isMapped(uint8_t unit) const;
     [[nodiscard]] bool isBlank(uint8_t unit) const;
+    [[nodiscard]] bool isMarkerUnit(uint8_t unit) const;
     [[nodiscard]] uint8_t nextFreeUnit(uint8_t after, uint8_t exclude) const;
     [[nodiscard]] const uint8_t* pageAddress(uint8_t page) const;
     [[nodiscard]] bool parseDirectory(uint8_t unit, uint32_t& unitSeq) const;
@@ -187,6 +190,7 @@ private:
     uint32_t unitSize;            //!< E
     uint32_t size;                //!< logical size in bytes
     uint32_t seq;                 //!< sequence number of the current directory
+    uint32_t legacySize;          //!< size of a legacy copy, 0 without legacy format
     uint8_t unitCount;            //!< N
     uint8_t pageCount;            //!< L
     uint8_t dirUnit;              //!< unit of the current directory
