@@ -82,7 +82,7 @@ TEST_CASE("Test of the basic EEPROM functions","[EEPROM][SBLIB]")
         CHECK(sizeof(userEepromData) >= sizeof(UserEeprom)); // userEeprom fields allocated in userEepromData
     }
 
-    int iap_save [5] ;
+    int iap_save[sizeof(iap_calls) / sizeof(iap_calls[0])];
     SECTION("Test bcuUnderTest->begin()")  // checks that the eeprom stays "untouched" on bcuUnderTest->begin()
     {
         IAP_Init_Flash(0xFF);
@@ -112,7 +112,7 @@ TEST_CASE("Test of the basic EEPROM functions","[EEPROM][SBLIB]")
 
 TEST_CASE("Enhanced EEPROM tests","[EEPROM][SBLIB][ERASE]")
 {
-    int iap_save [5] ;
+    int iap_save[sizeof(iap_calls) / sizeof(iap_calls[0])];
     int callsToIapProgram = getCallsToIapProgram(USER_EEPROM_SIZE);
     int userEepromStartInFlash = FLASH_SIZE - (trunc(USER_EEPROM_SIZE/FLASH_SECTOR_SIZE) + 1) * FLASH_SECTOR_SIZE; // userEepromData is flash sector aligned at the end of the real flash
     int additionalCalls = 1;
