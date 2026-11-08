@@ -89,10 +89,16 @@ typedef enum
 /**
  * Cut the power during the n-th following writing operation (IAP_ERASE, IAP_ERASE_PAGE, IAP_COPY_RAM2FLASH),
  * n = 1 is the next one, n = 0 disarms. That operation ends as selected by mode. All further writing
- * operations have no effect: the device under test is off. The flash content stays, so a test "restarts"
- * the device by creating its objects anew. IAP_Init_Flash() disarms.
+ * operations have no effect: the device under test is off. The flash content stays. To restart the device,
+ * a test calls IAP_Emu_PowerOn() and creates its objects anew. IAP_Init_Flash() disarms, too.
  */
 void IAP_Emu_PowerCutAfter(unsigned int n, IAP_Emu_CutMode mode);
+
+/**
+ * Switch the power on again after a power cut: writing operations work again. Flash content, erase counters,
+ * modes, part ID and the page erase switch stay. A power cut that did not happen yet is disarmed.
+ */
+void IAP_Emu_PowerOn(void);
 
 /** True if the power cut has happened since IAP_Emu_PowerCutAfter(). */
 bool IAP_Emu_PowerCutOccurred(void);

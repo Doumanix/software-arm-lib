@@ -504,3 +504,49 @@ TEST_CASE("IAP emulation: bounds of the page erase", "[iap_emu]")
     }
     IAP_Init_Flash(0xFF);
 }
+
+TEST_CASE("IAP emulation: power on after cut: flash kept, writes effective again, erase counters kept", "[iap_emu]")
+{
+    alignas(FLASH_RAM_BUFFER_ALIGNMENT) uint8_t data[testSize];
+    uint8_t* rom = testRom();
+    const unsigned int firstPage = testSector * 16;
+
+    memset(data, 0x33, testSize);
+    IAP_Init_Flash(0xFF);
+    IAP_Emu_SetPartId(IAP_EMU_PART_ID_LPC1114_302);
+    IAP_Emu_SetPageEraseSupported(false);
+    IAP_Emu_SetStrictProgram(true);
+
+    REQUIRE(iapEraseSector(testSector) == IAP_SUCCESS);
+    REQUIRE(iapProgram(rom, data, testSize) == IAP_SUCCESS);
+
+    IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_DROP);
+    REQUIRE(callErase(testSector, testSector) == 0);
+    REQUIRE(IAP_Emu_PowerCutOccurred());
+    REQUIRE(rom[0] == 0x33);
+
+    IAP_Emu_PowerOn();
+    REQUIRE_FALSE(IAP_Emu_PowerCutOccurred());
+
+    // content, counters and settings are kept
+    REQUIRE(rom[0] == 0x33);
+    REQUIRE(IAP_Emu_GetEraseCount(firstPage) == 1);
+    unsigned int id = 0;
+    REQUIRE(iapReadPartID(&id) == IAP_SUCCESS);
+    REQUIRE(id == IAP_EMU_PART_ID_LPC1114_302);
+    REQUIRE(iapErasePage(firstPage) == IAP_INVALID_COMMAND);
+
+    // writes work again
+    REQUIRE(iapEraseSector(testSector) == IAP_SUCCESS);
+    REQUIRE(rom[0] == 0xFF);
+    REQUIRE(IAP_Emu_GetEraseCount(firstPage) == 2);
+    REQUIRE(iapProgram(rom, data, testSize) == IAP_SUCCESS);
+    REQUIRE(rom[0] == 0x33);
+
+    // without a cut the call only disarms
+    IAP_Emu_PowerCutAfter(5, IAP_EMU_CUT_DROP);
+    IAP_Emu_PowerOn();
+    REQUIRE(iapEraseSector(testSector) == IAP_SUCCESS);
+    REQUIRE_FALSE(IAP_Emu_PowerCutOccurred());
+    IAP_Init_Flash(0xFF);
+}

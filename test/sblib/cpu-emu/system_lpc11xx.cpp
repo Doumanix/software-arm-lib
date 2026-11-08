@@ -124,6 +124,12 @@ void IAP_Emu_PowerCutAfter(unsigned int n, IAP_Emu_CutMode mode)
     cutOccurred = false;
 }
 
+void IAP_Emu_PowerOn(void)
+{
+    cutOccurred = false;
+    cutRemaining = 0;
+}
+
 bool IAP_Emu_PowerCutOccurred(void)
 {
     return cutOccurred;
