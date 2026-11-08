@@ -991,3 +991,65 @@ TEST_CASE("EepromPageStore: verification of D(1) fails", "[EEPROM][PageStore][Mi
     }
     IAP_Init_Flash(0xFF); // no finish(): the defect is a program onto a not erased byte
 }
+
+TEST_CASE("EepromPageStore: power cut in every step of the retry paths", "[EEPROM][PageStore][PowerCut]")
+{
+    const Config* configs[] = {&Bcu2, &Mask0701};
+    const IAP_Emu_CutMode modes[] = {IAP_EMU_CUT_DROP, IAP_EMU_CUT_HALF, IAP_EMU_CUT_PATTERN};
+    // failed erase in no phase, the data phase, the directory phase and both (up to six IAP steps)
+    const std::vector<std::vector<bool>> failures = {{}, {true}, {false, false, true}, {true, false, false, true}};
+    const int histories[] = {-1, 0, 3}; // -1: first commit on an empty flash with the legacy format size
+    unsigned int cases = 0;
+
+    for (const Config* config: configs)
+    {
+        for (const int history: histories)
+        {
+            for (const auto& failAt: failures)
+            {
+                for (unsigned int cut = 1; cut <= 6; cut++)
+                {
+                    for (const auto mode: modes)
+                    {
+                        INFO("size " << config->size << " history " << history << " failures " << failAt.size()
+                                     << " cut " << cut << " mode " << mode);
+                        initFlash();
+                        auto store = makeStore(*config);
+                        REQUIRE(store->begin(config->legacyCopySize));
+                        const Content before = prepareHistory(*store, *config, history, 60 + cut);
+                        Content after = before;
+                        const Content change = pattern(700 + cut, config->size);
+                        memcpy(after.data(), change.data(), config->unitSize);
+                        writePage(*store, after, 0, config->unitSize);
+
+                        stepCommit(*store, failAt, cut, mode);
+                        if (!IAP_Emu_PowerCutOccurred())
+                        {
+                            IAP_Emu_PowerCutAfter(0, mode); // the path has fewer steps
+                            continue;
+                        }
+
+                        store = restart(*config);
+                        REQUIRE(store->startKind() != EepromPageStore::StartKind::Migrated);
+                        const Content now = readAll(*store, config->size);
+                        REQUIRE((samePage(now, before, 0, config->unitSize) ||
+                                 samePage(now, after, 0, config->unitSize)));
+                        REQUIRE(Content(now.begin() + config->unitSize, now.end()) ==
+                                Content(before.begin() + config->unitSize, before.end()));
+
+                        Content further = now;
+                        further[config->size - 1] ^= 0x5A;
+                        REQUIRE(store->write(config->size - 1, further.data() + config->size - 1, 1));
+                        REQUIRE(store->flush());
+                        store = restart(*config);
+                        REQUIRE(readAll(*store, config->size) == further);
+                        REQUIRE(IAP_Emu_GetProgramOnDirty() == 0);
+                        cases++;
+                    }
+                }
+            }
+        }
+    }
+    printf("EepromPageStore retry path cuts: %u cases\n", cases);
+    finish();
+}
