@@ -30,6 +30,18 @@ static uint8_t* testRom()
     return FLASH_BASE_ADDRESS + testSector * FLASH_SECTOR_SIZE;
 }
 
+static uintptr_t callPrepare(unsigned int firstSector, unsigned int lastSector)
+{
+    uintptr_t cmd[3];
+    uintptr_t stat;
+
+    cmd[0] = CMD_PREPARE;
+    cmd[1] = firstSector;
+    cmd[2] = lastSector;
+    IAP_Call(cmd, &stat);
+    return stat;
+}
+
 static uintptr_t callProgram(uint8_t* rom, const uint8_t* ram, unsigned int size)
 {
     uintptr_t cmd[5];
@@ -56,12 +68,14 @@ TEST_CASE("IAP emulation: strict programming ANDs the bytes", "[iap_emu]")
     memset(first, 0xF0, testSize);
     memset(second, 0x3C, testSize);
 
+    REQUIRE(callPrepare(testSector, testSector) == 0);
     REQUIRE(callProgram(rom, first, testSize) == 0);
     REQUIRE(rom[0] == 0xF0);
     REQUIRE(rom[testSize - 1] == 0xF0);
     REQUIRE(IAP_Emu_GetProgramOnDirty() == 0);
 
     // The second program must not replace the content, but clear more bits
+    REQUIRE(callPrepare(testSector, testSector) == 0);
     REQUIRE(callProgram(rom, second, testSize) == 0);
     REQUIRE(rom[0] == (0xF0 & 0x3C));
     REQUIRE(rom[testSize - 1] == (0xF0 & 0x3C));
@@ -521,6 +535,7 @@ TEST_CASE("IAP emulation: power on after cut: flash kept, writes effective again
     REQUIRE(iapProgram(rom, data, testSize) == IAP_SUCCESS);
 
     IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_DROP);
+    REQUIRE(callPrepare(testSector, testSector) == 0);
     REQUIRE(callErase(testSector, testSector) == 0);
     REQUIRE(IAP_Emu_PowerCutOccurred());
     REQUIRE(rom[0] == 0x33);
@@ -548,5 +563,147 @@ TEST_CASE("IAP emulation: power on after cut: flash kept, writes effective again
     IAP_Emu_PowerOn();
     REQUIRE(iapEraseSector(testSector) == IAP_SUCCESS);
     REQUIRE_FALSE(IAP_Emu_PowerCutOccurred());
+    IAP_Init_Flash(0xFF);
+}
+
+// Parameter checks of the hardware
+
+TEST_CASE("IAP emulation: copy RAM to flash checks the parameters", "[iap_emu]")
+{
+    alignas(FLASH_RAM_BUFFER_ALIGNMENT) uint8_t data[4096];
+    uint8_t* rom = testRom();
+
+    memset(data, 0x44, sizeof(data));
+    IAP_Init_Flash(0xFF);
+
+    SECTION("valid counts")
+    {
+        REQUIRE(callProgram(rom, data, 256) == 0);
+        REQUIRE(callProgram(rom, data, 512) == 0);
+        REQUIRE(callProgram(rom, data, 1024) == 0);
+        REQUIRE(callProgram(rom, data, 4096) == 0);
+        REQUIRE(callProgram(rom + 2 * FLASH_PAGE_SIZE, data, 256) == 0);
+    }
+
+    SECTION("destination not on a 256 byte boundary")
+    {
+        REQUIRE(callProgram(rom + 4, data, 256) == IAP_DST_ADDR_ERROR);
+        REQUIRE(callProgram(rom + 128, data, 256) == IAP_DST_ADDR_ERROR);
+        REQUIRE(rom[4] == 0xFF);
+    }
+
+    SECTION("count is not 256, 512, 1024 or 4096")
+    {
+        REQUIRE(callProgram(rom, data, 0) == IAP_COUNT_ERROR);
+        REQUIRE(callProgram(rom, data, 16) == IAP_COUNT_ERROR);
+        REQUIRE(callProgram(rom, data, 255) == IAP_COUNT_ERROR);
+        REQUIRE(callProgram(rom, data, 768) == IAP_COUNT_ERROR);
+        REQUIRE(callProgram(rom, data, 2048) == IAP_COUNT_ERROR);
+        REQUIRE(rom[0] == 0xFF);
+    }
+
+    SECTION("source not on a word boundary")
+    {
+        REQUIRE(callProgram(rom, data + 2, 256) == IAP_SRC_ADDR_ERROR);
+        REQUIRE(callProgram(rom, data + 1, 256) == IAP_SRC_ADDR_ERROR);
+        REQUIRE(rom[0] == 0xFF);
+    }
+
+    SECTION("destination outside of the flash")
+    {
+        uint8_t* end = FLASH_BASE_ADDRESS + FLASH_SIZE;
+
+        REQUIRE(callProgram(end, data, 256) == IAP_DST_ADDR_NOT_MAPPED);
+        REQUIRE(callProgram(end - 256, data, 512) == IAP_DST_ADDR_NOT_MAPPED); // reaches over the end
+        REQUIRE(callProgram(end - 256, data, 256) == 0);                      // the last page
+        REQUIRE(FLASH[FLASH_SIZE - 1] == 0x44);
+    }
+
+    SECTION("a refused call is no writing operation for the power cut")
+    {
+        IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_DROP);
+        REQUIRE(callProgram(rom + 4, data, 256) == IAP_DST_ADDR_ERROR);
+        REQUIRE_FALSE(IAP_Emu_PowerCutOccurred());
+    }
+    IAP_Init_Flash(0xFF);
+}
+
+TEST_CASE("IAP emulation: sector erase outside of the flash", "[iap_emu]")
+{
+    const unsigned int sectors = FLASH_SIZE / FLASH_SECTOR_SIZE;
+
+    IAP_Init_Flash(0x00);
+
+    REQUIRE(callErase(sectors - 1, sectors - 1) == 0);
+    REQUIRE(FLASH[FLASH_SIZE - 1] == 0xFF);
+
+    IAP_Init_Flash(0x00);
+    REQUIRE(callErase(sectors, sectors) == IAP_INVALID_SECTOR);
+    REQUIRE(callErase(sectors - 1, sectors) == IAP_INVALID_SECTOR);
+    REQUIRE(iapEraseSector(sectors) == IAP_INVALID_SECTOR);
+    REQUIRE(FLASH[FLASH_SIZE - 1] == 0x00); // nothing erased, not even the valid part
+    REQUIRE(IAP_Emu_GetEraseCount(FLASH_SIZE / FLASH_PAGE_SIZE - 1) == 0);
+
+    // the invalid calls are no writing operation for the power cut
+    IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_DROP);
+    REQUIRE(callErase(sectors, sectors) == IAP_INVALID_SECTOR);
+    REQUIRE_FALSE(IAP_Emu_PowerCutOccurred());
+    IAP_Init_Flash(0xFF);
+}
+
+TEST_CASE("IAP emulation: strict mode needs PREPARE before every write", "[iap_emu]")
+{
+    alignas(FLASH_RAM_BUFFER_ALIGNMENT) uint8_t data[testSize];
+    uint8_t* rom = testRom();
+
+    memset(data, 0x55, testSize);
+    IAP_Init_Flash(0xFF);
+
+    SECTION("default mode does not check")
+    {
+        REQUIRE(callProgram(rom, data, testSize) == 0);
+        REQUIRE(callErase(testSector, testSector) == 0);
+        REQUIRE(callErasePage(testSector * 16, testSector * 16) == 0);
+    }
+
+    SECTION("program, erase and page erase without PREPARE")
+    {
+        IAP_Emu_SetStrictProgram(true);
+        REQUIRE(callProgram(rom, data, testSize) == IAP_SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION);
+        REQUIRE(rom[0] == 0xFF);
+        REQUIRE(callErase(testSector, testSector) == IAP_SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION);
+        REQUIRE(callErasePage(testSector * 16, testSector * 16) == IAP_SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION);
+        REQUIRE(IAP_Emu_GetEraseCount(testSector * 16) == 0);
+    }
+
+    SECTION("PREPARE is valid for the next write only")
+    {
+        IAP_Emu_SetStrictProgram(true);
+        REQUIRE(callPrepare(testSector, testSector) == 0);
+        REQUIRE(callProgram(rom, data, testSize) == 0);
+        REQUIRE(rom[0] == 0x55);
+        REQUIRE(callProgram(rom + FLASH_PAGE_SIZE, data, testSize) == IAP_SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION);
+        REQUIRE(callErase(testSector, testSector) == IAP_SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION);
+    }
+
+    SECTION("PREPARE of another sector does not help")
+    {
+        IAP_Emu_SetStrictProgram(true);
+        REQUIRE(callPrepare(testSector + 1, testSector + 1) == 0);
+        REQUIRE(callProgram(rom, data, testSize) == IAP_SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION);
+        REQUIRE(callPrepare(testSector, testSector + 1) == 0);
+        REQUIRE(callErase(testSector, testSector + 1) == 0);
+        REQUIRE(callPrepare(testSector, testSector) == 0);
+        REQUIRE(callErase(testSector, testSector + 1) == IAP_SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION);
+    }
+
+    SECTION("the library functions prepare")
+    {
+        IAP_Emu_SetStrictProgram(true);
+        REQUIRE(iapEraseSector(testSector) == IAP_SUCCESS);
+        REQUIRE(iapErasePage(testSector * 16) == IAP_SUCCESS);
+        REQUIRE(iapProgram(rom, data, testSize) == IAP_SUCCESS);
+        REQUIRE(iapProgram(rom + FLASH_PAGE_SIZE, data, testSize) == IAP_SUCCESS);
+    }
     IAP_Init_Flash(0xFF);
 }

@@ -80,6 +80,9 @@ static bool cutOccurred = false;
 static unsigned int eraseCount[FLASH_SIZE / FLASH_PAGE_SIZE];
 static uint32_t partId = IAP_EMU_PART_ID_LPC1115_303;
 static bool pageEraseSupported = true;
+static bool prepared = false;
+static uintptr_t preparedFirst = 0;
+static uintptr_t preparedLast = 0;
 
 void IAP_Init_Flash(unsigned char value)
 {
@@ -91,6 +94,7 @@ void IAP_Init_Flash(unsigned char value)
     IAP_Emu_ResetEraseCounts();
     partId = IAP_EMU_PART_ID_LPC1115_303;
     pageEraseSupported = true;
+    prepared = false;
 }
 
 void IAP_Emu_SetPartId(uint32_t id)
@@ -159,6 +163,20 @@ static PowerState powerState(void)
         }
     }
     return POWER_ON;
+}
+
+// The hardware needs a PREPARE of the sectors before each erase or program, and the PREPARE is used up by that
+// operation. Checked in the strict mode only, as many tests do not prepare.
+static bool sectorsPrepared(uintptr_t firstSector, uintptr_t lastSector)
+{
+    bool ok = true;
+
+    if (strictProgram)
+    {
+        ok = prepared && firstSector >= preparedFirst && lastSector <= preparedLast;
+    }
+    prepared = false;
+    return ok;
 }
 
 // Every page that has an erased or disturbed byte wears out once
@@ -290,9 +308,23 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
     {
     case IAP_PREPARE :
         iap_calls [I_PREPARE]++;
+        prepared = true;
+        preparedFirst = * (cmd + 1);
+        preparedLast  = * (cmd + 2);
         break;
     case IAP_ERASE :
         iap_calls [I_ERASE]++;
+        // checked before the power cut, an invalid call is no writing operation
+        if (* (cmd + 2) >= FLASH_SIZE / SECTOR_SIZE)
+        {
+            * stat = INVALID_SECTOR;
+            break;
+        }
+        if (!sectorsPrepared (* (cmd + 1), * (cmd + 2)))
+        {
+            * stat = SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION;
+            break;
+        }
         if (iapFails())
         {
             * stat = BUSY;
@@ -335,6 +367,34 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
         rom = (uint8_t *) (* (cmd + 1));
         ram = (uint8_t *) (* (cmd + 2));
         i   = * (cmd + 3);
+        // the same parameter checks as the hardware, destination relative to the start of the flash
+        if (((uintptr_t) ram % 4) != 0)
+        {
+            * stat = SRC_ADDR_ERROR;
+            break;
+        }
+        if ((((uintptr_t) rom - (uintptr_t) FLASH) % FLASH_PAGE_SIZE) != 0)
+        {
+            * stat = DST_ADDR_ERROR;
+            break;
+        }
+        if (i != 256 && i != 512 && i != 1024 && i != 4096)
+        {
+            * stat = COUNT_ERROR;
+            break;
+        }
+        if ((uintptr_t) rom < (uintptr_t) FLASH || (uintptr_t) rom - (uintptr_t) FLASH >= FLASH_SIZE
+                || i > FLASH_SIZE - ((uintptr_t) rom - (uintptr_t) FLASH))
+        {
+            * stat = DST_ADDR_NOT_MAPPED;
+            break;
+        }
+        end = (uintptr_t) rom - (uintptr_t) FLASH;
+        if (!sectorsPrepared (end / SECTOR_SIZE, (end + i - 1) / SECTOR_SIZE))
+        {
+            * stat = SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION;
+            break;
+        }
         programBytes (rom, ram, i);
         if (iap_program_log_count < IAP_PROGRAM_LOG_SIZE)
         {
@@ -388,6 +448,11 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
         if (end > FLASH_SIZE)
         {
             * stat = INVALID_SECTOR;
+            break;
+        }
+        if (!sectorsPrepared(i / SECTOR_SIZE, (end - 1) / SECTOR_SIZE))
+        {
+            * stat = SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION;
             break;
         }
         eraseBytes(i, end);
