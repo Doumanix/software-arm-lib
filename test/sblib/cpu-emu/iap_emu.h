@@ -12,6 +12,7 @@
 #ifndef IAP_EMU_H_
 #define IAP_EMU_H_
 
+#include <stdbool.h>
 #include <stdint.h> // uintptr_t
 
 #ifdef __cplusplus
@@ -38,6 +39,21 @@ extern unsigned int iap_fail_countdown; //!< 0: no error, n: the n-th following 
 extern bool iap_fail_all; //!< true: every erase and RAM to flash call fails
 void IAP_Init_Flash(unsigned char value);
 void IAP_Call (uintptr_t * cmd, uintptr_t * stat);
+
+// Initial value of the strict programming mode, IAP_Init_Flash() restores it
+#ifndef IAP_EMU_STRICT_DEFAULT
+#define IAP_EMU_STRICT_DEFAULT  false
+#endif
+
+/**
+ * Switch the programming behaviour of IAP_COPY_RAM2FLASH.
+ * Off (default): the RAM content replaces the flash content (memcpy).
+ * On: like real flash, each byte is combined with AND (FLASH[i] &= ram[i]), bits only change from 1 to 0.
+ */
+void IAP_Emu_SetStrictProgram(bool strict);
+
+/** Number of bytes that were programmed although they were not erased (not 0xFF) since IAP_Init_Flash(). */
+unsigned int IAP_Emu_GetProgramOnDirty(void);
 
 
 // Size of a flash sector: 4k

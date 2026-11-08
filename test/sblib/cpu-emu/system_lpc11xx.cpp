@@ -72,9 +72,47 @@ typedef enum
 
 int iap_calls [6] = {0, 0, 0, 0, 0, 0};
 
+static bool strictProgram = IAP_EMU_STRICT_DEFAULT;
+static unsigned int programOnDirty = 0;
+
 void IAP_Init_Flash(unsigned char value)
 {
     memset(FLASH, value, FLASH_SIZE);
+    strictProgram = IAP_EMU_STRICT_DEFAULT;
+    programOnDirty = 0;
+}
+
+void IAP_Emu_SetStrictProgram(bool strict)
+{
+    strictProgram = strict;
+}
+
+unsigned int IAP_Emu_GetProgramOnDirty(void)
+{
+    return programOnDirty;
+}
+
+// Program size bytes. Real flash can only clear bits (1 -> 0), only an erase sets them again.
+// A byte that is not erased (not 0xFF) cannot be programmed reliably, so it is counted.
+static void programBytes(uint8_t * rom, const uint8_t * ram, unsigned int size)
+{
+    unsigned int i;
+
+    for (i = 0; i < size; i++)
+    {
+        if (rom [i] != 0xFF)
+        {
+            programOnDirty++;
+        }
+        if (strictProgram)
+        {
+            rom [i] &= ram [i];
+        }
+        else
+        {
+            rom [i] = ram [i];
+        }
+    }
 }
 
 unsigned int iap_program_log[IAP_PROGRAM_LOG_SIZE];
@@ -157,7 +195,7 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
         rom = (uint8_t *) (* (cmd + 1));
         ram = (uint8_t *) (* (cmd + 2));
         i   = * (cmd + 3);
-        memcpy (rom, ram, i);
+        programBytes (rom, ram, i);
         if (iap_program_log_count < IAP_PROGRAM_LOG_SIZE)
         {
             iap_program_log[iap_program_log_count++] = static_cast<unsigned int>(rom - FLASH);
