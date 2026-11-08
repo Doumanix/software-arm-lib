@@ -64,6 +64,7 @@ public:
     {
         None,      //!< @ref begin() was not called yet or failed on the configuration
         Directory, //!< a valid directory was found
+        Migrated,  //!< the legacy format was found and taken over
         Empty      //!< neither a directory nor the legacy format, all logical pages read 0
     };
 
@@ -85,11 +86,13 @@ public:
                     uint8_t* pageBuffer);
 
     /**
-     * @brief Start automaton: scan the region for the current directory, else start empty.
+     * @brief Start automaton: scan the region for the current directory, else take over the legacy format,
+     *        else start empty.
      * @param legacyCopySize size of one copy in the legacy format (UserEeprom::flashSize(): 256, 1024 or 4096),
      *                       0 if there is no legacy format. The copies lie in the first FLASH_SECTOR_SIZE bytes
-     *                       of the region. The size is checked only, the legacy format is not taken over yet.
-     * @return true if the store is ready, false on an invalid configuration (@ref State::Fail)
+     *                       of the region.
+     * @return true if the store is ready, false on an invalid configuration or a failed migration (@ref State::Fail)
+     * @note A migration programs the flash synchronously (at most one erase and one program, with one retry).
      */
     bool begin(uint32_t legacyCopySize);
 
@@ -171,6 +174,7 @@ private:
     bool programDirectory(uint8_t unit, uint32_t newSeq, uint8_t page, uint8_t pageUnit);
     bool change(uint32_t offset, const uint8_t* src, uint8_t value, uint32_t count);
     bool loadPage(uint8_t page);
+    bool migrate(uint32_t legacyCopySize);
     void retryData();
     void retryDir();
     void stepEraseData();

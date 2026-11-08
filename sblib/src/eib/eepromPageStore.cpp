@@ -148,8 +148,77 @@ bool EepromPageStore::begin(const uint32_t legacyCopySize)
         return true;
     }
 
+    if (legacyCopySize != 0 && migrate(legacyCopySize))
+    {
+        start = StartKind::Migrated;
+        return currentState != State::Fail;
+    }
+
     // no flash access: every logical page reads 0 until its first commit
     start = StartKind::Empty;
+    return true;
+}
+
+bool EepromPageStore::migrate(const uint32_t legacyCopySize)
+{
+    // The valid legacy copy is the last one whose last byte is not 0xFF, like UserEeprom::findValidPage()
+    const uint32_t unitsPerCopy = legacyCopySize / unitSize;
+    uint32_t copy = FLASH_SECTOR_SIZE / legacyCopySize;
+    while (copy > 0 && region[(copy - 1) * legacyCopySize + size - 1] == 0xFF)
+    {
+        copy--;
+    }
+    if (copy == 0)
+    {
+        return false;
+    }
+    copy--;
+
+    // D(1) maps the logical pages to the units of that copy, the data stay where they are
+    const uint32_t firstUnit = copy * unitsPerCopy;
+    for (uint8_t page = 0; page < pageCount; page++)
+    {
+        map[page] = static_cast<uint8_t>(firstUnit + page);
+    }
+
+    // D(1) goes to an erased unit outside of the units of the copy that hold data (MASK0701: 0-11 of 0-15),
+    // else a unit of an outdated copy is erased first.
+    // Until D(1) is programmed, the next start finds the legacy format again: the copy is not touched,
+    // and a unit below it cannot hide it.
+    memset(buffer, 0xFF, unitSize); // keeps every legacy marker byte behind the directory erased
+    uint8_t tried = NoUnit;
+    for (uint8_t attempt = 0; attempt < 2; attempt++)
+    {
+        uint8_t target = NoUnit;
+        for (uint8_t unit = 0; unit < unitCount && target == NoUnit; unit++)
+        {
+            if (unit != tried && (unit < firstUnit || unit >= firstUnit + pageCount) && isBlank(unit))
+            {
+                target = unit;
+            }
+        }
+        bool ok = true;
+        if (target == NoUnit)
+        {
+            for (uint8_t unit = 0; unit < unitCount && target == NoUnit; unit++)
+            {
+                if (unit != tried && (unit < firstUnit || unit >= firstUnit + pageCount))
+                {
+                    target = unit;
+                }
+            }
+            ok = eraseUnit(target);
+        }
+        if (ok && programDirectory(target, 1, NoUnit, NoUnit))
+        {
+            dirUnit = target;
+            seq = 1;
+            lastUsed = target;
+            return true;
+        }
+        tried = target;
+    }
+    currentState = State::Fail; // the map stays, the legacy content can still be read
     return true;
 }
 

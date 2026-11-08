@@ -15,6 +15,10 @@
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
 #include <sblib/eib/eepromPageStore.h>
+#include <sblib/eib/userEepromBCU1.h>
+#include <sblib/eib/userEepromBCU2.h>
+#include <sblib/eib/userEepromMASK0701.h>
+#include <sblib/eib/userEepromSYSTEMB.h>
 #include <sblib/internal/iap.h>
 #include <sblib/platform.h>
 
@@ -716,5 +720,154 @@ TEST_CASE("EepromPageStore: part without page erase (CMD 59)", "[EEPROM][PageSto
         store = restart(config);
         REQUIRE(readAll(*store, config.size) == content);
     }
+    finish();
+}
+
+namespace
+{
+    // Legacy image as UserEeprom::writeUserEeprom() writes it: writes copies, the last one is valid
+    template<class Eeprom>
+    Content writeLegacy(const unsigned int copies, const uint32_t seed)
+    {
+        Eeprom legacy;
+        const uint32_t size = legacy.size();
+        for (unsigned int copy = 0; copy < copies; copy++)
+        {
+            const Content content = pattern(seed + copy, size);
+            memcpy(legacy.userEepromData, content.data(), size);
+            legacy.modified(true);
+            legacy.writeUserEeprom();
+        }
+        REQUIRE(legacy.userEepromData[size - 1] == 0); // the legacy marker byte is content
+        return Content(legacy.userEepromData, legacy.userEepromData + size);
+    }
+
+    struct MigrationCase
+    {
+        const char* name;
+        const Config* config;
+        unsigned int validCopy; //!< copy that the legacy format reads
+        uint8_t dirUnit;        //!< unit of D(1)
+        int erases;             //!< page erases of the migration
+        Content (*legacy)(unsigned int copies, uint32_t seed);
+    };
+
+    const MigrationCase migrationCases[] = {
+            {"BCU1 copy 0", &Bcu1, 0, 1, 0, writeLegacy<UserEepromBCU1>},
+            {"BCU1 copy 3", &Bcu1, 3, 4, 0, writeLegacy<UserEepromBCU1>},
+            {"BCU1 copy 15 (last)", &Bcu1, 15, 0, 1, writeLegacy<UserEepromBCU1>},
+            {"BCU2 copy 0", &Bcu2, 0, 4, 0, writeLegacy<UserEepromBCU2>},
+            {"BCU2 copy 1", &Bcu2, 1, 8, 0, writeLegacy<UserEepromBCU2>},
+            {"BCU2 copy 3 (last)", &Bcu2, 3, 0, 1, writeLegacy<UserEepromBCU2>},
+            {"MASK0701 copy 0", &Mask0701, 0, 12, 0, writeLegacy<UserEepromMASK0701>},
+            {"SYSTEMB copy 0", &Mask0701, 0, 12, 0, writeLegacy<UserEepromSYSTEMB>},
+    };
+
+    // Content after the migration: the same, also after a restart; commits work afterwards
+    void checkAfterMigration(std::unique_ptr<EepromPageStore>& store, const Config& config, const Content& legacy)
+    {
+        REQUIRE(readAll(*store, config.size) == legacy);
+        store = restart(config);
+        REQUIRE(store->startKind() == EepromPageStore::StartKind::Directory);
+        REQUIRE(readAll(*store, config.size) == legacy);
+
+        Content changed = legacy;
+        changed[1] ^= 0xFF;
+        REQUIRE(store->write(1, changed.data() + 1, 1));
+        REQUIRE(store->flush());
+        store = restart(config);
+        REQUIRE(readAll(*store, config.size) == changed);
+        REQUIRE(store->readByte(config.size - 1) == 0); // the new format does not touch the last byte
+    }
+} // namespace
+
+TEST_CASE("EepromPageStore: migration of the legacy format", "[EEPROM][PageStore][Migration]")
+{
+    for (const auto& test: migrationCases)
+    {
+        INFO(test.name);
+        const Config& config = *test.config;
+        initFlash();
+        const Content legacy = test.legacy(test.validCopy + 1, 11);
+        const int erases = iap_calls[I_ERASE_PAGE] + iap_calls[I_ERASE];
+        const int programs = iap_calls[I_RAM2FLASH];
+
+        auto store = makeStore(config);
+        REQUIRE(store->begin(config.legacyCopySize));
+        REQUIRE(store->startKind() == EepromPageStore::StartKind::Migrated);
+        REQUIRE(store->sequence() == 1);
+        REQUIRE(store->directoryUnit() == test.dirUnit);
+        REQUIRE(iap_calls[I_ERASE_PAGE] + iap_calls[I_ERASE] == erases + test.erases);
+        REQUIRE(iap_calls[I_RAM2FLASH] == programs + 1);
+        const uint32_t unitsPerCopy = config.legacyCopySize / config.unitSize;
+        for (uint8_t page = 0; page < store->logicalPages(); page++)
+        {
+            REQUIRE(store->unitOfPage(page) == test.validCopy * unitsPerCopy + page);
+        }
+        checkAfterMigration(store, config, legacy);
+        CHECK(IAP_Emu_GetProgramOnDirty() == 0);
+    }
+    finish();
+}
+
+TEST_CASE("EepromPageStore: power cut in every step of the migration", "[EEPROM][PageStore][Migration][PowerCut]")
+{
+    const IAP_Emu_CutMode modes[] = {IAP_EMU_CUT_DROP, IAP_EMU_CUT_HALF, IAP_EMU_CUT_PATTERN};
+    unsigned int cases = 0;
+
+    for (const auto& test: migrationCases)
+    {
+        const Config& config = *test.config;
+        const unsigned int steps = static_cast<unsigned int>(test.erases) + 1;
+        for (unsigned int step = 1; step <= steps; step++)
+        {
+            for (const auto mode: modes)
+            {
+                // BCU1: every unit above the valid copy holds the marker byte of a newer copy. A cut that leaves
+                // a pattern there would make that copy valid; real flash keeps bytes programmed with 0xFF erased.
+                if (config.legacyCopySize == FLASH_PAGE_SIZE && test.erases == 0 && mode == IAP_EMU_CUT_PATTERN)
+                {
+                    continue;
+                }
+                INFO(test.name << " step " << step << " mode " << mode);
+                initFlash();
+                const Content legacy = test.legacy(test.validCopy + 1, 21);
+
+                IAP_Emu_PowerCutAfter(step, mode);
+                auto store = makeStore(config);
+                store->begin(config.legacyCopySize);
+                REQUIRE(IAP_Emu_PowerCutOccurred());
+
+                store = restart(config);
+                const bool again = store->startKind() == EepromPageStore::StartKind::Migrated;
+                const bool done = store->startKind() == EepromPageStore::StartKind::Directory;
+                REQUIRE((again || done));
+                checkAfterMigration(store, config, legacy);
+                REQUIRE(IAP_Emu_GetProgramOnDirty() == 0);
+                cases++;
+            }
+        }
+    }
+    printf("EepromPageStore migration cuts: %u cases\n", cases);
+    finish();
+}
+
+TEST_CASE("EepromPageStore: failed migration", "[EEPROM][PageStore][Migration]")
+{
+    const Config& config = Bcu2;
+    initFlash();
+    const Content legacy = writeLegacy<UserEepromBCU2>(4, 31); // copy 3, the migration has to erase
+
+    IAP_Emu_SetPageEraseSupported(false);
+    auto store = makeStore(config);
+    REQUIRE_FALSE(store->begin(config.legacyCopySize));
+    REQUIRE(store->isFailed());
+    REQUIRE(store->startKind() == EepromPageStore::StartKind::Migrated);
+    REQUIRE(readAll(*store, config.size) == legacy); // still readable
+
+    IAP_Emu_SetPageEraseSupported(true);
+    store = restart(config);
+    REQUIRE(store->startKind() == EepromPageStore::StartKind::Migrated);
+    checkAfterMigration(store, config, legacy);
     finish();
 }
