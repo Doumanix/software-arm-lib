@@ -8,6 +8,7 @@
  */
 
 #include "sblib/eib/eepromPageStore.h"
+#include "sblib/internal/iap.h"
 #include "sblib/platform.h"
 #include <cstring>
 
@@ -16,6 +17,18 @@ namespace
 {
     constexpr uint32_t InvalidSeq = 0xFFFFFFFF;
     constexpr uint8_t ZeroByte = 0; // read by logical pages that were never written
+
+    void putUInt16(uint8_t* p, const uint16_t value)
+    {
+        p[0] = static_cast<uint8_t>(value);
+        p[1] = static_cast<uint8_t>(value >> 8);
+    }
+
+    void putUInt32(uint8_t* p, const uint32_t value)
+    {
+        putUInt16(p, static_cast<uint16_t>(value));
+        putUInt16(p + 2, static_cast<uint16_t>(value >> 16));
+    }
 
     uint16_t getUInt16(const uint8_t* p)
     {
@@ -41,8 +54,13 @@ EepromPageStore::EepromPageStore(uint8_t* regionStart, const uint8_t unitCount, 
     dirUnit(NoUnit),
     map(),
     bufPage(NoUnit),
+    lastUsed(NoUnit),
+    dataUnit(NoUnit),
+    newDirUnit(NoUnit),
     currentState(State::Idle),
-    start(StartKind::None)
+    start(StartKind::None),
+    redirty(false),
+    retried(false)
 {
 }
 
@@ -76,6 +94,8 @@ bool EepromPageStore::begin(const uint32_t legacyCopySize)
     dirUnit = NoUnit;
     memset(map, NoUnit, sizeof(map));
     bufPage = NoUnit;
+    redirty = false;
+    retried = false;
 
     pageCount = 0;
     if (unitSize == FLASH_PAGE_SIZE || unitSize == FLASH_SECTOR_SIZE)
@@ -103,6 +123,9 @@ bool EepromPageStore::begin(const uint32_t legacyCopySize)
         return false;
     }
 
+    // the search for a free unit starts behind lastUsed, so the first commit takes unit 0
+    lastUsed = static_cast<uint8_t>(unitCount - 1);
+
     uint8_t best = NoUnit;
     uint32_t bestSeq = 0;
     for (uint8_t unit = 0; unit < unitCount; unit++)
@@ -120,11 +143,12 @@ bool EepromPageStore::begin(const uint32_t legacyCopySize)
         dirUnit = best;
         seq = bestSeq;
         memcpy(map, unitAddress(best) + DirHeaderSize, pageCount);
+        lastUsed = best;
         start = StartKind::Directory;
         return true;
     }
 
-    // no flash access: every logical page reads 0
+    // no flash access: every logical page reads 0 until its first commit
     start = StartKind::Empty;
     return true;
 }
@@ -197,6 +221,147 @@ const uint8_t* EepromPageStore::bytePointer(const uint32_t offset) const
     return address + inPage;
 }
 
+bool EepromPageStore::write(const uint32_t offset, const uint8_t* src, const uint32_t count)
+{
+    return change(offset, src, 0, count);
+}
+
+bool EepromPageStore::fill(const uint32_t offset, const uint8_t value, const uint32_t count)
+{
+    return change(offset, nullptr, value, count);
+}
+
+bool EepromPageStore::change(const uint32_t offset, const uint8_t* src, const uint8_t value, const uint32_t count)
+{
+    if (currentState == State::Fail || count > size || offset > size - count)
+    {
+        return false;
+    }
+
+    uint32_t pos = offset;
+    uint32_t done = 0;
+    while (done < count)
+    {
+        const uint8_t page = static_cast<uint8_t>(pos / unitSize);
+        const uint32_t inPage = pos % unitSize;
+        uint32_t chunk = unitSize - inPage;
+        if (chunk > count - done)
+        {
+            chunk = count - done;
+        }
+
+        if (!loadPage(page))
+        {
+            return false;
+        }
+        if (src == nullptr)
+        {
+            memset(buffer + inPage, value, chunk);
+        }
+        else
+        {
+            memcpy(buffer + inPage, src + done, chunk);
+        }
+
+        if (currentState == State::Idle)
+        {
+            currentState = State::Dirty;
+        }
+        else if (isBusy())
+        {
+            redirty = true; // the running commit may have taken the old content, commit again
+        }
+        pos += chunk;
+        done += chunk;
+    }
+    return true;
+}
+
+bool EepromPageStore::loadPage(const uint8_t page)
+{
+    if (page == bufPage)
+    {
+        return true;
+    }
+    if (currentState != State::Idle && !flush())
+    {
+        return false;
+    }
+
+    const uint8_t* address = pageAddress(page);
+    if (address == nullptr)
+    {
+        memset(buffer, 0, unitSize);
+    }
+    else
+    {
+        memcpy(buffer, address, unitSize);
+    }
+    bufPage = page;
+    return true;
+}
+
+bool EepromPageStore::startCommit()
+{
+    if (currentState == State::Fail)
+    {
+        return false;
+    }
+    if (currentState != State::Dirty)
+    {
+        return true;
+    }
+
+    redirty = false;
+    retried = false;
+    dataUnit = nextFreeUnit(lastUsed, NoUnit);
+    if (dataUnit == NoUnit)
+    {
+        currentState = State::Fail;
+        return false;
+    }
+    currentState = State::EraseData;
+    return true;
+}
+
+void EepromPageStore::loop()
+{
+    switch (currentState)
+    {
+        case State::EraseData:
+            stepEraseData();
+            break;
+        case State::ProgData:
+            stepProgData();
+            break;
+        case State::EraseDir:
+            stepEraseDir();
+            break;
+        case State::ProgDir:
+            stepProgDir();
+            break;
+        default:
+            break;
+    }
+}
+
+bool EepromPageStore::flush()
+{
+    while (currentState != State::Idle)
+    {
+        if (currentState == State::Fail)
+        {
+            return false;
+        }
+        if (currentState == State::Dirty)
+        {
+            startCommit();
+        }
+        loop();
+    }
+    return true;
+}
+
 uint8_t EepromPageStore::unitOfPage(const uint8_t page) const
 {
     if (page >= pageCount)
@@ -206,9 +371,159 @@ uint8_t EepromPageStore::unitOfPage(const uint8_t page) const
     return map[page];
 }
 
+void EepromPageStore::stepEraseData()
+{
+    if (eraseUnit(dataUnit))
+    {
+        currentState = State::ProgData;
+    }
+    else
+    {
+        retryData();
+    }
+}
+
+void EepromPageStore::stepProgData()
+{
+    if (programUnit(dataUnit, buffer))
+    {
+        retried = false;
+        newDirUnit = nextFreeUnit(dataUnit, dataUnit);
+        if (newDirUnit == NoUnit)
+        {
+            currentState = State::Fail;
+        }
+        else
+        {
+            currentState = State::EraseDir;
+        }
+    }
+    else
+    {
+        retryData();
+    }
+}
+
+void EepromPageStore::stepEraseDir()
+{
+    if (eraseUnit(newDirUnit))
+    {
+        currentState = State::ProgDir;
+    }
+    else
+    {
+        retryDir();
+    }
+}
+
+void EepromPageStore::stepProgDir()
+{
+    const uint32_t newSeq = seq + 1;
+    if (newSeq == InvalidSeq)
+    {
+        currentState = State::Fail;
+        return;
+    }
+    if (!programDirectory(newDirUnit, newSeq, bufPage, dataUnit))
+    {
+        retryDir();
+        return;
+    }
+
+    // D(s+1) is valid now: the old unit of the page and the old directory are free from here on
+    seq = newSeq;
+    dirUnit = newDirUnit;
+    map[bufPage] = dataUnit;
+    lastUsed = newDirUnit;
+    currentState = State::Idle;
+    if (redirty)
+    {
+        currentState = State::Dirty;
+    }
+    redirty = false;
+}
+
+void EepromPageStore::retryData()
+{
+    // F is free with respect to D(s), so a cut or a failed step leaves the old content valid
+    if (retried)
+    {
+        currentState = State::Fail;
+        return;
+    }
+    retried = true;
+    dataUnit = nextFreeUnit(dataUnit, dataUnit);
+    if (dataUnit == NoUnit)
+    {
+        currentState = State::Fail;
+    }
+    else
+    {
+        currentState = State::EraseData;
+    }
+}
+
+void EepromPageStore::retryDir()
+{
+    if (retried)
+    {
+        currentState = State::Fail;
+        return;
+    }
+    retried = true;
+    newDirUnit = nextFreeUnit(newDirUnit, dataUnit);
+    if (newDirUnit == NoUnit)
+    {
+        currentState = State::Fail;
+    }
+    else
+    {
+        currentState = State::EraseDir;
+    }
+}
+
 uint8_t* EepromPageStore::unitAddress(const uint8_t unit) const
 {
     return region + unit * unitSize;
+}
+
+bool EepromPageStore::isMapped(const uint8_t unit) const
+{
+    for (uint8_t page = 0; page < pageCount; page++)
+    {
+        if (map[page] == unit)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool EepromPageStore::isBlank(const uint8_t unit) const
+{
+    const uint8_t* p = unitAddress(unit);
+    for (uint32_t i = 0; i < unitSize; i++)
+    {
+        if (p[i] != 0xFF)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+uint8_t EepromPageStore::nextFreeUnit(const uint8_t after, const uint8_t exclude) const
+{
+    // Free is every unit that is neither the current directory nor mapped by it (ring order behind after)
+    for (uint32_t i = 1; i < unitCount; i++)
+    {
+        const uint8_t unit = static_cast<uint8_t>((after + i) % unitCount);
+        if (unit != dirUnit && unit != exclude && !isMapped(unit))
+        {
+            return unit;
+        }
+    }
+    return NoUnit;
 }
 
 const uint8_t* EepromPageStore::pageAddress(const uint8_t page) const
@@ -257,4 +572,62 @@ bool EepromPageStore::parseDirectory(const uint8_t unit, uint32_t& unitSeq) cons
         }
     }
     return true;
+}
+
+uint32_t EepromPageStore::buildDirectory(uint8_t* image, const uint32_t newSeq, const uint8_t page,
+                                         const uint8_t unit) const
+{
+    putUInt32(image, Magic);
+    image[4] = Version;
+    image[5] = pageCount;
+    putUInt16(image + 6, 0xFFFF);
+    putUInt32(image + 8, newSeq);
+    memcpy(image + DirHeaderSize, map, pageCount);
+    if (page < pageCount)
+    {
+        image[DirHeaderSize + page] = unit;
+    }
+    const uint32_t crcOffset = DirHeaderSize + pageCount;
+    putUInt16(image + crcOffset, crc16(image, crcOffset));
+    return crcOffset + 2;
+}
+
+bool EepromPageStore::eraseUnit(const uint8_t unit)
+{
+    uint8_t* address = unitAddress(unit);
+    IAP_Status status;
+
+    if (unitSize == FLASH_PAGE_SIZE)
+    {
+        status = iapErasePage(iapPageOfAddress(address));
+    }
+    else
+    {
+        status = iapEraseSector(iapSectorOfAddress(address));
+    }
+    // a unit that is not blank afterwards must not be programmed
+    return status == IAP_SUCCESS && isBlank(unit);
+}
+
+bool EepromPageStore::programUnit(const uint8_t unit, const uint8_t* source)
+{
+    uint8_t* address = unitAddress(unit);
+    return iapProgram(address, source, unitSize) == IAP_SUCCESS && memcmp(address, source, unitSize) == 0;
+}
+
+bool EepromPageStore::programDirectory(const uint8_t unit, const uint32_t newSeq, const uint8_t page,
+                                       const uint8_t pageUnit)
+{
+    // The directory is programmed from the RAM page: its start is replaced by the directory for this one
+    // step and restored afterwards, so no second RAM page is needed. The rest of the unit keeps a copy of the
+    // page content without any meaning.
+    uint8_t image[MaxDirSize];
+    uint8_t saved[MaxDirSize];
+    const uint32_t length = buildDirectory(image, newSeq, page, pageUnit);
+
+    memcpy(saved, buffer, length);
+    memcpy(buffer, image, length);
+    const bool ok = programUnit(unit, buffer);
+    memcpy(buffer, saved, length);
+    return ok;
 }

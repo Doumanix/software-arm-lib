@@ -172,6 +172,9 @@ TEST_CASE("EepromPageStore: configuration", "[EEPROM][PageStore]")
         REQUIRE_FALSE(makeStore(Bcu2)->begin(256));
         REQUIRE_FALSE(makeStore(Bcu2)->begin(768));
         REQUIRE_FALSE(makeStore(Bcu2)->begin(1000));
+        // a write after a failed begin
+        uint8_t value = 1;
+        REQUIRE_FALSE(tooSmall.write(0, &value, 1));
     }
     finish();
 }
@@ -199,6 +202,7 @@ TEST_CASE("EepromPageStore: scan of the directories", "[EEPROM][PageStore]")
         uint8_t byte = 0xAA;
         REQUIRE_FALSE(store->read(1020, &byte, 5));
         REQUIRE(byte == 0xAA);
+        REQUIRE_FALSE(store->isDirty());
         REQUIRE(writeCalls() == calls);
     }
 
@@ -289,6 +293,428 @@ TEST_CASE("EepromPageStore: scan of the directories", "[EEPROM][PageStore]")
             REQUIRE(store->directoryUnit() == 12);
             REQUIRE(store->readByte(0) == data9[0]);
         }
+    }
+    finish();
+}
+
+namespace
+{
+    // Power on (again) and start a new store object on the same flash
+    std::unique_ptr<EepromPageStore> restart(const Config& config)
+    {
+        IAP_Emu_PowerOn();
+        auto store = makeStore(config);
+        REQUIRE(store->begin(config.legacyCopySize));
+        return store;
+    }
+
+    bool samePage(const Content& a, const Content& b, const uint32_t page, const uint32_t unitSize)
+    {
+        const uint32_t from = page * unitSize;
+        uint32_t to = from + unitSize;
+        if (to > a.size())
+        {
+            to = static_cast<uint32_t>(a.size());
+        }
+        return memcmp(a.data() + from, b.data() + from, to - from) == 0;
+    }
+
+    // Write the bytes of one logical page of content into the store
+    void writePage(EepromPageStore& store, const Content& content, const uint32_t page, const uint32_t unitSize)
+    {
+        const uint32_t from = page * unitSize;
+        uint32_t length = unitSize;
+        if (from + length > content.size())
+        {
+            length = static_cast<uint32_t>(content.size()) - from;
+        }
+        REQUIRE(store.write(from, content.data() + from, length));
+    }
+
+    // Highest erase count of the flash pages of the region
+    unsigned int maxEraseCount(const Config& config)
+    {
+        const unsigned int first = iapPageOfAddress(config.region);
+        const unsigned int pages = config.units * config.unitSize / FLASH_PAGE_SIZE;
+        unsigned int max = 0;
+        for (unsigned int page = first; page < first + pages; page++)
+        {
+            if (IAP_Emu_GetEraseCount(page) > max)
+            {
+                max = IAP_Emu_GetEraseCount(page);
+            }
+        }
+        return max;
+    }
+} // namespace
+
+TEST_CASE("EepromPageStore: write, read and commit", "[EEPROM][PageStore]")
+{
+    const Config& config = Bcu2;
+    initFlash();
+    auto store = makeStore(config);
+    REQUIRE(store->begin(config.legacyCopySize));
+
+    SECTION("write over a page border, commit and restart")
+    {
+        const Content data = pattern(1, 10);
+        REQUIRE(store->write(250, data.data(), 10));
+        REQUIRE(store->isDirty());
+        REQUIRE(store->sequence() == 1); // page 0 was committed when page 1 was loaded
+        Content read(10);
+        REQUIRE(store->read(250, read.data(), 10));
+        REQUIRE(read == data);
+        REQUIRE(store->flush());
+        REQUIRE_FALSE(store->isDirty());
+        REQUIRE(store->sequence() == 2);
+
+        store = restart(config);
+        REQUIRE(store->startKind() == EepromPageStore::StartKind::Directory);
+        REQUIRE(store->read(250, read.data(), 10));
+        REQUIRE(read == data);
+        REQUIRE(store->readByte(249) == 0);
+        REQUIRE(store->readByte(260) == 0);
+    }
+
+    SECTION("whole memory, fill and change of the page")
+    {
+        Content expected = pattern(2, config.size);
+        REQUIRE(store->write(0, expected.data(), config.size));
+        REQUIRE(store->fill(300, 0xA5, 600)); // pages 1..3
+        memset(expected.data() + 300, 0xA5, 600);
+        REQUIRE(readAll(*store, config.size) == expected);
+        REQUIRE(store->flush());
+        store = restart(config);
+        REQUIRE(readAll(*store, config.size) == expected);
+        REQUIRE_FALSE(store->write(1020, expected.data(), 5));
+        REQUIRE_FALSE(store->fill(1024, 0, 1));
+    }
+
+    SECTION("a write to another page commits the RAM page first")
+    {
+        uint8_t value = 0x11;
+        REQUIRE(store->write(10, &value, 1));
+        REQUIRE(store->state() == EepromPageStore::State::Dirty);
+        REQUIRE(store->sequence() == 0);
+        value = 0x22;
+        REQUIRE(store->write(700, &value, 1));
+        REQUIRE(store->sequence() == 1);
+        REQUIRE(store->unitOfPage(0) != EepromPageStore::NoUnit);
+        REQUIRE(store->unitOfPage(2) == EepromPageStore::NoUnit);
+        REQUIRE(store->readByte(10) == 0x11);
+        REQUIRE(store->bytePointer(10) == config.region + store->unitOfPage(0) * 256 + 10);
+        REQUIRE(store->bytePointer(700) == pageBuffer + 700 - 512);
+        REQUIRE(store->readByte(700) == 0x22);
+    }
+
+    SECTION("one IAP write per loop()")
+    {
+        uint8_t value = 0x33;
+        REQUIRE(store->write(5, &value, 1));
+        store->loop(); // nothing without startCommit()
+        REQUIRE(store->state() == EepromPageStore::State::Dirty);
+        REQUIRE(store->startCommit());
+        const EepromPageStore::State steps[] = {EepromPageStore::State::ProgData, EepromPageStore::State::EraseDir,
+                                                EepromPageStore::State::ProgDir, EepromPageStore::State::Idle};
+        for (const auto next: steps)
+        {
+            const unsigned int calls = writeCalls();
+            REQUIRE(store->isBusy());
+            store->loop();
+            REQUIRE(writeCalls() == calls + 1);
+            REQUIRE(store->state() == next);
+        }
+        REQUIRE(store->sequence() == 1);
+        REQUIRE(store->directoryUnit() == 1); // ring starts with unit 0 for the data
+        REQUIRE(store->unitOfPage(0) == 0);
+        const unsigned int calls = writeCalls();
+        store->loop();
+        REQUIRE(store->startCommit());
+        REQUIRE(store->flush());
+        REQUIRE(writeCalls() == calls);
+    }
+
+    SECTION("a write during the commit repeats it (redirty)")
+    {
+        for (unsigned int stepsBefore = 0; stepsBefore < 4; stepsBefore++)
+        {
+            initFlash();
+            store = makeStore(config);
+            REQUIRE(store->begin(0));
+            uint8_t value = 0x44;
+            REQUIRE(store->write(100, &value, 1));
+            REQUIRE(store->startCommit());
+            for (unsigned int i = 0; i < stepsBefore; i++)
+            {
+                store->loop();
+            }
+            value = 0x55;
+            REQUIRE(store->write(101, &value, 1));
+            REQUIRE(store->readByte(101) == 0x55); // the RAM page stays valid during the commit
+            while (store->isBusy())
+            {
+                store->loop();
+            }
+            REQUIRE(store->state() == EepromPageStore::State::Dirty);
+            REQUIRE(store->sequence() == 1);
+            REQUIRE(store->flush());
+            REQUIRE(store->sequence() == 2);
+            store = restart(config);
+            REQUIRE(store->readByte(100) == 0x44);
+            REQUIRE(store->readByte(101) == 0x55);
+            CHECK(IAP_Emu_GetProgramOnDirty() == 0);
+        }
+    }
+
+    SECTION("the old units of a page become free, the free units are used in a ring")
+    {
+        uint8_t value = 0;
+        for (unsigned int commit = 0; commit < 20; commit++)
+        {
+            value++;
+            REQUIRE(store->write(0, &value, 1));
+            REQUIRE(store->flush());
+            // two units per commit, ring over all 16 units (only page 0 is used)
+            REQUIRE(store->unitOfPage(0) == (2 * commit) % 16);
+            REQUIRE(store->directoryUnit() == (2 * commit + 1) % 16);
+        }
+        store = restart(config);
+        REQUIRE(store->readByte(0) == 20);
+        REQUIRE(store->sequence() == 20);
+    }
+    finish();
+}
+
+namespace
+{
+    // Fill all logical pages, then rotate the ring by some more commits
+    Content prepareHistory(EepromPageStore& store, const Config& config, const int history, const uint32_t seed)
+    {
+        const uint32_t pages = (config.size + config.unitSize - 1) / config.unitSize;
+        Content content(config.size, 0);
+        if (history < 0)
+        {
+            return content; // the first commit on an empty flash
+        }
+        content = pattern(seed, config.size);
+        REQUIRE(store.write(0, content.data(), config.size));
+        REQUIRE(store.flush());
+        for (int i = 0; i < history; i++)
+        {
+            const uint32_t page = static_cast<uint32_t>(i) % pages;
+            const Content next = pattern(seed + 100 + i, config.size);
+            const uint32_t from = page * config.unitSize;
+            uint32_t length = config.unitSize;
+            if (from + length > config.size)
+            {
+                length = config.size - from;
+            }
+            memcpy(content.data() + from, next.data() + from, length);
+            REQUIRE(store.write(from, content.data() + from, length));
+            REQUIRE(store.flush());
+        }
+        return content;
+    }
+
+    // Cut the power in every IAP step of a commit, with every cut mode, and check each logical page afterwards
+    void cutMatrix(const Config& config, const int maxHistory)
+    {
+        const uint32_t pages = (config.size + config.unitSize - 1) / config.unitSize;
+        const IAP_Emu_CutMode modes[] = {IAP_EMU_CUT_DROP, IAP_EMU_CUT_HALF, IAP_EMU_CUT_PATTERN};
+        const uint32_t targets[] = {0, pages - 1};
+        unsigned int cases = 0;
+        unsigned int oldContent = 0;
+        unsigned int newContent = 0;
+
+        for (int history = -1; history <= maxHistory; history++)
+        {
+            for (const uint32_t target: targets)
+            {
+                for (unsigned int step = 1; step <= 4; step++)
+                {
+                    for (const auto mode: modes)
+                    {
+                        initFlash();
+                        auto store = makeStore(config);
+                        REQUIRE(store->begin(config.legacyCopySize));
+                        const Content before = prepareHistory(*store, config, history, 7 + step);
+                        Content after = before;
+                        const Content change = pattern(500 + history + step, config.size);
+                        const uint32_t from = target * config.unitSize;
+                        uint32_t length = config.unitSize;
+                        if (from + length > config.size)
+                        {
+                            length = config.size - from;
+                        }
+                        memcpy(after.data() + from, change.data() + from, length);
+                        writePage(*store, after, target, config.unitSize);
+
+                        IAP_Emu_PowerCutAfter(step, mode);
+                        store->flush();
+                        REQUIRE(IAP_Emu_PowerCutOccurred());
+
+                        store = restart(config);
+                        const Content now = readAll(*store, config.size);
+                        for (uint32_t page = 0; page < pages; page++)
+                        {
+                            INFO("history " << history << " target " << target << " step " << step << " mode " << mode
+                                            << " page " << page);
+                            if (page == target)
+                            {
+                                const bool isOld = samePage(now, before, page, config.unitSize);
+                                const bool isNew = samePage(now, after, page, config.unitSize);
+                                REQUIRE((isOld || isNew));
+                                oldContent += isOld && !isNew;
+                                newContent += isNew && !isOld;
+                            }
+                            else
+                            {
+                                REQUIRE(samePage(now, before, page, config.unitSize));
+                            }
+                        }
+
+                        // further commits work, also across a restart
+                        Content further = now;
+                        const Content next = pattern(900 + step, config.size);
+                        uint32_t firstLength = config.unitSize;
+                        if (firstLength > config.size)
+                        {
+                            firstLength = config.size;
+                        }
+                        memcpy(further.data(), next.data(), firstLength);
+                        memcpy(further.data() + config.size - 1, next.data() + config.size - 1, 1);
+                        REQUIRE(store->write(0, further.data(), firstLength));
+                        REQUIRE(store->write(config.size - 1, further.data() + config.size - 1, 1));
+                        REQUIRE(store->flush());
+                        REQUIRE(readAll(*store, config.size) == further);
+                        store = restart(config);
+                        REQUIRE(readAll(*store, config.size) == further);
+                        REQUIRE(IAP_Emu_GetProgramOnDirty() == 0);
+                        cases++;
+                    }
+                }
+            }
+        }
+        printf("EepromPageStore cut matrix N=%u E=%u size=%u: %u cases, old %u, new %u\n", config.units,
+               config.unitSize, config.size, cases, oldContent, newContent);
+    }
+} // namespace
+
+TEST_CASE("EepromPageStore: power cut in every step of a commit", "[EEPROM][PageStore][PowerCut]")
+{
+    SECTION("BCU2, 1024 bytes")
+    {
+        cutMatrix(Bcu2, 13);
+    }
+    SECTION("MASK0701/SYSTEMB, 3072 bytes")
+    {
+        cutMatrix(Mask0701, 5);
+    }
+    SECTION("sector erase, E = 4096")
+    {
+        cutMatrix(Sector4k, 3);
+    }
+    finish();
+}
+
+TEST_CASE("EepromPageStore: wear over 1000 commits of one page", "[EEPROM][PageStore][Wear]")
+{
+    const Config* configs[] = {&Bcu2, &Mask0701};
+
+    for (const Config* config: configs)
+    {
+        initFlash();
+        auto store = makeStore(*config);
+        REQUIRE(store->begin(0));
+        const Content content = pattern(1, config->size);
+        REQUIRE(store->write(0, content.data(), config->size));
+        REQUIRE(store->flush());
+        IAP_Emu_ResetEraseCounts();
+
+        constexpr unsigned int commits = 1000;
+        for (unsigned int i = 0; i < commits; i++)
+        {
+            const uint8_t value = static_cast<uint8_t>(i);
+            REQUIRE(store->write(17, &value, 1));
+            REQUIRE(store->flush());
+        }
+        const uint32_t pages = (config->size + config->unitSize - 1) / config->unitSize;
+        // architecture P0-4, section 5: two erases per commit over the N - L units that are not static
+        const unsigned int bound = 2 * commits / (config->units - pages);
+        const unsigned int measured = maxEraseCount(*config);
+        printf("EepromPageStore wear N=%u L=%u: %u commits, max %u erases per unit, bound %u\n", config->units, pages,
+               commits, measured, bound);
+        REQUIRE(measured <= bound + bound / 20);
+        store = restart(*config);
+        REQUIRE(store->sequence() == commits + pages); // one commit per page for the start content
+        REQUIRE(store->readByte(17) == static_cast<uint8_t>(commits - 1));
+        REQUIRE(store->readByte(18) == content[18]);
+        CHECK(IAP_Emu_GetProgramOnDirty() == 0);
+    }
+    finish();
+}
+
+TEST_CASE("EepromPageStore: sector erase with E = 4096", "[EEPROM][PageStore]")
+{
+    const Config& config = Sector4k;
+    initFlash();
+    auto store = makeStore(config);
+    REQUIRE(store->begin(0));
+    REQUIRE(store->startKind() == EepromPageStore::StartKind::Empty);
+    REQUIRE(store->logicalPages() == 1);
+
+    const Content content = pattern(4, config.size);
+    const int sectorErases = iap_calls[I_ERASE];
+    const int pageErases = iap_calls[I_ERASE_PAGE];
+    REQUIRE(store->write(0, content.data(), config.size));
+    REQUIRE(store->flush());
+    REQUIRE(iap_calls[I_ERASE] == sectorErases + 2);
+    REQUIRE(iap_calls[I_ERASE_PAGE] == pageErases);
+    REQUIRE(IAP_Emu_GetEraseCount(iapPageOfAddress(config.region)) == 1);
+    REQUIRE(IAP_Emu_GetEraseCount(iapPageOfAddress(config.region) + 15) == 1);
+
+    store = restart(config);
+    REQUIRE(store->startKind() == EepromPageStore::StartKind::Directory);
+    REQUIRE(readAll(*store, config.size) == content);
+    finish();
+}
+
+TEST_CASE("EepromPageStore: part without page erase (CMD 59)", "[EEPROM][PageStore]")
+{
+    const Config& config = Bcu2;
+    initFlash();
+    auto store = makeStore(config);
+    REQUIRE(store->begin(0));
+    const Content content = pattern(5, config.size);
+
+    SECTION("first commit")
+    {
+        IAP_Emu_SetPageEraseSupported(false);
+        const int erases = iap_calls[I_ERASE_PAGE];
+        const int programs = iap_calls[I_RAM2FLASH];
+        REQUIRE(store->write(0, content.data(), 10));
+        REQUIRE_FALSE(store->flush());
+        REQUIRE(store->isFailed());
+        REQUIRE(iap_calls[I_ERASE_PAGE] == erases + 2); // one retry with the next free unit
+        REQUIRE(iap_calls[I_RAM2FLASH] == programs);
+        REQUIRE_FALSE(store->startCommit());
+        REQUIRE_FALSE(store->write(0, content.data(), 1));
+        store = restart(config);
+        REQUIRE(store->startKind() == EepromPageStore::StartKind::Empty);
+        REQUIRE(readAll(*store, config.size) == Content(config.size, 0));
+    }
+
+    SECTION("later commit keeps the old content")
+    {
+        REQUIRE(store->write(0, content.data(), config.size));
+        REQUIRE(store->flush());
+        IAP_Emu_SetPageEraseSupported(false);
+        const uint8_t value = 0;
+        REQUIRE(store->write(3, &value, 1));
+        REQUIRE_FALSE(store->flush());
+        REQUIRE_FALSE(store->write(700, &value, 1)); // a needed flush fails
+        store = restart(config);
+        REQUIRE(readAll(*store, config.size) == content);
     }
     finish();
 }

@@ -109,8 +109,36 @@ public:
      */
     [[nodiscard]] const uint8_t* bytePointer(uint32_t offset) const;
 
+    /**
+     * @brief Copy @p count bytes from @p src to the logical @p offset.
+     * @details A write to the logical page in the RAM page changes it, also while a commit runs (the commit is
+     *          repeated then). A write to another logical page first calls @ref flush() and then loads that page.
+     * @return false if the range is outside of the logical memory or a needed flush failed
+     */
+    bool write(uint32_t offset, const uint8_t* src, uint32_t count);
+
+    /** @brief Set @p count bytes at the logical @p offset to @p value, like @ref write(). */
+    bool fill(uint32_t offset, uint8_t value, uint32_t count);
+
+    /**
+     * @brief Start the commit of a changed RAM page. Nothing happens if the RAM page is unchanged or a commit runs.
+     * @return false in @ref State::Fail
+     */
+    bool startCommit();
+
+    /** @brief Execute the next flash step of a running commit, exactly one IAP erase or program. */
+    void loop();
+
+    /**
+     * @brief Commit the RAM page synchronously, until the store is idle.
+     * @return true if idle, false in @ref State::Fail
+     */
+    bool flush();
+
     [[nodiscard]] State state() const { return currentState; }
     [[nodiscard]] StartKind startKind() const { return start; }
+    [[nodiscard]] bool isDirty() const { return currentState != State::Idle || redirty; }
+    [[nodiscard]] bool isBusy() const { return currentState >= State::EraseData && currentState <= State::ProgDir; }
     [[nodiscard]] bool isFailed() const { return currentState == State::Fail; }
 
     /** @brief Sequence number of the current directory, the number of commits; 0 before the first commit. */
@@ -132,8 +160,23 @@ public:
 
 private:
     [[nodiscard]] uint8_t* unitAddress(uint8_t unit) const;
+    [[nodiscard]] bool isMapped(uint8_t unit) const;
+    [[nodiscard]] bool isBlank(uint8_t unit) const;
+    [[nodiscard]] uint8_t nextFreeUnit(uint8_t after, uint8_t exclude) const;
     [[nodiscard]] const uint8_t* pageAddress(uint8_t page) const;
     [[nodiscard]] bool parseDirectory(uint8_t unit, uint32_t& unitSeq) const;
+    uint32_t buildDirectory(uint8_t* image, uint32_t newSeq, uint8_t page, uint8_t unit) const;
+    bool eraseUnit(uint8_t unit);
+    bool programUnit(uint8_t unit, const uint8_t* source);
+    bool programDirectory(uint8_t unit, uint32_t newSeq, uint8_t page, uint8_t pageUnit);
+    bool change(uint32_t offset, const uint8_t* src, uint8_t value, uint32_t count);
+    bool loadPage(uint8_t page);
+    void retryData();
+    void retryDir();
+    void stepEraseData();
+    void stepProgData();
+    void stepEraseDir();
+    void stepProgDir();
 
     uint8_t* region;              //!< start of the flash region
     uint8_t* buffer;              //!< RAM page, E bytes
@@ -145,8 +188,13 @@ private:
     uint8_t dirUnit;              //!< unit of the current directory
     uint8_t map[MaxLogicalPages]; //!< RAM copy of the current directory map
     uint8_t bufPage;              //!< logical page in the RAM page, @ref NoUnit if none is loaded
+    uint8_t lastUsed;             //!< unit programmed last, the search for a free unit starts behind it
+    uint8_t dataUnit;             //!< F, unit of the running commit for the data
+    uint8_t newDirUnit;           //!< G, unit of the running commit for the directory
     State currentState;
     StartKind start;
+    bool redirty; //!< RAM page changed during the running commit
+    bool retried; //!< the current phase (data or directory) used its retry
 };
 
 #endif /* SBLIB_EIB_EEPROMPAGESTORE_H_ */
