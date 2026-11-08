@@ -27,10 +27,11 @@ enum IAP_Function
     I_BLANK_CHECK = 2,
     I_RAM2FLASH = 3,
     I_COMPARE = 4,
-    I_READ_UID = 5
+    I_READ_UID = 5,
+    I_ERASE_PAGE = 6
 };
 
-extern int iap_calls[6];
+extern int iap_calls[7];
 
 #define IAP_PROGRAM_LOG_SIZE 64
 extern unsigned int iap_program_log[IAP_PROGRAM_LOG_SIZE]; //!< flash offsets of the last RAM to flash copies, in order
@@ -54,6 +55,12 @@ void IAP_Emu_SetStrictProgram(bool strict);
 
 /** Number of bytes that were programmed although they were not erased (not 0xFF) since IAP_Init_Flash(). */
 unsigned int IAP_Emu_GetProgramOnDirty(void);
+
+/** How often the flash page (FLASH_PAGE_SIZE bytes) was erased by IAP_ERASE_PAGE or as part of IAP_ERASE. */
+unsigned int IAP_Emu_GetEraseCount(unsigned int page);
+
+/** Set all erase counters to 0. IAP_Init_Flash() does it, too. */
+void IAP_Emu_ResetEraseCounts(void);
 
 /** How the write operation that is hit by a power cut ends. */
 typedef enum

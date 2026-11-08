@@ -70,13 +70,14 @@ typedef enum
     BUSY
 } IAP_Status;
 
-int iap_calls [6] = {0, 0, 0, 0, 0, 0};
+int iap_calls [7] = {0, 0, 0, 0, 0, 0, 0};
 
 static bool strictProgram = IAP_EMU_STRICT_DEFAULT;
 static unsigned int programOnDirty = 0;
 static unsigned int cutRemaining = 0;
 static IAP_Emu_CutMode cutMode = IAP_EMU_CUT_DROP;
 static bool cutOccurred = false;
+static unsigned int eraseCount[FLASH_SIZE / FLASH_PAGE_SIZE];
 
 void IAP_Init_Flash(unsigned char value)
 {
@@ -85,6 +86,21 @@ void IAP_Init_Flash(unsigned char value)
     programOnDirty = 0;
     cutRemaining = 0;
     cutOccurred = false;
+    IAP_Emu_ResetEraseCounts();
+}
+
+unsigned int IAP_Emu_GetEraseCount(unsigned int page)
+{
+    if (page >= FLASH_SIZE / FLASH_PAGE_SIZE)
+    {
+        return 0;
+    }
+    return eraseCount [page];
+}
+
+void IAP_Emu_ResetEraseCounts(void)
+{
+    memset(eraseCount, 0, sizeof(eraseCount));
 }
 
 void IAP_Emu_PowerCutAfter(unsigned int n, IAP_Emu_CutMode mode)
@@ -125,6 +141,17 @@ static PowerState powerState(void)
     return POWER_ON;
 }
 
+// Every page that has an erased or disturbed byte wears out once
+static void countErase(unsigned int from, unsigned int to)
+{
+    unsigned int page;
+
+    for (page = from / FLASH_PAGE_SIZE; page <= (to - 1) / FLASH_PAGE_SIZE; page++)
+    {
+        eraseCount [page]++;
+    }
+}
+
 // Erase the bytes from..to-1 (set to 0xFF)
 static void eraseBytes(unsigned int from, unsigned int to)
 {
@@ -146,11 +173,17 @@ static void eraseBytes(unsigned int from, unsigned int to)
         }
         if (cutMode == IAP_EMU_CUT_PATTERN)
         {
+            countErase(from, to);
             memset(FLASH + from, IAP_EMU_CUT_PATTERN_BYTE, to - from);
             return;
         }
         to = from + (to - from) / 2;
+        if (from >= to)
+        {
+            return;
+        }
     }
+    countErase(from, to);
     memset(FLASH + from, 0xFF, to - from);
 }
 
@@ -309,6 +342,7 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
     }
 
     case IAP_ERASE_PAGE:
+        iap_calls [I_ERASE_PAGE]++;
         if (iapFails())
         {
             * stat = BUSY;

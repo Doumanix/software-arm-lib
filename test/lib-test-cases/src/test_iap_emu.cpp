@@ -315,3 +315,97 @@ TEST_CASE("IAP emulation: after the power cut no write has an effect", "[iap_emu
     REQUIRE(iapProgram(rom, data, testSize) == IAP_SUCCESS);
     IAP_Init_Flash(0xFF);
 }
+
+// Erase counters and call counters
+
+TEST_CASE("IAP emulation: erase counter of a page", "[iap_emu]")
+{
+    const unsigned int firstPage = testSector * 16;
+
+    IAP_Init_Flash(0xFF);
+
+    SECTION("page erase counts the erased pages only")
+    {
+        REQUIRE(iapErasePage(firstPage + 1) == IAP_SUCCESS);
+        REQUIRE(iapErasePage(firstPage + 1) == IAP_SUCCESS);
+        REQUIRE(iapErasePageRange(firstPage + 3, firstPage + 4) == IAP_SUCCESS);
+        REQUIRE(IAP_Emu_GetEraseCount(firstPage) == 0);
+        REQUIRE(IAP_Emu_GetEraseCount(firstPage + 1) == 2);
+        REQUIRE(IAP_Emu_GetEraseCount(firstPage + 2) == 0);
+        REQUIRE(IAP_Emu_GetEraseCount(firstPage + 3) == 1);
+        REQUIRE(IAP_Emu_GetEraseCount(firstPage + 4) == 1);
+        REQUIRE(IAP_Emu_GetEraseCount(firstPage + 5) == 0);
+    }
+
+    SECTION("sector erase counts all 16 pages of the sector")
+    {
+        REQUIRE(iapEraseSector(testSector) == IAP_SUCCESS);
+        for (unsigned int page = 0; page < 16; page++)
+        {
+            REQUIRE(IAP_Emu_GetEraseCount(firstPage + page) == 1);
+        }
+        REQUIRE(IAP_Emu_GetEraseCount(firstPage - 1) == 0);
+        REQUIRE(IAP_Emu_GetEraseCount(firstPage + 16) == 0);
+
+        REQUIRE(iapErasePage(firstPage + 7) == IAP_SUCCESS);
+        REQUIRE(IAP_Emu_GetEraseCount(firstPage + 7) == 2);
+        REQUIRE(IAP_Emu_GetEraseCount(firstPage + 8) == 1);
+    }
+
+    SECTION("reset and init clear the counters")
+    {
+        REQUIRE(iapEraseSector(testSector) == IAP_SUCCESS);
+        IAP_Emu_ResetEraseCounts();
+        REQUIRE(IAP_Emu_GetEraseCount(firstPage) == 0);
+
+        REQUIRE(iapErasePage(firstPage) == IAP_SUCCESS);
+        REQUIRE(IAP_Emu_GetEraseCount(firstPage) == 1);
+        IAP_Init_Flash(0xFF);
+        REQUIRE(IAP_Emu_GetEraseCount(firstPage) == 0);
+    }
+
+    SECTION("a page beyond the flash has no counter")
+    {
+        REQUIRE(IAP_Emu_GetEraseCount(FLASH_SIZE / FLASH_PAGE_SIZE) == 0);
+    }
+
+    SECTION("a cut erase counts the disturbed pages, a dropped one nothing")
+    {
+        IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_DROP);
+        REQUIRE(iapErasePage(firstPage) == IAP_SUCCESS);
+        REQUIRE(IAP_Emu_GetEraseCount(firstPage) == 0);
+
+        IAP_Init_Flash(0xFF);
+        IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_HALF);
+        REQUIRE(callErase(testSector, testSector) == 0);
+        REQUIRE(IAP_Emu_GetEraseCount(firstPage) == 1);
+        REQUIRE(IAP_Emu_GetEraseCount(firstPage + 7) == 1);
+        REQUIRE(IAP_Emu_GetEraseCount(firstPage + 8) == 0);
+    }
+    IAP_Init_Flash(0xFF);
+}
+
+TEST_CASE("IAP emulation: page erase has its own call counter", "[iap_emu]")
+{
+    int before[7];
+
+    IAP_Init_Flash(0xFF);
+    memcpy(before, iap_calls, sizeof(before));
+
+    REQUIRE(iapErasePage(testSector * 16) == IAP_SUCCESS);
+    REQUIRE(iap_calls[I_ERASE_PAGE] == before[I_ERASE_PAGE] + 1);
+    REQUIRE(iap_calls[I_ERASE] == before[I_ERASE]);
+    REQUIRE(iap_calls[I_PREPARE] == before[I_PREPARE] + 1);
+
+    REQUIRE(iapEraseSector(testSector) == IAP_SUCCESS);
+    REQUIRE(iap_calls[I_ERASE_PAGE] == before[I_ERASE_PAGE] + 1);
+    REQUIRE(iap_calls[I_ERASE] == before[I_ERASE] + 1);
+
+    // the indexes of the existing counters did not move
+    REQUIRE(I_PREPARE == 0);
+    REQUIRE(I_ERASE == 1);
+    REQUIRE(I_BLANK_CHECK == 2);
+    REQUIRE(I_RAM2FLASH == 3);
+    REQUIRE(I_COMPARE == 4);
+    REQUIRE(I_READ_UID == 5);
+}
