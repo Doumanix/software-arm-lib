@@ -1,0 +1,152 @@
+/**
+ * Power fail safe storage of the user EEPROM in flash erase units, changed through one RAM page
+ *
+ * @par
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 3 as
+ * published by the Free Software Foundation.
+ */
+#ifndef SBLIB_EIB_EEPROMPAGESTORE_H_
+#define SBLIB_EIB_EEPROMPAGESTORE_H_
+
+#include <cstdint>
+
+/**
+ * @brief Physical storage of a logical memory of @p logicalSize bytes in a flash region of N erase units of E bytes.
+ *
+ * @details The logical memory is split into L = ceil(logicalSize / E) logical pages. Every logical page lives in
+ *          its own erase unit, a directory unit maps the logical pages to the units. A change is collected in one
+ *          RAM page and committed with four flash steps (erase data unit, program it, erase directory unit,
+ *          program the new directory). The current directory and the units it maps are never erased or
+ *          programmed, so after a power cut each logical page reads either its old or its new content.
+ *          There is no atomicity over several logical pages.
+ *
+ *          Directory unit (only the start is used, the rest of the unit has no meaning):
+ *          | Offset | Field         | Content                                                   |
+ *          |--------|---------------|-----------------------------------------------------------|
+ *          | 0      | magic (u32)   | @ref Magic ("SBEE")                                       |
+ *          | 4      | version (u8)  | @ref Version                                              |
+ *          | 5      | L (u8)        | number of logical pages                                   |
+ *          | 6      | reserved (u16)| 0xFFFF                                                    |
+ *          | 8      | seq (u32)     | 1, 2, ..., 0xFFFFFFFF is invalid                          |
+ *          | 12     | map[L] (u8)   | unit of the logical page, or @ref NoUnit (page reads 0)   |
+ *          | 12+L   | crc (u16)     | @ref crc16 over the offsets 0 ... 11+L                    |
+ *          All values little endian.
+ *
+ *          The class knows nothing about KNX and uses no heap. The commit runs one flash step per @ref loop(),
+ *          so the caller decides when the bus may be blocked. The class is not interrupt safe: all functions are
+ *          called from the same (main loop) context.
+ */
+class EepromPageStore
+{
+public:
+    static constexpr uint32_t Magic = 0x45454253;  //!< "SBEE"
+    static constexpr uint8_t Version = 1;          //!< Version of the directory format
+    static constexpr uint8_t NoUnit = 0xFF;        //!< Map entry of a logical page that was never written
+    static constexpr uint8_t MaxLogicalPages = 16; //!< Most logical pages, size of the RAM directory
+    static constexpr uint32_t DirHeaderSize = 12;  //!< Bytes in front of the map
+    static constexpr uint32_t MaxDirSize = DirHeaderSize + MaxLogicalPages + 2; //!< Largest directory with CRC
+
+    /** States of the store, see the architecture of P0 step 4, section 5. */
+    enum class State : uint8_t
+    {
+        Idle,      //!< RAM page and flash are equal
+        Dirty,     //!< RAM page changed, waiting for @ref startCommit()
+        EraseData, //!< next step: erase the free data unit
+        ProgData,  //!< next step: program the RAM page into the data unit
+        EraseDir,  //!< next step: erase the free directory unit
+        ProgDir,   //!< next step: program the new directory
+        Fail       //!< a flash step failed after the retry, or the configuration is invalid
+    };
+
+    /** How @ref begin() found the flash region. */
+    enum class StartKind : uint8_t
+    {
+        None,      //!< @ref begin() was not called yet or failed on the configuration
+        Directory, //!< a valid directory was found
+        Empty      //!< neither a directory nor the legacy format, all logical pages read 0
+    };
+
+    EepromPageStore() = delete;
+    EepromPageStore(const EepromPageStore&) = delete;
+    EepromPageStore(EepromPageStore&&) = delete;
+    EepromPageStore& operator=(const EepromPageStore&) = delete;
+    EepromPageStore& operator=(EepromPageStore&&) = delete;
+
+    /**
+     * @brief Set up the store, the flash is not accessed before @ref begin().
+     * @param regionStart   start of the flash region, aligned to @p unitSize
+     * @param unitCount     number of erase units N in the region (at most 255)
+     * @param unitSize      size E of an erase unit: FLASH_PAGE_SIZE (page erase) or FLASH_SECTOR_SIZE (sector erase)
+     * @param logicalSize   size of the logical memory in bytes, at most @ref MaxLogicalPages * E
+     * @param pageBuffer    RAM page of E bytes, aligned to FLASH_RAM_BUFFER_ALIGNMENT, owned by the caller
+     */
+    EepromPageStore(uint8_t* regionStart, uint8_t unitCount, uint32_t unitSize, uint32_t logicalSize,
+                    uint8_t* pageBuffer);
+
+    /**
+     * @brief Start automaton: scan the region for the current directory, else start empty.
+     * @param legacyCopySize size of one copy in the legacy format (UserEeprom::flashSize(): 256, 1024 or 4096),
+     *                       0 if there is no legacy format. The copies lie in the first FLASH_SECTOR_SIZE bytes
+     *                       of the region. The size is checked only, the legacy format is not taken over yet.
+     * @return true if the store is ready, false on an invalid configuration (@ref State::Fail)
+     */
+    bool begin(uint32_t legacyCopySize);
+
+    /**
+     * @brief Copy @p count bytes from the logical @p offset to @p dst.
+     * @return false if the range is outside of the logical memory, @p dst is unchanged then
+     */
+    bool read(uint32_t offset, uint8_t* dst, uint32_t count) const;
+
+    /** @brief The byte at the logical @p offset, 0 outside of the logical memory. */
+    [[nodiscard]] uint8_t readByte(uint32_t offset) const;
+
+    /**
+     * @brief Pointer to the byte at the logical @p offset, in the RAM page or in the flash.
+     * @return the pointer, nullptr outside of the logical memory
+     * @warning Valid only until the next write, fill or flash step.
+     */
+    [[nodiscard]] const uint8_t* bytePointer(uint32_t offset) const;
+
+    [[nodiscard]] State state() const { return currentState; }
+    [[nodiscard]] StartKind startKind() const { return start; }
+    [[nodiscard]] bool isFailed() const { return currentState == State::Fail; }
+
+    /** @brief Sequence number of the current directory, the number of commits; 0 before the first commit. */
+    [[nodiscard]] uint32_t sequence() const { return seq; }
+
+    /** @brief Unit of the current directory, @ref NoUnit before the first commit. */
+    [[nodiscard]] uint8_t directoryUnit() const { return dirUnit; }
+
+    /** @brief Unit of the logical @p page in the current directory, @ref NoUnit if never written. */
+    [[nodiscard]] uint8_t unitOfPage(uint8_t page) const;
+
+    /** @brief Number of logical pages L. */
+    [[nodiscard]] uint8_t logicalPages() const { return pageCount; }
+
+    /**
+     * @brief CRC-16 CCITT of the directory, start value 0x1D0F, polynomial 0x1021 (as PropertiesSYSTEMB::crc16).
+     */
+    static uint16_t crc16(const uint8_t* data, uint32_t length);
+
+private:
+    [[nodiscard]] uint8_t* unitAddress(uint8_t unit) const;
+    [[nodiscard]] const uint8_t* pageAddress(uint8_t page) const;
+    [[nodiscard]] bool parseDirectory(uint8_t unit, uint32_t& unitSeq) const;
+
+    uint8_t* region;              //!< start of the flash region
+    uint8_t* buffer;              //!< RAM page, E bytes
+    uint32_t unitSize;            //!< E
+    uint32_t size;                //!< logical size in bytes
+    uint32_t seq;                 //!< sequence number of the current directory
+    uint8_t unitCount;            //!< N
+    uint8_t pageCount;            //!< L
+    uint8_t dirUnit;              //!< unit of the current directory
+    uint8_t map[MaxLogicalPages]; //!< RAM copy of the current directory map
+    uint8_t bufPage;              //!< logical page in the RAM page, @ref NoUnit if none is loaded
+    State currentState;
+    StartKind start;
+};
+
+#endif /* SBLIB_EIB_EEPROMPAGESTORE_H_ */

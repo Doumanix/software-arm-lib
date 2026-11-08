@@ -100,6 +100,7 @@ set(SBLIB_KNX_SRC
         inc/sblib/eib/com_objectsSYSTEMB.h
         inc/sblib/eib/com_objects_debug.h
         inc/sblib/eib/datapoint_types.h
+        inc/sblib/eib/eepromPageStore.h
         inc/sblib/eib/knx_lpdu.h
         inc/sblib/eib/knx_npdu.h
         inc/sblib/eib/knx_tlayer4.h
@@ -159,6 +160,7 @@ set(SBLIB_KNX_SRC
         src/eib/com_objectsSYSTEMB.cpp
         src/eib/com_objects_debug.cpp
         src/eib/datapoint_types.cpp
+        src/eib/eepromPageStore.cpp
         src/eib/knx_lpdu.cpp
         src/eib/hardware_descriptor.cpp
         src/eib/knx_tlayer4.cpp
