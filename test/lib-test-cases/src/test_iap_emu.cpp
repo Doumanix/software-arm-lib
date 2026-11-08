@@ -113,3 +113,205 @@ TEST_CASE("IAP emulation: programming a not erased byte is counted", "[iap_emu]"
     REQUIRE(IAP_Emu_GetProgramOnDirty() == testSize); // counted in the default mode, too
     IAP_Init_Flash(0xFF);
 }
+
+// Power cut
+
+static const uintptr_t CMD_ERASE_PAGE = 59;
+
+static uintptr_t callErase(unsigned int firstSector, unsigned int lastSector)
+{
+    uintptr_t cmd[4];
+    uintptr_t stat;
+
+    cmd[0] = CMD_ERASE;
+    cmd[1] = firstSector;
+    cmd[2] = lastSector;
+    cmd[3] = 48000;
+    IAP_Call(cmd, &stat);
+    return stat;
+}
+
+static uintptr_t callErasePage(unsigned int firstPage, unsigned int lastPage)
+{
+    uintptr_t cmd[4];
+    uintptr_t stat;
+
+    cmd[0] = CMD_ERASE_PAGE;
+    cmd[1] = firstPage;
+    cmd[2] = lastPage;
+    cmd[3] = 48000;
+    IAP_Call(cmd, &stat);
+    return stat;
+}
+
+// Number of bytes of the area that have the given value
+static unsigned int countBytes(const uint8_t* area, unsigned int size, uint8_t value)
+{
+    unsigned int count = 0;
+
+    for (unsigned int i = 0; i < size; i++)
+    {
+        if (area[i] == value)
+        {
+            count++;
+        }
+    }
+    return count;
+}
+
+TEST_CASE("IAP emulation: power cut during sector erase", "[iap_emu]")
+{
+    uint8_t* rom = testRom();
+
+    SECTION("operation dropped")
+    {
+        IAP_Init_Flash(0x00);
+        IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_DROP);
+        REQUIRE_FALSE(IAP_Emu_PowerCutOccurred());
+        REQUIRE(callErase(testSector, testSector) == 0);
+        REQUIRE(IAP_Emu_PowerCutOccurred());
+        REQUIRE(countBytes(rom, FLASH_SECTOR_SIZE, 0x00) == FLASH_SECTOR_SIZE);
+    }
+
+    SECTION("first half erased")
+    {
+        IAP_Init_Flash(0x00);
+        IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_HALF);
+        REQUIRE(callErase(testSector, testSector) == 0);
+        REQUIRE(IAP_Emu_PowerCutOccurred());
+        REQUIRE(countBytes(rom, FLASH_SECTOR_SIZE / 2, 0xFF) == FLASH_SECTOR_SIZE / 2);
+        REQUIRE(countBytes(rom + FLASH_SECTOR_SIZE / 2, FLASH_SECTOR_SIZE / 2, 0x00) == FLASH_SECTOR_SIZE / 2);
+    }
+
+    SECTION("pattern in the sector")
+    {
+        IAP_Init_Flash(0x00);
+        IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_PATTERN);
+        REQUIRE(callErase(testSector, testSector) == 0);
+        REQUIRE(countBytes(rom, FLASH_SECTOR_SIZE, IAP_EMU_CUT_PATTERN_BYTE) == FLASH_SECTOR_SIZE);
+        // the neighbour sectors are untouched
+        REQUIRE(rom[-1] == 0x00);
+        REQUIRE(rom[FLASH_SECTOR_SIZE] == 0x00);
+    }
+
+    SECTION("the library sees the failed erase")
+    {
+        IAP_Init_Flash(0x00);
+        IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_HALF);
+        REQUIRE(iapEraseSector(testSector) == IAP_SECTOR_NOT_BLANK);
+    }
+    IAP_Init_Flash(0xFF);
+}
+
+TEST_CASE("IAP emulation: power cut during page erase", "[iap_emu]")
+{
+    uint8_t* page = testRom() + 2 * FLASH_PAGE_SIZE;
+
+    SECTION("operation dropped")
+    {
+        IAP_Init_Flash(0x00);
+        IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_DROP);
+        REQUIRE(iapErasePage(2 * 1 + testSector * 16) == IAP_SUCCESS);
+        REQUIRE(IAP_Emu_PowerCutOccurred());
+        REQUIRE(countBytes(page, FLASH_PAGE_SIZE, 0x00) == FLASH_PAGE_SIZE);
+    }
+
+    SECTION("first half erased")
+    {
+        IAP_Init_Flash(0x00);
+        IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_HALF);
+        REQUIRE(callErasePage(testSector * 16 + 2, testSector * 16 + 3) == 0);
+        REQUIRE(countBytes(page, FLASH_PAGE_SIZE, 0xFF) == FLASH_PAGE_SIZE);
+        REQUIRE(countBytes(page + FLASH_PAGE_SIZE, FLASH_PAGE_SIZE, 0x00) == FLASH_PAGE_SIZE);
+    }
+
+    SECTION("pattern in the page")
+    {
+        IAP_Init_Flash(0x00);
+        IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_PATTERN);
+        REQUIRE(iapErasePage(testSector * 16 + 2) == IAP_SUCCESS);
+        REQUIRE(countBytes(page, FLASH_PAGE_SIZE, IAP_EMU_CUT_PATTERN_BYTE) == FLASH_PAGE_SIZE);
+        REQUIRE(page[-1] == 0x00);
+        REQUIRE(page[FLASH_PAGE_SIZE] == 0x00);
+    }
+    IAP_Init_Flash(0xFF);
+}
+
+TEST_CASE("IAP emulation: power cut during programming", "[iap_emu]")
+{
+    alignas(FLASH_RAM_BUFFER_ALIGNMENT) uint8_t data[testSize];
+    uint8_t* rom = testRom();
+
+    memset(data, 0xA5, testSize);
+
+    SECTION("operation dropped")
+    {
+        IAP_Init_Flash(0xFF);
+        IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_DROP);
+        REQUIRE(callProgram(rom, data, testSize) == 0);
+        REQUIRE(IAP_Emu_PowerCutOccurred());
+        REQUIRE(countBytes(rom, testSize, 0xFF) == testSize);
+    }
+
+    SECTION("first half programmed")
+    {
+        IAP_Init_Flash(0xFF);
+        IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_HALF);
+        REQUIRE(callProgram(rom, data, testSize) == 0);
+        REQUIRE(countBytes(rom, testSize / 2, 0xA5) == testSize / 2);
+        REQUIRE(countBytes(rom + testSize / 2, testSize / 2, 0xFF) == testSize / 2);
+    }
+
+    SECTION("pattern in the programmed area")
+    {
+        IAP_Init_Flash(0xFF);
+        IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_PATTERN);
+        REQUIRE(callProgram(rom, data, testSize) == 0);
+        REQUIRE(countBytes(rom, testSize, IAP_EMU_CUT_PATTERN_BYTE) == testSize);
+    }
+
+    SECTION("the library sees the failed programming")
+    {
+        IAP_Init_Flash(0xFF);
+        IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_HALF);
+        REQUIRE(iapProgram(rom, data, testSize) == IAP_COMPARE_ERROR);
+    }
+    IAP_Init_Flash(0xFF);
+}
+
+TEST_CASE("IAP emulation: after the power cut no write has an effect", "[iap_emu]")
+{
+    alignas(FLASH_RAM_BUFFER_ALIGNMENT) uint8_t data[testSize];
+    uint8_t* rom = testRom();
+
+    memset(data, 0x11, testSize);
+    IAP_Init_Flash(0xFF);
+
+    // The third writing operation is cut, the reads in between do not count
+    IAP_Emu_PowerCutAfter(3, IAP_EMU_CUT_DROP);
+    REQUIRE(callProgram(rom, data, testSize) == 0);
+    REQUIRE(iapErasePage(testSector * 16 + 1) == IAP_SUCCESS);
+    REQUIRE(rom[0] == 0x11);
+    REQUIRE_FALSE(IAP_Emu_PowerCutOccurred());
+    REQUIRE(callErase(testSector, testSector) == 0); // cut: still programmed
+    REQUIRE(IAP_Emu_PowerCutOccurred());
+    REQUIRE(rom[0] == 0x11);
+
+    // the device is off: neither erase nor program changes anything
+    REQUIRE(callErase(testSector, testSector) == 0);
+    REQUIRE(callErasePage(testSector * 16, testSector * 16) == 0);
+    REQUIRE(rom[0] == 0x11);
+    memset(data, 0x22, testSize);
+    REQUIRE(callProgram(rom + FLASH_PAGE_SIZE, data, testSize) == 0);
+    REQUIRE(rom[FLASH_PAGE_SIZE] == 0xFF);
+
+    // reading still works, the flash content is kept
+    REQUIRE(iapProgram(rom, data, testSize) == IAP_COMPARE_ERROR);
+    REQUIRE(rom[0] == 0x11);
+
+    // Init disarms and ends the cut
+    IAP_Init_Flash(0xFF);
+    REQUIRE_FALSE(IAP_Emu_PowerCutOccurred());
+    REQUIRE(iapProgram(rom, data, testSize) == IAP_SUCCESS);
+    IAP_Init_Flash(0xFF);
+}

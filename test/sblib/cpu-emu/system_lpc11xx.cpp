@@ -74,12 +74,84 @@ int iap_calls [6] = {0, 0, 0, 0, 0, 0};
 
 static bool strictProgram = IAP_EMU_STRICT_DEFAULT;
 static unsigned int programOnDirty = 0;
+static unsigned int cutRemaining = 0;
+static IAP_Emu_CutMode cutMode = IAP_EMU_CUT_DROP;
+static bool cutOccurred = false;
 
 void IAP_Init_Flash(unsigned char value)
 {
     memset(FLASH, value, FLASH_SIZE);
     strictProgram = IAP_EMU_STRICT_DEFAULT;
     programOnDirty = 0;
+    cutRemaining = 0;
+    cutOccurred = false;
+}
+
+void IAP_Emu_PowerCutAfter(unsigned int n, IAP_Emu_CutMode mode)
+{
+    cutRemaining = n;
+    cutMode = mode;
+    cutOccurred = false;
+}
+
+bool IAP_Emu_PowerCutOccurred(void)
+{
+    return cutOccurred;
+}
+
+typedef enum
+{
+    POWER_ON,  // the operation runs completely
+    POWER_CUT, // the power is cut during this operation
+    POWER_OFF  // the power was cut before, nothing happens
+} PowerState;
+
+// Called once per writing operation
+static PowerState powerState(void)
+{
+    if (cutOccurred)
+    {
+        return POWER_OFF;
+    }
+    if (cutRemaining > 0)
+    {
+        cutRemaining--;
+        if (cutRemaining == 0)
+        {
+            cutOccurred = true;
+            return POWER_CUT;
+        }
+    }
+    return POWER_ON;
+}
+
+// Erase the bytes from..to-1 (set to 0xFF)
+static void eraseBytes(unsigned int from, unsigned int to)
+{
+    PowerState power = powerState();
+
+    if (to > FLASH_SIZE)
+    {
+        to = FLASH_SIZE;
+    }
+    if (power == POWER_OFF || from >= to)
+    {
+        return;
+    }
+    if (power == POWER_CUT)
+    {
+        if (cutMode == IAP_EMU_CUT_DROP)
+        {
+            return;
+        }
+        if (cutMode == IAP_EMU_CUT_PATTERN)
+        {
+            memset(FLASH + from, IAP_EMU_CUT_PATTERN_BYTE, to - from);
+            return;
+        }
+        to = from + (to - from) / 2;
+    }
+    memset(FLASH + from, 0xFF, to - from);
 }
 
 void IAP_Emu_SetStrictProgram(bool strict)
@@ -97,7 +169,25 @@ unsigned int IAP_Emu_GetProgramOnDirty(void)
 static void programBytes(uint8_t * rom, const uint8_t * ram, unsigned int size)
 {
     unsigned int i;
+    PowerState power = powerState();
 
+    if (power == POWER_OFF)
+    {
+        return;
+    }
+    if (power == POWER_CUT)
+    {
+        if (cutMode == IAP_EMU_CUT_DROP)
+        {
+            return;
+        }
+        if (cutMode == IAP_EMU_CUT_PATTERN)
+        {
+            memset(rom, IAP_EMU_CUT_PATTERN_BYTE, size);
+            return;
+        }
+        size /= 2;
+    }
     for (i = 0; i < size; i++)
     {
         if (rom [i] != 0xFF)
@@ -157,10 +247,7 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
         }
         i    =  * (cmd + 1)      * SECTOR_SIZE;
         end  = (* (cmd + 2) + 1) * SECTOR_SIZE;
-        for (; i < end; i++)
-        {
-            FLASH [i] = 0xFF;
-        }
+        eraseBytes (i, end);
         break;
     case IAP_BLANK_CHECK :
         iap_calls [I_BLANK_CHECK]++;
@@ -229,10 +316,7 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
         }
         i =  *(cmd + 1) * FLASH_PAGE_SIZE;        // start page number
         end = (*(cmd + 2) + 1) * FLASH_PAGE_SIZE; // end page number
-        for (; i < end && i < FLASH_SIZE; i++)
-        {
-            FLASH[i] = 0xff;
-        }
+        eraseBytes(i, end);
         break;
 
     default:

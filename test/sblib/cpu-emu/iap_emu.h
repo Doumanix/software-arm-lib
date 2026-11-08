@@ -55,6 +55,27 @@ void IAP_Emu_SetStrictProgram(bool strict);
 /** Number of bytes that were programmed although they were not erased (not 0xFF) since IAP_Init_Flash(). */
 unsigned int IAP_Emu_GetProgramOnDirty(void);
 
+/** How the write operation that is hit by a power cut ends. */
+typedef enum
+{
+    IAP_EMU_CUT_DROP,   //!< the operation is not executed at all
+    IAP_EMU_CUT_HALF,   //!< only the first half of the bytes is executed
+    IAP_EMU_CUT_PATTERN //!< the affected bytes contain IAP_EMU_CUT_PATTERN_BYTE (half erased/programmed)
+} IAP_Emu_CutMode;
+
+#define IAP_EMU_CUT_PATTERN_BYTE  0x5A
+
+/**
+ * Cut the power during the n-th following writing operation (IAP_ERASE, IAP_ERASE_PAGE, IAP_COPY_RAM2FLASH),
+ * n = 1 is the next one, n = 0 disarms. That operation ends as selected by mode. All further writing
+ * operations have no effect: the device under test is off. The flash content stays, so a test "restarts"
+ * the device by creating its objects anew. IAP_Init_Flash() disarms.
+ */
+void IAP_Emu_PowerCutAfter(unsigned int n, IAP_Emu_CutMode mode);
+
+/** True if the power cut has happened since IAP_Emu_PowerCutAfter(). */
+bool IAP_Emu_PowerCutOccurred(void);
+
 
 // Size of a flash sector: 4k
 #define SECTOR_SIZE  0x1000
