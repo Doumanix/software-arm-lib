@@ -707,3 +707,55 @@ TEST_CASE("IAP emulation: strict mode needs PREPARE before every write", "[iap_e
     }
     IAP_Init_Flash(0xFF);
 }
+
+TEST_CASE("IAP emulation: sector erase with start behind end", "[iap_emu]")
+{
+    IAP_Init_Flash(0x00);
+    IAP_Emu_SetStrictProgram(true);
+
+    // checked before the PREPARE is used: the PREPARE stays valid for the next write
+    REQUIRE(callPrepare(testSector, testSector + 1) == 0);
+    REQUIRE(callErase(testSector + 1, testSector) == IAP_INVALID_COMMAND);
+    REQUIRE(testRom()[0] == 0x00);
+    REQUIRE(testRom()[FLASH_SECTOR_SIZE] == 0x00);
+    REQUIRE(IAP_Emu_GetEraseCount(testSector * 16) == 0);
+    REQUIRE(callErase(testSector, testSector) == 0);
+    REQUIRE(testRom()[0] == 0xFF);
+
+    // no writing operation for the power cut
+    IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_DROP);
+    REQUIRE(callErase(testSector + 1, testSector) == IAP_INVALID_COMMAND);
+    REQUIRE_FALSE(IAP_Emu_PowerCutOccurred());
+    IAP_Init_Flash(0xFF);
+}
+
+TEST_CASE("IAP emulation: PREPARE checks the sector range", "[iap_emu]")
+{
+    alignas(FLASH_RAM_BUFFER_ALIGNMENT) uint8_t data[testSize];
+    const unsigned int sectors = FLASH_SIZE / FLASH_SECTOR_SIZE;
+
+    memset(data, 0x55, testSize);
+    IAP_Init_Flash(0xFF);
+    IAP_Emu_SetStrictProgram(true);
+
+    SECTION("sector behind the flash")
+    {
+        REQUIRE(callPrepare(sectors, sectors) == IAP_INVALID_SECTOR);
+        REQUIRE(callPrepare(sectors - 1, sectors) == IAP_INVALID_SECTOR);
+        REQUIRE(callPrepare(sectors - 1, sectors - 1) == 0);
+    }
+
+    SECTION("start behind end")
+    {
+        REQUIRE(callPrepare(testSector + 1, testSector) == IAP_INVALID_SECTOR);
+    }
+
+    SECTION("an invalid PREPARE prepares nothing, not even after a valid one")
+    {
+        REQUIRE(callPrepare(testSector, testSector) == 0);
+        REQUIRE(callPrepare(testSector + 1, testSector) == IAP_INVALID_SECTOR);
+        REQUIRE(callProgram(testRom(), data, testSize) == IAP_SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION);
+        REQUIRE(testRom()[0] == 0xFF);
+    }
+    IAP_Init_Flash(0xFF);
+}

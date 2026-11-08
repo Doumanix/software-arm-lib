@@ -308,6 +308,13 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
     {
     case IAP_PREPARE :
         iap_calls [I_PREPARE]++;
+        // like the hardware: a range behind the flash or with start > end prepares nothing
+        if (* (cmd + 1) > * (cmd + 2) || * (cmd + 2) >= FLASH_SIZE / SECTOR_SIZE)
+        {
+            * stat = INVALID_SECTOR;
+            prepared = false;
+            break;
+        }
         prepared = true;
         preparedFirst = * (cmd + 1);
         preparedLast  = * (cmd + 2);
@@ -315,6 +322,11 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
     case IAP_ERASE :
         iap_calls [I_ERASE]++;
         // checked before the power cut, an invalid call is no writing operation
+        if (* (cmd + 1) > * (cmd + 2))
+        {
+            * stat = INVALID_COMMAND;
+            break;
+        }
         if (* (cmd + 2) >= FLASH_SIZE / SECTOR_SIZE)
         {
             * stat = INVALID_SECTOR;
