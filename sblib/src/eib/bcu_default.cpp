@@ -23,19 +23,19 @@
 
 /*
  * Mask of the number field of A_Memory_Read and A_Memory_Write and the largest number of octets of an
- * A_Memory_Response: 1..63 octets (KNX 3/3/7 3.5.3, 3.5.4, 6 bit field), at most the maximum APDU length - 3,
- * which also fits into the telegram buffer. With the default 15 the 4 bit mask and the limit 12 are unchanged,
- * so the generated code stays the same.
+ * A_Memory_Response: the field is 6 bit wide (1..63 octets, KNX 3/3/7 3.5.3, 3.5.4), so the mask is always 0x3f.
+ * A larger number than MEMORY_MAX_NUMBER does not fit into the telegram buffer: A_Memory_Read is answered with
+ * number 0, A_Memory_Write is ignored because the number does not match the telegram length. The limit is at most
+ * the maximum APDU length - 3, with the default 15 it is 12.
  */
+#define MEMORY_NUMBER_MASK (0x3f)
 #if SBLIB_MAX_APDU_LENGTH > 15
-#   define MEMORY_NUMBER_MASK (0x3f)
 #   if SBLIB_MAX_APDU_LENGTH - 3 < 63
 #      define MEMORY_MAX_NUMBER (SBLIB_MAX_APDU_LENGTH - 3)
 #   else
 #      define MEMORY_MAX_NUMBER (63)
 #   endif
 #else
-#   define MEMORY_NUMBER_MASK (0x0f)
 #   define MEMORY_MAX_NUMBER (12)
 #endif
 
