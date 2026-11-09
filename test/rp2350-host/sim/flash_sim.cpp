@@ -27,6 +27,8 @@ namespace
     uint32_t cutRemaining = 0;
     sim::Cut cutMode = sim::Cut::Drop;
     bool cutOccurred = false;
+    uint32_t failMask = 0;
+    uint32_t failCallNumber = 0;
 
     enum class Hit
     {
@@ -59,6 +61,13 @@ namespace
         return Hit::Full;
     }
 
+    // The call counts for failCalls(): true if its verification fails like with failErase/failProgram
+    bool failsThisCall()
+    {
+        ++failCallNumber;
+        return failCallNumber <= 32 && ((failMask >> (failCallNumber - 1)) & 1) != 0;
+    }
+
     void countErase(const uint32_t offset, const size_t count)
     {
         for (uint32_t sector = offset / SectorSize; sector <= (offset + count - 1) / SectorSize; ++sector)
@@ -78,6 +87,11 @@ namespace sim
     uint32_t sectorErases(const uint32_t sector)
     {
         return eraseCounts[sector];
+    }
+    void failCalls(const uint32_t mask)
+    {
+        failMask = mask;
+        failCallNumber = 0;
     }
     void powerCutAfter(const uint32_t n, const Cut mode)
     {
@@ -104,6 +118,7 @@ namespace sim
         programOnDirty = 0;
         log.clear();
         memset(eraseCounts, 0, sizeof(eraseCounts));
+        failCalls(0);
         restart();
     }
 } // namespace sim
@@ -112,6 +127,7 @@ void flash_range_erase(const uint32_t offset, const size_t count)
     check(offset, count, 4096);
     ++sim::eraseCalls;
     size_t done = count;
+    const bool failCall = failsThisCall();
     switch (enter(true, offset, count))
     {
         case Hit::Dead:
@@ -134,7 +150,7 @@ void flash_range_erase(const uint32_t offset, const size_t count)
     }
     countErase(offset, count);
     memset(FLASH + offset, 0xff, done);
-    if (sim::failErase)
+    if (sim::failErase || failCall)
     {
         FLASH[offset] = 0;
     }
@@ -144,6 +160,7 @@ void flash_range_program(const uint32_t offset, const uint8_t* data, const size_
     check(offset, count, 256);
     ++sim::programCalls;
     size_t done = count;
+    const bool failCall = failsThisCall();
     switch (enter(false, offset, count))
     {
         case Hit::Dead:
@@ -171,7 +188,7 @@ void flash_range_program(const uint32_t offset, const uint8_t* data, const size_
         }
         FLASH[offset + i] &= data[i];
     }
-    if (sim::failProgram)
+    if (sim::failProgram || failCall)
     {
         FLASH[offset] ^= 1;
     }

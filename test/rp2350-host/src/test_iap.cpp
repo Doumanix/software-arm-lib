@@ -223,3 +223,16 @@ TEST_CASE_METHOD(FlashFixture, "Flash simulation cut in an erase", "[iap][cut]")
         REQUIRE(start[0] == first[static_cast<int>(mode)]);
     }
 }
+TEST_CASE_METHOD(FlashFixture, "Flash simulation fails selected calls", "[iap][cut]")
+{
+    sim::failCalls(0x5); // the 1st and the 3rd erase or program call
+    REQUIRE(iapEraseSector(1) == IAP_SECTOR_NOT_BLANK);
+    REQUIRE(iapEraseSector(1) == IAP_SUCCESS);
+    REQUIRE(iapProgram(start, data.data(), 256) == IAP_COMPARE_ERROR);
+    REQUIRE(iapEraseSector(1) == IAP_SUCCESS); // the 4th
+    REQUIRE(iapProgram(start, data.data(), 256) == IAP_SUCCESS);
+    REQUIRE(sim::log.size() == 5);
+    REQUIRE(sim::programOnDirty == 0);
+    sim::failCalls(0);
+    REQUIRE(iapEraseSector(1) == IAP_SUCCESS);
+}

@@ -42,6 +42,9 @@ namespace sim
     /** Erases that took effect (also half or pattern) per 4 KiB sector of the array. */
     uint32_t sectorErases(uint32_t sector);
 
+    /** Bit n-1 of @p mask: the n-th erase or program call from now on fails its verification (like failErase). */
+    void failCalls(uint32_t mask);
+
     /** The n-th erase or program call from now on (n >= 1) hits a power failure. Later calls have no effect. */
     void powerCutAfter(uint32_t n, Cut mode);
     bool powerCutOccurred();
