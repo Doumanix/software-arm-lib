@@ -48,6 +48,7 @@ set(SBLIB_CORE_SRC
         src/lpc11xx/digital_pin.cpp
         src/lpc11xx/digital_pin_port.cpp
         src/lpc11xx/digital_pin_pulse.cpp
+        src/lpc11xx/eepromStoreRegion.cpp
         src/lpc11xx/platform.cpp
         src/analog_pin.cpp
         src/arrays.cpp
@@ -101,6 +102,7 @@ set(SBLIB_KNX_SRC
         inc/sblib/eib/com_objects_debug.h
         inc/sblib/eib/datapoint_types.h
         inc/sblib/eib/eepromPageStore.h
+        inc/sblib/eib/eepromStoreRegion.h
         inc/sblib/eib/knx_lpdu.h
         inc/sblib/eib/knx_npdu.h
         inc/sblib/eib/knx_tlayer4.h
@@ -246,6 +248,7 @@ set(SBLIB_RP2350_PLATFORM_SRC
         linker/rp2350/memmap_default.ld
         linker/rp2350_storage.ld
         src/rp2350/digital_pin.cpp
+        src/rp2350/eepromStoreRegion.cpp
         src/rp2350/i2c_master.cpp
         src/rp2350/iap.cpp
         src/rp2350/platform.cpp
@@ -258,6 +261,7 @@ set(SBLIB_RP2350_EXCLUDED_SRC
         src/lpc11xx/digital_pin.cpp
         src/lpc11xx/digital_pin_port.cpp
         src/lpc11xx/digital_pin_pulse.cpp
+        src/lpc11xx/eepromStoreRegion.cpp
         src/lpc11xx/platform.cpp
         src/iap.cpp
         src/timer.cpp
