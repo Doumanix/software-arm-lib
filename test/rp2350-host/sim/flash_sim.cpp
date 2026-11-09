@@ -1,5 +1,5 @@
 /*
- * Flash sector/page model with one-way programming and injected failures.
+ * Flash sector/page model with one-way programming, injected failures and power failures.
  *
  * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  *
@@ -18,23 +18,23 @@ alignas(4096) uint8_t FLASH[PICO_FLASH_SIZE_BYTES];
 // the product, so the sector of the legacy user EEPROM is the last sector of the array.
 asm(".global __sblib_storage_start\n.set __sblib_storage_start, FLASH + 4096\n"
     ".global __sblib_storage_end\n.set __sblib_storage_end, FLASH + 32768\n");
-namespace sim
-{
-    bool failErase = false;
-    bool failProgram = false;
-    uint32_t eraseCalls = 0;
-    uint32_t programCalls = 0;
-    void resetFlash()
-    {
-        memset(FLASH, 0xff, PICO_FLASH_SIZE_BYTES);
-        failErase = false;
-        failProgram = false;
-        eraseCalls = 0;
-        programCalls = 0;
-    }
-} // namespace sim
 namespace
 {
+    constexpr uint32_t SectorSize = 4096;
+    constexpr uint8_t PatternByte = 0x5A;
+
+    uint32_t eraseCounts[PICO_FLASH_SIZE_BYTES / SectorSize];
+    uint32_t cutRemaining = 0;
+    sim::Cut cutMode = sim::Cut::Drop;
+    bool cutOccurred = false;
+
+    enum class Hit
+    {
+        Full, //!< the call runs as usual
+        Cut,  //!< the power fails during this call
+        Dead  //!< the power failed before, the call has no effect
+    };
+
     void check(const uint32_t offset, const size_t count, const uint32_t alignment)
     {
         if (sim::interruptsEnabled() || count == 0 || offset % alignment != 0 || count % alignment != 0 ||
@@ -43,12 +43,97 @@ namespace
             throw std::logic_error("flash SDK contract violated");
         }
     }
+
+    Hit enter(const bool erase, const uint32_t offset, const size_t count)
+    {
+        sim::log.push_back({erase, offset, static_cast<uint32_t>(count), !cutOccurred});
+        if (cutOccurred)
+        {
+            return Hit::Dead;
+        }
+        if (cutRemaining != 0 && --cutRemaining == 0)
+        {
+            cutOccurred = true;
+            return Hit::Cut;
+        }
+        return Hit::Full;
+    }
+
+    void countErase(const uint32_t offset, const size_t count)
+    {
+        for (uint32_t sector = offset / SectorSize; sector <= (offset + count - 1) / SectorSize; ++sector)
+        {
+            ++eraseCounts[sector];
+        }
+    }
 } // namespace
+namespace sim
+{
+    bool failErase = false;
+    bool failProgram = false;
+    uint32_t eraseCalls = 0;
+    uint32_t programCalls = 0;
+    uint32_t programOnDirty = 0;
+    std::vector<FlashCall> log;
+    uint32_t sectorErases(const uint32_t sector)
+    {
+        return eraseCounts[sector];
+    }
+    void powerCutAfter(const uint32_t n, const Cut mode)
+    {
+        cutRemaining = n;
+        cutMode = mode;
+        cutOccurred = false;
+    }
+    bool powerCutOccurred()
+    {
+        return cutOccurred;
+    }
+    void restart()
+    {
+        cutRemaining = 0;
+        cutOccurred = false;
+    }
+    void resetFlash()
+    {
+        memset(FLASH, 0xff, PICO_FLASH_SIZE_BYTES);
+        failErase = false;
+        failProgram = false;
+        eraseCalls = 0;
+        programCalls = 0;
+        programOnDirty = 0;
+        log.clear();
+        memset(eraseCounts, 0, sizeof(eraseCounts));
+        restart();
+    }
+} // namespace sim
 void flash_range_erase(const uint32_t offset, const size_t count)
 {
     check(offset, count, 4096);
     ++sim::eraseCalls;
-    memset(FLASH + offset, 0xff, count);
+    size_t done = count;
+    switch (enter(true, offset, count))
+    {
+        case Hit::Dead:
+            return;
+        case Hit::Cut:
+            if (cutMode == sim::Cut::Drop)
+            {
+                return;
+            }
+            if (cutMode == sim::Cut::Pattern)
+            {
+                countErase(offset, count);
+                memset(FLASH + offset, PatternByte, count);
+                return;
+            }
+            done = count / 2;
+            break;
+        case Hit::Full:
+            break;
+    }
+    countErase(offset, count);
+    memset(FLASH + offset, 0xff, done);
     if (sim::failErase)
     {
         FLASH[offset] = 0;
@@ -58,8 +143,32 @@ void flash_range_program(const uint32_t offset, const uint8_t* data, const size_
 {
     check(offset, count, 256);
     ++sim::programCalls;
-    for (size_t i = 0; i < count; ++i)
+    size_t done = count;
+    switch (enter(false, offset, count))
     {
+        case Hit::Dead:
+            return;
+        case Hit::Cut:
+            if (cutMode == sim::Cut::Drop)
+            {
+                return;
+            }
+            if (cutMode == sim::Cut::Pattern)
+            {
+                memset(FLASH + offset, PatternByte, count);
+                return;
+            }
+            done = count / 2;
+            break;
+        case Hit::Full:
+            break;
+    }
+    for (size_t i = 0; i < done; ++i)
+    {
+        if (FLASH[offset + i] != 0xff)
+        {
+            ++sim::programOnDirty;
+        }
         FLASH[offset + i] &= data[i];
     }
     if (sim::failProgram)

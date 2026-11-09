@@ -10,13 +10,42 @@
 #ifndef SBLIB_TEST_RP2350_FLASH_SIM_H_
 #define SBLIB_TEST_RP2350_FLASH_SIM_H_
 #include <cstdint>
+#include <vector>
 extern uint8_t FLASH[];
 namespace sim
 {
+    /** What a power failure does to the SDK call that it hits (like IAP_Emu_CutMode of the LPC emulator). */
+    enum class Cut
+    {
+        Drop,   //!< the call has no effect
+        Half,   //!< the first half of the range is erased or programmed
+        Pattern //!< the range reads 0x5A afterwards
+    };
+
+    /** One SDK call of flash_range_erase() or flash_range_program(). */
+    struct FlashCall
+    {
+        bool erase;
+        uint32_t offset;
+        uint32_t count;
+        bool effective; //!< false after a power failure, until restart()
+    };
+
     void resetFlash();
     extern bool failErase;
     extern bool failProgram;
     extern uint32_t eraseCalls;
     extern uint32_t programCalls;
+    extern uint32_t programOnDirty;    //!< programmed bytes that were not 0xFF
+    extern std::vector<FlashCall> log; //!< every SDK call since resetFlash()
+
+    /** Erases that took effect (also half or pattern) per 4 KiB sector of the array. */
+    uint32_t sectorErases(uint32_t sector);
+
+    /** The n-th erase or program call from now on (n >= 1) hits a power failure. Later calls have no effect. */
+    void powerCutAfter(uint32_t n, Cut mode);
+    bool powerCutOccurred();
+    /** The power returns: flash calls take effect again, a pending cut is dropped. The flash keeps its content. */
+    void restart();
 } // namespace sim
 #endif
