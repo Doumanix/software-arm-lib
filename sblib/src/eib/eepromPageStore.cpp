@@ -50,6 +50,7 @@ EepromPageStore::EepromPageStore(uint8_t* regionStart, const uint8_t unitCount, 
     size(logicalSize),
     seq(0),
     legacySize(0),
+    legacyBase(0),
     unitCount(unitCount),
     pageCount(0),
     dirUnit(NoUnit),
@@ -87,7 +88,7 @@ uint16_t EepromPageStore::crc16(const uint8_t* data, const uint32_t length)
     return crc;
 }
 
-bool EepromPageStore::begin(const uint32_t legacyCopySize)
+bool EepromPageStore::begin(const uint32_t legacyCopySize, const uint32_t legacyOffset)
 {
     currentState = State::Idle;
     start = StartKind::None;
@@ -98,6 +99,7 @@ bool EepromPageStore::begin(const uint32_t legacyCopySize)
     redirty = false;
     retried = false;
     legacySize = legacyCopySize;
+    legacyBase = legacyOffset;
 
     pageCount = 0;
     if (unitSize == FLASH_PAGE_SIZE || unitSize == FLASH_SECTOR_SIZE)
@@ -115,9 +117,11 @@ bool EepromPageStore::begin(const uint32_t legacyCopySize)
                  region >= FLASH_BASE_ADDRESS && ((region - FLASH_BASE_ADDRESS) % unitSize) == 0;
     if (valid && legacyCopySize != 0)
     {
-        // the legacy copies fill one flash sector at the start of the region, a copy covers whole units
-        valid = legacyCopySize >= size && (legacyCopySize % unitSize) == 0 &&
-                (FLASH_SECTOR_SIZE % legacyCopySize) == 0 && unitCount * unitSize >= FLASH_SECTOR_SIZE;
+        // the legacy copies fill one flash sector inside the region, a copy covers whole units or lies in one unit
+        valid = legacyCopySize >= size && (FLASH_SECTOR_SIZE % legacyCopySize) == 0 &&
+                ((legacyCopySize % unitSize) == 0 || (unitSize % legacyCopySize) == 0) &&
+                (legacyOffset % FLASH_SECTOR_SIZE) == 0 && (legacyOffset % unitSize) == 0 &&
+                legacyOffset + FLASH_SECTOR_SIZE <= unitCount * unitSize;
     }
     if (valid && legacyCopySize != 0)
     {
@@ -178,9 +182,8 @@ bool EepromPageStore::begin(const uint32_t legacyCopySize)
 bool EepromPageStore::migrate(const uint32_t legacyCopySize)
 {
     // The valid legacy copy is the last one whose last byte is not 0xFF, like UserEeprom::findValidPage()
-    const uint32_t unitsPerCopy = legacyCopySize / unitSize;
     uint32_t copy = FLASH_SECTOR_SIZE / legacyCopySize;
-    while (copy > 0 && region[(copy - 1) * legacyCopySize + size - 1] == 0xFF)
+    while (copy > 0 && region[legacyBase + (copy - 1) * legacyCopySize + size - 1] == 0xFF)
     {
         copy--;
     }
@@ -190,44 +193,59 @@ bool EepromPageStore::migrate(const uint32_t legacyCopySize)
     }
     copy--;
 
-    // D(1) maps the logical pages to the units of that copy, the data stay where they are
-    const uint32_t firstUnit = copy * unitsPerCopy;
-    for (uint8_t page = 0; page < pageCount; page++)
+    if (legacyCopySize < unitSize)
     {
-        map[page] = static_cast<uint8_t>(firstUnit + page);
-    }
-
-    // D(1) goes to an erased unit outside of the units of the copy that hold data (MASK0701: 0-11 of 0-15),
-    // else a unit of an outdated copy is erased first. Units with a legacy marker byte are never used: a cut there
-    // could make another copy look valid. Until D(1) is programmed, the next start finds the same copy again.
-    memset(buffer, 0xFF, unitSize); // keeps every legacy marker byte behind the directory erased
-    uint8_t tried = NoUnit;
-    for (uint8_t attempt = 0; attempt < 2; attempt++)
-    {
-        uint8_t target = NoUnit;
-        for (uint8_t unit = 0; unit < unitCount && target == NoUnit; unit++)
+        // The copies lie inside one unit (BCU2 at E = 4096), so the content moves into a data unit of its own.
+        // Until D(1) is programmed, the next start finds the same copy again and a half programmed data unit
+        // is erased before it is used.
+        memcpy(buffer, region + legacyBase + copy * legacyCopySize, size);
+        memset(buffer + size, 0xFF, unitSize - size);
+        uint8_t dataTarget = NoUnit;
+        uint8_t failed = NoUnit;
+        for (uint8_t attempt = 0; attempt < 2 && dataTarget == NoUnit; attempt++)
         {
-            if (unit != tried && (unit < firstUnit || unit >= firstUnit + pageCount) && !isMarkerUnit(unit) &&
-                isBlank(unit))
-            {
-                target = unit;
-            }
-        }
-        bool ok = true;
-        if (target == NoUnit)
-        {
-            for (uint8_t unit = 0; unit < unitCount && target == NoUnit; unit++)
-            {
-                if (unit != tried && (unit < firstUnit || unit >= firstUnit + pageCount) && !isMarkerUnit(unit))
-                {
-                    target = unit;
-                }
-            }
+            bool ok;
+            const uint8_t target = migrationTarget(failed, ok);
             if (target == NoUnit)
             {
                 break;
             }
-            ok = eraseUnit(target);
+            if (ok && programUnit(target, buffer))
+            {
+                dataTarget = target;
+            }
+            failed = target;
+        }
+        if (dataTarget == NoUnit)
+        {
+            currentState = State::Fail;
+            bufPage = 0; // the legacy content stays readable from the RAM page
+            return true;
+        }
+        map[0] = dataTarget;
+    }
+    else
+    {
+        // D(1) maps the logical pages to the units of that copy, the data stay where they are
+        const uint32_t firstUnit = (legacyBase + copy * legacyCopySize) / unitSize;
+        for (uint8_t page = 0; page < pageCount; page++)
+        {
+            map[page] = static_cast<uint8_t>(firstUnit + page);
+        }
+        memset(buffer, 0xFF, unitSize); // keeps every legacy marker byte behind the directory erased
+    }
+
+    // D(1) goes to an erased unit that the copy does not map (MASK0701: 0-11 of 0-15), else a unit of an
+    // outdated copy is erased first. Units with a legacy marker byte are never used: a cut there
+    // could make another copy look valid. Until D(1) is programmed, the next start finds the same copy again.
+    uint8_t tried = NoUnit;
+    for (uint8_t attempt = 0; attempt < 2; attempt++)
+    {
+        bool ok;
+        const uint8_t target = migrationTarget(tried, ok);
+        if (target == NoUnit)
+        {
+            break;
         }
         if (ok && programDirectory(target, 1, NoUnit, NoUnit))
         {
@@ -240,6 +258,28 @@ bool EepromPageStore::migrate(const uint32_t legacyCopySize)
     }
     currentState = State::Fail; // the map stays, the legacy content can still be read
     return true;
+}
+
+uint8_t EepromPageStore::migrationTarget(const uint8_t tried, bool& ok)
+{
+    ok = true;
+    for (uint8_t unit = 0; unit < unitCount; unit++)
+    {
+        if (unit != tried && !isMapped(unit) && !isMarkerUnit(unit) && isBlank(unit))
+        {
+            return unit;
+        }
+    }
+
+    for (uint8_t unit = 0; unit < unitCount; unit++)
+    {
+        if (unit != tried && !isMapped(unit) && !isMarkerUnit(unit))
+        {
+            ok = eraseUnit(unit);
+            return unit;
+        }
+    }
+    return NoUnit;
 }
 
 bool EepromPageStore::read(const uint32_t offset, uint8_t* dst, const uint32_t count) const
@@ -610,7 +650,7 @@ bool EepromPageStore::isMarkerUnit(const uint8_t unit) const
     // the marker of copy k is its last byte, at k * legacySize + size - 1 (UserEeprom::findValidPage())
     for (uint32_t copy = 0; copy < FLASH_SECTOR_SIZE / legacySize; copy++)
     {
-        if ((copy * legacySize + size - 1) / unitSize == unit)
+        if ((legacyBase + copy * legacySize + size - 1) / unitSize == unit)
         {
             return true;
         }

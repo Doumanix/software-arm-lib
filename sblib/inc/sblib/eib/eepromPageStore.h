@@ -89,14 +89,20 @@ public:
      * @brief Start automaton: scan the region for the current directory, else take over the legacy format,
      *        else start empty.
      * @param legacyCopySize size of one copy in the legacy format (UserEeprom::flashSize(): 256, 1024 or 4096),
-     *                       0 if there is no legacy format. The copies lie in the first FLASH_SECTOR_SIZE bytes
-     *                       of the region. As long as there is no directory, no unit with the last byte of a
-     *                       legacy copy is used; fewer than 3 other units are a configuration error (BCU1 with
-     *                       E = 256: every unit holds such a byte).
+     *                       0 if there is no legacy format. The copies lie in one FLASH_SECTOR_SIZE sector of the
+     *                       region. A copy covers whole units, or lies inside one unit (BCU2 with E = 4096: four
+     *                       copies of 1024 bytes in one unit), then a migration moves the content into a data unit.
+     *                       As long as there is no directory, no unit with the last byte of a legacy copy is used;
+     *                       fewer than 3 other units are a configuration error (BCU1 with E = 256: every unit holds
+     *                       such a byte).
+     * @param legacyOffset   offset of the legacy sector from the region start, a multiple of FLASH_SECTOR_SIZE:
+     *                       0 on the LPC1115 (the region is the legacy sector), on the RP2350 the legacy sector is
+     *                       the last unit of the region
      * @return true if the store is ready, false on an invalid configuration or a failed migration (@ref State::Fail)
-     * @note A migration programs the flash synchronously (at most one erase and one program, with one retry).
+     * @note A migration programs the flash synchronously (at most one erase and one program per step, with one
+     *       retry; a copy inside one unit needs a data unit and the directory, so two steps).
      */
-    bool begin(uint32_t legacyCopySize);
+    bool begin(uint32_t legacyCopySize, uint32_t legacyOffset = 0);
 
     /**
      * @brief Copy @p count bytes from the logical @p offset to @p dst.
@@ -178,6 +184,7 @@ private:
     bool change(uint32_t offset, const uint8_t* src, uint8_t value, uint32_t count);
     bool loadPage(uint8_t page);
     bool migrate(uint32_t legacyCopySize);
+    uint8_t migrationTarget(uint8_t tried, bool& ok);
     void retryData();
     void retryDir();
     void stepEraseData();
@@ -191,6 +198,7 @@ private:
     uint32_t size;                //!< logical size in bytes
     uint32_t seq;                 //!< sequence number of the current directory
     uint32_t legacySize;          //!< size of a legacy copy, 0 without legacy format
+    uint32_t legacyBase;          //!< offset of the legacy sector in the region
     uint8_t unitCount;            //!< N
     uint8_t pageCount;            //!< L
     uint8_t dirUnit;              //!< unit of the current directory
