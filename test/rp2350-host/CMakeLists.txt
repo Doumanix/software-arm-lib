@@ -118,6 +118,22 @@ endforeach()
 # hardware_i2c of the Pico SDK (sim/hardware/i2c.h)
 target_sources(rp2350_pin_tests PRIVATE src/test_i2c_master.cpp sim/i2c_sim.cpp)
 
+# EepromPageStore on the unchanged RP2350 flash code (iap.cpp, eepromStoreRegion.cpp) and the flash simulation
+add_executable(rp2350_store_tests
+    src/main.cpp
+    src/test_page_store.cpp
+    sim/pico_sim.cpp
+    sim/flash_sim.cpp
+    ${SBLIB_PATH}/src/rp2350/iap.cpp
+    ${SBLIB_PATH}/src/rp2350/eepromStoreRegion.cpp
+    ${SBLIB_PATH}/src/eib/eepromPageStore.cpp
+)
+target_include_directories(rp2350_store_tests PRIVATE sim ${SBLIB_PATH}/inc ${SBLIB_PATH}/src ${CATCH_PATH}/inc)
+target_compile_definitions(rp2350_store_tests PRIVATE SBLIB_PLATFORM_DETECT_H_ SBLIB_PLATFORM_RP2350=1
+    SBLIB_BOARD_RP2350_PICO2_TESTBOARD IAP_EMULATION)
+target_compile_options(rp2350_store_tests PRIVATE -Wall -Wextra -Wno-unused-parameter)
+add_test(NAME rp2350_store_tests COMMAND rp2350_store_tests)
+
 # The pin tests with the KNX bus by PIO (OUTPUT_MATCH of the bus TX pin selects the PIO function)
 add_executable(rp2350_pin_tests_pio src/main.cpp src/test_pin.cpp sim/pico_sim.cpp)
 target_include_directories(rp2350_pin_tests_pio PRIVATE sim ${SBLIB_PATH}/inc ${SBLIB_PATH}/src ${CATCH_PATH}/inc
