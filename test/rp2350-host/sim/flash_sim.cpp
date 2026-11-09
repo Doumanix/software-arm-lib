@@ -14,9 +14,10 @@
 #include <stdexcept>
 
 alignas(4096) uint8_t FLASH[PICO_FLASH_SIZE_BYTES];
-// Storage occupies the final two sectors of the simulated XIP array.
-asm(".global __sblib_storage_start\n.set __sblib_storage_start, FLASH + 8192\n"
-    ".global __sblib_storage_end\n.set __sblib_storage_end, FLASH + 16384\n");
+// Sector 0 is firmware. The storage is 28 KiB (the default of the product) and ends with the XIP array, like in
+// the product, so the sector of the legacy user EEPROM is the last sector of the array.
+asm(".global __sblib_storage_start\n.set __sblib_storage_start, FLASH + 4096\n"
+    ".global __sblib_storage_end\n.set __sblib_storage_end, FLASH + 32768\n");
 namespace sim
 {
     bool failErase = false;

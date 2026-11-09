@@ -20,8 +20,8 @@ interrupt and alarm).
 
 ## Tests
 
-`src/test_iap.cpp` (`rp2350_iap_tests`): the unchanged RP IAP source with a 16 KiB XIP array,
-whose final 8 KiB are storage. `IAP_EMULATION` redirects the platform flash base to that array;
+`src/test_iap.cpp` (`rp2350_iap_tests`): the unchanged RP IAP source with a 32 KiB XIP array,
+whose final 28 KiB (sectors 1 ... 7) are storage; the storage ends with the array like in the product. `IAP_EMULATION` redirects the platform flash base to that array;
 linker symbols retain the production storage-boundary checks. The flash SDK model uses 4 KiB
 sectors, 256 byte pages, erased bytes 0xFF and bitwise AND programming (only 1 to 0).
 It rejects unaligned/out-of-range SDK operations and flash operations with IRQs enabled.
