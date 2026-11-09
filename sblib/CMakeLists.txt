@@ -75,8 +75,10 @@ if(SBLIB_MCU STREQUAL "RP2350")
         target_link_libraries(sblib_rp2350 PUBLIC hardware_dma hardware_pio)
     endif()
 
-    # Persistent storage at the end of the flash (UserEeprom, MemMapper), see linker/rp2350_storage.ld
-    set(SBLIB_RP2350_STORAGE_SIZE 16384 CACHE STRING "Size of the persistent storage at the end of the flash in bytes (multiple of 4096)")
+    # Persistent storage at the end of the flash (UserEeprom, MemMapper), see linker/rp2350_storage.ld.
+    # The last 4 sectors are the region of the EepromPageStore (eepromStoreRegion(), includes the sector of the legacy
+    # UserEeprom). The sectors in front of them are free for a MemMapper: 3 sectors (12 KiB) in the default size.
+    set(SBLIB_RP2350_STORAGE_SIZE 28672 CACHE STRING "Size of the persistent storage at the end of the flash in bytes (multiple of 4096)")
     math(EXPR _storage_rest "${SBLIB_RP2350_STORAGE_SIZE} % 4096")
     if(SBLIB_RP2350_STORAGE_SIZE LESS 4096 OR NOT _storage_rest EQUAL 0)
         message(FATAL_ERROR "SBLIB_RP2350_STORAGE_SIZE (${SBLIB_RP2350_STORAGE_SIZE}) must be a multiple of 4096 and at least 4096")
