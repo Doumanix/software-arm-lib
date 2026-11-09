@@ -21,14 +21,47 @@ interrupt and alarm).
 ## Tests
 
 `src/test_iap.cpp` (`rp2350_iap_tests`): the unchanged RP IAP source with a 32 KiB XIP array,
-whose final 28 KiB (sectors 1 ... 7) are storage; the storage ends with the array like in the product. `IAP_EMULATION` redirects the platform flash base to that array;
+whose final 28 KiB (sectors 1 ... 7) are storage; the storage ends with the array like in the product.
+`IAP_EMULATION` redirects the platform flash base to that array;
 linker symbols retain the production storage-boundary checks. The flash SDK model uses 4 KiB
 sectors, 256 byte pages, erased bytes 0xFF and bitwise AND programming (only 1 to 0).
 It rejects unaligned/out-of-range SDK operations and flash operations with IRQs enabled.
 Tests cover storage boundaries, alignment/count/source rejection, multi-sector page RMW,
 injected erase/program verify failures, IRQ preservation and UserEeprom's erase/1024-byte
-program sequence. Identity stubs are deterministic. The model omits timing, power failure,
+program sequence. Identity stubs are deterministic. The model omits timing,
 multicore access and real flash/XIP controller behaviour.
+
+Power failure (`sim/flash_sim.*`): `sim::powerCutAfter(n, mode)` cuts the power in the n-th SDK call of
+`flash_range_erase` or `flash_range_program` (counted together). Modes as `IAP_Emu_CutMode` of the LPC emulator:
+`Drop` (no effect), `Half` (first half of the range erased or programmed), `Pattern` (range reads 0x5A).
+Later calls have no effect until `sim::restart()`. `sim::failCalls(mask)` lets selected calls fail their
+verification, `sim::log` records every call (offset, count, effective), `sim::sectorErases()` counts erases per sector,
+`sim::programOnDirty` counts programmed bytes that were not 0xFF.
+
+`src/test_page_store.cpp` (`rp2350_store_tests`): `EepromPageStore` (`eib/eepromPageStore.cpp`) on the unchanged
+`rp2350/iap.cpp` and `rp2350/eepromStoreRegion.cpp`. The region is the last four sectors of the storage, the last one
+is the sector of `UserEeprom` (`flashSectorAddress()`). Tests: region; migration of legacy images written like
+`UserEeprom` (BCU2 4 x 1024, each copy as the valid one; MASK0701 and SYSTEMB 1 x 3072) with read, commit, restart and
+read; power failure after every SDK call of the migration and of the commit (all three modes); retry paths of the
+commit and of the migration with failing erase/program, alone and with a power failure; IRQ state; wear. Every test
+checks the SDK calls: each erase is one sector and each program is one sector of the region, a program behind an
+erase is that sector, so the read-erase-write path of `iapErasePage` is never reached (E = 4096), and no byte is
+programmed that was not erased.
+
+SDK calls (counted by the tests; sector erase typ. 45 ms, max. 400 ms according to `rp2350/iap.cpp`, interrupts are
+disabled for the whole call; program of a sector, 16 pages, typ. 0.4 ms per page according to the W25Q data sheet,
+an assumption, about 6.4 ms typ. and 48 ms max. at 3 ms per page):
+
+| Step | Erase | Program | Blocked, typ. | Blocked, max. |
+|---|---|---|---|---|
+| commit (4 steps of `loop()`) | 2 | 2 | about 103 ms (45 / 6 / 45 / 6) | about 896 ms (400 / 48 / 400 / 48) |
+| migration BCU2 (in `begin()`) | 0 | 2 | about 13 ms | about 96 ms |
+| migration BCU2, free units not blank | 2 | 2 | about 103 ms | about 896 ms |
+| migration MASK0701/SYSTEMB | 0 | 1 | about 6 ms | about 48 ms |
+| migration MASK0701/SYSTEMB, free units not blank | 1 | 1 | about 51 ms | about 448 ms |
+
+Each step of the commit is one `loop()`, so the longest blocked time at once is one erase. The migration runs inside
+`begin()`.
 
 `src/test_pin.cpp` (`rp2350_pin_tests`): the unchanged RP digital pin source and public inline
 IO functions. GPIO configuration records SDK function, direction, pulls, input buffer and
