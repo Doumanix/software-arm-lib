@@ -23,7 +23,7 @@ extern "C" uint8_t __sblib_storage_end[];
 // is a whole number of sectors inside the storage, so rp2350/iap.cpp isInStorage() holds for every unit.
 static_assert(FLASH_SECTOR_SIZE % FLASH_PAGE_SIZE == 0, "a unit is programmed in whole flash pages");
 static_assert(FLASH_SECTOR_SIZE % FLASH_RAM_BUFFER_ALIGNMENT == 0, "the RAM page can be aligned to a unit");
-static_assert(EepromStoreRegion::Rp2350Units >= 4, "L + 1 + 2 units for MASK0701/SYSTEMB and BCU2");
+static_assert(EepromStoreRegion::Rp2350Units >= 5, "N = 5: survives one bad unit and one transient error per phase");
 
 EepromStoreRegion eepromStoreRegion()
 {

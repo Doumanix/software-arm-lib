@@ -76,12 +76,20 @@ if(SBLIB_MCU STREQUAL "RP2350")
     endif()
 
     # Persistent storage at the end of the flash (UserEeprom, MemMapper), see linker/rp2350_storage.ld.
-    # The last 4 sectors are the region of the EepromPageStore (eepromStoreRegion(), includes the sector of the legacy
+    # The last 5 sectors are the region of the EepromPageStore (eepromStoreRegion(), includes the sector of the legacy
     # UserEeprom). The sectors in front of them are free for a MemMapper: 3 sectors (12 KiB) in the default size.
-    set(SBLIB_RP2350_STORAGE_SIZE 28672 CACHE STRING "Size of the persistent storage at the end of the flash in bytes (multiple of 4096)")
+    set(SBLIB_RP2350_STORAGE_SIZE 32768 CACHE STRING "Size of the persistent storage at the end of the flash in bytes (multiple of 4096)")
     math(EXPR _storage_rest "${SBLIB_RP2350_STORAGE_SIZE} % 4096")
     if(SBLIB_RP2350_STORAGE_SIZE LESS 4096 OR NOT _storage_rest EQUAL 0)
         message(FATAL_ERROR "SBLIB_RP2350_STORAGE_SIZE (${SBLIB_RP2350_STORAGE_SIZE}) must be a multiple of 4096 and at least 4096")
+    endif()
+    # A storage smaller than EepromStoreRegion::Rp2350Units sectors (e.g. a stale cache entry of an earlier default)
+    # leaves the store without a region: eepromStoreRegion() then reports 0 units.
+    math(EXPR _store_region_size "5 * 4096")
+    if(SBLIB_RP2350_STORAGE_SIZE LESS _store_region_size)
+        message(WARNING "SBLIB_RP2350_STORAGE_SIZE (${SBLIB_RP2350_STORAGE_SIZE}) is smaller than the ${_store_region_size} "
+                "bytes of the EepromPageStore region (5 sectors): the store has no room and eepromStoreRegion() returns "
+                "0 units. Stale CMake cache? Set -DSBLIB_RP2350_STORAGE_SIZE=32768 or remove the cache entry.")
     endif()
     set(_storage_ld ${CMAKE_CURRENT_SOURCE_DIR}/linker/rp2350_storage.ld)
     target_link_options(sblib_rp2350 INTERFACE

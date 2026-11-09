@@ -17,15 +17,15 @@ namespace
 {
     struct FlashFixture
     {
-        alignas(4) std::array<uint8_t, 28672> data;
+        alignas(4) std::array<uint8_t, 32768> data;
         FlashFixture()
         {
             sim::reset();
             sim::resetFlash();
             data.fill(0x5a);
         }
-        uint8_t* start = FLASH + 4096; // storage: sectors 1 ... 7, pages 16 ... 127
-        uint8_t* end = FLASH + 32768;
+        uint8_t* start = FLASH + 4096; // storage: sectors 1 ... 8, pages 16 ... 143
+        uint8_t* end = FLASH + 36864;
     };
 } // namespace
 TEST_CASE_METHOD(FlashFixture, "IAP storage boundaries and whole range", "[iap]")
@@ -35,7 +35,7 @@ TEST_CASE_METHOD(FlashFixture, "IAP storage boundaries and whole range", "[iap]"
     REQUIRE(iapProgram(start - 256, data.data(), 256) == IAP_DST_ADDR_NOT_MAPPED);
     REQUIRE(iapProgram(end, data.data(), 256) == IAP_DST_ADDR_NOT_MAPPED);
     REQUIRE(iapProgram(end - 256, data.data(), 512) == IAP_DST_ADDR_NOT_MAPPED);
-    REQUIRE(iapEraseSectorRange(1, 7) == IAP_SUCCESS);
+    REQUIRE(iapEraseSectorRange(1, 8) == IAP_SUCCESS);
     REQUIRE(iapProgram(start, data.data(), data.size()) == IAP_SUCCESS);
     REQUIRE(std::equal(data.begin(), data.end(), start));
     REQUIRE(sim::programCalls == 3);
@@ -54,11 +54,11 @@ TEST_CASE_METHOD(FlashFixture, "IAP rejects alignment count and flash source", "
 TEST_CASE_METHOD(FlashFixture, "IAP erase boundaries reject firmware and reversed ranges", "[iap]")
 {
     REQUIRE(iapEraseSector(0) == IAP_INVALID_SECTOR);
-    REQUIRE(iapEraseSector(8) == IAP_INVALID_SECTOR);
+    REQUIRE(iapEraseSector(9) == IAP_INVALID_SECTOR);
     REQUIRE(iapEraseSectorRange(3, 2) == IAP_INVALID_SECTOR);
-    REQUIRE(iapEraseSectorRange(1, 8) == IAP_INVALID_SECTOR);
+    REQUIRE(iapEraseSectorRange(1, 9) == IAP_INVALID_SECTOR);
     REQUIRE(iapErasePage(15) == IAP_INVALID_SECTOR);
-    REQUIRE(iapErasePage(128) == IAP_INVALID_SECTOR);
+    REQUIRE(iapErasePage(144) == IAP_INVALID_SECTOR);
     REQUIRE(iapErasePageRange(17, 16) == IAP_INVALID_SECTOR);
     REQUIRE(sim::eraseCalls == 0);
 }
@@ -78,7 +78,7 @@ TEST_CASE_METHOD(FlashFixture, "IAP page RMW preserves every neighbour across tw
     REQUIRE(iapErasePage(16) == IAP_SUCCESS);
     std::fill(expected.begin(), expected.begin() + 256, 0xff);
     REQUIRE(std::equal(expected.begin(), expected.end(), start));
-    REQUIRE(iapErasePage(127) == IAP_SUCCESS);
+    REQUIRE(iapErasePage(143) == IAP_SUCCESS);
     std::fill(expected.end() - 256, expected.end(), 0xff);
     REQUIRE(std::equal(expected.begin(), expected.end(), start));
 }
@@ -122,7 +122,7 @@ TEST_CASE_METHOD(FlashFixture, "IAP preserves enabled and disabled IRQ state inc
 TEST_CASE_METHOD(FlashFixture, "IAP UserEeprom erase then program replaces old data", "[iap]")
 {
     uint8_t* const sector = end - 4096; // UserEeprom::flashSectorAddress()
-    REQUIRE(iapEraseSector(7) == IAP_SUCCESS);
+    REQUIRE(iapEraseSector(8) == IAP_SUCCESS);
     data.fill(0);
     for (uint32_t offset = 0; offset < 4096; offset += 1024)
     {
@@ -131,7 +131,7 @@ TEST_CASE_METHOD(FlashFixture, "IAP UserEeprom erase then program replaces old d
     data.fill(0xa5);
     REQUIRE(iapProgram(sector, data.data(), 4096) == IAP_COMPARE_ERROR);
     REQUIRE(sector[0] == 0); // the flash model cannot program zero bits back to one
-    REQUIRE(iapEraseSector(7) == IAP_SUCCESS);
+    REQUIRE(iapEraseSector(8) == IAP_SUCCESS);
     for (uint32_t offset = 0; offset < 4096; offset += 1024)
     {
         REQUIRE(iapProgram(sector + offset, data.data() + offset, 1024) == IAP_SUCCESS);
@@ -141,11 +141,11 @@ TEST_CASE_METHOD(FlashFixture, "IAP UserEeprom erase then program replaces old d
 }
 TEST_CASE_METHOD(FlashFixture, "IAP address conversions and device identity", "[iap]")
 {
-    REQUIRE(iapFlashSize() == 32768);
+    REQUIRE(iapFlashSize() == 36864);
     REQUIRE(iapAddressOfSector(1) == start);
-    REQUIRE(iapAddressOfPage(127) == end - 256);
-    REQUIRE(iapSectorOfAddress(end - 1) == 7);
-    REQUIRE(iapPageOfAddress(end - 1) == 127);
+    REQUIRE(iapAddressOfPage(143) == end - 256);
+    REQUIRE(iapSectorOfAddress(end - 1) == 8);
+    REQUIRE(iapPageOfAddress(end - 1) == 143);
     uint32_t partId = 0;
     REQUIRE(iapReadPartID(&partId) == IAP_SUCCESS);
     REQUIRE(partId == 0x2350);

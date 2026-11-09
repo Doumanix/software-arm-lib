@@ -27,7 +27,7 @@ namespace
     using Content = std::vector<uint8_t>;
 
     constexpr uint32_t Unit = 4096;
-    constexpr uint8_t Units = 4;
+    constexpr uint8_t Units = 5;
     constexpr uint32_t RegionSize = Units * Unit;
     const sim::Cut Modes[] = {sim::Cut::Drop, sim::Cut::Half, sim::Cut::Pattern};
 
@@ -224,17 +224,17 @@ TEST_CASE("page store rp2350: region is the end of the storage and ends with the
     const EepromStoreRegion region = eepromStoreRegion();
     REQUIRE(iapFlashSize() == PICO_FLASH_SIZE_BYTES);
     REQUIRE(__sblib_storage_end == FLASH + PICO_FLASH_SIZE_BYTES);
-    REQUIRE(__sblib_storage_end - __sblib_storage_start == 28 * 1024);
-    REQUIRE(region.unitCount == 4);
+    REQUIRE(__sblib_storage_end - __sblib_storage_start == 32 * 1024);
+    REQUIRE(region.unitCount == 5);
     REQUIRE(region.unitSize == FLASH_SECTOR_SIZE);
-    REQUIRE(region.start == __sblib_storage_end - 4 * FLASH_SECTOR_SIZE);
-    REQUIRE(region.start == FLASH + 4 * Unit);
+    REQUIRE(region.start == __sblib_storage_end - 5 * FLASH_SECTOR_SIZE);
+    REQUIRE(region.start == FLASH + 4 * Unit); // sectors 4 ... 8
     REQUIRE(region.start >= __sblib_storage_start + FLASH_SECTOR_SIZE); // a sector of the storage in front
-    REQUIRE(region.legacyOffset == 3 * FLASH_SECTOR_SIZE);
+    REQUIRE(region.legacyOffset == 4 * FLASH_SECTOR_SIZE);
     // the last unit is the sector that UserEeprom uses today
     REQUIRE(region.start + region.legacyOffset == legacySector());
-    REQUIRE(legacySector() == FLASH + 7 * Unit);
-    REQUIRE(iapSectorOfAddress(legacySector()) == 7);
+    REQUIRE(legacySector() == FLASH + 8 * Unit);
+    REQUIRE(iapSectorOfAddress(legacySector()) == 8);
 
     // the store starts on it
     EepromPageStore store(region.start, region.unitCount, region.unitSize, 3072, pageBuffer);
@@ -598,13 +598,12 @@ TEST_CASE("page store rp2350: retry paths of the commit by failing erase and pro
                 REQUIRE(started.store->write(0, after.data(), layout->size));
                 runPlan(*started.store, plan);
 
-                // Each phase retries once on another unit. The directory phase has a unit to retry on only before
-                // the first directory: with N = 4 and L = 1 the units are D, the old data unit and two free
-                // ones, the data unit and the new directory take both.
+                // Each phase retries once on another unit. With N = 5 and L = 1 the units are D, the old data unit,
+                // the data unit, the new directory and one free unit, so both phases have a unit to retry on, also
+                // after the first directory. A second failure in the same phase ends in Fail.
                 const bool dataTwice = plan.dataErase && plan.dataProgram;
                 const bool dirTwice = plan.dirErase && plan.dirProgram;
-                const bool noUnit = (plan.dirErase || plan.dirProgram) && seqBefore != 0;
-                const bool expectFail = dataTwice || dirTwice || noUnit;
+                const bool expectFail = dataTwice || dirTwice;
                 if (expectFail)
                 {
                     REQUIRE(started.store->isFailed());
@@ -739,7 +738,7 @@ TEST_CASE("page store rp2350: failing erase and program in the migration", "[sto
                 failedStore);
 }
 
-TEST_CASE("page store rp2350: wear over 1000 commits is spread over the four sectors", "[store][wear]")
+TEST_CASE("page store rp2350: wear over 1000 commits is spread over the five sectors", "[store][wear]")
 {
     for (const Layout* layout: TwoLayouts)
     {
@@ -756,9 +755,10 @@ TEST_CASE("page store rp2350: wear over 1000 commits is spread over the four sec
         for (uint32_t sector = first; sector < first + Units; sector++)
         {
             total += sim::sectorErases(sector);
-            // 2000 erases in the region, the legacy sector takes part from the first directory on
-            REQUIRE(sim::sectorErases(sector) >= 450);
-            REQUIRE(sim::sectorErases(sector) <= 550);
+            // 2000 erases in the region, the legacy sector takes part from the first directory on: 2 * 1000 / N = 400
+            // per sector, plus or minus 5 % (QC 264 Q3): every sector is used
+            REQUIRE(sim::sectorErases(sector) <= 2 * 1000 / Units + 2 * 1000 / Units / 20);
+            REQUIRE(sim::sectorErases(sector) >= 2 * 1000 / Units - 2 * 1000 / Units / 20);
         }
         REQUIRE(total == countCalls().erases);
         checkCalls();

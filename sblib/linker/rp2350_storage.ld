@@ -5,7 +5,7 @@
  * passed with --defsym=__sblib_storage_size=<bytes> (CMake variable SBLIB_RP2350_STORAGE_SIZE).
  *
  * The storage holds the data written with the IAP functions (UserEeprom in the last sector,
- * the EepromPageStore in the last four sectors, MemMapper in front of them). iapProgram() and
+ * the EepromPageStore in the last five sectors, MemMapper in front of them). iapProgram() and
  * iapErase...() only write inside this region, so the firmware can never be overwritten. The
  * link fails if the firmware reaches into the region.
  *

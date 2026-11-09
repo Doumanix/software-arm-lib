@@ -54,9 +54,9 @@ namespace
     // Like the RP2350: erase units of a sector, four sectors away from the user EEPROM sector
     const Config Sector4k = {FLASH_BASE_ADDRESS + 8 * FLASH_SECTOR_SIZE, 4, FLASH_SECTOR_SIZE, 3072, 0};
 
-    // The RP2350 layout (EepromStoreRegion): the four last sectors of the flash, the last one is the sector of
+    // The RP2350 layout (EepromStoreRegion): the five last sectors of the flash, the last one is the sector of
     // the legacy user EEPROM. BCU2 has four copies of 1024 bytes in that sector, MASK0701/SYSTEMB one of 4096.
-    constexpr uint8_t RpUnits = 4;
+    constexpr uint8_t RpUnits = 5;
     constexpr uint32_t RpLegacyOffset = (RpUnits - 1) * FLASH_SECTOR_SIZE;
 
     uint8_t* rpRegion()
@@ -1071,7 +1071,7 @@ TEST_CASE("EepromPageStore: power cut in every step of the retry paths", "[EEPRO
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// RP2350 layout, E = 4096: N = 4 sectors at the end of the flash, the last one is the legacy user EEPROM sector
+// RP2350 layout, E = 4096: N = 5 sectors at the end of the flash, the last one is the legacy user EEPROM sector
 // ---------------------------------------------------------------------------------------------------------------
 
 namespace
@@ -1127,15 +1127,15 @@ namespace
         Content (*legacy)(unsigned int copies, uint32_t seed);
     };
 
-    // BCU2: the copy moves into the data unit 0, D(1) goes to unit 1. MASK0701/SYSTEMB: the copy is unit 3 and stays,
-    // D(1) goes to unit 0.
+    // BCU2: the copy moves into the data unit 0, D(1) goes to unit 1. MASK0701/SYSTEMB: the copy is unit 4 (the
+    // legacy sector) and stays, D(1) goes to unit 0.
     const RpMigrationCase rpMigrationCases[] = {
             {"BCU2 copy 0", &RpBcu2, 0, 0, 1, 2, writeLegacy<UserEepromBCU2>},
             {"BCU2 copy 1", &RpBcu2, 1, 0, 1, 2, writeLegacy<UserEepromBCU2>},
             {"BCU2 copy 2", &RpBcu2, 2, 0, 1, 2, writeLegacy<UserEepromBCU2>},
             {"BCU2 copy 3 (last)", &RpBcu2, 3, 0, 1, 2, writeLegacy<UserEepromBCU2>},
-            {"MASK0701", &RpMask0701, 0, 3, 0, 1, writeLegacy<UserEepromMASK0701>},
-            {"SYSTEMB", &RpMask0701, 0, 3, 0, 1, writeLegacy<UserEepromSYSTEMB>},
+            {"MASK0701", &RpMask0701, 0, 4, 0, 1, writeLegacy<UserEepromMASK0701>},
+            {"SYSTEMB", &RpMask0701, 0, 4, 0, 1, writeLegacy<UserEepromSYSTEMB>},
     };
 } // namespace
 
@@ -1364,8 +1364,8 @@ TEST_CASE("EepromPageStore: RP2350 layout, power cut in every step of a commit",
 namespace
 {
     // Two defects force the retries of the first commit on an empty flash: the data unit 0 (found by F) and the
-    // directory unit 2 (found by G) fail the verification. Without the legacy marker rule, the retry of the
-    // directory would take the legacy sector, unit 3.
+    // directory unit 2 (found by G) fail the verification. With N = 5 the retries end in the units 1 and 3, the
+    // legacy sector (unit 4) is not reached: one retry per phase is all the store does.
     void stepCommitWithDefects(EepromPageStore& store, const Config& config, const unsigned int cut,
                                const IAP_Emu_CutMode mode)
     {
@@ -1429,7 +1429,9 @@ TEST_CASE("EepromPageStore: RP2350 layout, no legacy marker unit before the firs
                 if (cut == 0)
                 {
                     REQUIRE(store->sequence() == 1);
-                    REQUIRE(store->directoryUnit() == 0); // not 3: the retry of the directory skips the marker unit
+                    // N = 5: the retries of both phases end in the units 1 and 3, the legacy unit 4 is not reached
+                    REQUIRE(store->directoryUnit() == 3);
+                    REQUIRE(store->directoryUnit() != 4);
                     REQUIRE(store->unitOfPage(0) == 1);
                 }
 
