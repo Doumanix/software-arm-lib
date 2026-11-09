@@ -369,6 +369,23 @@ namespace
         }
         return max;
     }
+
+    // The smallest erase count of a unit
+    unsigned int minUnitEraseCount(const Config& config)
+    {
+        const unsigned int first = iapPageOfAddress(config.region);
+        const unsigned int pagesPerUnit = config.unitSize / FLASH_PAGE_SIZE;
+        unsigned int min = IAP_Emu_GetEraseCount(first);
+        for (uint8_t unit = 1; unit < config.units; unit++)
+        {
+            const unsigned int count = IAP_Emu_GetEraseCount(first + unit * pagesPerUnit);
+            if (count < min)
+            {
+                min = count;
+            }
+        }
+        return min;
+    }
 } // namespace
 
 TEST_CASE("EepromPageStore: write, read and commit", "[EEPROM][PageStore]")
@@ -1453,6 +1470,234 @@ TEST_CASE("EepromPageStore: RP2350 layout, no legacy marker unit before the firs
     IAP_Init_Flash(0xFF); // no finish(): the defects are programs onto a not erased byte
 }
 
+namespace
+{
+    // A defect bit in the reserved byte 6 of one unit (a data page keeps byte 6 at 0xFF, see pageWithClearByte6()):
+    // the unit fails its verification until the next erase of it.
+    void defectUnit(const Config& config, const uint8_t unit)
+    {
+        config.region[unit * config.unitSize + 6] = 0x7F;
+    }
+
+    unsigned int unitEraseCount(const Config& config, const uint8_t unit)
+    {
+        return IAP_Emu_GetEraseCount(iapPageOfAddress(config.region + unit * config.unitSize));
+    }
+
+    // The unit that the last step erased: the one whose erase count rose
+    uint8_t erasedUnit(const Config& config, const unsigned int before[])
+    {
+        for (uint8_t unit = 0; unit < config.units; unit++)
+        {
+            if (unitEraseCount(config, unit) != before[unit])
+            {
+                return unit;
+            }
+        }
+        return config.units;
+    }
+
+    struct EraseSnapshot
+    {
+        unsigned int count[8];
+
+        explicit EraseSnapshot(const Config& config)
+        {
+            for (uint8_t unit = 0; unit < config.units; unit++)
+            {
+                count[unit] = unitEraseCount(config, unit);
+            }
+        }
+    };
+
+    // The page content: byte 6 stays 0xFF so that a defect bit 0x7F there fails the verification of a data unit
+    Content pageWithByte6Free(const uint32_t seed, const uint32_t size)
+    {
+        Content page = pattern(seed, size);
+        page[6] = 0xFF;
+        return page;
+    }
+
+    // Steps the store to the state `target` and returns the unit that was erased on the way
+    uint8_t stepToState(EepromPageStore& store, const Config& config, const EepromPageStore::State target)
+    {
+        uint8_t erased = config.units;
+        for (unsigned int guard = 0; store.state() != target && guard < 8; guard++)
+        {
+            const EraseSnapshot before(config);
+            store.loop();
+            const uint8_t unit = erasedUnit(config, before.count);
+            if (unit != config.units)
+            {
+                erased = unit;
+            }
+        }
+        return erased;
+    }
+} // namespace
+
+TEST_CASE("EepromPageStore: RP2350 layout, the directory phase fails once at seq > 0",
+          "[EEPROM][PageStore][Retry][RP2350]")
+{
+    const Config* configs[] = {&RpBcu2, &RpMask0701};
+
+    for (const Config* config: configs)
+    {
+        // every position of the failing directory unit: ring order depends on the previous commits
+        for (unsigned int commitsBefore = 1; commitsBefore <= 6; commitsBefore++)
+        {
+            INFO("size " << config->size << " commits before " << commitsBefore);
+            initFlash();
+            auto store = makeStore(*config);
+            REQUIRE(store->begin(config->legacyCopySize, config->legacyOffset));
+            Content page = pageWithByte6Free(90, config->size);
+            for (unsigned int i = 0; i < commitsBefore; i++)
+            {
+                page[17] = static_cast<uint8_t>(i);
+                REQUIRE(store->write(0, page.data(), config->size));
+                REQUIRE(store->flush());
+            }
+            const uint32_t seqBefore = store->sequence();
+            REQUIRE(seqBefore > 0);
+
+            page[17] = 0xA5;
+            REQUIRE(store->write(0, page.data(), config->size));
+            REQUIRE(store->startCommit());
+            stepToState(*store, *config, EepromPageStore::State::EraseDir);
+            const uint8_t badDir = stepToState(*store, *config, EepromPageStore::State::ProgDir);
+            REQUIRE(badDir < config->units);
+            defectUnit(*config, badDir);
+            REQUIRE(store->flush());
+            REQUIRE_FALSE(store->isFailed());
+            REQUIRE(store->sequence() == seqBefore + 1);
+            REQUIRE(store->directoryUnit() != badDir);
+            REQUIRE(IAP_Emu_GetProgramOnDirty() == 1);
+            store = restart(*config);
+            REQUIRE(store->sequence() == seqBefore + 1);
+            REQUIRE(readAll(*store, config->size) == page);
+            IAP_Init_Flash(0xFF); // the defect is a program onto a not erased byte
+        }
+    }
+}
+
+TEST_CASE("EepromPageStore: RP2350 layout, one transient error in every phase", "[EEPROM][PageStore][Retry][RP2350]")
+{
+    const Config* configs[] = {&RpBcu2, &RpMask0701};
+
+    for (const Config* config: configs)
+    {
+        initFlash();
+        auto store = makeStore(*config);
+        REQUIRE(store->begin(config->legacyCopySize, config->legacyOffset));
+        Content page = pageWithByte6Free(91, config->size);
+
+        // 40 commits (the first one at seq 0): in each, the data unit and the directory unit fail once after
+        // their erase. The next erase of the unit clears the defect, so the error is transient.
+        constexpr unsigned int commits = 40;
+        for (unsigned int i = 0; i < commits; i++)
+        {
+            INFO("size " << config->size << " commit " << i);
+            page[17] = static_cast<uint8_t>(i);
+            REQUIRE(store->write(0, page.data(), config->size));
+            REQUIRE(store->startCommit());
+            bool dataDefect = false;
+            bool dirDefect = false;
+            for (unsigned int guard = 0; store->isBusy() && guard < 12; guard++)
+            {
+                const EraseSnapshot before(*config);
+                store->loop();
+                const uint8_t erased = erasedUnit(*config, before.count);
+                if (store->state() == EepromPageStore::State::ProgData && !dataDefect)
+                {
+                    dataDefect = true;
+                    defectUnit(*config, erased);
+                }
+                if (store->state() == EepromPageStore::State::ProgDir && !dirDefect)
+                {
+                    dirDefect = true;
+                    defectUnit(*config, erased);
+                }
+            }
+            REQUIRE(dataDefect);
+            REQUIRE(dirDefect);
+            REQUIRE_FALSE(store->isBusy());
+            REQUIRE_FALSE(store->isFailed());
+        }
+        REQUIRE(store->sequence() == commits);
+        store = restart(*config);
+        REQUIRE(readAll(*store, config->size) == page);
+    }
+    IAP_Init_Flash(0xFF);
+}
+
+TEST_CASE("EepromPageStore: RP2350 layout, one permanently bad unit", "[EEPROM][PageStore][Retry][RP2350]")
+{
+    const Config* configs[] = {&RpBcu2, &RpMask0701};
+
+    for (const Config* config: configs)
+    {
+        // every unit once as the bad one, including the legacy sector (unit 4, usable from the first directory on)
+        for (uint8_t bad = 0; bad < config->units; bad++)
+        {
+            initFlash();
+            auto store = makeStore(*config);
+            REQUIRE(store->begin(config->legacyCopySize, config->legacyOffset));
+            Content page = pageWithByte6Free(92, config->size);
+
+            constexpr unsigned int commits = 200;
+            unsigned int hits = 0;
+            unsigned int hitsData = 0;
+            unsigned int hitsDir = 0;
+            unsigned int commitsWithHit = 0;
+            for (unsigned int i = 0; i < commits; i++)
+            {
+                INFO("size " << config->size << " bad unit " << static_cast<int>(bad) << " commit " << i);
+                page[17] = static_cast<uint8_t>(i);
+                REQUIRE(store->write(0, page.data(), config->size));
+                REQUIRE(store->startCommit());
+                const unsigned int hitsBefore = hits;
+                for (unsigned int guard = 0; store->isBusy() && guard < 12; guard++)
+                {
+                    const EraseSnapshot before(*config);
+                    const EepromPageStore::State stateBefore = store->state();
+                    store->loop();
+                    if (erasedUnit(*config, before.count) == bad)
+                    {
+                        // the bad unit stays bad after every erase
+                        defectUnit(*config, bad);
+                        hits++;
+                        if (stateBefore == EepromPageStore::State::EraseData)
+                        {
+                            hitsData++;
+                        }
+                        if (stateBefore == EepromPageStore::State::EraseDir)
+                        {
+                            hitsDir++;
+                        }
+                    }
+                }
+                REQUIRE_FALSE(store->isFailed());
+                REQUIRE_FALSE(store->isBusy());
+                REQUIRE(store->sequence() == i + 1);
+                REQUIRE(store->directoryUnit() != bad);
+                REQUIRE(store->unitOfPage(0) != bad);
+                if (hits != hitsBefore)
+                {
+                    commitsWithHit++;
+                }
+                REQUIRE(hits - hitsBefore <= 1); // one retry per phase, and the bad unit is not hit twice
+            }
+            REQUIRE(commitsWithHit > 0); // the bad unit is part of the ring, so the test really hits it
+            printf("EepromPageStore RP2350 bad unit %u size %u: %u commits, all succeeded, bad unit hit %u times "
+                   "(data %u, directory %u) in %u commits\n",
+                   bad, config->size, commits, hits, hitsData, hitsDir, commitsWithHit);
+            store = restart(*config);
+            REQUIRE(readAll(*store, config->size) == page);
+        }
+    }
+    IAP_Init_Flash(0xFF); // no finish(): the defects are programs onto a not erased byte
+}
+
 TEST_CASE("EepromPageStore: RP2350 layout, wear over 1000 commits of one page", "[EEPROM][PageStore][Wear][RP2350]")
 {
     const Config* configs[] = {&RpBcu2, &RpMask0701};
@@ -1477,14 +1722,16 @@ TEST_CASE("EepromPageStore: RP2350 layout, wear over 1000 commits of one page", 
             REQUIRE(store->flush());
         }
         const uint32_t pages = (config->size + config->unitSize - 1) / config->unitSize;
-        // two erases per commit over the N - L units that are not static (architecture P0-4, section 5):
-        // 2 * 1000 / (4 - 1) = 666, plus 5 % tolerance for the start
-        const unsigned int bound = 2 * commits / (config->units - pages);
+        // two erases per commit over all N units (architecture P0-4, section 5, QC 264 Q3):
+        // 2 * 1000 / 5 = 400, plus 5 % tolerance for the start
+        const unsigned int bound = 2 * commits / config->units;
         const unsigned int measured = maxEraseCount(*config);
         printf("EepromPageStore RP2350 wear N=%u L=%u E=%u: %u commits, max %u erases per sector, bound %u\n",
                config->units, pages, config->unitSize, commits, measured, bound);
         REQUIRE(iap_calls[I_ERASE] == sectorErases + 2 * static_cast<int>(commits));
         REQUIRE(measured <= bound + bound / 20);
+        // every sector is used: the sum is fixed by the erase count above, no sector is below 400 - 5 %
+        REQUIRE(minUnitEraseCount(*config) >= bound - bound / 20);
         checkRpAccess(*config, pageErases);
         store = restart(*config);
         REQUIRE(store->sequence() == commits + pages);
