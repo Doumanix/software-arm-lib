@@ -15,6 +15,8 @@
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
 #include <sblib/eib/eepromPageStore.h>
+#include <sblib/eib/eepromStoreRegion.h>
+#include <sblib/eib/userEepromBCU1.h>
 #include <sblib/eib/userEepromBCU2.h>
 #include <sblib/eib/userEepromMASK0701.h>
 #include <sblib/eib/userEepromSYSTEMB.h>
@@ -35,6 +37,7 @@ namespace
         uint32_t unitSize;
         uint32_t size;
         uint32_t legacyCopySize;
+        uint32_t legacyOffset = 0; //!< offset of the legacy sector in the region
     };
 
     alignas(FLASH_RAM_BUFFER_ALIGNMENT) uint8_t pageBuffer[FLASH_SECTOR_SIZE];
@@ -50,6 +53,19 @@ namespace
     const Config Mask0701 = {lastSector(), 16, FLASH_PAGE_SIZE, 3072, 4096};
     // Like the RP2350: erase units of a sector, four sectors away from the user EEPROM sector
     const Config Sector4k = {FLASH_BASE_ADDRESS + 8 * FLASH_SECTOR_SIZE, 4, FLASH_SECTOR_SIZE, 3072, 0};
+
+    // The RP2350 layout (EepromStoreRegion): the four last sectors of the flash, the last one is the sector of
+    // the legacy user EEPROM. BCU2 has four copies of 1024 bytes in that sector, MASK0701/SYSTEMB one of 4096.
+    constexpr uint8_t RpUnits = 4;
+    constexpr uint32_t RpLegacyOffset = (RpUnits - 1) * FLASH_SECTOR_SIZE;
+
+    uint8_t* rpRegion()
+    {
+        return FLASH_BASE_ADDRESS + FLASH_SIZE - RpUnits * FLASH_SECTOR_SIZE;
+    }
+
+    const Config RpBcu2 = {rpRegion(), RpUnits, FLASH_SECTOR_SIZE, 1024, 1024, RpLegacyOffset};
+    const Config RpMask0701 = {rpRegion(), RpUnits, FLASH_SECTOR_SIZE, 3072, 4096, RpLegacyOffset};
 
     std::unique_ptr<EepromPageStore> makeStore(const Config& config)
     {
@@ -197,7 +213,7 @@ TEST_CASE("EepromPageStore: scan of the directories", "[EEPROM][PageStore]")
     SECTION("empty flash reads 0 without flash access")
     {
         auto store = makeStore(config);
-        REQUIRE(store->begin(config.legacyCopySize));
+        REQUIRE(store->begin(config.legacyCopySize, config.legacyOffset));
         REQUIRE(store->startKind() == EepromPageStore::StartKind::Empty);
         REQUIRE(store->sequence() == 0);
         REQUIRE(store->directoryUnit() == EepromPageStore::NoUnit);
@@ -219,7 +235,7 @@ TEST_CASE("EepromPageStore: scan of the directories", "[EEPROM][PageStore]")
         putUnit(config, 9, data9);
         putDirectory(config, 7, 5, 4, {3, 0xFF, 9, 0xFF});
         auto store = makeStore(config);
-        REQUIRE(store->begin(config.legacyCopySize));
+        REQUIRE(store->begin(config.legacyCopySize, config.legacyOffset));
         REQUIRE(store->startKind() == EepromPageStore::StartKind::Directory);
         REQUIRE(store->sequence() == 5);
         REQUIRE(store->directoryUnit() == 7);
@@ -311,7 +327,7 @@ namespace
     {
         IAP_Emu_PowerOn();
         auto store = makeStore(config);
-        REQUIRE(store->begin(config.legacyCopySize));
+        REQUIRE(store->begin(config.legacyCopySize, config.legacyOffset));
         return store;
     }
 
@@ -360,7 +376,7 @@ TEST_CASE("EepromPageStore: write, read and commit", "[EEPROM][PageStore]")
     const Config& config = Bcu2;
     initFlash();
     auto store = makeStore(config);
-    REQUIRE(store->begin(config.legacyCopySize));
+    REQUIRE(store->begin(config.legacyCopySize, config.legacyOffset));
 
     SECTION("write over a page border, commit and restart")
     {
@@ -543,7 +559,7 @@ namespace
                     {
                         initFlash();
                         auto store = makeStore(config);
-                        REQUIRE(store->begin(config.legacyCopySize));
+                        REQUIRE(store->begin(config.legacyCopySize, config.legacyOffset));
                         const Content before = prepareHistory(*store, config, history, 7 + step);
                         Content after = before;
                         const Content change = pattern(500 + history + step, config.size);
@@ -793,7 +809,7 @@ TEST_CASE("EepromPageStore: migration of the legacy format", "[EEPROM][PageStore
         const int programs = iap_calls[I_RAM2FLASH];
 
         auto store = makeStore(config);
-        REQUIRE(store->begin(config.legacyCopySize));
+        REQUIRE(store->begin(config.legacyCopySize, config.legacyOffset));
         REQUIRE(store->startKind() == EepromPageStore::StartKind::Migrated);
         REQUIRE(store->sequence() == 1);
         REQUIRE(store->directoryUnit() == test.dirUnit);
@@ -829,7 +845,7 @@ TEST_CASE("EepromPageStore: power cut in every step of the migration", "[EEPROM]
 
                 IAP_Emu_PowerCutAfter(step, mode);
                 auto store = makeStore(config);
-                store->begin(config.legacyCopySize);
+                store->begin(config.legacyCopySize, config.legacyOffset);
                 REQUIRE(IAP_Emu_PowerCutOccurred());
 
                 store = restart(config);
@@ -854,7 +870,7 @@ TEST_CASE("EepromPageStore: failed migration", "[EEPROM][PageStore][Migration]")
 
     IAP_Emu_SetPageEraseSupported(false);
     auto store = makeStore(config);
-    REQUIRE_FALSE(store->begin(config.legacyCopySize));
+    REQUIRE_FALSE(store->begin(config.legacyCopySize, config.legacyOffset));
     REQUIRE(store->isFailed());
     REQUIRE(store->startKind() == EepromPageStore::StartKind::Migrated);
     REQUIRE(readAll(*store, config.size) == legacy); // still readable
@@ -904,7 +920,7 @@ TEST_CASE("EepromPageStore: no legacy marker unit before the first directory", "
         INFO("mode " << mode);
         initFlash();
         auto store = makeStore(config);
-        REQUIRE(store->begin(config.legacyCopySize));
+        REQUIRE(store->begin(config.legacyCopySize, config.legacyOffset));
         REQUIRE(store->write(0, page.data(), config.unitSize));
         stepCommit(*store, retriesBothPhases, 6, mode); // cut while D(1) is programmed
         REQUIRE(IAP_Emu_PowerCutOccurred());
@@ -953,7 +969,7 @@ TEST_CASE("EepromPageStore: verification of D(1) fails", "[EEPROM][PageStore][Mi
     memcpy(after.data(), page.data(), config.unitSize);
     initFlash();
     auto store = makeStore(config);
-    REQUIRE(store->begin(config.legacyCopySize));
+    REQUIRE(store->begin(config.legacyCopySize, config.legacyOffset));
     REQUIRE(store->write(0, page.data(), config.unitSize));
     REQUIRE(store->startCommit());
 
@@ -1015,7 +1031,7 @@ TEST_CASE("EepromPageStore: power cut in every step of the retry paths", "[EEPRO
                                      << " cut " << cut << " mode " << mode);
                         initFlash();
                         auto store = makeStore(*config);
-                        REQUIRE(store->begin(config->legacyCopySize));
+                        REQUIRE(store->begin(config->legacyCopySize, config->legacyOffset));
                         const Content before = prepareHistory(*store, *config, history, 60 + cut);
                         Content after = before;
                         const Content change = pattern(700 + cut, config->size);
@@ -1051,5 +1067,447 @@ TEST_CASE("EepromPageStore: power cut in every step of the retry paths", "[EEPRO
         }
     }
     printf("EepromPageStore retry path cuts: %u cases\n", cases);
+    finish();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// RP2350 layout, E = 4096: N = 4 sectors at the end of the flash, the last one is the legacy user EEPROM sector
+// ---------------------------------------------------------------------------------------------------------------
+
+namespace
+{
+    // The store erases sectors only and stays in its region: no page erase since the baseline (the page erase
+    // of rp2350/iap.cpp is not power fail safe), nothing erased or changed outside of the region, all pages of a
+    // sector were erased equally often (not after a power cut: it can hit a sector half way)
+    void checkRpAccess(const Config& config, const int pageErasesBefore, const bool uniform = true)
+    {
+        CHECK(iap_calls[I_ERASE_PAGE] == pageErasesBefore);
+        const unsigned int first = iapPageOfAddress(config.region);
+        const unsigned int pagesPerUnit = config.unitSize / FLASH_PAGE_SIZE;
+        const unsigned int regionPages = config.units * pagesPerUnit;
+        bool outsideUntouched = true;
+        bool sectorsUniform = true;
+        for (unsigned int page = 0; page < FLASH_SIZE / FLASH_PAGE_SIZE; page++)
+        {
+            if (page < first || page >= first + regionPages)
+            {
+                outsideUntouched = outsideUntouched && IAP_Emu_GetEraseCount(page) == 0;
+            }
+            else if (uniform)
+            {
+                const unsigned int unitFirst = first + (page - first) / pagesPerUnit * pagesPerUnit;
+                sectorsUniform = sectorsUniform && IAP_Emu_GetEraseCount(page) == IAP_Emu_GetEraseCount(unitFirst);
+            }
+        }
+        for (const uint8_t* p = FLASH_BASE_ADDRESS; p < config.region; p++)
+        {
+            outsideUntouched = outsideUntouched && *p == 0xFF;
+        }
+        REQUIRE(outsideUntouched);
+        REQUIRE(sectorsUniform);
+    }
+
+    // Fill the units in front of the legacy sector with the leftovers of an old firmware: the migration has to erase
+    void dirtyFreeUnits(const Config& config)
+    {
+        for (uint8_t unit = 0; unit < config.units - 1; unit++)
+        {
+            memset(config.region + unit * config.unitSize, 0xA5 ^ unit, config.unitSize);
+        }
+    }
+
+    struct RpMigrationCase
+    {
+        const char* name;
+        const Config* config;
+        unsigned int validCopy; //!< copy that the legacy format reads
+        uint8_t dataUnit;       //!< unit of the logical page after the migration
+        uint8_t dirUnit;        //!< unit of D(1)
+        int programs;           //!< program steps of the migration
+        Content (*legacy)(unsigned int copies, uint32_t seed);
+    };
+
+    // BCU2: the copy moves into the data unit 0, D(1) goes to unit 1. MASK0701/SYSTEMB: the copy is unit 3 and stays,
+    // D(1) goes to unit 0.
+    const RpMigrationCase rpMigrationCases[] = {
+            {"BCU2 copy 0", &RpBcu2, 0, 0, 1, 2, writeLegacy<UserEepromBCU2>},
+            {"BCU2 copy 1", &RpBcu2, 1, 0, 1, 2, writeLegacy<UserEepromBCU2>},
+            {"BCU2 copy 2", &RpBcu2, 2, 0, 1, 2, writeLegacy<UserEepromBCU2>},
+            {"BCU2 copy 3 (last)", &RpBcu2, 3, 0, 1, 2, writeLegacy<UserEepromBCU2>},
+            {"MASK0701", &RpMask0701, 0, 3, 0, 1, writeLegacy<UserEepromMASK0701>},
+            {"SYSTEMB", &RpMask0701, 0, 3, 0, 1, writeLegacy<UserEepromSYSTEMB>},
+    };
+} // namespace
+
+TEST_CASE("EepromPageStore: RP2350 layout, configuration", "[EEPROM][PageStore][RP2350]")
+{
+    initFlash();
+    REQUIRE(makeStore(RpBcu2)->begin(1024, RpLegacyOffset));
+    REQUIRE(makeStore(RpMask0701)->begin(4096, RpLegacyOffset));
+    REQUIRE(makeStore(RpMask0701)->begin(0));
+
+    SECTION("the legacy sector has to lie in the region")
+    {
+        REQUIRE_FALSE(makeStore(RpBcu2)->begin(1024, RpUnits * FLASH_SECTOR_SIZE));
+        REQUIRE_FALSE(makeStore(RpBcu2)->begin(1024, RpLegacyOffset + 256));
+        REQUIRE_FALSE(makeStore(RpBcu2)->begin(1024, 100));
+    }
+    SECTION("L + 1 + 2 units: four sectors are the least")
+    {
+        EepromPageStore three(rpRegion() + FLASH_SECTOR_SIZE, 3, FLASH_SECTOR_SIZE, 3072, pageBuffer);
+        REQUIRE_FALSE(three.begin(0));
+        EepromPageStore four(rpRegion(), 4, FLASH_SECTOR_SIZE, 3072, pageBuffer);
+        REQUIRE(four.begin(0));
+    }
+    finish();
+}
+
+TEST_CASE("EepromPageStore: RP2350 layout, migration of the legacy format", "[EEPROM][PageStore][Migration][RP2350]")
+{
+    for (const bool dirty: {false, true})
+    {
+        for (const auto& test: rpMigrationCases)
+        {
+            INFO(test.name << (dirty ? ", free units not blank" : ""));
+            const Config& config = *test.config;
+            initFlash();
+            const Content legacy = test.legacy(test.validCopy + 1, 11);
+            if (dirty)
+            {
+                dirtyFreeUnits(config);
+            }
+            IAP_Emu_ResetEraseCounts(); // the legacy writer erased single pages
+            const int pageErases = iap_calls[I_ERASE_PAGE];
+            const int sectorErases = iap_calls[I_ERASE];
+            const int programs = iap_calls[I_RAM2FLASH];
+
+            auto store = makeStore(config);
+            REQUIRE(store->begin(config.legacyCopySize, config.legacyOffset));
+            REQUIRE(store->startKind() == EepromPageStore::StartKind::Migrated);
+            REQUIRE(store->sequence() == 1);
+            REQUIRE(store->unitOfPage(0) == test.dataUnit);
+            REQUIRE(store->directoryUnit() == test.dirUnit);
+            REQUIRE(iap_calls[I_RAM2FLASH] == programs + test.programs);
+            // dirty: one erase for every unit that is written, else none
+            REQUIRE(iap_calls[I_ERASE] == sectorErases + (dirty ? test.programs : 0));
+            checkAfterMigration(store, config, legacy);
+            checkRpAccess(config, pageErases);
+            CHECK(IAP_Emu_GetProgramOnDirty() == 0);
+        }
+    }
+    finish();
+}
+
+TEST_CASE("EepromPageStore: RP2350 layout, BCU1 copies of 256 bytes at E = 4096", "[EEPROM][PageStore][RP2350]")
+{
+    // Report only (decision 9.1: BCU1 keeps the legacy method, UserEeprom does not call the store for it). The
+    // store accepts the legacy format of BCU1 in a sector unit, the copies lie inside one unit like those of BCU2.
+    const Config bcu1 = {rpRegion(), RpUnits, FLASH_SECTOR_SIZE, 256, 256, RpLegacyOffset};
+    initFlash();
+    const Content legacy = writeLegacy<UserEepromBCU1>(16, 51); // copy 15
+    auto store = makeStore(bcu1);
+    REQUIRE(store->begin(bcu1.legacyCopySize, bcu1.legacyOffset));
+    REQUIRE(store->startKind() == EepromPageStore::StartKind::Migrated);
+    checkAfterMigration(store, bcu1, legacy);
+    CHECK(IAP_Emu_GetProgramOnDirty() == 0);
+    finish();
+}
+
+TEST_CASE("EepromPageStore: RP2350 layout, power cut in every step of the migration",
+          "[EEPROM][PageStore][Migration][PowerCut][RP2350]")
+{
+    const IAP_Emu_CutMode modes[] = {IAP_EMU_CUT_DROP, IAP_EMU_CUT_HALF, IAP_EMU_CUT_PATTERN};
+    unsigned int cases = 0;
+    unsigned int again = 0;
+
+    for (const bool dirty: {false, true})
+    {
+        for (const auto& test: rpMigrationCases)
+        {
+            const Config& config = *test.config;
+            // program steps, plus one erase in front of each if the free units are not blank
+            unsigned int steps = static_cast<unsigned int>(test.programs);
+            if (dirty)
+            {
+                steps *= 2;
+            }
+            for (unsigned int step = 1; step <= steps; step++)
+            {
+                for (const auto mode: modes)
+                {
+                    INFO(test.name << (dirty ? ", free units not blank" : "") << " step " << step << " mode " << mode);
+                    initFlash();
+                    const Content legacy = test.legacy(test.validCopy + 1, 21);
+                    if (dirty)
+                    {
+                        dirtyFreeUnits(config);
+                    }
+                    IAP_Emu_ResetEraseCounts();
+                    const int pageErases = iap_calls[I_ERASE_PAGE];
+
+                    IAP_Emu_PowerCutAfter(step, mode);
+                    auto store = makeStore(config);
+                    store->begin(config.legacyCopySize, config.legacyOffset);
+                    REQUIRE(IAP_Emu_PowerCutOccurred());
+
+                    store = restart(config);
+                    const bool migratedAgain = store->startKind() == EepromPageStore::StartKind::Migrated;
+                    const bool done = store->startKind() == EepromPageStore::StartKind::Directory;
+                    REQUIRE((migratedAgain || done));
+                    again += migratedAgain;
+                    checkAfterMigration(store, config, legacy);
+                    checkRpAccess(config, pageErases, false);
+                    REQUIRE(IAP_Emu_GetProgramOnDirty() == 0);
+                    cases++;
+                }
+            }
+        }
+    }
+    printf("EepromPageStore RP2350 migration cuts: %u cases, migrated again %u\n", cases, again);
+    finish();
+}
+
+namespace
+{
+    // Change page 0 after a migration and cut the power in step `step` of the commit
+    void cutCommitAfterMigration(const RpMigrationCase& test, const bool dirty, const unsigned int step,
+                                 const IAP_Emu_CutMode mode, unsigned int& oldContent, unsigned int& newContent)
+    {
+        const Config& config = *test.config;
+        INFO(test.name << (dirty ? ", free units not blank" : "") << " step " << step << " mode " << mode);
+        initFlash();
+        const Content legacy = test.legacy(test.validCopy + 1, 31);
+        if (dirty)
+        {
+            dirtyFreeUnits(config);
+        }
+        IAP_Emu_ResetEraseCounts();
+        const int pageErases = iap_calls[I_ERASE_PAGE];
+        auto store = makeStore(config);
+        REQUIRE(store->begin(config.legacyCopySize, config.legacyOffset));
+        REQUIRE(store->startKind() == EepromPageStore::StartKind::Migrated);
+
+        Content after = legacy;
+        const Content change = pattern(77 + step, config.size);
+        memcpy(after.data(), change.data(), config.size);
+        REQUIRE(store->write(0, after.data(), config.size));
+
+        IAP_Emu_PowerCutAfter(step, mode);
+        store->flush();
+        REQUIRE(IAP_Emu_PowerCutOccurred());
+
+        store = restart(config);
+        REQUIRE(store->startKind() == EepromPageStore::StartKind::Directory);
+        const Content now = readAll(*store, config.size);
+        const bool isOld = now == legacy;
+        const bool isNew = now == after;
+        REQUIRE((isOld || isNew));
+        oldContent += isOld;
+        newContent += isNew;
+
+        // further commits work, also across a restart
+        Content further = now;
+        further[5] ^= 0xFF;
+        REQUIRE(store->write(5, further.data() + 5, 1));
+        REQUIRE(store->flush());
+        store = restart(config);
+        REQUIRE(readAll(*store, config.size) == further);
+        checkRpAccess(config, pageErases, false);
+        REQUIRE(IAP_Emu_GetProgramOnDirty() == 0);
+    }
+} // namespace
+
+TEST_CASE("EepromPageStore: RP2350 layout, power cut in every step of a commit after the migration",
+          "[EEPROM][PageStore][PowerCut][RP2350]")
+{
+    const IAP_Emu_CutMode modes[] = {IAP_EMU_CUT_DROP, IAP_EMU_CUT_HALF, IAP_EMU_CUT_PATTERN};
+    unsigned int cases = 0;
+    unsigned int oldContent = 0;
+    unsigned int newContent = 0;
+
+    for (const bool dirty: {false, true})
+    {
+        for (const auto& test: rpMigrationCases)
+        {
+            for (unsigned int step = 1; step <= 4; step++)
+            {
+                for (const auto mode: modes)
+                {
+                    cutCommitAfterMigration(test, dirty, step, mode, oldContent, newContent);
+                    cases++;
+                }
+            }
+        }
+    }
+    printf("EepromPageStore RP2350 commit cuts after migration: %u cases, old %u, new %u\n", cases, oldContent,
+           newContent);
+    finish();
+}
+
+TEST_CASE("EepromPageStore: RP2350 layout, power cut in every step of a commit",
+          "[EEPROM][PageStore][PowerCut][RP2350]")
+{
+    // the first commit on an empty flash with the legacy format size, with directories, and around the ring
+    const int pageErases = iap_calls[I_ERASE_PAGE];
+    SECTION("BCU2, 1024 bytes in 4096")
+    {
+        cutMatrix(RpBcu2, 6);
+    }
+    SECTION("MASK0701/SYSTEMB, 3072 bytes in 4096")
+    {
+        cutMatrix(RpMask0701, 6);
+    }
+    CHECK(iap_calls[I_ERASE_PAGE] == pageErases);
+    finish();
+}
+
+namespace
+{
+    // Two defects force the retries of the first commit on an empty flash: the data unit 0 (found by F) and the
+    // directory unit 2 (found by G) fail the verification. Without the legacy marker rule, the retry of the
+    // directory would take the legacy sector, unit 3.
+    void stepCommitWithDefects(EepromPageStore& store, const Config& config, const unsigned int cut,
+                               const IAP_Emu_CutMode mode)
+    {
+        bool dataDefect = false;
+        bool dirDefect = false;
+        unsigned int step = 0;
+        REQUIRE(store.startCommit());
+        while (store.isBusy() && step < 12 && !IAP_Emu_PowerCutOccurred())
+        {
+            step++;
+            if (store.state() == EepromPageStore::State::ProgData && !dataDefect)
+            {
+                dataDefect = true;
+                config.region[0 * config.unitSize + 6] = 0x7F;
+            }
+            if (store.state() == EepromPageStore::State::ProgDir && !dirDefect)
+            {
+                dirDefect = true;
+                config.region[2 * config.unitSize + 6] = 0x7F;
+            }
+            if (step == cut)
+            {
+                IAP_Emu_PowerCutAfter(1, mode);
+            }
+            store.loop();
+        }
+    }
+} // namespace
+
+TEST_CASE("EepromPageStore: RP2350 layout, no legacy marker unit before the first directory",
+          "[EEPROM][PageStore][Migration][RP2350]")
+{
+    const Config* configs[] = {&RpBcu2, &RpMask0701};
+    const IAP_Emu_CutMode modes[] = {IAP_EMU_CUT_DROP, IAP_EMU_CUT_HALF, IAP_EMU_CUT_PATTERN};
+    unsigned int cases = 0;
+    const int pageErases = iap_calls[I_ERASE_PAGE];
+
+    for (const Config* config: configs)
+    {
+        Content page = pattern(81, config->size);
+        page[6] = 0xFF; // a defect bit 0x7F in byte 6 makes the verification of the data unit fail
+        Content after = page;
+        after.resize(config->size, 0);
+
+        // cut 0: no power cut, the commit runs through both retries
+        for (unsigned int cut = 0; cut <= 9; cut++)
+        {
+            for (const auto mode: modes)
+            {
+                INFO("size " << config->size << " cut " << cut << " mode " << mode);
+                initFlash();
+                auto store = makeStore(*config);
+                REQUIRE(store->begin(config->legacyCopySize, config->legacyOffset));
+                REQUIRE(store->startKind() == EepromPageStore::StartKind::Empty);
+                REQUIRE(store->write(0, page.data(), config->size));
+                stepCommitWithDefects(*store, *config, cut, mode);
+                if (cut > 0 && !IAP_Emu_PowerCutOccurred())
+                {
+                    continue; // the path has fewer steps
+                }
+                if (cut == 0)
+                {
+                    REQUIRE(store->sequence() == 1);
+                    REQUIRE(store->directoryUnit() == 0); // not 3: the retry of the directory skips the marker unit
+                    REQUIRE(store->unitOfPage(0) == 1);
+                }
+
+                store = restart(*config);
+                REQUIRE(store->startKind() != EepromPageStore::StartKind::Migrated);
+                const Content now = readAll(*store, config->size);
+                REQUIRE((now == Content(config->size, 0) || now == after));
+                // the legacy sector was not touched
+                for (uint32_t i = 0; i < config->unitSize; i++)
+                {
+                    REQUIRE(config->region[config->legacyOffset + i] == 0xFF);
+                }
+                cases++;
+            }
+        }
+    }
+    CHECK(iap_calls[I_ERASE_PAGE] == pageErases);
+    printf("EepromPageStore RP2350 retry cuts without marker unit: %u cases\n", cases);
+    IAP_Init_Flash(0xFF); // no finish(): the defects are programs onto a not erased byte
+}
+
+TEST_CASE("EepromPageStore: RP2350 layout, wear over 1000 commits of one page", "[EEPROM][PageStore][Wear][RP2350]")
+{
+    const Config* configs[] = {&RpBcu2, &RpMask0701};
+
+    for (const Config* config: configs)
+    {
+        initFlash();
+        auto store = makeStore(*config);
+        REQUIRE(store->begin(config->legacyCopySize, config->legacyOffset));
+        const Content content = pattern(1, config->size);
+        REQUIRE(store->write(0, content.data(), config->size));
+        REQUIRE(store->flush());
+        IAP_Emu_ResetEraseCounts();
+        const int pageErases = iap_calls[I_ERASE_PAGE];
+        const int sectorErases = iap_calls[I_ERASE];
+
+        constexpr unsigned int commits = 1000;
+        for (unsigned int i = 0; i < commits; i++)
+        {
+            const uint8_t value = static_cast<uint8_t>(i);
+            REQUIRE(store->write(17, &value, 1));
+            REQUIRE(store->flush());
+        }
+        const uint32_t pages = (config->size + config->unitSize - 1) / config->unitSize;
+        // two erases per commit over the N - L units that are not static (architecture P0-4, section 5):
+        // 2 * 1000 / (4 - 1) = 666, plus 5 % tolerance for the start
+        const unsigned int bound = 2 * commits / (config->units - pages);
+        const unsigned int measured = maxEraseCount(*config);
+        printf("EepromPageStore RP2350 wear N=%u L=%u E=%u: %u commits, max %u erases per sector, bound %u\n",
+               config->units, pages, config->unitSize, commits, measured, bound);
+        REQUIRE(iap_calls[I_ERASE] == sectorErases + 2 * static_cast<int>(commits));
+        REQUIRE(measured <= bound + bound / 20);
+        checkRpAccess(*config, pageErases);
+        store = restart(*config);
+        REQUIRE(store->sequence() == commits + pages);
+        REQUIRE(store->readByte(17) == static_cast<uint8_t>(commits - 1));
+        REQUIRE(store->readByte(18) == content[18]);
+        CHECK(IAP_Emu_GetProgramOnDirty() == 0);
+    }
+    finish();
+}
+
+TEST_CASE("EepromStoreRegion: LPC11xx, the sector of the legacy user EEPROM", "[EEPROM][PageStore]")
+{
+    // The host build compiles the LPC11xx variant of eepromStoreRegion(); the RP2350 variant needs the linker symbols
+    const EepromStoreRegion region = eepromStoreRegion();
+    REQUIRE(region.start == lastSector());
+    REQUIRE(region.unitCount == 16);
+    REQUIRE(region.unitSize == FLASH_PAGE_SIZE);
+    REQUIRE(region.unitCount * region.unitSize == FLASH_SECTOR_SIZE);
+    REQUIRE(region.legacyOffset == 0);
+    REQUIRE(EepromStoreRegion::Rp2350Units * FLASH_SECTOR_SIZE == RpUnits * FLASH_SECTOR_SIZE);
+    REQUIRE(RpLegacyOffset == (EepromStoreRegion::Rp2350Units - 1) * FLASH_SECTOR_SIZE);
+
+    // the store accepts it with every legacy format of the LPC
+    initFlash();
+    EepromPageStore store(region.start, region.unitCount, region.unitSize, 3072, pageBuffer);
+    REQUIRE(store.begin(4096, region.legacyOffset));
     finish();
 }
