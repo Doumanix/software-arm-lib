@@ -41,75 +41,146 @@ enum Hop_count_type {};
  * Get the size of a telegram, including the protocol header but excluding
  * the checksum byte. The size is calculated by getting the length from byte 5 of the
  * telegram and adding 7 for the protocol overhead. With SBLIB_MAX_APDU_LENGTH > 15
- * also extended frames, see @ref lpduLength(). With the default 15 the expression is
- * unchanged, so the generated code stays the same.
+ * also extended frames, see @ref lpduLength(). With the default 15 the result is
+ * unchanged, so optimized builds generate the same code.
  *
  * @param tel - the telegram to get the size
  *
  * @return The size of the telegram, excluding the checksum byte.
  */
-#if SBLIB_MAX_APDU_LENGTH > 15
-#   define telegramSize(tel) lpduLength(tel)
+[[nodiscard]] constexpr int telegramSize(const uint8_t* tel)
+{
+#if SBLIB_MAX_APDU_LENGTH > SBLIB_STANDARD_APDU_MAX_LENGTH
+    return lpduLength(tel);
 #else
-#   define telegramSize(tel) (7 + (tel[5] & 15)) //FIXME telegramSize accesses tel[5] without any check
+    //FIXME telegramSize accesses tel[5] without any check
+    return LPDU_STANDARD_HEADER_LENGTH + (tel[NPDU_CONTROL_BYTE] & LPDU_STANDARD_LENGTH_Msk);
 #endif
+}
 
 /**
  * Get the index of the TPCI octet of a telegram. The APCI starts in this octet and continues
  * in the next one. With SBLIB_MAX_APDU_LENGTH > 15 the index is 6 for a standard frame and 7 for
  * an extended frame, see @ref lpduTpciIndex(). With the default 15 only standard frames are
- * received, the index is the constant 6, so the generated code stays the same.
+ * received, the index is the constant 6, so optimized builds generate the same code.
  *
  * @param tel - the telegram
  *
  * @return The index of the TPCI octet.
  */
-#if SBLIB_MAX_APDU_LENGTH > 15
-#   define telegramTpciIndex(tel) lpduTpciIndex(tel)
+[[nodiscard]] constexpr uint8_t telegramTpciIndex([[maybe_unused]] const uint8_t* tel)
+{
+#if SBLIB_MAX_APDU_LENGTH > SBLIB_STANDARD_APDU_MAX_LENGTH
+    return lpduTpciIndex(tel);
 #else
-#   define telegramTpciIndex(tel) (6)
+    return LPDU_STANDARD_TPCI_INDEX;
 #endif
+}
 
 /**
- * Get the source address, the destination address and the address type of a telegram. With
- * SBLIB_MAX_APDU_LENGTH > 15 for both frame formats, see @ref lpduSenderAddress(),
- * @ref lpduDestinationAddress() and @ref lpduIsGroupAddress(). With the default 15 only standard
- * frames are received and the standard frame functions are used, so the generated code stays the same.
+ * Get the source address of a telegram. With SBLIB_MAX_APDU_LENGTH > 15 for both frame formats,
+ * see @ref lpduSenderAddress(). With the default 15 only standard frames are received and the
+ * standard frame function is used, so optimized builds generate the same code.
  *
  * @param tel - the telegram
+ *
+ * @return The source address.
  */
-#if SBLIB_MAX_APDU_LENGTH > 15
-#   define telegramSenderAddress(tel) lpduSenderAddress(tel)
-#   define telegramDestinationAddress(tel) lpduDestinationAddress(tel)
-#   define telegramIsGroupAddress(tel) lpduIsGroupAddress(tel)
+[[nodiscard]] inline uint16_t telegramSenderAddress(const uint8_t* tel)
+{
+#if SBLIB_MAX_APDU_LENGTH > SBLIB_STANDARD_APDU_MAX_LENGTH
+    return lpduSenderAddress(tel);
 #else
-#   define telegramSenderAddress(tel) senderAddress(tel)
-#   define telegramDestinationAddress(tel) destinationAddress(tel)
-#   define telegramIsGroupAddress(tel) ((tel)[5] & 0x80)
+    return senderAddress(tel);
 #endif
+}
 
 /**
- * Set the APDU length (number of octets after the TPCI octet) of a telegram to send, hop count 6.
- * telegramSetApduLength() for an individual destination address, telegramSetGroupApduLength() for a group
- * or the broadcast address, telegramAddApduLength() adds octets and keeps the address type. With
- * SBLIB_MAX_APDU_LENGTH > 15 the frame format follows the length: a standard frame up to 15 octets,
- * an extended frame above (KNX 3/2/2 2.2.5.1), see @ref lpduSetFrameApduLength(). Octets of the APDU written
- * before move with the TPCI octet, so the APDU is addressed relative to @ref telegramTpciIndex() of the
- * send buffer. With the default 15 only standard frames are sent and the expressions are unchanged, so the
- * generated code stays the same.
+ * Get the destination address of a telegram. With SBLIB_MAX_APDU_LENGTH > 15 for both frame formats,
+ * see @ref lpduDestinationAddress(). With the default 15 the standard frame function is used.
+ *
+ * @param tel - the telegram
+ *
+ * @return The destination address.
+ */
+[[nodiscard]] inline uint16_t telegramDestinationAddress(const uint8_t* tel)
+{
+#if SBLIB_MAX_APDU_LENGTH > SBLIB_STANDARD_APDU_MAX_LENGTH
+    return lpduDestinationAddress(tel);
+#else
+    return destinationAddress(tel);
+#endif
+}
+
+/**
+ * Get the address type of a telegram. With SBLIB_MAX_APDU_LENGTH > 15 for both frame formats,
+ * see @ref lpduIsGroupAddress(). With the default 15 the address type bit of a standard frame is checked.
+ *
+ * @param tel - the telegram
+ *
+ * @return True if the destination is a group address, false for an individual address.
+ */
+[[nodiscard]] constexpr bool telegramIsGroupAddress(const uint8_t* tel)
+{
+#if SBLIB_MAX_APDU_LENGTH > SBLIB_STANDARD_APDU_MAX_LENGTH
+    return lpduIsGroupAddress(tel);
+#else
+    return (tel[NPDU_CONTROL_BYTE] & LPDU_ADDRESS_TYPE_GROUP_Msk) != 0;
+#endif
+}
+
+/**
+ * Set the APDU length (number of octets after the TPCI octet) of a telegram to send for an individual
+ * destination address, hop count 6. With SBLIB_MAX_APDU_LENGTH > 15 the frame format follows the length:
+ * a standard frame up to 15 octets, an extended frame above (KNX 3/2/2 2.2.5.1), see
+ * @ref lpduSetFrameApduLength(). Octets of the APDU written before move with the TPCI octet, so the APDU
+ * is addressed relative to @ref telegramTpciIndex() of the send buffer. With the default 15 only standard
+ * frames are sent and the stored octet is unchanged, so optimized builds generate the same code.
  *
  * @param tel - the telegram to send, with its control field and destination address
- * @param n - the APDU length or the number of octets to add
+ * @param n - the APDU length
  */
-#if SBLIB_MAX_APDU_LENGTH > 15
-#   define telegramSetApduLength(tel, n) lpduSetFrameApduLength((tel), 0x60, static_cast<uint8_t>(n))
-#   define telegramSetGroupApduLength(tel, n) lpduSetFrameApduLength((tel), 0xe0, static_cast<uint8_t>(n))
-#   define telegramAddApduLength(tel, n) lpduAddFrameApduLength((tel), static_cast<uint8_t>(n))
+constexpr void telegramSetApduLength(uint8_t* tel, const int n)
+{
+#if SBLIB_MAX_APDU_LENGTH > SBLIB_STANDARD_APDU_MAX_LENGTH
+    lpduSetFrameApduLength(tel, LPDU_HOP_COUNT_DEFAULT << LPDU_HOP_COUNT_Pos, static_cast<uint8_t>(n));
 #else
-#   define telegramSetApduLength(tel, n) (tel)[5] = 0x60 + (n)
-#   define telegramSetGroupApduLength(tel, n) (tel)[5] = 0xe0 | (n)
-#   define telegramAddApduLength(tel, n) (tel)[5] += (n)
+    tel[NPDU_CONTROL_BYTE] = (LPDU_HOP_COUNT_DEFAULT << LPDU_HOP_COUNT_Pos) + n;
 #endif
+}
+
+/**
+ * Set the APDU length (number of octets after the TPCI octet) of a telegram to send for a group or the
+ * broadcast address, hop count 6. Otherwise like @ref telegramSetApduLength().
+ *
+ * @param tel - the telegram to send, with its control field and destination address
+ * @param n - the APDU length
+ */
+constexpr void telegramSetGroupApduLength(uint8_t* tel, const int n)
+{
+#if SBLIB_MAX_APDU_LENGTH > SBLIB_STANDARD_APDU_MAX_LENGTH
+    lpduSetFrameApduLength(tel, (LPDU_HOP_COUNT_DEFAULT << LPDU_HOP_COUNT_Pos) | LPDU_ADDRESS_TYPE_GROUP_Msk,
+                           static_cast<uint8_t>(n));
+#else
+    tel[NPDU_CONTROL_BYTE] = (LPDU_HOP_COUNT_DEFAULT << LPDU_HOP_COUNT_Pos) | LPDU_ADDRESS_TYPE_GROUP_Msk | n;
+#endif
+}
+
+/**
+ * Add octets to the APDU length of a telegram to send and keep the address type, see
+ * @ref telegramSetApduLength().
+ *
+ * @param tel - the telegram to send
+ * @param n - the number of octets to add
+ */
+constexpr void telegramAddApduLength(uint8_t* tel, const int n)
+{
+#if SBLIB_MAX_APDU_LENGTH > SBLIB_STANDARD_APDU_MAX_LENGTH
+    lpduAddFrameApduLength(tel, static_cast<uint8_t>(n));
+#else
+    tel[NPDU_CONTROL_BYTE] += n;
+#endif
+}
 
 
 #endif /* SBLIB_KNX_NPDU_H_ */
