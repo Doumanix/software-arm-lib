@@ -20,8 +20,8 @@ interrupt and alarm).
 
 ## Tests
 
-`src/test_iap.cpp` (`rp2350_iap_tests`): the unchanged RP IAP source with a 32 KiB XIP array,
-whose final 28 KiB (sectors 1 ... 7) are storage; the storage ends with the array like in the product.
+`src/test_iap.cpp` (`rp2350_iap_tests`): the unchanged RP IAP source with a 36 KiB XIP array,
+whose final 32 KiB (sectors 1 ... 8) are storage; the storage ends with the array like in the product.
 `IAP_EMULATION` redirects the platform flash base to that array;
 linker symbols retain the production storage-boundary checks. The flash SDK model uses 4 KiB
 sectors, 256 byte pages, erased bytes 0xFF and bitwise AND programming (only 1 to 0).
@@ -35,11 +35,12 @@ Power failure (`sim/flash_sim.*`): `sim::powerCutAfter(n, mode)` cuts the power 
 `flash_range_erase` or `flash_range_program` (counted together). Modes as `IAP_Emu_CutMode` of the LPC emulator:
 `Drop` (no effect), `Half` (first half of the range erased or programmed), `Pattern` (range reads 0x5A).
 Later calls have no effect until `sim::restart()`. `sim::failCalls(mask)` lets selected calls fail their
-verification, `sim::log` records every call (offset, count, effective), `sim::sectorErases()` counts erases per sector,
+verification, `sim::badSector` makes every call on one sector fail (a permanently bad sector),
+`sim::log` records every call (offset, count, effective), `sim::sectorErases()` counts erases per sector,
 `sim::programOnDirty` counts programmed bytes that were not 0xFF.
 
 `src/test_page_store.cpp` (`rp2350_store_tests`): `EepromPageStore` (`eib/eepromPageStore.cpp`) on the unchanged
-`rp2350/iap.cpp` and `rp2350/eepromStoreRegion.cpp`. The region is the last four sectors of the storage, the last one
+`rp2350/iap.cpp` and `rp2350/eepromStoreRegion.cpp`. The region is the last five sectors of the storage, the last one
 is the sector of `UserEeprom` (`flashSectorAddress()`). Tests: region; migration of legacy images written like
 `UserEeprom` (BCU2 4 x 1024, each copy as the valid one; MASK0701 and SYSTEMB 1 x 3072) with read, commit, restart and
 read; power failure after every SDK call of the migration and of the commit (all three modes); retry paths of the

@@ -68,6 +68,13 @@ namespace
         return failCallNumber <= 32 && ((failMask >> (failCallNumber - 1)) & 1) != 0;
     }
 
+    // The call touches the bad sector, see sim::badSector
+    bool touchesBadSector(const uint32_t offset, const size_t count)
+    {
+        return sim::badSector >= 0 && offset / SectorSize <= static_cast<uint32_t>(sim::badSector) &&
+               static_cast<uint32_t>(sim::badSector) <= (offset + count - 1) / SectorSize;
+    }
+
     void countErase(const uint32_t offset, const size_t count)
     {
         for (uint32_t sector = offset / SectorSize; sector <= (offset + count - 1) / SectorSize; ++sector)
@@ -80,6 +87,7 @@ namespace sim
 {
     bool failErase = false;
     bool failProgram = false;
+    int badSector = -1;
     uint32_t eraseCalls = 0;
     uint32_t programCalls = 0;
     uint32_t programOnDirty = 0;
@@ -113,6 +121,7 @@ namespace sim
         memset(FLASH, 0xff, PICO_FLASH_SIZE_BYTES);
         failErase = false;
         failProgram = false;
+        badSector = -1;
         eraseCalls = 0;
         programCalls = 0;
         programOnDirty = 0;
@@ -127,7 +136,7 @@ void flash_range_erase(const uint32_t offset, const size_t count)
     check(offset, count, 4096);
     ++sim::eraseCalls;
     size_t done = count;
-    const bool failCall = failsThisCall();
+    const bool failCall = failsThisCall() || touchesBadSector(offset, count);
     switch (enter(true, offset, count))
     {
         case Hit::Dead:
@@ -160,7 +169,7 @@ void flash_range_program(const uint32_t offset, const uint8_t* data, const size_
     check(offset, count, 256);
     ++sim::programCalls;
     size_t done = count;
-    const bool failCall = failsThisCall();
+    const bool failCall = failsThisCall() || touchesBadSector(offset, count);
     switch (enter(false, offset, count))
     {
         case Hit::Dead:

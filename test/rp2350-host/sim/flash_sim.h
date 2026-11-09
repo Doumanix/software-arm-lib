@@ -42,6 +42,9 @@ namespace sim
     /** Erases that took effect (also half or pattern) per 4 KiB sector of the array. */
     uint32_t sectorErases(uint32_t sector);
 
+    /** Every erase or program call that touches this sector of the array fails its verification (-1: none). */
+    extern int badSector;
+
     /** Bit n-1 of @p mask: the n-th erase or program call from now on fails its verification (like failErase). */
     void failCalls(uint32_t mask);
 

@@ -687,6 +687,84 @@ TEST_CASE("page store rp2350: power failure in the retry paths", "[store][commit
     REQUIRE(cases > 0);
 }
 
+TEST_CASE("page store rp2350: one transient error in every phase, the commits go on", "[store][commit][retry]")
+{
+    // The first erase or program of the data phase and of the directory phase fails in each commit, at any seq
+    const unsigned plans[] = {1 | 4, 1 | 8, 2 | 4, 2 | 8};
+    for (const Layout* layout: TwoLayouts)
+    {
+        for (const unsigned bits: plans)
+        {
+            INFO(layout->name << " plan " << bits);
+            setup();
+            Started started = start(*layout);
+            REQUIRE(started.ok);
+            Content content;
+            constexpr unsigned commits = 40;
+            for (unsigned i = 0; i < commits; i++)
+            {
+                content = pattern(3000 + i, layout->size);
+                REQUIRE(started.store->write(0, content.data(), layout->size));
+                runPlan(*started.store, planOf(bits));
+                REQUIRE_FALSE(started.store->isFailed());
+                REQUIRE(started.store->state() == EepromPageStore::State::Idle);
+                REQUIRE(started.store->sequence() == i + 1);
+            }
+            started = start(*layout);
+            REQUIRE(readAll(*started.store, layout->size) == content);
+            checkCalls();
+        }
+    }
+}
+
+TEST_CASE("page store rp2350: one permanently bad sector, the commits go on", "[store][commit][retry]")
+{
+    for (const Layout* layout: TwoLayouts)
+    {
+        const uint32_t first = static_cast<uint32_t>((eepromStoreRegion().start - FLASH) / Unit);
+        // every sector of the region once as the bad one, the legacy sector (the last) included
+        for (uint32_t bad = first; bad < first + Units; bad++)
+        {
+            INFO(layout->name << " bad sector " << bad);
+            setup();
+            sim::badSector = static_cast<int>(bad);
+            Started started = start(*layout);
+            REQUIRE(started.ok);
+            Content content;
+            constexpr unsigned commits = 200;
+            unsigned commitsWithHit = 0;
+            unsigned hitsInOneCommit = 0;
+            for (unsigned i = 0; i < commits; i++)
+            {
+                const uint32_t erasesBefore = sim::sectorErases(bad);
+                content = pattern(4000 + i, layout->size);
+                REQUIRE(started.store->write(0, content.data(), layout->size));
+                REQUIRE(started.store->flush());
+                REQUIRE_FALSE(started.store->isFailed());
+                REQUIRE(started.store->sequence() == i + 1);
+                const uint32_t hits = sim::sectorErases(bad) - erasesBefore;
+                if (hits != 0)
+                {
+                    commitsWithHit++;
+                }
+                if (hits > hitsInOneCommit)
+                {
+                    hitsInOneCommit = hits;
+                }
+            }
+            std::printf("EepromPageStore RP2350 %s, bad sector %u of the region: %u commits, bad sector erased "
+                        "(hit) %u times, in %u commits, at most %u per commit\n",
+                        layout->name, bad - first, commits, sim::sectorErases(bad), commitsWithHit, hitsInOneCommit);
+            REQUIRE(commitsWithHit > 0); // the bad sector is part of the ring, so the test really hits it
+            REQUIRE(hitsInOneCommit <= 1);
+            sim::badSector = -1;
+            started = start(*layout);
+            REQUIRE(readAll(*started.store, layout->size) == content);
+            checkCalls();
+        }
+    }
+}
+
 TEST_CASE("page store rp2350: failing erase and program in the migration", "[store][migration][retry]")
 {
     unsigned cases = 0;
