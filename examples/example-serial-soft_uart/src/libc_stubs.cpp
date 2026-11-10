@@ -10,6 +10,7 @@
  * published by the Free Software Foundation.
  */
 
+#include "sblib/utils.h"
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
@@ -46,11 +47,13 @@ void* _sbrk(const ptrdiff_t increment)
 }
 
 /**
- * @brief Stops in an endless loop. Used by operator new if the heap is exhausted.
+ * @brief Stops with fatalError(): pins in secure modes, the fatal error LED blinks.
+ * @details Used by operator new if the heap is exhausted.
  */
-void abort()
+[[noreturn]] void abort()
 {
-    while (true)
+    fatalError();
+    while (true) // fatalError() does not return, but it is not declared [[noreturn]]
     {
     }
 }
