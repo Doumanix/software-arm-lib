@@ -209,4 +209,12 @@ SECTIONS
     _image_start = LOADADDR(.text);
     _image_end = LOADADDR(.data) + SIZEOF(.data);
     _image_size = _image_end - _image_start;
+
+    /* The updater erases the flash below its own start and writes the embedded bootloader there, so the
+     * bootloader must end below the updater. A Debug bootloader (> 0x3000) does not fit. The MCUXpresso
+     * configurations set --defsym=__blu_bootloader_size_check=1; CMake does not, so the CMake Debug build
+     * of the updater with the Debug bootloader still links.
+     */
+    ASSERT(DEFINED(__blu_bootloader_size_check) ? incbin_bl_end - incbin_bl_start <= ORIGIN(MFlash64) : 1,
+           "Embedded bootloader does not fit below the updater (Debug bootloader with Flashstart 0x3000?)")
 }
