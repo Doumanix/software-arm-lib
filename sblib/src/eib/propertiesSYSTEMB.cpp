@@ -18,6 +18,10 @@
 #include <sblib/eib/bus.h>
 #include <sblib/eib/knx_npdu.h>
 
+// PID_ERROR_CODE, DPT_ErrorClass_System (KNX 03_07_02 20.011)
+static constexpr uint8_t ERROR_CLASS_NO_FAULT = 0;
+static constexpr uint8_t ERROR_CLASS_INSUFFICIENT_NON_VOLATILE_MEMORY = 6;
+
 /**
  * NOT IMPLEMENTED!
  * should handle Additional Load Control: LoadEvent: AllocAbsDataSeg (segment type 0) <LdCtrlAbsSegment>
@@ -188,6 +192,8 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
         // no room left, the table is not allocated
         userEeprom->setTableAddr(tableIdx, 0);
         userEeprom->setMcbSize(tableIdx, 0);
+        // error code 6: insufficient non volatile memory (DPT_ErrorClass_System), see KNX 03_05_01 4.2.28
+        userEeprom->setErrorCode(tableIdx, ERROR_CLASS_INSUFFICIENT_NON_VOLATILE_MEMORY);
         return LS_ERROR;
     }
 
@@ -364,6 +370,9 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
         userEeprom->setTableAddr(objectIdx - 1, 0);
         userEeprom->setMcbSize(objectIdx - 1, 0);
         userEeprom->setMcbCrc(objectIdx - 1, 0);
+        // the error code is set to 0 (no error) when the load state changes from Error to a different state, the
+        // only way out of Error is Unload (KNX 03_05_01 4.2.28 and Table 94)
+        userEeprom->setErrorCode(objectIdx - 1, ERROR_CLASS_NO_FAULT);
         return newLoadState;
     }
 
