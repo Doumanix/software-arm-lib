@@ -41,6 +41,9 @@ public:
      */
     bool applicationRunning() const override;
 
+    /** Needed by PropertiesSYSTEMB to set the programming mode with PID_PROGMODE (KNX Spec 03_05_01 4.3.5) */
+    using BcuBase::setProgrammingMode;
+
 protected:
     /** The SYSTEMB address table holds only group addresses, see AddrTablesSYSTEMB. */
     bool ownAddressInAddrTable() const override { return false; }

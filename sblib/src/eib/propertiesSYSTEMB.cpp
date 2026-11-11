@@ -418,6 +418,137 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
     return LS_LOADING;
 }
 
+/**
+ * Properties of the device object that are not stored in the format of the property
+ * (KNX Spec 03_05_01 4.3.2 PID_ROUTING_COUNT, 4.3.3 PID_MAX_RETRY_COUNT, 4.3.5 PID_PROGMODE).
+ */
+static bool isConvertedDeviceProperty(const int objectIdx, const PropertyID propertyId)
+{
+    return (objectIdx == OT_DEVICE) && ((propertyId == PID_ROUTING_COUNT) || (propertyId == PID_MAX_RETRY_COUNT) ||
+                                        (propertyId == PID_PROGMODE));
+}
+
+// PID_ROUTING_COUNT: routing counter in bit 4..6, the other bits are reserved (Table 14). A BCU holds the routing
+// count in the same bits of 010Eh, so the stored byte is the property value with the reserved bits kept.
+static constexpr uint8_t ROUTING_COUNT_MASK = 0x70;
+
+// PID_MAX_RETRY_COUNT: busy_retry in bit 4..6 and nak_retry in bit 0..2, bit 3 and bit 7 are 0 (Format in 4.3.3).
+// A BCU holds them at 010Fh in bit 7..5 and 2..0, so busy_retry is shifted by one bit.
+static constexpr uint8_t MAX_RETRY_BUSY_MASK = 0x70;
+static constexpr uint8_t MAX_RETRY_NAK_MASK = 0x07;
+static constexpr uint8_t MAX_RETRY_STORED_MASK = 0xE7;
+
+/** Get the value of a converted property of the device object in the format of the property */
+static uint8_t convertedDeviceValue(BcuBase* bcu, const PropertyID propertyId, const uint8_t stored)
+{
+    uint8_t value = 0;
+    switch (propertyId)
+    {
+        case PID_ROUTING_COUNT:
+            value = stored & ROUTING_COUNT_MASK;
+            break;
+
+        case PID_MAX_RETRY_COUNT:
+            value = ((stored >> 1) & MAX_RETRY_BUSY_MASK) | (stored & MAX_RETRY_NAK_MASK);
+            break;
+
+        case PID_PROGMODE: // bit 0 is the programming mode, the other bits are reserved and 0 (4.3.5)
+            if (bcu->programmingMode())
+            {
+                value = 1;
+            }
+            break;
+
+        default:
+            break;
+    }
+    return value;
+}
+
+/**
+ * Write a converted property of the device object, reserved bits of the value are ignored and the reserved bits of
+ * the stored byte are kept.
+ *
+ * @return true if written, false if not (PID_PROGMODE without a programming pin)
+ */
+static bool writeConvertedDeviceValue(SYSTEMB* bcu, const PropertyDef* def, const uint8_t value)
+{
+    uint8_t stored = *def->valuePointer(bcu);
+    switch (def->id)
+    {
+        case PID_ROUTING_COUNT:
+            stored = (stored & ~ROUTING_COUNT_MASK) | (value & ROUTING_COUNT_MASK);
+            break;
+
+        case PID_MAX_RETRY_COUNT:
+            stored = (stored & ~MAX_RETRY_STORED_MASK) | ((value & MAX_RETRY_BUSY_MASK) << 1) |
+                     (value & MAX_RETRY_NAK_MASK);
+            break;
+
+        case PID_PROGMODE: // same as the programming button, setting the parity bit and the LED
+            return bcu->setProgrammingMode((value & 0x01) != 0);
+
+        default:
+            return false;
+    }
+
+    def->valueMemory(bcu)->setUInt8(def->valueAddress(bcu), stored);
+    return true;
+}
+
+// Access byte of the property description: read level in bit 7..4, write level in bit 3..0 (KNX Spec 03_04_01 4.3.2.2,
+// Table 1: level 3 read access for runtime, level 3 for adjustable parameters, level 2 for the ETS). The levels of the
+// device object follow KNX Spec 06 Profiles A.2.3, column 07B0h: read level 3 for all properties, write level 3 for
+// the writable ones except PID_HARDWARE_TYPE (3/1). Read only properties (3/x) get the write level 0.
+static constexpr uint8_t ACCESS_READ_LEVEL_3 = 0x30;
+static constexpr uint8_t ACCESS_WRITE_LEVEL_3 = 0x03;
+static constexpr uint8_t ACCESS_WRITE_LEVEL_1 = 0x01;
+static constexpr uint8_t PD_TYPE_WRITE_ENABLE = 0x80; // bit 7 of the type octet of the property description
+
+bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const PropertyID propertyId, const int index, uint8_t* sendBuffer)
+{
+    // the base class sends PDT_VERSION and PDT_BITSET8 as PDT_GENERIC_02 and PDT_GENERIC_01, because PropertyDef::control
+    // has no room for them, and the access byte F1h/50h for all properties (K5.8)
+    const bool found = PropertiesMASK0701::propertyDescReadTelegram(objectIdx, propertyId, index, sendBuffer);
+    if (!found || (objectIdx != OT_DEVICE))
+    {
+        return found;
+    }
+
+    const int tpciIndex = telegramTpciIndex(sendBuffer);
+    uint8_t& typeOctet = sendBuffer[tpciIndex + 5];
+    uint8_t& accessOctet = sendBuffer[tpciIndex + 8];
+    const bool writable = (typeOctet & PD_TYPE_WRITE_ENABLE) != 0;
+
+    switch (sendBuffer[tpciIndex + 3]) // the property id, propertyId is 0 if the property is selected by the index
+    {
+        case PID_VERSION: // 03_05_01 4.2.25
+            typeOctet = (typeOctet & PD_TYPE_WRITE_ENABLE) | PDT_VERSION;
+            break;
+
+        case PID_PROGMODE: // 03_05_01 4.3.5
+            typeOctet = (typeOctet & PD_TYPE_WRITE_ENABLE) | PDT_BITSET8;
+            break;
+
+        default:
+            break;
+    }
+
+    accessOctet = ACCESS_READ_LEVEL_3;
+    if (writable)
+    {
+        if (sendBuffer[tpciIndex + 3] == PID_HARDWARE_TYPE)
+        {
+            accessOctet |= ACCESS_WRITE_LEVEL_1;
+        }
+        else
+        {
+            accessOctet |= ACCESS_WRITE_LEVEL_3;
+        }
+    }
+    return true;
+}
+
 bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const PropertyID propertyId, const int count, int start, uint8_t* sendBuffer)
 {
     // DB_PROPERTIES(serial.print("propertyValueReadTelegram: "); printObjectIdx(objectIdx); serial.print(" "); printPropertyID(propertyId);serial.println(););
@@ -450,7 +581,11 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
     if (len > PROPERTY_MAX_VALUE_LENGTH)
         return false; // length error
 
-    if (type == PDT_UNSIGNED_LONG)
+    if (isConvertedDeviceProperty(objectIdx, propertyId))
+    {
+        sendBuffer[telegramTpciIndex(sendBuffer) + 6] = convertedDeviceValue(bcu, propertyId, *valuePtr);
+    }
+    else if (type == PDT_UNSIGNED_LONG)
     {
         // the 4 byte value is backed by a 16 bit address in the EEPROM, the upper 16 bit are 0 (KNX 03_05_01 4.2.7)
         if ((start != 0) || (count != 1))
@@ -522,7 +657,20 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
         }
 
         DB_PROPERTIES(serial.print("propertyValueWriteTelegram: "); printObjectIdx(objectIdx); serial.print(" "); printPropertyID(propertyId); serial.println(););
-        if (type >= PDT_CHAR_BLOCK) // byte arrays are stored in telegram order, like in propertyValueReadTelegram()
+        if (isConvertedDeviceProperty(objectIdx, propertyId))
+        {
+            if (count != 1)
+            {
+                return false; // the properties hold one octet, there is no data to write for count 0
+            }
+
+            if (!writeConvertedDeviceValue(bcu, def, data[0]))
+            {
+                return false; // no programming pin, the programming mode can not be set
+            }
+            sendBuffer[telegramTpciIndex(sendBuffer) + 6] = convertedDeviceValue(bcu, propertyId, *valuePtr);
+        }
+        else if (type >= PDT_CHAR_BLOCK) // byte arrays are stored in telegram order, like in propertyValueReadTelegram()
         {
             if (memory)
             {

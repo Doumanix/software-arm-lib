@@ -76,7 +76,7 @@
     TEL_ACK_RX(seq)
 // A_Memory_Read of 2 octets, the address is relative to the EEPROM start + 0x100 like for BCU1 (telegramPreparation())
 #define TEL_MEMORY_READ_2(seq, hi, lo, d0, d1) \
-    {TEL_RX, 10, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x64, TPCI_DATA(seq) - 1, 0x02, hi, lo}}, \
+    {TEL_RX, 10, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x63, TPCI_DATA(seq) - 1, 0x02, hi, lo}}, \
     TEL_ACK_TX(seq), \
     {TEL_TX, 12, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, TPCI_DATA(seq) - 1, 0x42, hi, lo, d0, d1}}, \
     TEL_ACK_RX(seq)
@@ -90,7 +90,7 @@
                               d0, d1, d2, d3, d4, d5, d6, d7}}, \
     TEL_ACK_RX(seq)
 #define TEL_MEMORY_READ_8(seq, hi, lo, d0, d1, d2, d3, d4, d5, d6, d7) \
-    {TEL_RX, 10, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x64, TPCI_DATA(seq) - 1, 0x08, hi, lo}}, \
+    {TEL_RX, 10, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x63, TPCI_DATA(seq) - 1, 0x08, hi, lo}}, \
     TEL_ACK_TX(seq), \
     {TEL_TX, 18, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6B, TPCI_DATA(seq) - 1, 0x48, hi, lo, \
                               d0, d1, d2, d3, d4, d5, d6, d7}}, \
