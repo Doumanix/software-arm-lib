@@ -19,7 +19,7 @@ public:
      * The data relative allocation (KNX 03_05_03 3.5.1.2) hands out [allocationStart, allocationEnd) ascending.
      * Never allocated are the own head 0x3300-0x337F (table addresses, MCBs, versions) and the head inherited from
      * BCU2 0x3670-0x36D5 (load states, table addresses, serial number, order info, BCU2 MCBs and versions).
-     * The range 0x3380-0x366F is unused so far.
+     * The range 0x3380-0x366F is unused so far, except for the error codes 0x3380-0x3384.
      */
     static constexpr uint32_t allocationOffset = 0x400;
     static constexpr uint32_t allocationStart = eepromStart + allocationOffset; //!< 0x3700
@@ -119,6 +119,39 @@ public:
     }
 
     /**
+     * Error code of the table (PID_ERROR_CODE, DPT_ErrorClass_System, KNX 03_05_01 4.2.28). It is stored in the
+     * EEPROM like the load state, because it belongs to the load state Error.
+     *
+     * @param tableIdx  0 address table, 1 association table, 2 communication objects table,
+     *                  3 EIB object table, 4 communication objects segment 0
+     * @return the error code, 0 (no error) if @p tableIdx is invalid
+     */
+    [[nodiscard]] uint8_t errorCode(const uint32_t tableIdx) const
+    {
+        if (tableIdx >= mcbCount)
+        {
+            return 0;
+        }
+
+        return directAccess_8(errorCodeOffset + tableIdx);
+    }
+
+    /// Sets the error code of the table through the Memory API, false if @p tableIdx is invalid or the write is rejected
+    bool setErrorCode(const uint32_t tableIdx, const uint8_t code)
+    {
+        if (tableIdx >= mcbCount)
+        {
+            return false;
+        }
+
+        if (errorCode(tableIdx) == code)
+        {
+            return true; // no write cycle for an unchanged value
+        }
+        return write(startAddr() + errorCodeOffset + tableIdx, &code, 1);
+    }
+
+    /**
      * Upper end of the segments of the tables in use (address != 0, size != 0), at least allocationStart. The table
      * @p exceptIdx is not counted, so that its segment is free for a new allocation.
      *
@@ -190,6 +223,7 @@ private:
     static constexpr uint32_t eibObjVerOffset = 0x75;    //!< 0x3375-0x3379 Application program 1 version
     static constexpr uint32_t commsSeg0VerOffset = 0x7A; //!< 0x337A-0x337E Application program 2 version
     static constexpr uint32_t commsSeg0PeiTypeOffset = 0x7F; //!< 0x337F Application program 2 PEI type
+    static constexpr uint32_t errorCodeOffset = 0x80;        //!< 0x3380-0x3384 error codes of the five tables
 
     ///\todo These two asserts fail, see UserEeprom::directAccess_16 for details.
     ///      The offset must be 2-byte aligned to avoid unaligned memory access.
