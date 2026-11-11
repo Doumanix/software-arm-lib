@@ -75,6 +75,69 @@ public:
     [[nodiscard]] virtual uint8_t* addrTab() const = 0;
 
     /**
+     * @brief Set the PEI type that the application program requires (AppPeiType).
+     * @param value  The new PEI type.
+     * @return True if the byte was set, otherwise false.
+     */
+    virtual bool setAppPeiType(const uint8_t value) = 0;
+
+    /**
+     * @brief Set the high byte of the software manufacturer (ManufacturerH).
+     * @param value  The new high byte.
+     * @return True if the byte was set, otherwise false.
+     */
+    virtual bool setManufacturerH(const uint8_t value) = 0;
+
+    /**
+     * @brief Set the low byte of the software manufacturer (ManufacturerL).
+     * @param value  The new low byte.
+     * @return True if the byte was set, otherwise false.
+     */
+    virtual bool setManufacturerL(const uint8_t value) = 0;
+
+    /**
+     * @brief Set the high byte of the device type (DeviceTypeH).
+     * @param value  The new high byte.
+     * @return True if the byte was set, otherwise false.
+     */
+    virtual bool setDeviceTypeH(const uint8_t value) = 0;
+
+    /**
+     * @brief Set the low byte of the device type (DeviceTypeL).
+     * @param value  The new low byte.
+     * @return True if the byte was set, otherwise false.
+     */
+    virtual bool setDeviceTypeL(const uint8_t value) = 0;
+
+    /**
+     * @brief Set the software version (Version).
+     * @param value  The new version.
+     * @return True if the byte was set, otherwise false.
+     */
+    virtual bool setVersion(const uint8_t value) = 0;
+
+    /**
+     * @brief Set the port A DDR settings (PortADDR).
+     * @param value  The new port A DDR settings.
+     * @return True if the byte was set, otherwise false.
+     */
+    virtual bool setPortADDR(const uint8_t value) = 0;
+
+    /**
+     * @brief Set the runtime error flags (RunError).
+     * @param value  The new runtime error flags.
+     * @return True if the byte was set, otherwise false.
+     */
+    virtual bool setRunError(const uint8_t value) = 0;
+
+    /**
+     * @brief Set the own individual address in the first two bytes of the address table (high byte first).
+     * @param value  The new individual address.
+     * @return True if both bytes were set, otherwise false and nothing is changed.
+     */
+    virtual bool setOwnAddressInAddrTable(const uint16_t value) = 0;
+
+    /**
      * Access the user EEPROM like an ordinary array.
      *
      * @param address  The address of the data byte to access.
