@@ -88,42 +88,49 @@ private:
      * The properties of the address table object (index 1)
      * See KNX Spec 03_05_03 3.9.3.3 and 06 Profiles/Annex A.2 (07B0h)
      *
+     * PID_ERROR_CODE (28) of the objects 1 to 5 is read-only (3/x in A.2.4 to A.2.8). It is a PDT_ENUM8 (alt.
+     * PDT_UNSIGNED_CHAR, KNX 03_05_01 4.2.28), which does not fit into PropertyDef::control, so PDT_UNSIGNED_CHAR is
+     * used. The value is the DPT_ErrorClass_System (20.011) stored in the EEPROM, see UserEepromSYSTEMB::errorCode().
+     *
      * PID_TABLE_REFERENCE is a PDT_UNSIGNED_LONG (20 bit address, upper bits 0, KNX 03_05_01 4.2.7), but the EEPROM
      * only holds the 16 bit address, see propertyValueReadTelegram().
      */
-    const PropertyDef addrTabProps[5] =
+    const PropertyDef addrTabProps[6] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_ADDR_TABLE},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + OT_ADDR_TABLE)},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(addrTabAddrOffset)},
         {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE, PD_USER_EEPROM_SYSTEMB_OFFSET(addrTabMcbOffset)},
+        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(errorCodeOffset + 0)},
         PROPERTY_DEF_TABLE_END
     };
 
     /** The properties of the association table object (index 2) */
-    const PropertyDef assocTabProps[5] =
+    const PropertyDef assocTabProps[6] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_ASSOC_TABLE},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + OT_ASSOC_TABLE)},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(assocTabAddrOffset)},
         {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE, PD_USER_EEPROM_SYSTEMB_OFFSET(assocTabMcbOffset)},
+        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(errorCodeOffset + 1)},
         PROPERTY_DEF_TABLE_END
     };
 
     /** The properties of the group object table object (index 3) */
-    const PropertyDef groupObjectTabProps[5] =
+    const PropertyDef groupObjectTabProps[6] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_GROUP_OBJECT_TABLE},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 3)},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(commsTabAddrOffset)},
         {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE, PD_USER_EEPROM_SYSTEMB_OFFSET(commsTabMcbOffset)},
+        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(errorCodeOffset + 2)},
         PROPERTY_DEF_TABLE_END
     };
 
     /** The properties of the application program 1 object (index 4) */
-    const PropertyDef appProgram1Props[8] =
+    const PropertyDef appProgram1Props[9] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_APPLICATION},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 4)},
@@ -133,11 +140,12 @@ private:
          PD_USER_EEPROM_SYSTEMB_OFFSET(eibObjVerOffset)},
         {PID_PEI_TYPE, PDT_UNSIGNED_CHAR | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_OFFSET(appPeiTypeOffset)},
         {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE, PD_USER_EEPROM_SYSTEMB_OFFSET(eibObjMcbOffset)},
+        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(errorCodeOffset + 3)},
         PROPERTY_DEF_TABLE_END
     };
 
     /** The properties of the application program 2 (interface program) object (index 5) */
-    const PropertyDef appProgram2Props[7] =
+    const PropertyDef appProgram2Props[8] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_INTERFACE_PROGRAM},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 5)},
@@ -147,6 +155,7 @@ private:
         {PID_PEI_TYPE, PDT_UNSIGNED_CHAR | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_SYSTEMB_OFFSET(commsSeg0PeiTypeOffset)},
         {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE, PD_USER_EEPROM_SYSTEMB_OFFSET(commsSeg0McbOffset)},
+        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(errorCodeOffset + 4)},
         PROPERTY_DEF_TABLE_END
     };
 
