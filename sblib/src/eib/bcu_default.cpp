@@ -12,7 +12,6 @@
 #include "sblib/eib/knx_lpdu.h"
 #include "sblib/eib/knx_npdu.h"
 #include "sblib/eib/bus.h"
-#include "sblib/eib/userEepromBCU1.h"
 #include "sblib/bits.h"
 #include <cstring>
 
@@ -39,7 +38,7 @@
 #   define MEMORY_MAX_NUMBER (12)
 #endif
 
-BcuDefault::BcuDefault(UserRam* userRam, UserEepromBCU1* userEeprom, ComObjects* comObjects, AddrTables* addrTables) :
+BcuDefault::BcuDefault(UserRam* userRam, UserEeprom* userEeprom, ComObjects* comObjects, AddrTables* addrTables) :
     BcuBase(userRam, addrTables),
     userEeprom(userEeprom),
     memMapper(nullptr),
