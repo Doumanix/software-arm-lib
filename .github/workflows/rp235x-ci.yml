@@ -32,6 +32,8 @@ env:
   LIB_REF: ${{ endsWith(github.repository, '/software-arm-lib') && github.sha || 'RP235x-compatibility' }}
   APP_REF: ${{ endsWith(github.repository, '/software-arm-incubation') && github.sha || 'RP235x-compatibility' }}
   ARM_GNU_VERSION: 13.2.rel1
+  NINJA_VERSION: 1.12.1
+  NINJA_SHA256: 6f98805688d19672bd699fbbfa2c2cf0fc054ac3df1f0e6a47664d963d530255
   PICOTOOL_VERSION: 2.2.0
   PICO_SDK_PATH: ${{ github.workspace }}/pico-sdk
 
@@ -76,8 +78,23 @@ jobs:
           echo "apps $(git -C apps rev-parse --short HEAD), sblib $(git -C apps/software-arm-lib rev-parse --short HEAD)"
           git -C pico-sdk rev-parse HEAD
 
+      - name: Cache ninja
+        id: cache-ninja
+        uses: actions/cache@v4
+        with:
+          path: ~/ninja
+          key: ninja-${{ env.NINJA_VERSION }}-linux-v1
       - name: Install ninja
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
+        if: steps.cache-ninja.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ninja-linux.zip" "https://github.com/ninja-build/ninja/releases/download/v${NINJA_VERSION}/ninja-linux.zip"
+          echo "${NINJA_SHA256}  $RUNNER_TEMP/ninja-linux.zip" | sha256sum -c -
+          mkdir -p ~/ninja
+          unzip -q -o "$RUNNER_TEMP/ninja-linux.zip" -d ~/ninja
+      - name: ninja environment
+        run: |
+          echo "$HOME/ninja" >> "$GITHUB_PATH"
+          ~/ninja/ninja --version
 
       - name: Cache Arm GNU Toolchain
         id: cache-arm
