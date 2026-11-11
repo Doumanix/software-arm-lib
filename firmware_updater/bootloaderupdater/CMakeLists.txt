@@ -80,6 +80,14 @@ if(CMAKE_CROSSCOMPILING)
     # Add path to bootloader binary and ensure it is built first
     add_dependencies(${TARGET_ARM} bootloader_arm)
     target_include_directories(${TARGET_ARM} PRIVATE $<TARGET_FILE_DIR:bootloader_arm>)
+    # Reassemble after a bootloader relink, the dependency file does not list the .incbin file bootloader.bin
+    set(bootloaderStamp ${CMAKE_CURRENT_BINARY_DIR}/bootloader_bin.stamp)
+    add_custom_command(OUTPUT ${bootloaderStamp}
+        COMMAND ${CMAKE_COMMAND} -E touch ${bootloaderStamp}
+        DEPENDS bootloader_arm
+    )
+    target_sources(${TARGET_ARM} PRIVATE ${bootloaderStamp})
+    set_source_files_properties(src/bootloader_bin.s PROPERTIES OBJECT_DEPENDS ${bootloaderStamp})
 
     target_compile_definitions(${TARGET_ARM} PRIVATE
         ${CORE_DEFINES}
@@ -93,7 +101,10 @@ if(CMAKE_CROSSCOMPILING)
     # Keep the handlers global with LTO, otherwise __valid_user_code_checksum (LPC boot ROM "valid user code"
     # check) in the linker script is calculated from the wrong addresses.
     target_link_options(${TARGET_ARM} PRIVATE -Wl,--undefined=NMI_Handler -Wl,--undefined=HardFault_Handler)
-    target_link_options(${TARGET_ARM} PRIVATE -T ${CMAKE_CURRENT_SOURCE_DIR}/linkscripts/bootloaderupdater_Flashstart_0x3000_combined.ld)
+    set(linkerScript ${CMAKE_CURRENT_SOURCE_DIR}/linkscripts/bootloaderupdater_Flashstart_0x3000_combined.ld)
+    target_link_options(${TARGET_ARM} PRIVATE -T ${linkerScript})
+    # Relink when the linker script changes, the build system does not track files passed with -T
+    set_target_properties(${TARGET_ARM} PROPERTIES LINK_DEPENDS ${linkerScript})
     target_link_options(${TARGET_ARM} PRIVATE -Xlinker -Map=$<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.map)
     add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
         COMMAND ${CMAKE_OBJCOPY} -O ihex $<TARGET_FILE:${TARGET_ARM}> $<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.hex
