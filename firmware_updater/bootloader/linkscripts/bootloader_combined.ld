@@ -199,4 +199,10 @@ SECTIONS
     _image_start = LOADADDR(.text);
     _image_end = LOADADDR(.data) + SIZEOF(.data);
     _image_size = _image_end - _image_start;
+
+    /* Release image must end before the application descriptor page at 0x2F00. The MCUXpresso Release
+     * configurations set --defsym=__bootloader_image_limit=0x2F00, CMake uses check_bootloader_size.cmake.
+     */
+    ASSERT(DEFINED(__bootloader_image_limit) ? _image_end <= __bootloader_image_limit : 1,
+           "Bootloader image reaches the application descriptor page (0x2F00)")
 }
