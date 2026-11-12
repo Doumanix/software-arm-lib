@@ -1,11 +1,12 @@
 <#--
-We miss use the original crp.ldt to induce our selfbus sectionat addres 0x1f0, after we are done we include the orginal crp.ldt from nxp
+We miss use the original crp.ldt to induce our selfbus sectionat addres 0x1f0, after we are done the content of the orginal crp.ldt from nxp has to be pasted below (it is not included anymore)
 This file tells the linker to create a ".selfbusSection" section in flash and to keep it, even if not referenced
 
 
 original idea: https://mcuoneclipse.com/2019/10/06/linking-bootloader-applications-with-eclipse-and-freemarker-scripts/
 
 Take a lot on [MCUxpresso-Installdir]/MCUXpressoIDE[VERSION]/ide/Wizards/linker/*.ldt
+(MCUXpresso 25.6: [MCUxpresso-Installdir]/MCUXpressoIDE[VERSION]/ide/LinkServer/Wizards/linker/*.ldt)
 to get a idea of other possible linkerscripts
 -->
         /* Selfbus named flash section at 0x1f0: */
@@ -14,4 +15,7 @@ to get a idea of other possible linkerscripts
             KEEP(*(.selfbus))           /* keep .selfbusSection variables even if not referenced */
             __selfbus_sector_end = .;   /* create symbol for end of selfbus section */
 
-<#include "crp_from_nxp.ldt" >
+<#-- NOTE: the NXP part of crp.ldt is no longer shipped here (crp_from_nxp.ldt removed).
+     Paste the content of the MCUXpresso IDE template crp.ldt here
+     ([MCUxpresso-Installdir]/ide/LinkServer/Wizards/linker/crp.ldt in 25.6;
+     it cannot be included by name because this file overrides it). -->
