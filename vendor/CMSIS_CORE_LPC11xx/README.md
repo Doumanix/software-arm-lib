@@ -46,7 +46,14 @@ cmake --build --preset debug-arm
 
 ## License
 
-See [CMSIS END USER LICENSE AGREEMENT](docs/CMSIS%20END%20USER%20LICENCE%20AGREEMENT.pdf) for the ARM CMSIS license terms.
+The ARM CMSIS core headers carry a BSD-3-Clause style license in their file headers
+("Copyright (c) 2009 - 2013 ARM LIMITED. All rights reserved. Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met: ..."):
+
+- [inc/core_cm0.h](inc/core_cm0.h)
+- [inc/core_cmFunc.h](inc/core_cmFunc.h)
+- [inc/core_cmInstr.h](inc/core_cmInstr.h)
+
+See these headers for the full license terms.
 
 ## Inspired and adapted from
 mariosk8s´s https://github.com/mariosk8s/CMSIS_CORE_LPC11xx
