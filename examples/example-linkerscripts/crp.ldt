@@ -14,4 +14,5 @@ to get a idea of other possible linkerscripts
             KEEP(*(.selfbus))           /* keep .selfbusSection variables even if not referenced */
             __selfbus_sector_end = .;   /* create symbol for end of selfbus section */
 
-<#include "crp_from_nxp.ldt" >
+<#-- NOTE: the NXP part of crp.ldt is no longer shipped here (crp_from_nxp.ldt removed).
+     Paste the content of the MCUXpresso IDE template crp.ldt here. -->
