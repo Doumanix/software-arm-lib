@@ -115,7 +115,10 @@ if(CMAKE_CROSSCOMPILING)
     # Keep the handlers global with LTO, otherwise __valid_user_code_checksum (LPC boot ROM "valid user code"
     # check) in the linker script is calculated from the wrong addresses.
     target_link_options(${TARGET_ARM} PRIVATE -Wl,--undefined=NMI_Handler -Wl,--undefined=HardFault_Handler)
-    target_link_options(${TARGET_ARM} PRIVATE -T ${CMAKE_CURRENT_SOURCE_DIR}/linkscripts/bootloader_combined.ld)
+    set(linkerScript ${CMAKE_CURRENT_SOURCE_DIR}/linkscripts/bootloader_combined.ld)
+    target_link_options(${TARGET_ARM} PRIVATE -T ${linkerScript})
+    # Relink when the linker script changes, the build system does not track files passed with -T
+    set_target_properties(${TARGET_ARM} PROPERTIES LINK_DEPENDS ${linkerScript})
     target_link_options(${TARGET_ARM} PRIVATE -Xlinker -Map=$<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.map)
 
     add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
