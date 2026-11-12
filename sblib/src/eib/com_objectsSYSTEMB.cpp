@@ -194,3 +194,15 @@ bool ComObjectsSYSTEMB::valueReadOnInitialisation(const int objno)
     }
     return ((objectConfig(objno).config & COMCONF_SYSTEMB_VALUE_READ_INIT) != 0);
 }
+
+void ComObjectsSYSTEMB::requestValueReadOnInit()
+{
+    const int numObjs = objectCount();
+    for (int objno = 0; objno < numObjs; ++objno)
+    {
+        if (valueReadOnInitialisation(objno))
+        {
+            requestObjectRead(objno);
+        }
+    }
+}

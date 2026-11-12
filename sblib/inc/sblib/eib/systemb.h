@@ -41,12 +41,30 @@ public:
      */
     bool applicationRunning() const override;
 
+    using MASK0701::begin;
+
+    /**
+     * Start of the application, BCU2::begin() does not call the virtual _begin(), so the reset of the application
+     * is marked here for the reads of "Value Read on initialisation".
+     */
+    void begin(int manufacturer, int deviceType, int version, uint16_t readOnlyCommObjectTableAddress) override;
+
+    /**
+     * Requests the reads of the group objects with "Value Read on initialisation" once after the start of the
+     * application (Spec: 03_05_01 Resources 4.18.6.2.4.1.3), then runs the BCU loop.
+     */
+    void loop() override;
+
     /** Needed by PropertiesSYSTEMB to set the programming mode with PID_PROGMODE (KNX Spec 03_05_01 4.3.5) */
     using BcuBase::setProgrammingMode;
 
 protected:
     /** The SYSTEMB address table holds only group addresses, see AddrTablesSYSTEMB. */
     bool ownAddressInAddrTable() const override { return false; }
+
+private:
+    /** Set by begin(), the reads of "Value Read on initialisation" are requested once in the next loop() */
+    bool valueReadInitPending = false;
 };
 
 #endif /* SBLIB_KNX_SYSTEMB_H_ */
