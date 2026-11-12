@@ -43,6 +43,13 @@ public:
 
     inline const ComConfig& objectConfig(int objno) override;
 
+    /**
+     * @param objno Number of the group object, the first object is 0
+     * @return true if the descriptor of the group object has "Value Read on initialisation" enabled
+     *         (Spec: 03_05_01 Resources 4.18.6.2.4.1.3)
+     */
+    bool valueReadOnInitialisation(int objno);
+
 protected:
     int objectCount() override;
     uint32_t objectValueAddr(int objno);

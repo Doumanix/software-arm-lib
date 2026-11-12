@@ -185,3 +185,12 @@ inline const ComConfig& ComObjectsSYSTEMB::objectConfig(const int objno)
 {
     return (*(const ComConfigSYSTEMB*) (objectConfigTable() + 2 + objno * sizeof(ComConfigSYSTEMB))).baseConfig;
 }
+
+bool ComObjectsSYSTEMB::valueReadOnInitialisation(const int objno)
+{
+    if ((objno < 0) || (objno >= objectCount()))
+    {
+        return (false);
+    }
+    return ((objectConfig(objno).config & COMCONF_SYSTEMB_VALUE_READ_INIT) != 0);
+}
