@@ -44,6 +44,20 @@ public:
 
     [[nodiscard]] uint8_t& addrTabSize() const override { return userEepromData[21]; }
     [[nodiscard]] uint8_t* addrTab() const override { return &userEepromData[22]; }
+
+    bool setAppPeiType(const uint8_t value) override { return setUInt8(startAddr() + 9, value); }
+    bool setManufacturerH(const uint8_t value) override { return setUInt8(startAddr() + 3, value); }
+    bool setManufacturerL(const uint8_t value) override { return setUInt8(startAddr() + 4, value); }
+    bool setDeviceTypeH(const uint8_t value) override { return setUInt8(startAddr() + 5, value); }
+    bool setDeviceTypeL(const uint8_t value) override { return setUInt8(startAddr() + 6, value); }
+    bool setVersion(const uint8_t value) override { return setUInt8(startAddr() + 7, value); }
+    bool setPortADDR(const uint8_t value) override { return setUInt8(startAddr() + 12, value); }
+    bool setRunError(const uint8_t value) override { return setUInt8(startAddr() + 13, value); }
+    bool setOwnAddressInAddrTable(const uint16_t value) override
+    {
+        const uint8_t bytes[2] = {static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value & 0xff)};
+        return write(startAddr() + 22, bytes, 2);
+    }
 };
 
 

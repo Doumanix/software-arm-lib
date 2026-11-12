@@ -51,16 +51,16 @@ public:
     [[nodiscard]] virtual uint8_t& checksum() const { return directAccess_8(checksumOffset); }
 
     /// Setters for the fields that are written by the load state machine, they write through the Memory API.
-    bool setAppPeiType(const uint8_t value) { return setUInt8(startAddr() + appPeiTypeOffset, value); }
-    bool setManufacturerH(const uint8_t value) { return setUInt8(startAddr() + manufacturerHOffset, value); }
-    bool setManufacturerL(const uint8_t value) { return setUInt8(startAddr() + manufacturerLOffset, value); }
-    bool setDeviceTypeH(const uint8_t value) { return setUInt8(startAddr() + deviceTypeHOffset, value); }
-    bool setDeviceTypeL(const uint8_t value) { return setUInt8(startAddr() + deviceTypeLOffset, value); }
-    bool setVersion(const uint8_t value) { return setUInt8(startAddr() + versionOffset, value); }
-    bool setPortADDR(const uint8_t value) { return setUInt8(startAddr() + portADDROffset, value); }
-    bool setRunError(const uint8_t value) { return setUInt8(startAddr() + runErrorOffset, value); }
+    bool setAppPeiType(const uint8_t value) override { return setUInt8(startAddr() + appPeiTypeOffset, value); }
+    bool setManufacturerH(const uint8_t value) override { return setUInt8(startAddr() + manufacturerHOffset, value); }
+    bool setManufacturerL(const uint8_t value) override { return setUInt8(startAddr() + manufacturerLOffset, value); }
+    bool setDeviceTypeH(const uint8_t value) override { return setUInt8(startAddr() + deviceTypeHOffset, value); }
+    bool setDeviceTypeL(const uint8_t value) override { return setUInt8(startAddr() + deviceTypeLOffset, value); }
+    bool setVersion(const uint8_t value) override { return setUInt8(startAddr() + versionOffset, value); }
+    bool setPortADDR(const uint8_t value) override { return setUInt8(startAddr() + portADDROffset, value); }
+    bool setRunError(const uint8_t value) override { return setUInt8(startAddr() + runErrorOffset, value); }
     /// Sets the own individual address, which is stored in the first two bytes of the address table (high byte first).
-    bool setOwnAddressInAddrTable(const uint16_t value)
+    bool setOwnAddressInAddrTable(const uint16_t value) override
     {
         const uint8_t bytes[2] = {static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value & 0xff)};
         return write(startAddr() + addrTabOffset, bytes, 2);
