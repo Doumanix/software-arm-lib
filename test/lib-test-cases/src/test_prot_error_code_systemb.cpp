@@ -25,6 +25,8 @@
 #define PID_ERROR_CODE_TEST (0x1C)
 #define LOAD_STATE_ERROR (0x03)
 #define ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY (0x06)
+#define ERROR_CODE_CONFIGURATION_FAULT (0x03)
+#define ERROR_CODE_UNDEFINED_LOAD_COMMAND (0x0E)
 
 // the property is read only (3/x in Vol 6 A.2.4 to A.2.8) and a PDT_UNSIGNED_CHAR (alt. of PDT_ENUM8, 03_05_01 4.2.28),
 // the interface objects 1 to 5 keep the access byte of the base class (50h for a read only property)
@@ -169,6 +171,94 @@ static Telegram boundaryWholeRangeTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
+// Additional Load Controls (event 03h) with a segment type and the 8 octets of the segment
+#define TEL_ADDITIONAL(seq, obj, type, d0, d1, d2, d3, d4, d5, d6, d7, state) \
+    TEL_VALUE_WRITE_10(seq, obj, 0x05, 0x03, type, d0, d1, d2, d3, d4, d5, d6, d7), \
+    TEL_VALUE_RESPONSE_1(seq, obj, 0x05, state)
+#define LOAD_EVENT_UNLOAD (0x04)
+#define LOAD_EVENT_LOAD_COMPLETED (0x02)
+#define LOAD_STATE_LOADING (0x02)
+#define LOAD_STATE_LOADED (0x01)
+// Allocate absolute data segment (type 00h): start, length, access, memory type (3 = EEPROM), memory attributes,
+// reserved
+#define SEGMENT_ABS_DATA (0x00)
+#define MEMORY_TYPE_EEPROM (0x03)
+#define MEMORY_TYPE_NOT_SUPPORTED (0x05)
+#define TEL_ABS_DATA(seq, obj, addr, length, memType, state) \
+    TEL_ADDITIONAL(seq, obj, SEGMENT_ABS_DATA, SIZE_H(addr), SIZE_L(addr), SIZE_H(length), SIZE_L(length), 0x00, \
+                   memType, 0x00, 0x00, state)
+// segment control record (type 02h): start address, PEI type, manufacturer, application id, version
+#define SEGMENT_CONTROL_RECORD (0x02)
+#define TEL_SEGMENT_CONTROL_RECORD(seq, obj, state) \
+    TEL_ADDITIONAL(seq, obj, SEGMENT_CONTROL_RECORD, 0x37, 0x00, 0x00, 0x00, 0x04, 0x20, 0x60, 0x01, state)
+
+// Allocate absolute data segment, invalid: the start (object 1, 0xF000 is neither RAM nor EEPROM), the end (object 4,
+// starts in the EEPROM and ends behind it) and the memory type (object 2, the memory itself is valid). The object 3
+// with a valid segment is the control: it loads and has no code. The code is 3 (configuration fault, interpretation),
+// the codes of the other objects are not touched and Unload resets it.
+#define ABS_DATA_INVALID_START (0xF000)
+static Telegram absDataSegmentTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_START_LOADING(0, 1), TEL_ABS_DATA(1, 1, ABS_DATA_INVALID_START, 0x10, MEMORY_TYPE_EEPROM, LOAD_STATE_ERROR),
+    TEL_LOAD_STATE(2, 1, LOAD_STATE_ERROR), TEL_ERROR_CODE(3, 1, ERROR_CODE_CONFIGURATION_FAULT),
+    TEL_START_LOADING(4, 2), TEL_ABS_DATA(5, 2, ALLOC_START, 0x10, MEMORY_TYPE_NOT_SUPPORTED, LOAD_STATE_ERROR),
+    TEL_LOAD_STATE(6, 2, LOAD_STATE_ERROR), TEL_ERROR_CODE(7, 2, ERROR_CODE_CONFIGURATION_FAULT),
+    TEL_START_LOADING(8, 3), TEL_ABS_DATA(9, 3, ALLOC_START, 0x10, MEMORY_TYPE_EEPROM, LOAD_STATE_LOADING),
+    TEL_LOAD_STATE(10, 3, LOAD_STATE_LOADING), TEL_ERROR_CODE(11, 3, 0x00),
+    TEL_START_LOADING(12, 4), TEL_ABS_DATA(13, 4, ALLOC_START, 0x1000, MEMORY_TYPE_EEPROM, LOAD_STATE_ERROR),
+    TEL_ERROR_CODE(14, 4, ERROR_CODE_CONFIGURATION_FAULT), TEL_ERROR_CODE(15, 5, 0x00),
+    TEL_LOAD_EVENT(16, 1, LOAD_EVENT_UNLOAD, 0x00),
+    TEL_ERROR_CODE(17, 1, 0x00), TEL_ERROR_CODE(18, 2, ERROR_CODE_CONFIGURATION_FAULT),
+    TEL_ERROR_CODE(19, 4, ERROR_CODE_CONFIGURATION_FAULT),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// Additional Load Controls in the load state Loaded end in Error (Table 94): code 14 (undefined load command,
+// interpretation),
+// Start Loading in Error keeps it, Unload resets it. Another object is not touched.
+static Telegram additionalInLoadedTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_START_LOADING(0, 4), TEL_ALLOC_SIZE(1, 4, SEGMENT_FIRST, LOAD_STATE_LOADING),
+    TEL_LOAD_EVENT(2, 4, LOAD_EVENT_LOAD_COMPLETED, LOAD_STATE_LOADED),
+    TEL_ERROR_CODE(3, 4, 0x00),
+    TEL_ALLOC_SIZE(4, 4, SEGMENT_FIRST, LOAD_STATE_ERROR),
+    TEL_LOAD_STATE(5, 4, LOAD_STATE_ERROR), TEL_ERROR_CODE(6, 4, ERROR_CODE_UNDEFINED_LOAD_COMMAND),
+    TEL_ERROR_CODE(7, 1, 0x00),
+    TEL_LOAD_EVENT(8, 4, 0x01, LOAD_STATE_ERROR), TEL_ERROR_CODE(9, 4, ERROR_CODE_UNDEFINED_LOAD_COMMAND),
+    TEL_LOAD_EVENT(10, 4, LOAD_EVENT_UNLOAD, 0x00), TEL_ERROR_CODE(11, 4, 0x00),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// Current behaviour, not a statement of the spec: the segment control record belongs to the application program, but
+// the handler of the base class (PropertiesMASK0701::handleAllocAbsTaskSegment) compares the object index with object
+// types and accepts the indexes 1 to 3 only. For SYSTEM B the index 3 is the group object table and the index 4 the
+// application program, so the object 4 ends in Error with code 14 (undefined load command, interpretation) and the
+// object 1 accepts the record and stays without code. Adjust the test when the base class is fixed.
+static Telegram segmentControlRecordTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_START_LOADING(0, 4), TEL_SEGMENT_CONTROL_RECORD(1, 4, LOAD_STATE_ERROR),
+    TEL_LOAD_STATE(2, 4, LOAD_STATE_ERROR), TEL_ERROR_CODE(3, 4, ERROR_CODE_UNDEFINED_LOAD_COMMAND),
+    TEL_START_LOADING(4, 1), TEL_SEGMENT_CONTROL_RECORD(5, 1, LOAD_STATE_LOADING),
+    TEL_ERROR_CODE(6, 1, 0x00),
+    TEL_LOAD_EVENT(7, 4, LOAD_EVENT_UNLOAD, 0x00), TEL_ERROR_CODE(8, 4, 0x00),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// The device object (index 0) has the load state, but no PID_ERROR_CODE and no byte for it in the EEPROM: the failed
+// allocation puts it into Error and sets no code, the codes of the objects 1 to 5 stay 0.
+static Telegram deviceObjectNoCodeTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_START_LOADING(0, 0), TEL_ALLOC_SIZE(1, 0, SEGMENT_FIRST, LOAD_STATE_ERROR),
+    TEL_LOAD_STATE(2, 0, LOAD_STATE_ERROR),
+    TEL_ERROR_CODE(3, 1, 0x00), TEL_ERROR_CODE(4, 2, 0x00), TEL_ERROR_CODE(5, 3, 0x00), TEL_ERROR_CODE(6, 4, 0x00),
+    TEL_ERROR_CODE(7, 5, 0x00),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 #define ERROR_CODE_TEST_CASE(NAME, TITLE, TELEGRAMS) \
     static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, NULL, tc_setup, NULL, NULL, NULL, TELEGRAMS}
 ERROR_CODE_TEST_CASE(testCaseDescription, "SYSTEM B PID_ERROR_CODE description and default", descriptionTelegrams);
@@ -183,8 +273,22 @@ ERROR_CODE_TEST_CASE(testCaseBoundaryOneTooMuch, "SYSTEM B PID_ERROR_CODE alloca
 ERROR_CODE_TEST_CASE(testCaseBoundaryWholeRange, "SYSTEM B PID_ERROR_CODE allocation of the whole range",
                      boundaryWholeRangeTelegrams);
 
+ERROR_CODE_TEST_CASE(testCaseAbsDataSegment, "SYSTEM B PID_ERROR_CODE invalid absolute data segment",
+                     absDataSegmentTelegrams);
+ERROR_CODE_TEST_CASE(testCaseAdditionalInLoaded, "SYSTEM B PID_ERROR_CODE additional load control in Loaded",
+                     additionalInLoadedTelegrams);
+ERROR_CODE_TEST_CASE(testCaseSegmentControlRecord, "SYSTEM B PID_ERROR_CODE segment control record rejected "
+                     "(current behaviour)",
+                     segmentControlRecordTelegrams);
+ERROR_CODE_TEST_CASE(testCaseDeviceObjectNoCode, "SYSTEM B PID_ERROR_CODE device object has no code",
+                     deviceObjectNoCodeTelegrams);
+
 TEST_CASE("SYSTEM B PID_ERROR_CODE", "[protocol][error-code]")
 {
+    executeTest(BCU_07B0, &testCaseAbsDataSegment);
+    executeTest(BCU_07B0, &testCaseAdditionalInLoaded);
+    executeTest(BCU_07B0, &testCaseSegmentControlRecord);
+    executeTest(BCU_07B0, &testCaseDeviceObjectNoCode);
     executeTest(BCU_07B0, &testCaseReallocationOverflow);
     executeTest(BCU_07B0, &testCaseBoundaryFits);
     executeTest(BCU_07B0, &testCaseBoundaryOneTooMuch);
