@@ -212,12 +212,13 @@ LPC11XX_SIZE(LPC_PMU_TypeDef, 0x018);
 /**
  * IOCON pin configuration of the LPC1100XL series, chapter 8, Table 104 (base 0x4004 4000).
  * The order is the register order of the manual, not the pin order. The reserved word at 0x004 keeps the name
- * RESERVED0: platform.cpp takes its offset for the pins that port 3 does not have.
+ * RESERVED0 as an array of one word: platform.cpp takes its offset for the pins that port 3 does not have, and the
+ * host tests compare against RESERVED0[0].
  */
 typedef struct
 {
     __IO uint32_t PIO2_6;           // 0x000
-         uint32_t RESERVED0;        // 0x004 reserved
+         uint32_t RESERVED0[1];     // 0x004 reserved
     __IO uint32_t PIO2_0;           // 0x008
     __IO uint32_t RESET_PIO0_0;     // 0x00C
     __IO uint32_t PIO0_1;           // 0x010
