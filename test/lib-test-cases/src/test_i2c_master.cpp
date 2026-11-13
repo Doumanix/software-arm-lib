@@ -393,10 +393,28 @@ TEST_CASE("I2C master time limit", "[i2c][i2c_master]")
 
 TEST_CASE("I2C master forced access to a busy bus", "[i2c][i2c_master]")
 {
-    // 15.10.6.3, Fig 59: no START within half the time limit, STO with STA still set, then the START follows
+    // 15.10.6.3, Fig 59: no START within half the time limit, STO with STA still set, then the START follows.
+    // The simulated time stops once the driver has forced the access, so the model may answer at any speed.
     const std::vector<I2cModelStep> steps{{I2cModelBusBusy, 0}, {0x08, 0}, {0x18, 0}, {0x28, 0}};
     const uint8_t data[1]{i2c_scenario::TxBytes[0]};
-    const auto run = runMaster(steps, [&]() { return i2cMaster.write(i2c_scenario::SlaveAddress, data, 1, 20); }, true);
+    const auto forcedAccessSeen = [](I2cBusModel& model)
+    {
+        // The driver's STO without the model marker, or the model's record of it
+        if (LPC_I2C->CONSET == ConSto)
+        {
+            return true;
+        }
+        for (const auto& record: model.records())
+        {
+            if (record.forced)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    const auto run = runMaster(
+            steps, [&]() { return i2cMaster.write(i2c_scenario::SlaveAddress, data, 1, 20); }, true, forcedAccessSeen);
 
     REQUIRE(run.result == I2cMasterResult::Ok);
     REQUIRE(run.bus == std::vector<std::string>{"S", "FORCE", "08:ADDR 46", "18:TX 01", "28:P"});
@@ -419,10 +437,46 @@ TEST_CASE("I2C master bus recovery", "[i2c][i2c_master]")
     SECTION("SDA held low: 9 clock pulses, then BusError")
     {
         initMaster();
+        const RecoveryPulseCounter pulses(0);
         LPC_GPIO0->DATA = PinScl;
         REQUIRE(i2cMaster.recoverBus() == I2cMasterResult::BusError);
+        REQUIRE(recoveryPulses.load() == 9);
         REQUIRE((LPC_IOCON->PIO0_4 & 0x7) == 0x01);
         REQUIRE((LPC_GPIO0->DIR & (PinScl | PinSda)) == 0);
+        REQUIRE(LPC_I2C->CONSET == ConI2en);
+    }
+
+    SECTION("SDA released after 1 pulse: Ok after 1 pulse")
+    {
+        initMaster();
+        const RecoveryPulseCounter pulses(1);
+        LPC_GPIO0->DATA = PinScl;
+        REQUIRE(i2cMaster.recoverBus() == I2cMasterResult::Ok);
+        REQUIRE(recoveryPulses.load() == 1);
+        REQUIRE(sclLowInEveryPulse);
+        REQUIRE((LPC_IOCON->PIO0_4 & 0x7) == 0x01);
+        REQUIRE((LPC_GPIO0->DIR & (PinScl | PinSda)) == 0);
+    }
+
+    SECTION("SDA released after 9 pulses: Ok after 9 pulses")
+    {
+        initMaster();
+        const RecoveryPulseCounter pulses(9);
+        LPC_GPIO0->DATA = PinScl;
+        REQUIRE(i2cMaster.recoverBus() == I2cMasterResult::Ok);
+        REQUIRE(recoveryPulses.load() == 9);
+        REQUIRE(sclLowInEveryPulse);
+    }
+
+    SECTION("SDA released after 10 pulses: BusError after 9 pulses")
+    {
+        initMaster();
+        const RecoveryPulseCounter pulses(10);
+        LPC_GPIO0->DATA = PinScl;
+        REQUIRE(i2cMaster.recoverBus() == I2cMasterResult::BusError);
+        REQUIRE(recoveryPulses.load() == 9);
+        REQUIRE(sclLowInEveryPulse);
+        REQUIRE((LPC_IOCON->PIO0_5 & 0x7) == 0x01);
         REQUIRE(LPC_I2C->CONSET == ConI2en);
     }
 
