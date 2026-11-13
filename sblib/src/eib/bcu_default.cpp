@@ -592,8 +592,17 @@ bool BcuDefault::processApciMasterResetPDU(uint8_t* sendBuffer, const uint8_t er
     else
     {
         ///\todo implement proper handling of APCI_MASTER_RESET_PDU for all other Erase Codes
-        errorCode = (eraseCode == T_MASTERRESET_CONFIRMED_RESTART) ? T_RESTART_NO_ERROR : T_RESTART_UNSUPPORTED_ERASE_CODE;
-        restartType = RestartType::Master;
+        if (eraseCode == T_MASTERRESET_CONFIRMED_RESTART)
+        {
+            errorCode = T_RESTART_NO_ERROR;
+            restartType = RestartType::Master;
+        }
+        else
+        {
+            // a negative confirmation does not restart the device, nothing is erased
+            errorCode = T_RESTART_UNSUPPORTED_ERASE_CODE;
+            restartType = RestartType::None;
+        }
     }
 
     // See KNX spec 2.1 chapter 3/5/2 section 3.7.1.2.2 page 65:
