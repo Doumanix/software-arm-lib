@@ -26,6 +26,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_user_eeprom_interface_setters.cpp
         src/test_hashing.cpp
         src/test_i2c_lpcopen.cpp
+        src/test_i2c_master.cpp
         src/test_i2c_scenarios.h
         src/test_interrupt_enabled.cpp
         src/test_ioports.cpp

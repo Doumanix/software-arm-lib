@@ -299,8 +299,9 @@ void I2cBusModel::handleForcedAccess()
     {
         return;
     }
+    // CONCLR still holds the value of the START request, the driver only sets STO here
     const uint32_t conclr = _LPC_I2C.CONCLR;
-    control = ((control | (conset & ConMask)) & ~conclr) & ~ConSi;
+    control = (control | (conset & ConMask)) & ~ConSi;
     addRecord({I2cModelNoState, true, conset, conclr, false, 0, control, true});
     // No STOP on the bus, the controller acts as if a STOP was received and sends the START (Fig 59)
     control &= ~ConSto;
