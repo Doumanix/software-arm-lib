@@ -18,6 +18,11 @@
  * marker bit 31 (reserved in Table 220) in CONSET and the bits 31:16 (reserved in Table 222) in DAT, to tell them
  * apart from driver writes.
  *
+ * Real time limit: the driver call between start() and stop() may wait in loops that only the model or the simulated
+ * time can end. If the model and the driver lose step while the simulated time stands still, such a loop would never
+ * end. A watchdog thread therefore ends the program with an error message (test case, scenario) and exit code
+ * RealTimeLimitExitCode if stop() is not called within RealTimeLimitMs real time.
+ *
  * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  *
  * @par
@@ -30,6 +35,7 @@
 #define SBLIB_TEST_CPU_EMU_I2C_BUS_MODEL_H_
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -84,6 +90,12 @@ struct I2cModelRecord
 class I2cBusModel
 {
 public:
+    /// Real time from start() to stop() after which the watchdog ends the program, see the file comment.
+    static constexpr uint32_t RealTimeLimitMs = 5000;
+
+    /// Exit code of the program if the real time limit is exceeded.
+    static constexpr int RealTimeLimitExitCode = 3;
+
     /**
      * @brief Reset the register block _LPC_I2C and the I2C related bits of the emulated SYSCON and IOCON.
      */
@@ -95,10 +107,10 @@ public:
     I2cBusModel(const I2cBusModel&) = delete;
     I2cBusModel& operator=(const I2cBusModel&) = delete;
 
-    /// Start the model thread. The register block has to be in the state left by the driver's init.
+    /// Start the model thread and the watchdog. The register block has to be in the state left by the driver's init.
     void start();
 
-    /// Stop the model thread.
+    /// Stop the watchdog and the model thread.
     void stop();
 
     /**
@@ -143,6 +155,7 @@ private:
     };
 
     void run();
+    void watch();
     void handleStartRequest();
     void handleStep();
     void handleForcedAccess();
@@ -164,6 +177,11 @@ private:
     std::atomic<bool> running;
     std::atomic<bool> idle;
     std::thread worker;
+    std::string testName;
+    std::mutex watchLock;
+    std::condition_variable watchWake;
+    bool watchEnd;
+    std::thread watchdog;
 };
 
 #endif /* SBLIB_TEST_CPU_EMU_I2C_BUS_MODEL_H_ */

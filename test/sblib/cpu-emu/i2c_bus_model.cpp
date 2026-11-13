@@ -12,8 +12,10 @@
 #include "i2c_bus_model.h"
 #include "LPC11xx.h"
 #include "sblib/timer.h"
+#include <catch.hpp>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 
 namespace
 {
@@ -74,7 +76,8 @@ I2cBusModel::I2cBusModel(std::vector<I2cModelStep> steps) :
     overrunSeen(false),
     millisPerState(0),
     running(false),
-    idle(true)
+    idle(true),
+    watchEnd(false)
 {}
 
 I2cBusModel::~I2cBusModel()
@@ -95,10 +98,27 @@ void I2cBusModel::start()
     writeStat(I2cModelNoState);
     running.store(true);
     worker = std::thread([this]() { run(); });
+
+    // Read in the test thread, the watchdog only prints it
+    testName = Catch::getResultCapture().getCurrentTestName();
+    {
+        std::lock_guard<std::mutex> guard(watchLock);
+        watchEnd = false;
+    }
+    watchdog = std::thread([this]() { watch(); });
 }
 
 void I2cBusModel::stop()
 {
+    {
+        std::lock_guard<std::mutex> guard(watchLock);
+        watchEnd = true;
+    }
+    watchWake.notify_all();
+    if (watchdog.joinable())
+    {
+        watchdog.join();
+    }
     running.store(false);
     if (worker.joinable())
     {
@@ -236,6 +256,33 @@ void I2cBusModel::run()
         }
         std::this_thread::yield();
     }
+}
+
+void I2cBusModel::watch()
+{
+    std::unique_lock<std::mutex> guard(watchLock);
+    if (watchWake.wait_for(guard, std::chrono::milliseconds(RealTimeLimitMs), [this]() { return watchEnd; }))
+    {
+        return;
+    }
+
+    // The test thread hangs in the driver call. The model thread holds its lock only for one step.
+    size_t used = 0;
+    unsigned status = 0;
+    bool overrunNow = false;
+    {
+        std::lock_guard<std::mutex> modelGuard(lock);
+        used = nextStep;
+        status = lastStatus;
+        overrunNow = overrunSeen;
+    }
+    fprintf(stderr,
+            "I2C model: real time limit of %u ms exceeded in test case \"%s\": scenario of %u steps, %u used, "
+            "last status 0x%02X, overrun %d, millis() %u\n",
+            static_cast<unsigned>(RealTimeLimitMs), testName.c_str(), static_cast<unsigned>(scenario.size()),
+            static_cast<unsigned>(used), status, static_cast<int>(overrunNow),static_cast<unsigned>(millis()));
+    fflush(stderr);
+    std::_Exit(RealTimeLimitExitCode);
 }
 
 void I2cBusModel::handleStartRequest()
