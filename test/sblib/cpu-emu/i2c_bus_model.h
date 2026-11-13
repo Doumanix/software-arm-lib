@@ -1,0 +1,158 @@
+/**
+ * Host model of the LPC111x I2C-bus controller in master mode, for the unit tests of the I2C drivers
+ *
+ * The model works on the emulated register block _LPC_I2C (LPC_I2C_TypeDef from lpc11xx_registers.h, UM10398
+ * chapter 15, Table 219). The driver under test runs in the test thread and polls the registers as on the target;
+ * the model runs in a second thread and plays the controller hardware:
+ *  - it waits for the driver's action (START request in CONSET, or SIC in CONCLR after a state was handled),
+ *  - it records the written CONSET, CONCLR and DAT values and the resulting control bits,
+ *  - it presents the next status code of the scenario in STAT (with SI set in CONSET).
+ * The status codes of a scenario come from a table in the test (Table 236 master transmitter, Table 237 master
+ * receiver, Table 242 miscellaneous states). The model does not check the sequence, the test compares the records.
+ *
+ * Handshake: on the host, CONSET and CONCLR are plain memory, so the model sees only the last written value.
+ *  - A START request is complete when CONSET holds STA; the driver writes CONCLR before CONSET.
+ *  - A state is handled when CONCLR holds SIC; the driver writes DAT and CONSET before CONCLR.
+ * After that the driver waits for SI or for STO to be cleared, so the model can answer without racing the driver.
+ * After arbitration lost the driver does not wait; the model then writes nothing but STAT. Model values carry the
+ * marker bit 31 (reserved in Table 220) in CONSET and the bits 31:16 (reserved in Table 222) in DAT, to tell them
+ * apart from driver writes.
+ *
+ * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
+ *
+ * @par
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 3 as
+ * published by the Free Software Foundation.
+ */
+
+#ifndef SBLIB_TEST_CPU_EMU_I2C_BUS_MODEL_H_
+#define SBLIB_TEST_CPU_EMU_I2C_BUS_MODEL_H_
+
+#include <atomic>
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+/**
+ * @brief One state change of the controller as presented to the driver.
+ */
+struct I2cModelStep
+{
+    uint8_t status; //!< status code in STAT (Table 236/237/242) or one of the pseudo codes below
+    uint8_t rxByte; //!< byte in DAT for the receive states 0x50 and 0x58
+};
+
+/**
+ * @brief Pseudo status: the controller makes no further state change (SCL held low by a slave, clock stretching
+ *        without end). SI is not set again, the driver has to time out.
+ */
+constexpr uint8_t I2cModelStall = 0xFF;
+
+/**
+ * @brief Pseudo status: the bus is busy and the START condition is delayed until the driver forces the access
+ *        (UM10398 15.10.6.3, Fig 59: STO set while STA is set). The next step is presented after that.
+ */
+constexpr uint8_t I2cModelBusBusy = 0xFE;
+
+/**
+ * @brief Status code of the START request record (no state information, Table 242 0xF8).
+ */
+constexpr uint8_t I2cModelNoState = 0xF8;
+
+/**
+ * @brief One recorded driver action.
+ */
+struct I2cModelRecord
+{
+    uint8_t status;     //!< status code the driver answered, I2cModelNoState for a START request
+    bool consetWritten; //!< driver wrote CONSET in this step
+    uint32_t conset;    //!< value written to CONSET
+    uint32_t conclr;    //!< value in CONCLR
+    bool datWritten;    //!< driver wrote DAT in this step
+    uint8_t dat;        //!< value written to DAT
+    uint32_t control;   //!< control bits I2EN, STA, STO, AA after the action (before the hardware clears STO)
+    bool forced;        //!< STO with STA while the bus was busy (forced access, Fig 59)
+};
+
+/**
+ * @brief Register level model of the I2C controller, see the file comment.
+ */
+class I2cBusModel
+{
+public:
+    /**
+     * @brief Reset the register block _LPC_I2C and the I2C related bits of the emulated SYSCON and IOCON.
+     */
+    static void resetRegisters();
+
+    explicit I2cBusModel(std::vector<I2cModelStep> steps);
+    ~I2cBusModel();
+
+    I2cBusModel(const I2cBusModel&) = delete;
+    I2cBusModel& operator=(const I2cBusModel&) = delete;
+
+    /// Start the model thread. The register block has to be in the state left by the driver's init.
+    void start();
+
+    /// Stop the model thread.
+    void stop();
+
+    /**
+     * @brief Wait until the model is idle again (no transfer active) or until all steps are used.
+     * @param timeoutMs Real time limit in milliseconds.
+     * @return true if idle within the limit.
+     */
+    bool waitIdle(uint32_t timeoutMs = 2000);
+
+    /// @return Recorded driver actions.
+    [[nodiscard]] std::vector<I2cModelRecord> records();
+
+    /**
+     * @brief Bus actions derived from the records, one string per record:
+     *        "S" START request, "FORCE" forced access, "<st>:ADDR xx" SLA+R/W loaded, "<st>:TX xx" data loaded,
+     *        "<st>:ACK" / "<st>:NACK" acknowledge for the next received byte (AA), "<st>:Sr" repeated START,
+     *        "<st>:P" STOP (in 0x00: recovery without STOP on the bus), "<st>:P S" STOP and START,
+     *        "<st>:REL" bus released (no STA, no STO), with <st> the status code in hex.
+     */
+    [[nodiscard]] std::vector<std::string> busActions();
+
+    /// @return Number of scenario steps presented to the driver.
+    [[nodiscard]] size_t stepsUsed();
+
+    /// @return true if the driver acted after the last step (more steps expected than the scenario has).
+    [[nodiscard]] bool overrun();
+
+private:
+    enum class Phase : uint8_t
+    {
+        Idle,    //!< wait for a START request
+        Active,  //!< SI set, wait for the driver's step
+        Busy,    //!< START delayed, wait for the forced access
+        Stalled, //!< no further state change
+    };
+
+    void run();
+    void handleStartRequest();
+    void handleStep();
+    void handleForcedAccess();
+    void presentNext();
+    void endTransfer();
+    void addRecord(const I2cModelRecord& record);
+
+    std::vector<I2cModelStep> scenario;
+    size_t nextStep;
+    Phase phase;
+    uint8_t lastStatus;
+    uint32_t control;
+    bool overrunSeen;
+    std::vector<I2cModelRecord> recorded;
+    std::mutex lock;
+    std::atomic<bool> running;
+    std::atomic<bool> idle;
+    std::thread worker;
+};
+
+#endif /* SBLIB_TEST_CPU_EMU_I2C_BUS_MODEL_H_ */
