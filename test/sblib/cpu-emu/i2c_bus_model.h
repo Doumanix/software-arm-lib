@@ -47,7 +47,8 @@ struct I2cModelStep
 
 /**
  * @brief Pseudo status: the controller makes no further state change (SCL held low by a slave, clock stretching
- *        without end). SI is not set again, the driver has to time out.
+ *        without end). SI is not set again, the driver has to time out. A new START request of the driver after
+ *        that (I2EN and STA in CONSET, a retry) continues with the next step.
  */
 constexpr uint8_t I2cModelStall = 0xFF;
 
@@ -131,7 +132,7 @@ private:
         Idle,    //!< wait for a START request
         Active,  //!< SI set, wait for the driver's step
         Busy,    //!< START delayed, wait for the forced access
-        Stalled, //!< no further state change
+        Stalled, //!< no further state change until a new START request
     };
 
     void run();
@@ -139,6 +140,8 @@ private:
     void handleStep();
     void handleForcedAccess();
     void presentNext();
+    void enterStall();
+    void handleRestart();
     void endTransfer();
     void addRecord(const I2cModelRecord& record);
 

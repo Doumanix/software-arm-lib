@@ -222,6 +222,7 @@ void I2cBusModel::run()
                     break;
 
                 case Phase::Stalled:
+                    handleRestart();
                     break;
             }
         }
@@ -254,6 +255,19 @@ void I2cBusModel::handleStep()
     }
     const uint32_t conset = _LPC_I2C.CONSET;
     const uint32_t dat = _LPC_I2C.DAT;
+
+    if ((lastStatus == StatArbitrationLost) &&
+        ((conset & (ConsetModelMarker | ConSta | ConI2en)) == (ConSta | ConI2en)))
+    {
+        // The driver released the bus (CONSET 0, STA and AA cleared) and has already requested the next START
+        // (retry) before the model saw the release; that request cleared the same bits with SI.
+        control = (control & ~conclr) & ~ConSi;
+        addRecord({lastStatus, true, 0, conclr, false, 0, control, false});
+        writeStat(I2cModelNoState);
+        phase = Phase::Idle;
+        handleStartRequest();
+        return;
+    }
 
     I2cModelRecord record{lastStatus, false, 0, conclr, false, 0, 0, false};
     if ((conset & ConsetModelMarker) == 0)
@@ -313,8 +327,7 @@ void I2cBusModel::presentNext()
     if (nextStep >= scenario.size())
     {
         overrunSeen = true;
-        phase = Phase::Stalled;
-        idle.store(true);
+        enterStall();
         return;
     }
 
@@ -322,8 +335,7 @@ void I2cBusModel::presentNext()
     ++nextStep;
     if (step.status == I2cModelStall)
     {
-        phase = Phase::Stalled;
-        idle.store(true);
+        enterStall();
         return;
     }
     if (step.status == I2cModelBusBusy)
@@ -340,6 +352,27 @@ void I2cBusModel::presentNext()
     phase = Phase::Active;
     // SI last, the driver reads STAT and DAT after it sees SI
     _LPC_I2C.CONSET = control | ConsetModelMarker;
+}
+
+void I2cBusModel::enterStall()
+{
+    phase = Phase::Stalled;
+    idle.store(true);
+    // No SI: the driver keeps waiting. The marker tells a later START request of the driver (retry after the time
+    // limit) apart from the CONSET value it wrote before the stall.
+    _LPC_I2C.CONSET = (control & ~ConSi) | ConsetModelMarker;
+}
+
+void I2cBusModel::handleRestart()
+{
+    // After the time limit the driver resets the controller and may request a new START (I2EN and STA in CONSET)
+    const uint32_t conset = _LPC_I2C.CONSET;
+    if (((conset & ConsetModelMarker) != 0) || ((conset & (ConSta | ConI2en)) != (ConSta | ConI2en)))
+    {
+        return;
+    }
+    phase = Phase::Idle;
+    handleStartRequest();
 }
 
 void I2cBusModel::endTransfer()
