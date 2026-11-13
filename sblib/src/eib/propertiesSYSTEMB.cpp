@@ -127,12 +127,65 @@ LoadState PropertiesSYSTEMB::handleAllocAbsDataSegment([[maybe_unused]] const in
 }
 
 /**
+ * Lowest address in the allocation range where a segment of @p size octets fits between the segments of the other
+ * tables. Only segments inside [allocationStart, allocationEnd) are candidates and limits, the segment of the table
+ * @p tableIdx is free. The result is never below allocationStart.
+ *
+ * This belongs to UserEepromSYSTEMB next to allocatedEnd() and nextSegmentStart(). It is kept here until the P0-4d
+ * refactoring, because the header userEepromSYSTEMB.h must not be changed for now.
+ */
+uint32_t PropertiesSYSTEMB::lowestFreeAddress(const UserEepromSYSTEMB* userEeprom, const uint32_t tableIdx,
+                                              const uint32_t size)
+{
+    // a candidate fits if no other segment covers it and the gap up to the next segment is large enough
+    const auto fits = [userEeprom, tableIdx, size](const uint32_t candidate)
+    {
+        for (uint32_t idx = 0; idx < UserEepromSYSTEMB::mcbCount; idx++)
+        {
+            const uint64_t segmentStart = userEeprom->tableAddr(idx);
+            const uint64_t segmentEnd = segmentStart + userEeprom->mcbSize(idx);
+            if ((idx != tableIdx) && (segmentStart != 0) && (segmentEnd != segmentStart) &&
+                (segmentStart < candidate) && (segmentEnd > candidate))
+            {
+                return false;
+            }
+        }
+        return size <= userEeprom->nextSegmentStart(candidate, tableIdx) - candidate;
+    };
+
+    // a segment starts at the start of the allocation range or directly behind another segment
+    uint32_t lowest = userEeprom->allocatedEnd(tableIdx);
+    if (fits(UserEepromSYSTEMB::allocationStart))
+    {
+        return UserEepromSYSTEMB::allocationStart;
+    }
+
+    for (uint32_t idx = 0; idx < UserEepromSYSTEMB::mcbCount; idx++)
+    {
+        const uint64_t segmentEnd = static_cast<uint64_t>(userEeprom->tableAddr(idx)) + userEeprom->mcbSize(idx);
+        if ((idx == tableIdx) || (userEeprom->tableAddr(idx) < UserEepromSYSTEMB::allocationStart) ||
+            (userEeprom->mcbSize(idx) == 0) || (segmentEnd >= lowest))
+        {
+            continue; // not in the range, free, or not below the best candidate
+        }
+
+        if (fits(static_cast<uint32_t>(segmentEnd)))
+        {
+            lowest = static_cast<uint32_t>(segmentEnd);
+        }
+    }
+    return lowest;
+}
+
+/**
  * Additional Load Control: LoadEvent: DataRelativeAllocation (segment type 0x0B), KNX 03_05_03 3.5.1.2
  *
  * The segment is allocated ascending in [UserEepromSYSTEMB::allocationStart, UserEepromSYSTEMB::allocationEnd),
  * the first one at the start, the following ones behind the segments in use. The old segment of the table counts
  * as free: it is allocated again at its base if it is the topmost one or if the new size fits below the next
- * segment, otherwise behind all segments. If the segment does not fit, the table address and the MCB size are
+ * segment, otherwise behind all segments. A table without a segment (never loaded or unloaded) gets the lowest gap
+ * between the segments of the other tables that is large enough (see lowestFreeAddress()), so that the segment of a
+ * partial download returns to its base. If the segment does not fit, the table address and the MCB size are
  * set to 0 and the load state is Error. A size of 0 is allowed. The mode 01h fills the new segment with the fill byte.
  *
  * DMP_LoadStateMachineWrite_RCo_Mem (APCI_MEMORY_WRITE_PDU) See KNX Spec. 3/5/2 3.28.2 p.109  (deprecated) or
@@ -185,6 +238,15 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
         {
             newAddress = oldAddress;
         }
+    }
+    else if (reqMemSize != 0)
+    {
+        // An Unload sets the table reference to 0 (03_05_03 3.5.1.2), the old base is not known any more. The partial
+        // download unloads and allocates only the application program and the ETS requires the same base pointer
+        // afterwards (03_05_03 3.9.3.6, remarks on differences (p. 81)). Interpretation: the lowest gap that is large
+        // enough is the place the segment had, as long as the segments of the other tables did not move. Without
+        // other segments or gaps the result is the end of the topmost segment, like before.
+        newAddress = lowestFreeAddress(userEeprom, tableIdx, reqMemSize);
     }
 
     if ((newAddress > UserEepromSYSTEMB::allocationEnd) || (reqMemSize > UserEepromSYSTEMB::allocationEnd - newAddress))
