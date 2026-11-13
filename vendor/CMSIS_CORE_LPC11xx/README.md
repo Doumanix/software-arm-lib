@@ -55,5 +55,13 @@ The ARM CMSIS core headers carry a BSD-3-Clause style license in their file head
 
 See these headers for the full license terms.
 
+The device headers are own text under the GNU General Public License version 3, written from the
+NXP user manual UM10398 "LPC111x/LPC11Cxx User manual" (Rev. 12.4, 22 December 2016):
+
+- [inc/LPC11xx.h](inc/LPC11xx.h)
+- [inc/lpc11xx_registers.h](inc/lpc11xx_registers.h)
+
+The ARM CMSIS core headers above keep their BSD-3-Clause style license.
+
 ## Inspired and adapted from
 mariosk8s´s https://github.com/mariosk8s/CMSIS_CORE_LPC11xx
