@@ -92,7 +92,7 @@ typedef enum IRQn
 
 /**
  * SYSCON system configuration, chapter 3, Table 7 (base 0x4004 8000).
- * 0x210..0x21C are reserved in Table 7 and therefore a gap here.
+ * 0x210..0x22C are reserved in Table 7 and therefore a gap here.
  */
 typedef struct
 {
