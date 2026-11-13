@@ -20,7 +20,18 @@
 
 // PID_ERROR_CODE, DPT_ErrorClass_System (KNX 03_07_02 20.011)
 static constexpr uint8_t ERROR_CLASS_NO_FAULT = 0;
+static constexpr uint8_t ERROR_CLASS_CONFIGURATION_FAULT = 3;
 static constexpr uint8_t ERROR_CLASS_INSUFFICIENT_NON_VOLATILE_MEMORY = 6;
+static constexpr uint8_t ERROR_CLASS_UNDEFINED_LOAD_COMMAND = 14;
+
+/**
+ * Sets the error code (PID_ERROR_CODE) of the interface object when its load state changes to Error. The device object
+ * (index 0) and an index above the five tables have no place in the EEPROM and no error code.
+ */
+static void setObjectErrorCode(SYSTEMB* bcu, const int objectIdx, const uint8_t code)
+{
+    static_cast<UserEepromSYSTEMB*>(bcu->userEeprom)->setErrorCode(objectIdx - 1, code);
+}
 
 /**
  * NOT IMPLEMENTED!
@@ -35,7 +46,7 @@ static constexpr uint8_t ERROR_CLASS_INSUFFICIENT_NON_VOLATILE_MEMORY = 6;
  *
  * @return new LoadState of the interface object objectIdx
  */
-LoadState PropertiesSYSTEMB::handleAllocAbsDataSegment([[maybe_unused]] const int objectIdx, const uint8_t* payLoad,
+LoadState PropertiesSYSTEMB::handleAllocAbsDataSegment(const int objectIdx, const uint8_t* payLoad,
     [[maybe_unused]] const int len)
 {
     /*
@@ -123,6 +134,15 @@ LoadState PropertiesSYSTEMB::handleAllocAbsDataSegment([[maybe_unused]] const in
         newLoadState = LS_ERROR;
     }
     DB_PROPERTIES(serial.println(););
+    if (newLoadState == LS_ERROR)
+    {
+        // Interpretation: the spec assigns no error code to this case (03_05_01 4.2.28, 03_07_02 20.011). The load
+        // command is known, but its parameters name memory the device does not have (or a memory type it does not
+        // support), so code 3 (configuration fault). Not 14 (the command itself is defined), not 6 or 7 (they say that
+        // memory is too small, not that the address is invalid), not 12 (general protection fault is a fault of the
+        // device while it runs, here a load command names an address the device does not have).
+        setObjectErrorCode(bcu, objectIdx, ERROR_CLASS_CONFIGURATION_FAULT);
+    }
     return newLoadState;
 }
 
@@ -223,6 +243,7 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
     const uint32_t tableIdx = objectIdx - 1;
     if (tableIdx >= UserEepromSYSTEMB::mcbCount)
     {
+        // no error code: the object (e.g. the device object) has no PID_ERROR_CODE and no place in the EEPROM for it
         return LS_ERROR;
     }
 
@@ -343,6 +364,10 @@ LoadState PropertiesSYSTEMB::handleLoadStateMachine(const int objectIdx, const u
             else if (currentState == LS_LOADED)
             {
                 newLoadState = LS_ERROR;
+                // Interpretation: Table 94 lets Additional Load Controls in the state Loaded end in Error, the spec
+                // names no code. The command is not defined in this state, so code 14 (undefined load command
+                // received). Not 3: the data of the command are not the problem.
+                setObjectErrorCode(bcu, objectIdx, ERROR_CLASS_UNDEFINED_LOAD_COMMAND);
             }
             break;
         }
@@ -470,7 +495,19 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
             return handleAllocAbsStackSeg(objectIdx, payload, len);
 
         case ST_ALLOC_ABS_TASK_SEG: // Segment control record (LdCtrlTaskSegment)
-            return handleAllocAbsTaskSegment(objectIdx, payload, len);
+        {
+            const LoadState taskSegmentState = handleAllocAbsTaskSegment(objectIdx, payload, len);
+            if (taskSegmentState == LS_ERROR)
+            {
+                // Interpretation, no statement of the spec: the segment control record belongs to the application
+                // program. The handler of the base class (PropertiesMASK0701::handleAllocAbsTaskSegment) compares the
+                // object index with object types and accepts the indexes 1 to 3 only. For SYSTEM B the index 3 is the
+                // group object table and the index 4 the application program, so Error is a consequence of this
+                // mapping of the base class. The code is 14 (undefined load command), like for an unknown segment type.
+                setObjectErrorCode(bcu, objectIdx, ERROR_CLASS_UNDEFINED_LOAD_COMMAND);
+            }
+            return taskSegmentState;
+        }
 
         case ST_TASK_PTR: // Task pointer (ignored)
             return handleTaskPtr(objectIdx, payload, len);
@@ -483,6 +520,8 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
 
         default:
             DB_PROPERTIES(serial.println(" FATAL ERROR."););
+            // Interpretation: the segment type is not defined, so code 14 (undefined load command received)
+            setObjectErrorCode(bcu, objectIdx, ERROR_CLASS_UNDEFINED_LOAD_COMMAND);
             IF_DEBUG(fatalError());
             return LS_ERROR; // reply: Error
     }
