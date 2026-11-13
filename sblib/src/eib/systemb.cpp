@@ -56,6 +56,35 @@ void SYSTEMB::loop()
     MASK0701::loop();
 }
 
+bool SYSTEMB::processApci(const ApciCommand apciCmd, unsigned char* telegram, const TelegramLength telLength,
+                          uint8_t* sendBuffer)
+{
+    if (apciCmd != APCI_KEY_WRITE_PDU)
+    {
+        return (MASK0701::processApci(apciCmd, telegram, telLength, sendBuffer));
+    }
+
+    // level (1 octet) and key (4 octets) follow the APCI, telLength includes the checksum
+    const int payloadLength = telLength - (telegramTpciIndex(telegram) + 2) - 1;
+    if (payloadLength != 5)
+    {
+        return (false);
+    }
+
+    const uint8_t level = telegram[telegramTpciIndex(telegram) + 2];
+    telegramSetApduLength(sendBuffer, 2);
+    setApciCommand(sendBuffer, APCI_KEY_RESPONSE, 0);
+    if (level < accessLevelCount)
+    {
+        sendBuffer[telegramTpciIndex(sendBuffer) + 2] = level;
+    }
+    else
+    {
+        sendBuffer[telegramTpciIndex(sendBuffer) + 2] = 0xFF;
+    }
+    return (true);
+}
+
 RestartPDUErrorcode SYSTEMB::masterResetErase(const uint8_t eraseCode)
 {
     switch (eraseCode)

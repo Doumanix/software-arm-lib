@@ -81,6 +81,18 @@ public:
     using BcuBase::setProgrammingMode;
 
 protected:
+    /**
+     * Processes @ref APCI_KEY_WRITE_PDU, all other telegrams are processed by BCU2::processApci().
+     *
+     * The device has no access protected areas, so it grants the access level 0 whatever key is used (Vol 6 Profiles
+     * 4.2 note 10, see A_Authorize_Request in BcuDefault::processApci()). The keys have no effect and are not stored.
+     * The response is the A_Key_Response-PDU (03_03_07 3.5.8) with the level of the request. For a level beyond the
+     * 4 access levels of System B (Vol 6 Profiles 4.2 row 12) the response is FFh, because no key entry exists for
+     * this level (an interpretation, 3.5.8 only specifies FFh for a current level above the requested level).
+     */
+    bool processApci(ApciCommand apciCmd, unsigned char* telegram, TelegramLength telLength,
+                     uint8_t* sendBuffer) override;
+
     /** The SYSTEMB address table holds only group addresses, see AddrTablesSYSTEMB. */
     bool ownAddressInAddrTable() const override { return false; }
 
@@ -96,6 +108,8 @@ private:
 
     /** Erase Code 02h or 07h remembered by masterResetErase(), executed in softSystemReset(), 0 for none */
     uint8_t pendingEraseCode = 0;
+
+    static constexpr uint8_t accessLevelCount = 4; //!< Number of access levels of System B, 0 to 3
 
     /** Set by begin(), the reads of "Value Read on initialisation" are requested once in the next loop() */
     bool valueReadInitPending = false;
