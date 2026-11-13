@@ -15,6 +15,7 @@ set(SBLIB_CORE_SRC
         inc/sblib/digital_pin.h
         inc/sblib/hardware_descriptor.h
         inc/sblib/i2c.h
+        inc/sblib/i2c_master.h
         inc/sblib/interrupt.h
         inc/sblib/io_pin_names.h
         inc/sblib/ioports.h
@@ -54,6 +55,7 @@ set(SBLIB_CORE_SRC
         src/debounce.cpp
         src/digital_pin_shift.cpp
         src/i2c.cpp
+        src/i2c_master.cpp
         src/iap.cpp
         src/ioports.cpp
         src/main.cpp
@@ -252,6 +254,7 @@ set(SBLIB_RP2350_EXCLUDED_SRC
         # Drivers not ported to the RP2350 yet (porting phase W2: ADC, I2C, SPI, serial)
         src/analog_pin.cpp
         src/i2c.cpp
+        src/i2c_master.cpp
         src/i2c/bh1750.cpp
         src/i2c/CCS811.cpp
         src/i2c/ds2482.cpp
