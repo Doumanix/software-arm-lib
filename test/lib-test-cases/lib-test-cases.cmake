@@ -42,6 +42,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_prot_device_object_systemb.cpp
         src/test_prot_error_code_systemb.cpp
         src/test_prot_value_read_init_systemb.cpp
+        src/test_prot_master_reset_systemb.cpp
         src/test_prot_app_program.cpp
         src/test_prot_tlayer4.cpp
         src/test_prot_tlayer4_lf.cpp

@@ -118,6 +118,14 @@ static Telegram apciBasicRestartTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
+// step function to check the restart scheduled by the Master Reset (variable = expected RestartType)
+static void checkScheduledRestart([[maybe_unused]] void* state, unsigned int expectedType)
+{
+    CHECK(static_cast<unsigned int>(bcuUnderTest->restartType) == expectedType);
+}
+
+#define TEL_CHECK_RESTART(type) {LOOP, 0, 0, static_cast<unsigned int>(type), checkScheduledRestart, {0}}
+
 static Telegram apciMasterResetTelegrams[] =
 {
     // 1. T_CONNECT_PDU (0x80) from sourceAddr=10.0.1 to destAddr=10.0.0
@@ -129,8 +137,62 @@ static Telegram apciMasterResetTelegrams[] =
     {TEL_TX,  7, 1, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0xC2}},
     // 4. APCI_MASTER_RESET_RESPONSE_PDU => T_RESTART_NO_ERROR with 1 second, loop() once so T_DISCONNECT_PDU will be sent
     {TEL_TX, 11, 1, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x64, 0x43, 0xA1, 0x00, 0x00, 0x01}},
+    TEL_CHECK_RESTART(RestartType::MasterIntoBootloader),
     // 5. T_DISCONNECT_PDU
     {TEL_RX, 7, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x81}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+static Telegram apciMasterResetConfirmedRestartTelegrams[] =
+{
+    {TEL_RX,  7, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x80}},
+    // APCI_MASTER_RESET_PDU eraseCode = T_MASTERRESET_CONFIRMED_RESTART, channelNumber = 0
+    {TEL_RX, 10, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x43, 0x81, T_MASTERRESET_CONFIRMED_RESTART, 0x00}},
+    {TEL_TX,  7, 1, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0xC2}},
+    // T_RESTART_NO_ERROR with a Process Time of 1 second, the restart is scheduled
+    {TEL_TX, 11, 1, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x64, 0x43, 0xA1, 0x00, 0x00, 0x01}},
+    TEL_CHECK_RESTART(RestartType::Master),
+    {TEL_RX, 7, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x81}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+static Telegram apciMasterResetUnsupportedEraseCodeTelegrams[] =
+{
+    {TEL_RX,  7, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x80}},
+    // APCI_MASTER_RESET_PDU eraseCode = T_MASTERRESET_FACTORY_RESET, channelNumber = 0
+    {TEL_RX, 10, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x43, 0x81, T_MASTERRESET_FACTORY_RESET, 0x00}},
+    {TEL_TX,  7, 1, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0xC2}},
+    // T_RESTART_UNSUPPORTED_ERASE_CODE with a Process Time of 0, no restart is scheduled
+    {TEL_TX, 11, 1, 0, NULL,
+     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x64, 0x43, 0xA1, T_RESTART_UNSUPPORTED_ERASE_CODE, 0x00, 0x00}},
+    TEL_CHECK_RESTART(RestartType::None),
+    // the device does not disconnect on its own, so let the restart timeout run out and check again
+    {TIMER_TICK, 300, 4, 0, NULL, {}},
+    TEL_CHECK_RESTART(RestartType::None),
+    {TEL_RX, 7, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x81}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+static Telegram apciMasterResetInvalidChannelTelegrams[] =
+{
+    {TEL_RX,  7, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x80}},
+    // eraseCode = T_MASTERRESET_CONFIRMED_RESTART, channelNumber = 1
+    {TEL_RX, 10, 0, 0, nullptr,
+     {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x43, 0x81, T_MASTERRESET_CONFIRMED_RESTART, 0x01}},
+    {TEL_TX,  7, 1, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0xC2}},
+    // T_RESTART_INVALID_CHANNEL_NUMBER with a Process Time of 0, no restart is scheduled
+    {TEL_TX, 11, 1, 0, nullptr,
+     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x64, 0x43, 0xA1, T_RESTART_INVALID_CHANNEL_NUMBER, 0x00, 0x00}},
+    TEL_CHECK_RESTART(RestartType::None),
+    {TEL_RX,  7, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0xC2}}, // T_ACK of the response
+    // an Erase Code that is not supported is answered as such, whatever the Channel Number is
+    {TEL_RX, 10, 0, 0, nullptr,
+     {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x47, 0x81, T_MASTERRESET_RESET_IA, 0x01}},
+    {TEL_TX,  7, 1, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0xC6}},
+    {TEL_TX, 11, 1, 0, nullptr,
+     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x64, 0x47, 0xA1, T_RESTART_UNSUPPORTED_ERASE_CODE, 0x00, 0x00}},
+    TEL_CHECK_RESTART(RestartType::None),
+    {TEL_RX, 7, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x81}},
     {END, 0, 0, 0, nullptr, {0}}
 };
 
@@ -476,6 +538,45 @@ static Test_Case testCaseApciMasterResetPdu =
     NULL,
     NULL,
     apciMasterResetTelegrams
+};
+
+static Test_Case testCaseApciMasterResetConfirmedRestartPdu =
+{
+    "APCI_MASTER_RESET_PDU confirmed restart",
+    MANUFACTURER, DEVICE, VERSION,
+    0,    //powerOnDelay
+    NULL, // eePromSetup
+    tc_setup,
+    NULL,
+    NULL,
+    NULL,
+    apciMasterResetConfirmedRestartTelegrams
+};
+
+static Test_Case testCaseApciMasterResetUnsupportedEraseCodePdu =
+{
+    "APCI_MASTER_RESET_PDU unsupported erase code",
+    MANUFACTURER, DEVICE, VERSION,
+    0,    //powerOnDelay
+    NULL, // eePromSetup
+    tc_setup,
+    NULL,
+    NULL,
+    NULL,
+    apciMasterResetUnsupportedEraseCodeTelegrams
+};
+
+static Test_Case testCaseApciMasterResetInvalidChannelPdu =
+{
+    "APCI_MASTER_RESET_PDU invalid channel number",
+    MANUFACTURER, DEVICE, VERSION,
+    0,    //powerOnDelay
+    nullptr, // eePromSetup
+    tc_setup,
+    nullptr,
+    nullptr,
+    nullptr,
+    apciMasterResetInvalidChannelTelegrams
 };
 
 static Test_Case testCaseApciAuthorizeRequestPdu =
@@ -878,6 +979,9 @@ TEST_CASE("APCI processing", "[protocol][APCI]")
         executeTest(bcuTypeToTest, &testCaseApciDeviceDescriptorReadConnectedPdu);
         executeTest(bcuTypeToTest, &testCaseApciBasicRestartPdu);
         executeTest(bcuTypeToTest, &testCaseApciMasterResetPdu);
+        executeTest(bcuTypeToTest, &testCaseApciMasterResetConfirmedRestartPdu);
+        executeTest(bcuTypeToTest, &testCaseApciMasterResetUnsupportedEraseCodePdu);
+        executeTest(bcuTypeToTest, &testCaseApciMasterResetInvalidChannelPdu);
         executeTest(bcuTypeToTest, &testCaseApciAuthorizeRequestPdu);
         executeTest(bcuTypeToTest, &testCaseApciPropertyDescriptionReadPdu);
         executeTest(bcuTypeToTest, &testCaseApciPropertyValueReadPdu);
@@ -897,6 +1001,9 @@ TEST_CASE("APCI processing", "[protocol][APCI]")
         executeTest(bcuTypeToTest, &testCaseApciDeviceDescriptorReadConnectedPdu);
         executeTest(bcuTypeToTest, &testCaseApciBasicRestartPdu);
         executeTest(bcuTypeToTest, &testCaseApciMasterResetPdu);
+        executeTest(bcuTypeToTest, &testCaseApciMasterResetConfirmedRestartPdu);
+        executeTest(bcuTypeToTest, &testCaseApciMasterResetUnsupportedEraseCodePdu);
+        executeTest(bcuTypeToTest, &testCaseApciMasterResetInvalidChannelPdu);
         executeTest(bcuTypeToTest, &testCaseApciAuthorizeRequestPdu);
         executeTest(bcuTypeToTest, &testCaseApciPropertyDescriptionReadPdu);
         executeTest(bcuTypeToTest, &testCaseApciPropertyValueReadPdu);

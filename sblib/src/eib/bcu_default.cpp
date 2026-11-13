@@ -591,9 +591,29 @@ bool BcuDefault::processApciMasterResetPDU(uint8_t* sendBuffer, const uint8_t er
     }
     else
     {
-        ///\todo implement proper handling of APCI_MASTER_RESET_PDU for all other Erase Codes
-        errorCode = (eraseCode == T_MASTERRESET_CONFIRMED_RESTART) ? T_RESTART_NO_ERROR : T_RESTART_UNSUPPORTED_ERASE_CODE;
-        restartType = RestartType::Master;
+        // The Erase Code 01h has the fixed Channel Number 00h (03_05_02 3.7.1.2.3.1 Table 4, page 82), any other value
+        // is answered with Error Code 03h (Table 5, page 83/84). The unsupported Erase Codes are answered first
+        // (exception handling 3.7.1.2.3.1 (3) before (4)), so the Channel Number of the other Erase Codes is checked
+        // by the mask that supports them in masterResetErase().
+        if ((eraseCode == T_MASTERRESET_CONFIRMED_RESTART) && (channelNumber != 0))
+        {
+            errorCode = T_RESTART_INVALID_CHANNEL_NUMBER;
+        }
+        else
+        {
+            masterResetChannel = channelNumber;
+            errorCode = masterResetErase(eraseCode);
+        }
+
+        if (errorCode == T_RESTART_NO_ERROR)
+        {
+            restartType = RestartType::Master;
+        }
+        else
+        {
+            // a negative confirmation does not restart the device
+            restartType = RestartType::None;
+        }
     }
 
     // See KNX spec 2.1 chapter 3/5/2 section 3.7.1.2.2 page 65:
@@ -615,6 +635,16 @@ bool BcuDefault::processApciMasterResetPDU(uint8_t* sendBuffer, const uint8_t er
     }
 
     return (true);
+}
+
+RestartPDUErrorcode BcuDefault::masterResetErase(const uint8_t eraseCode)
+{
+    // the other Erase Codes reset Resources that the masks keep differently, see the overrides of the masks
+    if (eraseCode == T_MASTERRESET_CONFIRMED_RESTART)
+    {
+        return (T_RESTART_NO_ERROR);
+    }
+    return (T_RESTART_UNSUPPORTED_ERASE_CODE);
 }
 
 void BcuDefault::softSystemReset()
