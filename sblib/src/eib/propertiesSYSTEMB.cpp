@@ -614,15 +614,101 @@ static constexpr uint8_t ACCESS_READ_LEVEL_3 = 0x30;
 static constexpr uint8_t ACCESS_WRITE_LEVEL_3 = 0x03;
 static constexpr uint8_t ACCESS_WRITE_LEVEL_1 = 0x01;
 static constexpr uint8_t PD_TYPE_WRITE_ENABLE = 0x80; // bit 7 of the type octet of the property description
+static constexpr int FIRST_APPLICATION_OBJECT_IDX = 4; // application program 1, 2 is the object index 5
+
+/**
+ * Write access level of a property of the interface objects 1 to 5 (KNX Spec 06 Profiles A.2.4 to A.2.8, column 07B0h).
+ * The read level is 3 for all of them. The write level is that of "3/n" and "3/(n)", 0 stands for "3/x" (read only,
+ * the property may be writable at the levels 0 or 1 only). An optional property "(3/n)" has the same level.
+ * Page numbers of Vol 6 Profiles v02.01.01.
+ */
+struct PropertyAccessLevel
+{
+    uint8_t pid;
+    uint8_t writeLevel;
+};
+
+// A.2.4 address table (p. 143), A.2.5 association table (p. 145), A.2.8 group object table (p. 149)
+static constexpr PropertyAccessLevel ACCESS_TABLE_OBJECTS[] =
+{
+    {PID_OBJECT_TYPE, 0},         // 3/x
+    {PID_LOAD_STATE_CONTROL, 3},  // 3/(3)
+    {PID_TABLE_REFERENCE, 0},     // 3/x
+    {PID_MCB_TABLE, 3},           // (3/3)
+    {PID_ERROR_CODE, 0},          // (3/x)
+};
+
+// A.2.6 application program (p. 146), valid for the application programs 1 and 2 of SYSTEM B (note 67)
+static constexpr PropertyAccessLevel ACCESS_APPLICATION_OBJECTS[] =
+{
+    {PID_OBJECT_TYPE, 0},         // 3/x
+    {PID_LOAD_STATE_CONTROL, 3},  // 3/3
+    {PID_RUN_STATE_CONTROL, 3},   // (3/3)
+    {PID_TABLE_REFERENCE, 0},     // 3/x
+    {PID_PROGRAM_VERSION, 3},     // 3/3
+    {PID_PEI_TYPE, 3},            // 3/3
+    {PID_MCB_TABLE, 3},           // (3/3)
+    {PID_ERROR_CODE, 0},          // (3/x)
+};
+
+/**
+ * Corrects access and type in the property description of the interface objects 1 to 5. The base class sends the
+ * access byte 50h (K5.8) and the type as far as it fits into PropertyDef::control. A property that is not in the table
+ * keeps the values of the base class. The write enable flag is kept, a property that is not write enabled gets the
+ * write level 0.
+ */
+static void correctTableObjectDescription(const int objectIdx, uint8_t* sendBuffer)
+{
+    const int tpciIndex = telegramTpciIndex(sendBuffer);
+    uint8_t& typeOctet = sendBuffer[tpciIndex + 5];
+    uint8_t& accessOctet = sendBuffer[tpciIndex + 8];
+    const uint8_t propertyId = sendBuffer[tpciIndex + 3];
+    const bool writable = (typeOctet & PD_TYPE_WRITE_ENABLE) != 0;
+
+    const PropertyAccessLevel* levels = ACCESS_TABLE_OBJECTS;
+    size_t count = sizeof(ACCESS_TABLE_OBJECTS) / sizeof(ACCESS_TABLE_OBJECTS[0]);
+    if (objectIdx >= FIRST_APPLICATION_OBJECT_IDX)
+    {
+        levels = ACCESS_APPLICATION_OBJECTS;
+        count = sizeof(ACCESS_APPLICATION_OBJECTS) / sizeof(ACCESS_APPLICATION_OBJECTS[0]);
+    }
+
+    for (size_t i = 0; i < count; i++)
+    {
+        if (levels[i].pid == propertyId)
+        {
+            accessOctet = ACCESS_READ_LEVEL_3;
+            if (writable)
+            {
+                accessOctet |= levels[i].writeLevel;
+            }
+            break;
+        }
+    }
+
+    if (propertyId == PID_ERROR_CODE) // 03_05_01 4.2.28, PDT_ENUM8 does not fit into PropertyDef::control
+    {
+        typeOctet = (typeOctet & PD_TYPE_WRITE_ENABLE) | PDT_ENUM8;
+    }
+}
 
 bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const PropertyID propertyId, const int index, uint8_t* sendBuffer)
 {
     // the base class sends PDT_VERSION and PDT_BITSET8 as PDT_GENERIC_02 and PDT_GENERIC_01, because PropertyDef::control
     // has no room for them, and the access byte F1h/50h for all properties (K5.8)
     const bool found = PropertiesMASK0701::propertyDescReadTelegram(objectIdx, propertyId, index, sendBuffer);
-    if (!found || (objectIdx != OT_DEVICE))
+    if (!found)
     {
-        return found;
+        return false;
+    }
+
+    if (objectIdx != OT_DEVICE)
+    {
+        if (static_cast<uint32_t>(objectIdx) <= UserEepromSYSTEMB::mcbCount) // the interface objects 1 to 5
+        {
+            correctTableObjectDescription(objectIdx, sendBuffer);
+        }
+        return true;
     }
 
     const int tpciIndex = telegramTpciIndex(sendBuffer);

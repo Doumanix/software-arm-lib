@@ -29,8 +29,6 @@
 #define ACCESS_RO (0x30)
 #define ACCESS_RW (0x33)
 #define ACCESS_HW (0x31)
-// the other interface objects keep the access byte of the base class
-#define ACCESS_OTHER_RW (0xF1)
 
 static void tc_setup(Telegram* tel, uint16_t telCount)
 {
@@ -131,8 +129,8 @@ static Telegram descriptionTelegrams[] =
     TEL_ACK_TX(17),
     {TEL_TX, 15, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(17), 0xD9, 0x00, 0x19, 12, 0x30, 0x00, 0x01, ACCESS_RO}},
     TEL_ACK_RX(17),
-    // the group address table object keeps the access byte of the base class
-    TEL_DESC_READ(18, 1, 0x05), TEL_DESC_RESPONSE(18, 1, 0x05, 0x80, 1, ACCESS_OTHER_RW),
+    // the group address table object has the access byte of Vol 6 A.2.4 (see test_prot_table_objects_systemb.cpp)
+    TEL_DESC_READ(18, 1, 0x05), TEL_DESC_RESPONSE(18, 1, 0x05, 0x80, 1, ACCESS_RW),
     {END, 0, 0, 0, nullptr, {0}}
 };
 

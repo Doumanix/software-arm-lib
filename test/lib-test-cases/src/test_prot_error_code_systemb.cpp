@@ -28,10 +28,9 @@
 #define ERROR_CODE_CONFIGURATION_FAULT (0x03)
 #define ERROR_CODE_UNDEFINED_LOAD_COMMAND (0x0E)
 
-// the property is read only (3/x in Vol 6 A.2.4 to A.2.8) and a PDT_UNSIGNED_CHAR (alt. of PDT_ENUM8, 03_05_01 4.2.28),
-// the interface objects 1 to 5 keep the access byte of the base class (50h for a read only property)
-#define PDT_UNSIGNED_CHAR_RO (0x02)
-#define ACCESS_OTHER_RO (0x50)
+// the property is read only (3/x in Vol 6 A.2.4 to A.2.8: read level 3, write level 0) and a PDT_ENUM8 (4.2.28)
+#define PDT_ENUM8_RO (0x35)
+#define ACCESS_ERROR_CODE_RO (0x30)
 
 static void tc_setup(Telegram* tel, uint16_t telCount)
 {
@@ -42,7 +41,7 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
 #define TEL_ERROR_CODE(seq, obj, code) TEL_VALUE_READ(seq, obj, PID_ERROR_CODE_TEST), \
     TEL_VALUE_RESPONSE_1(seq, obj, PID_ERROR_CODE_TEST, code)
 #define TEL_ERROR_CODE_DESC(seq, obj) TEL_DESC_READ(seq, obj, PID_ERROR_CODE_TEST), \
-    TEL_DESC_RESPONSE(seq, obj, PID_ERROR_CODE_TEST, PDT_UNSIGNED_CHAR_RO, 1, ACCESS_OTHER_RO)
+    TEL_DESC_RESPONSE(seq, obj, PID_ERROR_CODE_TEST, PDT_ENUM8_RO, 1, ACCESS_ERROR_CODE_RO)
 // negative response of a property value service: no elements, start index 1
 #define TEL_VALUE_NEGATIVE(seq, obj, pid) \
     {TEL_TX, 12, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, TPCI_DATA(seq), 0xD6, obj, pid, 0x00, 0x01}}, \
