@@ -43,6 +43,21 @@ public:
 
     inline const ComConfig& objectConfig(int objno) override;
 
+    /**
+     * @param objno Number of the group object, the first object is 0
+     * @return true if the descriptor of the group object has "Value Read on initialisation" enabled
+     *         (Spec: 03_05_01 Resources 4.18.6.2.4.1.3)
+     */
+    bool valueReadOnInitialisation(int objno);
+
+    /**
+     * Request an A_GroupValue_Read for every group object with "Value Read on initialisation" enabled
+     * (Spec: 03_05_01 Resources 4.18.6.2.4.1.3). The RAM flags are set like in requestObjectRead(), the reads
+     * are sent one by one by sendNextGroupTelegram() under the usual conditions (communication and transmit
+     * enabled, group address associated).
+     */
+    void requestValueReadOnInit();
+
 protected:
     int objectCount() override;
     uint32_t objectValueAddr(int objno);
