@@ -55,6 +55,28 @@ public:
      */
     void loop() override;
 
+    /**
+     * Master Reset of SYSTEM B (KNX Spec 03_05_02 3.7.1.2.3.1 Table 4). Vol 6 Profiles 4.2 (row 11c) makes the Master
+     * Reset optional for System B. The Erase Codes that SYSTEM B supports (an implementation decision) are:
+     *  - 01h Confirmed Restart: no Resource is reset (like the base class).
+     *  - 07h Factory Reset without IA: see resetToDefaultState().
+     *  - 02h Factory Reset: like 07h, in addition the IA is reset to the default IA 15.15.255 (Table 6).
+     * The function only checks the request and remembers the Erase Code. The Resources are reset in
+     * softSystemReset(), when the restart is executed after the response was sent (3.7.1.2.2).
+     * 02h and 07h allow a Channel Number (Table 4), SYSTEM B has no application channels, so a Channel Number other
+     * than 00h is answered with the Error Code 03h (Table 5, exception handling (4)) and nothing is reset.
+     * The Erase Codes 03h (ResetIA), 04h (ResetAP), 05h (ResetParam, there are no default values of the parameters),
+     * 06h (ResetLinks), 08h and the reserved ones are answered with the Error Code 02h. Vol 6 9.1.2.5.1 (the table of
+     * the KNX Secure profile) lists 01h, 02h, 07h as mandatory and serves only as orientation.
+     */
+    RestartPDUErrorcode masterResetErase(uint8_t eraseCode) override;
+
+    /**
+     * Executes the Master Reset that masterResetErase() remembered (resets the Resources, with 02h also the IA) and
+     * calls BcuDefault::softSystemReset(), which writes the user EEPROM to the flash.
+     */
+    void softSystemReset() override;
+
     /** Needed by PropertiesSYSTEMB to set the programming mode with PID_PROGMODE (KNX Spec 03_05_01 4.3.5) */
     using BcuBase::setProgrammingMode;
 
@@ -63,6 +85,18 @@ protected:
     bool ownAddressInAddrTable() const override { return false; }
 
 private:
+    /**
+     * Reset to default state: all five interface objects get the load state Unloaded (the application is reset to the
+     * default application, which is none) and the error code 0. The size and the CRC in the MCB are cleared. The
+     * address table and the association table (GrAT and GrOAT, 03_05_01 4.16.1 and 4.17.1) are set to the empty
+     * default state, that is Unloaded, length 0 and the memory of the segment 00h (03_05_02 3.7.1.2.3.2.2). The table
+     * addresses stay as they are.
+     */
+    void resetToDefaultState();
+
+    /** Erase Code 02h or 07h remembered by masterResetErase(), executed in softSystemReset(), 0 for none */
+    uint8_t pendingEraseCode = 0;
+
     /** Set by begin(), the reads of "Value Read on initialisation" are requested once in the next loop() */
     bool valueReadInitPending = false;
 };

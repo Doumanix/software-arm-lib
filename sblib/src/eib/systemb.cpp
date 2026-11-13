@@ -55,3 +55,66 @@ void SYSTEMB::loop()
     }
     MASK0701::loop();
 }
+
+RestartPDUErrorcode SYSTEMB::masterResetErase(const uint8_t eraseCode)
+{
+    switch (eraseCode)
+    {
+        case T_MASTERRESET_CONFIRMED_RESTART:
+            pendingEraseCode = 0; // the last request counts
+            return (T_RESTART_NO_ERROR);
+
+        case T_MASTERRESET_FACTORY_RESET:
+        case T_MASTERRESET_FACTORY_WO_IA:
+            if (masterResetChannel != 0)
+            {
+                return (T_RESTART_INVALID_CHANNEL_NUMBER); // no application channels
+            }
+            pendingEraseCode = eraseCode;
+            return (T_RESTART_NO_ERROR);
+
+        default:
+            break;
+    }
+    return (T_RESTART_UNSUPPORTED_ERASE_CODE);
+}
+
+void SYSTEMB::resetToDefaultState()
+{
+    UserEepromSYSTEMB* eeprom = static_cast<UserEepromSYSTEMB*>(userEeprom);
+
+    // the tables are cleared with their size from the MCB, so do this before the MCB is cleared
+    for (uint32_t tableIdx = 0; tableIdx < 2; tableIdx++) // address table and association table
+    {
+        const uint32_t addr = eeprom->tableAddr(tableIdx);
+        const uint32_t size = eeprom->mcbSize(tableIdx);
+        if ((addr != 0) && (size != 0))
+        {
+            eeprom->fill(addr, size, 0);
+        }
+    }
+
+    // the load states are indexed by the interface object index, the table index is one less
+    for (uint32_t objectIdx = 1; objectIdx <= 5; objectIdx++)
+    {
+        eeprom->setMcbSize(objectIdx - 1, 0);
+        eeprom->setMcbCrc(objectIdx - 1, 0);
+        eeprom->setLoadState(objectIdx, LS_UNLOADED);
+        eeprom->setErrorCode(objectIdx - 1, 0);
+    }
+}
+
+void SYSTEMB::softSystemReset()
+{
+    // the Master Reset is executed after the response was sent, before the user EEPROM is written to the flash
+    if (pendingEraseCode != 0)
+    {
+        resetToDefaultState();
+        if (pendingEraseCode == T_MASTERRESET_FACTORY_RESET)
+        {
+            setOwnAddress(PHY_ADDR_DEFAULT);
+        }
+    }
+    pendingEraseCode = 0;
+    BcuDefault::softSystemReset();
+}
