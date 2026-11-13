@@ -4,7 +4,8 @@
 
 This project provides a CMake-based build system for the
 ARM Cortex-M0 CMSIS core files targeting the NXP LPC1115 microcontroller.
-It uses ARM CMSIS 3.20 core files together with NXP's LPC11xx device-specific headers.
+It uses the ARM CMSIS 3.20 core headers (BSD-3-Clause style license) together with own LPC11xx
+device headers written from the NXP user manual UM10398 (GPL-3, see License).
 
 ## Supported Architectures
 
