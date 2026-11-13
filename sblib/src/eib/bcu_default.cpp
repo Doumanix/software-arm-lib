@@ -591,11 +591,22 @@ bool BcuDefault::processApciMasterResetPDU(uint8_t* sendBuffer, const uint8_t er
     }
     else
     {
-        ///\todo implement proper handling of APCI_MASTER_RESET_PDU for all other Erase Codes
+        // The Erase Code 01h has the fixed Channel Number 00h (03_05_02 3.7.1.2.3.1 Table 4, page 82), any other value
+        // is answered with Error Code 03h (Table 5, page 83/84). The unsupported Erase Codes are answered first
+        // (exception handling 3.7.1.2.3.1 (3) before (4)), so the Channel Number of the other Erase Codes is checked
+        // by the mask that supports them.
         if (eraseCode == T_MASTERRESET_CONFIRMED_RESTART)
         {
-            errorCode = T_RESTART_NO_ERROR;
-            restartType = RestartType::Master;
+            if (channelNumber == 0)
+            {
+                errorCode = T_RESTART_NO_ERROR;
+                restartType = RestartType::Master;
+            }
+            else
+            {
+                errorCode = T_RESTART_INVALID_CHANNEL_NUMBER;
+                restartType = RestartType::None;
+            }
         }
         else
         {
