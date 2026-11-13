@@ -39,6 +39,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_buffered_stream.cpp
         src/test_prot_apci.cpp
         src/test_prot_load_procedure_systemb.cpp
+        src/test_prot_partial_download_systemb.cpp
         src/test_prot_device_object_systemb.cpp
         src/test_prot_error_code_systemb.cpp
         src/test_prot_value_read_init_systemb.cpp

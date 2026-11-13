@@ -1,0 +1,278 @@
+/*
+ * Protocol tests of the ETS load procedure "par" (Partial Download of the parameters) of SYSTEM B (mask version 07B0h).
+ * The telegram sequence follows the procedures "ap1" and "par" of the mask version in the knx_master.xml of the
+ * product database and the load procedures (merge parts 2, 4 and 7) of the application program of the product.
+ * See KNX 03_05_03 3.9.3.6 for "par" and 3.5.1.2 for the data relative allocation.
+ *
+ * The application program of the product allocates the application program 1 (object 4) with 295 390 octets. The test
+ * uses 32 octets (0x20): the allocation range of SYSTEM B is 0x3700 to 0x3EFF (2304 octets), the content of the
+ * segment is not interpreted by the device and the size has no influence on what the test checks (base pointer, CRC).
+ *
+ * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 3 as
+ * published by the Free Software Foundation.
+ */
+#include <protocol.h>
+#include "prot_systemb_telegrams.h"
+
+#include <catch.hpp> // If possible, include catch.hpp as last header
+
+#define MANUFACTURER (0x0004)
+#define DEVICE       (0x2060)
+#define VERSION      (0x01)
+
+#define OWN_KNX_ADDRESS (0xA000) // own address 10.0.0
+
+// the ETS writes the tables with the verify mode, a write is answered with the written data
+static void tc_setup(Telegram* tel, uint16_t telCount)
+{
+    bcuUnderTest->setOwnAddress(OWN_KNX_ADDRESS);
+    telegramPreparation(bcuUnderTest, tel, telCount);
+    bcuUnderTest->userRam->deviceControl() |= DEVCTRL_MEM_AUTO_RESPONSE;
+}
+
+#define TEL_UNLOAD(seq, obj) TEL_LOAD_EVENT(seq, obj, 0x04, 0x00)
+#define TEL_LOAD_COMPLETED(seq, obj) TEL_LOAD_EVENT(seq, obj, 0x02, 0x01)
+
+// PID_MCB_TABLE (1Bh): 8 octets read as the whole element
+#define TEL_MCB_8(seq, obj, d0, d1, d2, d3, d4, d5, d6, d7) \
+    TEL_VALUE_READ(seq, obj, 0x1B), TEL_VALUE_RESPONSE_8(seq, obj, 0x1B, d0, d1, d2, d3, d4, d5, d6, d7)
+
+// Memory layout of the test: the segments are allocated ascending from 0x3700 (A_Memory_Write address 0x0500).
+// The object 4 (application program 1) gets 0x20 octets at 0x3700, the object 3 (group object table) 0x10 octets at
+// 0x3720, the object 1 (address table) 8 octets at 0x3730 and the object 2 (association table) 8 octets at 0x3738.
+// The tables hold the octets 30h..3Fh (object 3), 20h..27h (object 2) and 10h..17h (object 1), the application
+// program 1 the octets 40h..5Fh. The CRC16 of the segments (start value 1D0Fh, see test_prot_apci.cpp): octets
+// 10h..17h 9A1Dh, 20h..27h 7CA4h, 30h..3Fh DB65h, 40h..5Fh D487h, 60h..7Fh 8367h.
+
+// The three PID_MCB_TABLE writes of the merge part 2 of the application program (Verify="false"): the elements 1 to 3
+// with 10 octets each. SYSTEM B has one element of 8 octets, so today the element 1 is written with its first 8
+// octets (the octets 2 to 5 are the size of the table in the MCB of SYSTEM B, the size becomes 000A0032h) and the
+// elements 2 and 3 are answered with count 0. KNX 03_05_01 4.2.27 Table 12 describes 8 octets per element, the size
+// is in the octets 0 to 3.
+#define TEL_APP_MCB_WRITES(s) \
+    TEL_VALUE_WRITE_10_AT((s) + 0, 4, 0x1B, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x32, 0x00, 0x00, 0x00, 0x00), \
+    TEL_VALUE_RESPONSE_8((s) + 0, 4, 0x1B, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x32, 0x00, 0x00), \
+    TEL_VALUE_WRITE_10_AT((s) + 1, 4, 0x1B, 0x02, 0x00, 0x00, 0x04, 0xDB, 0x00, 0x32, 0x00, 0x00, 0x00, 0x00), \
+    TEL_VALUE_RESPONSE_NEG((s) + 1, 4, 0x1B, 0x02), \
+    TEL_VALUE_WRITE_10_AT((s) + 2, 4, 0x1B, 0x03, 0x00, 0x00, 0x01, 0x24, 0x01, 0x32, 0x00, 0x00, 0x00, 0x00), \
+    TEL_VALUE_RESPONSE_NEG((s) + 2, 4, 0x1B, 0x03)
+
+// Load ap1 for the part "full" without the PID_MCB_TABLE writes of the application program, uses 26 sequence numbers.
+// Procedure "ap1": unload the objects 5 to 1, load the object 4 (merge 2: allocation with mode 1 and fill FFh),
+// load and allocate the objects 3, 1 and 2, write the application program 1 (merge 4), write the tables 3, 2 and 1,
+// write the version of the application program 1 (the ETS replaces the placeholder 0000000000 by manufacturer 0004h,
+// application 2060h, version 01, like in test_prot_load_procedure_systemb.cpp), load completed 4 to 1.
+#define TEL_LOAD_AP1_FULL_N 26
+#define TEL_LOAD_AP1_FULL(s) \
+    TEL_UNLOAD((s) + 0, 5), TEL_UNLOAD((s) + 1, 4), TEL_UNLOAD((s) + 2, 3), TEL_UNLOAD((s) + 3, 2), \
+    TEL_UNLOAD((s) + 4, 1), \
+    TEL_START_LOADING((s) + 5, 4), TEL_ALLOC((s) + 6, 4, 0x00, 0x20, 0x01, 0xFF, 0x02), \
+    TEL_START_LOADING((s) + 7, 3), TEL_ALLOC((s) + 8, 3, 0x00, 0x10, 0x00, 0x00, 0x02), \
+    TEL_START_LOADING((s) + 9, 1), TEL_ALLOC((s) + 10, 1, 0x00, 0x08, 0x00, 0x00, 0x02), \
+    TEL_START_LOADING((s) + 11, 2), TEL_ALLOC((s) + 12, 2, 0x00, 0x08, 0x00, 0x00, 0x02), \
+    TEL_MEMORY_WRITE_8((s) + 13, 0x05, 0x00, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47), \
+    TEL_MEMORY_WRITE_8((s) + 14, 0x05, 0x08, 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F), \
+    TEL_MEMORY_WRITE_8((s) + 15, 0x05, 0x10, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57), \
+    TEL_MEMORY_WRITE_8((s) + 16, 0x05, 0x18, 0x58, 0x59, 0x5A, 0x5B, 0x5C, 0x5D, 0x5E, 0x5F), \
+    TEL_MEMORY_WRITE_8((s) + 17, 0x05, 0x20, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37), \
+    TEL_MEMORY_WRITE_8((s) + 18, 0x05, 0x28, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F), \
+    TEL_MEMORY_WRITE_8((s) + 19, 0x05, 0x38, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27), \
+    TEL_MEMORY_WRITE_8((s) + 20, 0x05, 0x30, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17), \
+    TEL_VALUE_WRITE_5((s) + 21, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01), \
+    TEL_VALUE_RESPONSE_5((s) + 21, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01), \
+    TEL_LOAD_COMPLETED((s) + 22, 4), TEL_LOAD_COMPLETED((s) + 23, 3), TEL_LOAD_COMPLETED((s) + 24, 2), \
+    TEL_LOAD_COMPLETED((s) + 25, 1)
+
+// State after Load ap1 for "full", uses 13 sequence numbers
+#define TEL_LOADED_AP1_FULL_N 13
+#define TEL_CHECK_LOADED_AP1_FULL(s) \
+    TEL_LOAD_STATE((s) + 0, 1, 0x01), TEL_LOAD_STATE((s) + 1, 2, 0x01), TEL_LOAD_STATE((s) + 2, 3, 0x01), \
+    TEL_LOAD_STATE((s) + 3, 4, 0x01), TEL_LOAD_STATE((s) + 4, 5, 0x00), \
+    TEL_TABLE_REFERENCE((s) + 5, 4, 0x37, 0x00), TEL_TABLE_REFERENCE((s) + 6, 3, 0x37, 0x20), \
+    TEL_TABLE_REFERENCE((s) + 7, 1, 0x37, 0x30), TEL_TABLE_REFERENCE((s) + 8, 2, 0x37, 0x38), \
+    TEL_MCB_SIZE_CRC((s) + 9, 1, 0x00, 0x08, 0x9A, 0x1D), TEL_MCB_SIZE_CRC((s) + 10, 2, 0x00, 0x08, 0x7C, 0xA4), \
+    TEL_MCB_SIZE_CRC((s) + 11, 3, 0x00, 0x10, 0xDB, 0x65), TEL_MCB_SIZE_CRC((s) + 12, 4, 0x00, 0x20, 0xD4, 0x87), \
+    TEL_CHECK_APPLICATION_RUNNING(1)
+
+// A new connection, the sequence numbers start at 0 again
+#define TEL_RECONNECT TEL_DISCONNECT, TEL_CONNECT
+
+// Partial Download "par" (load procedure "par"), uses 28 sequence numbers.
+// Steps in the order of the procedure: read the base pointers of the objects 4 and 5 (LoadImageProp), unload 5 and 4,
+// load 5 (merge 3 of the application is empty), compare the base pointer of the object 5, load 4, merge 2 of the
+// application ("par": allocation with mode 0, the PID_MCB_TABLE writes), compare the base pointer of the object 4,
+// then (not a step of the ETS, the test shows that unload and allocation with mode 0 keep the data: 03_05_03 p. 81
+// "the same memory range with unchanged data") read the old octets 40h..5Fh at the base pointer,
+// merge 5 (empty), merge 4 (write the application program 1, here with the octets 60h..7Fh), write the versions of the
+// objects 5 and 4, load completed 5 and 4, merge 6 (empty), merge 7 (read PID_MCB_TABLE of the objects 1 to 3 and the
+// three elements of the object 4 with count 3).
+// The compare steps expect the value read before (03_05_03 3.9.3.6: "InlineData = *: data read in step 02/03", the ETS
+// replaces the placeholder 00000000 of knx_master.xml). Page 81 of 03_05_03 requires for the partial download: after
+// unloading and allocating again the same memory with mode "do not fill" the same base pointers are returned.
+// The application program has no interface program, the segment of the object 5 is not allocated (base pointer 0).
+#define TEL_PAR_N 28
+#define TEL_PAR(s) \
+    TEL_TABLE_REFERENCE((s) + 0, 4, 0x37, 0x00), TEL_TABLE_REFERENCE((s) + 1, 5, 0x00, 0x00), \
+    TEL_UNLOAD((s) + 2, 5), TEL_UNLOAD((s) + 3, 4), \
+    TEL_START_LOADING((s) + 4, 5), \
+    TEL_TABLE_REFERENCE((s) + 5, 5, 0x00, 0x00), \
+    TEL_START_LOADING((s) + 6, 4), TEL_ALLOC((s) + 7, 4, 0x00, 0x20, 0x00, 0x00, 0x02), \
+    TEL_APP_MCB_WRITES((s) + 8), \
+    TEL_TABLE_REFERENCE((s) + 11, 4, 0x37, 0x00), \
+    TEL_MEMORY_READ_8((s) + 12, 0x05, 0x00, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47), \
+    TEL_MEMORY_READ_8((s) + 13, 0x05, 0x08, 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F), \
+    TEL_MEMORY_READ_8((s) + 14, 0x05, 0x10, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57), \
+    TEL_MEMORY_READ_8((s) + 15, 0x05, 0x18, 0x58, 0x59, 0x5A, 0x5B, 0x5C, 0x5D, 0x5E, 0x5F), \
+    TEL_MEMORY_WRITE_8((s) + 16, 0x05, 0x00, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67), \
+    TEL_MEMORY_WRITE_8((s) + 17, 0x05, 0x08, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F), \
+    TEL_MEMORY_WRITE_8((s) + 18, 0x05, 0x10, 0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77), \
+    TEL_MEMORY_WRITE_8((s) + 19, 0x05, 0x18, 0x78, 0x79, 0x7A, 0x7B, 0x7C, 0x7D, 0x7E, 0x7F), \
+    TEL_VALUE_WRITE_5((s) + 20, 5, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01), \
+    TEL_VALUE_RESPONSE_5((s) + 20, 5, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01), \
+    TEL_VALUE_WRITE_5((s) + 21, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01), \
+    TEL_VALUE_RESPONSE_5((s) + 21, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01), \
+    TEL_LOAD_COMPLETED((s) + 22, 5), TEL_LOAD_COMPLETED((s) + 23, 4), \
+    TEL_MCB_SIZE_CRC((s) + 24, 1, 0x00, 0x08, 0x9A, 0x1D), TEL_MCB_SIZE_CRC((s) + 25, 2, 0x00, 0x08, 0x7C, 0xA4), \
+    TEL_MCB_SIZE_CRC((s) + 26, 3, 0x00, 0x10, 0xDB, 0x65), \
+    TEL_VALUE_READ_AT((s) + 27, 4, 0x1B, 3, 0x01), TEL_VALUE_RESPONSE_NEG((s) + 27, 4, 0x1B, 0x01)
+
+// State after "par", uses 23 sequence numbers. The MCB of the object 4 documents the CURRENT behaviour, not the
+// required one (KNX 03_05_01 4.2.27); it changes with the MCB rework.
+// The segments of the tables 1 to 3 are unchanged, the application program
+// 1 holds the octets 60h..7Fh at the same base pointer, the object 5 is loaded without a segment.
+// The MCB of the object 4 shows what the PID_MCB_TABLE write of the application program does to SYSTEM B today
+// (octets 00 00 00 0A 00 32 00 00, see TEL_APP_MCB_WRITES, the CRC cannot be calculated for the size 000A0032h).
+// According to 03_05_01 4.2.27 the MCB of the segment of 0x20 octets with the new content has the CRC 8367h.
+#define TEL_PARTIAL_N 23
+#define TEL_CHECK_PARTIAL(s) \
+    TEL_LOAD_STATE((s) + 0, 1, 0x01), TEL_LOAD_STATE((s) + 1, 2, 0x01), TEL_LOAD_STATE((s) + 2, 3, 0x01), \
+    TEL_LOAD_STATE((s) + 3, 4, 0x01), TEL_LOAD_STATE((s) + 4, 5, 0x01), \
+    TEL_TABLE_REFERENCE((s) + 5, 1, 0x37, 0x30), TEL_TABLE_REFERENCE((s) + 6, 2, 0x37, 0x38), \
+    TEL_TABLE_REFERENCE((s) + 7, 3, 0x37, 0x20), TEL_TABLE_REFERENCE((s) + 8, 4, 0x37, 0x00), \
+    TEL_TABLE_REFERENCE((s) + 9, 5, 0x00, 0x00), \
+    TEL_MCB_SIZE_CRC((s) + 10, 1, 0x00, 0x08, 0x9A, 0x1D), TEL_MCB_SIZE_CRC((s) + 11, 2, 0x00, 0x08, 0x7C, 0xA4), \
+    TEL_MCB_SIZE_CRC((s) + 12, 3, 0x00, 0x10, 0xDB, 0x65), \
+    TEL_MCB_8((s) + 13, 4, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x32, 0x00, 0x00), \
+    TEL_MCB_SIZE_CRC((s) + 14, 5, 0x00, 0x00, 0x00, 0x00), \
+    TEL_MEMORY_READ_8((s) + 15, 0x05, 0x20, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37), \
+    TEL_MEMORY_READ_8((s) + 16, 0x05, 0x28, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F), \
+    TEL_MEMORY_READ_8((s) + 17, 0x05, 0x38, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27), \
+    TEL_MEMORY_READ_8((s) + 18, 0x05, 0x30, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17), \
+    TEL_MEMORY_READ_8((s) + 19, 0x05, 0x00, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67), \
+    TEL_MEMORY_READ_8((s) + 20, 0x05, 0x08, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F), \
+    TEL_MEMORY_READ_8((s) + 21, 0x05, 0x10, 0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77), \
+    TEL_MEMORY_READ_8((s) + 22, 0x05, 0x18, 0x78, 0x79, 0x7A, 0x7B, 0x7C, 0x7D, 0x7E, 0x7F), \
+    TEL_CHECK_APPLICATION_RUNNING(1)
+
+// CURRENT behaviour, not the required one: KNX 03_05_01 4.2.27 describes 8 octets per element (size in the octets
+// 0 to 3) and the application writes 3 elements, so "ap1" should run through. This test documents what SYSTEM B does
+// today and is to be changed with the MCB rework.
+// The ETS gives up at a failed allocation (03_05_03 3.9.3.6 page 81: it expects the load state Error after an
+// unsuccessful allocation). Ap1 of the application: after the allocation of the object 4 the three PID_MCB_TABLE writes
+// follow. They overwrite the size of the object 4 in the MCB (see TEL_APP_MCB_WRITES), so there is no room for the
+// segment of the object 3 behind it. Today the allocation is answered with the load state Error (03h).
+static Telegram loadAp1McbWritesTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_UNLOAD(0, 5), TEL_UNLOAD(1, 4), TEL_UNLOAD(2, 3), TEL_UNLOAD(3, 2), TEL_UNLOAD(4, 1),
+    TEL_START_LOADING(5, 4), TEL_ALLOC(6, 4, 0x00, 0x20, 0x01, 0xFF, 0x02),
+    TEL_APP_MCB_WRITES(7),
+    TEL_START_LOADING(10, 3), TEL_ALLOC(11, 3, 0x00, 0x10, 0x00, 0x00, 0x03),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// Load ap1 ("full"), then the partial download of the parameters. The ETS ends "ap1" with a restart and connects
+// again for "par".
+static Telegram partialDownloadTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_LOAD_AP1_FULL(0),
+    TEL_CHECK_LOADED_AP1_FULL(TEL_LOAD_AP1_FULL_N),
+    TEL_RECONNECT,
+    TEL_PAR(0),
+    TEL_CHECK_PARTIAL(TEL_PAR_N),
+    // The procedure ends with a confirmed restart (Master Reset, Erase Code 01h, 03_05_03 3.9.3.6 page 81). The test
+    // simplifies this to the plain A_Restart like test_prot_load_procedure_systemb.cpp (the host test
+    // cannot run the reset).
+    {TEL_RX, 8, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(TEL_PAR_N + TEL_PARTIAL_N), 0x80}},
+    TEL_ACK_TX(TEL_PAR_N + TEL_PARTIAL_N),
+    TEL_CHECK_APPLICATION_RUNNING(1),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// The new segment of the application program does not fit into the gap of the old one (0x20 octets, requested 0x28):
+// the base pointer is not the old one, so the compare step of the ETS fails and the ETS aborts (page 81).
+static Telegram partialDownloadTooLargeTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_LOAD_AP1_FULL(0),
+    TEL_CHECK_LOADED_AP1_FULL(TEL_LOAD_AP1_FULL_N),
+    TEL_RECONNECT,
+    TEL_TABLE_REFERENCE(0, 4, 0x37, 0x00), TEL_TABLE_REFERENCE(1, 5, 0x00, 0x00),
+    TEL_UNLOAD(2, 5), TEL_UNLOAD(3, 4),
+    TEL_START_LOADING(4, 5), TEL_TABLE_REFERENCE(5, 5, 0x00, 0x00),
+    TEL_START_LOADING(6, 4), TEL_ALLOC(7, 4, 0x00, 0x28, 0x00, 0x00, 0x02),
+    TEL_TABLE_REFERENCE(8, 4, 0x37, 0x40),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// Prepared head of the user EEPROM: the segments of the tables are set directly, like after inconsistent writes
+static void tc_setupTable1Overlaps(Telegram* tel, uint16_t telCount)
+{
+    tc_setup(tel, telCount);
+    auto* userEeprom = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom);
+    userEeprom->setTableAddr(0, 0x36F0); // address table 0x36F0..0x370F reaches into the allocation range
+    userEeprom->setMcbSize(0, 0x20);
+}
+
+static void tc_setupTable1BelowRange(Telegram* tel, uint16_t telCount)
+{
+    tc_setup(tel, telCount);
+    auto* userEeprom = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom);
+    userEeprom->setTableAddr(0, 0x3400); // address table below the allocation range
+    userEeprom->setMcbSize(0, 0x08);
+    userEeprom->setTableAddr(2, 0x3700); // group object table at the start of the range
+    userEeprom->setMcbSize(2, 0x10);
+}
+
+// A segment that covers 0x3700 excludes the start of the range: the new segment goes behind it (0x3710)
+static Telegram allocOverlapsStartTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_START_LOADING(0, 4), TEL_ALLOC(1, 4, 0x00, 0x10, 0x00, 0x00, 0x02),
+    TEL_TABLE_REFERENCE(2, 4, 0x37, 0x10),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// A segment below the range is not a candidate: the result is never below 0x3700 (here behind the table at 0x3700)
+static Telegram allocBelowRangeTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_START_LOADING(0, 4), TEL_ALLOC(1, 4, 0x00, 0x20, 0x00, 0x00, 0x02),
+    TEL_TABLE_REFERENCE(2, 4, 0x37, 0x10),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+#define PROCEDURE_TEST_CASE(NAME, TITLE, TELEGRAMS) \
+    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, NULL, tc_setup, NULL, NULL, NULL, TELEGRAMS}
+PROCEDURE_TEST_CASE(testCaseLoadAp1McbWrites, "SYSTEM B procedure Load ap1 with MCB writes (current behaviour)",
+                    loadAp1McbWritesTelegrams);
+PROCEDURE_TEST_CASE(testCasePartialDownload, "SYSTEM B procedure par", partialDownloadTelegrams);
+PROCEDURE_TEST_CASE(testCasePartialDownloadTooLarge, "SYSTEM B procedure par, segment too large",
+                    partialDownloadTooLargeTelegrams);
+static Test_Case testCaseAllocOverlapsStart = {"SYSTEM B allocation, segment covers the range start", MANUFACTURER,
+    DEVICE, VERSION, 0, NULL, tc_setupTable1Overlaps, NULL, NULL, NULL, allocOverlapsStartTelegrams};
+static Test_Case testCaseAllocBelowRange = {"SYSTEM B allocation, segment below the range", MANUFACTURER,
+    DEVICE, VERSION, 0, NULL, tc_setupTable1BelowRange, NULL, NULL, NULL, allocBelowRangeTelegrams};
+
+TEST_CASE("SYSTEM B partial download", "[protocol][partial-download]")
+{
+    executeTest(BCU_07B0, &testCaseLoadAp1McbWrites);
+    executeTest(BCU_07B0, &testCasePartialDownload);
+    executeTest(BCU_07B0, &testCasePartialDownloadTooLarge);
+    executeTest(BCU_07B0, &testCaseAllocOverlapsStart);
+    executeTest(BCU_07B0, &testCaseAllocBelowRange);
+}

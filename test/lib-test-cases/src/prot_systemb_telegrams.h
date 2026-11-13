@@ -49,6 +49,24 @@
     {TEL_TX, 17, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6A, TPCI_DATA(seq), 0xD6, obj, pid, 0x10, 0x01, d0, d1, d2, d3, d4}}, \
     TEL_ACK_RX(seq)
 
+// Property access with count and start index: the count is the upper nibble of the octet behind the property id. A
+// rejected request is answered with count 0 and the unchanged start index (negative response).
+#define TEL_VALUE_READ_AT(seq, obj, pid, count, start) \
+    {TEL_RX, 12, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD5, obj, pid, \
+                              (count) << 4, start}}, \
+    TEL_ACK_TX(seq)
+#define TEL_VALUE_WRITE_10_AT(seq, obj, pid, start, d0, d1, d2, d3, d4, d5, d6, d7, d8, d9) \
+    {TEL_RX, 22, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x10, start, \
+                              d0, d1, d2, d3, d4, d5, d6, d7, d8, d9}}, \
+    TEL_ACK_TX(seq)
+#define TEL_VALUE_RESPONSE_8(seq, obj, pid, d0, d1, d2, d3, d4, d5, d6, d7) \
+    {TEL_TX, 20, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6D, TPCI_DATA(seq), 0xD6, obj, pid, 0x10, 0x01, \
+                              d0, d1, d2, d3, d4, d5, d6, d7}}, \
+    TEL_ACK_RX(seq)
+#define TEL_VALUE_RESPONSE_NEG(seq, obj, pid, start) \
+    {TEL_TX, 12, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, TPCI_DATA(seq), 0xD6, obj, pid, 0x00, start}}, \
+    TEL_ACK_RX(seq)
+
 // PID_LOAD_STATE_CONTROL (05h): write the load event, the response holds the new load state
 #define TEL_LOAD_EVENT(seq, obj, event, state)     TEL_VALUE_WRITE_10(seq, obj, 0x05, event, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),     TEL_VALUE_RESPONSE_1(seq, obj, 0x05, state)
 // Additional Load Controls with the segment type 0Bh (data relative allocation), requested size 0x10
