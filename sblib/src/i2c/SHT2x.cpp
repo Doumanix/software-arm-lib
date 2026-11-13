@@ -40,6 +40,8 @@ namespace
     constexpr uint32_t MeasurementTimeoutMs = 100;
     // Other accesses (user register): no clock stretching
     constexpr uint32_t I2cTimeoutMs = I2cMaster::DefaultTimeoutMs;
+    // Time limit of readSensor() for all attempts of a measurement
+    constexpr uint32_t ReadSensorLimitMs = 300;
 } // namespace
 
 // Specify the constants for water vapor and barometric pressure.
@@ -124,7 +126,7 @@ float SHT2xClass::GetDewPoint()
 
 uint16_t SHT2xClass::readSensor(const uint8_t command)
 {
-    const uint32_t timeout = millis() + 300; // 300ms timeout for I2C communication
+    const uint32_t start = millis(); // 300ms timeout for I2C communication
 
     if (!initialized)
     {
@@ -138,7 +140,7 @@ uint16_t SHT2xClass::readSensor(const uint8_t command)
         while (i2cMaster.writeReadWithRetry(eSHT2xAddress, &command, 1, result, 3, MeasurementTimeoutMs) !=
                I2cMasterResult::Ok)
         {
-            if ((millis() - timeout) > 0)
+            if (elapsed(start) > ReadSensorLimitMs)
             {
                 return 0;
             }
