@@ -34,6 +34,11 @@ unsigned char FLASH[FLASH_SIZE];
 uint32_t SystemCoreClock = 48000000;
 unsigned int wfiSystemTimeInc = 0;
 
+// The clock registers are not emulated, SystemCoreClock keeps its value
+void SystemCoreClockUpdate(void)
+{
+}
+
 
 typedef enum
 {
