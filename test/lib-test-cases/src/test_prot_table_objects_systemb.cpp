@@ -1,0 +1,165 @@
+/*
+ * Protocol tests of the property description of the interface objects 1 to 5 of SYSTEM B (mask version 07B0h): the
+ * access byte (KNX Spec 06 Profiles A.2.4 to A.2.8, column 07B0h, coding 03_04_01 4.3.2.2 and Table 1) and the type,
+ * PID_ERROR_CODE is a PDT_ENUM8 (03_05_01 4.2.28). Every property of the five objects is read by its id and by its
+ * index.
+ *
+ * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 3 as
+ * published by the Free Software Foundation.
+ */
+#include <protocol.h>
+#include <sblib/eib/property_types.h>
+#include "prot_systemb_telegrams.h"
+
+#include <catch.hpp> // If possible, include catch.hpp as last header
+
+#define MANUFACTURER (0x0004)
+#define DEVICE       (0x2060)
+#define VERSION      (0x01)
+
+#define OWN_KNX_ADDRESS (0xA000) // own address 10.0.0
+
+// bit 7 of the type octet: the property can be written
+#define WRITE_ENABLE (0x80)
+// access byte: read level in the high nibble, write level in the low nibble. All properties have the read level 3.
+// Read only "3/x" has the write level 0 here, "3/3" and "3/(3)" of a writable property the write level 3. A property
+// that is not writable keeps the write level 0, also if the profile lists it as "(3/3)" (PID_RUN_STATE_CONTROL).
+#define ACCESS_RO (0x30)
+#define ACCESS_RW (0x33)
+
+static void tc_setup(Telegram* tel, uint16_t telCount)
+{
+    bcuUnderTest->setOwnAddress(OWN_KNX_ADDRESS);
+    telegramPreparation(bcuUnderTest, tel, telCount);
+}
+
+#define TEL_DESC_BY_ID(seq, obj, pid, type, access) \
+    TEL_DESC_READ(seq, obj, pid), TEL_DESC_RESPONSE(seq, obj, pid, type, 1, access)
+// selected by the index, the property id is sent by the device (property id 0 in the request)
+#define TEL_DESC_BY_INDEX(seq, obj, pid, index, type, access) \
+    {TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD8, obj, 0x00, index}}, \
+    TEL_ACK_TX(seq), \
+    {TEL_TX, 15, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(seq), 0xD9, obj, pid, index, type, \
+                              0x00, \
+                              0x01, access}}, \
+    TEL_ACK_RX(seq)
+
+// Object 1, address table (Vol 6 Profiles A.2.4, column 07B0h): by property id, then by property index
+static Telegram descriptionObject1Telegrams[] =
+{
+    TEL_CONNECT,
+    TEL_DESC_BY_ID(0, 1, 0x01, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
+    TEL_DESC_BY_ID(1, 1, 0x05, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
+    TEL_DESC_BY_ID(2, 1, 0x07, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
+    TEL_DESC_BY_ID(3, 1, 0x1B, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW), // PID_MCB_TABLE
+    TEL_DESC_BY_ID(4, 1, 0x1C, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
+    TEL_DESC_BY_INDEX(5, 1, 0x01, 0, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
+    TEL_DESC_BY_INDEX(6, 1, 0x05, 1, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
+    TEL_DESC_BY_INDEX(7, 1, 0x07, 2, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
+    TEL_DESC_BY_INDEX(8, 1, 0x1B, 3, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW), // PID_MCB_TABLE
+    TEL_DESC_BY_INDEX(9, 1, 0x1C, 4, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// Object 2, association table (Vol 6 Profiles A.2.5, column 07B0h): by property id, then by property index
+static Telegram descriptionObject2Telegrams[] =
+{
+    TEL_CONNECT,
+    TEL_DESC_BY_ID(0, 2, 0x01, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
+    TEL_DESC_BY_ID(1, 2, 0x05, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
+    TEL_DESC_BY_ID(2, 2, 0x07, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
+    TEL_DESC_BY_ID(3, 2, 0x1B, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW), // PID_MCB_TABLE
+    TEL_DESC_BY_ID(4, 2, 0x1C, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
+    TEL_DESC_BY_INDEX(5, 2, 0x01, 0, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
+    TEL_DESC_BY_INDEX(6, 2, 0x05, 1, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
+    TEL_DESC_BY_INDEX(7, 2, 0x07, 2, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
+    TEL_DESC_BY_INDEX(8, 2, 0x1B, 3, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW), // PID_MCB_TABLE
+    TEL_DESC_BY_INDEX(9, 2, 0x1C, 4, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// Object 3, group object table (Vol 6 Profiles A.2.8, column 07B0h): by property id, then by property index
+static Telegram descriptionObject3Telegrams[] =
+{
+    TEL_CONNECT,
+    TEL_DESC_BY_ID(0, 3, 0x01, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
+    TEL_DESC_BY_ID(1, 3, 0x05, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
+    TEL_DESC_BY_ID(2, 3, 0x07, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
+    TEL_DESC_BY_ID(3, 3, 0x1B, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW), // PID_MCB_TABLE
+    TEL_DESC_BY_ID(4, 3, 0x1C, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
+    TEL_DESC_BY_INDEX(5, 3, 0x01, 0, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
+    TEL_DESC_BY_INDEX(6, 3, 0x05, 1, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
+    TEL_DESC_BY_INDEX(7, 3, 0x07, 2, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
+    TEL_DESC_BY_INDEX(8, 3, 0x1B, 3, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW), // PID_MCB_TABLE
+    TEL_DESC_BY_INDEX(9, 3, 0x1C, 4, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// Object 4, application program 1 (Vol 6 Profiles A.2.6, column 07B0h): by property id, then by property index
+static Telegram descriptionObject4Telegrams[] =
+{
+    TEL_CONNECT,
+    TEL_DESC_BY_ID(0, 4, 0x01, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
+    TEL_DESC_BY_ID(1, 4, 0x05, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
+    TEL_DESC_BY_ID(2, 4, 0x06, PDT_UNSIGNED_CHAR, ACCESS_RO), // PID_RUN_STATE_CONTROL
+    TEL_DESC_BY_ID(3, 4, 0x07, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
+    TEL_DESC_BY_ID(4, 4, 0x0D, PDT_GENERIC_05 | WRITE_ENABLE, ACCESS_RW), // PID_PROGRAM_VERSION
+    TEL_DESC_BY_ID(5, 4, 0x10, PDT_UNSIGNED_CHAR | WRITE_ENABLE, ACCESS_RW), // PID_PEI_TYPE
+    TEL_DESC_BY_ID(6, 4, 0x1B, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW), // PID_MCB_TABLE
+    TEL_DESC_BY_ID(7, 4, 0x1C, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
+    TEL_DESC_BY_INDEX(8, 4, 0x01, 0, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
+    TEL_DESC_BY_INDEX(9, 4, 0x05, 1, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
+    TEL_DESC_BY_INDEX(10, 4, 0x06, 2, PDT_UNSIGNED_CHAR, ACCESS_RO), // PID_RUN_STATE_CONTROL
+    TEL_DESC_BY_INDEX(11, 4, 0x07, 3, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
+    TEL_DESC_BY_INDEX(12, 4, 0x0D, 4, PDT_GENERIC_05 | WRITE_ENABLE, ACCESS_RW), // PID_PROGRAM_VERSION
+    TEL_DESC_BY_INDEX(13, 4, 0x10, 5, PDT_UNSIGNED_CHAR | WRITE_ENABLE, ACCESS_RW), // PID_PEI_TYPE
+    TEL_DESC_BY_INDEX(14, 4, 0x1B, 6, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW), // PID_MCB_TABLE
+    TEL_DESC_BY_INDEX(15, 4, 0x1C, 7, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// Object 5, application program 2 (Vol 6 Profiles A.2.6, column 07B0h): by property id, then by property index
+static Telegram descriptionObject5Telegrams[] =
+{
+    TEL_CONNECT,
+    TEL_DESC_BY_ID(0, 5, 0x01, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
+    TEL_DESC_BY_ID(1, 5, 0x05, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
+    TEL_DESC_BY_ID(2, 5, 0x07, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
+    TEL_DESC_BY_ID(3, 5, 0x0D, PDT_GENERIC_05 | WRITE_ENABLE, ACCESS_RW), // PID_PROGRAM_VERSION
+    TEL_DESC_BY_ID(4, 5, 0x10, PDT_UNSIGNED_CHAR | WRITE_ENABLE, ACCESS_RW), // PID_PEI_TYPE
+    TEL_DESC_BY_ID(5, 5, 0x1B, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW), // PID_MCB_TABLE
+    TEL_DESC_BY_ID(6, 5, 0x1C, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
+    TEL_DESC_BY_INDEX(7, 5, 0x01, 0, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
+    TEL_DESC_BY_INDEX(8, 5, 0x05, 1, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
+    TEL_DESC_BY_INDEX(9, 5, 0x07, 2, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
+    TEL_DESC_BY_INDEX(10, 5, 0x0D, 3, PDT_GENERIC_05 | WRITE_ENABLE, ACCESS_RW), // PID_PROGRAM_VERSION
+    TEL_DESC_BY_INDEX(11, 5, 0x10, 4, PDT_UNSIGNED_CHAR | WRITE_ENABLE, ACCESS_RW), // PID_PEI_TYPE
+    TEL_DESC_BY_INDEX(12, 5, 0x1B, 5, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW), // PID_MCB_TABLE
+    TEL_DESC_BY_INDEX(13, 5, 0x1C, 6, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+#define DESCRIPTION_TEST_CASE(NAME, TITLE, TELEGRAMS) \
+    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, \
+                             TELEGRAMS}
+DESCRIPTION_TEST_CASE(testCaseObject1, "SYSTEM B description of the address table object", descriptionObject1Telegrams);
+DESCRIPTION_TEST_CASE(testCaseObject2, "SYSTEM B description of the association table object",
+                      descriptionObject2Telegrams);
+DESCRIPTION_TEST_CASE(testCaseObject3, "SYSTEM B description of the group object table object",
+                      descriptionObject3Telegrams);
+DESCRIPTION_TEST_CASE(testCaseObject4, "SYSTEM B description of the application program 1 object",
+                      descriptionObject4Telegrams);
+DESCRIPTION_TEST_CASE(testCaseObject5, "SYSTEM B description of the application program 2 object",
+                      descriptionObject5Telegrams);
+
+TEST_CASE("SYSTEM B property description of the interface objects 1 to 5", "[protocol][property-description]")
+{
+    executeTest(BCU_07B0, &testCaseObject1);
+    executeTest(BCU_07B0, &testCaseObject2);
+    executeTest(BCU_07B0, &testCaseObject3);
+    executeTest(BCU_07B0, &testCaseObject4);
+    executeTest(BCU_07B0, &testCaseObject5);
+}

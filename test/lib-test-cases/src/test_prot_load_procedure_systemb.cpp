@@ -2,7 +2,7 @@
  * Protocol tests of the ETS load procedures "Load ap1" and "Unload all" of SYSTEM B (mask version 07B0h).
  * The telegram sequence follows the procedures of the mask version in the knx_master.xml of the product database.
  *
- * \author Doumanix <doumanix\gmx.de> Copyright (c) 2026
+ * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
