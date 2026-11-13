@@ -126,6 +126,13 @@ public:
     /// @return true if the driver acted after the last step (more steps expected than the scenario has).
     [[nodiscard]] bool overrun();
 
+    /**
+     * @brief Advance the simulated time (millis()) by this many milliseconds before each presented state, in the
+     *        model thread. The driver then sees a time that depends on the scenario only, not on the real time.
+     * @param ms Milliseconds per state, 0 (default): the model does not touch the time.
+     */
+    void setMillisPerState(uint32_t ms);
+
 private:
     enum class Phase : uint8_t
     {
@@ -151,6 +158,7 @@ private:
     uint8_t lastStatus;
     uint32_t control;
     bool overrunSeen;
+    uint32_t millisPerState;
     std::vector<I2cModelRecord> recorded;
     std::mutex lock;
     std::atomic<bool> running;

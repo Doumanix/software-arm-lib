@@ -11,6 +11,7 @@
 
 #include "i2c_bus_model.h"
 #include "LPC11xx.h"
+#include "sblib/timer.h"
 #include <chrono>
 #include <cstdio>
 
@@ -71,6 +72,7 @@ I2cBusModel::I2cBusModel(std::vector<I2cModelStep> steps) :
     lastStatus(I2cModelNoState),
     control(0),
     overrunSeen(false),
+    millisPerState(0),
     running(false),
     idle(true)
 {}
@@ -199,6 +201,12 @@ bool I2cBusModel::overrun()
 {
     std::lock_guard<std::mutex> guard(lock);
     return overrunSeen;
+}
+
+void I2cBusModel::setMillisPerState(const uint32_t ms)
+{
+    std::lock_guard<std::mutex> guard(lock);
+    millisPerState = ms;
 }
 
 void I2cBusModel::run()
@@ -344,6 +352,11 @@ void I2cBusModel::presentNext()
         return;
     }
 
+    if (millisPerState > 0)
+    {
+        // Before SI: the driver reads the new time together with the new state
+        setMillis(millis() + millisPerState);
+    }
     lastStatus = step.status;
     writeStat(step.status);
     _LPC_I2C.DAT = DatModelMarker | step.rxByte;

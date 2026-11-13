@@ -20,8 +20,6 @@
 #include "sblib/timer.h"
 #include "i2c_bus_model.h"
 #include <catch.hpp>
-#include <atomic>
-#include <thread>
 #include <vector>
 
 namespace
@@ -58,8 +56,8 @@ namespace
     /**
      * @brief Run GetTemperature() of a new SHT2xClass against the model.
      *
-     * @param advanceTime false: the simulated time stands still. true: it follows the model, one millisecond per
-     *                    presented state, so the number of attempts in 300 ms does not depend on the real time.
+     * @param advanceTime false: the simulated time stands still. true: the model advances it by one millisecond
+     *                    before each presented state, so the time the driver sees depends on the scenario only.
      */
     int getTemperature(const std::vector<I2cModelStep>& steps, const bool advanceTime, size_t& stepsUsed)
     {
@@ -70,21 +68,12 @@ namespace
 
         SHT2xClass sensor;
         I2cBusModel model(steps);
-        const uint32_t start = millis();
-        std::atomic<bool> running(advanceTime);
-        std::thread time(
-                [&]()
-                {
-                    while (running.load())
-                    {
-                        setMillis(start + static_cast<uint32_t>(model.stepsUsed()));
-                        std::this_thread::yield();
-                    }
-                });
+        if (advanceTime)
+        {
+            model.setMillisPerState(1);
+        }
         model.start();
         const int temperature = sensor.GetTemperature();
-        running.store(false);
-        time.join();
         const bool idle = model.waitIdle();
         model.stop();
         REQUIRE(idle);
@@ -129,8 +118,7 @@ TEST_CASE("I2C SHT2x readSensor gives up after 300 ms", "[i2c][sht2x]")
     const int temperature = getTemperature(steps, true, stepsUsed);
 
     REQUIRE(temperature == TemperatureError);
-    // One millisecond per state: readSensor() (including Init()) gave up a little after 300 ms; millis() overflowed
-    // on the way. The simulated time may lag a few states behind the model, so the upper bound has some room.
-    REQUIRE(stepsUsed > 300);
-    REQUIRE(stepsUsed < 340);
+    // One millisecond per state, millis() overflowed on the way: Init() 10 ms, then 2 ms per attempt. After 146
+    // attempts 302 ms have passed, more than 300 ms, and readSensor() gives up.
+    REQUIRE(stepsUsed == 302);
 }
