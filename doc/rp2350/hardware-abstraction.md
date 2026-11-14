@@ -42,7 +42,7 @@ by the `Timer` class.
 
 ## Not available on the RP2350 yet
 
-`SBLIB_RP2350_EXCLUDED_SRC` removes the ADC (`analog_pin.cpp`), I2C (`i2c.cpp` and the sensor
+`SBLIB_RP2350_EXCLUDED_SRC` removes the ADC (`analog_pin.cpp`), I2C (`i2c_master.cpp` and the sensor
 drivers based on it), SPI, serial (`serial.cpp`, `serial0.cpp`, `soft_uart.cpp`) and the
 `graphical_eadogs` LCD driver from the RP2350 library. Applications must not use them there;
 application code that needs them is guarded by `SBLIB_PLATFORM_RP2350` or
