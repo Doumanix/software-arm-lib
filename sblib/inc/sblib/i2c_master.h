@@ -10,6 +10,14 @@
  * Every transfer ends within the time limit of the call. The time base is millis(), so the functions must not be
  * called with the SysTick interrupt disabled or from an interrupt with a higher priority than SysTick.
  *
+ * The driver assumes a single master on the bus: if no START is possible within half the time limit, it forces the
+ * access (15.10.6.3, Fig 59). On a bus with a second master this would disturb that master's transfer.
+ *
+ * Error handling for sensor drivers: writeWithRetry(), readWithRetry() and writeReadWithRetry() apply one rule for all
+ * callers. Timeout or BusError: recoverBus() once, then one more attempt. ArbitrationLost: one more attempt without
+ * recovery. AddressNak and DataNak: no further attempt, the caller gets the result (for example a sensor that does
+ * not acknowledge its address while it measures).
+ *
  * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  *
  * @par
@@ -34,7 +42,7 @@ enum class I2cMasterResult : uint8_t
     ArbitrationLost = 3,  //!< Another master won the bus (Table 236/237 0x38), bus released, no retry
     BusError = 4,         //!< Illegal START or STOP (Table 242 0x00) or unexpected state; SDA still low after recovery
     Timeout = 5,          //!< No state change within the time limit; the controller is reset to idle
-    InvalidParameter = 6, //!< Not initialized, address above 0x7F, no buffer, length 0 or time limit 0
+    InvalidParameter = 6, //!< Not initialized, address above 0x7F, no buffer, length 0 or time limit below 2 ms
 };
 
 /**
@@ -55,6 +63,10 @@ public:
     /// Default time limit of a call in milliseconds
     static constexpr uint32_t DefaultTimeoutMs = 10;
 
+    /// Smallest time limit in milliseconds. millis() counts in steps of 1 ms, so a limit of 1 ms can end after
+    /// almost 0 ms, and the forced access after half the limit would start at once.
+    static constexpr uint32_t MinTimeoutMs = 2;
+
     /**
      * @brief Configure the pins, the clock and the bit rate and enable the controller as master.
      *
@@ -63,12 +75,20 @@ public:
     void init(I2cMasterSpeed speed = I2cMasterSpeed::Standard100kHz);
 
     /**
+     * @brief Tell whether init() was called. Drivers call init() only if not, so that the bit rate chosen by the
+     *        application stays.
+     *
+     * @return true if init() was called.
+     */
+    bool isInitialized() const;
+
+    /**
      * @brief Send bytes to a slave: START, SLA+W, data, STOP.
      *
      * @param address   7-bit slave address.
      * @param data      Bytes to send.
      * @param length    Length of data, at least 1.
-     * @param timeoutMs Time limit for the whole transfer in milliseconds, at least 1.
+     * @param timeoutMs Time limit for the whole transfer in milliseconds, at least MinTimeoutMs.
      * @return Result of the transfer.
      */
     I2cMasterResult write(uint8_t address, const uint8_t* data, uint32_t length, uint32_t timeoutMs = DefaultTimeoutMs);
@@ -79,7 +99,7 @@ public:
      * @param address   7-bit slave address.
      * @param data      Buffer for the received bytes.
      * @param length    Length of data, at least 1.
-     * @param timeoutMs Time limit for the whole transfer in milliseconds, at least 1.
+     * @param timeoutMs Time limit for the whole transfer in milliseconds, at least MinTimeoutMs.
      * @return Result of the transfer.
      */
     I2cMasterResult read(uint8_t address, uint8_t* data, uint32_t length, uint32_t timeoutMs = DefaultTimeoutMs);
@@ -92,7 +112,7 @@ public:
      * @param txLength  Length of txData, at least 1.
      * @param rxData    Buffer for the received bytes.
      * @param rxLength  Length of rxData, at least 1.
-     * @param timeoutMs Time limit for the whole transfer in milliseconds, at least 1.
+     * @param timeoutMs Time limit for the whole transfer in milliseconds, at least MinTimeoutMs.
      * @return Result of the transfer.
      */
     I2cMasterResult writeRead(uint8_t address, const uint8_t* txData, uint32_t txLength, uint8_t* rxData,
@@ -105,13 +125,43 @@ public:
      *          SDA. Then the pins return to I2C and the controller is enabled again; the START of the next transfer
      *          synchronizes the slaves.
      *
-     * @param timeoutMs Time limit in milliseconds for SCL to go high (a slave can hold SCL), at least 1.
+     * @param timeoutMs Time limit in milliseconds for SCL to go high (a slave can hold SCL), at least MinTimeoutMs.
      * @return Ok if SDA is high, BusError if SDA is still low after 9 pulses, Timeout if SCL stays low,
-     *         InvalidParameter if not initialized or the time limit is 0.
+     *         InvalidParameter if not initialized or the time limit is below MinTimeoutMs.
      */
     I2cMasterResult recoverBus(uint32_t timeoutMs = DefaultTimeoutMs);
 
+    /**
+     * @brief write() with the error handling for sensor drivers (see the file comment).
+     *
+     * @details Each attempt and the recovery use timeoutMs, so the call takes at most about three times timeoutMs.
+     * @return Result of the last attempt.
+     */
+    I2cMasterResult writeWithRetry(uint8_t address, const uint8_t* data, uint32_t length,
+                                   uint32_t timeoutMs = DefaultTimeoutMs);
+
+    /**
+     * @brief read() with the error handling for sensor drivers (see the file comment).
+     *
+     * @details Each attempt and the recovery use timeoutMs, so the call takes at most about three times timeoutMs.
+     * @return Result of the last attempt.
+     */
+    I2cMasterResult readWithRetry(uint8_t address, uint8_t* data, uint32_t length,
+                                  uint32_t timeoutMs = DefaultTimeoutMs);
+
+    /**
+     * @brief writeRead() with the error handling for sensor drivers (see the file comment).
+     *
+     * @details Each attempt and the recovery use timeoutMs, so the call takes at most about three times timeoutMs.
+     * @return Result of the last attempt.
+     */
+    I2cMasterResult writeReadWithRetry(uint8_t address, const uint8_t* txData, uint32_t txLength, uint8_t* rxData,
+                                       uint32_t rxLength, uint32_t timeoutMs = DefaultTimeoutMs);
+
 private:
+    I2cMasterResult transferWithRetry(uint8_t address, const uint8_t* txData, uint32_t txLength, uint8_t* rxData,
+                                      uint32_t rxLength, uint32_t timeoutMs);
+
     I2cMasterResult transfer(uint8_t address, const uint8_t* txData, uint32_t txLength, uint8_t* rxData,
                              uint32_t rxLength, uint32_t timeoutMs);
 
@@ -122,5 +172,14 @@ private:
  * @brief The I2C master of the LPC111x (the chip has one I2C-bus controller).
  */
 extern I2cMaster i2cMaster;
+
+#ifdef IAP_EMULATION
+/**
+ * @brief Host tests only: called by recoverBus() while it drives SCL low, with the number of the pulse (from 1).
+ *        The emulated GPIO registers are plain memory, so a test uses it to count the pulses and to release SDA
+ *        like a slave.
+ */
+extern void (*i2cMasterRecoveryPulseHook)(uint32_t pulse);
+#endif
 
 #endif /* SBLIB_I2C_MASTER_H_ */

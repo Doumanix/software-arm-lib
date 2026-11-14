@@ -18,6 +18,11 @@
  * marker bit 31 (reserved in Table 220) in CONSET and the bits 31:16 (reserved in Table 222) in DAT, to tell them
  * apart from driver writes.
  *
+ * Real time limit: the driver call between start() and stop() may wait in loops that only the model or the simulated
+ * time can end. If the model and the driver lose step while the simulated time stands still, such a loop would never
+ * end. A watchdog thread therefore ends the program with an error message (test case, scenario) and exit code
+ * RealTimeLimitExitCode if stop() is not called within RealTimeLimitMs real time.
+ *
  * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  *
  * @par
@@ -30,6 +35,7 @@
 #define SBLIB_TEST_CPU_EMU_I2C_BUS_MODEL_H_
 
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -47,7 +53,8 @@ struct I2cModelStep
 
 /**
  * @brief Pseudo status: the controller makes no further state change (SCL held low by a slave, clock stretching
- *        without end). SI is not set again, the driver has to time out.
+ *        without end). SI is not set again, the driver has to time out. A new START request of the driver after
+ *        that (I2EN and STA in CONSET, a retry) continues with the next step.
  */
 constexpr uint8_t I2cModelStall = 0xFF;
 
@@ -83,6 +90,12 @@ struct I2cModelRecord
 class I2cBusModel
 {
 public:
+    /// Real time from start() to stop() after which the watchdog ends the program, see the file comment.
+    static constexpr uint32_t RealTimeLimitMs = 5000;
+
+    /// Exit code of the program if the real time limit is exceeded.
+    static constexpr int RealTimeLimitExitCode = 3;
+
     /**
      * @brief Reset the register block _LPC_I2C and the I2C related bits of the emulated SYSCON and IOCON.
      */
@@ -94,10 +107,10 @@ public:
     I2cBusModel(const I2cBusModel&) = delete;
     I2cBusModel& operator=(const I2cBusModel&) = delete;
 
-    /// Start the model thread. The register block has to be in the state left by the driver's init.
+    /// Start the model thread and the watchdog. The register block has to be in the state left by the driver's init.
     void start();
 
-    /// Stop the model thread.
+    /// Stop the watchdog and the model thread.
     void stop();
 
     /**
@@ -125,20 +138,38 @@ public:
     /// @return true if the driver acted after the last step (more steps expected than the scenario has).
     [[nodiscard]] bool overrun();
 
+    /**
+     * @brief Advance the simulated time (millis()) by this many milliseconds before each presented state, in the
+     *        model thread. The driver then sees a time that depends on the scenario only, not on the real time.
+     * @param ms Milliseconds per state, 0 (default): the model does not touch the time.
+     */
+    void setMillisPerState(uint32_t ms);
+
+    /**
+     * @brief Advance the simulated time (millis()) by this many milliseconds when the model enters a stall, in the
+     *        model thread. With more than the driver's time limit the driver times out at once, in a time that
+     *        depends on the scenario only.
+     * @param ms Milliseconds per stall, 0 (default): the model does not touch the time.
+     */
+    void setMillisPerStall(uint32_t ms);
+
 private:
     enum class Phase : uint8_t
     {
         Idle,    //!< wait for a START request
         Active,  //!< SI set, wait for the driver's step
         Busy,    //!< START delayed, wait for the forced access
-        Stalled, //!< no further state change
+        Stalled, //!< no further state change until a new START request
     };
 
     void run();
+    void watch();
     void handleStartRequest();
     void handleStep();
     void handleForcedAccess();
     void presentNext();
+    void enterStall();
+    void handleRestart();
     void endTransfer();
     void addRecord(const I2cModelRecord& record);
 
@@ -148,11 +179,18 @@ private:
     uint8_t lastStatus;
     uint32_t control;
     bool overrunSeen;
+    uint32_t millisPerState;
+    uint32_t millisPerStall;
     std::vector<I2cModelRecord> recorded;
     std::mutex lock;
     std::atomic<bool> running;
     std::atomic<bool> idle;
     std::thread worker;
+    std::string testName;
+    std::mutex watchLock;
+    std::condition_variable watchWake;
+    bool watchEnd;
+    std::thread watchdog;
 };
 
 #endif /* SBLIB_TEST_CPU_EMU_I2C_BUS_MODEL_H_ */

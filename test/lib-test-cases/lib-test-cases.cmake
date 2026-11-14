@@ -25,7 +25,6 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_user_eeprom_systemb_setters.cpp
         src/test_user_eeprom_interface_setters.cpp
         src/test_hashing.cpp
-        src/test_i2c_lpcopen.cpp
         src/test_i2c_master.cpp
         src/test_i2c_scenarios.h
         src/test_interrupt_enabled.cpp
@@ -37,6 +36,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_platform.cpp
         src/test_print.cpp
         src/test_ring_buffer.cpp
+        src/test_sht2x.cpp
         src/test_soft_uart.cpp
         src/test_stream.cpp
         src/test_buffered_stream.cpp

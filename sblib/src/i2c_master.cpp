@@ -32,6 +32,10 @@
 
 I2cMaster i2cMaster;
 
+#ifdef IAP_EMULATION
+void (*i2cMasterRecoveryPulseHook)(uint32_t pulse) = nullptr;
+#endif
+
 namespace
 {
     // Control bits, CONSET Table 220 and CONCLR Table 227. CONCLR bit 4 is reserved: STO is cleared by the hardware.
@@ -328,6 +332,11 @@ void I2cMaster::init(const I2cMasterSpeed speed)
     initialized = true;
 }
 
+bool I2cMaster::isInitialized() const
+{
+    return initialized;
+}
+
 I2cMasterResult I2cMaster::write(const uint8_t address, const uint8_t* data, const uint32_t length,
                                  const uint32_t timeoutMs)
 {
@@ -360,7 +369,7 @@ I2cMasterResult I2cMaster::writeRead(const uint8_t address, const uint8_t* txDat
 I2cMasterResult I2cMaster::transfer(const uint8_t address, const uint8_t* txData, const uint32_t txLength,
                                     uint8_t* rxData, const uint32_t rxLength, const uint32_t timeoutMs)
 {
-    if (!initialized || (address > AddressMax) || (timeoutMs == 0))
+    if (!initialized || (address > AddressMax) || (timeoutMs < MinTimeoutMs))
     {
         return I2cMasterResult::InvalidParameter;
     }
@@ -368,9 +377,57 @@ I2cMasterResult I2cMaster::transfer(const uint8_t address, const uint8_t* txData
     return runTransfer(job, timeoutMs);
 }
 
+I2cMasterResult I2cMaster::writeWithRetry(const uint8_t address, const uint8_t* data, const uint32_t length,
+                                          const uint32_t timeoutMs)
+{
+    if ((data == nullptr) || (length == 0))
+    {
+        return I2cMasterResult::InvalidParameter;
+    }
+    return transferWithRetry(address, data, length, nullptr, 0, timeoutMs);
+}
+
+I2cMasterResult I2cMaster::readWithRetry(const uint8_t address, uint8_t* data, const uint32_t length,
+                                         const uint32_t timeoutMs)
+{
+    if ((data == nullptr) || (length == 0))
+    {
+        return I2cMasterResult::InvalidParameter;
+    }
+    return transferWithRetry(address, nullptr, 0, data, length, timeoutMs);
+}
+
+I2cMasterResult I2cMaster::writeReadWithRetry(const uint8_t address, const uint8_t* txData, const uint32_t txLength,
+                                              uint8_t* rxData, const uint32_t rxLength, const uint32_t timeoutMs)
+{
+    if ((txData == nullptr) || (txLength == 0) || (rxData == nullptr) || (rxLength == 0))
+    {
+        return I2cMasterResult::InvalidParameter;
+    }
+    return transferWithRetry(address, txData, txLength, rxData, rxLength, timeoutMs);
+}
+
+I2cMasterResult I2cMaster::transferWithRetry(const uint8_t address, const uint8_t* txData, const uint32_t txLength,
+                                             uint8_t* rxData, const uint32_t rxLength, const uint32_t timeoutMs)
+{
+    I2cMasterResult result = transfer(address, txData, txLength, rxData, rxLength, timeoutMs);
+    if ((result == I2cMasterResult::Timeout) || (result == I2cMasterResult::BusError))
+    {
+        // After a time limit in the middle of a read the slave can still hold SDA low; the controller reset sends
+        // no STOP. The second attempt follows whatever the recovery returns.
+        recoverBus(timeoutMs);
+        result = transfer(address, txData, txLength, rxData, rxLength, timeoutMs);
+    }
+    else if (result == I2cMasterResult::ArbitrationLost)
+    {
+        result = transfer(address, txData, txLength, rxData, rxLength, timeoutMs);
+    }
+    return result;
+}
+
 I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
 {
-    if (!initialized || (timeoutMs == 0))
+    if (!initialized || (timeoutMs < MinTimeoutMs))
     {
         return I2cMasterResult::InvalidParameter;
     }
@@ -398,6 +455,12 @@ I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
             break;
         }
         LPC_GPIO0->DIR |= PinSclMask;
+#ifdef IAP_EMULATION
+        if (i2cMasterRecoveryPulseHook != nullptr)
+        {
+            i2cMasterRecoveryPulseHook(pulses + 1);
+        }
+#endif
         delayMicroseconds(RecoveryHalfPeriodUs);
         LPC_GPIO0->DIR &= ~PinSclMask;
         delayMicroseconds(RecoveryHalfPeriodUs);
