@@ -78,6 +78,8 @@ namespace
         ReadStatus,
         ReadData,
         ReadConfig,
+        WireWriteByte,
+        SetActivePullup,
     };
 
     Run run(const std::vector<I2cModelStep>& steps, const Call call)
@@ -108,6 +110,12 @@ namespace
             break;
         case Call::ReadConfig:
             r.result = bridge.readConfig();
+            break;
+        case Call::WireWriteByte:
+            bridge.wireWriteByte(0xCC);
+            break;
+        case Call::SetActivePullup:
+            bridge.setActivePullup();
             break;
         }
         r.elapsedMs = millis() - start;
@@ -215,4 +223,44 @@ TEST_CASE("I2C DS2482 waitOnBusy ends at an error after busy reads", "[i2c][ds24
     REQUIRE(r.error == DS2482_ERROR_I2C);
     REQUIRE(r.stepsUsed == 2 * 7 + NakSteps.size());
     REQUIRE_FALSE(r.overrun);
+}
+
+TEST_CASE("I2C DS2482 write that is not acknowledged sets DS2482_ERROR_I2C", "[i2c][ds2482]")
+{
+    // wireWriteByte(0xCC): waitOnBusy() reads the status (not busy), then the write of 0xA5 0xCC is not acknowledged
+    std::vector<I2cModelStep> steps = statusRead(0x00);
+    append(steps, NakSteps);
+
+    const Run r = run(steps, Call::WireWriteByte);
+
+    REQUIRE(r.error == DS2482_ERROR_I2C);
+    REQUIRE(r.stepsUsed == steps.size());
+    REQUIRE_FALSE(r.overrun);
+    std::vector<std::string> expected = StatusReadBus;
+    expected.insert(expected.end(), NakBus.begin(), NakBus.end());
+    REQUIRE(r.bus == expected);
+}
+
+TEST_CASE("I2C DS2482 an I2C error stays set when the configuration check fails", "[i2c][ds2482]")
+{
+    // setActivePullup(): readConfig() is not acknowledged (0xFF), writeConfig(0xFF) writes after waitOnBusy() (status
+    // not busy), then readConfig() gives 0x01, which differs from 0xFF: DS2482_ERROR_CONFIG on top of the I2C error
+    std::vector<I2cModelStep> steps = NakSteps;
+    append(steps, statusRead(0x00));
+    append(steps, {{0x08, 0}, {0x18, 0}, {0x28, 0}, {0x28, 0}});
+    append(steps, statusRead(0x01));
+
+    const Run r = run(steps, Call::SetActivePullup);
+
+    REQUIRE(r.error == (DS2482_ERROR_I2C | DS2482_ERROR_CONFIG));
+    REQUIRE(r.stepsUsed == steps.size());
+    REQUIRE_FALSE(r.overrun);
+    const std::vector<std::string> writeBus{"S", "08:ADDR 30", "18:TX D2", "28:TX FF", "28:P"};
+    const std::vector<std::string> configReadBus{"S",     "08:ADDR 30", "18:TX E1", "28:TX C3",
+                                                 "28:Sr", "10:ADDR 31", "40:NACK",  "58:P"};
+    std::vector<std::string> expected = NakBus;
+    expected.insert(expected.end(), StatusReadBus.begin(), StatusReadBus.end());
+    expected.insert(expected.end(), writeBus.begin(), writeBus.end());
+    expected.insert(expected.end(), configReadBus.begin(), configReadBus.end());
+    REQUIRE(r.bus == expected);
 }
