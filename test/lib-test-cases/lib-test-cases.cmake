@@ -14,12 +14,14 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_bcu1_table_bounds.cpp
         src/test_addr_tables_bcu2.cpp
         src/test_addr_tables_mask07xx.cpp
+        src/test_ccs811.cpp
         src/test_com_objects_group_priority.cpp
         src/test_com_objects_systemb.cpp
         src/test_own_address_tables.cpp
         src/test_bootloader_commands.cpp
         src/test_datapoint_types.cpp
         src/test_digital_pin.cpp
+        src/test_ds2482.cpp
         src/test_eeprom.cpp
         src/test_user_eeprom_write_delay.cpp
         src/test_user_eeprom_systemb_setters.cpp
