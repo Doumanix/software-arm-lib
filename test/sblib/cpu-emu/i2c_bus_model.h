@@ -145,6 +145,14 @@ public:
      */
     void setMillisPerState(uint32_t ms);
 
+    /**
+     * @brief Advance the simulated time (millis()) by this many milliseconds when the model enters a stall, in the
+     *        model thread. With more than the driver's time limit the driver times out at once, in a time that
+     *        depends on the scenario only.
+     * @param ms Milliseconds per stall, 0 (default): the model does not touch the time.
+     */
+    void setMillisPerStall(uint32_t ms);
+
 private:
     enum class Phase : uint8_t
     {
@@ -172,6 +180,7 @@ private:
     uint32_t control;
     bool overrunSeen;
     uint32_t millisPerState;
+    uint32_t millisPerStall;
     std::vector<I2cModelRecord> recorded;
     std::mutex lock;
     std::atomic<bool> running;

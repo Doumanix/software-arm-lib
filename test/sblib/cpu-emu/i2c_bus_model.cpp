@@ -75,6 +75,7 @@ I2cBusModel::I2cBusModel(std::vector<I2cModelStep> steps) :
     control(0),
     overrunSeen(false),
     millisPerState(0),
+    millisPerStall(0),
     running(false),
     idle(true),
     watchEnd(false)
@@ -227,6 +228,12 @@ void I2cBusModel::setMillisPerState(const uint32_t ms)
 {
     std::lock_guard<std::mutex> guard(lock);
     millisPerState = ms;
+}
+
+void I2cBusModel::setMillisPerStall(const uint32_t ms)
+{
+    std::lock_guard<std::mutex> guard(lock);
+    millisPerStall = ms;
 }
 
 void I2cBusModel::run()
@@ -418,6 +425,11 @@ void I2cBusModel::enterStall()
 {
     phase = Phase::Stalled;
     idle.store(true);
+    if (millisPerStall > 0)
+    {
+        // The driver waits for SI and reads only the time
+        setMillis(millis() + millisPerStall);
+    }
     // No SI: the driver keeps waiting. The marker tells a later START request of the driver (retry after the time
     // limit) apart from the CONSET value it wrote before the stall.
     _LPC_I2C.CONSET = (control & ~ConSi) | ConsetModelMarker;

@@ -40,8 +40,13 @@ namespace
     constexpr uint32_t MeasurementTimeoutMs = 100;
     // Other accesses (user register): no clock stretching
     constexpr uint32_t I2cTimeoutMs = I2cMaster::DefaultTimeoutMs;
-    // Time limit of readSensor() for all attempts of a measurement
+    // Time limit of readSensor() for all attempts of a measurement. It is checked before each attempt, so an attempt
+    // that starts just before the limit still runs to its end. One attempt with the retry of the I2C master takes at
+    // most 3 * (MeasurementTimeoutMs + 1) ms (access, bus recovery, access; the recovery pulses take less than 1 ms),
+    // so readSensor() returns at the latest about ReadSensorLimitMs + 304 ms = 604 ms after its start.
     constexpr uint32_t ReadSensorLimitMs = 300;
+    // Pause after a failed attempt, so a missing sensor is not addressed without a break (as in SHT4x)
+    constexpr uint32_t RetryPauseMs = 1;
 } // namespace
 
 // Specify the constants for water vapor and barometric pressure.
@@ -136,14 +141,19 @@ uint16_t SHT2xClass::readSensor(const uint8_t command)
     if (initialized)
     {
         uint8_t result[3];
-        // loop to receive measurement result within the timeout period
-        while (i2cMaster.writeReadWithRetry(eSHT2xAddress, &command, 1, result, 3, MeasurementTimeoutMs) !=
-               I2cMasterResult::Ok)
+        // loop to receive measurement result within the timeout period, no new attempt once the limit is reached
+        while (true)
         {
-            if (elapsed(start) > ReadSensorLimitMs)
+            if (elapsed(start) >= ReadSensorLimitMs)
             {
                 return 0;
             }
+            if (i2cMaster.writeReadWithRetry(eSHT2xAddress, &command, 1, result, 3, MeasurementTimeoutMs) ==
+                I2cMasterResult::Ok)
+            {
+                break;
+            }
+            delay(RetryPauseMs);
         }
 
         // CRC check
