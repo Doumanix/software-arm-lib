@@ -15,6 +15,12 @@ cmake_minimum_required(VERSION 3.28)
 #   3. environment variable MCUXPRESSO_TOOLCHAIN_PATH (e.g. C:/nxp/MCUXpressoIDE_24.9.25/ide/tools)
 #   4. arm-none-eabi-gcc found in PATH
 #
+# The compiler version is reported at configure time (the compiler detection is
+# skipped, see *_COMPILER_FORCED). Reference compiler is Arm GNU Toolchain
+# 14.2.rel1; an older compiler (e.g. 13.2.1 of MCUXpresso 24.9) only triggers a
+# warning, it stays usable. The message may appear several times per configure
+# (the file is read again for each try_compile).
+#
 # Usage: cmake -DCMAKE_TOOLCHAIN_FILE=path/to/arm-none-eabi.cmake ...
 #
 # Note: projects linking against NXP's libcr_* libraries (e.g. via GROUP() in
@@ -28,13 +34,14 @@ endif()
 
 set(TARGET_TRIPLET "arm-none-eabi")
 
+set(_sb_toolchain_source "TOOLCHAIN_PREFIX")
 if(NOT TOOLCHAIN_PREFIX)
     if(DEFINED ENV{ARM_TOOLCHAIN_PATH} AND NOT "$ENV{ARM_TOOLCHAIN_PATH}" STREQUAL "")
         set(TOOLCHAIN_PREFIX "$ENV{ARM_TOOLCHAIN_PATH}")
-        message(STATUS "Toolchain from ARM_TOOLCHAIN_PATH: ${TOOLCHAIN_PREFIX}")
+        set(_sb_toolchain_source "ARM_TOOLCHAIN_PATH")
     elseif(DEFINED ENV{MCUXPRESSO_TOOLCHAIN_PATH} AND NOT "$ENV{MCUXPRESSO_TOOLCHAIN_PATH}" STREQUAL "")
         set(TOOLCHAIN_PREFIX "$ENV{MCUXPRESSO_TOOLCHAIN_PATH}")
-        message(STATUS "Toolchain from MCUXPRESSO_TOOLCHAIN_PATH: ${TOOLCHAIN_PREFIX}")
+        set(_sb_toolchain_source "MCUXPRESSO_TOOLCHAIN_PATH")
     else()
         find_program(_sb_arm_gcc ${TARGET_TRIPLET}-gcc${EXE_SUFFIX})
         if(NOT _sb_arm_gcc)
@@ -44,7 +51,7 @@ if(NOT TOOLCHAIN_PREFIX)
         endif()
         get_filename_component(_sb_arm_bin "${_sb_arm_gcc}" DIRECTORY)
         get_filename_component(TOOLCHAIN_PREFIX "${_sb_arm_bin}/.." REALPATH)
-        message(STATUS "Toolchain from PATH: ${TOOLCHAIN_PREFIX}")
+        set(_sb_toolchain_source "PATH")
     endif()
 endif()
 set(TOOLCHAIN_PREFIX "${TOOLCHAIN_PREFIX}" CACHE PATH "Directory of the arm-none-eabi toolchain (contains bin/)")
@@ -75,6 +82,26 @@ foreach(tool CMAKE_C_COMPILER CMAKE_CXX_COMPILER CMAKE_OBJCOPY CMAKE_OBJDUMP CMA
         message(FATAL_ERROR "${tool} does not exist: ${${tool}}")
     endif()
 endforeach()
+
+# The compiler detection is skipped (FORCED), so ask the compiler for its version
+set(_sb_gcc_version "")
+execute_process(COMMAND "${CMAKE_C_COMPILER}" -dumpfullversion
+                OUTPUT_VARIABLE _sb_gcc_version
+                RESULT_VARIABLE _sb_gcc_version_result
+                OUTPUT_STRIP_TRAILING_WHITESPACE
+                ERROR_QUIET)
+if(_sb_gcc_version_result EQUAL 0 AND _sb_gcc_version MATCHES "^[0-9]+[.][0-9]+")
+    message(STATUS "Toolchain from ${_sb_toolchain_source}: ${TOOLCHAIN_PREFIX} (GCC ${_sb_gcc_version})")
+    if(_sb_gcc_version VERSION_LESS 14.2)
+        message(WARNING "arm-none-eabi-gcc ${_sb_gcc_version} is older than the reference compiler "
+                        "Arm GNU Toolchain 14.2.rel1. Set ARM_TOOLCHAIN_PATH to its directory "
+                        "to get the reference build.")
+    endif()
+else()
+    message(STATUS "Toolchain from ${_sb_toolchain_source}: ${TOOLCHAIN_PREFIX}")
+    message(WARNING "Could not determine the version of ${CMAKE_C_COMPILER}. "
+                    "Reference compiler is Arm GNU Toolchain 14.2.rel1 (ARM_TOOLCHAIN_PATH).")
+endif()
 
 # Search headers and libraries in the target environment, programs on the host
 set(CMAKE_FIND_ROOT_PATH "${TOOLCHAIN_PREFIX}/${TARGET_TRIPLET}")
