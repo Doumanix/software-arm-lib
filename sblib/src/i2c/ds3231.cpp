@@ -708,7 +708,7 @@ bool Ds3231::EnableOscillator(const bool TF, const bool bBattery, const uint8_t 
 float Ds3231::GetTemperature()
 {
     float fRet = -999.f;
-    uint8_t data[2];
+    uint8_t data[4];
     data[0] = MSB_TEMP;
     if (i2cMaster.writeWithRetry(DS3231_I2C_ADRS, (const uint8_t*)data, 1, I2cTimeoutMs) == I2cMasterResult::Ok &&
         i2cMaster.readWithRetry(DS3231_I2C_ADRS, data, 4, I2cTimeoutMs) == I2cMasterResult::Ok)
