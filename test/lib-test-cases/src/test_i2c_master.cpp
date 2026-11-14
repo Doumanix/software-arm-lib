@@ -1,11 +1,11 @@
 /**
  * Unit tests of the I2C master driver (sblib/src/i2c_master.cpp) with the host model of the I2C controller
  *
- * The transfers use the scenarios of the LPCOpen characterization (test_i2c_scenarios.h) and must produce the same
- * bus actions (same DAT bytes, START, repeated START, STOP and acknowledge as in UM10398 Table 236/237). Added are
- * the cases the LPCOpen driver cannot handle: time limit (no state change, clock stretching), forced access to a busy
- * bus (15.10.6.3), bus recovery with clock pulses (15.10.6.4), arbitration lost without retry and invalid parameters,
- * and the error handling for sensor drivers (one recovery and one more attempt, see i2c_master.h).
+ * The transfers use the scenarios of test_i2c_scenarios.h and must produce the bus actions given there (DAT bytes,
+ * START, repeated START, STOP and acknowledge as in UM10398 Table 236/237). Further cases are the time limit (no state
+ * change, clock stretching), forced access to a busy bus (15.10.6.3), bus recovery with clock pulses (15.10.6.4),
+ * arbitration lost without retry and invalid parameters, and the error handling for sensor drivers (one recovery and
+ * one more attempt, see i2c_master.h).
  *
  * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  *
