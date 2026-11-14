@@ -3,8 +3,7 @@
  *
  * Each scenario is the sequence of status codes the controller presents (UM10398 chapter 15, Table 236 master
  * transmitter, Table 237 master receiver, Table 242 miscellaneous states) and the bus actions a driver has to take,
- * in the notation of I2cBusModel::busActions(). The tests of the LPCOpen driver (test_i2c_lpcopen.cpp) and of the
- * new master driver use the same tables.
+ * in the notation of I2cBusModel::busActions(). The tests of the master driver (test_i2c_master.cpp) use these tables.
  *
  * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  *
