@@ -55,10 +55,15 @@ std::vector<unsigned int> state(const F& f)
     return result;
 }
 
-/** Hands a group telegram to the com objects like BcuDefault does; @p apci without data bits */
-void receive(const F& f, const uint16_t groupAddress, const uint16_t apci, const uint8_t shortValue = 0)
+/**
+ * Hands a group telegram to the com objects like BcuDefault does; @p apci without data bits.
+ * @p apduLength 1 sends a value of up to 6 bits, 2 one data byte, 3 both data bytes.
+ */
+void receive(const F& f, const uint16_t groupAddress, const uint16_t apci, const uint8_t shortValue = 0,
+             const uint8_t apduLength = 3)
 {
     Data telegram = groupTelegram(groupAddress, apci, 0x12, 0x34, shortValue);
+    telegram[5] = static_cast<uint8_t>(0xE0 | apduLength);
     f.bcu->comObjects->processGroupTelegram(groupAddress, apci, telegram.data());
 }
 }
@@ -71,12 +76,12 @@ TEST_CASE("MASK0701 receiving of group telegrams", "[poc][comobjects]")
     ComObjects* com = f.bcu->comObjects;
     const auto before = state(f);
 
-    SECTION("a group write updates every associated object with its own size")
+    SECTION("a group write updates only the associated objects whose size matches the value")
     {
         receive(f, F::GROUP_ADDRESS_1, APCI_GROUP_VALUE_WRITE_PDU);
-        REQUIRE(com->objectRead(1) == 0x12);   // 1 byte object takes the first data byte
+        REQUIRE(com->objectRead(1) == 0);      // 1 byte object, the 2 byte value is rejected
         REQUIRE(com->objectRead(3) == 0x1234); // 2 byte object
-        REQUIRE(flags(f, 1) == COMFLAG_UPDATE);
+        REQUIRE(flags(f, 1) == 0);
         REQUIRE(flags(f, 3) == COMFLAG_UPDATE);
         REQUIRE(com->objectRead(2) == 0);
         REQUIRE(flags(f, 2) == 0);
@@ -94,7 +99,7 @@ TEST_CASE("MASK0701 receiving of group telegrams", "[poc][comobjects]")
     SECTION("a 1 bit object takes the value from the APCI byte")
     {
         f.memoryWrite(F::ASSOC_TABLE + 3, {2, 0}); // second association: group address 2 -> object 0 (1 bit)
-        receive(f, F::GROUP_ADDRESS_2, APCI_GROUP_VALUE_WRITE_PDU, 0x01);
+        receive(f, F::GROUP_ADDRESS_2, APCI_GROUP_VALUE_WRITE_PDU, 0x01, 1);
         REQUIRE(com->objectRead(0) == 1);
         REQUIRE(flags(f, 0) == COMFLAG_UPDATE);
     }
@@ -156,10 +161,10 @@ TEST_CASE("MASK0701 receiving of group telegrams", "[poc][comobjects]")
     SECTION("the association table is scanned to its end, also behind a match")
     {
         // group address 1 is associated with objects 1 (entry 1) and 3 (entry 3), see the section above;
-        // here the order is reversed, both objects are still updated
+        // here the order is reversed, the 1 byte value still reaches object 1 behind object 3
         f.memoryWrite(F::ASSOC_TABLE + 1, {1, 3, 2, 2, 1, 1});
-        receive(f, F::GROUP_ADDRESS_1, APCI_GROUP_VALUE_WRITE_PDU);
+        receive(f, F::GROUP_ADDRESS_1, APCI_GROUP_VALUE_WRITE_PDU, 0, 2);
         REQUIRE(com->objectRead(1) == 0x12);
-        REQUIRE(com->objectRead(3) == 0x1234);
+        REQUIRE(com->objectRead(3) == 0); // 2 byte object, the 1 byte value is rejected
     }
 }

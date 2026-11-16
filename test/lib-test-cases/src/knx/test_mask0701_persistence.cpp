@@ -86,7 +86,7 @@ TEST_CASE("MASK0701 load state machine", "[poc][loadstate]")
         REQUIRE(loadState[OT_ADDR_TABLE] == LS_ERROR);
     }
 
-    SECTION("memory write sets modified, property write of a load control does not")
+    SECTION("memory write and property write of a load control set modified")
     {
         f.bcu->userEeprom->modified(false);
         f.loadControlMem(OT_ADDR_TABLE, LC_LOAD_COMPLETED);
@@ -95,7 +95,7 @@ TEST_CASE("MASK0701 load state machine", "[poc][loadstate]")
         f.bcu->userEeprom->modified(false);
         f.propertyWrite(OT_ASSOC_TABLE, PID_LOAD_STATE_CONTROL, loadControlIo(LC_LOAD_COMPLETED));
         REQUIRE(loadState[OT_ASSOC_TABLE] == LS_LOADED);
-        REQUIRE_FALSE(f.bcu->userEeprom->isModified());
+        REQUIRE(f.bcu->userEeprom->isModified()); // the load state is written through the Memory API
     }
 }
 
@@ -136,13 +136,13 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
         REQUIRE(f.memoryRead(F::ADDR_TABLE, 1).data == Data {0});
     }
 
-    SECTION("a load state written over a property is lost, unless something else marks the mirror as modified")
+    SECTION("a load state written over a property survives a restart")
     {
         flush(f);
         f.propertyWrite(OT_ADDR_TABLE, PID_LOAD_STATE_CONTROL, loadControlIo(LC_LOAD_COMPLETED));
         flush(f);
         f.restart();
-        REQUIRE(f.bcu->userEeprom->loadState()[OT_ADDR_TABLE] == LS_UNLOADED);
+        REQUIRE(f.bcu->userEeprom->loadState()[OT_ADDR_TABLE] == LS_LOADED);
     }
 
     SECTION("begin() changes the mirror without marking it as modified")
@@ -194,6 +194,7 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
         flush(f);
         const int erases = iap_calls[I_ERASE];
         f.memoryWrite(F::USER_EEPROM_FIRST + 0x20, {0x01});
+        setMillis(millis() + 51); // behind the write delay of 50ms
 
         f.bcu->state = TLayer4::OPEN_IDLE;
         f.bcu->loop();
@@ -207,27 +208,27 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
     }
 }
 
-TEST_CASE("UserEeprom::writeDelayElapsed() is always true for a modified mirror", "[poc][userEeprom]")
+TEST_CASE("UserEeprom::writeDelayElapsed() waits for the write delay of a modified mirror", "[poc][userEeprom]")
 {
     F f;
     UserEeprom* eeprom = f.bcu->userEeprom;
     setMillis(1000);
 
-    SECTION("modified: elapsed right away, the 50ms delay never applies (|= instead of &=)")
+    SECTION("modified: elapsed after the 50ms delay")
     {
         eeprom->modified(true);
         REQUIRE(eeprom->writeUserEepromTime == 1050);
-        REQUIRE(eeprom->writeDelayElapsed());
+        REQUIRE_FALSE(eeprom->writeDelayElapsed());
         setMillis(1049);
-        REQUIRE(eeprom->writeDelayElapsed());
+        REQUIRE_FALSE(eeprom->writeDelayElapsed());
         setMillis(1051);
         REQUIRE(eeprom->writeDelayElapsed());
     }
 
-    SECTION("not modified: elapsed as soon as millis() is positive")
+    SECTION("not modified: never elapsed")
     {
         eeprom->modified(false);
-        REQUIRE(eeprom->writeDelayElapsed());
+        REQUIRE_FALSE(eeprom->writeDelayElapsed());
         setMillis(0);
         REQUIRE_FALSE(eeprom->writeDelayElapsed());
     }

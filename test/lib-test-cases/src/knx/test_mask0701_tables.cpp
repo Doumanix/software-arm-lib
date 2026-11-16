@@ -43,14 +43,14 @@ TEST_CASE("MASK0701 tables after a download", "[poc][tables]")
         REQUIRE(tables->indexOfAddr(0x0108) == -1); // GROUP_ADDRESS_1 in little endian
     }
 
-    SECTION("indexOfAddr() scans one entry too many, the count includes the physical address")
+    SECTION("indexOfAddr() stops at the last group address, the count includes the physical address")
     {
-        REQUIRE(tables->indexOfAddr(F::PHANTOM_GROUP_ADDRESS) == 3);
+        REQUIRE(tables->indexOfAddr(F::PHANTOM_GROUP_ADDRESS) == -1);
     }
 
-    SECTION("addrCount() of BCU2 reads a little endian word over count and physical address")
+    SECTION("addrCount() of BCU2 reads the count byte only")
     {
-        REQUIRE(tables->addrCount() == makeWord(HIGH_BYTE(F::OWN_ADDRESS), 3));
+        REQUIRE(tables->addrCount() == 3);
     }
 
     SECTION("firstObjectAddr() uses the association table")
@@ -106,19 +106,19 @@ TEST_CASE("MASK0701 tables after a download", "[poc][tables]")
     }
 }
 
-TEST_CASE("MASK0701 load states inside the table area (issue #112)", "[poc][tables]")
+TEST_CASE("MASK0701 load states below the table area (issue #112)", "[poc][tables]")
 {
     F f;
 
-    SECTION("system bytes are in the middle of the area ETS uses for tables")
+    SECTION("system bytes are at 0x3f70-0x3fd5, below the area ETS uses for tables")
     {
-        REQUIRE(F::LOAD_STATE == 0x4270);
-        REQUIRE(F::COMMS_TAB_ADDR == 0x427C);
+        REQUIRE(F::LOAD_STATE == 0x3F70);
+        REQUIRE(F::COMMS_TAB_ADDR == 0x3F7C);
         REQUIRE(reinterpret_cast<uint8_t*>(f.bcu->userEeprom->loadState()) ==
                 &f.bcu->userEeprom->userEepromData[F::LOAD_STATE - F::USER_EEPROM_FIRST]);
     }
 
-    SECTION("a table with 240 group addresses and its association table overwrite load states and pointers")
+    SECTION("a table with 240 group addresses and its association table keep load states and pointers")
     {
         f.downloadTables();
 
@@ -126,9 +126,9 @@ TEST_CASE("MASK0701 load states inside the table area (issue #112)", "[poc][tabl
         const Data table(1 + 2 * 240, 0xA5);
         f.memoryWriteChunked(0x41E3, table);
 
-        REQUIRE(f.bcu->userEeprom->loadState()[OT_ADDR_TABLE] == 0xA5);
-        REQUIRE(f.bcu->userEeprom->addrTabAddr() == 0xA5A5);
-        REQUIRE(f.bcu->addrTables->addrTable() == nullptr);
-        REQUIRE_FALSE(f.bcu->applicationRunning());
+        REQUIRE(f.bcu->userEeprom->loadState()[OT_ADDR_TABLE] == LS_LOADED);
+        REQUIRE(f.bcu->userEeprom->addrTabAddr() == F::ADDR_TABLE);
+        REQUIRE(f.bcu->addrTables->addrTable() != nullptr);
+        REQUIRE(f.bcu->applicationRunning());
     }
 }

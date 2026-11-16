@@ -114,13 +114,13 @@ TEST_CASE("MASK0701 sending of group telegrams", "[poc][comobjects]")
         REQUIRE(flags(f, 1) == COMFLAG_ERROR);
     }
 
-    SECTION("the sent value also updates other objects with the same group address, with their own size")
+    SECTION("the sent value does not update other objects with the same group address and another size")
     {
         com->objectWrite(1, 0x42); // 1 byte; object 3 on the same group address has 2 bytes
         REQUIRE(com->sendNextGroupTelegram());
         finishSending(f);
-        REQUIRE((flags(f, 3) & COMFLAG_UPDATE) == COMFLAG_UPDATE);
-        REQUIRE(com->objectRead(3) == 0x4200); // the size of the receiving object counts
+        REQUIRE((flags(f, 3) & COMFLAG_UPDATE) == 0);
+        REQUIRE(com->objectRead(3) == 0); // a value of another size is rejected
     }
 
     SECTION("requestObjectRead sends a group read")

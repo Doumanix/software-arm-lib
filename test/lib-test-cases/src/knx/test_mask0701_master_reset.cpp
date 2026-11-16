@@ -65,7 +65,7 @@ TEST_CASE("MASK0701 master reset", "[poc][masterreset]")
         REQUIRE(f.bcu->restartType == RestartType::Master);
     }
 
-    SECTION("all erasing codes are answered as unsupported, but the device restarts anyway")
+    SECTION("all erasing codes are answered as unsupported, the device does not restart")
     {
         for (uint8_t eraseCode = T_MASTERRESET_FACTORY_RESET; eraseCode <= T_MASTERRESET_FACTORY_WO_IA; eraseCode++)
         {
@@ -73,7 +73,7 @@ TEST_CASE("MASK0701 master reset", "[poc][masterreset]")
             const auto response = masterReset(f, eraseCode, 1); // channel 1 keeps us away from the magic word
             REQUIRE(response.errorCode == T_RESTART_UNSUPPORTED_ERASE_CODE);
             REQUIRE(response.seconds == 0);
-            REQUIRE(f.bcu->restartType == RestartType::Master);
+            REQUIRE(f.bcu->restartType == RestartType::None); // no restart after a negative confirmation
         }
     }
 

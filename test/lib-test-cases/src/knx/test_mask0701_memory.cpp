@@ -99,11 +99,14 @@ TEST_CASE("MASK0701 memory lengths", "[poc][memory]")
         REQUIRE_FALSE(f.bcu->processApciMemoryOperation(0xFFFFFFFF, buffer, 2, true));
     }
 
-    SECTION("the response repeats 15 bytes, the longest count of a telegram")
+#if SBLIB_MAX_APDU_LENGTH <= SBLIB_STANDARD_APDU_MAX_LENGTH
+    // with extended frames the response carries the 15 bytes in an extended frame, see test_prot_memory_lf.cpp
+    SECTION("a number above 12 is answered with number 0")
     {
         const auto result = f.memoryRead(Mask0701Fixture::USER_EEPROM_FIRST, 15);
-        REQUIRE(result.count == 15);
+        REQUIRE(result.count == 0);
     }
+#endif
 }
 
 TEST_CASE("MASK0701 memory operations over range boundaries", "[poc][memory]")
@@ -193,9 +196,9 @@ TEST_CASE("MASK0701 memory write with auto response", "[poc][memory]")
         REQUIRE(f.memoryWrite(Mask0701Fixture::USER_EEPROM_FIRST + 0x20, PATTERN));
     }
 
-    SECTION("failed write stays without response")
+    SECTION("failed write is answered with number 0")
     {
-        REQUIRE_FALSE(f.memoryWrite(0x2000, PATTERN));
+        REQUIRE(f.memoryWrite(0x2000, PATTERN));
     }
 }
 
@@ -229,10 +232,10 @@ TEST_CASE("MASK0701 load control and load state addresses", "[poc][memory]")
         REQUIRE(f.bcu->userEeprom->loadState()[0] == LS_UNLOADED);
     }
 
-    SECTION("load control of an unknown object is refused")
+    SECTION("load control of an unknown object is refused, the failed write is answered with number 0")
     {
         f.bcu->userRam->deviceControl() = DEVCTRL_MEM_AUTO_RESPONSE;
-        REQUIRE(f.loadControlMem(INTERFACE_OBJECT_COUNT, LC_START_LOADING) == false);
+        REQUIRE(f.loadControlMem(INTERFACE_OBJECT_COUNT, LC_START_LOADING) == true);
         REQUIRE(f.loadControlMem(OT_ADDR_TABLE, LC_START_LOADING) == true);
     }
 }
