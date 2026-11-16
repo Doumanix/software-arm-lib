@@ -121,6 +121,7 @@ Mask0701Fixture::ReadResult Mask0701Fixture::propertyRead(const uint8_t objectId
     REQUIRE(bcu->processApci(APCI_PROPERTY_VALUE_READ_PDU, telegram, 12, sendBuffer));
 
     const uint8_t responseCount = sendBuffer[10] >> 4;
+    REQUIRE((sendBuffer[5] & 0x0f) >= 5); // without a response the length would wrap around
     const uint8_t dataLength = (sendBuffer[5] & 0x0f) - 5;
     return {responseCount, std::vector<uint8_t>(&sendBuffer[12], &sendBuffer[12 + dataLength])};
 }
@@ -136,6 +137,7 @@ Mask0701Fixture::ReadResult Mask0701Fixture::propertyWrite(const uint8_t objectI
     telegram[9] = propertyId;
     telegram[10] = static_cast<uint8_t>(count << 4);
     telegram[11] = start;
+    REQUIRE(data.size() <= BUFFER_SIZE - 12);
     std::copy(data.begin(), data.end(), &telegram[12]);
 
     // propertyValueWriteTelegram() takes the data out of the bus receive buffer
@@ -146,6 +148,7 @@ Mask0701Fixture::ReadResult Mask0701Fixture::propertyWrite(const uint8_t objectI
     bcu->bus->telegramLen = 0;
 
     const uint8_t responseCount = sendBuffer[10] >> 4;
+    REQUIRE((sendBuffer[5] & 0x0f) >= 5); // without a response the length would wrap around
     const uint8_t dataLength = (sendBuffer[5] & 0x0f) - 5;
     return {responseCount, std::vector<uint8_t>(&sendBuffer[12], &sendBuffer[12 + dataLength])};
 }
