@@ -115,7 +115,7 @@ TEST_CASE("MASK0701 load states inside the table area (issue #112)", "[poc][tabl
         REQUIRE(F::LOAD_STATE == 0x4270);
         REQUIRE(F::COMMS_TAB_ADDR == 0x427C);
         REQUIRE(reinterpret_cast<uint8_t*>(f.bcu->userEeprom->loadState()) ==
-                &f.bcu->userEeprom->userEepromData[0x370]);
+                &f.bcu->userEeprom->userEepromData[F::LOAD_STATE - F::USER_EEPROM_FIRST]);
     }
 
     SECTION("a table with 240 group addresses and its association table overwrite load states and pointers")

@@ -27,15 +27,15 @@ struct PropertyCase
 
 const std::vector<PropertyCase> propertyCases = {
     // PDT_UNSIGNED_INT is reversed, memory is little endian and the telegram big endian
-    {OT_DEVICE, PID_SERVICE_CONTROL, F::USER_EEPROM_FIRST + 0x386, {0x34, 0x12}, {0x12, 0x34}},
+    {OT_DEVICE, PID_SERVICE_CONTROL, F::FIELDS_BASE + 0x386, {0x34, 0x12}, {0x12, 0x34}},
     {OT_ADDR_TABLE, PID_TABLE_REFERENCE, F::ADDR_TAB_ADDR, {0x00, 0x40}, {0x40, 0x00}},
     {OT_ASSOC_TABLE, PID_TABLE_REFERENCE, F::ASSOC_TAB_ADDR, {0x10, 0x40}, {0x40, 0x10}},
     {OT_APPLICATION, PID_TABLE_REFERENCE, F::COMMS_TAB_ADDR, {0x20, 0x40}, {0x40, 0x20}},
     // PDT_GENERIC_xx is copied byte by byte
-    {OT_DEVICE, PID_HARDWARE_TYPE, F::USER_EEPROM_FIRST + 0x390, {1, 2, 3, 4, 5, 6}, {1, 2, 3, 4, 5, 6}},
-    {OT_ADDR_TABLE, PID_MCB_TABLE, F::USER_EEPROM_FIRST + 0x3A4, {1, 2, 3, 4, 5, 6, 7, 8}, {1, 2, 3, 4, 5, 6, 7, 8}},
-    {OT_ASSOC_TABLE, PID_MCB_TABLE, F::USER_EEPROM_FIRST + 0x3AC, {1, 2, 3, 4, 5, 6, 7, 8}, {1, 2, 3, 4, 5, 6, 7, 8}},
-    {OT_APPLICATION, PID_MCB_TABLE, F::USER_EEPROM_FIRST + 0x3B4, {1, 2, 3, 4, 5, 6, 7, 8}, {1, 2, 3, 4, 5, 6, 7, 8}},
+    {OT_DEVICE, PID_HARDWARE_TYPE, F::FIELDS_BASE + 0x390, {1, 2, 3, 4, 5, 6}, {1, 2, 3, 4, 5, 6}},
+    {OT_ADDR_TABLE, PID_MCB_TABLE, F::FIELDS_BASE + 0x3A4, {1, 2, 3, 4, 5, 6, 7, 8}, {1, 2, 3, 4, 5, 6, 7, 8}},
+    {OT_ASSOC_TABLE, PID_MCB_TABLE, F::FIELDS_BASE + 0x3AC, {1, 2, 3, 4, 5, 6, 7, 8}, {1, 2, 3, 4, 5, 6, 7, 8}},
+    {OT_APPLICATION, PID_MCB_TABLE, F::FIELDS_BASE + 0x3B4, {1, 2, 3, 4, 5, 6, 7, 8}, {1, 2, 3, 4, 5, 6, 7, 8}},
 };
 
 Data reversed(Data data)
