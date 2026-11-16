@@ -28,6 +28,8 @@ ResetResponse masterReset(const F& f, const uint8_t eraseCode, const uint8_t cha
 {
     uint8_t telegram[16] = {};
     uint8_t sendBuffer[16] = {};
+    initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD); // a control byte of 0 is an extended frame
+    initLpdu(sendBuffer, PRIORITY_LOW, false, FRAME_STANDARD);
     telegram[8] = eraseCode;
     telegram[9] = channel;
     REQUIRE(f.bcu->processApci(APCI_MASTER_RESET_PDU, telegram, 10, sendBuffer));

@@ -20,6 +20,16 @@ constexpr size_t BUFFER_SIZE = 32;
 constexpr uint8_t MEM_LOAD_CONTROL_LENGTH = DMP_LOADSTATE_MACHINE_WRITE_RCO_MEM_LENGTH;
 constexpr uint32_t LOAD_CONTROL_ADDRESS = 0x104;
 constexpr uint8_t COM_CONFIG = COMCONF_COMM | COMCONF_READ | COMCONF_WRITE | COMCONF_TRANS | COMCONF_UPDATE;
+
+/**
+ * Marks the received telegram and the send buffer as standard frames, like TLayer4 does before processApci().
+ * With SBLIB_MAX_APDU_LENGTH > 15 a control byte of 0 is an extended frame with the TPCI one octet later.
+ */
+void initStandardFrames(uint8_t* telegram, uint8_t* sendBuffer)
+{
+    initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD);
+    initLpdu(sendBuffer, PRIORITY_LOW, false, FRAME_STANDARD);
+}
 }
 
 Mask0701Fixture::Mask0701Fixture(std::vector<Range> ranges) :
@@ -70,6 +80,7 @@ bool Mask0701Fixture::memoryWrite(const uint32_t address, const std::vector<uint
 {
     uint8_t telegram[BUFFER_SIZE] = {};
     uint8_t sendBuffer[BUFFER_SIZE] = {};
+    initStandardFrames(telegram, sendBuffer);
 
     REQUIRE(data.size() <= 15);
     telegram[7] = static_cast<uint8_t>(data.size());
@@ -96,6 +107,7 @@ Mask0701Fixture::ReadResult Mask0701Fixture::memoryRead(const uint32_t address, 
 {
     uint8_t telegram[BUFFER_SIZE] = {};
     uint8_t sendBuffer[BUFFER_SIZE] = {};
+    initStandardFrames(telegram, sendBuffer);
 
     telegram[7] = count;
     telegram[8] = HIGH_BYTE(address);
@@ -112,6 +124,7 @@ Mask0701Fixture::ReadResult Mask0701Fixture::propertyRead(const uint8_t objectId
 {
     uint8_t telegram[BUFFER_SIZE] = {};
     uint8_t sendBuffer[BUFFER_SIZE] = {};
+    initStandardFrames(telegram, sendBuffer);
 
     telegram[8] = objectIdx;
     telegram[9] = propertyId;
@@ -132,6 +145,7 @@ Mask0701Fixture::ReadResult Mask0701Fixture::propertyWrite(const uint8_t objectI
 {
     uint8_t telegram[BUFFER_SIZE] = {};
     uint8_t sendBuffer[BUFFER_SIZE] = {};
+    initStandardFrames(telegram, sendBuffer);
 
     telegram[8] = objectIdx;
     telegram[9] = propertyId;
@@ -241,5 +255,5 @@ uint8_t Mask0701Fixture::mirrorByte(const uint32_t address) const
 
 uint8_t Mask0701Fixture::flashByte(const uint32_t address)
 {
-    return FLASH[0xF000 + address - USER_EEPROM_FIRST];
+    return FLASH[FLASH_SIZE - FLASH_SECTOR_SIZE + address - USER_EEPROM_FIRST]; // the user EEPROM is in the last sector
 }
