@@ -76,7 +76,8 @@ bool Mask0701Fixture::memoryWrite(const uint32_t address, const std::vector<uint
     telegram[8] = HIGH_BYTE(address);
     telegram[9] = lowByte(address);
     std::copy(data.begin(), data.end(), &telegram[10]);
-    return bcu->processApci(APCI_MEMORY_WRITE_PDU, telegram, static_cast<uint8_t>(10 + data.size()), sendBuffer);
+    // the telegram length includes the checksum, like the one of a received telegram
+    return bcu->processApci(APCI_MEMORY_WRITE_PDU, telegram, static_cast<uint8_t>(10 + data.size() + 1), sendBuffer);
 }
 
 void Mask0701Fixture::memoryWriteChunked(const uint32_t address, const std::vector<uint8_t>& data)
@@ -138,7 +139,8 @@ Mask0701Fixture::ReadResult Mask0701Fixture::propertyWrite(const uint8_t objectI
     std::copy(data.begin(), data.end(), &telegram[12]);
 
     // propertyValueWriteTelegram() takes the data out of the bus receive buffer
-    std::memcpy(const_cast<uint8_t*>(bcu->bus->telegram), telegram, sizeof(telegram));
+    // the receive buffer has TelegramBufferSize bytes only
+    std::memcpy(const_cast<uint8_t*>(bcu->bus->telegram), telegram, TelegramBufferSize);
     bcu->bus->telegramLen = static_cast<uint8_t>(13 + data.size());
     REQUIRE(bcu->processApci(APCI_PROPERTY_VALUE_WRITE_PDU, telegram, bcu->bus->telegramLen, sendBuffer));
     bcu->bus->telegramLen = 0;
