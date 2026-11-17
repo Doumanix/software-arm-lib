@@ -123,6 +123,20 @@ TEST_CASE("MASK0701 sending of group telegrams", "[poc][comobjects]")
         REQUIRE(com->objectRead(3) == 0); // a value of another size is rejected
     }
 
+    SECTION("the sent value updates another object of the same size with the same group address")
+    {
+        // group address 1 -> objects 2 (entry 1) and 3 (entry 3), both 2 bytes
+        f.memoryWrite(F::ASSOC_TABLE + 1, {1, 2, 2, 2, 1, 3});
+        com->objectWrite(2, 0x1234);
+        REQUIRE(com->sendNextGroupTelegram());
+        REQUIRE(destination(sending(f)) == F::GROUP_ADDRESS_1);
+        REQUIRE(com->objectRead(3) == 0x1234);
+        REQUIRE(flags(f, 3) == COMFLAG_UPDATE);
+        REQUIRE(com->objectRead(2) == 0x1234);
+        REQUIRE((flags(f, 2) & COMFLAG_UPDATE) == 0); // the sending object is not updated by its own value
+        finishSending(f);
+    }
+
     SECTION("requestObjectRead sends a group read")
     {
         com->requestObjectRead(2);
