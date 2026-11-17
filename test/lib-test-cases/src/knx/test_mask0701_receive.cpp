@@ -167,4 +167,17 @@ TEST_CASE("MASK0701 receiving of group telegrams", "[poc][comobjects]")
         REQUIRE(com->objectRead(1) == 0x12);
         REQUIRE(com->objectRead(3) == 0); // 2 byte object, the 1 byte value is rejected
     }
+
+    SECTION("the association table is scanned to its end, also behind a successful update")
+    {
+        // group address 1 -> objects 2 (entry 1) and 3 (entry 3), both 2 bytes; the first entry takes the value
+        f.memoryWrite(F::ASSOC_TABLE + 1, {1, 2, 2, 2, 1, 3});
+        receive(f, F::GROUP_ADDRESS_1, APCI_GROUP_VALUE_WRITE_PDU);
+        REQUIRE(com->objectRead(2) == 0x1234);
+        REQUIRE(com->objectRead(3) == 0x1234);
+        REQUIRE(flags(f, 2) == COMFLAG_UPDATE);
+        REQUIRE(flags(f, 3) == COMFLAG_UPDATE);
+        REQUIRE(com->objectRead(1) == 0);
+        REQUIRE(flags(f, 1) == 0);
+    }
 }
