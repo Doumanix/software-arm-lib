@@ -31,8 +31,6 @@ public:
     [[nodiscard]] virtual uint32_t orderInfoSize() const { return 10; };
 
     [[nodiscard]] virtual uint8_t appType() const { return field8(appTypeOffset); }
-    [[nodiscard]] virtual uint8_t* loadState() const { return &directAccess_8(fieldOffset(loadStateOffset)); }
-
     /**
      * @brief Load state of an interface object.
      * @param objectIdx  The index of the interface object.

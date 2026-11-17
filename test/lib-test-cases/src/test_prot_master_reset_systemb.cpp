@@ -67,7 +67,7 @@ public:
         snapshot.modified = eeprom->isModified();
         for (uint32_t i = 0; i < 5; i++)
         {
-            snapshot.loadState[i] = eeprom->loadState()[i + 1];
+            snapshot.loadState[i] = eeprom->loadState(i + 1);
             snapshot.errorCode[i] = eeprom->errorCode(i);
             snapshot.tableAddr[i] = eeprom->tableAddr(i);
             snapshot.mcbSize[i] = eeprom->mcbSize(i);

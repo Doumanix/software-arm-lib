@@ -320,7 +320,7 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
 LoadState PropertiesSYSTEMB::handleLoadStateMachine(const int objectIdx, const uint8_t* data, const int len)
 {
     LoadState currentState = LS_ERROR;
-    const uint8_t storedState = bcu->userEeprom->loadState()[objectIdx];
+    const uint8_t storedState = bcu->userEeprom->loadState(objectIdx);
     if (storedState <= LS_ERROR)
     {
         currentState = LoadState(storedState);
