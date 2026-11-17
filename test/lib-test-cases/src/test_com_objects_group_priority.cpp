@@ -135,7 +135,7 @@ namespace
     void setupBcu2(TestBcu2& bcu)
     {
         const uint16_t tableAddress = bcu.userEeprom->startAddr() + 0x40;
-        bcu.userEeprom->commsTabAddr() = tableAddress;
+        bcu.userEeprom->setCommsTabAddr(tableAddress);
         uint8_t* table = bcu.userMemoryPtr(tableAddress);
         const uint16_t flagsAddress = bcu.userRam->startAddr() + 0x10;
         const uint16_t valueAddress = bcu.userRam->startAddr() + 0x20;
@@ -160,7 +160,7 @@ namespace
         putWord(bcu.userMemoryPtr(assocTableAddress), 0);
 
         const uint16_t tableAddress = bcu.userEeprom->startAddr() + 0x400;
-        bcu.userEeprom->commsTabAddr() = tableAddress;
+        bcu.userEeprom->setCommsTabAddr(tableAddress);
         uint8_t* table = bcu.userMemoryPtr(tableAddress);
         table[0] = 0;
         table[1] = CaseCount;

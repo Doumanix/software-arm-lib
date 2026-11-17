@@ -95,7 +95,7 @@ namespace
             IAP_Init_Flash(0xff);
             bcu.userEeprom->addrTabAddr() = AddrTableAddress;
             bcu.userEeprom->assocTabAddr() = AssocTableAddress;
-            bcu.userEeprom->commsTabAddr() = ObjectTableAddress;
+            bcu.userEeprom->setCommsTabAddr(ObjectTableAddress);
 
             putWord(memory(AddrTableAddress), ObjectCount);
             putWord(memory(AssocTableAddress), ObjectCount);

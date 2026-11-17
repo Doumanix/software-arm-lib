@@ -59,6 +59,14 @@ namespace
         return eeprom()->startAddr() + static_cast<uint32_t>(offset);
     }
 
+    // puts a 16 bit value low byte first at the address, for the getters that return a value
+    void putWordAt(const uint32_t address, const uint16_t value)
+    {
+        uint8_t* bytes = &eeprom()->userEepromData[address - eeprom()->startAddr()];
+        bytes[0] = static_cast<uint8_t>(value & 0xff);
+        bytes[1] = static_cast<uint8_t>(value >> 8);
+    }
+
     void setFields(const uint32_t set)
     {
         UserEepromBCU2* e = eeprom();
@@ -137,10 +145,14 @@ namespace
     {
         UserEepromBCU2* e = eeprom();
         CHECK(addressOf(e->loadState()) == fieldsBase);
-        CHECK(addressOf(&e->commsTabAddr()) == fieldsBase + 0x0C);
-        CHECK(addressOf(&e->commsSeg0Addr()) == fieldsBase + 0x0E);
-        CHECK(addressOf(&e->commsSeg1Addr()) == fieldsBase + 0x10);
-        CHECK(addressOf(&e->eibObjAddr()) == fieldsBase + 0x12);
+        putWordAt(fieldsBase + 0x0C, 0x5A0C);
+        putWordAt(fieldsBase + 0x0E, 0x5A0E);
+        putWordAt(fieldsBase + 0x10, 0x5A10);
+        putWordAt(fieldsBase + 0x12, 0x5A12);
+        CHECK(e->commsTabAddr() == 0x5A0C);
+        CHECK(e->commsSeg0Addr() == 0x5A0E);
+        CHECK(e->commsSeg1Addr() == 0x5A10);
+        CHECK(e->eibObjAddr() == 0x5A12);
         CHECK(addressOf(&e->eibObjCount()) == fieldsBase + 0x14);
         CHECK(addressOf(&e->padding1()) == fieldsBase + 0x15);
         CHECK(addressOf(&e->serviceControl()) == fieldsBase + 0x16);

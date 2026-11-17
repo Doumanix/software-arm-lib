@@ -8,7 +8,7 @@
  * published by the Free Software Foundation.
  */
 
-#include <catch.hpp> // If possible, include catch.hpp as last header
+#include <protocol.h>
 
 #include <cstdint>
 #include <sblib/eib/addr_tablesBCU2.h>
@@ -17,18 +17,27 @@
 
 namespace
 {
-    // Backing beyond the counted table makes a read past it observable without UB
-    class TestAddrTablesBCU2 final : public AddrTablesBCU2
+    /**
+     * BCU2 table format in the user EEPROM of a MASK0701, AddrTablesBCU2 reads it through the Memory API.
+     * The EEPROM behind the counted table makes a read past it observable.
+     */
+    struct TestAddrTablesBCU2
     {
-    public:
-        TestAddrTablesBCU2() : AddrTablesBCU2(nullptr), bytes(2 + 2 * 255 + 2, 0) {}
+        static constexpr uint16_t TableAddress = 0x4000;
 
-        uint8_t* addrTable() override
+        MASK0701 bcu;
+        uint8_t* bytes;
+
+        TestAddrTablesBCU2()
         {
-            return bytes.data();
+            IAP_Init_Flash(0xff);
+            bcu.userEeprom->addrTabAddr() = TableAddress;
+            bytes = &bcu.userEeprom->userEepromData[TableAddress - bcu.userEeprom->startAddr()];
         }
 
-        std::vector<uint8_t> bytes;
+        int indexOfAddr(const int addr) { return bcu.addrTables->indexOfAddr(addr); }
+
+        uint16_t addrCount() { return bcu.addrTables->addrCount(); }
     };
 
     class TestAddrTablesSYSTEMB final : public AddrTablesSYSTEMB
@@ -64,8 +73,8 @@ TEST_CASE("BCU2 address table count includes the individual address", "[addr_tab
     SECTION("count one holds only the individual address")
     {
         table.bytes[0] = 1;
-        putAddress(table.bytes.data() + 1, 0, 0x1165);
-        putAddress(table.bytes.data() + 3, 0, 0x1401);
+        putAddress(table.bytes + 1, 0, 0x1165);
+        putAddress(table.bytes + 3, 0, 0x1401);
         CHECK(table.indexOfAddr(0x1165) == -1);
         CHECK(table.indexOfAddr(0x1401) == -1);
     }
@@ -73,9 +82,9 @@ TEST_CASE("BCU2 address table count includes the individual address", "[addr_tab
     SECTION("entry behind the counted table is not found")
     {
         table.bytes[0] = 2;
-        putAddress(table.bytes.data() + 1, 0, 0x1165);
-        putAddress(table.bytes.data() + 3, 0, 0x0064);
-        putAddress(table.bytes.data() + 5, 0, 0x1401);
+        putAddress(table.bytes + 1, 0, 0x1165);
+        putAddress(table.bytes + 3, 0, 0x0064);
+        putAddress(table.bytes + 5, 0, 0x1401);
         CHECK(table.indexOfAddr(0x0064) == 1);
         CHECK(table.indexOfAddr(0x1401) == -1);
     }
@@ -84,14 +93,28 @@ TEST_CASE("BCU2 address table count includes the individual address", "[addr_tab
     {
         constexpr int n = 255;
         table.bytes[0] = n;
-        putAddress(table.bytes.data() + 1, 0, 0x1165);
+        putAddress(table.bytes + 1, 0, 0x1165);
         for (int i = 1; i < n; ++i)
         {
-            putAddress(table.bytes.data() + 1, i, 0x2000 + i);
+            putAddress(table.bytes + 1, i, 0x2000 + i);
         }
-        putAddress(table.bytes.data() + 1, n, 0xa55a);
+        putAddress(table.bytes + 1, n, 0xa55a);
         CHECK(table.indexOfAddr(0x2000 + n - 1) == n - 1);
         CHECK(table.indexOfAddr(0xa55a) == -1);
+    }
+
+    SECTION("table over the end of the user memory finds nothing, also in the first chunk")
+    {
+        // 40 bytes before the end of the UserEeprom 0x3f00..0x4aff, the first chunk of 16 entries fits
+        constexpr uint16_t NearEnd = 0x4b00 - 40;
+        table.bcu.userEeprom->addrTabAddr() = NearEnd;
+        uint8_t* bytes = &table.bcu.userEeprom->userEepromData[NearEnd - table.bcu.userEeprom->startAddr()];
+        putAddress(bytes + 1, 0, 0x1165);
+        putAddress(bytes + 1, 1, 0x0064);
+        bytes[0] = 3;
+        CHECK(table.indexOfAddr(0x0064) == 1);
+        bytes[0] = 255;
+        CHECK(table.indexOfAddr(0x0064) == -1);
     }
 }
 
@@ -102,21 +125,21 @@ TEST_CASE("BCU2 address count is the first byte of the table", "[addr_tables_bcu
     SECTION("individual address with high byte zero")
     {
         table.bytes[0] = 3;
-        putAddress(table.bytes.data() + 1, 0, 0x0065);
+        putAddress(table.bytes + 1, 0, 0x0065);
         CHECK(table.addrCount() == 3);
     }
 
     SECTION("individual address with high byte not zero")
     {
         table.bytes[0] = 3;
-        putAddress(table.bytes.data() + 1, 0, 0x1165);
+        putAddress(table.bytes + 1, 0, 0x1165);
         CHECK(table.addrCount() == 3);
     }
 
     SECTION("maximum count")
     {
         table.bytes[0] = 255;
-        putAddress(table.bytes.data() + 1, 0, 0xffff);
+        putAddress(table.bytes + 1, 0, 0xffff);
         CHECK(table.addrCount() == 255);
     }
 }

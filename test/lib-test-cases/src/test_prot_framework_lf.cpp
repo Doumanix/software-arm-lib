@@ -110,7 +110,7 @@ namespace
         UserEepromSYSTEMB* userEeprom = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom);
         userEeprom->addrTabAddr() = addrTableAddress;
         userEeprom->assocTabAddr() = assocTableAddress;
-        userEeprom->commsTabAddr() = objectTableAddress;
+        userEeprom->setCommsTabAddr(objectTableAddress);
 
         putWord(memory(addrTableAddress), objectCount);
         putWord(memory(assocTableAddress), objectCount);

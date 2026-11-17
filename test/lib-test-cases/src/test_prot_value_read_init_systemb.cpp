@@ -64,7 +64,7 @@ namespace
         auto* userEeprom = static_cast<SYSTEMB*>(bcuUnderTest)->userEeprom;
         userEeprom->addrTabAddr() = AddrTableAddress;
         userEeprom->assocTabAddr() = AssocTableAddress;
-        userEeprom->commsTabAddr() = ObjectTableAddress;
+        userEeprom->setCommsTabAddr(ObjectTableAddress);
 
         putWord(memory(AddrTableAddress), 2);
         putWord(memory(AddrTableAddress) + 2, GroupAddress1);

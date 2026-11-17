@@ -397,9 +397,9 @@ static void setSystemBTableAddresses([[maybe_unused]] void* state, [[maybe_unuse
     UserEepromBCU2* eeprom = static_cast<UserEepromBCU2*>(bcuUnderTest->userEeprom);
     eeprom->addrTabAddr() = 0x3456;
     eeprom->assocTabAddr() = 0x3458;
-    eeprom->commsTabAddr() = 0x3500;
-    eeprom->eibObjAddr() = 0x3600;
-    eeprom->commsSeg0Addr() = 0x3700;
+    eeprom->setCommsTabAddr(0x3500);
+    eeprom->setEibObjAddr(0x3600);
+    eeprom->setCommsSeg0Addr(0x3700);
 }
 
 // objects 0..5 report their object type, object 6 does not exist

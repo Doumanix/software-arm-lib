@@ -49,7 +49,7 @@ namespace
         {
             bcu.userEeprom->addrTabAddr() = AddrTableAddress;
             bcu.userEeprom->assocTabAddr() = AssocTableAddress;
-            bcu.userEeprom->commsTabAddr() = ObjectTableAddress;
+            bcu.userEeprom->setCommsTabAddr(ObjectTableAddress);
         }
 
         uint8_t* memory(const uint16_t address)
@@ -242,6 +242,75 @@ TEST_CASE("SYSTEMB first group address of a com object", "[com_objects_systemb]"
         f.setAssocCount(1);
         f.putAssoc(0, 0, 5);
         CHECK(f.firstObjectAddr(4) == 0);
+    }
+}
+
+TEST_CASE("SYSTEMB tables are read without pointers in the SYSTEM B layout", "[com_objects_systemb]")
+{
+    IAP_Init_Flash(0xff);
+    Fixture f;
+    // SYSTEMB derives from MASK0701, the reads must reach the SYSTEM B tables also through these base classes
+    AddrTables* tables = f.bcu.addrTables;
+    auto* tablesBCU2 = static_cast<AddrTablesBCU2*>(f.bcu.addrTables);
+    uint8_t buffer[8] = {};
+
+    f.setAddressCount(3);
+    f.putAddress(1, 0x0801);
+    f.putAddress(2, 0x0802);
+    f.putAddress(3, 0x0803);
+    f.putAddress(4, 0xa55a); // behind the table
+    f.setAssocCount(2);
+    f.putAssoc(0, 2, 5);
+    f.putAssoc(1, 0x0102, 0x0304);
+    f.putAssoc(2, 3, 6); // behind the table
+
+    SECTION("address table: 2 octets count, then 2 octets per group address")
+    {
+        REQUIRE(tablesBCU2->readAddrTable(0, buffer, 2));
+        CHECK(buffer[0] == 0x00);
+        CHECK(buffer[1] == 0x03);
+        REQUIRE(tablesBCU2->readAddrTable(2 * 3, buffer, 2));
+        CHECK(buffer[0] == 0x08);
+        CHECK(buffer[1] == 0x03);
+        REQUIRE(tablesBCU2->readAddrTable(2, buffer, 6));
+        CHECK(buffer[0] == 0x08);
+        CHECK(buffer[5] == 0x03);
+    }
+
+    SECTION("association table: 2 octets count, then 4 octets per entry")
+    {
+        REQUIRE(tables->readAssocTable(0, buffer, 2));
+        CHECK(buffer[0] == 0x00);
+        CHECK(buffer[1] == 0x02);
+        REQUIRE(tables->readAssocTable(2 + 4 * 1, buffer, 4));
+        CHECK(buffer[0] == 0x01);
+        CHECK(buffer[1] == 0x02);
+        CHECK(buffer[2] == 0x03);
+        CHECK(buffer[3] == 0x04);
+    }
+
+    SECTION("bytes behind the last entry are not read")
+    {
+        CHECK_FALSE(tablesBCU2->readAddrTable(2 * 4, buffer, 2));
+        CHECK_FALSE(tablesBCU2->readAddrTable(2 * 3, buffer, 3));
+        CHECK_FALSE(tables->readAssocTable(2 + 4 * 2, buffer, 4));
+        CHECK_FALSE(tables->readAssocTable(2 + 4 * 1, buffer, 5));
+        CHECK(tables->readAssocTable(2 + 4 * 2, buffer, 0));
+    }
+
+    SECTION("256 and more entries use both octets of the count")
+    {
+        f.setAddressCount(0x0102);
+        CHECK(tablesBCU2->readAddrTable(2 * 0x0102, buffer, 2));
+        CHECK_FALSE(tablesBCU2->readAddrTable(2 * 0x0103, buffer, 2));
+    }
+
+    SECTION("table outside of the user memory is not read")
+    {
+        f.bcu.userEeprom->addrTabAddr() = 0x0100;
+        f.bcu.userEeprom->assocTabAddr() = 0x0100;
+        CHECK_FALSE(tablesBCU2->readAddrTable(0, buffer, 2));
+        CHECK_FALSE(tables->readAssocTable(0, buffer, 2));
     }
 }
 
