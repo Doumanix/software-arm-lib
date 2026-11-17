@@ -49,7 +49,7 @@ namespace
         {
             bcu.userEeprom->addrTabAddr() = AddrTableAddress;
             bcu.userEeprom->assocTabAddr() = AssocTableAddress;
-            bcu.userEeprom->commsTabAddr() = ObjectTableAddress;
+            bcu.userEeprom->setCommsTabAddr(ObjectTableAddress);
         }
 
         uint8_t* memory(const uint16_t address)

@@ -158,8 +158,7 @@ int ComObjectsSYSTEMB::firstObjectAddr(const int objno) const
 
 uint8_t* ComObjectsSYSTEMB::objectConfigTable()
 {
-    const uint8_t* addr = (uint8_t*) &((SYSTEMB*)bcu)->userEeprom->commsTabAddr();
-    return ((BcuDefault*)bcu)->userMemoryPtr(makeWord(*(addr + 1), *addr));
+    return ((BcuDefault*)bcu)->userMemoryPtr(((SYSTEMB*)bcu)->userEeprom->commsTabAddr());
 }
 
 uint8_t* ComObjectsSYSTEMB::objectFlagsTable()

@@ -32,10 +32,10 @@ public:
 
     [[nodiscard]] virtual uint8_t& appType() const { return directAccess_8(appTypeOffset); }
     [[nodiscard]] virtual uint8_t* loadState() const { return &directAccess_8(fieldOffset(loadStateOffset)); }
-    [[nodiscard]] virtual uint16_t& commsTabAddr() const { return directAccess_16(fieldOffset(commsTabAddrOffset)); }
-    [[nodiscard]] virtual uint16_t& commsSeg0Addr() const { return directAccess_16(fieldOffset(commsSeg0AddrOffset)); }
-    [[nodiscard]] virtual uint16_t& commsSeg1Addr() const { return directAccess_16(fieldOffset(commsSeg1AddrOffset)); }
-    [[nodiscard]] virtual uint16_t& eibObjAddr() const { return directAccess_16(fieldOffset(eibObjAddrOffset)); }
+    [[nodiscard]] virtual uint16_t commsTabAddr() const { return field16(fieldOffset(commsTabAddrOffset)); }
+    [[nodiscard]] virtual uint16_t commsSeg0Addr() const { return field16(fieldOffset(commsSeg0AddrOffset)); }
+    [[nodiscard]] virtual uint16_t commsSeg1Addr() const { return field16(fieldOffset(commsSeg1AddrOffset)); }
+    [[nodiscard]] virtual uint16_t eibObjAddr() const { return field16(fieldOffset(eibObjAddrOffset)); }
     [[nodiscard]] virtual uint8_t& eibObjCount() const { return directAccess_8(fieldOffset(eibObjCountOffset)); }
     [[nodiscard]] virtual uint16_t& addrTabAddr() const { return directAccess_16(fieldOffset(addrTabAddrOffset)); }
     [[nodiscard]] virtual uint16_t& assocTabAddr() const { return directAccess_16(fieldOffset(assocTabAddrOffset)); }
