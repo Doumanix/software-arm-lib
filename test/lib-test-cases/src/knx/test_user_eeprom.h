@@ -44,6 +44,10 @@ public:
 
     [[nodiscard]] uint8_t addrTabSize() const override { return userEepromData[21]; }
     [[nodiscard]] uint8_t* addrTab() const override { return &userEepromData[22]; }
+    [[nodiscard]] uint16_t physicalAddress() const override
+    {
+        return static_cast<uint16_t>((userEepromData[22] << 8) | userEepromData[23]);
+    }
 
     bool setAppPeiType(const uint8_t value) override { return setUInt8(startAddr() + 9, value); }
     bool setManufacturerH(const uint8_t value) override { return setUInt8(startAddr() + 3, value); }

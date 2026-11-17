@@ -75,6 +75,13 @@ public:
     [[nodiscard]] virtual uint8_t* addrTab() const = 0;
 
     /**
+     * @brief Own individual address, the first entry of the address table (high byte first).
+     * @details Set it with @ref setOwnAddressInAddrTable.
+     * @return The own individual address.
+     */
+    [[nodiscard]] virtual uint16_t physicalAddress() const = 0;
+
+    /**
      * @brief Set the PEI type that the application program requires (AppPeiType).
      * @param value  The new PEI type.
      * @return True if the byte was set, otherwise false.

@@ -2,6 +2,7 @@
 #define SBLIB_KNX_USEREEPROM_BCU1_H_
 
 #include <sblib/eib/userEeprom.h>
+#include <sblib/bits.h>
 
 
 /**
@@ -47,7 +48,10 @@ public:
     [[nodiscard]] virtual uint8_t usrSavePtr() const { return field8(usrSavePtrOffset); }
     [[nodiscard]] uint8_t addrTabSize() const override { return field8(addrTabSizeOffset); }
     [[nodiscard]] uint8_t* addrTab() const override { return &directAccess_8(addrTabOffset); }
-    [[nodiscard]] virtual uint8_t* user230bytesStart() const { return &directAccess_8(user230bytesStartOffset); }
+    [[nodiscard]] uint16_t physicalAddress() const override
+    {
+        return makeWord(field8(addrTabOffset), field8(addrTabOffset + 1));
+    }
     [[nodiscard]] virtual uint8_t checksum() const { return field8(checksumOffset); }
 
     /// Setters for the 8 bit system fields and the own address, they write through the Memory API.

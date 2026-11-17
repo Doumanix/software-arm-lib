@@ -147,6 +147,13 @@ protected:
 
     void sendApciIndividualAddressSerialNumberReadResponse();
 
+    /**
+     * @brief Compare a serial number with the own one.
+     * @param serialNumber  @ref KNX_SERIAL_NUMBER_LENGTH bytes of the serial number to compare.
+     * @return True if @p serialNumber is the own serial number, otherwise false.
+     */
+    [[nodiscard]] bool serialNumberMatches(const uint8_t* serialNumber) const;
+
     uint16_t commObjectTableAddressStatic = 0; //!> The read-only CommObjectTable address which can't be changed by KNX telegrams
 };
 

@@ -27,8 +27,10 @@ bool MASK0701::processApciMemoryReadPDU(const int addressStart, uint8_t* payLoad
     if (addressStart >= LOAD_STATE_ADDR && addressStart < LOAD_STATE_ADDR + INTERFACE_OBJECT_COUNT)
     {
         const unsigned int objectIdx = addressStart - LOAD_STATE_ADDR;
-        //memcpy(payLoad, &userEeprom->loadState() + (addressStart - LOAD_STATE_ADDR), lengthPayLoad);
-        memcpy(payLoad, &userEeprom->loadState()[objectIdx], lengthPayLoad);
+        if (!userEeprom->readLoadStates(objectIdx, payLoad, lengthPayLoad))
+        {
+            return false;
+        }
         DB_MEM_OPS(serial.print(" LOAD_STATE_ADDR: 0x", addressStart, HEX); serial.print(", objIdx: ", objectIdx, DEC); serial.println(" *payLoad=0x", *payLoad, HEX, 2));
         DB_PROPERTIES(serial.print(" LOAD_STATE_ADDR: 0x", addressStart, HEX); serial.print(", objIdx: ", objectIdx, DEC); serial.println(" *payLoad=0x", *payLoad, HEX, 2));
         return true;

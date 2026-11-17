@@ -27,8 +27,7 @@ namespace
             // Backing beyond the real 256 byte EEPROM makes a read past the table observable without UB
             delete[] eeprom.userEepromData;
             eeprom.userEepromData = new uint8_t[0x240]();
-            eeprom.addrTab()[0] = 0x11;
-            eeprom.addrTab()[1] = 0x65;
+            REQUIRE(eeprom.setOwnAddressInAddrTable(0x1165));
         }
 
         ~AddressFixture()
