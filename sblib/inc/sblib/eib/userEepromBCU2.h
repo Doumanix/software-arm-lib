@@ -30,21 +30,21 @@ public:
     [[nodiscard]] virtual uint32_t orderSize() const { return 10; };
     [[nodiscard]] virtual uint32_t orderInfoSize() const { return 10; };
 
-    [[nodiscard]] virtual uint8_t& appType() const { return directAccess_8(appTypeOffset); }
+    [[nodiscard]] virtual uint8_t appType() const { return field8(appTypeOffset); }
     [[nodiscard]] virtual uint8_t* loadState() const { return &directAccess_8(fieldOffset(loadStateOffset)); }
     [[nodiscard]] virtual uint16_t commsTabAddr() const { return field16(fieldOffset(commsTabAddrOffset)); }
     [[nodiscard]] virtual uint16_t commsSeg0Addr() const { return field16(fieldOffset(commsSeg0AddrOffset)); }
     [[nodiscard]] virtual uint16_t commsSeg1Addr() const { return field16(fieldOffset(commsSeg1AddrOffset)); }
     [[nodiscard]] virtual uint16_t eibObjAddr() const { return field16(fieldOffset(eibObjAddrOffset)); }
-    [[nodiscard]] virtual uint8_t& eibObjCount() const { return directAccess_8(fieldOffset(eibObjCountOffset)); }
+    [[nodiscard]] virtual uint8_t eibObjCount() const { return field8(fieldOffset(eibObjCountOffset)); }
     [[nodiscard]] virtual uint16_t& addrTabAddr() const { return directAccess_16(fieldOffset(addrTabAddrOffset)); }
     [[nodiscard]] virtual uint16_t& assocTabAddr() const { return directAccess_16(fieldOffset(assocTabAddrOffset)); }
     [[nodiscard]] virtual uint8_t* serial() const { return &directAccess_8(fieldOffset(serialOffset)); }
     [[nodiscard]] virtual uint8_t* order() const { return &directAccess_8(fieldOffset(orderOffset)); }
 
-    [[nodiscard]] virtual uint8_t& padding1() const { return directAccess_8(fieldOffset(padding1Offset)); }
-    [[nodiscard]] virtual uint8_t& serviceControl() const { return directAccess_8(fieldOffset(serviceControlOffset)); }
-    [[nodiscard]] virtual uint8_t& padding2() const { return directAccess_8(fieldOffset(padding2Offset)); }
+    [[nodiscard]] virtual uint8_t padding1() const { return field8(fieldOffset(padding1Offset)); }
+    [[nodiscard]] virtual uint8_t serviceControl() const { return field8(fieldOffset(serviceControlOffset)); }
+    [[nodiscard]] virtual uint8_t padding2() const { return field8(fieldOffset(padding2Offset)); }
     [[nodiscard]] virtual uint8_t* orderInfo() const { return &directAccess_8(fieldOffset(orderInfoOffset)); }
 
     /// Setters for the fields that are written by the load state machine, they write through the Memory API.
@@ -67,6 +67,9 @@ public:
         return setUInt8(startAddr() + fieldOffset(orderInfoOffset) + index, value);
     }
     bool setEibObjCount(const uint8_t value) { return setUInt8(startAddr() + fieldOffset(eibObjCountOffset), value); }
+    bool setPadding1(const uint8_t value) { return setUInt8(startAddr() + fieldOffset(padding1Offset), value); }
+    bool setServiceControl(const uint8_t value) { return setUInt8(startAddr() + fieldOffset(serviceControlOffset), value); }
+    bool setPadding2(const uint8_t value) { return setUInt8(startAddr() + fieldOffset(padding2Offset), value); }
     virtual bool setAddrTabAddr(const uint16_t value) { return setShadow16(fieldOffset(addrTabAddrOffset), value); }
     virtual bool setAssocTabAddr(const uint16_t value) { return setShadow16(fieldOffset(assocTabAddrOffset), value); }
     bool setLoadState(const uint32_t objectIdx, const uint8_t value)

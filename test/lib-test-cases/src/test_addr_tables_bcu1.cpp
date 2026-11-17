@@ -52,7 +52,7 @@ TEST_CASE("BCU1 address table count includes the individual address", "[addr_tab
 
     SECTION("count zero is empty")
     {
-        f.eeprom.addrTabSize() = 0;
+        f.eeprom.setAddrTabSize(0);
         f.address(1, 0x1401);
         CHECK(f.table.indexOfAddr(0x1165) == -1);
         CHECK(f.table.indexOfAddr(0x1401) == -1);
@@ -60,7 +60,7 @@ TEST_CASE("BCU1 address table count includes the individual address", "[addr_tab
 
     SECTION("count one holds only the individual address")
     {
-        f.eeprom.addrTabSize() = 1;
+        f.eeprom.setAddrTabSize(1);
         f.address(1, 0x1401);
         CHECK(f.table.indexOfAddr(0x1165) == -1);
         CHECK(f.table.indexOfAddr(0x1401) == -1);
@@ -68,7 +68,7 @@ TEST_CASE("BCU1 address table count includes the individual address", "[addr_tab
 
     SECTION("entry behind the counted table is not found")
     {
-        f.eeprom.addrTabSize() = 2;
+        f.eeprom.setAddrTabSize(2);
         f.address(1, 0x0064);
         f.address(2, 0x1401);
         CHECK(f.table.indexOfAddr(0x0064) == 1);
@@ -81,7 +81,7 @@ TEST_CASE("BCU1 address table count includes the individual address", "[addr_tab
     {
         // The count is at offset 0x16, the addresses start at 0x17. 116 entries end at 0xfe, 0xff is the checksum.
         constexpr int n = 116;
-        f.eeprom.addrTabSize() = n;
+        f.eeprom.setAddrTabSize(n);
         for (int i = 1; i < n; ++i)
         {
             f.address(i, 0x2000 + i);
@@ -97,7 +97,7 @@ TEST_CASE("BCU1 address table count includes the individual address", "[addr_tab
     {
         // 255 cannot fit in BCU1 EEPROM and must be rejected before scanning.
         constexpr int n = 255;
-        f.eeprom.addrTabSize() = n;
+        f.eeprom.setAddrTabSize(n);
         for (int i = 1; i < n; ++i)
         {
             f.address(i, 0x3000 + i);

@@ -67,6 +67,12 @@ namespace
         bytes[1] = static_cast<uint8_t>(value >> 8);
     }
 
+    // puts a byte at the address, for the 8 bit getters that return a value
+    void putByteAt(const uint32_t address, const uint8_t value)
+    {
+        eeprom()->userEepromData[address - eeprom()->startAddr()] = value;
+    }
+
     void setFields(const uint32_t set)
     {
         UserEepromBCU2* e = eeprom();
@@ -85,7 +91,7 @@ namespace
         {
             REQUIRE(e->setOrderInfo(idx, orderInfos[set][idx]));
         }
-        e->serviceControl() = serviceControls[set];
+        REQUIRE(e->setServiceControl(serviceControls[set]));
     }
 
     void prepareFields([[maybe_unused]] void* state, [[maybe_unused]] unsigned int var)
@@ -153,10 +159,14 @@ namespace
         CHECK(e->commsSeg0Addr() == 0x5A0E);
         CHECK(e->commsSeg1Addr() == 0x5A10);
         CHECK(e->eibObjAddr() == 0x5A12);
-        CHECK(addressOf(&e->eibObjCount()) == fieldsBase + 0x14);
-        CHECK(addressOf(&e->padding1()) == fieldsBase + 0x15);
-        CHECK(addressOf(&e->serviceControl()) == fieldsBase + 0x16);
-        CHECK(addressOf(&e->padding2()) == fieldsBase + 0x18);
+        putByteAt(fieldsBase + 0x14, 0xA4);
+        putByteAt(fieldsBase + 0x15, 0xA5);
+        putByteAt(fieldsBase + 0x16, 0xA6);
+        putByteAt(fieldsBase + 0x18, 0xA8);
+        CHECK(e->eibObjCount() == 0xA4);
+        CHECK(e->padding1() == 0xA5);
+        CHECK(e->serviceControl() == 0xA6);
+        CHECK(e->padding2() == 0xA8);
         CHECK(addressOf(e->serial()) == fieldsBase + 0x1A);
         CHECK(addressOf(e->order()) == fieldsBase + 0x20);
         CHECK(addressOf(e->orderInfo()) == fieldsBase + 0x2A);

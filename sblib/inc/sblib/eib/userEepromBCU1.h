@@ -23,34 +23,34 @@ public:
     // but exposes BCU1 system EEPROM to the user, which is not great.
     explicit UserEepromBCU1() : UserEeprom(0x100, 256, 256) {}
 
-    [[nodiscard]] uint8_t& optionReg() const override { return directAccess_8(optionRegOffset); }
-    [[nodiscard]] uint8_t& manuDataH() const override { return directAccess_8(manuDataHOffset); }
-    [[nodiscard]] uint8_t& manuDataL() const override { return directAccess_8(manuDataLOffset); }
-    [[nodiscard]] uint8_t& manufacturerH() const override { return directAccess_8(manufacturerHOffset); }
-    [[nodiscard]] uint8_t& manufacturerL() const override { return directAccess_8(manufacturerLOffset); }
-    [[nodiscard]] uint8_t& deviceTypeH() const override { return directAccess_8(deviceTypeHOffset); }
-    [[nodiscard]] uint8_t& deviceTypeL() const override { return directAccess_8(deviceTypeLOffset); }
-    [[nodiscard]] uint8_t& version() const override { return directAccess_8(versionOffset); }
-    [[nodiscard]] uint8_t& checkLimit() const override { return directAccess_8(checkLimitOffset); }
-    [[nodiscard]] uint8_t& appPeiType() const override { return directAccess_8(appPeiTypeOffset); }
-    [[nodiscard]] uint8_t& syncRate() const override { return directAccess_8(syncRateOffset); }
-    [[nodiscard]] uint8_t& portCDDR() const override { return directAccess_8(portCDDROffset); }
-    [[nodiscard]] uint8_t& portADDR() const override { return directAccess_8(portADDROffset); }
-    [[nodiscard]] uint8_t& runError() const override { return directAccess_8(runErrorOffset); }
-    [[nodiscard]] uint8_t& routeCnt() const override { return directAccess_8(routeCntOffset); }
-    [[nodiscard]] uint8_t& maxRetransmit() const override { return directAccess_8(maxRetransmitOffset); }
-    [[nodiscard]] uint8_t& confDesc() const override { return directAccess_8(confDescOffset); }
-    [[nodiscard]] uint8_t& assocTabPtr() const override { return directAccess_8(assocTabPtrOffset); }
-    [[nodiscard]] uint8_t& commsTabPtr() const override { return directAccess_8(commsTabPtrOffset); };
-    [[nodiscard]] uint8_t& usrInitPtr() const override { return directAccess_8(usrInitPtrOffset); }
-    [[nodiscard]] uint8_t& usrProgPtr() const override { return directAccess_8(usrProgPtrOffset); }
-    [[nodiscard]] virtual uint8_t& usrSavePtr() const { return directAccess_8(usrSavePtrOffset); }
-    [[nodiscard]] uint8_t& addrTabSize() const override { return directAccess_8(addrTabSizeOffset); }
+    [[nodiscard]] uint8_t optionReg() const override { return field8(optionRegOffset); }
+    [[nodiscard]] uint8_t manuDataH() const override { return field8(manuDataHOffset); }
+    [[nodiscard]] uint8_t manuDataL() const override { return field8(manuDataLOffset); }
+    [[nodiscard]] uint8_t manufacturerH() const override { return field8(manufacturerHOffset); }
+    [[nodiscard]] uint8_t manufacturerL() const override { return field8(manufacturerLOffset); }
+    [[nodiscard]] uint8_t deviceTypeH() const override { return field8(deviceTypeHOffset); }
+    [[nodiscard]] uint8_t deviceTypeL() const override { return field8(deviceTypeLOffset); }
+    [[nodiscard]] uint8_t version() const override { return field8(versionOffset); }
+    [[nodiscard]] uint8_t checkLimit() const override { return field8(checkLimitOffset); }
+    [[nodiscard]] uint8_t appPeiType() const override { return field8(appPeiTypeOffset); }
+    [[nodiscard]] uint8_t syncRate() const override { return field8(syncRateOffset); }
+    [[nodiscard]] uint8_t portCDDR() const override { return field8(portCDDROffset); }
+    [[nodiscard]] uint8_t portADDR() const override { return field8(portADDROffset); }
+    [[nodiscard]] uint8_t runError() const override { return field8(runErrorOffset); }
+    [[nodiscard]] uint8_t routeCnt() const override { return field8(routeCntOffset); }
+    [[nodiscard]] uint8_t maxRetransmit() const override { return field8(maxRetransmitOffset); }
+    [[nodiscard]] uint8_t confDesc() const override { return field8(confDescOffset); }
+    [[nodiscard]] uint8_t assocTabPtr() const override { return field8(assocTabPtrOffset); }
+    [[nodiscard]] uint8_t commsTabPtr() const override { return field8(commsTabPtrOffset); }
+    [[nodiscard]] uint8_t usrInitPtr() const override { return field8(usrInitPtrOffset); }
+    [[nodiscard]] uint8_t usrProgPtr() const override { return field8(usrProgPtrOffset); }
+    [[nodiscard]] virtual uint8_t usrSavePtr() const { return field8(usrSavePtrOffset); }
+    [[nodiscard]] uint8_t addrTabSize() const override { return field8(addrTabSizeOffset); }
     [[nodiscard]] uint8_t* addrTab() const override { return &directAccess_8(addrTabOffset); }
     [[nodiscard]] virtual uint8_t* user230bytesStart() const { return &directAccess_8(user230bytesStartOffset); }
-    [[nodiscard]] virtual uint8_t& checksum() const { return directAccess_8(checksumOffset); }
+    [[nodiscard]] virtual uint8_t checksum() const { return field8(checksumOffset); }
 
-    /// Setters for the fields that are written by the load state machine, they write through the Memory API.
+    /// Setters for the 8 bit system fields and the own address, they write through the Memory API.
     bool setAppPeiType(const uint8_t value) override { return setUInt8(startAddr() + appPeiTypeOffset, value); }
     bool setManufacturerH(const uint8_t value) override { return setUInt8(startAddr() + manufacturerHOffset, value); }
     bool setManufacturerL(const uint8_t value) override { return setUInt8(startAddr() + manufacturerLOffset, value); }
@@ -59,6 +59,23 @@ public:
     bool setVersion(const uint8_t value) override { return setUInt8(startAddr() + versionOffset, value); }
     bool setPortADDR(const uint8_t value) override { return setUInt8(startAddr() + portADDROffset, value); }
     bool setRunError(const uint8_t value) override { return setUInt8(startAddr() + runErrorOffset, value); }
+    /// Not virtual: no firmware code calls the following setters, as virtual functions they would stay in every image
+    bool setOptionReg(const uint8_t value) { return setUInt8(startAddr() + optionRegOffset, value); }
+    bool setManuDataH(const uint8_t value) { return setUInt8(startAddr() + manuDataHOffset, value); }
+    bool setManuDataL(const uint8_t value) { return setUInt8(startAddr() + manuDataLOffset, value); }
+    bool setCheckLimit(const uint8_t value) { return setUInt8(startAddr() + checkLimitOffset, value); }
+    bool setSyncRate(const uint8_t value) { return setUInt8(startAddr() + syncRateOffset, value); }
+    bool setPortCDDR(const uint8_t value) { return setUInt8(startAddr() + portCDDROffset, value); }
+    bool setRouteCnt(const uint8_t value) { return setUInt8(startAddr() + routeCntOffset, value); }
+    bool setMaxRetransmit(const uint8_t value) { return setUInt8(startAddr() + maxRetransmitOffset, value); }
+    bool setConfDesc(const uint8_t value) { return setUInt8(startAddr() + confDescOffset, value); }
+    bool setAssocTabPtr(const uint8_t value) { return setUInt8(startAddr() + assocTabPtrOffset, value); }
+    bool setCommsTabPtr(const uint8_t value) { return setUInt8(startAddr() + commsTabPtrOffset, value); }
+    bool setUsrInitPtr(const uint8_t value) { return setUInt8(startAddr() + usrInitPtrOffset, value); }
+    bool setUsrProgPtr(const uint8_t value) { return setUInt8(startAddr() + usrProgPtrOffset, value); }
+    bool setAddrTabSize(const uint8_t value) { return setUInt8(startAddr() + addrTabSizeOffset, value); }
+    bool setUsrSavePtr(const uint8_t value) { return setUInt8(startAddr() + usrSavePtrOffset, value); }
+    bool setChecksum(const uint8_t value) { return setUInt8(startAddr() + checksumOffset, value); }
     /// Sets the own individual address, which is stored in the first two bytes of the address table (high byte first).
     bool setOwnAddressInAddrTable(const uint16_t value) override
     {

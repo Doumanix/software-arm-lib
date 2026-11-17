@@ -121,7 +121,7 @@ namespace
         delete[] bcu.userEeprom->userEepromData;
         bcu.userEeprom->userEepromData = new uint8_t[1024]();
         uint8_t* table = bcu.userEeprom->userEepromData + 0x20;
-        bcu.userEeprom->commsTabPtr() = 0x20;
+        static_cast<UserEepromBCU1*>(bcu.userEeprom)->setCommsTabPtr(0x20);
         table[0] = CaseCount;
         table[1] = 0xc0; // RAM flags
         for (int i = 0; i < CaseCount; ++i)
