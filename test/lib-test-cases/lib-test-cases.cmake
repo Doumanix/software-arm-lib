@@ -62,6 +62,15 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_memory_api.cpp
         src/knx/test_user_eeprom.h
         src/knx/test_user_eeprom.cpp
+        src/knx/mask0701_fixture.h
+        src/knx/mask0701_fixture.cpp
+        src/knx/test_mask0701_memory.cpp
+        src/knx/test_mask0701_tables.cpp
+        src/knx/test_mask0701_properties.cpp
+        src/knx/test_mask0701_persistence.cpp
+        src/knx/test_mask0701_master_reset.cpp
+        src/knx/test_mask0701_send.cpp
+        src/knx/test_mask0701_receive.cpp
 )
 # Group objects with values above 14 octets need L_Data_Extended frames (preset x64_lf254)
 if(SBLIB_MAX_APDU_LENGTH GREATER 15)
