@@ -45,7 +45,7 @@ public:
     /// Base of the BCU2 field offsets 0x370-0x3d5, the fields are at 0x3f70-0x3fd5 (issue #112)
     static constexpr uint32_t FIELDS_BASE = USER_EEPROM_FIRST - UserEepromMASK0701::fieldsShiftMask0701;
 
-    static constexpr uint32_t LOAD_STATE = FIELDS_BASE + 0x370;     //!< first load state byte in the virtual address space
+    static constexpr uint32_t LOAD_STATE = FIELDS_BASE + 0x370;     //!< first load state byte, virtual address
     static constexpr uint32_t ADDR_TAB_ADDR = FIELDS_BASE + 0x378;  //!< address of the address table pointer
     static constexpr uint32_t ASSOC_TAB_ADDR = FIELDS_BASE + 0x37A; //!< address of the association table pointer
     static constexpr uint32_t COMMS_TAB_ADDR = FIELDS_BASE + 0x37C; //!< address of the com object table pointer
