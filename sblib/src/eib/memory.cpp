@@ -77,17 +77,9 @@ uint16_t Memory::getUInt16(uint32_t address) const
     return makeWord(data[address], data[address + 1]);
 }
 
-uint32_t Memory::getUInt32(uint32_t address) const
+uint32_t Memory::getUInt32(const uint32_t address) const
 {
-    if (!rangeValid(address, 4))
-    {
-        return 0;
-    }
-    normalizeAddress(&address);
-    uint32_t value = makeWord(data[address], data[address + 1]);
-    value <<= 16;
-    value |= makeWord(data[address + 2], data[address + 3]);
-    return value;
+    return read<uint32_t>(address, ByteOrder::bigEndian);
 }
 
 bool Memory::read(uint32_t address, uint8_t* dst, const uint32_t count) const
@@ -103,20 +95,17 @@ bool Memory::read(uint32_t address, uint8_t* dst, const uint32_t count) const
 
 bool Memory::setUInt8(const uint32_t address, const uint8_t value)
 {
-    return write(address, &value, 1);
+    return write<uint8_t>(address, value, ByteOrder::bigEndian);
 }
 
 bool Memory::setUInt16(const uint32_t address, const uint16_t value)
 {
-    const uint8_t bytes[2] = {static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value)};
-    return write(address, bytes, sizeof(bytes));
+    return write<uint16_t>(address, value, ByteOrder::bigEndian);
 }
 
 bool Memory::setUInt32(const uint32_t address, const uint32_t value)
 {
-    const uint8_t bytes[4] = {static_cast<uint8_t>(value >> 24), static_cast<uint8_t>(value >> 16),
-                              static_cast<uint8_t>(value >> 8), static_cast<uint8_t>(value)};
-    return write(address, bytes, sizeof(bytes));
+    return write<uint32_t>(address, value, ByteOrder::bigEndian);
 }
 
 bool Memory::write(uint32_t address, const uint8_t* src, const uint32_t count)
