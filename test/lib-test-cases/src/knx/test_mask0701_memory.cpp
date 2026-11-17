@@ -10,6 +10,10 @@
 
 #include "mask0701_fixture.h"
 
+#include <sblib/eib/apci.h>
+
+#include <algorithm>
+
 using Data = std::vector<uint8_t>;
 
 static const Data PATTERN = {0xCA, 0xFE, 0xBA, 0xBE};
@@ -198,7 +202,21 @@ TEST_CASE("MASK0701 memory write with auto response", "[poc][memory]")
 
     SECTION("failed write is answered with number 0")
     {
-        REQUIRE(f.memoryWrite(0x2000, PATTERN));
+        // like Mask0701Fixture::memoryWrite(), but the response is checked as well
+        constexpr uint16_t address = 0x2000;
+        uint8_t telegram[32] = {};
+        uint8_t sendBuffer[32] = {};
+        initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD);
+        initLpdu(sendBuffer, PRIORITY_LOW, false, FRAME_STANDARD);
+        telegram[7] = static_cast<uint8_t>(PATTERN.size());
+        telegram[8] = HIGH_BYTE(address);
+        telegram[9] = lowByte(address);
+        std::copy(PATTERN.begin(), PATTERN.end(), &telegram[10]);
+        const auto length = static_cast<uint8_t>(10 + PATTERN.size() + 1); // with checksum
+        REQUIRE(f.bcu->processApci(APCI_MEMORY_WRITE_PDU, telegram, length, sendBuffer));
+        REQUIRE(apciCommand(sendBuffer) == APCI_MEMORY_RESPONSE_PDU);
+        REQUIRE((sendBuffer[7] & 0x3f) == 0); // number 0
+        REQUIRE(makeWord(sendBuffer[8], sendBuffer[9]) == address);
     }
 }
 
