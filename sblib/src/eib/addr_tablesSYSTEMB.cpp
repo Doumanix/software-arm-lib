@@ -43,3 +43,30 @@ uint16_t AddrTablesSYSTEMB::addrCount()
     const uint16_t count = makeWord(*ptrAddrTable, *(ptrAddrTable + 1)); // big endian, without the individual address
     return (count);
 }
+
+bool AddrTablesSYSTEMB::readAssocTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
+{
+    return readTable(tableAddress(bcu->userEeprom->assocTabAddr()), 4, offset, buffer, length);
+}
+
+bool AddrTablesSYSTEMB::readAddrTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
+{
+    return readTable(tableAddress(bcu->userEeprom->addrTabAddr()), 2, offset, buffer, length);
+}
+
+bool AddrTablesSYSTEMB::readTable(const uint16_t tableStart, const uint32_t entrySize, const uint32_t offset,
+                                  uint8_t* buffer, const uint32_t length)
+{
+    uint8_t count[2];
+    if (!bcu->readUserMemory(tableStart, count, 2))
+    {
+        return false;
+    }
+
+    const uint32_t tableSize = 2 + entrySize * makeWord(count[0], count[1]);
+    if ((offset > tableSize) || (length > tableSize - offset))
+    {
+        return false;
+    }
+    return bcu->readUserMemory(tableStart + offset, buffer, length);
+}

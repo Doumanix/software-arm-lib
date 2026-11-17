@@ -40,7 +40,43 @@ public:
      */
     uint16_t addrCount() override;
 
+    /**
+     * Read a part of the association table, without a pointer into the memory.
+     *
+     * @param offset Offset of the first byte to read, 0 is the 2 octet count (big endian). Entry i (from 0) starts at
+     *               offset 2 + 4 * i: 2 octets address table index, 2 octets ASAP, both big endian.
+     * @param buffer Buffer of at least @p length bytes, provided by the caller.
+     * @param length Number of bytes to read.
+     * @return true if the bytes were read, false if there is no table, the bytes are outside of the user memory or
+     *         behind the last entry of the table.
+     */
+    [[nodiscard]] bool readAssocTable(uint32_t offset, uint8_t* buffer, uint32_t length) override;
+
+    /**
+     * Read a part of the address table, without a pointer into the memory.
+     *
+     * @param offset Offset of the first byte to read, 0 is the 2 octet count (big endian). Group address i (from 1)
+     *               starts at offset 2 * i, the table holds no individual address.
+     * @param buffer Buffer of at least @p length bytes, provided by the caller.
+     * @param length Number of bytes to read.
+     * @return true if the bytes were read, false if there is no table, the bytes are outside of the user memory or
+     *         behind the last entry of the table.
+     */
+    [[nodiscard]] bool readAddrTable(uint32_t offset, uint8_t* buffer, uint32_t length) override;
+
 private:
+    /**
+     * Read a part of a table with a 2 octet count (big endian) followed by entries of @p entrySize octets.
+     *
+     * @param tableStart   Virtual address of the table.
+     * @param entrySize    Size of one entry in octets.
+     * @param offset       Offset of the first byte to read, 0 is the count.
+     * @param buffer       Buffer of at least @p length bytes, provided by the caller.
+     * @param length       Number of bytes to read.
+     * @return true if the bytes were read, false if they are outside of the user memory or behind the last entry.
+     */
+    bool readTable(uint16_t tableStart, uint32_t entrySize, uint32_t offset, uint8_t* buffer, uint32_t length);
+
     SYSTEMB* bcu;
 };
 

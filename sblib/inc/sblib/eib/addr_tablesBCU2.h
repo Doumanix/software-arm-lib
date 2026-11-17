@@ -64,7 +64,7 @@ public:
      * @param length Number of bytes to read.
      * @return true if the bytes were read, false if there is no table or the bytes are outside of the user memory.
      */
-    [[nodiscard]] bool readAddrTable(uint32_t offset, uint8_t* buffer, uint32_t length);
+    [[nodiscard]] virtual bool readAddrTable(uint32_t offset, uint8_t* buffer, uint32_t length);
 
     /**
      * Get total number of address entries
@@ -72,10 +72,11 @@ public:
      */
     uint16_t addrCount() override;
 
-private:
+protected:
     /** @return The virtual address stored in a table pointer of the user EEPROM, low byte first. */
     static uint16_t tableAddress(const uint16_t& tablePointer);
 
+private:
     BCU2* bcu;
 };
 
