@@ -28,7 +28,15 @@ static void fillPattern(Memory& memory)
     }
 }
 
-static void checkReadApi(Memory& memory)
+/** Like fillPattern(Memory&), read and write of the status address 0x60 go to the status instead of the RAM */
+static void fillPattern(UserRamBCU1& userRam)
+{
+    fillPattern(static_cast<Memory&>(userRam));
+    userRam.status() = static_cast<uint8_t>(0x60 - userRam.startAddr() + 1);
+}
+
+template <typename M>
+static void checkReadApi(M& memory)
 {
     const uint32_t first = memory.startAddr();
     const uint32_t last = memory.endAddr();

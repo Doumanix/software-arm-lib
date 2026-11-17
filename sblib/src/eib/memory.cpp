@@ -84,6 +84,10 @@ uint32_t Memory::getUInt32(const uint32_t address) const
 
 bool Memory::read(uint32_t address, uint8_t* dst, const uint32_t count) const
 {
+    if (readHook != nullptr)
+    {
+        return readHook(this, address, dst, count);
+    }
     if (!rangeValid(address, count))
     {
         return false;
@@ -110,6 +114,10 @@ bool Memory::setUInt32(const uint32_t address, const uint32_t value)
 
 bool Memory::write(uint32_t address, const uint8_t* src, const uint32_t count)
 {
+    if (writeHook != nullptr)
+    {
+        return writeHook(this, address, src, count);
+    }
     if (!rangeValid(address, count))
     {
         return false;
@@ -132,6 +140,14 @@ bool Memory::fill(uint32_t address, const uint32_t count, const uint8_t value)
     if (!rangeValid(address, count))
     {
         return false;
+    }
+    if (writeHook != nullptr)
+    {
+        for (uint32_t i = 0; i < count; i++)
+        {
+            writeHook(this, address + i, &value, 1);
+        }
+        return true;
     }
     normalizeAddress(&address);
     if (changedHook == nullptr)

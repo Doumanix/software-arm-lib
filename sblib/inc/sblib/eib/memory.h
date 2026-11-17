@@ -247,6 +247,19 @@ protected:
     void (*changedHook)(Memory* memory) = nullptr;
 
     /**
+     * Replaces the range check and the copy of read, may be nullptr. Gets the absolute address, so a derived
+     * class can handle bytes outside of @ref data (e.g. the status of UserRam).
+     * A function pointer instead of a virtual function, so no vtable entry is added.
+     */
+    bool (*readHook)(const Memory* memory, uint32_t address, uint8_t* dst, uint32_t count) = nullptr;
+
+    /**
+     * Replaces the range check and the copy of write and fill, may be nullptr, see @ref readHook.
+     * @ref changedHook is not called then.
+     */
+    bool (*writeHook)(Memory* memory, uint32_t address, const uint8_t* src, uint32_t count) = nullptr;
+
+    /**
      * Changes the given absolute memory address to the real internal index
      *
      * @param address The absolute memory address
