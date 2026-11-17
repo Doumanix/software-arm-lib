@@ -97,21 +97,23 @@ protected:
      */
     uint8_t _runState;
 
+    /**
+     * @copydoc Memory::readBlock
+     * @note The status address outside of the user RAM range works as well, see @ref isStatusAddress
+     *       and @ref cpyFromUserRam.
+     */
+    [[nodiscard]] bool readBlock(uint32_t address, uint8_t* dst, uint32_t count) const override;
+
+    /**
+     * @copydoc Memory::writeBlock
+     * @note The status address outside of the user RAM range works as well, see @ref isStatusAddress
+     *       and @ref cpyToUserRam.
+     */
+    [[nodiscard]] bool writeBlock(uint32_t address, const uint8_t* src, uint32_t count) override;
+
 private:
     /** @return True if a block is accessible, inside of the user RAM range or just the status address */
     [[nodiscard]] bool blockAccessible(uint32_t address, uint32_t count) const;
-
-    /**
-     * Read of @ref Memory::read, the status address outside of the user RAM range works as well,
-     * see @ref isStatusAddress and @ref cpyFromUserRam.
-     */
-    [[nodiscard]] bool readBlock(uint32_t address, uint8_t* dst, uint32_t count) const;
-
-    /**
-     * Write of @ref Memory::write and @ref Memory::fill, the status address outside of the user RAM range
-     * works as well, see @ref isStatusAddress and @ref cpyToUserRam.
-     */
-    bool writeBlock(uint32_t address, const uint8_t* src, uint32_t count);
 
     uint32_t shadowSize;
 };

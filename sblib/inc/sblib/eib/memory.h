@@ -38,7 +38,10 @@ enum class ByteOrder : uint8_t
  *
  * @details @ref read and @ref write copy a block between the memory and a buffer of the caller. The typed
  *          @ref read and @ref write for 8, 16 and 32 bit values with an explicit byte order are built upon them,
- *          without alignment restrictions. getUInt32 and setUInt8/16/32 are big endian shortcuts of them.
+ *          without alignment restrictions. getUInt8/16/32 and setUInt8/16/32 are big endian shortcuts of them.
+ *          All of them use the primitives @ref readBlock and @ref writeBlock, which every memory implements.
+ *          The caller provides the buffer, so no pointer into the memory is needed and it doesn't matter
+ *          where the data physically is.
  */
 class Memory
 {
@@ -230,34 +233,31 @@ protected:
      */
     [[nodiscard]] bool rangeValid(uint32_t address, uint32_t count) const;
 
+    /**
+     * Copies a block of bytes out of the memory, the primitive of all read functions
+     *
+     * @param address   Address of the first byte
+     * @param dst       Buffer of the caller, receives @p count bytes
+     * @param count     Number of bytes to read
+     * @return          True if successful, false if the block isn't completely accessible.
+     *                  Then @p dst stays untouched. A @p count of 0 does nothing and is successful.
+     */
+    [[nodiscard]] virtual bool readBlock(uint32_t address, uint8_t* dst, uint32_t count) const = 0;
+
+    /**
+     * Copies a block of bytes into the memory, the primitive of all write functions
+     *
+     * @param address   Address of the first byte
+     * @param src       Buffer of the caller, provides @p count bytes
+     * @param count     Number of bytes to write
+     * @return          True if successful, false if the block isn't completely accessible.
+     *                  Then the memory stays untouched. A @p count of 0 does nothing and is successful.
+     */
+    [[nodiscard]] virtual bool writeBlock(uint32_t address, const uint8_t* src, uint32_t count) = 0;
+
     uint32_t startAddress; //!< virtual start address of the memory
     uint32_t endAddress;   //!< virtual end address of the memory
     uint32_t sizeTotal;    //!< size in bytes of the memory
-
-    /**
-     * Backing store of the memory, set by the derived class. The access functions getUInt8/16/32, read,
-     * setUInt8/16/32, write and fill work on it, they are not virtual to keep the vtables small.
-     */
-    uint8_t* data = nullptr;
-
-    /**
-     * Called by write and fill after the content was changed, may be nullptr.
-     * A function pointer instead of a virtual function, so no vtable entry is added.
-     */
-    void (*changedHook)(Memory* memory) = nullptr;
-
-    /**
-     * Replaces the range check and the copy of read, may be nullptr. Gets the absolute address, so a derived
-     * class can handle bytes outside of @ref data (e.g. the status of UserRam).
-     * A function pointer instead of a virtual function, so no vtable entry is added.
-     */
-    bool (*readHook)(const Memory* memory, uint32_t address, uint8_t* dst, uint32_t count) = nullptr;
-
-    /**
-     * Replaces the range check and the copy of write and fill, may be nullptr, see @ref readHook.
-     * @ref changedHook is not called then.
-     */
-    bool (*writeHook)(Memory* memory, uint32_t address, const uint8_t* src, uint32_t count) = nullptr;
 
     /**
      * Changes the given absolute memory address to the real internal index

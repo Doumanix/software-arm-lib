@@ -20,8 +20,6 @@
  ---------------------------------------------------------------------------*/
 
 #include <sblib/eib/memory.h>
-#include <sblib/bits.h>
-#include <cstring>
 
 Memory::Memory(const uint32_t start, const uint32_t size):
     startAddress(start),
@@ -57,24 +55,14 @@ bool Memory::rangeValid(const uint32_t address, const uint32_t count) const
     return ((offset < sizeTotal) && (count <= (sizeTotal - offset)));
 }
 
-uint8_t Memory::getUInt8(uint32_t address) const
+uint8_t Memory::getUInt8(const uint32_t address) const
 {
-    normalizeAddress(&address);
-    if (address > (size() - 1))
-    {
-        return 0;
-    }
-    return data[address];
+    return read<uint8_t>(address, ByteOrder::bigEndian);
 }
 
-uint16_t Memory::getUInt16(uint32_t address) const
+uint16_t Memory::getUInt16(const uint32_t address) const
 {
-    normalizeAddress(&address);
-    if ((address + 1) > (size() - 1))
-    {
-        return 0;
-    }
-    return makeWord(data[address], data[address + 1]);
+    return read<uint16_t>(address, ByteOrder::bigEndian);
 }
 
 uint32_t Memory::getUInt32(const uint32_t address) const
@@ -82,19 +70,9 @@ uint32_t Memory::getUInt32(const uint32_t address) const
     return read<uint32_t>(address, ByteOrder::bigEndian);
 }
 
-bool Memory::read(uint32_t address, uint8_t* dst, const uint32_t count) const
+bool Memory::read(const uint32_t address, uint8_t* dst, const uint32_t count) const
 {
-    if (readHook != nullptr)
-    {
-        return readHook(this, address, dst, count);
-    }
-    if (!rangeValid(address, count))
-    {
-        return false;
-    }
-    normalizeAddress(&address);
-    memcpy(dst, data + address, count);
-    return true;
+    return readBlock(address, dst, count);
 }
 
 bool Memory::setUInt8(const uint32_t address, const uint8_t value)
@@ -112,61 +90,23 @@ bool Memory::setUInt32(const uint32_t address, const uint32_t value)
     return write<uint32_t>(address, value, ByteOrder::bigEndian);
 }
 
-bool Memory::write(uint32_t address, const uint8_t* src, const uint32_t count)
+bool Memory::write(const uint32_t address, const uint8_t* src, const uint32_t count)
 {
-    if (writeHook != nullptr)
-    {
-        return writeHook(this, address, src, count);
-    }
-    if (!rangeValid(address, count))
-    {
-        return false;
-    }
-    normalizeAddress(&address);
-    if (changedHook == nullptr)
-    {
-        memcpy(data + address, src, count);
-    }
-    else if (memcmp(data + address, src, count) != 0)
-    {
-        memcpy(data + address, src, count);
-        changedHook(this);
-    }
-    return true;
+    return writeBlock(address, src, count);
 }
 
-bool Memory::fill(uint32_t address, const uint32_t count, const uint8_t value)
+bool Memory::fill(const uint32_t address, const uint32_t count, const uint8_t value)
 {
     if (!rangeValid(address, count))
     {
         return false;
     }
-    if (writeHook != nullptr)
-    {
-        for (uint32_t i = 0; i < count; i++)
-        {
-            writeHook(this, address + i, &value, 1);
-        }
-        return true;
-    }
-    normalizeAddress(&address);
-    if (changedHook == nullptr)
-    {
-        memset(data + address, value, count);
-        return true;
-    }
-    bool changed = false;
     for (uint32_t i = 0; i < count; i++)
     {
-        if (data[address + i] != value)
+        if (!writeBlock(address + i, &value, 1))
         {
-            data[address + i] = value;
-            changed = true;
+            return false;
         }
-    }
-    if (changed)
-    {
-        changedHook(this);
     }
     return true;
 }

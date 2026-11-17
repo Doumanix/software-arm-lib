@@ -29,15 +29,6 @@ UserRam::UserRam(const uint32_t start, const uint32_t size, const uint32_t shado
     _runState(0),
     shadowSize(shadowSize)
 {
-    data = userRamData;
-    readHook = [](const Memory* memory, const uint32_t address, uint8_t* dst, const uint32_t count)
-    {
-        return static_cast<const UserRam*>(memory)->readBlock(address, dst, count);
-    };
-    writeHook = [](Memory* memory, const uint32_t address, const uint8_t* src, const uint32_t count)
-    {
-        return static_cast<UserRam*>(memory)->writeBlock(address, src, count);
-    };
     endAddress -= shadowSize;
     sizeTotal -= shadowSize;
 }

@@ -18,9 +18,7 @@ public:
     TestMemory() = delete;
     TestMemory(const uint32_t start, const uint32_t size) :
         Memory(start, size)
-    {
-        data = dummyData;
-    }
+    {}
 
     //using Memory::startAddr;
     //using Memory::endAddr;
@@ -28,14 +26,19 @@ public:
     using Memory::normalizeAddress;
     //using Memory::inRange;
 
-    // Implement dummy abstract methods, the access functions of Memory work on dummyData,
+    // Implement dummy abstract methods,
     // [[maybe_unused]] is used to avoid warnings about unused parameters, as these methods are not actually tested.
     uint8_t& operator[]([[maybe_unused]] const uint32_t address) override { return dummyByte; }
     uint8_t& operator[]([[maybe_unused]] const uint32_t address) const override { return dummyByte; }
 
+protected:
+    [[nodiscard]] bool readBlock([[maybe_unused]] uint32_t address, [[maybe_unused]] uint8_t* dst,
+                                 [[maybe_unused]] uint32_t count) const override { return false; }
+    [[nodiscard]] bool writeBlock([[maybe_unused]] uint32_t address, [[maybe_unused]] const uint8_t* src,
+                                  [[maybe_unused]] uint32_t count) override { return false; }
+
 private:
     mutable uint8_t dummyByte = 0;
-    uint8_t dummyData[4] = {};
 };
 
 #endif /* TEST_SBLIB_KNX_MEMORY_H_ */
