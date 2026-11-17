@@ -22,9 +22,26 @@
 #define SBLIB_KNX_MEMORY_H_
 
 #include <cstdint>
+#include <type_traits>
+
+/**
+ * Byte order of a multibyte value in memory.
+ */
+enum class ByteOrder : uint8_t
+{
+    littleEndian, //!< Lowest address holds the least significant byte
+    bigEndian     //!< Lowest address holds the most significant byte
+};
 
 /**
  * Class for basic memory operations.
+ *
+ * @details @ref read and @ref write copy a block between the memory and a buffer of the caller. The typed
+ *          @ref read and @ref write for 8, 16 and 32 bit values with an explicit byte order are built upon them,
+ *          without alignment restrictions. getUInt8/16/32 and setUInt8/16/32 are big endian shortcuts of them.
+ *          All of them use the primitives @ref readBlock and @ref writeBlock, which every memory implements.
+ *          The caller provides the buffer, so no pointer into the memory is needed and it doesn't matter
+ *          where the data physically is.
  */
 class Memory
 {
@@ -91,6 +108,18 @@ public:
     [[nodiscard]] bool read(uint32_t address, uint8_t* dst, uint32_t count) const;
 
     /**
+     * Reads a value, works on any address without alignment restrictions
+     *
+     * @tparam T        uint8_t, uint16_t or uint32_t
+     * @param address   Address of the first byte of the value
+     * @param byteOrder Byte order of the value in memory
+     * @return          The value, 0 if it isn't completely inside of the memory
+     * @note @ref startAddress will be subtracted from @ref address
+     */
+    template <typename T>
+    [[nodiscard]] T read(uint32_t address, ByteOrder byteOrder) const;
+
+    /**
      * Sets a byte in the memory at given @ref address
      *
      * @param address   Address of the byte
@@ -130,6 +159,20 @@ public:
      * @note @ref startAddress will be subtracted from @ref address
      */
     bool write(uint32_t address, const uint8_t* src, uint32_t count);
+
+    /**
+     * Writes a value, works on any address without alignment restrictions
+     *
+     * @tparam T        uint8_t, uint16_t or uint32_t
+     * @param address   Address of the first byte of the value
+     * @param value     New content
+     * @param byteOrder Byte order of the value in memory
+     * @return          True if the value is completely inside of the memory and was written, otherwise false
+     *                  and nothing is changed
+     * @note @ref startAddress will be subtracted from @ref address
+     */
+    template <typename T>
+    [[nodiscard]] bool write(uint32_t address, T value, ByteOrder byteOrder);
 
     /**
      * Sets @ref count bytes of the memory at given @ref address to @ref value
@@ -190,21 +233,31 @@ protected:
      */
     [[nodiscard]] bool rangeValid(uint32_t address, uint32_t count) const;
 
+    /**
+     * Copies a block of bytes out of the memory, the primitive of all read functions
+     *
+     * @param address   Address of the first byte
+     * @param dst       Buffer of the caller, receives @p count bytes
+     * @param count     Number of bytes to read
+     * @return          True if successful, false if the block isn't completely accessible.
+     *                  Then @p dst stays untouched. A @p count of 0 does nothing and is successful.
+     */
+    [[nodiscard]] virtual bool readBlock(uint32_t address, uint8_t* dst, uint32_t count) const = 0;
+
+    /**
+     * Copies a block of bytes into the memory, the primitive of all write functions
+     *
+     * @param address   Address of the first byte
+     * @param src       Buffer of the caller, provides @p count bytes
+     * @param count     Number of bytes to write
+     * @return          True if successful, false if the block isn't completely accessible.
+     *                  Then the memory stays untouched. A @p count of 0 does nothing and is successful.
+     */
+    [[nodiscard]] virtual bool writeBlock(uint32_t address, const uint8_t* src, uint32_t count) = 0;
+
     uint32_t startAddress; //!< virtual start address of the memory
     uint32_t endAddress;   //!< virtual end address of the memory
     uint32_t sizeTotal;    //!< size in bytes of the memory
-
-    /**
-     * Backing store of the memory, set by the derived class. The access functions getUInt8/16/32, read,
-     * setUInt8/16/32, write and fill work on it, they are not virtual to keep the vtables small.
-     */
-    uint8_t* data = nullptr;
-
-    /**
-     * Called by write and fill after the content was changed, may be nullptr.
-     * A function pointer instead of a virtual function, so no vtable entry is added.
-     */
-    void (*changedHook)(Memory* memory) = nullptr;
 
     /**
      * Changes the given absolute memory address to the real internal index
@@ -212,7 +265,56 @@ protected:
      * @param address The absolute memory address
      */
     void normalizeAddress(uint32_t* address) const { (*address -= startAddress); }
+
+private:
+    template <typename T>
+    static constexpr bool isSupportedValueType =
+            std::is_same_v<T, uint8_t> || std::is_same_v<T, uint16_t> || std::is_same_v<T, uint32_t>;
 };
+
+template <typename T>
+T Memory::read(const uint32_t address, const ByteOrder byteOrder) const
+{
+    static_assert(isSupportedValueType<T>, "Memory::read supports uint8_t, uint16_t and uint32_t");
+
+    uint8_t bytes[sizeof(T)];
+    if (!read(address, bytes, sizeof(T)))
+    {
+        return 0;
+    }
+
+    uint32_t value = 0;
+    for (uint32_t i = 0; i < sizeof(T); i++)
+    {
+        uint32_t index = sizeof(T) - 1 - i;
+        if (byteOrder == ByteOrder::bigEndian)
+        {
+            index = i;
+        }
+        value = (value << 8) | bytes[index];
+    }
+    return static_cast<T>(value);
+}
+
+template <typename T>
+bool Memory::write(const uint32_t address, const T value, const ByteOrder byteOrder)
+{
+    static_assert(isSupportedValueType<T>, "Memory::write supports uint8_t, uint16_t and uint32_t");
+
+    uint8_t bytes[sizeof(T)];
+    uint32_t remaining = value;
+    for (uint32_t i = 0; i < sizeof(T); i++)
+    {
+        uint32_t index = sizeof(T) - 1 - i;
+        if (byteOrder == ByteOrder::littleEndian)
+        {
+            index = i;
+        }
+        bytes[index] = static_cast<uint8_t>(remaining);
+        remaining >>= 8;
+    }
+    return write(address, bytes, sizeof(T));
+}
 
 
 #endif /* SBLIB_KNX_MEMORY_H_ */

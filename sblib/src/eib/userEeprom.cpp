@@ -119,9 +119,33 @@ UserEeprom::UserEeprom(const uint32_t start, const uint32_t size, const uint32_t
     userEepromData(new uint8_t[size]()),
     userEepromFlashSize(flashSize)
 {
-    data = userEepromData;
-    changedHook = [](Memory* memory) { static_cast<UserEeprom*>(memory)->modified(true); };
     readUserEeprom();
+}
+
+bool UserEeprom::readBlock(uint32_t address, uint8_t* dst, const uint32_t count) const
+{
+    if (!rangeValid(address, count))
+    {
+        return false;
+    }
+    normalizeAddress(&address);
+    memcpy(dst, userEepromData + address, count);
+    return true;
+}
+
+bool UserEeprom::writeBlock(uint32_t address, const uint8_t* src, const uint32_t count)
+{
+    if (!rangeValid(address, count))
+    {
+        return false;
+    }
+    normalizeAddress(&address);
+    if (memcmp(userEepromData + address, src, count) != 0)
+    {
+        memcpy(userEepromData + address, src, count);
+        modified(true);
+    }
+    return true;
 }
 
 uint8_t& UserEeprom::directAccess_8(const uint32_t index) const

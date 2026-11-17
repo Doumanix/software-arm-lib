@@ -29,7 +29,6 @@ UserRam::UserRam(const uint32_t start, const uint32_t size, const uint32_t shado
     _runState(0),
     shadowSize(shadowSize)
 {
-    data = userRamData;
     endAddress -= shadowSize;
     sizeTotal -= shadowSize;
 }
@@ -105,6 +104,39 @@ void UserRam::cpyFromUserRam(uint32_t address, unsigned char* buffer, uint32_t c
             address++;
         }
     }
+}
+
+bool UserRam::blockAccessible(const uint32_t address, const uint32_t count) const
+{
+    return (rangeValid(address, count) || ((count == 1) && isStatusAddress(address)));
+}
+
+bool UserRam::readBlock(const uint32_t address, uint8_t* dst, const uint32_t count) const
+{
+    if (count == 0)
+    {
+        return true;
+    }
+    if (!blockAccessible(address, count))
+    {
+        return false;
+    }
+    cpyFromUserRam(address, dst, count);
+    return true;
+}
+
+bool UserRam::writeBlock(const uint32_t address, const uint8_t* src, const uint32_t count)
+{
+    if (count == 0)
+    {
+        return true;
+    }
+    if (!blockAccessible(address, count))
+    {
+        return false;
+    }
+    cpyToUserRam(address, src, count);
+    return true;
 }
 
 void UserRam::setUserRamStart(const uint32_t& newRamStart)
