@@ -154,9 +154,11 @@ Mask0701Fixture::ReadResult Mask0701Fixture::propertyWrite(const uint8_t objectI
     REQUIRE(data.size() <= BUFFER_SIZE - 12);
     std::copy(data.begin(), data.end(), &telegram[12]);
 
-    // propertyValueWriteTelegram() takes the data out of the bus receive buffer
-    // the receive buffer has TelegramBufferSize bytes only
-    std::memcpy(const_cast<uint8_t*>(bcu->bus->telegram), telegram, TelegramBufferSize);
+    // propertyValueWriteTelegram() takes the data out of the bus receive buffer. The telegram with checksum has to fit
+    // into it, and the copy must not read behind the 32 byte telegram (TelegramBufferSize is 263 with extended frames).
+    REQUIRE(13 + data.size() <= TelegramBufferSize);
+    std::memcpy(const_cast<uint8_t*>(bcu->bus->telegram), telegram,
+                std::min<size_t>(sizeof(telegram), TelegramBufferSize));
     bcu->bus->telegramLen = static_cast<uint8_t>(13 + data.size());
     REQUIRE(bcu->processApci(APCI_PROPERTY_VALUE_WRITE_PDU, telegram, bcu->bus->telegramLen, sendBuffer));
     bcu->bus->telegramLen = 0;
