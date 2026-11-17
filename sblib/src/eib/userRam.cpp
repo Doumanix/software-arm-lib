@@ -45,64 +45,57 @@ uint8_t& UserRam::runState()
 
 bool UserRam::isStatusAddress(const uint32_t address) const
 {
-    ///\todo check the real location of status for a BIM112, is it also 0x60 like for a bcu1 and 2?
-    //return ((address - startAddress) == statusOffset());
+    // The status is at the absolute address 0060h for every mask, also in front of the user RAM of a MASK0701/0705
+    // (KNX 3/5/1 4.26.3.2 p.304: "location of curr_prog_mode shall be the memory address 0060h",
+    // KNX 9/4/1 3.1.10.2.1.2 p.12 and 5.1.2.12.3 p.44). System B uses PID_PROGMODE instead (KNX 6 Profiles 4.4.1.1).
     return (address == statusOffset());
 }
 
 void UserRam::cpyToUserRam(uint32_t address, const unsigned char* buffer, uint32_t count)
 {
-    ///\todo check the real location of status for a BIM112, is it also 0x60 like for a bcu1 and 2?
-    if ((address == statusOffset()) && (count == 1))
+    if ((address > statusOffset()) || ((address + count) <= statusOffset()))
     {
-        _status = *buffer;
+        normalizeAddress(&address);
+        memcpy(userRamData + address, buffer, count);
         return;
     }
 
-    normalizeAddress(&address);
-    if ((address > statusOffset()) || ((address + count) < statusOffset()))
+    while (count--)
     {
-        memcpy(userRamData + address, buffer, count);
-    }
-    else
-    {
-        while (count--)
+        if (isStatusAddress(address))
         {
-            if (address == statusOffset())
-                _status = *buffer;
-            else
-                userRamData[address] = *buffer;
-            buffer++;
-            address++;
+            _status = *buffer;
         }
+        else
+        {
+            userRamData[address - startAddress] = *buffer;
+        }
+        buffer++;
+        address++;
     }
 }
 
 void UserRam::cpyFromUserRam(uint32_t address, unsigned char* buffer, uint32_t count) const
 {
-    ///\todo check the real location of status for a BIM112, is it also 0x60 like for a bcu1 and 2?
-    if ((address == statusOffset()) && (count == 1))
+    if ((address > statusOffset()) || ((address + count) <= statusOffset()))
     {
-        *buffer = _status;
+        normalizeAddress(&address);
+        memcpy(buffer, userRamData + address, count);
         return;
     }
 
-    normalizeAddress(&address);
-    if ((address > statusOffset()) || ((address + count) < statusOffset()))
+    while (count--)
     {
-        memcpy(buffer, userRamData + address, count);
-    }
-    else
-    {
-        while (count--)
+        if (isStatusAddress(address))
         {
-            if (address == statusOffset())
-                *buffer = _status;
-            else
-                *buffer = userRamData[address];
-            buffer++;
-            address++;
+            *buffer = _status;
         }
+        else
+        {
+            *buffer = userRamData[address - startAddress];
+        }
+        buffer++;
+        address++;
     }
 }
 

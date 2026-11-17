@@ -77,6 +77,14 @@ public:
     void cpyFromUserRam(uint32_t address, unsigned char* buffer, uint32_t count) const;
     void cpyToUserRam(uint32_t address, const unsigned char* buffer, uint32_t count);
 
+    /**
+     * @brief Checks, if @p address is the address of the system status
+     * @details One rule for single bytes and blocks: the status is at the absolute address 0060h for every mask
+     *          (KNX 3/5/1 4.26.3.2), for a MASK0701/0705 and System B in front of the user RAM. There, the RAM byte at
+     *          offset 60h is a normal byte.
+     * @param address Absolute address
+     * @return True if @p address is the address of the system status
+     */
     [[nodiscard]] bool isStatusAddress(uint32_t address) const;
 
     uint8_t* userRamData = nullptr;
