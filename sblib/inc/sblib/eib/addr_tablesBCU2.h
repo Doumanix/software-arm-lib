@@ -56,15 +56,17 @@ public:
 
     [[nodiscard]] bool readAssocTable(uint32_t offset, uint8_t* buffer, uint32_t length) override;
 
+    [[nodiscard]] bool readAddrTable(uint32_t offset, uint8_t* buffer, uint32_t length) override;
+
     /**
-     * Read a part of the address table, without a pointer into the memory.
-     *
-     * @param offset Offset of the first byte to read, 0 is the number of entries.
-     * @param buffer Buffer of at least @p length bytes, provided by the caller.
-     * @param length Number of bytes to read.
-     * @return true if the bytes were read, false if there is no table or the bytes are outside of the user memory.
+     * @brief Write a part of the address table, without a pointer into the memory.
+     * @param offset Offset of the first byte to write, 0 is the number of entries.
+     * @param buffer Bytes to write, at least @p length bytes.
+     * @param length Number of bytes to write.
+     * @return true if the bytes were written, false if they are outside of the user memory.
+     * @note Marks the user EEPROM as modified only if a byte really changes, see @ref UserEeprom::writeBlock.
      */
-    [[nodiscard]] virtual bool readAddrTable(uint32_t offset, uint8_t* buffer, uint32_t length);
+    bool writeAddrTable(uint32_t offset, const uint8_t* buffer, uint32_t length);
 
     /**
      * Get total number of address entries

@@ -72,6 +72,19 @@ namespace bustest
         }
         uint8_t* assocTable() override { return nullptr; }
         bool readAssocTable(uint32_t, uint8_t*, uint32_t) override { return false; }
+        bool readAddrTable(const uint32_t offset, uint8_t* buffer, const uint32_t length) override
+        {
+            // the table holds only its length byte
+            if (!hasTable || (offset + length > 1))
+            {
+                return false;
+            }
+            if (length == 1)
+            {
+                buffer[0] = tableLength;
+            }
+            return true;
+        }
 
         bool hasTable = false;
         uint8_t tableLength = 0;
