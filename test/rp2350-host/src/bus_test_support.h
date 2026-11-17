@@ -71,6 +71,7 @@ namespace bustest
             return nullptr;
         }
         uint8_t* assocTable() override { return nullptr; }
+        bool readAssocTable(uint32_t, uint8_t*, uint32_t) override { return false; }
 
         bool hasTable = false;
         uint8_t tableLength = 0;
