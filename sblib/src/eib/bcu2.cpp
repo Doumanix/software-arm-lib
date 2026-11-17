@@ -237,6 +237,13 @@ bool BCU2::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* te
 
 void BCU2::sendApciIndividualAddressSerialNumberReadResponse()
 {
+    // Read the serial number before the send buffer is acquired, without it there is no response
+    uint8_t serial[KNX_SERIAL_NUMBER_LENGTH];
+    if (!userEeprom->readSerial(&serial[0]))
+    {
+        return;
+    }
+
     const auto sendBuffer = acquireSendBuffer();
     initLpdu(sendBuffer, PRIORITY_SYSTEM, false, FRAME_STANDARD);
     // 1+2 contain the sender address, which is set by bus.sendTelegram()
@@ -244,7 +251,7 @@ void BCU2::sendApciIndividualAddressSerialNumberReadResponse()
     telegramSetGroupApduLength(sendBuffer, 11);
     setApciCommand(sendBuffer, APCI_INDIVIDUALADDRESS_SERIALNUMBER_RESPONSE_PDU, 0);
     // octets 2-7 after the TPCI contain the serial number
-    userEeprom->readSerial(&sendBuffer[telegramTpciIndex(sendBuffer) + 2]);
+    memcpy(&sendBuffer[telegramTpciIndex(sendBuffer) + 2], &serial[0], sizeof(serial));
 
     // octets 8-9 after the TPCI contain the domain address
     sendBuffer[telegramTpciIndex(sendBuffer) + 8] = 0x00;
