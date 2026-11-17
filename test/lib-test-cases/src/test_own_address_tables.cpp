@@ -25,7 +25,7 @@ namespace
         Fixture()
         {
             bcu.userEeprom->addrTabAddr() = AddrTableAddress;
-            bcu.userEeprom->loadState()[OT_ADDR_TABLE] = LS_LOADING;
+            REQUIRE(bcu.userEeprom->setLoadState(OT_ADDR_TABLE, LS_LOADING));
         }
 
         uint8_t* table() { return bcu.addrTables->addrTable(); }

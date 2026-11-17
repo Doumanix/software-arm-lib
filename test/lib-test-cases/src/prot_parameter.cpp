@@ -26,7 +26,7 @@ static ProtocolTestState protoState[2];
 
 static void tc_eepromSetup(void)
 {
-    bcuUnderTest->userEeprom->addrTabSize()   = 0x01;
+    static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setAddrTabSize(0x01);
 
     bcuUnderTest->userEeprom->userEepromData[0x1D8 - EEPROM_START] = 0x00;
     bcuUnderTest->userEeprom->userEepromData[0x1D9 - EEPROM_START] = 0x00;
@@ -167,7 +167,7 @@ static void gatherProtocolState(ProtocolTestState * state, ProtocolTestState * r
 {
     state->state      = bcuUnderTest->userRam->status();
     state->connected  = bcuUnderTest->directConnection();
-    state->ownAddress = bcuUnderTest->userEeprom->addrTab()[0] << 8 | bcuUnderTest->userEeprom->addrTab()[1];
+    state->ownAddress = bcuUnderTest->userEeprom->physicalAddress();
 
     if(refState)
     {

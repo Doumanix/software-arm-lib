@@ -37,9 +37,9 @@ static ProtocolTestState protoState[2];
 
 static void tc_eepromSetup(void)
 {
-    bcuUnderTest->userEeprom->commsTabPtr() = 0x9A;
-    bcuUnderTest->userEeprom->addrTabSize() = 0x02;
-    bcuUnderTest->userEeprom->assocTabPtr() = 0x1B;
+    static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setCommsTabPtr(0x9A);
+    static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setAddrTabSize(0x02);
+    static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setAssocTabPtr(0x1B);
 
     bcuUnderTest->userEeprom->userEepromData[0x119 - EEPROM_START] = 0x10;
     bcuUnderTest->userEeprom->userEepromData[0x11A - EEPROM_START] = 0x01;
@@ -255,7 +255,7 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
 static void gatherProtocolState(ProtocolTestState * state, ProtocolTestState * refState)
 {
     state->state      = bcuUnderTest->userRam->status();
-    state->ownAddress = bcuUnderTest->userEeprom->addrTab()[0] << 8 | bcuUnderTest->userEeprom->addrTab()[1];
+    state->ownAddress = bcuUnderTest->userEeprom->physicalAddress();
 
     if(refState)
     {

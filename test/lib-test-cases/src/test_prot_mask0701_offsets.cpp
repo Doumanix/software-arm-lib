@@ -67,6 +67,18 @@ namespace
         bytes[1] = static_cast<uint8_t>(value >> 8);
     }
 
+    // puts a byte at the address, for the 8 bit getters that return a value
+    void putByteAt(const uint32_t address, const uint8_t value)
+    {
+        eeprom()->userEepromData[address - eeprom()->startAddr()] = value;
+    }
+
+    // the bytes of the mirror at the address
+    const uint8_t* bytesAt(const uint32_t address)
+    {
+        return &eeprom()->userEepromData[address - eeprom()->startAddr()];
+    }
+
     void setFields(const uint32_t set)
     {
         UserEepromBCU2* e = eeprom();
@@ -85,7 +97,7 @@ namespace
         {
             REQUIRE(e->setOrderInfo(idx, orderInfos[set][idx]));
         }
-        e->serviceControl() = serviceControls[set];
+        REQUIRE(e->setServiceControl(serviceControls[set]));
     }
 
     void prepareFields([[maybe_unused]] void* state, [[maybe_unused]] unsigned int var)
@@ -105,16 +117,20 @@ namespace
         for (uint32_t idx = 0; idx < loadStateCount; idx++)
         {
             INFO("load state " << idx);
-            CHECK(e->loadState()[idx] == loadStates[set][idx]);
+            CHECK(e->loadState(idx) == loadStates[set][idx]);
         }
         CHECK(e->addrTabAddr() == tableAddresses[set][0]);
         CHECK(e->assocTabAddr() == tableAddresses[set][1]);
         CHECK(e->commsTabAddr() == tableAddresses[set][2]);
         CHECK(e->eibObjAddr() == tableAddresses[set][3]);
         CHECK(e->commsSeg0Addr() == tableAddresses[set][4]);
-        CHECK(memcmp(e->serial(), serials[set], sizeof(serials[set])) == 0);
-        CHECK(memcmp(e->order(), orders[set], orderLength) == 0);
-        CHECK(memcmp(e->orderInfo(), orderInfos[set], orderLength) == 0);
+        uint8_t serial[sizeof(serials[set])];
+        REQUIRE(e->readSerial(serial));
+        CHECK(memcmp(serial, serials[set], sizeof(serials[set])) == 0);
+        CHECK(memcmp(bytesAt(fieldsBase + 0x20), orders[set], orderLength) == 0);
+        uint8_t orderInfo[orderLength];
+        REQUIRE(e->readOrderInfo(orderInfo));
+        CHECK(memcmp(orderInfo, orderInfos[set], orderLength) == 0);
         CHECK(e->serviceControl() == serviceControls[set]);
     }
 
@@ -144,7 +160,10 @@ namespace
     void checkGetters([[maybe_unused]] void* state, unsigned int bcu2Layout)
     {
         UserEepromBCU2* e = eeprom();
-        CHECK(addressOf(e->loadState()) == fieldsBase);
+        putByteAt(fieldsBase, 0xA0);
+        putByteAt(fieldsBase + 0x07, 0xA7);
+        CHECK(e->loadState(0) == 0xA0);
+        CHECK(e->loadState(7) == 0xA7);
         putWordAt(fieldsBase + 0x0C, 0x5A0C);
         putWordAt(fieldsBase + 0x0E, 0x5A0E);
         putWordAt(fieldsBase + 0x10, 0x5A10);
@@ -153,13 +172,28 @@ namespace
         CHECK(e->commsSeg0Addr() == 0x5A0E);
         CHECK(e->commsSeg1Addr() == 0x5A10);
         CHECK(e->eibObjAddr() == 0x5A12);
-        CHECK(addressOf(&e->eibObjCount()) == fieldsBase + 0x14);
-        CHECK(addressOf(&e->padding1()) == fieldsBase + 0x15);
-        CHECK(addressOf(&e->serviceControl()) == fieldsBase + 0x16);
-        CHECK(addressOf(&e->padding2()) == fieldsBase + 0x18);
-        CHECK(addressOf(e->serial()) == fieldsBase + 0x1A);
-        CHECK(addressOf(e->order()) == fieldsBase + 0x20);
-        CHECK(addressOf(e->orderInfo()) == fieldsBase + 0x2A);
+        putByteAt(fieldsBase + 0x14, 0xA4);
+        putByteAt(fieldsBase + 0x15, 0xA5);
+        putByteAt(fieldsBase + 0x16, 0xA6);
+        putByteAt(fieldsBase + 0x18, 0xA8);
+        CHECK(e->eibObjCount() == 0xA4);
+        CHECK(e->padding1() == 0xA5);
+        CHECK(e->serviceControl() == 0xA6);
+        CHECK(e->padding2() == 0xA8);
+        putByteAt(fieldsBase + 0x1A, 0xBA);
+        putByteAt(fieldsBase + 0x1F, 0xBF);
+        uint8_t serial[6];
+        REQUIRE(e->readSerial(serial));
+        CHECK(serial[0] == 0xBA);
+        CHECK(serial[5] == 0xBF);
+        REQUIRE(e->setOrder(orders[1], orderLength));
+        CHECK(memcmp(bytesAt(fieldsBase + 0x20), orders[1], orderLength) == 0);
+        putByteAt(fieldsBase + 0x2A, 0xCA);
+        putByteAt(fieldsBase + 0x33, 0xD3);
+        uint8_t orderInfo[orderLength];
+        REQUIRE(e->readOrderInfo(orderInfo));
+        CHECK(orderInfo[0] == 0xCA);
+        CHECK(orderInfo[orderLength - 1] == 0xD3);
         if (bcu2Layout != 0)
         {
             CHECK(addressOf(&e->addrTabAddr()) == fieldsBase + 0x08);

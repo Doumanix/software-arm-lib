@@ -114,8 +114,8 @@ TEST_CASE("MASK0701 load states below the table area (issue #112)", "[poc][table
     {
         REQUIRE(F::LOAD_STATE == 0x3F70);
         REQUIRE(F::COMMS_TAB_ADDR == 0x3F7C);
-        REQUIRE(reinterpret_cast<uint8_t*>(f.bcu->userEeprom->loadState()) ==
-                &f.bcu->userEeprom->userEepromData[F::LOAD_STATE - F::USER_EEPROM_FIRST]);
+        REQUIRE(f.bcu->userEeprom->setLoadState(OT_ADDR_TABLE, 0x5A));
+        REQUIRE(f.mirrorByte(F::LOAD_STATE + OT_ADDR_TABLE) == 0x5A);
     }
 
     SECTION("a table with 240 group addresses and its association table keep load states and pointers")
@@ -126,7 +126,7 @@ TEST_CASE("MASK0701 load states below the table area (issue #112)", "[poc][table
         const Data table(1 + 2 * 240, 0xA5);
         f.memoryWriteChunked(0x41E3, table);
 
-        REQUIRE(f.bcu->userEeprom->loadState()[OT_ADDR_TABLE] == LS_LOADED);
+        REQUIRE(f.bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED);
         REQUIRE(f.bcu->userEeprom->addrTabAddr() == F::ADDR_TABLE);
         REQUIRE(f.bcu->addrTables->addrTable() != nullptr);
         REQUIRE(f.bcu->applicationRunning());

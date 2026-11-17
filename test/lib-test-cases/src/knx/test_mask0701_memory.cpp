@@ -229,7 +229,7 @@ TEST_CASE("MASK0701 load control and load state addresses", "[poc][memory]")
         constexpr uint32_t LOAD_STATE_ADDRESS = 0xB6E9;
         for (uint8_t i = 0; i < INTERFACE_OBJECT_COUNT; i++)
         {
-            f.bcu->userEeprom->loadState()[i] = static_cast<uint8_t>(0x10 + i);
+            REQUIRE(f.bcu->userEeprom->setLoadState(i, static_cast<uint8_t>(0x10 + i)));
         }
         for (uint8_t i = 0; i < INTERFACE_OBJECT_COUNT; i++)
         {
@@ -247,7 +247,7 @@ TEST_CASE("MASK0701 load control and load state addresses", "[poc][memory]")
     SECTION("load state address can't be written")
     {
         f.memoryWrite(0xB6E9, {LS_LOADED});
-        REQUIRE(f.bcu->userEeprom->loadState()[0] == LS_UNLOADED);
+        REQUIRE(f.bcu->userEeprom->loadState(0) == LS_UNLOADED);
     }
 
     SECTION("load control of an unknown object is refused, the failed write is answered with number 0")
@@ -255,5 +255,40 @@ TEST_CASE("MASK0701 load control and load state addresses", "[poc][memory]")
         f.bcu->userRam->deviceControl() = DEVCTRL_MEM_AUTO_RESPONSE;
         REQUIRE(f.loadControlMem(INTERFACE_OBJECT_COUNT, LC_START_LOADING) == true);
         REQUIRE(f.loadControlMem(OT_ADDR_TABLE, LC_START_LOADING) == true);
+    }
+}
+
+namespace
+{
+    /// A BCU2 user EEPROM that ends right behind the load states (0x100-0x477)
+    class LoadStatesAtTheEnd final : public UserEepromBCU2
+    {
+    public:
+        LoadStatesAtTheEnd() : UserEepromBCU2(0x100, 0x378, 1024) {}
+    };
+}
+
+TEST_CASE("Load states are read inside the user EEPROM only", "[poc][memory]")
+{
+    LoadStatesAtTheEnd eeprom;
+    for (uint8_t i = 0; i < INTERFACE_OBJECT_COUNT; i++)
+    {
+        REQUIRE(eeprom.setLoadState(i, static_cast<uint8_t>(0x10 + i)));
+    }
+    Data buffer(63, 0xEE); // 63 is the largest number of a memory read with long frames
+
+    SECTION("up to the last byte")
+    {
+        REQUIRE(eeprom.readLoadStates(0, buffer.data(), INTERFACE_OBJECT_COUNT));
+        REQUIRE(buffer[0] == 0x10);
+        REQUIRE(buffer[INTERFACE_OBJECT_COUNT - 1] == 0x17);
+        REQUIRE(buffer[INTERFACE_OBJECT_COUNT] == 0xEE);
+    }
+
+    SECTION("a length behind the end is refused and nothing is copied")
+    {
+        REQUIRE_FALSE(eeprom.readLoadStates(0, buffer.data(), INTERFACE_OBJECT_COUNT + 1));
+        REQUIRE_FALSE(eeprom.readLoadStates(INTERFACE_OBJECT_COUNT - 1, buffer.data(), 63));
+        REQUIRE(buffer == Data(63, 0xEE));
     }
 }

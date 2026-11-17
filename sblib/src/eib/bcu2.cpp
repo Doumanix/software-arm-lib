@@ -20,7 +20,7 @@
 void BCU2::setOwnAddress(const uint16_t addr)
 {
     BcuDefault::setOwnAddress(addr);
-    if (ownAddressInAddrTable() && (userEeprom->loadState()[OT_ADDR_TABLE] == LS_LOADING))
+    if (ownAddressInAddrTable() && (userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADING))
     {
         uint8_t* addrTab = addrTables->addrTable() + 1;
         *(addrTab + 0) = HIGH_BYTE(ownAddress());
@@ -36,7 +36,7 @@ inline void BCU2::begin(const int manufacturer, const int deviceType, const int 
     userRam->peiType() = 0;    // PEI type: 0=no adapter connected to PEI.
     userEeprom->setAppType(0); // Set to BCU2 application. ETS reads this when programming.
 
-    if (ownAddressInAddrTable() && (userEeprom->loadState()[OT_ADDR_TABLE] == LS_LOADING))
+    if (ownAddressInAddrTable() && (userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADING))
     {
         const uint8_t* addrTab = addrTables->addrTable() + 1;
         setOwnAddress(makeWord(*(addrTab), *(addrTab + 1)));
@@ -104,9 +104,9 @@ bool BCU2::applicationRunning() const
         return false;
 
     return ((userRam->runState() == 1) &&
-            (userEeprom->loadState()[OT_ADDR_TABLE] == LS_LOADED) &&  // address table object
-            (userEeprom->loadState()[OT_ASSOC_TABLE] == LS_LOADED) && // association table object
-            (userEeprom->loadState()[OT_APPLICATION] == LS_LOADED));  // application object. All three in state "Loaded"
+            (userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED) &&  // address table object
+            (userEeprom->loadState(OT_ASSOC_TABLE) == LS_LOADED) && // association table object
+            (userEeprom->loadState(OT_APPLICATION) == LS_LOADED));  // application object. All three in state "Loaded"
 }
 
 BCU2::BCU2() : BCU2(new UserRamBCU2(), new UserEepromBCU2(), new ComObjectsBCU2(this), new AddrTablesBCU2(this), new PropertiesBCU2(this))
@@ -184,14 +184,23 @@ void BCU2::setHardwareType(const uint8_t* hardwareType, uint8_t size)
     userEeprom->setOrder(hardwareType, size);
 }
 
+bool BCU2::serialNumberMatches(const uint8_t* serialNumber) const
+{
+    uint8_t own[KNX_SERIAL_NUMBER_LENGTH];
+    if (!userEeprom->readSerial(&own[0]))
+    {
+        return false;
+    }
+    return memcmp(serialNumber, &own[0], sizeof(own)) == 0;
+}
+
 bool BCU2::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* telegram, const TelegramLength telLength)
 {
     switch (apciCmd)
     {
         case APCI_INDIVIDUALADDRESS_SERIALNUMBER_WRITE_PDU:
             // octets 2-7 after the TPCI contain the serial number to check, octets 8-9 the new physical address
-            if (memcmp(&telegram[telegramTpciIndex(telegram) + 2], &userEeprom->serial()[0],
-                       userEeprom->serialSize()) != 0)
+            if (!serialNumberMatches(&telegram[telegramTpciIndex(telegram) + 2]))
             {
                 return (false);
             }
@@ -208,8 +217,7 @@ bool BCU2::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* te
 
         case APCI_INDIVIDUALADDRESS_SERIALNUMBER_READ_PDU:
             // octets 2-7 after the TPCI contain the serial number to check
-            if (memcmp(&telegram[telegramTpciIndex(telegram) + 2], &userEeprom->serial()[0],
-                       userEeprom->serialSize()) != 0)
+            if (!serialNumberMatches(&telegram[telegramTpciIndex(telegram) + 2]))
             {
                 return (false);
             }
@@ -232,10 +240,7 @@ void BCU2::sendApciIndividualAddressSerialNumberReadResponse()
     telegramSetGroupApduLength(sendBuffer, 11);
     setApciCommand(sendBuffer, APCI_INDIVIDUALADDRESS_SERIALNUMBER_RESPONSE_PDU, 0);
     // octets 2-7 after the TPCI contain the serial number
-    for (uint8_t i = 0; i < userEeprom->serialSize(); i++)
-    {
-        sendBuffer[telegramTpciIndex(sendBuffer) + 2 + i] = userEeprom->serial()[i];
-    }
+    userEeprom->readSerial(&sendBuffer[telegramTpciIndex(sendBuffer) + 2]);
 
     // octets 8-9 after the TPCI contain the domain address
     sendBuffer[telegramTpciIndex(sendBuffer) + 8] = 0x00;

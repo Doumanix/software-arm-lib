@@ -24,7 +24,7 @@ namespace
             eeprom[0x16] = 2;
             eeprom[0x19] = 0;
             eeprom[0x1a] = 100;
-            bcu.userEeprom->commsTabPtr() = 0x20;
+            static_cast<UserEepromBCU1*>(bcu.userEeprom)->setCommsTabPtr(0x20);
             eeprom[0x20] = 1;
             eeprom[0x21] = 0xc0;
             eeprom[0x22] = 0xd0;
@@ -64,7 +64,7 @@ TEST_CASE("BCU1 object indices stay within count and EEPROM", "[table_bounds]")
     CHECK(objects->objectConfigBCU1(-1) == nullptr);
     CHECK(objects->objectConfigBCU1(1) == nullptr);
     CHECK(objects->objectConfigBCU1(255) == nullptr);
-    f.bcu.userEeprom->commsTabPtr() = 0xfe;
+    static_cast<UserEepromBCU1*>(f.bcu.userEeprom)->setCommsTabPtr(0xfe);
     f.bcu.userEeprom->userEepromData[0xfe] = 1;
     CHECK(objects->objectConfigBCU1(0) == nullptr);
 }
@@ -73,7 +73,7 @@ TEST_CASE("BCU1 absent object table returns disabled configuration", "[table_nul
 {
     IAP_Init_Flash(0xff);
     TableFixture f;
-    f.bcu.userEeprom->commsTabPtr() = 0;
+    static_cast<UserEepromBCU1*>(f.bcu.userEeprom)->setCommsTabPtr(0);
     auto* objects = static_cast<ComObjectsBCU1*>(f.bcu.comObjects);
     CHECK(objects->objectConfigBCU1(0) == nullptr);
     CHECK(objects->objectValuePtr(0) == nullptr);

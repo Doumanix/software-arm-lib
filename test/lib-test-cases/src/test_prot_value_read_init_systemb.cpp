@@ -83,11 +83,10 @@ namespace
         objects[4] = scenario.config2;
         objects[5] = BYTE_1;
 
-        uint8_t* loadState = userEeprom->loadState();
-        loadState[1] = LS_LOADED;
-        loadState[2] = LS_LOADED;
-        loadState[3] = scenario.loadStateGroupObjectTable;
-        loadState[4] = LS_LOADED;
+        REQUIRE(userEeprom->setLoadState(1, LS_LOADED));
+        REQUIRE(userEeprom->setLoadState(2, LS_LOADED));
+        REQUIRE(userEeprom->setLoadState(3, scenario.loadStateGroupObjectTable));
+        REQUIRE(userEeprom->setLoadState(4, LS_LOADED));
     }
 }
 
@@ -136,7 +135,7 @@ static Telegram noTelegramTelegrams[] =
 static void loadGroupObjectTable([[maybe_unused]] void* state, [[maybe_unused]] unsigned int variable)
 {
     auto* userEeprom = static_cast<SYSTEMB*>(bcuUnderTest)->userEeprom;
-    userEeprom->loadState()[3] = LS_LOADED;
+    REQUIRE(userEeprom->setLoadState(3, LS_LOADED));
 }
 
 // the start with the group object table not loaded reads nothing and the later change to loaded does not read either

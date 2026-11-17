@@ -26,12 +26,11 @@ bool SYSTEMB::applicationRunning() const
 
     // the load states are indexed by the interface object index, the application program 2 (object 5) is not part of
     // the load procedure "Load ap1"
-    const uint8_t* loadState = userEeprom->loadState();
     return ((userRam->runState() == 1) &&
-            (loadState[1] == LS_LOADED) &&  // address table object
-            (loadState[2] == LS_LOADED) &&  // association table object
-            (loadState[3] == LS_LOADED) &&  // group object table object
-            (loadState[4] == LS_LOADED));   // application program 1 object
+            (userEeprom->loadState(1) == LS_LOADED) &&  // address table object
+            (userEeprom->loadState(2) == LS_LOADED) &&  // association table object
+            (userEeprom->loadState(3) == LS_LOADED) &&  // group object table object
+            (userEeprom->loadState(4) == LS_LOADED));   // application program 1 object
 }
 
 void SYSTEMB::begin(const int manufacturer, const int deviceType, const int version,
