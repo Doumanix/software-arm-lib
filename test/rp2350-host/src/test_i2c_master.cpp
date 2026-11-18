@@ -463,8 +463,9 @@ namespace
      * @brief Run a shared case against the model.
      *
      * @details A slave that holds SDA (sdaReleasedAfter) holds it from the start of the call, in the transfers too;
-     *          with Bus::BusError only from the end of the STOP of that transfer on. Recovery runs are the resets of the controller while the pins are GPIOs (recoverBus() resets the
-     *          controller before it gives the pins back). The busy wait model moves the time on while the code polls.
+     *          with Bus::BusError only from the end of the STOP of that transfer on. Recovery runs are the resets of
+     *          the controller while the pins are GPIOs (recoverBus() resets the controller before it gives the pins
+     *          back). The busy wait model moves the time on while the code polls.
      */
     cases::Observed runRpCase(I2cMaster& master, const cases::Case& c)
     {

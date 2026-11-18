@@ -160,6 +160,11 @@ namespace i2c_master_cases
     constexpr const char* SrcRetryNak = "[H] error handling: AddressNak/DataNak no further attempt";
     constexpr const char* SrcRecovery = "[H] recoverBus(): up to 9 pulses, Ok/BusError/Timeout, STOP only on RP2350";
     constexpr const char* SrcRecoveryRp = "[H] recoverBus(): RP2350 sends a STOP after the pulses; [R] recovery";
+    // [R] recoverBus() sends the pulses "until the slave releases SDA and then a STOP (SDA rises while SCL is high)".
+    // A STOP needs SDA to rise while SCL is high: with SDA still held after 9 pulses (BusError) or SCL held by a
+    // slave (Timeout) the master cannot make one, so the RP2350 sends the STOP only after a recovery with Ok.
+    constexpr const char* SrcRecoveryRpNoStop = "[H] recoverBus() BusError/Timeout; [R] STOP only once SDA is "
+                                                "released: no STOP with SDA or SCL held";
 
     constexpr const char* SrcArbitrationLpc = "[H]/[L] 0x38 bus released -> ArbitrationLost, no retry";
     constexpr const char* SrcArbitrationRp = "[H] RP2350 never returns ArbitrationLost but AddressNak; [R] STOP";
@@ -318,15 +323,15 @@ namespace i2c_master_cases
         {"recovery: SDA released after 10 pulses", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false,
          Default, {Bus::None}, 0, 10, false, false,
          expect(R::BusError, 0, 0, 9, Stop::Unchecked, false, SrcRecovery),
-         expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryRp)},
+         expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryRpNoStop)},
         {"recovery: SDA never released", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false, Default,
          {Bus::None}, 0, Never, false, false,
          expect(R::BusError, 0, 0, 9, Stop::Unchecked, false, SrcRecovery),
-         expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryRp)},
+         expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryRpNoStop)},
         {"recovery: SCL held", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false, 5,
          {Bus::None}, 0, Never, true, true,
          expect(R::Timeout, 0, 0, 0, Stop::Unchecked, false, SrcRecovery),
-         expect(R::Timeout, 0, 0, 0, Stop::No, false, SrcRecoveryRp)},
+         expect(R::Timeout, 0, 0, 0, Stop::No, false, SrcRecoveryRpNoStop)},
 
         // ---- invalid parameters ----
 #define I2C_CASE_INVALID(name, call, retry, address, tx, rx, txNull, rxNull, timeout)                                  \
