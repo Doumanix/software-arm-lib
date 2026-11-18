@@ -723,6 +723,11 @@ static constexpr int FIRST_APPLICATION_OBJECT_IDX = 4; // application program 1,
 static constexpr uint8_t MAX_NR_OF_ELEM_HIGH_MASK = 0x0F; // max_nr_of_elem has 12 bit, octet 6 holds the upper 4
 static constexpr int NR_OF_ELEM_SHIFT = 4; // nr_of_elem is the upper nibble of the octet in front of the start index
 
+// PID_TABLE of the association table object in format 1 (KNX 03_05_01 4.17.5.2.5, Table 82): the table starts with
+// the number of associations (2 octets), each association has the TSAP and the ASAP with 2 octets each
+static constexpr uint32_t ASSOCIATION_LENGTH_SIZE = 2;
+static constexpr uint32_t ASSOCIATION_ENTRY_SIZE = 4;
+
 /**
  * Write access level of a property of the interface objects 1 to 5 (KNX Spec 06 Profiles A.2.4 to A.2.8, column 07B0h).
  * The read level is 3 for all of them. The write level is that of "3/n" and "3/(n)", 0 stands for "3/x" (read only,
@@ -741,6 +746,7 @@ static constexpr PropertyAccessLevel ACCESS_TABLE_OBJECTS[] =
     {PID_OBJECT_TYPE, 0},         // 3/x
     {PID_LOAD_STATE_CONTROL, 3},  // 3/(3)
     {PID_TABLE_REFERENCE, 0},     // 3/x
+    {PID_TABLE, 3},               // 3/(3) in A.2.5, read only here
     {PID_MCB_TABLE, 3},           // (3/3)
     {PID_ERROR_CODE, 0},          // (3/x)
 };
@@ -799,13 +805,73 @@ static void correctTableObjectDescription(const int objectIdx, uint8_t* sendBuff
     }
 }
 
-int PropertiesSYSTEMB::propertyElements(const int objectIdx, const PropertyID propertyId)
+int PropertiesSYSTEMB::propertyElements(const int objectIdx, const PropertyID propertyId) const
 {
     if ((propertyId == PID_MCB_TABLE) && (objectIdx > OT_DEVICE))
     {
         return static_cast<int>(UserEepromSYSTEMB::mcbElements(objectIdx - 1));
     }
+
+    if ((propertyId == PID_TABLE) && (objectIdx == OIDX_ASSOCIATION_TABLE))
+    {
+        // the maximum length follows from the data relative allocation (KNX 03_05_01 4.17.5.2.5)
+        const uint32_t size =
+            static_cast<UserEepromSYSTEMB*>(bcu->userEeprom)->allocationSize(OIDX_ASSOCIATION_TABLE - 1);
+        if (size < ASSOCIATION_LENGTH_SIZE)
+        {
+            return 0;
+        }
+        return static_cast<int>((size - ASSOCIATION_LENGTH_SIZE) / ASSOCIATION_ENTRY_SIZE);
+    }
     return 1;
+}
+
+uint32_t PropertiesSYSTEMB::associationCount() const
+{
+    uint8_t length[ASSOCIATION_LENGTH_SIZE];
+    if ((bcu->userEeprom->loadState(OIDX_ASSOCIATION_TABLE) != LS_LOADED) ||
+        (static_cast<UserEepromSYSTEMB*>(bcu->userEeprom)->tableAddr(OIDX_ASSOCIATION_TABLE - 1) == 0) ||
+        !bcu->addrTables->readAssocTable(0, length, ASSOCIATION_LENGTH_SIZE))
+    {
+        return 0;
+    }
+
+    // a length beyond the allocated segment does not let PID_TABLE read behind the segment
+    const uint32_t maximum = static_cast<uint32_t>(propertyElements(OIDX_ASSOCIATION_TABLE, PID_TABLE));
+    return std::min(static_cast<uint32_t>(makeWord(length[0], length[1])), maximum);
+}
+
+bool PropertiesSYSTEMB::associationTableReadTelegram(const int count, const int start, uint8_t* sendBuffer)
+{
+    const int tpciIndex = telegramTpciIndex(sendBuffer);
+    const uint32_t associations = associationCount();
+    if (start == 0)
+    {
+        // element 0 holds the current number of elements, the response has 1 element for any count > 0
+        // (KNX 03_03_07 3.4.4.1)
+        if (count > 1)
+        {
+            sendBuffer[tpciIndex + 4] = 1 << NR_OF_ELEM_SHIFT; // nr_of_elem 1, start index 0
+        }
+        sendBuffer[tpciIndex + 6] = HIGH_BYTE(associations);
+        sendBuffer[tpciIndex + 7] = lowByte(associations);
+        telegramAddApduLength(sendBuffer, 2);
+        return true;
+    }
+
+    const int len = count * static_cast<int>(ASSOCIATION_ENTRY_SIZE);
+    if ((count < 1) || (static_cast<uint32_t>(start + count - 1) > associations) || (len > PROPERTY_MAX_VALUE_LENGTH))
+    {
+        return false; // elements out of range or length error
+    }
+
+    const uint32_t offset = ASSOCIATION_LENGTH_SIZE + (start - 1) * ASSOCIATION_ENTRY_SIZE;
+    if (!bcu->addrTables->readAssocTable(offset, sendBuffer + (tpciIndex + 6), len))
+    {
+        return false;
+    }
+    telegramAddApduLength(sendBuffer, len);
+    return true;
 }
 
 bool PropertiesSYSTEMB::readMcbElements(const int objectIdx, const int first, const int count, uint8_t* dst) const
@@ -883,6 +949,11 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
     const PropertyDef* def = propertyDef(objectIdx, propertyId);
     if (!def)
         return false; // not found
+
+    if ((objectIdx == OIDX_ASSOCIATION_TABLE) && (propertyId == PID_TABLE))
+    {
+        return associationTableReadTelegram(count, start, sendBuffer); // read from the table, not from the def
+    }
 
     const auto type = (PropertyDataType)(def->control & PC_TYPE_MASK);
     const uint8_t* valuePtr = def->valuePointer(bcu);

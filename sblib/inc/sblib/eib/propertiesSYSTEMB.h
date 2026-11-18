@@ -41,13 +41,31 @@ private:
     SYSTEMB* bcu;
 
     /**
-     * Number of elements of a property of the property tables. The arrays have a fixed length, so the current number
-     * is the maximum number: the elements of the MCB for PID_MCB_TABLE of the interface objects 1 to 5
-     * (UserEepromSYSTEMB::mcbElements()), 1 for all other properties.
+     * Maximum number of elements of a property of the property tables: the elements of the MCB for PID_MCB_TABLE of
+     * the interface objects 1 to 5 (UserEepromSYSTEMB::mcbElements()), the associations that fit into the allocated
+     * segment for PID_TABLE of the association table object, 1 for all other properties. Except for PID_TABLE the
+     * arrays have a fixed length, so the current number is the maximum number.
      *
      * @return the number of elements
      */
-    static int propertyElements(int objectIdx, PropertyID propertyId);
+    int propertyElements(int objectIdx, PropertyID propertyId) const;
+
+    /**
+     * Current number of associations of PID_TABLE of the association table object, the length at the start of the
+     * table read through AddrTables::readAssocTable(). The content is valid in the load state Loaded only (KNX
+     * 03_05_01 4.17.5.2.5), so the number is 0 in the other load states and without a table. It is at most the
+     * maximum number from the allocated segment (see propertyElements()).
+     */
+    uint32_t associationCount() const;
+
+    /**
+     * Response to A_PropertyValue_Read of PID_TABLE of the association table object (KNX 03_05_01 4.17.5.2.5, format
+     * 1): element 0 holds the current number of associations, the element n the n-th association (TSAP and ASAP, 2
+     * octets each), read through AddrTables::readAssocTable().
+     *
+     * @return false if the elements are not readable or do not fit into the response
+     */
+    bool associationTableReadTelegram(int count, int start, uint8_t* sendBuffer);
 
     /**
      * Read @p count elements of PID_MCB_TABLE of the interface object @p objectIdx through the Memory API.
@@ -125,13 +143,20 @@ private:
         PROPERTY_DEF_TABLE_END
     };
 
-    /** The properties of the association table object (index 2) */
-    const PropertyDef assocTabProps[6] =
+    /**
+     * The properties of the association table object (index 2)
+     *
+     * PID_TABLE (3/(3), 06 Profiles A.2.5, column 07B0h) is read only. Its PDT_GENERIC_04 shows the format 1 of the
+     * table (KNX 03_05_01 4.17.5.2.5, Table 82). The value is not stored at a fixed place but read from the table at
+     * the table reference, see associationTableReadTelegram().
+     */
+    const PropertyDef assocTabProps[7] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_ASSOC_TABLE},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + OT_ASSOC_TABLE)},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(assocTabAddrOffset)},
+        {PID_TABLE, PDT_GENERIC_04, 0},
         {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE, PD_USER_EEPROM_SYSTEMB_OFFSET(assocTabMcbOffset)},
         {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(errorCodeOffset + 1)},
         PROPERTY_DEF_TABLE_END
