@@ -40,14 +40,6 @@ private:
     SYSTEMB* bcu;
 
     /**
-     * Lowest address in the allocation range where a segment of @p size octets fits between the segments of the
-     * other tables, the segment of the table @p tableIdx is free.
-     *
-     * @return the address, or the end of the topmost segment if there is no gap that is large enough
-     */
-    static uint32_t lowestFreeAddress(const UserEepromSYSTEMB* userEeprom, uint32_t tableIdx, uint32_t size);
-
-    /**
      * PID_VERSION of the device object: sblib version as DPT_Version (217.001, U5U5U6, KNX Spec 03_07_02 3.42),
      * magic number 0, version number = high byte and revision number = low byte of SBLIB_VERSION
      */

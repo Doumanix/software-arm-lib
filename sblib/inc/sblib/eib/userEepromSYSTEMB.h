@@ -277,6 +277,65 @@ public:
         return next;
     }
 
+    /**
+     * Lowest address in the allocation range where a segment of @p size octets fits between the segments of the
+     * other tables. Only segments inside [allocationStart, allocationEnd) are candidates and limits, the segment of
+     * the table @p tableIdx is free. The result is never below allocationStart, and a candidate fits only if the
+     * segment ends at allocationEnd at the latest.
+     *
+     * @param tableIdx  table whose segment is free, a value >= 5 frees none
+     * @param size      size of the segment in octets
+     * @return the address, or the end of the topmost segment (allocatedEnd()) if there is no gap that is large
+     *         enough; the caller checks this one against allocationEnd
+     */
+    [[nodiscard]] uint32_t lowestFreeAddress(const uint32_t tableIdx, const uint32_t size) const
+    {
+        // a candidate fits if it lies in the range, no other segment covers it and the gap up to the next segment
+        // (at most up to allocationEnd) is large enough
+        const auto fits = [this, tableIdx, size](const uint32_t candidate)
+        {
+            if ((candidate < allocationStart) || (candidate > allocationEnd) || (size > allocationEnd - candidate))
+            {
+                return false;
+            }
+
+            for (uint32_t idx = 0; idx < mcbCount; idx++)
+            {
+                const uint64_t segmentStart = tableAddr(idx);
+                const uint64_t segmentEnd = segmentStart + mcbSize(idx);
+                if ((idx != tableIdx) && (segmentStart != 0) && (segmentEnd != segmentStart) &&
+                    (segmentStart < candidate) && (segmentEnd > candidate))
+                {
+                    return false;
+                }
+            }
+            return size <= nextSegmentStart(candidate, tableIdx) - candidate;
+        };
+
+        // a segment starts at the start of the allocation range or directly behind another segment
+        uint32_t lowest = allocatedEnd(tableIdx);
+        if (fits(allocationStart))
+        {
+            return allocationStart;
+        }
+
+        for (uint32_t idx = 0; idx < mcbCount; idx++)
+        {
+            const uint64_t segmentEnd = static_cast<uint64_t>(tableAddr(idx)) + mcbSize(idx);
+            if ((idx == tableIdx) || (tableAddr(idx) < allocationStart) || (mcbSize(idx) == 0) ||
+                (segmentEnd >= lowest))
+            {
+                continue; // not in the range, free, or not below the best candidate
+            }
+
+            if (fits(static_cast<uint32_t>(segmentEnd)))
+            {
+                lowest = static_cast<uint32_t>(segmentEnd);
+            }
+        }
+        return lowest;
+    }
+
 protected:
     UserEepromSYSTEMB(const uint32_t start, const uint32_t size, const uint32_t flashSize)
        :
