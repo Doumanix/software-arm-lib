@@ -133,7 +133,7 @@ struct PropertyDef
      * Get the memory that holds the property value.
      *
      * @return The user RAM or user EEPROM if the property value is a pointer, nullptr if the
-     *         value is stored in valAddr itself.
+     *         value is stored in valAddr itself or in a shadow byte of the user RAM (PPT_USER_RAM_SHADOW).
      */
     Memory* valueMemory(BcuBase* bcu) const;
 
@@ -148,7 +148,7 @@ struct PropertyDef
     /**
      * @brief Read bytes of the property value without a pointer into the user EEPROM.
      * @details A value in the user RAM or user EEPROM is read with Memory::read() of valueMemory() at
-     *          valueAddress(), a constant value is copied from valAddr.
+     *          valueAddress(), a constant value or a shadow byte of the user RAM is copied from valuePointer().
      *
      * @param bcu    The BCU the property belongs to.
      * @param offset Offset of the first byte in the value.
@@ -161,7 +161,8 @@ struct PropertyDef
     /**
      * @brief Write bytes of the property value without a pointer into the user EEPROM.
      * @details A value in the user RAM or user EEPROM is written with Memory::write() of valueMemory() at
-     *          valueAddress(), the user EEPROM marks itself as modified if a byte changes.
+     *          valueAddress(), the user EEPROM marks itself as modified if a byte changes. A constant value or a
+     *          shadow byte of the user RAM is written to valuePointer().
      *
      * @param bcu    The BCU the property belongs to.
      * @param offset Offset of the first byte in the value.
@@ -520,6 +521,12 @@ enum PropertyControl : uint8_t
 enum PropertyPointerType
 {
     PPT_USER_RAM = 0,         //!< Pointer to user RAM
+    /**
+     * Pointer to a shadow byte behind the user RAM, the offset counts from the size of the user RAM, so one offset
+     * fits every mask. No memory service reaches these bytes, valueMemory() is nullptr. The type has no bit 0x4000,
+     * see isEepromPointer().
+     */
+    PPT_USER_RAM_SHADOW = 0x1000,
     PPT_USER_EEPROM = 0x4000, //!< Pointer to user EEPROM
     PPT_USER_EEPROM_FIELD = 0x5000, //!< Pointer to a field of the system interface objects in user EEPROM
     PPT_MASK = 0x7000,        //!< Bitmask for property pointer types

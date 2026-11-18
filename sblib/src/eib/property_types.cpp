@@ -51,6 +51,9 @@ uint8_t* PropertyDef::valuePointer(BcuBase* bcu) const
             case PPT_USER_RAM:
                 DB_PROPERTIES(serial.println("RAM"););
                 return bcu->userRam->userRamData + offs; ///\todo check this was correct replaced or not
+            case PPT_USER_RAM_SHADOW:
+                DB_PROPERTIES(serial.println("RAM shadow"););
+                return bcu->userRam->userRamData + bcu->userRam->size() + offs;
             case PPT_USER_EEPROM:
                 DB_PROPERTIES(serial.println("EEPROM"););
                 return ((BcuDefault*)bcu)->userEeprom->userEepromData + offs;
@@ -78,6 +81,8 @@ Memory* PropertyDef::valueMemory(BcuBase* bcu) const
             case PPT_USER_RAM:
                 memory = bcu->userRam;
                 break;
+            case PPT_USER_RAM_SHADOW:
+                break; // no memory service reaches the shadow bytes, the value goes through valuePointer()
             case PPT_USER_EEPROM:
             case PPT_USER_EEPROM_FIELD:
                 memory = ((BcuDefault*)bcu)->userEeprom;
@@ -118,7 +123,7 @@ bool PropertyDef::readValue(BcuBase* bcu, const uint32_t offset, uint8_t* buffer
         return memory->read(valueAddress(bcu) + offset, buffer, length);
     }
 
-    // a constant value stays in valAddr
+    // a constant value stays in valAddr, a shadow byte behind the user RAM
     memcpy(buffer, valuePointer(bcu) + offset, length);
     return true;
 }
