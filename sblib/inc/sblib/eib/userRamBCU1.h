@@ -24,23 +24,13 @@ public:
     explicit UserRamBCU1() : UserRamBCU1(0, 0x100, 3) {}
 
 
-    static constexpr uint32_t _runStateOffset = 0x61; ///\todo properties still need this to be public
-    /**
-     * BCU 1 device control (address 0x62). See enum @ref DeviceControl
-     */
-    static constexpr uint32_t _deviceControlOffset = 0x62; ///\todo properties still need this to be public
-    static constexpr uint32_t _peiTypeOffset = 0x63;       ///\todo properties still need this to be public
-    static constexpr uint32_t _user2Offset = 0xC8;         ///\todo properties still need this to be public
-
-    [[nodiscard]] uint8_t& deviceControl() const override { return userRamData[_deviceControlOffset]; }
-    [[nodiscard]] uint8_t& peiType() const override { return userRamData[_peiTypeOffset]; }
+    static constexpr uint32_t _user2Offset = 0xC8; ///\todo properties still need this to be public
 
 protected:
     UserRamBCU1(const uint32_t start, const uint32_t size, const uint32_t shadowSizeToSet)
         : UserRam(start, size, shadowSizeToSet) {}
 
     [[nodiscard]] uint32_t statusOffset() const override { return _statusOffset; }
-    [[nodiscard]] uint32_t runStateOffset() const override { return _runStateOffset; }
 
     /**
      * BCU 1 system status (address 0x60). See enum @ref BcuStatus

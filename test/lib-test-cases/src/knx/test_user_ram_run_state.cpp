@@ -174,7 +174,7 @@ namespace
 
 } // namespace
 
-TEST_CASE("Run state property reads the run state", "[protocol][properties][user_ram][!shouldfail]")
+TEST_CASE("Run state property reads the run state", "[protocol][properties][user_ram]")
 {
     SECTION("BCU 2")
     {
@@ -194,7 +194,7 @@ TEST_CASE("Run state property reads the run state", "[protocol][properties][user
     }
 }
 
-TEST_CASE("Run state is not in the user RAM", "[protocol][properties][user_ram][!shouldfail]")
+TEST_CASE("Run state is not in the user RAM", "[protocol][properties][user_ram]")
 {
     SECTION("BCU 2")
     {
@@ -214,7 +214,7 @@ TEST_CASE("Run state is not in the user RAM", "[protocol][properties][user_ram][
     }
 }
 
-TEST_CASE("Device control and PEI type are not in the user RAM", "[protocol][properties][user_ram][!shouldfail]")
+TEST_CASE("Device control and PEI type are not in the user RAM", "[protocol][properties][user_ram]")
 {
     SECTION("BCU 0x0701")
     {
@@ -251,7 +251,7 @@ TEST_CASE("Run state reads Halted without a loaded application", "[protocol][pro
 }
 
 TEST_CASE("Run state, device control and PEI type with the user RAM at 03FCh",
-          "[protocol][properties][user_ram][!shouldfail]")
+          "[protocol][properties][user_ram]")
 {
     SECTION("BCU 0x0701")
     {

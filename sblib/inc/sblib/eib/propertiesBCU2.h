@@ -466,7 +466,7 @@ protected:
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_DEVICE},
 
         /** Device control */
-        {PID_DEVICE_CONTROL, PDT_GENERIC_01 | PC_WRITABLE | PC_POINTER, PD_USER_RAM_OFFSET(_deviceControlOffset)},
+        {PID_DEVICE_CONTROL, PDT_GENERIC_01 | PC_WRITABLE | PC_POINTER, PPT_USER_RAM_SHADOW + UserRam::DeviceControlShadowIndex},
 
         /** Load state control */
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + OT_DEVICE)},
@@ -489,7 +489,7 @@ protected:
         {PID_ORDER_INFO, PDT_GENERIC_10 | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(orderInfoOffset)},
 
         /** PEI type: 1 byte */
-        {PID_PEI_TYPE, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_RAM_OFFSET(_peiTypeOffset)},
+        {PID_PEI_TYPE, PDT_UNSIGNED_CHAR | PC_POINTER, PPT_USER_RAM_SHADOW + UserRam::PeiTypeShadowIndex},
 
         /** Port A configuration: 1 byte, stored in userEeprom.portADDR */
         {PID_PORT_CONFIGURATION, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_EEPROM_OFFSET(portADDROffset)},
@@ -564,7 +564,7 @@ protected:
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + OT_APPLICATION)},
 
         /** Run state control */
-        {PID_RUN_STATE_CONTROL, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_RAM_OFFSET(_runStateOffset)},
+        {PID_RUN_STATE_CONTROL, PDT_UNSIGNED_CHAR | PC_POINTER, PPT_USER_RAM_SHADOW + UserRam::RunStateShadowIndex},
 
         /** Program version */
         {PID_PROGRAM_VERSION, PDT_GENERIC_05 | PC_POINTER, PD_USER_EEPROM_OFFSET(manufacturerHOffset)},
