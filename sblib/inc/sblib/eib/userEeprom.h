@@ -205,6 +205,7 @@ protected:
      */
     [[nodiscard]] uint8_t* findValidPage() const;
 
+    /** @copydoc Memory::readBlock */
     [[nodiscard]] bool readBlock(uint32_t address, uint8_t* dst, uint32_t count) const override;
 
     /**
