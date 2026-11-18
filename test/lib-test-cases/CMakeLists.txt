@@ -27,6 +27,7 @@ if (NOT EXISTS "${SBLIB_TEST_PATH}")
 endif()
 
 option(SBLIB_TEST_ACCESS_PROFILE "Build the x64 target with the memory access profile" OFF)
+option(SBLIB_TEST_NO_EEPROM_POINTER "Build the x64 target without pointers into the user EEPROM" OFF)
 
 # Enable testing
 include(CTest)
@@ -170,9 +171,22 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
         )
     endif()
 
+    # Preset x64_nomirror: operator[] and userMemoryPtr() on the user EEPROM fail the test case.
+    # Only the suites of the pointer free path run: MASK0701 and BCU2 tables, properties, memory services and reception.
+    # Not selected: BCU1 and System B (they keep the mirror) and test cases which check their result through a pointer.
+    set(TEST_CASES_SELECTION "")
+    if(SBLIB_TEST_NO_EEPROM_POINTER)
+        target_sources(${TARGET_X64} PRIVATE src/knx/no_eeprom_pointer.cpp)
+        target_link_options(${TARGET_X64} PRIVATE
+            -Wl,--wrap=_ZNK10UserEepromixEj,--wrap=_ZN10UserEepromixEj,--wrap=_ZNK10BcuDefault13userMemoryPtrEj
+        )
+        set(TEST_CASES_SELECTION
+            "[poc]~[tables],[bus],[addr_tables_bcu2]~SYSTEMB*,[memory_api]~*UserEeprom*,*of a BIM M112*")
+    endif()
+
     # Register test to run with JUnit XML output
     add_test(NAME ${TARGET_X64}_junit
-        COMMAND ${TARGET_X64} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X64}>/${TARGET_X64}_result.xml
+        COMMAND ${TARGET_X64} ${TEST_CASES_SELECTION} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X64}>/${TARGET_X64}_result.xml
         WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X64}>
     )
 else()
