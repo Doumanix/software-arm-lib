@@ -1,6 +1,8 @@
 /*
  *  Unit tests for hashing function
  *
+ *  Copyright (c) 2026 Doumanix <doumanix@gmx.de>
+ *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.
@@ -108,6 +110,28 @@ TEST_CASE("Hashing", "KNX")
             std::swap(newHash[0], newHash[3]);
             std::swap(newHash[1], newHash[2]);
             REQUIRE(std::vector<uint8_t>(newHash, newHash + 4) == std::vector<uint8_t>(murMurHash3_x86_32, murMurHash3_x86_32 + 4));
+        }
+    }
+
+    SECTION("MurmurHash3_x86_32(...) unaligned key and out")
+    {
+        // The Cortex-M0 faults on unaligned word accesses, so key and out may lie at any byte offset
+        alignas(4) uint8_t key[16 + 3];
+        alignas(4) uint8_t out[4 + 3];
+        for (auto& [id, uid, serial, murMurHash3_x86_32]: testCases)
+        {
+            uint8_t alignedHash[4];
+            murmurHash3_x86_32(uid, 16, 0, alignedHash);
+            for (uint8_t keyOffset = 0; keyOffset < 4; keyOffset++)
+            {
+                for (uint8_t outOffset = 0; outOffset < 4; outOffset++)
+                {
+                    memcpy(key + keyOffset, uid, 16);
+                    murmurHash3_x86_32(key + keyOffset, 16, 0, out + outOffset);
+                    REQUIRE(std::vector<uint8_t>(out + outOffset, out + outOffset + 4) ==
+                            std::vector<uint8_t>(alignedHash, alignedHash + 4));
+                }
+            }
         }
     }
 }

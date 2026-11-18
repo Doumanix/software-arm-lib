@@ -1,6 +1,8 @@
 //-----------------------------------------------------------------------------
 // MurmurHash3 was written by Austin Appleby, and is placed in the public
 // domain. The author hereby disclaims copyright to this source code.
+//
+// Copyright (c) 2026 Doumanix <doumanix@gmx.de>
 
 // origin https://github.com/aappleby/smhasher
 
@@ -15,10 +17,12 @@ uint32_t rotl32(const uint32_t x, const int8_t r)
 //-----------------------------------------------------------------------------
 // Block read - if your platform needs to do endian-swapping or can only
 // handle aligned reads, do the conversion here
+// Reads byte by byte in little endian order, the Cortex-M0 faults on unaligned word accesses.
 
-uint32_t getblock32(const uint32_t * p, const int32_t i)
+uint32_t getblock32(const uint8_t* p, const int32_t i)
 {
-    return p[i];
+    const uint8_t* block = p + i * 4;
+    return block[0] | (block[1] << 8) | (block[2] << 16) | (static_cast<uint32_t>(block[3]) << 24);
 }
 
 //-----------------------------------------------------------------------------
@@ -47,7 +51,7 @@ void murmurHash3_x86_32(const void * key, const uint32_t len, const uint32_t see
     //----------
     // body
 
-    const auto blocks = reinterpret_cast<const uint32_t *>(data + nBlocks * 4);
+    const auto blocks = data + nBlocks * 4;
 
     for (int32_t i = -nBlocks; i; i++)
     {
@@ -92,5 +96,10 @@ void murmurHash3_x86_32(const void * key, const uint32_t len, const uint32_t see
 
     h1 = fmix32(h1);
 
-    *static_cast<uint32_t*>(out) = h1;
+    // little endian byte by byte, out may be unaligned
+    const auto outBytes = static_cast<uint8_t*>(out);
+    outBytes[0] = static_cast<uint8_t>(h1);
+    outBytes[1] = static_cast<uint8_t>(h1 >> 8);
+    outBytes[2] = static_cast<uint8_t>(h1 >> 16);
+    outBytes[3] = static_cast<uint8_t>(h1 >> 24);
 }
