@@ -1,14 +1,17 @@
 /**
- * I2C-bus master for the LPC111x I2C-bus controller (polling, no interrupt, no slave mode)
+ * I2C-bus master (polling, no interrupt, no slave mode) with one transport per MCU: the LPC111x I2C-bus controller
+ * (src/i2c_master.cpp) and the RP2350 I2C controller with the Pico SDK hardware_i2c (src/rp2350/i2c_master.cpp,
+ * which lists the results of the SDK and the I2cMasterResult they give).
  *
- * Written from the NXP user manual UM10398 (Rev. 12.4, 22 December 2016), chapter 15 "I2C-bus controller":
+ * LPC111x: written from the NXP user manual UM10398 (Rev. 12.4, 22 December 2016), chapter 15 "I2C-bus controller":
  * basic configuration 15.2, pins 15.6 (Table 218), registers 15.7 (Table 219 to Table 227), bit rate 15.7.5 with
  * Table 226, master transmitter and receiver mode 15.8.1/15.8.2, status codes Table 236 (master transmitter),
  * Table 237 (master receiver) and Table 242 (miscellaneous states), special cases 15.10.6.3 to 15.10.6.5
  * (Fig 59, Fig 60). The states are listed with their table in i2c_master.cpp.
  *
  * Every transfer ends within the time limit of the call. The time base is millis(), so the functions must not be
- * called with the SysTick interrupt disabled or from an interrupt with a higher priority than SysTick.
+ * called with the SysTick interrupt disabled or from an interrupt with a higher priority than SysTick. On the
+ * RP2350 the time base is the microsecond counter of the timer, which needs no interrupt.
  *
  * The driver assumes a single master on the bus: if no START is possible within half the time limit, it forces the
  * access (15.10.6.3, Fig 59). On a bus with a second master this would disturb that master's transfer.
@@ -55,7 +58,8 @@ enum class I2cMasterSpeed : uint32_t
 };
 
 /**
- * @brief I2C-bus master on the pins PIO0_4 (SCL) and PIO0_5 (SDA).
+ * @brief I2C-bus master on the pins PIO0_4 (SCL) and PIO0_5 (SDA) of the LPC111x, on the RP2350 on PIO_SCL and
+ *        PIO_SDA of the board header.
  */
 class I2cMaster
 {
@@ -123,7 +127,7 @@ public:
      *
      * @details The pins are switched to GPIO and up to 9 clock pulses are sent on SCL until the slave releases
      *          SDA. Then the pins return to I2C and the controller is enabled again; the START of the next transfer
-     *          synchronizes the slaves.
+     *          synchronizes the slaves. The RP2350 sends a STOP after the pulses.
      *
      * @param timeoutMs Time limit in milliseconds for SCL to go high (a slave can hold SCL), at least MinTimeoutMs.
      * @return Ok if SDA is high, BusError if SDA is still low after 9 pulses, Timeout if SCL stays low,
@@ -169,7 +173,8 @@ private:
 };
 
 /**
- * @brief The I2C master of the LPC111x (the chip has one I2C-bus controller).
+ * @brief The I2C master of the LPC111x (the chip has one I2C-bus controller), on the RP2350 the I2C instance of
+ *        the board header pins.
  */
 extern I2cMaster i2cMaster;
 
