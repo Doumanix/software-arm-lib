@@ -25,6 +25,18 @@ static constexpr uint8_t ERROR_CLASS_CONFIGURATION_FAULT = 3;
 static constexpr uint8_t ERROR_CLASS_INSUFFICIENT_NON_VOLATILE_MEMORY = 6;
 static constexpr uint8_t ERROR_CLASS_UNDEFINED_LOAD_COMMAND = 14;
 
+// fixed object indexes of SYSTEM B, KNX 03_05_03 3.9.3.3
+static constexpr int OIDX_ADDRESS_TABLE = 1;
+static constexpr int OIDX_ASSOCIATION_TABLE = 2;
+static constexpr int OIDX_APPLICATION_PROGRAM_1 = 4;
+static constexpr int OIDX_APPLICATION_PROGRAM_2 = 5;
+
+// segment control record (AllocAbsTaskSeg): start address, PEI type, application ID / table ID and version
+static constexpr int SEGMENT_CONTROL_RECORD_LENGTH = 8;
+static constexpr int SEGMENT_CONTROL_PEI_TYPE = 2;
+static constexpr int SEGMENT_CONTROL_APPLICATION_ID = 3; //!< MM MM TT TT VV, the format of PID_PROGRAM_VERSION
+static constexpr uint32_t SEGMENT_CONTROL_APPLICATION_ID_LENGTH = 5;
+
 /**
  * Sets the error code (PID_ERROR_CODE) of the interface object when its load state changes to Error. The device object
  * (index 0) and an index above the five tables have no place in the EEPROM and no error code.
@@ -145,6 +157,74 @@ LoadState PropertiesSYSTEMB::handleAllocAbsDataSegment(const int objectIdx, cons
         setObjectErrorCode(bcu, objectIdx, ERROR_CLASS_CONFIGURATION_FAULT);
     }
     return newLoadState;
+}
+
+/**
+ * Additional Load Control: LoadEvent: AllocAbsTaskSeg (segment type 02h), the segment control record
+ * See KNX Spec 03_05_02 3.31.1 (Load State Machine types and their events, p. 134) and 3.31.2 / 3.31.3 (format,
+ * p. 136 and p. 140 of v02.01.02)
+ *
+ * The record is defined for the state machines of the address table, the association table, the application program
+ * and the PEI program. The base class compares the object index with object types, SYSTEM B has fixed object indexes
+ * instead (03_05_03 3.9.3.3):
+ *  - 1 address table, 2 association table: the start address is the table reference. The table ID and its version
+ *    have no property in these objects and are ignored.
+ *  - 4 application program 1, 5 application program 2 (the PEI program of 03_05_02): the start address is the table
+ *    reference, the PEI type is PID_PEI_TYPE and application ID and version (MM MM TT TT VV) are PID_PROGRAM_VERSION
+ *    of the object. The fields of the device object (PID_MANUFACTURER_ID) are not touched.
+ *  - 3 group object table and any other index: 03_05_02 3.31.1 defines no state machine with this event for it, so
+ *    the result is Error (interpretation, loadProperty() sets the code).
+ * The MCB is not changed, the record has no size.
+ *
+ * @return LS_LOADING if the record is accepted, LS_ERROR if not
+ */
+LoadState PropertiesSYSTEMB::handleAllocAbsTaskSegment(const int objectIdx, const uint8_t* payLoad, const int len)
+{
+    // payLoad[0..1] : start address        (SSSS)
+    // payLoad[2]    : PEI type
+    // payLoad[3..7] : application ID / table ID and version (MM MM TT TT VV)
+    if (len < SEGMENT_CONTROL_RECORD_LENGTH)
+    {
+        return LS_ERROR;
+    }
+
+    UserEepromSYSTEMB* userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
+    const uint16_t address = makeWord(payLoad[0], payLoad[1]);
+    const uint8_t* applicationId = payLoad + SEGMENT_CONTROL_APPLICATION_ID;
+    bool written = false;
+    switch (objectIdx)
+    {
+        case OIDX_ADDRESS_TABLE:
+        case OIDX_ASSOCIATION_TABLE:
+            written = userEeprom->setTableAddr(objectIdx - 1, address);
+            break;
+
+        case OIDX_APPLICATION_PROGRAM_1:
+            written = userEeprom->setTableAddr(objectIdx - 1, address) &&
+                      userEeprom->setAppPeiType(payLoad[SEGMENT_CONTROL_PEI_TYPE]) &&
+                      userEeprom->write(userEeprom->startAddr() + UserEepromSYSTEMB::eibObjVerOffset, applicationId,
+                                        SEGMENT_CONTROL_APPLICATION_ID_LENGTH);
+            break;
+
+        case OIDX_APPLICATION_PROGRAM_2:
+            written = userEeprom->setTableAddr(objectIdx - 1, address) &&
+                      userEeprom->setUInt8(userEeprom->startAddr() + UserEepromSYSTEMB::commsSeg0PeiTypeOffset,
+                                           payLoad[SEGMENT_CONTROL_PEI_TYPE]) &&
+                      userEeprom->write(userEeprom->startAddr() + UserEepromSYSTEMB::commsSeg0VerOffset,
+                                        applicationId, SEGMENT_CONTROL_APPLICATION_ID_LENGTH);
+            break;
+
+        default:
+            break;
+    }
+
+    if (!written)
+    {
+        DB_PROPERTIES(serial.print("handleAllocAbsTaskSegment rejected "); printObjectIdx(objectIdx);
+                      serial.println(););
+        return LS_ERROR;
+    }
+    return LS_LOADING;
 }
 
 /**
@@ -459,11 +539,9 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
             const LoadState taskSegmentState = handleAllocAbsTaskSegment(objectIdx, payload, len);
             if (taskSegmentState == LS_ERROR)
             {
-                // Interpretation, no statement of the spec: the segment control record belongs to the application
-                // program. The handler of the base class (PropertiesMASK0701::handleAllocAbsTaskSegment) compares the
-                // object index with object types and accepts the indexes 1 to 3 only. For SYSTEM B the index 3 is the
-                // group object table and the index 4 the application program, so Error is a consequence of this
-                // mapping of the base class. The code is 14 (undefined load command), like for an unknown segment type.
+                // Interpretation: the record is not defined for this object (03_05_02 3.31.1, see
+                // handleAllocAbsTaskSegment()), so the code is 14 (undefined load command), like for an unknown
+                // segment type.
                 setObjectErrorCode(bcu, objectIdx, ERROR_CLASS_UNDEFINED_LOAD_COMMAND);
             }
             return taskSegmentState;

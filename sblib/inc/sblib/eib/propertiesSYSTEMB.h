@@ -25,6 +25,7 @@ public:
     explicit PropertiesSYSTEMB(SYSTEMB* bcuInstance) : PropertiesMASK0701((MASK0701*)bcuInstance), bcu(bcuInstance) {}
 
     LoadState handleAllocAbsDataSegment(const int objectIdx, const uint8_t* payLoad, const int len) override;
+    LoadState handleAllocAbsTaskSegment(const int objectIdx, const uint8_t* payLoad, const int len) override;
     LoadState handleDataRelativeAllocation(const int objectIdx, const uint8_t* payLoad, const int len) override;
     LoadState handleLoadStateMachine(const int objectIdx, const uint8_t* data, const int len) override;
     virtual uint16_t crc16(const uint8_t* ptr, int len);
