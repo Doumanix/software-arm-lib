@@ -154,19 +154,56 @@ TEST_CASE_METHOD(I2cFixture, "I2C data NAK", "[i2c]")
     REQUIRE_FALSE(messages()[3].restart);
 }
 
+TEST_CASE_METHOD(I2cFixture, "I2C read with address NAK: SDA is read after the STOP", "[i2c]")
+{
+    master.init();
+    uint8_t rx[2] = {};
+
+    // The SDK read returns before the STOP of the controller (SDA low for one bit time)
+    sim::i2c::queue(Reply::AddressNak);
+    REQUIRE(master.read(Address, rx, 2) == I2cMasterResult::AddressNak);
+    sim::i2c::queue(Reply::AddressNak);
+    REQUIRE(master.readWithRetry(Address, rx, 2) == I2cMasterResult::AddressNak);
+    REQUIRE(messages().size() == 2);
+    REQUIRE(messages()[1].stop);
+    REQUIRE(sim::i2c::stops() == 0); // no recovery
+    REQUIRE(sim::i2c::sclPulses() == 0);
+
+    // writeRead: NAK of the address in the read part
+    const uint8_t tx[] = {0x01};
+    sim::i2c::queue(Reply::Ack);
+    sim::i2c::queue(Reply::AddressNak);
+    REQUIRE(master.writeReadWithRetry(Address, tx, 1, rx, 2) == I2cMasterResult::AddressNak);
+    REQUIRE(messages().size() == 4);
+    REQUIRE(sim::i2c::stops() == 0);
+}
+
 TEST_CASE_METHOD(I2cFixture, "I2C abort without NAK (arbitration lost) and a held SDA", "[i2c]")
 {
     master.init();
     const uint8_t tx[] = {0x01};
+    uint8_t rx[2] = {};
 
     // The SDK reports ARB_LOST like an address NAK (PICO_ERROR_GENERIC)
     sim::i2c::queue(Reply::Abort);
     REQUIRE(master.write(Address, tx, 1) == I2cMasterResult::AddressNak);
 
-    // SDA still low after the abort: a slave holds the bus
+    // A slave holds SDA after the abort: no STOP, the call ends at its time limit and the controller is reset
     sim::i2c::holdSda(Forever);
+    uint32_t inits = sim::i2c::initCount();
+    uint64_t start = sim::now();
     sim::i2c::queue(Reply::Abort);
-    REQUIRE(master.write(Address, tx, 1) == I2cMasterResult::BusError);
+    REQUIRE(master.write(Address, tx, 1) == I2cMasterResult::Timeout);
+    REQUIRE(endedAtLimit(start, I2cMaster::DefaultTimeoutMs));
+    REQUIRE(sim::i2c::initCount() == (inits + 1));
+
+    // The same on a read: the driver waits for STOP_DET up to the time limit
+    inits = sim::i2c::initCount();
+    start = sim::now();
+    sim::i2c::queue(Reply::AddressNak);
+    REQUIRE(master.read(Address, rx, 2) == I2cMasterResult::Timeout);
+    REQUIRE(endedAtLimit(start, I2cMaster::DefaultTimeoutMs));
+    REQUIRE(sim::i2c::initCount() == (inits + 1));
 }
 
 TEST_CASE_METHOD(I2cFixture, "I2C time limit per call", "[i2c]")
@@ -247,7 +284,8 @@ TEST_CASE_METHOD(I2cFixture, "I2C bus recovery: 9 clock pulses at most, then a S
         REQUIRE(endedAtLimit(start, 5));
     }
 
-    // Pins back to I2C, open-drain outputs released
+    // Controller reset while the pins are still GPIOs, then pins back to I2C, open-drain outputs released
+    REQUIRE(sim::i2c::sdaFunctionAtLastInit() == GPIO_FUNC_SIO);
     for (const uint pin: {Sda, Scl})
     {
         REQUIRE(sim::pinConfig(pin).function == GPIO_FUNC_I2C);
@@ -275,7 +313,7 @@ TEST_CASE_METHOD(I2cFixture, "I2C error handling: recovery and exactly one more 
         REQUIRE(master.readWithRetry(Address, rx, 2) == I2cMasterResult::Timeout);
         REQUIRE(messages().size() == 2);
     }
-    SECTION("Bus error, recovery frees SDA, then success")
+    SECTION("Abort with a held SDA: timeout, recovery frees SDA, then success")
     {
         sim::i2c::holdSda(2);
         sim::i2c::queue(Reply::Abort);

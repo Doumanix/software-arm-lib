@@ -2,8 +2,13 @@
  * i2c_sim.cpp - Model of the Pico SDK hardware_i2c for host tests, see hardware/i2c.h
  *
  * A transfer takes 9 bit times per byte (address and data) at the bit rate of i2c_init() and ends at the deadline
- * at the latest. Return values and restart_on_next as i2c_write_blocking_internal() and
- * i2c_read_blocking_internal() of the SDK 2.2.0 (src/rp2_common/hardware_i2c/i2c.c).
+ * at the latest. Return values, restart_on_next and the STOP follow i2c_write_blocking_internal() and
+ * i2c_read_blocking_internal() of the SDK 2.2.0 (src/rp2_common/hardware_i2c/i2c.c):
+ * - The controller ends a message with a STOP (one bit time, SDA low) after an abort and with the STOP flag.
+ * - The write waits for STOP_DET and clears it (lines 189-207). A slave that holds SDA prevents the STOP: the write
+ *   ends with PICO_ERROR_TIMEOUT at the deadline.
+ * - The read returns at an abort before the STOP (lines 299-312): SDA stays low for the STOP, then STOP_DET is set.
+ *   A read with STOP flag leaves STOP_DET set, the SDK does not clear it.
  *
  * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  *
@@ -15,33 +20,6 @@
 
 #include <deque>
 #include <stdexcept>
-
-namespace
-{
-    // The controller is idle after every transfer: STOP detected
-    uint32_t readRawIntrStat(const uint index)
-    {
-        return I2C_IC_RAW_INTR_STAT_STOP_DET_BITS;
-    }
-
-    uint32_t readClrStopDet(const uint index)
-    {
-        return 0;
-    }
-
-    i2c_hw_t hw[2] = {
-        {{0, readRawIntrStat}, {0, readClrStopDet}},
-        {{1, readRawIntrStat}, {1, readClrStopDet}},
-    };
-} // namespace
-
-i2c_inst_t i2c0_inst = {0, false, &hw[0]};
-i2c_inst_t i2c1_inst = {1, false, &hw[1]};
-
-sim_i2c_reg_t::operator uint32_t() const volatile
-{
-    return read(index);
-}
 
 namespace
 {
@@ -62,6 +40,12 @@ namespace
         std::vector<sim::i2c::Message> messages;
         uint32_t initCount = 0;
         uint baudrate[InstanceCount] = {};
+        gpio_function_t sdaFunctionAtInit = GPIO_FUNC_NULL;
+
+        // STOP of the controller after an aborted read, and STOP_DET
+        bool stopPending = false;
+        uint64_t stopEndUs = 0;
+        bool stopDetected = false;
 
         bool connected = false;
         uint sda = 0;
@@ -80,6 +64,43 @@ namespace
         return (c.function == GPIO_FUNC_SIO) && c.output && !sim::pinLevel(gpio);
     }
 
+    // The controller drives SDA low for the STOP after an aborted read
+    bool stopping()
+    {
+        return m.stopPending && (sim::now() < m.stopEndUs);
+    }
+
+    void updateStop()
+    {
+        if (m.stopPending && !m.sdaHeld && (sim::now() >= m.stopEndUs))
+        {
+            m.stopPending = false;
+            m.stopDetected = true;
+        }
+    }
+
+    uint32_t readRawIntrStat(const uint index)
+    {
+        updateStop();
+        if (m.stopDetected)
+        {
+            return I2C_IC_RAW_INTR_STAT_STOP_DET_BITS;
+        }
+        return 0;
+    }
+
+    uint32_t readClrStopDet(const uint index)
+    {
+        updateStop();
+        m.stopDetected = false;
+        return 0;
+    }
+
+    i2c_hw_t hw[InstanceCount] = {
+        {{0, readRawIntrStat}, {0, readClrStopDet}},
+        {{1, readRawIntrStat}, {1, readClrStopDet}},
+    };
+
     QueuedReply nextReply()
     {
         if (m.replies.empty())
@@ -91,22 +112,23 @@ namespace
         return reply;
     }
 
-    uint64_t byteTimeUs(const i2c_inst_t* i2c)
+    uint64_t bitTimeUs(const i2c_inst_t* i2c)
     {
         const uint baudrate = m.baudrate[i2c->index];
         if (baudrate == 0)
         {
             throw std::logic_error("i2c_sim: transfer before i2c_init()");
         }
-        return (static_cast<uint64_t>(BitsPerByte) * 1000000u) / baudrate;
+        return 1000000u / baudrate;
     }
 
     /**
-     * @brief Let the time of bytes bytes pass; false and the time at the deadline if they do not fit.
+     * @brief Let the time of bytes bytes and extraBits bits pass; false and the time at the deadline if they do not
+     *        fit.
      */
-    bool spend(const i2c_inst_t* i2c, const uint64_t bytes, const absolute_time_t until)
+    bool spend(const i2c_inst_t* i2c, const uint64_t bytes, const uint64_t extraBits, const absolute_time_t until)
     {
-        const uint64_t end = sim::now() + (bytes * byteTimeUs(i2c));
+        const uint64_t end = sim::now() + (((bytes * BitsPerByte) + extraBits) * bitTimeUs(i2c));
         if (end > until)
         {
             sim::runUntil(until);
@@ -116,6 +138,21 @@ namespace
         return true;
     }
 
+    /**
+     * @brief The write after the bytes: the STOP and the wait for STOP_DET, which the SDK clears (i2c.c lines 196-207).
+     */
+    bool writeStop(const i2c_inst_t* i2c, const absolute_time_t until)
+    {
+        if (m.sdaHeld)
+        {
+            sim::runUntil(until);
+            return false;
+        }
+        const bool inTime = spend(i2c, 0, 1, until);
+        m.stopDetected = false;
+        return inTime;
+    }
+
     int transfer(i2c_inst_t* i2c, const uint8_t addr, const uint8_t* src, uint8_t* dst, const size_t len,
                  const bool nostop, const absolute_time_t until)
     {
@@ -123,12 +160,13 @@ namespace
         {
             throw std::logic_error("i2c_sim: invalid parameter for the SDK");
         }
-        sim::i2c::Message message{i2c->index, addr, dst != nullptr, i2c->restart_on_next, false, {}, 0, sim::now(),
-                                  0};
+        const bool read = (dst != nullptr);
+        sim::i2c::Message message{i2c->index, addr, read, i2c->restart_on_next, false, {}, 0, sim::now(), 0};
         const QueuedReply reply = nextReply();
         const int length = static_cast<int>(len);
         int result = length;
         bool timeout = false;
+        bool stop = false;
 
         if (reply.reply == sim::i2c::Reply::Stall)
         {
@@ -137,23 +175,40 @@ namespace
         }
         else if ((reply.reply == sim::i2c::Reply::AddressNak) || (reply.reply == sim::i2c::Reply::Abort))
         {
-            timeout = !spend(i2c, 1, until);
             result = PICO_ERROR_GENERIC;
+            timeout = !spend(i2c, 1, 0, until);
+            if (!timeout && read)
+            {
+                // Return at TX_ABRT, the STOP follows
+                m.stopPending = true;
+                m.stopEndUs = sim::now() + bitTimeUs(i2c);
+                stop = !m.sdaHeld;
+            }
+            else if (!timeout)
+            {
+                timeout = !writeStop(i2c, until);
+                stop = !timeout;
+            }
         }
         else if (reply.reply == sim::i2c::Reply::DataNak)
         {
-            if ((dst != nullptr) || (reply.nakAt >= len))
+            if (read || (reply.nakAt >= len))
             {
                 throw std::logic_error("i2c_sim: data NAK only on a byte that is written");
             }
-            timeout = !spend(i2c, 2 + reply.nakAt, until);
-            message.data.assign(src, src + reply.nakAt + 1);
             result = static_cast<int>(reply.nakAt);
+            message.data.assign(src, src + reply.nakAt + 1);
+            timeout = !spend(i2c, 2 + reply.nakAt, 0, until);
+            if (!timeout)
+            {
+                timeout = !writeStop(i2c, until);
+                stop = !timeout;
+            }
         }
         else
         {
-            timeout = !spend(i2c, 1 + len, until);
-            if (src != nullptr)
+            timeout = !spend(i2c, 1 + len, 0, until);
+            if (!read)
             {
                 message.data.assign(src, src + len);
             }
@@ -171,17 +226,25 @@ namespace
                     message.data.push_back(value);
                 }
             }
+            if (!timeout && !nostop && !read)
+            {
+                timeout = !writeStop(i2c, until);
+                stop = !timeout;
+            }
+            else if (!timeout && !nostop)
+            {
+                // The read returns with the last byte; STOP_DET stays set (i2c.c lines 284-315)
+                timeout = !spend(i2c, 0, 1, until);
+                m.stopDetected = !timeout;
+                stop = !timeout;
+            }
         }
 
         if (timeout)
         {
             result = PICO_ERROR_TIMEOUT;
         }
-        else
-        {
-            // The controller sends a STOP after an abort (i2c.c line 211) and with the STOP flag of the last byte
-            message.stop = (result != length) || !nostop;
-        }
+        message.stop = stop;
         message.result = result;
         message.endUs = sim::now();
         m.messages.push_back(message);
@@ -189,6 +252,14 @@ namespace
         return result;
     }
 } // namespace
+
+i2c_inst_t i2c0_inst = {0, false, &hw[0]};
+i2c_inst_t i2c1_inst = {1, false, &hw[1]};
+
+sim_i2c_reg_t::operator uint32_t() const volatile
+{
+    return read(index);
+}
 
 i2c_inst_t* i2c_get_instance(const uint num)
 {
@@ -208,6 +279,12 @@ uint i2c_init(i2c_inst_t* i2c, const uint baudrate)
 {
     ++m.initCount;
     m.baudrate[i2c->index] = baudrate;
+    m.stopPending = false;
+    m.stopDetected = false;
+    if (m.connected)
+    {
+        m.sdaFunctionAtInit = sim::pinConfig(m.sda).function;
+    }
     i2c->restart_on_next = false;
     return baudrate;
 }
@@ -261,9 +338,14 @@ namespace sim
             return m.baudrate[instance];
         }
 
+        gpio_function_t sdaFunctionAtLastInit()
+        {
+            return m.sdaFunctionAtInit;
+        }
+
         bool sdaLevel()
         {
-            return !m.sdaHeld && !pulledLowByPin(m.sda);
+            return !m.sdaHeld && !pulledLowByPin(m.sda) && !stopping();
         }
 
         bool sclLevel()

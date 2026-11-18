@@ -68,9 +68,9 @@ namespace sim
         enum class Reply : uint8_t
         {
             Ack,        //!< all bytes acknowledged: returns len
-            AddressNak, //!< ABRT_7B_ADDR_NOACK: returns PICO_ERROR_GENERIC, STOP by the controller
-            DataNak,    //!< ABRT_TXDATA_NOACK on data byte nakAt (write only): returns nakAt, STOP by the controller
-            Abort,      //!< another abort, e.g. ARB_LOST: returns PICO_ERROR_GENERIC, STOP by the controller
+            AddressNak, //!< ABRT_7B_ADDR_NOACK: returns PICO_ERROR_GENERIC (write: after the STOP, read: before it)
+            DataNak,    //!< ABRT_TXDATA_NOACK on data byte nakAt (write only): returns nakAt after the STOP
+            Abort,      //!< another abort, e.g. ARB_LOST: as AddressNak
             Stall,      //!< SCL held low: the deadline passes, returns PICO_ERROR_TIMEOUT, no STOP
         };
 
@@ -80,7 +80,7 @@ namespace sim
             uint8_t address;
             bool read;
             bool restart;              //!< RESTART flag of the first byte (restart_on_next)
-            bool stop;                 //!< the message ended with a STOP
+            bool stop;                 //!< the message ends with a STOP (after an aborted read: one bit time later)
             std::vector<uint8_t> data; //!< written bytes, or the bytes the slave sent
             int result;                //!< return value of the SDK function
             uint64_t startUs;
@@ -96,6 +96,8 @@ namespace sim
         const std::vector<Message>& messages();
         uint32_t initCount();
         uint baudrate(uint instance);
+        // Function of the SDA pin at the last i2c_init() (the reset of the controller)
+        gpio_function_t sdaFunctionAtLastInit();
 
         /**
          * Open-drain lines with pull-ups on the pins sda and scl: a pin pulls its line low when it is an output
