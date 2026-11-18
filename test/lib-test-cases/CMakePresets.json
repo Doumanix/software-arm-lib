@@ -53,6 +53,18 @@
             }
         },
         {
+            "name": "x64_nomirror",
+            "displayName": "x64 without user EEPROM pointers",
+            "description": "operator[] and userMemoryPtr() on the user EEPROM fail, runs the MASK0701 and BCU2 suites",
+            "hidden": false,
+            "inherits": [
+                "x64"
+            ],
+            "cacheVariables": {
+                "SBLIB_TEST_NO_EEPROM_POINTER": "ON"
+            }
+        },
+        {
             "name": "x64_profile",
             "displayName": "x64 access profile Target",
             "description": "Counts all memory accesses of the sblib, see test/sblib/inc/access_profile.h",
@@ -169,6 +181,18 @@
             ]
         },
         {
+            "name": "debug-x64-nomirror",
+            "configurePreset": "x64_nomirror",
+            "configuration": "Debug",
+            "displayName": "x64 without user EEPROM pointers Debug Build",
+            "description": "Build the x64 target without user EEPROM pointers in Debug configuration",
+            "hidden": false,
+            "verbose": true,
+            "targets": [
+                "lib-test-cases_x64"
+            ]
+        },
+        {
             "name": "release-x64",
             "configurePreset": "x64",
             "configuration": "Release",
@@ -269,6 +293,17 @@
             "configuration": "Debug",
             "displayName": "x64 RP MemMapper Target Debug Test",
             "description": "Run tests for the x64 RP MemMapper target in Debug configuration",
+            "hidden": false,
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "test-debug-x64-nomirror",
+            "configurePreset": "x64_nomirror",
+            "configuration": "Debug",
+            "displayName": "x64 without user EEPROM pointers Debug Test",
+            "description": "Run the MASK0701 and BCU2 suites without user EEPROM pointers in Debug configuration",
             "hidden": false,
             "output": {
                 "outputOnFailure": true
