@@ -69,11 +69,12 @@ namespace sim
          */
         enum class Reply : uint8_t
         {
-            Ack,        //!< all bytes acknowledged: returns len
-            AddressNak, //!< ABRT_7B_ADDR_NOACK: returns PICO_ERROR_GENERIC (write: after the STOP, read: before it)
-            DataNak,    //!< ABRT_TXDATA_NOACK on data byte nakAt (write only): returns nakAt after the STOP
-            Abort,      //!< another abort, e.g. ARB_LOST: as AddressNak
-            Stall,      //!< SCL held low: the deadline passes, returns PICO_ERROR_TIMEOUT, no STOP
+            Ack,          //!< all bytes acknowledged: returns len
+            AddressNak,   //!< ABRT_7B_ADDR_NOACK: returns PICO_ERROR_GENERIC (write: after the STOP, read: before it)
+            DataNak,      //!< ABRT_TXDATA_NOACK on data byte nakAt (write only): returns nakAt after the STOP
+            Abort,        //!< another abort, e.g. ARB_LOST: as AddressNak
+            AbortSdaHeld, //!< as Abort; once its STOP has ended a slave holds SDA low until nakAt recovery pulses
+            Stall,        //!< SCL held low: the deadline passes, returns PICO_ERROR_TIMEOUT, no STOP
         };
 
         struct Message
@@ -100,6 +101,10 @@ namespace sim
         uint baudrate(uint instance);
         // Function of the SDA pin at the last i2c_init() (the reset of the controller)
         gpio_function_t sdaFunctionAtLastInit();
+        // i2c_init() calls while SDA is a GPIO (GPIO_FUNC_SIO): the reset at the end of each recoverBus()
+        uint32_t initsWithGpioPins();
+        // Number of messages at the last i2c_init(): equal to messages().size() if no transfer followed the reset
+        size_t messagesAtLastInit();
 
         /**
          * Open-drain lines with pull-ups on the pins sda and scl: a pin pulls its line low when it is an output

@@ -7,6 +7,9 @@
  * arbitration lost without retry and invalid parameters, and the error handling for sensor drivers (one recovery and
  * one more attempt, see i2c_master.h).
  *
+ * At the end the shared cases of all transports (test/common/i2c_master_cases.h) run against the model: the adapter
+ * turns each case into a sequence of status codes and compares the result with the expectation for the LPC111x.
+ *
  * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  *
  * @par
@@ -21,10 +24,12 @@
 #include "i2c_bus_model.h"
 #include "system_time_simulator.h"
 #include "test_i2c_scenarios.h"
+#include "../../common/i2c_master_cases.h"
 #include <catch.hpp>
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -724,5 +729,342 @@ TEST_CASE("I2C master error handling for sensor drivers", "[i2c][i2c_master]")
         REQUIRE(rx[0] == i2c_scenario::RxBytes[0]);
         REQUIRE(rx[1] == i2c_scenario::RxBytes[1]);
         REQUIRE_FALSE(run.overrun);
+    }
+}
+
+namespace
+{
+    namespace cases = i2c_master_cases;
+
+    // Recovery of a shared case: pulses of all runs, runs (pulse 1 of each run), SDA released after this many pulses
+    std::atomic<uint32_t> casePulses{0};
+    std::atomic<uint32_t> caseRecoveries{0};
+    uint32_t caseSdaReleasedAfter = 0;
+
+    // Value of the output latch of SCL and SDA before a shared case; recoverBus() sets it to 0
+    constexpr uint32_t RecoveryMarker = 0xA5A5A5A5u;
+
+    void countCasePulse(const uint32_t pulse)
+    {
+        if (pulse == 1)
+        {
+            ++caseRecoveries;
+        }
+        const uint32_t total = ++casePulses;
+        if (total == caseSdaReleasedAfter)
+        {
+            LPC_GPIO0->DATA |= PinSda;
+        }
+    }
+
+    /**
+     * @brief Installs the hook of the shared cases and removes it at the end, also if a check fails.
+     */
+    struct CasePulseHook
+    {
+        CasePulseHook() { i2cMasterRecoveryPulseHook = countCasePulse; }
+        ~CasePulseHook() { i2cMasterRecoveryPulseHook = nullptr; }
+
+        CasePulseHook(const CasePulseHook&) = delete;
+        CasePulseHook& operator=(const CasePulseHook&) = delete;
+    };
+
+    /**
+     * @brief Simulated time of a shared case: one millisecond per real millisecond whenever tickWhen() is true.
+     */
+    class CaseTime
+    {
+    public:
+        explicit CaseTime(std::function<bool()> tickWhen) :
+            tick(std::move(tickWhen)),
+            running(false)
+        {}
+
+        ~CaseTime() { stop(); }
+
+        CaseTime(const CaseTime&) = delete;
+        CaseTime& operator=(const CaseTime&) = delete;
+
+        void start()
+        {
+            running.store(true);
+            worker = std::thread([this]() { run(); });
+        }
+
+        void stop()
+        {
+            running.store(false);
+            if (worker.joinable())
+            {
+                worker.join();
+            }
+        }
+
+    private:
+        void run()
+        {
+            while (running.load())
+            {
+                std::this_thread::sleep_for(std::chrono::nanoseconds(TimeTickNs));
+                if (tick())
+                {
+                    setMillis(millis() + 1);
+                }
+            }
+        }
+
+        std::function<bool()> tick;
+        std::atomic<bool> running;
+        std::thread worker;
+    };
+
+    /**
+     * @brief Status codes of the receive part: Table 237 0x40, 0x50 for every byte but the last, 0x58 for the last.
+     */
+    void appendRead(std::vector<I2cModelStep>& steps, const uint32_t length, const cases::Bus bus)
+    {
+        if (bus == cases::Bus::ReadAddressNak)
+        {
+            steps.push_back({0x48, 0});
+            return;
+        }
+        steps.push_back({0x40, 0});
+        if (bus == cases::Bus::SclStretchedRead)
+        {
+            steps.push_back({I2cModelStall, 0});
+            return;
+        }
+        for (uint32_t i = 0; i < length; ++i)
+        {
+            uint8_t status = 0x58;
+            if ((i + 1) < length)
+            {
+                status = 0x50;
+            }
+            steps.push_back({status, cases::RxBytes[i]});
+        }
+    }
+
+    /**
+     * @brief Status codes of one transfer attempt (Table 236/237/242), as the scenarios in test_i2c_scenarios.h.
+     */
+    void appendAttempt(std::vector<I2cModelStep>& steps, const cases::Case& c, const cases::Bus bus)
+    {
+        if (bus == cases::Bus::BusBusy)
+        {
+            // No START until the forced access (15.10.6.3), then the transfer
+            steps.push_back({I2cModelBusBusy, 0});
+            appendAttempt(steps, c, cases::Bus::Ack);
+            return;
+        }
+        steps.push_back({0x08, 0});
+        if (bus == cases::Bus::AddressNak)
+        {
+            if (c.call == cases::Call::Read)
+            {
+                steps.push_back({0x48, 0});
+            }
+            else
+            {
+                steps.push_back({0x20, 0});
+            }
+            return;
+        }
+        if (bus == cases::Bus::SclStretched)
+        {
+            steps.push_back({I2cModelStall, 0});
+            return;
+        }
+        if (bus == cases::Bus::ArbitrationLost)
+        {
+            steps.push_back({0x38, 0});
+            return;
+        }
+        if (bus == cases::Bus::BusError)
+        {
+            steps.push_back({0x00, 0});
+            return;
+        }
+        if (c.call == cases::Call::Read)
+        {
+            appendRead(steps, c.rxLength, bus);
+            return;
+        }
+        steps.push_back({0x18, 0});
+        if (bus == cases::Bus::DataNak)
+        {
+            for (uint32_t i = 0; i < c.nakAt; ++i)
+            {
+                steps.push_back({0x28, 0});
+            }
+            steps.push_back({0x30, 0});
+            return;
+        }
+        for (uint32_t i = 0; i < c.txLength; ++i)
+        {
+            steps.push_back({0x28, 0});
+        }
+        if (c.call == cases::Call::WriteRead)
+        {
+            steps.push_back({0x10, 0});
+            appendRead(steps, c.rxLength, bus);
+        }
+    }
+
+    bool endsWith(const std::string& text, const std::string& end)
+    {
+        return (text.size() >= end.size()) && (text.compare(text.size() - end.size(), end.size(), end) == 0);
+    }
+
+    /**
+     * @brief Run a shared case against the model.
+     *
+     * @details The GPIO registers of the host are plain memory and only recoverBus() uses them. SDA is low there if
+     *          the case says the slave holds it (sdaReleasedAfter). The hook counts the runs with pulses; a run with
+     *          SDA free shows as the cleared output latch (MASKED_ACCESS of SCL and SDA, written only by
+     *          recoverBus()) and counts as one run. The model advances the time by the time limit when it stalls, and
+     *          the time runs one more millisecond per stall: a call that keeps the limit ends 1 ms after it
+     *          (elapsed() > limit). While the bus is busy the time runs freely until the forced access.
+     */
+    cases::Observed runLpcCase(const cases::Case& c)
+    {
+        I2cMaster fresh;
+        I2cMaster* master = &fresh;
+        initMaster();
+        if (c.initialized)
+        {
+            master = &i2cMaster;
+        }
+        else
+        {
+            I2cBusModel::resetRegisters();
+        }
+
+        uint32_t lines = PinScl | PinSda;
+        if (c.sdaReleasedAfter != 0)
+        {
+            lines &= ~PinSda;
+        }
+        if (c.sclHeld)
+        {
+            lines &= ~PinScl;
+        }
+        LPC_GPIO0->DATA = lines;
+        LPC_GPIO0->MASKED_ACCESS[PinScl | PinSda] = RecoveryMarker;
+        casePulses.store(0);
+        caseRecoveries.store(0);
+        caseSdaReleasedAfter = c.sdaReleasedAfter;
+        const CasePulseHook hook;
+
+        uint8_t rx[sizeof(cases::RxBytes)]{};
+        cases::Observed observed{};
+        if (c.call == cases::Call::RecoverBus)
+        {
+            CaseTime time([]() { return true; });
+            if (c.sclHeld)
+            {
+                time.start();
+            }
+            const uint32_t start = millis();
+            observed.result = cases::callMaster(*master, c, rx);
+            const uint32_t duration = elapsed(start);
+            time.stop();
+            // The time runs freely here: after the limit, and at most once the limit later
+            observed.endedAtLimit = (duration > c.timeoutMs) && (duration <= ((2 * c.timeoutMs) + 1));
+        }
+        else
+        {
+            std::vector<I2cModelStep> steps;
+            for (const cases::Bus bus: c.attempts)
+            {
+                if (bus == cases::Bus::None)
+                {
+                    break;
+                }
+                appendAttempt(steps, c, bus);
+            }
+            I2cBusModel model(steps);
+            model.setMillisPerStall(c.timeoutMs);
+            size_t tickedAt = 0;
+            CaseTime time(
+                    [&]()
+                    {
+                        const size_t used = model.stepsUsed();
+                        if ((used == 0) || (used > steps.size()))
+                        {
+                            return false;
+                        }
+                        const uint8_t status = steps[used - 1].status;
+                        if (status == I2cModelBusBusy)
+                        {
+                            return true;
+                        }
+                        if ((status == I2cModelStall) && (used != tickedAt))
+                        {
+                            tickedAt = used;
+                            return true;
+                        }
+                        return false;
+                    });
+            model.start();
+            time.start();
+            const uint32_t start = millis();
+            observed.result = cases::callMaster(*master, c, rx);
+            const uint32_t duration = elapsed(start);
+            time.stop();
+            const bool idle = model.waitIdle();
+            model.stop();
+            REQUIRE(idle);
+            REQUIRE_FALSE(model.overrun());
+
+            const std::vector<std::string> bus = model.busActions();
+            for (const auto& action: bus)
+            {
+                if (action == "S")
+                {
+                    ++observed.attempts;
+                }
+                if (endsWith(action, ":Sr"))
+                {
+                    observed.repeatedStart = true;
+                }
+            }
+            // A STOP on the bus: STO in a state other than 0x00 (Table 242: STO there sends no STOP)
+            observed.stop = !bus.empty() && endsWith(bus.back(), ":P") && (bus.back().compare(0, 3, "00:") != 0);
+            observed.endedAtLimit = (duration == (c.timeoutMs + 1));
+            // resetController() writes CONCLR and CONSET last; every other end of a transfer leaves the model's
+            // CONSET value (with its marker bit) or another driver value
+            observed.resetAtEnd =
+                    (LPC_I2C->CONCLR == (ConAa | ConSi | ConSta | ConI2en)) && (LPC_I2C->CONSET == ConI2en);
+        }
+        observed.recoveries = caseRecoveries.load();
+        if ((observed.recoveries == 0) && (LPC_GPIO0->MASKED_ACCESS[PinScl | PinSda] != RecoveryMarker))
+        {
+            // A recovery without pulses (SDA free): it cleared the output latch, the hook was not called
+            observed.recoveries = 1;
+        }
+        observed.pulses = casePulses.load();
+        observed.received = cases::receivedAll(rx, c.rxLength);
+        return observed;
+    }
+} // namespace
+
+TEST_CASE("I2C master shared cases on the LPC111x model", "[i2c][i2c_master][i2c_shared]")
+{
+    for (const auto& c: i2c_master_cases::Cases)
+    {
+        DYNAMIC_SECTION(c.name)
+        {
+            if (!c.lpc.mapped)
+            {
+                // The catalog gives the reason why the model cannot show the case
+                INFO("case \"" << c.name << "\": " << c.lpc.source);
+                REQUIRE(std::string(c.lpc.source).rfind("not mappable: ", 0) == 0);
+            }
+            else
+            {
+                i2c_master_cases::requireExpected(c, c.lpc, runLpcCase(c));
+            }
+        }
     }
 }

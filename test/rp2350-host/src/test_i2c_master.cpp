@@ -2,6 +2,10 @@
  * Host tests of the I2C master on the RP2350 (sblib/src/i2c_master.cpp with the transport
  * sblib/src/rp2350/i2c_master.cpp) against the model of the Pico SDK hardware_i2c (sim/hardware/i2c.h).
  *
+ * At the end the shared cases of all transports (test/common/i2c_master_cases.h) run against the model: the adapter
+ * turns each case into replies and line levels of the model and compares the result with the expectation for the
+ * RP2350.
+ *
  * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  *
  * This program is free software; you can redistribute it and/or modify
@@ -11,7 +15,9 @@
 #include <i2c_master.cpp>
 #include <rp2350/i2c_master.cpp>
 
+#include "../../common/i2c_master_cases.h"
 #include <cstdint>
+#include <string>
 #include <vector>
 #include <catch.hpp>
 
@@ -388,4 +394,164 @@ TEST_CASE_METHOD(I2cFixture, "I2C invalid parameters", "[i2c]")
     REQUIRE(sim::i2c::stops() == 0);
 
     REQUIRE(master.write(0x7F, tx, 1) == I2cMasterResult::Ok);
+}
+
+namespace
+{
+    namespace cases = i2c_master_cases;
+
+    /**
+     * @brief Replies of the model to the SDK calls of one transfer attempt (one call, writeRead: write and read).
+     */
+    void queueAttempt(const cases::Case& c, const cases::Bus bus)
+    {
+        const bool twoParts = (c.call == cases::Call::WriteRead);
+        if ((bus == cases::Bus::Ack) && twoParts)
+        {
+            sim::i2c::queue(Reply::Ack);
+            sim::i2c::queue(Reply::Ack);
+        }
+        else if (bus == cases::Bus::Ack)
+        {
+            sim::i2c::queue(Reply::Ack);
+        }
+        else if (bus == cases::Bus::AddressNak)
+        {
+            sim::i2c::queue(Reply::AddressNak);
+        }
+        else if (bus == cases::Bus::ReadAddressNak)
+        {
+            sim::i2c::queue(Reply::Ack);
+            sim::i2c::queue(Reply::AddressNak);
+        }
+        else if (bus == cases::Bus::DataNak)
+        {
+            sim::i2c::queue(Reply::DataNak, c.nakAt);
+        }
+        else if (bus == cases::Bus::SclStretched)
+        {
+            sim::i2c::queue(Reply::Stall);
+        }
+        else if (bus == cases::Bus::SclStretchedRead)
+        {
+            sim::i2c::queue(Reply::Ack);
+            sim::i2c::queue(Reply::Stall);
+        }
+        else if (bus == cases::Bus::ArbitrationLost)
+        {
+            // The SDK reports ARB_LOST with the same value as an address NAK, the model as Abort
+            sim::i2c::queue(Reply::Abort);
+        }
+        else if (bus == cases::Bus::BusError)
+        {
+            // Abort, and after its STOP the slave holds SDA (sdaReleasedAfter recovery pulses, 0: never)
+            uint32_t releaseAfter = c.sdaReleasedAfter;
+            if (releaseAfter == 0)
+            {
+                releaseAfter = cases::Never;
+            }
+            sim::i2c::queue(Reply::AbortSdaHeld, releaseAfter);
+        }
+        else
+        {
+            // A busy bus has no counterpart in the model; the catalog marks it not mappable
+            FAIL("case \"" << c.name << "\": bus behaviour not mappable on the RP2350 model");
+        }
+    }
+
+    /**
+     * @brief Run a shared case against the model.
+     *
+     * @details A slave that holds SDA (sdaReleasedAfter) holds it from the start of the call, in the transfers too;
+     *          with Bus::BusError only from the end of the STOP of that transfer on. Recovery runs are the resets of
+     *          the controller while the pins are GPIOs (recoverBus() resets the controller before it gives the pins
+     *          back). The busy wait model moves the time on while the code polls.
+     */
+    cases::Observed runRpCase(I2cMaster& master, const cases::Case& c)
+    {
+        if (c.initialized)
+        {
+            master.init();
+        }
+        sim::i2c::setReadData(std::vector<uint8_t>(cases::RxBytes, cases::RxBytes + sizeof(cases::RxBytes)));
+        bool busError = false;
+        for (const cases::Bus bus: c.attempts)
+        {
+            if (bus == cases::Bus::BusError)
+            {
+                busError = true;
+            }
+        }
+        if ((c.sdaReleasedAfter != 0) && !busError)
+        {
+            sim::i2c::holdSda(c.sdaReleasedAfter);
+        }
+        sim::i2c::holdScl(c.sclHeld);
+        for (const cases::Bus bus: c.attempts)
+        {
+            if (bus == cases::Bus::None)
+            {
+                break;
+            }
+            queueAttempt(c, bus);
+        }
+
+        uint8_t rx[sizeof(cases::RxBytes)]{};
+        cases::Observed observed{};
+        const uint32_t resets = sim::i2c::initsWithGpioPins();
+        const uint32_t inits = sim::i2c::initCount();
+        const uint64_t start = sim::now();
+        observed.result = cases::callMaster(master, c, rx);
+        observed.endedAtLimit = endedAtLimit(start, c.timeoutMs);
+
+        const std::vector<sim::i2c::Message>& sent = sim::i2c::messages();
+        for (const auto& message: sent)
+        {
+            if (message.restart)
+            {
+                observed.repeatedStart = true;
+            }
+            else
+            {
+                ++observed.attempts;
+            }
+        }
+        if (c.call == cases::Call::RecoverBus)
+        {
+            observed.stop = (sim::i2c::stops() > 0);
+        }
+        else
+        {
+            observed.stop = !sent.empty() && sent.back().stop;
+        }
+        observed.recoveries = sim::i2c::initsWithGpioPins() - resets;
+        // A reset of the controller in this call, with the pins at I2C (not the one of recoverBus()) and no transfer
+        // after it
+        observed.resetAtEnd = (sim::i2c::initCount() != inits) && !sent.empty() &&
+                              (sim::i2c::messagesAtLastInit() == sent.size()) &&
+                              (sim::i2c::sdaFunctionAtLastInit() == GPIO_FUNC_I2C);
+        observed.pulses = sim::i2c::sclPulses();
+        observed.received = cases::receivedAll(rx, c.rxLength);
+        return observed;
+    }
+} // namespace
+
+TEST_CASE_METHOD(I2cFixture, "I2C shared cases on the RP2350 model", "[i2c][i2c_shared]")
+{
+    for (const auto& c: i2c_master_cases::Cases)
+    {
+        DYNAMIC_SECTION(c.name)
+        {
+            if (!c.rp.mapped)
+            {
+                // The catalog gives the reason why the model cannot show the case
+                INFO("case \"" << c.name << "\": " << c.rp.source);
+                REQUIRE(std::string(c.rp.source).rfind("not mappable: ", 0) == 0);
+            }
+            else
+            {
+                i2c_master_cases::requireExpected(c, c.rp, runRpCase(master, c));
+            }
+        }
+    }
 }
