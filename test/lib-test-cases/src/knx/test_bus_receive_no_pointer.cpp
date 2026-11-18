@@ -29,6 +29,7 @@ constexpr uint16_t GROUP_ADDRESS_1 = 0x0801;
 constexpr uint16_t GROUP_ADDRESS_2 = 0x0802;
 constexpr uint16_t UNKNOWN_GROUP_ADDRESS = 0x0803;
 constexpr uint16_t BROADCAST = 0x0000;
+constexpr uint16_t OUTSIDE_USER_MEMORY = 0xF000; //!< neither in the user EEPROM nor in the user RAM of both masks
 
 /**
  * @brief A user EEPROM whose operator[] fails the test case while armed.
@@ -169,6 +170,15 @@ void checkReception()
         setup(bcu, addressTable(3, {GROUP_ADDRESS_1, GROUP_ADDRESS_2}));
         CHECK(receive(bcu, GROUP_ADDRESS_1));
         CHECK(receive(bcu, GROUP_ADDRESS_2));
+        CHECK_FALSE(receive(bcu, UNKNOWN_GROUP_ADDRESS));
+        CHECK(receive(bcu, BROADCAST));
+    }
+
+    SECTION("table outside the user memory accepts no unknown group address")
+    {
+        // Without a readable length the table is no table of length 0, see bus.cpp
+        setup(bcu, addressTable(0, {}));
+        bcu.userEeprom->addrTabAddr() = OUTSIDE_USER_MEMORY;
         CHECK_FALSE(receive(bcu, UNKNOWN_GROUP_ADDRESS));
         CHECK(receive(bcu, BROADCAST));
     }
