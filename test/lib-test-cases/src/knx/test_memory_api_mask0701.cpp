@@ -233,7 +233,7 @@ TEST_CASE("Memory access methods agree with the existing access paths", "[memory
         }
     }
 
-    SECTION("the whole user RAM behaves the same as with A_Memory_Read/Write, including the shadowed status")
+    SECTION("the whole user RAM behaves the same as with A_Memory_Read/Write, including the byte at offset 60h")
     {
         UserRam& ram = *f.bcu->userRam;
         Data bytes(0x304);
