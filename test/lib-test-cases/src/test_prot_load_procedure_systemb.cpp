@@ -64,8 +64,10 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
     TEL_LOAD_STATE((s) + 3, 4, 0x01), TEL_LOAD_STATE((s) + 4, 5, 0x00), \
     TEL_TABLE_REFERENCE((s) + 5, 3, 0x37, 0x00), TEL_TABLE_REFERENCE((s) + 6, 1, 0x37, 0x10), \
     TEL_TABLE_REFERENCE((s) + 7, 2, 0x37, 0x18), \
-    TEL_MCB_SIZE_CRC((s) + 8, 1, 0x00, 0x08, 0x9A, 0x1D), TEL_MCB_SIZE_CRC((s) + 9, 2, 0x00, 0x08, 0x7C, 0xA4), \
-    TEL_MCB_SIZE_CRC((s) + 10, 3, 0x00, 0x10, 0xDB, 0x65), TEL_MCB_SIZE_CRC((s) + 11, 4, 0x00, 0x00, 0x00, 0x00), \
+    TEL_TABLE_MCB_SIZE_CRC((s) + 8, 1, 0x00, 0x08, 0x9A, 0x1D), \
+    TEL_TABLE_MCB_SIZE_CRC((s) + 9, 2, 0x00, 0x08, 0x7C, 0xA4), \
+    TEL_TABLE_MCB_SIZE_CRC((s) + 10, 3, 0x00, 0x10, 0xDB, 0x65), \
+    TEL_MCB_SIZE_CRC((s) + 11, 4, 0x00, 0x00, 0x00, 0x00), \
     TEL_CHECK_APPLICATION_RUNNING(1)
 
 // Unload all (load procedure "all"), uses 5 sequence numbers
@@ -82,8 +84,10 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
     TEL_TABLE_REFERENCE((s) + 5, 1, 0x00, 0x00), TEL_TABLE_REFERENCE((s) + 6, 2, 0x00, 0x00), \
     TEL_TABLE_REFERENCE((s) + 7, 3, 0x00, 0x00), TEL_TABLE_REFERENCE((s) + 8, 4, 0x00, 0x00), \
     TEL_TABLE_REFERENCE((s) + 9, 5, 0x00, 0x00), \
-    TEL_MCB_SIZE_CRC((s) + 10, 1, 0x00, 0x00, 0x00, 0x00), TEL_MCB_SIZE_CRC((s) + 11, 2, 0x00, 0x00, 0x00, 0x00), \
-    TEL_MCB_SIZE_CRC((s) + 12, 3, 0x00, 0x00, 0x00, 0x00), TEL_MCB_SIZE_CRC((s) + 13, 4, 0x00, 0x00, 0x00, 0x00), \
+    TEL_TABLE_MCB_SIZE_CRC((s) + 10, 1, 0x00, 0x00, 0x00, 0x00), \
+    TEL_TABLE_MCB_SIZE_CRC((s) + 11, 2, 0x00, 0x00, 0x00, 0x00), \
+    TEL_TABLE_MCB_SIZE_CRC((s) + 12, 3, 0x00, 0x00, 0x00, 0x00), \
+    TEL_MCB_SIZE_CRC((s) + 13, 4, 0x00, 0x00, 0x00, 0x00), \
     TEL_MCB_SIZE_CRC((s) + 14, 5, 0x00, 0x00, 0x00, 0x00), \
     TEL_CHECK_APPLICATION_RUNNING(0)
 

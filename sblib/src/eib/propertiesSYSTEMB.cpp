@@ -310,6 +310,7 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
         userEeprom->setTableAddr(tableIdx, 0);
         userEeprom->setAllocationSize(tableIdx, 0);
         userEeprom->setMcbSize(tableIdx, 0);
+        userEeprom->setDefaultMcbAccess(tableIdx);
         // error code 6: insufficient non volatile memory (DPT_ErrorClass_System), see KNX 03_05_01 4.2.28
         userEeprom->setErrorCode(tableIdx, ERROR_CLASS_INSUFFICIENT_NON_VOLATILE_MEMORY);
         return LS_ERROR;
@@ -320,6 +321,7 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
     userEeprom->setTableAddr(tableIdx, newAddress);
     userEeprom->setAllocationSize(tableIdx, reqMemSize);
     userEeprom->setMcbSize(tableIdx, reqMemSize);
+    userEeprom->setDefaultMcbAccess(tableIdx); // the lowest access level for the tables 0 to 2
 
     // Mode = 0x01 => fill allocated memory
     if (payLoad[4] > 0)
@@ -561,6 +563,7 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
         userEeprom->setTableAddr(objectIdx - 1, 0);
         userEeprom->setAllocationSize(objectIdx - 1, 0);
         userEeprom->clearMcb(objectIdx - 1);
+        userEeprom->setDefaultMcbAccess(objectIdx - 1); // the lowest access level for the tables 0 to 2
         // the error code is set to 0 (no error) when the load state changes from Error to a different state, the
         // only way out of Error is Unload (KNX 03_05_01 4.2.28 and Table 94)
         userEeprom->setErrorCode(objectIdx - 1, ERROR_CLASS_NO_FAULT);

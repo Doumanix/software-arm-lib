@@ -132,6 +132,7 @@ void SYSTEMB::resetToDefaultState()
     {
         eeprom->setAllocationSize(objectIdx - 1, 0);
         eeprom->clearMcb(objectIdx - 1); // all elements, also those the ETS wrote
+        eeprom->setDefaultMcbAccess(objectIdx - 1); // the lowest access level for the tables 0 to 2
         eeprom->setLoadState(objectIdx, LS_UNLOADED);
         eeprom->setErrorCode(objectIdx - 1, 0);
     }

@@ -109,7 +109,7 @@ static_assert(UserEepromSYSTEMB::allocationEnd <= 0xFFFF, "addresses of the test
     TEL_ALLOC(seq, obj, SIZE_H(size), SIZE_L(size), 0x00, 0x00, state)
 #define TEL_TABLE_REFERENCE_AT(seq, obj, addr) TEL_TABLE_REFERENCE(seq, obj, SIZE_H(addr), SIZE_L(addr))
 // PID_MCB_TABLE with the size in the octets 2..5 and the CRC 0, as long as the table was never loaded completely
-#define TEL_MCB_SIZE_AT(seq, obj, size) TEL_MCB_SIZE_CRC(seq, obj, SIZE_H(size), SIZE_L(size), 0x00, 0x00)
+#define TEL_MCB_SIZE_AT(seq, obj, size) TEL_TABLE_MCB_SIZE_CRC(seq, obj, SIZE_H(size), SIZE_L(size), 0x00, 0x00)
 
 // Reallocation of an existing segment that does not fit any more. An empty range gives the layout without a doubt:
 // the first allocation of the object 1 is the lowest gap (allocation start), the one of the object 3 follows behind

@@ -46,6 +46,15 @@ public:
     static constexpr uint32_t allocationSizeLength = 4;
     static constexpr uint32_t allocationSizeFieldEnd = eepromStart + 0xDC; //!< 0x33DC, behind the last size
 
+    /**
+     * Access byte of the MCB of the address table, the association table and the group object table: read and write
+     * access at the lowest access level (KNX 03_05_01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5). The read level is in bit
+     * 7..4, the write level in bit 3..0 (Table 12). SYSTEM B has 4 access levels (06 Profiles 4.2, feature 12), level 0
+     * has the maximum and level 3 the minimum access rights (03_03_07 3.5.7), so the lowest level is 3.
+     */
+    static constexpr uint8_t mcbAccessLowestLevel = 0x33;
+    static constexpr uint32_t checksumOnlyTables = 3; //!< the tables 0 to 2 use the checksum of the MCB only
+
     explicit UserEepromSYSTEMB() : UserEepromSYSTEMB(eepromStart, eepromSize, 4096) {}
 
     [[nodiscard]] uint16_t& addrTabAddr() const override { return directAccess_16(addrTabAddrOffset); }
@@ -121,6 +130,36 @@ public:
 
         const uint8_t bytes[2] = {static_cast<uint8_t>(crc >> 8), static_cast<uint8_t>(crc)};
         return write(address + mcbCrcOffset, bytes, 2);
+    }
+
+    bool setMcbAccess(const uint32_t tableIdx, const uint8_t access, const uint32_t element = 1)
+    {
+        const uint32_t address = mcbElementAddress(tableIdx, element);
+        if (address == 0)
+        {
+            return false;
+        }
+        return write(address + mcbAccessOffset, &access, 1);
+    }
+
+    /**
+     * Sets the access byte of the MCB of the tables 0 to 2 to mcbAccessLowestLevel. The access of the application
+     * programs is not fixed by the spec and is not changed.
+     *
+     * @return false if @p tableIdx is invalid or the write is rejected
+     */
+    bool setDefaultMcbAccess(const uint32_t tableIdx)
+    {
+        if (tableIdx >= mcbCount)
+        {
+            return false;
+        }
+
+        if (tableIdx >= checksumOnlyTables)
+        {
+            return true;
+        }
+        return setMcbAccess(tableIdx, mcbAccessLowestLevel);
     }
 
     /**
