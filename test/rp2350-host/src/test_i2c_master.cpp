@@ -442,9 +442,19 @@ namespace
             // The SDK reports ARB_LOST with the same value as an address NAK, the model as Abort
             sim::i2c::queue(Reply::Abort);
         }
+        else if (bus == cases::Bus::BusError)
+        {
+            // Abort, and after its STOP the slave holds SDA (sdaReleasedAfter recovery pulses, 0: never)
+            uint32_t releaseAfter = c.sdaReleasedAfter;
+            if (releaseAfter == 0)
+            {
+                releaseAfter = cases::Never;
+            }
+            sim::i2c::queue(Reply::AbortSdaHeld, releaseAfter);
+        }
         else
         {
-            // Bus error and busy bus have no counterpart in the model; the catalog marks them not mappable
+            // A busy bus has no counterpart in the model; the catalog marks it not mappable
             FAIL("case \"" << c.name << "\": bus behaviour not mappable on the RP2350 model");
         }
     }
@@ -452,8 +462,8 @@ namespace
     /**
      * @brief Run a shared case against the model.
      *
-     * @details A slave that holds SDA (sdaReleasedAfter) holds it from the start of the call, in the transfers too.
-     *          Recovery runs are the resets of the controller while the pins are GPIOs (recoverBus() resets the
+     * @details A slave that holds SDA (sdaReleasedAfter) holds it from the start of the call, in the transfers too;
+     *          with Bus::BusError only from the end of the STOP of that transfer on. Recovery runs are the resets of the controller while the pins are GPIOs (recoverBus() resets the
      *          controller before it gives the pins back). The busy wait model moves the time on while the code polls.
      */
     cases::Observed runRpCase(I2cMaster& master, const cases::Case& c)
@@ -463,7 +473,15 @@ namespace
             master.init();
         }
         sim::i2c::setReadData(std::vector<uint8_t>(cases::RxBytes, cases::RxBytes + sizeof(cases::RxBytes)));
-        if (c.sdaReleasedAfter != 0)
+        bool busError = false;
+        for (const cases::Bus bus: c.attempts)
+        {
+            if (bus == cases::Bus::BusError)
+            {
+                busError = true;
+            }
+        }
+        if ((c.sdaReleasedAfter != 0) && !busError)
         {
             sim::i2c::holdSda(c.sdaReleasedAfter);
         }

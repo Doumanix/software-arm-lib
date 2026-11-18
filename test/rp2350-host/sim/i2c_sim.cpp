@@ -11,6 +11,8 @@
  *   low and IC_STATUS.MST_ACTIVITY set for the STOP (over sim::now()), then STOP_DET is set; the read does not clear
  *   it. A write that finds this old STOP_DET returns at once, before its own STOP.
  * - A new transfer starts after a STOP that is still running; a slave that holds SDA blocks it until the deadline.
+ * - Reply::AbortSdaHeld: the STOP of the abort ends normally, then a slave pulls SDA low and keeps it there
+ *   (master idle, SDA low: the case of BusError in sblib/src/rp2350/i2c_master.cpp).
  *
  * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  *
@@ -56,6 +58,9 @@ namespace
         uint scl = 0;
         bool sdaHeld = false;
         uint32_t releaseAfterPulses = 0;
+        // Reply::AbortSdaHeld: the slave holds SDA once the STOP of the abort has ended
+        bool holdAfterStop = false;
+        uint32_t releaseAfterStop = 0;
         bool sclHeld = false;
         uint32_t pulses = 0;
         uint32_t stops = 0;
@@ -74,12 +79,24 @@ namespace
         return m.stopPending && (sim::now() < m.stopEndUs);
     }
 
+    // Reply::AbortSdaHeld: the STOP has ended, from now on the slave holds SDA low
+    void stopEnded()
+    {
+        if (m.holdAfterStop)
+        {
+            m.holdAfterStop = false;
+            m.sdaHeld = true;
+            m.releaseAfterPulses = m.releaseAfterStop;
+        }
+    }
+
     void updateStop()
     {
         if (m.stopPending && !m.sdaHeld && (sim::now() >= m.stopEndUs))
         {
             m.stopPending = false;
             m.stopDetected = true;
+            stopEnded();
         }
     }
 
@@ -201,6 +218,10 @@ namespace
         }
         const bool inTime = spend(i2c, 0, 1, until);
         m.stopDetected = false;
+        if (inTime)
+        {
+            stopEnded();
+        }
         return inTime;
     }
 
@@ -228,9 +249,15 @@ namespace
             sim::runUntil(until);
             timeout = true;
         }
-        else if ((reply.reply == sim::i2c::Reply::AddressNak) || (reply.reply == sim::i2c::Reply::Abort))
+        else if ((reply.reply == sim::i2c::Reply::AddressNak) || (reply.reply == sim::i2c::Reply::Abort) ||
+                 (reply.reply == sim::i2c::Reply::AbortSdaHeld))
         {
             result = PICO_ERROR_GENERIC;
+            if (reply.reply == sim::i2c::Reply::AbortSdaHeld)
+            {
+                m.holdAfterStop = true;
+                m.releaseAfterStop = reply.nakAt;
+            }
             timeout = !spend(i2c, 1, 0, until);
             if (!timeout && read)
             {

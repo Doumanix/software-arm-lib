@@ -69,11 +69,12 @@ namespace sim
          */
         enum class Reply : uint8_t
         {
-            Ack,        //!< all bytes acknowledged: returns len
-            AddressNak, //!< ABRT_7B_ADDR_NOACK: returns PICO_ERROR_GENERIC (write: after the STOP, read: before it)
-            DataNak,    //!< ABRT_TXDATA_NOACK on data byte nakAt (write only): returns nakAt after the STOP
-            Abort,      //!< another abort, e.g. ARB_LOST: as AddressNak
-            Stall,      //!< SCL held low: the deadline passes, returns PICO_ERROR_TIMEOUT, no STOP
+            Ack,          //!< all bytes acknowledged: returns len
+            AddressNak,   //!< ABRT_7B_ADDR_NOACK: returns PICO_ERROR_GENERIC (write: after the STOP, read: before it)
+            DataNak,      //!< ABRT_TXDATA_NOACK on data byte nakAt (write only): returns nakAt after the STOP
+            Abort,        //!< another abort, e.g. ARB_LOST: as AddressNak
+            AbortSdaHeld, //!< as Abort; once its STOP has ended a slave holds SDA low until nakAt recovery pulses
+            Stall,        //!< SCL held low: the deadline passes, returns PICO_ERROR_TIMEOUT, no STOP
         };
 
         struct Message

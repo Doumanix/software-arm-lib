@@ -74,7 +74,9 @@ namespace i2c_master_cases
         SclStretched,     //!< after the first address the slave holds SCL low beyond the time limit
         SclStretchedRead, //!< writeRead(): after the SLA+R the slave holds SCL low beyond the time limit
         ArbitrationLost,  //!< another master wins the bus during the first address
-        BusError,         //!< after the first address the controller sees an illegal START or STOP
+        BusError,         //!< after the first address the bus is disturbed: the LPC111x controller sees an illegal
+                          //!< START or STOP; on the RP2350 the transfer aborts and a slave holds SDA low after the
+                          //!< STOP (until sdaReleasedAfter recovery pulses, 0: never)
         BusBusy,          //!< the bus is busy, no START is possible until the master forces it; then as Ack
     };
 
@@ -164,8 +166,7 @@ namespace i2c_master_cases
     constexpr const char* SrcArbitrationRetryLpc = "[H] error handling: ArbitrationLost one more attempt, no recovery";
     constexpr const char* SrcArbitrationRetryRp = "[H] RP2350: AddressNak, ...WithRetry() no further attempt";
     constexpr const char* SrcBusErrorLpc = "[H]/[L] 0x00 (Table 242) STO, SI cleared -> BusError, no STOP on the bus";
-    constexpr const char* SrcBusErrorRp = "not mappable: the SDK has no bus error state, [R] gives BusError only for "
-                                          "SDA low after the STOP, which the model cannot reach";
+    constexpr const char* SrcBusErrorRp = "[R] PICO_ERROR_GENERIC, STOP, master idle and SDA still low -> BusError";
     constexpr const char* SrcSdaHeldLpc = "not mappable: the LPC model ends every STOP, it has no line a slave can "
                                           "hold (cpu-emu/i2c_bus_model.h)";
     constexpr const char* SrcSdaHeldRp = "[R] a slave holds SDA, the STOP cannot end, no idle master -> Timeout";
@@ -244,7 +245,8 @@ namespace i2c_master_cases
         // ---- bus error, SDA held, arbitration, busy bus ----
         {"write: bus error", Call::Write, false, true, SlaveAddress, 1, 0, false, false, Default,
          {Bus::BusError}, 0, 0, false, false,
-         expect(R::BusError, 1, 0, 0, Stop::No, false, SrcBusErrorLpc), notMappable(SrcBusErrorRp)},
+         expect(R::BusError, 1, 0, 0, Stop::No, false, SrcBusErrorLpc),
+         expect(R::BusError, 1, 0, 0, Stop::Yes, false, SrcBusErrorRp)},
         {"write: address NAK, the slave holds SDA", Call::Write, false, true, SlaveAddress, 1, 0, false, false,
          Default, {Bus::AddressNak}, 0, Never, false, true,
          notMappable(SrcSdaHeldLpc), expect(R::Timeout, 1, 0, 0, Stop::No, false, SrcSdaHeldRp)},
@@ -275,7 +277,7 @@ namespace i2c_master_cases
          expect(R::Ok, 2, 1, 2, Stop::Yes, true, SrcRetry), expect(R::Ok, 2, 1, 2, Stop::Yes, true, SrcRetry)},
         {"retry: bus error, recovery, then Ok", Call::Write, true, true, SlaveAddress, 1, 0, false, false, Default,
          {Bus::BusError, Bus::Ack, Bus::Ack}, 0, 1, false, false,
-         expect(R::Ok, 2, 1, 1, Stop::Yes, false, SrcRetry), notMappable(SrcBusErrorRp)},
+         expect(R::Ok, 2, 1, 1, Stop::Yes, false, SrcRetry), expect(R::Ok, 2, 1, 1, Stop::Yes, false, SrcRetry)},
         {"retry: address NAK with SDA held, recovery, then Ok", Call::WriteRead, true, true, SlaveAddress, 2, 2,
          false, false, Default, {Bus::AddressNak, Bus::Ack, Bus::Ack}, 0, 2, false, false,
          notMappable(SrcSdaHeldLpc), expect(R::Ok, 2, 1, 2, Stop::Yes, true, SrcSdaHeldRp)},
