@@ -123,6 +123,24 @@ public:
         return write(address + mcbCrcOffset, bytes, 2);
     }
 
+    /**
+     * Sets all octets of all elements of the MCB of a table to 0 through the Memory API.
+     *
+     * @param tableIdx  see mcbElements()
+     * @return false if @p tableIdx is invalid or the write is rejected
+     */
+    bool clearMcb(const uint32_t tableIdx)
+    {
+        const uint32_t address = mcbElementAddress(tableIdx, 1);
+        if (address == 0)
+        {
+            return false;
+        }
+
+        const uint8_t zero[mcbMaxElements * mcbElementSize] = {};
+        return write(address, zero, mcbElements(tableIdx) * mcbElementSize);
+    }
+
     /// Segment size of an element of the MCB, 0 if @p tableIdx or @p element is invalid
     [[nodiscard]] uint32_t mcbSize(const uint32_t tableIdx, const uint32_t element = 1) const
     {
@@ -383,6 +401,7 @@ private:
 
     static constexpr uint32_t mcbCount = 5;
     static constexpr uint32_t mcbElementCounts[mcbCount] = {1, 1, 1, 3, 1}; //!< see mcbElements()
+    static constexpr uint32_t mcbMaxElements = 3; //!< the largest of mcbElementCounts
 
     // element 1 of the MCB of each table in the MCB field, the elements of a table follow each other
     static constexpr uint32_t addrTabMcbOffset = mcbFieldStart - eepromStart;            //!< 0x3390-0x3397
@@ -407,6 +426,9 @@ private:
     static_assert(commsSeg0McbOffset + mcbElementCounts[4] * mcbElementSize == mcbFieldEnd - eepromStart,
                   "the MCB field must end at mcbFieldEnd");
     static_assert(mcbFieldEnd <= eepromStart + 0x370, "the MCB field must end before the head inherited from BCU2");
+    static_assert((mcbElementCounts[0] <= mcbMaxElements) && (mcbElementCounts[1] <= mcbMaxElements) &&
+                  (mcbElementCounts[2] <= mcbMaxElements) && (mcbElementCounts[3] <= mcbMaxElements) &&
+                  (mcbElementCounts[4] <= mcbMaxElements), "clearMcb() needs room for the elements of each table");
     static_assert(allocationSizeFieldStart + mcbCount * allocationSizeLength == allocationSizeFieldEnd,
                   "the allocation sizes must end at allocationSizeFieldEnd");
     static_assert(allocationSizeFieldEnd <= eepromStart + 0x370,

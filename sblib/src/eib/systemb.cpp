@@ -131,8 +131,7 @@ void SYSTEMB::resetToDefaultState()
     for (uint32_t objectIdx = 1; objectIdx <= 5; objectIdx++)
     {
         eeprom->setAllocationSize(objectIdx - 1, 0);
-        eeprom->setMcbSize(objectIdx - 1, 0);
-        eeprom->setMcbCrc(objectIdx - 1, 0);
+        eeprom->clearMcb(objectIdx - 1); // all elements, also those the ETS wrote
         eeprom->setLoadState(objectIdx, LS_UNLOADED);
         eeprom->setErrorCode(objectIdx - 1, 0);
     }

@@ -369,12 +369,15 @@ static void checkMcbAfterReset([[maybe_unused]] void* state, [[maybe_unused]] un
     CHECK(eeprom->mcbSize(3, 1) == 0);
     CHECK(eeprom->mcbCrc(3, 1) == 0);
 
-    // (current behaviour) only the element 1 is cleared, the elements 2 and 3 keep the written octets
+    // all elements are cleared, also the elements 2 and 3 that the ETS wrote
+    const uint8_t zero[8] = {};
     uint8_t element[8] = {};
     REQUIRE(eeprom->read(UserEepromSYSTEMB::mcbElementAddress(3, 2), element, sizeof(element)));
-    CHECK(memcmp(element, mcbElement2, sizeof(element)) == 0);
+    CHECK(memcmp(element, zero, sizeof(element)) == 0);
+    CHECK(memcmp(element, mcbElement2, sizeof(element)) != 0);
     REQUIRE(eeprom->read(UserEepromSYSTEMB::mcbElementAddress(3, 3), element, sizeof(element)));
-    CHECK(memcmp(element, mcbElement3, sizeof(element)) == 0);
+    CHECK(memcmp(element, zero, sizeof(element)) == 0);
+    CHECK(memcmp(element, mcbElement3, sizeof(element)) != 0);
 }
 #define TEL_CHECK_MCB_AFTER_RESET {LOOP, 0, 0, 0, checkMcbAfterReset, {0}}
 

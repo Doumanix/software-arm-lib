@@ -165,6 +165,22 @@ static Telegram subsegmentSizeTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
+// The Unload clears all elements of the MCB, also the elements 2 and 3 that the ETS wrote in Loading, so that their
+// sizes do not count for the subsegments of the next download
+static Telegram unloadTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_START_LOADING(0, 4), TEL_ALLOC(1, 4, 0x00, 0x20, 0x00, 0x00, 0x02),
+    TEL_MCB_WRITE_ECHO(2, 4, 0x02, 0x00, 0x00, 0x00, 0x10, 0x01, 0x32, 0x11, 0x22),
+    TEL_MCB_WRITE_ECHO(3, 4, 0x03, 0x00, 0x00, 0x00, 0x08, 0x01, 0x32, 0x33, 0x44),
+    TEL_LOAD_EVENT(4, 4, 0x02, LOAD_STATE_LOADED),
+    TEL_LOAD_EVENT(5, 4, 0x04, 0x00),
+    TEL_MCB_READ(6, 4, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
+    TEL_MCB_READ(7, 4, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
+    TEL_MCB_READ(8, 4, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 #define MCB_TEST_CASE(NAME, TITLE, TELEGRAMS) \
     static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, NULL, tc_setup, NULL, NULL, NULL, TELEGRAMS}
 MCB_TEST_CASE(testCaseSingleElement, "SYSTEM B PID_MCB_TABLE single elements of the application program 1",
@@ -175,6 +191,7 @@ MCB_TEST_CASE(testCaseLength, "SYSTEM B PID_MCB_TABLE write with a wrong length"
 MCB_TEST_CASE(testCaseElementCount, "SYSTEM B PID_MCB_TABLE number of elements", elementCountTelegrams);
 MCB_TEST_CASE(testCaseSubsegmentSize, "SYSTEM B PID_MCB_TABLE element 1 with a subsegment size",
               subsegmentSizeTelegrams);
+MCB_TEST_CASE(testCaseUnload, "SYSTEM B PID_MCB_TABLE Unload clears all elements", unloadTelegrams);
 
 TEST_CASE("SYSTEM B PID_MCB_TABLE", "[protocol][mcb-table]")
 {
@@ -184,4 +201,5 @@ TEST_CASE("SYSTEM B PID_MCB_TABLE", "[protocol][mcb-table]")
     executeTest(BCU_07B0, &testCaseLength);
     executeTest(BCU_07B0, &testCaseElementCount);
     executeTest(BCU_07B0, &testCaseSubsegmentSize);
+    executeTest(BCU_07B0, &testCaseUnload);
 }

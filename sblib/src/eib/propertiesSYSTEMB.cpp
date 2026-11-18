@@ -555,12 +555,12 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
 
     if (newLoadState == LS_UNLOADED)
     {
-        // clear table reference address, allocation size, MCB size and MCB CRC on unload, the segment is free again
+        // clear table reference address, allocation size and all MCB elements on unload, the segment is free again and
+        // the sizes of old subsegments do not count for the next download
         UserEepromSYSTEMB* userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
         userEeprom->setTableAddr(objectIdx - 1, 0);
         userEeprom->setAllocationSize(objectIdx - 1, 0);
-        userEeprom->setMcbSize(objectIdx - 1, 0);
-        userEeprom->setMcbCrc(objectIdx - 1, 0);
+        userEeprom->clearMcb(objectIdx - 1);
         // the error code is set to 0 (no error) when the load state changes from Error to a different state, the
         // only way out of Error is Unload (KNX 03_05_01 4.2.28 and Table 94)
         userEeprom->setErrorCode(objectIdx - 1, ERROR_CLASS_NO_FAULT);
