@@ -248,9 +248,9 @@ namespace
     const PropertyRow systemBRows[] =
     {
         {OT_ADDR_TABLE, PID_TABLE_REFERENCE, 0x3321},
-        {OT_ADDR_TABLE, PID_MCB_TABLE, 0x334D},
+        {OT_ADDR_TABLE, PID_MCB_TABLE, 0x3390},
         {OT_ASSOC_TABLE, PID_TABLE_REFERENCE, 0x3323},
-        {OT_ASSOC_TABLE, PID_MCB_TABLE, 0x3355},
+        {OT_ASSOC_TABLE, PID_MCB_TABLE, 0x3398},
     };
 
     void checkRow(const PropertyRow& row, const uint32_t base)

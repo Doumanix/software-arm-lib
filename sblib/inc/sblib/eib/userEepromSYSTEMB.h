@@ -17,65 +17,143 @@ public:
 
     /**
      * The data relative allocation (KNX 03_05_03 3.5.1.2) hands out [allocationStart, allocationEnd) ascending.
-     * Never allocated are the own head 0x3300-0x337F (table addresses, MCBs, versions) and the head inherited from
-     * BCU2 0x3670-0x36D5 (load states, table addresses, serial number, order info, BCU2 MCBs and versions).
-     * The range 0x3380-0x366F is unused so far, except for the error codes 0x3380-0x3384.
+     * Never allocated are the own head 0x3300-0x337F (table addresses, versions), the error codes 0x3380-0x3384,
+     * the MCB field [mcbFieldStart, mcbFieldEnd) and the head inherited from BCU2 0x3670-0x36D5 (load states, table
+     * addresses, serial number, order info, BCU2 MCBs and versions). The range from mcbFieldEnd to 0x366F is unused.
      */
     static constexpr uint32_t allocationOffset = 0x400;
     static constexpr uint32_t allocationStart = eepromStart + allocationOffset; //!< 0x3700
     static constexpr uint32_t allocationEnd = eepromStart + eepromSize;         //!< 0x3F00, behind the last address
 
+    /**
+     * The memory control blocks (PID_MCB_TABLE, KNX 03_05_01 4.2.27, Table 12) of the five tables lie one behind the
+     * other in [mcbFieldStart, mcbFieldEnd), each table with mcbElements() elements of mcbElementSize octets: segment
+     * size (4 octets, big endian), CRC control byte, read access (bit 7..4) and write access (bit 3..0), CRC (2 octets,
+     * big endian). The MCBs at 0x334D-0x3374 of former versions are not used any more.
+     */
+    static constexpr uint32_t mcbFieldStart = eepromStart + 0x90; //!< 0x3390
+    static constexpr uint32_t mcbFieldEnd = eepromStart + 0xC8;   //!< 0x33C8, behind the last element
+    static constexpr uint32_t mcbElementSize = 8;
+
     explicit UserEepromSYSTEMB() : UserEepromSYSTEMB(eepromStart, eepromSize, 4096) {}
 
     [[nodiscard]] uint16_t& addrTabAddr() const override { return directAccess_16(addrTabAddrOffset); }
     [[nodiscard]] uint16_t& assocTabAddr() const override { return directAccess_16(assocTabAddrOffset); }
-    [[nodiscard]] virtual uint8_t* addrTabMcb() const { return &directAccess_8(addrTabMcbOffset); }
-    [[nodiscard]] virtual uint8_t* assocTabMcb() const { return &directAccess_8(assocTabMcbOffset); }
-    [[nodiscard]] virtual uint8_t* commsTabMcb() const { return &directAccess_8(commsTabMcbOffset); }
-    [[nodiscard]] virtual uint8_t* commsSeg0Mcb() const { return &directAccess_8(commsSeg0McbOffset); }
-    [[nodiscard]] virtual uint8_t* eibObjMcb() const { return &directAccess_8(eibObjMcbOffset); }
 
     /// Setters for the table addresses, they write at the SYSTEM B offsets through the Memory API
     bool setAddrTabAddr(const uint16_t value) override { return setShadow16(addrTabAddrOffset, value); }
     bool setAssocTabAddr(const uint16_t value) override { return setShadow16(assocTabAddrOffset, value); }
 
     /**
-     * Setters for the memory control blocks (MCB) of the five tables, they write through the Memory API.
+     * Number of elements of the MCB of a table. The address table, the association table and the group object table
+     * use the checksum only and have 1 element (03_05_01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5). The number of an
+     * application program is fixed by the device, at least 1 (4.20.3.3.7): 3 for the application program 1, which
+     * the load procedure of the ETS application writes and reads with 3 elements, 1 for the application program 2.
      *
      * @param tableIdx  0 address table, 1 association table, 2 communication objects table,
-     *                  3 EIB object table, 4 communication objects segment 0
-     * @return false if @p tableIdx is invalid or the write is rejected
+     *                  3 EIB object table (application program 1), 4 communication objects segment 0
+     *                  (application program 2)
+     * @return the number of elements, 0 if @p tableIdx is invalid
      */
-    bool setMcbSize(const uint32_t tableIdx, const uint32_t size)
-    {
-        if (tableIdx >= mcbCount)
-            return false;
-
-        const uint8_t bytes[4] = {static_cast<uint8_t>(size >> 24), static_cast<uint8_t>(size >> 16),
-                                  static_cast<uint8_t>(size >> 8), static_cast<uint8_t>(size)};
-        return write(startAddr() + mcbOffsets[tableIdx] + mcbSizeOffset, bytes, 4);
-    }
-
-    bool setMcbCrc(const uint32_t tableIdx, const uint16_t crc)
-    {
-        if (tableIdx >= mcbCount)
-            return false;
-
-        const uint8_t bytes[2] = {static_cast<uint8_t>(crc >> 8), static_cast<uint8_t>(crc)};
-        return write(startAddr() + mcbOffsets[tableIdx] + mcbCrcOffset, bytes, 2);
-    }
-
-    /// Size of the table in its MCB, 0 if @p tableIdx is invalid
-    [[nodiscard]] uint32_t mcbSize(const uint32_t tableIdx) const
+    [[nodiscard]] static constexpr uint32_t mcbElements(const uint32_t tableIdx)
     {
         if (tableIdx >= mcbCount)
         {
             return 0;
         }
+        return mcbElementCounts[tableIdx];
+    }
 
-        const uint8_t* bytes = &directAccess_8(mcbOffsets[tableIdx] + mcbSizeOffset);
-        return (static_cast<uint32_t>(bytes[0]) << 24) | (static_cast<uint32_t>(bytes[1]) << 16) |
-               (static_cast<uint32_t>(bytes[2]) << 8) | bytes[3];
+    /**
+     * Address of an element of the MCB of a table.
+     *
+     * @param element  1 to mcbElements(), like the start index of PID_MCB_TABLE
+     * @return the address of the first octet of the element, 0 if @p tableIdx or @p element is invalid
+     */
+    [[nodiscard]] static constexpr uint32_t mcbElementAddress(const uint32_t tableIdx, const uint32_t element)
+    {
+        if ((element == 0) || (element > mcbElements(tableIdx)))
+        {
+            return 0;
+        }
+        return eepromStart + mcbOffsets[tableIdx] + (element - 1) * mcbElementSize;
+    }
+
+    /**
+     * Setters for the MCBs of the five tables, they write through the Memory API. Element 1 holds the size of the
+     * allocated segment and the CRC of the table.
+     *
+     * @param tableIdx  see mcbElements()
+     * @param element   1 to mcbElements()
+     * @return false if @p tableIdx or @p element is invalid or the write is rejected
+     */
+    bool setMcbSize(const uint32_t tableIdx, const uint32_t size, const uint32_t element = 1)
+    {
+        const uint32_t address = mcbElementAddress(tableIdx, element);
+        if (address == 0)
+        {
+            return false;
+        }
+
+        const uint8_t bytes[4] = {static_cast<uint8_t>(size >> 24), static_cast<uint8_t>(size >> 16),
+                                  static_cast<uint8_t>(size >> 8), static_cast<uint8_t>(size)};
+        return write(address + mcbSizeOffset, bytes, 4);
+    }
+
+    bool setMcbCrc(const uint32_t tableIdx, const uint16_t crc, const uint32_t element = 1)
+    {
+        const uint32_t address = mcbElementAddress(tableIdx, element);
+        if (address == 0)
+        {
+            return false;
+        }
+
+        const uint8_t bytes[2] = {static_cast<uint8_t>(crc >> 8), static_cast<uint8_t>(crc)};
+        return write(address + mcbCrcOffset, bytes, 2);
+    }
+
+    /// Segment size of an element of the MCB, 0 if @p tableIdx or @p element is invalid
+    [[nodiscard]] uint32_t mcbSize(const uint32_t tableIdx, const uint32_t element = 1) const
+    {
+        const uint32_t address = mcbElementAddress(tableIdx, element);
+        if (address == 0)
+        {
+            return 0;
+        }
+        return getUInt32(address + mcbSizeOffset);
+    }
+
+    /// CRC control byte of an element of the MCB (03_05_01 4.2.27.1.1), 0 if @p tableIdx or @p element is invalid
+    [[nodiscard]] uint8_t mcbCrcControl(const uint32_t tableIdx, const uint32_t element = 1) const
+    {
+        const uint32_t address = mcbElementAddress(tableIdx, element);
+        if (address == 0)
+        {
+            return 0;
+        }
+        return getUInt8(address + mcbCrcControlOffset);
+    }
+
+    /// Read access (bit 7..4) and write access (bit 3..0) of an element of the MCB, 0 if it is invalid
+    [[nodiscard]] uint8_t mcbAccess(const uint32_t tableIdx, const uint32_t element = 1) const
+    {
+        const uint32_t address = mcbElementAddress(tableIdx, element);
+        if (address == 0)
+        {
+            return 0;
+        }
+        return getUInt8(address + mcbAccessOffset);
+    }
+
+    /// CRC of an element of the MCB (03_05_01 4.2.27.1.2), 0 if @p tableIdx or @p element is invalid
+    [[nodiscard]] uint16_t mcbCrc(const uint32_t tableIdx, const uint32_t element = 1) const
+    {
+        const uint32_t address = mcbElementAddress(tableIdx, element);
+        if (address == 0)
+        {
+            return 0;
+        }
+        return getUInt16(address + mcbCrcOffset);
     }
 
     /// Address of the table, 0 if it is not allocated or @p tableIdx is invalid
@@ -133,7 +211,7 @@ public:
             return 0;
         }
 
-        return directAccess_8(errorCodeOffset + tableIdx);
+        return getUInt8(startAddr() + errorCodeOffset + tableIdx);
     }
 
     /// Sets the error code of the table through the Memory API, false if @p tableIdx is invalid or the write is rejected
@@ -199,6 +277,65 @@ public:
         return next;
     }
 
+    /**
+     * Lowest address in the allocation range where a segment of @p size octets fits between the segments of the
+     * other tables. Only segments inside [allocationStart, allocationEnd) are candidates and limits, the segment of
+     * the table @p tableIdx is free. The result is never below allocationStart, and a candidate fits only if the
+     * segment ends at allocationEnd at the latest.
+     *
+     * @param tableIdx  table whose segment is free, a value >= 5 frees none
+     * @param size      size of the segment in octets
+     * @return the address, or the end of the topmost segment (allocatedEnd()) if there is no gap that is large
+     *         enough; the caller checks this one against allocationEnd
+     */
+    [[nodiscard]] uint32_t lowestFreeAddress(const uint32_t tableIdx, const uint32_t size) const
+    {
+        // a candidate fits if it lies in the range, no other segment covers it and the gap up to the next segment
+        // (at most up to allocationEnd) is large enough
+        const auto fits = [this, tableIdx, size](const uint32_t candidate)
+        {
+            if ((candidate < allocationStart) || (candidate > allocationEnd) || (size > allocationEnd - candidate))
+            {
+                return false;
+            }
+
+            for (uint32_t idx = 0; idx < mcbCount; idx++)
+            {
+                const uint64_t segmentStart = tableAddr(idx);
+                const uint64_t segmentEnd = segmentStart + mcbSize(idx);
+                if ((idx != tableIdx) && (segmentStart != 0) && (segmentEnd != segmentStart) &&
+                    (segmentStart < candidate) && (segmentEnd > candidate))
+                {
+                    return false;
+                }
+            }
+            return size <= nextSegmentStart(candidate, tableIdx) - candidate;
+        };
+
+        // a segment starts at the start of the allocation range or directly behind another segment
+        uint32_t lowest = allocatedEnd(tableIdx);
+        if (fits(allocationStart))
+        {
+            return allocationStart;
+        }
+
+        for (uint32_t idx = 0; idx < mcbCount; idx++)
+        {
+            const uint64_t segmentEnd = static_cast<uint64_t>(tableAddr(idx)) + mcbSize(idx);
+            if ((idx == tableIdx) || (tableAddr(idx) < allocationStart) || (mcbSize(idx) == 0) ||
+                (segmentEnd >= lowest))
+            {
+                continue; // not in the range, free, or not below the best candidate
+            }
+
+            if (fits(static_cast<uint32_t>(segmentEnd)))
+            {
+                lowest = static_cast<uint32_t>(segmentEnd);
+            }
+        }
+        return lowest;
+    }
+
 protected:
     UserEepromSYSTEMB(const uint32_t start, const uint32_t size, const uint32_t flashSize)
        :
@@ -210,20 +347,32 @@ private:
     static constexpr uint32_t addrTabAddrOffset = 0x21;  //!< 0x3321-0x3322
     static constexpr uint32_t assocTabAddrOffset = 0x23; //!< 0x3323-0x3324
 
-    static constexpr uint32_t addrTabMcbOffset = 0x4D;   //!< 0x334D-0x3354
-    static constexpr uint32_t assocTabMcbOffset = 0x55;  //!< 0x3355-0x335C
-    static constexpr uint32_t commsTabMcbOffset = 0x5D;  //!< 0x335D-0x3364
-    static constexpr uint32_t eibObjMcbOffset = 0x65;    //!< 0x3365-0x336C
-    static constexpr uint32_t commsSeg0McbOffset = 0x6D; //!< 0x336D-0x3374
     static constexpr uint32_t mcbCount = 5;
-    static constexpr uint32_t mcbSizeOffset = 2; //!< Size of the table, 4 bytes big endian, within the MCB
-    static constexpr uint32_t mcbCrcOffset = 6;  //!< CRC16 of the table, 2 bytes big endian, within the MCB
+    static constexpr uint32_t mcbElementCounts[mcbCount] = {1, 1, 1, 3, 1}; //!< see mcbElements()
+
+    // element 1 of the MCB of each table in the MCB field, the elements of a table follow each other
+    static constexpr uint32_t addrTabMcbOffset = mcbFieldStart - eepromStart;            //!< 0x3390-0x3397
+    static constexpr uint32_t assocTabMcbOffset = addrTabMcbOffset + 1 * mcbElementSize; //!< 0x3398-0x339F
+    static constexpr uint32_t commsTabMcbOffset = assocTabMcbOffset + 1 * mcbElementSize; //!< 0x33A0-0x33A7
+    static constexpr uint32_t eibObjMcbOffset = commsTabMcbOffset + 1 * mcbElementSize;  //!< 0x33A8-0x33BF
+    static constexpr uint32_t commsSeg0McbOffset = eibObjMcbOffset + 3 * mcbElementSize; //!< 0x33C0-0x33C7
     static constexpr uint32_t mcbOffsets[mcbCount] = {addrTabMcbOffset, assocTabMcbOffset, commsTabMcbOffset,
                                                       eibObjMcbOffset, commsSeg0McbOffset};
+
+    // octets of an MCB element (03_05_01 Table 12)
+    static constexpr uint32_t mcbSizeOffset = 0;       //!< segment size, 4 octets big endian
+    static constexpr uint32_t mcbCrcControlOffset = 4; //!< CRC control byte
+    static constexpr uint32_t mcbAccessOffset = 5;     //!< read access bit 7..4, write access bit 3..0
+    static constexpr uint32_t mcbCrcOffset = 6;        //!< CRC16-CCITT, 2 octets big endian
+
     static constexpr uint32_t eibObjVerOffset = 0x75;    //!< 0x3375-0x3379 Application program 1 version
     static constexpr uint32_t commsSeg0VerOffset = 0x7A; //!< 0x337A-0x337E Application program 2 version
     static constexpr uint32_t commsSeg0PeiTypeOffset = 0x7F; //!< 0x337F Application program 2 PEI type
     static constexpr uint32_t errorCodeOffset = 0x80;        //!< 0x3380-0x3384 error codes of the five tables
+
+    static_assert(commsSeg0McbOffset + mcbElementCounts[4] * mcbElementSize == mcbFieldEnd - eepromStart,
+                  "the MCB field must end at mcbFieldEnd");
+    static_assert(mcbFieldEnd <= eepromStart + 0x370, "the MCB field must end before the head inherited from BCU2");
 
     ///\todo These two asserts fail, see UserEeprom::directAccess_16 for details.
     ///      The offset must be 2-byte aligned to avoid unaligned memory access.

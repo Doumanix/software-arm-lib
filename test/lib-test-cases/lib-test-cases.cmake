@@ -51,6 +51,8 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_prot_table_objects_systemb.cpp
         src/test_prot_value_read_init_systemb.cpp
         src/test_prot_master_reset_systemb.cpp
+        src/test_prot_mcb_table_systemb.cpp
+        src/test_prot_segment_control_systemb.cpp
         src/test_prot_app_program.cpp
         src/test_prot_tlayer4.cpp
         src/test_prot_tlayer4_lf.cpp

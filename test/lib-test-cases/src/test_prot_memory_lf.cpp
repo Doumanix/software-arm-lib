@@ -403,7 +403,7 @@ namespace
         return Frame(value, value + octets);
     }
 
-    // (d) SYSTEM B has one element per property, 2 elements of PID_MCB_TABLE (16 octets) are rejected:
+    // (d) the address table of SYSTEM B has one MCB element, 2 elements of PID_MCB_TABLE (16 octets) are rejected:
     // number of elements 0, standard response
     void systemBPropertyRead()
     {
@@ -413,11 +413,8 @@ namespace
 
     void systemBPropertyReadStandard()
     {
-        uint8_t* eeprom = bcuUnderTest->userEeprom->userEepromData;
-        for (uint8_t i = 0; i < 8; i++)
-        {
-            eeprom[UserEepromSYSTEMB::addrTabMcbOffset + i] = static_cast<uint8_t>(0x30 + i);
-        }
+        const Frame value = pattern(8, 0x30);
+        REQUIRE(bcuUnderTest->userEeprom->write(UserEepromSYSTEMB::mcbElementAddress(0, 1), value.data(), 8));
         const Frame actual = connectedRequest(true, {0x03, 0xD5, OT_ADDR_TABLE, PID_MCB_TABLE, 0x10, 0x01});
         CHECK(actual == propertyResponse(OT_ADDR_TABLE, PID_MCB_TABLE, 1, pattern(8, 0x30)));
         CHECK(actual[5] == (0x60 | 13));
@@ -442,6 +439,121 @@ namespace
         const Frame value = pattern(7, 0x50);
         tpdu.insert(tpdu.end(), value.begin(), value.end());
         CHECK(connectedRequest(true, tpdu) == propertyResponse(OT_ADDR_TABLE, PID_MCB_TABLE, 0, {}));
+    }
+
+    // (e) PID_MCB_TABLE of the application program 1 (object 4) has 3 elements of 8 octets (KNX 03_05_01 4.2.27)
+    constexpr uint8_t mcbObject = 4;
+
+    /** Expected A_PropertyValue_Response with the start index @p start */
+    Frame mcbResponse(const uint8_t count, const uint8_t start, const Frame& value)
+    {
+        Frame tpdu = {0x43, 0xD6, mcbObject, PID_MCB_TABLE, static_cast<uint8_t>(count << 4), start};
+        tpdu.insert(tpdu.end(), value.begin(), value.end());
+        return response(value.size() > 10, tpdu);
+    }
+
+    Frame mcbWriteRequest(const uint8_t count, const uint8_t start, const Frame& value)
+    {
+        Frame tpdu = {0x03, 0xD7, mcbObject, PID_MCB_TABLE, static_cast<uint8_t>(count << 4), start};
+        tpdu.insert(tpdu.end(), value.begin(), value.end());
+        return tpdu;
+    }
+
+    /** The elements @p first to @p first + count - 1 of the object 4 as stored in the user EEPROM */
+    Frame mcbElements(const uint8_t first, const uint8_t count)
+    {
+        Frame value(count * UserEepromSYSTEMB::mcbElementSize);
+        REQUIRE(bcuUnderTest->userEeprom->read(UserEepromSYSTEMB::mcbElementAddress(mcbObject - 1, first),
+                                               value.data(), static_cast<uint32_t>(value.size())));
+        return value;
+    }
+
+    void setMcbElements(const Frame& value)
+    {
+        REQUIRE(bcuUnderTest->userEeprom->write(UserEepromSYSTEMB::mcbElementAddress(mcbObject - 1, 1), value.data(),
+                                                static_cast<uint32_t>(value.size())));
+    }
+
+    // (e) the three elements are read with count 3 in one extended frame (Count="3" of the ETS application)
+    void systemBMcbReadThree()
+    {
+        setMcbElements(pattern(24, 0x30));
+        const Frame actual = connectedRequest(true, {0x03, 0xD5, mcbObject, PID_MCB_TABLE, 0x30, 0x01});
+        CHECK(actual == mcbResponse(3, 0x01, pattern(24, 0x30)));
+        REQUIRE(actual.size() == 8 + 5 + 24);
+        CHECK(actual[6] == 5 + 24);
+    }
+
+    // (e) the elements 2 and 3 with count 2
+    void systemBMcbReadTwo()
+    {
+        setMcbElements(pattern(24, 0x30));
+        CHECK(connectedRequest(true, {0x03, 0xD5, mcbObject, PID_MCB_TABLE, 0x20, 0x02}) ==
+              mcbResponse(2, 0x02, pattern(16, 0x38)));
+    }
+
+    // (e) 4 elements from element 1 do not exist
+    void systemBMcbReadBeyondFour()
+    {
+        CHECK(connectedRequest(true, {0x03, 0xD5, mcbObject, PID_MCB_TABLE, 0x40, 0x01}) == mcbResponse(0, 0x01, {}));
+    }
+
+    // (e) 2 elements from element 3 do not exist
+    void systemBMcbReadBeyondTwo()
+    {
+        CHECK(connectedRequest(true, {0x03, 0xD5, mcbObject, PID_MCB_TABLE, 0x20, 0x03}) == mcbResponse(0, 0x03, {}));
+    }
+
+    // (e) in Loading the three elements are written with count 3, the response holds the elements read back
+    void systemBMcbWriteThree()
+    {
+        static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom)->setLoadState(mcbObject, LS_LOADING);
+        const Frame value = pattern(24, 0x50);
+        CHECK(connectedRequest(true, mcbWriteRequest(3, 0x01, value)) == mcbResponse(3, 0x01, value));
+        CHECK(mcbElements(1, 3) == value);
+    }
+
+    // (e) in Loading count 2 from element 2 writes the elements 2 and 3 and keeps the element 1
+    void systemBMcbWriteTwo()
+    {
+        setMcbElements(pattern(24, 0x30));
+        static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom)->setLoadState(mcbObject, LS_LOADING);
+        const Frame value = pattern(16, 0x70);
+        CHECK(connectedRequest(true, mcbWriteRequest(2, 0x02, value)) == mcbResponse(2, 0x02, value));
+        CHECK(mcbElements(1, 1) == pattern(8, 0x30));
+        CHECK(mcbElements(2, 2) == value);
+    }
+
+    /** A rejected write of PID_MCB_TABLE in the load state @p state: count 0, the elements are unchanged */
+    void mcbWriteRejected(const LoadState state, const uint8_t count, const uint8_t start, const uint8_t octets)
+    {
+        setMcbElements(pattern(24, 0x30));
+        static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom)->setLoadState(mcbObject, state);
+        CHECK(connectedRequest(true, mcbWriteRequest(count, start, pattern(octets, 0x50))) ==
+              mcbResponse(0, start, {}));
+        CHECK(mcbElements(1, 3) == pattern(24, 0x30));
+    }
+
+    // (e) 3 elements outside of Loading
+    void systemBMcbWriteUnloaded()
+    {
+        mcbWriteRejected(LS_UNLOADED, 3, 0x01, 24);
+    }
+
+    void systemBMcbWriteLoaded()
+    {
+        mcbWriteRejected(LS_LOADED, 2, 0x01, 16);
+    }
+
+    // (e) in Loading 17 octets for 2 elements and 2 elements from element 3 are rejected
+    void systemBMcbWriteWrongLength()
+    {
+        mcbWriteRejected(LS_LOADING, 2, 0x01, 17);
+    }
+
+    void systemBMcbWriteBeyond()
+    {
+        mcbWriteRejected(LS_LOADING, 2, 0x03, 16);
     }
 
     // (d) BCU 2 has one element per property, at most 10 octets (PID_ORDER_INFO): standard response
@@ -581,6 +693,19 @@ TEST_CASE("Property value services with long APDUs", "[protocol][APCI][property]
     {
         run(BCU_07B0, systemBPropertyWrite);
         run(BCU_07B0, systemBPropertyWriteTooShort);
+    }
+    SECTION("SYSTEM B PID_MCB_TABLE with count > 1")
+    {
+        run(BCU_07B0, systemBMcbReadThree);
+        run(BCU_07B0, systemBMcbReadTwo);
+        run(BCU_07B0, systemBMcbReadBeyondFour);
+        run(BCU_07B0, systemBMcbReadBeyondTwo);
+        run(BCU_07B0, systemBMcbWriteThree);
+        run(BCU_07B0, systemBMcbWriteTwo);
+        run(BCU_07B0, systemBMcbWriteUnloaded);
+        run(BCU_07B0, systemBMcbWriteLoaded);
+        run(BCU_07B0, systemBMcbWriteWrongLength);
+        run(BCU_07B0, systemBMcbWriteBeyond);
     }
     SECTION("BCU 2 property values")
     {

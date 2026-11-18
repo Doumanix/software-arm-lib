@@ -51,8 +51,8 @@ TEST_CASE("BCU2 writes the table addresses at the BCU2 offsets", "[eeprom-setter
 
 TEST_CASE("SYSTEM B writes size and CRC of the five MCBs", "[eeprom-setters]")
 {
-    // MCB start addresses 0x334D, 0x3355, 0x335D, 0x3365, 0x336D
-    const uint32_t mcbStart[] = {0x334D, 0x3355, 0x335D, 0x3365, 0x336D};
+    // element 1 of the MCBs in the MCB field (KNX 03_05_01 Table 12): size in the octets 0..3, CRC in 6..7
+    const uint32_t mcbStart[] = {0x3390, 0x3398, 0x33A0, 0x33A8, 0x33C0};
 
     IAP_Init_Flash(0xff);
     UserEepromSYSTEMB eeprom;
@@ -63,18 +63,18 @@ TEST_CASE("SYSTEM B writes size and CRC of the five MCBs", "[eeprom-setters]")
         REQUIRE(eeprom.setMcbSize(idx, 0x01020304 + idx));
         REQUIRE(eeprom.setMcbCrc(idx, 0xA500 + idx));
 
-        CHECK(eeprom[mcbStart[idx] + 0] == 0x00); // untouched
-        CHECK(eeprom[mcbStart[idx] + 1] == 0x00);
-        CHECK(eeprom[mcbStart[idx] + 2] == 0x01);
-        CHECK(eeprom[mcbStart[idx] + 3] == 0x02);
-        CHECK(eeprom[mcbStart[idx] + 4] == 0x03);
-        CHECK(eeprom[mcbStart[idx] + 5] == 0x04 + idx);
+        CHECK(eeprom[mcbStart[idx] + 0] == 0x01);
+        CHECK(eeprom[mcbStart[idx] + 1] == 0x02);
+        CHECK(eeprom[mcbStart[idx] + 2] == 0x03);
+        CHECK(eeprom[mcbStart[idx] + 3] == 0x04 + idx);
+        CHECK(eeprom[mcbStart[idx] + 4] == 0x00); // untouched
+        CHECK(eeprom[mcbStart[idx] + 5] == 0x00);
         CHECK(eeprom[mcbStart[idx] + 6] == 0xA5);
         CHECK(eeprom[mcbStart[idx] + 7] == idx);
+        CHECK(eeprom.mcbSize(idx) == 0x01020304 + idx);
+        CHECK(eeprom.mcbCrc(idx) == 0xA500 + idx);
     }
 
-    CHECK(eeprom.addrTabMcb()[5] == 0x04);
-    CHECK(eeprom.commsSeg0Mcb()[5] == 0x08);
     CHECK_FALSE(eeprom.setMcbSize(5, 1));
     CHECK_FALSE(eeprom.setMcbCrc(5, 1));
     delete[] eeprom.userEepromData;
@@ -147,5 +147,113 @@ TEST_CASE("SYSTEM B determines the end of the allocated segments", "[eeprom-sett
     REQUIRE(eeprom.setTableAddr(1, 0xFFFF));
     REQUIRE(eeprom.setMcbSize(1, 0xFFFFFFFF));
     CHECK(eeprom.allocatedEnd() == 0xFFFFFFFF);
+    delete[] eeprom.userEepromData;
+}
+
+TEST_CASE("SYSTEM B MCB field lies between the error codes and the BCU2 head", "[eeprom-setters][mcb]")
+{
+    // KNX 03_05_01 4.2.27 Table 12: 8 octets per element; elements 1, 1, 1, 3, 1 one behind the other
+    CHECK(UserEepromSYSTEMB::mcbFieldStart == 0x3390);
+    CHECK(UserEepromSYSTEMB::mcbFieldEnd == 0x33C8);
+    CHECK(UserEepromSYSTEMB::mcbElementSize == 8);
+    CHECK(UserEepromSYSTEMB::mcbFieldStart > 0x3384); // behind the error codes
+    CHECK(UserEepromSYSTEMB::mcbFieldEnd < 0x366F);   // free range ends at 0x366F, the BCU2 head starts at 0x3670
+
+    const uint32_t elements[] = {1, 1, 1, 3, 1};
+    const uint32_t first[] = {0x3390, 0x3398, 0x33A0, 0x33A8, 0x33C0};
+    uint32_t total = 0;
+    for (uint32_t idx = 0; idx < 5; idx++)
+    {
+        INFO("table " << idx);
+        CHECK(UserEepromSYSTEMB::mcbElements(idx) == elements[idx]);
+        CHECK(UserEepromSYSTEMB::mcbElementAddress(idx, 1) == first[idx]);
+        total += elements[idx];
+    }
+    CHECK(UserEepromSYSTEMB::mcbFieldStart + total * UserEepromSYSTEMB::mcbElementSize ==
+          UserEepromSYSTEMB::mcbFieldEnd);
+    CHECK(UserEepromSYSTEMB::mcbElementAddress(3, 2) == 0x33B0);
+    CHECK(UserEepromSYSTEMB::mcbElementAddress(3, 3) == 0x33B8);
+    CHECK(UserEepromSYSTEMB::mcbElementAddress(4, 1) + UserEepromSYSTEMB::mcbElementSize ==
+          UserEepromSYSTEMB::mcbFieldEnd);
+    CHECK(UserEepromSYSTEMB::mcbFieldEnd <= UserEepromSYSTEMB::allocationStart);
+}
+
+TEST_CASE("SYSTEM B MCB element keeps the byte order of Table 12", "[eeprom-setters][mcb]")
+{
+    IAP_Init_Flash(0xff);
+    UserEepromSYSTEMB eeprom;
+
+    // segment size 4 octets, CRC control byte, read access bit 7..4 and write access bit 3..0, CRC 2 octets
+    const uint8_t element[8] = {0x12, 0x34, 0x56, 0x78, 0x01, 0x32, 0xAB, 0xCD};
+    REQUIRE(eeprom.write(0x33B0, element, 8)); // element 2 of the application program 1
+    CHECK(eeprom.mcbSize(3, 2) == 0x12345678);
+    CHECK(eeprom.mcbCrcControl(3, 2) == 0x01);
+    CHECK(eeprom.mcbAccess(3, 2) == 0x32);
+    CHECK(eeprom.mcbCrc(3, 2) == 0xABCD);
+
+    // the neighbours are not touched
+    CHECK(eeprom.mcbSize(3, 1) == 0);
+    CHECK(eeprom.mcbSize(3, 3) == 0);
+    CHECK(eeprom.mcbCrc(3, 1) == 0);
+
+    // the setters write big endian into the octets 0..3 and 6..7 of the element and keep the octets 4 and 5
+    REQUIRE(eeprom.setMcbSize(3, 0x00000124, 2));
+    REQUIRE(eeprom.setMcbCrc(3, 0x0102, 2));
+    CHECK(eeprom[0x33B0] == 0x00);
+    CHECK(eeprom[0x33B1] == 0x00);
+    CHECK(eeprom[0x33B2] == 0x01);
+    CHECK(eeprom[0x33B3] == 0x24);
+    CHECK(eeprom[0x33B4] == 0x01);
+    CHECK(eeprom[0x33B5] == 0x32);
+    CHECK(eeprom[0x33B6] == 0x01);
+    CHECK(eeprom[0x33B7] == 0x02);
+    delete[] eeprom.userEepromData;
+}
+
+TEST_CASE("SYSTEM B MCB elements are limited per table", "[eeprom-setters][mcb]")
+{
+    IAP_Init_Flash(0xff);
+    UserEepromSYSTEMB eeprom;
+
+    for (uint32_t idx = 0; idx < 5; idx++)
+    {
+        INFO("table " << idx);
+        const uint32_t last = UserEepromSYSTEMB::mcbElements(idx);
+        REQUIRE(eeprom.setMcbSize(idx, 0x100 + idx, last));
+        CHECK(eeprom.mcbSize(idx, last) == 0x100 + idx);
+
+        // element 0 and the element behind the last one do not exist
+        CHECK(UserEepromSYSTEMB::mcbElementAddress(idx, 0) == 0);
+        CHECK(UserEepromSYSTEMB::mcbElementAddress(idx, last + 1) == 0);
+        CHECK_FALSE(eeprom.setMcbSize(idx, 1, 0));
+        CHECK_FALSE(eeprom.setMcbSize(idx, 1, last + 1));
+        CHECK_FALSE(eeprom.setMcbCrc(idx, 1, last + 1));
+        CHECK(eeprom.mcbSize(idx, last + 1) == 0);
+        CHECK(eeprom.mcbCrc(idx, 0) == 0);
+    }
+
+    // the last element of a table is followed by the first one of the next table
+    CHECK(eeprom.mcbSize(3, 3) == 0x103);
+    CHECK(eeprom.mcbSize(4, 1) == 0x104);
+    delete[] eeprom.userEepromData;
+}
+
+TEST_CASE("SYSTEM B MCB rejects an invalid table index", "[eeprom-setters][mcb]")
+{
+    IAP_Init_Flash(0xff);
+    UserEepromSYSTEMB eeprom;
+    const uint8_t before = eeprom[0x33C8];
+
+    CHECK(UserEepromSYSTEMB::mcbElements(5) == 0);
+    CHECK(UserEepromSYSTEMB::mcbElementAddress(5, 1) == 0);
+    CHECK_FALSE(eeprom.setMcbSize(5, 1));
+    CHECK_FALSE(eeprom.setMcbCrc(5, 1));
+    CHECK(eeprom.mcbSize(5) == 0);
+    CHECK(eeprom.mcbCrcControl(5) == 0);
+    CHECK(eeprom.mcbAccess(5) == 0);
+    CHECK(eeprom.mcbCrc(5) == 0);
+    CHECK(eeprom.errorCode(5) == 0);
+    CHECK(eeprom[0x33C8] == before); // nothing written behind the field
+    CHECK_FALSE(eeprom.isModified());
     delete[] eeprom.userEepromData;
 }

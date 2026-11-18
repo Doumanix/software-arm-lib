@@ -230,19 +230,20 @@ static Telegram additionalInLoadedTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
-// Current behaviour, not a statement of the spec: the segment control record belongs to the application program, but
-// the handler of the base class (PropertiesMASK0701::handleAllocAbsTaskSegment) compares the object index with object
-// types and accepts the indexes 1 to 3 only. For SYSTEM B the index 3 is the group object table and the index 4 the
-// application program, so the object 4 ends in Error with code 14 (undefined load command, interpretation) and the
-// object 1 accepts the record and stays without code. Adjust the test when the base class is fixed.
+// The segment control record is defined for the address table, the association table and the application programs
+// (03_05_02 3.31.1), SYSTEM B has them at the fixed indexes 1, 2, 4 and 5 (03_05_03 3.9.3.3). The object 4 and the
+// object 1 accept it and stay without code. The group object table (object 3) has no such state machine, it ends in
+// Error with code 14 (undefined load command, interpretation), Unload resets the code.
 static Telegram segmentControlRecordTelegrams[] =
 {
     TEL_CONNECT,
-    TEL_START_LOADING(0, 4), TEL_SEGMENT_CONTROL_RECORD(1, 4, LOAD_STATE_ERROR),
-    TEL_LOAD_STATE(2, 4, LOAD_STATE_ERROR), TEL_ERROR_CODE(3, 4, ERROR_CODE_UNDEFINED_LOAD_COMMAND),
+    TEL_START_LOADING(0, 4), TEL_SEGMENT_CONTROL_RECORD(1, 4, LOAD_STATE_LOADING),
+    TEL_LOAD_STATE(2, 4, LOAD_STATE_LOADING), TEL_ERROR_CODE(3, 4, 0x00),
     TEL_START_LOADING(4, 1), TEL_SEGMENT_CONTROL_RECORD(5, 1, LOAD_STATE_LOADING),
     TEL_ERROR_CODE(6, 1, 0x00),
-    TEL_LOAD_EVENT(7, 4, LOAD_EVENT_UNLOAD, 0x00), TEL_ERROR_CODE(8, 4, 0x00),
+    TEL_START_LOADING(7, 3), TEL_SEGMENT_CONTROL_RECORD(8, 3, LOAD_STATE_ERROR),
+    TEL_LOAD_STATE(9, 3, LOAD_STATE_ERROR), TEL_ERROR_CODE(10, 3, ERROR_CODE_UNDEFINED_LOAD_COMMAND),
+    TEL_LOAD_EVENT(11, 3, LOAD_EVENT_UNLOAD, 0x00), TEL_ERROR_CODE(12, 3, 0x00),
     {END, 0, 0, 0, nullptr, {0}}
 };
 
@@ -276,8 +277,7 @@ ERROR_CODE_TEST_CASE(testCaseAbsDataSegment, "SYSTEM B PID_ERROR_CODE invalid ab
                      absDataSegmentTelegrams);
 ERROR_CODE_TEST_CASE(testCaseAdditionalInLoaded, "SYSTEM B PID_ERROR_CODE additional load control in Loaded",
                      additionalInLoadedTelegrams);
-ERROR_CODE_TEST_CASE(testCaseSegmentControlRecord, "SYSTEM B PID_ERROR_CODE segment control record rejected "
-                     "(current behaviour)",
+ERROR_CODE_TEST_CASE(testCaseSegmentControlRecord, "SYSTEM B PID_ERROR_CODE segment control record",
                      segmentControlRecordTelegrams);
 ERROR_CODE_TEST_CASE(testCaseDeviceObjectNoCode, "SYSTEM B PID_ERROR_CODE device object has no code",
                      deviceObjectNoCodeTelegrams);

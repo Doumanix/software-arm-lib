@@ -25,6 +25,7 @@ public:
     explicit PropertiesSYSTEMB(SYSTEMB* bcuInstance) : PropertiesMASK0701((MASK0701*)bcuInstance), bcu(bcuInstance) {}
 
     LoadState handleAllocAbsDataSegment(const int objectIdx, const uint8_t* payLoad, const int len) override;
+    LoadState handleAllocAbsTaskSegment(const int objectIdx, const uint8_t* payLoad, const int len) override;
     LoadState handleDataRelativeAllocation(const int objectIdx, const uint8_t* payLoad, const int len) override;
     LoadState handleLoadStateMachine(const int objectIdx, const uint8_t* data, const int len) override;
     virtual uint16_t crc16(const uint8_t* ptr, int len);
@@ -40,12 +41,22 @@ private:
     SYSTEMB* bcu;
 
     /**
-     * Lowest address in the allocation range where a segment of @p size octets fits between the segments of the
-     * other tables, the segment of the table @p tableIdx is free.
+     * Number of elements of a property of the property tables. The arrays have a fixed length, so the current number
+     * is the maximum number: the elements of the MCB for PID_MCB_TABLE of the interface objects 1 to 5
+     * (UserEepromSYSTEMB::mcbElements()), 1 for all other properties.
      *
-     * @return the address, or the end of the topmost segment if there is no gap that is large enough
+     * @return the number of elements
      */
-    static uint32_t lowestFreeAddress(const UserEepromSYSTEMB* userEeprom, uint32_t tableIdx, uint32_t size);
+    static int propertyElements(int objectIdx, PropertyID propertyId);
+
+    /**
+     * Read @p count elements of PID_MCB_TABLE of the interface object @p objectIdx through the Memory API.
+     *
+     * @param first  first element, 1 to UserEepromSYSTEMB::mcbElements()
+     * @param dst    buffer for count * 8 octets
+     * @return false if the elements are not readable
+     */
+    bool readMcbElements(int objectIdx, int first, int count, uint8_t* dst) const;
 
     /**
      * PID_VERSION of the device object: sblib version as DPT_Version (217.001, U5U5U6, KNX Spec 03_07_02 3.42),
