@@ -4,4 +4,6 @@ list(APPEND SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_mask0705_memory.cpp
         src/knx/test_mask0705_tables.cpp
         src/knx/test_mask0705_properties.cpp
+        src/knx/test_mask0705_persistence.cpp
+        src/knx/test_mask0705_master_reset.cpp
 )
