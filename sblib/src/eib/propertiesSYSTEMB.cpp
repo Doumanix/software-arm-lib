@@ -11,6 +11,7 @@
 #include <sblib/core.h>
 #include <sblib/eib/bcu1.h>
 
+#include <algorithm> // for std::min in loadProperty()
 #include <cstring> // for memcpy in propertyValueReadTelegram()
 
 #include <sblib/eib/propertiesSYSTEMB.h>
@@ -336,12 +337,13 @@ LoadState PropertiesSYSTEMB::handleLoadStateMachine(const int objectIdx, const u
     return newLoadState;
 }
 
-uint16_t PropertiesSYSTEMB::crc16(const uint8_t* ptr, int len)
+// CRC16-CCITT of the MCB (KNX 03_05_01 4.2.27.1.2): start value of crc16(), the segment is read in chunks of this size
+static constexpr uint16_t CRC16_START = 0x1D0F;
+static constexpr uint32_t CRC16_CHUNK_SIZE = 16;
+
+/** Continue the CRC16-CCITT @p crc over @p len octets at @p ptr */
+static uint16_t crc16Update(uint16_t crc, const uint8_t* ptr, int len)
 {
-    //int len = 9;
-    //uint8_t data[] = {0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38,  0x39};
-    // uint8_t* ptr = &data[0];
-    uint16_t crc = 0x1D0F;
     while (--len >= 0)
     {
         crc = crc ^ (uint16_t)*ptr++ << 8;
@@ -356,6 +358,11 @@ uint16_t PropertiesSYSTEMB::crc16(const uint8_t* ptr, int len)
         while (--i);
     }
     return crc;
+}
+
+uint16_t PropertiesSYSTEMB::crc16(const uint8_t* ptr, int len)
+{
+    return crc16Update(CRC16_START, ptr, len);
 }
 
 int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, int len)
@@ -381,17 +388,21 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
         const uint32_t segmentAddr = userEeprom->tableAddr(objectIdx - 1);
         const uint32_t segmentSize = userEeprom->mcbSize(objectIdx - 1);
 
+        // the segment is read through the Memory API in chunks, a segment outside of the user EEPROM gets the CRC 0
         uint16_t crc = 0;
-        if ((segmentAddr != 0) && (segmentSize != 0))
+        if ((segmentAddr != 0) && (segmentSize != 0) && userEeprom->inRange(segmentAddr, segmentAddr + segmentSize - 1))
         {
-            const uint8_t* segmentStart = nullptr;
-            if (userEeprom->inRange(segmentAddr, segmentAddr + segmentSize - 1))
+            crc = CRC16_START;
+            uint8_t chunk[CRC16_CHUNK_SIZE];
+            for (uint32_t offset = 0; offset < segmentSize; offset += CRC16_CHUNK_SIZE)
             {
-                segmentStart = bcu->userMemoryPtr(segmentAddr); ///\todo read from flash, see P0 step 3
-            }
-            if (segmentStart != nullptr)
-            {
-                crc = crc16(segmentStart, segmentSize);
+                const uint32_t count = std::min(CRC16_CHUNK_SIZE, segmentSize - offset);
+                if (!userEeprom->read(segmentAddr + offset, chunk, count))
+                {
+                    crc = 0;
+                    break;
+                }
+                crc = crc16Update(crc, chunk, static_cast<int>(count));
             }
         }
         userEeprom->setMcbCrc(objectIdx - 1, crc);
