@@ -525,6 +525,8 @@ enum PropertyPointerType
      * Pointer to a shadow byte behind the user RAM, the offset counts from the size of the user RAM, so one offset
      * fits every mask. No memory service reaches these bytes, valueMemory() is nullptr. The type has no bit 0x4000,
      * see isEepromPointer().
+     * @warning Only for property tables of BCU2 and its derived classes: valuePointer() casts the BCU to BCU2 for
+     *          the run state.
      */
     PPT_USER_RAM_SHADOW = 0x1000,
     PPT_USER_EEPROM = 0x4000, //!< Pointer to user EEPROM
