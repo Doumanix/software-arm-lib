@@ -114,6 +114,10 @@ foreach(module iap pin)
     add_test(NAME rp2350_${module}_tests COMMAND rp2350_${module}_tests)
 endforeach()
 
+# I2C master on the I2C pins of the board (sblib/src/i2c_master.cpp with rp2350/i2c_master.cpp) against a model of
+# hardware_i2c of the Pico SDK (sim/hardware/i2c.h)
+target_sources(rp2350_pin_tests PRIVATE src/test_i2c_master.cpp sim/i2c_sim.cpp)
+
 # The pin tests with the KNX bus by PIO (OUTPUT_MATCH of the bus TX pin selects the PIO function)
 add_executable(rp2350_pin_tests_pio src/main.cpp src/test_pin.cpp sim/pico_sim.cpp)
 target_include_directories(rp2350_pin_tests_pio PRIVATE sim ${SBLIB_PATH}/inc ${SBLIB_PATH}/src ${CATCH_PATH}/inc

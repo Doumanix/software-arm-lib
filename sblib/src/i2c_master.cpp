@@ -1,7 +1,11 @@
 /**
- * I2C-bus master for the LPC111x I2C-bus controller, see i2c_master.h
+ * I2C-bus master, see i2c_master.h
  *
- * Source: NXP user manual UM10398 (Rev. 12.4, 22 December 2016), chapter 15. Each master state handled below names
+ * The parameter checks of write(), read(), writeRead() and the error handling of the ...WithRetry() functions are
+ * the same for all MCUs. Each MCU has its own transport: init(), transfer() and recoverBus(). The transport of the
+ * LPC111x I2C-bus controller is in this file, the one of the RP2350 in rp2350/i2c_master.cpp.
+ *
+ * LPC111x source: NXP user manual UM10398 (Rev. 12.4, 22 December 2016), chapter 15. Each master state handled below names
  * its status code and table:
  *   0x08 START sent                   Table 236/237   address with direction bit into DAT, clear STA
  *   0x10 repeated START sent          Table 236/237   as 0x08, direction read after the bytes to send
@@ -31,6 +35,8 @@
 #include "sblib/timer.h"
 
 I2cMaster i2cMaster;
+
+#if defined(SBLIB_PLATFORM_LPC11XX)
 
 #ifdef IAP_EMULATION
 void (*i2cMasterRecoveryPulseHook)(uint32_t pulse) = nullptr;
@@ -332,6 +338,8 @@ void I2cMaster::init(const I2cMasterSpeed speed)
     initialized = true;
 }
 
+#endif // SBLIB_PLATFORM_LPC11XX
+
 bool I2cMaster::isInitialized() const
 {
     return initialized;
@@ -366,6 +374,8 @@ I2cMasterResult I2cMaster::writeRead(const uint8_t address, const uint8_t* txDat
     return transfer(address, txData, txLength, rxData, rxLength, timeoutMs);
 }
 
+#if defined(SBLIB_PLATFORM_LPC11XX)
+
 I2cMasterResult I2cMaster::transfer(const uint8_t address, const uint8_t* txData, const uint32_t txLength,
                                     uint8_t* rxData, const uint32_t rxLength, const uint32_t timeoutMs)
 {
@@ -376,6 +386,8 @@ I2cMasterResult I2cMaster::transfer(const uint8_t address, const uint8_t* txData
     Transfer job{address, txData, txLength, 0, rxData, rxLength, 0, txLength == 0};
     return runTransfer(job, timeoutMs);
 }
+
+#endif // SBLIB_PLATFORM_LPC11XX
 
 I2cMasterResult I2cMaster::writeWithRetry(const uint8_t address, const uint8_t* data, const uint32_t length,
                                           const uint32_t timeoutMs)
@@ -424,6 +436,8 @@ I2cMasterResult I2cMaster::transferWithRetry(const uint8_t address, const uint8_
     }
     return result;
 }
+
+#if defined(SBLIB_PLATFORM_LPC11XX)
 
 I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
 {
@@ -475,3 +489,5 @@ I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
     resetController();
     return result;
 }
+
+#endif // SBLIB_PLATFORM_LPC11XX

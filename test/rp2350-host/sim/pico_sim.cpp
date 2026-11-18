@@ -115,6 +115,8 @@ namespace
         uint32_t enabledEvents[GpioCount] = {};
         std::vector<std::pair<uint, irq_handler_t>> rawHandlers;
         std::vector<std::pair<uint, std::function<void(bool)>>> pinObservers;
+        std::vector<std::pair<uint, std::function<void(bool)>>> directionObservers;
+        std::function<bool()> inputModel[GpioCount];
 
         bool busyWaitAdvance = false;
         uint32_t readsWithoutProgress = 0;
@@ -625,6 +627,10 @@ void gpio_put(const uint gpio, const bool value)
 bool gpio_get(const uint gpio)
 {
     ++s.gpioCalls;
+    if (s.inputModel[gpio])
+    {
+        return s.inputModel[gpio]();
+    }
     return s.level[gpio];
 }
 
@@ -692,6 +698,11 @@ void gpio_remove_raw_irq_handler(const uint gpio, const irq_handler_t handler)
 uint64_t time_us_64()
 {
     return readTime();
+}
+
+void busy_wait_us_32(const uint32_t delay_us)
+{
+    sim::advance(delay_us);
 }
 
 namespace
@@ -1625,6 +1636,16 @@ namespace sim
         s.pinObservers.emplace_back(gpio, std::move(fn));
     }
 
+    void onPinDirection(const uint gpio, std::function<void(bool output)> fn)
+    {
+        s.directionObservers.emplace_back(gpio, std::move(fn));
+    }
+
+    void setInputModel(const uint gpio, std::function<bool()> fn)
+    {
+        s.inputModel[gpio] = std::move(fn);
+    }
+
     void connectBus(const uint txPin, const uint rxPin, const uint32_t echoDelayUs)
     {
         s.busConnected = true;
@@ -1694,7 +1715,18 @@ void gpio_set_dir(const uint gpio, const bool output)
 {
     ++s.gpioCalls;
     ++s.config[gpio].calls;
+    const bool changed = (s.config[gpio].output != output);
     s.config[gpio].output = output;
+    if (changed)
+    {
+        for (const auto& o: s.directionObservers)
+        {
+            if (o.first == gpio)
+            {
+                o.second(output);
+            }
+        }
+    }
 }
 void gpio_set_pulls(const uint gpio, const bool up, const bool down)
 {

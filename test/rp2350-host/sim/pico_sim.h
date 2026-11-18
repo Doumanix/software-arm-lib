@@ -50,6 +50,11 @@
 typedef unsigned int uint;
 typedef uint64_t absolute_time_t;
 
+inline absolute_time_t from_us_since_boot(const uint64_t us)
+{
+    return us;
+}
+
 #define SYS_CLK_HZ 150000000u
 #define XIP_BASE 0x10000000u
 #define NUM_BANK0_GPIOS 48u
@@ -193,6 +198,8 @@ void hw_clear_bits(sim_timer_reg_t* reg, uint32_t mask);
 #define TIMER_ALARM_NUM_FROM_IRQ(irq_num) ((irq_num) - TIMER0_IRQ_0)
 
 uint64_t time_us_64();
+// Busy wait: the simulated time runs on by delay_us like sim::advance()
+void busy_wait_us_32(uint32_t delay_us);
 int hardware_alarm_claim_unused(bool required);
 void hardware_alarm_unclaim(uint alarm_num);
 uint hardware_alarm_get_irq_num(uint alarm_num);
@@ -397,6 +404,12 @@ namespace sim
 
     // Call fn(level) whenever gpio_put() changes the level of gpio (e.g. a model of another bus device)
     void onPinChange(uint gpio, std::function<void(bool level)> fn);
+
+    // Call fn(output) whenever gpio_set_dir() changes the direction of gpio (e.g. an open-drain line)
+    void onPinDirection(uint gpio, std::function<void(bool output)> fn);
+
+    // gpio_get(gpio) returns fn() instead of the output level (e.g. a line with a pull-up and other devices)
+    void setInputModel(uint gpio, std::function<bool()> fn);
 
     /**
      * KNX TP1 bus model. txPin HIGH pulls the bus low (0 bit) after echoDelayUs; rxPin reads

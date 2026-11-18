@@ -71,6 +71,10 @@ want both). Set `PICO_SDK_PATH`, `ARM_TOOLCHAIN_PATH` (or `MCUXPRESSO_TOOLCHAIN_
 - The sblib pin names (`PIN_EIB_TX`, `PIN_EIB_RX`, `PIN_PROG`, `PIN_RUN`, ...) come from the board
   header selected by `SBLIB_BOARD` (`sblib/inc/sblib/hardware/gpio_rp2350_pico2_testboard.h`). For
   your own hardware use `SBLIB_BOARD=custom` with `SBLIB_BOARD_HEADER=<file>`.
+- An own board header must define the I2C pins `PIO_SDA` and `PIO_SCL`, also if the board has no
+  I2C: the library always builds `src/rp2350/i2c_master.cpp`, which stops with `#error` without
+  them. SDA must be an even GPIO and SCL an odd GPIO of the same I2C instance (GPIO 4n/4n+1: I2C0,
+  4n+2/4n+3: I2C1), checked by `static_assert`.
 - `GPIO0` cannot be the programming pin: `BcuBase` treats the pin value 0 as "no programming pin".
 - Pins reserved by the Pico 2 itself (GPIO23, 24, 25, 29) and the pins the board header already
   uses are not free. Free on the test board: GPIO2, 3, 6, 7, 10 to 21 and 26.
@@ -86,7 +90,8 @@ want both). Set `PICO_SDK_PATH`, `ARM_TOOLCHAIN_PATH` (or `MCUXPRESSO_TOOLCHAIN_
 - **GPIO access:** use the portable sblib functions (`pinMode()`, `digitalWrite()`,
   `portWriteMask()`). `LPC_GPIO` and `gpioPorts[]` exist only on the LPC11xx. On the RP2350
   `portWriteMask(0, mask, value)` addresses GPIO0 to 31 and port 1 GPIO32 to 47.
-- **Drivers not ported:** ADC, I2C, SPI and serial are not in the RP2350 library. Replace the use
+- **Drivers not ported:** ADC, the I2C sensor drivers, SPI and serial are not in the RP2350
+  library; the I2C master (`i2c_master.h`) is. Replace the use
   (out8-bcu1 does not read an ADC pin for its random start delay; it uses `hwRandom()`), or
   exclude the file in the RP2350 build as out8-bcu1 does for its bus voltage code.
 - **Startup:** do not link the LPC startup code or linker script. The Pico SDK runtime and the

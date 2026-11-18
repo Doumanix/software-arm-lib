@@ -64,6 +64,7 @@ if(SBLIB_MCU STREQUAL "RP2350")
         hardware_flash
         hardware_sync
         hardware_gpio
+        hardware_i2c
         hardware_irq
         hardware_timer
         hardware_watchdog
