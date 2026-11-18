@@ -178,6 +178,31 @@ TEST_CASE_METHOD(I2cFixture, "I2C read with address NAK: SDA is read after the S
     REQUIRE(sim::i2c::stops() == 0);
 }
 
+TEST_CASE_METHOD(I2cFixture, "I2C address NAK right after a successful read", "[i2c]")
+{
+    master.init();
+    uint8_t rx[2] = {};
+    const uint8_t tx[] = {0x01};
+
+    // The read before returns ahead of its STOP: that STOP sets STOP_DET while the next call runs
+    REQUIRE(master.read(Address, rx, 2) == I2cMasterResult::Ok);
+    sim::i2c::queue(Reply::AddressNak);
+    REQUIRE(master.read(Address, rx, 2) == I2cMasterResult::AddressNak);
+
+    REQUIRE(master.readWithRetry(Address, rx, 2) == I2cMasterResult::Ok);
+    sim::i2c::queue(Reply::AddressNak);
+    REQUIRE(master.readWithRetry(Address, rx, 2) == I2cMasterResult::AddressNak);
+
+    // A write finds the old STOP_DET and returns before its own STOP
+    REQUIRE(master.read(Address, rx, 2) == I2cMasterResult::Ok);
+    sim::i2c::queue(Reply::AddressNak);
+    REQUIRE(master.writeWithRetry(Address, tx, 1) == I2cMasterResult::AddressNak);
+
+    REQUIRE(messages().size() == 6);
+    REQUIRE(sim::i2c::stops() == 0); // no recovery
+    REQUIRE(sim::i2c::sclPulses() == 0);
+}
+
 TEST_CASE_METHOD(I2cFixture, "I2C abort without NAK (arbitration lost) and a held SDA", "[i2c]")
 {
     master.init();

@@ -7,8 +7,10 @@
  * - The controller ends a message with a STOP (one bit time, SDA low) after an abort and with the STOP flag.
  * - The write waits for STOP_DET and clears it (lines 189-207). A slave that holds SDA prevents the STOP: the write
  *   ends with PICO_ERROR_TIMEOUT at the deadline.
- * - The read returns at an abort before the STOP (lines 299-312): SDA stays low for the STOP, then STOP_DET is set.
- *   A read with STOP flag leaves STOP_DET set, the SDK does not clear it.
+ * - The read returns at an abort (lines 299-312) and with the last byte (lines 309-315) before the STOP: SDA stays
+ *   low and IC_STATUS.MST_ACTIVITY set for the STOP (over sim::now()), then STOP_DET is set; the read does not clear
+ *   it. A write that finds this old STOP_DET returns at once, before its own STOP.
+ * - A new transfer starts after a STOP that is still running; a slave that holds SDA blocks it until the deadline.
  *
  * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  *
@@ -148,11 +150,48 @@ namespace
         return true;
     }
 
+    // The controller sends its STOP after the return of the SDK function
+    void startStop(const i2c_inst_t* i2c)
+    {
+        m.stopPending = true;
+        m.stopEndUs = sim::now() + bitTimeUs(i2c);
+    }
+
+    /**
+     * @brief A new START waits for the STOP that is still running; false and the time at the deadline if a slave
+     *        holds SDA so that the STOP cannot end.
+     */
+    bool waitForPendingStop(const absolute_time_t until)
+    {
+        if (!m.stopPending)
+        {
+            return true;
+        }
+        if (m.sdaHeld)
+        {
+            sim::runUntil(until);
+            return false;
+        }
+        if (sim::now() < m.stopEndUs)
+        {
+            sim::runUntil(m.stopEndUs);
+        }
+        updateStop();
+        return true;
+    }
+
     /**
      * @brief The write after the bytes: the STOP and the wait for STOP_DET, which the SDK clears (i2c.c lines 196-207).
      */
     bool writeStop(const i2c_inst_t* i2c, const absolute_time_t until)
     {
+        if (m.stopDetected)
+        {
+            // STOP_DET of an earlier STOP: the SDK returns at once and clears it, the own STOP follows
+            m.stopDetected = false;
+            startStop(i2c);
+            return true;
+        }
         if (m.sdaHeld)
         {
             sim::runUntil(until);
@@ -178,7 +217,11 @@ namespace
         bool timeout = false;
         bool stop = false;
 
-        if (reply.reply == sim::i2c::Reply::Stall)
+        if (!waitForPendingStop(until))
+        {
+            timeout = true;
+        }
+        else if (reply.reply == sim::i2c::Reply::Stall)
         {
             sim::runUntil(until);
             timeout = true;
@@ -190,8 +233,7 @@ namespace
             if (!timeout && read)
             {
                 // Return at TX_ABRT, the STOP follows
-                m.stopPending = true;
-                m.stopEndUs = sim::now() + bitTimeUs(i2c);
+                startStop(i2c);
                 stop = !m.sdaHeld;
             }
             else if (!timeout)
@@ -243,10 +285,9 @@ namespace
             }
             else if (!timeout && !nostop)
             {
-                // The read returns with the last byte; STOP_DET stays set (i2c.c lines 284-315)
-                timeout = !spend(i2c, 0, 1, until);
-                m.stopDetected = !timeout;
-                stop = !timeout;
+                // The read returns with the last byte before its STOP (i2c.c lines 309-315); STOP_DET stays set
+                startStop(i2c);
+                stop = !m.sdaHeld;
             }
         }
 
