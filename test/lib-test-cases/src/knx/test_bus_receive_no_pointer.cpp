@@ -43,7 +43,8 @@ public:
         if (armed)
         {
             char message[48];
-            snprintf(message, sizeof(message), "pointer into the user EEPROM at 0x%04x", static_cast<unsigned>(address));
+            snprintf(message, sizeof(message), "pointer into the user EEPROM at 0x%04x",
+                     static_cast<unsigned>(address));
             throw std::logic_error(message);
         }
         return Eeprom::operator[](address);
@@ -125,7 +126,8 @@ void setup(Bcu& bcu, const std::vector<uint8_t>& table)
  */
 bool receive(BcuDefault& bcu, const uint16_t destination)
 {
-    uint8_t frame[] = {0xBC, 0x12, 0x01, static_cast<uint8_t>(destination >> 8), static_cast<uint8_t>(destination & 255),
+    uint8_t frame[] = {0xBC, 0x12, 0x01,
+                       static_cast<uint8_t>(destination >> 8), static_cast<uint8_t>(destination & 255),
                        0xE1, 0x00, 0x81, 0x00};
     uint8_t checksum = 0xff;
     for (unsigned int i = 0; i < sizeof(frame) - 1; ++i)
