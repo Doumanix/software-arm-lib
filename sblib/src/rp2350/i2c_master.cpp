@@ -19,10 +19,11 @@
  *                                the STOP, a slave holds the bus: BusError instead, so that the error handling
  *                                frees the bus.
  * The controller sends a STOP itself after an abort (i2c.c line 211), as the LPC111x transport does on a NAK. The
- * write waits for this STOP (STOP_DET, i2c.c lines 189-207; a slave that holds SDA prevents it: PICO_ERROR_TIMEOUT),
- * the read returns at TX_ABRT before the STOP (lines 299-312). So after an aborted read the transport waits for
- * STOP_DET up to the deadline before it reads SDA; without the STOP the result is Timeout. STOP_DET is cleared by
- * reading IC_CLR_STOP_DET (line 206) before each part of a transfer, because a read with STOP leaves it set.
+ * read returns at TX_ABRT before the STOP (i2c.c lines 299-312), also a successful read returns with the last byte
+ * before its STOP (lines 309-315). The write waits for the flag STOP_DET (lines 189-207), which an earlier STOP can
+ * have set. So after an abort the transport waits up to the deadline until the master is idle (IC_STATUS bit
+ * MST_ACTIVITY = 0, SDK hardware/regs/i2c.h I2C_IC_STATUS_MST_ACTIVITY_BITS), a state and not a flag, and only then
+ * reads SDA. Without idle master at the deadline (a slave holds SDA, the STOP cannot end) the result is Timeout.
  *
  * Instance and pins come from the board header (PIO_SDA, PIO_SCL). The instance follows from the pins: function
  * F3 of GPIO 4n is I2C0 SDA, 4n+1 I2C0 SCL, 4n+2 I2C1 SDA, 4n+3 I2C1 SCL (SDK hardware/regs/io_bank0.h,
@@ -93,9 +94,26 @@ namespace
     }
 
     /**
+     * @brief Wait until the master is idle, i.e. its STOP has ended (see the file comment).
+     *
+     * @return false if the master is still active at the deadline.
+     */
+    bool waitForIdle(const uint64_t deadline)
+    {
+        while ((i2c_get_hw(instance())->status & I2C_IC_STATUS_MST_ACTIVITY_BITS) != 0)
+        {
+            if (time_us_64() > deadline)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
      * @brief Map the return value of an SDK transfer (see the file comment).
      */
-    I2cMasterResult resultOf(const int sdkResult, const uint32_t length)
+    I2cMasterResult resultOf(const int sdkResult, const uint32_t length, const uint64_t deadline)
     {
         if (sdkResult == static_cast<int>(length))
         {
@@ -109,35 +127,15 @@ namespace
         {
             return I2cMasterResult::DataNak;
         }
+        if (!waitForIdle(deadline))
+        {
+            return I2cMasterResult::Timeout;
+        }
         if (!gpio_get(SdaPin))
         {
             return I2cMasterResult::BusError;
         }
         return I2cMasterResult::AddressNak;
-    }
-
-    void clearStopDetected()
-    {
-        const uint32_t cleared = i2c_get_hw(instance())->clr_stop_det;
-        static_cast<void>(cleared);
-    }
-
-    /**
-     * @brief Wait for the STOP of the controller after an aborted read (see the file comment).
-     *
-     * @return false if no STOP was detected before the deadline.
-     */
-    bool waitForStop(const uint64_t deadline)
-    {
-        while ((i2c_get_hw(instance())->raw_intr_stat & I2C_IC_RAW_INTR_STAT_STOP_DET_BITS) == 0)
-        {
-            if (time_us_64() > deadline)
-            {
-                return false;
-            }
-        }
-        clearStopDetected();
-        return true;
     }
 
     bool waitPinHigh(const uint pin, const uint64_t deadline)
@@ -184,22 +182,13 @@ I2cMasterResult I2cMaster::transfer(const uint8_t address, const uint8_t* txData
     I2cMasterResult result = I2cMasterResult::Ok;
     if (txLength > 0)
     {
-        clearStopDetected();
         const int sent = i2c_write_blocking_until(instance(), address, txData, txLength, rxLength > 0, until);
-        result = resultOf(sent, txLength);
+        result = resultOf(sent, txLength, deadline);
     }
     if ((result == I2cMasterResult::Ok) && (rxLength > 0))
     {
-        clearStopDetected();
         const int received = i2c_read_blocking_until(instance(), address, rxData, rxLength, false, until);
-        if ((received == PICO_ERROR_GENERIC) && !waitForStop(deadline))
-        {
-            result = I2cMasterResult::Timeout;
-        }
-        else
-        {
-            result = resultOf(received, rxLength);
-        }
+        result = resultOf(received, rxLength, deadline);
     }
 
     if (result == I2cMasterResult::Timeout)

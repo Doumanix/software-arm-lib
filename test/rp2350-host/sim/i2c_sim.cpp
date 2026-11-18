@@ -96,9 +96,19 @@ namespace
         return 0;
     }
 
+    uint32_t readStatus(const uint index)
+    {
+        updateStop();
+        if (m.stopPending)
+        {
+            return I2C_IC_STATUS_MST_ACTIVITY_BITS;
+        }
+        return 0;
+    }
+
     i2c_hw_t hw[InstanceCount] = {
-        {{0, readRawIntrStat}, {0, readClrStopDet}},
-        {{1, readRawIntrStat}, {1, readClrStopDet}},
+        {{0, readRawIntrStat}, {0, readClrStopDet}, {0, readStatus}},
+        {{1, readRawIntrStat}, {1, readClrStopDet}, {1, readStatus}},
     };
 
     QueuedReply nextReply()

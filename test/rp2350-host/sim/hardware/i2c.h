@@ -20,6 +20,7 @@
 
 // hardware/regs/i2c.h
 #define I2C_IC_RAW_INTR_STAT_STOP_DET_BITS 0x00000200u
+#define I2C_IC_STATUS_MST_ACTIVITY_BITS 0x00000020u
 
 // Registers of hardware/structs/i2c.h the I2C master reads; a read gives the state of the model
 struct sim_i2c_reg_t
@@ -33,6 +34,7 @@ struct i2c_hw_t
 {
     sim_i2c_reg_t raw_intr_stat; //!< STOP_DET
     sim_i2c_reg_t clr_stop_det;  //!< a read clears STOP_DET
+    sim_i2c_reg_t status;        //!< MST_ACTIVITY: the STOP of the controller is not over
 };
 
 struct i2c_inst
