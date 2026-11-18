@@ -741,6 +741,9 @@ namespace
     std::atomic<uint32_t> caseRecoveries{0};
     uint32_t caseSdaReleasedAfter = 0;
 
+    // Value of the output latch of SCL and SDA before a shared case; recoverBus() sets it to 0
+    constexpr uint32_t RecoveryMarker = 0xA5A5A5A5u;
+
     void countCasePulse(const uint32_t pulse)
     {
         if (pulse == 1)
@@ -916,9 +919,10 @@ namespace
     /**
      * @brief Run a shared case against the model.
      *
-     * @details The GPIO registers of the host are plain memory and only recoverBus() reads them. SDA is low there if
-     *          the slave holds it (sdaReleasedAfter), and also if no recovery is expected, so that an unexpected
-     *          recovery counts pulses. The model advances the time by the time limit when it stalls, and the time
+     * @details The GPIO registers of the host are plain memory and only recoverBus() uses them. SDA is low there if
+     *          the case says the slave holds it (sdaReleasedAfter). The hook counts the runs with pulses; a run with
+     *          SDA free shows as the cleared output latch (MASKED_ACCESS of SCL and SDA, written only by
+     *          recoverBus()) and counts as one run. The model advances the time by the time limit when it stalls, and the time
      *          runs one more millisecond per stall: a call that keeps the limit ends 1 ms after it (elapsed() > limit).
      *          While the bus is busy the time runs freely until the forced access.
      */
@@ -937,7 +941,7 @@ namespace
         }
 
         uint32_t lines = PinScl | PinSda;
-        if ((c.sdaReleasedAfter != 0) || ((c.lpc.recoveries == 0) && (c.call != cases::Call::RecoverBus)))
+        if (c.sdaReleasedAfter != 0)
         {
             lines &= ~PinSda;
         }
@@ -946,6 +950,7 @@ namespace
             lines &= ~PinScl;
         }
         LPC_GPIO0->DATA = lines;
+        LPC_GPIO0->MASKED_ACCESS[PinScl | PinSda] = RecoveryMarker;
         casePulses.store(0);
         caseRecoveries.store(0);
         caseSdaReleasedAfter = c.sdaReleasedAfter;
@@ -1033,6 +1038,11 @@ namespace
                     (LPC_I2C->CONCLR == (ConAa | ConSi | ConSta | ConI2en)) && (LPC_I2C->CONSET == ConI2en);
         }
         observed.recoveries = caseRecoveries.load();
+        if ((observed.recoveries == 0) && (LPC_GPIO0->MASKED_ACCESS[PinScl | PinSda] != RecoveryMarker))
+        {
+            // A recovery without pulses (SDA free): it cleared the output latch, the hook was not called
+            observed.recoveries = 1;
+        }
         observed.pulses = casePulses.load();
         observed.received = cases::receivedAll(rx, c.rxLength);
         return observed;
