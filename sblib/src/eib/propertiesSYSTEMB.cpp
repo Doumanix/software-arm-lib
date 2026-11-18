@@ -11,7 +11,7 @@
 #include <sblib/core.h>
 #include <sblib/eib/bcu1.h>
 
-#include <algorithm> // for std::min in loadProperty()
+#include <algorithm> // for std::min in memoryCrc16()
 #include <cstring> // for memcpy in propertyValueReadTelegram()
 
 #include <sblib/eib/propertiesSYSTEMB.h>
@@ -475,6 +475,59 @@ static void adoptMcbSegmentSize(UserEepromSYSTEMB* userEeprom, const uint32_t ta
     userEeprom->setAllocationSize(tableIdx, static_cast<uint32_t>(std::min<uint64_t>(size, UINT32_MAX)));
 }
 
+/**
+ * CRC16-CCITT of @p size octets from @p address, read through the Memory API in chunks.
+ *
+ * @return the CRC, 0 if the size is 0, the range is not in the user EEPROM or a read fails
+ */
+static uint16_t memoryCrc16(UserEepromSYSTEMB* userEeprom, const uint32_t address, const uint32_t size)
+{
+    if ((address == 0) || (size == 0) || !userEeprom->inRange(address, address + size - 1))
+    {
+        return 0;
+    }
+
+    uint16_t crc = CRC16_START;
+    uint8_t chunk[CRC16_CHUNK_SIZE];
+    for (uint32_t offset = 0; offset < size; offset += CRC16_CHUNK_SIZE)
+    {
+        const uint32_t count = std::min(CRC16_CHUNK_SIZE, size - offset);
+        if (!userEeprom->read(address + offset, chunk, count))
+        {
+            return 0;
+        }
+        crc = crc16Update(crc, chunk, static_cast<int>(count));
+    }
+    return crc;
+}
+
+/**
+ * Sets the CRC of every element of the MCB of a table on the transition to Loaded (KNX 03_05_01 4.2.27.1.2). The
+ * elements divide the segment into subsegments and carry the checksum of their subsegment (4.18.6.2.5, 4.20.3.3.7).
+ * Size, CRC control byte and access of the elements are not changed, the allocation wrote the size of the segment into
+ * the element 1 and the Management Client may have overwritten it in Loading.
+ * Interpretation: the spec names neither the start of a subsegment nor the CRC of an empty one. The subsegments follow
+ * each other in the order of the elements from the table reference on. An element with the size 0 or a subsegment that
+ * does not end within the allocated segment gets the CRC 0, like a segment outside of the user EEPROM before.
+ */
+static void setSubsegmentCrcs(UserEepromSYSTEMB* userEeprom, const uint32_t tableIdx)
+{
+    const uint32_t segmentAddr = userEeprom->tableAddr(tableIdx);
+    const uint64_t segmentEnd = static_cast<uint64_t>(segmentAddr) + userEeprom->allocationSize(tableIdx);
+    uint64_t subsegmentAddr = segmentAddr;
+    for (uint32_t element = 1; element <= UserEepromSYSTEMB::mcbElements(tableIdx); element++)
+    {
+        const uint32_t size = userEeprom->mcbSize(tableIdx, element);
+        uint16_t crc = 0;
+        if ((subsegmentAddr <= segmentEnd) && (size <= segmentEnd - subsegmentAddr))
+        {
+            crc = memoryCrc16(userEeprom, static_cast<uint32_t>(subsegmentAddr), size);
+        }
+        userEeprom->setMcbCrc(tableIdx, crc, element);
+        subsegmentAddr += size;
+    }
+}
+
 int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, int len)
 {
     // See KNX 3/5/2, 3.27 DM_LoadStateMachineWrite
@@ -491,33 +544,12 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
 
     const LoadState newLoadState = handleLoadStateMachine(objectIdx, data, len);
 
-    // When memory load is complete, calculate the crc 16 over the segment of the table and store it in the mcb
+    // When memory load is complete, calculate the crc 16 over the subsegments of the table and store it in the mcb
     if (newLoadState == LS_LOADED)
     {
         UserEepromSYSTEMB* userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
         adoptMcbSegmentSize(userEeprom, objectIdx - 1);
-        const uint32_t segmentAddr = userEeprom->tableAddr(objectIdx - 1);
-        const uint32_t segmentSize = userEeprom->allocationSize(objectIdx - 1);
-
-        // the segment is read through the Memory API in chunks, a segment outside of the user EEPROM gets the CRC 0
-        uint16_t crc = 0;
-        if ((segmentAddr != 0) && (segmentSize != 0) && userEeprom->inRange(segmentAddr, segmentAddr + segmentSize - 1))
-        {
-            crc = CRC16_START;
-            uint8_t chunk[CRC16_CHUNK_SIZE];
-            for (uint32_t offset = 0; offset < segmentSize; offset += CRC16_CHUNK_SIZE)
-            {
-                const uint32_t count = std::min(CRC16_CHUNK_SIZE, segmentSize - offset);
-                if (!userEeprom->read(segmentAddr + offset, chunk, count))
-                {
-                    crc = 0;
-                    break;
-                }
-                crc = crc16Update(crc, chunk, static_cast<int>(count));
-            }
-        }
-        userEeprom->setMcbCrc(objectIdx - 1, crc);
-
+        setSubsegmentCrcs(userEeprom, objectIdx - 1);
         return newLoadState;
     }
 

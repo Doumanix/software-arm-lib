@@ -91,8 +91,8 @@ public:
     }
 
     /**
-     * Setters for the MCBs of the five tables, they write through the Memory API. Element 1 holds the size of the
-     * allocated segment and the CRC of the table.
+     * Setters for the MCBs of the five tables, they write through the Memory API. The allocation writes the size of
+     * the segment into the element 1, the transition to Loaded the CRC of the subsegment into each element.
      *
      * @param tableIdx  see mcbElements()
      * @param element   1 to mcbElements()

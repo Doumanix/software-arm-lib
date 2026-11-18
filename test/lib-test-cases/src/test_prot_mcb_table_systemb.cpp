@@ -102,7 +102,8 @@ static Telegram outsideLoadingTelegrams[] =
     // Loading
     TEL_START_LOADING(2, 4), TEL_ALLOC(3, 4, 0x00, 0x08, 0x00, 0x00, 0x02),
     TEL_MCB_WRITE_ECHO(4, 4, 0x02, 0x00, 0x00, 0x00, 0x04, 0x00, 0x33, 0x00, 0x00),
-    // Loaded: the CRC of the element 1 is calculated, the element 2 stays as written
+    // Loaded: the CRC of each element is calculated, the subsegment of the element 2 lies behind the segment of 8
+    // octets and gets the CRC 0, the other octets stay as written
     TEL_LOAD_EVENT(5, 4, 0x02, LOAD_STATE_LOADED),
     TEL_MCB_WRITE_REJECTED(6, 4, 0x02, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08),
     TEL_MCB_READ(7, 4, 0x02, 0x00, 0x00, 0x00, 0x04, 0x00, 0x33, 0x00, 0x00),
