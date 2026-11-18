@@ -174,7 +174,8 @@ LoadState PropertiesSYSTEMB::handleAllocAbsDataSegment(const int objectIdx, cons
  *    of the object. The fields of the device object (PID_MANUFACTURER_ID) are not touched.
  *  - 3 group object table and any other index: 03_05_02 3.31.1 defines no state machine with this event for it, so
  *    the result is Error (interpretation, loadProperty() sets the code).
- * The MCB is not changed, the record has no size.
+ * The MCB is not changed. The record has no size, so the allocation size of the table is set to 0 and taken from
+ * the MCB on the transition to Loaded, see adoptMcbSegmentSize().
  *
  * @return LS_LOADING if the record is accepted, LS_ERROR if not
  */
@@ -224,6 +225,9 @@ LoadState PropertiesSYSTEMB::handleAllocAbsTaskSegment(const int objectIdx, cons
                       serial.println(););
         return LS_ERROR;
     }
+
+    // the size of an earlier allocation does not belong to the segment at the new start address
+    userEeprom->setAllocationSize(objectIdx - 1, 0);
     return LS_LOADING;
 }
 
@@ -449,6 +453,28 @@ uint16_t PropertiesSYSTEMB::crc16(const uint8_t* ptr, int len)
     return crc16Update(CRC16_START, ptr, len);
 }
 
+/**
+ * Sets the allocation size of a table without one on the transition to Loaded: the size of the segment is the sum of
+ * the sizes of all elements of its MCB.
+ * Interpretation: the segment control record (AllocAbsTaskSeg) sets the start address of a segment, but the spec names
+ * no size for it (03_05_02 3.31). The Management Client writes the sizes of the subsegments into the MCB in Loading
+ * (03_05_01 4.2.27), so their sum is the segment. The allocation and the CRC use this size like an allocated one.
+ */
+static void adoptMcbSegmentSize(UserEepromSYSTEMB* userEeprom, const uint32_t tableIdx)
+{
+    if ((userEeprom->tableAddr(tableIdx) == 0) || (userEeprom->allocationSize(tableIdx) != 0))
+    {
+        return;
+    }
+
+    uint64_t size = 0;
+    for (uint32_t element = 1; element <= UserEepromSYSTEMB::mcbElements(tableIdx); element++)
+    {
+        size += userEeprom->mcbSize(tableIdx, element);
+    }
+    userEeprom->setAllocationSize(tableIdx, static_cast<uint32_t>(std::min<uint64_t>(size, UINT32_MAX)));
+}
+
 int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, int len)
 {
     // See KNX 3/5/2, 3.27 DM_LoadStateMachineWrite
@@ -469,6 +495,7 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
     if (newLoadState == LS_LOADED)
     {
         UserEepromSYSTEMB* userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
+        adoptMcbSegmentSize(userEeprom, objectIdx - 1);
         const uint32_t segmentAddr = userEeprom->tableAddr(objectIdx - 1);
         const uint32_t segmentSize = userEeprom->allocationSize(objectIdx - 1);
 
