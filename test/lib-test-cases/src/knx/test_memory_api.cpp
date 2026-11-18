@@ -324,3 +324,125 @@ TEST_CASE("UserEeprom keeps the write delay of 50 ms", "[memory_api]")
     REQUIRE(userEeprom.isModified());
     REQUIRE_FALSE(userEeprom.writeDelayElapsed());
 }
+
+/** Memory in a plain array, counts the calls of writeBlock() and the bytes of the largest one */
+class CountingMemory final : public Memory
+{
+public:
+    static constexpr uint32_t memStart = 0x200;
+    static constexpr uint32_t memSize = 100;
+
+    CountingMemory() :
+        Memory(memStart, memSize)
+    {
+        memset(data, 0xAA, sizeof(data));
+    }
+
+    uint8_t& operator[](const uint32_t address) override { return data[address - memStart]; }
+    uint8_t& operator[](const uint32_t address) const override { return data[address - memStart]; }
+
+    using Memory::rangeValid;
+
+    uint32_t writeCalls = 0;
+    uint32_t largestWrite = 0;
+
+protected:
+    [[nodiscard]] bool readBlock(const uint32_t address, uint8_t* dst, const uint32_t count) const override
+    {
+        if (!rangeValid(address, count))
+        {
+            return false;
+        }
+        memcpy(dst, data + (address - memStart), count);
+        return true;
+    }
+
+    [[nodiscard]] bool writeBlock(const uint32_t address, const uint8_t* src, const uint32_t count) override
+    {
+        writeCalls++;
+        if (count > largestWrite)
+        {
+            largestWrite = count;
+        }
+        if (!rangeValid(address, count))
+        {
+            return false;
+        }
+        memcpy(data + (address - memStart), src, count);
+        return true;
+    }
+
+private:
+    mutable uint8_t data[memSize];
+};
+
+TEST_CASE("Memory::fill writes in pieces", "[memory_api]")
+{
+    CountingMemory memory;
+    const uint32_t first = memory.startAddr();
+    const uint32_t last = memory.endAddr();
+
+    SECTION("40 bytes inside, not a multiple of the piece size")
+    {
+        REQUIRE(memory.fill(first + 10, 40, 0x5C));
+        CHECK(memory.writeCalls == 3); // 16 + 16 + 8 bytes, before 40 calls
+        CHECK(memory.largestWrite == 16);
+        CHECK(memory[first + 9] == 0xAA);
+        for (uint32_t i = 10; i < 50; i++)
+        {
+            CHECK(memory[first + i] == 0x5C);
+        }
+        CHECK(memory[first + 50] == 0xAA);
+    }
+    SECTION("40 bytes at the start of the range")
+    {
+        REQUIRE(memory.fill(first, 40, 0x11));
+        CHECK(memory.writeCalls == 3);
+        CHECK(memory[first] == 0x11);
+        CHECK(memory[first + 39] == 0x11);
+        CHECK(memory[first + 40] == 0xAA);
+    }
+    SECTION("40 bytes at the end of the range")
+    {
+        REQUIRE(memory.fill(last - 39, 40, 0x22));
+        CHECK(memory.writeCalls == 3);
+        CHECK(memory[last - 40] == 0xAA);
+        CHECK(memory[last - 39] == 0x22);
+        CHECK(memory[last] == 0x22);
+    }
+    SECTION("the whole range")
+    {
+        REQUIRE(memory.fill(first, CountingMemory::memSize, 0x33));
+        CHECK(memory.writeCalls == 7); // 6 * 16 + 4 bytes
+        CHECK(memory[first] == 0x33);
+        CHECK(memory[last] == 0x33);
+    }
+    SECTION("exactly one and two pieces, one byte more")
+    {
+        REQUIRE(memory.fill(first, 16, 1));
+        CHECK(memory.writeCalls == 1);
+        REQUIRE(memory.fill(first, 32, 2));
+        CHECK(memory.writeCalls == 3);
+        REQUIRE(memory.fill(first, 33, 3));
+        CHECK(memory.writeCalls == 6);
+        CHECK(memory[first + 32] == 3);
+        CHECK(memory[first + 33] == 0xAA);
+    }
+    SECTION("one byte and no byte")
+    {
+        REQUIRE(memory.fill(first + 5, 1, 0x44));
+        CHECK(memory.writeCalls == 1);
+        CHECK(memory[first + 5] == 0x44);
+        REQUIRE(memory.fill(first + 5, 0, 0x55));
+        CHECK(memory.writeCalls == 1);
+        CHECK(memory[first + 5] == 0x44);
+    }
+    SECTION("invalid range writes nothing")
+    {
+        REQUIRE_FALSE(memory.fill(last - 19, 40, 0x66));
+        REQUIRE_FALSE(memory.fill(first - 10, 40, 0x66));
+        CHECK(memory.writeCalls == 0);
+        CHECK(memory[last] == 0xAA);
+        CHECK(memory[first] == 0xAA);
+    }
+}
