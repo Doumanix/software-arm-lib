@@ -47,7 +47,8 @@ public:
      * System status. See enum @ref BcuStatus
      * @details In some modes (BCU2 in compatibility mode as BCU1) this part of the RAM
      *          is used for communication objects as well.
-     *          Therefore, the real status is at the end of the user ram.
+     *          Therefore, the status is kept outside of @ref userRamData, the absolute address 0060h reaches it,
+     *          see @ref isStatusAddress.
      */
     uint8_t& status();
 
