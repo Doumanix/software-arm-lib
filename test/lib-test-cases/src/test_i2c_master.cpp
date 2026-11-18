@@ -922,9 +922,9 @@ namespace
      * @details The GPIO registers of the host are plain memory and only recoverBus() uses them. SDA is low there if
      *          the case says the slave holds it (sdaReleasedAfter). The hook counts the runs with pulses; a run with
      *          SDA free shows as the cleared output latch (MASKED_ACCESS of SCL and SDA, written only by
-     *          recoverBus()) and counts as one run. The model advances the time by the time limit when it stalls, and the time
-     *          runs one more millisecond per stall: a call that keeps the limit ends 1 ms after it (elapsed() > limit).
-     *          While the bus is busy the time runs freely until the forced access.
+     *          recoverBus()) and counts as one run. The model advances the time by the time limit when it stalls, and
+     *          the time runs one more millisecond per stall: a call that keeps the limit ends 1 ms after it
+     *          (elapsed() > limit). While the bus is busy the time runs freely until the forced access.
      */
     cases::Observed runLpcCase(const cases::Case& c)
     {
