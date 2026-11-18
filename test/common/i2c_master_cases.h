@@ -400,6 +400,7 @@ namespace i2c_master_cases
         bool repeatedStart;  //!< a repeated START was sent
         bool received;       //!< the buffer holds the first rxLength bytes of RxBytes
         bool endedAtLimit;   //!< the call ended at its time limit, in the time base of the MCU
+        bool resetAtEnd;     //!< the controller was reset to idle after the last transfer of the call
     };
 
     /**
@@ -471,6 +472,9 @@ namespace i2c_master_cases
         if (c.call != Call::RecoverBus)
         {
             REQUIRE(o.recoveries == e.recoveries);
+            // [H] I2cMasterResult::Timeout: the controller is reset to idle; [R] PICO_ERROR_TIMEOUT: reset to idle with
+            // i2c_init(). No other result of a transfer ends with a reset.
+            REQUIRE(o.resetAtEnd == (e.result == I2cMasterResult::Timeout));
         }
         REQUIRE(o.pulses == e.pulses);
         if (e.stop != Stop::Unchecked)

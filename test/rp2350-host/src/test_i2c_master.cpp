@@ -480,6 +480,7 @@ namespace
         uint8_t rx[sizeof(cases::RxBytes)]{};
         cases::Observed observed{};
         const uint32_t resets = sim::i2c::initsWithGpioPins();
+        const uint32_t inits = sim::i2c::initCount();
         const uint64_t start = sim::now();
         observed.result = cases::callMaster(master, c, rx);
         observed.endedAtLimit = endedAtLimit(start, c.timeoutMs);
@@ -505,6 +506,11 @@ namespace
             observed.stop = !sent.empty() && sent.back().stop;
         }
         observed.recoveries = sim::i2c::initsWithGpioPins() - resets;
+        // A reset of the controller in this call, with the pins at I2C (not the one of recoverBus()) and no transfer
+        // after it
+        observed.resetAtEnd = (sim::i2c::initCount() != inits) && !sent.empty() &&
+                              (sim::i2c::messagesAtLastInit() == sent.size()) &&
+                              (sim::i2c::sdaFunctionAtLastInit() == GPIO_FUNC_I2C);
         observed.pulses = sim::i2c::sclPulses();
         observed.received = cases::receivedAll(rx, c.rxLength);
         return observed;

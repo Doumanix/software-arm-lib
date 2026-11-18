@@ -44,6 +44,7 @@ namespace
         uint baudrate[InstanceCount] = {};
         gpio_function_t sdaFunctionAtInit = GPIO_FUNC_NULL;
         uint32_t initsWithGpioPins = 0;
+        size_t messagesAtInit = 0;
 
         // STOP of the controller after an aborted read, and STOP_DET
         bool stopPending = false;
@@ -330,6 +331,7 @@ i2c_hw_t* i2c_get_hw(i2c_inst_t* i2c)
 uint i2c_init(i2c_inst_t* i2c, const uint baudrate)
 {
     ++m.initCount;
+    m.messagesAtInit = m.messages.size();
     m.baudrate[i2c->index] = baudrate;
     m.stopPending = false;
     m.stopDetected = false;
@@ -402,6 +404,11 @@ namespace sim
         uint32_t initsWithGpioPins()
         {
             return m.initsWithGpioPins;
+        }
+
+        size_t messagesAtLastInit()
+        {
+            return m.messagesAtInit;
         }
 
         bool sdaLevel()

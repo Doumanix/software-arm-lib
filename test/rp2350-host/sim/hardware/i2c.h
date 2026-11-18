@@ -102,6 +102,8 @@ namespace sim
         gpio_function_t sdaFunctionAtLastInit();
         // i2c_init() calls while SDA is a GPIO (GPIO_FUNC_SIO): the reset at the end of each recoverBus()
         uint32_t initsWithGpioPins();
+        // Number of messages at the last i2c_init(): equal to messages().size() if no transfer followed the reset
+        size_t messagesAtLastInit();
 
         /**
          * Open-drain lines with pull-ups on the pins sda and scl: a pin pulls its line low when it is an output

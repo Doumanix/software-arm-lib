@@ -1027,6 +1027,10 @@ namespace
             // A STOP on the bus: STO in a state other than 0x00 (Table 242: STO there sends no STOP)
             observed.stop = !bus.empty() && endsWith(bus.back(), ":P") && (bus.back().compare(0, 3, "00:") != 0);
             observed.endedAtLimit = (duration == (c.timeoutMs + 1));
+            // resetController() writes CONCLR and CONSET last; every other end of a transfer leaves the model's
+            // CONSET value (with its marker bit) or another driver value
+            observed.resetAtEnd =
+                    (LPC_I2C->CONCLR == (ConAa | ConSi | ConSta | ConI2en)) && (LPC_I2C->CONSET == ConI2en);
         }
         observed.recoveries = caseRecoveries.load();
         observed.pulses = casePulses.load();
