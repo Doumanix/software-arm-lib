@@ -275,7 +275,8 @@ I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
 
     pullLow(SdaPin, false);
     pullLow(SclPin, false);
-    setPinFunction(GPIO_FUNC_I2C);
+    // Reset the controller first: a hung controller would drive the lines as soon as it gets the pins back
     resetController();
+    setPinFunction(GPIO_FUNC_I2C);
     return result;
 }
