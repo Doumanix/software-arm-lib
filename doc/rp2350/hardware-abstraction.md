@@ -42,11 +42,23 @@ by the `Timer` class.
 
 ## Not available on the RP2350 yet
 
-`SBLIB_RP2350_EXCLUDED_SRC` removes the ADC (`analog_pin.cpp`), I2C (`i2c_master.cpp` and the sensor
-drivers based on it), SPI, serial (`serial.cpp`, `serial0.cpp`, `soft_uart.cpp`) and the
+`SBLIB_RP2350_EXCLUDED_SRC` removes the ADC (`analog_pin.cpp`), the I2C sensor drivers
+(`src/i2c/*`), SPI, serial (`serial.cpp`, `serial0.cpp`, `soft_uart.cpp`) and the
 `graphical_eadogs` LCD driver from the RP2350 library. Applications must not use them there;
 application code that needs them is guarded by `SBLIB_PLATFORM_RP2350` or
 `SBLIB_PLATFORM_LPC11XX`.
+
+## I2C master
+
+The I2C master (`sblib/inc/sblib/i2c_master.h`) is in the RP2350 library. The parameter checks and
+the error handling of the `...WithRetry()` functions are shared (`src/i2c_master.cpp`); the
+transport of the RP2350 is `src/rp2350/i2c_master.cpp` with `hardware_i2c` of the Pico SDK
+(polling, no interrupt, no DMA). Instance and pins come from `PIO_SDA` and `PIO_SCL` of the board
+header (GPIO 4n/4n+1: I2C0, 4n+2/4n+3: I2C1); the internal pulls are off, the bus needs external
+pull-ups. Differences to the LPC11xx: no forced access, `ArbitrationLost` is reported as
+`AddressNak` (the SDK cannot tell them apart), `recoverBus()` ends with a STOP. The comment at the
+top of `src/rp2350/i2c_master.cpp` lists the results of the SDK and the result each one gives.
+An application that does not use the I2C master does not get it linked.
 
 ## Application side
 
