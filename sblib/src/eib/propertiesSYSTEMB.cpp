@@ -239,8 +239,9 @@ LoadState PropertiesSYSTEMB::handleAllocAbsTaskSegment(const int objectIdx, cons
  * as free: it is allocated again at its base if it is the topmost one or if the new size fits below the next
  * segment, otherwise behind all segments. A table without a segment (never loaded or unloaded) gets the lowest gap
  * between the segments of the other tables that is large enough (see UserEepromSYSTEMB::lowestFreeAddress()), so
- * that the segment of a partial download returns to its base. If the segment does not fit, the table address and the
- * MCB size are set to 0 and the load state is Error. A size of 0 is allowed. The mode 01h fills the new segment with the fill byte.
+ * that the segment of a partial download returns to its base. If the segment does not fit, the table address, the
+ * allocation size and the MCB size are set to 0 and the load state is Error. A size of 0 is allowed. The mode 01h
+ * fills the new segment with the fill byte.
  *
  * DMP_LoadStateMachineWrite_RCo_Mem (APCI_MEMORY_WRITE_PDU) See KNX Spec. 3/5/2 3.28.2 p.109  (deprecated) or
  * DMP_LoadStateMachineWrite_RCo_IO (ApciPropertyValueWrite) See KNX Spec. 3/5/2 3.28.3.4 p.116
