@@ -100,6 +100,8 @@ namespace sim
         uint baudrate(uint instance);
         // Function of the SDA pin at the last i2c_init() (the reset of the controller)
         gpio_function_t sdaFunctionAtLastInit();
+        // i2c_init() calls while SDA is a GPIO (GPIO_FUNC_SIO): the reset at the end of each recoverBus()
+        uint32_t initsWithGpioPins();
 
         /**
          * Open-drain lines with pull-ups on the pins sda and scl: a pin pulls its line low when it is an output
