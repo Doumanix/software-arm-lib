@@ -130,9 +130,9 @@ TEST_CASE("SYSTEM B determines the end of the allocated segments", "[eeprom-sett
 
     // table 3 at 0x3700+0x40, table 2 at 0x3740+0x20, a table with size 0 does not occupy anything
     REQUIRE(eeprom.setTableAddr(3, 0x3700));
-    REQUIRE(eeprom.setMcbSize(3, 0x40));
+    REQUIRE(eeprom.setAllocationSize(3, 0x40));
     REQUIRE(eeprom.setTableAddr(2, 0x3740));
-    REQUIRE(eeprom.setMcbSize(2, 0x20));
+    REQUIRE(eeprom.setAllocationSize(2, 0x20));
     REQUIRE(eeprom.setTableAddr(0, 0x3780));
     CHECK(eeprom.allocatedEnd() == 0x3760);
     CHECK(eeprom.allocatedEnd(2) == 0x3740);
@@ -145,7 +145,7 @@ TEST_CASE("SYSTEM B determines the end of the allocated segments", "[eeprom-sett
 
     // a segment at the end of the 16 bit address space with a huge size does not wrap around
     REQUIRE(eeprom.setTableAddr(1, 0xFFFF));
-    REQUIRE(eeprom.setMcbSize(1, 0xFFFFFFFF));
+    REQUIRE(eeprom.setAllocationSize(1, 0xFFFFFFFF));
     CHECK(eeprom.allocatedEnd() == 0xFFFFFFFF);
     delete[] eeprom.userEepromData;
 }

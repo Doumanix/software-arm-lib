@@ -252,7 +252,7 @@ static void tc_setupTable1Overlaps(Telegram* tel, uint16_t telCount)
     tc_setup(tel, telCount);
     auto* userEeprom = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom);
     userEeprom->setTableAddr(0, 0x36F0); // address table 0x36F0..0x370F reaches into the allocation range
-    userEeprom->setMcbSize(0, 0x20);
+    userEeprom->setAllocationSize(0, 0x20);
 }
 
 static void tc_setupTable1BelowRange(Telegram* tel, uint16_t telCount)
@@ -260,9 +260,9 @@ static void tc_setupTable1BelowRange(Telegram* tel, uint16_t telCount)
     tc_setup(tel, telCount);
     auto* userEeprom = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom);
     userEeprom->setTableAddr(0, 0x3400); // address table below the allocation range
-    userEeprom->setMcbSize(0, 0x08);
+    userEeprom->setAllocationSize(0, 0x08);
     userEeprom->setTableAddr(2, 0x3700); // group object table at the start of the range
-    userEeprom->setMcbSize(2, 0x10);
+    userEeprom->setAllocationSize(2, 0x10);
 }
 
 // A segment that covers 0x3700 excludes the start of the range: the new segment goes behind it (0x3710)

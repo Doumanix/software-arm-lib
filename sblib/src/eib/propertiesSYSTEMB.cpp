@@ -304,13 +304,17 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
     {
         // no room left, the table is not allocated
         userEeprom->setTableAddr(tableIdx, 0);
+        userEeprom->setAllocationSize(tableIdx, 0);
         userEeprom->setMcbSize(tableIdx, 0);
         // error code 6: insufficient non volatile memory (DPT_ErrorClass_System), see KNX 03_05_01 4.2.28
         userEeprom->setErrorCode(tableIdx, ERROR_CLASS_INSUFFICIENT_NON_VOLATILE_MEMORY);
         return LS_ERROR;
     }
 
+    // the allocation size is the segment of the table, the MCB element 1 starts with it (the Management Client may
+    // overwrite the element with the size of a subsegment in Loading)
     userEeprom->setTableAddr(tableIdx, newAddress);
+    userEeprom->setAllocationSize(tableIdx, reqMemSize);
     userEeprom->setMcbSize(tableIdx, reqMemSize);
 
     // Mode = 0x01 => fill allocated memory
@@ -466,7 +470,7 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
     {
         UserEepromSYSTEMB* userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
         const uint32_t segmentAddr = userEeprom->tableAddr(objectIdx - 1);
-        const uint32_t segmentSize = userEeprom->mcbSize(objectIdx - 1);
+        const uint32_t segmentSize = userEeprom->allocationSize(objectIdx - 1);
 
         // the segment is read through the Memory API in chunks, a segment outside of the user EEPROM gets the CRC 0
         uint16_t crc = 0;
@@ -492,9 +496,10 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
 
     if (newLoadState == LS_UNLOADED)
     {
-        // clear table reference address, MCB size and MCB CRC on unload, the segment is free again
+        // clear table reference address, allocation size, MCB size and MCB CRC on unload, the segment is free again
         UserEepromSYSTEMB* userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
         userEeprom->setTableAddr(objectIdx - 1, 0);
+        userEeprom->setAllocationSize(objectIdx - 1, 0);
         userEeprom->setMcbSize(objectIdx - 1, 0);
         userEeprom->setMcbCrc(objectIdx - 1, 0);
         // the error code is set to 0 (no error) when the load state changes from Error to a different state, the

@@ -18,8 +18,9 @@ public:
     /**
      * The data relative allocation (KNX 03_05_03 3.5.1.2) hands out [allocationStart, allocationEnd) ascending.
      * Never allocated are the own head 0x3300-0x337F (table addresses, versions), the error codes 0x3380-0x3384,
-     * the MCB field [mcbFieldStart, mcbFieldEnd) and the head inherited from BCU2 0x3670-0x36D5 (load states, table
-     * addresses, serial number, order info, BCU2 MCBs and versions). The range from mcbFieldEnd to 0x366F is unused.
+     * the MCB field [mcbFieldStart, mcbFieldEnd), the allocation sizes [allocationSizeFieldStart,
+     * allocationSizeFieldEnd) and the head inherited from BCU2 0x3670-0x36D5 (load states, table addresses, serial
+     * number, order info, BCU2 MCBs and versions). The range from allocationSizeFieldEnd to 0x366F is unused.
      */
     static constexpr uint32_t allocationOffset = 0x400;
     static constexpr uint32_t allocationStart = eepromStart + allocationOffset; //!< 0x3700
@@ -34,6 +35,16 @@ public:
     static constexpr uint32_t mcbFieldStart = eepromStart + 0x90; //!< 0x3390
     static constexpr uint32_t mcbFieldEnd = eepromStart + 0xC8;   //!< 0x33C8, behind the last element
     static constexpr uint32_t mcbElementSize = 8;
+
+    /**
+     * The sizes of the segments that the data relative allocation (KNX 03_05_03 3.5.1.2) handed out lie one behind the
+     * other in [allocationSizeFieldStart, allocationSizeFieldEnd), one per table in the order of mcbElements(), 4
+     * octets big endian each, 0 for a table without a segment. They are independent of the MCB, whose elements the
+     * Management Client writes with the sizes of subsegments (03_05_01 4.2.27, 4.20.3.3.7).
+     */
+    static constexpr uint32_t allocationSizeFieldStart = mcbFieldEnd; //!< 0x33C8
+    static constexpr uint32_t allocationSizeLength = 4;
+    static constexpr uint32_t allocationSizeFieldEnd = eepromStart + 0xDC; //!< 0x33DC, behind the last size
 
     explicit UserEepromSYSTEMB() : UserEepromSYSTEMB(eepromStart, eepromSize, 4096) {}
 
@@ -156,6 +167,29 @@ public:
         return getUInt16(address + mcbCrcOffset);
     }
 
+    /// Size of the allocated segment of the table, 0 if it has none or @p tableIdx is invalid
+    [[nodiscard]] uint32_t allocationSize(const uint32_t tableIdx) const
+    {
+        if (tableIdx >= mcbCount)
+        {
+            return 0;
+        }
+        return getUInt32(allocationSizeFieldStart + tableIdx * allocationSizeLength);
+    }
+
+    /// Sets the size of the allocated segment through the Memory API, false if @p tableIdx is invalid or not written
+    bool setAllocationSize(const uint32_t tableIdx, const uint32_t size)
+    {
+        if (tableIdx >= mcbCount)
+        {
+            return false;
+        }
+
+        const uint8_t bytes[4] = {static_cast<uint8_t>(size >> 24), static_cast<uint8_t>(size >> 16),
+                                  static_cast<uint8_t>(size >> 8), static_cast<uint8_t>(size)};
+        return write(allocationSizeFieldStart + tableIdx * allocationSizeLength, bytes, allocationSizeLength);
+    }
+
     /// Address of the table, 0 if it is not allocated or @p tableIdx is invalid
     [[nodiscard]] uint32_t tableAddr(const uint32_t tableIdx) const
     {
@@ -230,8 +264,8 @@ public:
     }
 
     /**
-     * Upper end of the segments of the tables in use (address != 0, size != 0), at least allocationStart. The table
-     * @p exceptIdx is not counted, so that its segment is free for a new allocation.
+     * Upper end of the segments of the tables in use (address and allocationSize() != 0), at least allocationStart. The
+     * table @p exceptIdx is not counted, so that its segment is free for a new allocation.
      *
      * @param exceptIdx table to ignore, a value >= 5 ignores none
      * @return first address behind the topmost segment
@@ -242,7 +276,7 @@ public:
         for (uint32_t idx = 0; idx < mcbCount; idx++)
         {
             const uint32_t addr = tableAddr(idx);
-            const uint32_t size = mcbSize(idx);
+            const uint32_t size = allocationSize(idx);
             if ((idx == exceptIdx) || (addr == 0) || (size == 0))
             {
                 continue;
@@ -269,7 +303,7 @@ public:
         for (uint32_t idx = 0; idx < mcbCount; idx++)
         {
             const uint32_t addr = tableAddr(idx);
-            if ((idx != exceptIdx) && (addr != 0) && (mcbSize(idx) != 0) && (addr >= address) && (addr < next))
+            if ((idx != exceptIdx) && (addr != 0) && (allocationSize(idx) != 0) && (addr >= address) && (addr < next))
             {
                 next = addr;
             }
@@ -302,7 +336,7 @@ public:
             for (uint32_t idx = 0; idx < mcbCount; idx++)
             {
                 const uint64_t segmentStart = tableAddr(idx);
-                const uint64_t segmentEnd = segmentStart + mcbSize(idx);
+                const uint64_t segmentEnd = segmentStart + allocationSize(idx);
                 if ((idx != tableIdx) && (segmentStart != 0) && (segmentEnd != segmentStart) &&
                     (segmentStart < candidate) && (segmentEnd > candidate))
                 {
@@ -321,8 +355,8 @@ public:
 
         for (uint32_t idx = 0; idx < mcbCount; idx++)
         {
-            const uint64_t segmentEnd = static_cast<uint64_t>(tableAddr(idx)) + mcbSize(idx);
-            if ((idx == tableIdx) || (tableAddr(idx) < allocationStart) || (mcbSize(idx) == 0) ||
+            const uint64_t segmentEnd = static_cast<uint64_t>(tableAddr(idx)) + allocationSize(idx);
+            if ((idx == tableIdx) || (tableAddr(idx) < allocationStart) || (allocationSize(idx) == 0) ||
                 (segmentEnd >= lowest))
             {
                 continue; // not in the range, free, or not below the best candidate
@@ -373,6 +407,10 @@ private:
     static_assert(commsSeg0McbOffset + mcbElementCounts[4] * mcbElementSize == mcbFieldEnd - eepromStart,
                   "the MCB field must end at mcbFieldEnd");
     static_assert(mcbFieldEnd <= eepromStart + 0x370, "the MCB field must end before the head inherited from BCU2");
+    static_assert(allocationSizeFieldStart + mcbCount * allocationSizeLength == allocationSizeFieldEnd,
+                  "the allocation sizes must end at allocationSizeFieldEnd");
+    static_assert(allocationSizeFieldEnd <= eepromStart + 0x370,
+                  "the allocation sizes must end before the head inherited from BCU2");
 
     ///\todo These two asserts fail, see UserEeprom::directAccess_16 for details.
     ///      The offset must be 2-byte aligned to avoid unaligned memory access.

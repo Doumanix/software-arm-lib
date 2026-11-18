@@ -151,8 +151,8 @@ static Telegram elementCountTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
-// (current behaviour) A write of the element 1 in Loading with the size of a subsegment (0x0A of the segment 0x20)
-// changes the size of the allocated segment: the next table is allocated at 0x370A, inside the application program 1
+// A write of the element 1 in Loading with the size of a subsegment (0x0A of the segment 0x20) does not change the
+// size of the allocated segment: the next table is allocated behind the application program 1 at 0x3720
 static Telegram subsegmentSizeTelegrams[] =
 {
     TEL_CONNECT,
@@ -160,7 +160,7 @@ static Telegram subsegmentSizeTelegrams[] =
     TEL_TABLE_REFERENCE(2, 4, 0x37, 0x00),
     TEL_MCB_WRITE_ECHO(3, 4, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x32, 0x00, 0x00),
     TEL_START_LOADING(4, 3), TEL_ALLOC(5, 3, 0x00, 0x10, 0x00, 0x00, 0x02),
-    TEL_TABLE_REFERENCE(6, 3, 0x37, 0x0A),
+    TEL_TABLE_REFERENCE(6, 3, 0x37, 0x20),
     {END, 0, 0, 0, nullptr, {0}}
 };
 
