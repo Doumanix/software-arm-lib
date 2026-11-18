@@ -13,6 +13,8 @@
 #include <sblib/eib/bcu_default.h>
 #include <sblib/eib/userEepromBCU2.h>
 
+#include <cstring>
+
 #if defined(INCLUDE_SERIAL)
 #   include <sblib/serial.h>
 #endif
@@ -106,4 +108,29 @@ uint32_t PropertyDef::valueAddress(BcuBase* bcu) const
     }
 
     return address;
+}
+
+bool PropertyDef::readValue(BcuBase* bcu, const uint32_t offset, uint8_t* buffer, const uint32_t length) const
+{
+    const Memory* memory = valueMemory(bcu);
+    if (memory)
+    {
+        return memory->read(valueAddress(bcu) + offset, buffer, length);
+    }
+
+    // a constant value stays in valAddr
+    memcpy(buffer, valuePointer(bcu) + offset, length);
+    return true;
+}
+
+bool PropertyDef::writeValue(BcuBase* bcu, const uint32_t offset, const uint8_t* buffer, const uint32_t length) const
+{
+    Memory* memory = valueMemory(bcu);
+    if (memory)
+    {
+        return memory->write(valueAddress(bcu) + offset, buffer, length);
+    }
+
+    memcpy(valuePointer(bcu) + offset, buffer, length);
+    return true;
 }
