@@ -21,7 +21,7 @@ constexpr uint16_t OBJECT_2_VALUE = F::OBJECT_RAM + 0x20; //!< somewhere else in
 constexpr uint16_t FLAGS = F::FLAGS_TABLE + 0x10;
 
 /** Knows object 2 only: 1 byte instead of the 2 bytes of the table */
-class TestLayout : public ComObjectLayout
+class TestLayout final : public ComObjectLayout
 {
 public:
     bool object(const int objno, uint8_t& type, uint16_t& valueAddress) override

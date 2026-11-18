@@ -53,8 +53,6 @@ class BcuBase;
 class ComObjectLayout
 {
 public:
-    virtual ~ComObjectLayout() = default;
-
     /**
      * Type and value address of a communication object.
      *
@@ -67,6 +65,16 @@ public:
 
     /** @return Virtual address of the RAM flags table, or 0 to use the com object table. */
     virtual uint16_t flagsTableAddress() = 0;
+
+protected:
+    /**
+     * @brief The sblib never deletes a layout, it only keeps the pointer from ComObjects::setObjectLayout().
+     * @details Not virtual, so a layout of the application needs no deleting destructor, which would pull in
+     *          operator delete and free() of the C library, and a static layout registers no destructor at exit.
+     *          Protected, so a layout can't be deleted through a pointer to this class.
+     * @note    Declare the layout class of the application final, then -Wnon-virtual-dtor doesn't warn about it.
+     */
+    ~ComObjectLayout() = default;
 };
 
 class ComObjects
