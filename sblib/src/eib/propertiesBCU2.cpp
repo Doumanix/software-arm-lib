@@ -484,7 +484,6 @@ bool PropertiesBCU2::propertyValueReadTelegram(const int objectIdx, const Proper
         return false; // not found
 
     const auto type = (PropertyDataType)(def->control & PC_TYPE_MASK);
-    const uint8_t* valuePtr = def->valuePointer(bcu);
 
     // all properties of the property tables have exactly one element
     const int numElements = 1;
@@ -508,13 +507,19 @@ bool PropertiesBCU2::propertyValueReadTelegram(const int objectIdx, const Proper
     if (len > PROPERTY_MAX_VALUE_LENGTH)
         return false; // length error
 
+    uint8_t value[PROPERTY_MAX_VALUE_LENGTH];
+    if (!def->readValue(bcu, start * size, value, len))
+    {
+        return false;
+    }
+
     if (type < PDT_CHAR_BLOCK)
     {
-        reverseCopy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), valuePtr + start * size, len);
+        reverseCopy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), value, len);
     }
     else
     {
-        memcpy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), valuePtr + start * size, len);
+        memcpy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), value, len);
     }
 
     telegramAddApduLength(sendBuffer, len);
@@ -535,8 +540,6 @@ bool PropertiesBCU2::propertyValueWriteTelegram(const int objectIdx, const Prope
     }
 
     const PropertyDataType type = def->type();
-    uint8_t* valuePtr = def->valuePointer(bcu);
-    Memory* memory = def->valueMemory(bcu);
 
     // A_PropertyValue_Write has the TPCI in octet 6 of a standard and in octet 7 of an extended frame
     const int dataIndex = telegramTpciIndex(bcu->bus->telegram) + 6;
@@ -573,33 +576,27 @@ bool PropertiesBCU2::propertyValueWriteTelegram(const int objectIdx, const Prope
         }
 
         DB_PROPERTIES(serial.print("propertyValueWriteTelegram: "); printObjectIdx(objectIdx); serial.print(" "); printPropertyID(propertyId);serial.println(););
+        // write the value like it arrived (reversed for numbers), then answer with what is stored now
+        uint8_t value[PROPERTY_MAX_VALUE_LENGTH];
         if (type < PDT_CHAR_BLOCK)
         {
-            if (memory)
-            {
-                const uint32_t address = def->valueAddress(bcu) + start * size;
-                for (int i = 0; i < len; ++i)
-                {
-                    memory->setUInt8(address + i, data[len - 1 - i]);
-                }
-            }
-            else
-            {
-                reverseCopy(valuePtr + start * size, data, len);
-            }
-            reverseCopy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), valuePtr + start * size, len);
+            reverseCopy(value, data, len);
         }
         else
         {
-            if (memory)
-            {
-                memory->write(def->valueAddress(bcu) + start * size, data, len);
-            }
-            else
-            {
-                memcpy(valuePtr + start * size, data, len);
-            }
-            memcpy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), valuePtr + start * size, len);
+            memcpy(value, data, len);
+        }
+        if (!def->writeValue(bcu, start * size, value, len) || !def->readValue(bcu, start * size, value, len))
+        {
+            return false;
+        }
+        if (type < PDT_CHAR_BLOCK)
+        {
+            reverseCopy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), value, len);
+        }
+        else
+        {
+            memcpy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), value, len);
         }
         if (def->isEepromPointer())
             bcu->userEeprom->modified(true);
@@ -632,7 +629,17 @@ bool PropertiesBCU2::propertyDescReadTelegram(const int objectIdx, const Propert
 
     int numElems;
     if ((def->control & PC_ARRAY_POINTER) == PC_ARRAY_POINTER)
-        numElems = *def->valuePointer(bcu);
+    {
+        uint8_t elements;
+        if (def->readValue(bcu, 0, &elements, 1))
+        {
+            numElems = elements;
+        }
+        else
+        {
+            numElems = 0; // the value lies outside of its memory
+        }
+    }
     else
         numElems = 1;
 

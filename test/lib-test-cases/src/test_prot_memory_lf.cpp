@@ -461,6 +461,75 @@ namespace
         CHECK(connectedRequest(true, tpdu) == propertyResponse(OT_DEVICE, PID_HARDWARE_TYPE, 0, {}));
     }
 
+    constexpr auto PID_LONG_VALUE = static_cast<PropertyID>(0xF0); //!< not in the property tables of the BCU 2
+    constexpr uint8_t longValueLength = 12;                         //!< more than the 10 octets of a standard frame
+    constexpr uint16_t longValueOffset = 0xC0;                      //!< offset of the value in the user EEPROM
+
+    /** The BCU 2 properties with an additional writable property of 12 octets in the user EEPROM */
+    class LongValueProperties : public PropertiesBCU2
+    {
+    public:
+        using PropertiesBCU2::PropertiesBCU2;
+
+        const PropertyDef* propertyDef(const int objectIdx, const PropertyID propertyId) override
+        {
+            if ((objectIdx == OT_DEVICE) && (propertyId == PID_LONG_VALUE))
+            {
+                return &longValue;
+            }
+            return PropertiesBCU2::propertyDef(objectIdx, propertyId);
+        }
+
+    private:
+        const PropertyDef longValue = {PID_LONG_VALUE, PDT_GENERIC_12 | PC_POINTER | PC_WRITABLE,
+                                       PPT_USER_EEPROM + longValueOffset};
+    };
+
+    /**
+     * @brief Let the BCU under test answer one request with the properties of @ref LongValueProperties.
+     * @param tpdu TPCI octet and the following APDU octets of an extended frame
+     * @return The response
+     */
+    Frame longValueRequest(const Frame& tpdu)
+    {
+        BCU2* bcu = static_cast<BCU2*>(bcuUnderTest);
+        LongValueProperties properties(bcu);
+        PropertiesBCU2* tableProperties = bcu->properties;
+        bcu->properties = &properties;
+        const Frame actual = connectedRequest(true, tpdu);
+        bcu->properties = tableProperties;
+        return actual;
+    }
+
+    Frame longValue()
+    {
+        const uint8_t* value = bcuUnderTest->userEeprom->userEepromData + longValueOffset;
+        return Frame(value, value + longValueLength);
+    }
+
+    // (d) a BCU 2 property value of 12 octets is read into a buffer of PROPERTY_MAX_VALUE_LENGTH octets and
+    // answered in an extended frame
+    void bcu2LongPropertyRead()
+    {
+        const Frame value = pattern(longValueLength, 0x60);
+        memcpy(bcuUnderTest->userEeprom->userEepromData + longValueOffset, value.data(), value.size());
+        const Frame actual = longValueRequest({0x03, 0xD5, OT_DEVICE, PID_LONG_VALUE, 0x10, 0x01});
+        CHECK(actual == propertyResponse(OT_DEVICE, PID_LONG_VALUE, 1, value));
+    }
+
+    // (d) a BCU 2 property value of 12 octets from an extended frame is stored and answered with the value read back
+    void bcu2LongPropertyWrite()
+    {
+        Frame tpdu = {0x03, 0xD7, OT_DEVICE, PID_LONG_VALUE, 0x10, 0x01};
+        const Frame value = pattern(longValueLength, 0x70);
+        tpdu.insert(tpdu.end(), value.begin(), value.end());
+        bcuUnderTest->userEeprom->modified(false);
+        const Frame actual = longValueRequest(tpdu);
+        CHECK(actual == propertyResponse(OT_DEVICE, PID_LONG_VALUE, 1, value));
+        CHECK(longValue() == value);
+        CHECK(bcuUnderTest->userEeprom->isModified());
+    }
+
 } // namespace
 
 TEST_CASE("Memory services with long APDUs", "[protocol][APCI][apci-memory][lf]")
@@ -517,6 +586,13 @@ TEST_CASE("Property value services with long APDUs", "[protocol][APCI][property]
     {
         run(BCU_2, bcu2PropertyRead);
         run(BCU_2, bcu2PropertyWriteTwoElements);
+    }
+    SECTION("BCU 2 property value of more than 10 octets")
+    {
+        run(BCU_2, bcu2LongPropertyRead);
+        run(BCU_2, bcu2LongPropertyWrite);
+        run(BCU_0701, bcu2LongPropertyRead);
+        run(BCU_0701, bcu2LongPropertyWrite);
     }
 }
 

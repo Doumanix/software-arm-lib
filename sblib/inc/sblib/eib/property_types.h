@@ -146,6 +146,32 @@ struct PropertyDef
     uint32_t valueAddress(BcuBase* bcu) const;
 
     /**
+     * @brief Read bytes of the property value without a pointer into the user EEPROM.
+     * @details A value in the user RAM or user EEPROM is read with Memory::read() of valueMemory() at
+     *          valueAddress(), a constant value is copied from valAddr.
+     *
+     * @param bcu    The BCU the property belongs to.
+     * @param offset Offset of the first byte in the value.
+     * @param buffer Buffer of at least @p length bytes, provided by the caller.
+     * @param length Number of bytes to read.
+     * @return false if the value lies outside of its memory, true otherwise.
+     */
+    [[nodiscard]] bool readValue(BcuBase* bcu, uint32_t offset, uint8_t* buffer, uint32_t length) const;
+
+    /**
+     * @brief Write bytes of the property value without a pointer into the user EEPROM.
+     * @details A value in the user RAM or user EEPROM is written with Memory::write() of valueMemory() at
+     *          valueAddress(), the user EEPROM marks itself as modified if a byte changes.
+     *
+     * @param bcu    The BCU the property belongs to.
+     * @param offset Offset of the first byte in the value.
+     * @param buffer Buffer with @p length bytes, provided by the caller.
+     * @param length Number of bytes to write.
+     * @return false if the value lies outside of its memory, true otherwise.
+     */
+    bool writeValue(BcuBase* bcu, uint32_t offset, const uint8_t* buffer, uint32_t length) const;
+
+    /**
      * Test if the valuePointer() points to the userEeprom.
      *
      * @return True if it is an EEPROM pointer, false if not.
