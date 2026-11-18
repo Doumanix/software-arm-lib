@@ -18,10 +18,28 @@
 #define PICO_ERROR_GENERIC (-1)
 #define PICO_ERROR_TIMEOUT (-2)
 
+// hardware/regs/i2c.h
+#define I2C_IC_RAW_INTR_STAT_STOP_DET_BITS 0x00000200u
+
+// Registers of hardware/structs/i2c.h the I2C master reads; a read gives the state of the model
+struct sim_i2c_reg_t
+{
+    uint index;
+    uint32_t (*read)(uint index);
+    operator uint32_t() const volatile;
+};
+
+struct i2c_hw_t
+{
+    sim_i2c_reg_t raw_intr_stat; //!< STOP_DET
+    sim_i2c_reg_t clr_stop_det;  //!< a read clears STOP_DET
+};
+
 struct i2c_inst
 {
     uint index;
     bool restart_on_next;
+    i2c_hw_t* hw;
 };
 typedef struct i2c_inst i2c_inst_t;
 
@@ -31,6 +49,7 @@ extern i2c_inst_t i2c1_inst;
 #define i2c1 (&i2c1_inst)
 
 i2c_inst_t* i2c_get_instance(uint num);
+i2c_hw_t* i2c_get_hw(i2c_inst_t* i2c);
 uint i2c_init(i2c_inst_t* i2c, uint baudrate);
 int i2c_write_blocking_until(i2c_inst_t* i2c, uint8_t addr, const uint8_t* src, size_t len, bool nostop,
                              absolute_time_t until);

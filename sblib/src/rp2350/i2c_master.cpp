@@ -16,9 +16,13 @@
  *                                without a reason and every other abort reason, among them ARB_LOST, with this one
  *                                value and clears the abort source (clr_tx_abrt). So ArbitrationLost cannot be told
  *                                apart and maps to AddressNak, the most common cause. If SDA is still low after
- *                                the abort, a slave holds the bus: BusError instead, so that the error handling
+ *                                the STOP, a slave holds the bus: BusError instead, so that the error handling
  *                                frees the bus.
- * The controller sends a STOP itself after an abort (i2c.c line 211), as the LPC111x transport does on a NAK.
+ * The controller sends a STOP itself after an abort (i2c.c line 211), as the LPC111x transport does on a NAK. The
+ * write waits for this STOP (STOP_DET, i2c.c lines 189-207; a slave that holds SDA prevents it: PICO_ERROR_TIMEOUT),
+ * the read returns at TX_ABRT before the STOP (lines 299-312). So after an aborted read the transport waits for
+ * STOP_DET up to the deadline before it reads SDA; without the STOP the result is Timeout. STOP_DET is cleared by
+ * reading IC_CLR_STOP_DET (line 206) before each part of a transfer, because a read with STOP leaves it set.
  *
  * Instance and pins come from the board header (PIO_SDA, PIO_SCL). The instance follows from the pins: function
  * F3 of GPIO 4n is I2C0 SDA, 4n+1 I2C0 SCL, 4n+2 I2C1 SDA, 4n+3 I2C1 SCL (SDK hardware/regs/io_bank0.h,
@@ -112,6 +116,30 @@ namespace
         return I2cMasterResult::AddressNak;
     }
 
+    void clearStopDetected()
+    {
+        const uint32_t cleared = i2c_get_hw(instance())->clr_stop_det;
+        static_cast<void>(cleared);
+    }
+
+    /**
+     * @brief Wait for the STOP of the controller after an aborted read (see the file comment).
+     *
+     * @return false if no STOP was detected before the deadline.
+     */
+    bool waitForStop(const uint64_t deadline)
+    {
+        while ((i2c_get_hw(instance())->raw_intr_stat & I2C_IC_RAW_INTR_STAT_STOP_DET_BITS) == 0)
+        {
+            if (time_us_64() > deadline)
+            {
+                return false;
+            }
+        }
+        clearStopDetected();
+        return true;
+    }
+
     bool waitPinHigh(const uint pin, const uint64_t deadline)
     {
         while (!gpio_get(pin))
@@ -150,18 +178,28 @@ I2cMasterResult I2cMaster::transfer(const uint8_t address, const uint8_t* txData
     {
         return I2cMasterResult::InvalidParameter;
     }
-    const absolute_time_t until = from_us_since_boot(time_us_64() + (timeoutMs * MicrosecondsPerMs));
+    const uint64_t deadline = time_us_64() + (timeoutMs * MicrosecondsPerMs);
+    const absolute_time_t until = from_us_since_boot(deadline);
 
     I2cMasterResult result = I2cMasterResult::Ok;
     if (txLength > 0)
     {
+        clearStopDetected();
         const int sent = i2c_write_blocking_until(instance(), address, txData, txLength, rxLength > 0, until);
         result = resultOf(sent, txLength);
     }
     if ((result == I2cMasterResult::Ok) && (rxLength > 0))
     {
+        clearStopDetected();
         const int received = i2c_read_blocking_until(instance(), address, rxData, rxLength, false, until);
-        result = resultOf(received, rxLength);
+        if ((received == PICO_ERROR_GENERIC) && !waitForStop(deadline))
+        {
+            result = I2cMasterResult::Timeout;
+        }
+        else
+        {
+            result = resultOf(received, rxLength);
+        }
     }
 
     if (result == I2cMasterResult::Timeout)

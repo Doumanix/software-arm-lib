@@ -16,8 +16,32 @@
 #include <deque>
 #include <stdexcept>
 
-i2c_inst_t i2c0_inst = {0, false};
-i2c_inst_t i2c1_inst = {1, false};
+namespace
+{
+    // The controller is idle after every transfer: STOP detected
+    uint32_t readRawIntrStat(const uint index)
+    {
+        return I2C_IC_RAW_INTR_STAT_STOP_DET_BITS;
+    }
+
+    uint32_t readClrStopDet(const uint index)
+    {
+        return 0;
+    }
+
+    i2c_hw_t hw[2] = {
+        {{0, readRawIntrStat}, {0, readClrStopDet}},
+        {{1, readRawIntrStat}, {1, readClrStopDet}},
+    };
+} // namespace
+
+i2c_inst_t i2c0_inst = {0, false, &hw[0]};
+i2c_inst_t i2c1_inst = {1, false, &hw[1]};
+
+sim_i2c_reg_t::operator uint32_t() const volatile
+{
+    return read(index);
+}
 
 namespace
 {
@@ -173,6 +197,11 @@ i2c_inst_t* i2c_get_instance(const uint num)
         return i2c0;
     }
     return i2c1;
+}
+
+i2c_hw_t* i2c_get_hw(i2c_inst_t* i2c)
+{
+    return i2c->hw;
 }
 
 uint i2c_init(i2c_inst_t* i2c, const uint baudrate)
