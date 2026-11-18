@@ -40,6 +40,24 @@ private:
     SYSTEMB* bcu;
 
     /**
+     * Number of elements of a property of the property tables. The arrays have a fixed length, so the current number
+     * is the maximum number: the elements of the MCB for PID_MCB_TABLE of the interface objects 1 to 5
+     * (UserEepromSYSTEMB::mcbElements()), 1 for all other properties.
+     *
+     * @return the number of elements
+     */
+    static int propertyElements(int objectIdx, PropertyID propertyId);
+
+    /**
+     * Read @p count elements of PID_MCB_TABLE of the interface object @p objectIdx through the Memory API.
+     *
+     * @param first  first element, 1 to UserEepromSYSTEMB::mcbElements()
+     * @param dst    buffer for count * 8 octets
+     * @return false if the elements are not readable
+     */
+    bool readMcbElements(int objectIdx, int first, int count, uint8_t* dst) const;
+
+    /**
      * PID_VERSION of the device object: sblib version as DPT_Version (217.001, U5U5U6, KNX Spec 03_07_02 3.42),
      * magic number 0, version number = high byte and revision number = low byte of SBLIB_VERSION
      */

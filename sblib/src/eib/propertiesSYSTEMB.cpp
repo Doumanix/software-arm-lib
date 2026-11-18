@@ -564,6 +564,8 @@ static constexpr uint8_t ACCESS_WRITE_LEVEL_3 = 0x03;
 static constexpr uint8_t ACCESS_WRITE_LEVEL_1 = 0x01;
 static constexpr uint8_t PD_TYPE_WRITE_ENABLE = 0x80; // bit 7 of the type octet of the property description
 static constexpr int FIRST_APPLICATION_OBJECT_IDX = 4; // application program 1, 2 is the object index 5
+static constexpr uint8_t MAX_NR_OF_ELEM_HIGH_MASK = 0x0F; // max_nr_of_elem has 12 bit, octet 6 holds the upper 4
+static constexpr int NR_OF_ELEM_SHIFT = 4; // nr_of_elem is the upper nibble of the octet in front of the start index
 
 /**
  * Write access level of a property of the interface objects 1 to 5 (KNX Spec 06 Profiles A.2.4 to A.2.8, column 07B0h).
@@ -641,6 +643,25 @@ static void correctTableObjectDescription(const int objectIdx, uint8_t* sendBuff
     }
 }
 
+int PropertiesSYSTEMB::propertyElements(const int objectIdx, const PropertyID propertyId)
+{
+    if ((propertyId == PID_MCB_TABLE) && (objectIdx > OT_DEVICE))
+    {
+        return static_cast<int>(UserEepromSYSTEMB::mcbElements(objectIdx - 1));
+    }
+    return 1;
+}
+
+bool PropertiesSYSTEMB::readMcbElements(const int objectIdx, const int first, const int count, uint8_t* dst) const
+{
+    const uint32_t address = UserEepromSYSTEMB::mcbElementAddress(objectIdx - 1, first);
+    if ((address == 0) || (count < 1) || (first + count - 1 > propertyElements(objectIdx, PID_MCB_TABLE)))
+    {
+        return false;
+    }
+    return bcu->userEeprom->read(address, dst, count * UserEepromSYSTEMB::mcbElementSize);
+}
+
 bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const PropertyID propertyId, const int index, uint8_t* sendBuffer)
 {
     // the base class sends PDT_VERSION and PDT_BITSET8 as PDT_GENERIC_02 and PDT_GENERIC_01, because PropertyDef::control
@@ -656,6 +677,12 @@ bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const Prop
         if (static_cast<uint32_t>(objectIdx) <= UserEepromSYSTEMB::mcbCount) // the interface objects 1 to 5
         {
             correctTableObjectDescription(objectIdx, sendBuffer);
+
+            // max_nr_of_elem, the maximum length of PID_MCB_TABLE is read here (KNX 03_05_01 4.20.3.3.7)
+            const int tpciIndex = telegramTpciIndex(sendBuffer);
+            const int elements = propertyElements(objectIdx, PropertyID(sendBuffer[tpciIndex + 3]));
+            sendBuffer[tpciIndex + 6] = HIGH_BYTE(elements) & MAX_NR_OF_ELEM_HIGH_MASK;
+            sendBuffer[tpciIndex + 7] = lowByte(elements);
         }
         return true;
     }
@@ -704,11 +731,15 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
     const auto type = (PropertyDataType)(def->control & PC_TYPE_MASK);
     const uint8_t* valuePtr = def->valuePointer(bcu);
 
-    // all properties of the property tables have exactly one element
-    const int numElements = 1;
+    const int numElements = propertyElements(objectIdx, propertyId);
     if (start == 0)
     {
-        // element 0 holds the current number of elements
+        // element 0 holds the current number of elements, the response has 1 element for any count > 0
+        // (KNX 03_03_07 3.4.4.1)
+        if (count > 1)
+        {
+            sendBuffer[telegramTpciIndex(sendBuffer) + 4] = 1 << NR_OF_ELEM_SHIFT; // nr_of_elem 1, start index 0
+        }
         sendBuffer[telegramTpciIndex(sendBuffer) + 6] = HIGH_BYTE(numElements);
         sendBuffer[telegramTpciIndex(sendBuffer) + 7] = lowByte(numElements);
         telegramAddApduLength(sendBuffer, 2);
@@ -729,6 +760,14 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
     if (isConvertedDeviceProperty(objectIdx, propertyId))
     {
         sendBuffer[telegramTpciIndex(sendBuffer) + 6] = convertedDeviceValue(bcu, propertyId, *valuePtr);
+    }
+    else if (propertyId == PID_MCB_TABLE)
+    {
+        // the elements in the order of KNX 03_05_01 Table 12, through the Memory API
+        if (!readMcbElements(objectIdx, start + 1, count, sendBuffer + (telegramTpciIndex(sendBuffer) + 6)))
+        {
+            return false;
+        }
     }
     else if (type == PDT_UNSIGNED_LONG)
     {
@@ -781,8 +820,7 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
     }
     else
     {
-        // all properties of the property tables have exactly one element
-        const int numElements = 1;
+        const int numElements = propertyElements(objectIdx, propertyId);
         if (start == 0)
         {
             return false; // writing element 0 would reset the number of elements, not supported
@@ -814,6 +852,28 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
                 return false; // no programming pin, the programming mode can not be set
             }
             sendBuffer[telegramTpciIndex(sendBuffer) + 6] = convertedDeviceValue(bcu, propertyId, *valuePtr);
+        }
+        else if (propertyId == PID_MCB_TABLE)
+        {
+            // KNX 03_05_01 4.2.27: writing the MCB has an effect in the load state Loading only. The data are exactly
+            // the count elements of 8 octets (03_03_07 3.4.4.2), other lengths are rejected.
+            if ((bcu->userEeprom->loadState(objectIdx) != LS_LOADING) || (count < 1) ||
+                (len != bcu->bus->telegramLen - (dataIndex + 1)))
+            {
+                return false;
+            }
+
+            const uint32_t address = UserEepromSYSTEMB::mcbElementAddress(objectIdx - 1, start + 1);
+            if (!bcu->userEeprom->write(address, data, len))
+            {
+                return false;
+            }
+
+            // the response holds the value read back (03_03_07 3.4.4.2)
+            if (!readMcbElements(objectIdx, start + 1, count, sendBuffer + (telegramTpciIndex(sendBuffer) + 6)))
+            {
+                return false;
+            }
         }
         else if (type >= PDT_CHAR_BLOCK) // byte arrays are stored in telegram order, like in propertyValueReadTelegram()
         {
