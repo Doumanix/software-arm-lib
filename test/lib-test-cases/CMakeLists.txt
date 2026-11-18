@@ -186,7 +186,8 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
 
     # Register test to run with JUnit XML output
     add_test(NAME ${TARGET_X64}_junit
-        COMMAND ${TARGET_X64} ${TEST_CASES_SELECTION} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X64}>/${TARGET_X64}_result.xml
+        COMMAND ${TARGET_X64} ${TEST_CASES_SELECTION}
+                --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X64}>/${TARGET_X64}_result.xml
         WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X64}>
     )
 else()

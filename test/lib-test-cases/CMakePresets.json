@@ -55,7 +55,7 @@
         {
             "name": "x64_nomirror",
             "displayName": "x64 without user EEPROM pointers",
-            "description": "operator[] and userMemoryPtr() on the user EEPROM fail the test case, runs the MASK0701 and BCU2 suites",
+            "description": "operator[] and userMemoryPtr() on the user EEPROM fail, runs the MASK0701 and BCU2 suites",
             "hidden": false,
             "inherits": [
                 "x64"
