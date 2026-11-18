@@ -80,17 +80,18 @@
 #define TEL_TABLE_REFERENCE(seq, obj, a0, a1) \
     TEL_VALUE_READ(seq, obj, 0x07), TEL_VALUE_RESPONSE_4(seq, obj, 0x07, 0x00, 0x00, a0, a1)
 #define TEL_LOAD_STATE(seq, obj, state) TEL_VALUE_READ(seq, obj, 0x05), TEL_VALUE_RESPONSE_1(seq, obj, 0x05, state)
-// PID_MCB_TABLE: octets 2..5 hold the size, the CRC in the octets 6..7 is still 0
+// PID_MCB_TABLE element 1 (KNX 03_05_01 Table 12): the size in the octets 0..3, CRC control byte and access 0, the
+// CRC in the octets 6..7 is still 0
 #define TEL_MCB_SIZE(seq, obj, s0, s1) \
     TEL_VALUE_READ(seq, obj, 0x1B), \
     {TEL_TX, 20, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6D, TPCI_DATA(seq), 0xD6, obj, 0x1B, 0x10, 0x01, \
-                              0x00, 0x00, 0x00, 0x00, s0, s1, 0x00, 0x00}}, \
+                              0x00, 0x00, s0, s1, 0x00, 0x00, 0x00, 0x00}}, \
     TEL_ACK_RX(seq)
-// PID_MCB_TABLE with the size in the octets 2..5 and the CRC16 of the segment in the octets 6..7
+// PID_MCB_TABLE element 1 with the size in the octets 0..3 and the CRC16 of the segment in the octets 6..7
 #define TEL_MCB_SIZE_CRC(seq, obj, s0, s1, c0, c1) \
     TEL_VALUE_READ(seq, obj, 0x1B), \
     {TEL_TX, 20, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6D, TPCI_DATA(seq), 0xD6, obj, 0x1B, 0x10, 0x01, \
-                              0x00, 0x00, 0x00, 0x00, s0, s1, c0, c1}}, \
+                              0x00, 0x00, s0, s1, 0x00, 0x00, c0, c1}}, \
     TEL_ACK_RX(seq)
 // A_Memory_Read of 2 octets, the address is relative to the EEPROM start + 0x100 like for BCU1 (telegramPreparation())
 #define TEL_MEMORY_READ_2(seq, hi, lo, d0, d1) \

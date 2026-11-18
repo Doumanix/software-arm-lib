@@ -413,11 +413,8 @@ namespace
 
     void systemBPropertyReadStandard()
     {
-        uint8_t* eeprom = bcuUnderTest->userEeprom->userEepromData;
-        for (uint8_t i = 0; i < 8; i++)
-        {
-            eeprom[UserEepromSYSTEMB::addrTabMcbOffset + i] = static_cast<uint8_t>(0x30 + i);
-        }
+        const Frame value = pattern(8, 0x30);
+        REQUIRE(bcuUnderTest->userEeprom->write(UserEepromSYSTEMB::mcbElementAddress(0, 1), value.data(), 8));
         const Frame actual = connectedRequest(true, {0x03, 0xD5, OT_ADDR_TABLE, PID_MCB_TABLE, 0x10, 0x01});
         CHECK(actual == propertyResponse(OT_ADDR_TABLE, PID_MCB_TABLE, 1, pattern(8, 0x30)));
         CHECK(actual[5] == (0x60 | 13));

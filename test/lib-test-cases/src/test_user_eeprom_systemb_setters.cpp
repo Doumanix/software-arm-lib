@@ -51,8 +51,8 @@ TEST_CASE("BCU2 writes the table addresses at the BCU2 offsets", "[eeprom-setter
 
 TEST_CASE("SYSTEM B writes size and CRC of the five MCBs", "[eeprom-setters]")
 {
-    // MCB start addresses 0x334D, 0x3355, 0x335D, 0x3365, 0x336D
-    const uint32_t mcbStart[] = {0x334D, 0x3355, 0x335D, 0x3365, 0x336D};
+    // element 1 of the MCBs in the MCB field (KNX 03_05_01 Table 12): size in the octets 0..3, CRC in 6..7
+    const uint32_t mcbStart[] = {0x3390, 0x3398, 0x33A0, 0x33A8, 0x33C0};
 
     IAP_Init_Flash(0xff);
     UserEepromSYSTEMB eeprom;
@@ -63,18 +63,18 @@ TEST_CASE("SYSTEM B writes size and CRC of the five MCBs", "[eeprom-setters]")
         REQUIRE(eeprom.setMcbSize(idx, 0x01020304 + idx));
         REQUIRE(eeprom.setMcbCrc(idx, 0xA500 + idx));
 
-        CHECK(eeprom[mcbStart[idx] + 0] == 0x00); // untouched
-        CHECK(eeprom[mcbStart[idx] + 1] == 0x00);
-        CHECK(eeprom[mcbStart[idx] + 2] == 0x01);
-        CHECK(eeprom[mcbStart[idx] + 3] == 0x02);
-        CHECK(eeprom[mcbStart[idx] + 4] == 0x03);
-        CHECK(eeprom[mcbStart[idx] + 5] == 0x04 + idx);
+        CHECK(eeprom[mcbStart[idx] + 0] == 0x01);
+        CHECK(eeprom[mcbStart[idx] + 1] == 0x02);
+        CHECK(eeprom[mcbStart[idx] + 2] == 0x03);
+        CHECK(eeprom[mcbStart[idx] + 3] == 0x04 + idx);
+        CHECK(eeprom[mcbStart[idx] + 4] == 0x00); // untouched
+        CHECK(eeprom[mcbStart[idx] + 5] == 0x00);
         CHECK(eeprom[mcbStart[idx] + 6] == 0xA5);
         CHECK(eeprom[mcbStart[idx] + 7] == idx);
+        CHECK(eeprom.mcbSize(idx) == 0x01020304 + idx);
+        CHECK(eeprom.mcbCrc(idx) == 0xA500 + idx);
     }
 
-    CHECK(eeprom.addrTabMcb()[5] == 0x04);
-    CHECK(eeprom.commsSeg0Mcb()[5] == 0x08);
     CHECK_FALSE(eeprom.setMcbSize(5, 1));
     CHECK_FALSE(eeprom.setMcbCrc(5, 1));
     delete[] eeprom.userEepromData;
