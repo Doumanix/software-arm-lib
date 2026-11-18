@@ -257,3 +257,127 @@ TEST_CASE("SYSTEM B MCB rejects an invalid table index", "[eeprom-setters][mcb]"
     CHECK_FALSE(eeprom.isModified());
     delete[] eeprom.userEepromData;
 }
+
+TEST_CASE("SYSTEM B allocation sizes lie behind the MCB field", "[eeprom-setters][mcb]")
+{
+    // one size of 4 octets per table from 0x33C8, the range up to 0x366F stays free in front of the BCU2 head
+    CHECK(UserEepromSYSTEMB::allocationSizeFieldStart == 0x33C8);
+    CHECK(UserEepromSYSTEMB::allocationSizeFieldStart == UserEepromSYSTEMB::mcbFieldEnd);
+    CHECK(UserEepromSYSTEMB::allocationSizeLength == 4);
+    CHECK(UserEepromSYSTEMB::allocationSizeFieldEnd == 0x33DC);
+    CHECK(UserEepromSYSTEMB::allocationSizeFieldEnd < 0x366F);
+
+    IAP_Init_Flash(0xff);
+    UserEepromSYSTEMB eeprom;
+    for (uint32_t idx = 0; idx < 5; idx++)
+    {
+        INFO("table " << idx);
+        CHECK(eeprom.allocationSize(idx) == 0);
+        REQUIRE(eeprom.setAllocationSize(idx, 0x01020300 + idx));
+        CHECK(eeprom.allocationSize(idx) == 0x01020300 + idx);
+
+        // big endian, the MCB is not touched
+        const uint32_t address = 0x33C8 + 4 * idx;
+        CHECK(eeprom.getUInt8(address) == 0x01);
+        CHECK(eeprom.getUInt8(address + 3) == idx);
+        CHECK(eeprom.mcbSize(idx) == 0);
+    }
+
+    const uint8_t behind = eeprom.getUInt8(0x33DC);
+    CHECK(eeprom.allocationSize(5) == 0);
+    CHECK_FALSE(eeprom.setAllocationSize(5, 1));
+    CHECK(eeprom.getUInt8(0x33DC) == behind);
+    delete[] eeprom.userEepromData;
+}
+
+TEST_CASE("SYSTEM B allocation ignores the size in the MCB element 1", "[eeprom-setters][mcb]")
+{
+    IAP_Init_Flash(0xff);
+    UserEepromSYSTEMB eeprom;
+
+    // the application program 1 at 0x3700 with a segment of 0x20 octets, the ETS wrote the subsegment size 0x0A
+    REQUIRE(eeprom.setTableAddr(3, 0x3700));
+    REQUIRE(eeprom.setAllocationSize(3, 0x20));
+    REQUIRE(eeprom.setMcbSize(3, 0x0A));
+    CHECK(eeprom.allocatedEnd() == 0x3720);
+    CHECK(eeprom.nextSegmentStart(0x3701) == 0x3F00);
+    CHECK(eeprom.lowestFreeAddress(2, 0x10) == 0x3720);
+
+    // an MCB size without an allocation size does not occupy anything
+    REQUIRE(eeprom.setTableAddr(2, 0x3780));
+    REQUIRE(eeprom.setMcbSize(2, 0x40));
+    CHECK(eeprom.allocatedEnd() == 0x3720);
+    CHECK(eeprom.lowestFreeAddress(4, 0x08) == 0x3720);
+    delete[] eeprom.userEepromData;
+}
+
+TEST_CASE("SYSTEM B clearMcb clears all elements of a table", "[eeprom-setters][mcb]")
+{
+    IAP_Init_Flash(0xff);
+    UserEepromSYSTEMB eeprom;
+
+    uint8_t pattern[UserEepromSYSTEMB::mcbFieldEnd - UserEepromSYSTEMB::mcbFieldStart];
+    for (uint32_t i = 0; i < sizeof(pattern); i++)
+    {
+        pattern[i] = static_cast<uint8_t>(0x80 + i);
+    }
+    REQUIRE(eeprom.write(UserEepromSYSTEMB::mcbFieldStart, pattern, sizeof(pattern)));
+    REQUIRE(eeprom.setAllocationSize(3, 0x20));
+
+    // the three elements of the application program 1, its neighbours and the allocation size stay
+    REQUIRE(eeprom.clearMcb(3));
+    uint8_t field[sizeof(pattern)] = {};
+    REQUIRE(eeprom.read(UserEepromSYSTEMB::mcbFieldStart, field, sizeof(field)));
+    const uint32_t first = UserEepromSYSTEMB::mcbElementAddress(3, 1) - UserEepromSYSTEMB::mcbFieldStart;
+    for (uint32_t i = 0; i < sizeof(field); i++)
+    {
+        INFO("octet " << i);
+        if ((i >= first) && (i < first + 3 * UserEepromSYSTEMB::mcbElementSize))
+        {
+            CHECK(field[i] == 0);
+        }
+        else
+        {
+            CHECK(field[i] == pattern[i]);
+        }
+    }
+    CHECK(eeprom.allocationSize(3) == 0x20);
+
+    REQUIRE(eeprom.clearMcb(4));
+    CHECK(eeprom.mcbSize(4) == 0);
+    CHECK(eeprom.mcbCrc(4) == 0);
+    CHECK_FALSE(eeprom.clearMcb(5));
+    delete[] eeprom.userEepromData;
+}
+
+TEST_CASE("SYSTEM B MCB of the tables 0 to 2 gets the lowest access level", "[eeprom-setters][mcb]")
+{
+    IAP_Init_Flash(0xff);
+    UserEepromSYSTEMB eeprom;
+
+    // read level 3 in bit 7..4, write level 3 in bit 3..0 (KNX 03_05_01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5)
+    CHECK(UserEepromSYSTEMB::mcbAccessLowestLevel == 0x33);
+    for (uint32_t idx = 0; idx < 5; idx++)
+    {
+        INFO("table " << idx);
+        REQUIRE(eeprom.setMcbSize(idx, 0x10));
+        REQUIRE(eeprom.setMcbCrc(idx, 0xABCD));
+        REQUIRE(eeprom.setMcbAccess(idx, 0x21));
+        REQUIRE(eeprom.setDefaultMcbAccess(idx));
+        if (idx < 3)
+        {
+            CHECK(eeprom.mcbAccess(idx) == 0x33);
+        }
+        else
+        {
+            CHECK(eeprom.mcbAccess(idx) == 0x21); // the application programs keep the access
+        }
+        CHECK(eeprom.mcbSize(idx) == 0x10);
+        CHECK(eeprom.mcbCrc(idx) == 0xABCD);
+    }
+
+    CHECK_FALSE(eeprom.setDefaultMcbAccess(5));
+    CHECK_FALSE(eeprom.setMcbAccess(5, 0x33));
+    CHECK_FALSE(eeprom.setMcbAccess(3, 0x33, 4));
+    delete[] eeprom.userEepromData;
+}

@@ -556,6 +556,46 @@ namespace
         mcbWriteRejected(LS_LOADING, 2, 0x03, 16);
     }
 
+    // (f) PID_TABLE of the association table object (index 2) in format 1 (KNX 03_05_01 4.17.5.2.5): 3 associations
+    // of 4 octets in a segment of 16 octets at 0x3700, the table starts with the number of associations
+    constexpr uint8_t assocObject = 2;
+    const Frame assocTable = {0x00, 0x03, 0x00, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x01, 0x00, 0x02};
+
+    void setAssocTable(const LoadState state)
+    {
+        auto* eeprom = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom);
+        REQUIRE(eeprom->setTableAddr(assocObject - 1, 0x3700));
+        REQUIRE(eeprom->setAllocationSize(assocObject - 1, 0x10));
+        REQUIRE(eeprom->write(0x3700, assocTable.data(), static_cast<uint32_t>(assocTable.size())));
+        eeprom->setLoadState(assocObject, state);
+    }
+
+    // (f) the three associations are read with count 3 in one extended frame
+    void systemBAssocTableReadThree()
+    {
+        setAssocTable(LS_LOADED);
+        const Frame actual = connectedRequest(true, {0x03, 0xD5, assocObject, PID_TABLE, 0x30, 0x01});
+        CHECK(actual == propertyResponse(assocObject, PID_TABLE, 3, Frame(assocTable.begin() + 2, assocTable.end())));
+        REQUIRE(actual.size() == 8 + 5 + 12);
+        CHECK(actual[6] == 5 + 12);
+    }
+
+    // (f) 4 elements from element 1 do not exist
+    void systemBAssocTableReadBeyond()
+    {
+        setAssocTable(LS_LOADED);
+        CHECK(connectedRequest(true, {0x03, 0xD5, assocObject, PID_TABLE, 0x40, 0x01}) ==
+              propertyResponse(assocObject, PID_TABLE, 0, {}));
+    }
+
+    // (f) in Loading the content is not valid yet, the table has no elements
+    void systemBAssocTableReadLoading()
+    {
+        setAssocTable(LS_LOADING);
+        CHECK(connectedRequest(true, {0x03, 0xD5, assocObject, PID_TABLE, 0x30, 0x01}) ==
+              propertyResponse(assocObject, PID_TABLE, 0, {}));
+    }
+
     // (d) BCU 2 has one element per property, at most 10 octets (PID_ORDER_INFO): standard response
     void bcu2PropertyRead()
     {
@@ -706,6 +746,12 @@ TEST_CASE("Property value services with long APDUs", "[protocol][APCI][property]
         run(BCU_07B0, systemBMcbWriteLoaded);
         run(BCU_07B0, systemBMcbWriteWrongLength);
         run(BCU_07B0, systemBMcbWriteBeyond);
+    }
+    SECTION("SYSTEM B PID_TABLE with count > 1")
+    {
+        run(BCU_07B0, systemBAssocTableReadThree);
+        run(BCU_07B0, systemBAssocTableReadBeyond);
+        run(BCU_07B0, systemBAssocTableReadLoading);
     }
     SECTION("BCU 2 property values")
     {

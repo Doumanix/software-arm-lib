@@ -181,6 +181,90 @@ static Telegram unloadTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
+// The element 1 holds the size of a subsegment: the segment 0x20 of the application program 1 (filled with AAh) is
+// divided into the subsegments 0x0A and 0x16, the element 3 is not used. On Loaded each element gets the CRC16 of
+// its subsegment (0E76h over 10 x AAh, 28D1h over 22 x AAh), the unused element the CRC 0. The next table goes
+// behind the segment, and after an Unload the application program 1 gets its old place 0x3700 again, below the next
+// table.
+static Telegram subsegmentCrcTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_START_LOADING(0, 4), TEL_ALLOC(1, 4, 0x00, 0x20, 0x01, 0xAA, 0x02),
+    TEL_MCB_WRITE_ECHO(2, 4, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x32, 0x00, 0x00),
+    TEL_MCB_WRITE_ECHO(3, 4, 0x02, 0x00, 0x00, 0x00, 0x16, 0x01, 0x32, 0x00, 0x00),
+    TEL_MCB_WRITE_ECHO(4, 4, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x12, 0x34),
+    TEL_LOAD_EVENT(5, 4, 0x02, LOAD_STATE_LOADED),
+    TEL_MCB_READ(6, 4, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x32, 0x0E, 0x76),
+    TEL_MCB_READ(7, 4, 0x02, 0x00, 0x00, 0x00, 0x16, 0x01, 0x32, 0x28, 0xD1),
+    TEL_MCB_READ(8, 4, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
+    TEL_START_LOADING(9, 3), TEL_ALLOC(10, 3, 0x00, 0x10, 0x00, 0x00, 0x02),
+    TEL_TABLE_REFERENCE(11, 3, 0x37, 0x20),
+    TEL_LOAD_EVENT(12, 4, 0x04, 0x00),
+    TEL_START_LOADING(13, 4), TEL_ALLOC(14, 4, 0x00, 0x20, 0x00, 0x00, 0x02),
+    TEL_TABLE_REFERENCE(15, 4, 0x37, 0x00),
+    TEL_START_LOADING(16, 5), TEL_ALLOC(17, 5, 0x00, 0x08, 0x00, 0x00, 0x02),
+    TEL_TABLE_REFERENCE(18, 5, 0x37, 0x30),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// A subsegment that does not end within the allocated segment gets the CRC 0: the element 1 covers 0x10 of the 0x20
+// octets (CRC16 45D5h over 16 x AAh), the element 2 with 0x20 octets would end at 0x3730
+static Telegram subsegmentBeyondTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_START_LOADING(0, 4), TEL_ALLOC(1, 4, 0x00, 0x20, 0x01, 0xAA, 0x02),
+    TEL_MCB_WRITE_ECHO(2, 4, 0x01, 0x00, 0x00, 0x00, 0x10, 0x00, 0x32, 0x00, 0x00),
+    TEL_MCB_WRITE_ECHO(3, 4, 0x02, 0x00, 0x00, 0x00, 0x20, 0x00, 0x32, 0x55, 0x66),
+    TEL_LOAD_EVENT(4, 4, 0x02, LOAD_STATE_LOADED),
+    TEL_MCB_READ(5, 4, 0x01, 0x00, 0x00, 0x00, 0x10, 0x00, 0x32, 0x45, 0xD5),
+    TEL_MCB_READ(6, 4, 0x02, 0x00, 0x00, 0x00, 0x20, 0x00, 0x32, 0x00, 0x00),
+    TEL_MCB_READ(7, 4, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// The access byte of the objects 1 to 3 is the lowest access level 33h after the allocation, also a failed one, and
+// after the Unload (KNX 03_05_01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5). An access written by the ETS in Loading stays.
+// The application programs keep their access (0 here).
+static Telegram accessTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_START_LOADING(0, 1), TEL_ALLOC(1, 1, 0x00, 0x08, 0x00, 0x00, 0x02),
+    TEL_MCB_READ(2, 1, 0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x33, 0x00, 0x00),
+    TEL_MCB_WRITE_ECHO(3, 1, 0x01, 0x00, 0x00, 0x00, 0x08, 0x00, 0x32, 0x00, 0x00),
+    TEL_LOAD_EVENT(4, 1, 0x04, 0x00),
+    TEL_MCB_READ(5, 1, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x33, 0x00, 0x00),
+    TEL_START_LOADING(6, 2), TEL_ALLOC(7, 2, 0x09, 0x00, 0x00, 0x00, LOAD_STATE_ERROR),
+    TEL_MCB_READ(8, 2, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x33, 0x00, 0x00),
+    TEL_START_LOADING(9, 3), TEL_ALLOC(10, 3, 0x00, 0x10, 0x00, 0x00, 0x02),
+    TEL_MCB_READ(11, 3, 0x01, 0x00, 0x00, 0x00, 0x10, 0x00, 0x33, 0x00, 0x00),
+    TEL_START_LOADING(12, 4), TEL_ALLOC(13, 4, 0x00, 0x10, 0x00, 0x00, 0x02),
+    TEL_MCB_READ(14, 4, 0x01, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00),
+    TEL_START_LOADING(15, 5), TEL_ALLOC(16, 5, 0x00, 0x10, 0x00, 0x00, 0x02),
+    TEL_MCB_READ(17, 5, 0x01, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// The segment control record sets the start address 0x3700 of the application program 1 without a size. The size
+// 0x40 of the allocation before (filled with AAh) does not count any more: on Loaded the segment is the sum 0x20 of the
+// MCB element sizes the ETS wrote in Loading, the CRCs are those of the subsegments (0E76h, 28D1h) and the next table
+// is allocated behind this segment at 0x3720
+static Telegram segmentControlRecordTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_START_LOADING(0, 4), TEL_ALLOC(1, 4, 0x00, 0x40, 0x01, 0xAA, 0x02),
+    TEL_VALUE_WRITE_10(2, 4, 0x05, 0x03, 0x02, 0x37, 0x00, 0x00, 0x00, 0x04, 0x20, 0x60, 0x01),
+    TEL_VALUE_RESPONSE_1(2, 4, 0x05, 0x02),
+    TEL_TABLE_REFERENCE(3, 4, 0x37, 0x00),
+    TEL_MCB_WRITE_ECHO(4, 4, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x32, 0x00, 0x00),
+    TEL_MCB_WRITE_ECHO(5, 4, 0x02, 0x00, 0x00, 0x00, 0x16, 0x01, 0x32, 0x00, 0x00),
+    TEL_LOAD_EVENT(6, 4, 0x02, LOAD_STATE_LOADED),
+    TEL_MCB_READ(7, 4, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x32, 0x0E, 0x76),
+    TEL_MCB_READ(8, 4, 0x02, 0x00, 0x00, 0x00, 0x16, 0x01, 0x32, 0x28, 0xD1),
+    TEL_START_LOADING(9, 3), TEL_ALLOC(10, 3, 0x00, 0x10, 0x00, 0x00, 0x02),
+    TEL_TABLE_REFERENCE(11, 3, 0x37, 0x20),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 #define MCB_TEST_CASE(NAME, TITLE, TELEGRAMS) \
     static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, NULL, tc_setup, NULL, NULL, NULL, TELEGRAMS}
 MCB_TEST_CASE(testCaseSingleElement, "SYSTEM B PID_MCB_TABLE single elements of the application program 1",
@@ -192,6 +276,12 @@ MCB_TEST_CASE(testCaseElementCount, "SYSTEM B PID_MCB_TABLE number of elements",
 MCB_TEST_CASE(testCaseSubsegmentSize, "SYSTEM B PID_MCB_TABLE element 1 with a subsegment size",
               subsegmentSizeTelegrams);
 MCB_TEST_CASE(testCaseUnload, "SYSTEM B PID_MCB_TABLE Unload clears all elements", unloadTelegrams);
+MCB_TEST_CASE(testCaseSubsegmentCrc, "SYSTEM B PID_MCB_TABLE CRC of the subsegments", subsegmentCrcTelegrams);
+MCB_TEST_CASE(testCaseSubsegmentBeyond, "SYSTEM B PID_MCB_TABLE subsegment beyond the segment",
+              subsegmentBeyondTelegrams);
+MCB_TEST_CASE(testCaseAccess, "SYSTEM B PID_MCB_TABLE access of the tables", accessTelegrams);
+MCB_TEST_CASE(testCaseSegmentControlRecord, "SYSTEM B PID_MCB_TABLE segment of a segment control record",
+              segmentControlRecordTelegrams);
 
 TEST_CASE("SYSTEM B PID_MCB_TABLE", "[protocol][mcb-table]")
 {
@@ -202,4 +292,8 @@ TEST_CASE("SYSTEM B PID_MCB_TABLE", "[protocol][mcb-table]")
     executeTest(BCU_07B0, &testCaseElementCount);
     executeTest(BCU_07B0, &testCaseSubsegmentSize);
     executeTest(BCU_07B0, &testCaseUnload);
+    executeTest(BCU_07B0, &testCaseSubsegmentCrc);
+    executeTest(BCU_07B0, &testCaseSubsegmentBeyond);
+    executeTest(BCU_07B0, &testCaseAccess);
+    executeTest(BCU_07B0, &testCaseSegmentControlRecord);
 }

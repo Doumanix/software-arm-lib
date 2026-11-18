@@ -43,6 +43,8 @@ struct EepromSnapshot
     uint8_t errorCode[5];
     uint32_t tableAddr[5];
     uint32_t mcbSize[5];
+    uint32_t allocationSize[5];
+    uint8_t mcbAccess[5];
     uint8_t table1[8];  // address table
     uint8_t table2[8];  // association table
     uint8_t table3[16]; // group object table
@@ -71,6 +73,8 @@ public:
             snapshot.errorCode[i] = eeprom->errorCode(i);
             snapshot.tableAddr[i] = eeprom->tableAddr(i);
             snapshot.mcbSize[i] = eeprom->mcbSize(i);
+            snapshot.allocationSize[i] = eeprom->allocationSize(i);
+            snapshot.mcbAccess[i] = eeprom->mcbAccess(i);
         }
         memcpy(snapshot.table1, bcuUnderTest->userMemoryPtr(0x3710), sizeof(snapshot.table1));
         memcpy(snapshot.table2, bcuUnderTest->userMemoryPtr(0x3718), sizeof(snapshot.table2));
@@ -133,11 +137,14 @@ static void checkResetImage([[maybe_unused]] void* state, unsigned int expectedA
     CHECK(snap.iaInEeprom[1] == (expectedAddress & 0xFF));
     CHECK(snap.modified); // the flush writes the changes to the flash
     const uint32_t startTableAddr[5] = {0x3710, 0x3718, 0x3700, 0, 0};
+    const uint8_t resetMcbAccess[5] = {0x33, 0x33, 0x33, 0, 0};
     for (int i = 0; i < 5; i++)
     {
         CHECK(snap.loadState[i] == 0); // Unloaded
         CHECK(snap.errorCode[i] == 0);
         CHECK(snap.mcbSize[i] == 0);
+        CHECK(snap.allocationSize[i] == 0);
+        CHECK(snap.mcbAccess[i] == resetMcbAccess[i]); // the lowest access level for the objects 1 to 3
         CHECK(snap.tableAddr[i] == startTableAddr[i]); // unchanged
     }
     const uint8_t zero[8] = {0};
@@ -165,6 +172,7 @@ static void checkResetUnchanged([[maybe_unused]] void* state, [[maybe_unused]] u
         CHECK(snap.errorCode[i] == startErrorCode[i]);
         CHECK(snap.tableAddr[i] == startTableAddr[i]);
         CHECK(snap.mcbSize[i] == startMcbSize[i]);
+        CHECK(snap.allocationSize[i] == startMcbSize[i]);
     }
     CHECK(memcmp(snap.table1, startTable1, sizeof(startTable1)) == 0);
     CHECK(memcmp(snap.table2, startTable2, sizeof(startTable2)) == 0);
@@ -369,6 +377,16 @@ static void checkMcbAfterReset([[maybe_unused]] void* state, [[maybe_unused]] un
     CHECK(resetCallback.resetCount == 1);
     CHECK(eeprom->mcbSize(3, 1) == 0);
     CHECK(eeprom->mcbCrc(3, 1) == 0);
+    for (uint32_t i = 0; i < 5; i++)
+    {
+        CHECK(eeprom->allocationSize(i) == 0);
+    }
+    // the lowest access level for the address, association and group object table, 0 for the application programs
+    CHECK(eeprom->mcbAccess(0) == 0x33);
+    CHECK(eeprom->mcbAccess(1) == 0x33);
+    CHECK(eeprom->mcbAccess(2) == 0x33);
+    CHECK(eeprom->mcbAccess(3) == 0x00);
+    CHECK(eeprom->mcbAccess(4) == 0x00);
 
     // all elements are cleared, also the elements 2 and 3 that the ETS wrote
     const uint8_t zero[8] = {};
