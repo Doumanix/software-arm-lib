@@ -102,12 +102,24 @@ bool Memory::fill(const uint32_t address, const uint32_t count, const uint8_t va
     {
         return false;
     }
-    for (uint32_t i = 0; i < count; i++)
+    uint8_t buffer[fillChunkSize];
+    for (uint32_t i = 0; i < fillChunkSize; i++)
     {
-        if (!writeBlock(address + i, &value, 1))
+        buffer[i] = value;
+    }
+    uint32_t done = 0;
+    while (done < count)
+    {
+        uint32_t chunk = count - done;
+        if (chunk > fillChunkSize)
+        {
+            chunk = fillChunkSize;
+        }
+        if (!writeBlock(address + done, buffer, chunk))
         {
             return false;
         }
+        done += chunk;
     }
     return true;
 }
