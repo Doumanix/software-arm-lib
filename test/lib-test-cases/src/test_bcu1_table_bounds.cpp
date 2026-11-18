@@ -79,3 +79,72 @@ TEST_CASE("BCU1 absent object table returns disabled configuration", "[table_nul
     CHECK(objects->objectValuePtr(0) == nullptr);
     CHECK(objects->objectConfig(0).config == 0);
 }
+
+namespace
+{
+    /// Makes the protected firstObjectAddr() callable, on the tables of the fixture
+    struct ObjectsProbe : ComObjectsBCU1
+    {
+        explicit ObjectsProbe(BcuDefault* bcuInstance) : ComObjectsBCU1(bcuInstance) {}
+        using ComObjectsBCU1::firstObjectAddr;
+    };
+
+    constexpr uint32_t AddrTableOffset = 0x16;      // the BCU1 address table starts with its size at 0x0116
+    constexpr uint32_t BeyondIndex = 200;            // entry 200 ends behind the 256 bytes of the BCU1 EEPROM
+    constexpr uint32_t BeyondOffset = 1 + 2 * BeyondIndex;
+
+    /// Plants an address behind the end of the EEPROM, inside the padding of the fixture
+    void plantBeyond(uint8_t* eeprom)
+    {
+        eeprom[AddrTableOffset + BeyondOffset] = 0x55;
+        eeprom[AddrTableOffset + BeyondOffset + 1] = 0xaa;
+    }
+}
+
+TEST_CASE("BCU1 address table reads stop at the end of the EEPROM", "[table_bounds]")
+{
+    IAP_Init_Flash(0xff);
+    TableFixture f;
+    uint8_t* eeprom = f.bcu.userEeprom->userEepromData;
+    eeprom[AddrTableOffset] = 0xff;
+    plantBeyond(eeprom);
+    eeprom[0xff] = 0x42; // last byte of the EEPROM
+
+    CHECK(f.bcu.addrTables->addrCount() == 0xff);
+
+    constexpr uint32_t LastOffset = 0xff - AddrTableOffset;
+    uint8_t buffer[2] = {0x11, 0x22};
+    REQUIRE(f.bcu.addrTables->readAddrTable(LastOffset, buffer, 1));
+    CHECK(buffer[0] == 0x42);
+
+    buffer[0] = 0x11;
+    CHECK_FALSE(f.bcu.addrTables->readAddrTable(LastOffset, buffer, 2));
+    CHECK_FALSE(f.bcu.addrTables->readAddrTable(BeyondOffset, buffer, 2));
+    CHECK(buffer[0] == 0x11);
+    CHECK(buffer[1] == 0x22);
+}
+
+TEST_CASE("BCU1 group address of an object is not taken from behind the EEPROM", "[table_bounds]")
+{
+    IAP_Init_Flash(0xff);
+    TableFixture f;
+    uint8_t* eeprom = f.bcu.userEeprom->userEepromData;
+    REQUIRE(static_cast<UserEepromBCU1*>(f.bcu.userEeprom)->setAssocTabPtr(0x30));
+    eeprom[0x30] = 1; // one association: address table index, object number
+    eeprom[0x32] = 0;
+    ObjectsProbe objects(&f.bcu);
+
+    SECTION("an entry inside the EEPROM is found")
+    {
+        eeprom[0x31] = 1;
+        CHECK(objects.firstObjectAddr(0) == 100);
+    }
+
+    SECTION("an entry behind the EEPROM gives no address")
+    {
+        eeprom[AddrTableOffset] = 0xff;
+        plantBeyond(eeprom);
+        eeprom[0x31] = BeyondIndex;
+        CHECK(objects.firstObjectAddr(0) == 0);
+    }
+}

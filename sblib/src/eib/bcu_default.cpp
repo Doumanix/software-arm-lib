@@ -197,6 +197,19 @@ bool BcuDefault::readUserMemory(const uint32_t virtAddress, uint8_t* buffer, con
     return false;
 }
 
+bool BcuDefault::writeUserMemory(const uint32_t virtAddress, const uint8_t* buffer, const uint32_t length)
+{
+    if (userEeprom->inRange(virtAddress))
+    {
+        return userEeprom->write(virtAddress, buffer, length);
+    }
+    else if (userRam->inRange(virtAddress))
+    {
+        return userRam->write(virtAddress, buffer, length);
+    }
+    return false;
+}
+
 void BcuDefault::setMemMapper(MemMapper* mapper)
 {
     memMapper = mapper;
@@ -383,7 +396,10 @@ bool BcuDefault::processApciMemoryOperation(unsigned int addressStart, uint8_t* 
             const int copyCount = addressEnd - addressStart + 1;
             if (readMem)
             {
-                memcpy(&payLoad[0], this->userMemoryPtr(addressStart), copyCount);
+                if (!userEeprom->read(addressStart, &payLoad[0], copyCount))
+                {
+                    return (false);
+                }
             }
             else
             {
@@ -402,7 +418,10 @@ bool BcuDefault::processApciMemoryOperation(unsigned int addressStart, uint8_t* 
             const int copyCount = (userEeprom->endAddr() - addressStart + 1);
             if (readMem)
             {
-                memcpy(&payLoad[0], this->userMemoryPtr(addressStart), copyCount);
+                if (!userEeprom->read(addressStart, &payLoad[0], copyCount))
+                {
+                    return (false);
+                }
             }
             else
             {

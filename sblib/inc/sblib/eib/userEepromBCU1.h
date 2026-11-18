@@ -78,8 +78,23 @@ public:
     bool setUsrInitPtr(const uint8_t value) { return setUInt8(startAddr() + usrInitPtrOffset, value); }
     bool setUsrProgPtr(const uint8_t value) { return setUInt8(startAddr() + usrProgPtrOffset, value); }
     bool setAddrTabSize(const uint8_t value) { return setUInt8(startAddr() + addrTabSizeOffset, value); }
+
+    /**
+     * @brief Set the pointer to the user save function (BCU1 only).
+     * @details On BCU2 and MASK07xx the same byte is the application type, see @ref UserEepromBCU2::setAppType.
+     * @param value  The new pointer.
+     * @return True if the byte was set, otherwise false.
+     */
     bool setUsrSavePtr(const uint8_t value) { return setUInt8(startAddr() + usrSavePtrOffset, value); }
+
+    /**
+     * @brief Set the EEPROM checksum (BCU1 only).
+     * @details On BCU2 and MASK07xx the same byte belongs to the user data.
+     * @param value  The new checksum.
+     * @return True if the byte was set, otherwise false.
+     */
     bool setChecksum(const uint8_t value) { return setUInt8(startAddr() + checksumOffset, value); }
+
     /// Sets the own individual address, which is stored in the first two bytes of the address table (high byte first).
     bool setOwnAddressInAddrTable(const uint16_t value) override
     {

@@ -22,9 +22,10 @@ void BCU2::setOwnAddress(const uint16_t addr)
     BcuDefault::setOwnAddress(addr);
     if (ownAddressInAddrTable() && (userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADING))
     {
-        uint8_t* addrTab = addrTables->addrTable() + 1;
-        *(addrTab + 0) = HIGH_BYTE(ownAddress());
-        *(addrTab + 1) = lowByte(ownAddress());
+        // the own address is the first entry of the address table, behind the number of entries
+        const uint8_t address[] = {static_cast<uint8_t>(HIGH_BYTE(ownAddress())),
+                                   static_cast<uint8_t>(lowByte(ownAddress()))};
+        (void) static_cast<AddrTablesBCU2*>(addrTables)->writeAddrTable(1, address, sizeof(address));
         userEeprom->modified(true);
     }
 }
@@ -38,8 +39,11 @@ inline void BCU2::begin(const int manufacturer, const int deviceType, const int 
 
     if (ownAddressInAddrTable() && (userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADING))
     {
-        const uint8_t* addrTab = addrTables->addrTable() + 1;
-        setOwnAddress(makeWord(*(addrTab), *(addrTab + 1)));
+        uint8_t address[2];
+        if (addrTables->readAddrTable(1, address, sizeof(address)))
+        {
+            setOwnAddress(makeWord(address[0], address[1]));
+        }
     }
 
     commObjectTableAddressStatic = readOnlyCommObjectTableAddress;
@@ -233,6 +237,13 @@ bool BCU2::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* te
 
 void BCU2::sendApciIndividualAddressSerialNumberReadResponse()
 {
+    // Read the serial number before the send buffer is acquired, without it there is no response
+    uint8_t serial[KNX_SERIAL_NUMBER_LENGTH];
+    if (!userEeprom->readSerial(&serial[0]))
+    {
+        return;
+    }
+
     const auto sendBuffer = acquireSendBuffer();
     initLpdu(sendBuffer, PRIORITY_SYSTEM, false, FRAME_STANDARD);
     // 1+2 contain the sender address, which is set by bus.sendTelegram()
@@ -240,7 +251,7 @@ void BCU2::sendApciIndividualAddressSerialNumberReadResponse()
     telegramSetGroupApduLength(sendBuffer, 11);
     setApciCommand(sendBuffer, APCI_INDIVIDUALADDRESS_SERIALNUMBER_RESPONSE_PDU, 0);
     // octets 2-7 after the TPCI contain the serial number
-    userEeprom->readSerial(&sendBuffer[telegramTpciIndex(sendBuffer) + 2]);
+    memcpy(&sendBuffer[telegramTpciIndex(sendBuffer) + 2], &serial[0], sizeof(serial));
 
     // octets 8-9 after the TPCI contain the domain address
     sendBuffer[telegramTpciIndex(sendBuffer) + 8] = 0x00;

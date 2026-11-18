@@ -67,7 +67,7 @@ public:
      * @param dst  Destination buffer of at least @ref serialSize bytes.
      * @return True if the bytes were read, otherwise false.
      */
-    bool readSerial(uint8_t* dst) const { return read(startAddr() + fieldOffset(serialOffset), dst, serialSize()); }
+    [[nodiscard]] bool readSerial(uint8_t* dst) const { return read(startAddr() + fieldOffset(serialOffset), dst, serialSize()); }
 
     [[nodiscard]] virtual uint8_t padding1() const { return field8(fieldOffset(padding1Offset)); }
     [[nodiscard]] virtual uint8_t serviceControl() const { return field8(fieldOffset(serviceControlOffset)); }
@@ -78,7 +78,7 @@ public:
      * @param dst  Destination buffer of at least @ref orderInfoSize bytes.
      * @return True if the bytes were read, otherwise false.
      */
-    bool readOrderInfo(uint8_t* dst) const
+    [[nodiscard]] bool readOrderInfo(uint8_t* dst) const
     {
         return read(startAddr() + fieldOffset(orderInfoOffset), dst, orderInfoSize());
     }
