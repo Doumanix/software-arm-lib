@@ -174,13 +174,13 @@ void checkReception()
 } // namespace
 
 TEST_CASE("MASK0701 bus interrupt receives group telegrams without a user EEPROM pointer",
-          "[bus][no_eeprom_pointer][!shouldfail]")
+          "[bus][no_eeprom_pointer]")
 {
     checkReception<NoPointerMask0701>();
 }
 
 TEST_CASE("BCU2 bus interrupt receives group telegrams without a user EEPROM pointer",
-          "[bus][no_eeprom_pointer][!shouldfail]")
+          "[bus][no_eeprom_pointer]")
 {
     checkReception<NoPointerBcu2>();
 }

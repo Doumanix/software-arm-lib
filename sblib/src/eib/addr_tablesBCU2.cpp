@@ -83,10 +83,3 @@ bool AddrTablesBCU2::readAssocTable(const uint32_t offset, uint8_t* buffer, cons
 {
     return bcu->readUserMemory(tableAddress(bcu->userEeprom->assocTabAddr()) + offset, buffer, length);
 }
-
-uint16_t AddrTablesBCU2::addrCount()
-{
-    const uint8_t* ptrAddrTable = addrTable();
-    const uint16_t count = *ptrAddrTable; // the second byte is the high byte of the individual address
-    return (count);
-}

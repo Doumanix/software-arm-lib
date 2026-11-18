@@ -68,12 +68,6 @@ public:
      */
     bool writeAddrTable(uint32_t offset, const uint8_t* buffer, uint32_t length);
 
-    /**
-     * Get total number of address entries
-     * @return Total number of address entries including own address
-     */
-    uint16_t addrCount() override;
-
 protected:
     /** @return The virtual address stored in a table pointer of the user EEPROM, low byte first. */
     static uint16_t tableAddress(const uint16_t& tablePointer);
