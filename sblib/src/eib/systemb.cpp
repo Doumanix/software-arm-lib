@@ -33,6 +33,11 @@ bool SYSTEMB::applicationRunning() const
             (userEeprom->loadState(4) == LS_LOADED));   // application program 1 object
 }
 
+bool SYSTEMB::applicationLoaded() const
+{
+    return (userEeprom->loadState(4) == LS_LOADED); // application program 1 object
+}
+
 void SYSTEMB::begin(const int manufacturer, const int deviceType, const int version,
                     const uint16_t readOnlyCommObjectTableAddress)
 {

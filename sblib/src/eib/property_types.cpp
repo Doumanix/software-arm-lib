@@ -11,6 +11,7 @@
 #include <sblib/utils.h>
 #include <sblib/eib/property_types.h>
 #include <sblib/eib/bcu_default.h>
+#include <sblib/eib/bcu2.h>
 #include <sblib/eib/userEepromBCU2.h>
 
 #include <cstring>
@@ -33,6 +34,11 @@ const uint8_t propertySizes[] =
     0, 0, 0, 0                                                             // PDT_NE_VL -> PDT_ESCAPE
 };
 
+namespace
+{
+    uint8_t haltedRunState = 0; //!< Value of PID_RUN_STATE_CONTROL while the application object is not loaded
+}
+
 
 int PropertyDef::size() const
 {
@@ -53,6 +59,13 @@ uint8_t* PropertyDef::valuePointer(BcuBase* bcu) const
                 return bcu->userRam->userRamData + offs; ///\todo check this was correct replaced or not
             case PPT_USER_RAM_SHADOW:
                 DB_PROPERTIES(serial.println("RAM shadow"););
+                if ((offs == UserRam::RunStateShadowIndex) && !static_cast<BCU2*>(bcu)->applicationLoaded())
+                {
+                    // Halted while the application object is not loaded (KNX 3/5/1 4.24.2.3.3 f), the run state
+                    // property is read-only
+                    haltedRunState = 0;
+                    return &haltedRunState;
+                }
                 return bcu->userRam->userRamData + bcu->userRam->size() + offs;
             case PPT_USER_EEPROM:
                 DB_PROPERTIES(serial.println("EEPROM"););

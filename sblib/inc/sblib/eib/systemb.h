@@ -41,6 +41,12 @@ public:
      */
     bool applicationRunning() const override;
 
+    /**
+     * @copydoc BCU2::applicationLoaded
+     * @note The application object of SYSTEM B is the application program 1 (interface object 4).
+     */
+    [[nodiscard]] bool applicationLoaded() const override;
+
     using MASK0701::begin;
 
     /**

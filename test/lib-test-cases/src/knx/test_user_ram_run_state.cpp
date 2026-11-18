@@ -230,7 +230,7 @@ TEST_CASE("Device control and PEI type are not in the user RAM", "[protocol][pro
     }
 }
 
-TEST_CASE("Run state reads Halted without a loaded application", "[protocol][properties][user_ram][!shouldfail]")
+TEST_CASE("Run state reads Halted without a loaded application", "[protocol][properties][user_ram]")
 {
     SECTION("BCU 2")
     {

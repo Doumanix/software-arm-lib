@@ -113,6 +113,11 @@ bool BCU2::applicationRunning() const
             (userEeprom->loadState(OT_APPLICATION) == LS_LOADED));  // application object. All three in state "Loaded"
 }
 
+bool BCU2::applicationLoaded() const
+{
+    return (userEeprom->loadState(OT_APPLICATION) == LS_LOADED);
+}
+
 BCU2::BCU2() : BCU2(new UserRamBCU2(), new UserEepromBCU2(), new ComObjectsBCU2(this), new AddrTablesBCU2(this), new PropertiesBCU2(this))
 {}
 
