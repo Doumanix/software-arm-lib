@@ -32,8 +32,9 @@ void initStandardFrames(uint8_t* telegram, uint8_t* sendBuffer)
 }
 }
 
-Mask0701Fixture::Mask0701Fixture(std::vector<Range> ranges) :
-    mapperRanges(std::move(ranges))
+Mask0701Fixture::Mask0701Fixture(std::vector<Range> ranges, const bool mask0705) :
+    mapperRanges(std::move(ranges)),
+    bootMask0705(mask0705)
 {
     IAP_Init_Flash(0xff);
     boot();
@@ -55,7 +56,14 @@ void Mask0701Fixture::boot()
         }
     }
 
-    bcu = new MASK0701();
+    if (bootMask0705)
+    {
+        bcu = new MASK0705();
+    }
+    else
+    {
+        bcu = new MASK0701();
+    }
     bcuUnderTest = bcu;
     bcu->begin(MANUFACTURER, DEVICE_TYPE, VERSION);
     bcu->setMemMapper(memMapper);
