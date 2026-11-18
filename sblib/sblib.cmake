@@ -235,6 +235,7 @@ set(SBLIB_RP2350_PLATFORM_SRC
         linker/rp2350/memmap_default.ld
         linker/rp2350_storage.ld
         src/rp2350/digital_pin.cpp
+        src/rp2350/i2c_master.cpp
         src/rp2350/iap.cpp
         src/rp2350/platform.cpp
         src/rp2350/time.cpp
@@ -249,9 +250,8 @@ set(SBLIB_RP2350_EXCLUDED_SRC
         src/lpc11xx/platform.cpp
         src/iap.cpp
         src/timer.cpp
-        # Drivers not ported to the RP2350 yet (porting phase W2: ADC, I2C, SPI, serial)
+        # Drivers not ported to the RP2350 yet (porting phase W2: ADC, I2C sensors, SPI, serial)
         src/analog_pin.cpp
-        src/i2c_master.cpp
         src/i2c/bh1750.cpp
         src/i2c/CCS811.cpp
         src/i2c/ds2482.cpp
