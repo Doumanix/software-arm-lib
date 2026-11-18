@@ -9,17 +9,21 @@
  * Table 237 (master receiver) and Table 242 (miscellaneous states), special cases 15.10.6.3 to 15.10.6.5
  * (Fig 59, Fig 60). The states are listed with their table in i2c_master.cpp.
  *
- * Every transfer ends within the time limit of the call. The time base is millis(), so the functions must not be
- * called with the SysTick interrupt disabled or from an interrupt with a higher priority than SysTick. On the
- * RP2350 the time base is the microsecond counter of the timer, which needs no interrupt.
+ * Every transfer ends within the time limit of the call. LPC111x: the time base is millis(), so the functions must
+ * not be called with the SysTick interrupt disabled or from an interrupt with a higher priority than SysTick. On
+ * the RP2350 the time base is the microsecond counter of the timer, which needs no interrupt.
  *
- * The driver assumes a single master on the bus: if no START is possible within half the time limit, it forces the
- * access (15.10.6.3, Fig 59). On a bus with a second master this would disturb that master's transfer.
+ * The driver assumes a single master on the bus. LPC111x: if no START is possible within half the time limit, it
+ * forces the access (15.10.6.3, Fig 59). On a bus with a second master this would disturb that master's transfer.
+ * The RP2350 transport has no forced access.
  *
  * Error handling for sensor drivers: writeWithRetry(), readWithRetry() and writeReadWithRetry() apply one rule for all
  * callers. Timeout or BusError: recoverBus() once, then one more attempt. ArbitrationLost: one more attempt without
  * recovery. AddressNak and DataNak: no further attempt, the caller gets the result (for example a sensor that does
  * not acknowledge its address while it measures).
+ *
+ * RP2350: the Pico SDK reports a lost arbitration like an address NAK, so the RP2350 transport never returns
+ * ArbitrationLost but AddressNak, and the ...WithRetry() functions make no further attempt.
  *
  * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  *
@@ -42,7 +46,7 @@ enum class I2cMasterResult : uint8_t
     Ok = 0,               //!< Transfer complete, STOP sent
     AddressNak = 1,       //!< Slave address not acknowledged (Table 236 0x20, Table 237 0x48), STOP sent
     DataNak = 2,          //!< Data byte not acknowledged (Table 236 0x30), STOP sent
-    ArbitrationLost = 3,  //!< Another master won the bus (Table 236/237 0x38), bus released, no retry
+    ArbitrationLost = 3,  //!< Another master won the bus (Table 236/237 0x38), bus released, no retry; LPC111x
     BusError = 4,         //!< Illegal START or STOP (Table 242 0x00) or unexpected state; SDA still low after recovery
     Timeout = 5,          //!< No state change within the time limit; the controller is reset to idle
     InvalidParameter = 6, //!< Not initialized, address above 0x7F, no buffer, length 0 or time limit below 2 ms
