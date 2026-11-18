@@ -26,7 +26,6 @@ UserRam::UserRam(const uint32_t start, const uint32_t size, const uint32_t shado
     Memory(start, size + shadowSize),
     userRamData(new uint8_t[size + shadowSize]()),
     _status(0),
-    _runState(0),
     shadowSize(shadowSize)
 {
     endAddress -= shadowSize;
@@ -40,7 +39,17 @@ uint8_t& UserRam::status()
 
 uint8_t& UserRam::runState()
 {
-    return (_runState);
+    return (userRamData[sizeTotal + RunStateShadowIndex]);
+}
+
+uint8_t& UserRam::deviceControl() const
+{
+    return (userRamData[sizeTotal + DeviceControlShadowIndex]);
+}
+
+uint8_t& UserRam::peiType() const
+{
+    return (userRamData[sizeTotal + PeiTypeShadowIndex]);
 }
 
 bool UserRam::isStatusAddress(const uint32_t address) const

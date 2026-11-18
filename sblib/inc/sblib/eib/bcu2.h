@@ -68,6 +68,15 @@ public:
     bool applicationRunning() const override;
 
     /**
+     * @brief Tell if the application object is loaded.
+     * @details PID_RUN_STATE_CONTROL reads Halted while it is not (KNX 3/5/1 4.24.2.3.3 f), see
+     *          PropertyDef::valuePointer().
+     *
+     * @return True if the load state of the application object (interface object 3) is "Loaded"
+     */
+    [[nodiscard]] virtual bool applicationLoaded() const;
+
+    /**
      * Set our own physical address. Normally the physical address is set by ETS when
      * programming the device.
      *

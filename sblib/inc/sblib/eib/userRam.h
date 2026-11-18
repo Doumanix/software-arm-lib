@@ -47,9 +47,23 @@ public:
      * System status. See enum @ref BcuStatus
      * @details In some modes (BCU2 in compatibility mode as BCU1) this part of the RAM
      *          is used for communication objects as well.
-     *          Therefore, the real status is at the end of the user ram.
+     *          Therefore, the status is kept outside of @ref userRamData, the absolute address 0060h reaches it,
+     *          see @ref isStatusAddress.
      */
     uint8_t& status();
+
+    static constexpr uint32_t RunStateShadowIndex = 0;      //!< Shadow byte of the run state, see @ref runState
+    static constexpr uint32_t DeviceControlShadowIndex = 1; //!< Shadow byte of the device control
+    static constexpr uint32_t PeiTypeShadowIndex = 2;       //!< Shadow byte of the PEI type
+    static constexpr uint32_t ShadowSize = 3;               //!< Shadow bytes that every mask needs behind the user RAM
+
+    /**
+     * @brief Run state of the application program
+     * @details 0 = halted, 1 = running, 2 = ready, 3 = terminated (KNX 3/5/1 4.24.2.3 Table 95). The spec stores
+     *          it in RAM without a memory address (KNX 3/5/1 4.24.3), so it is a shadow byte behind the user RAM.
+     *
+     * @return Reference to the run state byte
+     */
     uint8_t& runState();
 
     /**
@@ -58,16 +72,20 @@ public:
      *          - Bit 1: set if a telegram with our own physical address was received.
      *          - Bit 2: send a memory-response telegram automatically on memory-write.
      *
+     *          Only PID_DEVICE_CONTROL reaches it (KNX 3/5/1 4.2.14), it is a shadow byte behind the user RAM.
+     *
      * @return Pointer to the device control byte
      */
-    [[nodiscard]] virtual uint8_t& deviceControl() const = 0;
+    [[nodiscard]] uint8_t& deviceControl() const;
 
     /**
      * PEI type
      * @details This is the type of the physical external interface that is connected to the device.
+     *          Only PID_PEI_TYPE of the device object reaches it (KNX 3/5/1 4.2.16), it is a shadow byte behind the
+     *          user RAM.
      * @warning not implemented
      */
-    [[nodiscard]] virtual uint8_t& peiType() const = 0;
+    [[nodiscard]] uint8_t& peiType() const;
 
     void setUserRamStart(const uint32_t& newRamStart);
 
@@ -91,19 +109,12 @@ public:
 
 protected:
     [[nodiscard]] virtual uint32_t statusOffset() const = 0;
-    [[nodiscard]] virtual uint32_t runStateOffset() const = 0;
 
     /**
      * Some BCU 1 & 2 (e.g. out8-bcu1) override the real status @ 0x060 with comObjects in RAM,
      * so we place it outside the real RAM
      */
     uint8_t _status;
-
-    /**
-     * Some BCU 1 & 2 (e.g. out8-bcu1) override the real runState @ 0x061 with comObjects in RAM,
-     * so we place it outside the real RAM
-     */
-    uint8_t _runState;
 
     /**
      * @copydoc Memory::readBlock
