@@ -81,6 +81,30 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
     TEL_LOAD_COMPLETED((s) + 22, 4), TEL_LOAD_COMPLETED((s) + 23, 3), TEL_LOAD_COMPLETED((s) + 24, 2), \
     TEL_LOAD_COMPLETED((s) + 25, 1)
 
+// Load ap1 for the part "full" of the application with the PID_MCB_TABLE writes, uses 29 sequence numbers: the
+// steps of TEL_LOAD_AP1_FULL, the three writes of merge 2 follow the allocation of the object 4 (app_LoadProcedures).
+#define TEL_LOAD_AP1_FULL_MCB_N 29
+#define TEL_LOAD_AP1_FULL_MCB(s) \
+    TEL_UNLOAD((s) + 0, 5), TEL_UNLOAD((s) + 1, 4), TEL_UNLOAD((s) + 2, 3), TEL_UNLOAD((s) + 3, 2), \
+    TEL_UNLOAD((s) + 4, 1), \
+    TEL_START_LOADING((s) + 5, 4), TEL_ALLOC((s) + 6, 4, 0x00, 0x20, 0x01, 0xFF, 0x02), \
+    TEL_APP_MCB_WRITES((s) + 7), \
+    TEL_START_LOADING((s) + 10, 3), TEL_ALLOC((s) + 11, 3, 0x00, 0x10, 0x00, 0x00, 0x02), \
+    TEL_START_LOADING((s) + 12, 1), TEL_ALLOC((s) + 13, 1, 0x00, 0x08, 0x00, 0x00, 0x02), \
+    TEL_START_LOADING((s) + 14, 2), TEL_ALLOC((s) + 15, 2, 0x00, 0x08, 0x00, 0x00, 0x02), \
+    TEL_MEMORY_WRITE_8((s) + 16, 0x05, 0x00, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47), \
+    TEL_MEMORY_WRITE_8((s) + 17, 0x05, 0x08, 0x48, 0x49, 0x4A, 0x4B, 0x4C, 0x4D, 0x4E, 0x4F), \
+    TEL_MEMORY_WRITE_8((s) + 18, 0x05, 0x10, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57), \
+    TEL_MEMORY_WRITE_8((s) + 19, 0x05, 0x18, 0x58, 0x59, 0x5A, 0x5B, 0x5C, 0x5D, 0x5E, 0x5F), \
+    TEL_MEMORY_WRITE_8((s) + 20, 0x05, 0x20, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37), \
+    TEL_MEMORY_WRITE_8((s) + 21, 0x05, 0x28, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F), \
+    TEL_MEMORY_WRITE_8((s) + 22, 0x05, 0x38, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27), \
+    TEL_MEMORY_WRITE_8((s) + 23, 0x05, 0x30, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17), \
+    TEL_VALUE_WRITE_5((s) + 24, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01), \
+    TEL_VALUE_RESPONSE_5((s) + 24, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01), \
+    TEL_LOAD_COMPLETED((s) + 25, 4), TEL_LOAD_COMPLETED((s) + 26, 3), TEL_LOAD_COMPLETED((s) + 27, 2), \
+    TEL_LOAD_COMPLETED((s) + 28, 1)
+
 // State after Load ap1 for "full", uses 13 sequence numbers
 #define TEL_LOADED_AP1_FULL_N 13
 #define TEL_CHECK_LOADED_AP1_FULL(s) \
@@ -109,8 +133,10 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
 // element 1 only.
 #if SBLIB_MAX_APDU_LENGTH == 15
 #define TEL_APP_MCB_READ(s) TEL_VALUE_READ_AT(s, 4, 0x1B, 3, 0x01), TEL_VALUE_RESPONSE_NEG(s, 4, 0x1B, 0x01)
+#define TEL_APP_MCB_READ_LOADED(s) TEL_APP_MCB_READ(s)
 #else
 #define TEL_APP_MCB_READ(s) TEL_MCB_SIZE_CRC(s, 4, 0x00, 0x20, 0x83, 0x67)
+#define TEL_APP_MCB_READ_LOADED(s) TEL_MCB_SIZE_CRC(s, 4, 0x00, 0x20, 0xD4, 0x87)
 #endif
 // The compare steps expect the value read before (03_05_03 3.9.3.6: "InlineData = *: data read in step 02/03", the ETS
 // replaces the placeholder 00000000 of knx_master.xml). Page 81 of 03_05_03 requires for the partial download: after
@@ -169,17 +195,19 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
     TEL_CHECK_APPLICATION_RUNNING(1)
 
 // The ETS gives up at a failed allocation (03_05_03 3.9.3.6 page 81: it expects the load state Error after an
-// unsuccessful allocation). Ap1 of the application: after the allocation of the object 4 the three PID_MCB_TABLE writes
-// follow. They are rejected (see TEL_APP_MCB_WRITES) and the size of the object 4 stays, so the segment of the object
-// 3 is allocated behind the segment of 0x20 octets of the object 4 (load state Loading).
+// unsuccessful allocation). The complete ap1 of the application: after the allocation of the object 4 the three
+// PID_MCB_TABLE writes follow. They are rejected (see TEL_APP_MCB_WRITES) and the size of the object 4 stays, so the
+// segments of the objects 3, 1 and 2 are allocated behind it and all tables reach Loaded with their CRC. Merge 7
+// reads PID_MCB_TABLE of the objects 1 to 3 and the three elements of the object 4 (TEL_APP_MCB_READ).
 static Telegram loadAp1McbWritesTelegrams[] =
 {
     TEL_CONNECT,
-    TEL_UNLOAD(0, 5), TEL_UNLOAD(1, 4), TEL_UNLOAD(2, 3), TEL_UNLOAD(3, 2), TEL_UNLOAD(4, 1),
-    TEL_START_LOADING(5, 4), TEL_ALLOC(6, 4, 0x00, 0x20, 0x01, 0xFF, 0x02),
-    TEL_APP_MCB_WRITES(7),
-    TEL_START_LOADING(10, 3), TEL_ALLOC(11, 3, 0x00, 0x10, 0x00, 0x00, 0x02),
-    TEL_TABLE_REFERENCE(12, 3, 0x37, 0x20), TEL_MCB_SIZE(13, 4, 0x00, 0x20),
+    TEL_LOAD_AP1_FULL_MCB(0),
+    TEL_CHECK_LOADED_AP1_FULL(TEL_LOAD_AP1_FULL_MCB_N),
+    TEL_MCB_SIZE_CRC(TEL_LOAD_AP1_FULL_MCB_N + TEL_LOADED_AP1_FULL_N + 0, 1, 0x00, 0x08, 0x9A, 0x1D),
+    TEL_MCB_SIZE_CRC(TEL_LOAD_AP1_FULL_MCB_N + TEL_LOADED_AP1_FULL_N + 1, 2, 0x00, 0x08, 0x7C, 0xA4),
+    TEL_MCB_SIZE_CRC(TEL_LOAD_AP1_FULL_MCB_N + TEL_LOADED_AP1_FULL_N + 2, 3, 0x00, 0x10, 0xDB, 0x65),
+    TEL_APP_MCB_READ_LOADED(TEL_LOAD_AP1_FULL_MCB_N + TEL_LOADED_AP1_FULL_N + 3),
     {END, 0, 0, 0, nullptr, {0}}
 };
 
