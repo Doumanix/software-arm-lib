@@ -32,22 +32,8 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
     telegramPreparation(bcuUnderTest, tel, telCount);
 }
 
-// one element of 8 octets with start index start: request and the response with the element read back
-#define TEL_MCB_WRITE(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7) \
-    {TEL_RX, 20, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, PID_MCB, 0x10, start, \
-                              d0, d1, d2, d3, d4, d5, d6, d7}}, \
-    TEL_ACK_TX(seq)
-#define TEL_MCB_RESPONSE(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7) \
-    {TEL_TX, 20, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6D, TPCI_DATA(seq), 0xD6, obj, PID_MCB, 0x10, start, \
-                              d0, d1, d2, d3, d4, d5, d6, d7}}, \
-    TEL_ACK_RX(seq)
-#define TEL_MCB_WRITE_ECHO(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7) \
-    TEL_MCB_WRITE(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7), \
-    TEL_MCB_RESPONSE(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7)
 #define TEL_MCB_WRITE_REJECTED(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7) \
     TEL_MCB_WRITE(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7), TEL_VALUE_RESPONSE_NEG(seq, obj, PID_MCB, start)
-#define TEL_MCB_READ(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7) \
-    TEL_VALUE_READ_AT(seq, obj, PID_MCB, 1, start), TEL_MCB_RESPONSE(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7)
 // element 0 holds the current number of elements (03_03_07 3.4.4.1)
 #define TEL_MCB_ELEMENTS(seq, obj, count) \
     TEL_VALUE_READ_AT(seq, obj, PID_MCB, 1, 0x00), \
@@ -165,6 +151,19 @@ static Telegram elementCountTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
+// (current behaviour) A write of the element 1 in Loading with the size of a subsegment (0x0A of the segment 0x20)
+// changes the size of the allocated segment: the next table is allocated at 0x370A, inside the application program 1
+static Telegram subsegmentSizeTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_START_LOADING(0, 4), TEL_ALLOC(1, 4, 0x00, 0x20, 0x00, 0x00, 0x02),
+    TEL_TABLE_REFERENCE(2, 4, 0x37, 0x00),
+    TEL_MCB_WRITE_ECHO(3, 4, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x32, 0x00, 0x00),
+    TEL_START_LOADING(4, 3), TEL_ALLOC(5, 3, 0x00, 0x10, 0x00, 0x00, 0x02),
+    TEL_TABLE_REFERENCE(6, 3, 0x37, 0x0A),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 #define MCB_TEST_CASE(NAME, TITLE, TELEGRAMS) \
     static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, NULL, tc_setup, NULL, NULL, NULL, TELEGRAMS}
 MCB_TEST_CASE(testCaseSingleElement, "SYSTEM B PID_MCB_TABLE single elements of the application program 1",
@@ -173,6 +172,8 @@ MCB_TEST_CASE(testCaseOneElement, "SYSTEM B PID_MCB_TABLE objects with one eleme
 MCB_TEST_CASE(testCaseOutsideLoading, "SYSTEM B PID_MCB_TABLE write outside of Loading", outsideLoadingTelegrams);
 MCB_TEST_CASE(testCaseLength, "SYSTEM B PID_MCB_TABLE write with a wrong length", lengthTelegrams);
 MCB_TEST_CASE(testCaseElementCount, "SYSTEM B PID_MCB_TABLE number of elements", elementCountTelegrams);
+MCB_TEST_CASE(testCaseSubsegmentSize, "SYSTEM B PID_MCB_TABLE element 1 with a subsegment size",
+              subsegmentSizeTelegrams);
 
 TEST_CASE("SYSTEM B PID_MCB_TABLE", "[protocol][mcb-table]")
 {
@@ -181,4 +182,5 @@ TEST_CASE("SYSTEM B PID_MCB_TABLE", "[protocol][mcb-table]")
     executeTest(BCU_07B0, &testCaseOutsideLoading);
     executeTest(BCU_07B0, &testCaseLength);
     executeTest(BCU_07B0, &testCaseElementCount);
+    executeTest(BCU_07B0, &testCaseSubsegmentSize);
 }

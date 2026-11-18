@@ -357,6 +357,42 @@ static Telegram invalidChannelTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
+// the elements 2 and 3 of the MCB of the application program 1 that masterResetMcbTelegrams writes
+static const uint8_t mcbElement2[8] = {0x00, 0x00, 0x04, 0xDB, 0x00, 0x32, 0x11, 0x22};
+static const uint8_t mcbElement3[8] = {0x00, 0x00, 0x01, 0x24, 0x01, 0x32, 0x33, 0x44};
+
+// step function to check the MCB of the application program 1 after the Factory Reset
+static void checkMcbAfterReset([[maybe_unused]] void* state, [[maybe_unused]] unsigned int var)
+{
+    auto* eeprom = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom);
+    CHECK(resetCallback.resetCount == 1);
+    CHECK(eeprom->mcbSize(3, 1) == 0);
+    CHECK(eeprom->mcbCrc(3, 1) == 0);
+
+    // (current behaviour) only the element 1 is cleared, the elements 2 and 3 keep the written octets
+    uint8_t element[8] = {};
+    REQUIRE(eeprom->read(UserEepromSYSTEMB::mcbElementAddress(3, 2), element, sizeof(element)));
+    CHECK(memcmp(element, mcbElement2, sizeof(element)) == 0);
+    REQUIRE(eeprom->read(UserEepromSYSTEMB::mcbElementAddress(3, 3), element, sizeof(element)));
+    CHECK(memcmp(element, mcbElement3, sizeof(element)) == 0);
+}
+#define TEL_CHECK_MCB_AFTER_RESET {LOOP, 0, 0, 0, checkMcbAfterReset, {0}}
+
+// Factory Reset without IA after the ETS wrote the elements 2 and 3 of the MCB of the application program 1
+static Telegram masterResetMcbTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_START_LOADING(0, 4), TEL_ALLOC(1, 4, 0x00, 0x20, 0x00, 0x00, 0x02),
+    TEL_MCB_WRITE_ECHO(2, 4, 0x02, 0x00, 0x00, 0x04, 0xDB, 0x00, 0x32, 0x11, 0x22),
+    TEL_MCB_WRITE_ECHO(3, 4, 0x03, 0x00, 0x00, 0x01, 0x24, 0x01, 0x32, 0x33, 0x44),
+    TEL_MASTER_RESET(4, 0x07, 0x00), TEL_MASTER_RESET_RESPONSE(4, 0x00, 0x00, 0x01),
+    TEL_CHECK_RESTART(RestartType::Master),
+    TEL_DEVICE_DISCONNECT,
+    TEL_RESTART_TIMEOUT,
+    TEL_CHECK_MCB_AFTER_RESET,
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 // A_Key_Write: the response holds the level of the request for the 4 access levels, FFh for a level beyond them. A key
 // is not stored, A_Authorize_Request still gets the level 0 for any key.
 #define TEL_KEY_WRITE(seq, level, k0, k1, k2, k3) \
@@ -402,6 +438,8 @@ MASTER_RESET_TEST_CASE(testCaseUnsupportedEraseCodes, "SYSTEM B Master Reset uns
                        unsupportedEraseCodesTelegrams);
 MASTER_RESET_TEST_CASE(testCaseInvalidChannel, "SYSTEM B Master Reset invalid Channel Number",
                        invalidChannelTelegrams);
+MASTER_RESET_TEST_CASE(testCaseMcb, "SYSTEM B Master Reset 07h MCB of the application program 1",
+                       masterResetMcbTelegrams);
 MASTER_RESET_TEST_CASE(testCaseKeyWrite, "SYSTEM B A_Key_Write", keyWriteTelegrams);
 
 TEST_CASE("SYSTEM B Master Reset", "[protocol][master-reset]")
@@ -411,6 +449,7 @@ TEST_CASE("SYSTEM B Master Reset", "[protocol][master-reset]")
     executeTest(BCU_07B0, &testCaseFactoryReset);
     executeTest(BCU_07B0, &testCaseUnsupportedEraseCodes);
     executeTest(BCU_07B0, &testCaseInvalidChannel);
+    executeTest(BCU_07B0, &testCaseMcb);
 }
 
 TEST_CASE("SYSTEM B A_Key_Write", "[protocol][key-write]")
