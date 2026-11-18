@@ -6,4 +6,6 @@ list(APPEND SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_mask0705_properties.cpp
         src/knx/test_mask0705_persistence.cpp
         src/knx/test_mask0705_master_reset.cpp
+        src/knx/test_mask0705_send.cpp
+        src/knx/test_mask0705_receive.cpp
 )
