@@ -167,7 +167,7 @@ void BcuDefault::loop()
 
 void BcuDefault::end()
 {
-    flushUserMemory(UsrCallbackType::bcu_end);
+    flushUserMemoryBeforeStop(UsrCallbackType::bcu_end);
     BcuBase::end();
 }
 
@@ -681,8 +681,16 @@ RestartPDUErrorcode BcuDefault::masterResetErase(const uint8_t eraseCode)
 
 void BcuDefault::softSystemReset()
 {
-    flushUserMemory(UsrCallbackType::reset);
+    flushUserMemoryBeforeStop(UsrCallbackType::reset);
     BcuBase::softSystemReset();
+}
+
+void BcuDefault::flushUserMemoryBeforeStop(const UsrCallbackType reason) const
+{
+    if (!flushUserMemory(reason) && !flushUserMemory(reason))
+    {
+        fatalError(); // the user EEPROM can't be written, stop instead of losing the changes
+    }
 }
 
 bool BcuDefault::flushUserMemory(const UsrCallbackType reason) const

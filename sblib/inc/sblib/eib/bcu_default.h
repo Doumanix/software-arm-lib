@@ -257,6 +257,14 @@ protected:
      */
     bool flushUserMemory(UsrCallbackType reason) const;
 
+    /**
+     * Flushes the user memory before the device stops (@ref end, @ref softSystemReset), where no @ref loop follows:
+     * tries a second time if writing fails, then calls @ref fatalError() instead of losing the changes silently.
+     *
+     * @param reason    The reason, why the memory is flushed
+     */
+    void flushUserMemoryBeforeStop(UsrCallbackType reason) const;
+
     uint8_t masterResetChannel = 0; //!< Channel Number of the A_Restart that calls masterResetErase()
 
     MemMapper* memMapper;

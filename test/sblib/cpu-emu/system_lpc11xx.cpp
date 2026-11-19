@@ -80,10 +80,15 @@ void IAP_Init_Flash(unsigned char value)
 unsigned int iap_program_log[IAP_PROGRAM_LOG_SIZE];
 unsigned int iap_program_log_count = 0;
 unsigned int iap_fail_countdown = 0;
+bool iap_fail_all = false;
 
 // Counts down iap_fail_countdown, true if this erase or RAM to flash call fails
 static bool iapFails()
 {
+    if (iap_fail_all)
+    {
+        return true;
+    }
     if (iap_fail_countdown == 0)
     {
         return false;
