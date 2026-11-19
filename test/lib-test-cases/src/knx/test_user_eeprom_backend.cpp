@@ -14,6 +14,7 @@
 #include <iap_emu.h>
 #include <sblib/eib/bcu1.h>
 #include <sblib/eib/mask0701.h>
+#include <sblib/eib/userEepromSYSTEMB.h>
 #include <sblib/eib/userEepromBackend.h>
 #include <sblib/timer.h>
 #include <cstring>
@@ -170,4 +171,14 @@ TEST_CASE("BCU2::loop() gives the backend of the user EEPROM a step", "[userEepr
     bcu.loop();
     bcu.loop();
     CHECK(backend->loops == loops + 2);
+}
+
+TEST_CASE("System B keeps the RAM mirror of the user EEPROM", "[userEeprom][backend]")
+{
+    IAP_Init_Flash(0xff);
+    UserEepromSYSTEMB eeprom;
+    CHECK(eeprom.backend() == nullptr);
+    REQUIRE(eeprom.userEepromData != nullptr);
+    REQUIRE(eeprom.setUInt8(eeprom.startAddr() + 0x10, 0x5a));
+    CHECK(eeprom.userEepromData[0x10] == 0x5a); // the pointer interface of System B works
 }

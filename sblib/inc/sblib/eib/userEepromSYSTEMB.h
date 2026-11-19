@@ -2,6 +2,7 @@
 #define SBLIB_KNX_USEREEPROM_SYSTEMB_H_
 
 #include <sblib/eib/userEepromMASK0701.h>
+#include <sblib/utils.h>
 #include <algorithm>
 #include <cstdint>
 
@@ -428,9 +429,19 @@ public:
     }
 
 protected:
+    /**
+     * @warning System B hands out pointers into the user EEPROM (tables, property values), so it needs the RAM
+     *          mirror and takes no @ref UserEepromBackend; @ref fatalError() otherwise.
+     */
     UserEepromSYSTEMB(const uint32_t start, const uint32_t size, const uint32_t flashSize)
        :
-        UserEepromMASK0701(start, size, flashSize, 0) {} // keeps the BCU2 location of the fields (shift 0)
+        UserEepromMASK0701(start, size, flashSize, 0) // keeps the BCU2 location of the fields (shift 0)
+    {
+        if ((backend() != nullptr) || (userEepromData == nullptr))
+        {
+            fatalError(); // System B only with the RAM mirror
+        }
+    }
 
 private:
     friend class PropertiesSYSTEMB;
