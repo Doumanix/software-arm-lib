@@ -1,6 +1,8 @@
 /*
  * Characterization tests of receiving group telegrams with a MASK0705 configuration
  *
+ * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
+ *
  * Holds the current behavior of ComObjects::processGroupTelegram() with the tables of a MASK0705 download: which
  * objects a group write or group response updates (size, communication, write and update enable), unknown group
  * addresses, the end of the address table and the scan of the association table. The tests document the current

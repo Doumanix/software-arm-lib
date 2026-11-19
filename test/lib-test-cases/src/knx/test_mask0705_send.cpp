@@ -1,6 +1,8 @@
 /*
  * Characterization tests of sending group telegrams with a MASK0705 configuration
  *
+ * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
+ *
  * Holds the current behavior of ComObjects::sendNextGroupTelegram() with the tables of a MASK0705 download: the
  * destination of a group write and group read, the transmission flags, other objects of the same group address, the
  * objects that are not sent and the scan order of pending objects. The tests document the current behavior, even where

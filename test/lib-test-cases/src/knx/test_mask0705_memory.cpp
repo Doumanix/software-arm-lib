@@ -1,6 +1,8 @@
 /*
  * Characterization tests of BcuDefault::processApciMemoryOperation() on a MASK0705
  *
+ * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
+ *
  * Holds the current behavior of A_Memory_Write/A_Memory_Read on a MASK0705: the user EEPROM at 0x3F00-0x4AFF, user RAM,
  * MemMapper, length 0/1/n, range boundaries, auto response and the load state address. The tests document the current
  * behavior, even where it looks wrong. MASK0705 adds nothing to the MASK0701 memory layout.
