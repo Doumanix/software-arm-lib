@@ -177,6 +177,11 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
         )
     endif()
 
+    # fatalError() throws instead of looping forever, a test case can expect it
+    target_sources(${TARGET_X64} PRIVATE src/fatal_error_throws.cpp)
+    target_compile_definitions(${TARGET_X64} PRIVATE SBLIB_TEST_FATAL_ERROR_THROWS)
+    target_link_options(${TARGET_X64} PRIVATE -Wl,--wrap=_Z10fatalErrorv)
+
     # Preset x64_nomirror: operator[] and userMemoryPtr() on the user EEPROM fail the test case.
     # Only the suites of the pointer free path run: MASK0701 and BCU2 tables, properties, memory services and reception.
     # Not selected: BCU1 and System B (they keep the mirror) and test cases which check their result through a pointer.

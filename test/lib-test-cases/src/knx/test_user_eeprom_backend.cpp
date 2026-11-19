@@ -182,3 +182,22 @@ TEST_CASE("System B keeps the RAM mirror of the user EEPROM", "[userEeprom][back
     REQUIRE(eeprom.setUInt8(eeprom.startAddr() + 0x10, 0x5a));
     CHECK(eeprom.userEepromData[0x10] == 0x5a); // the pointer interface of System B works
 }
+
+#ifdef SBLIB_TEST_FATAL_ERROR_THROWS
+TEST_CASE("Property values have no pointer into a user EEPROM without the RAM mirror", "[userEeprom][backend]")
+{
+    IAP_Init_Flash(0xff);
+    MASK0701 bcu(new ProbeBackend(UserEepromMASK0701::SIZE));
+    constexpr auto TEST_PROPERTY = static_cast<PropertyID>(0xF0); // not in the property tables
+    const PropertyDef eepromValue = {TEST_PROPERTY, PDT_GENERIC_02 | PC_POINTER, PPT_USER_EEPROM + 0x10};
+    const PropertyDef eepromField = {TEST_PROPERTY, PDT_GENERIC_02 | PC_POINTER, PPT_USER_EEPROM_FIELD + 0x370};
+    const PropertyDef constantValue = {TEST_PROPERTY, PDT_GENERIC_02, 0x1234};
+
+    CHECK_THROWS(eepromValue.valuePointer(&bcu));
+    CHECK_THROWS(eepromField.valuePointer(&bcu));
+    CHECK_NOTHROW(constantValue.valuePointer(&bcu));
+
+    MASK0701 mirrorBcu;
+    CHECK(eepromValue.valuePointer(&mirrorBcu) == mirrorBcu.userEeprom->userEepromData + 0x10);
+}
+#endif
