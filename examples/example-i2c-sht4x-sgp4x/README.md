@@ -53,7 +53,8 @@ SBI2C cycle n=1 ms=1532 sht=ok t=22.87 rh=41.06 sgp=success comp=1 voc_raw=30412
 The values above are examples. `result` is `ok`/`fail` for the SHT4x driver, the name of the `SGP4xResult` for the
 SGP4x driver and the name of the `I2cMasterResult` in the fault cases. `t` in degC and `rh` in %RH with two decimals,
 `comp=1` if the SGP4x measurement uses them for its compensation. `type` is `SGP40` for the feature set version 0x40
-(`SGP4x.h`), otherwise `unknown`. The fault cases run once after the start:
+(`SGP4x.h`), otherwise `unknown`. The fault cases run once after the start; `pass=1` only if `result` is `expect`
+and the other calls of the case (`write`, `read`, `drain`) returned `Ok`, so without a SHT4x both SHT4x cases give `pass=0`:
 
 - `address_nak`: read from 0x30, an address without a slave on both boards
 - `address_nak_after_read`: read of the SHT4x serial number, then at once a read from 0x30

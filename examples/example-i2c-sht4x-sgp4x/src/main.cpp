@@ -371,14 +371,19 @@ namespace
         sgpSerial.print();
     }
 
-    void printFault(Line& line, I2cMasterResult result, I2cMasterResult expected)
+    /**
+     * Print the result of a fault case. pass=1 only if the result is the expected one and the precondition of the
+     * case was met (e.g. the calls to the SHT4x before or after the NAK returned Ok), so that a missing sensor does
+     * not pass.
+     */
+    void printFault(Line& line, I2cMasterResult result, I2cMasterResult expected, bool preconditionOk)
     {
         line.key("result");
         line.add(resultName(result));
         line.key("expect");
         line.add(resultName(expected));
         line.key("pass");
-        line.addUnsigned(result == expected);
+        line.addUnsigned((result == expected) && preconditionOk);
         line.print();
     }
 
@@ -395,7 +400,7 @@ namespace
         freeAddress.add("address_nak");
         freeAddress.key("addr");
         freeAddress.addHex(FreeAddress, 2);
-        printFault(freeAddress, i2cMaster.read(FreeAddress, data, 1), I2cMasterResult::AddressNak);
+        printFault(freeAddress, i2cMaster.read(FreeAddress, data, 1), I2cMasterResult::AddressNak, true);
 
         // 2. Address NAK directly after a successful read (QC 381: the RP2350 read returns before its STOP).
         //    Successful read: serial number of the SHT4x, then at once a read from the free address.
@@ -410,7 +415,8 @@ namespace
         nakAfterRead.add(resultName(serialWrite));
         nakAfterRead.key("read");
         nakAfterRead.add(resultName(serialRead));
-        printFault(nakAfterRead, afterRead, I2cMasterResult::AddressNak);
+        printFault(nakAfterRead, afterRead, I2cMasterResult::AddressNak,
+                   (serialWrite == I2cMasterResult::Ok) && (serialRead == I2cMasterResult::Ok));
 
         // 3. Address NAK of a busy slave: the SHT4x does not acknowledge a read header while it measures (section
         //    4.1 of the data sheet). Read at once after the measurement command, then fetch the result.
@@ -425,7 +431,8 @@ namespace
         busy.add(resultName(measureWrite));
         busy.key("drain");
         busy.add(resultName(drainRead));
-        printFault(busy, busyRead, I2cMasterResult::AddressNak);
+        printFault(busy, busyRead, I2cMasterResult::AddressNak,
+                   (measureWrite == I2cMasterResult::Ok) && (drainRead == I2cMasterResult::Ok));
 
         // 4. Data NAK on the last byte of writeRead(): neither the SHT4x nor the SGP4x data sheet names a written
         //    byte that the sensor does not acknowledge, so the case cannot be caused with these sensors.
