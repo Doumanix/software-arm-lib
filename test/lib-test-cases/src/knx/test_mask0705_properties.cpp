@@ -14,11 +14,13 @@
  */
 
 #include "mask0705_fixture.h"
+#include "mask07xx_test_helpers.h"
 
 #include <sblib/eib/apci.h>
 
 using F = Mask0705Fixture;
 using Data = std::vector<uint8_t>;
+using namespace mask07xx;
 
 namespace
 {
@@ -43,14 +45,6 @@ const std::vector<PropertyCase> propertyCases = {
     {OT_ASSOC_TABLE, PID_MCB_TABLE, F::FIELDS_BASE + 0x3AC, {1, 2, 3, 4, 5, 6, 7, 8}, {1, 2, 3, 4, 5, 6, 7, 8}},
     {OT_APPLICATION, PID_MCB_TABLE, F::FIELDS_BASE + 0x3B4, {1, 2, 3, 4, 5, 6, 7, 8}, {1, 2, 3, 4, 5, 6, 7, 8}},
 };
-
-/** Payload of a DMP_LoadStateMachineWrite_RCo_IO */
-Data loadControlIo(const uint8_t control)
-{
-    Data data(DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_LENGTH, 0);
-    data[0] = control;
-    return data;
-}
 }
 
 TEST_CASE("MASK0705 properties and memory access the same bytes", "[poc][properties][mask0705]")
