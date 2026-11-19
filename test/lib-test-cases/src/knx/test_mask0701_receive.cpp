@@ -1,6 +1,8 @@
 /*
  * Characterization tests of ComObjectsBCU1::processGroupTelegram() on a MASK0701
  *
+ * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
+ *
  * These tests document the current behavior, even where it looks wrong.
  *
  * This program is free software; you can redistribute it and/or modify
@@ -9,6 +11,7 @@
  */
 
 #include "mask0701_fixture.h"
+#include "mask07xx_test_helpers.h"
 
 #include <sblib/eib/apci.h>
 #include <sblib/eib/knx_lpdu.h>
@@ -17,56 +20,7 @@
 
 using F = Mask0701Fixture;
 using Data = std::vector<uint8_t>;
-
-namespace
-{
-/**
- * A group telegram with two data bytes, as the bus layer hands it to the com objects.
- * @p shortValue is the 6 bit value in the APCI byte, used by objects of up to 6 bits.
- */
-Data groupTelegram(const uint16_t groupAddress, const uint16_t apci, const uint8_t data0, const uint8_t data1,
-                   const uint8_t shortValue)
-{
-    return {0xBC, 0x11, 0x01, static_cast<uint8_t>(HIGH_BYTE(groupAddress)), static_cast<uint8_t>(lowByte(groupAddress)), 0xE3,
-            static_cast<uint8_t>(apci >> 8), static_cast<uint8_t>((apci & 0xC0) | (shortValue & 0x3F)), data0, data1};
-}
-
-/** Address of the config byte of a com object in the fixture's com object table */
-uint32_t configAddress(const int objno)
-{
-    return F::COM_TABLE + 3 + objno * 4 + 2;
-}
-
-uint8_t flags(const F& f, const int objno)
-{
-    const uint8_t both = f.bcu->comObjects->objectFlagsTable()[objno >> 1];
-    return (objno & 1) ? (both >> 4) : (both & 0x0F);
-}
-
-/** Values and flags of all four com objects */
-std::vector<unsigned int> state(const F& f)
-{
-    std::vector<unsigned int> result;
-    for (int objno = 0; objno < 4; objno++)
-    {
-        result.push_back(f.bcu->comObjects->objectRead(objno));
-        result.push_back(flags(f, objno));
-    }
-    return result;
-}
-
-/**
- * Hands a group telegram to the com objects like BcuDefault does; @p apci without data bits.
- * @p apduLength 1 sends a value of up to 6 bits, 2 one data byte, 3 both data bytes.
- */
-void receive(const F& f, const uint16_t groupAddress, const uint16_t apci, const uint8_t shortValue = 0,
-             const uint8_t apduLength = 3)
-{
-    Data telegram = groupTelegram(groupAddress, apci, 0x12, 0x34, shortValue);
-    telegram[5] = static_cast<uint8_t>(0xE0 | apduLength);
-    f.bcu->comObjects->processGroupTelegram(groupAddress, apci, telegram.data());
-}
-}
+using namespace mask07xx;
 
 TEST_CASE("MASK0701 receiving of group telegrams", "[poc][comobjects]")
 {

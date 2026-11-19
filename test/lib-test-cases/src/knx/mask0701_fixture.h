@@ -1,6 +1,8 @@
 /*
  * Test fixture for characterization tests of the MASK0701 memory paths
  *
+ * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
+ *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.
@@ -73,8 +75,10 @@ public:
      *
      * @param ranges MemMapper ranges, default is the range the MultiSensorAktor uses.
      *               An empty list means no MemMapper at all.
+     * @param mask0705 true boots a MASK0705 instead of a MASK0701, see mask0705_fixture.h
      */
-    explicit Mask0701Fixture(std::vector<Range> ranges = {{MAPPER_START, MAPPER_END - MAPPER_START + 1}});
+    explicit Mask0701Fixture(std::vector<Range> ranges = {{MAPPER_START, MAPPER_END - MAPPER_START + 1}},
+                             bool mask0705 = false);
     ~Mask0701Fixture();
 
     Mask0701Fixture(const Mask0701Fixture&) = delete;
@@ -123,6 +127,7 @@ private:
     void shutdown();
 
     std::vector<Range> mapperRanges;
+    bool bootMask0705;
 };
 
 #endif /* TEST_SBLIB_KNX_MASK0701_FIXTURE_H_ */

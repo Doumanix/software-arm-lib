@@ -80,6 +80,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_mask0701_layout.cpp
         src/knx/test_bus_receive_no_pointer.cpp
 )
+include(${CMAKE_CURRENT_LIST_DIR}/src/knx/mask0705_tests.cmake)
 # Group objects with values above 14 octets need L_Data_Extended frames (preset x64_lf254)
 if(SBLIB_MAX_APDU_LENGTH GREATER 15)
     list(APPEND SBLIB_LIB_TEST_CASES_SRC src/test_com_objects_lf.cpp src/test_prot_framework_lf.cpp)

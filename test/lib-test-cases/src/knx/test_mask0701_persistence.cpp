@@ -1,6 +1,8 @@
 /*
  * Characterization tests of the load state machine and the persistence of a MASK0701
  *
+ * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
+ *
  * These tests document the current behavior, even where it looks wrong.
  *
  * This program is free software; you can redistribute it and/or modify
@@ -9,6 +11,7 @@
  */
 
 #include "mask0701_fixture.h"
+#include "mask07xx_test_helpers.h"
 
 #include <sblib/eib/knx_lpdu.h>
 #include <sblib/timer.h>
@@ -18,22 +21,7 @@
 
 using F = Mask0701Fixture;
 using Data = std::vector<uint8_t>;
-
-namespace
-{
-/** Payload of a DMP_LoadStateMachineWrite_RCo_IO */
-Data loadControlIo(const uint8_t control)
-{
-    Data data(DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_LENGTH, 0);
-    data[0] = control;
-    return data;
-}
-
-void flush(const F& f)
-{
-    REQUIRE(f.bcu->flushUserMemory(UsrCallbackType::flash));
-}
-}
+using namespace mask07xx;
 
 TEST_CASE("MASK0701 load state machine", "[poc][loadstate]")
 {

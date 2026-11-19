@@ -1,6 +1,8 @@
 /*
  * Characterization tests of A_Restart with master reset on a MASK0701
  *
+ * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
+ *
  * These tests document the current behavior, even where it looks wrong.
  *
  * This program is free software; you can redistribute it and/or modify
@@ -9,34 +11,14 @@
  */
 
 #include "mask0701_fixture.h"
+#include "mask07xx_test_helpers.h"
 
 #include <sblib/eib/apci.h>
 #include <sblib/internal/bootloader_commands.h>
 
 using F = Mask0701Fixture;
 using Data = std::vector<uint8_t>;
-
-namespace
-{
-struct ResetResponse
-{
-    uint8_t errorCode;
-    uint8_t seconds;
-};
-
-ResetResponse masterReset(const F& f, const uint8_t eraseCode, const uint8_t channel)
-{
-    uint8_t telegram[16] = {};
-    uint8_t sendBuffer[16] = {};
-    initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD); // a control byte of 0 is an extended frame
-    initLpdu(sendBuffer, PRIORITY_LOW, false, FRAME_STANDARD);
-    telegram[8] = eraseCode;
-    telegram[9] = channel;
-    REQUIRE(f.bcu->processApci(APCI_MASTER_RESET_PDU, telegram, 10, sendBuffer));
-    REQUIRE(sendBuffer[9] == 0);
-    return {sendBuffer[8], sendBuffer[10]};
-}
-}
+using namespace mask07xx;
 
 TEST_CASE("MASK0701 master reset", "[poc][masterreset]")
 {

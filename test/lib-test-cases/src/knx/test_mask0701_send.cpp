@@ -1,6 +1,8 @@
 /*
  * Characterization tests of ComObjects::sendNextGroupTelegram() on a MASK0701
  *
+ * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
+ *
  * These tests document the current behavior, even where it looks wrong.
  *
  * This program is free software; you can redistribute it and/or modify
@@ -9,6 +11,7 @@
  */
 
 #include "mask0701_fixture.h"
+#include "mask07xx_test_helpers.h"
 
 #include <sblib/eib/apci.h>
 #include <sblib/eib/knx_lpdu.h>
@@ -16,75 +19,7 @@
 
 using F = Mask0701Fixture;
 using Data = std::vector<uint8_t>;
-
-namespace
-{
-/** Leaves the INIT state of the bus, so telegrams can be sent */
-void startBus(const F& f)
-{
-    _LPC_TMR16B1.IR = 4;
-    f.bcu->bus->timerInterruptHandler();
-    _LPC_TMR16B1.IR = 4;
-    f.bcu->bus->timerInterruptHandler();
-}
-
-/** The telegram the bus is sending, empty if none */
-Data sending(const F& f)
-{
-    const uint8_t* telegram = f.bcu->bus->sendCurTelegram;
-    if (telegram == nullptr)
-    {
-        return {};
-    }
-    return Data(telegram, telegram + telegramSize(telegram));
-}
-
-/** Finishes sending like the bus interrupt does, including the acknowledge of the receiver */
-void finishSending(const F& f)
-{
-    Bus* bus = f.bcu->bus;
-    LPC_TMR16B1->IR = 0x00; // kein Capture-Ereignis: der nächste Interrupt ist ein Zeitablauf
-    if (bus->state == Bus::WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE)
-    {
-        bus->timerInterruptHandler();
-    }
-    if (bus->state == Bus::SEND_START_BIT)
-    {
-        _LPC_TMR16B1.TC += 10;
-        bus->state = Bus::SEND_END_OF_TX;
-        bus->timerInterruptHandler();
-        if (bus->state == Bus::SEND_WAIT_FOR_RX_ACK_WINDOW)
-        {
-            bus->telegram[0] = bus->currentByte = SB_BUS_ACK;
-            bus->telegramLen = 1;
-            bus->state = Bus::RECV_WAIT_FOR_STARTBIT_OR_TELEND;
-            bus->nextByteIndex = 1;
-            bus->parity = 1;
-            _LPC_TMR16B1.IR = 0;
-            bus->timerInterruptHandler();
-            bus->telegramLen = 0;
-            LPC_TMR16B1->IR = 0x00;
-        }
-    }
-    REQUIRE(bus->sendCurTelegram == nullptr);
-}
-
-uint16_t destination(const Data& telegram)
-{
-    return makeWord(telegram[3], telegram[4]);
-}
-
-uint16_t apci(const Data& telegram)
-{
-    return makeWord(telegram[6] & 0x03, telegram[7] & 0xC0);
-}
-
-uint8_t flags(const F& f, const int objno)
-{
-    const uint8_t both = f.bcu->comObjects->objectFlagsTable()[objno >> 1];
-    return (objno & 1) ? (both >> 4) : (both & 0x0F);
-}
-}
+using namespace mask07xx;
 
 TEST_CASE("MASK0701 sending of group telegrams", "[poc][comobjects]")
 {
