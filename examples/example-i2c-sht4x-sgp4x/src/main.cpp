@@ -91,7 +91,7 @@ namespace
     constexpr uint8_t Sht4xAddress = 0x44;     ///< SHT41-AD1B, table 11
     constexpr uint8_t Sht4xMeasureHigh = 0xFD; ///< Measure T and RH with high precision, table 8
     constexpr uint8_t Sht4xReadSerial = 0x89;  ///< Read the serial number, table 8
-    constexpr uint32_t Sht4xMeasureMs = 10;    ///< Longer than a high precision measurement (6.9 ms, table 5)
+    constexpr uint32_t Sht4xMeasureMs = 10;    ///< Longer than a high precision measurement (max. 8.3 ms, table 5)
 
     /**
      * Address without a slave for the fault cases. Not 0x50: the IO module (io-16x-fused-fm.sch) has the place U3
@@ -283,7 +283,7 @@ namespace
      * Source: comment of Sgp4xCommand::featureSet in sblib/inc/sblib/i2c/SGP4x.h, the low byte is the feature set
      * version, 0x40 is a SGP40 (0x0240 read from a SGP40). The SGP40 data sheet (version 1.2, February 2022) does not
      * document the command, and there is no source for the value of a SGP41, so every other value is "unknown";
-     * the HIL records the value of the SGP41.
+     * the output shows the value of a SGP41.
      */
     const char* sgp4xType(uint16_t featureSet)
     {
@@ -311,64 +311,76 @@ namespace
     /**
      * Detection: serial numbers of both sensors and the feature set of the SGP4x. The SGP4x driver uses the SGP41
      * commands (conditioning 0x2612 in init(), measureRaw 0x2619); each command prints its SGP4xResult, so that the
-     * HIL shows how a SGP40 answers them.
+     * output shows how a SGP40 answers them. Each line in its own block, so that only one Line is on the stack.
      */
     void detectSensors()
     {
-        Line shtInit("sht4x_init");
-        shtInit.key("result");
-        shtInit.add(resultName(sht4x.init()));
-        shtInit.print();
-
-        const uint32_t shtSerial = sht4x.getSerialnumber();
-        Line shtSerialLine("sht4x_serial");
-        shtSerialLine.key("result");
-        shtSerialLine.add(resultName(shtSerial != 0));
-        shtSerialLine.key("serial");
-        shtSerialLine.addHex(shtSerial, 8);
-        shtSerialLine.print();
-
-        Line sgpInit("sgp4x_init");
-        sgpInit.key("result");
-        sgpInit.add(resultName(sgp4x.init(CycleMs)));
-        sgpInit.print();
-
-        const SGP4xResult featureResult = sgp4x.readFeatureSet();
-        Line feature("sgp4x_feature_set");
-        feature.key("result");
-        feature.add(resultName(featureResult));
-        feature.key("value");
-        feature.addHex(sgp4x.getFeatureSet(), 4);
-        feature.key("type");
-        if (featureResult == SGP4xResult::success)
         {
-            feature.add(sgp4xType(sgp4x.getFeatureSet()));
+            Line shtInit("sht4x_init");
+            shtInit.key("result");
+            shtInit.add(resultName(sht4x.init()));
+            shtInit.print();
         }
-        else
-        {
-            feature.add("unknown");
-        }
-        feature.print();
 
-        Line selfTest("sgp4x_self_test");
-        selfTest.key("result");
-        selfTest.add(resultName(sgp4x.executeSelfTest()));
-        selfTest.print();
-
-        uint8_t serialNumber[SGP4xClass::maxSerialNumberLength] = {};
-        const SGP4xResult serialResult = sgp4x.getSerialnumber(serialNumber, sizeof(serialNumber));
-        Line sgpSerial("sgp4x_serial");
-        sgpSerial.key("result");
-        sgpSerial.add(resultName(serialResult));
-        sgpSerial.key("serial");
-        sgpSerial.add("0x");
-        for (const uint8_t byte : serialNumber)
         {
-            static constexpr char HexDigits[] = "0123456789ABCDEF";
-            const char text[3] = {HexDigits[byte >> 4], HexDigits[byte & 0xF], 0};
-            sgpSerial.add(text);
+            const uint32_t shtSerial = sht4x.getSerialnumber();
+            Line shtSerialLine("sht4x_serial");
+            shtSerialLine.key("result");
+            shtSerialLine.add(resultName(shtSerial != 0));
+            shtSerialLine.key("serial");
+            shtSerialLine.addHex(shtSerial, 8);
+            shtSerialLine.print();
         }
-        sgpSerial.print();
+
+        {
+            Line sgpInit("sgp4x_init");
+            sgpInit.key("result");
+            sgpInit.add(resultName(sgp4x.init(CycleMs)));
+            sgpInit.print();
+        }
+
+        {
+            const SGP4xResult featureResult = sgp4x.readFeatureSet();
+            Line feature("sgp4x_feature_set");
+            feature.key("result");
+            feature.add(resultName(featureResult));
+            feature.key("value");
+            feature.addHex(sgp4x.getFeatureSet(), 4);
+            feature.key("type");
+            if (featureResult == SGP4xResult::success)
+            {
+                feature.add(sgp4xType(sgp4x.getFeatureSet()));
+            }
+            else
+            {
+                feature.add("unknown");
+            }
+            feature.print();
+        }
+
+        {
+            Line selfTest("sgp4x_self_test");
+            selfTest.key("result");
+            selfTest.add(resultName(sgp4x.executeSelfTest()));
+            selfTest.print();
+        }
+
+        {
+            uint8_t serialNumber[SGP4xClass::maxSerialNumberLength] = {};
+            const SGP4xResult serialResult = sgp4x.getSerialnumber(serialNumber, sizeof(serialNumber));
+            Line sgpSerial("sgp4x_serial");
+            sgpSerial.key("result");
+            sgpSerial.add(resultName(serialResult));
+            sgpSerial.key("serial");
+            sgpSerial.add("0x");
+            for (const uint8_t byte : serialNumber)
+            {
+                static constexpr char HexDigits[] = "0123456789ABCDEF";
+                const char text[3] = {HexDigits[byte >> 4], HexDigits[byte & 0xF], 0};
+                sgpSerial.add(text);
+            }
+            sgpSerial.print();
+        }
     }
 
     /**
@@ -393,57 +405,67 @@ namespace
      */
     void runFaultCases()
     {
-        // 1. Read from an address without a slave
+        // Each case in its own block, so that only one Line is on the stack
         uint8_t data[6] = {};
-        Line freeAddress("fault");
-        freeAddress.key("case");
-        freeAddress.add("address_nak");
-        freeAddress.key("addr");
-        freeAddress.addHex(FreeAddress, 2);
-        printFault(freeAddress, i2cMaster.read(FreeAddress, data, 1), I2cMasterResult::AddressNak, true);
 
-        // 2. Address NAK directly after a successful read (QC 381: the RP2350 read returns before its STOP).
+        // 1. Read from an address without a slave
+        {
+            Line freeAddress("fault");
+            freeAddress.key("case");
+            freeAddress.add("address_nak");
+            freeAddress.key("addr");
+            freeAddress.addHex(FreeAddress, 2);
+            printFault(freeAddress, i2cMaster.read(FreeAddress, data, 1), I2cMasterResult::AddressNak, true);
+        }
+
+        // 2. Address NAK directly after a successful read (the RP2350 read returns before its STOP).
         //    Successful read: serial number of the SHT4x, then at once a read from the free address.
-        const I2cMasterResult serialWrite = i2cMaster.write(Sht4xAddress, &Sht4xReadSerial, 1);
-        delay(Sht4xMeasureMs);
-        const I2cMasterResult serialRead = i2cMaster.read(Sht4xAddress, data, sizeof(data));
-        const I2cMasterResult afterRead = i2cMaster.read(FreeAddress, data, 1);
-        Line nakAfterRead("fault");
-        nakAfterRead.key("case");
-        nakAfterRead.add("address_nak_after_read");
-        nakAfterRead.key("write");
-        nakAfterRead.add(resultName(serialWrite));
-        nakAfterRead.key("read");
-        nakAfterRead.add(resultName(serialRead));
-        printFault(nakAfterRead, afterRead, I2cMasterResult::AddressNak,
-                   (serialWrite == I2cMasterResult::Ok) && (serialRead == I2cMasterResult::Ok));
+        {
+            const I2cMasterResult serialWrite = i2cMaster.write(Sht4xAddress, &Sht4xReadSerial, 1);
+            delay(Sht4xMeasureMs);
+            const I2cMasterResult serialRead = i2cMaster.read(Sht4xAddress, data, sizeof(data));
+            const I2cMasterResult afterRead = i2cMaster.read(FreeAddress, data, 1);
+            Line nakAfterRead("fault");
+            nakAfterRead.key("case");
+            nakAfterRead.add("address_nak_after_read");
+            nakAfterRead.key("write");
+            nakAfterRead.add(resultName(serialWrite));
+            nakAfterRead.key("read");
+            nakAfterRead.add(resultName(serialRead));
+            printFault(nakAfterRead, afterRead, I2cMasterResult::AddressNak,
+                       (serialWrite == I2cMasterResult::Ok) && (serialRead == I2cMasterResult::Ok));
+        }
 
         // 3. Address NAK of a busy slave: the SHT4x does not acknowledge a read header while it measures (section
         //    4.1 of the data sheet). Read at once after the measurement command, then fetch the result.
-        const I2cMasterResult measureWrite = i2cMaster.write(Sht4xAddress, &Sht4xMeasureHigh, 1);
-        const I2cMasterResult busyRead = i2cMaster.read(Sht4xAddress, data, sizeof(data));
-        delay(Sht4xMeasureMs);
-        const I2cMasterResult drainRead = i2cMaster.read(Sht4xAddress, data, sizeof(data));
-        Line busy("fault");
-        busy.key("case");
-        busy.add("address_nak_busy");
-        busy.key("write");
-        busy.add(resultName(measureWrite));
-        busy.key("drain");
-        busy.add(resultName(drainRead));
-        printFault(busy, busyRead, I2cMasterResult::AddressNak,
-                   (measureWrite == I2cMasterResult::Ok) && (drainRead == I2cMasterResult::Ok));
+        {
+            const I2cMasterResult measureWrite = i2cMaster.write(Sht4xAddress, &Sht4xMeasureHigh, 1);
+            const I2cMasterResult busyRead = i2cMaster.read(Sht4xAddress, data, sizeof(data));
+            delay(Sht4xMeasureMs);
+            const I2cMasterResult drainRead = i2cMaster.read(Sht4xAddress, data, sizeof(data));
+            Line busy("fault");
+            busy.key("case");
+            busy.add("address_nak_busy");
+            busy.key("write");
+            busy.add(resultName(measureWrite));
+            busy.key("drain");
+            busy.add(resultName(drainRead));
+            printFault(busy, busyRead, I2cMasterResult::AddressNak,
+                       (measureWrite == I2cMasterResult::Ok) && (drainRead == I2cMasterResult::Ok));
+        }
 
         // 4. Data NAK on the last byte of writeRead(): neither the SHT4x nor the SGP4x data sheet names a written
         //    byte that the sensor does not acknowledge, so the case cannot be caused with these sensors.
-        Line dataNak("fault");
-        dataNak.key("case");
-        dataNak.add("data_nak_write_read");
-        dataNak.key("result");
-        dataNak.add("skipped");
-        dataNak.key("reason");
-        dataNak.add("no_trigger");
-        dataNak.print();
+        {
+            Line dataNak("fault");
+            dataNak.key("case");
+            dataNak.add("data_nak_write_read");
+            dataNak.key("result");
+            dataNak.add("skipped");
+            dataNak.key("reason");
+            dataNak.add("no_trigger");
+            dataNak.print();
+        }
     }
 
     void measure(uint32_t cycle)
