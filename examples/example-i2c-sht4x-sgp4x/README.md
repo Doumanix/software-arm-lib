@@ -52,7 +52,8 @@ SBI2C cycle n=1 ms=1532 sht=ok t=22.87 rh=41.06 raw_w=Ok raw_r=Ok crc=ok sgp=suc
 
 The values above are examples. `result` is `ok`/`fail` for the SHT4x driver, the name of the `SGP4xResult` for the
 SGP4x driver and the name of the `I2cMasterResult` in the fault cases. `t` in degC and `rh` in %RH with two decimals,
-`comp=1` if the SGP4x measurement uses them for its compensation. The drivers retry a failed transfer, so each cycle
+`comp=1` if the SGP4x measurement uses them for its compensation (cropped to 0..100 %RH and -45..130 degC, the
+printed values stay uncropped). The drivers retry a failed transfer, so each cycle
 also measures the SHT4x directly with `I2cMaster` calls without retry: `raw_w` (command 0xFD), `raw_r` (read of
 6 bytes 10 ms later, `none` without command), `crc` (`ok`/`fail` for both data words, `none` without data).
 `err_i2c` (direct calls without `Ok`), `err_crc` (data words with a wrong CRC) and `err_drv` (failed driver calls of

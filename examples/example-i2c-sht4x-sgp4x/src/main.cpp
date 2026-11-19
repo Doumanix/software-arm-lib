@@ -550,6 +550,19 @@ namespace
         }
     }
 
+    float cropped(float value, float minimum, float maximum)
+    {
+        if (value < minimum)
+        {
+            return minimum;
+        }
+        if (value > maximum)
+        {
+            return maximum;
+        }
+        return value;
+    }
+
     void measure(uint32_t cycle)
     {
         Line line("cycle");
@@ -572,9 +585,13 @@ namespace
 
         measureSht4xDirect(line);
 
-        // Compensation with the SHT4x values, without them the default values of the driver (50 %RH, 25 degC)
-        const SGP4xResult sgpResult =
-                sgp4x.measureRawSignal(sht4x.getHumidity(), sht4x.getTemperature(), shtOk);
+        // Compensation with the SHT4x values, without them the default values of the driver (50 %RH, 25 degC).
+        // The driver converts them to uint16_t ticks: crop them to the input range of the measurement command, SGP40
+        // data sheet table 10 (0..100 %RH, -45..130 degC). The SHT4x can give RH outside 0..100 %, its data sheet
+        // section 4.6 recommends cropping. The output rh and t stay uncropped.
+        const float humidity = cropped(sht4x.getHumidity(), 0.0f, 100.0f);
+        const float temperature = cropped(sht4x.getTemperature(), -45.0f, 130.0f);
+        const SGP4xResult sgpResult = sgp4x.measureRawSignal(humidity, temperature, shtOk);
         if (sgpResult != SGP4xResult::success)
         {
             ++driverErrors;
