@@ -1,0 +1,61 @@
+{
+    "version": 8,
+    "cmakeMinimumRequired": {
+        "major": 3,
+        "minor": 28,
+        "patch": 3
+    },
+    "configurePresets": [
+        {
+            "name": "arm",
+            "displayName": "LPC1115 (ARM Target)",
+            "description": "Sets the generic Toolchain arm-none-eabi (from ARM_TOOLCHAIN_PATH, MCUXPRESSO_TOOLCHAIN_PATH or PATH), build directory and Ninja Multi Config generator",
+            "generator": "Ninja Multi-Config",
+            "binaryDir": "${sourceDir}/cmake-build/${presetName}",
+            "toolchainFile": "${sourceDir}/../../cmake/toolchains/arm-none-eabi.cmake",
+            "cacheVariables": {
+                "SBLIB_MCU": "LPC1115"
+            }
+        },
+        {
+            "name": "rp2350-pico2",
+            "displayName": "RP2350 (Pico 2 test board)",
+            "description": "external Pico SDK 2.2.0 from PICO_SDK_PATH, toolchain from ARM_TOOLCHAIN_PATH or MCUXPRESSO_TOOLCHAIN_PATH",
+            "generator": "Ninja Multi-Config",
+            "binaryDir": "${sourceDir}/cmake-build/${presetName}",
+            "cacheVariables": {
+                "PICO_SDK_PATH": "$env{PICO_SDK_PATH}",
+                "SBLIB_MCU": "RP2350",
+                "PICO_PLATFORM": "rp2350-arm-s",
+                "PICO_BOARD": "pico2",
+                "SBLIB_BOARD": "pico2_testboard"
+            }
+        }
+    ],
+    "buildPresets": [
+        { "name": "debug-arm", "configurePreset": "arm", "configuration": "Debug", "targets": [ "example-i2c-sht4x-sgp4x_arm" ] },
+        { "name": "release-arm", "configurePreset": "arm", "configuration": "Release", "targets": [ "example-i2c-sht4x-sgp4x_arm" ] },
+        { "name": "debug-rp2350-pico2", "configurePreset": "rp2350-pico2", "configuration": "Debug" },
+        { "name": "release-rp2350-pico2", "configurePreset": "rp2350-pico2", "configuration": "Release" }
+    ],
+    "workflowPresets": [
+        {
+            "name": "build-arm-all",
+            "displayName": "Build LPC1115 (all configs)",
+            "steps": [
+                { "type": "configure", "name": "arm" },
+                { "type": "build", "name": "release-arm" },
+                { "type": "build", "name": "debug-arm" }
+            ]
+        },
+        {
+            "name": "build-rp2350-pico2-all",
+            "displayName": "Build RP2350 Pico 2 (all configs)",
+            "steps": [
+                { "type": "configure", "name": "rp2350-pico2" },
+                { "type": "build", "name": "release-rp2350-pico2" },
+                { "type": "build", "name": "debug-rp2350-pico2" }
+            ]
+        }
+    ]
+}
