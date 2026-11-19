@@ -1,6 +1,8 @@
 /*
  * Characterization tests of A_Restart with master reset on a MASK0701
  *
+ * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
+ *
  * These tests document the current behavior, even where it looks wrong.
  *
  * This program is free software; you can redistribute it and/or modify
