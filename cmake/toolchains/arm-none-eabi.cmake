@@ -15,11 +15,11 @@ cmake_minimum_required(VERSION 3.28)
 #   3. environment variable MCUXPRESSO_TOOLCHAIN_PATH (e.g. C:/nxp/MCUXpressoIDE_24.9.25/ide/tools)
 #   4. arm-none-eabi-gcc found in PATH
 #
-# The compiler detection is skipped (*_COMPILER_FORCED). Version, default language
-# standard and extension mode of the compilers come from their predefined macros
-# (arm-none-eabi_mcuxpresso/compiler_defaults.cmake), so C_STANDARD/CXX_STANDARD and
-# C_EXTENSIONS/CXX_EXTENSIONS still result in -std=... where the project asks for
-# something else than the compiler default.
+# The compiler detection is skipped (*_COMPILER_FORCED). With a forced compiler CMake
+# derives the default standard from the compiler version (Compiler/GNU-<LANG>.cmake);
+# arm-none-eabi_mcuxpresso/compiler_defaults.cmake sets that version, so
+# C_STANDARD/CXX_STANDARD and C_EXTENSIONS/CXX_EXTENSIONS result in -std=... as with a
+# detected compiler.
 #
 # The compiler version is reported at configure time. Reference compiler is Arm GNU Toolchain
 # 14.2.rel1; an older compiler (e.g. 13.2.1 of MCUXpresso 24.9) only triggers a
