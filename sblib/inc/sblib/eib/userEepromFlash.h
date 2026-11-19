@@ -30,7 +30,8 @@
  *
  * @details Saves the RAM mirror: instead of the whole user EEPROM only one page of @ref FLASH_PAGE_SIZE bytes is
  *          kept in RAM. Same flash layout as the RAM mirror of @ref UserEeprom with a page size of a whole sector
- *          (MASK0701): the user EEPROM starts at the beginning of the last sector, it is valid if its last byte isn't 0xff.
+ *          (MASK0701): the user EEPROM starts at the beginning of the last sector, it is valid if its last byte
+ *          isn't 0xff.
  *          Both backends can replace each other without a new download.
  *
  *          - Reading: from the cache if the page is cached, otherwise directly from the flash. While the flash

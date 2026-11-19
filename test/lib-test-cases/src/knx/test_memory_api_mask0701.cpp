@@ -203,8 +203,10 @@ TEST_CASE("Memory access methods agree with the existing access paths", "[memory
 
     SECTION("table pointers are little endian")
     {
-        REQUIRE(eeprom.read<uint16_t>(F::ADDR_TAB_ADDR, ByteOrder::littleEndian) == f.bcu->userEeprom->addrTabAddress());
-        REQUIRE(eeprom.read<uint16_t>(F::ASSOC_TAB_ADDR, ByteOrder::littleEndian) == f.bcu->userEeprom->assocTabAddress());
+        REQUIRE(eeprom.read<uint16_t>(F::ADDR_TAB_ADDR, ByteOrder::littleEndian)
+                == f.bcu->userEeprom->addrTabAddress());
+        REQUIRE(eeprom.read<uint16_t>(F::ASSOC_TAB_ADDR, ByteOrder::littleEndian)
+                == f.bcu->userEeprom->assocTabAddress());
         REQUIRE(eeprom.read<uint16_t>(F::COMMS_TAB_ADDR, ByteOrder::littleEndian) == f.bcu->userEeprom->commsTabAddr());
     }
 

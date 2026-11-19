@@ -113,7 +113,7 @@ public:
     /** Runs the load procedure of ETS for all three tables, data written with A_Memory_Write. */
     void downloadTables();
 
-    /** Byte of the user EEPROM as the bcu sees it (the RAM mirror or the cache of the flash backend), for assertions only. */
+    /** Byte of the user EEPROM as the bcu sees it (RAM mirror or cache of the flash backend), for assertions only. */
     [[nodiscard]] uint8_t mirrorByte(uint32_t address) const;
 
     /**

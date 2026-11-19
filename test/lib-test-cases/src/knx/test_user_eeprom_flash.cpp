@@ -1,8 +1,9 @@
 /*
  * Tests of the user EEPROM backend in the flash with a cache of one page (UserEepromFlash).
  *
- * The RAM mirror of UserEeprom (MirrorReference) with a page size of a whole sector is the reference: both backends have to
- * show the same bytes and leave the same flash content, so a device can switch between them without a download.
+ * The RAM mirror of UserEeprom (MirrorReference) with a page size of a whole sector is the reference: both backends
+ * have to show the same bytes and leave the same flash content, so a device can switch between them without a
+ * download.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -50,7 +51,10 @@ void write(UserEepromBackend& backend, const uint32_t offset, const std::vector<
 class MirrorReference final : public UserEepromBackend
 {
 public:
-    MirrorReference(const uint32_t size, const uint32_t flashSize) : UserEepromBackend(size), eeprom(0, size, flashSize) {}
+    MirrorReference(const uint32_t size, const uint32_t flashSize) :
+        UserEepromBackend(size),
+        eeprom(0, size, flashSize)
+    {}
 
     void read(const uint32_t offset, uint8_t* buffer, const uint32_t length) const override
     {
@@ -190,7 +194,8 @@ TEST_CASE("User EEPROM in the flash with a cache of one page", "[userEeprom][fla
         REQUIRE(iap_program_log_count == 1);
         flash.flush();
         REQUIRE(iap_program_log_count == 2);
-        REQUIRE(std::vector<uint8_t>(&FLASH[SECTOR + 0x1FE], &FLASH[SECTOR + 0x202]) == std::vector<uint8_t>{1, 2, 3, 4});
+        const std::vector<uint8_t> written(&FLASH[SECTOR + 0x1FE], &FLASH[SECTOR + 0x202]);
+        REQUIRE(written == std::vector<uint8_t>{1, 2, 3, 4});
     }
 
     SECTION("unchanged bytes don't cause a write back")
