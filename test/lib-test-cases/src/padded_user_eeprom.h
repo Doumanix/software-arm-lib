@@ -45,7 +45,7 @@ public:
         return true;
     }
 
-    void flush() override {}
+    bool flush() override { return true; }
     void reload() override {}
 };
 

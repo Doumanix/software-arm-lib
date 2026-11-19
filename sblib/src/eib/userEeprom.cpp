@@ -19,15 +19,19 @@ void UserEeprom::readUserEeprom()
     modified(false);
 }
 
-void UserEeprom::writeUserEeprom()
+bool UserEeprom::writeUserEeprom()
 {
     if (!isModified())
     {
-        return;
+        return true;
     }
 
-    storage->flush();
+    if (!storage->flush())
+    {
+        return false; // stays modified, BcuDefault::loop() tries again
+    }
     modified(false);
+    return true;
 }
 
 UserEeprom::UserEeprom(const uint32_t start, const uint32_t size, const uint32_t flashSize) :
@@ -131,7 +135,7 @@ void UserEeprom::modified(const bool newModified)
 bool UserEeprom::writeDelayElapsed() const
 {
     const uint32_t timeSinceDeadline = millis() - writeUserEepromTime;
-    return userEepromModified && timeSinceDeadline != 0 && timeSinceDeadline < 0x80000000u;
+    return userEepromModified && timeSinceDeadline != 0 && timeSinceDeadline < 0x80000000u && !storage->busy();
 }
 
 bool UserEeprom::isModified() const

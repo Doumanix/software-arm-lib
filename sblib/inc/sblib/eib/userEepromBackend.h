@@ -77,11 +77,30 @@ public:
      */
     virtual bool write(uint32_t offset, const uint8_t* buffer, uint32_t length) = 0;
 
-    /** Makes all changes persistent. */
-    virtual void flush() = 0;
+    /**
+     * Makes all changes persistent.
+     *
+     * @return true on success. false if writing failed, e.g. an IAP error: the changes stay pending, the caller
+     *         tries again later (@ref BcuDefault::loop) instead of calling @ref fatalError().
+     */
+    virtual bool flush() = 0;
 
     /** Reads the persistent content again, changes that weren't flushed are lost. */
     virtual void reload() = 0;
+
+    /**
+     * @return true while the backend can't write, e.g. an external EEPROM in its write cycle.
+     *         @ref UserEeprom::writeDelayElapsed waits for it. The backends of the internal flash write
+     *         synchronously and are never busy.
+     */
+    [[nodiscard]] virtual bool busy() const { return false; }
+
+    /**
+     * Lets the backend do a step of its work, e.g. a pending write in pieces.
+     *
+     * @details Called by every @ref BcuDefault::loop while the bus isn't sending a frame.
+     */
+    virtual void loop() {}
 
     /**
      * @return The RAM mirror of the whole user EEPROM, or @c nullptr if the backend has none.

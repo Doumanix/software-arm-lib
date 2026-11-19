@@ -12,7 +12,6 @@
 #include <sblib/internal/iap.h>
 #include <sblib/interrupt.h>
 #include <sblib/platform.h>
-#include <sblib/utils.h>
 #include <cstring>
 
 UserEepromMirror::UserEepromMirror(const uint32_t size, const uint32_t flashSize) :
@@ -83,7 +82,7 @@ void UserEepromMirror::reload()
         memset(mirror(), 0, size()); ///\todo should filling with zeros indicate a readError? if yes, then it should be somewhere reported
 }
 
-void UserEepromMirror::flush()
+bool UserEepromMirror::flush()
 {
     noInterrupts();
 
@@ -106,7 +105,8 @@ void UserEepromMirror::flush()
         const IAP_Status rc = iapEraseSector(sectorId);
         if (rc != IAP_SUCCESS)
         {
-            fatalError(); // erasing failed
+            interrupts();
+            return false; // erasing failed
         }
     }
 
@@ -122,9 +122,11 @@ void UserEepromMirror::flush()
         IAP_Status rc = iapProgram(page + i, mirror() + i, chunk);
         if (rc != IAP_SUCCESS)
         {
-            fatalError(); // flashing failed
+            interrupts();
+            return false; // flashing failed
         }
     }
 
     interrupts();
+    return true;
 }

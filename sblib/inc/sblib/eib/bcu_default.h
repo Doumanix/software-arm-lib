@@ -253,7 +253,7 @@ protected:
      * Flushes all pending write operations to user memory (eeprom, memmapper) and sends a callback to the user
      *
      * @param reason    The reason, why the memory is flushed
-     * @return  True if eeprom was flushed, otherwise false
+     * @return  True if the user EEPROM was flushed or unmodified, false if its backend failed (it stays modified)
      */
     bool flushUserMemory(UsrCallbackType reason) const;
 

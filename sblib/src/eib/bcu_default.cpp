@@ -158,6 +158,9 @@ void BcuDefault::loop()
         }
     }
 
+    userEeprom->backend()->loop();
+
+    // A failed flush leaves the user EEPROM modified, the next loop() tries again
     if (userEeprom->isModified() && !directConnection() && userEeprom->writeDelayElapsed())
     {
         flushUserMemory(UsrCallbackType::flash);
@@ -703,10 +706,10 @@ bool BcuDefault::flushUserMemory(const UsrCallbackType reason) const
         memMapper->doFlash();
     }
 
-    userEeprom->writeUserEeprom();
+    const bool flushed = userEeprom->writeUserEeprom();
 
     bus->resume();
-    return (true);
+    return flushed;
 }
 
 uint8_t& BcuDefault::layerStatus()

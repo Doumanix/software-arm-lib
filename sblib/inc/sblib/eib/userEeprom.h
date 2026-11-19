@@ -198,13 +198,19 @@ public:
      */
     [[nodiscard]] bool isModified() const;
 
+    /**
+     * @return true if the user EEPROM is modified, the write delay after the last modification elapsed and the
+     *         backend isn't busy (@ref UserEepromBackend::busy).
+     */
     [[nodiscard]] bool writeDelayElapsed() const;
 
     /**
      * If user-eeprom is modified, changes are written to the mcu's flash
+     * @return true if nothing was to write or the backend wrote it. false if the backend failed, the user EEPROM
+     *         stays modified and the next call tries again.
      * @warn While the eeprom is written, all interrupts are disabled.
      */
-    void writeUserEeprom();
+    bool writeUserEeprom();
 
     /** Reads the user EEPROM from the persistent copy of the backend again, unsaved changes are lost. */
     void readUserEeprom();

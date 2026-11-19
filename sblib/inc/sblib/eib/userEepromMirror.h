@@ -48,9 +48,10 @@ public:
 
     /**
      * Writes the mirror into the next free page of the flash sector.
+     * @return false if erasing or programming failed, the mirror stays as it is.
      * @warning While the flash is written, all interrupts are disabled.
      */
-    void flush() override;
+    bool flush() override;
     void reload() override;
 
     [[nodiscard]] uint32_t flashSize() const;
