@@ -63,6 +63,30 @@ public:
     [[nodiscard]] virtual uint16_t& assocTabAddr() const { return directAccess_16(fieldOffset(assocTabAddrOffset)); }
 
     /**
+     * @return Address of the address table, low byte first in the user EEPROM, without a pointer if there is no RAM
+     *         mirror. With the mirror through @ref addrTabAddr (System B has its own offset); a backend instead of the
+     *         mirror only BCU2 and MASK0701 can have, they read the field.
+     */
+    [[nodiscard]] uint16_t addrTabAddress() const
+    {
+        if (userEepromData != nullptr)
+        {
+            return tableAddress(addrTabAddr());
+        }
+        return field16(fieldOffset(addrTabAddrOffset));
+    }
+
+    /** @return Address of the association table, like @ref addrTabAddress. */
+    [[nodiscard]] uint16_t assocTabAddress() const
+    {
+        if (userEepromData != nullptr)
+        {
+            return tableAddress(assocTabAddr());
+        }
+        return field16(fieldOffset(assocTabAddrOffset));
+    }
+
+    /**
      * @brief Read the serial number.
      * @param dst  Destination buffer of at least @ref serialSize bytes.
      * @return True if the bytes were read, otherwise false.
@@ -123,6 +147,13 @@ public:
     [[nodiscard]] uint32_t fieldOffset(const uint32_t bcu2Offset) const { return bcu2Offset - fieldsShift; }
 
 protected:
+    /** @return The value of a table pointer of the RAM mirror, low byte first. */
+    static uint16_t tableAddress(const uint16_t& tablePointer)
+    {
+        const uint8_t* bytes = reinterpret_cast<const uint8_t*>(&tablePointer);
+        return makeWord(bytes[1], bytes[0]);
+    }
+
     // BCU2 has no variable EEPROM start or size, so make this constructor protected
     /// @param shift  Bytes the fields of the system interface objects are moved down from the BCU2 layout
     UserEepromBCU2(const uint32_t start, const uint32_t size, const uint32_t flashSize, const uint16_t shift = 0)
@@ -135,6 +166,11 @@ protected:
         const uint8_t bytes[2] = {static_cast<uint8_t>(value & 0xff), static_cast<uint8_t>(value >> 8)};
         return write(startAddr() + offset, bytes, 2);
     }
+
+    /// @param shift  Bytes the fields of the system interface objects are moved down from the BCU2 layout
+    UserEepromBCU2(const uint32_t start, const uint32_t size, UserEepromBackend* backend, const uint16_t shift = 0)
+       :
+        UserEepromBCU1(start, size, backend), fieldsShift(shift) {}
 
 private:
     ///\todo refactor PropertiesBCU2, so that it doesn't need to access private members of UserEepromBCU2,

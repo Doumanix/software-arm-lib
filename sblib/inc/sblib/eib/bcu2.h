@@ -65,6 +65,12 @@ public:
      */
     void begin(int manufacturer, int deviceType, int version) override;
 
+    /**
+     * BcuDefault::loop() and a step of the backend of the user EEPROM, if it has one
+     * (@ref UserEepromBackend::loop), while the bus isn't sending a frame.
+     */
+    void loop() override;
+
     bool applicationRunning() const override;
 
     /**
@@ -164,6 +170,24 @@ protected:
     [[nodiscard]] bool serialNumberMatches(const uint8_t* serialNumber) const;
 
     uint16_t commObjectTableAddressStatic = 0; //!> The read-only CommObjectTable address which can't be changed by KNX telegrams
+
+    /**
+     * Pauses the bus while a backend of the user EEPROM writes the flash outside of @ref flushUserMemory.
+     * @details Only BCU2 and the masks derived from it can have a backend (@ref UserEepromBackend), so the BCU1
+     *          has no guard and no vtable for it.
+     */
+    class BusFlashGuard final : public FlashGuard
+    {
+    public:
+        explicit BusFlashGuard(BCU2* bcu) : bcu(bcu) {}
+        void pauseForFlash() override;
+        void resumeAfterFlash() override;
+
+    private:
+        BCU2* const bcu;
+    };
+
+    BusFlashGuard flashGuard; //!< given to the backend of the user EEPROM in @ref begin
 };
 
 #endif /* SBLIB_KNX_BCU2_H_ */

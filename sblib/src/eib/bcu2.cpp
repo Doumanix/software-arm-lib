@@ -32,6 +32,12 @@ void BCU2::setOwnAddress(const uint16_t addr)
 
 inline void BCU2::begin(const int manufacturer, const int deviceType, const int version, const uint16_t readOnlyCommObjectTableAddress)
 {
+    UserEepromBackend* const backend = userEeprom->backend();
+    if (backend != nullptr)
+    {
+        backend->begin(); // before the first access to the user EEPROM; the bus starts later in _begin()
+    }
+
     BcuDefault::begin(manufacturer, deviceType, version);
 
     userRam->peiType() = 0;    // PEI type: 0=no adapter connected to PEI.
@@ -94,12 +100,43 @@ inline void BCU2::begin(const int manufacturer, const int deviceType, const int 
     userEeprom->setOrderInfo(userEeprom->orderInfoSize() - 1, lowByte(SBLIB_VERSION));
 
     BcuDefault::_begin();
+    if (backend != nullptr)
+    {
+        backend->setFlashGuard(&flashGuard); // only now the bus can be paused, begin() needs no pause
+    }
     static_cast<ComObjectsBCU2*>(this->comObjects)->printObjectConfigTable();
 }
 
 void BCU2::begin(const int manufacturer, const int deviceType, const int version)
 {
     begin(manufacturer, deviceType, version, 0);
+}
+
+void BCU2::loop()
+{
+    BcuDefault::loop();
+
+    UserEepromBackend* const backend = userEeprom->backend();
+    if (enabled && (backend != nullptr) && !bus->sendingFrame())
+    {
+        backend->loop();
+    }
+}
+
+void BCU2::BusFlashGuard::pauseForFlash()
+{
+///\todo workaround for lib test cases running into an infinitive loop, like in flushUserMemory()
+#ifndef IAP_EMULATION
+    bcu->bus->pause();
+#endif
+}
+
+void BCU2::BusFlashGuard::resumeAfterFlash()
+{
+// Same condition as pauseForFlash(): resume() restarts the bus state machine, also while a frame is sent
+#ifndef IAP_EMULATION
+    bcu->bus->resume();
+#endif
 }
 
 bool BCU2::applicationRunning() const
@@ -125,7 +162,8 @@ BCU2::BCU2(UserRamBCU2* userRam, UserEepromBCU2* userEeprom, ComObjectsBCU2* com
     BcuDefault(userRam, userEeprom, comObjects, addrTables),
     userRam(userRam),
     userEeprom(userEeprom),
-    properties(properties)
+    properties(properties),
+    flashGuard(this)
 {}
 
 bool BCU2::processApci(const ApciCommand apciCmd, unsigned char* telegram, const TelegramLength telLength,

@@ -83,8 +83,7 @@ void BcuDefault::_begin()
     {
         IF_DEBUG(serial.print("userEeprom start: 0x", userEeprom->startAddr(), HEX, 4); serial.print(" "););
         IF_DEBUG(serial.print("end: 0x", userEeprom->endAddr(), HEX, 4); serial.print(" "););
-        IF_DEBUG(serial.print("size: 0x", userEeprom->size(), HEX, 4); serial.print(" "););
-        IF_DEBUG(serial.println("flashSize: 0x", userEeprom->flashSize(), HEX, 4););
+        IF_DEBUG(serial.println("size: 0x", userEeprom->size(), HEX, 4););
     }
     IF_DEBUG(serial.println());
 #endif
@@ -157,12 +156,6 @@ void BcuDefault::loop()
         {
             groupTelSent += 1000;
         }
-    }
-
-    UserEepromBackend* const backend = userEeprom->backend();
-    if (backend != nullptr)
-    {
-        backend->loop();
     }
 
     // A failed flush leaves the user EEPROM modified, the next loop() tries again

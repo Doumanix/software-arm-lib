@@ -13,6 +13,7 @@
 #include "test_user_eeprom.h"
 #include <iap_emu.h>
 #include <sblib/eib/bcu1.h>
+#include <sblib/eib/mask0701.h>
 #include <sblib/eib/userEepromBackend.h>
 #include <sblib/timer.h>
 #include <cstring>
@@ -155,4 +156,18 @@ TEST_CASE("BcuDefault::loop() repeats a failed flush of the user EEPROM", "[user
 
     bcu.loop();
     CHECK(iap_calls[I_RAM2FLASH] == programs + 2);
+}
+
+TEST_CASE("BCU2::loop() gives the backend of the user EEPROM a step", "[userEeprom][backend]")
+{
+    IAP_Init_Flash(0xff);
+    auto* backend = new ProbeBackend(UserEepromMASK0701::SIZE);
+    MASK0701 bcu(backend);
+    REQUIRE(bcu.userEeprom->backend() == backend);
+    bcu.begin(0x004c, 0x03f2, 0x10);
+
+    const int loops = backend->loops;
+    bcu.loop();
+    bcu.loop();
+    CHECK(backend->loops == loops + 2);
 }
