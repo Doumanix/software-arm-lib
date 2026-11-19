@@ -45,12 +45,12 @@ protected:
 };
 
 /**
- * Non-volatile storage behind a @ref UserEeprom.
+ * Exchangeable non-volatile storage behind a @ref UserEeprom, chosen at runtime.
  *
  * @details The @ref UserEeprom checks the range and keeps track of modifications; the backend only moves bytes.
- *          All offsets are relative to the start of the user EEPROM. Implementations:
- *          - @ref UserEepromMirror: the whole user EEPROM as a mirror in RAM, persisted in one flash page.
- *            Default, used by all masks.
+ *          All offsets are relative to the start of the user EEPROM. Without a backend the @ref UserEeprom keeps
+ *          its fixed RAM mirror (default of all masks, the only choice of the BCU1: no vtable, no virtual call).
+ *          Only the user EEPROM of BCU2 and the masks derived from it can take a backend.
  */
 class UserEepromBackend
 {
@@ -102,12 +102,6 @@ public:
      */
     virtual void loop() {}
 
-    /**
-     * @return The RAM mirror of the whole user EEPROM, or @c nullptr if the backend has none.
-     * @note Only for the pointer interfaces of BCU1 and System B (@ref UserEeprom::userEepromData).
-     */
-    [[nodiscard]] uint8_t* mirror() const { return mirrorData; }
-
     /** Sets the guard to ask before writing the flash outside of @ref flush, @c nullptr for none. */
     void setFlashGuard(FlashGuard* guard) { flashGuard = guard; }
 
@@ -115,22 +109,13 @@ public:
     [[nodiscard]] uint32_t size() const { return backendSize; }
 
 protected:
-    /**
-     * @param size   Size of the user EEPROM in bytes
-     * @param mirror RAM mirror of the whole user EEPROM, @c nullptr if the backend has none
-     */
-    explicit UserEepromBackend(const uint32_t size, uint8_t* const mirror = nullptr) :
-        backendSize(size),
-        mirrorData(mirror)
-    {}
+    /** @param size Size of the user EEPROM in bytes */
+    explicit UserEepromBackend(const uint32_t size) : backendSize(size) {}
 
     ~UserEepromBackend() = default; // not virtual: a backend lives as long as its user EEPROM, it is never deleted
 
     FlashGuard* flashGuard = nullptr; //!< see @ref setFlashGuard
     const uint32_t backendSize;       //!< size of the user EEPROM in bytes
-
-private:
-    uint8_t* const mirrorData; //!< see @ref mirror, set once by the constructor of the derived class
 };
 
 #endif /* SBLIB_KNX_USEREEPROM_BACKEND_H_ */

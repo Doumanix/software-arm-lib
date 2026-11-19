@@ -14,19 +14,25 @@
 #include <iap_emu.h>
 #include <sblib/eib/addr_tablesBCU1.h>
 #include <sblib/eib/userEepromBCU1.h>
-#include "padded_user_eeprom.h"
 
 namespace
 {
     struct AddressFixture
     {
-        // Backing beyond the real 256 byte EEPROM makes a read past the table observable without UB
-        PaddedEepromBCU1 eeprom{0x240};
+        UserEepromBCU1 eeprom;
         AddrTablesBCU1 table;
 
         AddressFixture() : table(&eeprom)
         {
+            // Backing beyond the real 256 byte EEPROM makes a read past the table observable without UB
+            delete[] eeprom.userEepromData;
+            eeprom.userEepromData = new uint8_t[0x240]();
             REQUIRE(eeprom.setOwnAddressInAddrTable(0x1165));
+        }
+
+        ~AddressFixture()
+        {
+            delete[] eeprom.userEepromData;
         }
 
         void address(const int index, const int value)

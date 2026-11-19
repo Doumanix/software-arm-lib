@@ -60,19 +60,3 @@ TEST_CASE("User EEPROM test", "[userEeprom]")
         delete testUserEeprom;
     }
 }
-
-TEST_CASE("The RAM mirror reports if a write changes a byte", "[userEeprom]")
-{
-    IAP_Init_Flash(0xff);
-    UserEepromMirror mirror(256, 256);
-    const uint8_t zeros[2] = {0, 0};
-    const uint8_t bytes[2] = {0x12, 0x34};
-
-    CHECK_FALSE(mirror.write(0x10, zeros, 2)); // an erased flash loads as zeros
-    CHECK(mirror.write(0x10, bytes, 2));
-    CHECK_FALSE(mirror.write(0x10, bytes, 2));
-
-    uint8_t read[2] = {};
-    mirror.read(0x10, read, 2);
-    CHECK(memcmp(read, bytes, 2) == 0);
-}

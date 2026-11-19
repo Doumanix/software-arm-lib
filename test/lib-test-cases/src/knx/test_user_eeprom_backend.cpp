@@ -1,5 +1,5 @@
 /*
- * Tests for the interface of the user EEPROM backends (userEepromBackend.h): flush errors, busy and loop()
+ * Tests for the flush errors of the user EEPROM and the interface of its backends (userEepromBackend.h)
  *
  * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  *
@@ -13,8 +13,7 @@
 #include "test_user_eeprom.h"
 #include <iap_emu.h>
 #include <sblib/eib/bcu1.h>
-#include <sblib/eib/userEepromBCU1.h>
-#include <sblib/eib/userEepromMirror.h>
+#include <sblib/eib/userEepromBackend.h>
 #include <sblib/timer.h>
 #include <cstring>
 
@@ -24,20 +23,20 @@ namespace
     class ProbeBackend final : public UserEepromBackend
     {
     public:
-        explicit ProbeBackend(const uint32_t size) : UserEepromBackend(size, new uint8_t[size]()) {}
+        explicit ProbeBackend(const uint32_t size) : UserEepromBackend(size), bytes(new uint8_t[size]()) {}
 
         void read(const uint32_t offset, uint8_t* buffer, const uint32_t length) const override
         {
-            memcpy(buffer, mirror() + offset, length);
+            memcpy(buffer, bytes + offset, length);
         }
 
         bool write(const uint32_t offset, const uint8_t* buffer, const uint32_t length) override
         {
-            if (memcmp(mirror() + offset, buffer, length) == 0)
+            if (memcmp(bytes + offset, buffer, length) == 0)
             {
                 return false;
             }
-            memcpy(mirror() + offset, buffer, length);
+            memcpy(bytes + offset, buffer, length);
             return true;
         }
 
@@ -57,27 +56,9 @@ namespace
         bool isBusy = false;    //!< returned by busy()
         int flushes = 0;        //!< calls of flush()
         int loops = 0;          //!< calls of loop()
-    };
-
-    /** BCU1 user EEPROM on a @ref ProbeBackend. */
-    class ProbeEepromBCU1 final : public UserEepromBCU1
-    {
-    public:
-        explicit ProbeEepromBCU1(ProbeBackend* backend) : UserEepromBCU1(0x100, 256, backend) {}
-    };
-
-    /** BCU1 with a @ref ProbeEepromBCU1. */
-    class ProbeBcu1 final : public BCU1
-    {
-    public:
-        explicit ProbeBcu1(ProbeBackend* backend) :
-            ProbeBcu1(new ProbeEepromBCU1(backend))
-        {}
 
     private:
-        explicit ProbeBcu1(UserEepromBCU1* eeprom) :
-            BCU1(new UserRamBCU1(), eeprom, new ComObjectsBCU1(this), new AddrTablesBCU1(eeprom))
-        {}
+        uint8_t* const bytes;
     };
 }
 
@@ -86,7 +67,10 @@ TEST_CASE("A failed flush of the backend keeps the user EEPROM modified", "[user
     IAP_Init_Flash(0xff);
     auto* backend = new ProbeBackend(256);
     TestUserEeprom eeprom(0x100, 256, backend);
-    eeprom.modified(true);
+    CHECK(eeprom.userEepromData == nullptr);
+    CHECK(eeprom.setUInt8(0x110, 0x5a));
+    CHECK(eeprom.isModified());
+    CHECK(eeprom.getUInt8(0x110) == 0x5a);
 
     backend->failFlush = true;
     CHECK_FALSE(eeprom.writeUserEeprom());
@@ -99,6 +83,9 @@ TEST_CASE("A failed flush of the backend keeps the user EEPROM modified", "[user
 
     CHECK(eeprom.writeUserEeprom()); // nothing to write
     CHECK(backend->flushes == 2);
+
+    CHECK(eeprom.setUInt8(0x110, 0x5a)); // unchanged
+    CHECK_FALSE(eeprom.isModified());
 }
 
 TEST_CASE("A busy backend delays the write of the user EEPROM", "[userEeprom][backend]")
@@ -116,61 +103,56 @@ TEST_CASE("A busy backend delays the write of the user EEPROM", "[userEeprom][ba
     CHECK(eeprom.writeDelayElapsed());
 }
 
-TEST_CASE("The RAM mirror reports a failed flash write", "[userEeprom][backend]")
+TEST_CASE("A failed flash write of the RAM mirror keeps the user EEPROM modified", "[userEeprom][backend]")
 {
     IAP_Init_Flash(0xff);
-    UserEepromMirror mirror(256, 256);
-    const uint8_t value = 0x5a;
-    REQUIRE(mirror.write(0x10, &value, 1));
+    TestUserEeprom eeprom(0x100, 256, 256);
+    CHECK(eeprom.backend() == nullptr);
+    REQUIRE(eeprom.setUInt8(0x110, 0x5a));
 
     SECTION("erasing the sector fails")
     {
         iap_fail_countdown = 1; // the first write erases the sector
-        CHECK_FALSE(mirror.flush());
-        CHECK(mirror.findValidPage() == nullptr);
+        CHECK_FALSE(eeprom.writeUserEeprom());
+        CHECK(eeprom.findValidPage() == nullptr);
     }
 
     SECTION("programming fails")
     {
         iap_fail_countdown = 2; // erasing the sector works, programming the first chunk fails
-        CHECK_FALSE(mirror.flush());
+        CHECK_FALSE(eeprom.writeUserEeprom());
     }
 
     REQUIRE(iap_fail_countdown == 0);
-    CHECK(mirror.flush());
-    uint8_t* page = mirror.findValidPage();
+    CHECK(eeprom.isModified());
+    CHECK(eeprom.writeUserEeprom());
+    CHECK_FALSE(eeprom.isModified());
+    uint8_t* page = eeprom.findValidPage();
     REQUIRE(page != nullptr);
-    CHECK(page[0x10] == value);
+    CHECK(page[0x10] == 0x5a);
 }
 
 TEST_CASE("BcuDefault::loop() repeats a failed flush of the user EEPROM", "[userEeprom][backend]")
 {
     IAP_Init_Flash(0xff);
-    auto* backend = new ProbeBackend(256);
-    ProbeBcu1 bcu(backend);
+    BCU1 bcu;
     bcu.begin(0x004c, 0x03f2, 0x10);
-
-    const int loops = backend->loops;
-    bcu.loop();
-    CHECK(backend->loops == loops + 1);
+    REQUIRE(bcu.userEeprom->backend() == nullptr); // the BCU1 keeps the RAM mirror
 
     setMillis(1000);
-    bcu.userEeprom->modified(true);
+    REQUIRE(bcu.userEeprom->setUInt8(0x1f0, 0x5a));
     setMillis(1051); // writeDelayElapsed()
-    backend->failFlush = true;
+    const int programs = iap_calls[I_RAM2FLASH];
+
+    iap_fail_countdown = 2; // erasing works, programming fails
     bcu.loop();
-    CHECK(backend->flushes == 1);
+    CHECK(iap_fail_countdown == 0);
     CHECK(bcu.userEeprom->isModified());
 
     bcu.loop();
-    CHECK(backend->flushes == 2);
-    CHECK(bcu.userEeprom->isModified());
-
-    backend->failFlush = false;
-    bcu.loop();
-    CHECK(backend->flushes == 3);
+    CHECK(iap_calls[I_RAM2FLASH] == programs + 2);
     CHECK_FALSE(bcu.userEeprom->isModified());
 
     bcu.loop();
-    CHECK(backend->flushes == 3);
+    CHECK(iap_calls[I_RAM2FLASH] == programs + 2);
 }

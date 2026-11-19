@@ -13,8 +13,7 @@
  * are copied to RAM as well (a few KB).
  *
  * - libsblib_rp2350.a: bus state machine, Timer emulation, millis(), the bus callbacks of the
- *   BCU (CallbackBcu, BcuBase, BcuDefault, TLayer4), user RAM/EEPROM with the RAM mirror
- *   backend (UserEepromMirror) and memory access,
+ *   BCU (CallbackBcu, BcuBase, BcuDefault, TLayer4), user RAM/EEPROM and memory access,
  *   address tables, fatalError() and pinMode() of the error path, and the objects of the BCU
  *   types, which hold the inline functions of the user EEPROM classes (e.g. addrTabSize())
  * - Pico SDK: hardware_timer (time_us_64), hardware_gpio (error path)
@@ -93,7 +92,6 @@ SECTIONS
                       *libsblib_rp2350.a:callback_bcu.cpp.obj *libsblib_rp2350.a:bcu_base.cpp.obj
                       *libsblib_rp2350.a:bcu_default.cpp.obj *libsblib_rp2350.a:knx_tlayer4.cpp.obj
                       *libsblib_rp2350.a:userRam.cpp.obj *libsblib_rp2350.a:userEeprom.cpp.obj
-                      *libsblib_rp2350.a:userEepromMirror.cpp.obj
                       *libsblib_rp2350.a:memory.cpp.obj *libsblib_rp2350.a:addr_tables*.cpp.obj
                       *libsblib_rp2350.a:knx_lpdu.cpp.obj *libsblib_rp2350.a:utils.cpp.obj
                       *libsblib_rp2350.a:digital_pin.cpp.obj
@@ -167,7 +165,6 @@ SECTIONS
                       *libsblib_rp2350.a:callback_bcu.cpp.obj *libsblib_rp2350.a:bcu_base.cpp.obj
                       *libsblib_rp2350.a:bcu_default.cpp.obj *libsblib_rp2350.a:knx_tlayer4.cpp.obj
                       *libsblib_rp2350.a:userRam.cpp.obj *libsblib_rp2350.a:userEeprom.cpp.obj
-                      *libsblib_rp2350.a:userEepromMirror.cpp.obj
                       *libsblib_rp2350.a:memory.cpp.obj *libsblib_rp2350.a:addr_tables*.cpp.obj
                       *libsblib_rp2350.a:knx_lpdu.cpp.obj *libsblib_rp2350.a:utils.cpp.obj
                       *libsblib_rp2350.a:digital_pin.cpp.obj

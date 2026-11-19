@@ -8,32 +8,18 @@
  * published by the Free Software Foundation.
  */
 #include <protocol.h>
-#include "padded_user_eeprom.h"
 
 namespace
 {
-    // Padding exposes logical EEPROM overreads without crossing the host allocation.
-    class PaddedBcu1 final : public BCU1
-    {
-    public:
-        PaddedBcu1() :
-            PaddedBcu1(new PaddedEepromBCU1(1024))
-        {}
-
-    private:
-        explicit PaddedBcu1(UserEepromBCU1* eeprom) :
-            BCU1(new UserRamBCU1(), eeprom, new ComObjectsBCU1(this), new AddrTablesBCU1(eeprom))
-        {
-            bus->setAddressTable(addrTables);
-        }
-    };
-
     struct TableFixture
     {
-        PaddedBcu1 bcu;
+        BCU1 bcu;
 
         TableFixture()
         {
+            // Padding exposes logical EEPROM overreads without crossing the host allocation.
+            delete[] bcu.userEeprom->userEepromData;
+            bcu.userEeprom->userEepromData = new uint8_t[1024]();
             uint8_t* eeprom = bcu.userEeprom->userEepromData;
             eeprom[0x16] = 2;
             eeprom[0x19] = 0;
