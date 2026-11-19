@@ -90,8 +90,8 @@ want both). Set `PICO_SDK_PATH`, `ARM_TOOLCHAIN_PATH` (or `MCUXPRESSO_TOOLCHAIN_
 - **GPIO access:** use the portable sblib functions (`pinMode()`, `digitalWrite()`,
   `portWriteMask()`). `LPC_GPIO` and `gpioPorts[]` exist only on the LPC11xx. On the RP2350
   `portWriteMask(0, mask, value)` addresses GPIO0 to 31 and port 1 GPIO32 to 47.
-- **Drivers not ported:** ADC, the I2C sensor drivers, SPI and serial are not in the RP2350
-  library; the I2C master (`i2c_master.h`) is. Replace the use
+- **Drivers not ported:** ADC, SPI and serial are not in the RP2350 library; the I2C master
+  (`i2c_master.h`) and the I2C sensor drivers (`src/i2c/*`) are. Replace the use
   (out8-bcu1 does not read an ADC pin for its random start delay; it uses `hwRandom()`), or
   exclude the file in the RP2350 build as out8-bcu1 does for its bus voltage code.
 - **Startup:** do not link the LPC startup code or linker script. The Pico SDK runtime and the

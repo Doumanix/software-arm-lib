@@ -252,16 +252,6 @@ set(SBLIB_RP2350_EXCLUDED_SRC
         src/timer.cpp
         # Drivers not ported to the RP2350 yet (porting phase W2: ADC, I2C sensors, SPI, serial)
         src/analog_pin.cpp
-        src/i2c/bh1750.cpp
-        src/i2c/CCS811.cpp
-        src/i2c/ds2482.cpp
-        src/i2c/ds3231.cpp
-        src/i2c/iaq-core.cpp
-        src/i2c/sensirion_gas_index_algorithm.cpp
-        src/i2c/SGP4x.cpp
-        src/i2c/SHT1x.cpp
-        src/i2c/SHT2x.cpp
-        src/i2c/SHT4x.cpp
         src/lcd/graphical_eadogs.cpp
         src/serial.cpp
         src/serial0.cpp

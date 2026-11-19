@@ -15,9 +15,9 @@ repository root); components of the Pico SDK are covered in
 ## Scope
 
 The RP2350 build contains the complete KNX stack (BCU1, BCU2, MASK0701, MASK0705, SYSTEMB), the
-bus timer emulation, the persistent storage, the digital pin functions and the I2C master
-(`i2c_master.h`, see [hardware-abstraction.md](hardware-abstraction.md)). Not ported yet are the
-ADC, SPI and serial drivers and the I2C sensor drivers; they are listed in
+bus timer emulation, the persistent storage, the digital pin functions, the I2C master
+(`i2c_master.h`, see [hardware-abstraction.md](hardware-abstraction.md)) and the I2C sensor
+drivers (`src/i2c/*`). Not ported yet are the ADC, SPI and serial drivers; they are listed in
 `SBLIB_RP2350_EXCLUDED_SRC` in `sblib/sblib.cmake`.
 
 ## Selecting the platform
