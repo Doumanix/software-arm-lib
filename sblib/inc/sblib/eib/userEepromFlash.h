@@ -83,7 +83,14 @@ private:
     /** Writes the cached page back to the flash, false if erasing or programming failed (the page stays dirty). */
     bool writeBack();
 
-    /** Makes a not yet valid flash valid: all pages zero, apart from the cached one. false if the flash failed. */
+    /**
+     * Makes a not yet valid flash valid: all pages zero, apart from the cached one. false if the flash failed.
+     *
+     * @note The cached page is programmed first. If it is the last page, the valid marker is in the flash before the
+     *       pages of zeros: if programming one of them fails or the power fails in between, the flash counts as valid
+     *       at the next start and the pages not yet programmed read 0xff instead of 0.
+     */
+    ///\todo program the last page always last, so the valid marker follows the pages of zeros
     bool format();
 
     /** Programs page number @p page from the cache, setting the valid marker if it's the last page; false on error. */
