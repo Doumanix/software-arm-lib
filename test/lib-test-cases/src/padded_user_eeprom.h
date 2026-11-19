@@ -35,9 +35,14 @@ public:
         memcpy(buffer, mirror() + offset, length);
     }
 
-    void write(const uint32_t offset, const uint8_t* buffer, const uint32_t length) override
+    bool write(const uint32_t offset, const uint8_t* buffer, const uint32_t length) override
     {
+        if (memcmp(mirror() + offset, buffer, length) == 0)
+        {
+            return false;
+        }
         memcpy(mirror() + offset, buffer, length);
+        return true;
     }
 
     void flush() override {}

@@ -70,8 +70,12 @@ public:
     /** Copies @p length bytes starting at @p offset into @p buffer. The range is checked by the caller. */
     virtual void read(uint32_t offset, uint8_t* buffer, uint32_t length) const = 0;
 
-    /** Copies @p length bytes from @p buffer to @p offset. The range is checked by the caller. */
-    virtual void write(uint32_t offset, const uint8_t* buffer, uint32_t length) = 0;
+    /**
+     * Copies @p length bytes from @p buffer to @p offset. The range is checked by the caller.
+     *
+     * @return true if at least one byte changed, false if the backend held these bytes already.
+     */
+    virtual bool write(uint32_t offset, const uint8_t* buffer, uint32_t length) = 0;
 
     /** Makes all changes persistent. */
     virtual void flush() = 0;

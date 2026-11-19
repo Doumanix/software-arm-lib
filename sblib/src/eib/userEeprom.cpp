@@ -11,7 +11,6 @@
 #include <sblib/timer.h>
 #include <sblib/bits.h>
 #include <sblib/utils.h>
-#include <cstring>
 
 
 void UserEeprom::readUserEeprom()
@@ -62,9 +61,8 @@ bool UserEeprom::writeBlock(uint32_t address, const uint8_t* src, const uint32_t
         return false;
     }
     normalizeAddress(&address);
-    if (memcmp(userEepromData + address, src, count) != 0)
+    if (storage->write(address, src, count))
     {
-        storage->write(address, src, count);
         modified(true);
     }
     return true;

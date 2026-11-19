@@ -44,7 +44,7 @@ public:
     UserEepromMirror(uint32_t size, uint32_t flashSize);
 
     void read(uint32_t offset, uint8_t* buffer, uint32_t length) const override;
-    void write(uint32_t offset, const uint8_t* buffer, uint32_t length) override;
+    bool write(uint32_t offset, const uint8_t* buffer, uint32_t length) override;
 
     /**
      * Writes the mirror into the next free page of the flash sector.

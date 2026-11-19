@@ -63,9 +63,14 @@ void UserEepromMirror::read(const uint32_t offset, uint8_t* buffer, const uint32
     memcpy(buffer, mirror() + offset, length);
 }
 
-void UserEepromMirror::write(const uint32_t offset, const uint8_t* buffer, const uint32_t length)
+bool UserEepromMirror::write(const uint32_t offset, const uint8_t* buffer, const uint32_t length)
 {
+    if (memcmp(mirror() + offset, buffer, length) == 0)
+    {
+        return false;
+    }
     memcpy(mirror() + offset, buffer, length);
+    return true;
 }
 
 void UserEepromMirror::reload()
