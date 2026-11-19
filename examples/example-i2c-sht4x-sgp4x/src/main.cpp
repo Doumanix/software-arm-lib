@@ -219,7 +219,7 @@ namespace
         }
 
     private:
-        char buffer[200] = {};
+        char buffer[320] = {}; ///< Longest line: cycle line with all values at their maximum length, 293 characters
         uint32_t length = 0;
     };
 
@@ -468,6 +468,88 @@ namespace
         }
     }
 
+    /**
+     * CRC-8 of a SHT4x data word, SHT4x data sheet section 4.4, table 7: polynomial 0x31 (x^8 + x^5 + x^4 + 1),
+     * initialization 0xFF, no reflection, final XOR 0x00, CRC(0xBEEF) = 0x92.
+     */
+    uint8_t sht4xCrc8(const uint8_t* data)
+    {
+        uint8_t crc = 0xFF;
+        for (uint8_t i = 0; i < 2; ++i)
+        {
+            crc ^= data[i];
+            for (uint8_t bit = 0; bit < 8; ++bit)
+            {
+                if ((crc & 0x80) != 0)
+                {
+                    crc = static_cast<uint8_t>((crc << 1) ^ 0x31);
+                }
+                else
+                {
+                    crc = static_cast<uint8_t>(crc << 1);
+                }
+            }
+        }
+        return crc;
+    }
+
+    // Running error counters of the measurement cycles, since the start
+    uint32_t i2cErrors = 0;    ///< Direct I2cMaster calls without Ok
+    uint32_t crcErrors = 0;    ///< Data words of the direct SHT4x measurement with a wrong CRC
+    uint32_t driverErrors = 0; ///< Calls of the SHT4x and SGP4x drivers that failed
+
+    /**
+     * SHT4x measurement with the I2cMaster calls without retry (the drivers use the ...WithRetry() calls, which
+     * hide a transfer that only succeeds in the second attempt): command 0xFD, wait, read 6 bytes, check both CRCs.
+     * Adds raw_w, raw_r and crc to the line; raw_r and crc are "none" if the command was not acknowledged.
+     */
+    void measureSht4xDirect(Line& line)
+    {
+        uint8_t data[6] = {};
+        const I2cMasterResult writeResult = i2cMaster.write(Sht4xAddress, &Sht4xMeasureHigh, 1);
+        line.key("raw_w");
+        line.add(resultName(writeResult));
+        if (writeResult != I2cMasterResult::Ok)
+        {
+            ++i2cErrors;
+            line.key("raw_r");
+            line.add("none");
+            line.key("crc");
+            line.add("none");
+            return;
+        }
+
+        delay(Sht4xMeasureMs);
+        const I2cMasterResult readResult = i2cMaster.read(Sht4xAddress, data, sizeof(data));
+        line.key("raw_r");
+        line.add(resultName(readResult));
+        line.key("crc");
+        if (readResult != I2cMasterResult::Ok)
+        {
+            ++i2cErrors;
+            line.add("none");
+            return;
+        }
+
+        bool crcOk = true;
+        for (uint8_t word = 0; word < sizeof(data); word += 3)
+        {
+            if (sht4xCrc8(&data[word]) != data[word + 2])
+            {
+                ++crcErrors;
+                crcOk = false;
+            }
+        }
+        if (crcOk)
+        {
+            line.add("ok");
+        }
+        else
+        {
+            line.add("fail");
+        }
+    }
+
     void measure(uint32_t cycle)
     {
         Line line("cycle");
@@ -477,6 +559,10 @@ namespace
         line.addUnsigned(millis());
 
         const bool shtOk = sht4x.measureHighPrecision();
+        if (!shtOk)
+        {
+            ++driverErrors;
+        }
         line.key("sht");
         line.add(resultName(shtOk));
         line.key("t");
@@ -484,9 +570,15 @@ namespace
         line.key("rh");
         line.addCenti(sht4x.getHumidity());
 
+        measureSht4xDirect(line);
+
         // Compensation with the SHT4x values, without them the default values of the driver (50 %RH, 25 degC)
         const SGP4xResult sgpResult =
                 sgp4x.measureRawSignal(sht4x.getHumidity(), sht4x.getTemperature(), shtOk);
+        if (sgpResult != SGP4xResult::success)
+        {
+            ++driverErrors;
+        }
         line.key("sgp");
         line.add(resultName(sgpResult));
         line.key("comp");
@@ -499,6 +591,12 @@ namespace
         line.addSigned(sgp4x.getVocIndexValue());
         line.key("nox_index");
         line.addSigned(sgp4x.getNoxIndexValue());
+        line.key("err_i2c");
+        line.addUnsigned(i2cErrors);
+        line.key("err_crc");
+        line.addUnsigned(crcErrors);
+        line.key("err_drv");
+        line.addUnsigned(driverErrors);
         line.print();
     }
 } // namespace

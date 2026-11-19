@@ -47,12 +47,16 @@ SBI2C fault case=address_nak addr=0x30 result=AddressNak expect=AddressNak pass=
 SBI2C fault case=address_nak_after_read write=Ok read=Ok result=AddressNak expect=AddressNak pass=1
 SBI2C fault case=address_nak_busy write=Ok drain=Ok result=AddressNak expect=AddressNak pass=1
 SBI2C fault case=data_nak_write_read result=skipped reason=no_trigger
-SBI2C cycle n=1 ms=1532 sht=ok t=22.87 rh=41.06 sgp=success comp=1 voc_raw=30412 nox_raw=15320 voc_index=0 nox_index=0
+SBI2C cycle n=1 ms=1532 sht=ok t=22.87 rh=41.06 raw_w=Ok raw_r=Ok crc=ok sgp=success comp=1 voc_raw=30412 nox_raw=15320 voc_index=0 nox_index=0 err_i2c=0 err_crc=0 err_drv=0
 ```
 
 The values above are examples. `result` is `ok`/`fail` for the SHT4x driver, the name of the `SGP4xResult` for the
 SGP4x driver and the name of the `I2cMasterResult` in the fault cases. `t` in degC and `rh` in %RH with two decimals,
-`comp=1` if the SGP4x measurement uses them for its compensation. `type` is `SGP40` for the feature set version 0x40
+`comp=1` if the SGP4x measurement uses them for its compensation. The drivers retry a failed transfer, so each cycle
+also measures the SHT4x directly with `I2cMaster` calls without retry: `raw_w` (command 0xFD), `raw_r` (read of
+6 bytes 10 ms later, `none` without command), `crc` (`ok`/`fail` for both data words, `none` without data).
+`err_i2c` (direct calls without `Ok`), `err_crc` (data words with a wrong CRC) and `err_drv` (failed driver calls of
+the cycles) count since the start and are 0 on a good bus. `type` is `SGP40` for the feature set version 0x40
 (`SGP4x.h`), otherwise `unknown`. The fault cases run once after the start; `pass=1` only if `result` is `expect`
 and the other calls of the case (`write`, `read`, `drain`) returned `Ok`, so without a SHT4x both SHT4x cases give `pass=0`:
 
