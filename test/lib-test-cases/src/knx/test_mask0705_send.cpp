@@ -85,7 +85,11 @@ uint16_t apci(const Data& telegram)
 uint8_t flags(const F& f, const int objno)
 {
     const uint8_t both = f.bcu->comObjects->objectFlagsTable()[objno >> 1];
-    return (objno & 1) ? (both >> 4) : (both & 0x0F);
+    if (objno & 1)
+    {
+        return both >> 4;
+    }
+    return both & 0x0F;
 }
 }
 
