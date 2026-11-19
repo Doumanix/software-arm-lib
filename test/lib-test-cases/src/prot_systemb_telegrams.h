@@ -93,6 +93,33 @@
     {TEL_TX, 20, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6D, TPCI_DATA(seq), 0xD6, obj, 0x1B, 0x10, 0x01, \
                               0x00, 0x00, s0, s1, 0x00, 0x00, c0, c1}}, \
     TEL_ACK_RX(seq)
+// PID_MCB_TABLE: one element of 8 octets with start index start, the request and the response with the element read
+// back
+#define TEL_MCB_WRITE(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7) \
+    {TEL_RX, 20, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, 0x1B, 0x10, start, \
+                              d0, d1, d2, d3, d4, d5, d6, d7}}, \
+    TEL_ACK_TX(seq)
+#define TEL_MCB_RESPONSE(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7) \
+    {TEL_TX, 20, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6D, TPCI_DATA(seq), 0xD6, obj, 0x1B, 0x10, start, \
+                              d0, d1, d2, d3, d4, d5, d6, d7}}, \
+    TEL_ACK_RX(seq)
+#define TEL_MCB_WRITE_ECHO(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7) \
+    TEL_MCB_WRITE(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7), \
+    TEL_MCB_RESPONSE(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7)
+#define TEL_MCB_READ(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7) \
+    TEL_VALUE_READ_AT(seq, obj, 0x1B, 1, start), TEL_MCB_RESPONSE(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7)
+// The same for the objects 1 to 3: the read and write access of their MCB is the lowest access level 3 (33h, KNX
+// 03_05_01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5), set by the allocation, the Unload and the Master Reset
+#define TEL_TABLE_MCB_SIZE(seq, obj, s0, s1) \
+    TEL_VALUE_READ(seq, obj, 0x1B), \
+    {TEL_TX, 20, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6D, TPCI_DATA(seq), 0xD6, obj, 0x1B, 0x10, 0x01, \
+                              0x00, 0x00, s0, s1, 0x00, 0x33, 0x00, 0x00}}, \
+    TEL_ACK_RX(seq)
+#define TEL_TABLE_MCB_SIZE_CRC(seq, obj, s0, s1, c0, c1) \
+    TEL_VALUE_READ(seq, obj, 0x1B), \
+    {TEL_TX, 20, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6D, TPCI_DATA(seq), 0xD6, obj, 0x1B, 0x10, 0x01, \
+                              0x00, 0x00, s0, s1, 0x00, 0x33, c0, c1}}, \
+    TEL_ACK_RX(seq)
 // A_Memory_Read of 2 octets, the address is relative to the EEPROM start + 0x100 like for BCU1 (telegramPreparation())
 #define TEL_MEMORY_READ_2(seq, hi, lo, d0, d1) \
     {TEL_RX, 10, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x63, TPCI_DATA(seq) - 1, 0x02, hi, lo}}, \

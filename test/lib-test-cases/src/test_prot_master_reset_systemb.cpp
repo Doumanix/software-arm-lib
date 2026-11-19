@@ -43,6 +43,8 @@ struct EepromSnapshot
     uint8_t errorCode[5];
     uint32_t tableAddr[5];
     uint32_t mcbSize[5];
+    uint32_t allocationSize[5];
+    uint8_t mcbAccess[5];
     uint8_t table1[8];  // address table
     uint8_t table2[8];  // association table
     uint8_t table3[16]; // group object table
@@ -71,6 +73,8 @@ public:
             snapshot.errorCode[i] = eeprom->errorCode(i);
             snapshot.tableAddr[i] = eeprom->tableAddr(i);
             snapshot.mcbSize[i] = eeprom->mcbSize(i);
+            snapshot.allocationSize[i] = eeprom->allocationSize(i);
+            snapshot.mcbAccess[i] = eeprom->mcbAccess(i);
         }
         memcpy(snapshot.table1, bcuUnderTest->userMemoryPtr(0x3710), sizeof(snapshot.table1));
         memcpy(snapshot.table2, bcuUnderTest->userMemoryPtr(0x3718), sizeof(snapshot.table2));
@@ -133,11 +137,14 @@ static void checkResetImage([[maybe_unused]] void* state, unsigned int expectedA
     CHECK(snap.iaInEeprom[1] == (expectedAddress & 0xFF));
     CHECK(snap.modified); // the flush writes the changes to the flash
     const uint32_t startTableAddr[5] = {0x3710, 0x3718, 0x3700, 0, 0};
+    const uint8_t resetMcbAccess[5] = {0x33, 0x33, 0x33, 0, 0};
     for (int i = 0; i < 5; i++)
     {
         CHECK(snap.loadState[i] == 0); // Unloaded
         CHECK(snap.errorCode[i] == 0);
         CHECK(snap.mcbSize[i] == 0);
+        CHECK(snap.allocationSize[i] == 0);
+        CHECK(snap.mcbAccess[i] == resetMcbAccess[i]); // the lowest access level for the objects 1 to 3
         CHECK(snap.tableAddr[i] == startTableAddr[i]); // unchanged
     }
     const uint8_t zero[8] = {0};
@@ -165,6 +172,7 @@ static void checkResetUnchanged([[maybe_unused]] void* state, [[maybe_unused]] u
         CHECK(snap.errorCode[i] == startErrorCode[i]);
         CHECK(snap.tableAddr[i] == startTableAddr[i]);
         CHECK(snap.mcbSize[i] == startMcbSize[i]);
+        CHECK(snap.allocationSize[i] == startMcbSize[i]);
     }
     CHECK(memcmp(snap.table1, startTable1, sizeof(startTable1)) == 0);
     CHECK(memcmp(snap.table2, startTable2, sizeof(startTable2)) == 0);
@@ -246,8 +254,8 @@ static void checkOwnAddress([[maybe_unused]] void* state, unsigned int expectedA
     TEL_TABLE_REFERENCE(35, 2, 0x37, 0x18), \
     TEL_MEMORY_READ_8(36, 0x05, 0x10, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17), \
     TEL_MEMORY_READ_8(37, 0x05, 0x18, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27), \
-    TEL_MCB_SIZE_CRC(38, 1, 0x00, 0x08, 0x9A, 0x1D), TEL_MCB_SIZE_CRC(39, 2, 0x00, 0x08, 0x7C, 0xA4), \
-    TEL_MCB_SIZE_CRC(40, 3, 0x00, 0x10, 0xC3, 0x19), \
+    TEL_TABLE_MCB_SIZE_CRC(38, 1, 0x00, 0x08, 0x9A, 0x1D), TEL_TABLE_MCB_SIZE_CRC(39, 2, 0x00, 0x08, 0x7C, 0xA4), \
+    TEL_TABLE_MCB_SIZE_CRC(40, 3, 0x00, 0x10, 0xC3, 0x19), \
     TEL_CHECK_APPLICATION_RUNNING(1)
 // the sequence number of the first telegram after the start state is 41
 
@@ -261,8 +269,9 @@ static void checkOwnAddress([[maybe_unused]] void* state, unsigned int expectedA
     TEL_TABLE_REFERENCE((s) + 10, 1, 0x37, 0x10), TEL_TABLE_REFERENCE((s) + 11, 2, 0x37, 0x18), \
     TEL_TABLE_REFERENCE((s) + 12, 3, 0x37, 0x00), TEL_TABLE_REFERENCE((s) + 13, 4, 0x00, 0x00), \
     TEL_TABLE_REFERENCE((s) + 14, 5, 0x00, 0x00), \
-    TEL_MCB_SIZE_CRC((s) + 15, 1, 0x00, 0x08, 0x9A, 0x1D), TEL_MCB_SIZE_CRC((s) + 16, 2, 0x00, 0x08, 0x7C, 0xA4), \
-    TEL_MCB_SIZE_CRC((s) + 17, 3, 0x00, 0x10, 0xC3, 0x19), \
+    TEL_TABLE_MCB_SIZE_CRC((s) + 15, 1, 0x00, 0x08, 0x9A, 0x1D), \
+    TEL_TABLE_MCB_SIZE_CRC((s) + 16, 2, 0x00, 0x08, 0x7C, 0xA4), \
+    TEL_TABLE_MCB_SIZE_CRC((s) + 17, 3, 0x00, 0x10, 0xC3, 0x19), \
     TEL_MEMORY_READ_8((s) + 18, 0x05, 0x10, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17), \
     TEL_MEMORY_READ_8((s) + 19, 0x05, 0x18, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27), \
     TEL_MEMORY_READ_8((s) + 20, 0x05, 0x00, 0x00, 0x00, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37), \
@@ -357,6 +366,55 @@ static Telegram invalidChannelTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
+// the elements 2 and 3 of the MCB of the application program 1 that masterResetMcbTelegrams writes
+static const uint8_t mcbElement2[8] = {0x00, 0x00, 0x04, 0xDB, 0x00, 0x32, 0x11, 0x22};
+static const uint8_t mcbElement3[8] = {0x00, 0x00, 0x01, 0x24, 0x01, 0x32, 0x33, 0x44};
+
+// step function to check the MCB of the application program 1 after the Factory Reset
+static void checkMcbAfterReset([[maybe_unused]] void* state, [[maybe_unused]] unsigned int var)
+{
+    auto* eeprom = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom);
+    CHECK(resetCallback.resetCount == 1);
+    CHECK(eeprom->mcbSize(3, 1) == 0);
+    CHECK(eeprom->mcbCrc(3, 1) == 0);
+    for (uint32_t i = 0; i < 5; i++)
+    {
+        CHECK(eeprom->allocationSize(i) == 0);
+    }
+    // the lowest access level for the address, association and group object table, 0 for the application programs
+    CHECK(eeprom->mcbAccess(0) == 0x33);
+    CHECK(eeprom->mcbAccess(1) == 0x33);
+    CHECK(eeprom->mcbAccess(2) == 0x33);
+    CHECK(eeprom->mcbAccess(3) == 0x00);
+    CHECK(eeprom->mcbAccess(4) == 0x00);
+
+    // all elements are cleared, also the elements 2 and 3 that the ETS wrote
+    const uint8_t zero[8] = {};
+    uint8_t element[8] = {};
+    REQUIRE(eeprom->read(UserEepromSYSTEMB::mcbElementAddress(3, 2), element, sizeof(element)));
+    CHECK(memcmp(element, zero, sizeof(element)) == 0);
+    CHECK(memcmp(element, mcbElement2, sizeof(element)) != 0);
+    REQUIRE(eeprom->read(UserEepromSYSTEMB::mcbElementAddress(3, 3), element, sizeof(element)));
+    CHECK(memcmp(element, zero, sizeof(element)) == 0);
+    CHECK(memcmp(element, mcbElement3, sizeof(element)) != 0);
+}
+#define TEL_CHECK_MCB_AFTER_RESET {LOOP, 0, 0, 0, checkMcbAfterReset, {0}}
+
+// Factory Reset without IA after the ETS wrote the elements 2 and 3 of the MCB of the application program 1
+static Telegram masterResetMcbTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_START_LOADING(0, 4), TEL_ALLOC(1, 4, 0x00, 0x20, 0x00, 0x00, 0x02),
+    TEL_MCB_WRITE_ECHO(2, 4, 0x02, 0x00, 0x00, 0x04, 0xDB, 0x00, 0x32, 0x11, 0x22),
+    TEL_MCB_WRITE_ECHO(3, 4, 0x03, 0x00, 0x00, 0x01, 0x24, 0x01, 0x32, 0x33, 0x44),
+    TEL_MASTER_RESET(4, 0x07, 0x00), TEL_MASTER_RESET_RESPONSE(4, 0x00, 0x00, 0x01),
+    TEL_CHECK_RESTART(RestartType::Master),
+    TEL_DEVICE_DISCONNECT,
+    TEL_RESTART_TIMEOUT,
+    TEL_CHECK_MCB_AFTER_RESET,
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 // A_Key_Write: the response holds the level of the request for the 4 access levels, FFh for a level beyond them. A key
 // is not stored, A_Authorize_Request still gets the level 0 for any key.
 #define TEL_KEY_WRITE(seq, level, k0, k1, k2, k3) \
@@ -402,6 +460,8 @@ MASTER_RESET_TEST_CASE(testCaseUnsupportedEraseCodes, "SYSTEM B Master Reset uns
                        unsupportedEraseCodesTelegrams);
 MASTER_RESET_TEST_CASE(testCaseInvalidChannel, "SYSTEM B Master Reset invalid Channel Number",
                        invalidChannelTelegrams);
+MASTER_RESET_TEST_CASE(testCaseMcb, "SYSTEM B Master Reset 07h MCB of the application program 1",
+                       masterResetMcbTelegrams);
 MASTER_RESET_TEST_CASE(testCaseKeyWrite, "SYSTEM B A_Key_Write", keyWriteTelegrams);
 
 TEST_CASE("SYSTEM B Master Reset", "[protocol][master-reset]")
@@ -411,6 +471,7 @@ TEST_CASE("SYSTEM B Master Reset", "[protocol][master-reset]")
     executeTest(BCU_07B0, &testCaseFactoryReset);
     executeTest(BCU_07B0, &testCaseUnsupportedEraseCodes);
     executeTest(BCU_07B0, &testCaseInvalidChannel);
+    executeTest(BCU_07B0, &testCaseMcb);
 }
 
 TEST_CASE("SYSTEM B A_Key_Write", "[protocol][key-write]")

@@ -112,8 +112,10 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
     TEL_LOAD_STATE((s) + 3, 4, 0x01), TEL_LOAD_STATE((s) + 4, 5, 0x00), \
     TEL_TABLE_REFERENCE((s) + 5, 4, 0x37, 0x00), TEL_TABLE_REFERENCE((s) + 6, 3, 0x37, 0x20), \
     TEL_TABLE_REFERENCE((s) + 7, 1, 0x37, 0x30), TEL_TABLE_REFERENCE((s) + 8, 2, 0x37, 0x38), \
-    TEL_MCB_SIZE_CRC((s) + 9, 1, 0x00, 0x08, 0x9A, 0x1D), TEL_MCB_SIZE_CRC((s) + 10, 2, 0x00, 0x08, 0x7C, 0xA4), \
-    TEL_MCB_SIZE_CRC((s) + 11, 3, 0x00, 0x10, 0xDB, 0x65), TEL_MCB_SIZE_CRC((s) + 12, 4, 0x00, 0x20, 0xD4, 0x87), \
+    TEL_TABLE_MCB_SIZE_CRC((s) + 9, 1, 0x00, 0x08, 0x9A, 0x1D), \
+    TEL_TABLE_MCB_SIZE_CRC((s) + 10, 2, 0x00, 0x08, 0x7C, 0xA4), \
+    TEL_TABLE_MCB_SIZE_CRC((s) + 11, 3, 0x00, 0x10, 0xDB, 0x65), \
+    TEL_MCB_SIZE_CRC((s) + 12, 4, 0x00, 0x20, 0xD4, 0x87), \
     TEL_CHECK_APPLICATION_RUNNING(1)
 
 // A new connection, the sequence numbers start at 0 again
@@ -164,8 +166,9 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
     TEL_VALUE_WRITE_5((s) + 21, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01), \
     TEL_VALUE_RESPONSE_5((s) + 21, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01), \
     TEL_LOAD_COMPLETED((s) + 22, 5), TEL_LOAD_COMPLETED((s) + 23, 4), \
-    TEL_MCB_SIZE_CRC((s) + 24, 1, 0x00, 0x08, 0x9A, 0x1D), TEL_MCB_SIZE_CRC((s) + 25, 2, 0x00, 0x08, 0x7C, 0xA4), \
-    TEL_MCB_SIZE_CRC((s) + 26, 3, 0x00, 0x10, 0xDB, 0x65), \
+    TEL_TABLE_MCB_SIZE_CRC((s) + 24, 1, 0x00, 0x08, 0x9A, 0x1D), \
+    TEL_TABLE_MCB_SIZE_CRC((s) + 25, 2, 0x00, 0x08, 0x7C, 0xA4), \
+    TEL_TABLE_MCB_SIZE_CRC((s) + 26, 3, 0x00, 0x10, 0xDB, 0x65), \
     TEL_APP_MCB_READ((s) + 27)
 
 // State after "par", uses 23 sequence numbers.
@@ -180,8 +183,9 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
     TEL_TABLE_REFERENCE((s) + 5, 1, 0x37, 0x30), TEL_TABLE_REFERENCE((s) + 6, 2, 0x37, 0x38), \
     TEL_TABLE_REFERENCE((s) + 7, 3, 0x37, 0x20), TEL_TABLE_REFERENCE((s) + 8, 4, 0x37, 0x00), \
     TEL_TABLE_REFERENCE((s) + 9, 5, 0x00, 0x00), \
-    TEL_MCB_SIZE_CRC((s) + 10, 1, 0x00, 0x08, 0x9A, 0x1D), TEL_MCB_SIZE_CRC((s) + 11, 2, 0x00, 0x08, 0x7C, 0xA4), \
-    TEL_MCB_SIZE_CRC((s) + 12, 3, 0x00, 0x10, 0xDB, 0x65), \
+    TEL_TABLE_MCB_SIZE_CRC((s) + 10, 1, 0x00, 0x08, 0x9A, 0x1D), \
+    TEL_TABLE_MCB_SIZE_CRC((s) + 11, 2, 0x00, 0x08, 0x7C, 0xA4), \
+    TEL_TABLE_MCB_SIZE_CRC((s) + 12, 3, 0x00, 0x10, 0xDB, 0x65), \
     TEL_MCB_SIZE_CRC((s) + 13, 4, 0x00, 0x20, 0x83, 0x67), \
     TEL_MCB_SIZE_CRC((s) + 14, 5, 0x00, 0x00, 0x00, 0x00), \
     TEL_MEMORY_READ_8((s) + 15, 0x05, 0x20, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37), \
@@ -204,9 +208,9 @@ static Telegram loadAp1McbWritesTelegrams[] =
     TEL_CONNECT,
     TEL_LOAD_AP1_FULL_MCB(0),
     TEL_CHECK_LOADED_AP1_FULL(TEL_LOAD_AP1_FULL_MCB_N),
-    TEL_MCB_SIZE_CRC(TEL_LOAD_AP1_FULL_MCB_N + TEL_LOADED_AP1_FULL_N + 0, 1, 0x00, 0x08, 0x9A, 0x1D),
-    TEL_MCB_SIZE_CRC(TEL_LOAD_AP1_FULL_MCB_N + TEL_LOADED_AP1_FULL_N + 1, 2, 0x00, 0x08, 0x7C, 0xA4),
-    TEL_MCB_SIZE_CRC(TEL_LOAD_AP1_FULL_MCB_N + TEL_LOADED_AP1_FULL_N + 2, 3, 0x00, 0x10, 0xDB, 0x65),
+    TEL_TABLE_MCB_SIZE_CRC(TEL_LOAD_AP1_FULL_MCB_N + TEL_LOADED_AP1_FULL_N + 0, 1, 0x00, 0x08, 0x9A, 0x1D),
+    TEL_TABLE_MCB_SIZE_CRC(TEL_LOAD_AP1_FULL_MCB_N + TEL_LOADED_AP1_FULL_N + 1, 2, 0x00, 0x08, 0x7C, 0xA4),
+    TEL_TABLE_MCB_SIZE_CRC(TEL_LOAD_AP1_FULL_MCB_N + TEL_LOADED_AP1_FULL_N + 2, 3, 0x00, 0x10, 0xDB, 0x65),
     TEL_APP_MCB_READ_LOADED(TEL_LOAD_AP1_FULL_MCB_N + TEL_LOADED_AP1_FULL_N + 3),
     {END, 0, 0, 0, nullptr, {0}}
 };
@@ -252,7 +256,7 @@ static void tc_setupTable1Overlaps(Telegram* tel, uint16_t telCount)
     tc_setup(tel, telCount);
     auto* userEeprom = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom);
     userEeprom->setTableAddr(0, 0x36F0); // address table 0x36F0..0x370F reaches into the allocation range
-    userEeprom->setMcbSize(0, 0x20);
+    userEeprom->setAllocationSize(0, 0x20);
 }
 
 static void tc_setupTable1BelowRange(Telegram* tel, uint16_t telCount)
@@ -260,9 +264,9 @@ static void tc_setupTable1BelowRange(Telegram* tel, uint16_t telCount)
     tc_setup(tel, telCount);
     auto* userEeprom = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom);
     userEeprom->setTableAddr(0, 0x3400); // address table below the allocation range
-    userEeprom->setMcbSize(0, 0x08);
+    userEeprom->setAllocationSize(0, 0x08);
     userEeprom->setTableAddr(2, 0x3700); // group object table at the start of the range
-    userEeprom->setMcbSize(2, 0x10);
+    userEeprom->setAllocationSize(2, 0x10);
 }
 
 // A segment that covers 0x3700 excludes the start of the range: the new segment goes behind it (0x3710)

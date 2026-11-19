@@ -116,11 +116,11 @@ void SYSTEMB::resetToDefaultState()
 {
     UserEepromSYSTEMB* eeprom = static_cast<UserEepromSYSTEMB*>(userEeprom);
 
-    // the tables are cleared with their size from the MCB, so do this before the MCB is cleared
+    // the tables are cleared with the size of their allocated segment, so do this before the size is cleared
     for (uint32_t tableIdx = 0; tableIdx < 2; tableIdx++) // address table and association table
     {
         const uint32_t addr = eeprom->tableAddr(tableIdx);
-        const uint32_t size = eeprom->mcbSize(tableIdx);
+        const uint32_t size = eeprom->allocationSize(tableIdx);
         if ((addr != 0) && (size != 0))
         {
             eeprom->fill(addr, size, 0);
@@ -130,8 +130,9 @@ void SYSTEMB::resetToDefaultState()
     // the load states are indexed by the interface object index, the table index is one less
     for (uint32_t objectIdx = 1; objectIdx <= 5; objectIdx++)
     {
-        eeprom->setMcbSize(objectIdx - 1, 0);
-        eeprom->setMcbCrc(objectIdx - 1, 0);
+        eeprom->setAllocationSize(objectIdx - 1, 0);
+        eeprom->clearMcb(objectIdx - 1); // all elements, also those the ETS wrote
+        eeprom->setDefaultMcbAccess(objectIdx - 1); // the lowest access level for the tables 0 to 2
         eeprom->setLoadState(objectIdx, LS_UNLOADED);
         eeprom->setErrorCode(objectIdx - 1, 0);
     }

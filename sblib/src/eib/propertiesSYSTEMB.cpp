@@ -11,7 +11,7 @@
 #include <sblib/core.h>
 #include <sblib/eib/bcu1.h>
 
-#include <algorithm> // for std::min in loadProperty()
+#include <algorithm> // for std::min in memoryCrc16()
 #include <cstring> // for memcpy in propertyValueReadTelegram()
 
 #include <sblib/eib/propertiesSYSTEMB.h>
@@ -174,7 +174,8 @@ LoadState PropertiesSYSTEMB::handleAllocAbsDataSegment(const int objectIdx, cons
  *    of the object. The fields of the device object (PID_MANUFACTURER_ID) are not touched.
  *  - 3 group object table and any other index: 03_05_02 3.31.1 defines no state machine with this event for it, so
  *    the result is Error (interpretation, loadProperty() sets the code).
- * The MCB is not changed, the record has no size.
+ * The MCB is not changed. The record has no size, so the allocation size of the table is set to 0 and taken from
+ * the MCB on the transition to Loaded, see adoptMcbSegmentSize().
  *
  * @return LS_LOADING if the record is accepted, LS_ERROR if not
  */
@@ -224,6 +225,9 @@ LoadState PropertiesSYSTEMB::handleAllocAbsTaskSegment(const int objectIdx, cons
                       serial.println(););
         return LS_ERROR;
     }
+
+    // the size of an earlier allocation does not belong to the segment at the new start address
+    userEeprom->setAllocationSize(objectIdx - 1, 0);
     return LS_LOADING;
 }
 
@@ -235,8 +239,9 @@ LoadState PropertiesSYSTEMB::handleAllocAbsTaskSegment(const int objectIdx, cons
  * as free: it is allocated again at its base if it is the topmost one or if the new size fits below the next
  * segment, otherwise behind all segments. A table without a segment (never loaded or unloaded) gets the lowest gap
  * between the segments of the other tables that is large enough (see UserEepromSYSTEMB::lowestFreeAddress()), so
- * that the segment of a partial download returns to its base. If the segment does not fit, the table address and the
- * MCB size are set to 0 and the load state is Error. A size of 0 is allowed. The mode 01h fills the new segment with the fill byte.
+ * that the segment of a partial download returns to its base. If the segment does not fit, the table address, the
+ * allocation size and the MCB size are set to 0 and the load state is Error. A size of 0 is allowed. The mode 01h
+ * fills the new segment with the fill byte.
  *
  * DMP_LoadStateMachineWrite_RCo_Mem (APCI_MEMORY_WRITE_PDU) See KNX Spec. 3/5/2 3.28.2 p.109  (deprecated) or
  * DMP_LoadStateMachineWrite_RCo_IO (ApciPropertyValueWrite) See KNX Spec. 3/5/2 3.28.3.4 p.116
@@ -304,14 +309,20 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
     {
         // no room left, the table is not allocated
         userEeprom->setTableAddr(tableIdx, 0);
+        userEeprom->setAllocationSize(tableIdx, 0);
         userEeprom->setMcbSize(tableIdx, 0);
+        userEeprom->setDefaultMcbAccess(tableIdx);
         // error code 6: insufficient non volatile memory (DPT_ErrorClass_System), see KNX 03_05_01 4.2.28
         userEeprom->setErrorCode(tableIdx, ERROR_CLASS_INSUFFICIENT_NON_VOLATILE_MEMORY);
         return LS_ERROR;
     }
 
+    // the allocation size is the segment of the table, the MCB element 1 starts with it (the Management Client may
+    // overwrite the element with the size of a subsegment in Loading)
     userEeprom->setTableAddr(tableIdx, newAddress);
+    userEeprom->setAllocationSize(tableIdx, reqMemSize);
     userEeprom->setMcbSize(tableIdx, reqMemSize);
+    userEeprom->setDefaultMcbAccess(tableIdx); // the lowest access level for the tables 0 to 2
 
     // Mode = 0x01 => fill allocated memory
     if (payLoad[4] > 0)
@@ -445,6 +456,81 @@ uint16_t PropertiesSYSTEMB::crc16(const uint8_t* ptr, int len)
     return crc16Update(CRC16_START, ptr, len);
 }
 
+/**
+ * Sets the allocation size of a table without one on the transition to Loaded: the size of the segment is the sum of
+ * the sizes of all elements of its MCB.
+ * Interpretation: the segment control record (AllocAbsTaskSeg) sets the start address of a segment, but the spec names
+ * no size for it (03_05_02 3.31). The Management Client writes the sizes of the subsegments into the MCB in Loading
+ * (03_05_01 4.2.27), so their sum is the segment. The allocation and the CRC use this size like an allocated one.
+ */
+static void adoptMcbSegmentSize(UserEepromSYSTEMB* userEeprom, const uint32_t tableIdx)
+{
+    if ((userEeprom->tableAddr(tableIdx) == 0) || (userEeprom->allocationSize(tableIdx) != 0))
+    {
+        return;
+    }
+
+    uint64_t size = 0;
+    for (uint32_t element = 1; element <= UserEepromSYSTEMB::mcbElements(tableIdx); element++)
+    {
+        size += userEeprom->mcbSize(tableIdx, element);
+    }
+    userEeprom->setAllocationSize(tableIdx, static_cast<uint32_t>(std::min<uint64_t>(size, UINT32_MAX)));
+}
+
+/**
+ * CRC16-CCITT of @p size octets from @p address, read through the Memory API in chunks.
+ *
+ * @return the CRC, 0 if the size is 0, the range is not in the user EEPROM or a read fails
+ */
+static uint16_t memoryCrc16(UserEepromSYSTEMB* userEeprom, const uint32_t address, const uint32_t size)
+{
+    if ((address == 0) || (size == 0) || !userEeprom->inRange(address, address + size - 1))
+    {
+        return 0;
+    }
+
+    uint16_t crc = CRC16_START;
+    uint8_t chunk[CRC16_CHUNK_SIZE];
+    for (uint32_t offset = 0; offset < size; offset += CRC16_CHUNK_SIZE)
+    {
+        const uint32_t count = std::min(CRC16_CHUNK_SIZE, size - offset);
+        if (!userEeprom->read(address + offset, chunk, count))
+        {
+            return 0;
+        }
+        crc = crc16Update(crc, chunk, static_cast<int>(count));
+    }
+    return crc;
+}
+
+/**
+ * Sets the CRC of every element of the MCB of a table on the transition to Loaded (KNX 03_05_01 4.2.27.1.2). The
+ * elements divide the segment into subsegments and carry the checksum of their subsegment (4.18.6.2.5, 4.20.3.3.7).
+ * Size, CRC control byte and access of the elements are not changed, the allocation wrote the size of the segment into
+ * the element 1 and the Management Client may have overwritten it in Loading.
+ * Interpretation: the spec names neither the start of a subsegment nor the CRC of an empty one. The subsegments follow
+ * each other in the order of the elements from the table reference on. An element with the size 0 or a subsegment that
+ * does not end within the allocated segment gets the CRC 0, like a segment outside of the user EEPROM before.
+ */
+static void setSubsegmentCrcs(UserEepromSYSTEMB* userEeprom, const uint32_t tableIdx)
+{
+    const uint32_t segmentAddr = userEeprom->tableAddr(tableIdx);
+    const uint64_t segmentEnd = static_cast<uint64_t>(segmentAddr) + userEeprom->allocationSize(tableIdx);
+    uint64_t subsegmentAddr = segmentAddr;
+    for (uint32_t element = 1; element <= UserEepromSYSTEMB::mcbElements(tableIdx); element++)
+    {
+        const uint32_t size = userEeprom->mcbSize(tableIdx, element);
+        uint16_t crc = 0;
+        if ((subsegmentAddr <= segmentEnd) && (size <= segmentEnd - subsegmentAddr))
+        {
+            crc = memoryCrc16(userEeprom, static_cast<uint32_t>(subsegmentAddr), size);
+        }
+        userEeprom->setMcbCrc(tableIdx, crc, element);
+        subsegmentAddr += size;
+    }
+}
+
 int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, int len)
 {
     // See KNX 3/5/2, 3.27 DM_LoadStateMachineWrite
@@ -461,42 +547,24 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
 
     const LoadState newLoadState = handleLoadStateMachine(objectIdx, data, len);
 
-    // When memory load is complete, calculate the crc 16 over the segment of the table and store it in the mcb
+    // When memory load is complete, calculate the crc 16 over the subsegments of the table and store it in the mcb
     if (newLoadState == LS_LOADED)
     {
         UserEepromSYSTEMB* userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
-        const uint32_t segmentAddr = userEeprom->tableAddr(objectIdx - 1);
-        const uint32_t segmentSize = userEeprom->mcbSize(objectIdx - 1);
-
-        // the segment is read through the Memory API in chunks, a segment outside of the user EEPROM gets the CRC 0
-        uint16_t crc = 0;
-        if ((segmentAddr != 0) && (segmentSize != 0) && userEeprom->inRange(segmentAddr, segmentAddr + segmentSize - 1))
-        {
-            crc = CRC16_START;
-            uint8_t chunk[CRC16_CHUNK_SIZE];
-            for (uint32_t offset = 0; offset < segmentSize; offset += CRC16_CHUNK_SIZE)
-            {
-                const uint32_t count = std::min(CRC16_CHUNK_SIZE, segmentSize - offset);
-                if (!userEeprom->read(segmentAddr + offset, chunk, count))
-                {
-                    crc = 0;
-                    break;
-                }
-                crc = crc16Update(crc, chunk, static_cast<int>(count));
-            }
-        }
-        userEeprom->setMcbCrc(objectIdx - 1, crc);
-
+        adoptMcbSegmentSize(userEeprom, objectIdx - 1);
+        setSubsegmentCrcs(userEeprom, objectIdx - 1);
         return newLoadState;
     }
 
     if (newLoadState == LS_UNLOADED)
     {
-        // clear table reference address, MCB size and MCB CRC on unload, the segment is free again
+        // clear table reference address, allocation size and all MCB elements on unload, the segment is free again and
+        // the sizes of old subsegments do not count for the next download
         UserEepromSYSTEMB* userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
         userEeprom->setTableAddr(objectIdx - 1, 0);
-        userEeprom->setMcbSize(objectIdx - 1, 0);
-        userEeprom->setMcbCrc(objectIdx - 1, 0);
+        userEeprom->setAllocationSize(objectIdx - 1, 0);
+        userEeprom->clearMcb(objectIdx - 1);
+        userEeprom->setDefaultMcbAccess(objectIdx - 1); // the lowest access level for the tables 0 to 2
         // the error code is set to 0 (no error) when the load state changes from Error to a different state, the
         // only way out of Error is Unload (KNX 03_05_01 4.2.28 and Table 94)
         userEeprom->setErrorCode(objectIdx - 1, ERROR_CLASS_NO_FAULT);
@@ -656,6 +724,11 @@ static constexpr int FIRST_APPLICATION_OBJECT_IDX = 4; // application program 1,
 static constexpr uint8_t MAX_NR_OF_ELEM_HIGH_MASK = 0x0F; // max_nr_of_elem has 12 bit, octet 6 holds the upper 4
 static constexpr int NR_OF_ELEM_SHIFT = 4; // nr_of_elem is the upper nibble of the octet in front of the start index
 
+// PID_TABLE of the association table object in format 1 (KNX 03_05_01 4.17.5.2.5, Table 82): the table starts with
+// the number of associations (2 octets), each association has the TSAP and the ASAP with 2 octets each
+static constexpr uint32_t ASSOCIATION_LENGTH_SIZE = 2;
+static constexpr uint32_t ASSOCIATION_ENTRY_SIZE = 4;
+
 /**
  * Write access level of a property of the interface objects 1 to 5 (KNX Spec 06 Profiles A.2.4 to A.2.8, column 07B0h).
  * The read level is 3 for all of them. The write level is that of "3/n" and "3/(n)", 0 stands for "3/x" (read only,
@@ -674,6 +747,7 @@ static constexpr PropertyAccessLevel ACCESS_TABLE_OBJECTS[] =
     {PID_OBJECT_TYPE, 0},         // 3/x
     {PID_LOAD_STATE_CONTROL, 3},  // 3/(3)
     {PID_TABLE_REFERENCE, 0},     // 3/x
+    {PID_TABLE, 3},               // 3/(3) in A.2.5, read only here
     {PID_MCB_TABLE, 3},           // (3/3)
     {PID_ERROR_CODE, 0},          // (3/x)
 };
@@ -732,13 +806,73 @@ static void correctTableObjectDescription(const int objectIdx, uint8_t* sendBuff
     }
 }
 
-int PropertiesSYSTEMB::propertyElements(const int objectIdx, const PropertyID propertyId)
+int PropertiesSYSTEMB::propertyElements(const int objectIdx, const PropertyID propertyId) const
 {
     if ((propertyId == PID_MCB_TABLE) && (objectIdx > OT_DEVICE))
     {
         return static_cast<int>(UserEepromSYSTEMB::mcbElements(objectIdx - 1));
     }
+
+    if ((propertyId == PID_TABLE) && (objectIdx == OIDX_ASSOCIATION_TABLE))
+    {
+        // the maximum length follows from the data relative allocation (KNX 03_05_01 4.17.5.2.5)
+        const uint32_t size =
+            static_cast<UserEepromSYSTEMB*>(bcu->userEeprom)->allocationSize(OIDX_ASSOCIATION_TABLE - 1);
+        if (size < ASSOCIATION_LENGTH_SIZE)
+        {
+            return 0;
+        }
+        return static_cast<int>((size - ASSOCIATION_LENGTH_SIZE) / ASSOCIATION_ENTRY_SIZE);
+    }
     return 1;
+}
+
+uint32_t PropertiesSYSTEMB::associationCount() const
+{
+    uint8_t length[ASSOCIATION_LENGTH_SIZE];
+    if ((bcu->userEeprom->loadState(OIDX_ASSOCIATION_TABLE) != LS_LOADED) ||
+        (static_cast<UserEepromSYSTEMB*>(bcu->userEeprom)->tableAddr(OIDX_ASSOCIATION_TABLE - 1) == 0) ||
+        !bcu->addrTables->readAssocTable(0, length, ASSOCIATION_LENGTH_SIZE))
+    {
+        return 0;
+    }
+
+    // a length beyond the allocated segment does not let PID_TABLE read behind the segment
+    const uint32_t maximum = static_cast<uint32_t>(propertyElements(OIDX_ASSOCIATION_TABLE, PID_TABLE));
+    return std::min(static_cast<uint32_t>(makeWord(length[0], length[1])), maximum);
+}
+
+bool PropertiesSYSTEMB::associationTableReadTelegram(const int count, const int start, uint8_t* sendBuffer)
+{
+    const int tpciIndex = telegramTpciIndex(sendBuffer);
+    const uint32_t associations = associationCount();
+    if (start == 0)
+    {
+        // element 0 holds the current number of elements, the response has 1 element for any count > 0
+        // (KNX 03_03_07 3.4.4.1)
+        if (count > 1)
+        {
+            sendBuffer[tpciIndex + 4] = 1 << NR_OF_ELEM_SHIFT; // nr_of_elem 1, start index 0
+        }
+        sendBuffer[tpciIndex + 6] = HIGH_BYTE(associations);
+        sendBuffer[tpciIndex + 7] = lowByte(associations);
+        telegramAddApduLength(sendBuffer, 2);
+        return true;
+    }
+
+    const int len = count * static_cast<int>(ASSOCIATION_ENTRY_SIZE);
+    if ((count < 1) || (static_cast<uint32_t>(start + count - 1) > associations) || (len > PROPERTY_MAX_VALUE_LENGTH))
+    {
+        return false; // elements out of range or length error
+    }
+
+    const uint32_t offset = ASSOCIATION_LENGTH_SIZE + (start - 1) * ASSOCIATION_ENTRY_SIZE;
+    if (!bcu->addrTables->readAssocTable(offset, sendBuffer + (tpciIndex + 6), len))
+    {
+        return false;
+    }
+    telegramAddApduLength(sendBuffer, len);
+    return true;
 }
 
 bool PropertiesSYSTEMB::readMcbElements(const int objectIdx, const int first, const int count, uint8_t* dst) const
@@ -816,6 +950,11 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
     const PropertyDef* def = propertyDef(objectIdx, propertyId);
     if (!def)
         return false; // not found
+
+    if ((objectIdx == OIDX_ASSOCIATION_TABLE) && (propertyId == PID_TABLE))
+    {
+        return associationTableReadTelegram(count, start, sendBuffer); // read from the table, not from the def
+    }
 
     const auto type = (PropertyDataType)(def->control & PC_TYPE_MASK);
     const uint8_t* valuePtr = def->valuePointer(bcu);

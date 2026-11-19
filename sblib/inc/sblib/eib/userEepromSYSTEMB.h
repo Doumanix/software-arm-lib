@@ -18,8 +18,9 @@ public:
     /**
      * The data relative allocation (KNX 03_05_03 3.5.1.2) hands out [allocationStart, allocationEnd) ascending.
      * Never allocated are the own head 0x3300-0x337F (table addresses, versions), the error codes 0x3380-0x3384,
-     * the MCB field [mcbFieldStart, mcbFieldEnd) and the head inherited from BCU2 0x3670-0x36D5 (load states, table
-     * addresses, serial number, order info, BCU2 MCBs and versions). The range from mcbFieldEnd to 0x366F is unused.
+     * the MCB field [mcbFieldStart, mcbFieldEnd), the allocation sizes [allocationSizeFieldStart,
+     * allocationSizeFieldEnd) and the head inherited from BCU2 0x3670-0x36D5 (load states, table addresses, serial
+     * number, order info, BCU2 MCBs and versions). The range from allocationSizeFieldEnd to 0x366F is unused.
      */
     static constexpr uint32_t allocationOffset = 0x400;
     static constexpr uint32_t allocationStart = eepromStart + allocationOffset; //!< 0x3700
@@ -34,6 +35,25 @@ public:
     static constexpr uint32_t mcbFieldStart = eepromStart + 0x90; //!< 0x3390
     static constexpr uint32_t mcbFieldEnd = eepromStart + 0xC8;   //!< 0x33C8, behind the last element
     static constexpr uint32_t mcbElementSize = 8;
+
+    /**
+     * The sizes of the segments that the data relative allocation (KNX 03_05_03 3.5.1.2) handed out lie one behind the
+     * other in [allocationSizeFieldStart, allocationSizeFieldEnd), one per table in the order of mcbElements(), 4
+     * octets big endian each, 0 for a table without a segment. They are independent of the MCB, whose elements the
+     * Management Client writes with the sizes of subsegments (03_05_01 4.2.27, 4.20.3.3.7).
+     */
+    static constexpr uint32_t allocationSizeFieldStart = mcbFieldEnd; //!< 0x33C8
+    static constexpr uint32_t allocationSizeLength = 4;
+    static constexpr uint32_t allocationSizeFieldEnd = eepromStart + 0xDC; //!< 0x33DC, behind the last size
+
+    /**
+     * Access byte of the MCB of the address table, the association table and the group object table: read and write
+     * access at the lowest access level (KNX 03_05_01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5). The read level is in bit
+     * 7..4, the write level in bit 3..0 (Table 12). SYSTEM B has 4 access levels (06 Profiles 4.2, feature 12), level 0
+     * has the maximum and level 3 the minimum access rights (03_03_07 3.5.7), so the lowest level is 3.
+     */
+    static constexpr uint8_t mcbAccessLowestLevel = 0x33;
+    static constexpr uint32_t checksumOnlyTables = 3; //!< the tables 0 to 2 use the checksum of the MCB only
 
     explicit UserEepromSYSTEMB() : UserEepromSYSTEMB(eepromStart, eepromSize, 4096) {}
 
@@ -80,8 +100,8 @@ public:
     }
 
     /**
-     * Setters for the MCBs of the five tables, they write through the Memory API. Element 1 holds the size of the
-     * allocated segment and the CRC of the table.
+     * Setters for the MCBs of the five tables, they write through the Memory API. The allocation writes the size of
+     * the segment into the element 1, the transition to Loaded the CRC of the subsegment into each element.
      *
      * @param tableIdx  see mcbElements()
      * @param element   1 to mcbElements()
@@ -110,6 +130,54 @@ public:
 
         const uint8_t bytes[2] = {static_cast<uint8_t>(crc >> 8), static_cast<uint8_t>(crc)};
         return write(address + mcbCrcOffset, bytes, 2);
+    }
+
+    bool setMcbAccess(const uint32_t tableIdx, const uint8_t access, const uint32_t element = 1)
+    {
+        const uint32_t address = mcbElementAddress(tableIdx, element);
+        if (address == 0)
+        {
+            return false;
+        }
+        return write(address + mcbAccessOffset, &access, 1);
+    }
+
+    /**
+     * Sets the access byte of the MCB of the tables 0 to 2 to mcbAccessLowestLevel. The access of the application
+     * programs is not fixed by the spec and is not changed.
+     *
+     * @return false if @p tableIdx is invalid or the write is rejected
+     */
+    bool setDefaultMcbAccess(const uint32_t tableIdx)
+    {
+        if (tableIdx >= mcbCount)
+        {
+            return false;
+        }
+
+        if (tableIdx >= checksumOnlyTables)
+        {
+            return true;
+        }
+        return setMcbAccess(tableIdx, mcbAccessLowestLevel);
+    }
+
+    /**
+     * Sets all octets of all elements of the MCB of a table to 0 through the Memory API.
+     *
+     * @param tableIdx  see mcbElements()
+     * @return false if @p tableIdx is invalid or the write is rejected
+     */
+    bool clearMcb(const uint32_t tableIdx)
+    {
+        const uint32_t address = mcbElementAddress(tableIdx, 1);
+        if (address == 0)
+        {
+            return false;
+        }
+
+        const uint8_t zero[mcbMaxElements * mcbElementSize] = {};
+        return write(address, zero, mcbElements(tableIdx) * mcbElementSize);
     }
 
     /// Segment size of an element of the MCB, 0 if @p tableIdx or @p element is invalid
@@ -154,6 +222,29 @@ public:
             return 0;
         }
         return getUInt16(address + mcbCrcOffset);
+    }
+
+    /// Size of the allocated segment of the table, 0 if it has none or @p tableIdx is invalid
+    [[nodiscard]] uint32_t allocationSize(const uint32_t tableIdx) const
+    {
+        if (tableIdx >= mcbCount)
+        {
+            return 0;
+        }
+        return getUInt32(allocationSizeFieldStart + tableIdx * allocationSizeLength);
+    }
+
+    /// Sets the size of the allocated segment through the Memory API, false if @p tableIdx is invalid or not written
+    bool setAllocationSize(const uint32_t tableIdx, const uint32_t size)
+    {
+        if (tableIdx >= mcbCount)
+        {
+            return false;
+        }
+
+        const uint8_t bytes[4] = {static_cast<uint8_t>(size >> 24), static_cast<uint8_t>(size >> 16),
+                                  static_cast<uint8_t>(size >> 8), static_cast<uint8_t>(size)};
+        return write(allocationSizeFieldStart + tableIdx * allocationSizeLength, bytes, allocationSizeLength);
     }
 
     /// Address of the table, 0 if it is not allocated or @p tableIdx is invalid
@@ -230,8 +321,8 @@ public:
     }
 
     /**
-     * Upper end of the segments of the tables in use (address != 0, size != 0), at least allocationStart. The table
-     * @p exceptIdx is not counted, so that its segment is free for a new allocation.
+     * Upper end of the segments of the tables in use (address and allocationSize() != 0), at least allocationStart. The
+     * table @p exceptIdx is not counted, so that its segment is free for a new allocation.
      *
      * @param exceptIdx table to ignore, a value >= 5 ignores none
      * @return first address behind the topmost segment
@@ -242,7 +333,7 @@ public:
         for (uint32_t idx = 0; idx < mcbCount; idx++)
         {
             const uint32_t addr = tableAddr(idx);
-            const uint32_t size = mcbSize(idx);
+            const uint32_t size = allocationSize(idx);
             if ((idx == exceptIdx) || (addr == 0) || (size == 0))
             {
                 continue;
@@ -269,7 +360,7 @@ public:
         for (uint32_t idx = 0; idx < mcbCount; idx++)
         {
             const uint32_t addr = tableAddr(idx);
-            if ((idx != exceptIdx) && (addr != 0) && (mcbSize(idx) != 0) && (addr >= address) && (addr < next))
+            if ((idx != exceptIdx) && (addr != 0) && (allocationSize(idx) != 0) && (addr >= address) && (addr < next))
             {
                 next = addr;
             }
@@ -302,7 +393,7 @@ public:
             for (uint32_t idx = 0; idx < mcbCount; idx++)
             {
                 const uint64_t segmentStart = tableAddr(idx);
-                const uint64_t segmentEnd = segmentStart + mcbSize(idx);
+                const uint64_t segmentEnd = segmentStart + allocationSize(idx);
                 if ((idx != tableIdx) && (segmentStart != 0) && (segmentEnd != segmentStart) &&
                     (segmentStart < candidate) && (segmentEnd > candidate))
                 {
@@ -321,8 +412,8 @@ public:
 
         for (uint32_t idx = 0; idx < mcbCount; idx++)
         {
-            const uint64_t segmentEnd = static_cast<uint64_t>(tableAddr(idx)) + mcbSize(idx);
-            if ((idx == tableIdx) || (tableAddr(idx) < allocationStart) || (mcbSize(idx) == 0) ||
+            const uint64_t segmentEnd = static_cast<uint64_t>(tableAddr(idx)) + allocationSize(idx);
+            if ((idx == tableIdx) || (tableAddr(idx) < allocationStart) || (allocationSize(idx) == 0) ||
                 (segmentEnd >= lowest))
             {
                 continue; // not in the range, free, or not below the best candidate
@@ -349,6 +440,7 @@ private:
 
     static constexpr uint32_t mcbCount = 5;
     static constexpr uint32_t mcbElementCounts[mcbCount] = {1, 1, 1, 3, 1}; //!< see mcbElements()
+    static constexpr uint32_t mcbMaxElements = 3; //!< the largest of mcbElementCounts
 
     // element 1 of the MCB of each table in the MCB field, the elements of a table follow each other
     static constexpr uint32_t addrTabMcbOffset = mcbFieldStart - eepromStart;            //!< 0x3390-0x3397
@@ -373,6 +465,13 @@ private:
     static_assert(commsSeg0McbOffset + mcbElementCounts[4] * mcbElementSize == mcbFieldEnd - eepromStart,
                   "the MCB field must end at mcbFieldEnd");
     static_assert(mcbFieldEnd <= eepromStart + 0x370, "the MCB field must end before the head inherited from BCU2");
+    static_assert((mcbElementCounts[0] <= mcbMaxElements) && (mcbElementCounts[1] <= mcbMaxElements) &&
+                  (mcbElementCounts[2] <= mcbMaxElements) && (mcbElementCounts[3] <= mcbMaxElements) &&
+                  (mcbElementCounts[4] <= mcbMaxElements), "clearMcb() needs room for the elements of each table");
+    static_assert(allocationSizeFieldStart + mcbCount * allocationSizeLength == allocationSizeFieldEnd,
+                  "the allocation sizes must end at allocationSizeFieldEnd");
+    static_assert(allocationSizeFieldEnd <= eepromStart + 0x370,
+                  "the allocation sizes must end before the head inherited from BCU2");
 
     ///\todo These two asserts fail, see UserEeprom::directAccess_16 for details.
     ///      The offset must be 2-byte aligned to avoid unaligned memory access.
