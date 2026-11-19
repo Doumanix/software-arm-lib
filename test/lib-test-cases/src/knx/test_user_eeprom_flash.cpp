@@ -23,7 +23,7 @@
 namespace
 {
 constexpr uint32_t SIZE = 3072;            //!< user EEPROM of MASK0701
-constexpr uint32_t SECTOR = FLASH_SIZE - SECTOR_SIZE; //!< last flash sector of the emulated flash (64 KB, x64_rp 512 KB)
+constexpr uint32_t SECTOR = FLASH_SIZE - SECTOR_SIZE; //!< last flash sector of the emulated flash (x64_rp: 512 KB)
 constexpr uint32_t PAGE = FLASH_PAGE_SIZE;
 
 std::vector<uint8_t> flashContent()
