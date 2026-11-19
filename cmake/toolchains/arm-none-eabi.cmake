@@ -15,8 +15,13 @@ cmake_minimum_required(VERSION 3.28)
 #   3. environment variable MCUXPRESSO_TOOLCHAIN_PATH (e.g. C:/nxp/MCUXpressoIDE_24.9.25/ide/tools)
 #   4. arm-none-eabi-gcc found in PATH
 #
-# The compiler version is reported at configure time (the compiler detection is
-# skipped, see *_COMPILER_FORCED). Reference compiler is Arm GNU Toolchain
+# The compiler detection is skipped (*_COMPILER_FORCED). Version, default language
+# standard and extension mode of the compilers come from their predefined macros
+# (arm-none-eabi_mcuxpresso/compiler_defaults.cmake), so C_STANDARD/CXX_STANDARD and
+# C_EXTENSIONS/CXX_EXTENSIONS still result in -std=... where the project asks for
+# something else than the compiler default.
+#
+# The compiler version is reported at configure time. Reference compiler is Arm GNU Toolchain
 # 14.2.rel1; an older compiler (e.g. 13.2.1 of MCUXpresso 24.9) only triggers a
 # warning, it stays usable. The message may appear several times per configure
 # (the file is read again for each try_compile).
@@ -121,6 +126,7 @@ set(CMAKE_CXX_COMPILER_FORCED   TRUE)
 # LPC1115 (Cortex-M0) flags, shared with arm-none-eabi_mcuxpresso.cmake
 set(TOOLCHAIN_DIR "${CMAKE_CURRENT_LIST_DIR}")
 set(FLAGS_DIR "${TOOLCHAIN_DIR}/arm-none-eabi_mcuxpresso")
+include("${FLAGS_DIR}/compiler_defaults.cmake")
 include("${FLAGS_DIR}/flags_compiler.cmake")
 include("${FLAGS_DIR}/flags_linker.cmake")
 include("${FLAGS_DIR}/flags_assembler.cmake")
