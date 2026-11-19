@@ -13,6 +13,7 @@
  * published by the Free Software Foundation.
  */
 #include <protocol.h>
+#include "padded_user_eeprom.h"
 
 #include <cstring>
 
@@ -79,8 +80,9 @@ namespace
     class TestBcu1 final : public SendCapture<BCU1>
     {
     public:
+        // Padding exposes logical EEPROM overreads without crossing the host allocation
         TestBcu1() :
-            TestBcu1(new UserEepromBCU1())
+            TestBcu1(new PaddedEepromBCU1(1024))
         {}
 
     private:
@@ -118,8 +120,6 @@ namespace
     // Four objects with the priorities system, normal, urgent and low
     void setupBcu1(TestBcu1& bcu)
     {
-        delete[] bcu.userEeprom->userEepromData;
-        bcu.userEeprom->userEepromData = new uint8_t[1024]();
         uint8_t* table = bcu.userEeprom->userEepromData + 0x20;
         static_cast<UserEepromBCU1*>(bcu.userEeprom)->setCommsTabPtr(0x20);
         table[0] = CaseCount;

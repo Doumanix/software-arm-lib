@@ -7,58 +7,16 @@
  */
 
 #include <sblib/eib/userEeprom.h>
-#include <sblib/internal/iap.h>
-#include <sblib/interrupt.h>
+#include <sblib/eib/userEepromMirror.h>
 #include <sblib/timer.h>
 #include <sblib/bits.h>
+#include <sblib/utils.h>
 #include <cstring>
 
 
-uint32_t UserEeprom::flashSize() const
-{
-    return userEepromFlashSize;
-}
-
-uint32_t UserEeprom::numEepromPages() const
-{
-    return FLASH_SECTOR_SIZE / flashSize();
-}
-
-uint8_t* UserEeprom::lastEepromPage() const
-{
-    return flashSectorAddress() + flashSize() * (numEepromPages() - 1);
-}
-
-uint8_t* UserEeprom::flashSectorAddress() const
-{
-    return (FLASH_BASE_ADDRESS + iapFlashSize() - FLASH_SECTOR_SIZE);
-}
-
-uint8_t* UserEeprom::findValidPage() const
-{
-    const uint8_t* firstPage = FLASH_BASE_ADDRESS + iapFlashSize() - FLASH_SECTOR_SIZE;
-    uint8_t* page = lastEepromPage();
-
-    while (page >= firstPage)
-    {
-        if (page[size() - 1] != 0xff) ///\todo check more then  only one byte for 0xff (empty flash)
-            return page;
-
-        page -= userEepromFlashSize;
-    }
-
-    return nullptr; // no valid page found
-}
-
 void UserEeprom::readUserEeprom()
 {
-    uint8_t* page = findValidPage();
-
-    if (page)
-        memcpy(userEepromData, page, size());
-    else
-        memset(userEepromData, 0, size()); ///\todo should filling with zeros indicate a readError? if yes, then it should be somewhere reported
-
+    storage->reload();
     modified(false);
 }
 
@@ -69,57 +27,21 @@ void UserEeprom::writeUserEeprom()
         return;
     }
 
-    noInterrupts();
-
-    uint8_t* page = findValidPage();
-    if (page == lastEepromPage())
-    {
-        page = flashSectorAddress();
-    }
-    else if (page)
-        page += userEepromFlashSize;
-    else
-    {
-        page = flashSectorAddress();
-    }
-
-    if (page == flashSectorAddress())
-    {
-        // Erase the sector
-        const int sectorId = iapSectorOfAddress(page);
-        const IAP_Status rc = iapEraseSector(sectorId);
-        if (rc != IAP_SUCCESS)
-        {
-            fatalError(); // erasing failed
-        }
-    }
-
-    userEepromData[size() - 1] = 0; // mark the page as in use
-
-    for (uint32_t i = 0; i < size(); i += 1024)
-    {
-        int chunk = size() - i;
-        if (chunk > 1024)
-        {
-            chunk = 1024;
-        }
-        IAP_Status rc = iapProgram(page + i, userEepromData + i, chunk);
-        if (rc != IAP_SUCCESS)
-        {
-            fatalError(); // flashing failed
-        }
-    }
-
+    storage->flush();
     modified(false);
-    interrupts();
 }
 
 UserEeprom::UserEeprom(const uint32_t start, const uint32_t size, const uint32_t flashSize) :
-    Memory(start, size),
-    userEepromData(new uint8_t[size]()),
-    userEepromFlashSize(flashSize)
+    UserEeprom(start, size, new UserEepromMirror(size, flashSize))
 {
-    readUserEeprom();
+}
+
+UserEeprom::UserEeprom(const uint32_t start, const uint32_t size, UserEepromBackend* backend) :
+    Memory(start, size),
+    userEepromData(backend->mirror()),
+    storage(backend)
+{
+    modified(false);
 }
 
 bool UserEeprom::readBlock(uint32_t address, uint8_t* dst, const uint32_t count) const
@@ -129,7 +51,7 @@ bool UserEeprom::readBlock(uint32_t address, uint8_t* dst, const uint32_t count)
         return false;
     }
     normalizeAddress(&address);
-    memcpy(dst, userEepromData + address, count);
+    storage->read(address, dst, count);
     return true;
 }
 
@@ -142,7 +64,7 @@ bool UserEeprom::writeBlock(uint32_t address, const uint8_t* src, const uint32_t
     normalizeAddress(&address);
     if (memcmp(userEepromData + address, src, count) != 0)
     {
-        memcpy(userEepromData + address, src, count);
+        storage->write(address, src, count);
         modified(true);
     }
     return true;
@@ -150,7 +72,7 @@ bool UserEeprom::writeBlock(uint32_t address, const uint8_t* src, const uint32_t
 
 uint8_t& UserEeprom::directAccess_8(const uint32_t index) const
 {
-    if (!inRange(startAddr() + index))
+    if (!inRange(startAddr() + index) || (userEepromData == nullptr))
     {
         fatalError();
     }
@@ -164,7 +86,13 @@ uint16_t& UserEeprom::directAccess_16(const uint32_t index) const
 
 uint8_t UserEeprom::field8(const uint32_t offset) const
 {
-    return directAccess_8(offset);
+    if (!inRange(startAddr() + offset))
+    {
+        fatalError();
+    }
+    uint8_t value;
+    storage->read(offset, &value, 1);
+    return value;
 }
 
 uint16_t UserEeprom::field16(const uint32_t offset) const
@@ -174,6 +102,10 @@ uint16_t UserEeprom::field16(const uint32_t offset) const
 
 uint8_t& UserEeprom::operator[](uint32_t address) const
 {
+    if (userEepromData == nullptr)
+    {
+        fatalError();
+    }
     normalizeAddress(&address);
     return userEepromData[address];
 }
