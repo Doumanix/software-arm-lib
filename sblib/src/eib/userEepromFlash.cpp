@@ -10,6 +10,7 @@
 #include <sblib/internal/iap.h>
 #include <sblib/utils.h>
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 
 UserEepromFlash::UserEepromFlash(const uint32_t size, FlashPageCache& cache) :
@@ -132,6 +133,7 @@ bool UserEepromFlash::flush()
 void UserEepromFlash::load(const uint32_t page)
 {
     cache.owner = nullptr; // the bus interrupt may read meanwhile, from the flash then
+    std::atomic_signal_fence(std::memory_order_seq_cst); // the compiler must not move the store behind the copy
     if (valid)
     {
         memcpy(cache.data, flashAddress(page * FLASH_PAGE_SIZE), FLASH_PAGE_SIZE);
@@ -142,6 +144,7 @@ void UserEepromFlash::load(const uint32_t page)
     }
     cache.page = page;
     cache.dirty = false;
+    std::atomic_signal_fence(std::memory_order_seq_cst); // the page is complete before the interrupt sees it
     cache.owner = this;
 }
 
