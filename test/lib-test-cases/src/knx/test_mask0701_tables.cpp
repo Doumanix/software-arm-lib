@@ -30,7 +30,7 @@ TEST_CASE("MASK0701 tables after a download", "[poc][tables]")
 
     SECTION("tables point into the mirror")
     {
-        if (!F::flashBackend()) // without a mirror the pointer interface calls fatalError()
+        if (f.bcu->userEeprom->userEepromData != nullptr) // without a mirror the pointer interface calls fatalError()
         {
             REQUIRE(tables->addrTable() == &f.bcu->userEeprom->userEepromData[F::ADDR_TABLE - F::USER_EEPROM_FIRST]);
             REQUIRE(tables->assocTable() == &f.bcu->userEeprom->userEepromData[F::ASSOC_TABLE - F::USER_EEPROM_FIRST]);
@@ -132,7 +132,7 @@ TEST_CASE("MASK0701 load states below the table area (issue #112)", "[poc][table
 
         REQUIRE(f.bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED);
         REQUIRE(f.bcu->userEeprom->addrTabAddress() == F::ADDR_TABLE);
-        if (!F::flashBackend()) // without a mirror the pointer interface calls fatalError()
+        if (f.bcu->userEeprom->userEepromData != nullptr) // without a mirror the pointer interface calls fatalError()
         {
             REQUIRE(f.bcu->addrTables->addrTable() != nullptr);
         }

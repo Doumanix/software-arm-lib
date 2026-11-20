@@ -95,6 +95,7 @@ constexpr SpiEepromType SPI_FRAM_MB85RS256B = {0x8000, 0, 1};     //!< Fujitsu M
  *          A write returns after the last byte is on its way into the chip, the write cycle still runs.
  *          The next command waits for it, so the order of writes is kept. To be sure data
  *          has arrived, e.g. before writing a load state, call @ref waitReady.
+ *          @ref busy tells without waiting whether the write cycle still runs.
  *
  * @warning Waiting for a write cycle blocks. Use the driver from the main loop only, not from an interrupt.
  */
@@ -147,6 +148,13 @@ public:
      * @return True if the chip is ready, false if it is still busy after the write timeout of its type.
      */
     [[nodiscard]] bool waitReady();
+
+    /**
+     * Asks the chip once whether a write cycle still runs, without waiting.
+     *
+     * @return True while the chip is in a write cycle, false if it is ready.
+     */
+    [[nodiscard]] bool busy();
 
     /** @return Size of the chip in bytes */
     [[nodiscard]] uint32_t size() const;

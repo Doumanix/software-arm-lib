@@ -188,6 +188,20 @@ bool SpiEeprom::waitReady()
     return false;
 }
 
+bool SpiEeprom::busy()
+{
+    if (!writeCycleRunning)
+    {
+        return false;
+    }
+    if ((readStatus() & STATUS_WIP) != 0)
+    {
+        return true;
+    }
+    writeCycleRunning = false;
+    return false;
+}
+
 uint32_t SpiEeprom::size() const
 {
     return type.size;

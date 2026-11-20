@@ -123,6 +123,7 @@ set(SBLIB_KNX_SRC
         inc/sblib/eib/userEeprom.h
         inc/sblib/eib/userEepromBackend.h
         inc/sblib/eib/userEepromFlash.h
+        inc/sblib/eib/userEepromSpi.h
         inc/sblib/eib/userEepromBCU1.h
         inc/sblib/eib/userEepromBCU2.h
         inc/sblib/eib/userEepromMASK0701.h
@@ -171,6 +172,7 @@ set(SBLIB_KNX_SRC
         src/eib/systemb.cpp
         src/eib/userEeprom.cpp
         src/eib/userEepromFlash.cpp
+        src/eib/userEepromSpi.cpp
         src/eib/userRam.cpp
 )
 
@@ -264,6 +266,7 @@ set(SBLIB_RP2350_EXCLUDED_SRC
         src/spi.cpp
         # SPI memory chips of the 25xx family: the driver uses the SSP port of the LPC11xx, no RP2350 SPI driver yet
         src/spi_eeprom.cpp
+        src/eib/userEepromSpi.cpp
         # User EEPROM in the flash: iapErasePage() in rp2350/iap.cpp erases the whole sector and programs the other
         # pages back with interrupts enabled in between. Left out, so an application choosing it fails to link.
         src/eib/userEepromFlash.cpp
