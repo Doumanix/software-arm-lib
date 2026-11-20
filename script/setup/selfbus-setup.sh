@@ -387,6 +387,12 @@ check_cmake_pins() {
             die 2 "$file: $key does not contain the version ${SB_PIN[CMAKE_VERSION]} of CMAKE_VERSION"
         fi
     done
+    if [[ ${SB_PIN[CMAKE_BASE_URL]} != https://* ]]; then
+        die 2 "$file: CMAKE_BASE_URL must start with https://"
+    fi
+    if [[ ! ${SB_PIN[CMAKE_LINUX_X86_64_SHA256]} =~ ^[0-9a-f]{64}$ ]]; then
+        die 2 "$file: CMAKE_LINUX_X86_64_SHA256 is not a SHA-256 (64 lower-case hex digits)"
+    fi
 }
 
 # State file: one KEY=VALUE per line, read without executing it
@@ -730,7 +736,11 @@ step_3() {
 
 # Downloads <url> to downloads/<file> and checks its SHA-256; a wrong hash removes the file
 download_checked() {
-    local url=$1 file=$2 sha256=$3 actual
+    local url=$1 file=$2 sha256=$3 actual proto="=https"
+    # Only HTTPS, also after redirects; file:// only for the test hook SB_SETUP_FAKE_CMAKE_BASE_URL
+    if [[ -n ${SB_SETUP_FAKE_CMAKE_BASE_URL:-} ]]; then
+        proto="=https,file"
+    fi
     mkdir -p -- "$SB_DOWNLOADS"
     if [[ -f $SB_DOWNLOADS/$file ]]; then
         actual=$(sha256sum -- "$SB_DOWNLOADS/$file")
@@ -741,8 +751,8 @@ download_checked() {
         rm -f -- "$SB_DOWNLOADS/$file"
     fi
     say "downloading $url"
-    if ! run_logged curl --fail --location --silent --show-error --retry 2 --output "$SB_DOWNLOADS/$file.part" \
-         -- "$url"; then
+    if ! run_logged curl --proto "$proto" --proto-redir =https --fail --location --silent --show-error --retry 2 \
+         --output "$SB_DOWNLOADS/$file.part" -- "$url"; then
         rm -f -- "$SB_DOWNLOADS/$file.part"
         die 2 "download of $url failed"
     fi

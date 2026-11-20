@@ -413,10 +413,35 @@ start "cmake download wrong hash"
 eigen_args
 run --yes --stop-after 3 "${EIGEN[@]}"
 lib="$DIR/repos/software-arm-incubation/software-arm-lib"
-sed -i 's/^CMAKE_LINUX_X86_64_SHA256=.*/CMAKE_LINUX_X86_64_SHA256=00/' "$lib/script/tool-pins.txt"
+zeros=0000000000000000000000000000000000000000000000000000000000000000
+sed -i "s/^CMAKE_LINUX_X86_64_SHA256=.*/CMAKE_LINUX_X86_64_SHA256=$zeros/" "$lib/script/tool-pins.txt"
 SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 SB_SETUP_FAKE_CMAKE_BASE_URL="$FIX_CMAKE_URL" run --yes --stop-after 4
 if [[ $RC == 2 && ! -e $DIR/tools/cmake-9.9.9 && ! -e $DIR/downloads/cmake-9.9.9-linux-x86_64.tar.gz ]] &&
    grep -qF "Nothing extracted" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "pins cmake url not https"
+eigen_args
+run --yes --stop-after 3 "${EIGEN[@]}"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+sed -i 's|^CMAKE_BASE_URL=https://|CMAKE_BASE_URL=http://|' "$lib/script/tool-pins.txt"
+SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 run --yes --stop-after 4
+if [[ $RC == 2 && ! -e $DIR/downloads ]] && grep -qF "CMAKE_BASE_URL must start with https://" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "pins cmake hash not hex"
+eigen_args
+run --yes --stop-after 3 "${EIGEN[@]}"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+sed -i 's/^CMAKE_LINUX_X86_64_SHA256=.*/CMAKE_LINUX_X86_64_SHA256=ABC/' "$lib/script/tool-pins.txt"
+SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 run --yes --stop-after 4
+if [[ $RC == 2 && ! -e $DIR/downloads ]] && grep -qF "is not a SHA-256" "$OUT"; then
     pass
 else
     fail "rc $RC"
