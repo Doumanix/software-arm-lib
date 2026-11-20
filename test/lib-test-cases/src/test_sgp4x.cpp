@@ -98,9 +98,13 @@ TEST_CASE("I2C SGP4x measureRawSignal converts the compensation parameters to ti
     };
 
     const Case c = GENERATE(
-        // The humidity is truncated: 50 * 65535 / 100 = 32767.5 -> 0x7FFF (CRC 0x8F), the temperature is exact:
+        // The ticks are rounded: 50 * 65535 / 100 = 32767.5 -> 0x8000 (CRC 0xA2), the temperature is exact:
         // (25 + 45) * 65535 / 175 = 0x6666 (CRC 0x93)
-        Case{50.f, 25.f, "26 19 7F FF 8F 66 66 93"},
+        Case{50.f, 25.f, "26 19 80 00 A2 66 66 93"},
+        // Truncating would give a different tick: 10 %RH = 6553.5 -> 0x199A (CRC 0xCE, truncated 0x1999)
+        Case{10.f, 25.f, "26 19 19 9A CE 66 66 93"},
+        // 20 degree celsius = 24341.57 -> 0x5F16 (CRC 0x1A, truncated 0x5F15)
+        Case{50.f, 20.f, "26 19 80 00 A2 5F 16 1A"},
         // Lower limits (SGP40 data sheet, Table 10): 0 %RH and -45 degree celsius are 0x0000 (CRC 0x81)
         Case{0.f, -45.f, "26 19 00 00 81 00 00 81"},
         // Upper limits: 100 %RH and 130 degree celsius are 0xFFFF (CRC 0xAC)
@@ -125,7 +129,7 @@ TEST_CASE("I2C SGP4x measureRawSignal limits the compensation parameters before 
     const Case c = GENERATE(
         // The SHT4x gives -6 ... 119 %RH
         Case{-6.f, 25.f, "26 19 00 00 81 66 66 93"}, Case{119.f, 25.f, "26 19 FF FF AC 66 66 93"},
-        Case{50.f, -50.f, "26 19 7F FF 8F 00 00 81"}, Case{50.f, 150.f, "26 19 7F FF 8F FF FF AC"},
+        Case{50.f, -50.f, "26 19 80 00 A2 00 00 81"}, Case{50.f, 150.f, "26 19 80 00 A2 FF FF AC"},
         Case{-6.f, -50.f, "26 19 00 00 81 00 00 81"}, Case{119.f, 150.f, "26 19 FF FF AC FF FF AC"});
     CAPTURE(c.relativeHumidity, c.temperature);
 
