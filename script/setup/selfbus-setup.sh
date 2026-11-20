@@ -814,8 +814,9 @@ step_6() {
     say "debug probe: not yet: I-1b"
 }
 
-# Step 7 (a): build-lpc.cmake in the library. A foreign arm-none-eabi-gcc or ninja in PATH is not taken: either the
-# copies in .toolchain/ are passed, or the search in PATH is switched off so that the pinned ones are downloaded.
+# Step 7 (a): build-lpc.cmake in the library. A foreign arm-none-eabi-gcc or ninja is not taken: either the copies in
+# .toolchain/ are passed, or find_program is switched off for PATH, the system paths and the CMake environment
+# variables (CMAKE_PROGRAM_PATH, CMAKE_PREFIX_PATH), so that the pinned ones are downloaded.
 check_build_lpc() {
     local lib=$1 cmake=$2 arm=$3 ninja=$4 args=()
     if [[ ! -f $lib/script/build-lpc.cmake ]]; then
@@ -829,7 +830,8 @@ check_build_lpc() {
         args+=("-DNINJA=$ninja/ninja")
     fi
     if ((${#args[@]} < 2)); then
-        args+=(-DCMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH=OFF -DCMAKE_FIND_USE_CMAKE_SYSTEM_PATH=OFF)
+        args+=(-DCMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH=OFF -DCMAKE_FIND_USE_CMAKE_SYSTEM_PATH=OFF
+               -DCMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH=OFF)
     fi
     if [[ ${SB_OPT[no_download]} == 1 ]]; then
         args+=(-DSB_NO_DOWNLOAD=ON)
