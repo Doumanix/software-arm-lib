@@ -11,8 +11,9 @@
 # The Arm GNU Toolchain and Ninja are not pinned here: script/build-lpc.cmake of the library downloads them to
 # <lib>/.toolchain/. The CMake download is pinned in script/tool-pins.txt of the library.
 #
-# Steps: 0 checks, 1 profile, 2 system packages, 3 repositories, 4 tools, 5 IDE (not yet: I-1c),
-# 6 debug probe (not yet: I-1b), 7 build check and report. An interrupted run continues at the first open step.
+# Steps: 0 checks, 1 profile, 2 system packages, 3 repositories, 4 tools, 5 IDE (not part of this version yet),
+# 6 debug probe (not part of this version yet), 7 build check and report. An interrupted run continues at the first
+# open step.
 #
 # Test hooks (only for script/setup/test/, not for normal use):
 #   SB_SETUP_OS_RELEASE=<file>             instead of /etc/os-release
@@ -817,11 +818,11 @@ step_4() {
 }
 
 step_5() {
-    say "IDE: not yet: I-1c (use selfbus-env.sh with CMake and an editor of your choice)"
+    say "IDE setup is not part of this version yet; use selfbus-env.sh with CMake and an editor of your choice"
 }
 
 step_6() {
-    say "debug probe: not yet: I-1b"
+    say "debug probe setup is not part of this version yet"
 }
 
 # Step 7 (a): build-lpc.cmake in the library. A foreign arm-none-eabi-gcc or ninja is not taken: either the copies in
