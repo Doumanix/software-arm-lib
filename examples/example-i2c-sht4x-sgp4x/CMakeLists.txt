@@ -107,6 +107,6 @@ add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
     COMMAND ${CMAKE_SIZE} $<TARGET_FILE:${TARGET_ARM}>
     COMMAND ${CMAKE_OBJCOPY} -O ihex $<TARGET_FILE:${TARGET_ARM}> ${_base}.hex
     COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${TARGET_ARM}> ${_base}.bin
-    COMMAND ${CMAKE_COMMAND} -DIMAGE=${_base}.bin -P ${SBLIB_PATH}/../firmware_updater/bootloader/check_crp_word.cmake
+    COMMAND ${CMAKE_COMMAND} -DIMAGE=${_base}.bin -P ${SBLIB_PATH}/../firmware_updater/bootloader/check_lpc_image.cmake
     VERBATIM
 )

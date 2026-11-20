@@ -115,7 +115,7 @@ if(CMAKE_CROSSCOMPILING)
     # Stop if the vector table checksum of the image is wrong; the image starts at 0x3000 (flash origin in linkerScript)
     add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -DIMAGE=$<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.bin -DFLASH_START=0x3000
-                -P ${SB_BOOTLOADER_PATH}/check_crp_word.cmake
+                -P ${SB_BOOTLOADER_PATH}/check_lpc_image.cmake
         VERBATIM
     )
 else()

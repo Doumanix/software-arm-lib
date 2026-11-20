@@ -70,7 +70,7 @@ if(CMAKE_CROSSCOMPILING)
     # the image starts at 0x0 (flash origin in linkerScript)
     add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -DIMAGE=$<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.bin
-                -P ${SBLIB_PATH}/../firmware_updater/bootloader/check_crp_word.cmake
+                -P ${SBLIB_PATH}/../firmware_updater/bootloader/check_lpc_image.cmake
         VERBATIM
     )
 else()
