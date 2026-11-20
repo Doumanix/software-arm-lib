@@ -109,3 +109,25 @@ TEST_CASE("I2C SGP4x measureRawSignal converts the compensation parameters to ti
 
     REQUIRE(measure(c.relativeHumidity, c.temperature, true) == c.expected);
 }
+
+TEST_CASE("I2C SGP4x measureRawSignal limits the compensation parameters before the conversion", "[i2c][sgp4x]")
+{
+    struct Case
+    {
+        float relativeHumidity;
+        float temperature;
+        const char* expected;
+    };
+
+    // Without the limit the conversion of a float outside of 0...65535 to uint16_t is undefined; on x64 it wraps
+    // around (e.g. -6 %RH gives 0xF0A4, 119 %RH gives 0x30A2, -50 degree celsius gives 0xF8B0, 150 degree celsius
+    // gives 0x1D40)
+    const Case c = GENERATE(
+        // The SHT4x gives -6 ... 119 %RH
+        Case{-6.f, 25.f, "26 19 00 00 81 66 66 93"}, Case{119.f, 25.f, "26 19 FF FF AC 66 66 93"},
+        Case{50.f, -50.f, "26 19 7F FF 8F 00 00 81"}, Case{50.f, 150.f, "26 19 7F FF 8F FF FF AC"},
+        Case{-6.f, -50.f, "26 19 00 00 81 00 00 81"}, Case{119.f, 150.f, "26 19 FF FF AC FF FF AC"});
+    CAPTURE(c.relativeHumidity, c.temperature);
+
+    REQUIRE(measure(c.relativeHumidity, c.temperature, true) == c.expected);
+}

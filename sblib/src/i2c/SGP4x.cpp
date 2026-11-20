@@ -171,8 +171,31 @@ SGP4xResult SGP4xClass::measureRawSignal(const float relativeHumidity, const flo
 
     if (useCompensation)
     {
-        const uint16_t relativeHumidityTicks = relativeHumidity * 65535 / 100;
-        const uint16_t temperatureTicks = (temperature + 45.f) * 65535 / 175;
+        // SGP40 data sheet (version 1.2, February 2022), Table 10: 0 %RH and -45 degree celsius are 0x0000, 100 %RH
+        // and 130 degree celsius are 0xFFFF. Limit the values before the conversion, the conversion of a float
+        // outside of the range of uint16_t is undefined. A value that is not a number (comparison false) gets the
+        // lower limit.
+        float limitedHumidity = relativeHumidity;
+        if (!(limitedHumidity >= 0.f))
+        {
+            limitedHumidity = 0.f;
+        }
+        if (limitedHumidity > 100.f)
+        {
+            limitedHumidity = 100.f;
+        }
+        float limitedTemperature = temperature;
+        if (!(limitedTemperature >= -45.f))
+        {
+            limitedTemperature = -45.f;
+        }
+        if (limitedTemperature > 130.f)
+        {
+            limitedTemperature = 130.f;
+        }
+
+        const uint16_t relativeHumidityTicks = limitedHumidity * 65535 / 100;
+        const uint16_t temperatureTicks = (limitedTemperature + 45.f) * 65535 / 175;
         // set provided relative humidity and temperature in command parameters
         // 2 bytes of data with most significant bit first!
         // 1 byte crc8 checksum
