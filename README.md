@@ -47,7 +47,9 @@ older than 3.28, and runs a build check: `build-lpc.cmake` (Arm GNU Toolchain an
 out8-bcu1, optionally the host tests (`--with-host-tests`). The check uses `SOURCE_DATE_EPOCH=1735689600`, so the
 image hashes in `setup-report.txt` can be compared. Everything stays in the folder; `source selfbus-env.sh` sets
 `ARM_TOOLCHAIN_PATH` and `PATH`. A stopped run continues where it ended, `--restart` starts again. `--help` lists all
-options. Offline tests: `bash script/setup/test/test-setup.sh`.
+options. Offline tests: `bash script/setup/test/test-setup.sh`. The submodule pointer of the apps is not changed, so
+`git submodule update` in the apps would set the library back to that older commit; switch the branch in
+`software-arm-lib` instead.
 
 ## Unit tests of the sblib
 For unit testing of the sblib, the following projects must be imported into the workspace and opened:  
