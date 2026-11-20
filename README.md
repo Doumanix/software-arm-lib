@@ -32,6 +32,23 @@ size and SHA-256 of each image, the same table is in `build-lpc/build-lpc-summar
 with `-DSB_BUILD_DIR=<dir>`, the number of parallel jobs with `-DSB_JOBS=<n>`. Choose a build folder outside the
 checkout or below `build-lpc/`; Git ignores only `build-lpc/`.
 
+## Setup script (Linux)
+[script/setup/selfbus-setup.sh](script/setup/selfbus-setup.sh) sets up a complete LPC11xx build environment on
+Linux x86_64 (tested on Ubuntu 24.04 and Debian 12). Copy the file into an empty folder and run it there:
+```
+bash selfbus-setup.sh                 # guided, Enter takes the recommended answer
+bash selfbus-setup.sh --yes           # no questions, default profile forks
+bash selfbus-setup.sh --dry-run       # only show the plan
+```
+It checks the system, offers missing packages (`sudo apt-get`, only after asking), clones the apps
+(software-arm-incubation) with this library as submodule `software-arm-lib` on the branch of the chosen profile
+(`--profile forks|selfbus|darthyson|eigen`), downloads CMake from `script/tool-pins.txt` only if the system CMake is
+older than 3.28, and runs a build check: `build-lpc.cmake` (Arm GNU Toolchain and Ninja go to `.toolchain/`) and
+out8-bcu1, optionally the host tests (`--with-host-tests`). The check uses `SOURCE_DATE_EPOCH=1735689600`, so the
+image hashes in `setup-report.txt` can be compared. Everything stays in the folder; `source selfbus-env.sh` sets
+`ARM_TOOLCHAIN_PATH` and `PATH`. A stopped run continues where it ended, `--restart` starts again. `--help` lists all
+options. Offline tests: `bash script/setup/test/test-setup.sh`.
+
 ## Unit tests of the sblib
 For unit testing of the sblib, the following projects must be imported into the workspace and opened:  
 - [lib-test-cases](test/lib-test-cases)  
