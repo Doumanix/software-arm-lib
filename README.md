@@ -13,14 +13,16 @@ This builds the sblib, the bootloader, the bootloader updater and every example 
 and its log.
 
 The script uses the first `arm-none-eabi-gcc` found in `-DARM_TOOLCHAIN_PATH=<dir>`, the environment variable
-`ARM_TOOLCHAIN_PATH` or `PATH`, and Ninja from `-DNINJA=<path>` or `PATH`. If one of them is missing, it downloads:
+`ARM_TOOLCHAIN_PATH` or `PATH`, and Ninja from `-DNINJA=<path>` or `PATH`. If one of them is missing, it downloads
+(versions as pinned in `script/tool-pins.txt`):
 - Arm GNU Toolchain 14.2.rel1 from [developer.arm.com](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads)
   (`mingw-w64-x86_64` on Windows, `x86_64` on Linux)
 - Ninja 1.12.1 from [ninja-build releases](https://github.com/ninja-build/ninja/releases/tag/v1.12.1)
   (Linux only so far, on Windows install Ninja or pass `-DNINJA=`)
 
-Each download has a fixed SHA-256 in the script and is extracted to `.toolchain/` in the checkout, nothing is installed
-elsewhere. `-DSB_NO_DOWNLOAD=ON` switches the downloads off. macOS is not tested; pass your own toolchain there.
+Version, URL, file name and SHA-256 of each download are pinned in `script/tool-pins.txt`. The files are
+extracted to `.toolchain/` in the checkout, nothing is installed elsewhere. `-DSB_NO_DOWNLOAD=ON` switches the
+downloads off. macOS is not tested; pass your own toolchain there.
 
 The images (`.bin`, `.hex`, ELF and map) are in `build-lpc/<project>/<Release|Debug>/`. At the end the script prints
 size and SHA-256 of each image, the same table is in `build-lpc/build-lpc-summary.txt`. Another build folder can be set

@@ -10,12 +10,14 @@
 #   -DSB_BUILD_DIR=<dir>        build directory, default build-lpc/ in the checkout
 #   -DSB_JOBS=<n>               parallel build jobs, default from Ninja
 #   -DSB_ARM_TOOLCHAIN_URL=<url>, -DSB_NINJA_URL=<url>
-#                               download from a mirror (file:// works too), the SHA-256 below is checked anyway
+#                               download from a mirror (file:// works too), the SHA-256 from script/tool-pins.txt is
+#                               checked anyway
 #
 # The compiler is taken from the first of -DARM_TOOLCHAIN_PATH, the environment variable ARM_TOOLCHAIN_PATH,
 # arm-none-eabi-gcc in PATH and an earlier download in .toolchain/. Ninja from -DNINJA, PATH and .toolchain/.
-# If nothing is found, Arm GNU Toolchain 14.2.rel1 and Ninja 1.12.1 are downloaded with a fixed SHA-256 and
-# extracted to .toolchain/ in the checkout.
+# If nothing is found, the Arm GNU Toolchain and Ninja are downloaded with a fixed SHA-256 and extracted to
+# .toolchain/ in the checkout. Versions, URLs, file names and SHA-256 values are pinned in script/tool-pins.txt,
+# which is meant to be read by other scripts as well (for example a Bash install script).
 #
 # Each project is built with the steps of its workflow preset build-arm-all (configure preset, then the build
 # presets with their configuration and targets), in its own directory below SB_BUILD_DIR. The presets are not
@@ -41,19 +43,60 @@ else()
     set(EXE_SUFFIX "")
 endif()
 
-# Pinned downloads. The SHA-256 values are Arm's and ninja-build's published checksums
-set(SB_ARM_VERSION "14.2.rel1")
-set(SB_ARM_BASE_URL "https://developer.arm.com/-/media/Files/downloads/gnu/${SB_ARM_VERSION}/binrel")
-set(SB_NINJA_VERSION "1.12.1")
-set(SB_NINJA_BASE_URL "https://github.com/ninja-build/ninja/releases/download/v${SB_NINJA_VERSION}")
+# Pinned downloads: version, base URL, file name and SHA-256 are read from tool-pins.txt (KEY=VALUE per line)
+set(_sb_pins_file "${CMAKE_CURRENT_LIST_DIR}/tool-pins.txt")
+file(STRINGS "${_sb_pins_file}" _sb_pin_lines)
+set(_sb_pin_keys "")
+set(_sb_pin_line_no 0)
+foreach(_sb_pin_line IN LISTS _sb_pin_lines)
+    math(EXPR _sb_pin_line_no "${_sb_pin_line_no} + 1")
+    string(REGEX REPLACE "\r$" "" _sb_pin_line "${_sb_pin_line}")
+    if(_sb_pin_line MATCHES "^[ \t]*(#.*)?$")
+        continue()
+    endif()
+    if(_sb_pin_line MATCHES "[][;]")
+        message(FATAL_ERROR "${_sb_pins_file}:${_sb_pin_line_no}: unsupported character")
+    endif()
+    if(NOT _sb_pin_line MATCHES "^([A-Z0-9_]+)=(.*)$")
+        message(FATAL_ERROR "${_sb_pins_file}:${_sb_pin_line_no}: expected KEY=VALUE, found '${_sb_pin_line}'")
+    endif()
+    set(_sb_pin_key "${CMAKE_MATCH_1}")
+    if(_sb_pin_key IN_LIST _sb_pin_keys)
+        message(FATAL_ERROR "${_sb_pins_file}:${_sb_pin_line_no}: duplicate key ${_sb_pin_key}")
+    endif()
+    list(APPEND _sb_pin_keys "${_sb_pin_key}")
+    set(SBPIN_${_sb_pin_key} "${CMAKE_MATCH_2}")
+endforeach()
+foreach(_sb_pin_key ARM_GNU_VERSION ARM_GNU_BASE_URL ARM_GNU_LINUX_X86_64_FILE ARM_GNU_LINUX_X86_64_SHA256
+                    ARM_GNU_WINDOWS_X86_64_FILE ARM_GNU_WINDOWS_X86_64_SHA256 NINJA_VERSION NINJA_BASE_URL
+                    NINJA_LINUX_X86_64_FILE NINJA_LINUX_X86_64_SHA256)
+    if(NOT _sb_pin_key IN_LIST _sb_pin_keys OR "${SBPIN_${_sb_pin_key}}" STREQUAL "")
+        message(FATAL_ERROR "${_sb_pins_file}: missing value for ${_sb_pin_key}")
+    endif()
+endforeach()
+foreach(_sb_pin_key ARM_GNU_BASE_URL ARM_GNU_LINUX_X86_64_FILE ARM_GNU_WINDOWS_X86_64_FILE)
+    string(FIND "${SBPIN_${_sb_pin_key}}" "${SBPIN_ARM_GNU_VERSION}" _sb_pin_pos)
+    if(_sb_pin_pos EQUAL -1)
+        message(FATAL_ERROR "${_sb_pins_file}: ${_sb_pin_key} does not contain the version ${SBPIN_ARM_GNU_VERSION} "
+                            "of ARM_GNU_VERSION")
+    endif()
+endforeach()
+string(FIND "${SBPIN_NINJA_BASE_URL}" "${SBPIN_NINJA_VERSION}" _sb_pin_pos)
+if(_sb_pin_pos EQUAL -1)
+    message(FATAL_ERROR "${_sb_pins_file}: NINJA_BASE_URL does not contain NINJA_VERSION ${SBPIN_NINJA_VERSION}")
+endif()
+set(SB_ARM_VERSION "${SBPIN_ARM_GNU_VERSION}")
+set(SB_ARM_BASE_URL "${SBPIN_ARM_GNU_BASE_URL}")
+set(SB_NINJA_VERSION "${SBPIN_NINJA_VERSION}")
+set(SB_NINJA_BASE_URL "${SBPIN_NINJA_BASE_URL}")
 cmake_host_system_information(RESULT _sb_host_arch QUERY OS_PLATFORM)
 set(SB_ARM_FILE "")
 set(SB_ARM_SHA256 "")
 set(SB_NINJA_FILE "")
 set(SB_NINJA_SHA256 "")
 if(CMAKE_HOST_WIN32)
-    set(SB_ARM_FILE "arm-gnu-toolchain-${SB_ARM_VERSION}-mingw-w64-x86_64-arm-none-eabi.zip")
-    set(SB_ARM_SHA256 "f074615953f76036e9a51b87f6577fdb4ed8e77d3322a6f68214e92e7859888f")
+    set(SB_ARM_FILE "${SBPIN_ARM_GNU_WINDOWS_X86_64_FILE}")
+    set(SB_ARM_SHA256 "${SBPIN_ARM_GNU_WINDOWS_X86_64_SHA256}")
     set(SB_NINJA_FILE "ninja-win.zip")
     set(SB_NINJA_MISSING_HASH "Ninja for Windows not pinned yet, install ninja or pass -DNINJA=<path>")
 elseif(CMAKE_HOST_APPLE)
@@ -61,10 +104,10 @@ elseif(CMAKE_HOST_APPLE)
                             "${SB_ARM_VERSION} and pass -DARM_TOOLCHAIN_PATH=<dir>")
     set(SB_NINJA_MISSING_HASH "Download for macOS not pinned and not tested yet, install ninja or pass -DNINJA=<path>")
 elseif(_sb_host_arch MATCHES "^(x86_64|AMD64|amd64)$")
-    set(SB_ARM_FILE "arm-gnu-toolchain-${SB_ARM_VERSION}-x86_64-arm-none-eabi.tar.xz")
-    set(SB_ARM_SHA256 "62a63b981fe391a9cbad7ef51b17e49aeaa3e7b0d029b36ca1e9c3b2a9b78823")
-    set(SB_NINJA_FILE "ninja-linux.zip")
-    set(SB_NINJA_SHA256 "6f98805688d19672bd699fbbfa2c2cf0fc054ac3df1f0e6a47664d963d530255")
+    set(SB_ARM_FILE "${SBPIN_ARM_GNU_LINUX_X86_64_FILE}")
+    set(SB_ARM_SHA256 "${SBPIN_ARM_GNU_LINUX_X86_64_SHA256}")
+    set(SB_NINJA_FILE "${SBPIN_NINJA_LINUX_X86_64_FILE}")
+    set(SB_NINJA_SHA256 "${SBPIN_NINJA_LINUX_X86_64_SHA256}")
 else()
     set(SB_ARM_MISSING_HASH "Download for ${_sb_host_arch} not pinned yet, install the Arm GNU Toolchain "
                             "${SB_ARM_VERSION} and pass -DARM_TOOLCHAIN_PATH=<dir>")
