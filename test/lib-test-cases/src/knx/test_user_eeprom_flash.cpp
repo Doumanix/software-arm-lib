@@ -344,7 +344,7 @@ TEST_CASE("User EEPROM in the flash reports a failed write back", "[userEeprom][
         UserEepromFlash flash(SIZE);
         write(flash, 0x370, {1, 2, 3});
 
-        iap_fail_countdown = 3; // erase the sector, program the changed page, fail on page 0
+        iap_fail_countdown = 3; // erase the sector, program page 0, fail on page 1
         CHECK_FALSE(flash.flush());
         CHECK(iap_fail_countdown == 0);
         CHECK(readAll(flash)[0x371] == 2);
@@ -353,5 +353,43 @@ TEST_CASE("User EEPROM in the flash reports a failed write back", "[userEeprom][
         CHECK(FLASH[SECTOR + 0x371] == 2);
         CHECK(FLASH[SECTOR] == 0);
         CHECK(FLASH[SECTOR + SIZE - 1] == 0);
+    }
+
+    SECTION("the changed page is the last one: programming a page of zeros fails, the flash stays invalid")
+    {
+        IAP_Init_Flash(0xff);
+        {
+            UserEepromFlash flash(SIZE);
+            write(flash, SIZE - 2, {0x5A}); // in the last page, beside the valid marker
+
+            iap_fail_countdown = 3; // erase the sector, program page 0, fail on page 1
+            CHECK_FALSE(flash.flush());
+            CHECK(iap_fail_countdown == 0);
+            CHECK(FLASH[SECTOR + SIZE - 1] == 0xff); // no valid marker yet
+            CHECK(readAll(flash)[SIZE - 2] == 0x5A);
+        }
+
+        UserEepromFlash restarted(SIZE); // like after a reset: an invalid flash reads as zeros, not as 0xff
+        CHECK(readAll(restarted) == std::vector<uint8_t>(SIZE, 0));
+    }
+
+    SECTION("the changed page is the last one: it is programmed after all pages of zeros")
+    {
+        IAP_Init_Flash(0xff);
+        UserEepromFlash flash(SIZE);
+        write(flash, SIZE - 2, {0x5A});
+
+        const uint32_t pages = SIZE / PAGE;
+        iap_fail_countdown = 1 + pages; // erase the sector, the pages of zeros, fail on the last page
+        CHECK_FALSE(flash.flush());
+        CHECK(iap_fail_countdown == 0);
+        CHECK(FLASH[SECTOR] == 0);
+        CHECK(FLASH[SECTOR + SIZE - PAGE - 1] == 0);
+        CHECK(FLASH[SECTOR + SIZE - 1] == 0xff);
+
+        CHECK(flash.flush());
+        CHECK(FLASH[SECTOR + SIZE - 2] == 0x5A);
+        CHECK(FLASH[SECTOR + SIZE - 1] == 0);
+        CHECK(readAll(UserEepromFlash(SIZE)) == readAll(flash));
     }
 }

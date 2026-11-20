@@ -12,7 +12,9 @@
 
 #include <sblib/eib/apci.h>
 #include <sblib/eib/userEepromFlash.h>
+#include <sblib/eib/userEepromSpi.h>
 #include <sblib/internal/iap.h>
+#include <sblib/timer.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -41,6 +43,8 @@ Mask0701Fixture::Mask0701Fixture(std::vector<Range> ranges, const bool mask0705)
     bootMask0705(mask0705)
 {
     IAP_Init_Flash(0xff);
+    std::fill(spiChip().memory.begin(), spiChip().memory.end(), 0xff);
+    spiChip().powerOn();
     boot();
 }
 
@@ -63,6 +67,21 @@ void Mask0701Fixture::boot()
     if (bootMask0705)
     {
         bcu = new MASK0705();
+    }
+    else if (spiBackend())
+    {
+        spiChip().powerOn();
+        // The emulated chip sets millis() to its own clock, a test before may have set millis() back:
+        // both continue at the later time, so the driver never sees the time jump while it waits
+        const uint64_t nowNs = static_cast<uint64_t>(millis()) * 1'000'000;
+        if (spiChip().timeNs < nowNs)
+        {
+            spiChip().timeNs = nowNs;
+        }
+        setMillis(static_cast<unsigned int>(spiChip().timeNs / 1'000'000));
+        auto* eeprom = new SpiEeprom(spiChip(), SPI_EEPROM_M95512R); // lives as long as the test program, like the bcu
+        spiUserEeprom = new UserEepromSpi(*eeprom, UserEepromMASK0701::SIZE);
+        bcu = new MASK0701(spiUserEeprom);
     }
     else if (flashBackend())
     {
@@ -281,5 +300,22 @@ bool Mask0701Fixture::flashBackend()
 
 uint8_t Mask0701Fixture::flashByte(const uint32_t address)
 {
+    if (spiBackend() && (bcuUnderTest->userEeprom->backend() != nullptr)) // MASK0705 keeps the mirror
+    {
+        return spiChip().memory[UserEepromSpi::HEADER_SIZE + address - USER_EEPROM_FIRST];
+    }
     return FLASH[FLASH_SIZE - FLASH_SECTOR_SIZE + address - USER_EEPROM_FIRST]; // the user EEPROM is in the last sector
+}
+
+bool Mask0701Fixture::spiBackend()
+{
+    const char* backend = std::getenv("SBLIB_TEST_USER_EEPROM");
+    return (backend != nullptr) && (std::strcmp(backend, "spi") == 0);
+}
+
+SpiEepromEmulator& Mask0701Fixture::spiChip()
+{
+    // A short write cycle keeps the tests fast, the waiting is the same as with 5 ms
+    static SpiEepromEmulator chip(SPI_EEPROM_M95512R, 50);
+    return chip;
 }

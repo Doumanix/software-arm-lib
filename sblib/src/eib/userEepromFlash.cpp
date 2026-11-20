@@ -130,7 +130,7 @@ bool UserEepromFlash::writeBack()
     {
         return false; // erasing failed, the page stays dirty
     }
-    if (!program(cachedPage))
+    if (!program(cachedPage, cache))
     {
         return false; // programming failed, the page stays dirty
     }
@@ -144,41 +144,36 @@ bool UserEepromFlash::format()
     {
         return false; // erasing failed, the cache is unchanged
     }
-    const uint32_t changedPage = cachedPage;
-    if (!program(changedPage))
-    {
-        return false; // programming failed, the cache is unchanged
-    }
 
-    memset(cache, 0, FLASH_PAGE_SIZE);
+    // In the order of the pages: the last page with the valid marker follows all others
+    alignas(FLASH_RAM_BUFFER_ALIGNMENT) uint8_t zeros[FLASH_PAGE_SIZE] = {};
     const uint32_t pages = (size() + FLASH_PAGE_SIZE - 1) / FLASH_PAGE_SIZE;
     for (uint32_t page = 0; page < pages; page++)
     {
-        if ((page != changedPage) && !program(page))
+        uint8_t* source = zeros;
+        if (page == cachedPage)
         {
-            // The changed page is in the flash already, back into the cache for the next try
-            memcpy(cache, flashAddress(changedPage * FLASH_PAGE_SIZE), FLASH_PAGE_SIZE);
-            cachedPage = changedPage;
-            dirty = true;
-            return false;
+            source = cache;
+        }
+        if (!program(page, source))
+        {
+            return false; // the flash isn't valid yet, the cache is unchanged for the next try
         }
     }
 
-    // The cache holds zeros now, they aren't the content of the changed page anymore
-    cachedPage = NO_PAGE;
     dirty = false;
     valid = true;
     return true;
 }
 
-bool UserEepromFlash::program(const uint32_t page)
+bool UserEepromFlash::program(const uint32_t page, uint8_t* source)
 {
     const uint32_t lastOffset = size() - 1;
     if (page == lastOffset / FLASH_PAGE_SIZE)
     {
-        cache[lastOffset % FLASH_PAGE_SIZE] = 0; // mark the user EEPROM as valid, like the mirror does
+        source[lastOffset % FLASH_PAGE_SIZE] = 0; // mark the user EEPROM as valid, like the mirror does
     }
-    if (iapProgram(flashAddress(page * FLASH_PAGE_SIZE), cache, FLASH_PAGE_SIZE) != IAP_SUCCESS)
+    if (iapProgram(flashAddress(page * FLASH_PAGE_SIZE), source, FLASH_PAGE_SIZE) != IAP_SUCCESS)
     {
         return false;
     }
