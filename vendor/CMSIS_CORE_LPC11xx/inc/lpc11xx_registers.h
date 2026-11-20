@@ -19,6 +19,10 @@
  * published by the Free Software Foundation.
  */
 
+#ifndef __IO
+#   error "lpc11xx_registers.h needs __I, __O and __IO of core_cm0.h: include LPC11xx.h instead of this file"
+#endif
+
 #ifndef LPC11XX_REGISTERS_H_
 #define LPC11XX_REGISTERS_H_
 
