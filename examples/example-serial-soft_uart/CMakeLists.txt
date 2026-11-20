@@ -66,6 +66,13 @@ if(CMAKE_CROSSCOMPILING)
     add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
         COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${TARGET_ARM}> $<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.bin
     )
+    # Stop if the vector table checksum is wrong or the word at 0x2FC is a code read protection value;
+    # the image starts at 0x0 (flash origin in linkerScript)
+    add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -DIMAGE=$<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.bin
+                -P ${SBLIB_PATH}/../firmware_updater/bootloader/check_crp_word.cmake
+        VERBATIM
+    )
 else()
     message(FATAL_ERROR "Unknown architecture. (project ${PROJECT_NAME})")
 endif()
