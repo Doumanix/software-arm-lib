@@ -69,9 +69,17 @@ uint8_t* PropertyDef::valuePointer(BcuBase* bcu) const
                 return bcu->userRam->userRamData + bcu->userRam->size() + offs;
             case PPT_USER_EEPROM:
                 DB_PROPERTIES(serial.println("EEPROM"););
+                if (((BcuDefault*)bcu)->userEeprom->userEepromData == nullptr)
+                {
+                    fatalError(); // no pointer into a user EEPROM without the RAM mirror
+                }
                 return ((BcuDefault*)bcu)->userEeprom->userEepromData + offs;
             case PPT_USER_EEPROM_FIELD:
                 DB_PROPERTIES(serial.println("EEPROM field"););
+                if (((BcuDefault*)bcu)->userEeprom->userEepromData == nullptr)
+                {
+                    fatalError(); // no pointer into a user EEPROM without the RAM mirror
+                }
                 return ((BcuDefault*)bcu)->userEeprom->userEepromData
                        + static_cast<UserEepromBCU2*>(((BcuDefault*)bcu)->userEeprom)->fieldOffset(offs);
             default:

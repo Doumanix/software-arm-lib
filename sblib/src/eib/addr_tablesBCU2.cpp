@@ -71,15 +71,15 @@ uint8_t* AddrTablesBCU2::assocTable()
 
 bool AddrTablesBCU2::readAddrTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
-    return bcu->readUserMemory(tableAddress(bcu->userEeprom->addrTabAddr()) + offset, buffer, length);
+    return bcu->readUserMemory(bcu->userEeprom->addrTabAddress() + offset, buffer, length);
 }
 
 bool AddrTablesBCU2::writeAddrTable(const uint32_t offset, const uint8_t* buffer, const uint32_t length)
 {
-    return bcu->writeUserMemory(tableAddress(bcu->userEeprom->addrTabAddr()) + offset, buffer, length);
+    return bcu->writeUserMemory(bcu->userEeprom->addrTabAddress() + offset, buffer, length);
 }
 
 bool AddrTablesBCU2::readAssocTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
-    return bcu->readUserMemory(tableAddress(bcu->userEeprom->assocTabAddr()) + offset, buffer, length);
+    return bcu->readUserMemory(bcu->userEeprom->assocTabAddress() + offset, buffer, length);
 }

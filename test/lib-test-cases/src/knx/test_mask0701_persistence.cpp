@@ -43,7 +43,7 @@ TEST_CASE("MASK0701 load state machine", "[poc][loadstate]")
         REQUIRE(loadState(OT_ADDR_TABLE) == LS_LOADING);
         f.allocTaskSegmentMem(OT_ADDR_TABLE, F::ADDR_TABLE);
         REQUIRE(loadState(OT_ADDR_TABLE) == LS_LOADING);
-        REQUIRE(f.bcu->userEeprom->addrTabAddr() == F::ADDR_TABLE);
+        REQUIRE(f.bcu->userEeprom->addrTabAddress() == F::ADDR_TABLE);
         f.loadControlMem(OT_ADDR_TABLE, LC_LOAD_COMPLETED);
         REQUIRE(loadState(OT_ADDR_TABLE) == LS_LOADED);
         f.loadControlMem(OT_ADDR_TABLE, LC_UNLOAD);
@@ -121,7 +121,15 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
         f.downloadTables();
         f.restart();
         REQUIRE_FALSE(f.bcu->applicationRunning());
-        REQUIRE(f.memoryRead(F::ADDR_TABLE, 1).data == Data {0});
+        if (F::flashBackend())
+        {
+            // Pages written back on a change of the page stay, only the cached page with the load states is lost
+            REQUIRE(f.memoryRead(F::ADDR_TABLE, 1).data == Data {F::addressTableBytes()[0]});
+        }
+        else
+        {
+            REQUIRE(f.memoryRead(F::ADDR_TABLE, 1).data == Data {0});
+        }
     }
 
     SECTION("a load state written over a property survives a restart")
@@ -149,6 +157,7 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
         REQUIRE(f.mirrorByte(F::USER_EEPROM_FIRST + 0x04) == lowByte(F::MANUFACTURER));
         REQUIRE(f.mirrorByte(F::USER_EEPROM_FIRST + 0x07) == F::VERSION);
         REQUIRE_FALSE(f.bcu->userEeprom->isModified());
+        // Also with the flash backend: the serial number that BCU2::begin() writes lies in the same page (issue #112)
         REQUIRE(F::flashByte(F::USER_EEPROM_FIRST + 0x0D) == 0x00);
     }
 
@@ -161,12 +170,18 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
         iap_program_log_count = 0;
         flush(f);
 
-        REQUIRE(iap_program_log_count > 3);
+        // the mirror writes 3 chunks of 1024 bytes, the flash backend the page with the load states
+        unsigned int userEepromWrites = 3;
+        if (F::flashBackend())
+        {
+            userEepromWrites = 1;
+        }
+        REQUIRE(iap_program_log_count > userEepromWrites);
         REQUIRE(iap_program_log[0] < USER_EEPROM_FLASH);
         REQUIRE(iap_program_log[iap_program_log_count - 1] >= USER_EEPROM_FLASH);
-        for (unsigned int i = 0; i < iap_program_log_count - 3; i++)
+        for (unsigned int i = 0; i < iap_program_log_count - userEepromWrites; i++)
         {
-            REQUIRE(iap_program_log[i] < USER_EEPROM_FLASH); // the user EEPROM takes the last 3 writes
+            REQUIRE(iap_program_log[i] < USER_EEPROM_FLASH); // the user EEPROM takes the last writes
         }
     }
 
@@ -191,27 +206,57 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
 
         f.memoryWrite(F::USER_EEPROM_FIRST + 0x20, {0x01});
         flush(f);
-        REQUIRE(iap_calls[I_ERASE] == erases + 1);
-        REQUIRE(iap_calls[I_RAM2FLASH] == programs + 3); // 3072 bytes in chunks of 1024 bytes
+        if (F::flashBackend())
+        {
+            REQUIRE(iap_calls[I_ERASE] == erases); // erases only the page, the emulation doesn't count that
+            REQUIRE(iap_calls[I_RAM2FLASH] == programs + 1);
+        }
+        else
+        {
+            REQUIRE(iap_calls[I_ERASE] == erases + 1);
+            REQUIRE(iap_calls[I_RAM2FLASH] == programs + 3); // 3072 bytes in chunks of 1024 bytes
+        }
     }
 
     SECTION("loop() flushes only without a transport layer connection")
     {
         flush(f);
-        const int erases = iap_calls[I_ERASE];
+        const int programs = iap_calls[I_RAM2FLASH];
         f.memoryWrite(F::USER_EEPROM_FIRST + 0x20, {0x01});
         setMillis(millis() + 51); // behind the write delay of 50ms
 
         f.bcu->state = TLayer4::OPEN_IDLE;
         f.bcu->loop();
-        REQUIRE(iap_calls[I_ERASE] == erases);
+        REQUIRE(iap_calls[I_RAM2FLASH] == programs);
         REQUIRE(f.bcu->userEeprom->isModified());
 
         f.bcu->state = TLayer4::CLOSED;
         f.bcu->loop();
-        REQUIRE(iap_calls[I_ERASE] == erases + 1);
+        REQUIRE(iap_calls[I_RAM2FLASH] > programs);
         REQUIRE_FALSE(f.bcu->userEeprom->isModified());
     }
+}
+
+TEST_CASE("MASK0701 writes the MemMapper before a load state changes", "[poc][loadstate]")
+{
+    // A backend may persist the load state right away (SPI, a page of the flash backend); a power loss after it
+    // must not leave a loaded state with parameters that are still in the RAM buffer of the MemMapper.
+    F f;
+    flush(f);
+    f.loadControlMem(OT_APPLICATION, LC_START_LOADING);
+    f.memoryWrite(F::MAPPER_START, {0x11, 0x22});
+    REQUIRE(f.memMapper->isModified());
+
+    iap_program_log_count = 0;
+    f.loadControlMem(OT_APPLICATION, LC_LOAD_COMPLETED);
+    REQUIRE_FALSE(f.memMapper->isModified());
+    REQUIRE(iap_program_log_count >= 1);
+    REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_LOADED);
+
+    // Without changes in the MemMapper nothing is written
+    iap_program_log_count = 0;
+    f.loadControlMem(OT_APPLICATION, LC_LOAD_COMPLETED);
+    REQUIRE(iap_program_log_count == 0);
 }
 
 TEST_CASE("UserEeprom::writeDelayElapsed() waits for the write delay of a modified mirror", "[poc][userEeprom]")

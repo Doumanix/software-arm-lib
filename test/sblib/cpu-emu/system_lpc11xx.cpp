@@ -79,6 +79,23 @@ void IAP_Init_Flash(unsigned char value)
 
 unsigned int iap_program_log[IAP_PROGRAM_LOG_SIZE];
 unsigned int iap_program_log_count = 0;
+unsigned int iap_fail_countdown = 0;
+bool iap_fail_all = false;
+
+// Counts down iap_fail_countdown, true if this erase or RAM to flash call fails
+static bool iapFails()
+{
+    if (iap_fail_all)
+    {
+        return true;
+    }
+    if (iap_fail_countdown == 0)
+    {
+        return false;
+    }
+    iap_fail_countdown--;
+    return iap_fail_countdown == 0;
+}
 
 void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
 {
@@ -95,6 +112,11 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
         break;
     case IAP_ERASE :
         iap_calls [I_ERASE]++;
+        if (iapFails())
+        {
+            * stat = BUSY;
+            break;
+        }
         i    =  * (cmd + 1)      * SECTOR_SIZE;
         end  = (* (cmd + 2) + 1) * SECTOR_SIZE;
         for (; i < end; i++)
@@ -127,6 +149,11 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
         break;
     case IAP_COPY_RAM2FLASH :
         iap_calls [I_RAM2FLASH]++;
+        if (iapFails())
+        {
+            * stat = BUSY;
+            break;
+        }
         rom = (uint8_t *) (* (cmd + 1));
         ram = (uint8_t *) (* (cmd + 2));
         i   = * (cmd + 3);
@@ -157,6 +184,11 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
     }
 
     case IAP_ERASE_PAGE:
+        if (iapFails())
+        {
+            * stat = BUSY;
+            break;
+        }
         i =  *(cmd + 1) * FLASH_PAGE_SIZE;        // start page number
         end = (*(cmd + 2) + 1) * FLASH_PAGE_SIZE; // end page number
         for (; i < end && i < FLASH_SIZE; i++)

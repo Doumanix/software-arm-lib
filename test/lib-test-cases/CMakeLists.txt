@@ -139,6 +139,12 @@ if(SBLIB_ARCHITECTURE STREQUAL "x86")
         COMMAND ${TARGET_X86} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X86}>/${TARGET_X86}_result.xml
         WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X86}>
     )
+    # The same tests with the user EEPROM of MASK0701 in the flash instead of the RAM mirror (UserEepromFlash)
+    add_test(NAME ${TARGET_X86}_flash_junit
+        COMMAND ${TARGET_X86} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X86}>/${TARGET_X86}_flash_result.xml
+        WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X86}>
+    )
+    set_tests_properties(${TARGET_X86}_flash_junit PROPERTIES ENVIRONMENT SBLIB_TEST_USER_EEPROM=flash)
 
 # Check if building for 64bit architecture
 elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
@@ -171,6 +177,11 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
         )
     endif()
 
+    # fatalError() throws instead of looping forever, a test case can expect it
+    target_sources(${TARGET_X64} PRIVATE src/fatal_error_throws.cpp)
+    target_compile_definitions(${TARGET_X64} PRIVATE SBLIB_TEST_FATAL_ERROR_THROWS)
+    target_link_options(${TARGET_X64} PRIVATE -Wl,--wrap=_Z10fatalErrorv)
+
     # Preset x64_nomirror: operator[] and userMemoryPtr() on the user EEPROM fail the test case.
     # Only the suites of the pointer free path run: MASK0701 and BCU2 tables, properties, memory services and reception.
     # Not selected: BCU1 and System B (they keep the mirror) and test cases which check their result through a pointer.
@@ -190,6 +201,12 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
                 --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X64}>/${TARGET_X64}_result.xml
         WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X64}>
     )
+    # The same tests with the user EEPROM of MASK0701 in the flash instead of the RAM mirror (UserEepromFlash)
+    add_test(NAME ${TARGET_X64}_flash_junit
+        COMMAND ${TARGET_X64} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X64}>/${TARGET_X64}_flash_result.xml
+        WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X64}>
+    )
+    set_tests_properties(${TARGET_X64}_flash_junit PROPERTIES ENVIRONMENT SBLIB_TEST_USER_EEPROM=flash)
 else()
     message(FATAL_ERROR "Unknown architecture ${SBLIB_ARCHITECTURE}. (project ${PROJECT_NAME})")
 endif()

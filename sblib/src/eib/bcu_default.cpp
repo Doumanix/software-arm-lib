@@ -83,8 +83,7 @@ void BcuDefault::_begin()
     {
         IF_DEBUG(serial.print("userEeprom start: 0x", userEeprom->startAddr(), HEX, 4); serial.print(" "););
         IF_DEBUG(serial.print("end: 0x", userEeprom->endAddr(), HEX, 4); serial.print(" "););
-        IF_DEBUG(serial.print("size: 0x", userEeprom->size(), HEX, 4); serial.print(" "););
-        IF_DEBUG(serial.println("flashSize: 0x", userEeprom->flashSize(), HEX, 4););
+        IF_DEBUG(serial.println("size: 0x", userEeprom->size(), HEX, 4););
     }
     IF_DEBUG(serial.println());
 #endif
@@ -159,6 +158,7 @@ void BcuDefault::loop()
         }
     }
 
+    // A failed flush leaves the user EEPROM modified, the next loop() tries again
     if (userEeprom->isModified() && !directConnection() && userEeprom->writeDelayElapsed())
     {
         flushUserMemory(UsrCallbackType::flash);
@@ -167,7 +167,7 @@ void BcuDefault::loop()
 
 void BcuDefault::end()
 {
-    flushUserMemory(UsrCallbackType::bcu_end);
+    flushUserMemoryBeforeStop(UsrCallbackType::bcu_end);
     BcuBase::end();
 }
 
@@ -681,8 +681,16 @@ RestartPDUErrorcode BcuDefault::masterResetErase(const uint8_t eraseCode)
 
 void BcuDefault::softSystemReset()
 {
-    flushUserMemory(UsrCallbackType::reset);
+    flushUserMemoryBeforeStop(UsrCallbackType::reset);
     BcuBase::softSystemReset();
+}
+
+void BcuDefault::flushUserMemoryBeforeStop(const UsrCallbackType reason) const
+{
+    if (!flushUserMemory(reason) && !flushUserMemory(reason))
+    {
+        fatalError(); // the user EEPROM can't be written, stop instead of losing the changes
+    }
 }
 
 bool BcuDefault::flushUserMemory(const UsrCallbackType reason) const
@@ -704,10 +712,10 @@ bool BcuDefault::flushUserMemory(const UsrCallbackType reason) const
         memMapper->doFlash();
     }
 
-    userEeprom->writeUserEeprom();
+    const bool flushed = userEeprom->writeUserEeprom();
 
     bus->resume();
-    return (true);
+    return flushed;
 }
 
 uint8_t& BcuDefault::layerStatus()

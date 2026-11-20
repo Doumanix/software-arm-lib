@@ -129,7 +129,7 @@ TEST_CASE("Memory access methods on the user EEPROM", "[memory_api]")
     SECTION("read is possible over a const reference")
     {
         const UserEeprom& constEeprom = eeprom;
-        eeprom.userEepromData[EepromAddress - F::USER_EEPROM_FIRST] = 0x5A;
+        REQUIRE(eeprom.write<uint8_t>(EepromAddress, 0x5A, ByteOrder::littleEndian));
         REQUIRE(constEeprom.read<uint8_t>(EepromAddress, ByteOrder::littleEndian) == 0x5A);
     }
 
@@ -203,8 +203,10 @@ TEST_CASE("Memory access methods agree with the existing access paths", "[memory
 
     SECTION("table pointers are little endian")
     {
-        REQUIRE(eeprom.read<uint16_t>(F::ADDR_TAB_ADDR, ByteOrder::littleEndian) == f.bcu->userEeprom->addrTabAddr());
-        REQUIRE(eeprom.read<uint16_t>(F::ASSOC_TAB_ADDR, ByteOrder::littleEndian) == f.bcu->userEeprom->assocTabAddr());
+        REQUIRE(eeprom.read<uint16_t>(F::ADDR_TAB_ADDR, ByteOrder::littleEndian)
+                == f.bcu->userEeprom->addrTabAddress());
+        REQUIRE(eeprom.read<uint16_t>(F::ASSOC_TAB_ADDR, ByteOrder::littleEndian)
+                == f.bcu->userEeprom->assocTabAddress());
         REQUIRE(eeprom.read<uint16_t>(F::COMMS_TAB_ADDR, ByteOrder::littleEndian) == f.bcu->userEeprom->commsTabAddr());
     }
 

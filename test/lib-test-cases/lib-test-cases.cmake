@@ -69,6 +69,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_user_ram_run_state.cpp
         src/knx/test_user_eeprom.h
         src/knx/test_user_eeprom.cpp
+        src/knx/test_user_eeprom_backend.cpp
         src/knx/mask0701_fixture.h
         src/knx/mask0701_fixture.cpp
         src/knx/test_mask0701_memory.cpp
@@ -80,6 +81,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_mask0701_receive.cpp
         src/knx/test_mask0701_layout.cpp
         src/knx/test_bus_receive_no_pointer.cpp
+        src/knx/test_user_eeprom_flash.cpp
 )
 include(${CMAKE_CURRENT_LIST_DIR}/src/knx/mask0705_tests.cmake)
 # Group objects with values above 14 octets need L_Data_Extended frames (preset x64_lf254)
