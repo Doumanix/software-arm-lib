@@ -83,8 +83,8 @@ if(NOT SB_NINJA_URL AND SB_NINJA_FILE)
     set(SB_NINJA_URL "${SB_NINJA_BASE_URL}/${SB_NINJA_FILE}")
 endif()
 
-# Downloads <url> to .toolchain/downloads/<file> and extracts it to .toolchain/<dir>. A wrong SHA-256 stops
-# file(DOWNLOAD) before anything is extracted.
+# Downloads <url> to .toolchain/downloads/<file> and extracts it to .toolchain/<dir>. A failed download or a wrong
+# SHA-256 removes the partial file and stops before anything is extracted.
 # The directory is the one below the extracted tree that contains <probe> (archives with or without a top folder).
 function(sb_download what url sha256 missingHashText dir probe)
     if(SB_NO_DOWNLOAD)
@@ -104,12 +104,17 @@ function(sb_download what url sha256 missingHashText dir probe)
     endif()
     if(NOT EXISTS "${_archive}")
         message(STATUS "Downloading ${what} from ${url}")
-        file(DOWNLOAD "${url}" "${_archive}.part" EXPECTED_HASH SHA256=${sha256} STATUS _status)
+        file(DOWNLOAD "${url}" "${_archive}.part" STATUS _status)
         list(GET _status 0 _code)
         if(NOT _code EQUAL 0)
             file(REMOVE "${_archive}.part")
             list(GET _status 1 _text)
-            message(FATAL_ERROR "Download of ${what} from ${url} failed: ${_text}")
+            message(FATAL_ERROR "Download of ${what} from ${url} failed: ${_text} (expected SHA-256 ${sha256})")
+        endif()
+        file(SHA256 "${_archive}.part" _actual)
+        if(NOT _actual STREQUAL sha256)
+            file(REMOVE "${_archive}.part")
+            message(FATAL_ERROR "SHA-256 of ${url} is ${_actual}, expected ${sha256}. Nothing extracted.")
         endif()
         file(RENAME "${_archive}.part" "${_archive}")
     endif()
