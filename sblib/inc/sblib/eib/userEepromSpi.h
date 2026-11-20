@@ -87,7 +87,11 @@ public:
      */
     bool flush() override;
 
-    /** @return true while the chip is in a write cycle, asked without waiting. */
+    /**
+     * @return true while the chip is in a write cycle, asked without waiting. false once the write cycle runs for
+     *         longer than the write timeout of the chip: @ref UserEeprom::writeDelayElapsed lets
+     *         @ref BcuDefault::loop call @ref flush then, which reports the failure.
+     */
     [[nodiscard]] bool busy() const override;
 
     /** Checks the header again. There is nothing cached, so there is nothing to discard. */

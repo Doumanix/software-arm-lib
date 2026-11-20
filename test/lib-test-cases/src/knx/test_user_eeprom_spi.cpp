@@ -294,15 +294,35 @@ TEST_CASE("User EEPROM in an SPI EEPROM reports changes, its write cycle and err
         chip.stuckInWriteCycle = true;
         CHECK(eeprom.setUInt8(0x111, 0x5B));
         CHECK(eeprom.isModified());
-        chip.timeNs += 100'000'000; // 100 ms later, millis() follows with the next access of the chip
+        chip.timeNs += 5'000'000; // 5 ms later, within the write timeout; millis() follows with the next access
         CHECK(board.backend.busy());
         CHECK_FALSE(eeprom.writeDelayElapsed());
 
         chip.stuckInWriteCycle = false;
+        chip.timeNs += 100'000'000; // the write delay of the user EEPROM
         CHECK(eeprom.writeDelayElapsed());
         CHECK(eeprom.writeUserEeprom());
         CHECK_FALSE(eeprom.isModified());
         CHECK(chip.memory[DATA + 0x11] == 0x5B);
+    }
+
+    SECTION("a write cycle without end: not busy after the write timeout, the user EEPROM reports the failure")
+    {
+        Board board(chip);
+        board.backend.begin();
+        TestUserEeprom eeprom(0x100, SIZE, &board.backend);
+        CHECK(board.backend.flush());
+
+        chip.stuckInWriteCycle = true;
+        CHECK(eeprom.setUInt8(0x111, 0x5B));
+        CHECK(board.backend.busy());
+        chip.timeNs += 100'000'000; // 100 ms later, longer than the write timeout (10 ms) and the write delay
+        CHECK_FALSE(board.backend.busy());
+        CHECK(eeprom.writeDelayElapsed()); // BcuDefault::loop() would flush now
+        CHECK_FALSE(eeprom.writeUserEeprom());
+        CHECK(board.backend.failed());
+        CHECK(eeprom.isModified());
+        chip.stuckInWriteCycle = false;
     }
 }
 
