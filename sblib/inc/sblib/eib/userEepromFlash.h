@@ -86,15 +86,18 @@ private:
     /**
      * Makes a not yet valid flash valid: all pages zero, apart from the cached one. false if the flash failed.
      *
-     * @note The cached page is programmed first. If it is the last page, the valid marker is in the flash before the
-     *       pages of zeros: if programming one of them fails or the power fails in between, the flash counts as valid
-     *       at the next start and the pages not yet programmed read 0xff instead of 0.
+     * @note The pages are programmed in their order, the last page with the valid marker last, also if it's the
+     *       cached one. If programming a page fails or the power fails in between, the flash isn't valid at the next
+     *       start and reads as zeros. The pages of zeros come from a buffer of @ref FLASH_PAGE_SIZE bytes on the stack.
      */
-    ///\todo program the last page always last, so the valid marker follows the pages of zeros
     bool format();
 
-    /** Programs page number @p page from the cache, setting the valid marker if it's the last page; false on error. */
-    bool program(uint32_t page);
+    /**
+     * Programs page number @p page from @p source, setting the valid marker in @p source if it's the last page.
+     *
+     * @return false if programming failed
+     */
+    bool program(uint32_t page, uint8_t* source);
 
     alignas(FLASH_RAM_BUFFER_ALIGNMENT) uint8_t cache[FLASH_PAGE_SIZE]; //!< word aligned, otherwise iapProgram fails
     uint32_t cachedPage = NO_PAGE; //!< page number in @ref cache, @ref NO_PAGE if none
