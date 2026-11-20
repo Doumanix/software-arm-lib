@@ -11,7 +11,8 @@
 # a reader strips a trailing CR.
 #
 # Source of the hashes: Arm publishes them as <file name>.sha256asc next to the download, ninja-build in the
-# release notes of the release. Change the version, the base URL, the file names and the hashes together.
+# release notes of the release, Kitware in cmake-<version>-SHA-256.txt next to the download. Change the version, the
+# base URL, the file names and the hashes together.
 
 ARM_GNU_VERSION=14.2.rel1
 ARM_GNU_BASE_URL=https://developer.arm.com/-/media/Files/downloads/gnu/14.2.rel1/binrel
@@ -24,3 +25,9 @@ NINJA_VERSION=1.12.1
 NINJA_BASE_URL=https://github.com/ninja-build/ninja/releases/download/v1.12.1
 NINJA_LINUX_X86_64_FILE=ninja-linux.zip
 NINJA_LINUX_X86_64_SHA256=6f98805688d19672bd699fbbfa2c2cf0fc054ac3df1f0e6a47664d963d530255
+
+# CMake for the setup script (script/setup/selfbus-setup.sh), only used when the system CMake is older than 3.28
+CMAKE_VERSION=3.31.8
+CMAKE_BASE_URL=https://github.com/Kitware/CMake/releases/download/v3.31.8
+CMAKE_LINUX_X86_64_FILE=cmake-3.31.8-linux-x86_64.tar.gz
+CMAKE_LINUX_X86_64_SHA256=630615d8e98ac33eba7fbe472626dff5c899c85af3c024585ae109166a6909d0
