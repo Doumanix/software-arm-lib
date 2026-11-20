@@ -130,6 +130,7 @@ if(CMAKE_CROSSCOMPILING)
     # The bootloader starts at 0x0: stop if the word at 0x2FC is a code read protection value
     add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -DIMAGE=$<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.bin -P ${CMAKE_CURRENT_SOURCE_DIR}/check_lpc_image.cmake
+        VERBATIM
     )
     # Release only: stop if the bootloader reaches the application descriptor page at 0x2F00
     add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
