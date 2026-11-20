@@ -120,6 +120,12 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
     {
         f.downloadTables();
         f.restart();
+        if (F::spiBackend())
+        {
+            // Every write reaches the chip right away, the download is complete
+            REQUIRE(f.bcu->applicationRunning());
+            return;
+        }
         REQUIRE_FALSE(f.bcu->applicationRunning());
         if (F::flashBackend())
         {
@@ -157,8 +163,17 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
         REQUIRE(f.mirrorByte(F::USER_EEPROM_FIRST + 0x04) == lowByte(F::MANUFACTURER));
         REQUIRE(f.mirrorByte(F::USER_EEPROM_FIRST + 0x07) == F::VERSION);
         REQUIRE_FALSE(f.bcu->userEeprom->isModified());
-        // Also with the flash backend: the serial number that BCU2::begin() writes lies in the same page (issue #112)
-        REQUIRE(F::flashByte(F::USER_EEPROM_FIRST + 0x0D) == 0x00);
+        if (F::spiBackend())
+        {
+            // Every write reaches the chip right away
+            REQUIRE(F::flashByte(F::USER_EEPROM_FIRST + 0x0D) == 0xFF);
+        }
+        else
+        {
+            // Also with the flash backend: the serial number that BCU2::begin() writes lies in the same page
+            // (issue #112)
+            REQUIRE(F::flashByte(F::USER_EEPROM_FIRST + 0x0D) == 0x00);
+        }
     }
 
     SECTION("the load states of the user EEPROM are written after the parameters of the MemMapper")
@@ -170,6 +185,13 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
         iap_program_log_count = 0;
         flush(f);
 
+        if (F::spiBackend())
+        {
+            // The user EEPROM isn't in the flash, storeLoadState() keeps the order (see the next test case)
+            REQUIRE(iap_program_log_count >= 1);
+            REQUIRE(iap_program_log[iap_program_log_count - 1] < USER_EEPROM_FLASH);
+            return;
+        }
         // the mirror writes 3 chunks of 1024 bytes, the flash backend the page with the load states
         unsigned int userEepromWrites = 3;
         if (F::flashBackend())
@@ -190,8 +212,13 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
         f.memoryWrite(F::USER_EEPROM_LAST, {0x5A});
         REQUIRE(f.mirrorByte(F::USER_EEPROM_LAST) == 0x5A);
         flush(f);
-        REQUIRE(f.mirrorByte(F::USER_EEPROM_LAST) == 0x00);
-        REQUIRE(F::flashByte(F::USER_EEPROM_LAST) == 0x00);
+        uint8_t expected = 0x00;
+        if (F::spiBackend())
+        {
+            expected = 0x5A; // the SPI chip has a header instead of a marker
+        }
+        REQUIRE(f.mirrorByte(F::USER_EEPROM_LAST) == expected);
+        REQUIRE(F::flashByte(F::USER_EEPROM_LAST) == expected);
     }
 
     SECTION("nothing is written without modifications, every flush with modifications erases the sector")
@@ -204,9 +231,15 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
         REQUIRE(iap_calls[I_ERASE] == erases);
         REQUIRE(iap_calls[I_RAM2FLASH] == programs);
 
+        const auto cycles = F::spiChip().writeCycles;
         f.memoryWrite(F::USER_EEPROM_FIRST + 0x20, {0x01});
         flush(f);
-        if (F::flashBackend())
+        if (F::spiBackend())
+        {
+            REQUIRE(iap_calls[I_RAM2FLASH] == programs);
+            REQUIRE(F::spiChip().writeCycles == cycles + 1);
+        }
+        else if (F::flashBackend())
         {
             REQUIRE(iap_calls[I_ERASE] == erases); // erases only the page, the emulation doesn't count that
             REQUIRE(iap_calls[I_RAM2FLASH] == programs + 1);
@@ -231,8 +264,15 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
         REQUIRE(f.bcu->userEeprom->isModified());
 
         f.bcu->state = TLayer4::CLOSED;
+        if (F::spiBackend())
+        {
+            F::spiChip().timeNs += 51'000'000ull; // the emulated chip sets millis() to its own clock on every access
+        }
         f.bcu->loop();
-        REQUIRE(iap_calls[I_RAM2FLASH] > programs);
+        if (!F::spiBackend()) // the SPI chip has the byte already, flush only waits for the write cycle
+        {
+            REQUIRE(iap_calls[I_RAM2FLASH] > programs);
+        }
         REQUIRE_FALSE(f.bcu->userEeprom->isModified());
     }
 }

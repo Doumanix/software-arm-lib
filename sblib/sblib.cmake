@@ -32,6 +32,7 @@ set(SBLIB_CORE_SRC
         inc/sblib/serial.h
         inc/sblib/soft_uart.h
         inc/sblib/spi.h
+        inc/sblib/spi_eeprom.h
         inc/sblib/stream.h
         inc/sblib/timeout.h
         inc/sblib/timer.h
@@ -67,6 +68,7 @@ set(SBLIB_CORE_SRC
         src/serial0.cpp
         src/soft_uart.cpp
         src/spi.cpp
+        src/spi_eeprom.cpp
         src/stream.cpp
         src/timer.cpp
         src/utils.cpp
@@ -121,6 +123,7 @@ set(SBLIB_KNX_SRC
         inc/sblib/eib/userEeprom.h
         inc/sblib/eib/userEepromBackend.h
         inc/sblib/eib/userEepromFlash.h
+        inc/sblib/eib/userEepromSpi.h
         inc/sblib/eib/userEepromBCU1.h
         inc/sblib/eib/userEepromBCU2.h
         inc/sblib/eib/userEepromMASK0701.h
@@ -169,6 +172,7 @@ set(SBLIB_KNX_SRC
         src/eib/systemb.cpp
         src/eib/userEeprom.cpp
         src/eib/userEepromFlash.cpp
+        src/eib/userEepromSpi.cpp
         src/eib/userRam.cpp
 )
 
@@ -253,13 +257,19 @@ set(SBLIB_RP2350_EXCLUDED_SRC
         src/lpc11xx/platform.cpp
         src/iap.cpp
         src/timer.cpp
-        # Drivers not ported to the RP2350 yet (porting phase W2: ADC, I2C sensors, SPI, serial)
+        # Drivers not ported to the RP2350 yet (porting phase W2: ADC, SPI, serial)
         src/analog_pin.cpp
         src/lcd/graphical_eadogs.cpp
         src/serial.cpp
         src/serial0.cpp
         src/soft_uart.cpp
         src/spi.cpp
+        # SPI memory chips of the 25xx family: the driver uses the SSP port of the LPC11xx, no RP2350 SPI driver yet
+        src/spi_eeprom.cpp
+        src/eib/userEepromSpi.cpp
+        # User EEPROM in the flash: iapErasePage() in rp2350/iap.cpp erases the whole sector and programs the other
+        # pages back with interrupts enabled in between. Left out, so an application choosing it fails to link.
+        src/eib/userEepromFlash.cpp
 )
 set(SBLIB_RP2350_SRC ${SBLIB_SRC} ${SBLIB_RP2350_PLATFORM_SRC})
 list(REMOVE_DUPLICATES SBLIB_RP2350_SRC)

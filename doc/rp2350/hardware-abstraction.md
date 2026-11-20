@@ -44,6 +44,10 @@ by the `Timer` class.
 
 `SBLIB_RP2350_EXCLUDED_SRC` removes the ADC (`analog_pin.cpp`), SPI, serial (`serial.cpp`,
 `serial0.cpp`, `soft_uart.cpp`) and the `graphical_eadogs` LCD driver from the RP2350 library.
+It also leaves out the user EEPROM backends `UserEepromSpi` (`spi_eeprom.cpp`, `userEepromSpi.cpp`:
+there is no RP2350 SPI driver) and `UserEepromFlash` (`userEepromFlash.cpp`: `iapErasePage()` in
+`rp2350/iap.cpp` erases the whole sector and programs the other pages back with interrupts enabled
+in between); an application choosing one of them fails to link.
 Applications must not use them there; application code that needs them is guarded by
 `SBLIB_PLATFORM_RP2350` or `SBLIB_PLATFORM_LPC11XX`.
 
