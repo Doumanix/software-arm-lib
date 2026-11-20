@@ -23,7 +23,8 @@ The x86/x64 builds define `IAP_EMULATION` for use in host-based unit testing.
 
 - [CMake](https://cmake.org/download/) >= 3.28
 - [Ninja](https://ninja-build.org/) (Multi-Config generator)
-- For ARM builds: `arm-none-eabi` toolchain of [MCUXpresso](https://www.nxp.com/design/design-center/software/development-software/mcuxpresso-software-and-tools-/mcuxpresso-integrated-development-environment-ide:MCUXpresso-IDE)
+- For ARM builds: an `arm-none-eabi` toolchain, reference is the [Arm GNU Toolchain](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads)
+  14.2.rel1 (`ARM_TOOLCHAIN_PATH` or `PATH`, see `cmake/toolchains/arm-none-eabi.cmake`; the toolchain of MCUXpresso works too)
 
 ## Building with Presets
 
