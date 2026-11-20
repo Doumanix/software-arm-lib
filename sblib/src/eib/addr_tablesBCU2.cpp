@@ -116,8 +116,22 @@ void AddrTablesBCU2::refreshGroupAddresses()
     {
         num = 0;
     }
+    if (num >= 2)
+    {
+        // Like indexOfAddr(): a table that runs over the end of the user memory is dropped as a whole,
+        // also the chunks before the end
+        uint8_t lastByte = 0;
+        if (!readAddrTable(2 * num, &lastByte, 1))
+        {
+            num = 0;
+        }
+    }
     // num includes the own physical address, entry 0
-    const uint16_t count = (num > 0) ? num - 1 : 0;
+    uint16_t count = 0;
+    if (num > 0)
+    {
+        count = num - 1;
+    }
     auto* fresh = new uint16_t[1 + count];
     fresh[0] = 0;
     uint8_t chunk[2 * TABLE_READ_CHUNK];
@@ -126,6 +140,7 @@ void AddrTablesBCU2::refreshGroupAddresses()
         const int entries = std::min(TABLE_READ_CHUNK, num - first);
         if (!readAddrTable(1 + 2 * first, chunk, 2 * entries))
         {
+            fresh[0] = 0; // no part of a table that can't be read completely
             break;
         }
         for (int i = 0; i < entries; ++i)
