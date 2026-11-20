@@ -282,6 +282,37 @@ else
     fail "exit code $RC or state wrong"
 fi
 
+# Stubs for sudo and apt-get that only leave a marker
+make_sudo_stubs() {
+    mkdir -p -- "$DIR/stub bin"
+    printf '#!/bin/sh\necho "$0 $*" >> "%s/sudo-marker"\n' "$DIR" > "$DIR/stub bin/sudo"
+    cp -- "$DIR/stub bin/sudo" "$DIR/stub bin/apt-get"
+    chmod +x "$DIR/stub bin/sudo" "$DIR/stub bin/apt-get"
+}
+
+start "no sudo without an answer"
+make_sudo_stubs
+PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="git curl" run --profile forks
+if [[ $RC == 3 && ! -e $DIR/sudo-marker ]] && grep -qF "no answer, taken as no" "$OUT" &&
+   grep -qF "sudo apt-get install -y ca-certificates" "$OUT"; then
+    pass
+else
+    fail "exit code $RC or sudo was called"
+fi
+
+start "sudo after yes"
+make_sudo_stubs
+PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="git curl" run_input 'y\n' --profile forks --stop-after 2
+if [[ $RC == 0 ]] && grep -qF "install -y -- ca-certificates" "$DIR/sudo-marker"; then
+    pass
+else
+    fail "exit code $RC or sudo not called"
+fi
+
+start "untested distribution without an answer"
+SB_SETUP_OS_RELEASE=$(os_release fedora) run --dry-run
+expect 2 "no answer, taken as no"
+
 start "host tests need build-essential"
 SB_SETUP_FAKE_INSTALLED_PKGS="git curl ca-certificates xz-utils unzip tar coreutils" \
     run --yes --dry-run --with-host-tests

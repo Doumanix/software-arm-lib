@@ -157,18 +157,20 @@ run_in() {
     run_logged env -C "$dir" "$@"
 }
 
-# ask <question> <default>: the answer is in SB_ANSWER; Enter or --yes takes the default
+# ask <question> <default>: the answer is in SB_ANSWER; Enter or --yes takes the default. Without any input (end of
+# file, no terminal) SB_ANSWER_EOF is 1 and the default is taken too; only use this for harmless defaults.
 ask() {
     local answer=""
+    SB_ANSWER_EOF=0
     if [[ $SB_YES == 1 ]]; then
         SB_ANSWER=$2
         log_line "$1 -> $2 (--yes)"
         return
     fi
     printf '%s [%s]: ' "$1" "$2"
-    if ! IFS= read -r answer; then
+    if ! IFS= read -r answer && [[ -z $answer ]]; then
         printf '\n'
-        answer=""
+        SB_ANSWER_EOF=1
     fi
     if [[ -z $answer ]]; then
         answer=$2
@@ -177,13 +179,18 @@ ask() {
     log_line "$1 -> $answer"
 }
 
-# confirm <question> <y|n>: returns 0 for yes
+# confirm <question> <y|n>: returns 0 for yes. Without any input the answer is no, whatever the default
+# (a yes may run sudo or continue on an untested system).
 confirm() {
     local hint="y/N"
     if [[ $2 == y ]]; then
         hint="Y/n"
     fi
     ask "$1 ($hint)" "$2"
+    if [[ $SB_ANSWER_EOF == 1 ]]; then
+        say "no answer, taken as no"
+        return 1
+    fi
     [[ ${SB_ANSWER,,} == y || ${SB_ANSWER,,} == yes ]]
 }
 
