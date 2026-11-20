@@ -1,7 +1,8 @@
 # Builds all LPC11xx projects of the library with one command, on Windows and Linux.
 #
 # Usage, from the root of the checkout:
-#   cmake -P script/build-lpc.cmake [-D<option>=<value> ...]
+#   cmake [-D<option>=<value> ...] -P script/build-lpc.cmake
+# Options after -P are not seen by the script.
 #
 # Options:
 #   -DARM_TOOLCHAIN_PATH=<dir>  Arm GNU Toolchain directory (contains bin/arm-none-eabi-gcc)

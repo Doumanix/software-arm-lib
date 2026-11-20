@@ -7,7 +7,10 @@ Requirements: [CMake](https://cmake.org/download/) >= 3.28 and Git. Windows and 
 Clone the repository and run in its root:
 ```
 cmake -P script/build-lpc.cmake
+# with an option, e.g. two parallel jobs
+cmake -DSB_JOBS=2 -P script/build-lpc.cmake
 ```
+Options (`-D<option>=<value>`) must be given before `-P`; options after `-P` are not seen by the script.
 This builds the sblib, the bootloader, the bootloader updater and every example with an Arm workflow preset
 (`build-arm-all`) in Release and Debug, one project after the other. An error stops the build and names the project
 and its log.
