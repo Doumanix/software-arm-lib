@@ -24,7 +24,8 @@ elsewhere. `-DSB_NO_DOWNLOAD=ON` switches the downloads off. macOS is not tested
 
 The images (`.bin`, `.hex`, ELF and map) are in `build-lpc/<project>/<Release|Debug>/`. At the end the script prints
 size and SHA-256 of each image, the same table is in `build-lpc/build-lpc-summary.txt`. Another build folder can be set
-with `-DSB_BUILD_DIR=<dir>`, the number of parallel jobs with `-DSB_JOBS=<n>`.
+with `-DSB_BUILD_DIR=<dir>`, the number of parallel jobs with `-DSB_JOBS=<n>`. Choose a build folder outside the
+checkout or below `build-lpc/`; Git ignores only `build-lpc/`.
 
 ## Unit tests of the sblib
 For unit testing of the sblib, the following projects must be imported into the workspace and opened:  
