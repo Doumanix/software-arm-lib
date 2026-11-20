@@ -102,7 +102,8 @@ public:
     /**
      * Lets the backend do a step of its work, e.g. a pending write in pieces.
      *
-     * @details Called by every @ref BcuDefault::loop while the bus isn't sending a frame.
+     * @details Called by every @ref BCU2::loop while the bus isn't sending a frame, for the backend of the user EEPROM
+     *          and for the one of an extension of the user memory (@ref BCU2::setUserMemoryExtension).
      */
     virtual void loop() {}
 

@@ -711,6 +711,11 @@ bool BcuDefault::flushUserMemory(const UsrCallbackType reason) const
     {
         memMapper->doFlash();
     }
+    if (!flushUserMemoryExtension())
+    {
+        bus->resume();
+        return false; // the user EEPROM waits, its load states must not come before the extension
+    }
 
     const bool flushed = userEeprom->writeUserEeprom();
 

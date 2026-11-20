@@ -11,8 +11,10 @@
 #include "mask0701_fixture.h"
 
 #include <sblib/eib/apci.h>
+#include <sblib/timer.h>
 
 #include <algorithm>
+#include <vector>
 
 using Data = std::vector<uint8_t>;
 
@@ -291,4 +293,132 @@ TEST_CASE("Load states are read inside the user EEPROM only", "[poc][memory]")
         REQUIRE_FALSE(eeprom.readLoadStates(INTERFACE_OBJECT_COUNT - 1, buffer.data(), 63));
         REQUIRE(buffer == Data(63, 0xEE));
     }
+}
+
+TEST_CASE("MASK0701 readUserMemory reaches the range of the MemMapper", "[poc][memory]")
+{
+    // With the SPI backend the fixture keeps the range as an extension of the user memory, the result is the same
+    Mask0701Fixture f;
+    f.memoryWrite(Mask0701Fixture::MAPPER_START + 0x10, {0x44, 0x55});
+    uint8_t read[2] = {};
+    REQUIRE(f.bcu->readUserMemory(Mask0701Fixture::MAPPER_START + 0x10, read, sizeof(read)));
+    REQUIRE(read[0] == 0x44);
+    REQUIRE(read[1] == 0x55);
+    REQUIRE_FALSE(f.bcu->readUserMemory(Mask0701Fixture::MAPPER_END, read, sizeof(read))); // over its end
+}
+
+namespace
+{
+/** Backend of an extension in RAM that counts its calls */
+class CountingBackend final : public UserEepromBackend
+{
+public:
+    CountingBackend(const uint32_t size, const bool readableInInterrupt) :
+        UserEepromBackend(size, readableInInterrupt),
+        bytes(size, 0)
+    {
+    }
+
+    void read(const uint32_t offset, uint8_t* buffer, const uint32_t length) const override
+    {
+        std::copy_n(bytes.begin() + offset, length, buffer);
+    }
+
+    bool write(const uint32_t offset, const uint8_t* buffer, const uint32_t length) override
+    {
+        const bool changed = !std::equal(buffer, buffer + length, bytes.begin() + offset);
+        std::copy_n(buffer, length, bytes.begin() + offset);
+        return changed;
+    }
+
+    bool flush() override
+    {
+        flushes++;
+        return true;
+    }
+
+    void reload() override {}
+    void loop() override { loops++; }
+
+    std::vector<uint8_t> bytes;
+    unsigned int flushes = 0;
+    unsigned int loops = 0;
+};
+
+constexpr uint32_t EXTENSION_START = 0x7000; //!< behind the MemMapper range of the fixture, in no other memory
+constexpr uint32_t EXTENSION_SIZE = 0x100;
+}
+
+TEST_CASE("MASK0701 with an extension of the user memory", "[poc][memory]")
+{
+    Mask0701Fixture f;
+    CountingBackend backend(EXTENSION_SIZE, true);
+    UserMemoryExtension extension(EXTENSION_START, EXTENSION_SIZE, &backend);
+    f.bcu->setUserMemoryExtension(&extension);
+    REQUIRE(f.bcu->userEeprom->writeUserEeprom()); // begin() changed it
+
+    SECTION("the com object table can be in the extension")
+    {
+        f.memoryWrite(EXTENSION_START, {0x02, 0x00, 0x11, 0x22, 0x33});
+        REQUIRE(f.bcu->userEeprom->setCommsTabAddr(EXTENSION_START));
+        uint8_t read[3] = {};
+        REQUIRE(f.bcu->comObjects->readObjectConfigTable(2, read, sizeof(read)));
+        REQUIRE(read[0] == 0x11);
+        REQUIRE(read[2] == 0x33);
+    }
+
+    SECTION("two writes shortly after each other are flushed once, after the write delay")
+    {
+        // millis() and the clock of the emulated chip together (the chip sets millis() to its clock), forwards only
+        const uint64_t start = std::max<uint64_t>(millis(), Mask0701Fixture::spiChip().timeNs / 1'000'000) + 1000;
+        const auto at = [start](const uint64_t ms) {
+            Mask0701Fixture::spiChip().timeNs = (start + ms) * 1'000'000;
+            setMillis(static_cast<unsigned int>(start + ms));
+        };
+        at(0);
+        f.memoryWrite(EXTENSION_START, {0x11});
+        at(20);
+        f.memoryWrite(EXTENSION_START + 1, {0x22});
+        f.bcu->loop();
+        REQUIRE(backend.flushes == 0);
+        at(60); // 40 ms after the second write
+        f.bcu->loop();
+        REQUIRE(backend.flushes == 0);
+        at(80);
+        f.bcu->loop();
+        REQUIRE(backend.flushes == 1);
+        REQUIRE_FALSE(extension.isModified());
+        f.bcu->loop();
+        REQUIRE(backend.flushes == 1);
+    }
+
+    SECTION("the loop gives the backend of the extension a step")
+    {
+        const unsigned int loops = backend.loops;
+        f.bcu->loop();
+        REQUIRE(backend.loops == loops + 1);
+    }
+
+    SECTION("readable in an interrupt: the group addresses stay where they are")
+    {
+        const UserEepromBackend* eepromBackend = f.bcu->userEeprom->backend();
+        const bool spiUserEeprom = (eepromBackend != nullptr) && !eepromBackend->readableInInterrupt();
+        REQUIRE(static_cast<AddrTablesBCU2*>(f.bcu->addrTables)->groupAddressCacheEnabled == spiUserEeprom);
+    }
+}
+
+TEST_CASE("MASK0701 with an extension that can't be read in an interrupt keeps the group addresses in RAM",
+          "[poc][memory]")
+{
+    Mask0701Fixture f;
+    auto* tables = static_cast<AddrTablesBCU2*>(f.bcu->addrTables);
+    const bool before = tables->groupAddressCacheEnabled; // already with an SPI user EEPROM
+    const UserEepromBackend* eepromBackend = f.bcu->userEeprom->backend();
+    REQUIRE(before == ((eepromBackend != nullptr) && !eepromBackend->readableInInterrupt()));
+
+    CountingBackend backend(EXTENSION_SIZE, false);
+    UserMemoryExtension extension(EXTENSION_START, EXTENSION_SIZE, &backend);
+    f.bcu->setUserMemoryExtension(&extension);
+    REQUIRE(tables->groupAddressCacheEnabled);
+    REQUIRE(tables->groupAddresses != nullptr);
 }

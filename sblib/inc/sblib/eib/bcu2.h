@@ -19,6 +19,7 @@
 #include <sblib/eib/propertiesBCU2.h>
 #include <sblib/eib/com_objectsBCU2.h>
 #include <sblib/eib/addr_tablesBCU2.h>
+#include <sblib/eib/userMemoryExtension.h>
 
 /**
  * Class for controlling all BCU related things.
@@ -66,8 +67,8 @@ public:
     void begin(int manufacturer, int deviceType, int version) override;
 
     /**
-     * BcuDefault::loop() and a step of the backend of the user EEPROM, if it has one
-     * (@ref UserEepromBackend::loop), while the bus isn't sending a frame.
+     * BcuDefault::loop() and a step of the backends of the user EEPROM and of the extension, if there are any
+     * (@ref UserEepromBackend::loop), while the bus isn't sending a frame. Flushes a change of the extension alone.
      */
     void loop() override;
 
@@ -89,9 +90,57 @@ public:
      *          EEPROM may persist the load state right away (@ref UserEepromSpi, a page of @ref UserEepromFlash), and
      *          a power loss must not leave a loaded state with missing parameters. With the RAM mirror,
      *          @ref flushUserMemory kept this order alone.
+     *          An extension of the user memory (@ref setUserMemoryExtension) is made persistent first as well; if that
+     *          fails, the load state isn't set.
      * @return false if the load state could not be set (see @ref UserEepromBCU2::setLoadState)
      */
     bool storeLoadState(uint8_t objectIdx, uint8_t state);
+
+    /**
+     * A further range of configuration memory beside the user EEPROM, e.g. instead of a @ref MemMapper range when the
+     * user EEPROM is in an external EEPROM. Memory telegrams and @ref readUserMemory / @ref writeUserMemory reach it,
+     * @ref flushUserMemory and @ref storeLoadState make it persistent before the user EEPROM. Calls the begin() of
+     * its backend, so it can be set before or after @ref begin.
+     * A change of the extension alone is flushed by @ref loop after the same delay as the user EEPROM
+     * (@ref UserMemoryExtension::writeDelayElapsed).
+     * @note An extension that can't be read in an interrupt (e.g. @ref UserEepromSpi) also puts the group addresses
+     *       into RAM (@ref AddrTablesBCU2::enableGroupAddressCache): the bus interrupt reads the address table, a
+     *       defective one could run into the extension. System B ignores that copy (@ref AddrTablesSYSTEMB), it
+     *       mustn't get such an extension.
+     *
+     * @param extension The range, @c nullptr for none; it has to live as long as the bcu
+     */
+    void setUserMemoryExtension(UserMemoryExtension* extension);
+
+    /** @return The range set by @ref setUserMemoryExtension, @c nullptr if none */
+    [[nodiscard]] UserMemoryExtension* userMemoryExtension() const { return memoryExtension; }
+
+    /**
+     * Read bytes of the user memory by virtual address, without a pointer into the memory: user EEPROM, user RAM,
+     * the extension (@ref setUserMemoryExtension) or a range of the @ref MemMapper, chosen by @p virtAddress.
+     *
+     * @return true if all bytes were read, false if they are not completely in one of the memories.
+     * @note Hides @ref BcuDefault::readUserMemory (not virtual, so the BCU1 has no further vtable entry): a call
+     *       through a @ref BcuDefault reaches only the user EEPROM and the user RAM.
+     */
+    [[nodiscard]] bool readUserMemory(uint32_t virtAddress, uint8_t* buffer, uint32_t length) const;
+
+    /**
+     * Write bytes of the user memory by virtual address, without a pointer into the memory: user EEPROM, user RAM or
+     * the extension (@ref setUserMemoryExtension), chosen by @p virtAddress. The @ref MemMapper is not written here,
+     * memory telegrams reach it.
+     *
+     * @return true if all bytes were written, false if they are not completely in one of the memories.
+     * @note Writing the user EEPROM or the extension marks it as modified only if a byte really changes.
+     *       Hides @ref BcuDefault::writeUserMemory like @ref readUserMemory.
+     */
+    bool writeUserMemory(uint32_t virtAddress, const uint8_t* buffer, uint32_t length);
+
+    /** The extension (@ref setUserMemoryExtension) first, the rest like @ref BcuDefault::processApciMemoryReadPDU */
+    bool processApciMemoryReadPDU(int addressStart, uint8_t* payLoad, int lengthPayLoad) override;
+
+    /** The extension (@ref setUserMemoryExtension) first, the rest like @ref BcuDefault::processApciMemoryWritePDU */
+    bool processApciMemoryWritePDU(int addressStart, uint8_t* payLoad, int lengthPayLoad) override;
 
     /**
      * Set our own physical address. Normally the physical address is set by ETS when
@@ -199,6 +248,19 @@ protected:
     };
 
     BusFlashGuard flashGuard; //!< given to the backend of the user EEPROM in @ref begin
+
+    /** Persists the extension before the user EEPROM, see @ref BcuDefault::flushUserMemoryExtension. */
+    [[nodiscard]] bool flushUserMemoryExtension() const override;
+
+    /**
+     * Reads or writes a memory telegram if there is an extension (@ref setUserMemoryExtension): in pieces, the part in
+     * the extension directly, the parts in front of and behind it through @ref BcuDefault.
+     *
+     * @return true if all pieces were done, false at the first one that failed (the pieces before are done)
+     */
+    bool extensionMemoryOperation(uint32_t addressStart, uint8_t* payLoad, uint32_t lengthPayLoad, bool readMem);
+
+    UserMemoryExtension* memoryExtension = nullptr; //!< see @ref setUserMemoryExtension
 };
 
 #endif /* SBLIB_KNX_BCU2_H_ */

@@ -385,3 +385,61 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: group addresses witho
     REQUIRE(f.bcu->addrTables->indexOfAddr(F::GROUP_ADDRESS_2) == 2);
     REQUIRE(chip.busBytes == busBytes);
 }
+
+TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: the extension of the user memory", "[poc][spiBackend]")
+{
+    // The fixture puts the MemMapper range into the chip, as an extension of the user memory
+    if (!Mask0701Fixture::spiBackend())
+    {
+        return;
+    }
+    using F = Mask0701Fixture;
+    SpiEepromEmulator& chip = F::spiChip();
+    F f;
+    REQUIRE(f.extension != nullptr);
+    REQUIRE(f.bcu->userMemoryExtension() == f.extension);
+    const uint8_t zeros[2] = {0, 0};
+    const uint8_t data[2] = {0x11, 0x22};
+    uint8_t read[2] = {};
+
+    SECTION("only a change marks it as modified, a flush clears it")
+    {
+        REQUIRE(f.bcu->writeUserMemory(F::MAPPER_START, zeros, sizeof(zeros))); // reads as zeros already
+        REQUIRE_FALSE(f.extension->isModified());
+        REQUIRE(f.bcu->writeUserMemory(F::MAPPER_START, data, sizeof(data)));
+        REQUIRE(f.extension->isModified());
+        REQUIRE(f.bcu->readUserMemory(F::MAPPER_START, read, sizeof(read)));
+        REQUIRE(read[1] == 0x22);
+        REQUIRE(f.extension->flush());
+        REQUIRE_FALSE(f.extension->isModified());
+        REQUIRE(f.bcu->writeUserMemory(F::MAPPER_START, data, sizeof(data)));
+        REQUIRE_FALSE(f.extension->isModified());
+        REQUIRE_FALSE(f.bcu->readUserMemory(F::MAPPER_END, read, sizeof(read))); // over its end
+    }
+
+    SECTION("the loop flushes a change of the extension alone")
+    {
+        REQUIRE(f.bcu->userEeprom->writeUserEeprom()); // begin() changed it
+        f.memoryWrite(F::MAPPER_START, {0x11, 0x22});
+        REQUIRE(f.extension->isModified());
+        REQUIRE_FALSE(f.bcu->userEeprom->isModified());
+        f.bcu->loop();
+        REQUIRE(f.extension->isModified()); // waits for the write delay
+        chip.timeNs += 100'000'000; // 100 ms later, millis() follows with the next access of the chip
+        REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_UNLOADED); // an access of the chip
+        f.bcu->loop();
+        REQUIRE_FALSE(f.extension->isModified());
+    }
+
+    SECTION("the load state isn't set while the extension can't be made persistent")
+    {
+        f.loadControlMem(OT_APPLICATION, LC_START_LOADING);
+        REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_LOADING);
+        f.memoryWrite(F::MAPPER_START, {0x11, 0x22});
+        chip.stuckInWriteCycle = true;
+        f.loadControlMem(OT_APPLICATION, LC_LOAD_COMPLETED);
+        chip.stuckInWriteCycle = false; // the user EEPROM in the same chip can be read again
+        REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_LOADING);
+        REQUIRE(f.extension->isModified());
+    }
+}
