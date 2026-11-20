@@ -3,8 +3,9 @@
  * the peripheral register blocks as variables _LPC_* (defined in system_lpc11xx.cpp) instead of fixed addresses
  *
  * The interrupt numbers and the register layout are the ones of the target, from
- * vendor/CMSIS_CORE_LPC11xx/inc/lpc11xx_irqn.h and lpc11xx_registers.h. They are included by a relative path, so the vendor directory with the target LPC11xx.h stays out of the host include
- * path. __I, __O and __IO come from the host core_cm0.h in this directory. C_CAN is not included.
+ * vendor/CMSIS_CORE_LPC11xx/inc/lpc11xx_irqn.h and lpc11xx_registers.h. They are included by a relative path,
+ * so the vendor directory with the target LPC11xx.h stays out of the host include path. __I, __O and __IO come
+ * from the host core_cm0.h in this directory. C_CAN is not included.
  *
  * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  *

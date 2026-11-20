@@ -11,26 +11,26 @@ License).
 
 UM10398 is the NXP user manual "LPC111x/LPC11Cxx User manual" (Rev. 12.4, 22 December 2016).
 
-| File                       | Origin                                                | License                      | Source                                                                          |
-|----------------------------|-------------------------------------------------------|------------------------------|---------------------------------------------------------------------------------|
-| `inc/core_cm0.h`           | ARM CMSIS                                             | BSD-3-Clause style           | ARM CMSIS 3.20                                                                  |
-| `inc/core_cmFunc.h`        | ARM CMSIS                                             | BSD-3-Clause style           | ARM CMSIS 3.20                                                                  |
-| `inc/core_cmInstr.h`       | ARM CMSIS                                             | BSD-3-Clause style           | ARM CMSIS 3.20                                                                  |
-| `inc/LPC11xx.h`            | own text                                              | GPL-3                        | UM10398, chapter 2 (Fig 7) and the headings of the register overview tables     |
-| `inc/lpc11xx_irqn.h`       | own text                                              | GPL-3                        | UM10398, chapter 6 (Table 55) and chapter 28 (Table 428)                        |
-| `inc/lpc11xx_registers.h`  | own text                                              | GPL-3                        | UM10398, chapters 3, 4, 8, 12 to 15, 19, 21, 22, 25, 26 (table named per block) |
-| `inc/system_LPC11xx.h`     | own text                                              | GPL-3                        | UM10398, chapter 3 (SYSCON)                                                     |
-| `src/system_LPC11xx.c`     | own text                                              | GPL-3                        | UM10398, chapter 3 (SYSCON)                                                     |
-| `inc/NXP/crp.h`            | NXP, still used by IDE projects                       | NXP (see the file header)    | NXP                                                                             |
-| `LPC1115.ld`               | NXP, still used by IDE projects                       | NXP (see the file header)    | NXP                                                                             |
-| `flash_link2`              | NXP, still used by IDE projects                       | NXP (see the file header)    | NXP                                                                             |
+| File | Origin | License | Source |
+|---|---|---|---|
+| `inc/core_cm0.h` | ARM CMSIS | BSD-3-Clause style | ARM CMSIS 3.20 |
+| `inc/core_cmFunc.h` | ARM CMSIS | BSD-3-Clause style | ARM CMSIS 3.20 |
+| `inc/core_cmInstr.h` | ARM CMSIS | BSD-3-Clause style | ARM CMSIS 3.20 |
+| `inc/LPC11xx.h` | own text | GPL-3 | UM10398, chapter 2 (Fig 7) and the headings of the register overview tables |
+| `inc/lpc11xx_irqn.h` | own text | GPL-3 | UM10398, chapter 6 (Table 55) and chapter 28 (Table 428) |
+| `inc/lpc11xx_registers.h` | own text | GPL-3 | UM10398, chapters 3, 4, 8, 12-15, 19, 21, 22, 25, 26 |
+| `inc/system_LPC11xx.h` | own text | GPL-3 | UM10398, chapter 3 (SYSCON) |
+| `src/system_LPC11xx.c` | own text | GPL-3 | UM10398, chapter 3 (SYSCON) |
+| `inc/NXP/crp.h` | NXP, still used by IDE projects | NXP (see the file header) | NXP |
+| `LPC1115.ld` | NXP, still used by IDE projects | NXP (see the file header) | NXP |
+| `flash_link2` | NXP, still used by IDE projects | NXP (see the file header) | NXP |
 
 `CMakeLists.txt`, `CMakePresets.json` and `LPC11xx_src.cmake` are the build files of this project. `liblinks.xml` is an
 NXP LPCXpresso IDE file.
 
 `LPC11xx.h` reads `lpc11xx_irqn.h`, `core_cm0.h`, `system_LPC11xx.h` and `lpc11xx_registers.h` in this order.
-`lpc11xx_registers.h` needs the access qualifiers of `core_cm0.h` and stops with an error when it is included on its own:
-include `LPC11xx.h`.
+`lpc11xx_registers.h` needs the access qualifiers of `core_cm0.h` and stops with an error when it is included on its
+own: include `LPC11xx.h`.
 
 ## Differences to the NXP header
 
@@ -89,7 +89,8 @@ cmake --build --preset debug-arm
 ## License
 
 The ARM CMSIS core headers carry a BSD-3-Clause style license in their file headers
-("Copyright (c) 2009 - 2013 ARM LIMITED. All rights reserved. Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met: ..."):
+("Copyright (c) 2009 - 2013 ARM LIMITED. All rights reserved. Redistribution and use in source and binary forms,
+with or without modification, are permitted provided that the following conditions are met: ..."):
 
 - [inc/core_cm0.h](inc/core_cm0.h)
 - [inc/core_cmFunc.h](inc/core_cmFunc.h)
