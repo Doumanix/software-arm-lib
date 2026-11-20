@@ -1,0 +1,1025 @@
+#!/usr/bin/env bash
+# Guided setup of the Selfbus LPC11xx build environment on Linux (x86_64, Ubuntu 24.04 and Debian 12).
+#
+# Put this file into an empty folder and start it there: bash selfbus-setup.sh [options]
+# Everything is written below that folder (only the optional "sudo apt-get install" asks first):
+#   repos/software-arm-incubation/    apps, submodule software-arm-lib = the library on the branch of the profile
+#   tools/cmake-<version>/            only if the system CMake is older than 3.28
+#   downloads/                        downloads, each checked with its SHA-256 before it is extracted
+#   selfbus-env.sh                    source it to get ARM_TOOLCHAIN_PATH and PATH (cmake, ninja)
+#   setup-state.txt, setup.log, setup-report.txt
+# The Arm GNU Toolchain and Ninja are not pinned here: script/build-lpc.cmake of the library downloads them to
+# <lib>/.toolchain/. The CMake download is pinned in script/tool-pins.txt of the library.
+#
+# Steps: 0 checks, 1 profile, 2 system packages, 3 repositories, 4 tools, 5 IDE (not yet: I-1c),
+# 6 debug probe (not yet: I-1b), 7 build check and report. An interrupted run continues at the first open step.
+#
+# Test hooks (only for script/setup/test/, not for normal use):
+#   SB_SETUP_OS_RELEASE=<file>             instead of /etc/os-release
+#   SB_SETUP_ARCH=<arch>                   instead of uname -m
+#   SB_SETUP_FAKE_FREE_KB=<n>              free space in KiB
+#   SB_SETUP_FAKE_NET=ok|fail              result of the network check
+#   SB_SETUP_FAKE_CMAKE_VERSION=<v>|none   version of the system CMake
+#   SB_SETUP_FAKE_APT_CMAKE_VERSION=<v>    CMake version the package manager offers
+#   SB_SETUP_FAKE_INSTALLED_PKGS="<list>"  installed system packages
+#   SB_SETUP_FAKE_CMAKE_BASE_URL=<url>     download CMake from here (file:// works), the SHA-256 is checked anyway
+
+set -euo pipefail
+
+# Profiles: library and apps repository with branch, and where the library is checked out.
+# Layout "submodule": the submodule software-arm-lib of the apps is the library. "neighbour": the library next to the
+# apps in repos/software-arm-lib (prepared, not implemented yet).
+SB_FORKS_BRANCH="RP235x-compatibility"
+SB_PROFILES=(forks selfbus darthyson eigen)
+SB_DEFAULT_PROFILE="forks"
+declare -A SB_PROFILE_LIB_URL=(
+    [forks]="https://github.com/Doumanix/software-arm-lib.git"
+    [selfbus]="https://github.com/selfbus/software-arm-lib.git"
+    [darthyson]="https://github.com/Darthyson/software-arm-lib.git"
+)
+declare -A SB_PROFILE_LIB_BRANCH=([forks]="$SB_FORKS_BRANCH" [selfbus]="main" [darthyson]="dev/lib-refactor")
+declare -A SB_PROFILE_APPS_URL=(
+    [forks]="https://github.com/Doumanix/software-arm-incubation.git"
+    [selfbus]="https://github.com/selfbus/software-arm-incubation.git"
+    [darthyson]="https://github.com/Darthyson/software-arm-incubation.git"
+)
+declare -A SB_PROFILE_APPS_BRANCH=([forks]="$SB_FORKS_BRANCH" [selfbus]="main" [darthyson]="dev/apps-lib-refactor")
+declare -A SB_PROFILE_LAYOUT=([forks]="submodule" [selfbus]="submodule" [darthyson]="submodule" [eigen]="submodule")
+declare -A SB_PROFILE_TEXT=(
+    [forks]="public forks with the CMake build (recommended)"
+    [selfbus]="Selfbus upstream main (script/build-lpc.cmake may be missing)"
+    [darthyson]="Darthyson dev/*lib-refactor (script/build-lpc.cmake may be missing)"
+    [eigen]="own URLs and branches (--lib-url, --lib-branch, --apps-url, --apps-branch)"
+)
+
+# Fixed time stamp for the build check, so that the image hashes can be compared (2025-01-01 00:00:00 UTC)
+SB_SOURCE_DATE_EPOCH=1735689600
+SB_MIN_CMAKE="3.28"
+SB_MIN_FREE_KB=$((10 * 1024 * 1024))
+SB_SUPPORTED_DISTROS=("ubuntu 24.04" "debian 12")
+SB_PACKAGES=(git curl ca-certificates xz-utils unzip tar coreutils)
+SB_TOOLS=(git curl tar unzip xz sha256sum)
+SB_STEPS=(0 1 2 3 4 5 6 7)
+
+SB_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+SB_START_DIR="$(pwd -P)"
+SB_LOG="$SB_ROOT/setup.log"
+SB_STATE="$SB_ROOT/setup-state.txt"
+SB_ENV_FILE="$SB_ROOT/selfbus-env.sh"
+SB_REPORT="$SB_ROOT/setup-report.txt"
+SB_APPS_DIR="$SB_ROOT/repos/software-arm-incubation"
+SB_TOOLS_DIR="$SB_ROOT/tools"
+SB_DOWNLOADS="$SB_ROOT/downloads"
+
+# Options and state
+SB_YES=0
+SB_DRY_RUN=0
+SB_RESTART=0
+SB_ALLOW_SUDO=0
+SB_STOP_AFTER=""
+declare -A SB_OPT=([profile]="" [lib_url]="" [lib_branch]="" [apps_url]="" [apps_branch]="" [with_host_tests]="0"
+                   [force_distro]="0" [no_download]="0")
+declare -A SB_CLI=()
+declare -A SB_STATE_VALUES=()
+declare -A SB_RESULT=()
+declare -A SB_PIN=()
+SB_DONE=" "
+SB_STEP="-"
+
+usage() {
+    cat <<'EOF'
+Usage: bash selfbus-setup.sh [options]
+
+Sets up the Selfbus LPC11xx build environment in the folder of this script (Linux x86_64).
+
+  --profile <name>       forks (default), selfbus, darthyson or eigen
+  --lib-url <url>        library repository for the profile eigen (URL, file:// or local path)
+  --lib-branch <branch>  library branch for the profile eigen
+  --apps-url <url>       apps repository for the profile eigen
+  --apps-branch <branch> apps branch for the profile eigen
+  --yes                  no questions, take the recommended answers; no sudo unless --allow-sudo
+  --allow-sudo           allow "sudo apt-get install" for missing packages together with --yes
+  --force-distro         continue on a distribution that is not tested
+  --with-host-tests      also build and run the host tests of the library (needs build-essential)
+  --no-download          the build check downloads nothing (-DSB_NO_DOWNLOAD=ON for build-lpc.cmake)
+  --dry-run              only show the plan, write nothing but setup.log
+  --restart              start again at step 0 (keeps repositories and tools, the old state goes to setup-state.txt.old)
+  --stop-after <step>    stop after this step (for tests)
+  --help                 this text
+EOF
+}
+
+log_line() {
+    printf '[%(%Y-%m-%d %H:%M:%S)T] %s\n' -1 "$*" >> "$SB_LOG"
+}
+
+say() {
+    if [[ $SB_STEP == "-" ]]; then
+        printf '%s\n' "$*"
+        log_line "$*"
+    else
+        printf '[%s] %s\n' "$SB_STEP" "$*"
+        log_line "[$SB_STEP] $*"
+    fi
+}
+
+warn() {
+    say "WARNING: $*"
+}
+
+# Stops the script with a message; <code> 2 = stopped by a check or an answer, 3 = packages missing, 4 = repository
+# conflict, 5 = build check failed
+die() {
+    local code=$1
+    shift
+    say "ERROR: $*"
+    exit "$code"
+}
+
+# Runs a command, its output goes to the terminal and to the log; returns the exit code of the command
+run_logged() {
+    local line status
+    log_line "> $*"
+    set +e
+    "$@" 2>&1 | while IFS= read -r line; do
+        printf '%s\n' "$line"
+        log_line "$line"
+    done
+    status=("${PIPESTATUS[@]}")
+    set -e
+    return "${status[0]}"
+}
+
+# Runs a command in a directory, see run_logged
+run_in() {
+    local dir=$1
+    shift
+    run_logged env -C "$dir" "$@"
+}
+
+# ask <question> <default>: the answer is in SB_ANSWER; Enter or --yes takes the default
+ask() {
+    local answer=""
+    if [[ $SB_YES == 1 ]]; then
+        SB_ANSWER=$2
+        log_line "$1 -> $2 (--yes)"
+        return
+    fi
+    printf '%s [%s]: ' "$1" "$2"
+    if ! IFS= read -r answer; then
+        printf '\n'
+        answer=""
+    fi
+    if [[ -z $answer ]]; then
+        answer=$2
+    fi
+    SB_ANSWER=$answer
+    log_line "$1 -> $answer"
+}
+
+# confirm <question> <y|n>: returns 0 for yes
+confirm() {
+    local hint="y/N"
+    if [[ $2 == y ]]; then
+        hint="Y/n"
+    fi
+    ask "$1 ($hint)" "$2"
+    [[ ${SB_ANSWER,,} == y || ${SB_ANSWER,,} == yes ]]
+}
+
+# version_ge <a> <b>: returns 0 if version a >= b (numeric parts, suffixes such as -rc1 are ignored)
+version_ge() {
+    local -a a b
+    local i x y
+    IFS=. read -r -a a <<< "${1%%[-+~]*}"
+    IFS=. read -r -a b <<< "${2%%[-+~]*}"
+    for i in 0 1 2; do
+        x=${a[i]:-0}
+        y=${b[i]:-0}
+        x=${x//[!0-9]/}
+        y=${y//[!0-9]/}
+        x=$((10#${x:-0}))
+        y=$((10#${y:-0}))
+        if ((x > y)); then
+            return 0
+        elif ((x < y)); then
+            return 1
+        fi
+    done
+    return 0
+}
+
+# True if <url> is a local path (not scheme://... and not user@host:...)
+is_local_path() {
+    [[ $1 != *://* && ! $1 =~ ^[^/]+@[^/]+: ]]
+}
+
+# Compares two repository URLs; local paths are compared as resolved directories
+same_url() {
+    local a=$1 b=$2
+    if [[ $a == "$b" ]]; then
+        return 0
+    fi
+    if is_local_path "$a" && is_local_path "$b" && [[ -d $a && -d $b ]]; then
+        [[ $a -ef $b ]]
+        return
+    fi
+    return 1
+}
+
+# Reads ID, VERSION_ID and PRETTY_NAME from os-release without executing it
+read_os_release() {
+    local file=${SB_SETUP_OS_RELEASE:-/etc/os-release} key value
+    SB_OS_ID=""
+    SB_OS_VERSION=""
+    SB_OS_NAME="unknown distribution (no $file)"
+    if [[ ! -r $file ]]; then
+        return
+    fi
+    while IFS='=' read -r key value; do
+        value=${value%$'\r'}
+        value=${value#\"}
+        value=${value%\"}
+        value=${value#\'}
+        value=${value%\'}
+        case $key in
+            ID) SB_OS_ID=$value ;;
+            VERSION_ID) SB_OS_VERSION=$value ;;
+            PRETTY_NAME) SB_OS_NAME=$value ;;
+        esac
+    done < "$file"
+}
+
+distro_supported() {
+    local entry
+    for entry in "${SB_SUPPORTED_DISTROS[@]}"; do
+        if [[ "$SB_OS_ID $SB_OS_VERSION" == "$entry" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+host_arch() {
+    if [[ -n ${SB_SETUP_ARCH:-} ]]; then
+        printf '%s\n' "$SB_SETUP_ARCH"
+    else
+        uname -m
+    fi
+}
+
+free_kb() {
+    local _ avail
+    if [[ -n ${SB_SETUP_FAKE_FREE_KB:-} ]]; then
+        printf '%s\n' "$SB_SETUP_FAKE_FREE_KB"
+        return
+    fi
+    df -Pk -- "$SB_ROOT" | {
+        read -r _
+        read -r _ _ _ avail _
+        printf '%s\n' "$avail"
+    }
+}
+
+net_ok() {
+    case ${SB_SETUP_FAKE_NET:-} in
+        ok) return 0 ;;
+        fail) return 1 ;;
+    esac
+    curl --head --silent --fail --max-time 15 --output /dev/null https://github.com
+}
+
+# Version of the CMake in PATH, empty if there is none
+system_cmake_version() {
+    local line
+    if [[ -n ${SB_SETUP_FAKE_CMAKE_VERSION:-} ]]; then
+        if [[ $SB_SETUP_FAKE_CMAKE_VERSION != none ]]; then
+            printf '%s\n' "$SB_SETUP_FAKE_CMAKE_VERSION"
+        fi
+        return
+    fi
+    if command -v cmake > /dev/null 2>&1; then
+        line=$(cmake --version 2>/dev/null | head -n 1) || true
+        printf '%s\n' "${line##* }"
+    fi
+}
+
+# CMake version the package manager would install, empty if unknown
+apt_cmake_version() {
+    local key value
+    if [[ -n ${SB_SETUP_FAKE_APT_CMAKE_VERSION:-} ]]; then
+        printf '%s\n' "$SB_SETUP_FAKE_APT_CMAKE_VERSION"
+        return
+    fi
+    if ! command -v apt-cache > /dev/null 2>&1; then
+        return
+    fi
+    apt-cache policy cmake 2>/dev/null | while read -r key value; do
+        if [[ $key == Candidate: && $value != "(none)" ]]; then
+            value=${value#*:}
+            printf '%s\n' "${value%%-*}"
+        fi
+    done
+}
+
+# Command that shows that a package is installed, for systems without dpkg
+declare -A SB_PACKAGE_COMMAND=([git]=git [curl]=curl [xz-utils]=xz [unzip]=unzip [tar]=tar [coreutils]=sha256sum
+                               [cmake]=cmake [build-essential]=make)
+
+package_installed() {
+    local pkg=$1 status
+    if [[ -n ${SB_SETUP_FAKE_INSTALLED_PKGS+set} ]]; then
+        [[ " $SB_SETUP_FAKE_INSTALLED_PKGS " == *" $pkg "* ]]
+        return
+    fi
+    if command -v dpkg-query > /dev/null 2>&1; then
+        status=$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null) || true
+        [[ $status == "install ok installed" ]]
+        return
+    fi
+    if [[ -z ${SB_PACKAGE_COMMAND[$pkg]:-} ]]; then
+        return 0
+    fi
+    command -v "${SB_PACKAGE_COMMAND[$pkg]}" > /dev/null 2>&1
+}
+
+# Reads <file> (KEY=VALUE, rules in its header) into SB_PIN
+read_pins() {
+    local file=$1 line key number=0
+    SB_PIN=()
+    while IFS= read -r line || [[ -n $line ]]; do
+        number=$((number + 1))
+        line=${line%$'\r'}
+        if [[ $line =~ ^[[:space:]]*(#.*)?$ ]]; then
+            continue
+        fi
+        if [[ $line == *[][\;]* ]]; then
+            die 2 "$file:$number: unsupported character"
+        fi
+        if [[ ! $line =~ ^([A-Z0-9_]+)=(.*)$ ]]; then
+            die 2 "$file:$number: expected KEY=VALUE, found '$line'"
+        fi
+        key=${BASH_REMATCH[1]}
+        if [[ -n ${SB_PIN[$key]+set} ]]; then
+            die 2 "$file:$number: duplicate key $key"
+        fi
+        SB_PIN[$key]=${BASH_REMATCH[2]}
+    done < "$file"
+}
+
+# Checks that the CMake pins exist and that base URL and file name contain the version
+check_cmake_pins() {
+    local file=$1 key
+    for key in CMAKE_VERSION CMAKE_BASE_URL CMAKE_LINUX_X86_64_FILE CMAKE_LINUX_X86_64_SHA256; do
+        if [[ -z ${SB_PIN[$key]:-} ]]; then
+            die 2 "$file: missing value for $key"
+        fi
+    done
+    for key in CMAKE_BASE_URL CMAKE_LINUX_X86_64_FILE; do
+        if [[ ${SB_PIN[$key]} != *"${SB_PIN[CMAKE_VERSION]}"* ]]; then
+            die 2 "$file: $key does not contain the version ${SB_PIN[CMAKE_VERSION]} of CMAKE_VERSION"
+        fi
+    done
+}
+
+# State file: one KEY=VALUE per line, read without executing it
+load_state() {
+    local key value
+    if [[ ! -f $SB_STATE ]]; then
+        return
+    fi
+    while IFS= read -r line || [[ -n $line ]]; do
+        if [[ $line == \#* || $line != *=* ]]; then
+            continue
+        fi
+        key=${line%%=*}
+        value=${line#*=}
+        if [[ $key == done ]]; then
+            SB_DONE+="$value "
+        else
+            SB_STATE_VALUES[$key]=$value
+        fi
+    done < "$SB_STATE"
+}
+
+save_state() {
+    local key step
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        return
+    fi
+    {
+        printf '# State of selfbus-setup.sh, written %(%Y-%m-%d %H:%M:%S)T. Use --restart to start again.\n' -1
+        for key in "${!SB_OPT[@]}"; do
+            printf 'option.%s=%s\n' "$key" "${SB_OPT[$key]}"
+        done | sort
+        for key in "${!SB_STATE_VALUES[@]}"; do
+            if [[ $key != option.* ]]; then
+                printf '%s=%s\n' "$key" "${SB_STATE_VALUES[$key]}"
+            fi
+        done | sort
+        for step in $SB_DONE; do
+            printf 'done=%s\n' "$step"
+        done
+    } > "$SB_STATE.tmp"
+    mv -f -- "$SB_STATE.tmp" "$SB_STATE"
+}
+
+step_done() {
+    [[ $SB_DONE == *" $1 "* ]]
+}
+
+mark_done() {
+    if ! step_done "$1"; then
+        SB_DONE+="$1 "
+    fi
+    save_state
+}
+
+# Takes the options of an earlier run; an option given now must match it
+merge_state_options() {
+    local key stored
+    for key in "${!SB_OPT[@]}"; do
+        if [[ -z ${SB_STATE_VALUES[option.$key]+set} ]]; then
+            continue
+        fi
+        stored=${SB_STATE_VALUES[option.$key]}
+        if [[ -n ${SB_CLI[$key]:-} && ${SB_OPT[$key]} != "$stored" ]]; then
+            die 2 "option $key is '${SB_OPT[$key]}', the earlier run used '$stored'. Use --restart to start again."
+        fi
+        SB_OPT[$key]=$stored
+    done
+}
+
+lib_dir() {
+    case ${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]} in
+        submodule) printf '%s\n' "$SB_APPS_DIR/software-arm-lib" ;;
+        neighbour) printf '%s\n' "$SB_ROOT/repos/software-arm-lib" ;;
+    esac
+}
+
+need_network() {
+    [[ ${SB_OPT[profile]} != eigen ]] || ! is_local_path "${SB_OPT[lib_url]}" || ! is_local_path "${SB_OPT[apps_url]}"
+}
+
+parse_args() {
+    local key
+    while (($# > 0)); do
+        case $1 in
+            --profile | --lib-url | --lib-branch | --apps-url | --apps-branch | --stop-after)
+                if (($# < 2)); then
+                    die 2 "$1 needs a value"
+                fi
+                if [[ $1 == --stop-after ]]; then
+                    SB_STOP_AFTER=$2
+                else
+                    key=${1#--}
+                    key=${key//-/_}
+                    SB_OPT[$key]=$2
+                    SB_CLI[$key]=1
+                fi
+                shift 2
+                continue
+                ;;
+            --yes) SB_YES=1 ;;
+            --allow-sudo) SB_ALLOW_SUDO=1 ;;
+            --force-distro) SB_OPT[force_distro]=1; SB_CLI[force_distro]=1 ;;
+            --with-host-tests) SB_OPT[with_host_tests]=1; SB_CLI[with_host_tests]=1 ;;
+            --no-download) SB_OPT[no_download]=1; SB_CLI[no_download]=1 ;;
+            --dry-run) SB_DRY_RUN=1 ;;
+            --restart) SB_RESTART=1 ;;
+            --help | -h)
+                usage
+                exit 0
+                ;;
+            *)
+                usage >&2
+                die 2 "unknown option $1"
+                ;;
+        esac
+        shift
+    done
+    if [[ -n ${SB_OPT[profile]} && -z ${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]+set} ]]; then
+        die 2 "unknown profile '${SB_OPT[profile]}', choose one of: ${SB_PROFILES[*]}"
+    fi
+    for key in lib_url lib_branch apps_url apps_branch; do
+        if [[ -n ${SB_CLI[$key]:-} ]]; then
+            if [[ -z ${SB_OPT[profile]} ]]; then
+                SB_OPT[profile]=eigen
+                SB_CLI[profile]=1
+            elif [[ ${SB_OPT[profile]} != eigen ]]; then
+                die 2 "--${key//_/-} is only used with --profile eigen"
+            fi
+        fi
+    done
+    for key in lib_url apps_url; do
+        if [[ -n ${SB_OPT[$key]} ]] && is_local_path "${SB_OPT[$key]}" && [[ ${SB_OPT[$key]} != /* ]]; then
+            SB_OPT[$key]="$SB_START_DIR/${SB_OPT[$key]}"
+        fi
+    done
+    if [[ -n $SB_STOP_AFTER && ! $SB_STOP_AFTER =~ ^[0-7]$ ]]; then
+        die 2 "--stop-after needs a step 0 to 7"
+    fi
+}
+
+# Step 0: distribution, architecture, free space, network, tools
+step_0() {
+    local arch free tool missing=()
+    if ((BASH_VERSINFO[0] < 5)); then
+        die 2 "Bash $BASH_VERSION is too old, Bash 5 or newer is needed"
+    fi
+    read_os_release
+    if distro_supported; then
+        say "$SB_OS_NAME: supported"
+    else
+        warn "$SB_OS_NAME is not tested, only Ubuntu 24.04 and Debian 12 are"
+        if [[ ${SB_OPT[force_distro]} == 1 ]]; then
+            say "continuing because of --force-distro"
+        elif confirm "Continue on a distribution that is not tested?" n; then
+            SB_OPT[force_distro]=1
+        else
+            die 2 "stopped on a distribution that is not tested (--force-distro continues anyway)"
+        fi
+    fi
+    arch=$(host_arch)
+    if [[ $arch != x86_64 ]]; then
+        die 2 "architecture $arch is not supported: script/build-lpc.cmake has no pinned Arm GNU Toolchain and Ninja" \
+              "downloads for it, only for x86_64"
+    fi
+    say "architecture $arch: supported"
+    free=$(free_kb)
+    if ((free < SB_MIN_FREE_KB)); then
+        die 2 "only $((free / 1024 / 1024)) GB free in $SB_ROOT, $((SB_MIN_FREE_KB / 1024 / 1024)) GB are needed"
+    fi
+    say "free space: $((free / 1024 / 1024)) GB"
+    if net_ok; then
+        say "network: github.com reachable"
+    elif need_network; then
+        die 2 "github.com is not reachable (curl --head https://github.com failed); check the network or proxy"
+    else
+        warn "github.com is not reachable; the local repositories of the profile eigen do not need it"
+    fi
+    for tool in "${SB_TOOLS[@]}"; do
+        if ! command -v "$tool" > /dev/null 2>&1; then
+            missing+=("$tool")
+        fi
+    done
+    if ((${#missing[@]} > 0)); then
+        warn "missing tools: ${missing[*]} (step 2 offers the packages)"
+    else
+        say "tools: ${SB_TOOLS[*]} found"
+    fi
+}
+
+# Step 1: profile
+step_1() {
+    local name key
+    if [[ -z ${SB_OPT[profile]} ]]; then
+        if [[ $SB_YES == 0 ]]; then
+            say "profiles:"
+            for name in "${SB_PROFILES[@]}"; do
+                printf '  %-10s %s\n' "$name" "${SB_PROFILE_TEXT[$name]}"
+            done
+        fi
+        ask "Profile" "$SB_DEFAULT_PROFILE"
+        if [[ -z ${SB_PROFILE_LAYOUT[$SB_ANSWER]+set} ]]; then
+            die 2 "unknown profile '$SB_ANSWER', choose one of: ${SB_PROFILES[*]}"
+        fi
+        SB_OPT[profile]=$SB_ANSWER
+    fi
+    name=${SB_OPT[profile]}
+    if [[ $name == eigen ]]; then
+        for key in lib_url lib_branch apps_url apps_branch; do
+            if [[ -z ${SB_OPT[$key]} ]]; then
+                if [[ $SB_YES == 1 ]]; then
+                    die 2 "the profile eigen needs --${key//_/-}"
+                fi
+                ask "${key//_/ }" ""
+                if [[ -z $SB_ANSWER ]]; then
+                    die 2 "the profile eigen needs a ${key//_/ }"
+                fi
+                SB_OPT[$key]=$SB_ANSWER
+            fi
+        done
+    else
+        SB_OPT[lib_url]=${SB_PROFILE_LIB_URL[$name]}
+        SB_OPT[lib_branch]=${SB_PROFILE_LIB_BRANCH[$name]}
+        SB_OPT[apps_url]=${SB_PROFILE_APPS_URL[$name]}
+        SB_OPT[apps_branch]=${SB_PROFILE_APPS_BRANCH[$name]}
+    fi
+    if [[ $name == selfbus || $name == darthyson ]]; then
+        warn "the profile $name may not contain script/build-lpc.cmake yet; step 7 then reports it as FAIL"
+    fi
+    say "profile $name, layout ${SB_PROFILE_LAYOUT[$name]}"
+    say "  lib:  ${SB_OPT[lib_url]} (${SB_OPT[lib_branch]})"
+    say "  apps: ${SB_OPT[apps_url]} (${SB_OPT[apps_branch]})"
+}
+
+# Step 2: system packages
+step_2() {
+    local pkg version candidate missing=() packages=("${SB_PACKAGES[@]}")
+    if [[ ${SB_OPT[with_host_tests]} == 1 ]]; then
+        packages+=(build-essential)
+    fi
+    version=$(system_cmake_version)
+    if [[ -n $version ]] && version_ge "$version" "$SB_MIN_CMAKE"; then
+        say "system CMake $version is used"
+    else
+        candidate=$(apt_cmake_version)
+        if [[ -n $candidate ]] && version_ge "$candidate" "$SB_MIN_CMAKE"; then
+            packages+=(cmake)
+            say "system CMake ${version:-none} is too old or missing, the package cmake $candidate is enough"
+        else
+            say "system CMake ${version:-none} is older than $SB_MIN_CMAKE, step 4 downloads CMake" \
+                "(package: ${candidate:-unknown})"
+        fi
+    fi
+    for pkg in "${packages[@]}"; do
+        if ! package_installed "$pkg"; then
+            missing+=("$pkg")
+        fi
+    done
+    if ((${#missing[@]} == 0)); then
+        say "all packages installed: ${packages[*]}"
+        return
+    fi
+    say "missing packages: ${missing[*]}"
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: offer sudo apt-get install -y ${missing[*]}"
+        return
+    fi
+    if command -v sudo > /dev/null 2>&1 && command -v apt-get > /dev/null 2>&1; then
+        if { [[ $SB_YES == 1 && $SB_ALLOW_SUDO == 1 ]]; } ||
+           { [[ $SB_YES == 0 ]] && confirm "Install them with sudo apt-get install -y ${missing[*]}?" y; }; then
+            run_logged sudo apt-get update || die 3 "sudo apt-get update failed"
+            run_logged sudo apt-get install -y -- "${missing[@]}" || die 3 "sudo apt-get install failed"
+            return
+        fi
+    fi
+    say "install them and start this script again:"
+    say "  sudo apt-get install -y ${missing[*]}"
+    exit 3
+}
+
+# Clones <url> <branch> to <dir>, or checks that an existing clone has this origin and branch
+clone_or_check() {
+    local what=$1 url=$2 branch=$3 dir=$4 origin current
+    if [[ -e $dir/.git ]]; then
+        origin=$(git -C "$dir" remote get-url origin 2>/dev/null) || origin="(none)"
+        current=$(git -C "$dir" symbolic-ref -q --short HEAD 2>/dev/null) || current="(detached)"
+        if ! same_url "$origin" "$url" || [[ $current != "$branch" ]]; then
+            die 4 "$what: $dir exists with origin $origin and branch $current, expected $url and $branch." \
+                  "Nothing changed; move the folder away or choose the matching profile."
+        fi
+        say "$what: existing clone kept ($dir, $branch)"
+        return
+    fi
+    if [[ -d $dir && -n "$(ls -A -- "$dir")" ]]; then
+        die 4 "$what: $dir exists and is not empty, nothing changed"
+    fi
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: git clone --branch $branch $url $dir"
+        return
+    fi
+    say "$what: cloning $url ($branch)"
+    run_logged git clone --branch "$branch" -- "$url" "$dir" || die 4 "$what: git clone of $url ($branch) failed"
+}
+
+# Step 3: repositories
+step_3() {
+    local lib
+    lib=$(lib_dir)
+    if [[ ${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]} != submodule ]]; then
+        die 2 "layout ${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]} is not yet implemented, only submodule"
+    fi
+    if [[ $SB_DRY_RUN == 0 ]]; then
+        mkdir -p -- "$SB_ROOT/repos"
+    fi
+    clone_or_check apps "${SB_OPT[apps_url]}" "${SB_OPT[apps_branch]}" "$SB_APPS_DIR"
+    if [[ $SB_DRY_RUN == 1 && ! -d $SB_APPS_DIR ]]; then
+        say "plan: clone the library into the submodule path $lib and set its remote in the apps"
+        return
+    fi
+    if [[ "$(git -C "$SB_APPS_DIR" ls-files --stage -- software-arm-lib)" != 160000* ]]; then
+        warn "the apps have no submodule software-arm-lib, the library is cloned to that path anyway"
+    fi
+    # The submodule pointer of the apps is too old for the CMake build, so the library is cloned on the branch of
+    # the profile into the submodule path. The pointer is not committed.
+    clone_or_check lib "${SB_OPT[lib_url]}" "${SB_OPT[lib_branch]}" "$lib"
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        return
+    fi
+    git -C "$SB_APPS_DIR" config submodule.software-arm-lib.url "${SB_OPT[lib_url]}"
+    git -C "$SB_APPS_DIR" config submodule.software-arm-lib.active true
+    SB_STATE_VALUES[hash.apps]=$(git -C "$SB_APPS_DIR" rev-parse HEAD)
+    SB_STATE_VALUES[hash.lib]=$(git -C "$lib" rev-parse HEAD)
+    say "apps ${SB_STATE_VALUES[hash.apps]} (${SB_OPT[apps_branch]})"
+    say "lib  ${SB_STATE_VALUES[hash.lib]} (${SB_OPT[lib_branch]})"
+}
+
+# Downloads <url> to downloads/<file> and checks its SHA-256; a wrong hash removes the file
+download_checked() {
+    local url=$1 file=$2 sha256=$3 actual
+    mkdir -p -- "$SB_DOWNLOADS"
+    if [[ -f $SB_DOWNLOADS/$file ]]; then
+        actual=$(sha256sum -- "$SB_DOWNLOADS/$file")
+        if [[ ${actual%% *} == "$sha256" ]]; then
+            say "$file already downloaded"
+            return
+        fi
+        rm -f -- "$SB_DOWNLOADS/$file"
+    fi
+    say "downloading $url"
+    if ! run_logged curl --fail --location --silent --show-error --retry 2 --output "$SB_DOWNLOADS/$file.part" \
+         -- "$url"; then
+        rm -f -- "$SB_DOWNLOADS/$file.part"
+        die 2 "download of $url failed"
+    fi
+    actual=$(sha256sum -- "$SB_DOWNLOADS/$file.part")
+    if [[ ${actual%% *} != "$sha256" ]]; then
+        rm -f -- "$SB_DOWNLOADS/$file.part"
+        die 2 "SHA-256 of $file is ${actual%% *}, expected $sha256. Nothing extracted."
+    fi
+    mv -f -- "$SB_DOWNLOADS/$file.part" "$SB_DOWNLOADS/$file"
+}
+
+# Step 4: tools. Arm GNU and Ninja come with build-lpc.cmake in step 7, here only CMake
+step_4() {
+    local lib pins version url file target tmp top gcc
+    lib=$(lib_dir)
+    pins="$lib/script/tool-pins.txt"
+    version=$(system_cmake_version)
+    if [[ -n $version ]] && version_ge "$version" "$SB_MIN_CMAKE"; then
+        SB_STATE_VALUES[tool.cmake]=$(command -v cmake || printf 'cmake')
+        say "CMake $version from the system"
+    elif [[ ${SB_OPT[no_download]} == 1 ]]; then
+        die 2 "CMake ${version:-none} is older than $SB_MIN_CMAKE and --no-download is set"
+    elif [[ $SB_DRY_RUN == 1 && ! -f $pins ]]; then
+        say "plan: download the CMake pinned in script/tool-pins.txt of the library to tools/"
+    elif [[ ! -f $pins ]]; then
+        die 2 "CMake ${version:-none} is older than $SB_MIN_CMAKE and the library has no script/tool-pins.txt" \
+              "with a CMake pin; install CMake $SB_MIN_CMAKE or newer"
+    else
+        read_pins "$pins"
+        check_cmake_pins "$pins"
+        target="$SB_TOOLS_DIR/cmake-${SB_PIN[CMAKE_VERSION]}"
+        file=${SB_PIN[CMAKE_LINUX_X86_64_FILE]}
+        url="${SB_SETUP_FAKE_CMAKE_BASE_URL:-${SB_PIN[CMAKE_BASE_URL]}}/$file"
+        if [[ $SB_DRY_RUN == 1 ]]; then
+            say "plan: download $url (SHA-256 ${SB_PIN[CMAKE_LINUX_X86_64_SHA256]}) and extract it to $target"
+        elif [[ -x $target/bin/cmake ]]; then
+            say "CMake ${SB_PIN[CMAKE_VERSION]} already in $target"
+        else
+            download_checked "$url" "$file" "${SB_PIN[CMAKE_LINUX_X86_64_SHA256]}"
+            tmp="$SB_TOOLS_DIR/.extract"
+            rm -rf -- "$tmp"
+            mkdir -p -- "$tmp"
+            run_logged tar -xzf "$SB_DOWNLOADS/$file" -C "$tmp" || die 2 "extracting $file failed"
+            top=("$tmp"/*/bin/cmake)
+            if ((${#top[@]} != 1)) || [[ ! -x ${top[0]} ]]; then
+                die 2 "$file does not contain exactly one */bin/cmake"
+            fi
+            rm -rf -- "$target"
+            mv -- "${top[0]%/bin/cmake}" "$target"
+            rm -rf -- "$tmp"
+            say "CMake ${SB_PIN[CMAKE_VERSION]} extracted to $target"
+        fi
+        SB_STATE_VALUES[tool.cmake]="$target/bin/cmake"
+    fi
+    gcc=$(command -v arm-none-eabi-gcc 2>/dev/null) || true
+    if [[ -n $gcc ]]; then
+        say "note: $gcc is not used, the build check takes Arm GNU from <lib>/.toolchain/ for comparable images"
+    fi
+    if [[ -n ${ARM_TOOLCHAIN_PATH:-} ]]; then
+        say "note: ARM_TOOLCHAIN_PATH=$ARM_TOOLCHAIN_PATH is not used by the build check"
+    fi
+}
+
+step_5() {
+    say "IDE: not yet: I-1c (use selfbus-env.sh with CMake and an editor of your choice)"
+}
+
+step_6() {
+    say "debug probe: not yet: I-1b"
+}
+
+# Step 7 (a): build-lpc.cmake in the library. A foreign arm-none-eabi-gcc or ninja in PATH is not taken: either the
+# copies in .toolchain/ are passed, or the search in PATH is switched off so that the pinned ones are downloaded.
+check_build_lpc() {
+    local lib=$1 cmake=$2 arm=$3 ninja=$4 args=()
+    if [[ ! -f $lib/script/build-lpc.cmake ]]; then
+        say "(a) FAIL: no script/build-lpc.cmake in the library of the profile ${SB_OPT[profile]}"
+        return 1
+    fi
+    if [[ -x $arm/bin/arm-none-eabi-gcc ]]; then
+        args+=("-DARM_TOOLCHAIN_PATH=$arm")
+    fi
+    if [[ -x $ninja/ninja ]]; then
+        args+=("-DNINJA=$ninja/ninja")
+    fi
+    if ((${#args[@]} < 2)); then
+        args+=(-DCMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH=OFF -DCMAKE_FIND_USE_CMAKE_SYSTEM_PATH=OFF)
+    fi
+    if [[ ${SB_OPT[no_download]} == 1 ]]; then
+        args+=(-DSB_NO_DOWNLOAD=ON)
+    fi
+    say "(a) cmake ${args[*]} -P script/build-lpc.cmake"
+    if ! run_in "$lib" env -u ARM_TOOLCHAIN_PATH SOURCE_DATE_EPOCH="$SB_SOURCE_DATE_EPOCH" "$cmake" "${args[@]}" \
+         -P script/build-lpc.cmake; then
+        say "(a) FAIL: build-lpc.cmake failed, see setup.log"
+        return 1
+    fi
+    say "(a) PASS"
+}
+
+# Step 7 (b): out8-bcu1 of the apps with the toolchain and Ninja from .toolchain/
+check_out8() {
+    local cmake=$1 arm=$2 ninja=$3 dir="$SB_APPS_DIR/actuators/outputs/out8-bcu1"
+    if [[ ! -f $dir/CMakePresets.json ]]; then
+        say "(b) FAIL: $dir/CMakePresets.json missing"
+        return 1
+    fi
+    if [[ ! -x $arm/bin/arm-none-eabi-gcc || ! -x $ninja/ninja ]]; then
+        say "(b) FAIL: no Arm GNU Toolchain or Ninja in .toolchain/ (from (a))"
+        return 1
+    fi
+    say "(b) out8-bcu1: cmake --workflow --preset build-arm-all --fresh"
+    if ! run_in "$dir" env ARM_TOOLCHAIN_PATH="$arm" PATH="$ninja:$(dirname -- "$cmake"):$PATH" \
+         SOURCE_DATE_EPOCH="$SB_SOURCE_DATE_EPOCH" "$cmake" --workflow --preset build-arm-all --fresh; then
+        say "(b) FAIL: out8-bcu1 build failed, see setup.log"
+        return 1
+    fi
+    say "(b) PASS"
+}
+
+# Step 7 (c): host tests of the library as in the CI
+check_host_tests() {
+    local lib=$1 cmake=$2 ninja=$3 dir="$1/test/lib-test-cases" bin
+    bin="$(dirname -- "$cmake")"
+    say "(c) host tests in test/lib-test-cases (x64, debug-x64, test-debug-x64)"
+    if run_in "$dir" env PATH="$ninja:$bin:$PATH" "$cmake" --preset x64 &&
+       run_in "$dir" env PATH="$ninja:$bin:$PATH" "$cmake" --build --preset debug-x64 &&
+       run_in "$dir" env PATH="$ninja:$bin:$PATH" "$bin/ctest" --preset test-debug-x64 --output-on-failure \
+              --no-tests=error; then
+        say "(c) PASS"
+        return 0
+    fi
+    say "(c) FAIL: host tests failed, see setup.log"
+    return 1
+}
+
+write_env() {
+    local cmake=$1 arm=$2 ninja=$3
+    {
+        printf '# Written by selfbus-setup.sh %(%Y-%m-%d %H:%M:%S)T. Use: source selfbus-env.sh\n' -1
+        printf '# Profile %s, layout %s\n' "${SB_OPT[profile]}" "${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]}"
+        printf '# lib  %s %s %s\n' "${SB_OPT[lib_url]}" "${SB_OPT[lib_branch]}" "${SB_STATE_VALUES[hash.lib]:-}"
+        printf '# apps %s %s %s\n' "${SB_OPT[apps_url]}" "${SB_OPT[apps_branch]}" "${SB_STATE_VALUES[hash.apps]:-}"
+        printf 'export ARM_TOOLCHAIN_PATH=%q\n' "$arm"
+        printf 'export PATH=%q:%q:"$PATH"\n' "$ninja" "$(dirname -- "$cmake")"
+    } > "$SB_ENV_FILE"
+    say "wrote $SB_ENV_FILE"
+}
+
+tool_version() {
+    if [[ -x $1 ]]; then
+        "$1" --version 2>/dev/null | head -n 1
+    else
+        printf 'not found\n'
+    fi
+}
+
+write_report() {
+    local cmake=$1 arm=$2 ninja=$3 lib=$4 step summary bins=()
+    summary="$lib/build-lpc/build-lpc-summary.txt"
+    {
+        printf 'Selfbus setup report, %(%Y-%m-%d %H:%M:%S)T\n\n' -1
+        printf 'Folder:  %s\n' "$SB_ROOT"
+        printf 'Profile: %s, layout %s\n' "${SB_OPT[profile]}" "${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]}"
+        printf 'lib:     %s %s %s\n' "${SB_OPT[lib_url]}" "${SB_OPT[lib_branch]}" "${SB_STATE_VALUES[hash.lib]:-}"
+        printf 'apps:    %s %s %s\n' "${SB_OPT[apps_url]}" "${SB_OPT[apps_branch]}" "${SB_STATE_VALUES[hash.apps]:-}"
+        printf 'SOURCE_DATE_EPOCH: %s\n\n' "$SB_SOURCE_DATE_EPOCH"
+        printf 'Steps:\n'
+        for step in "${SB_STEPS[@]}" 7a 7b 7c; do
+            printf '  %-3s %s\n' "$step" "${SB_RESULT[$step]:-PASS (earlier run)}"
+        done
+        printf '\nTools:\n'
+        printf '  CMake:    %s (%s)\n' "$(tool_version "$cmake")" "$cmake"
+        printf '  Arm GNU:  %s (%s)\n' "$(tool_version "$arm/bin/arm-none-eabi-gcc")" "$arm"
+        printf '  Ninja:    %s (%s)\n' "$(tool_version "$ninja/ninja")" "$ninja"
+        printf '\nbuild-lpc-summary.txt:\n'
+        if [[ -f $summary ]]; then
+            cat -- "$summary"
+        else
+            printf '  (missing)\n'
+        fi
+        printf '\nout8-bcu1 images (SHA-256):\n'
+        shopt -s nullglob
+        bins=("$SB_APPS_DIR"/actuators/outputs/out8-bcu1/cmake-build/arm/*/*.bin)
+        shopt -u nullglob
+        if ((${#bins[@]} > 0)); then
+            (cd -- "$SB_APPS_DIR/actuators/outputs/out8-bcu1/cmake-build/arm" &&
+             sha256sum -- "${bins[@]#"$SB_APPS_DIR/actuators/outputs/out8-bcu1/cmake-build/arm/"}")
+        else
+            printf '  (none)\n'
+        fi
+    } > "$SB_REPORT"
+    say "wrote $SB_REPORT"
+}
+
+# Step 7: build check, selfbus-env.sh and report
+step_7() {
+    local lib cmake arm ninja ok=1
+    lib=$(lib_dir)
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: (a) cmake [-D...] -P script/build-lpc.cmake in $lib (SOURCE_DATE_EPOCH=$SB_SOURCE_DATE_EPOCH)"
+        say "plan: (b) cmake --workflow --preset build-arm-all in actuators/outputs/out8-bcu1"
+        if [[ ${SB_OPT[with_host_tests]} == 1 ]]; then
+            say "plan: (c) host tests in test/lib-test-cases"
+        fi
+        say "plan: write $SB_ENV_FILE and $SB_REPORT"
+        return
+    fi
+    cmake=${SB_STATE_VALUES[tool.cmake]:-cmake}
+    if [[ -f $lib/script/tool-pins.txt ]]; then
+        read_pins "$lib/script/tool-pins.txt"
+    fi
+    arm="$lib/.toolchain/arm-gnu-toolchain-${SB_PIN[ARM_GNU_VERSION]:-unknown}"
+    ninja="$lib/.toolchain/ninja-${SB_PIN[NINJA_VERSION]:-unknown}"
+    if check_build_lpc "$lib" "$cmake" "$arm" "$ninja"; then
+        SB_RESULT[7a]=PASS
+    else
+        SB_RESULT[7a]=FAIL
+        ok=0
+    fi
+    if check_out8 "$cmake" "$arm" "$ninja"; then
+        SB_RESULT[7b]=PASS
+    else
+        SB_RESULT[7b]=FAIL
+        ok=0
+    fi
+    if [[ ${SB_OPT[with_host_tests]} == 0 ]]; then
+        SB_RESULT[7c]="SKIP (no --with-host-tests)"
+    elif check_host_tests "$lib" "$cmake" "$ninja"; then
+        SB_RESULT[7c]=PASS
+    else
+        SB_RESULT[7c]=FAIL
+        ok=0
+    fi
+    write_env "$cmake" "$arm" "$ninja"
+    if [[ $ok == 1 ]]; then
+        SB_RESULT[7]=PASS
+    else
+        SB_RESULT[7]=FAIL
+    fi
+    write_report "$cmake" "$arm" "$ninja" "$lib"
+    if [[ $ok == 0 ]]; then
+        die 5 "build check failed, see $SB_REPORT and $SB_LOG"
+    fi
+}
+
+main() {
+    local step
+    parse_args "$@"
+    cd -- "$SB_ROOT"
+    log_line "=== selfbus-setup.sh $* (folder $SB_ROOT)"
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        say "dry run: only the plan, nothing is downloaded or written except setup.log"
+    fi
+    if [[ -f $SB_STATE && $SB_RESTART == 1 ]]; then
+        if [[ $SB_DRY_RUN == 0 ]]; then
+            mv -f -- "$SB_STATE" "$SB_STATE.old"
+        fi
+        say "restart: the earlier state is not used (repositories and tools stay)"
+    else
+        load_state
+        merge_state_options
+        if [[ $SB_DONE != " " ]]; then
+            say "continuing an earlier run, done steps:$SB_DONE"
+        fi
+    fi
+    for step in "${SB_STEPS[@]}"; do
+        SB_STEP=$step
+        if step_done "$step"; then
+            say "done in an earlier run"
+        else
+            "step_$step"
+            SB_RESULT[$step]=PASS
+            mark_done "$step"
+        fi
+        if [[ $SB_STOP_AFTER == "$step" ]]; then
+            say "stopped after step $step (--stop-after)"
+            exit 0
+        fi
+    done
+    SB_STEP="-"
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        say "dry run finished"
+    else
+        say "setup finished: all checks PASS. Use: source \"$SB_ENV_FILE\""
+    fi
+}
+
+# Testhook: the tests source this file to call single functions
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
+fi
