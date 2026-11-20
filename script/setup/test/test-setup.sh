@@ -23,7 +23,8 @@ export SB_SETUP_FAKE_FREE_KB=$((50 * 1024 * 1024))
 export SB_SETUP_FAKE_CMAKE_VERSION=3.28.3
 export SB_SETUP_FAKE_APT_CMAKE_VERSION=3.25.1
 export SB_SETUP_FAKE_INSTALLED_PKGS="git curl ca-certificates xz-utils unzip tar coreutils build-essential"
-unset SB_SETUP_FAKE_CMAKE_BASE_URL
+# No test may reach the network: a CMake download goes to a file:// address that does not exist
+export SB_SETUP_FAKE_CMAKE_BASE_URL="file:///nonexistent-sb-setup-test"
 GIT=(git -c user.name=test -c user.email=test@example.invalid -c init.defaultBranch=main -c core.autocrlf=false)
 
 pass() {
@@ -459,17 +460,43 @@ eigen_args
 SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 run --yes --stop-after 4 --no-download "${EIGEN[@]}"
 expect 2 "--no-download is set"
 
+# Steps 0-4 with the system CMake of the hook, then a stub CMake that leaves a marker with its arguments and environment
+setup_fake_cmake() {
+    eigen_args
+    run --yes --stop-after 4 "${EIGEN[@]}"
+    printf '#!/bin/sh\necho "args: $*" >> "%s/cmake-marker"\necho "ARM_TOOLCHAIN_PATH=${ARM_TOOLCHAIN_PATH-unset}' \
+        "$DIR" > "$DIR/fake-cmake"
+    printf ' SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH-unset}" >> "%s/cmake-marker"\n' "$DIR" >> "$DIR/fake-cmake"
+    chmod +x "$DIR/fake-cmake"
+    if grep -q '^tool.cmake=' "$DIR/setup-state.txt"; then
+        sed -i "s|^tool.cmake=.*|tool.cmake=$DIR/fake-cmake|" "$DIR/setup-state.txt"
+    fi
+    OUT="$DIR.step7.out"
+}
+
 start "build check reports missing build-lpc.cmake"
-eigen_args
-SB_SETUP_FAKE_CMAKE_VERSION=none run --yes --stop-after 4 "${EIGEN[@]}"
-printf '#!/bin/sh\nexit 0\n' > "$DIR/fake-cmake"
-chmod +x "$DIR/fake-cmake"
-sed -i "s|^tool.cmake=.*|tool.cmake=$DIR/fake-cmake|" "$DIR/setup-state.txt"
-OUT="$DIR.step7.out"
+setup_fake_cmake
 run --yes
-if [[ $RC == 5 ]] && grep -qF "(a) FAIL: no script/build-lpc.cmake" "$OUT" &&
+if [[ $RC == 5 ]] && grep -qF "args: --version" "$DIR/cmake-marker" && ! grep -qF -- "-P " "$DIR/cmake-marker" &&
+   grep -qF "(a) FAIL: no script/build-lpc.cmake" "$OUT" &&
    grep -qF "7a  FAIL" "$DIR/setup-report.txt" && grep -qF "Profile: eigen" "$DIR/setup-report.txt" &&
+   grep -qF "tool.cmake=$DIR/fake-cmake" "$DIR/setup-state.txt" &&
    [[ -f $DIR/selfbus-env.sh ]] && bash -n "$DIR/selfbus-env.sh"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "build check calls build-lpc.cmake"
+setup_fake_cmake
+printf '# stub\n' > "$DIR/repos/software-arm-incubation/software-arm-lib/script/build-lpc.cmake"
+ARM_TOOLCHAIN_PATH=/foreign/gcc run --yes
+if [[ $RC == 5 ]] && grep -qF "(a) PASS" "$OUT" && grep -qF "7a  PASS" "$DIR/setup-report.txt" &&
+   grep -qF "args: -DCMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH=OFF -DCMAKE_FIND_USE_CMAKE_SYSTEM_PATH=OFF" \
+       "$DIR/cmake-marker" &&
+   grep -qF -- "-DCMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH=OFF -P script/build-lpc.cmake" "$DIR/cmake-marker" &&
+   grep -qF "ARM_TOOLCHAIN_PATH=unset SOURCE_DATE_EPOCH=1735689600" "$DIR/cmake-marker" &&
+   grep -qF "(b) FAIL: no Arm GNU Toolchain" "$OUT"; then
     pass
 else
     fail "rc $RC"
