@@ -102,6 +102,7 @@ bool SpiEeprom::begin()
     bus.begin();
 
     writeCycleRunning = true; // a reset can hit a running write cycle
+    writeCycleStart = millis();
     if (!waitReady())
     {
         return false;
@@ -194,12 +195,13 @@ bool SpiEeprom::busy()
     {
         return false;
     }
-    if ((readStatus() & STATUS_WIP) != 0)
+    if ((readStatus() & STATUS_WIP) == 0)
     {
-        return true;
+        writeCycleRunning = false;
+        return false;
     }
-    writeCycleRunning = false;
-    return false;
+    // Longer than the chip may take: not busy anymore but failed, waitReady() (UserEepromSpi::flush) reports it
+    return (millis() - writeCycleStart) <= type.writeTimeoutMs;
 }
 
 uint32_t SpiEeprom::size() const
@@ -241,6 +243,7 @@ bool SpiEeprom::writeChunk(const uint32_t address, const uint8_t* buffer, const 
     bus.transfer(buffer, nullptr, length);
     bus.deselect(); // this starts the write cycle
     writeCycleRunning = true;
+    writeCycleStart = millis();
     return true;
 }
 

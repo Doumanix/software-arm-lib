@@ -207,18 +207,23 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
                 --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X64}>/${TARGET_X64}_result.xml
         WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X64}>
     )
-    # The same tests with the user EEPROM of MASK0701 in the flash instead of the RAM mirror (UserEepromFlash)
-    add_test(NAME ${TARGET_X64}_flash_junit
-        COMMAND ${TARGET_X64} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X64}>/${TARGET_X64}_flash_result.xml
-        WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X64}>
-    )
-    set_tests_properties(${TARGET_X64}_flash_junit PROPERTIES ENVIRONMENT SBLIB_TEST_USER_EEPROM=flash)
-    # ... and in an emulated SPI EEPROM M95512-R (UserEepromSpi)
-    add_test(NAME ${TARGET_X64}_spi_junit
-        COMMAND ${TARGET_X64} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X64}>/${TARGET_X64}_spi_result.xml
-        WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X64}>
-    )
-    set_tests_properties(${TARGET_X64}_spi_junit PROPERTIES ENVIRONMENT SBLIB_TEST_USER_EEPROM=spi)
+    # The same tests with the user EEPROM of MASK0701 in the flash instead of the RAM mirror (UserEepromFlash),
+    # in every x64 preset (also x64_lf254, x64_rp) apart from x64_nomirror: both check the pointer free path of
+    # MASK0701, a backend without mirror ends a pointer access in fatalError(). x64_nomirror checks it with the mirror
+    # and its selection, without the selection the backends would also run BCU1 and System B, which keep the mirror.
+    if(NOT SBLIB_TEST_NO_EEPROM_POINTER)
+        add_test(NAME ${TARGET_X64}_flash_junit
+            COMMAND ${TARGET_X64} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X64}>/${TARGET_X64}_flash_result.xml
+            WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X64}>
+        )
+        set_tests_properties(${TARGET_X64}_flash_junit PROPERTIES ENVIRONMENT SBLIB_TEST_USER_EEPROM=flash)
+        # ... and in an emulated SPI EEPROM M95512-R (UserEepromSpi)
+        add_test(NAME ${TARGET_X64}_spi_junit
+            COMMAND ${TARGET_X64} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X64}>/${TARGET_X64}_spi_result.xml
+            WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X64}>
+        )
+        set_tests_properties(${TARGET_X64}_spi_junit PROPERTIES ENVIRONMENT SBLIB_TEST_USER_EEPROM=spi)
+    endif()
 else()
     message(FATAL_ERROR "Unknown architecture ${SBLIB_ARCHITECTURE}. (project ${PROJECT_NAME})")
 endif()

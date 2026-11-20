@@ -265,6 +265,15 @@ protected:
      */
     void flushUserMemoryBeforeStop(UsrCallbackType reason) const;
 
+    /**
+     * Called by @ref flushUserMemory with the bus paused, before the user EEPROM is written: a mask with further
+     * configuration memory makes it persistent there (@ref BCU2::setUserMemoryExtension).
+     *
+     * @return true if the further memory is persistent or there is none. false lets @ref flushUserMemory fail
+     *         without writing the user EEPROM: its load states must not reach the flash before the data.
+     */
+    [[nodiscard]] virtual bool flushUserMemoryExtension() const { return true; }
+
     uint8_t masterResetChannel = 0; //!< Channel Number of the A_Restart that calls masterResetErase()
 
     MemMapper* memMapper;

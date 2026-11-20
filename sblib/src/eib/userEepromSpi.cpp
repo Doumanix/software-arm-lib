@@ -41,7 +41,7 @@ uint16_t crc16(const uint8_t* data, const uint32_t length)
 }
 
 UserEepromSpi::UserEepromSpi(SpiEeprom& eeprom, const uint32_t size, const uint32_t chipAddress) :
-    UserEepromBackend(size),
+    UserEepromBackend(size, false), // an SPI transfer in an interrupt would break one of the main program
     eeprom(eeprom),
     chipAddress(chipAddress)
 {
@@ -68,6 +68,12 @@ void UserEepromSpi::begin()
         return;
     }
     reload();
+    if (!valid && !chipFailed)
+    {
+        // Now, before the bus starts: during a connection the formatting (about 30 write cycles) blocked the
+        // processing so long that ETS lost a telegram
+        static_cast<void>(format()); // a failure sets chipFailed, flush() reports it
+    }
 }
 
 void UserEepromSpi::reload()

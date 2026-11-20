@@ -55,7 +55,8 @@ bool ComObjectsBCU2::readObjectConfigTable(const uint32_t offset, uint8_t* buffe
     {
         return false;
     }
-    return ((BcuDefault*)bcu)->readUserMemory(comObjTableAddr + offset, buffer, length);
+    // through BCU2: the table may be in the extension of the user memory or in a MemMapper range
+    return static_cast<BCU2*>(bcu)->readUserMemory(comObjTableAddr + offset, buffer, length);
 }
 
 uint8_t* ComObjectsBCU2::objectFlagsTable()

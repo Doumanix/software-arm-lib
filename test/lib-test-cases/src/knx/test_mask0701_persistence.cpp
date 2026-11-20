@@ -187,17 +187,26 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
 
         if (F::spiBackend())
         {
-            // The user EEPROM isn't in the flash, storeLoadState() keeps the order (see the next test case)
-            REQUIRE(iap_program_log_count >= 1);
-            REQUIRE(iap_program_log[iap_program_log_count - 1] < USER_EEPROM_FLASH);
+            // Nothing in the flash: user EEPROM and the former MemMapper range are in the chip, written in the order
+            // of the telegrams
+            REQUIRE(iap_program_log_count == 0);
+            const uint32_t data = F::SPI_EXTENSION + UserEepromSpi::HEADER_SIZE;
+            REQUIRE(F::spiChip().memory[data] == 0x11);
+            REQUIRE(F::spiChip().memory[data + 1] == 0x22);
             return;
         }
-        // the mirror writes 3 chunks of 1024 bytes, the flash backend the page with the load states
-        unsigned int userEepromWrites = 3;
         if (F::flashBackend())
         {
-            userEepromWrites = 1;
+            // The extension in the flash shares the cache with the user EEPROM: writing it wrote the page with the
+            // load states back already, in the order of the telegrams like the SPI chip. Flush writes the extension.
+            REQUIRE(iap_program_log_count == 1);
+            REQUIRE(iap_program_log[0] == F::FLASH_EXTENSION);
+            REQUIRE(FLASH[F::FLASH_EXTENSION] == 0x11);
+            REQUIRE(FLASH[F::FLASH_EXTENSION + 1] == 0x22);
+            return;
         }
+        // the mirror writes 3 chunks of 1024 bytes
+        const unsigned int userEepromWrites = 3;
         REQUIRE(iap_program_log_count > userEepromWrites);
         REQUIRE(iap_program_log[0] < USER_EEPROM_FLASH);
         REQUIRE(iap_program_log[iap_program_log_count - 1] >= USER_EEPROM_FLASH);
@@ -281,15 +290,36 @@ TEST_CASE("MASK0701 writes the MemMapper before a load state changes", "[poc][lo
 {
     // A backend may persist the load state right away (SPI, a page of the flash backend); a power loss after it
     // must not leave a loaded state with parameters that are still in the RAM buffer of the MemMapper.
+    if (F::spiBackend())
+    {
+        return; // no MemMapper, the extension in the chip is written right away
+    }
     F f;
     flush(f);
     f.loadControlMem(OT_APPLICATION, LC_START_LOADING);
     f.memoryWrite(F::MAPPER_START, {0x11, 0x22});
-    REQUIRE(f.memMapper->isModified());
+    if (F::flashBackend())
+    {
+        // The extension in the flash instead of the MemMapper: its page waits in the cache shared with the user EEPROM
+        REQUIRE(FLASH[F::FLASH_EXTENSION] == 0xff);
+    }
+    else
+    {
+        REQUIRE(f.memMapper->isModified());
+    }
 
     iap_program_log_count = 0;
     f.loadControlMem(OT_APPLICATION, LC_LOAD_COMPLETED);
-    REQUIRE_FALSE(f.memMapper->isModified());
+    if (F::flashBackend())
+    {
+        REQUIRE(FLASH[F::FLASH_EXTENSION] == 0x11);
+        REQUIRE(FLASH[F::FLASH_EXTENSION + 1] == 0x22);
+        REQUIRE(iap_program_log[0] == F::FLASH_EXTENSION); // before the page with the load state
+    }
+    else
+    {
+        REQUIRE_FALSE(f.memMapper->isModified());
+    }
     REQUIRE(iap_program_log_count >= 1);
     REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_LOADED);
 
@@ -303,6 +333,10 @@ TEST_CASE("UserEeprom::writeDelayElapsed() waits for the write delay of a modifi
 {
     F f;
     UserEeprom* eeprom = f.bcu->userEeprom;
+    if (eeprom->backend() != nullptr)
+    {
+        REQUIRE(eeprom->backend()->flush()); // begin() formatted an empty SPI chip, wait for its write cycle
+    }
     setMillis(1000);
 
     SECTION("modified: elapsed after the 50ms delay")
@@ -322,5 +356,35 @@ TEST_CASE("UserEeprom::writeDelayElapsed() waits for the write delay of a modifi
         REQUIRE_FALSE(eeprom->writeDelayElapsed());
         setMillis(0);
         REQUIRE_FALSE(eeprom->writeDelayElapsed());
+    }
+}
+
+TEST_CASE("MASK0701 allocates a data segment only in a known memory", "[poc][loadstate]")
+{
+    // Additional Load Control AllocAbsDataSeg over DMP_LoadStateMachineWrite_RCo_Mem, as ETS sends it for the segment
+    // 0x6000-0x6EFF of the MultiSensorAktor (LdCtrlAbsSegment LsmIdx 3, MemType 3, SegFlags 0x80), recorded 06.11.2026.
+    // The range is the MemMapper range of the fixture, or with the SPI backend the extension of the user memory.
+    const auto allocData = [](F& f, const uint16_t address, const uint16_t length) {
+        f.memoryWrite(0x104, {static_cast<uint8_t>((OT_APPLICATION << 4) | LC_ADDITIONAL_LOAD_CONTROLS), 0x00,
+                              HIGH_BYTE(address), lowByte(address), HIGH_BYTE(length), lowByte(length), 0xFF, 0x03,
+                              0x80, 0x00});
+        return f.bcu->userEeprom->loadState(OT_APPLICATION);
+    };
+    F f;
+    f.loadControlMem(OT_APPLICATION, LC_START_LOADING);
+
+    SECTION("the segment of the MultiSensorAktor")
+    {
+        REQUIRE(allocData(f, 0x6000, 0x0F00) == LS_LOADING);
+    }
+
+    SECTION("inside of the user EEPROM")
+    {
+        REQUIRE(allocData(f, 0x4800, 0x0100) == LS_LOADING);
+    }
+
+    SECTION("outside of every memory")
+    {
+        REQUIRE(allocData(f, 0x9000, 0x0100) == LS_ERROR);
     }
 }

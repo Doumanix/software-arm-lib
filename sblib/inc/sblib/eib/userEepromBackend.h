@@ -51,6 +51,9 @@ protected:
  *          All offsets are relative to the start of the user EEPROM. Without a backend the @ref UserEeprom keeps
  *          its fixed RAM mirror (default of all masks, the only choice of the BCU1: no vtable, no virtual call).
  *          Only the user EEPROM of BCU2 and the masks derived from it can take a backend.
+ *          Implementations: @ref UserEepromFlash (reads directly from the flash, writes through a cache of one
+ *          flash page, which further backends, e.g. a @ref UserMemoryExtension in the flash, may share) and
+ *          @ref UserEepromSpi (in an external SPI EEPROM or FRAM, nothing in RAM).
  */
 class UserEepromBackend
 {
@@ -102,9 +105,16 @@ public:
     /**
      * Lets the backend do a step of its work, e.g. a pending write in pieces.
      *
-     * @details Called by every @ref BcuDefault::loop while the bus isn't sending a frame.
+     * @details Called by every @ref BCU2::loop while the bus isn't sending a frame, for the backend of the user EEPROM
+     *          and for the one of an extension of the user memory (@ref BCU2::setUserMemoryExtension).
      */
     virtual void loop() {}
+
+    /**
+     * @return true if @ref read may be called in an interrupt, also while the main program is in the middle of an
+     *         access. The bus interrupt looks up group addresses in the address table (@ref AddrTables::indexOfAddr).
+     */
+    [[nodiscard]] bool readableInInterrupt() const { return interruptReadable; }
 
     /** Sets the guard to ask before writing the flash outside of @ref flush, @c nullptr for none. */
     void setFlashGuard(FlashGuard* guard) { flashGuard = guard; }
@@ -113,13 +123,21 @@ public:
     [[nodiscard]] uint32_t size() const { return backendSize; }
 
 protected:
-    /** @param size Size of the user EEPROM in bytes */
-    explicit UserEepromBackend(const uint32_t size) : backendSize(size) {}
+    /**
+     * @param size                Size of the user EEPROM in bytes
+     * @param readableInInterrupt See @ref readableInInterrupt, false e.g. for an SPI EEPROM
+     */
+    explicit UserEepromBackend(const uint32_t size, const bool readableInInterrupt = true) :
+        backendSize(size),
+        interruptReadable(readableInInterrupt)
+    {
+    }
 
     ~UserEepromBackend() = default; // not virtual: a backend lives as long as its user EEPROM, it is never deleted
 
     FlashGuard* flashGuard = nullptr; //!< see @ref setFlashGuard
     const uint32_t backendSize;       //!< size of the user EEPROM in bytes
+    const bool interruptReadable;     //!< see @ref readableInInterrupt, fixed by the backend type
 };
 
 #endif /* SBLIB_KNX_USEREEPROM_BACKEND_H_ */

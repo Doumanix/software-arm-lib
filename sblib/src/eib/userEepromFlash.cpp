@@ -1,5 +1,5 @@
 /*
- *  userEepromFlash.cpp - The user EEPROM in the flash with a cache of one page.
+ *  userEepromFlash.cpp - Non-volatile memory in the flash with a cache of one page.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
@@ -10,24 +10,49 @@
 #include <sblib/internal/iap.h>
 #include <sblib/utils.h>
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 
-UserEepromFlash::UserEepromFlash(const uint32_t size) :
-    UserEepromBackend(size)
+UserEepromFlash::UserEepromFlash(const uint32_t size, FlashPageCache& cache) :
+    UserEepromBackend(size),
+    cache(cache),
+    flashStart(iapFlashSize() - FLASH_SECTOR_SIZE),
+    marker(true)
 {
+    reload();
+}
+
+UserEepromFlash::UserEepromFlash(const uint32_t size, FlashPageCache& cache, const uint32_t flashOffset) :
+    UserEepromBackend(size),
+    cache(cache),
+    flashStart(flashOffset),
+    marker(false)
+{
+    if (((flashOffset % FLASH_PAGE_SIZE) != 0) || (flashOffset + size > iapFlashSize()))
+    {
+        fatalError();
+    }
     reload();
 }
 
 uint8_t* UserEepromFlash::flashAddress(const uint32_t offset) const
 {
-    return FLASH_BASE_ADDRESS + iapFlashSize() - FLASH_SECTOR_SIZE + offset;
+    return FLASH_BASE_ADDRESS + flashStart + offset;
+}
+
+bool UserEepromFlash::isCached(const uint32_t page) const
+{
+    return (cache.owner == this) && (cache.page == page);
 }
 
 void UserEepromFlash::reload()
 {
-    cachedPage = NO_PAGE;
-    dirty = false;
-    valid = (*flashAddress(size() - 1) != 0xff);
+    if (cache.owner == this)
+    {
+        cache.owner = nullptr;
+        cache.dirty = false;
+    }
+    valid = !marker || (*flashAddress(size() - 1) != 0xff);
 }
 
 void UserEepromFlash::read(uint32_t offset, uint8_t* buffer, uint32_t length) const
@@ -37,9 +62,9 @@ void UserEepromFlash::read(uint32_t offset, uint8_t* buffer, uint32_t length) co
         const uint32_t page = offset / FLASH_PAGE_SIZE;
         const uint32_t pos = offset % FLASH_PAGE_SIZE;
         const uint32_t count = std::min(length, FLASH_PAGE_SIZE - pos);
-        if (page == cachedPage)
+        if (isCached(page))
         {
-            memcpy(buffer, cache + pos, count);
+            memcpy(buffer, cache.data + pos, count);
         }
         else if (valid)
         {
@@ -63,15 +88,15 @@ bool UserEepromFlash::write(uint32_t offset, const uint8_t* buffer, uint32_t len
         const uint32_t page = offset / FLASH_PAGE_SIZE;
         const uint32_t pos = offset % FLASH_PAGE_SIZE;
         const uint32_t count = std::min(length, FLASH_PAGE_SIZE - pos);
-        if (page != cachedPage)
+        if (!isCached(page))
         {
-            if (dirty)
+            if (cache.dirty)
             {
                 if (flashGuard)
                 {
                     flashGuard->pauseForFlash();
                 }
-                const bool written = writeBack();
+                const bool written = cache.owner->writeBack(); // maybe the page of another backend
                 if (flashGuard)
                 {
                     flashGuard->resumeAfterFlash();
@@ -83,10 +108,10 @@ bool UserEepromFlash::write(uint32_t offset, const uint8_t* buffer, uint32_t len
             }
             load(page);
         }
-        if (memcmp(cache + pos, buffer, count) != 0)
+        if (memcmp(cache.data + pos, buffer, count) != 0)
         {
-            memcpy(cache + pos, buffer, count);
-            dirty = true;
+            memcpy(cache.data + pos, buffer, count);
+            cache.dirty = true;
             changed = true;
         }
         offset += count;
@@ -98,7 +123,7 @@ bool UserEepromFlash::write(uint32_t offset, const uint8_t* buffer, uint32_t len
 
 bool UserEepromFlash::flush()
 {
-    if (!dirty)
+    if ((cache.owner != this) || !cache.dirty)
     {
         return true;
     }
@@ -107,16 +132,20 @@ bool UserEepromFlash::flush()
 
 void UserEepromFlash::load(const uint32_t page)
 {
+    cache.owner = nullptr; // the bus interrupt may read meanwhile, from the flash then
+    std::atomic_signal_fence(std::memory_order_seq_cst); // the compiler must not move the store behind the copy
     if (valid)
     {
-        memcpy(cache, flashAddress(page * FLASH_PAGE_SIZE), FLASH_PAGE_SIZE);
+        memcpy(cache.data, flashAddress(page * FLASH_PAGE_SIZE), FLASH_PAGE_SIZE);
     }
     else
     {
-        memset(cache, 0, FLASH_PAGE_SIZE);
+        memset(cache.data, 0, FLASH_PAGE_SIZE);
     }
-    cachedPage = page;
-    dirty = false;
+    cache.page = page;
+    cache.dirty = false;
+    std::atomic_signal_fence(std::memory_order_seq_cst); // the page is complete before the interrupt sees it
+    cache.owner = this;
 }
 
 bool UserEepromFlash::writeBack()
@@ -126,15 +155,15 @@ bool UserEepromFlash::writeBack()
         return format();
     }
 
-    if (iapErasePage(iapPageOfAddress(flashAddress(cachedPage * FLASH_PAGE_SIZE))) != IAP_SUCCESS)
+    if (iapErasePage(iapPageOfAddress(flashAddress(cache.page * FLASH_PAGE_SIZE))) != IAP_SUCCESS)
     {
         return false; // erasing failed, the page stays dirty
     }
-    if (!program(cachedPage, cache))
+    if (!program(cache.page, cache.data))
     {
         return false; // programming failed, the page stays dirty
     }
-    dirty = false;
+    cache.dirty = false;
     return true;
 }
 
@@ -151,9 +180,9 @@ bool UserEepromFlash::format()
     for (uint32_t page = 0; page < pages; page++)
     {
         uint8_t* source = zeros;
-        if (page == cachedPage)
+        if (isCached(page))
         {
-            source = cache;
+            source = cache.data;
         }
         if (!program(page, source))
         {
@@ -161,7 +190,7 @@ bool UserEepromFlash::format()
         }
     }
 
-    dirty = false;
+    cache.dirty = false;
     valid = true;
     return true;
 }
@@ -169,7 +198,7 @@ bool UserEepromFlash::format()
 bool UserEepromFlash::program(const uint32_t page, uint8_t* source)
 {
     const uint32_t lastOffset = size() - 1;
-    if (page == lastOffset / FLASH_PAGE_SIZE)
+    if (marker && (page == lastOffset / FLASH_PAGE_SIZE))
     {
         source[lastOffset % FLASH_PAGE_SIZE] = 0; // mark the user EEPROM as valid, like the mirror does
     }

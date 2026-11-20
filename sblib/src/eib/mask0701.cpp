@@ -40,7 +40,7 @@ bool MASK0701::processApciMemoryReadPDU(const int addressStart, uint8_t* payLoad
         DB_PROPERTIES(serial.print(" LOAD_STATE_ADDR: 0x", addressStart, HEX); serial.print(", objIdx: ", objectIdx, DEC); serial.println(" *payLoad=0x", *payLoad, HEX, 2));
         return true;
     }
-    const bool result = BcuDefault::processApciMemoryReadPDU(addressStart, payLoad, lengthPayLoad);
+    const bool result = BCU2::processApciMemoryReadPDU(addressStart, payLoad, lengthPayLoad);
     return result;
 }
 
@@ -66,5 +66,5 @@ bool MASK0701::processApciMemoryWritePDU(const int addressStart, uint8_t* payLoa
         }
     }
 
-    return BcuDefault::processApciMemoryWritePDU(addressStart, payLoad, lengthPayLoad);
+    return BCU2::processApciMemoryWritePDU(addressStart, payLoad, lengthPayLoad);
 }

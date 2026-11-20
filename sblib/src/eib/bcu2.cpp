@@ -99,6 +99,12 @@ inline void BCU2::begin(const int manufacturer, const int deviceType, const int 
     userEeprom->setOrderInfo(userEeprom->orderInfoSize() - 2, HIGH_BYTE(SBLIB_VERSION));
     userEeprom->setOrderInfo(userEeprom->orderInfoSize() - 1, lowByte(SBLIB_VERSION));
 
+    // Before the bus starts: its interrupt looks up group addresses. The mirror (no backend) is always readable.
+    if ((backend != nullptr) && !backend->readableInInterrupt())
+    {
+        static_cast<AddrTablesBCU2*>(addrTables)->enableGroupAddressCache();
+    }
+
     BcuDefault::_begin();
     if (backend != nullptr)
     {
@@ -115,7 +121,23 @@ bool BCU2::storeLoadState(const uint8_t objectIdx, const uint8_t state)
         static_cast<void>(memMapper->doFlash());
         flashGuard.resumeAfterFlash();
     }
-    return userEeprom->setLoadState(objectIdx, state); // marks the user EEPROM as modified only on a change
+    if ((memoryExtension != nullptr) && memoryExtension->isModified())
+    {
+        flashGuard.pauseForFlash();
+        const bool flushed = memoryExtension->flush();
+        flashGuard.resumeAfterFlash();
+        if (!flushed)
+        {
+            return false; // the load state must not be persisted before the data of the extension
+        }
+    }
+    // marks the user EEPROM as modified only on a change
+    const bool stored = userEeprom->setLoadState(objectIdx, state);
+    if (objectIdx == OT_ADDR_TABLE)
+    {
+        static_cast<AddrTablesBCU2*>(addrTables)->refreshGroupAddresses();
+    }
+    return stored;
 }
 
 void BCU2::begin(const int manufacturer, const int deviceType, const int version)
@@ -127,10 +149,21 @@ void BCU2::loop()
 {
     BcuDefault::loop();
 
+    // A changed extension without a change of the user EEPROM: BcuDefault::loop() didn't flush it
+    if (enabled && (memoryExtension != nullptr) && memoryExtension->isModified() && !userEeprom->isModified() &&
+        !directConnection() && !bus->sendingFrame() && memoryExtension->writeDelayElapsed())
+    {
+        flushUserMemory(UsrCallbackType::flash);
+    }
+
     UserEepromBackend* const backend = userEeprom->backend();
     if (enabled && (backend != nullptr) && !bus->sendingFrame())
     {
         backend->loop();
+    }
+    if (enabled && (memoryExtension != nullptr) && !bus->sendingFrame())
+    {
+        memoryExtension->backend()->loop();
     }
 }
 
@@ -148,6 +181,128 @@ void BCU2::BusFlashGuard::resumeAfterFlash()
 #ifndef IAP_EMULATION
     bcu->bus->resume();
 #endif
+}
+
+void BCU2::setUserMemoryExtension(UserMemoryExtension* extension)
+{
+    memoryExtension = extension;
+    if (extension != nullptr)
+    {
+        extension->backend()->begin();
+        extension->backend()->setFlashGuard(&flashGuard);
+        if (!extension->backend()->readableInInterrupt())
+        {
+            // A defective address table could run into the extension, the bus interrupt mustn't read it then
+            static_cast<AddrTablesBCU2*>(addrTables)->enableGroupAddressCache();
+        }
+    }
+}
+
+bool BCU2::readUserMemory(const uint32_t virtAddress, uint8_t* buffer, const uint32_t length) const
+{
+    // user EEPROM and user RAM first, the bus interrupt reads the address table through here
+    if (BcuDefault::readUserMemory(virtAddress, buffer, length))
+    {
+        return true;
+    }
+    if ((memoryExtension != nullptr) && memoryExtension->inRange(virtAddress))
+    {
+        return memoryExtension->read(virtAddress, buffer, length);
+    }
+    if ((memMapper != nullptr) && (length > 0) && memMapper->isMappedRange(virtAddress, virtAddress + length - 1))
+    {
+        return memMapper->readMemPtr(virtAddress, buffer, length, false) == MemMapper::Error::Success;
+    }
+    return false;
+}
+
+bool BCU2::writeUserMemory(const uint32_t virtAddress, const uint8_t* buffer, const uint32_t length)
+{
+    if (BcuDefault::writeUserMemory(virtAddress, buffer, length))
+    {
+        return true;
+    }
+    if ((memoryExtension != nullptr) && memoryExtension->inRange(virtAddress))
+    {
+        return memoryExtension->write(virtAddress, buffer, length);
+    }
+    return false;
+}
+
+bool BCU2::extensionMemoryOperation(uint32_t addressStart, uint8_t* payLoad, const uint32_t lengthPayLoad,
+                                    const bool readMem)
+{
+    const uint32_t extensionStart = memoryExtension->startAddr();
+    const uint32_t extensionEnd = memoryExtension->endAddr();
+    uint32_t remaining = lengthPayLoad;
+    // In pieces: the extension, and the memories of BcuDefault in front of and behind it
+    while (remaining > 0)
+    {
+        uint32_t count = remaining;
+        bool done;
+        if (memoryExtension->inRange(addressStart))
+        {
+            if (count > extensionEnd - addressStart + 1)
+            {
+                count = extensionEnd - addressStart + 1;
+            }
+            if (readMem)
+            {
+                done = memoryExtension->read(addressStart, payLoad, count);
+            }
+            else
+            {
+                done = memoryExtension->write(addressStart, payLoad, count);
+            }
+        }
+        else
+        {
+            if ((addressStart < extensionStart) && (count > extensionStart - addressStart))
+            {
+                count = extensionStart - addressStart;
+            }
+            if (readMem)
+            {
+                done = BcuDefault::processApciMemoryReadPDU(addressStart, payLoad, count);
+            }
+            else
+            {
+                done = BcuDefault::processApciMemoryWritePDU(addressStart, payLoad, count);
+            }
+        }
+        if (!done)
+        {
+            return false;
+        }
+        addressStart += count;
+        payLoad += count;
+        remaining -= count;
+    }
+    return true;
+}
+
+bool BCU2::processApciMemoryReadPDU(const int addressStart, uint8_t* payLoad, const int lengthPayLoad)
+{
+    if ((memoryExtension == nullptr) || (lengthPayLoad <= 0))
+    {
+        return BcuDefault::processApciMemoryReadPDU(addressStart, payLoad, lengthPayLoad);
+    }
+    return extensionMemoryOperation(addressStart, payLoad, lengthPayLoad, true);
+}
+
+bool BCU2::processApciMemoryWritePDU(const int addressStart, uint8_t* payLoad, const int lengthPayLoad)
+{
+    if ((memoryExtension == nullptr) || (lengthPayLoad <= 0))
+    {
+        return BcuDefault::processApciMemoryWritePDU(addressStart, payLoad, lengthPayLoad);
+    }
+    return extensionMemoryOperation(addressStart, payLoad, lengthPayLoad, false);
+}
+
+bool BCU2::flushUserMemoryExtension() const
+{
+    // the bus is paused by flushUserMemory()
+    return (memoryExtension == nullptr) || memoryExtension->flush();
 }
 
 bool BCU2::applicationRunning() const

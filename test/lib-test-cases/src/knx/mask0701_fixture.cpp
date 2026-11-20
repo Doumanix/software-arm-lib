@@ -43,6 +43,7 @@ Mask0701Fixture::Mask0701Fixture(std::vector<Range> ranges, const bool mask0705)
     bootMask0705(mask0705)
 {
     IAP_Init_Flash(0xff);
+    spiChip().powerOff(); // a power cycle: no write cycle, chip select or write enable of the test before is left
     std::fill(spiChip().memory.begin(), spiChip().memory.end(), 0xff);
     spiChip().powerOn();
     boot();
@@ -55,7 +56,7 @@ Mask0701Fixture::~Mask0701Fixture()
 
 void Mask0701Fixture::boot()
 {
-    if (!mapperRanges.empty())
+    if (!mapperRanges.empty() && (bootMask0705 || (!spiBackend() && !flashBackend()))) // MASK0705 keeps the mirror
     {
         memMapper = new MemMapper(0xe000, 0x1000, false);
         for (const auto& [start, length] : mapperRanges)
@@ -82,10 +83,24 @@ void Mask0701Fixture::boot()
         auto* eeprom = new SpiEeprom(spiChip(), SPI_EEPROM_M95512R); // lives as long as the test program, like the bcu
         spiUserEeprom = new UserEepromSpi(*eeprom, UserEepromMASK0701::SIZE);
         bcu = new MASK0701(spiUserEeprom);
+        // The MemMapper range moves into the same chip, as an extension of the user memory
+        REQUIRE(mapperRanges.size() <= 1);
+        for (const auto& [start, length] : mapperRanges)
+        {
+            extension = new UserMemoryExtension(start, length, new UserEepromSpi(*eeprom, length, SPI_EXTENSION));
+        }
     }
     else if (flashBackend())
     {
-        bcu = new MASK0701(new UserEepromFlash(UserEepromMASK0701::SIZE));
+        // A new cache on every boot: a restart loses the RAM. Like the backends, it lives as long as the test program.
+        auto* cache = new FlashPageCache();
+        bcu = new MASK0701(new UserEepromFlash(UserEepromMASK0701::SIZE, *cache));
+        // The MemMapper range stays in the flash, where the MemMapper keeps it, through the same cache
+        REQUIRE(mapperRanges.size() <= 1);
+        for (const auto& [start, length] : mapperRanges)
+        {
+            extension = new UserMemoryExtension(start, length, new UserEepromFlash(length, *cache, FLASH_EXTENSION));
+        }
     }
     else
     {
@@ -94,6 +109,10 @@ void Mask0701Fixture::boot()
     bcuUnderTest = bcu;
     bcu->begin(MANUFACTURER, DEVICE_TYPE, VERSION);
     bcu->setMemMapper(memMapper);
+    if (extension != nullptr)
+    {
+        bcu->setUserMemoryExtension(extension);
+    }
 }
 
 void Mask0701Fixture::shutdown()
@@ -103,6 +122,7 @@ void Mask0701Fixture::shutdown()
     bcu = nullptr;
     delete memMapper;
     memMapper = nullptr;
+    extension = nullptr; // like the backends, lives as long as the test program
 }
 
 void Mask0701Fixture::restart()
