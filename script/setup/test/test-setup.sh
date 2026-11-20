@@ -235,6 +235,16 @@ eigen_args
 SB_SETUP_FAKE_NET=fail run --yes --dry-run "${EIGEN[@]}"
 expect 0 "do not need it"
 
+start "no network with file urls"
+SB_SETUP_FAKE_NET=fail run --yes --dry-run --profile eigen --lib-url file:///x/lib --lib-branch work \
+    --apps-url file:///x/apps --apps-branch work
+expect 0 "do not need it"
+
+start "no network with one remote url"
+SB_SETUP_FAKE_NET=fail run --yes --dry-run --profile eigen --lib-url file:///x/lib --lib-branch work \
+    --apps-url https://example.invalid/apps.git --apps-branch work
+expect 2 "github.com is not reachable"
+
 # CMake version
 CASE="version_ge"
 if (

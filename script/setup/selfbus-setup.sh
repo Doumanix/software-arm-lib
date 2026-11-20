@@ -457,8 +457,13 @@ lib_dir() {
     esac
 }
 
+# True if <url> needs no network (local path or file://)
+is_offline_url() {
+    is_local_path "$1" || [[ $1 == file://* ]]
+}
+
 need_network() {
-    [[ ${SB_OPT[profile]} != eigen ]] || ! is_local_path "${SB_OPT[lib_url]}" || ! is_local_path "${SB_OPT[apps_url]}"
+    [[ ${SB_OPT[profile]} != eigen ]] || ! is_offline_url "${SB_OPT[lib_url]}" || ! is_offline_url "${SB_OPT[apps_url]}"
 }
 
 parse_args() {
