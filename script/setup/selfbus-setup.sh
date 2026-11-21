@@ -18,8 +18,8 @@
 # to <lib>/.toolchain/. CMake, Pico SDK, picotool and OpenOCD are pinned in script/tool-pins.txt of the library.
 #
 # Steps: 0 checks, 1 profile, 2 system packages, 3 repositories, 4 tools (CMake, 4b Pico SDK, 4c picotool), 5 IDE (not
-# part of this version yet), 6 debug tools (6a OpenOCD, 6b udev rule, 6c GDB), 7 build check and report. An
-# interrupted run continues at the first open step.
+# part of this version yet), 6 debug tools (6a OpenOCD, 6b udev rule, 6c GDB), 7 build check and report (LPC11xx,
+# RP2350, OpenOCD, GDB; a probe only with --probe-check). An interrupted run continues at the first open step.
 #
 # Test hooks (only for script/setup/test/, not for normal use):
 #   SB_SETUP_OS_RELEASE=<file>             instead of /etc/os-release
@@ -96,6 +96,7 @@ SB_DOWNLOADS="$SB_ROOT/downloads"
 # Options and state
 SB_YES=0
 SB_DRY_RUN=0
+SB_PROBE_CHECK=0
 SB_RESTART=0
 SB_ALLOW_SUDO=0
 SB_STOP_AFTER=""
@@ -126,6 +127,8 @@ Sets up the Selfbus build environment for the LPC11xx and the RP2350 in the fold
   --no-download          the build check downloads nothing (-DSB_NO_DOWNLOAD=ON for build-lpc.cmake)
   --no-rp                only the LPC11xx: no Pico SDK, no picotool, no RP2350 build check
   --no-debug             no debug tools: no OpenOCD, no udev rule, no GDB check
+  --probe-check          with a plugged in probe and RP2350: OpenOCD only connects and reads (init, targets,
+                         shutdown); no flash, no reset. Without this option the setup touches no hardware.
   --dry-run              only show the plan, write nothing but setup.log
   --restart              start again at step 0 (keeps repositories and tools, the old state goes to setup-state.txt.old)
   --stop-after <step>    stop after this step, 0 to 7 or 4b (for tests)
@@ -548,6 +551,7 @@ parse_args() {
             --no-rp) SB_OPT[no_rp]=1; SB_CLI[no_rp]=1 ;;
             --no-debug) SB_OPT[no_debug]=1; SB_CLI[no_debug]=1 ;;
             --dry-run) SB_DRY_RUN=1 ;;
+            --probe-check) SB_PROBE_CHECK=1 ;;
             --restart) SB_RESTART=1 ;;
             --help | -h)
                 usage
@@ -1264,15 +1268,111 @@ check_host_tests() {
     return 1
 }
 
+# Step 7 (d): RP2350 builds as in the CI, two examples of the library and out8-bcu1 of the apps
+check_rp_builds() {
+    local lib=$1 cmake=$2 arm=$3 ninja=$4 dir failed=0
+    local -a dirs=("$lib/examples/rp2350-smoke" "$lib/examples/rp2350-knx-bcu1"
+                   "$SB_APPS_DIR/actuators/outputs/out8-bcu1")
+    if [[ ! -x $arm/bin/arm-none-eabi-gcc || ! -x $ninja/ninja ]]; then
+        say "(d) FAIL: no Arm GNU Toolchain or Ninja in .toolchain/ (from (a))"
+        return 1
+    fi
+    for dir in "${dirs[@]}"; do
+        if [[ ! -f $dir/CMakePresets.json ]]; then
+            say "(d) FAIL: $dir/CMakePresets.json missing"
+            failed=1
+            continue
+        fi
+        say "(d) ${dir#"$SB_ROOT/"}: cmake --workflow --preset build-rp2350-pico2-all --fresh"
+        if ! run_in "$dir" env ARM_TOOLCHAIN_PATH="$arm" PICO_SDK_PATH="${SB_STATE_VALUES[tool.pico_sdk]:-}" \
+             PICOTOOL_DIR="${SB_STATE_VALUES[tool.picotool_dir]:-}" PATH="$ninja:$(dirname -- "$cmake"):$PATH" \
+             SOURCE_DATE_EPOCH="$SB_SOURCE_DATE_EPOCH" "$cmake" --workflow --preset build-rp2350-pico2-all --fresh; then
+            say "(d) FAIL: RP2350 build in $dir failed, see setup.log"
+            failed=1
+        fi
+    done
+    if [[ $failed == 0 ]]; then
+        say "(d) PASS"
+    fi
+    return "$failed"
+}
+
+# Step 7 (e): host tests of the RP2350 port as in the CI
+check_rp_host_tests() {
+    local dir="$1/test/rp2350-host" cmake=$2 ninja=$3
+    say "(e) RP2350 host tests in test/rp2350-host (workflow host-test)"
+    if run_in "$dir" env PICO_SDK_PATH="${SB_STATE_VALUES[tool.pico_sdk]:-}" \
+              PATH="$ninja:$(dirname -- "$cmake"):$PATH" "$cmake" --workflow --preset host-test --fresh; then
+        say "(e) PASS"
+        return 0
+    fi
+    say "(e) FAIL: RP2350 host tests failed, see setup.log"
+    return 1
+}
+
+# Step 7 (f): openocd --version and the target configurations for the RP2350 and the LPC11xx
+check_openocd() {
+    local openocd=$1 cfg failed=0
+    if [[ ! -x $openocd/bin/openocd ]]; then
+        say "(f) FAIL: no OpenOCD in $openocd"
+        return 1
+    fi
+    SB_STATE_VALUES[openocd.version]=$("$openocd/bin/openocd" --version 2>&1 | head -n 1) || true
+    say "(f) ${SB_STATE_VALUES[openocd.version]}"
+    for cfg in target/rp2350.cfg target/lpc11xx.cfg; do
+        if [[ -f $openocd/openocd/scripts/$cfg ]]; then
+            say "(f) $cfg found"
+        else
+            say "(f) FAIL: $openocd/openocd/scripts/$cfg missing"
+            failed=1
+        fi
+    done
+    if [[ $failed == 0 ]]; then
+        say "(f) PASS"
+    fi
+    return "$failed"
+}
+
+# Step 7 (h), only with --probe-check: OpenOCD with openocd/sbdap_pico2.cfg of the library connects to the probe and
+# the RP2350 and only reads: init, targets, shutdown (no flash, no reset)
+check_probe() {
+    local openocd=$1 lib=$2
+    if [[ ! -x $openocd/bin/openocd || ! -f $lib/openocd/sbdap_pico2.cfg ]]; then
+        say "(h) FAIL: no OpenOCD in $openocd or no openocd/sbdap_pico2.cfg in the library"
+        return 1
+    fi
+    say "(h) probe check: openocd -f openocd/sbdap_pico2.cfg -c init -c targets -c shutdown"
+    if ! run_in "$lib" "$openocd/bin/openocd" -s "$openocd/openocd/scripts" -f openocd/sbdap_pico2.cfg \
+         -c init -c targets -c shutdown; then
+        say "(h) FAIL: OpenOCD found no probe or no target, see setup.log"
+        return 1
+    fi
+    say "(h) PASS"
+}
+
 write_env() {
-    local cmake=$1 arm=$2 ninja=$3
+    local cmake=$1 arm=$2 ninja=$3 dir
+    local -a path=("$ninja" "$(dirname -- "$cmake")")
+    if [[ -n ${SB_STATE_VALUES[tool.openocd]:-} ]]; then
+        path+=("${SB_STATE_VALUES[tool.openocd]}/bin")
+    fi
     {
         printf '# Written by selfbus-setup.sh %(%Y-%m-%d %H:%M:%S)T. Use: source selfbus-env.sh\n' -1
         printf '# Profile %s, layout %s\n' "${SB_OPT[profile]}" "${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]}"
         printf '# lib  %s %s %s\n' "${SB_OPT[lib_url]}" "${SB_OPT[lib_branch]}" "${SB_STATE_VALUES[hash.lib]:-}"
         printf '# apps %s %s %s\n' "${SB_OPT[apps_url]}" "${SB_OPT[apps_branch]}" "${SB_STATE_VALUES[hash.apps]:-}"
         printf 'export ARM_TOOLCHAIN_PATH=%q\n' "$arm"
-        printf 'export PATH=%q:%q:"$PATH"\n' "$ninja" "$(dirname -- "$cmake")"
+        if [[ -n ${SB_STATE_VALUES[tool.pico_sdk]:-} ]]; then
+            printf 'export PICO_SDK_PATH=%q\n' "${SB_STATE_VALUES[tool.pico_sdk]}"
+        fi
+        if [[ -n ${SB_STATE_VALUES[tool.picotool_dir]:-} ]]; then
+            printf 'export PICOTOOL_DIR=%q\n' "${SB_STATE_VALUES[tool.picotool_dir]}"
+        fi
+        printf 'export PATH='
+        for dir in "${path[@]}"; do
+            printf '%q:' "$dir"
+        done
+        printf '"$PATH"\n'
     } > "$SB_ENV_FILE"
     say "wrote $SB_ENV_FILE"
 }
@@ -1296,13 +1396,36 @@ write_report() {
         printf 'apps:    %s %s %s\n' "${SB_OPT[apps_url]}" "${SB_OPT[apps_branch]}" "${SB_STATE_VALUES[hash.apps]:-}"
         printf 'SOURCE_DATE_EPOCH: %s\n\n' "$SB_SOURCE_DATE_EPOCH"
         printf 'Steps:\n'
-        for step in "${SB_STEPS[@]}" 7a 7b 7c; do
+        for step in "${SB_STEPS[@]}" 7a 7b 7c 7d 7e 7f 7g 7h; do
             printf '  %-3s %s\n' "$step" "${SB_RESULT[$step]:-PASS (earlier run)}"
         done
         printf '\nTools:\n'
         printf '  CMake:    %s (%s)\n' "$(tool_version "$cmake")" "$cmake"
         printf '  Arm GNU:  %s (%s)\n' "$(tool_version "$arm/bin/arm-none-eabi-gcc")" "$arm"
         printf '  Ninja:    %s (%s)\n' "$(tool_version "$ninja/ninja")" "$ninja"
+        if [[ ${SB_OPT[no_rp]} == 1 ]]; then
+            printf '  Pico SDK, picotool: not set up (--no-rp)\n'
+        else
+            printf '  Pico SDK: %s, commit %s (%s)\n' "${SB_PIN[PICO_SDK_VERSION]:-?}" \
+                "${SB_STATE_VALUES[hash.pico_sdk]:-?}" "${SB_STATE_VALUES[tool.pico_sdk]:-?}"
+            printf '  picotool: %s, commit %s, USB %s (PICOTOOL_DIR %s)\n' "${SB_PIN[PICOTOOL_VERSION]:-?}" \
+                "${SB_STATE_VALUES[hash.picotool]:-?}" "${SB_STATE_VALUES[picotool.usb]:-?}" \
+                "${SB_STATE_VALUES[tool.picotool_dir]:-?}"
+            if [[ ${SB_STATE_VALUES[picotool.usb]:-} == no ]]; then
+                printf '            no USB: flash over the debug probe\n'
+            fi
+        fi
+        if [[ ${SB_OPT[no_debug]} == 1 ]]; then
+            printf '  OpenOCD, udev, GDB: not set up (--no-debug)\n'
+        else
+            printf '  OpenOCD:  %s, SHA-256 %s (%s)\n' "${SB_STATE_VALUES[openocd.version]:-?}" \
+                "${SB_STATE_VALUES[hash.openocd]:-?}" "${SB_STATE_VALUES[tool.openocd]:-?}"
+            printf '  GDB:      %s\n' "${SB_STATE_VALUES[gdb]:-?}"
+            printf '  udev:     %s\n' "${SB_STATE_VALUES[udev]:-?}"
+            if [[ ! $SB_USB_ID_SBDAP =~ ^[0-9a-f]{4}:[0-9a-f]{4}$ ]]; then
+                printf '  OPEN:     USB ID of the SBDAP not known yet, %s has no line for it\n' "$SB_UDEV_RULES_NAME"
+            fi
+        fi
         printf '\nbuild-lpc-summary.txt:\n'
         if [[ -f $summary ]]; then
             cat -- "$summary"
@@ -1333,6 +1456,19 @@ step_7() {
         if [[ ${SB_OPT[with_host_tests]} == 1 ]]; then
             say "plan: (c) host tests in test/lib-test-cases"
         fi
+        if [[ ${SB_OPT[no_rp]} == 0 ]]; then
+            say "plan: (d) cmake --workflow --preset build-rp2350-pico2-all in examples/rp2350-smoke," \
+                "examples/rp2350-knx-bcu1 and out8-bcu1"
+            if [[ ${SB_OPT[with_host_tests]} == 1 ]]; then
+                say "plan: (e) RP2350 host tests in test/rp2350-host"
+            fi
+        fi
+        if [[ ${SB_OPT[no_debug]} == 0 ]]; then
+            say "plan: (f) openocd --version, target/rp2350.cfg and target/lpc11xx.cfg; (g) arm-none-eabi-gdb --version"
+            if [[ $SB_PROBE_CHECK == 1 ]]; then
+                say "plan: (h) probe check, openocd -c init -c targets -c shutdown"
+            fi
+        fi
         say "plan: write $SB_ENV_FILE and $SB_REPORT"
         return
     fi
@@ -1361,6 +1497,51 @@ step_7() {
     else
         SB_RESULT[7c]=FAIL
         ok=0
+    fi
+    if [[ ${SB_OPT[no_rp]} == 1 ]]; then
+        SB_RESULT[7d]="SKIP (--no-rp)"
+        SB_RESULT[7e]="SKIP (--no-rp)"
+    else
+        if check_rp_builds "$lib" "$cmake" "$arm" "$ninja"; then
+            SB_RESULT[7d]=PASS
+        else
+            SB_RESULT[7d]=FAIL
+            ok=0
+        fi
+        if [[ ${SB_OPT[with_host_tests]} == 0 ]]; then
+            SB_RESULT[7e]="SKIP (no --with-host-tests)"
+        elif check_rp_host_tests "$lib" "$cmake" "$ninja"; then
+            SB_RESULT[7e]=PASS
+        else
+            SB_RESULT[7e]=FAIL
+            ok=0
+        fi
+    fi
+    if [[ ${SB_OPT[no_debug]} == 1 ]]; then
+        SB_RESULT[7f]="SKIP (--no-debug)"
+        SB_RESULT[7g]="SKIP (--no-debug)"
+        SB_RESULT[7h]="SKIP (--no-debug)"
+    else
+        if check_openocd "${SB_STATE_VALUES[tool.openocd]:-}"; then
+            SB_RESULT[7f]=PASS
+        else
+            SB_RESULT[7f]=FAIL
+            ok=0
+        fi
+        # GDB only warns: the build does not need it
+        if check_gdb "$arm/bin/arm-none-eabi-gdb"; then
+            SB_RESULT[7g]=PASS
+        else
+            SB_RESULT[7g]="WARN (${SB_STATE_VALUES[gdb]})"
+        fi
+        if [[ $SB_PROBE_CHECK == 0 ]]; then
+            SB_RESULT[7h]="SKIP (no --probe-check)"
+        elif check_probe "${SB_STATE_VALUES[tool.openocd]:-}" "$lib"; then
+            SB_RESULT[7h]=PASS
+        else
+            SB_RESULT[7h]=FAIL
+            ok=0
+        fi
     fi
     write_env "$cmake" "$arm" "$ninja"
     if [[ $ok == 1 ]]; then
@@ -1394,10 +1575,18 @@ main() {
             say "continuing an earlier run, done steps:$SB_DONE"
         fi
     fi
+    if [[ $SB_PROBE_CHECK == 1 && ${SB_OPT[no_debug]} == 1 ]]; then
+        die 2 "--probe-check needs the debug tools, it does not work with --no-debug"
+    fi
     for step in "${SB_STEPS[@]}"; do
         SB_STEP=$step
         if step_done "$step"; then
             say "done in an earlier run"
+            # The probe check after a finished setup: only (h)
+            if [[ $step == 7 && $SB_PROBE_CHECK == 1 && $SB_DRY_RUN == 0 ]] &&
+               ! check_probe "${SB_STATE_VALUES[tool.openocd]:-}" "$(lib_dir)"; then
+                die 5 "probe check failed, see $SB_LOG"
+            fi
         else
             "step_$step"
             SB_RESULT[$step]=PASS
