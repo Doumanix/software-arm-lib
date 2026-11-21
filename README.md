@@ -51,6 +51,14 @@ options. Offline tests: `bash script/setup/test/test-setup.sh`. The submodule po
 `git submodule update` in the apps would set the library back to that older commit; switch the branch in
 `software-arm-lib` instead.
 
+For the RP2350 it clones the Pico SDK 2.2.0 to `tools/` (commit checked, no submodules) and builds picotool there,
+with USB if `libusb-1.0-0-dev` and `pkg-config` are installed. For debugging it extracts the pinned xPack OpenOCD
+(CMSIS-DAP probes, RP2350 and LPC11xx) to `tools/`, checks `arm-none-eabi-gdb` and writes the udev rule
+`60-selfbus-debug.rules`; copying it to `/etc/udev/rules.d/` and adding you to `plugdev`/`dialout` needs a yes. The
+build check then also builds the RP2350 examples and out8-bcu1 (`build-rp2350-pico2-all`), and `selfbus-env.sh`
+sets `PICO_SDK_PATH`, `PICOTOOL_DIR` and `openocd` in `PATH`. `--no-rp` and `--no-debug` leave these parts out.
+Without `--probe-check` no hardware is touched; with it OpenOCD only connects to a plugged in probe and reads.
+
 ## Unit tests of the sblib
 For unit testing of the sblib, the following projects must be imported into the workspace and opened:  
 - [lib-test-cases](test/lib-test-cases)  
