@@ -53,7 +53,8 @@ protected:
  *          Only the user EEPROM of BCU2 and the masks derived from it can take a backend.
  *          Implementations: @ref UserEepromFlash (reads directly from the flash, writes through a cache of one
  *          flash page, which further backends, e.g. a @ref UserMemoryExtension in the flash, may share) and
- *          @ref UserEepromSpi (in an external SPI EEPROM or FRAM, nothing in RAM).
+ *          @ref UserEepromSpi (in an external SPI EEPROM or FRAM, nothing in RAM) and @ref UserEepromStore (power fail
+ *          safe in the flash, one unit of the flash in RAM).
  */
 class UserEepromBackend
 {

@@ -32,7 +32,7 @@ and the user EEPROM backend `UserEepromFlash`; they are listed in `SBLIB_RP2350_
 | `PICO_BOARD` | `pico2` | Pico SDK board (flash size, clocks). Expected for `pico2_testboard`. |
 | `SBLIB_RP2350_PIO_BUS` | `ON` (default), `OFF` | KNX bus by PIO, see below. |
 | `SBLIB_RP2350_TIMER_STATS` | `OFF` (default) | Diagnostic counters of the timer emulation and of `Bus::pause()`. |
-| `SBLIB_RP2350_STORAGE_SIZE` | `32768` (default) | Size of the persistent storage at the end of the flash in bytes, multiple of 4096. The last 5 sectors are the region of the `EepromPageStore`, the rest (3 sectors in the default) is free for a `MemMapper`. Below 20480 bytes CMake warns and the store has no region. |
+| `SBLIB_RP2350_STORAGE_SIZE` | `32768` (default) | Size of the persistent storage at the end of the flash in bytes, multiple of 4096. The last 5 sectors are the region of the `EepromPageStore`, the rest (3 sectors in the default) is free for a `MemMapper`. Below 20480 bytes the configuration fails (the number of sectors comes from `EepromStoreRegion::Rp2350Units`); an existing build directory with a smaller value in its CMake cache has to be configured anew. |
 
 In C++ code the platform is detected by `sblib/platform_detect.h`, which defines exactly one of
 `SBLIB_PLATFORM_LPC11XX` and `SBLIB_PLATFORM_RP2350`. The board defines

@@ -447,6 +447,40 @@ TEST_CASE("EepromPageStore: write, read and commit", "[EEPROM][PageStore]")
         REQUIRE(store->readByte(700) == 0x22);
     }
 
+    SECTION("write and fill report a change, unchanged bytes start no commit")
+    {
+        const Content data = pattern(3, 300); // pages 0 and 1
+        bool changed = false;
+        REQUIRE(store->write(0, data.data(), 300, &changed));
+        REQUIRE(changed);
+        REQUIRE(store->flush());
+        const uint32_t sequence = store->sequence();
+        const unsigned int calls = writeCalls();
+
+        REQUIRE(store->write(256, data.data() + 256, 44, &changed)); // the page in RAM, same bytes
+        REQUIRE_FALSE(changed);
+        REQUIRE_FALSE(store->isDirty());
+        REQUIRE(store->write(0, data.data(), 300, &changed)); // also when it loads the other page
+        REQUIRE_FALSE(changed);
+        REQUIRE_FALSE(store->isDirty());
+        REQUIRE(store->fill(5, data[5], 1, &changed));
+        REQUIRE_FALSE(changed);
+        REQUIRE(store->flush());
+        REQUIRE(store->sequence() == sequence);
+        REQUIRE(writeCalls() == calls);
+
+        REQUIRE(store->fill(4, 0xA5, 3, &changed));
+        REQUIRE(changed);
+        REQUIRE(store->state() == EepromPageStore::State::Dirty);
+        uint8_t value = 0x5A;
+        REQUIRE(store->write(700, &value, 1, &changed)); // a new page, commits page 0 first
+        REQUIRE(changed);
+        REQUIRE(store->sequence() == sequence + 1);
+        changed = true;
+        REQUIRE_FALSE(store->write(1024, &value, 1, &changed)); // outside of the logical memory
+        REQUIRE_FALSE(changed);
+    }
+
     SECTION("one IAP write per loop()")
     {
         uint8_t value = 0x33;
@@ -522,6 +556,92 @@ TEST_CASE("EepromPageStore: write, read and commit", "[EEPROM][PageStore]")
         REQUIRE(store->readByte(0) == 20);
         REQUIRE(store->sequence() == 20);
     }
+    finish();
+}
+
+TEST_CASE("EepromPageStore: reload() starts again like begin()", "[EEPROM][PageStore]")
+{
+    const Config& config = Mask0701;
+    initFlash();
+    auto store = makeStore(config);
+    REQUIRE(store->begin(config.legacyCopySize, config.legacyOffset));
+    const Content saved = pattern(4, config.size);
+    REQUIRE(store->write(0, saved.data(), config.size));
+    REQUIRE(store->flush());
+    const uint32_t sequence = store->sequence();
+    const uint8_t directory = store->directoryUnit();
+
+    SECTION("a changed RAM page is discarded")
+    {
+        uint8_t value = static_cast<uint8_t>(saved[700] ^ 0xFF);
+        REQUIRE(store->write(700, &value, 1));
+        REQUIRE(store->isDirty());
+        const unsigned int calls = writeCalls();
+        REQUIRE(store->reload());
+        REQUIRE(writeCalls() == calls); // no flash step with a directory
+        REQUIRE_FALSE(store->isDirty());
+        REQUIRE(store->startKind() == EepromPageStore::StartKind::Directory);
+        REQUIRE(store->sequence() == sequence);
+        REQUIRE(store->directoryUnit() == directory);
+        REQUIRE(readAll(*store, config.size) == saved);
+    }
+
+    SECTION("a running commit is discarded, the next commit works")
+    {
+        for (unsigned int stepsBefore = 1; stepsBefore < 4; stepsBefore++)
+        {
+            INFO("steps before " << stepsBefore);
+            uint8_t value = static_cast<uint8_t>(stepsBefore);
+            REQUIRE(store->write(300, &value, 1));
+            REQUIRE(store->startCommit());
+            for (unsigned int i = 0; i < stepsBefore; i++)
+            {
+                store->loop();
+            }
+            REQUIRE(store->isBusy());
+            REQUIRE(store->reload());
+            REQUIRE_FALSE(store->isBusy());
+            REQUIRE(store->sequence() == sequence);
+            REQUIRE(readAll(*store, config.size) == saved);
+        }
+        Content changed = saved;
+        changed[300] = 0x42;
+        REQUIRE(store->write(300, &changed[300], 1));
+        REQUIRE(store->flush());
+        REQUIRE(store->sequence() == sequence + 1);
+        store = restart(config);
+        REQUIRE(readAll(*store, config.size) == changed);
+    }
+
+    SECTION("State::Fail is left, the flash content stays")
+    {
+        iap_fail_all = true;
+        uint8_t value = static_cast<uint8_t>(saved[5] ^ 0xFF);
+        REQUIRE(store->write(5, &value, 1));
+        REQUIRE_FALSE(store->flush());
+        REQUIRE(store->isFailed());
+        iap_fail_all = false;
+        REQUIRE(store->reload());
+        REQUIRE(store->state() == EepromPageStore::State::Idle);
+        REQUIRE(readAll(*store, config.size) == saved);
+        REQUIRE(store->write(5, &value, 1));
+        REQUIRE(store->flush());
+        REQUIRE(store->readByte(5) == value);
+    }
+
+    SECTION("same state as a new store after begin()")
+    {
+        REQUIRE(store->reload());
+        auto other = restart(config);
+        REQUIRE(store->startKind() == other->startKind());
+        REQUIRE(store->sequence() == other->sequence());
+        REQUIRE(store->directoryUnit() == other->directoryUnit());
+        for (uint8_t page = 0; page < store->logicalPages(); page++)
+        {
+            REQUIRE(store->unitOfPage(page) == other->unitOfPage(page));
+        }
+    }
+    iap_fail_all = false;
     finish();
 }
 

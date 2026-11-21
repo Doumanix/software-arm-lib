@@ -16,6 +16,7 @@
 
 #include <sblib/eib/userEepromFlash.h>
 #include <sblib/eib/userEepromSpi.h>
+#include <sblib/eib/userEepromStore.h>
 
 #include <sblib/bits.h>
 #include <sblib/mem_mapper.h>
@@ -132,6 +133,15 @@ public:
      */
     [[nodiscard]] static bool spiBackend();
 
+    /**
+     * @return true if the MASK0701 tests run with the user EEPROM in the power fail safe store
+     *         (@ref UserEepromStore): environment variable SBLIB_TEST_USER_EEPROM=store.
+     */
+    [[nodiscard]] static bool storeBackend();
+
+    /** Backend chosen by a test instead of the environment variable SBLIB_TEST_USER_EEPROM, nullptr for none. */
+    static const char* backendOverride;
+
     /** The emulated SPI chip, it keeps its memory over @ref restart and is erased (0xff) by the constructor. */
     static SpiEepromEmulator& spiChip();
 
@@ -139,14 +149,16 @@ public:
     /**
      * With @ref spiBackend the MemMapper range is an extension of the user memory in the chip, at @ref SPI_EXTENSION.
      * With @ref flashBackend it is one in the flash at @ref FLASH_EXTENSION, sharing the cache of the user EEPROM.
+     * With @ref storeBackend it is the same range in the flash with a cache of its own (the store has no extension).
      */
     UserMemoryExtension* extension = nullptr;
     static constexpr uint32_t SPI_EXTENSION = 0x1000;   //!< chip address of the header of the extension
     static constexpr uint32_t FLASH_EXTENSION = 0xE100; //!< flash offset of the extension, where the MemMapper keeps it
 
     /**
-     * Persistent byte of the user EEPROM at virtual address @p address: in the emulated flash, or in the emulated
-     * SPI chip if the tests run with @ref spiBackend (MASK0705 keeps the RAM mirror in the flash).
+     * Persistent byte of the user EEPROM at virtual address @p address: in the emulated flash, in the emulated
+     * SPI chip if the tests run with @ref spiBackend, or as a restart reads it from the store with @ref storeBackend
+     * (MASK0705 keeps the RAM mirror in the flash).
      */
     [[nodiscard]] static uint8_t flashByte(uint32_t address);
 

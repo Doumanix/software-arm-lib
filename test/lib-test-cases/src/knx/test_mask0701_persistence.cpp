@@ -128,9 +128,10 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
             return;
         }
         REQUIRE_FALSE(f.bcu->applicationRunning());
-        if (F::flashBackend())
+        if (F::flashBackend() || F::storeBackend())
         {
-            // Pages written back on a change of the page stay, only the cached page with the load states is lost
+            // Pages written back (committed) on a change of the page stay, only the page in RAM with the load states
+            // is lost
             REQUIRE(f.memoryRead(F::ADDR_TABLE, 1).data == Data {F::addressTableBytes()[0]});
         }
         else
@@ -206,6 +207,16 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
             REQUIRE(FLASH[F::FLASH_EXTENSION + 1] == 0x22);
             return;
         }
+        if (F::storeBackend())
+        {
+            // The extension in the flash has a cache of its own and goes first. The store commits the page in RAM with
+            // the load states afterwards: data unit and directory, both in the last sector.
+            REQUIRE(iap_program_log_count == 3);
+            REQUIRE(iap_program_log[0] == F::FLASH_EXTENSION);
+            REQUIRE(iap_program_log[1] >= USER_EEPROM_FLASH);
+            REQUIRE(iap_program_log[2] >= USER_EEPROM_FLASH);
+            return;
+        }
         // the mirror writes 3 chunks of 1024 bytes
         const unsigned int userEepromWrites = 3;
         REQUIRE(iap_program_log_count > userEepromWrites);
@@ -223,9 +234,9 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
         REQUIRE(f.mirrorByte(F::USER_EEPROM_LAST) == 0x5A);
         flush(f);
         uint8_t expected = 0x00;
-        if (F::spiBackend())
+        if (F::spiBackend() || F::storeBackend())
         {
-            expected = 0x5A; // the SPI chip has a header instead of a marker
+            expected = 0x5A; // the SPI chip has a header and the store a directory instead of a marker
         }
         REQUIRE(f.mirrorByte(F::USER_EEPROM_LAST) == expected);
         REQUIRE(F::flashByte(F::USER_EEPROM_LAST) == expected);
@@ -256,6 +267,12 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
             REQUIRE(iap_calls[I_ERASE] == erases); // erases only the page, not the sector
             REQUIRE(iap_calls[I_ERASE_PAGE] == pageErases + 1);
             REQUIRE(iap_calls[I_RAM2FLASH] == programs + 1);
+        }
+        else if (F::storeBackend())
+        {
+            REQUIRE(iap_calls[I_ERASE] == erases); // a commit erases and programs a data unit and the directory unit
+            REQUIRE(iap_calls[I_ERASE_PAGE] == pageErases + 2);
+            REQUIRE(iap_calls[I_RAM2FLASH] == programs + 2);
         }
         else
         {
@@ -312,9 +329,11 @@ TEST_CASE("MASK0701 writes the MemMapper before a load state changes", "[poc][lo
     flush(f);
     f.loadControlMem(OT_APPLICATION, LC_START_LOADING);
     f.memoryWrite(F::MAPPER_START, {0x11, 0x22});
-    if (F::flashBackend())
+    const bool extensionInFlash = F::flashBackend() || F::storeBackend();
+    if (extensionInFlash)
     {
-        // The extension in the flash instead of the MemMapper: its page waits in the cache shared with the user EEPROM
+        // The extension in the flash instead of the MemMapper: its page waits in the cache (with the flash backend
+        // shared with the user EEPROM)
         REQUIRE(FLASH[F::FLASH_EXTENSION] == 0xff);
     }
     else
@@ -324,7 +343,7 @@ TEST_CASE("MASK0701 writes the MemMapper before a load state changes", "[poc][lo
 
     iap_program_log_count = 0;
     f.loadControlMem(OT_APPLICATION, LC_LOAD_COMPLETED);
-    if (F::flashBackend())
+    if (extensionInFlash)
     {
         REQUIRE(FLASH[F::FLASH_EXTENSION] == 0x11);
         REQUIRE(FLASH[F::FLASH_EXTENSION + 1] == 0x22);

@@ -594,7 +594,9 @@ TEST_CASE("page store rp2350: retry paths of the commit by failing erase and pro
                 Content before;
                 Started started = prepare(*layout, history, before);
                 const uint32_t seqBefore = started.store->sequence();
-                const Content after = pattern(900 + bits, layout->size);
+                // pattern() repeats every 256 seeds: 600 + bits differs from the seeds of the history (400 + i), a
+                // write of unchanged bytes would start no commit
+                const Content after = pattern(600 + bits, layout->size);
                 REQUIRE(started.store->write(0, after.data(), layout->size));
                 runPlan(*started.store, plan);
 

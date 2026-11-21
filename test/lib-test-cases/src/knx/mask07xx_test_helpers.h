@@ -160,6 +160,31 @@ inline void flush(const Mask0701Fixture& f)
     REQUIRE(f.bcu->flushUserMemory(UsrCallbackType::flash));
 }
 
+/**
+ * Chooses the backend of the user EEPROM for the fixtures booted during the lifetime of the object, instead of the
+ * environment variable SBLIB_TEST_USER_EEPROM: "flash", "spi", "store", anything else for the RAM mirror.
+ */
+class BackendChoice
+{
+public:
+    explicit BackendChoice(const char* name)
+    {
+        Mask0701Fixture::backendOverride = name;
+    }
+    ~BackendChoice()
+    {
+        Mask0701Fixture::backendOverride = nullptr;
+    }
+    BackendChoice(const BackendChoice&) = delete;
+    BackendChoice& operator=(const BackendChoice&) = delete;
+
+    /** Chooses another backend, for the next boot (e.g. Mask0701Fixture::restart). */
+    void choose(const char* name)
+    {
+        Mask0701Fixture::backendOverride = name;
+    }
+};
+
 struct ResetResponse
 {
     uint8_t errorCode; //!< error code of the A_Restart response
