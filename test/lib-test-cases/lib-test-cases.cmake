@@ -79,6 +79,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_mask0701_tables.cpp
         src/knx/test_mask0701_properties.cpp
         src/knx/test_mask0701_persistence.cpp
+        src/knx/test_mask0701_power_cut.cpp
         src/knx/test_mask0701_store.cpp
         src/knx/test_mask0701_master_reset.cpp
         src/knx/test_mask0701_send.cpp
