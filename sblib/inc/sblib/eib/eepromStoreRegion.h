@@ -23,7 +23,8 @@
 struct EepromStoreRegion
 {
     /** N = 5: L + 1 + 2 units for MASK0701/SYSTEMB and BCU2 (L = 1) plus one spare, so the store survives one
-     *  bad unit and one transient error per phase. */
+     *  bad unit and one transient error per phase. The only source of this number: sblib/CMakeLists.txt reads it
+     *  from this line and stops the configuration if SBLIB_RP2350_STORAGE_SIZE has no room for the region. */
     static constexpr uint8_t Rp2350Units = 5;
 
     uint8_t* start;        //!< first byte of the region, aligned to @ref unitSize
