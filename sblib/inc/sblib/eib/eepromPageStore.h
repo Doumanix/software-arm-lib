@@ -124,12 +124,14 @@ public:
      * @brief Copy @p count bytes from @p src to the logical @p offset.
      * @details A write to the logical page in the RAM page changes it, also while a commit runs (the commit is
      *          repeated then). A write to another logical page first calls @ref flush() and then loads that page.
+     *          Bytes that equal the content of the RAM page change nothing: they start no commit.
+     * @param changed set to true if at least one byte changed, false otherwise; nullptr if not needed
      * @return false if the range is outside of the logical memory or a needed flush failed
      */
-    bool write(uint32_t offset, const uint8_t* src, uint32_t count);
+    bool write(uint32_t offset, const uint8_t* src, uint32_t count, bool* changed = nullptr);
 
     /** @brief Set @p count bytes at the logical @p offset to @p value, like @ref write(). */
-    bool fill(uint32_t offset, uint8_t value, uint32_t count);
+    bool fill(uint32_t offset, uint8_t value, uint32_t count, bool* changed = nullptr);
 
     /**
      * @brief Start the commit of a changed RAM page. Nothing happens if the RAM page is unchanged or a commit runs.
@@ -181,7 +183,7 @@ private:
     bool eraseUnit(uint8_t unit);
     bool programUnit(uint8_t unit, const uint8_t* source);
     bool programDirectory(uint8_t unit, uint32_t newSeq, uint8_t page, uint8_t pageUnit);
-    bool change(uint32_t offset, const uint8_t* src, uint8_t value, uint32_t count);
+    bool change(uint32_t offset, const uint8_t* src, uint8_t value, uint32_t count, bool* changed);
     bool loadPage(uint8_t page);
     bool migrate(uint32_t legacyCopySize);
     uint8_t migrationTarget(uint8_t tried, bool& ok);

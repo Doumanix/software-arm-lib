@@ -447,6 +447,40 @@ TEST_CASE("EepromPageStore: write, read and commit", "[EEPROM][PageStore]")
         REQUIRE(store->readByte(700) == 0x22);
     }
 
+    SECTION("write and fill report a change, unchanged bytes start no commit")
+    {
+        const Content data = pattern(3, 300); // pages 0 and 1
+        bool changed = false;
+        REQUIRE(store->write(0, data.data(), 300, &changed));
+        REQUIRE(changed);
+        REQUIRE(store->flush());
+        const uint32_t sequence = store->sequence();
+        const unsigned int calls = writeCalls();
+
+        REQUIRE(store->write(256, data.data() + 256, 44, &changed)); // the page in RAM, same bytes
+        REQUIRE_FALSE(changed);
+        REQUIRE_FALSE(store->isDirty());
+        REQUIRE(store->write(0, data.data(), 300, &changed)); // also when it loads the other page
+        REQUIRE_FALSE(changed);
+        REQUIRE_FALSE(store->isDirty());
+        REQUIRE(store->fill(5, data[5], 1, &changed));
+        REQUIRE_FALSE(changed);
+        REQUIRE(store->flush());
+        REQUIRE(store->sequence() == sequence);
+        REQUIRE(writeCalls() == calls);
+
+        REQUIRE(store->fill(4, 0xA5, 3, &changed));
+        REQUIRE(changed);
+        REQUIRE(store->state() == EepromPageStore::State::Dirty);
+        uint8_t value = 0x5A;
+        REQUIRE(store->write(700, &value, 1, &changed)); // a new page, commits page 0 first
+        REQUIRE(changed);
+        REQUIRE(store->sequence() == sequence + 1);
+        changed = true;
+        REQUIRE_FALSE(store->write(1024, &value, 1, &changed)); // outside of the logical memory
+        REQUIRE_FALSE(changed);
+    }
+
     SECTION("one IAP write per loop()")
     {
         uint8_t value = 0x33;

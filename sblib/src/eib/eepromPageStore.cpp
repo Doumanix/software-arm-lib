@@ -350,18 +350,23 @@ const uint8_t* EepromPageStore::bytePointer(const uint32_t offset) const
     return address + inPage;
 }
 
-bool EepromPageStore::write(const uint32_t offset, const uint8_t* src, const uint32_t count)
+bool EepromPageStore::write(const uint32_t offset, const uint8_t* src, const uint32_t count, bool* changed)
 {
-    return change(offset, src, 0, count);
+    return change(offset, src, 0, count, changed);
 }
 
-bool EepromPageStore::fill(const uint32_t offset, const uint8_t value, const uint32_t count)
+bool EepromPageStore::fill(const uint32_t offset, const uint8_t value, const uint32_t count, bool* changed)
 {
-    return change(offset, nullptr, value, count);
+    return change(offset, nullptr, value, count, changed);
 }
 
-bool EepromPageStore::change(const uint32_t offset, const uint8_t* src, const uint8_t value, const uint32_t count)
+bool EepromPageStore::change(const uint32_t offset, const uint8_t* src, const uint8_t value, const uint32_t count,
+                             bool* changed)
 {
+    if (changed != nullptr)
+    {
+        *changed = false;
+    }
     if (currentState == State::Fail || count > size || offset > size - count)
     {
         return false;
@@ -383,22 +388,40 @@ bool EepromPageStore::change(const uint32_t offset, const uint8_t* src, const ui
         {
             return false;
         }
+        // only a change of the RAM page needs a commit
+        uint8_t* target = buffer + inPage;
+        bool chunkChanged = false;
         if (src == nullptr)
         {
-            memset(buffer + inPage, value, chunk);
+            for (uint32_t i = 0; i < chunk; i++)
+            {
+                if (target[i] != value)
+                {
+                    target[i] = value;
+                    chunkChanged = true;
+                }
+            }
         }
-        else
+        else if (memcmp(target, src + done, chunk) != 0)
         {
-            memcpy(buffer + inPage, src + done, chunk);
+            memcpy(target, src + done, chunk);
+            chunkChanged = true;
         }
 
-        if (currentState == State::Idle)
+        if (chunkChanged)
         {
-            currentState = State::Dirty;
-        }
-        else if (isBusy())
-        {
-            redirty = true; // the running commit may have taken the old content, commit again
+            if (changed != nullptr)
+            {
+                *changed = true;
+            }
+            if (currentState == State::Idle)
+            {
+                currentState = State::Dirty;
+            }
+            else if (isBusy())
+            {
+                redirty = true; // the running commit may have taken the old content, commit again
+            }
         }
         pos += chunk;
         done += chunk;
