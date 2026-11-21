@@ -7,7 +7,7 @@
 #   the LPC111x boot ROM (UM10398, chapter "Code read protection"). The linker script does not reserve this word,
 #   so any code change can place such a value there. CRP3 disables SWD and ISP permanently.
 #
-# Usage: cmake -DIMAGE=<image.bin> [-DFLASH_START=<address>] -P check_crp_word.cmake
+# Usage: cmake -DIMAGE=<image.bin> [-DFLASH_START=<address>] -P check_lpc_image.cmake
 #   FLASH_START: flash address of the image, decimal or 0x<hex>, default 0x0. Behind the bootloader the word at
 #                0x2FC of the file is ordinary code, therefore the CRP check is skipped, the vector table check
 #                is not. Any other value (also empty) is an error.
