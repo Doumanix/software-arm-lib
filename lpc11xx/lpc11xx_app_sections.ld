@@ -3,15 +3,13 @@
  *
  * Included at the end of the script that defines MEMORY (MFlash64, RamLoc8), the symbols __base_* / __top_*
  * and __StackSize:
- * - CMake: common/lpc11xx/lpc11xx_app.ld.in (sb_lpc11xx_firmware() in lpc11xx_firmware.cmake)
- * - MCUXpresso: linkscripts/<project>_mcux_<layout>.ld with
- *     INCLUDE ../../../common/lpc11xx/lpc11xx_app_sections.ld
- *   (path relative to the build directory <project>/<configuration>, one ../ more per folder level of the project).
+ * - CMake: lpc11xx_app.ld.in (sb_lpc11xx_firmware() in lpc11xx_firmware.cmake)
+ * - MCUXpresso: linkscripts/<project>_mcux_<layout>.ld with, in an app with the library as software-arm-lib,
+ *     INCLUDE ../../../../software-arm-lib/lpc11xx/lpc11xx_app_sections.ld
+ *   (path relative to the build directory <project>/<configuration>, one ../ per folder level of the project).
  *
  * Start-up code: startup_lpc11xx.cpp (symbols __data_load__, __data_start__, __bss_start__ ...),
  * heap (up to __StackLimit) and abort(): libc_stubs.cpp (no NXP run-time library)
- *
- * Copyright (c) 2026 Doumanix <doumanix@gmx.de>
  *
  * Copyright 2008-2013 Code Red Technologies Ltd,
  * Copyright 2013-2026 NXP

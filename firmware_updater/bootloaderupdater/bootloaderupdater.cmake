@@ -1,6 +1,6 @@
 set(BLU_SRC
     src/app_main.cpp
     src/bootloader_bin.s
-    src/libc_stubs.cpp
-    src/startup_lpc11xx.cpp
+    ../../lpc11xx/libc_stubs.cpp
+    ../../lpc11xx/startup_lpc11xx.cpp
 )

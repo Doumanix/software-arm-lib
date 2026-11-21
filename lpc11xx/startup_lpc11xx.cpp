@@ -1,7 +1,6 @@
 /**
  * Start-up code for the LPC11xx (Cortex-M0): vector table, reset handler and default handlers
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  * Based on CMSIS startup_ARMCM0.c (CMSIS_5 5.9.0, Device/ARM/ARMCM0/Source), with the notices of the original:
  *
  * Copyright (c) 2009-2020 Arm Limited. All rights reserved.
@@ -30,7 +29,7 @@
 #include <cstdint>
 
 extern "C" {
-// Symbols of the linker script (linkscripts/example-serial-soft_uart_Debug_complete.ld)
+// Symbols of the linker script of the project
 extern uint32_t __StackTop;
 extern uint32_t __data_load__;
 extern uint32_t __data_start__;
