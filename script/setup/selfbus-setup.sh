@@ -1593,8 +1593,10 @@ main() {
             SB_RESULT[$step]=PASS
             mark_done "$step"
         fi
-        if [[ $SB_STOP_AFTER == "$step" ]]; then
-            say "stopped after step $step (--stop-after)"
+        # 4b stops inside step 4 after the Pico SDK; when step 4 does not get there (--no-rp, done earlier, dry run
+        # without pins) it stops here after step 4
+        if [[ $SB_STOP_AFTER == "$step" || ( $SB_STOP_AFTER == 4b && $step == 4 ) ]]; then
+            say "stopped after step $step (--stop-after $SB_STOP_AFTER)"
             exit 0
         fi
     done

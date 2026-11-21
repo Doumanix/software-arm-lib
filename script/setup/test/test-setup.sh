@@ -622,6 +622,34 @@ else
     fail "rc $RC"
 fi
 
+start "stop-after 4b with no-rp"
+eigen_args
+run --yes --no-rp --stop-after 4b "${EIGEN[@]}"
+if [[ $RC == 0 ]] && grep -qF "stopped after step 4 (--stop-after 4b)" "$OUT" && ! grep -q '^\[[567]\]' "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "stop-after 4b when step 4 is done"
+eigen_args
+run --yes --stop-after 4 "${EIGEN[@]}"
+run --yes --stop-after 4b
+if [[ $RC == 0 ]] && grep -qF "[4] done in an earlier run" "$OUT" && ! grep -q '^\[[567]\]' "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "stop-after 4b in a dry run without pins"
+eigen_args
+run --yes --dry-run --stop-after 4b "${EIGEN[@]}"
+if [[ $RC == 0 ]] && grep -qF "stopped after step 4 (--stop-after 4b)" "$OUT" && ! grep -q '^\[[567]\]' "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
 start "pico sdk wrong commit"
 eigen_args
 run --yes --stop-after 3 "${EIGEN[@]}"
