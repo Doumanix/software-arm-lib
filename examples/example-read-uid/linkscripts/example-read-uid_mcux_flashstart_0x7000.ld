@@ -3,9 +3,7 @@
  * behind the bootloader). Memory layout as before with linkscripts/memory.ldt: flash 0x7000 up to 0xF000,
  * RAM from 0x100000D4, the bootloader copies 0xD4 bytes to the start of the RAM.
  * Stack reserve as sb_lpc11xx_firmware() of the CMake build of the applications.
- * Sections: common/lpc11xx/lpc11xx_app_sections.ld
- *
- * Copyright (c) 2026 Doumanix <doumanix@gmx.de>
+ * Sections: lpc11xx/lpc11xx_app_sections.ld of the library
  *
  * Copyright 2008-2013 Code Red Technologies Ltd,
  * Copyright 2013-2026 NXP
@@ -33,4 +31,4 @@ MEMORY
 __StackSize = 0x800;
 
 /* Path relative to the build directory examples/example-read-uid/<configuration> */
-INCLUDE ../../common/lpc11xx/lpc11xx_app_sections.ld
+INCLUDE ../../../lpc11xx/lpc11xx_app_sections.ld

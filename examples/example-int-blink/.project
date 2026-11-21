@@ -30,7 +30,7 @@
 		<link>
 			<name>src/lpc11xx</name>
 			<type>2</type>
-			<locationURI>PARENT-1-PROJECT_LOC/common/lpc11xx</locationURI>
+			<locationURI>PARENT-2-PROJECT_LOC/lpc11xx</locationURI>
 		</link>
 	</linkedResources>
 </projectDescription>
