@@ -86,6 +86,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_bus_receive_no_pointer.cpp
         src/knx/test_user_eeprom_flash.cpp
         src/knx/test_user_eeprom_spi.cpp
+        src/knx/test_user_eeprom_store.cpp
         src/test_spi_eeprom.cpp
 )
 include(${CMAKE_CURRENT_LIST_DIR}/src/knx/mask0705_tests.cmake)

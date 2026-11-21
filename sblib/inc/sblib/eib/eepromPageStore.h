@@ -174,6 +174,9 @@ public:
     /** @brief Number of logical pages L. */
     [[nodiscard]] uint8_t logicalPages() const { return pageCount; }
 
+    /** @brief Logical page in the RAM page, @ref NoUnit if none is loaded. A write to another page flushes first. */
+    [[nodiscard]] uint8_t bufferedPage() const { return bufPage; }
+
     /**
      * @brief CRC-16 CCITT of the directory, start value 0x1D0F, polynomial 0x1021 (as PropertiesSYSTEMB::crc16).
      */
