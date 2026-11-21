@@ -9,15 +9,17 @@
 #   tools/pico-sdk-<version>/         Pico SDK at the pinned tag and commit, without submodules (not with --no-rp)
 #   tools/picotool-<version>/         picotool built from source (not with --no-rp)
 #   tools/ninja-<version>/            only if there is no ninja in PATH to build picotool
+#   tools/openocd-<version>/          xPack OpenOCD for CMSIS-DAP probes, RP2350 and LPC11xx (not with --no-debug)
 #   downloads/                        downloads, each checked with its SHA-256 before it is extracted
+#   60-selfbus-debug.rules            udev rule for the probes; copied to /etc/udev/rules.d/ only after asking
 #   selfbus-env.sh                    source it to get ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR and PATH
 #   setup-state.txt, setup.log, setup-report.txt
-# The Arm GNU Toolchain and Ninja are not pinned here: script/build-lpc.cmake of the library downloads them to
-# <lib>/.toolchain/. CMake, Pico SDK and picotool are pinned in script/tool-pins.txt of the library.
+# The Arm GNU Toolchain (with GDB) and Ninja are not pinned here: script/build-lpc.cmake of the library downloads them
+# to <lib>/.toolchain/. CMake, Pico SDK, picotool and OpenOCD are pinned in script/tool-pins.txt of the library.
 #
 # Steps: 0 checks, 1 profile, 2 system packages, 3 repositories, 4 tools (CMake, 4b Pico SDK, 4c picotool), 5 IDE (not
-# part of this version yet), 6 debug probe (not part of this version yet), 7 build check and report. An interrupted
-# run continues at the first open step.
+# part of this version yet), 6 debug tools (6a OpenOCD, 6b udev rule, 6c GDB), 7 build check and report. An
+# interrupted run continues at the first open step.
 #
 # Test hooks (only for script/setup/test/, not for normal use):
 #   SB_SETUP_OS_RELEASE=<file>             instead of /etc/os-release
@@ -31,6 +33,7 @@
 #   SB_SETUP_FAKE_NINJA_BASE_URL=<url>     the same for Ninja
 #   SB_SETUP_FAKE_PICO_SDK_GIT_URL=<url>   clone the Pico SDK from here (local path works), the commit is checked anyway
 #   SB_SETUP_FAKE_PICOTOOL_GIT_URL=<url>   the same for picotool
+#   SB_SETUP_FAKE_OPENOCD_BASE_URL=<url>   download OpenOCD from here (file:// works), the SHA-256 is checked anyway
 
 set -euo pipefail
 
@@ -68,6 +71,15 @@ SB_SUPPORTED_DISTROS=("ubuntu 24.04" "debian 12")
 SB_PACKAGES=(git curl ca-certificates xz-utils unzip tar coreutils)
 # Without these picotool is built without USB
 SB_PACKAGES_USB=(libusb-1.0-0-dev pkg-config)
+
+# USB IDs (vendor:product) of the udev rule in step 6
+SB_UDEV_RULES_NAME="60-selfbus-debug.rules"
+# Raspberry Pi Debug Probe, CMSIS-DAP (raspberrypi/debugprobe, src/usb_descriptors.c)
+SB_USB_ID_DEBUG_PROBE="2e8a:000c"
+# RP2350 in BOOTSEL mode, used by picotool (RP2350 datasheet, USB boot: PID 0x000f)
+SB_USB_ID_RP2350_BOOT="2e8a:000f"
+# SBDAP, CMSIS-DAP: not known yet. With the probe plugged in, lsusb shows it as "ID <vendor>:<product>".
+SB_USB_ID_SBDAP="unknown"
 SB_TOOLS=(git curl tar unzip xz sha256sum)
 SB_STEPS=(0 1 2 3 4 5 6 7)
 
@@ -88,7 +100,7 @@ SB_RESTART=0
 SB_ALLOW_SUDO=0
 SB_STOP_AFTER=""
 declare -A SB_OPT=([profile]="" [lib_url]="" [lib_branch]="" [apps_url]="" [apps_branch]="" [with_host_tests]="0"
-                   [force_distro]="0" [no_download]="0" [no_rp]="0")
+                   [force_distro]="0" [no_download]="0" [no_rp]="0" [no_debug]="0")
 declare -A SB_CLI=()
 declare -A SB_STATE_VALUES=()
 declare -A SB_RESULT=()
@@ -113,6 +125,7 @@ Sets up the Selfbus build environment for the LPC11xx and the RP2350 in the fold
   --with-host-tests      also build and run the host tests of the library (needs build-essential)
   --no-download          the build check downloads nothing (-DSB_NO_DOWNLOAD=ON for build-lpc.cmake)
   --no-rp                only the LPC11xx: no Pico SDK, no picotool, no RP2350 build check
+  --no-debug             no debug tools: no OpenOCD, no udev rule, no GDB check
   --dry-run              only show the plan, write nothing but setup.log
   --restart              start again at step 0 (keeps repositories and tools, the old state goes to setup-state.txt.old)
   --stop-after <step>    stop after this step, 0 to 7 or 4b (for tests)
@@ -533,6 +546,7 @@ parse_args() {
             --with-host-tests) SB_OPT[with_host_tests]=1; SB_CLI[with_host_tests]=1 ;;
             --no-download) SB_OPT[no_download]=1; SB_CLI[no_download]=1 ;;
             --no-rp) SB_OPT[no_rp]=1; SB_CLI[no_rp]=1 ;;
+            --no-debug) SB_OPT[no_debug]=1; SB_CLI[no_debug]=1 ;;
             --dry-run) SB_DRY_RUN=1 ;;
             --restart) SB_RESTART=1 ;;
             --help | -h)
@@ -814,9 +828,24 @@ download_checked() {
     mv -f -- "$SB_DOWNLOADS/$file.part" "$SB_DOWNLOADS/$file"
 }
 
-# Step 4: tools. Arm GNU and Ninja come with build-lpc.cmake in step 7, here only CMake
+# Extracts downloads/<file> (tar.gz) and moves its only top folder, which must contain <probe>, to <target>
+extract_tool() {
+    local file=$1 probe=$2 target=$3 tmp="$SB_TOOLS_DIR/.extract" top
+    rm -rf -- "$tmp"
+    mkdir -p -- "$tmp"
+    run_logged tar -xzf "$SB_DOWNLOADS/$file" -C "$tmp" || die 2 "extracting $file failed"
+    top=("$tmp"/*/"$probe")
+    if ((${#top[@]} != 1)) || [[ ! -x ${top[0]} ]]; then
+        die 2 "$file does not contain exactly one */$probe"
+    fi
+    rm -rf -- "$target"
+    mv -- "${top[0]%/"$probe"}" "$target"
+    rm -rf -- "$tmp"
+}
+
+# Step 4: tools. Arm GNU and Ninja come with build-lpc.cmake in step 7, here CMake, the Pico SDK and picotool
 step_4() {
-    local lib pins version url file target tmp top gcc
+    local lib pins version url file target gcc
     lib=$(lib_dir)
     pins="$lib/script/tool-pins.txt"
     version=$(system_cmake_version)
@@ -841,18 +870,9 @@ step_4() {
         elif [[ -x $target/bin/cmake ]]; then
             say "CMake ${SB_PIN[CMAKE_VERSION]} already in $target"
         else
-            download_checked "$url" "$file" "${SB_PIN[CMAKE_LINUX_X86_64_SHA256]}" "${SB_SETUP_FAKE_CMAKE_BASE_URL:+file}"
-            tmp="$SB_TOOLS_DIR/.extract"
-            rm -rf -- "$tmp"
-            mkdir -p -- "$tmp"
-            run_logged tar -xzf "$SB_DOWNLOADS/$file" -C "$tmp" || die 2 "extracting $file failed"
-            top=("$tmp"/*/bin/cmake)
-            if ((${#top[@]} != 1)) || [[ ! -x ${top[0]} ]]; then
-                die 2 "$file does not contain exactly one */bin/cmake"
-            fi
-            rm -rf -- "$target"
-            mv -- "${top[0]%/bin/cmake}" "$target"
-            rm -rf -- "$tmp"
+            download_checked "$url" "$file" "${SB_PIN[CMAKE_LINUX_X86_64_SHA256]}" \
+                             "${SB_SETUP_FAKE_CMAKE_BASE_URL:+file}"
+            extract_tool "$file" bin/cmake "$target"
             say "CMake ${SB_PIN[CMAKE_VERSION]} extracted to $target"
         fi
         SB_STATE_VALUES[tool.cmake]="$target/bin/cmake"
@@ -1027,8 +1047,154 @@ step_5() {
     say "IDE setup is not part of this version yet; use selfbus-env.sh with CMake and an editor of your choice"
 }
 
+# Step 6a: the pinned xPack OpenOCD in tools/openocd-<version>/
+setup_openocd() {
+    local pins=$1 target file url
+    check_download_pins "$pins" OPENOCD
+    target="$SB_TOOLS_DIR/openocd-${SB_PIN[OPENOCD_VERSION]}"
+    file=${SB_PIN[OPENOCD_LINUX_X86_64_FILE]}
+    url="${SB_SETUP_FAKE_OPENOCD_BASE_URL:-${SB_PIN[OPENOCD_BASE_URL]}}/$file"
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: download $url (SHA-256 ${SB_PIN[OPENOCD_LINUX_X86_64_SHA256]}) and extract it to $target"
+        return
+    elif [[ -x $target/bin/openocd ]]; then
+        say "OpenOCD ${SB_PIN[OPENOCD_VERSION]} already in $target"
+    else
+        download_checked "$url" "$file" "${SB_PIN[OPENOCD_LINUX_X86_64_SHA256]}" \
+                         "${SB_SETUP_FAKE_OPENOCD_BASE_URL:+file}"
+        extract_tool "$file" bin/openocd "$target"
+        say "OpenOCD ${SB_PIN[OPENOCD_VERSION]} extracted to $target"
+    fi
+    SB_STATE_VALUES[tool.openocd]=$target
+    SB_STATE_VALUES[hash.openocd]=${SB_PIN[OPENOCD_LINUX_X86_64_SHA256]}
+}
+
+# One line of the udev rule for <vendor:product>, or a comment if the ID is not known
+udev_rule() {
+    local text=$1 id=$2
+    if [[ $id =~ ^([0-9a-f]{4}):([0-9a-f]{4})$ ]]; then
+        printf '# %s\nATTRS{idVendor}=="%s", ATTRS{idProduct}=="%s", MODE="660", GROUP="plugdev", TAG+="uaccess"\n' \
+            "$text" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+    else
+        printf '# %s: USB ID not known yet; add a line like the ones above (lsusb shows "ID <vendor>:<product>")\n' \
+            "$text"
+    fi
+}
+
+# Step 6b: the udev rule for the probes in the folder. It goes to /etc/udev/rules.d/ and the user to the groups
+# plugdev and dialout (UART of the probe) only after a yes (--yes needs --allow-sudo); otherwise the commands are shown.
+setup_udev() {
+    local rules="$SB_ROOT/$SB_UDEV_RULES_NAME" installed="/etc/udev/rules.d/$SB_UDEV_RULES_NAME"
+    local user group groups="" line
+    local -a commands
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: write $rules, offer to copy it to /etc/udev/rules.d/ and to add the user to plugdev and dialout"
+        return
+    fi
+    {
+        printf '# udev rule for the debug probes of the Selfbus setup, written by selfbus-setup.sh\n'
+        udev_rule "Raspberry Pi Debug Probe (CMSIS-DAP)" "$SB_USB_ID_DEBUG_PROBE"
+        udev_rule "RP2350 in BOOTSEL mode (picotool)" "$SB_USB_ID_RP2350_BOOT"
+        udev_rule "SBDAP (CMSIS-DAP)" "$SB_USB_ID_SBDAP"
+    } > "$rules"
+    say "wrote $rules"
+    if [[ ! $SB_USB_ID_SBDAP =~ ^[0-9a-f]{4}:[0-9a-f]{4}$ ]]; then
+        warn "the USB ID of the SBDAP is not known yet, the rule has no line for it (open)"
+    fi
+    user=$(id -un)
+    for group in plugdev dialout; do
+        if [[ " $(id -nG "$user") " != *" $group "* ]]; then
+            groups+="${groups:+,}$group"
+        fi
+    done
+    commands=("sudo install -m 0644 $(printf '%q' "$rules") $installed" "sudo udevadm control --reload-rules")
+    if [[ -n $groups ]]; then
+        commands+=("sudo usermod -aG $groups $user")
+    fi
+    if [[ -f $installed && -z $groups ]] && cmp -s -- "$rules" "$installed"; then
+        say "udev rule already installed, $user is in plugdev and dialout"
+        SB_STATE_VALUES[udev]="installed"
+        return
+    fi
+    if command -v sudo > /dev/null 2>&1 && command -v udevadm > /dev/null 2>&1; then
+        if { [[ $SB_YES == 1 && $SB_ALLOW_SUDO == 1 ]]; } ||
+           { [[ $SB_YES == 0 ]] && confirm "Install the udev rule and add $user to plugdev and dialout with sudo?" y; }
+        then
+            if run_logged sudo install -m 0644 -- "$rules" "$installed" &&
+               run_logged sudo udevadm control --reload-rules &&
+               { [[ -z $groups ]] || run_logged sudo usermod -aG "$groups" "$user"; }; then
+                SB_STATE_VALUES[udev]="installed"
+                say "udev rule installed; plug the probe in again (and log in again if groups were added)"
+                return
+            fi
+            warn "installing the udev rule failed, see setup.log"
+        fi
+    fi
+    SB_STATE_VALUES[udev]="not installed, to install: $(printf '%s; ' "${commands[@]}")"
+    say "udev rule not installed; to install it later:"
+    for line in "${commands[@]}"; do
+        say "  $line"
+    done
+}
+
+# Step 6c and 7: <gdb> --version. If GDB does not start, the missing libraries (ldd) and a package proposal are shown;
+# never fatal.
+check_gdb() {
+    local gdb=$1 out lib packages=()
+    if [[ ! -x $gdb ]]; then
+        SB_STATE_VALUES[gdb]="not found ($gdb)"
+        warn "GDB not found: $gdb"
+        return 1
+    fi
+    if out=$("$gdb" --version 2>&1); then
+        SB_STATE_VALUES[gdb]=${out%%$'\n'*}
+        say "GDB: ${SB_STATE_VALUES[gdb]}"
+        return 0
+    fi
+    warn "$gdb --version failed: ${out%%$'\n'*}"
+    while read -r lib _; do
+        say "  ldd: $lib => not found"
+        case $lib in
+            libncurses.so.5 | libtinfo.so.5) packages+=(libncurses5 libtinfo5) ;;
+            libncursesw.so.6 | libtinfo.so.6) packages+=(libncursesw6 libtinfo6) ;;
+            libpython3*) packages+=("${lib%%.so*}") ;;
+            *) packages+=("<apt-file search $lib>") ;;
+        esac
+    done < <(ldd "$gdb" 2>/dev/null | grep 'not found' || true)
+    SB_STATE_VALUES[gdb]="does not start (${out%%$'\n'*}), packages: ${packages[*]:-unknown}"
+    say "GDB needs: sudo apt-get install -y ${packages[*]:-<see ldd above>}"
+    return 1
+}
+
+# Path of arm-none-eabi-gdb in the Arm GNU Toolchain that build-lpc.cmake downloads
+gdb_path() {
+    printf '%s/.toolchain/arm-gnu-toolchain-%s/bin/arm-none-eabi-gdb\n' "$(lib_dir)" \
+        "${SB_PIN[ARM_GNU_VERSION]:-unknown}"
+}
+
+# Step 6: debug tools for CMSIS-DAP probes (RP2350 and LPC11xx): OpenOCD, udev rule, GDB
 step_6() {
-    say "debug probe setup is not part of this version yet"
+    local pins gdb
+    if [[ ${SB_OPT[no_debug]} == 1 ]]; then
+        say "debug tools: skipped (--no-debug)"
+        return
+    fi
+    pins="$(lib_dir)/script/tool-pins.txt"
+    if [[ -f $pins ]]; then
+        read_pins "$pins"
+        setup_openocd "$pins"
+    elif [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: download the OpenOCD pinned in script/tool-pins.txt of the library to tools/"
+    else
+        die 2 "the library has no script/tool-pins.txt with the OpenOCD pins (--no-debug skips them)"
+    fi
+    setup_udev
+    gdb=$(gdb_path)
+    if [[ -x $gdb ]]; then
+        check_gdb "$gdb" || true
+    else
+        say "GDB comes with the Arm GNU Toolchain of the build check, step 7 checks it"
+    fi
 }
 
 # Step 7 (a): build-lpc.cmake in the library. A foreign arm-none-eabi-gcc or ninja is not taken: either the copies in
