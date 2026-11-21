@@ -105,6 +105,14 @@ public:
     bool begin(uint32_t legacyCopySize, uint32_t legacyOffset = 0);
 
     /**
+     * @brief Start again with the parameters of the last @ref begin(): the RAM page and a running commit are
+     *        discarded, the store reads what the flash holds, as after a restart.
+     * @return like @ref begin(); also leaves @ref State::Fail if the flash region is usable
+     * @note Without a directory the legacy format is taken over again, which programs the flash (see @ref begin()).
+     */
+    bool reload();
+
+    /**
      * @brief Copy @p count bytes from the logical @p offset to @p dst.
      * @return false if the range is outside of the logical memory, @p dst is unchanged then
      */
