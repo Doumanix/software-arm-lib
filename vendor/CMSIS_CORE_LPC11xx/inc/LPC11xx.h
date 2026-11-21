@@ -1,10 +1,11 @@
 /**
- * Device header of the LPC111x (LPC1100XL series, e.g. LPC1115/303) for CMSIS: interrupt numbers, Cortex-M0
- * configuration, base addresses and pointers to the peripheral register blocks
+ * Device header of the LPC111x (LPC1100XL series, e.g. LPC1115/303) for CMSIS: Cortex-M0 configuration, base
+ * addresses and pointers to the peripheral register blocks
  *
  * Written from the NXP user manual UM10398 (Rev. 12.4, 22 December 2016). Base addresses: memory map of the
  * LPC1100XL series (chapter 2, Fig 7) and the headings of the register overview tables named in
- * lpc11xx_registers.h, which holds the register layout. Names are the CMSIS names the callers use.
+ * lpc11xx_registers.h, which holds the register layout; lpc11xx_irqn.h holds the interrupt numbers.
+ * Names are the CMSIS names the callers use.
  * C_CAN (LPC11Cxx only) is not included.
  *
  * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
@@ -24,8 +25,8 @@
 extern "C" {
 #endif
 
-// First pass: IRQn_Type, needed by core_cm0.h
-#include "lpc11xx_registers.h"
+// IRQn_Type, needed by core_cm0.h
+#include "lpc11xx_irqn.h"
 
 // Cortex-M0 configuration for core_cm0.h
 #define __MPU_PRESENT 0          //!< no memory protection unit
@@ -35,7 +36,7 @@ extern "C" {
 #include "core_cm0.h"
 #include "system_LPC11xx.h"
 
-// Second pass: register structures, with __I, __O and __IO of core_cm0.h
+// Register structures, with __I, __O and __IO of core_cm0.h
 #include "lpc11xx_registers.h"
 
 // Memory regions (Fig 7)
