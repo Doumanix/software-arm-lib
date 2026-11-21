@@ -151,6 +151,12 @@ if(SBLIB_ARCHITECTURE STREQUAL "x86")
         WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X86}>
     )
     set_tests_properties(${TARGET_X86}_spi_junit PROPERTIES ENVIRONMENT SBLIB_TEST_USER_EEPROM=spi)
+    # ... and in the power fail safe store in the flash (UserEepromStore)
+    add_test(NAME ${TARGET_X86}_store_junit
+        COMMAND ${TARGET_X86} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X86}>/${TARGET_X86}_store_result.xml
+        WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X86}>
+    )
+    set_tests_properties(${TARGET_X86}_store_junit PROPERTIES ENVIRONMENT SBLIB_TEST_USER_EEPROM=store)
 
 # Check if building for 64bit architecture
 elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
@@ -223,6 +229,12 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
             WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X64}>
         )
         set_tests_properties(${TARGET_X64}_spi_junit PROPERTIES ENVIRONMENT SBLIB_TEST_USER_EEPROM=spi)
+        # ... and in the power fail safe store in the flash (UserEepromStore)
+        add_test(NAME ${TARGET_X64}_store_junit
+            COMMAND ${TARGET_X64} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X64}>/${TARGET_X64}_store_result.xml
+            WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X64}>
+        )
+        set_tests_properties(${TARGET_X64}_store_junit PROPERTIES ENVIRONMENT SBLIB_TEST_USER_EEPROM=store)
     endif()
 else()
     message(FATAL_ERROR "Unknown architecture ${SBLIB_ARCHITECTURE}. (project ${PROJECT_NAME})")

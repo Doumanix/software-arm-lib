@@ -1,0 +1,113 @@
+/*
+ * MASK0701 with the user EEPROM in the power fail safe store (UserEepromStore): change of the backend on an existing
+ * device, from the RAM mirror and from UserEepromFlash
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 3 as
+ * published by the Free Software Foundation.
+ */
+
+#include "mask0701_fixture.h"
+#include "mask07xx_test_helpers.h"
+
+#include <sblib/eib/userEepromStore.h>
+
+using F = Mask0701Fixture;
+using Data = std::vector<uint8_t>;
+using namespace mask07xx;
+
+namespace
+{
+    const EepromPageStore& pageStore(const F& f)
+    {
+        REQUIRE(F::storeBackend());
+        return static_cast<const UserEepromStore*>(f.bcu->userEeprom->backend())->pageStore();
+    }
+
+    Data userEepromBytes(const F& f)
+    {
+        Data bytes(UserEepromMASK0701::SIZE);
+        REQUIRE(f.bcu->userEeprom->readBlock(F::USER_EEPROM_FIRST, bytes.data(), UserEepromMASK0701::SIZE));
+        return bytes;
+    }
+
+    /** A download with parameters, written to the flash with the backend chosen now. */
+    void downloadAndFlush(F& f)
+    {
+        f.downloadTables();
+        f.memoryWrite(F::MAPPER_START, {0x11, 0x22});
+        flush(f);
+        REQUIRE(f.bcu->applicationRunning());
+    }
+
+    /** The device runs with the download of @ref downloadAndFlush and the bytes @p before. */
+    void checkDownload(F& f, const Data& before)
+    {
+        REQUIRE(f.bcu->applicationRunning());
+        REQUIRE(f.bcu->addrTables->indexOfAddr(F::GROUP_ADDRESS_2) == 2);
+        REQUIRE(f.memoryRead(F::MAPPER_START, 2).data == Data{0x11, 0x22});
+        REQUIRE(userEepromBytes(f) == before);
+    }
+
+    /** A change after the start of the store survives a restart, from the directory of the store. */
+    void checkFurtherChange(F& f)
+    {
+        f.memoryWrite(F::USER_EEPROM_FIRST + 0x20, {0xA5});
+        flush(f);
+        const uint32_t sequence = pageStore(f).sequence();
+        f.restart();
+        REQUIRE(pageStore(f).startKind() == EepromPageStore::StartKind::Directory);
+        REQUIRE(pageStore(f).sequence() == sequence);
+        REQUIRE(f.mirrorByte(F::USER_EEPROM_FIRST + 0x20) == 0xA5);
+        REQUIRE(f.bcu->applicationRunning());
+    }
+} // namespace
+
+TEST_CASE("MASK0701 store: the first start takes the RAM mirror over", "[poc][loadstate][storeBackend]")
+{
+    BackendChoice backend("mirror");
+    F f;
+    downloadAndFlush(f);
+    f.restart();
+    const Data before = userEepromBytes(f);
+
+    backend.choose("store");
+    f.restart();
+    REQUIRE(pageStore(f).startKind() == EepromPageStore::StartKind::Migrated);
+    REQUIRE(pageStore(f).logicalPages() == 12); // L = 3072 / 256, one unit per page, 16 units in the sector
+    REQUIRE(pageStore(f).sequence() == 1);
+    checkDownload(f, before);
+    checkFurtherChange(f);
+}
+
+TEST_CASE("MASK0701 store: the first start takes the user EEPROM of UserEepromFlash over",
+          "[poc][loadstate][storeBackend]")
+{
+    // UserEepromFlash keeps the user EEPROM of MASK0701 in the layout of the RAM mirror (one copy of a whole sector,
+    // valid marker in the last byte), so the store takes it over like the mirror
+    BackendChoice backend("flash");
+    F f;
+    downloadAndFlush(f);
+    f.restart();
+    const Data before = userEepromBytes(f);
+
+    backend.choose("store");
+    f.restart();
+    REQUIRE(pageStore(f).startKind() == EepromPageStore::StartKind::Migrated);
+    REQUIRE(pageStore(f).logicalPages() == 12);
+    checkDownload(f, before);
+    checkFurtherChange(f);
+}
+
+TEST_CASE("MASK0701 store: an empty flash starts empty", "[poc][loadstate][storeBackend]")
+{
+    BackendChoice backend("store");
+    F f;
+    REQUIRE(pageStore(f).startKind() == EepromPageStore::StartKind::Empty);
+    REQUIRE_FALSE(f.bcu->applicationRunning());
+    downloadAndFlush(f);
+    f.restart();
+    REQUIRE(pageStore(f).startKind() == EepromPageStore::StartKind::Directory);
+    REQUIRE(f.bcu->applicationRunning());
+    REQUIRE(f.memoryRead(F::MAPPER_START, 2).data == Data{0x11, 0x22});
+}
