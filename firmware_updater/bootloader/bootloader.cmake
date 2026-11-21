@@ -16,8 +16,8 @@ set(BOOTLOADER_SRC
     src/decompressor.cpp
     src/flash.cpp
     src/intelhex.cpp
-    src/libc_stubs.cpp
-    src/startup_lpc11xx.cpp
+    ../../lpc11xx/libc_stubs.cpp
+    ../../lpc11xx/startup_lpc11xx.cpp
     src/upd_protocol.cpp
     src/update.cpp
 )
