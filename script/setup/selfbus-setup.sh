@@ -930,7 +930,7 @@ clone_pinned() {
 
 # Step 4b: Pico SDK at the pinned tag, without submodules, commit checked against the pin
 setup_pico_sdk() {
-    local pins=$1 dir url tag commit actual
+    local pins=$1 dir part url tag commit actual
     check_git_pins "$pins" PICO_SDK
     tag=${SB_PIN[PICO_SDK_VERSION]}
     commit=${SB_PIN[PICO_SDK_COMMIT]}
@@ -948,9 +948,14 @@ setup_pico_sdk() {
         say "plan: git clone --depth 1 --branch $tag $url $dir (without submodules), check commit $commit"
         return
     else
+        # Clone to <dir>.part and rename it only after the commit check, so that an interrupted clone (Ctrl+C,
+        # network) is not taken for the SDK; the next run removes the old .part
+        part="$SB_TOOLS_DIR/.pico-sdk-$tag.part"
         mkdir -p -- "$SB_TOOLS_DIR"
+        rm -rf -- "$part"
         say "Pico SDK: cloning $url ($tag) without submodules"
-        clone_pinned "Pico SDK" "$url" "$tag" "$commit" "$dir" "${SB_SETUP_FAKE_PICO_SDK_GIT_URL:+file}"
+        clone_pinned "Pico SDK" "$url" "$tag" "$commit" "$part" "${SB_SETUP_FAKE_PICO_SDK_GIT_URL:+file}"
+        mv -- "$part" "$dir"
         say "Pico SDK $tag in $dir, commit $commit checked"
     fi
     SB_STATE_VALUES[tool.pico_sdk]=$dir

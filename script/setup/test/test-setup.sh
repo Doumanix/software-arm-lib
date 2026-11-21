@@ -656,8 +656,21 @@ run --yes --stop-after 3 "${EIGEN[@]}"
 lib="$DIR/repos/software-arm-incubation/software-arm-lib"
 sed -i "s/^PICO_SDK_COMMIT=.*/PICO_SDK_COMMIT=$(printf '0%.0s' {1..40})/" "$lib/script/tool-pins.txt"
 run --yes --stop-after 4b
-if [[ $RC == 2 && ! -e $DIR/tools/pico-sdk-2.2.0 ]] && grep -qF "expected 0000000000" "$OUT" &&
-   grep -qF "Nothing kept" "$OUT"; then
+if [[ $RC == 2 && ! -e $DIR/tools/pico-sdk-2.2.0 && ! -e $DIR/tools/.pico-sdk-2.2.0.part ]] &&
+   grep -qF "expected 0000000000" "$OUT" && grep -qF "Nothing kept" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "pico sdk after an interrupted clone"
+eigen_args
+run --yes --stop-after 3 "${EIGEN[@]}"
+mkdir -p -- "$DIR/tools/.pico-sdk-2.2.0.part"
+"${GIT[@]}" -C "$DIR/tools/.pico-sdk-2.2.0.part" init -q
+run --yes --stop-after 4b
+if [[ $RC == 0 && "$(git -C "$DIR/tools/pico-sdk-2.2.0" rev-parse HEAD)" == "$pin" ]] &&
+   [[ ! -e $DIR/tools/.pico-sdk-2.2.0.part ]]; then
     pass
 else
     fail "rc $RC"
