@@ -675,6 +675,11 @@ step_1() {
     if [[ $name == selfbus || $name == darthyson ]]; then
         warn "the profile $name may not contain script/build-lpc.cmake yet; step 7 then reports it as FAIL"
     fi
+    # The pins of the Pico SDK, picotool and OpenOCD are not yet in the libraries of these profiles
+    if [[ $name != eigen && ( ${SB_OPT[no_rp]} == 0 || ${SB_OPT[no_debug]} == 0 ) ]]; then
+        warn "the library of the profile $name may not have the Pico SDK, picotool and OpenOCD pins in" \
+             "script/tool-pins.txt yet; step 4 or 6 then stops. --no-rp and --no-debug set up the LPC11xx part only"
+    fi
     say "profile $name, layout ${SB_PROFILE_LAYOUT[$name]}"
     say "  lib:  ${SB_OPT[lib_url]} (${SB_OPT[lib_branch]})"
     say "  apps: ${SB_OPT[apps_url]} (${SB_OPT[apps_branch]})"

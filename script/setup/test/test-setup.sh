@@ -583,6 +583,23 @@ else
 fi
 
 # RP2350: options, Pico SDK and picotool
+start "profile without rp pins names no-rp"
+run --yes --dry-run --profile darthyson
+if [[ $RC == 0 ]] && grep -qF "may not have the Pico SDK, picotool and OpenOCD pins" "$OUT" &&
+   grep -qF -- "--no-rp and --no-debug set up the LPC11xx part only" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "no pins warning with no-rp and no-debug"
+run --yes --dry-run --profile forks --no-rp --no-debug
+if [[ $RC == 0 ]] && ! grep -qF "may not have the Pico SDK" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
 start "dry run plans rp and debug"
 run --yes --dry-run
 if [[ $RC == 0 ]] && grep -qF "plan: clone the Pico SDK and build picotool" "$OUT" &&
