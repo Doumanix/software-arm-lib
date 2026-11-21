@@ -478,7 +478,9 @@ bool TLayer4::processConControlAcknowledgmentPDU(const uint16_t senderAddr, cons
                 serial.print(LOG_SEP);
                 dumpTelegramBytes(false, telegram, telLength);
             );
-            actionA06DisconnectAndClose();
+            // AN210 v02, 3.1: E09 in OPEN_WAIT does nothing, the connection stays open (was A06).
+            // Same change as selfbus/software-arm-lib#120.
+            actionA00Nothing();
             return (false);
         }
 
