@@ -17,6 +17,7 @@
 #include <sblib/timer.h>
 #include <system_time_simulator.h>
 
+#include <algorithm>
 #include <cstring>
 
 using F = Mask0701Fixture;
@@ -263,10 +264,19 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
     SECTION("loop() flushes only without a transport layer connection")
     {
         flush(f);
+        // Later than the connection timeout after the start, like after other test cases: their order must not matter.
+        // millis() and the clock of the emulated SPI chip together, forwards only (the chip sets millis() to its own).
+        const uint64_t chipMillis = F::spiChip().timeNs / 1'000'000;
+        const uint64_t later = std::max<uint64_t>(millis(), chipMillis) + TL4_CONNECTION_TIMEOUT_MS;
+        F::spiChip().timeNs = later * 1'000'000;
+        setMillis(static_cast<unsigned int>(later));
         const int programs = iap_calls[I_RAM2FLASH];
         f.memoryWrite(F::USER_EEPROM_FIRST + 0x20, {0x01});
         setMillis(millis() + 51); // behind the write delay of 50ms
 
+        // a connection opened just now; with connectedTime 0 loop() would close it after its timeout and queue a
+        // T_DISCONNECT, which no host test sends: sendingFrame() stays true and the next loop() doesn't flush
+        f.bcu->connectedTime = millis();
         f.bcu->state = TLayer4::OPEN_IDLE;
         f.bcu->loop();
         REQUIRE(iap_calls[I_RAM2FLASH] == programs);
