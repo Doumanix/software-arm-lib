@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
-# Guided setup of the Selfbus LPC11xx build environment on Linux (x86_64, Ubuntu 24.04 and Debian 12).
+# Guided setup of the Selfbus build environment for the LPC11xx and the RP2350 on Linux (x86_64, Ubuntu 24.04 and
+# Debian 12).
 #
 # Put this file into an empty folder and start it there: bash selfbus-setup.sh [options]
 # Everything is written below that folder (only the optional "sudo apt-get install" asks first):
 #   repos/software-arm-incubation/    apps, submodule software-arm-lib = the library on the branch of the profile
 #   tools/cmake-<version>/            only if the system CMake is older than 3.28
+#   tools/pico-sdk-<version>/         Pico SDK at the pinned tag and commit, without submodules (not with --no-rp)
+#   tools/picotool-<version>/         picotool built from source (not with --no-rp)
+#   tools/ninja-<version>/            only if there is no ninja in PATH to build picotool
 #   downloads/                        downloads, each checked with its SHA-256 before it is extracted
-#   selfbus-env.sh                    source it to get ARM_TOOLCHAIN_PATH and PATH (cmake, ninja)
+#   selfbus-env.sh                    source it to get ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR and PATH
 #   setup-state.txt, setup.log, setup-report.txt
 # The Arm GNU Toolchain and Ninja are not pinned here: script/build-lpc.cmake of the library downloads them to
-# <lib>/.toolchain/. The CMake download is pinned in script/tool-pins.txt of the library.
+# <lib>/.toolchain/. CMake, Pico SDK and picotool are pinned in script/tool-pins.txt of the library.
 #
-# Steps: 0 checks, 1 profile, 2 system packages, 3 repositories, 4 tools, 5 IDE (not part of this version yet),
-# 6 debug probe (not part of this version yet), 7 build check and report. An interrupted run continues at the first
-# open step.
+# Steps: 0 checks, 1 profile, 2 system packages, 3 repositories, 4 tools (CMake, 4b Pico SDK, 4c picotool), 5 IDE (not
+# part of this version yet), 6 debug probe (not part of this version yet), 7 build check and report. An interrupted
+# run continues at the first open step.
 #
 # Test hooks (only for script/setup/test/, not for normal use):
 #   SB_SETUP_OS_RELEASE=<file>             instead of /etc/os-release
@@ -24,6 +28,9 @@
 #   SB_SETUP_FAKE_APT_CMAKE_VERSION=<v>    CMake version the package manager offers
 #   SB_SETUP_FAKE_INSTALLED_PKGS="<list>"  installed system packages
 #   SB_SETUP_FAKE_CMAKE_BASE_URL=<url>     download CMake from here (file:// works), the SHA-256 is checked anyway
+#   SB_SETUP_FAKE_NINJA_BASE_URL=<url>     the same for Ninja
+#   SB_SETUP_FAKE_PICO_SDK_GIT_URL=<url>   clone the Pico SDK from here (local path works), the commit is checked anyway
+#   SB_SETUP_FAKE_PICOTOOL_GIT_URL=<url>   the same for picotool
 
 set -euo pipefail
 
@@ -59,6 +66,8 @@ SB_MIN_CMAKE="3.28"
 SB_MIN_FREE_KB=$((10 * 1024 * 1024))
 SB_SUPPORTED_DISTROS=("ubuntu 24.04" "debian 12")
 SB_PACKAGES=(git curl ca-certificates xz-utils unzip tar coreutils)
+# Without these picotool is built without USB
+SB_PACKAGES_USB=(libusb-1.0-0-dev pkg-config)
 SB_TOOLS=(git curl tar unzip xz sha256sum)
 SB_STEPS=(0 1 2 3 4 5 6 7)
 
@@ -79,7 +88,7 @@ SB_RESTART=0
 SB_ALLOW_SUDO=0
 SB_STOP_AFTER=""
 declare -A SB_OPT=([profile]="" [lib_url]="" [lib_branch]="" [apps_url]="" [apps_branch]="" [with_host_tests]="0"
-                   [force_distro]="0" [no_download]="0")
+                   [force_distro]="0" [no_download]="0" [no_rp]="0")
 declare -A SB_CLI=()
 declare -A SB_STATE_VALUES=()
 declare -A SB_RESULT=()
@@ -91,7 +100,7 @@ usage() {
     cat <<'EOF'
 Usage: bash selfbus-setup.sh [options]
 
-Sets up the Selfbus LPC11xx build environment in the folder of this script (Linux x86_64).
+Sets up the Selfbus build environment for the LPC11xx and the RP2350 in the folder of this script (Linux x86_64).
 
   --profile <name>       forks (default), selfbus, darthyson or eigen
   --lib-url <url>        library repository for the profile eigen (URL, file:// or local path)
@@ -103,9 +112,10 @@ Sets up the Selfbus LPC11xx build environment in the folder of this script (Linu
   --force-distro         continue on a distribution that is not tested
   --with-host-tests      also build and run the host tests of the library (needs build-essential)
   --no-download          the build check downloads nothing (-DSB_NO_DOWNLOAD=ON for build-lpc.cmake)
+  --no-rp                only the LPC11xx: no Pico SDK, no picotool, no RP2350 build check
   --dry-run              only show the plan, write nothing but setup.log
   --restart              start again at step 0 (keeps repositories and tools, the old state goes to setup-state.txt.old)
-  --stop-after <step>    stop after this step (for tests)
+  --stop-after <step>    stop after this step, 0 to 7 or 4b (for tests)
   --help                 this text
 EOF
 }
@@ -332,7 +342,7 @@ apt_cmake_version() {
 
 # Command that shows that a package is installed, for systems without dpkg
 declare -A SB_PACKAGE_COMMAND=([git]=git [curl]=curl [xz-utils]=xz [unzip]=unzip [tar]=tar [coreutils]=sha256sum
-                               [cmake]=cmake [build-essential]=make)
+                               [cmake]=cmake [build-essential]=make [pkg-config]=pkg-config)
 
 package_installed() {
     local pkg=$1 status
@@ -375,24 +385,42 @@ read_pins() {
     done < "$file"
 }
 
-# Checks that the CMake pins exist and that base URL and file name contain the version
-check_cmake_pins() {
-    local file=$1 key
-    for key in CMAKE_VERSION CMAKE_BASE_URL CMAKE_LINUX_X86_64_FILE CMAKE_LINUX_X86_64_SHA256; do
+# Checks that the download pins of <tool> (CMAKE, NINJA, ...) exist and that the base URL and a file name with a
+# version number contain the version
+check_download_pins() {
+    local file=$1 tool=$2 key version
+    for key in "${tool}_VERSION" "${tool}_BASE_URL" "${tool}_LINUX_X86_64_FILE" "${tool}_LINUX_X86_64_SHA256"; do
         if [[ -z ${SB_PIN[$key]:-} ]]; then
             die 2 "$file: missing value for $key"
         fi
     done
-    for key in CMAKE_BASE_URL CMAKE_LINUX_X86_64_FILE; do
-        if [[ ${SB_PIN[$key]} != *"${SB_PIN[CMAKE_VERSION]}"* ]]; then
-            die 2 "$file: $key does not contain the version ${SB_PIN[CMAKE_VERSION]} of CMAKE_VERSION"
+    version=${SB_PIN[${tool}_VERSION]}
+    for key in "${tool}_BASE_URL" "${tool}_LINUX_X86_64_FILE"; do
+        if [[ ${SB_PIN[$key]} != *"$version"* && ( $key == *_BASE_URL || ${SB_PIN[$key]} =~ [0-9]\.[0-9] ) ]]; then
+            die 2 "$file: $key does not contain the version $version of ${tool}_VERSION"
         fi
     done
-    if [[ ${SB_PIN[CMAKE_BASE_URL]} != https://* ]]; then
-        die 2 "$file: CMAKE_BASE_URL must start with https://"
+    if [[ ${SB_PIN[${tool}_BASE_URL]} != https://* ]]; then
+        die 2 "$file: ${tool}_BASE_URL must start with https://"
     fi
-    if [[ ! ${SB_PIN[CMAKE_LINUX_X86_64_SHA256]} =~ ^[0-9a-f]{64}$ ]]; then
-        die 2 "$file: CMAKE_LINUX_X86_64_SHA256 is not a SHA-256 (64 lower-case hex digits)"
+    if [[ ! ${SB_PIN[${tool}_LINUX_X86_64_SHA256]} =~ ^[0-9a-f]{64}$ ]]; then
+        die 2 "$file: ${tool}_LINUX_X86_64_SHA256 is not a SHA-256 (64 lower-case hex digits)"
+    fi
+}
+
+# Checks the pins of a Git source <tool> (PICO_SDK, PICOTOOL): tag = version, the commit of the tag is the pin
+check_git_pins() {
+    local file=$1 tool=$2 key
+    for key in "${tool}_VERSION" "${tool}_COMMIT" "${tool}_GIT_URL"; do
+        if [[ -z ${SB_PIN[$key]:-} ]]; then
+            die 2 "$file: missing value for $key"
+        fi
+    done
+    if [[ ${SB_PIN[${tool}_GIT_URL]} != https://* ]]; then
+        die 2 "$file: ${tool}_GIT_URL must start with https://"
+    fi
+    if [[ ! ${SB_PIN[${tool}_COMMIT]} =~ ^[0-9a-f]{40}$ ]]; then
+        die 2 "$file: ${tool}_COMMIT is not a commit hash (40 lower-case hex digits)"
     fi
 }
 
@@ -504,6 +532,7 @@ parse_args() {
             --force-distro) SB_OPT[force_distro]=1; SB_CLI[force_distro]=1 ;;
             --with-host-tests) SB_OPT[with_host_tests]=1; SB_CLI[with_host_tests]=1 ;;
             --no-download) SB_OPT[no_download]=1; SB_CLI[no_download]=1 ;;
+            --no-rp) SB_OPT[no_rp]=1; SB_CLI[no_rp]=1 ;;
             --dry-run) SB_DRY_RUN=1 ;;
             --restart) SB_RESTART=1 ;;
             --help | -h)
@@ -535,8 +564,8 @@ parse_args() {
             SB_OPT[$key]="$SB_START_DIR/${SB_OPT[$key]}"
         fi
     done
-    if [[ -n $SB_STOP_AFTER && ! $SB_STOP_AFTER =~ ^[0-7]$ ]]; then
-        die 2 "--stop-after needs a step 0 to 7"
+    if [[ -n $SB_STOP_AFTER && ! $SB_STOP_AFTER =~ ^([0-7]|4b)$ ]]; then
+        die 2 "--stop-after needs a step 0 to 7 or 4b"
     fi
 }
 
@@ -635,9 +664,13 @@ step_1() {
 
 # Step 2: system packages
 step_2() {
-    local pkg version candidate missing=() packages=("${SB_PACKAGES[@]}")
-    if [[ ${SB_OPT[with_host_tests]} == 1 ]]; then
+    local pkg version candidate missing=() missing_optional=() all=() packages=("${SB_PACKAGES[@]}") optional=()
+    # A host compiler for the host tests and for building picotool
+    if [[ ${SB_OPT[with_host_tests]} == 1 || ${SB_OPT[no_rp]} == 0 ]]; then
         packages+=(build-essential)
+    fi
+    if [[ ${SB_OPT[no_rp]} == 0 ]]; then
+        optional=("${SB_PACKAGES_USB[@]}")
     fi
     version=$(system_cmake_version)
     if [[ -n $version ]] && version_ge "$version" "$SB_MIN_CMAKE"; then
@@ -657,25 +690,40 @@ step_2() {
             missing+=("$pkg")
         fi
     done
-    if ((${#missing[@]} == 0)); then
-        say "all packages installed: ${packages[*]}"
+    for pkg in "${optional[@]}"; do
+        if ! package_installed "$pkg"; then
+            missing_optional+=("$pkg")
+        fi
+    done
+    all=("${missing[@]}" "${missing_optional[@]}")
+    if ((${#all[@]} == 0)); then
+        say "all packages installed: ${packages[*]} ${optional[*]}"
         return
     fi
-    say "missing packages: ${missing[*]}"
+    if ((${#missing[@]} > 0)); then
+        say "missing packages: ${missing[*]}"
+    fi
+    if ((${#missing_optional[@]} > 0)); then
+        say "missing optional packages: ${missing_optional[*]} (without them picotool has no USB)"
+    fi
     if [[ $SB_DRY_RUN == 1 ]]; then
-        say "plan: offer sudo apt-get install -y ${missing[*]}"
+        say "plan: offer sudo apt-get install -y ${all[*]}"
         return
     fi
     if command -v sudo > /dev/null 2>&1 && command -v apt-get > /dev/null 2>&1; then
         if { [[ $SB_YES == 1 && $SB_ALLOW_SUDO == 1 ]]; } ||
-           { [[ $SB_YES == 0 ]] && confirm "Install them with sudo apt-get install -y ${missing[*]}?" y; }; then
+           { [[ $SB_YES == 0 ]] && confirm "Install them with sudo apt-get install -y ${all[*]}?" y; }; then
             run_logged sudo apt-get update || die 3 "sudo apt-get update failed"
-            run_logged sudo apt-get install -y -- "${missing[@]}" || die 3 "sudo apt-get install failed"
+            run_logged sudo apt-get install -y -- "${all[@]}" || die 3 "sudo apt-get install failed"
             return
         fi
     fi
+    if ((${#missing[@]} == 0)); then
+        say "continuing without the optional packages"
+        return
+    fi
     say "install them and start this script again:"
-    say "  sudo apt-get install -y ${missing[*]}"
+    say "  sudo apt-get install -y ${all[*]}"
     exit 3
 }
 
@@ -735,11 +783,12 @@ step_3() {
     say "lib  ${SB_STATE_VALUES[hash.lib]} (${SB_OPT[lib_branch]})"
 }
 
-# Downloads <url> to downloads/<file> and checks its SHA-256; a wrong hash removes the file
+# Downloads <url> to downloads/<file> and checks its SHA-256; a wrong hash removes the file. <file-allowed> is "file"
+# only when a test hook gives the URL.
 download_checked() {
     local url=$1 file=$2 sha256=$3 actual proto="=https"
-    # Only HTTPS, also after redirects; file:// only for the test hook SB_SETUP_FAKE_CMAKE_BASE_URL
-    if [[ -n ${SB_SETUP_FAKE_CMAKE_BASE_URL:-} ]]; then
+    # Only HTTPS, also after redirects; file:// only for the test hooks
+    if [[ ${4:-} == file ]]; then
         proto="=https,file"
     fi
     mkdir -p -- "$SB_DOWNLOADS"
@@ -783,7 +832,7 @@ step_4() {
               "with a CMake pin; install CMake $SB_MIN_CMAKE or newer"
     else
         read_pins "$pins"
-        check_cmake_pins "$pins"
+        check_download_pins "$pins" CMAKE
         target="$SB_TOOLS_DIR/cmake-${SB_PIN[CMAKE_VERSION]}"
         file=${SB_PIN[CMAKE_LINUX_X86_64_FILE]}
         url="${SB_SETUP_FAKE_CMAKE_BASE_URL:-${SB_PIN[CMAKE_BASE_URL]}}/$file"
@@ -792,7 +841,7 @@ step_4() {
         elif [[ -x $target/bin/cmake ]]; then
             say "CMake ${SB_PIN[CMAKE_VERSION]} already in $target"
         else
-            download_checked "$url" "$file" "${SB_PIN[CMAKE_LINUX_X86_64_SHA256]}"
+            download_checked "$url" "$file" "${SB_PIN[CMAKE_LINUX_X86_64_SHA256]}" "${SB_SETUP_FAKE_CMAKE_BASE_URL:+file}"
             tmp="$SB_TOOLS_DIR/.extract"
             rm -rf -- "$tmp"
             mkdir -p -- "$tmp"
@@ -815,6 +864,163 @@ step_4() {
     if [[ -n ${ARM_TOOLCHAIN_PATH:-} ]]; then
         say "note: ARM_TOOLCHAIN_PATH=$ARM_TOOLCHAIN_PATH is not used by the build check"
     fi
+    if [[ ${SB_OPT[no_rp]} == 1 ]]; then
+        say "Pico SDK and picotool: skipped (--no-rp)"
+        return
+    fi
+    if [[ ! -f $pins ]]; then
+        if [[ $SB_DRY_RUN == 1 ]]; then
+            say "plan: clone the Pico SDK and build picotool as pinned in script/tool-pins.txt of the library"
+            return
+        fi
+        die 2 "the library has no script/tool-pins.txt with the Pico SDK and picotool pins (--no-rp skips them)"
+    fi
+    read_pins "$pins"
+    setup_pico_sdk "$pins"
+    if [[ $SB_STOP_AFTER == 4b ]]; then
+        say "stopped after step 4b (--stop-after)"
+        exit 0
+    fi
+    setup_picotool "$pins" "${SB_STATE_VALUES[tool.cmake]:-cmake}"
+}
+
+# Clones the tag <tag> of <url> to <dir> without submodules and checks that it is <commit>; otherwise <dir> is removed.
+# Only HTTPS, a local path only for the test hooks (<file-allowed> = "file").
+clone_pinned() {
+    local what=$1 url=$2 tag=$3 commit=$4 dir=$5 actual
+    local -a protocols=(-c protocol.allow=never -c protocol.https.allow=always)
+    if [[ ${6:-} == file ]]; then
+        protocols+=(-c protocol.file.allow=always)
+    fi
+    if ! run_logged git "${protocols[@]}" clone --quiet --depth 1 --branch "$tag" --no-recurse-submodules -- \
+         "$url" "$dir"; then
+        rm -rf -- "$dir"
+        die 2 "$what: git clone of $url ($tag) failed"
+    fi
+    actual=$(git -C "$dir" rev-parse HEAD)
+    if [[ $actual != "$commit" ]]; then
+        rm -rf -- "$dir"
+        die 2 "$what: tag $tag of $url is commit $actual, expected $commit. Nothing kept."
+    fi
+}
+
+# Step 4b: Pico SDK at the pinned tag, without submodules, commit checked against the pin
+setup_pico_sdk() {
+    local pins=$1 dir url tag commit actual
+    check_git_pins "$pins" PICO_SDK
+    tag=${SB_PIN[PICO_SDK_VERSION]}
+    commit=${SB_PIN[PICO_SDK_COMMIT]}
+    dir="$SB_TOOLS_DIR/pico-sdk-$tag"
+    url=${SB_SETUP_FAKE_PICO_SDK_GIT_URL:-${SB_PIN[PICO_SDK_GIT_URL]}}
+    if [[ -e $dir/.git ]]; then
+        actual=$(git -C "$dir" rev-parse HEAD 2>/dev/null) || actual="(none)"
+        if [[ $actual != "$commit" ]]; then
+            die 2 "Pico SDK: $dir is at commit $actual, expected $commit. Nothing changed; move the folder away."
+        fi
+        say "Pico SDK $tag already in $dir"
+    elif [[ -e $dir ]]; then
+        die 2 "Pico SDK: $dir exists and is no Git clone, nothing changed"
+    elif [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: git clone --depth 1 --branch $tag $url $dir (without submodules), check commit $commit"
+        return
+    else
+        mkdir -p -- "$SB_TOOLS_DIR"
+        say "Pico SDK: cloning $url ($tag) without submodules"
+        clone_pinned "Pico SDK" "$url" "$tag" "$commit" "$dir" "${SB_SETUP_FAKE_PICO_SDK_GIT_URL:+file}"
+        say "Pico SDK $tag in $dir, commit $commit checked"
+    fi
+    SB_STATE_VALUES[tool.pico_sdk]=$dir
+    SB_STATE_VALUES[hash.pico_sdk]=$commit
+}
+
+# Ninja to build picotool in SB_NINJA: the one in PATH, otherwise the pinned download in tools/ninja-<version>/
+find_ninja() {
+    local pins=$1 dir file url
+    SB_NINJA=$(command -v ninja 2>/dev/null) || SB_NINJA=""
+    if [[ -n $SB_NINJA ]]; then
+        say "Ninja $SB_NINJA"
+        return
+    fi
+    check_download_pins "$pins" NINJA
+    dir="$SB_TOOLS_DIR/ninja-${SB_PIN[NINJA_VERSION]}"
+    SB_NINJA="$dir/ninja"
+    if [[ -x $SB_NINJA ]]; then
+        say "Ninja ${SB_PIN[NINJA_VERSION]} already in $dir"
+        return
+    fi
+    file=${SB_PIN[NINJA_LINUX_X86_64_FILE]}
+    url="${SB_SETUP_FAKE_NINJA_BASE_URL:-${SB_PIN[NINJA_BASE_URL]}}/$file"
+    download_checked "$url" "$file" "${SB_PIN[NINJA_LINUX_X86_64_SHA256]}" "${SB_SETUP_FAKE_NINJA_BASE_URL:+file}"
+    mkdir -p -- "$dir"
+    run_logged unzip -q -o "$SB_DOWNLOADS/$file" -d "$dir" || die 2 "extracting $file failed"
+    if [[ ! -x $SB_NINJA ]]; then
+        die 2 "$file contains no ninja"
+    fi
+    say "Ninja ${SB_PIN[NINJA_VERSION]} extracted to $dir"
+}
+
+# Directory of picotoolConfig.cmake below <prefix>, empty if there is none
+picotool_config_dir() {
+    local found=""
+    if [[ -d $1 ]]; then
+        found=$(find "$1" -name picotoolConfig.cmake -print -quit)
+    fi
+    if [[ -n $found ]]; then
+        dirname -- "$found"
+    fi
+}
+
+# Step 4c: picotool from the pinned tag, built with the Pico SDK and installed to tools/picotool-<version>/. With USB
+# only if libusb-1.0-0-dev and pkg-config are installed; without USB it serves the build, flashing goes over the probe.
+setup_picotool() {
+    local pins=$1 cmake=$2 prefix url tag commit src build config usb=yes
+    local -a args
+    check_git_pins "$pins" PICOTOOL
+    tag=${SB_PIN[PICOTOOL_VERSION]}
+    commit=${SB_PIN[PICOTOOL_COMMIT]}
+    prefix="$SB_TOOLS_DIR/picotool-$tag"
+    url=${SB_SETUP_FAKE_PICOTOOL_GIT_URL:-${SB_PIN[PICOTOOL_GIT_URL]}}
+    if ! package_installed libusb-1.0-0-dev || ! package_installed pkg-config; then
+        usb=no
+    fi
+    config=$(picotool_config_dir "$prefix")
+    if [[ -n $config ]]; then
+        usb=${SB_STATE_VALUES[picotool.usb]:-$usb}
+        say "picotool $tag already in $prefix"
+    elif [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: build picotool $tag from $url (commit $commit, USB: $usb) with the Pico SDK, install it to $prefix"
+        return
+    else
+        find_ninja "$pins"
+        src="$SB_TOOLS_DIR/.picotool-src"
+        build="$SB_TOOLS_DIR/.picotool-build"
+        rm -rf -- "$src" "$build"
+        say "picotool: cloning $url ($tag)"
+        clone_pinned picotool "$url" "$tag" "$commit" "$src" "${SB_SETUP_FAKE_PICOTOOL_GIT_URL:+file}"
+        args=(-S "$src" -B "$build" -G Ninja "-DCMAKE_MAKE_PROGRAM=$SB_NINJA"
+              "-DPICO_SDK_PATH=${SB_STATE_VALUES[tool.pico_sdk]}" -DCMAKE_BUILD_TYPE=Release
+              "-DCMAKE_INSTALL_PREFIX=$prefix")
+        if [[ $usb == no ]]; then
+            args+=(-DPICOTOOL_NO_LIBUSB=1)
+        fi
+        say "picotool: cmake ${args[*]}"
+        if ! run_logged "$cmake" "${args[@]}" || ! run_logged "$cmake" --build "$build" ||
+           ! run_logged "$cmake" --install "$build"; then
+            die 2 "picotool: build failed, see setup.log (a host compiler is in the package build-essential)"
+        fi
+        rm -rf -- "$src" "$build"
+        config=$(picotool_config_dir "$prefix")
+        if [[ -z $config ]]; then
+            die 2 "picotool: no picotoolConfig.cmake in $prefix after the install"
+        fi
+        say "picotool $tag installed to $prefix (commit $commit)"
+    fi
+    if [[ $usb == no ]]; then
+        warn "picotool without USB (libusb-1.0-0-dev or pkg-config missing): no USB: flash over the debug probe"
+    fi
+    SB_STATE_VALUES[tool.picotool_dir]=$config
+    SB_STATE_VALUES[picotool.usb]=$usb
+    SB_STATE_VALUES[hash.picotool]=$commit
 }
 
 step_5() {
