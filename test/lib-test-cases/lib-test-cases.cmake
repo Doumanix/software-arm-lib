@@ -23,6 +23,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_digital_pin.cpp
         src/test_ds2482.cpp
         src/test_eeprom.cpp
+        src/test_eeprom_page_store.cpp
         src/test_user_eeprom_write_delay.cpp
         src/test_user_eeprom_systemb_setters.cpp
         src/test_user_eeprom_bcu1_setters.cpp
@@ -30,6 +31,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_hashing.cpp
         src/test_i2c_master.cpp
         src/test_i2c_scenarios.h
+        src/test_iap_emu.cpp
         src/test_interrupt_enabled.cpp
         src/test_ioports.cpp
         src/test_ioports_get_pin_function_number.cpp

@@ -36,6 +36,7 @@
 #include "sblib/timeout.h"
 
 #if !defined(BCU_TYPE_BCU2)
+#   include "sblib/eib/eepromStoreRegion.h"
 #   include "sblib/mem_mapper.h"
 #   include "sblib/platform.h"
 #endif
@@ -59,23 +60,22 @@ static Timeout blinkTimeout;
 #if !defined(BCU_TYPE_BCU2)
 // Persistent storage, defined in linker/rp2350_storage.ld
 extern "C" uint8_t __sblib_storage_start[];
-extern "C" uint8_t __sblib_storage_end[];
 
 constexpr uint32_t MappedSize = 0x300; // bytes mapped behind the UserEeprom range
 
 /**
- * @brief Set up a MemMapper in the persistent storage in front of the UserEeprom sector.
+ * @brief Set up a MemMapper in the persistent storage in front of the region of the EepromPageStore.
  */
 static void setupMemMapper()
 {
-    const uint32_t storageSize = static_cast<uint32_t>(__sblib_storage_end - __sblib_storage_start);
-    if (storageSize < 2 * FLASH_SECTOR_SIZE)
+    const EepromStoreRegion storeRegion = eepromStoreRegion();
+    if (storeRegion.unitCount == 0 || storeRegion.start <= __sblib_storage_start)
     {
-        fatalError(); // no room for a MemMapper beside the UserEeprom sector
+        fatalError(); // no room for a MemMapper in front of the region of the EepromPageStore
     }
 
     const uint32_t base = static_cast<uint32_t>(__sblib_storage_start - FLASH_BASE_ADDRESS);
-    static MemMapper memMapper(base, storageSize - FLASH_SECTOR_SIZE);
+    static MemMapper memMapper(base, static_cast<uint32_t>(storeRegion.start - __sblib_storage_start));
     bcu.setMemMapper(&memMapper);
     const uint32_t mappedStart = bcu.userEeprom->startAddr() + bcu.userEeprom->size();
     if (memMapper.addRange(mappedStart, MappedSize) != MemMapper::Error::Success)
