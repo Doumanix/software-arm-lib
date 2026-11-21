@@ -1134,7 +1134,8 @@ setup_udev() {
             warn "installing the udev rule failed, see setup.log"
         fi
     fi
-    SB_STATE_VALUES[udev]="not installed, to install: $(printf '%s; ' "${commands[@]}")"
+    printf -v line '%s; ' "${commands[@]}"
+    SB_STATE_VALUES[udev]="not installed, to install: ${line%; }"
     say "udev rule not installed; to install it later:"
     for line in "${commands[@]}"; do
         say "  $line"
