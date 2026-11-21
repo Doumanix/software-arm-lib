@@ -1,8 +1,6 @@
 /**
  * Minimal C library hooks for newlib-nano on the LPC11xx: heap (_sbrk) and abort() (fatalError())
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * @par
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as

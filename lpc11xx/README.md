@@ -1,0 +1,45 @@
+# LPC11xx start-up code and build parts
+
+Own start-up code, C library hooks and linker parts for LPC1115 firmware, used instead of the NXP start-up code
+(`cr_startup_lpc11xx.cpp`) and the NXP run-time library. The directory is outside `sblib/` and outside every `src/`,
+so the MCUXpresso projects `sblib` and those still using `cr_startup_lpc11xx.cpp` do not compile it.
+
+| File | Content |
+|---|---|
+| `startup_lpc11xx.cpp` | vector table, reset handler, default handlers |
+| `libc_stubs.cpp` | `_sbrk()` (heap up to the stack reserve) and `abort()` (`fatalError()`) for newlib-nano |
+| `lpc11xx_app_sections.ld` | sections of the linker script, included by the CMake and the MCUXpresso linker scripts |
+| `lpc11xx_app.ld.in` | CMake template of the linker script (`MEMORY`, memory symbols, `__StackSize`) |
+| `lpc11xx_firmware.cmake` | `sb_lpc11xx_firmware()`, `sb_lpc11xx_add_app_variant()` and helpers for the CMake build of apps |
+| `library_release/` | release instances of libraries for Debug builds (`sb_lpc11xx_add_release_library()`) |
+
+## CMake
+
+Apps include the functions from the library and add one target per build variant:
+
+```cmake
+include(${SBLIB_PATH}/../lpc11xx/lpc11xx_firmware.cmake)
+sb_lpc11xx_add_app_variant("" FLASH_END 0xF000 SOURCES ${APP_SOURCES} LIBRARIES CMSIS_CORE_LPC11xx_arm sblib_arm)
+```
+
+The examples, the bootloader and the bootloaderupdater of this repository name `startup_lpc11xx.cpp` and
+`libc_stubs.cpp` in their source lists and include `lpc11xx_app_sections.ld` from their own linker scripts.
+
+## MCUXpresso
+
+An MCUXpresso project links this directory as the folder `src/lpc11xx` in its `.project` and includes the sections
+from its fixed linker script (`linkscripts/<project>_mcux_<layout>.ld`). Paths are relative to the project or to the
+build directory `<project>/<configuration>`, one `../` per folder level:
+
+| Project | `.project` link | `INCLUDE` in the linker script |
+|---|---|---|
+| app, e.g. `sensors/binary-inputs/in16-bim112` | `PARENT-3-PROJECT_LOC/software-arm-lib/lpc11xx` | `../../../../software-arm-lib/lpc11xx/lpc11xx_app_sections.ld` |
+| example, e.g. `examples/example-blink` | `PARENT-2-PROJECT_LOC/lpc11xx` | `../../../lpc11xx/lpc11xx_app_sections.ld` |
+
+The apps need the library in their repository as `software-arm-lib`: the git submodule or, for a library checked
+out elsewhere, a directory junction (Windows: `mklink /J <apps>\software-arm-lib <library>`).
+
+**Two library states:** the IDE takes `libsblib.a` from the workspace project `sblib`, but the start-up code and
+the linker sections from `software-arm-lib`. If the workspace project `sblib` was imported from another checkout
+than `software-arm-lib`, the IDE builds both states together without a message. Import `sblib` and
+`CMSIS_CORE_LPC11xx` from `software-arm-lib` of the app repository.
