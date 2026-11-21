@@ -23,9 +23,45 @@ export SB_SETUP_FAKE_FREE_KB=$((50 * 1024 * 1024))
 export SB_SETUP_FAKE_CMAKE_VERSION=3.28.3
 export SB_SETUP_FAKE_APT_CMAKE_VERSION=3.25.1
 export SB_SETUP_FAKE_INSTALLED_PKGS="git curl ca-certificates xz-utils unzip tar coreutils build-essential"
-# No test may reach the network: a CMake download goes to a file:// address that does not exist
+USB_PKGS="libusb-1.0-0-dev pkg-config"
+# No test may reach the network: a CMake or Ninja download goes to a file:// address that does not exist, the Pico SDK,
+# picotool and OpenOCD come from the fixtures (make_fixtures)
 export SB_SETUP_FAKE_CMAKE_BASE_URL="file:///nonexistent-sb-setup-test"
+export SB_SETUP_FAKE_NINJA_BASE_URL="file:///nonexistent-sb-setup-test"
+export SB_SETUP_FAKE_PICO_SDK_GIT_URL="/nonexistent-sb-setup-test"
+export SB_SETUP_FAKE_PICOTOOL_GIT_URL="/nonexistent-sb-setup-test"
+export SB_SETUP_FAKE_OPENOCD_BASE_URL="file:///nonexistent-sb-setup-test"
 GIT=(git -c user.name=test -c user.email=test@example.invalid -c init.defaultBranch=main -c core.autocrlf=false)
+
+# Stubs in PATH: ninja, and cmake for the picotool build. The stub cmake writes its arguments to picotool-cmake.log in
+# the setup folder and installs an empty picotoolConfig.cmake.
+STUBS="$WORK/stub tools"
+mkdir -p -- "$STUBS"
+cat > "$STUBS/cmake" <<'EOF'
+#!/bin/sh
+case $1 in
+    --version) echo "cmake version 3.28.3"; exit 0 ;;
+    -S) build=$4 ;;
+    *) build=$2 ;;
+esac
+echo "$*" >> "$(dirname "$(dirname "$build")")/picotool-cmake.log"
+case $1 in
+    -S)
+        mkdir -p "$build"
+        for arg in "$@"; do
+            case $arg in -DCMAKE_INSTALL_PREFIX=*) echo "${arg#-DCMAKE_INSTALL_PREFIX=}" > "$build/prefix" ;; esac
+        done
+        ;;
+    --install)
+        prefix=$(cat "$build/prefix")
+        mkdir -p "$prefix/lib/cmake/picotool"
+        : > "$prefix/lib/cmake/picotool/picotoolConfig.cmake"
+        ;;
+esac
+EOF
+printf '#!/bin/sh\necho 1.12.1\n' > "$STUBS/ninja"
+chmod +x "$STUBS/cmake" "$STUBS/ninja"
+export PATH="$STUBS:$PATH"
 
 pass() {
     PASSED=$((PASSED + 1))
@@ -86,32 +122,76 @@ os_release() {
     printf '%s\n' "$file"
 }
 
-# Fixtures: a library with script/tool-pins.txt on branch work and apps with a submodule software-arm-lib
+# file:// URL of a local path; Git Bash on Windows (only for the offline tests there) needs the drive letter
+file_url() {
+    local path=$1
+    if command -v cygpath > /dev/null 2>&1; then
+        path="/$(cygpath -m -- "$path")"
+    fi
+    printf 'file://%s\n' "${path// /%20}"
+}
+
+# A Git repository <dir> with one commit and the tag 2.2.0; prints the commit
+make_tagged_repo() {
+    mkdir -p -- "$1"
+    printf 'fixture\n' > "$1/README"
+    "${GIT[@]}" -C "$1" init -q
+    "${GIT[@]}" -C "$1" add -A
+    "${GIT[@]}" -C "$1" commit -q -m fixture
+    "${GIT[@]}" -C "$1" tag 2.2.0
+    "${GIT[@]}" -C "$1" rev-parse HEAD
+}
+
+# Fixtures: a library with script/tool-pins.txt on branch work, apps with a submodule software-arm-lib, Pico SDK and
+# picotool repositories with the tag 2.2.0 and an OpenOCD archive whose openocd stub writes its arguments to
+# openocd-marker in the current folder
 make_fixtures() {
-    local base="$WORK/fixture repos" lib_hash
+    local base="$WORK/fixture repos" lib_hash sdk_hash picotool_hash openocd_sha top
     FIX_LIB="$base/lib"
     FIX_APPS="$base/apps"
     FIX_CMAKE="$base/cmake files"
-    # file:// URL of FIX_CMAKE; Git Bash on Windows (only for the offline tests there) needs the drive letter
-    FIX_CMAKE_URL=$FIX_CMAKE
-    if command -v cygpath > /dev/null 2>&1; then
-        FIX_CMAKE_URL="/$(cygpath -m -- "$FIX_CMAKE")"
-    fi
-    FIX_CMAKE_URL="file://${FIX_CMAKE_URL// /%20}"
+    FIX_CMAKE_URL=$(file_url "$FIX_CMAKE")
+    FIX_OPENOCD="$base/openocd files"
+    export SB_SETUP_FAKE_PICO_SDK_GIT_URL="$base/pico-sdk"
+    export SB_SETUP_FAKE_PICOTOOL_GIT_URL="$base/picotool"
+    SB_SETUP_FAKE_OPENOCD_BASE_URL=$(file_url "$FIX_OPENOCD")
+    export SB_SETUP_FAKE_OPENOCD_BASE_URL
     if [[ -d $base ]]; then
         return
     fi
-    mkdir -p -- "$FIX_LIB/script" "$FIX_APPS/actuators/outputs/out8-bcu1" "$FIX_CMAKE/cmake-9.9.9-linux-x86_64/bin"
-    printf '#!/bin/sh\necho "cmake version 9.9.9"\n' > "$FIX_CMAKE/cmake-9.9.9-linux-x86_64/bin/cmake"
+    mkdir -p -- "$FIX_LIB/script" "$FIX_LIB/openocd" "$FIX_APPS/actuators/outputs/out8-bcu1" \
+        "$FIX_CMAKE/cmake-9.9.9-linux-x86_64/bin"
+    printf '#!/bin/sh\nif [ "$1" = --version ]; then echo "cmake version 9.9.9"; else exec "%s/cmake" "$@"; fi\n' \
+        "$STUBS" > "$FIX_CMAKE/cmake-9.9.9-linux-x86_64/bin/cmake"
     chmod +x "$FIX_CMAKE/cmake-9.9.9-linux-x86_64/bin/cmake"
     tar -czf "$FIX_CMAKE/cmake-9.9.9-linux-x86_64.tar.gz" -C "$FIX_CMAKE" cmake-9.9.9-linux-x86_64
     FIX_CMAKE_SHA=$(sha256sum -- "$FIX_CMAKE/cmake-9.9.9-linux-x86_64.tar.gz")
     FIX_CMAKE_SHA=${FIX_CMAKE_SHA%% *}
+    sdk_hash=$(make_tagged_repo "$base/pico-sdk")
+    picotool_hash=$(make_tagged_repo "$base/picotool")
+    top="$FIX_OPENOCD/xpack-openocd-0.12.0-7"
+    mkdir -p -- "$top/bin" "$top/openocd/scripts/target" "$top/openocd/scripts/interface"
+    printf '#!/bin/sh\nif [ "$1" = --version ]; then echo "xPack Open On-Chip Debugger 0.12.0+dev" >&2; exit 0; fi\n' \
+        > "$top/bin/openocd"
+    printf 'echo "$*" >> openocd-marker\n' >> "$top/bin/openocd"
+    chmod +x "$top/bin/openocd"
+    touch "$top/openocd/scripts/target/rp2350.cfg" "$top/openocd/scripts/target/lpc11xx.cfg" \
+        "$top/openocd/scripts/interface/cmsis-dap.cfg"
+    tar -czf "$FIX_OPENOCD/xpack-openocd-0.12.0-7-linux-x64.tar.gz" -C "$FIX_OPENOCD" xpack-openocd-0.12.0-7
+    openocd_sha=$(sha256sum -- "$FIX_OPENOCD/xpack-openocd-0.12.0-7-linux-x64.tar.gz")
+    printf '# test\n' > "$FIX_LIB/openocd/sbdap_pico2.cfg"
     {
         printf '# test pins\nNINJA_VERSION=1.12.1\nARM_GNU_VERSION=14.2.rel1\nCMAKE_VERSION=9.9.9\n'
         printf 'CMAKE_BASE_URL=https://example.invalid/v9.9.9\n'
         printf 'CMAKE_LINUX_X86_64_FILE=cmake-9.9.9-linux-x86_64.tar.gz\n'
         printf 'CMAKE_LINUX_X86_64_SHA256=%s\n' "$FIX_CMAKE_SHA"
+        printf 'PICO_SDK_VERSION=2.2.0\nPICO_SDK_COMMIT=%s\n' "$sdk_hash"
+        printf 'PICO_SDK_GIT_URL=https://example.invalid/pico-sdk.git\n'
+        printf 'PICOTOOL_VERSION=2.2.0\nPICOTOOL_COMMIT=%s\n' "$picotool_hash"
+        printf 'PICOTOOL_GIT_URL=https://example.invalid/picotool.git\n'
+        printf 'OPENOCD_VERSION=0.12.0-7\nOPENOCD_BASE_URL=https://example.invalid/v0.12.0-7\n'
+        printf 'OPENOCD_LINUX_X86_64_FILE=xpack-openocd-0.12.0-7-linux-x64.tar.gz\n'
+        printf 'OPENOCD_LINUX_X86_64_SHA256=%s\n' "${openocd_sha%% *}"
     } > "$FIX_LIB/script/tool-pins.txt"
     "${GIT[@]}" -C "$FIX_LIB" init -q
     "${GIT[@]}" -C "$FIX_LIB" add -A
@@ -463,7 +543,7 @@ expect 2 "--no-download is set"
 # Steps 0-4 with the system CMake of the hook, then a stub CMake that leaves a marker with its arguments and environment
 setup_fake_cmake() {
     eigen_args
-    run --yes --stop-after 4 "${EIGEN[@]}"
+    run --yes --stop-after 4 "${EIGEN[@]}" "$@"
     printf '#!/bin/sh\necho "args: $*" >> "%s/cmake-marker"\necho "ARM_TOOLCHAIN_PATH=${ARM_TOOLCHAIN_PATH-unset}' \
         "$DIR" > "$DIR/fake-cmake"
     printf ' SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH-unset}" >> "%s/cmake-marker"\n' "$DIR" >> "$DIR/fake-cmake"
@@ -501,6 +581,248 @@ if [[ $RC == 5 ]] && grep -qF "(a) PASS" "$OUT" && grep -qF "7a  PASS" "$DIR/set
 else
     fail "rc $RC"
 fi
+
+# RP2350: options, Pico SDK and picotool
+start "dry run plans rp and debug"
+run --yes --dry-run
+if [[ $RC == 0 ]] && grep -qF "plan: clone the Pico SDK and build picotool" "$OUT" &&
+   grep -qF "plan: download the OpenOCD pinned" "$OUT" && grep -qF "(d) cmake --workflow --preset build-rp2350" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "no-rp skips rp and build-essential"
+SB_SETUP_FAKE_INSTALLED_PKGS="git curl ca-certificates xz-utils unzip tar coreutils" run --yes --dry-run --no-rp
+if [[ $RC == 0 ]] && grep -qF "Pico SDK and picotool: skipped (--no-rp)" "$OUT" &&
+   grep -qF "all packages installed" "$OUT" && ! grep -qF "plan: (d)" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "missing usb packages are optional"
+run --yes --profile forks --stop-after 2
+if [[ $RC == 0 ]] && grep -qF "missing optional packages: libusb-1.0-0-dev pkg-config" "$OUT" &&
+   grep -qF "continuing without the optional packages" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "pico sdk until step 4b"
+eigen_args
+run --yes --stop-after 4b "${EIGEN[@]}"
+sdk="$DIR/tools/pico-sdk-2.2.0"
+pin=$(sed -n 's/^PICO_SDK_COMMIT=//p' "$FIX_LIB/script/tool-pins.txt")
+if [[ $RC == 0 && "$(git -C "$sdk" rev-parse HEAD)" == "$pin" && ! -e $DIR/tools/picotool-2.2.0 ]] &&
+   grep -qF "stopped after step 4b" "$OUT" && grep -qF "commit $pin checked" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "pico sdk wrong commit"
+eigen_args
+run --yes --stop-after 3 "${EIGEN[@]}"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+sed -i "s/^PICO_SDK_COMMIT=.*/PICO_SDK_COMMIT=$(printf '0%.0s' {1..40})/" "$lib/script/tool-pins.txt"
+run --yes --stop-after 4b
+if [[ $RC == 2 && ! -e $DIR/tools/pico-sdk-2.2.0 ]] && grep -qF "expected 0000000000" "$OUT" &&
+   grep -qF "Nothing kept" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "pins pico sdk url not https"
+eigen_args
+run --yes --stop-after 3 "${EIGEN[@]}"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+sed -i 's|^PICO_SDK_GIT_URL=https://|PICO_SDK_GIT_URL=http://|' "$lib/script/tool-pins.txt"
+run --yes --stop-after 4b
+if [[ $RC == 2 && ! -e $DIR/tools/pico-sdk-2.2.0 ]] && grep -qF "PICO_SDK_GIT_URL must start with https://" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "picotool without usb"
+eigen_args
+run --yes --stop-after 4 "${EIGEN[@]}"
+if [[ $RC == 0 && -f $DIR/tools/picotool-2.2.0/lib/cmake/picotool/picotoolConfig.cmake ]] &&
+   [[ ! -e $DIR/tools/.picotool-src && ! -e $DIR/tools/.picotool-build ]] &&
+   grep -qF -- "-DPICOTOOL_NO_LIBUSB=1" "$DIR/picotool-cmake.log" &&
+   grep -qF -- "-DPICO_SDK_PATH=$DIR/tools/pico-sdk-2.2.0" "$DIR/picotool-cmake.log" &&
+   grep -qF "no USB: flash over the debug probe" "$OUT" &&
+   grep -qxF "tool.picotool_dir=$DIR/tools/picotool-2.2.0/lib/cmake/picotool" "$DIR/setup-state.txt" &&
+   grep -qx "picotool.usb=no" "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "picotool with usb"
+eigen_args
+SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" run --yes --stop-after 4 "${EIGEN[@]}"
+if [[ $RC == 0 ]] && grep -qF -- "--install" "$DIR/picotool-cmake.log" &&
+   ! grep -qF -- "-DPICOTOOL_NO_LIBUSB" "$DIR/picotool-cmake.log" && grep -qx "picotool.usb=yes" "$DIR/setup-state.txt"
+then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Debug: OpenOCD, udev rule
+start "openocd download and udev rule"
+eigen_args
+run --yes --stop-after 6 "${EIGEN[@]}"
+rules="$DIR/60-selfbus-debug.rules"
+if [[ $RC == 0 && -x $DIR/tools/openocd-0.12.0-7/bin/openocd ]] &&
+   [[ -f $DIR/downloads/xpack-openocd-0.12.0-7-linux-x64.tar.gz ]] &&
+   grep -q '^hash.openocd=[0-9a-f]\{64\}$' "$DIR/setup-state.txt" &&
+   grep -qF 'ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="000c"' "$rules" &&
+   grep -qF 'ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="000f"' "$rules" &&
+   grep -qF "# SBDAP (CMSIS-DAP): USB ID not known yet" "$rules" &&
+   grep -qF "USB ID of the SBDAP is not known yet" "$OUT" && grep -qF "udev rule not installed" "$OUT" &&
+   grep -qF "step 7 checks it" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "openocd wrong hash"
+eigen_args
+run --yes --stop-after 5 "${EIGEN[@]}"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+sed -i "s/^OPENOCD_LINUX_X86_64_SHA256=.*/OPENOCD_LINUX_X86_64_SHA256=$zeros/" "$lib/script/tool-pins.txt"
+run --yes --stop-after 6
+if [[ $RC == 2 && ! -e $DIR/tools/openocd-0.12.0-7 ]] &&
+   [[ ! -e $DIR/downloads/xpack-openocd-0.12.0-7-linux-x64.tar.gz ]] && grep -qF "Nothing extracted" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "no-debug skips step 6"
+eigen_args
+run --yes --stop-after 6 --no-debug "${EIGEN[@]}"
+if [[ $RC == 0 && ! -e $DIR/tools/openocd-0.12.0-7 && ! -e $DIR/60-selfbus-debug.rules ]] &&
+   grep -qF "debug tools: skipped (--no-debug)" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Stubs for sudo, apt-get and udevadm (marker only); with the USB packages there is no package question
+make_udev_stubs() {
+    make_sudo_stubs
+    cp -- "$DIR/stub bin/sudo" "$DIR/stub bin/udevadm"
+}
+
+start "udev declined"
+eigen_args
+make_udev_stubs
+PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
+    run_input 'n\n' --stop-after 6 "${EIGEN[@]}"
+if [[ $RC == 0 && ! -e $DIR/sudo-marker && -f $DIR/60-selfbus-debug.rules ]] &&
+   grep -qF "Install the udev rule" "$OUT" && grep -qF "sudo udevadm control --reload-rules" "$OUT" &&
+   grep -q '^udev=not installed, to install: sudo install -m 0644 ' "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC or sudo was called"
+fi
+
+start "udev without an answer"
+eigen_args
+make_udev_stubs
+PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
+    run --stop-after 6 "${EIGEN[@]}"
+if [[ $RC == 0 && ! -e $DIR/sudo-marker ]] && grep -qF "no answer, taken as no" "$OUT" &&
+   grep -qF "udev rule not installed" "$OUT"; then
+    pass
+else
+    fail "rc $RC or sudo was called"
+fi
+
+start "udev with yes and allow-sudo"
+eigen_args
+make_udev_stubs
+PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
+    run --yes --allow-sudo --stop-after 6 "${EIGEN[@]}"
+if [[ $RC == 0 ]] && grep -qF "install -m 0644 -- $DIR/60-selfbus-debug.rules /etc/udev/rules.d/60-selfbus-debug.rules" \
+       "$DIR/sudo-marker" && grep -qF "udevadm control --reload-rules" "$DIR/sudo-marker" &&
+   grep -qx "udev=installed" "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Build check with RP2350 and debug tools, selfbus-env.sh, probe check
+start "build check with rp and debug parts"
+setup_fake_cmake
+run --yes
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+if [[ $RC == 5 ]] && grep -qF "7d  FAIL" "$DIR/setup-report.txt" && grep -qF "7f  PASS" "$DIR/setup-report.txt" &&
+   grep -qF "7g  WARN (not found" "$DIR/setup-report.txt" && grep -qF "7h  SKIP (no --probe-check)" "$DIR/setup-report.txt" &&
+   grep -qF "(f) target/rp2350.cfg found" "$OUT" && grep -qF "(f) target/lpc11xx.cfg found" "$OUT" &&
+   grep -qF "OPEN:     USB ID of the SBDAP" "$DIR/setup-report.txt" &&
+   grep -qF "picotool: 2.2.0, commit" "$DIR/setup-report.txt" && [[ ! -e $lib/openocd-marker ]]; then
+    pass
+else
+    fail "rc $RC"
+fi
+ENVDIR="$DIR"
+
+start "selfbus-env.sh has the rp and debug variables"
+DIR="$ENVDIR"
+# shellcheck disable=SC2016
+if bash -c 'source "$1/selfbus-env.sh" && [[ -d $PICO_SDK_PATH/.git && -f $PICOTOOL_DIR/picotoolConfig.cmake ]] &&
+            [[ "$(command -v openocd)" == "$1/tools/openocd-0.12.0-7/bin/openocd" ]]' _ "$DIR"; then
+    pass
+else
+    fail "$(cat "$DIR/selfbus-env.sh")"
+fi
+
+start "build check with no-rp and no-debug"
+setup_fake_cmake --no-rp --no-debug
+run --yes
+if [[ $RC == 5 ]] && grep -qF "7d  SKIP (--no-rp)" "$DIR/setup-report.txt" &&
+   grep -qF "7f  SKIP (--no-debug)" "$DIR/setup-report.txt" && ! grep -qF "PICO_SDK_PATH" "$DIR/selfbus-env.sh" &&
+   ! grep -qF "openocd" "$DIR/selfbus-env.sh" && [[ ! -e $DIR/tools/pico-sdk-2.2.0 ]]; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "probe check with a stub"
+setup_fake_cmake
+run --yes --probe-check
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+if [[ $RC == 5 ]] && grep -qF "7h  PASS" "$DIR/setup-report.txt" &&
+   grep -qF -- "-f openocd/sbdap_pico2.cfg -c init -c targets -c shutdown" "$lib/openocd-marker" &&
+   [[ "$(wc -l < "$lib/openocd-marker")" == 1 ]]; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "probe check after a finished setup"
+setup_fake_cmake
+run --yes
+printf 'done=7\n' >> "$DIR/setup-state.txt"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+run --yes --probe-check
+if [[ $RC == 0 ]] && grep -qF "(h) PASS" "$OUT" && grep -qF -- "-c init -c targets -c shutdown" "$lib/openocd-marker"
+then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "probe check needs the debug tools"
+run --yes --dry-run --probe-check --no-debug
+expect 2 "--probe-check needs the debug tools"
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
 ((FAILED == 0))
