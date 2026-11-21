@@ -759,3 +759,84 @@ TEST_CASE("IAP emulation: PREPARE checks the sector range", "[iap_emu]")
     }
     IAP_Init_Flash(0xFF);
 }
+
+// Each writing call checks its parameters and the PREPARE first, then the injected failure (iap_fail_countdown) and
+// only then writes and logs: a refused call does not use up the failure, the failure uses up the PREPARE.
+TEST_CASE("IAP emulation: an injected failure comes after the parameter checks", "[iap_emu]")
+{
+    alignas(FLASH_RAM_BUFFER_ALIGNMENT) uint8_t data[testSize];
+    const unsigned int sectors = FLASH_SIZE / FLASH_SECTOR_SIZE;
+    uint8_t* rom = testRom();
+
+    memset(data, 0x55, testSize);
+    iap_program_log_count = 0;
+
+    SECTION("copy RAM to flash")
+    {
+        IAP_Init_Flash(0xFF);
+        IAP_Emu_SetStrictProgram(true);
+        iap_fail_countdown = 1;
+        REQUIRE(callProgram(rom + 4, data, testSize) == IAP_DST_ADDR_ERROR);
+        REQUIRE(callProgram(rom, data, testSize) == IAP_SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION);
+        REQUIRE(iap_fail_countdown == 1);
+
+        REQUIRE(callPrepare(testSector, testSector) == 0);
+        REQUIRE(callProgram(rom, data, testSize) == IAP_BUSY);
+        REQUIRE(iap_fail_countdown == 0);
+        REQUIRE(rom[0] == 0xFF);
+        REQUIRE(iap_program_log_count == 0);
+        REQUIRE(callProgram(rom, data, testSize) == IAP_SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION);
+
+        REQUIRE(callPrepare(testSector, testSector) == 0);
+        REQUIRE(callProgram(rom, data, testSize) == 0);
+        REQUIRE(rom[0] == 0x55);
+        REQUIRE(iap_program_log_count == 1);
+        REQUIRE(iap_program_log[0] == testSector * FLASH_SECTOR_SIZE);
+    }
+
+    SECTION("sector erase")
+    {
+        IAP_Init_Flash(0x00);
+        IAP_Emu_SetStrictProgram(true);
+        iap_fail_countdown = 1;
+        REQUIRE(callErase(sectors, sectors) == IAP_INVALID_SECTOR);
+        REQUIRE(callErase(testSector, testSector) == IAP_SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION);
+        REQUIRE(iap_fail_countdown == 1);
+
+        REQUIRE(callPrepare(testSector, testSector) == 0);
+        REQUIRE(callErase(testSector, testSector) == IAP_BUSY);
+        REQUIRE(iap_fail_countdown == 0);
+        REQUIRE(rom[0] == 0x00);
+        REQUIRE(callErase(testSector, testSector) == IAP_SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION);
+
+        REQUIRE(callPrepare(testSector, testSector) == 0);
+        REQUIRE(callErase(testSector, testSector) == 0);
+        REQUIRE(rom[0] == 0xFF);
+    }
+
+    SECTION("page erase")
+    {
+        const unsigned int pages = FLASH_SIZE / FLASH_PAGE_SIZE;
+
+        IAP_Init_Flash(0x00);
+        IAP_Emu_SetStrictProgram(true);
+        iap_fail_countdown = 1;
+        REQUIRE(callErasePage(pages, pages) == IAP_INVALID_SECTOR);
+        REQUIRE(callErasePage(testSector * 16, testSector * 16) == IAP_SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION);
+        REQUIRE(iap_fail_countdown == 1);
+
+        REQUIRE(callPrepare(testSector, testSector) == 0);
+        REQUIRE(callErasePage(testSector * 16, testSector * 16) == IAP_BUSY);
+        REQUIRE(iap_fail_countdown == 0);
+        REQUIRE(rom[0] == 0x00);
+        REQUIRE(IAP_Emu_GetEraseCount(testSector * 16) == 0);
+        REQUIRE(callErasePage(testSector * 16, testSector * 16) == IAP_SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION);
+
+        REQUIRE(callPrepare(testSector, testSector) == 0);
+        REQUIRE(callErasePage(testSector * 16, testSector * 16) == 0);
+        REQUIRE(rom[0] == 0xFF);
+    }
+    iap_fail_countdown = 0;
+    iap_program_log_count = 0;
+    IAP_Init_Flash(0xFF);
+}

@@ -38,6 +38,16 @@ extern unsigned int iap_program_log[IAP_PROGRAM_LOG_SIZE]; //!< flash offsets of
 extern unsigned int iap_program_log_count;                 //!< number of entries in iap_program_log
 extern unsigned int iap_fail_countdown; //!< 0: no error, n: the n-th following erase or RAM to flash call fails once
 extern bool iap_fail_all; //!< true: every erase and RAM to flash call fails
+
+/**
+ * Fill the flash with value and reset the emulation: strict mode, program-on-dirty and erase counters, power cut,
+ * part ID, page erase switch and PREPARE. It does not reset iap_calls, iap_program_log_count, iap_fail_countdown
+ * and iap_fail_all; a test that uses them sets them itself.
+ *
+ * A writing call (IAP_ERASE, IAP_ERASE_PAGE, IAP_COPY_RAM2FLASH) checks its parameters and the PREPARE first. Only a
+ * call that passes the checks counts for iap_fail_countdown and iap_fail_all; it ends with BUSY, uses up the PREPARE
+ * and writes and logs nothing.
+ */
 void IAP_Init_Flash(unsigned char value);
 void IAP_Call (uintptr_t * cmd, uintptr_t * stat);
 

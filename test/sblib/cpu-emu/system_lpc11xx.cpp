@@ -371,11 +371,6 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
         break;
     case IAP_COPY_RAM2FLASH :
         iap_calls [I_RAM2FLASH]++;
-        if (iapFails())
-        {
-            * stat = BUSY;
-            break;
-        }
         rom = (uint8_t *) (* (cmd + 1));
         ram = (uint8_t *) (* (cmd + 2));
         i   = * (cmd + 3);
@@ -405,6 +400,11 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
         if (!sectorsPrepared (end / SECTOR_SIZE, (end + i - 1) / SECTOR_SIZE))
         {
             * stat = SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION;
+            break;
+        }
+        if (iapFails())
+        {
+            * stat = BUSY;
             break;
         }
         programBytes (rom, ram, i);
@@ -445,11 +445,6 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
             * stat = INVALID_COMMAND;
             break;
         }
-        if (iapFails())
-        {
-            * stat = BUSY;
-            break;
-        }
         i =  *(cmd + 1) * FLASH_PAGE_SIZE;        // start page number
         end = (*(cmd + 2) + 1) * FLASH_PAGE_SIZE; // end page number
         if (*(cmd + 1) > *(cmd + 2))
@@ -465,6 +460,11 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
         if (!sectorsPrepared(i / SECTOR_SIZE, (end - 1) / SECTOR_SIZE))
         {
             * stat = SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION;
+            break;
+        }
+        if (iapFails())
+        {
+            * stat = BUSY;
             break;
         }
         eraseBytes(i, end);
