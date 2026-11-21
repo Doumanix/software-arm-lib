@@ -235,10 +235,12 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
     {
         flush(f);
         const int erases = iap_calls[I_ERASE];
+        const int pageErases = iap_calls[I_ERASE_PAGE];
         const int programs = iap_calls[I_RAM2FLASH];
 
         flush(f);
         REQUIRE(iap_calls[I_ERASE] == erases);
+        REQUIRE(iap_calls[I_ERASE_PAGE] == pageErases);
         REQUIRE(iap_calls[I_RAM2FLASH] == programs);
 
         const auto cycles = F::spiChip().writeCycles;
@@ -251,12 +253,14 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
         }
         else if (F::flashBackend())
         {
-            REQUIRE(iap_calls[I_ERASE] == erases); // erases only the page, the emulation doesn't count that
+            REQUIRE(iap_calls[I_ERASE] == erases); // erases only the page, not the sector
+            REQUIRE(iap_calls[I_ERASE_PAGE] == pageErases + 1);
             REQUIRE(iap_calls[I_RAM2FLASH] == programs + 1);
         }
         else
         {
             REQUIRE(iap_calls[I_ERASE] == erases + 1);
+            REQUIRE(iap_calls[I_ERASE_PAGE] == pageErases);
             REQUIRE(iap_calls[I_RAM2FLASH] == programs + 3); // 3072 bytes in chunks of 1024 bytes
         }
     }
