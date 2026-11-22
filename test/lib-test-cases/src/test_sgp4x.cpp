@@ -22,6 +22,7 @@
 #include "sblib/timer.h"
 #include "i2c_bus_model.h"
 #include <catch.hpp>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -131,6 +132,34 @@ TEST_CASE("I2C SGP4x measureRawSignal limits the compensation parameters before 
         Case{-6.f, 25.f, "26 19 00 00 81 66 66 93"}, Case{119.f, 25.f, "26 19 FF FF AC 66 66 93"},
         Case{50.f, -50.f, "26 19 80 00 A2 00 00 81"}, Case{50.f, 150.f, "26 19 80 00 A2 FF FF AC"},
         Case{-6.f, -50.f, "26 19 00 00 81 00 00 81"}, Case{119.f, 150.f, "26 19 FF FF AC FF FF AC"});
+    CAPTURE(c.relativeHumidity, c.temperature);
+
+    REQUIRE(measure(c.relativeHumidity, c.temperature, true) == c.expected);
+}
+
+TEST_CASE("I2C SGP4x measureRawSignal limits NaN and infinity of the compensation parameters", "[i2c][sgp4x]")
+{
+    struct Case
+    {
+        float relativeHumidity;
+        float temperature;
+        const char* expected;
+    };
+
+    constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+    constexpr float inf = std::numeric_limits<float>::infinity();
+
+    // The driver gives NaN the lower limit (0 %RH, -45 degree celsius: 0x0000 with CRC 0x81) and +-infinity the
+    // nearest limit (+infinity: 0xFFFF with CRC 0xAC). All comparisons with NaN are false, so a limit written as
+    // "if (x < min)" would let NaN through to the undefined conversion to uint16_t.
+    const Case c = GENERATE(
+        // The other value is in the normal range (50 %RH: 0x8000, 25 degree celsius: 0x6666)
+        Case{nan, 25.f, "26 19 00 00 81 66 66 93"}, Case{-inf, 25.f, "26 19 00 00 81 66 66 93"},
+        Case{inf, 25.f, "26 19 FF FF AC 66 66 93"}, Case{50.f, nan, "26 19 80 00 A2 00 00 81"},
+        Case{50.f, -inf, "26 19 80 00 A2 00 00 81"}, Case{50.f, inf, "26 19 80 00 A2 FF FF AC"},
+        // Both values are not usable
+        Case{nan, nan, "26 19 00 00 81 00 00 81"}, Case{-inf, inf, "26 19 00 00 81 FF FF AC"},
+        Case{inf, -inf, "26 19 FF FF AC 00 00 81"});
     CAPTURE(c.relativeHumidity, c.temperature);
 
     REQUIRE(measure(c.relativeHumidity, c.temperature, true) == c.expected);
