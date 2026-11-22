@@ -61,6 +61,7 @@ bool UserMemoryExtension::writeBlock(uint32_t address, const uint8_t* src, const
     if (storage->write(address, src, count))
     {
         modified = true; // only a change has to be flushed
+        held = false;
         flushTime = millis() + WRITE_DELAY_MS;
     }
     return true;
@@ -74,6 +75,7 @@ bool UserMemoryExtension::flush()
     }
     if (!storage->flush())
     {
+        held = true;
         return false; // stays modified, the caller tries again
     }
     modified = false;

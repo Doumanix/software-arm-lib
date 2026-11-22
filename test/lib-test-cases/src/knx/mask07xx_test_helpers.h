@@ -18,6 +18,8 @@
 #include <sblib/eib/apci.h>
 #include <sblib/eib/knx_lpdu.h>
 #include <sblib/eib/knx_npdu.h>
+#include <sblib/timer.h>
+#include <sblib/usr_callback.h>
 
 #include <cstdint>
 #include <vector>
@@ -203,6 +205,36 @@ inline ResetResponse masterReset(const Mask0701Fixture& f, const uint8_t eraseCo
     REQUIRE(f.bcu->processApci(APCI_MASTER_RESET_PDU, telegram, 10, sendBuffer));
     REQUIRE(sendBuffer[9] == 0);
     return {sendBuffer[8], sendBuffer[10]};
+}
+
+/** Records the time of every flush of the user memory, BcuDefault::flushUserMemory notifies each of them */
+class FlushTimes final : public UsrCallback
+{
+public:
+    void Notify(const UsrCallbackType type) override
+    {
+        if (type == UsrCallbackType::flash)
+        {
+            times.push_back(millis());
+        }
+    }
+
+    std::vector<uint32_t> times;
+};
+
+/**
+ * Runs loop() every 10 ms until millis() reaches @p end, returns the times of the flushes in between. Only while no
+ * emulated SPI chip is accessed, it sets millis() to its own clock.
+ */
+inline std::vector<uint32_t> loopUntil(const Mask0701Fixture& f, FlushTimes& flushes, const uint32_t end)
+{
+    flushes.times.clear();
+    while (millis() < end)
+    {
+        f.bcu->loop();
+        setMillis(millis() + 10);
+    }
+    return flushes.times;
 }
 } // namespace mask07xx
 

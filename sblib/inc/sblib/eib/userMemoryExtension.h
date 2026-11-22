@@ -68,6 +68,12 @@ public:
     [[nodiscard]] bool isModified() const { return modified; }
 
     /**
+     * @return true if the last @ref flush failed and no write changed a byte since, like
+     *         @ref UserEeprom::flushHeld (@ref BcuDefault::flushUserMemoryFromLoop)
+     */
+    [[nodiscard]] bool flushHeld() const { return held; }
+
+    /**
      * @return true if the extension is modified, its backend isn't busy and the last change is @ref WRITE_DELAY_MS
      *         ago, like @ref UserEeprom::writeDelayElapsed: a series of writes is flushed once.
      */
@@ -85,6 +91,7 @@ protected:
 private:
     UserEepromBackend* const storage;
     bool modified = false; //!< see @ref isModified
+    bool held = false;     //!< see @ref flushHeld
     uint32_t flushTime = 0; //!< millis() from which on @ref writeDelayElapsed is true
 };
 

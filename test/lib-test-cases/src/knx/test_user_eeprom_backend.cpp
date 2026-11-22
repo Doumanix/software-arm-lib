@@ -230,11 +230,67 @@ TEST_CASE("BcuDefault::loop() waits longer after every failed flush, up to 64 s"
         CHECK(times == std::vector<uint32_t> {200060, 201060, 203060});
     }
 
-    SECTION("the wait doesn't grow over 64 s")
+    SECTION("after 8 failures in a row no attempt until a change, the change stays in RAM")
     {
-        times = flushTimes(bcu, *backend, 210000);
-        CHECK(times == std::vector<uint32_t> {137060, 201060});
+        times = flushTimes(bcu, *backend, 680000); // 10 minutes
+        CHECK(times == std::vector<uint32_t> {137060});
+        CHECK(bcu.flushGivenUp());
+        CHECK(bcu.userEeprom->flushHeld());
+        CHECK(bcu.userEeprom->isModified());
+        CHECK(bcu.userEeprom->getUInt8(0x4000) == 0x5a);
+
+        REQUIRE(bcu.userEeprom->setUInt8(0x4000, 0x5a)); // unchanged
+        times = flushTimes(bcu, *backend, 690000);
+        CHECK(times.empty());
+
+        REQUIRE(bcu.userEeprom->setUInt8(0x4001, 0x11)); // a change starts a new series
+        times = flushTimes(bcu, *backend, 694000);
+        CHECK(times == std::vector<uint32_t> {690060, 691060, 693060});
+        CHECK_FALSE(bcu.flushGivenUp());
     }
+
+    SECTION("a write by a memory telegram starts a new series")
+    {
+        times = flushTimes(bcu, *backend, 680000);
+        REQUIRE(bcu.flushGivenUp());
+        bcu.userEeprom->modified(true); // like BcuDefault::processApciMemoryOperation after a write
+        times = flushTimes(bcu, *backend, 682000);
+        CHECK(times == std::vector<uint32_t> {680060, 681060});
+    }
+
+#ifdef SBLIB_TEST_FATAL_ERROR_THROWS
+    SECTION("before a stop it still tries twice, then fatalError()")
+    {
+        times = flushTimes(bcu, *backend, 680000);
+        REQUIRE(bcu.flushGivenUp());
+        const int flushes = backend->flushes;
+        CHECK_THROWS(bcu.flushUserMemoryBeforeStop(UsrCallbackType::reset));
+        CHECK(backend->flushes == flushes + 2);
+    }
+#endif
+}
+
+TEST_CASE("After a restart BcuDefault::loop() tries a failing flush again", "[userEeprom][backend]")
+{
+    IAP_Init_Flash(0xff);
+    auto* backend = new ProbeBackend(UserEepromMASK0701::SIZE);
+    backend->failFlush = true;
+    setMillis(10000);
+    {
+        MASK0701 bcu(backend);
+        bcu.begin(0x004c, 0x03f2, 0x10);
+        REQUIRE(bcu.userEeprom->setUInt8(0x4000, 0x5a));
+        const std::vector<uint32_t> times = flushTimes(bcu, *backend, 680000);
+        CHECK(times.size() == BcuDefault::FLUSH_ATTEMPTS);
+        REQUIRE(bcu.flushGivenUp());
+    }
+
+    MASK0701 restarted(backend); // the state of the attempts is in RAM
+    restarted.begin(0x004c, 0x03f2, 0x10);
+    CHECK_FALSE(restarted.flushGivenUp());
+    REQUIRE(restarted.userEeprom->setUInt8(0x4000, 0x77));
+    const std::vector<uint32_t> times = flushTimes(restarted, *backend, 682000);
+    CHECK(times == std::vector<uint32_t> {680060, 681060});
 }
 
 TEST_CASE("The extension of the user memory shares the wait after a failed flush", "[userEeprom][backend]")
@@ -272,6 +328,33 @@ TEST_CASE("The extension of the user memory shares the wait after a failed flush
         CHECK(times == std::vector<uint32_t> {11060});
         CHECK_FALSE(bcu.userEeprom->isModified());
         CHECK_FALSE(extension->isModified());
+    }
+
+    SECTION("after giving up, a change of the extension starts a new series, also with an unwritten user EEPROM")
+    {
+        extensionBackend->failFlush = true;
+        REQUIRE(extension->setUInt8(EXTENSION_START, 0x5a));
+        REQUIRE(bcu.userEeprom->setUInt8(0x4000, 0x5a));
+        std::vector<uint32_t> times = flushTimes(bcu, *extensionBackend, 680000);
+        CHECK(times.size() == BcuDefault::FLUSH_ATTEMPTS);
+        REQUIRE(bcu.flushGivenUp());
+        CHECK(extension->flushHeld());
+        CHECK(bcu.userEeprom->flushHeld()); // it waits for the extension, it wasn't written
+
+        REQUIRE(extension->setUInt8(EXTENSION_START, 0x5a)); // unchanged
+        times = flushTimes(bcu, *extensionBackend, 690000);
+        CHECK(times.empty());
+
+        REQUIRE(extension->setUInt8(EXTENSION_START + 1, 0x11));
+        CHECK_FALSE(extension->flushHeld());
+        times = flushTimes(bcu, *extensionBackend, 694000);
+        CHECK(times == std::vector<uint32_t> {690060, 691060, 693060});
+
+        extensionBackend->failFlush = false;
+        times = flushTimes(bcu, *backend, 698000);
+        CHECK(times == std::vector<uint32_t> {697060}); // the next attempt writes both
+        CHECK_FALSE(extension->isModified());
+        CHECK_FALSE(bcu.userEeprom->isModified());
     }
 }
 

@@ -7,6 +7,7 @@
  */
 
 #include "mask0701_fixture.h"
+#include "mask07xx_test_helpers.h"
 #include "test_user_eeprom.h"
 
 #include <sblib/eib/userEepromSpi.h>
@@ -453,4 +454,37 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: the extension of the 
         REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_LOADING);
         REQUIRE(f.extension->isModified());
     }
+}
+
+TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: a failed chip isn't flushed in every loop()",
+          "[poc][spiBackend]")
+{
+    using F = Mask0701Fixture;
+    mask07xx::BackendChoice backend("spi");
+    mask07xx::FlushTimes flushes; // outlives the fixture
+    F f;
+    SpiEepromEmulator& chip = F::spiChip();
+    f.bcu->setUsrCallback(&flushes);
+    mask07xx::flush(f);
+
+    chip.ignoreWriteEnable = true; // the chip fails
+    f.memoryWrite(F::USER_EEPROM_FIRST + 0x20, {0xA5});
+    chip.ignoreWriteEnable = false;
+    REQUIRE(f.spiUserEeprom->failed());
+    REQUIRE(f.bcu->userEeprom->isModified()); // the chip may have taken a part, a flush reports the failure
+
+    // The failed chip isn't accessed any more, millis() can be set directly
+    const uint32_t start = millis();
+    const std::vector<uint32_t> times = mask07xx::loopUntil(f, flushes, start + 600000);
+    REQUIRE(times.size() == BcuDefault::FLUSH_ATTEMPTS);
+    CHECK(times[0] - start <= 60); // after the write delay
+    std::vector<uint32_t> waits;
+    for (size_t i = 1; i < times.size(); i++)
+    {
+        waits.push_back(times[i] - times[i - 1]);
+    }
+    CHECK(waits == std::vector<uint32_t> {1000, 2000, 4000, 8000, 16000, 32000, 64000});
+    CHECK(f.bcu->flushGivenUp());
+    CHECK(f.bcu->userEeprom->isModified());
+    f.bcu->setUsrCallback(nullptr);
 }

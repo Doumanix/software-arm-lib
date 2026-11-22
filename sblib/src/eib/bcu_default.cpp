@@ -161,33 +161,31 @@ void BcuDefault::loop()
     // A failed flush leaves the user EEPROM modified, a later loop() tries again
     if (userEeprom->isModified() && !directConnection() && userEeprom->writeDelayElapsed())
     {
-        flushUserMemoryFromLoop();
+        flushUserMemoryFromLoop(userEeprom->flushHeld());
     }
 }
 
-void BcuDefault::flushUserMemoryFromLoop()
+void BcuDefault::flushUserMemoryFromLoop(const bool held)
 {
-    if (flushFailures != 0)
+    if (flushGivenUp())
     {
-        uint8_t doublings = flushFailures - 1;
-        if (doublings > FLUSH_RETRY_DOUBLINGS_MAX)
+        if (held)
         {
-            doublings = FLUSH_RETRY_DOUBLINGS_MAX;
+            return; // until a change or a restart, the changes are only in RAM
         }
-        if (elapsed(flushFailTime) < (FLUSH_RETRY_MS << doublings))
-        {
-            return; // don't pause the bus and wear the flash in every loop() while it fails
-        }
+        flushFailures = 0; // a change starts a new series of attempts
+    }
+    else if ((flushFailures != 0) && (elapsed(flushFailTime) < (FLUSH_RETRY_MS << (flushFailures - 1))))
+    {
+        return; // don't pause the bus and wear the flash in every loop() while it fails
     }
     if (flushUserMemory(UsrCallbackType::flash))
     {
         flushFailures = 0;
         return;
     }
-    if (flushFailures <= FLUSH_RETRY_DOUBLINGS_MAX)
-    {
-        flushFailures++;
-    }
+    userEeprom->holdFlush(); // also if the extension failed and the user EEPROM wasn't written
+    flushFailures++;
     flushFailTime = millis();
 }
 

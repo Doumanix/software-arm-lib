@@ -272,11 +272,19 @@ protected:
      * attempt waits @ref FLUSH_RETRY_MS, every further failure in a row doubles the wait up to 64 s. A success
      * resets the wait. The user EEPROM and an extension of the user memory (@ref BCU2::loop) share the count, they
      * are flushed together.
+     * After @ref FLUSH_ATTEMPTS failures in a row (about two minutes) it gives up: no further attempt until the
+     * user memory changes (@ref UserEeprom::flushHeld, @ref UserMemoryExtension::flushHeld) or the device restarts.
+     * Until then the changes are only in RAM; @ref flushUserMemoryBeforeStop still tries before a stop.
+     *
+     * @param held true if the memory to flush didn't change since its last failed flush
      */
-    void flushUserMemoryFromLoop();
+    void flushUserMemoryFromLoop(bool held);
 
-    static constexpr uint32_t FLUSH_RETRY_MS = 1000;        //!< wait after the first failed flush from @ref loop
-    static constexpr uint8_t FLUSH_RETRY_DOUBLINGS_MAX = 6; //!< the wait doubles at most 6 times, to 64 s
+    /** @return true if @ref flushUserMemoryFromLoop gave up, see there */
+    [[nodiscard]] bool flushGivenUp() const { return flushFailures >= FLUSH_ATTEMPTS; }
+
+    static constexpr uint32_t FLUSH_RETRY_MS = 1000; //!< wait after the first failed flush from @ref loop
+    static constexpr uint8_t FLUSH_ATTEMPTS = 8;     //!< failed flushes in a row until @ref loop gives up
 
     /**
      * Called by @ref flushUserMemory with the bus paused, before the user EEPROM is written: a mask with further
