@@ -153,7 +153,7 @@ void BCU2::loop()
     if (enabled && (memoryExtension != nullptr) && memoryExtension->isModified() && !userEeprom->isModified() &&
         !directConnection() && !bus->sendingFrame() && memoryExtension->writeDelayElapsed())
     {
-        flushUserMemory(UsrCallbackType::flash);
+        flushUserMemoryFromLoop(); // shares the wait after a failure with the user EEPROM
     }
 
     UserEepromBackend* const backend = userEeprom->backend();

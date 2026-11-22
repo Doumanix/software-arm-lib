@@ -12,12 +12,15 @@
 
 #include "test_user_eeprom.h"
 #include <iap_emu.h>
+#include <protocol.h> // grants access to private and protected members of the bcu classes
 #include <sblib/eib/bcu1.h>
 #include <sblib/eib/mask0701.h>
 #include <sblib/eib/userEepromSYSTEMB.h>
 #include <sblib/eib/userEepromBackend.h>
+#include <sblib/eib/userMemoryExtension.h>
 #include <sblib/timer.h>
 #include <cstring>
+#include <vector>
 
 namespace
 {
@@ -151,12 +154,125 @@ TEST_CASE("BcuDefault::loop() repeats a failed flush of the user EEPROM", "[user
     CHECK(iap_fail_countdown == 0);
     CHECK(bcu.userEeprom->isModified());
 
+    setMillis(1051 + BcuDefault::FLUSH_RETRY_MS - 1);
+    bcu.loop(); // waits
+    CHECK(iap_calls[I_RAM2FLASH] == programs + 1);
+
+    setMillis(1051 + BcuDefault::FLUSH_RETRY_MS);
     bcu.loop();
     CHECK(iap_calls[I_RAM2FLASH] == programs + 2);
     CHECK_FALSE(bcu.userEeprom->isModified());
 
     bcu.loop();
     CHECK(iap_calls[I_RAM2FLASH] == programs + 2);
+}
+
+namespace
+{
+    /** Times of the flushes of @p backend, while loop() runs every 10 ms until @p end. */
+    std::vector<uint32_t> flushTimes(BcuDefault& bcu, const ProbeBackend& backend, const uint32_t end)
+    {
+        std::vector<uint32_t> times;
+        while (millis() < end)
+        {
+            const int flushes = backend.flushes;
+            bcu.loop();
+            if (backend.flushes != flushes)
+            {
+                times.push_back(millis());
+            }
+            setMillis(millis() + 10);
+        }
+        return times;
+    }
+
+    /** Differences between the times */
+    std::vector<uint32_t> waits(const std::vector<uint32_t>& times)
+    {
+        std::vector<uint32_t> result;
+        for (size_t i = 1; i < times.size(); i++)
+        {
+            result.push_back(times[i] - times[i - 1]);
+        }
+        return result;
+    }
+
+    constexpr uint32_t EXTENSION_START = 0x6000;
+}
+
+TEST_CASE("BcuDefault::loop() waits longer after every failed flush, up to 64 s", "[userEeprom][backend]")
+{
+    IAP_Init_Flash(0xff);
+    auto* backend = new ProbeBackend(UserEepromMASK0701::SIZE);
+    MASK0701 bcu(backend);
+    bcu.begin(0x004c, 0x03f2, 0x10);
+    REQUIRE(bcu.flushUserMemory(UsrCallbackType::flash)); // begin() changed the user EEPROM
+    setMillis(10000);
+
+    backend->failFlush = true;
+    REQUIRE(bcu.userEeprom->setUInt8(0x4000, 0x5a));
+    std::vector<uint32_t> times = flushTimes(bcu, *backend, 80000);
+    REQUIRE(times.size() == 7);
+    CHECK(times[0] == 10060); // the write delay of 50 ms elapsed
+    CHECK(waits(times) == std::vector<uint32_t> {1000, 2000, 4000, 8000, 16000, 32000});
+    CHECK(bcu.userEeprom->isModified());
+
+    SECTION("a success resets the wait")
+    {
+        backend->failFlush = false;
+        times = flushTimes(bcu, *backend, 200000);
+        CHECK(times == std::vector<uint32_t> {73060 + 64000});
+        CHECK_FALSE(bcu.userEeprom->isModified());
+
+        backend->failFlush = true;
+        REQUIRE(bcu.userEeprom->setUInt8(0x4000, 0xa5));
+        times = flushTimes(bcu, *backend, 204000);
+        CHECK(times == std::vector<uint32_t> {200060, 201060, 203060});
+    }
+
+    SECTION("the wait doesn't grow over 64 s")
+    {
+        times = flushTimes(bcu, *backend, 210000);
+        CHECK(times == std::vector<uint32_t> {137060, 201060});
+    }
+}
+
+TEST_CASE("The extension of the user memory shares the wait after a failed flush", "[userEeprom][backend]")
+{
+    IAP_Init_Flash(0xff);
+    auto* backend = new ProbeBackend(UserEepromMASK0701::SIZE);
+    auto* extensionBackend = new ProbeBackend(256);
+    auto* extension = new UserMemoryExtension(EXTENSION_START, 256, extensionBackend);
+    MASK0701 bcu(backend);
+    bcu.begin(0x004c, 0x03f2, 0x10);
+    bcu.setUserMemoryExtension(extension);
+    REQUIRE(bcu.flushUserMemory(UsrCallbackType::flash));
+    setMillis(10000);
+
+    SECTION("a change of the extension alone")
+    {
+        extensionBackend->failFlush = true;
+        REQUIRE(extension->setUInt8(EXTENSION_START, 0x5a));
+        const std::vector<uint32_t> times = flushTimes(bcu, *extensionBackend, 50000);
+        CHECK(waits(times) == std::vector<uint32_t> {1000, 2000, 4000, 8000, 16000});
+        CHECK(backend->flushes == 1); // the user EEPROM waits for the extension, it wasn't flushed
+        CHECK_FALSE(bcu.userEeprom->isModified());
+    }
+
+    SECTION("a failure of the extension delays the flush of a later change of the user EEPROM")
+    {
+        extensionBackend->failFlush = true;
+        REQUIRE(extension->setUInt8(EXTENSION_START, 0x5a));
+        std::vector<uint32_t> times = flushTimes(bcu, *extensionBackend, 10100);
+        REQUIRE(times == std::vector<uint32_t> {10060});
+
+        extensionBackend->failFlush = false;
+        REQUIRE(bcu.userEeprom->setUInt8(0x4000, 0x5a)); // its write delay ends at 10150
+        times = flushTimes(bcu, *backend, 12000);
+        CHECK(times == std::vector<uint32_t> {11060});
+        CHECK_FALSE(bcu.userEeprom->isModified());
+        CHECK_FALSE(extension->isModified());
+    }
 }
 
 TEST_CASE("BCU2::loop() gives the backend of the user EEPROM a step", "[userEeprom][backend]")

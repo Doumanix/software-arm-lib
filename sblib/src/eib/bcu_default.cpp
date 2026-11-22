@@ -158,11 +158,37 @@ void BcuDefault::loop()
         }
     }
 
-    // A failed flush leaves the user EEPROM modified, the next loop() tries again
+    // A failed flush leaves the user EEPROM modified, a later loop() tries again
     if (userEeprom->isModified() && !directConnection() && userEeprom->writeDelayElapsed())
     {
-        flushUserMemory(UsrCallbackType::flash);
+        flushUserMemoryFromLoop();
     }
+}
+
+void BcuDefault::flushUserMemoryFromLoop()
+{
+    if (flushFailures != 0)
+    {
+        uint8_t doublings = flushFailures - 1;
+        if (doublings > FLUSH_RETRY_DOUBLINGS_MAX)
+        {
+            doublings = FLUSH_RETRY_DOUBLINGS_MAX;
+        }
+        if (elapsed(flushFailTime) < (FLUSH_RETRY_MS << doublings))
+        {
+            return; // don't pause the bus and wear the flash in every loop() while it fails
+        }
+    }
+    if (flushUserMemory(UsrCallbackType::flash))
+    {
+        flushFailures = 0;
+        return;
+    }
+    if (flushFailures <= FLUSH_RETRY_DOUBLINGS_MAX)
+    {
+        flushFailures++;
+    }
+    flushFailTime = millis();
 }
 
 void BcuDefault::end()

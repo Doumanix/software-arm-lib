@@ -49,6 +49,8 @@ public:
     /**
      * The BCU's main processing loop. This is like the application's loop() function,
      * and is called automatically by main() when the BCU is activated with bcu.begin().
+     * A modified user EEPROM is flushed once its write delay elapsed, after a failure see
+     * @ref flushUserMemoryFromLoop.
      */
     void loop() override;
 
@@ -266,6 +268,17 @@ protected:
     void flushUserMemoryBeforeStop(UsrCallbackType reason) const;
 
     /**
+     * Flushes the user memory from @ref loop (@ref flushUserMemory), but not too often after a failure: the next
+     * attempt waits @ref FLUSH_RETRY_MS, every further failure in a row doubles the wait up to 64 s. A success
+     * resets the wait. The user EEPROM and an extension of the user memory (@ref BCU2::loop) share the count, they
+     * are flushed together.
+     */
+    void flushUserMemoryFromLoop();
+
+    static constexpr uint32_t FLUSH_RETRY_MS = 1000;        //!< wait after the first failed flush from @ref loop
+    static constexpr uint8_t FLUSH_RETRY_DOUBLINGS_MAX = 6; //!< the wait doubles at most 6 times, to 64 s
+
+    /**
      * Called by @ref flushUserMemory with the bus paused, before the user EEPROM is written: a mask with further
      * configuration memory makes it persistent there (@ref BCU2::setUserMemoryExtension).
      *
@@ -279,8 +292,10 @@ protected:
     MemMapper* memMapper;
     UsrCallback* usrCallback;
     bool sendGrpTelEnabled; //!< Sending of group telegrams is enabled. Usually set, but can be disabled.
+    uint8_t flushFailures = 0; //!< failed flushes from @ref loop in a row, see @ref flushUserMemoryFromLoop
     unsigned int groupTelWaitMillis;
     unsigned int groupTelSent;
+    uint32_t flushFailTime = 0; //!< millis() of the last failed flush from @ref loop
 };
 
 #define  MAX_GROUP_TEL_PER_SECOND  28
