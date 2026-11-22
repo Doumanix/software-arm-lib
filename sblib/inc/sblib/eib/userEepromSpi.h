@@ -46,8 +46,9 @@
  *
  * @note The chip is accessed only after @ref begin (called by @ref BcuDefault::begin before the bus starts).
  *       Reads before read zeros and are counted in @ref earlyReads.
- * @note If the chip doesn't answer or a write fails, @ref failed is set: from then on reads return zeros, writes
- *       are dropped and @ref flush returns false. ETS notices this when it reads back.
+ * @note If the chip doesn't answer or a write fails, @ref failed is set until a restart: from then on reads return
+ *       zeros, writes are dropped and @ref flush returns false. A write of the @ref UserEeprom reports the failure
+ *       to its caller, e.g. a Memory_Write.
  * @note A write waits for the write cycle of the previous one, @ref flush for the last one. @ref busy tells
  *       without waiting whether the chip is still in a write cycle, so @ref UserEeprom::writeDelayElapsed
  *       doesn't let @ref BcuDefault::loop block in @ref flush.
@@ -97,9 +98,6 @@ public:
     /** Checks the header again. There is nothing cached, so there is nothing to discard. */
     void reload() override;
 
-    /** @return true if the chip didn't answer in @ref begin or a write failed */
-    [[nodiscard]] bool failed() const { return chipFailed; }
-
     /** @return true if the chip holds a user EEPROM with a valid header */
     [[nodiscard]] bool formatted() const { return valid; }
 
@@ -127,7 +125,6 @@ private:
     const uint32_t chipAddress;          //!< address of the header in the chip
     bool started = false;                //!< @ref begin was called
     bool valid = false;                  //!< see @ref formatted
-    bool chipFailed = false;             //!< see @ref failed
     mutable uint32_t earlyReadCount = 0; //!< see @ref earlyReads
 };
 

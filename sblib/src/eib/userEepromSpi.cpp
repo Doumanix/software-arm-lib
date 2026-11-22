@@ -64,21 +64,21 @@ void UserEepromSpi::begin()
     started = true;
     if ((chipAddress + HEADER_SIZE + size() > eeprom.size()) || !eeprom.begin())
     {
-        chipFailed = true;
+        backendFailed = true;
         return;
     }
     reload();
-    if (!valid && !chipFailed)
+    if (!valid && !backendFailed)
     {
         // Now, before the bus starts: during a connection the formatting (about 30 write cycles) blocked the
         // processing so long that ETS lost a telegram
-        static_cast<void>(format()); // a failure sets chipFailed, flush() reports it
+        static_cast<void>(format()); // a failure sets backendFailed, flush() reports it
     }
 }
 
 void UserEepromSpi::reload()
 {
-    if (!started || chipFailed)
+    if (!started || backendFailed)
     {
         return;
     }
@@ -87,7 +87,7 @@ void UserEepromSpi::reload()
     makeHeader(expected);
     if (!eeprom.read(chipAddress, header, HEADER_BYTES))
     {
-        chipFailed = true;
+        backendFailed = true;
         return;
     }
     valid = (memcmp(header, expected, HEADER_BYTES) == 0);
@@ -99,7 +99,7 @@ void UserEepromSpi::read(const uint32_t offset, uint8_t* buffer, const uint32_t 
     {
         earlyReadCount++;
     }
-    if (!started || chipFailed || !valid)
+    if (!started || backendFailed || !valid)
     {
         memset(buffer, 0, length);
         return;
@@ -113,7 +113,7 @@ void UserEepromSpi::read(const uint32_t offset, uint8_t* buffer, const uint32_t 
 
 bool UserEepromSpi::write(const uint32_t offset, const uint8_t* buffer, const uint32_t length)
 {
-    if (!started || chipFailed)
+    if (!started || backendFailed)
     {
         return false;
     }
@@ -146,14 +146,14 @@ bool UserEepromSpi::writeChanged(uint32_t chipOffset, const uint8_t* buffer, uin
         const uint32_t address = chipAddress + HEADER_SIZE + chipOffset;
         if (!eeprom.read(address, current, count))
         {
-            chipFailed = true;
+            backendFailed = true;
             return changed;
         }
         if (memcmp(current, buffer, count) != 0)
         {
             if (!eeprom.write(address, buffer, count))
             {
-                chipFailed = true;
+                backendFailed = true;
                 return true; // a part of the block may be written
             }
             changed = true;
@@ -176,7 +176,7 @@ bool UserEepromSpi::format()
         const uint32_t count = std::min(FORMAT_CHUNK - (address % FORMAT_CHUNK), end - address);
         if (!eeprom.write(address, zeros, count))
         {
-            chipFailed = true;
+            backendFailed = true;
             return false;
         }
         address += count;
@@ -185,7 +185,7 @@ bool UserEepromSpi::format()
     makeHeader(header);
     if (!eeprom.write(chipAddress, header, HEADER_BYTES))
     {
-        chipFailed = true;
+        backendFailed = true;
         return false;
     }
     valid = true;
@@ -194,15 +194,15 @@ bool UserEepromSpi::format()
 
 bool UserEepromSpi::flush()
 {
-    if (started && !chipFailed && !eeprom.waitReady())
+    if (started && !backendFailed && !eeprom.waitReady())
     {
-        chipFailed = true;
+        backendFailed = true;
     }
-    return !chipFailed;
+    return !backendFailed;
 }
 
 bool UserEepromSpi::busy() const
 {
     // Asking the chip for its status doesn't change the backend
-    return started && !chipFailed && const_cast<SpiEeprom&>(eeprom).busy();
+    return started && !backendFailed && const_cast<SpiEeprom&>(eeprom).busy();
 }

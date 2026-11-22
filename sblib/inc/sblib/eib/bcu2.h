@@ -102,7 +102,8 @@ public:
      * @ref flushUserMemory and @ref storeLoadState make it persistent before the user EEPROM. Calls the begin() of
      * its backend, so it can be set before or after @ref begin.
      * A change of the extension alone is flushed by @ref loop after the same delay as the user EEPROM
-     * (@ref UserMemoryExtension::writeDelayElapsed).
+     * (@ref UserMemoryExtension::writeDelayElapsed); after a failed flush it waits like the user EEPROM
+     * (@ref flushUserMemoryFromLoop).
      * @note An extension that can't be read in an interrupt (e.g. @ref UserEepromSpi) also puts the group addresses
      *       into RAM (@ref AddrTablesBCU2::enableGroupAddressCache): the bus interrupt reads the address table, a
      *       defective one could run into the extension. System B ignores that copy (@ref AddrTablesSYSTEMB), it

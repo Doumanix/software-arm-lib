@@ -123,6 +123,15 @@ public:
     /** @return Size of the user EEPROM in bytes */
     [[nodiscard]] uint32_t size() const { return backendSize; }
 
+    /**
+     * @return true if the backend failed and writes nothing any more until a restart (@ref UserEepromStore: also
+     *         until @ref reload): @ref UserEepromSpi if the chip didn't answer or a write failed,
+     *         @ref UserEepromStore in @ref EepromPageStore::State::Fail. A flush can't succeed then, a write of the
+     *         @ref UserEeprom or @ref UserMemoryExtension reports the failure to its caller.
+     * @note Not virtual: the backend keeps the state in @ref backendFailed.
+     */
+    [[nodiscard]] bool failed() const { return backendFailed; }
+
 protected:
     /**
      * @param size                Size of the user EEPROM in bytes
@@ -139,6 +148,7 @@ protected:
     FlashGuard* flashGuard = nullptr; //!< see @ref setFlashGuard
     const uint32_t backendSize;       //!< size of the user EEPROM in bytes
     const bool interruptReadable;     //!< see @ref readableInInterrupt, fixed by the backend type
+    bool backendFailed = false;       //!< see @ref failed, set by the backend
 };
 
 #endif /* SBLIB_KNX_USEREEPROM_BACKEND_H_ */

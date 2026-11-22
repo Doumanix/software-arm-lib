@@ -158,11 +158,35 @@ void BcuDefault::loop()
         }
     }
 
-    // A failed flush leaves the user EEPROM modified, the next loop() tries again
+    // A failed flush leaves the user EEPROM modified, a later loop() tries again
     if (userEeprom->isModified() && !directConnection() && userEeprom->writeDelayElapsed())
     {
-        flushUserMemory(UsrCallbackType::flash);
+        flushUserMemoryFromLoop(userEeprom->flushHeld());
     }
+}
+
+void BcuDefault::flushUserMemoryFromLoop(const bool held)
+{
+    if (flushGivenUp())
+    {
+        if (held)
+        {
+            return; // until a change or a restart, the changes are only in RAM
+        }
+        flushFailures = 0; // a change starts a new series of attempts
+    }
+    else if ((flushFailures != 0) && (elapsed(flushFailTime) < (FLUSH_RETRY_MS << (flushFailures - 1))))
+    {
+        return; // don't pause the bus and wear the flash in every loop() while it fails
+    }
+    if (flushUserMemory(UsrCallbackType::flash))
+    {
+        flushFailures = 0;
+        return;
+    }
+    userEeprom->holdFlush(); // also if the extension failed and the user EEPROM wasn't written
+    flushFailures++;
+    flushFailTime = millis();
 }
 
 void BcuDefault::end()

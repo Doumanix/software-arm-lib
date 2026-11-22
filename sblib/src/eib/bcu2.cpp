@@ -149,11 +149,13 @@ void BCU2::loop()
 {
     BcuDefault::loop();
 
-    // A changed extension without a change of the user EEPROM: BcuDefault::loop() didn't flush it
-    if (enabled && (memoryExtension != nullptr) && memoryExtension->isModified() && !userEeprom->isModified() &&
-        !directConnection() && !bus->sendingFrame() && memoryExtension->writeDelayElapsed())
+    // A changed extension without a change of the user EEPROM: BcuDefault::loop() didn't flush it. After it gave up,
+    // a change of the extension starts a new series of attempts, also with an unwritten user EEPROM.
+    if (enabled && (memoryExtension != nullptr) && memoryExtension->isModified() &&
+        (!userEeprom->isModified() || flushGivenUp()) && !directConnection() && !bus->sendingFrame() &&
+        memoryExtension->writeDelayElapsed())
     {
-        flushUserMemory(UsrCallbackType::flash);
+        flushUserMemoryFromLoop(memoryExtension->flushHeld()); // shares the count with the user EEPROM
     }
 
     UserEepromBackend* const backend = userEeprom->backend();
@@ -422,9 +424,9 @@ bool BCU2::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* te
                                    telegram[telegramTpciIndex(telegram) + 9]));
             if (userEeprom->isModified())
             {
-                while (bus->sendingFrame()) // ensure L2 ack is sent, before calling noInterrupts()
+                while (bus->sendingFrame()) // ensure L2 ack is sent, before the bus is paused
                     ;
-                userEeprom->writeUserEeprom();
+                flushUserMemory(UsrCallbackType::flash); // a failure leaves it modified, loop() tries again
             }
             break;
 

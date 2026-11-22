@@ -43,6 +43,32 @@ static void tc_setupWithSerialNumber(Telegram* tel, uint16_t telCount)
    eeprom->setSerial(serialNumber, sizeof(serialNumber));
 }
 
+/** Counts the flushes of the user memory, BcuDefault::flushUserMemory notifies each of them */
+class FlushCounter final : public UsrCallback
+{
+public:
+    void Notify(const UsrCallbackType type) override
+    {
+        if (type == UsrCallbackType::flash)
+        {
+            flashes++;
+        }
+    }
+
+    int flashes = 0;
+};
+
+static FlushCounter flushCounter;
+static int flashesAfterAddressChange = -1;   //!< flushes until the step of the last address change
+static bool modifiedAfterAddressChange = true; //!< user EEPROM modified in the step of the last address change
+
+static void tc_setupWithSerialNumberAndCounter(Telegram* tel, uint16_t telCount)
+{
+    tc_setupWithSerialNumber(tel, telCount);
+    flushCounter.flashes = 0;
+    bcuUnderTest->setUsrCallback(&flushCounter); // the counter outlives the BCU
+}
+
 static void connect(void * state, [[maybe_unused]] unsigned int param)
 {
     VaS(state)->connected = true;
@@ -56,6 +82,8 @@ static void disconnect(void * state, [[maybe_unused]] unsigned int param)
 static void phy_addr_changed(void * state, [[maybe_unused]] unsigned int param)
 {
     VaS(state)->ownAddress = bcuUnderTest->userEeprom->physicalAddress();
+    flashesAfterAddressChange = flushCounter.flashes;
+    modifiedAfterAddressChange = bcuUnderTest->userEeprom->isModified();
 }
 
 static void clearProgMode(void * state, [[maybe_unused]] unsigned int param)
@@ -168,7 +196,7 @@ static Test_Case testCaseApciIndividualAddressSerialNumberWritePdu =
     MANUFACTURER, DEVICE, VERSION,
     0,    //powerOnDelay
     NULL, // eePromSetup
-    tc_setupWithSerialNumber,
+    tc_setupWithSerialNumberAndCounter,
     (StateFunction *) gatherProtocolState,
     (TestCaseState *) &protoState[0],
     (TestCaseState *) &protoState[1],
@@ -217,23 +245,31 @@ TEST_CASE("Programming of the physical address with serial number", "[protocol][
 
     Test_Case* tcWrite = &testCaseApciIndividualAddressSerialNumberWritePdu;
     Test_Case* tcRead = &testCaseApciIndividualAddressSerialNumberReadPdu;
+    // The new address is persisted in the step of the telegram, by BcuDefault::flushUserMemory (bus paused, callback)
+    const auto write = [tcWrite](const BcuType bcuType)
+    {
+        flashesAfterAddressChange = -1;
+        executeTest(bcuType, tcWrite);
+        CHECK(flashesAfterAddressChange == 1);
+        CHECK_FALSE(modifiedAfterAddressChange);
+    };
     SECTION("BCU 2") {
-        executeTest(BCU_2, tcWrite);
+        write(BCU_2);
         executeTest(BCU_2, tcRead);
     }
 
     SECTION("BCU 0x0701 (BIM112)") {
-        executeTest(BCU_0701, tcWrite);
+        write(BCU_0701);
         executeTest(BCU_0701, tcRead);
     }
 
     SECTION("BCU 0x0705 (BIM112)") {
-        executeTest(BCU_0705, tcWrite);
+        write(BCU_0705);
         executeTest(BCU_0705, tcRead);
     }
 
     SECTION("BCU 0x07B0") {
-        executeTest(BCU_07B0, tcWrite);
+        write(BCU_07B0);
         executeTest(BCU_07B0, tcRead);
     }
 }

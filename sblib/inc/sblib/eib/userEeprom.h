@@ -200,6 +200,16 @@ public:
     [[nodiscard]] bool isModified() const;
 
     /**
+     * Marks that a flush failed (@ref BcuDefault::flushUserMemoryFromLoop): @ref flushHeld is true until the next
+     * call of @ref modified. While the backend failed (@ref UserEepromBackend::failed) it stays true, a write can't
+     * make a flush succeed then.
+     */
+    void holdFlush() { flushIsHeld = true; }
+
+    /** @return true if a flush failed and the user EEPROM didn't change since, see @ref holdFlush */
+    [[nodiscard]] bool flushHeld() const { return flushIsHeld; }
+
+    /**
      * @return true if the user EEPROM is modified, the write delay after the last modification elapsed and the
      *         backend (if any) isn't busy (@ref UserEepromBackend::busy).
      */
@@ -238,6 +248,8 @@ protected:
     /**
      * @copydoc Memory::writeBlock
      * @note Marks the user EEPROM as modified (see @ref modified) only if at least one byte really changes.
+     * @return false also if the backend failed (@ref UserEepromBackend::failed), before this write (then nothing is
+     *         written) or during it: the caller learns it, e.g. a Memory_Write.
      */
     [[nodiscard]] bool writeBlock(uint32_t address, const uint8_t* src, uint32_t count) override;
 
@@ -296,6 +308,7 @@ protected:
     [[nodiscard]] uint16_t field16(uint32_t offset) const;
 
     bool userEepromModified = false;
+    bool flushIsHeld = false; //!< see @ref flushHeld
     uint32_t writeUserEepromTime = 0;
 
     const uint32_t userEepromFlashSize;

@@ -41,7 +41,8 @@
  *          - Writing: into the RAM page. Writing to another logical page commits the changed RAM page first (four
  *            flash steps, the bus is paused by the @ref FlashGuard). Writing bytes that don't change anything starts
  *            no commit.
- *          - @ref flush commits the RAM page synchronously, the bus is paused by the caller (@ref BcuDefault).
+ *          - @ref flush commits the RAM page synchronously, the bus is paused by the caller: every flush of the
+ *            user EEPROM goes through @ref BcuDefault::flushUserMemory.
  *          - Reading: not in an interrupt (@ref readableInInterrupt is false), the group addresses are kept in RAM.
  *
  *          The store replaces @ref UserEepromFlash, both use the last flash sector on the LPC11xx. An extension of the
@@ -50,7 +51,8 @@
  * @warning If committing the RAM page fails on a change of the page, @ref fatalError() is called: the RAM page is
  *          needed for the new page and the error can't be reported.
  * @note After a failed commit the store stays in @ref EepromPageStore::State::Fail until @ref reload or a restart:
- *       writes change nothing and @ref flush reports false.
+ *       @ref failed is true, writes change nothing and @ref flush reports false. @ref BcuDefault doesn't call
+ *       @ref reload (it would lose the changes in RAM), its @ref BcuDefault::loop gives up after a few attempts.
  */
 class UserEepromStore : public UserEepromBackend
 {
@@ -70,8 +72,8 @@ public:
     /**
      * @copydoc UserEepromBackend::write
      * @warning Calls @ref fatalError() if committing the RAM page fails on a change of the page.
-     * @note In @ref EepromPageStore::State::Fail nothing is written; the write reports a change, so the next
-     *       @ref flush reports the failure.
+     * @note In @ref EepromPageStore::State::Fail nothing is written and no change is reported (see @ref failed), so
+     *       a write doesn't start a new series of flushes (@ref BcuDefault::flushUserMemoryFromLoop).
      */
     bool write(uint32_t offset, const uint8_t* buffer, uint32_t length) override;
 
@@ -81,7 +83,7 @@ public:
     /** Discards the RAM page and starts the store again, like @ref begin. */
     void reload() override;
 
-    /** @return true while a commit runs */
+    /** @return true while a commit runs, never in @ref EepromPageStore::State::Fail */
     [[nodiscard]] bool busy() const override;
 
     /** Does the next flash step of a running commit, with the bus paused. */
