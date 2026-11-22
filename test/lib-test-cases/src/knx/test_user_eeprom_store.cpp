@@ -152,7 +152,7 @@ TEST_CASE("User EEPROM in the power fail safe page store", "[userEeprom][storeBa
         REQUIRE_FALSE(guard.paused); // resumed before fatalError()
     }
 
-    SECTION("State::Fail: flush reports false, writes report a change, reload starts again")
+    SECTION("State::Fail: failed(), flush reports false, writes change nothing, reload starts again")
     {
         REQUIRE(write(*store, 0, {0x11}));
         REQUIRE(store->flush());
@@ -160,16 +160,18 @@ TEST_CASE("User EEPROM in the power fail safe page store", "[userEeprom][storeBa
         iap_fail_all = true;
         REQUIRE_FALSE(store->flush());
         REQUIRE(store->pageStore().isFailed());
+        REQUIRE(store->failed());
         REQUIRE_FALSE(store->busy());
         const unsigned int steps = flashSteps();
-        REQUIRE(write(*store, Page, {0x22})); // nothing written, no commit, no fatalError()
-        REQUIRE(write(*store, 0, {0x12}));
+        REQUIRE_FALSE(write(*store, Page, {0x22})); // nothing written, no commit, no fatalError()
+        REQUIRE_FALSE(write(*store, 0, {0x14}));
         REQUIRE(flashSteps() == steps);
         REQUIRE_FALSE(store->flush());
         iap_fail_all = false;
 
         store->reload();
         REQUIRE_FALSE(store->pageStore().isFailed());
+        REQUIRE_FALSE(store->failed());
         uint8_t value = 0;
         store->read(0, &value, 1);
         REQUIRE(value == 0x11); // the change before the failure is lost

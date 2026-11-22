@@ -201,7 +201,8 @@ public:
 
     /**
      * Marks that a flush failed (@ref BcuDefault::flushUserMemoryFromLoop): @ref flushHeld is true until the next
-     * call of @ref modified.
+     * call of @ref modified. While the backend failed (@ref UserEepromBackend::failed) it stays true, a write can't
+     * make a flush succeed then.
      */
     void holdFlush() { flushIsHeld = true; }
 

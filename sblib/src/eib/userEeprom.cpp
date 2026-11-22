@@ -262,7 +262,10 @@ uint8_t& UserEeprom::operator[](const uint32_t address)
 void UserEeprom::modified(const bool newModified)
 {
     userEepromModified = newModified;
-    flushIsHeld = false; // a change gets a new attempt, see BcuDefault::flushUserMemoryFromLoop
+    if ((storage == nullptr) || !storage->failed())
+    {
+        flushIsHeld = false; // a change gets a new attempt, see BcuDefault::flushUserMemoryFromLoop
+    }
     if (userEepromModified)
     {
         writeUserEepromTime = millis() + 50;

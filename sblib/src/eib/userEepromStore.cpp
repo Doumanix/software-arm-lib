@@ -28,7 +28,7 @@ UserEepromStore::UserEepromStore(const uint32_t size, const uint32_t legacyCopyS
 void UserEepromStore::begin()
 {
     // false leaves the store in State::Fail, flush() reports it
-    static_cast<void>(store.begin(legacySize, legacyOffset));
+    backendFailed = !store.begin(legacySize, legacyOffset);
 }
 
 void UserEepromStore::read(const uint32_t offset, uint8_t* buffer, const uint32_t length) const
@@ -40,7 +40,7 @@ bool UserEepromStore::write(uint32_t offset, const uint8_t* buffer, uint32_t len
 {
     if (store.isFailed())
     {
-        return true; // nothing can be written, flush() reports the failure
+        return false; // nothing is written, so nothing changed: a write mustn't start new flushes (failed())
     }
 
     // Page by page: a change of the page commits the RAM page here, with the bus paused, never inside the store
@@ -89,12 +89,14 @@ void UserEepromStore::commitBeforeChange()
 
 bool UserEepromStore::flush()
 {
-    return store.flush();
+    const bool flushed = store.flush();
+    backendFailed = store.isFailed();
+    return flushed;
 }
 
 void UserEepromStore::reload()
 {
-    static_cast<void>(store.reload()); // false leaves the store in State::Fail, flush() reports it
+    backendFailed = !store.reload(); // false leaves the store in State::Fail, flush() reports it
 }
 
 bool UserEepromStore::busy() const
@@ -117,4 +119,5 @@ void UserEepromStore::loop()
     {
         flashGuard->resumeAfterFlash();
     }
+    backendFailed = store.isFailed();
 }
