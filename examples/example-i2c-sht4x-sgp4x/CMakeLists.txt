@@ -87,12 +87,10 @@ target_compile_definitions(${TARGET_ARM} PRIVATE
     $<$<CONFIG:Debug>:DEBUG>
 )
 
+include(${_lpc11xxDir}/lpc11xx_firmware.cmake)
+sb_lpc11xx_keep_handlers(${TARGET_ARM})
 set(_linkerScript "${CMAKE_CURRENT_LIST_DIR}/linkscripts/${TARGET}_lpc1115.ld")
 target_link_options(${TARGET_ARM} PRIVATE
-    # Keep the handlers global with LTO, otherwise __valid_user_code_checksum (LPC boot ROM "valid user code"
-    # check) in the linker script is calculated from the wrong addresses.
-    -Wl,--undefined=NMI_Handler
-    -Wl,--undefined=HardFault_Handler
     # INCLUDE lpc11xx_app_sections.ld of the linker script
     -L "${_lpc11xxDir}"
     -T "${_linkerScript}"
@@ -107,6 +105,6 @@ add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
     COMMAND ${CMAKE_SIZE} $<TARGET_FILE:${TARGET_ARM}>
     COMMAND ${CMAKE_OBJCOPY} -O ihex $<TARGET_FILE:${TARGET_ARM}> ${_base}.hex
     COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${TARGET_ARM}> ${_base}.bin
-    COMMAND ${CMAKE_COMMAND} -DIMAGE=${_base}.bin -P ${SBLIB_PATH}/../firmware_updater/bootloader/check_lpc_image.cmake
     VERBATIM
 )
+sb_lpc11xx_check_image(${TARGET_ARM} ${_base}.bin)
