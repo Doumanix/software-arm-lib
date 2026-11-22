@@ -26,10 +26,60 @@
 # RELEASE_LIBRARIES; the Debug build then links their release instances <library>_release (sb_lpc11xx_add_release_library()):
 #   sb_lpc11xx_add_app_variant(... LIBRARIES CMSIS_CORE_LPC11xx_arm sblib_arm RELEASE_LIBRARIES sblib_arm)
 #
+# Projects with their own linker script, output names or post-build steps (bootloader, bootloaderupdater, some
+# examples) do not call sb_lpc11xx_firmware(), they use the two building blocks it is made of:
+#   sb_lpc11xx_keep_handlers(<target>)
+#   sb_lpc11xx_check_image(<target> <binFile> [FLASH_START <address>])
+#
 # The image check script (firmware_updater/bootloader) and the logger (logging) are taken from the sblib repository
 # that contains this directory.
 
 set(SB_LPC11XX_DIR "${CMAKE_CURRENT_LIST_DIR}")
+
+# Keeps NMI_Handler and HardFault_Handler global with LTO (sb_lpc11xx_firmware() does it, too).
+#   target: executable target
+function(sb_lpc11xx_keep_handlers target)
+    target_link_options(${target} PRIVATE
+        # Keep the handlers global with LTO, otherwise DEFINED() in the linker script is false and
+        # __valid_user_code_checksum (LPC boot ROM "valid user code" check) is calculated wrong.
+        -Wl,--undefined=NMI_Handler
+        -Wl,--undefined=HardFault_Handler
+    )
+endfunction()
+
+# Stops the build if the image is not a valid LPC image: the sum of the first eight words (vector table checksum)
+# must be 0, an image starting at 0x0 must not have a code read protection value in the word at 0x2FC.
+# Runs check_lpc_image.cmake (older library: check_crp_word.cmake) as POST_BUILD command of the target.
+#   target:  executable target
+#   binFile: the .bin image, created by an earlier POST_BUILD command of the target
+#   FLASH_START: optional, start address of an image behind the Selfbus bootloader, e.g. 0x3000 (default 0x0)
+function(sb_lpc11xx_check_image target binFile)
+    cmake_parse_arguments(PARSE_ARGV 2 _arg "" "FLASH_START" "")
+    if(_arg_UNPARSED_ARGUMENTS)
+        message(FATAL_ERROR "sb_lpc11xx_check_image(): unknown arguments ${_arg_UNPARSED_ARGUMENTS}")
+    endif()
+    if(_arg_KEYWORDS_MISSING_VALUES)
+        message(FATAL_ERROR "sb_lpc11xx_check_image(): ${_arg_KEYWORDS_MISSING_VALUES} needs a value")
+    endif()
+    set(_crpScript "${SB_LPC11XX_DIR}/../firmware_updater/bootloader/check_lpc_image.cmake")
+    if(NOT EXISTS "${_crpScript}")
+        # older library: the script was named check_crp_word.cmake
+        set(_crpScript "${SB_LPC11XX_DIR}/../firmware_updater/bootloader/check_crp_word.cmake")
+    endif()
+    if(NOT EXISTS "${_crpScript}")
+        message(FATAL_ERROR "Image check script not found (check_lpc_image.cmake or check_crp_word.cmake in "
+                            "${SB_LPC11XX_DIR}/../firmware_updater/bootloader)")
+    endif()
+    if(DEFINED _arg_FLASH_START)
+        set(_checkFlashStart -DFLASH_START=${_arg_FLASH_START})
+    else()
+        set(_checkFlashStart "")
+    endif()
+    add_custom_command(TARGET ${target} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -DIMAGE=${binFile} ${_checkFlashStart} -P ${_crpScript}
+        VERBATIM
+    )
+endfunction()
 
 # Adds the start-up code to a firmware target and links it with its own linker script.
 #   target:   executable target
@@ -74,16 +124,6 @@ function(sb_lpc11xx_firmware target flashEnd)
         endif()
     endif()
 
-    set(_crpScript "${SB_LPC11XX_DIR}/../firmware_updater/bootloader/check_lpc_image.cmake")
-    if(NOT EXISTS "${_crpScript}")
-        # older library: the script was named check_crp_word.cmake
-        set(_crpScript "${SB_LPC11XX_DIR}/../firmware_updater/bootloader/check_crp_word.cmake")
-    endif()
-    if(NOT EXISTS "${_crpScript}")
-        message(FATAL_ERROR "Image check script not found (check_lpc_image.cmake or check_crp_word.cmake in "
-                            "${SB_LPC11XX_DIR}/../firmware_updater/bootloader)")
-    endif()
-
     get_target_property(_name ${target} OUTPUT_NAME)
     if(NOT _name)
         set(_name "${target}")
@@ -109,11 +149,8 @@ function(sb_lpc11xx_firmware target flashEnd)
         ${SB_LPC11XX_DIR}/startup_lpc11xx.cpp
     )
     set_target_properties(${target} PROPERTIES LINK_DEPENDS "${_linkerScript};${SB_LPC11XX_DIR}/lpc11xx_app_sections.ld")
+    sb_lpc11xx_keep_handlers(${target})
     target_link_options(${target} PRIVATE
-        # Keep the handlers global with LTO, otherwise DEFINED() in the linker script is false and
-        # __valid_user_code_checksum (LPC boot ROM "valid user code" check) is calculated wrong.
-        -Wl,--undefined=NMI_Handler
-        -Wl,--undefined=HardFault_Handler
         -T "${_linkerScript}"
         -Xlinker -Map=$<TARGET_FILE_DIR:${target}>/${_name}.map
     )
@@ -128,14 +165,10 @@ function(sb_lpc11xx_firmware target flashEnd)
     # Stop if the vector table checksum of the image is wrong (every image) or, for an image at 0x0,
     # the word at 0x2FC is a code read protection value
     if(DEFINED _arg_FLASH_START)
-        set(_checkFlashStart -DFLASH_START=${_arg_FLASH_START})
+        sb_lpc11xx_check_image(${target} ${_base}.bin FLASH_START ${_arg_FLASH_START})
     else()
-        set(_checkFlashStart "")
+        sb_lpc11xx_check_image(${target} ${_base}.bin)
     endif()
-    add_custom_command(TARGET ${target} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -DIMAGE=${_base}.bin ${_checkFlashStart} -P ${_crpScript}
-        VERBATIM
-    )
 endfunction()
 
 # Adds the firmware target of one build variant with the artifact names of the MCUXpresso projects:
