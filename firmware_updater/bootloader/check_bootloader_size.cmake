@@ -5,6 +5,8 @@
 #
 # Usage: cmake -DIMAGE=<image.bin> -DCONFIG=<build configuration> -P check_bootloader_size.cmake
 
+cmake_minimum_required(VERSION 3.28)
+
 if(NOT CONFIG STREQUAL "Release")
     return()
 endif()
