@@ -12,6 +12,9 @@
 #                0x2FC of the file is ordinary code, therefore the CRP check is skipped, the vector table check
 #                is not. Any other value (also empty) is an error.
 
+# A script run with -P has no policies set. With CMake 3.x IN_LIST needs CMP0057.
+cmake_minimum_required(VERSION 3.28)
+
 if(NOT EXISTS "${IMAGE}")
     message(FATAL_ERROR "Image not found: ${IMAGE}")
 endif()
