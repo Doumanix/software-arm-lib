@@ -41,7 +41,8 @@
  *          - Writing: into the RAM page. Writing to another logical page commits the changed RAM page first (four
  *            flash steps, the bus is paused by the @ref FlashGuard). Writing bytes that don't change anything starts
  *            no commit.
- *          - @ref flush commits the RAM page synchronously, the bus is paused by the caller (@ref BcuDefault).
+ *          - @ref flush commits the RAM page synchronously, the bus is paused by the caller: every flush of the
+ *            user EEPROM goes through @ref BcuDefault::flushUserMemory.
  *          - Reading: not in an interrupt (@ref readableInInterrupt is false), the group addresses are kept in RAM.
  *
  *          The store replaces @ref UserEepromFlash, both use the last flash sector on the LPC11xx. An extension of the

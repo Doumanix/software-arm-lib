@@ -422,9 +422,9 @@ bool BCU2::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* te
                                    telegram[telegramTpciIndex(telegram) + 9]));
             if (userEeprom->isModified())
             {
-                while (bus->sendingFrame()) // ensure L2 ack is sent, before calling noInterrupts()
+                while (bus->sendingFrame()) // ensure L2 ack is sent, before the bus is paused
                     ;
-                userEeprom->writeUserEeprom();
+                flushUserMemory(UsrCallbackType::flash); // a failure leaves it modified, loop() tries again
             }
             break;
 
