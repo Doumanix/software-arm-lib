@@ -22,6 +22,12 @@ include(${SBLIB_PATH}/../lpc11xx/lpc11xx_firmware.cmake)
 sb_lpc11xx_add_app_variant("" FLASH_END 0xF000 SOURCES ${APP_SOURCES} LIBRARIES CMSIS_CORE_LPC11xx_arm sblib_arm)
 ```
 
+A project with its own linker script, output names or post-build steps (bootloader, bootloaderupdater, some
+examples) calls the two functions that `sb_lpc11xx_firmware()` is made of instead:
+`sb_lpc11xx_keep_handlers(<target>)` keeps `NMI_Handler` and `HardFault_Handler` global with LTO, so that the boot ROM
+checksum in the linker script is right. `sb_lpc11xx_check_image(<target> <binFile> [FLASH_START <address>])` stops
+the build if the vector table checksum of the `.bin` is wrong (or, from 0x0, if a code read protection value is set).
+
 The examples, the bootloader and the bootloaderupdater of this repository name `startup_lpc11xx.cpp` and
 `libc_stubs.cpp` in their source lists and include `lpc11xx_app_sections.ld` from their own linker scripts.
 
