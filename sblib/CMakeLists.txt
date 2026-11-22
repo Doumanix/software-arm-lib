@@ -247,6 +247,11 @@ foreach(target ${TARGET_X86} ${TARGET_X64})
     )
 endforeach()
 
+# ARM specific compile options
+# Debug with -Og like the sblib Debug configuration of the IDE, so the Debug images fit into the flash.
+# It follows -O0 of CMAKE_CXX_FLAGS_DEBUG, the last option wins.
+target_compile_options(${TARGET_ARM} PRIVATE $<$<CONFIG:Debug>:-Og>)
+
 # Logging source
 if(DEFINED SBLIB_INCLUDE_LOGGING)
     # todo This is untested
