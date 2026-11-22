@@ -171,6 +171,21 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
     )
     target_link_libraries(${TARGET_X64} sblib-test_x64)
 
+    # A float that does not fit in the target integer type (NaN, infinity, out of range) is undefined behavior. x64 gives
+    # 0x80000000 and hides it, the ARM libgcc gives other values. Trap in the tests and in the sblib sources.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        foreach(target ${TARGET_X64} sblib_x64)
+            target_compile_options(${target} PRIVATE
+                -fsanitize=float-cast-overflow
+                -fsanitize-undefined-trap-on-error
+            )
+        endforeach()
+        target_link_options(${TARGET_X64} PRIVATE
+            -fsanitize=float-cast-overflow
+            -fsanitize-undefined-trap-on-error
+        )
+    endif()
+
     # Count every memory access of the sblib, see test/sblib/inc/access_profile.h
     if(SBLIB_TEST_ACCESS_PROFILE)
         target_compile_options(sblib_x64 PRIVATE
