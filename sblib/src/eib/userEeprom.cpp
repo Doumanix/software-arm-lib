@@ -192,7 +192,7 @@ bool UserEeprom::writeBlock(uint32_t address, const uint8_t* src, const uint32_t
     bool changed;
     if (storage != nullptr)
     {
-        changed = storage->write(address, src, count);
+        changed = !storage->failed() && storage->write(address, src, count);
     }
     else
     {
@@ -206,7 +206,8 @@ bool UserEeprom::writeBlock(uint32_t address, const uint8_t* src, const uint32_t
     {
         modified(true);
     }
-    return true;
+    // A failed backend writes nothing (also if it failed in this write): the caller, e.g. a Memory_Write, learns it
+    return (storage == nullptr) || !storage->failed();
 }
 
 uint8_t& UserEeprom::directAccess_8(const uint32_t index) const

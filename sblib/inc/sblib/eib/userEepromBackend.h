@@ -125,7 +125,9 @@ public:
 
     /**
      * @return true if the backend failed and writes nothing any more until a restart (@ref UserEepromStore: also
-     *         until @ref reload), e.g. @ref EepromPageStore::State::Fail of the store. A flush can't succeed then.
+     *         until @ref reload): @ref UserEepromSpi if the chip didn't answer or a write failed,
+     *         @ref UserEepromStore in @ref EepromPageStore::State::Fail. A flush can't succeed then, a write of the
+     *         @ref UserEeprom or @ref UserMemoryExtension reports the failure to its caller.
      * @note Not virtual: the backend keeps the state in @ref backendFailed.
      */
     [[nodiscard]] bool failed() const { return backendFailed; }

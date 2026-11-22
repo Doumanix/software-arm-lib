@@ -236,6 +236,31 @@ inline std::vector<uint32_t> loopUntil(const Mask0701Fixture& f, FlushTimes& flu
     }
     return flushes.times;
 }
+
+/**
+ * Sends a Memory_Write with DEVCTRL_MEM_AUTO_RESPONSE set, like ETS with verify mode.
+ *
+ * @return the number of bytes of the automatic Memory_Response, 0 if the write failed
+ */
+inline uint8_t memoryWriteResponseCount(const Mask0701Fixture& f, const uint32_t address, const Data& data)
+{
+    f.bcu->userRam->deviceControl() |= DEVCTRL_MEM_AUTO_RESPONSE;
+    uint8_t telegram[32] = {};
+    uint8_t sendBuffer[32] = {};
+    initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD);
+    initLpdu(sendBuffer, PRIORITY_LOW, false, FRAME_STANDARD);
+    REQUIRE(data.size() <= 15);
+    telegram[7] = static_cast<uint8_t>(data.size());
+    telegram[8] = HIGH_BYTE(address);
+    telegram[9] = lowByte(address);
+    std::copy(data.begin(), data.end(), &telegram[10]);
+    const bool response =
+            f.bcu->processApci(APCI_MEMORY_WRITE_PDU, telegram, static_cast<uint8_t>(10 + data.size() + 1), sendBuffer);
+    f.bcu->userRam->deviceControl() &= ~DEVCTRL_MEM_AUTO_RESPONSE;
+    REQUIRE(response);
+    REQUIRE(makeWord(sendBuffer[8], sendBuffer[9]) == address);
+    return sendBuffer[7] & 0x0f;
+}
 } // namespace mask07xx
 
 #endif /* TEST_SBLIB_KNX_MASK07XX_TEST_HELPERS_H_ */

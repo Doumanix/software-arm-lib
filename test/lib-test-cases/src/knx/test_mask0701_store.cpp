@@ -166,3 +166,22 @@ TEST_CASE("MASK0701 store: State::Fail doesn't flush in every loop(), a write in
     }
     f.bcu->setUsrCallback(nullptr);
 }
+
+TEST_CASE("MASK0701 store: a Memory_Write in State::Fail is answered as failed", "[poc][storeBackend]")
+{
+    BackendChoice backend("store");
+    F f;
+    flush(f);
+    CHECK(memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x20, {0xA5}) == 1);
+
+    iap_fail_all = true;
+    CHECK_FALSE(f.bcu->flushUserMemory(UsrCallbackType::flash));
+    iap_fail_all = false;
+    REQUIRE(pageStore(f).isFailed());
+    CHECK(memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x21, {0x5A}) == 0);
+    const uint8_t value = 0x5A;
+    CHECK_FALSE(f.bcu->writeUserMemory(F::USER_EEPROM_FIRST + 0x21, &value, 1));
+
+    f.bcu->userEeprom->readUserEeprom(); // the way back: reload()
+    CHECK(memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x21, {0x5A}) == 1);
+}

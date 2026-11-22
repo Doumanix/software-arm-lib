@@ -248,6 +248,8 @@ protected:
     /**
      * @copydoc Memory::writeBlock
      * @note Marks the user EEPROM as modified (see @ref modified) only if at least one byte really changes.
+     * @return false also if the backend failed (@ref UserEepromBackend::failed), before this write (then nothing is
+     *         written) or during it: the caller learns it, e.g. a Memory_Write.
      */
     [[nodiscard]] bool writeBlock(uint32_t address, const uint8_t* src, uint32_t count) override;
 

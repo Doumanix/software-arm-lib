@@ -58,13 +58,13 @@ bool UserMemoryExtension::writeBlock(uint32_t address, const uint8_t* src, const
         return true;
     }
     normalizeAddress(&address);
-    if (storage->write(address, src, count))
+    if (!storage->failed() && storage->write(address, src, count))
     {
         modified = true; // only a change has to be flushed
-        held = false;
+        held = held && storage->failed(); // like UserEeprom::modified
         flushTime = millis() + WRITE_DELAY_MS;
     }
-    return true;
+    return !storage->failed(); // like UserEeprom::writeBlock
 }
 
 bool UserMemoryExtension::flush()

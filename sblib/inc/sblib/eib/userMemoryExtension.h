@@ -86,6 +86,7 @@ public:
 
 protected:
     [[nodiscard]] bool readBlock(uint32_t address, uint8_t* dst, uint32_t count) const override;
+    /** @return false also if the backend failed, like @ref UserEeprom::writeBlock */
     [[nodiscard]] bool writeBlock(uint32_t address, const uint8_t* src, uint32_t count) override;
 
 private:
