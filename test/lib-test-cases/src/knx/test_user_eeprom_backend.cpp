@@ -659,6 +659,16 @@ TEST_CASE("BCU2: after the flush gave up, a Memory_Write to the extension or the
 
 namespace
 {
+    /** Ends the failures of the flash also when a REQUIRE ends the test early, the next tests need a working flash */
+    struct FlashFailureReset
+    {
+        ~FlashFailureReset()
+        {
+            iap_fail_all = false;
+            Mask0701Fixture::spiChip().ignoreWriteEnable = false;
+        }
+    };
+
     /** Gives up the flush of the user EEPROM of @p f like the Memory_Write test above, starts at millis() */
     void giveUpFlush(Mask0701Fixture& f, mask07xx::FlushTimes& flushes)
     {
@@ -690,9 +700,10 @@ namespace
         telegram[9] = propertyId;
         telegram[10] = 1 << 4;
         telegram[11] = 1;
-        REQUIRE(data.size() <= sizeof(telegram) - 13);
+        REQUIRE(13 + data.size() <= std::min<size_t>(sizeof(telegram), TelegramBufferSize));
         std::copy(data.begin(), data.end(), &telegram[12]);
-        std::memcpy(const_cast<uint8_t*>(bcu.bus->telegram), telegram, sizeof(telegram));
+        std::memcpy(const_cast<uint8_t*>(bcu.bus->telegram), telegram,
+                    std::min<size_t>(sizeof(telegram), TelegramBufferSize));
         bcu.bus->telegramLen = static_cast<uint8_t>(13 + data.size());
         REQUIRE(bcu.processApci(APCI_PROPERTY_VALUE_WRITE_PDU, telegram, bcu.bus->telegramLen, sendBuffer));
         bcu.bus->telegramLen = 0;
@@ -716,6 +727,7 @@ namespace
 TEST_CASE("MASK0701: after the flush gave up, a PropertyValue_Write to the user EEPROM is answered as not writable",
           "[poc][flushGivenUp]")
 {
+    const FlashFailureReset reset;
     using F = Mask0701Fixture;
     const char* const name = GENERATE("mirror", "flash", "spi", "store");
     mask07xx::BackendChoice backend(name);
@@ -768,6 +780,7 @@ TEST_CASE("MASK0701: after the flush gave up, a PropertyValue_Write to the user 
 TEST_CASE("SYSTEM B: after the flush gave up, a PropertyValue_Write to the user EEPROM is answered as not writable",
           "[userEeprom][backend]")
 {
+    const FlashFailureReset reset;
     IAP_Init_Flash(0xff);
     setMillis(1000);
     {
@@ -810,4 +823,183 @@ TEST_CASE("SYSTEM B: after the flush gave up, a PropertyValue_Write to the user 
     CHECK(propertyWrite(restarted, OT_DEVICE, PID_SERVICE_CONTROL, {0x56, 0x78}).count == 1);
     loopUntil(restarted, 701000);
     CHECK_FALSE(restarted.userEeprom->isModified());
+}
+
+namespace
+{
+    /** A_PropertyValue_Read of one element at start index 1, for any BCU2: the data of the response */
+    std::vector<uint8_t> propertyRead(BCU2& bcu, const uint8_t objectIdx, const uint8_t propertyId)
+    {
+        uint8_t telegram[32] = {};
+        uint8_t sendBuffer[32] = {};
+        initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD);
+        initLpdu(sendBuffer, PRIORITY_LOW, false, FRAME_STANDARD);
+        telegram[8] = objectIdx;
+        telegram[9] = propertyId;
+        telegram[10] = 1 << 4;
+        telegram[11] = 1;
+        REQUIRE(bcu.processApci(APCI_PROPERTY_VALUE_READ_PDU, telegram, 12, sendBuffer));
+        const uint8_t dataLength = (sendBuffer[5] & 0x0f) - 5;
+        return std::vector<uint8_t>(&sendBuffer[12], &sendBuffer[12 + dataLength]);
+    }
+
+    /** Load state in the response to a load event (DMP_LoadStateMachineWrite_RCo_IO) */
+    int loadEvent(BCU2& bcu, const uint8_t objectIdx, const std::vector<uint8_t>& data)
+    {
+        const Mask0701Fixture::ReadResult response = propertyWrite(bcu, objectIdx, PID_LOAD_STATE_CONTROL, data);
+        REQUIRE(response.count == 1);
+        REQUIRE(response.data.size() == 1);
+        return response.data[0];
+    }
+
+    /** Additional Load Control with the segment control record (AllocAbsTaskSeg) of a table at @p address */
+    std::vector<uint8_t> taskSegmentIo(const uint16_t address)
+    {
+        std::vector<uint8_t> data = mask07xx::loadControlIo(LC_ADDITIONAL_LOAD_CONTROLS);
+        data[1] = ST_ALLOC_ABS_TASK_SEG;
+        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 0] = HIGH_BYTE(address);
+        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 1] = lowByte(address);
+        return data;
+    }
+
+    /** All bytes of the user EEPROM, through the Memory API */
+    std::vector<uint8_t> userEepromBytes(const UserEeprom& eeprom)
+    {
+        std::vector<uint8_t> bytes(eeprom.size());
+        REQUIRE(eeprom.read(eeprom.startAddr(), bytes.data(), eeprom.size()));
+        return bytes;
+    }
+
+    /** Download of the table @p objectIdx at @p table like ETS, every step succeeds */
+    void download(BCU2& bcu, const uint8_t objectIdx, const uint16_t table)
+    {
+        CHECK(loadEvent(bcu, objectIdx, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
+        CHECK(loadEvent(bcu, objectIdx, taskSegmentIo(table)) == LS_LOADING);
+        CHECK(memoryWrite(bcu, table, 0x01));
+        CHECK(loadEvent(bcu, objectIdx, mask07xx::loadControlIo(LC_LOAD_COMPLETED)) == LS_LOADED);
+    }
+
+    /**
+     * The download of download() after the flush gave up: every load event is answered with Error, the Memory_Write
+     * fails, the user EEPROM and the state of the flush stay unchanged, a read shows the stored load state.
+     */
+    void checkDownloadRejected(BCU2& bcu, const uint8_t objectIdx, const uint16_t table)
+    {
+        REQUIRE(bcu.flushGivenUp());
+        const std::vector<uint8_t> before = userEepromBytes(*bcu.userEeprom);
+        const bool modified = bcu.userEeprom->isModified();
+        const uint8_t stored = bcu.userEeprom->loadState(objectIdx);
+        CHECK(loadEvent(bcu, objectIdx, mask07xx::loadControlIo(LC_START_LOADING)) == LS_ERROR);
+        CHECK(loadEvent(bcu, objectIdx, taskSegmentIo(table ^ 0x0100)) == LS_ERROR);
+        CHECK_FALSE(memoryWrite(bcu, table, 0x02));
+        CHECK(loadEvent(bcu, objectIdx, mask07xx::loadControlIo(LC_LOAD_COMPLETED)) == LS_ERROR);
+        CHECK(loadEvent(bcu, objectIdx, mask07xx::loadControlIo(LC_UNLOAD)) == LS_ERROR);
+        CHECK(propertyRead(bcu, objectIdx, PID_LOAD_STATE_CONTROL) == std::vector<uint8_t>{stored});
+        CHECK(userEepromBytes(*bcu.userEeprom) == before);
+        CHECK(bcu.userEeprom->isModified() == modified);
+        CHECK(bcu.userEeprom->flushHeld());
+        CHECK(bcu.flushFailures == BcuDefault::FLUSH_ATTEMPTS);
+    }
+}
+
+TEST_CASE("MASK0701: after the flush gave up, a load event is answered with Error and changes nothing",
+          "[poc][flushGivenUp]")
+{
+    const FlashFailureReset reset;
+    using F = Mask0701Fixture;
+    const char* const name = GENERATE("mirror", "flash", "spi", "store");
+    mask07xx::BackendChoice backend(name);
+    mask07xx::FlushTimes flushes; // outlives the fixture
+    F f;
+    // on the page of the load states: with UserEepromFlash a change of the page fails while the flash fails
+    const auto table = static_cast<uint16_t>(F::USER_EEPROM_FIRST + 0x40);
+    download(*f.bcu, OT_ADDR_TABLE, table);
+    mask07xx::flush(f);
+    f.bcu->setUsrCallback(&flushes);
+
+    if (!F::spiBackend() && !F::storeBackend())
+    {
+        iap_fail_all = true;
+        const uint32_t start = millis();
+        f.bcu->userEeprom->setUInt8(F::USER_EEPROM_FIRST + 0x30, 0x5A);
+        REQUIRE(mask07xx::loopUntil(f, flushes, start + 1000).size() == 1);
+        REQUIRE(f.bcu->flushFailures == 1);
+        download(*f.bcu, OT_ADDR_TABLE, table); // RAM mirror and UserEepromFlash: as without a failure
+    }
+    giveUpFlush(f, flushes);
+
+    checkDownloadRejected(*f.bcu, OT_ADDR_TABLE, table);
+    CHECK(mask07xx::loopUntil(f, flushes, millis() + 100000).empty()); // no new series
+
+    // the same through the memory mapped Load State Machine (DMP_LoadStateMachineWrite_RCo_Mem, deprecated)
+    const std::vector<uint8_t> before = userEepromBytes(*f.bcu->userEeprom);
+    const uint8_t stored = f.bcu->userEeprom->loadState(OT_ADDR_TABLE);
+    std::vector<uint8_t> loadControl(DMP_LOADSTATE_MACHINE_WRITE_RCO_MEM_LENGTH, 0);
+    loadControl[0] = (OT_ADDR_TABLE << 4) | LC_START_LOADING;
+    CHECK(mask07xx::memoryWriteResponseCount(f, MASK0701::LOAD_CONTROL_ADDR, loadControl) == 0);
+    loadControl[0] = (OT_ADDR_TABLE << 4) | LC_ADDITIONAL_LOAD_CONTROLS;
+    loadControl[1] = ST_ALLOC_ABS_TASK_SEG;
+    loadControl[DMP_LOADSTATE_MACHINE_WRITE_RCO_MEM_PAYLOAD_OFFSET] = 0x41; // table at 0x4100
+    CHECK(mask07xx::memoryWriteResponseCount(f, MASK0701::LOAD_CONTROL_ADDR, loadControl) == 0);
+    loadControl[0] = (OT_ADDR_TABLE << 4) | LC_UNLOAD;
+    CHECK(mask07xx::memoryWriteResponseCount(f, MASK0701::LOAD_CONTROL_ADDR, loadControl) == 0);
+    CHECK(f.memoryRead(MASK0701::LOAD_STATE_ADDR + OT_ADDR_TABLE, 1).data == std::vector<uint8_t>{stored});
+    CHECK(userEepromBytes(*f.bcu->userEeprom) == before);
+    CHECK(f.bcu->userEeprom->flushHeld());
+    CHECK(mask07xx::loopUntil(f, flushes, millis() + 100000).empty());
+    iap_fail_all = false;
+    f.bcu->setUsrCallback(nullptr);
+
+    f.restart();
+    CHECK_FALSE(f.bcu->flushGivenUp());
+    CHECK(f.bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED);
+    download(*f.bcu, OT_ADDR_TABLE, table);
+    f.loadControlMem(OT_ADDR_TABLE, LC_UNLOAD);
+    CHECK(f.memoryRead(MASK0701::LOAD_STATE_ADDR + OT_ADDR_TABLE, 1).data == std::vector<uint8_t>{LS_UNLOADED});
+}
+
+TEST_CASE("BCU2 and SYSTEM B: after the flush gave up, a load event is answered with Error and changes nothing",
+          "[userEeprom][backend]")
+{
+    const FlashFailureReset reset;
+    IAP_Init_Flash(0xff);
+    setMillis(1000);
+    const bool systemB = GENERATE(false, true);
+    auto make = [systemB]() -> BCU2* {
+        if (systemB)
+        {
+            return new SYSTEMB();
+        }
+        return new BCU2();
+    };
+    BCU2* bcu = make();
+    bcu->begin(0x004c, 0x03f2, 0x10);
+    REQUIRE(bcu->userEeprom->backend() == nullptr); // both keep the RAM mirror
+    const auto table = static_cast<uint16_t>(bcu->userEeprom->startAddr() + 0x40);
+    download(*bcu, OT_ADDR_TABLE, table);
+    REQUIRE(bcu->flushUserMemory(UsrCallbackType::flash));
+
+    iap_fail_all = true;
+    REQUIRE(bcu->userEeprom->setUInt8(bcu->userEeprom->startAddr() + 0x30, 0x5A));
+    loopUntil(*bcu, 1100);
+    REQUIRE(bcu->flushFailures == 1);
+    download(*bcu, OT_ADDR_TABLE, table); // a temporary failure stays invisible
+    loopUntil(*bcu, 600000);
+    const int calls = iap_calls[I_ERASE] + iap_calls[I_RAM2FLASH];
+    checkDownloadRejected(*bcu, OT_ADDR_TABLE, table);
+    if (systemB)
+    {
+        CHECK(propertyRead(*bcu, OT_ADDR_TABLE, PID_ERROR_CODE) == std::vector<uint8_t>{0}); // no error code
+    }
+    loopUntil(*bcu, 700000);
+    CHECK(iap_calls[I_ERASE] + iap_calls[I_RAM2FLASH] == calls); // no new series
+    iap_fail_all = false;
+    delete bcu;
+
+    BCU2* restarted = make();
+    restarted->begin(0x004c, 0x03f2, 0x10);
+    CHECK_FALSE(restarted->flushGivenUp());
+    CHECK(restarted->userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED);
+    download(*restarted, OT_ADDR_TABLE, table);
+    delete restarted;
 }

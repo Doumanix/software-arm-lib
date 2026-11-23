@@ -1040,9 +1040,13 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
 
     if (type == PDT_CONTROL)
     {
-        len = bcu->bus->telegramLen - (dataIndex + 1);
-        const int state = loadProperty(objectIdx, data, len);
-        bcu->userEeprom->setLoadState(objectIdx, state);
+        int state = LS_ERROR; // after the flush gave up only the response tells Error, nothing is stored
+        if (!bcu->flushGivenUp())
+        {
+            len = bcu->bus->telegramLen - (dataIndex + 1);
+            state = loadProperty(objectIdx, data, len);
+            bcu->userEeprom->setLoadState(objectIdx, state);
+        }
         sendBuffer[telegramTpciIndex(sendBuffer) + 6] = state;
         len = 1;
     }
