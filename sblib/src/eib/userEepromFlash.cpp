@@ -167,7 +167,8 @@ bool UserEepromFlash::writeBack()
     return true;
 }
 
-bool UserEepromFlash::format()
+// Not inlined into writeBack(), so only formatting reserves the page of zeros on the stack
+__attribute__((noinline)) bool UserEepromFlash::format()
 {
     if (iapEraseSector(iapSectorOfAddress(flashAddress(0))) != IAP_SUCCESS)
     {
