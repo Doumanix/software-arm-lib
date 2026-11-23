@@ -189,8 +189,8 @@ uint8_t * applicationFirstAddress()
 
 uint8_t * bootDescriptorBlockAddress()
 {
-    // boot descriptor block is placed in front of the application
-    return applicationFirstAddress() - BOOT_BLOCK_DESC_SIZE;
+    // boot descriptor block is placed in front of the application, same address as erased by the BLU
+    return reinterpret_cast<uint8_t *>(BOOT_DESCRIPTOR_BLOCK_ADDRESS);
 }
 
 uint32_t bootDescriptorBlockPage()
