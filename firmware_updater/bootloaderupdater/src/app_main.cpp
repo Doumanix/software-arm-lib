@@ -7,6 +7,7 @@
 #include <sblib/utils.h>
 #include <cstdint>
 #include <cstring>
+#include "../../bootloader/inc/boot_descriptor_block.h"
 
 #ifdef DEBUG
 #   include <sblib/serial.h>
@@ -31,6 +32,14 @@ extern const __attribute__((aligned(16))) uint8_t incbin_bl_start[];
 extern const uint8_t incbin_bl_end[];
 
 const BootloaderDescriptor* blDescriptor = nullptr;
+
+// main() erases exactly the page of the boot descriptor block the new BL reads, whatever its size
+static_assert(BOOT_BLOCK_DESC_SIZE == FLASH_PAGE_SIZE,
+    "The boot descriptor block must be one flash page");
+static_assert((BOOT_DESCRIPTOR_BLOCK_ADDRESS % FLASH_PAGE_SIZE) == 0,
+    "BOOT_DESCRIPTOR_BLOCK_ADDRESS must be FLASH_PAGE_SIZE aligned");
+static_assert(BOOT_DESCRIPTOR_BLOCK_ADDRESS + BOOT_BLOCK_DESC_SIZE == APPLICATION_FIRST_ADDRESS,
+    "The boot descriptor block must be the page in front of the application");
 
 void setup()
 {
@@ -172,9 +181,11 @@ int main()
 
     // Make sure that the current boot descriptor of the BLU is erased,
     // otherwise the BL will restart the BLU in an endless loop.
-    const uint32_t bootDescriptorBlockPage = iapPageOfAddress(newBlEndAddress + FLASH_PAGE_SIZE);
-    dump(serial.print("Erasing BootDescriptorPage: 0x", bootDescriptorBlockPage, HEX);)
-    if (iapErasePageRange(bootDescriptorBlockPage, bootDescriptorBlockPage) != IAP_SUCCESS)
+    // The new BL reads it from the page in front of the application (BOOT_DESCRIPTOR_BLOCK_ADDRESS),
+    // independent of the size of the new BL.
+    const uint32_t descriptorPage = iapPageOfAddress(FLASH_BASE_ADDRESS + BOOT_DESCRIPTOR_BLOCK_ADDRESS);
+    dump(serial.print("Erasing BootDescriptorPage: 0x", descriptorPage, HEX);)
+    if (iapErasePageRange(descriptorPage, descriptorPage) != IAP_SUCCESS)
     {
         dump(serial.println(" --> FAILED");)
     }
