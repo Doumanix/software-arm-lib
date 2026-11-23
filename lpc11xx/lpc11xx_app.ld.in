@@ -3,7 +3,7 @@
  * lpc11xx/lpc11xx_app.ld.in (function sb_lpc11xx_firmware() in lpc11xx_firmware.cmake)
  *
  * Based on the MCUXpresso managed linker script (Code Red/NXP, BSD-3-Clause)
- * as used in the app misc/ft12, with the memory layout of linkscripts/memory.ldt of the apps:
+ * as used in the app misc/ft12, with the memory layout:
  *   flash 0x0 / 60 KB (last 4 KB sector = UserEeprom), RAM 0x10000000 / 8 KB
  *   FLASH_START 0xWXYZ (Selfbus bootloader): flash 0xWXYZ / 60 KB - 0xWXYZ,
  *                                            RAM 0x100000d4 / 8 KB - 0xd4 (bus updater copies 0xd4 bytes)

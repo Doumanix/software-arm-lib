@@ -1,6 +1,6 @@
 /*
  * Linker script of the MCUXpresso build configurations (own start-up code).
- * Memory layout as before with linkscripts/memory.ldt: flash 0x0 up to 0xF000, RAM 8 KB.
+ * Memory layout: flash 0x0 up to 0xF000, RAM 0x10000000 up to 0x10002000 (8 KB).
  * Stack reserve as sb_lpc11xx_firmware() of the CMake build of the applications.
  * Sections: lpc11xx/lpc11xx_app_sections.ld of the library
  *
