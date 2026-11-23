@@ -21,9 +21,7 @@ UM10398 is the NXP user manual "LPC111x/LPC11Cxx User manual" (Rev. 12.4, 22 Dec
 | `inc/lpc11xx_registers.h` | own text | GPL-3 | UM10398, chapters 3, 4, 8, 12-15, 19, 21, 22, 25, 26 |
 | `inc/system_LPC11xx.h` | own text | GPL-3 | UM10398, chapter 3 (SYSCON) |
 | `src/system_LPC11xx.c` | own text | GPL-3 | UM10398, chapter 3 (SYSCON) |
-| `inc/NXP/crp.h` | NXP, still used by IDE projects | NXP (see the file header) | NXP |
-| `LPC1115.ld` | NXP, still used by IDE projects | NXP (see the file header) | NXP |
-| `flash_link2` | NXP, still used by IDE projects | NXP (see the file header) | NXP |
+| `inc/NXP/crp.h` | NXP, included by `out-cs-bim112/src/crp.cpp` (theportapps) | NXP (see the file header) | NXP |
 
 `CMakeLists.txt`, `CMakePresets.json` and `LPC11xx_src.cmake` are the build files of this project. `liblinks.xml` is an
 NXP LPCXpresso IDE file.
@@ -107,7 +105,7 @@ from UM10398:
 - [inc/system_LPC11xx.h](inc/system_LPC11xx.h)
 - [src/system_LPC11xx.c](src/system_LPC11xx.c)
 
-The NXP files `inc/NXP/crp.h`, `LPC1115.ld` and `flash_link2` keep the license in their file headers.
+The NXP file `inc/NXP/crp.h` keeps the license in its file header.
 The ARM CMSIS core headers above keep their BSD-3-Clause style license.
 
 ## Inspired and adapted from
