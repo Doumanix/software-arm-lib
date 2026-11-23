@@ -284,7 +284,10 @@ protected:
      * @return true if @ref flushUserMemoryFromLoop gave up, see there. Meanwhile a Memory_Write to the user EEPROM
      *         (@ref processApciMemoryOperation) or to an extension of the user memory (@ref BCU2) fails and
      *         changes nothing, so it starts no new series; the way back
-     *         is a restart (or a change of the user memory by the application).
+     *         is a restart (or a change of the user memory by the application). A PropertyValue_Write of a
+     *         property in the user EEPROM or of load control data isn't rejected: like a change by the
+     *         application it marks the user EEPROM modified, with the RAM mirror and @ref UserEepromFlash that
+     *         starts a new series (@ref UserEeprom::modified).
      */
     [[nodiscard]] bool flushGivenUp() const { return flushFailures >= FLUSH_ATTEMPTS; }
 
