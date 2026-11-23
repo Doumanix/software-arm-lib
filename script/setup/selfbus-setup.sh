@@ -1007,7 +1007,7 @@ picotool_config_dir() {
 # Step 4c: picotool from the pinned tag, built with the Pico SDK and installed to tools/picotool-<version>/. With USB
 # only if libusb-1.0-0-dev and pkg-config are installed; without USB it serves the build, flashing goes over the probe.
 setup_picotool() {
-    local pins=$1 cmake=$2 prefix url tag commit src build config usb=yes
+    local pins=$1 cmake=$2 prefix url tag commit src build config path usb=yes
     local -a args
     check_git_pins "$pins" PICOTOOL
     tag=${SB_PIN[PICOTOOL_VERSION]}
@@ -1038,9 +1038,13 @@ setup_picotool() {
             args+=(-DPICOTOOL_NO_LIBUSB=1)
         fi
         say "picotool: cmake ${args[*]}"
-        if ! run_logged "$cmake" "${args[@]}" || ! run_logged "$cmake" --build "$build" ||
-           ! run_logged "$cmake" --install "$build"; then
-            die 2 "picotool: build failed, see setup.log (a host compiler is in the package build-essential)"
+        # picotool builds helper programs as external projects with the same generator but without
+        # CMAKE_MAKE_PROGRAM, so they look for ninja in PATH
+        path="$(dirname -- "$SB_NINJA"):$PATH"
+        if ! run_logged env PATH="$path" "$cmake" "${args[@]}" ||
+           ! run_logged env PATH="$path" "$cmake" --build "$build" ||
+           ! run_logged env PATH="$path" "$cmake" --install "$build"; then
+            die 2 "picotool: build failed, see setup.log (needs a host compiler from build-essential and Ninja)"
         fi
         rm -rf -- "$src" "$build"
         config=$(picotool_config_dir "$prefix")

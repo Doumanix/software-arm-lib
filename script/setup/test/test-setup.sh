@@ -33,8 +33,8 @@ export SB_SETUP_FAKE_PICOTOOL_GIT_URL="/nonexistent-sb-setup-test"
 export SB_SETUP_FAKE_OPENOCD_BASE_URL="file:///nonexistent-sb-setup-test"
 GIT=(git -c user.name=test -c user.email=test@example.invalid -c init.defaultBranch=main -c core.autocrlf=false)
 
-# Stubs in PATH: ninja, and cmake for the picotool build. The stub cmake writes its arguments to picotool-cmake.log in
-# the setup folder and installs an empty picotoolConfig.cmake.
+# Stubs in PATH: ninja, and cmake for the picotool build. The stub cmake writes its arguments and the ninja it finds in
+# PATH to picotool-cmake.log in the setup folder and installs an empty picotoolConfig.cmake.
 STUBS="$WORK/stub tools"
 mkdir -p -- "$STUBS"
 cat > "$STUBS/cmake" <<'EOF'
@@ -44,7 +44,9 @@ case $1 in
     -S) build=$4 ;;
     *) build=$2 ;;
 esac
-echo "$*" >> "$(dirname "$(dirname "$build")")/picotool-cmake.log"
+log="$(dirname "$(dirname "$build")")/picotool-cmake.log"
+echo "$*" >> "$log"
+echo "ninja in PATH: $(command -v ninja || echo none)" >> "$log"
 case $1 in
     -S)
         mkdir -p "$build"
@@ -182,6 +184,8 @@ make_fixtures() {
     printf '# test\n' > "$FIX_LIB/openocd/sbdap_pico2.cfg"
     {
         printf '# test pins\nNINJA_VERSION=1.12.1\nARM_GNU_VERSION=14.2.rel1\nCMAKE_VERSION=9.9.9\n'
+        printf 'NINJA_BASE_URL=https://example.invalid/v1.12.1\nNINJA_LINUX_X86_64_FILE=ninja-linux.zip\n'
+        printf 'NINJA_LINUX_X86_64_SHA256=%s\n' "$(printf '1%.0s' {1..64})"
         printf 'CMAKE_BASE_URL=https://example.invalid/v9.9.9\n'
         printf 'CMAKE_LINUX_X86_64_FILE=cmake-9.9.9-linux-x86_64.tar.gz\n'
         printf 'CMAKE_LINUX_X86_64_SHA256=%s\n' "$FIX_CMAKE_SHA"
@@ -729,6 +733,30 @@ then
     pass
 else
     fail "rc $RC"
+fi
+
+# PATH without any ninja, only the stub cmake: the picotool build must find the Ninja in tools/ninja-<version>/
+start "picotool build finds ninja from tools"
+eigen_args
+run --yes --stop-after 3 "${EIGEN[@]}"
+mkdir -p -- "$DIR/tools/ninja-1.12.1" "$DIR/cmake only"
+cp -- "$STUBS/ninja" "$DIR/tools/ninja-1.12.1/ninja"
+cp -- "$STUBS/cmake" "$DIR/cmake only/cmake"
+no_ninja="$DIR/cmake only"
+IFS=: read -r -a dirs <<< "$PATH"
+for d in "${dirs[@]}"; do
+    if [[ ! -x $d/ninja ]]; then
+        no_ninja+=":$d"
+    fi
+done
+PATH="$no_ninja" run --yes --stop-after 4
+ninja="$DIR/tools/ninja-1.12.1/ninja"
+if [[ $RC == 0 ]] && grep -qF "Ninja 1.12.1 already in $DIR/tools/ninja-1.12.1" "$OUT" &&
+   [[ "$(grep -c "^ninja in PATH: $ninja$" "$DIR/picotool-cmake.log")" == 3 ]] &&
+   ! grep -q '^ninja in PATH: none$' "$DIR/picotool-cmake.log"; then
+    pass
+else
+    fail "rc $RC: $(grep '^ninja in PATH' "$DIR/picotool-cmake.log" 2>/dev/null | sort -u | tr '\n' ' ')"
 fi
 
 # Debug: OpenOCD, udev rule
