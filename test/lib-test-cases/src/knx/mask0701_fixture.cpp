@@ -13,6 +13,7 @@
 #include <sblib/eib/apci.h>
 #include <sblib/eib/userEepromFlash.h>
 #include <sblib/eib/userEepromSpi.h>
+#include <sblib/eib/userEepromStore.h>
 #include <sblib/internal/iap.h>
 #include <sblib/timer.h>
 
@@ -36,13 +37,27 @@ void initStandardFrames(uint8_t* telegram, uint8_t* sendBuffer)
     initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD);
     initLpdu(sendBuffer, PRIORITY_LOW, false, FRAME_STANDARD);
 }
+
+/** @return true if @p name is the backend chosen by the test or by the environment variable SBLIB_TEST_USER_EEPROM. */
+bool isBackend(const char* name)
+{
+    const char* backend = Mask0701Fixture::backendOverride;
+    if (backend == nullptr)
+    {
+        backend = std::getenv("SBLIB_TEST_USER_EEPROM");
+    }
+    return (backend != nullptr) && (std::strcmp(backend, name) == 0);
 }
+}
+
+const char* Mask0701Fixture::backendOverride = nullptr;
 
 Mask0701Fixture::Mask0701Fixture(std::vector<Range> ranges, const bool mask0705) :
     mapperRanges(std::move(ranges)),
     bootMask0705(mask0705)
 {
     IAP_Init_Flash(0xff);
+    spiChip().powerOff(); // a power cycle: no write cycle, chip select or write enable of the test before is left
     std::fill(spiChip().memory.begin(), spiChip().memory.end(), 0xff);
     spiChip().powerOn();
     boot();
@@ -55,7 +70,8 @@ Mask0701Fixture::~Mask0701Fixture()
 
 void Mask0701Fixture::boot()
 {
-    if (!mapperRanges.empty())
+    // MASK0705 keeps the mirror
+    if (!mapperRanges.empty() && (bootMask0705 || (!spiBackend() && !flashBackend() && !storeBackend())))
     {
         memMapper = new MemMapper(0xe000, 0x1000, false);
         for (const auto& [start, length] : mapperRanges)
@@ -82,10 +98,37 @@ void Mask0701Fixture::boot()
         auto* eeprom = new SpiEeprom(spiChip(), SPI_EEPROM_M95512R); // lives as long as the test program, like the bcu
         spiUserEeprom = new UserEepromSpi(*eeprom, UserEepromMASK0701::SIZE);
         bcu = new MASK0701(spiUserEeprom);
+        // The MemMapper range moves into the same chip, as an extension of the user memory
+        REQUIRE(mapperRanges.size() <= 1);
+        for (const auto& [start, length] : mapperRanges)
+        {
+            extension = new UserMemoryExtension(start, length, new UserEepromSpi(*eeprom, length, SPI_EXTENSION));
+        }
     }
     else if (flashBackend())
     {
-        bcu = new MASK0701(new UserEepromFlash(UserEepromMASK0701::SIZE));
+        // A new cache on every boot: a restart loses the RAM. Like the backends, it lives as long as the test program.
+        auto* cache = new FlashPageCache();
+        bcu = new MASK0701(new UserEepromFlash(UserEepromMASK0701::SIZE, *cache));
+        // The MemMapper range stays in the flash, where the MemMapper keeps it, through the same cache
+        REQUIRE(mapperRanges.size() <= 1);
+        for (const auto& [start, length] : mapperRanges)
+        {
+            extension = new UserMemoryExtension(start, length, new UserEepromFlash(length, *cache, FLASH_EXTENSION));
+        }
+    }
+    else if (storeBackend())
+    {
+        // A new backend on every boot: a restart loses the RAM page. It lives as long as the test program.
+        // The copy of the RAM mirror of MASK0701 is a whole sector, the store takes it over on the first start.
+        bcu = new MASK0701(new UserEepromStore(UserEepromMASK0701::SIZE, FLASH_SECTOR_SIZE));
+        // The MemMapper range stays in the flash, where the MemMapper keeps it, with a cache of its own
+        REQUIRE(mapperRanges.size() <= 1);
+        for (const auto& [start, length] : mapperRanges)
+        {
+            auto* cache = new FlashPageCache();
+            extension = new UserMemoryExtension(start, length, new UserEepromFlash(length, *cache, FLASH_EXTENSION));
+        }
     }
     else
     {
@@ -94,6 +137,10 @@ void Mask0701Fixture::boot()
     bcuUnderTest = bcu;
     bcu->begin(MANUFACTURER, DEVICE_TYPE, VERSION);
     bcu->setMemMapper(memMapper);
+    if (extension != nullptr)
+    {
+        bcu->setUserMemoryExtension(extension);
+    }
 }
 
 void Mask0701Fixture::shutdown()
@@ -103,6 +150,7 @@ void Mask0701Fixture::shutdown()
     bcu = nullptr;
     delete memMapper;
     memMapper = nullptr;
+    extension = nullptr; // like the backends, lives as long as the test program
 }
 
 void Mask0701Fixture::restart()
@@ -294,8 +342,7 @@ uint8_t Mask0701Fixture::mirrorByte(const uint32_t address) const
 
 bool Mask0701Fixture::flashBackend()
 {
-    const char* backend = std::getenv("SBLIB_TEST_USER_EEPROM");
-    return (backend != nullptr) && (std::strcmp(backend, "flash") == 0);
+    return isBackend("flash");
 }
 
 uint8_t Mask0701Fixture::flashByte(const uint32_t address)
@@ -304,13 +351,27 @@ uint8_t Mask0701Fixture::flashByte(const uint32_t address)
     {
         return spiChip().memory[UserEepromSpi::HEADER_SIZE + address - USER_EEPROM_FIRST];
     }
+    if (storeBackend() && (bcuUnderTest->userEeprom->backend() != nullptr))
+    {
+        // A second store on the same region reads what a restart reads, without the RAM page of the bcu. Without a
+        // legacy copy size it never programs the flash; the store of the bcu took the RAM mirror over already.
+        alignas(FLASH_RAM_BUFFER_ALIGNMENT) static uint8_t page[UserEepromStore::PageSize];
+        const EepromStoreRegion region = eepromStoreRegion();
+        EepromPageStore persistent(region.start, region.unitCount, region.unitSize, UserEepromMASK0701::SIZE, page);
+        REQUIRE(persistent.begin(0));
+        return persistent.readByte(address - USER_EEPROM_FIRST);
+    }
     return FLASH[FLASH_SIZE - FLASH_SECTOR_SIZE + address - USER_EEPROM_FIRST]; // the user EEPROM is in the last sector
 }
 
 bool Mask0701Fixture::spiBackend()
 {
-    const char* backend = std::getenv("SBLIB_TEST_USER_EEPROM");
-    return (backend != nullptr) && (std::strcmp(backend, "spi") == 0);
+    return isBackend("spi");
+}
+
+bool Mask0701Fixture::storeBackend()
+{
+    return isBackend("store");
 }
 
 SpiEepromEmulator& Mask0701Fixture::spiChip()

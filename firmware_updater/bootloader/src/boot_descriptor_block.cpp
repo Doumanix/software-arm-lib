@@ -53,19 +53,6 @@
      */
     extern uint32_t _image_size; // NOLINT(*-reserved-identifier)
 
-    /**
-     * @def APPLICATION_FIRST_ADDRESS
-     * @brief Start address of the application firmware in flash memory.
-     */
-#ifdef DEBUG
-    constexpr uint32_t APPLICATION_FIRST_ADDRESS = 0x7000;
-#else
-    constexpr uint32_t APPLICATION_FIRST_ADDRESS = 0x3000;
-#endif
-
-static_assert((APPLICATION_FIRST_ADDRESS % FLASH_PAGE_SIZE) == 0,
-    "APPLICATION_FIRST_ADDRESS must be FLASH_PAGE_SIZE aligned");
-
     ///\todo Implement these for unit tests in cpu-emulation (untested)
     // uint8_t __base_Flash = FLASH[0x0000]; // NOLINT(*-reserved-identifier)
     // uint8_t __top_Flash = FLASH[0x10000]; // NOLINT(*-reserved-identifier)
@@ -202,8 +189,8 @@ uint8_t * applicationFirstAddress()
 
 uint8_t * bootDescriptorBlockAddress()
 {
-    // boot descriptor block is placed in front of the application
-    return applicationFirstAddress() - BOOT_BLOCK_DESC_SIZE;
+    // boot descriptor block is placed in front of the application, same address as erased by the BLU
+    return reinterpret_cast<uint8_t *>(BOOT_DESCRIPTOR_BLOCK_ADDRESS);
 }
 
 uint32_t bootDescriptorBlockPage()

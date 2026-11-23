@@ -205,10 +205,15 @@ TEST_CASE("MASK0705 persistence", "[poc][loadstate][mask0705]")
     SECTION("loop() flushes only without a transport layer connection")
     {
         flush(f);
+        // later than the connection timeout after the start, like after other test cases: their order must not matter
+        setMillis(millis() + TL4_CONNECTION_TIMEOUT_MS);
         const int erases = iap_calls[I_ERASE];
         f.memoryWrite(F::USER_EEPROM_FIRST + 0x20, {0x01});
         setMillis(millis() + 51); // behind the write delay of 50ms
 
+        // a connection opened just now; with connectedTime 0 loop() would close it after its timeout and queue a
+        // T_DISCONNECT, which no host test sends: sendingFrame() stays true and the next loop() doesn't flush
+        f.bcu->connectedTime = millis();
         f.bcu->state = TLayer4::OPEN_IDLE;
         f.bcu->loop();
         REQUIRE(iap_calls[I_ERASE] == erases);

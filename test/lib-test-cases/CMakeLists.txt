@@ -151,6 +151,12 @@ if(SBLIB_ARCHITECTURE STREQUAL "x86")
         WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X86}>
     )
     set_tests_properties(${TARGET_X86}_spi_junit PROPERTIES ENVIRONMENT SBLIB_TEST_USER_EEPROM=spi)
+    # ... and in the power fail safe store in the flash (UserEepromStore)
+    add_test(NAME ${TARGET_X86}_store_junit
+        COMMAND ${TARGET_X86} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X86}>/${TARGET_X86}_store_result.xml
+        WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X86}>
+    )
+    set_tests_properties(${TARGET_X86}_store_junit PROPERTIES ENVIRONMENT SBLIB_TEST_USER_EEPROM=store)
 
 # Check if building for 64bit architecture
 elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
@@ -164,6 +170,21 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
         -m64
     )
     target_link_libraries(${TARGET_X64} sblib-test_x64)
+
+    # A float that does not fit in the target integer type (NaN, infinity, out of range) is undefined behavior. x64 gives
+    # 0x80000000 and hides it, the ARM libgcc gives other values. Trap in the tests and in the sblib sources.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        foreach(target ${TARGET_X64} sblib_x64)
+            target_compile_options(${target} PRIVATE
+                -fsanitize=float-cast-overflow
+                -fsanitize-undefined-trap-on-error
+            )
+        endforeach()
+        target_link_options(${TARGET_X64} PRIVATE
+            -fsanitize=float-cast-overflow
+            -fsanitize-undefined-trap-on-error
+        )
+    endif()
 
     # Count every memory access of the sblib, see test/sblib/inc/access_profile.h
     if(SBLIB_TEST_ACCESS_PROFILE)
@@ -207,18 +228,29 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
                 --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X64}>/${TARGET_X64}_result.xml
         WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X64}>
     )
-    # The same tests with the user EEPROM of MASK0701 in the flash instead of the RAM mirror (UserEepromFlash)
-    add_test(NAME ${TARGET_X64}_flash_junit
-        COMMAND ${TARGET_X64} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X64}>/${TARGET_X64}_flash_result.xml
-        WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X64}>
-    )
-    set_tests_properties(${TARGET_X64}_flash_junit PROPERTIES ENVIRONMENT SBLIB_TEST_USER_EEPROM=flash)
-    # ... and in an emulated SPI EEPROM M95512-R (UserEepromSpi)
-    add_test(NAME ${TARGET_X64}_spi_junit
-        COMMAND ${TARGET_X64} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X64}>/${TARGET_X64}_spi_result.xml
-        WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X64}>
-    )
-    set_tests_properties(${TARGET_X64}_spi_junit PROPERTIES ENVIRONMENT SBLIB_TEST_USER_EEPROM=spi)
+    # The same tests with the user EEPROM of MASK0701 in the flash instead of the RAM mirror (UserEepromFlash),
+    # in every x64 preset (also x64_lf254, x64_rp) apart from x64_nomirror: both check the pointer free path of
+    # MASK0701, a backend without mirror ends a pointer access in fatalError(). x64_nomirror checks it with the mirror
+    # and its selection, without the selection the backends would also run BCU1 and System B, which keep the mirror.
+    if(NOT SBLIB_TEST_NO_EEPROM_POINTER)
+        add_test(NAME ${TARGET_X64}_flash_junit
+            COMMAND ${TARGET_X64} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X64}>/${TARGET_X64}_flash_result.xml
+            WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X64}>
+        )
+        set_tests_properties(${TARGET_X64}_flash_junit PROPERTIES ENVIRONMENT SBLIB_TEST_USER_EEPROM=flash)
+        # ... and in an emulated SPI EEPROM M95512-R (UserEepromSpi)
+        add_test(NAME ${TARGET_X64}_spi_junit
+            COMMAND ${TARGET_X64} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X64}>/${TARGET_X64}_spi_result.xml
+            WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X64}>
+        )
+        set_tests_properties(${TARGET_X64}_spi_junit PROPERTIES ENVIRONMENT SBLIB_TEST_USER_EEPROM=spi)
+        # ... and in the power fail safe store in the flash (UserEepromStore)
+        add_test(NAME ${TARGET_X64}_store_junit
+            COMMAND ${TARGET_X64} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X64}>/${TARGET_X64}_store_result.xml
+            WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_X64}>
+        )
+        set_tests_properties(${TARGET_X64}_store_junit PROPERTIES ENVIRONMENT SBLIB_TEST_USER_EEPROM=store)
+    endif()
 else()
     message(FATAL_ERROR "Unknown architecture ${SBLIB_ARCHITECTURE}. (project ${PROJECT_NAME})")
 endif()

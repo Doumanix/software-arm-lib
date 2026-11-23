@@ -91,7 +91,8 @@ class I2cBusModel
 {
 public:
     /// Real time from start() to stop() after which the watchdog ends the program, see the file comment.
-    static constexpr uint32_t RealTimeLimitMs = 5000;
+    /// Only protects against a hanging driver; runs under load may be slow (the longest case needs about 1.3 s).
+    static constexpr uint32_t RealTimeLimitMs = 30000;
 
     /// Exit code of the program if the real time limit is exceeded.
     static constexpr int RealTimeLimitExitCode = 3;

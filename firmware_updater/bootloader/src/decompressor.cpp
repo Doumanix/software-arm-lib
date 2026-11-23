@@ -97,6 +97,12 @@ UDP_State Decompressor::pageCompletedDoFlash()
             dump(serial.print(" --> failed", result);)
         }
 
+        // fill the rest of the page like erased flash, the memcmp above uses bytesToFlash bytes only
+        if (bytesToFlash < sizeof(scratchpad))
+        {
+            memset(scratchpad + bytesToFlash, 0xFF, sizeof(scratchpad) - bytesToFlash);
+        }
+
         // proceed to flash the decompressed page stored in the scratchpad RAM
         dump(serial.print("Diff - Program Page at Address 0x", startAddrOfPageToBeFlashed);)
         result = executeProgramFlash(startAddrOfPageToBeFlashed, scratchpad, FLASH_PAGE_SIZE);

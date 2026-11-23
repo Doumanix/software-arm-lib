@@ -23,6 +23,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_digital_pin.cpp
         src/test_ds2482.cpp
         src/test_eeprom.cpp
+        src/test_eeprom_page_store.cpp
         src/test_user_eeprom_write_delay.cpp
         src/test_user_eeprom_systemb_setters.cpp
         src/test_user_eeprom_bcu1_setters.cpp
@@ -30,6 +31,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_hashing.cpp
         src/test_i2c_master.cpp
         src/test_i2c_scenarios.h
+        src/test_iap_emu.cpp
         src/test_interrupt_enabled.cpp
         src/test_ioports.cpp
         src/test_ioports_get_pin_function_number.cpp
@@ -39,7 +41,9 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_platform.cpp
         src/test_print.cpp
         src/test_ring_buffer.cpp
+        src/test_sgp4x.cpp
         src/test_sht2x.cpp
+        src/test_sht4x.cpp
         src/test_soft_uart.cpp
         src/test_stream.cpp
         src/test_buffered_stream.cpp
@@ -76,6 +80,8 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_mask0701_tables.cpp
         src/knx/test_mask0701_properties.cpp
         src/knx/test_mask0701_persistence.cpp
+        src/knx/test_mask0701_power_cut.cpp
+        src/knx/test_mask0701_store.cpp
         src/knx/test_mask0701_master_reset.cpp
         src/knx/test_mask0701_send.cpp
         src/knx/test_mask0701_receive.cpp
@@ -83,6 +89,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_bus_receive_no_pointer.cpp
         src/knx/test_user_eeprom_flash.cpp
         src/knx/test_user_eeprom_spi.cpp
+        src/knx/test_user_eeprom_store.cpp
         src/test_spi_eeprom.cpp
 )
 include(${CMAKE_CURRENT_LIST_DIR}/src/knx/mask0705_tests.cmake)

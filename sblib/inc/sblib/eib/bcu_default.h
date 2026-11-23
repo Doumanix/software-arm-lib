@@ -49,6 +49,8 @@ public:
     /**
      * The BCU's main processing loop. This is like the application's loop() function,
      * and is called automatically by main() when the BCU is activated with bcu.begin().
+     * A modified user EEPROM is flushed once its write delay elapsed, after a failure see
+     * @ref flushUserMemoryFromLoop.
      */
     void loop() override;
 
@@ -265,13 +267,51 @@ protected:
      */
     void flushUserMemoryBeforeStop(UsrCallbackType reason) const;
 
+    /**
+     * Flushes the user memory from @ref loop (@ref flushUserMemory), but not too often after a failure: the next
+     * attempt waits @ref FLUSH_RETRY_MS, every further failure in a row doubles the wait up to 64 s. A success
+     * resets the wait. The user EEPROM and an extension of the user memory (@ref BCU2::loop) share the count, they
+     * are flushed together.
+     * After @ref FLUSH_ATTEMPTS failures in a row (about two minutes) it gives up: no further attempt until the
+     * user memory changes (@ref UserEeprom::flushHeld, @ref UserMemoryExtension::flushHeld) or the device restarts.
+     * Until then the changes are only in RAM; @ref flushUserMemoryBeforeStop still tries before a stop.
+     *
+     * @param held true if the memory to flush didn't change since its last failed flush
+     */
+    void flushUserMemoryFromLoop(bool held);
+
+    /**
+     * @return true if @ref flushUserMemoryFromLoop gave up, see there. Meanwhile a Memory_Write to the user EEPROM
+     *         (@ref processApciMemoryOperation) or to an extension of the user memory (@ref BCU2) fails and
+     *         changes nothing, so it starts no new series; the way back
+     *         is a restart (or a change of the user memory by the application). A PropertyValue_Write of a
+     *         property in the user EEPROM or of load control data isn't rejected: like a change by the
+     *         application it marks the user EEPROM modified, with the RAM mirror and @ref UserEepromFlash that
+     *         starts a new series (@ref UserEeprom::modified).
+     */
+    [[nodiscard]] bool flushGivenUp() const { return flushFailures >= FLUSH_ATTEMPTS; }
+
+    static constexpr uint32_t FLUSH_RETRY_MS = 1000; //!< wait after the first failed flush from @ref loop
+    static constexpr uint8_t FLUSH_ATTEMPTS = 8;     //!< failed flushes in a row until @ref loop gives up
+
+    /**
+     * Called by @ref flushUserMemory with the bus paused, before the user EEPROM is written: a mask with further
+     * configuration memory makes it persistent there (@ref BCU2::setUserMemoryExtension).
+     *
+     * @return true if the further memory is persistent or there is none. false lets @ref flushUserMemory fail
+     *         without writing the user EEPROM: its load states must not reach the flash before the data.
+     */
+    [[nodiscard]] virtual bool flushUserMemoryExtension() const { return true; }
+
     uint8_t masterResetChannel = 0; //!< Channel Number of the A_Restart that calls masterResetErase()
 
     MemMapper* memMapper;
     UsrCallback* usrCallback;
     bool sendGrpTelEnabled; //!< Sending of group telegrams is enabled. Usually set, but can be disabled.
+    uint8_t flushFailures = 0; //!< failed flushes from @ref loop in a row, see @ref flushUserMemoryFromLoop
     unsigned int groupTelWaitMillis;
     unsigned int groupTelSent;
+    uint32_t flushFailTime = 0; //!< millis() of the last failed flush from @ref loop
 };
 
 #define  MAX_GROUP_TEL_PER_SECOND  28

@@ -7,6 +7,7 @@
  */
 
 #include "mask0701_fixture.h"
+#include "mask07xx_test_helpers.h"
 #include "test_user_eeprom.h"
 
 #include <sblib/eib/userEepromSpi.h>
@@ -61,41 +62,39 @@ TEST_CASE("User EEPROM in an SPI EEPROM", "[userEeprom][spiBackend]")
         REQUIRE(chip.busBytes == 0);
     }
 
-    SECTION("an empty chip reads as zeros, writing zeros doesn't format it")
+    SECTION("begin formats an empty chip before the bus starts: zeros page by page, the header last")
     {
         Board board(chip);
         board.backend.begin();
         REQUIRE_FALSE(board.backend.failed());
-        REQUIRE_FALSE(board.backend.formatted());
+        REQUIRE(board.backend.formatted());
+        // 24 pages of data (the header has a page of its own), then the header
+        REQUIRE(chip.writeCycles == 25);
+        REQUIRE(Data(&chip.memory[0], &chip.memory[4]) == Data {'S', 'B', 'U', 'E'});
+        REQUIRE(chip.memory[4] == UserEepromSpi::LAYOUT_VERSION);
+        REQUIRE(chip.memory[6] == lowByte(SIZE));
+        REQUIRE(chip.memory[7] == HIGH_BYTE(SIZE));
+        REQUIRE(Data(&chip.memory[DATA], &chip.memory[DATA + SIZE]) == Data(SIZE, 0));
+        REQUIRE(chip.memory[DATA + SIZE] == 0xff); // behind the user EEPROM nothing is touched
         REQUIRE(readAll(board.backend) == Data(SIZE, 0));
 
+        Board rebooted(chip); // a formatted chip isn't formatted again
         const auto cycles = chip.writeCycles;
-        write(board.backend, 0x10, {0, 0, 0});
+        rebooted.backend.begin();
         REQUIRE(chip.writeCycles == cycles);
-        REQUIRE_FALSE(board.backend.formatted());
     }
 
-    SECTION("the first write formats the chip: zeros first, the header last")
+    SECTION("writes stay over a reset")
     {
         {
             Board board(chip);
             board.backend.begin();
             write(board.backend, 0x370, {1, 2, 3});
             board.backend.flush();
-            REQUIRE(board.backend.formatted());
         }
-        REQUIRE(Data(&chip.memory[0], &chip.memory[4]) == Data {'S', 'B', 'U', 'E'});
-        REQUIRE(chip.memory[4] == UserEepromSpi::LAYOUT_VERSION);
-        REQUIRE(chip.memory[6] == lowByte(SIZE));
-        REQUIRE(chip.memory[7] == HIGH_BYTE(SIZE));
         REQUIRE(Data(&chip.memory[DATA + 0x370], &chip.memory[DATA + 0x373]) == Data {1, 2, 3});
-        REQUIRE(chip.memory[DATA + 0x36F] == 0);
-        REQUIRE(chip.memory[DATA + SIZE - 1] == 0);
-        REQUIRE(chip.memory[DATA + SIZE] == 0xff); // behind the user EEPROM nothing is touched
-
         Board rebooted(chip);
         rebooted.backend.begin();
-        REQUIRE(rebooted.backend.formatted());
         Data expected(SIZE, 0);
         expected[0x370] = 1;
         expected[0x371] = 2;
@@ -103,17 +102,32 @@ TEST_CASE("User EEPROM in an SPI EEPROM", "[userEeprom][spiBackend]")
         REQUIRE(readAll(rebooted.backend) == expected);
     }
 
-    SECTION("formatting takes one write cycle per page")
+    SECTION("a power loss while the first data page is written keeps the header")
     {
-        Board board(chip);
-        board.backend.begin();
-        const auto cycles = chip.writeCycles;
-        write(board.backend, 0, {1});
-        // 25 pages of data (16 bytes header in front), the header, the byte
-        REQUIRE(chip.writeCycles - cycles == 27);
+        {
+            Board board(chip);
+            board.backend.begin();
+            write(board.backend, 0x10, {0x42});
+        }
+        const Data header(&chip.memory[0], &chip.memory[UserEepromSpi::HEADER_SIZE]);
+        for (uint64_t failAt = 0; failAt < 40; failAt++)
+        {
+            {
+                Board board(chip);
+                board.backend.begin();
+                chip.powerFailAfterBytes(failAt);
+                write(board.backend, 0x00, {static_cast<uint8_t>(failAt + 1)}); // the page the header shared before
+            }
+            chip.powerOn();
+            INFO("power loss at bus byte " << failAt);
+            REQUIRE(Data(&chip.memory[0], &chip.memory[UserEepromSpi::HEADER_SIZE]) == header);
+            Board rebooted(chip);
+            rebooted.backend.begin();
+            REQUIRE(readAll(rebooted.backend)[0x10] == 0x42); // not formatted again
+        }
     }
 
-    SECTION("a corrupted header makes the chip read as empty")
+    SECTION("a corrupted header makes begin format the chip again, it reads as zeros")
     {
         {
             Board board(chip);
@@ -123,7 +137,7 @@ TEST_CASE("User EEPROM in an SPI EEPROM", "[userEeprom][spiBackend]")
         chip.memory[8] ^= 0x01; // CRC
         Board rebooted(chip);
         rebooted.backend.begin();
-        REQUIRE_FALSE(rebooted.backend.formatted());
+        REQUIRE(rebooted.backend.formatted());
         REQUIRE(readAll(rebooted.backend) == Data(SIZE, 0));
     }
 
@@ -206,6 +220,7 @@ TEST_CASE("User EEPROM in an SPI EEPROM reports changes, its write cycle and err
         Board board(chip);
         CHECK_FALSE(board.backend.busy()); // before begin the chip isn't asked
         board.backend.begin();
+        CHECK(board.backend.flush()); // begin() formatted the empty chip, the header is in its write cycle
         CHECK_FALSE(board.backend.busy());
         CHECK(board.backend.write(0x10, value.data(), 1));
         const auto busBytes = chip.busBytes;
@@ -261,8 +276,8 @@ TEST_CASE("User EEPROM in an SPI EEPROM reports changes, its write cycle and err
     SECTION("formatting fails: nothing changed, flush fails")
     {
         Board board(chip);
-        board.backend.begin();
         chip.ignoreWriteEnable = true;
+        board.backend.begin(); // formats the empty chip
         CHECK_FALSE(board.backend.write(0x10, value.data(), 1));
         CHECK(board.backend.failed());
         CHECK_FALSE(board.backend.formatted());
@@ -280,15 +295,35 @@ TEST_CASE("User EEPROM in an SPI EEPROM reports changes, its write cycle and err
         chip.stuckInWriteCycle = true;
         CHECK(eeprom.setUInt8(0x111, 0x5B));
         CHECK(eeprom.isModified());
-        chip.timeNs += 100'000'000; // 100 ms later, millis() follows with the next access of the chip
+        chip.timeNs += 5'000'000; // 5 ms later, within the write timeout; millis() follows with the next access
         CHECK(board.backend.busy());
         CHECK_FALSE(eeprom.writeDelayElapsed());
 
         chip.stuckInWriteCycle = false;
+        chip.timeNs += 100'000'000; // the write delay of the user EEPROM
         CHECK(eeprom.writeDelayElapsed());
         CHECK(eeprom.writeUserEeprom());
         CHECK_FALSE(eeprom.isModified());
         CHECK(chip.memory[DATA + 0x11] == 0x5B);
+    }
+
+    SECTION("a write cycle without end: not busy after the write timeout, the user EEPROM reports the failure")
+    {
+        Board board(chip);
+        board.backend.begin();
+        TestUserEeprom eeprom(0x100, SIZE, &board.backend);
+        CHECK(board.backend.flush());
+
+        chip.stuckInWriteCycle = true;
+        CHECK(eeprom.setUInt8(0x111, 0x5B));
+        CHECK(board.backend.busy());
+        chip.timeNs += 100'000'000; // 100 ms later, longer than the write timeout (10 ms) and the write delay
+        CHECK_FALSE(board.backend.busy());
+        CHECK(eeprom.writeDelayElapsed()); // BcuDefault::loop() would flush now
+        CHECK_FALSE(eeprom.writeUserEeprom());
+        CHECK(board.backend.failed());
+        CHECK(eeprom.isModified());
+        chip.stuckInWriteCycle = false;
     }
 }
 
@@ -332,4 +367,177 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: power loss during a d
         REQUIRE(chip.violations == 0);
     }
     REQUIRE(loadedAfterFailure > 0);
+}
+
+TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: group addresses without SPI in the bus interrupt",
+          "[poc][spiBackend]")
+{
+    // The bus interrupt calls indexOfAddr() for every group telegram; an SPI transfer there would break one of the
+    // main program. With the SPI backend the group addresses are kept in RAM.
+    if (!Mask0701Fixture::spiBackend())
+    {
+        return;
+    }
+    using F = Mask0701Fixture;
+    SpiEepromEmulator& chip = F::spiChip();
+    F f;
+    AddrTables* tables = f.bcu->addrTables;
+    REQUIRE(tables->indexOfAddr(F::GROUP_ADDRESS_1) == -1); // empty chip
+
+    f.downloadTables(); // the load control of the address table refreshes the copy
+    auto busBytes = chip.busBytes;
+    REQUIRE(tables->indexOfAddr(F::GROUP_ADDRESS_1) == 1);
+    REQUIRE(tables->indexOfAddr(F::GROUP_ADDRESS_2) == 2);
+    REQUIRE(tables->indexOfAddr(F::PHANTOM_GROUP_ADDRESS) == -1);
+    REQUIRE(chip.busBytes == busBytes);
+
+    f.restart(); // begin() reads the copy
+    busBytes = chip.busBytes;
+    REQUIRE(tables != f.bcu->addrTables);
+    REQUIRE(f.bcu->addrTables->indexOfAddr(F::GROUP_ADDRESS_2) == 2);
+    REQUIRE(chip.busBytes == busBytes);
+}
+
+TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: the extension of the user memory", "[poc][spiBackend]")
+{
+    // The fixture puts the MemMapper range into the chip, as an extension of the user memory
+    if (!Mask0701Fixture::spiBackend())
+    {
+        return;
+    }
+    using F = Mask0701Fixture;
+    SpiEepromEmulator& chip = F::spiChip();
+    F f;
+    REQUIRE(f.extension != nullptr);
+    REQUIRE(f.bcu->userMemoryExtension() == f.extension);
+    const uint8_t zeros[2] = {0, 0};
+    const uint8_t data[2] = {0x11, 0x22};
+    uint8_t read[2] = {};
+
+    SECTION("only a change marks it as modified, a flush clears it")
+    {
+        REQUIRE(f.bcu->writeUserMemory(F::MAPPER_START, zeros, sizeof(zeros))); // reads as zeros already
+        REQUIRE_FALSE(f.extension->isModified());
+        REQUIRE(f.bcu->writeUserMemory(F::MAPPER_START, data, sizeof(data)));
+        REQUIRE(f.extension->isModified());
+        REQUIRE(f.bcu->readUserMemory(F::MAPPER_START, read, sizeof(read)));
+        REQUIRE(read[1] == 0x22);
+        REQUIRE(f.extension->flush());
+        REQUIRE_FALSE(f.extension->isModified());
+        REQUIRE(f.bcu->writeUserMemory(F::MAPPER_START, data, sizeof(data)));
+        REQUIRE_FALSE(f.extension->isModified());
+        REQUIRE_FALSE(f.bcu->readUserMemory(F::MAPPER_END, read, sizeof(read))); // over its end
+    }
+
+    SECTION("the loop flushes a change of the extension alone")
+    {
+        REQUIRE(f.bcu->userEeprom->writeUserEeprom()); // begin() changed it
+        f.memoryWrite(F::MAPPER_START, {0x11, 0x22});
+        REQUIRE(f.extension->isModified());
+        REQUIRE_FALSE(f.bcu->userEeprom->isModified());
+        f.bcu->loop();
+        REQUIRE(f.extension->isModified()); // waits for the write delay
+        chip.timeNs += 100'000'000; // 100 ms later, millis() follows with the next access of the chip
+        REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_UNLOADED); // an access of the chip
+        f.bcu->loop();
+        REQUIRE_FALSE(f.extension->isModified());
+    }
+
+    SECTION("the load state isn't set while the extension can't be made persistent")
+    {
+        f.loadControlMem(OT_APPLICATION, LC_START_LOADING);
+        REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_LOADING);
+        f.memoryWrite(F::MAPPER_START, {0x11, 0x22});
+        chip.stuckInWriteCycle = true;
+        f.loadControlMem(OT_APPLICATION, LC_LOAD_COMPLETED);
+        chip.stuckInWriteCycle = false; // the user EEPROM in the same chip can be read again
+        REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_LOADING);
+        REQUIRE(f.extension->isModified());
+    }
+}
+
+TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: a failed chip isn't flushed in every loop()",
+          "[poc][spiBackend]")
+{
+    using F = Mask0701Fixture;
+    mask07xx::BackendChoice backend("spi");
+    mask07xx::FlushTimes flushes; // outlives the fixture
+    F f;
+    SpiEepromEmulator& chip = F::spiChip();
+    f.bcu->setUsrCallback(&flushes);
+    mask07xx::flush(f);
+
+    chip.ignoreWriteEnable = true; // the chip fails
+    f.memoryWrite(F::USER_EEPROM_FIRST + 0x20, {0xA5});
+    chip.ignoreWriteEnable = false;
+    REQUIRE(f.spiUserEeprom->failed());
+    REQUIRE(f.bcu->userEeprom->isModified()); // the chip may have taken a part, a flush reports the failure
+
+    // The failed chip isn't accessed any more, millis() can be set directly
+    const uint32_t start = millis();
+    const std::vector<uint32_t> times = mask07xx::loopUntil(f, flushes, start + 600000);
+    REQUIRE(times.size() == BcuDefault::FLUSH_ATTEMPTS);
+    CHECK(times[0] - start <= 60); // after the write delay
+    std::vector<uint32_t> waits;
+    for (size_t i = 1; i < times.size(); i++)
+    {
+        waits.push_back(times[i] - times[i - 1]);
+    }
+    CHECK(waits == std::vector<uint32_t> {1000, 2000, 4000, 8000, 16000, 32000, 64000});
+    CHECK(f.bcu->flushGivenUp());
+    CHECK(f.bcu->userEeprom->isModified());
+    f.bcu->setUsrCallback(nullptr);
+}
+
+TEST_CASE("A failure of the SPI backend reaches the writer of the user EEPROM", "[userEeprom][spiBackend]")
+{
+    setMillis(0);
+    SpiEepromEmulator chip(SPI_EEPROM_M95512R, WRITE_TIME_US);
+    Board board(chip);
+    board.backend.begin();
+    TestUserEeprom eeprom(0x100, SIZE, &board.backend);
+    CHECK(eeprom.setUInt8(0x110, 0x5A));
+    CHECK(eeprom.writeUserEeprom());
+
+    chip.ignoreWriteEnable = true;
+    CHECK_FALSE(eeprom.setUInt8(0x111, 0x5B)); // the failing write itself is reported
+    CHECK(board.backend.failed());
+    CHECK(eeprom.isModified()); // the chip may have taken a part, the flush reports the failure as well
+    CHECK_FALSE(eeprom.writeUserEeprom());
+
+    eeprom.modified(false); // e.g. the state after a restart: the chip still fails
+    CHECK_FALSE(eeprom.setUInt8(0x112, 0x5C)); // reported: a Memory_Write is answered as failed
+    CHECK_FALSE(eeprom.isModified());          // nothing written, nothing to flush
+    CHECK(chip.memory[DATA + 0x12] != 0x5C);
+}
+
+TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: a Memory_Write to a failed chip is answered as failed",
+          "[poc][spiBackend]")
+{
+    using F = Mask0701Fixture;
+    mask07xx::BackendChoice backend("spi");
+    mask07xx::FlushTimes flushes; // outlives the fixture
+    F f;
+    SpiEepromEmulator& chip = F::spiChip();
+    f.bcu->setUsrCallback(&flushes);
+    CHECK(mask07xx::memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x20, {0xA5}) == 1);
+
+    chip.ignoreWriteEnable = true;
+    CHECK(mask07xx::memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x21, {0x5A}) == 0); // fails in this write
+    chip.ignoreWriteEnable = false;
+    REQUIRE(f.spiUserEeprom->failed());
+    CHECK(mask07xx::memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x22, {0x33}) == 0); // failed before
+    const uint8_t value = 0x33;
+    CHECK_FALSE(f.bcu->writeUserMemory(F::USER_EEPROM_FIRST + 0x22, &value, 1));
+
+    // The failed chip isn't accessed any more, millis() can be set directly. After giving up, writes don't
+    // start new flushes: they change nothing.
+    const uint32_t start = millis();
+    std::vector<uint32_t> times = mask07xx::loopUntil(f, flushes, start + 600000);
+    REQUIRE(times.size() == BcuDefault::FLUSH_ATTEMPTS);
+    REQUIRE(f.bcu->flushGivenUp());
+    CHECK_FALSE(f.memoryWrite(F::USER_EEPROM_FIRST + 0x23, {0x44}));
+    times = mask07xx::loopUntil(f, flushes, start + 700000);
+    CHECK(times.empty());
+    f.bcu->setUsrCallback(nullptr);
 }

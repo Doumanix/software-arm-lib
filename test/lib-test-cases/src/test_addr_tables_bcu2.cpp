@@ -116,6 +116,30 @@ TEST_CASE("BCU2 address table count includes the individual address", "[addr_tab
         bytes[0] = 255;
         CHECK(table.indexOfAddr(0x0064) == -1);
     }
+
+    SECTION("the RAM copy of the group addresses drops a table over the end of the user memory as a whole")
+    {
+        // Same table as above, through the copy of an SPI backend (enabled directly, the bcu keeps the mirror)
+        auto* tables = static_cast<AddrTablesBCU2*>(table.bcu.addrTables);
+        constexpr uint16_t NearEnd = 0x4b00 - 40;
+        table.bcu.userEeprom->addrTabAddr() = NearEnd;
+        uint8_t* bytes = &table.bcu.userEeprom->userEepromData[NearEnd - table.bcu.userEeprom->startAddr()];
+        putAddress(bytes + 1, 0, 0x1165);
+        putAddress(bytes + 1, 1, 0x0064);
+        bytes[0] = 3;
+        tables->enableGroupAddressCache();
+        CHECK(table.indexOfAddr(0x0064) == 1);
+        bytes[0] = 255;
+        CHECK(table.indexOfAddr(0x0064) == 1); // the copy changes only on a refresh
+        tables->refreshGroupAddresses();
+        CHECK(table.indexOfAddr(0x0064) == -1);
+        bytes[0] = 0;
+        tables->refreshGroupAddresses();
+        CHECK(table.indexOfAddr(0x0064) == -1);
+        bytes[0] = 3;
+        tables->refreshGroupAddresses();
+        CHECK(table.indexOfAddr(0x0064) == 1);
+    }
 }
 
 TEST_CASE("BCU2 address count is the first byte of the table", "[addr_tables_bcu2]")

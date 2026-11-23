@@ -34,19 +34,27 @@
  *          Layout in the chip, starting at @p chipAddress:
  *          @code
  *            +0   header: "SBUE", layout version, 0, size (16 bit, low byte first), CRC-16/CCITT of these 8 bytes
- *            +16  the user EEPROM, @ref size bytes
+ *            +128 the user EEPROM, @ref size bytes
  *          @endcode
+ *          The header has a write page of its own (128 bytes on the M95512-R): a power loss in a write cycle destroys
+ *          the whole page, but data writes never touch the header page.
  *          The CRC only covers the header. It tells a used chip from an empty or foreign one, which reads as zeros
- *          like an empty flash. The first write formats it: zeros first, the header last. A CRC over the data would
+ *          like an empty flash. @ref begin formats such a chip before the bus starts: zeros first, the header last
+ *          (about 150 ms for 3 KB on a M95512-R). Formatting on the first write instead blocked the processing of a
+ *          telegram during an ETS download so long that ETS lost the next one (06.11.2026). A CRC over the data would
  *          have to follow every write, and a power loss in between would invalidate the whole configuration.
  *
  * @note The chip is accessed only after @ref begin (called by @ref BcuDefault::begin before the bus starts).
  *       Reads before read zeros and are counted in @ref earlyReads.
- * @note If the chip doesn't answer or a write fails, @ref failed is set: from then on reads return zeros, writes
- *       are dropped and @ref flush returns false. ETS notices this when it reads back.
+ * @note If the chip doesn't answer or a write fails, @ref failed is set until a restart: from then on reads return
+ *       zeros, writes are dropped and @ref flush returns false. A write of the @ref UserEeprom reports the failure
+ *       to its caller, e.g. a Memory_Write.
  * @note A write waits for the write cycle of the previous one, @ref flush for the last one. @ref busy tells
  *       without waiting whether the chip is still in a write cycle, so @ref UserEeprom::writeDelayElapsed
  *       doesn't let @ref BcuDefault::loop block in @ref flush.
+ * @note Not readable in an interrupt (@ref readableInInterrupt is false): an SPI transfer there would break one of the
+ *       main program. @ref BCU2 keeps the group addresses in RAM then,
+ *       see @ref AddrTablesBCU2::enableGroupAddressCache.
  */
 class UserEepromSpi : public UserEepromBackend
 {
@@ -58,7 +66,7 @@ public:
      */
     UserEepromSpi(SpiEeprom& eeprom, uint32_t size, uint32_t chipAddress = 0);
 
-    /** Starts the chip and checks the header. */
+    /** Starts the chip, checks the header and formats an empty or foreign chip. */
     void begin() override;
     void read(uint32_t offset, uint8_t* buffer, uint32_t length) const override;
 
@@ -80,14 +88,15 @@ public:
      */
     bool flush() override;
 
-    /** @return true while the chip is in a write cycle, asked without waiting. */
+    /**
+     * @return true while the chip is in a write cycle, asked without waiting. false once the write cycle runs for
+     *         longer than the write timeout of the chip: @ref UserEeprom::writeDelayElapsed lets
+     *         @ref BcuDefault::loop call @ref flush then, which reports the failure.
+     */
     [[nodiscard]] bool busy() const override;
 
     /** Checks the header again. There is nothing cached, so there is nothing to discard. */
     void reload() override;
-
-    /** @return true if the chip didn't answer in @ref begin or a write failed */
-    [[nodiscard]] bool failed() const { return chipFailed; }
 
     /** @return true if the chip holds a user EEPROM with a valid header */
     [[nodiscard]] bool formatted() const { return valid; }
@@ -95,8 +104,8 @@ public:
     /** @return Number of reads before @ref begin, they returned zeros */
     [[nodiscard]] uint32_t earlyReads() const { return earlyReadCount; }
 
-    static constexpr uint32_t HEADER_SIZE = 16;  //!< bytes reserved for the header in front of the data
-    static constexpr uint8_t LAYOUT_VERSION = 1; //!< version of the layout in the chip
+    static constexpr uint32_t HEADER_SIZE = 128; //!< bytes reserved for the header in front of the data, one write page
+    static constexpr uint8_t LAYOUT_VERSION = 2; //!< version of the layout in the chip (1: data at 16, never released)
 
 private:
     /** The 8 bytes of the header with its CRC, 10 bytes in total */
@@ -116,7 +125,6 @@ private:
     const uint32_t chipAddress;          //!< address of the header in the chip
     bool started = false;                //!< @ref begin was called
     bool valid = false;                  //!< see @ref formatted
-    bool chipFailed = false;             //!< see @ref failed
     mutable uint32_t earlyReadCount = 0; //!< see @ref earlyReads
 };
 

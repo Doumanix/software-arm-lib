@@ -17,6 +17,7 @@
 #include <sblib/timer.h>
 #include <system_time_simulator.h>
 
+#include <algorithm>
 #include <cstring>
 
 using F = Mask0701Fixture;
@@ -127,9 +128,10 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
             return;
         }
         REQUIRE_FALSE(f.bcu->applicationRunning());
-        if (F::flashBackend())
+        if (F::flashBackend() || F::storeBackend())
         {
-            // Pages written back on a change of the page stay, only the cached page with the load states is lost
+            // Pages written back (committed) on a change of the page stay, only the page in RAM with the load states
+            // is lost
             REQUIRE(f.memoryRead(F::ADDR_TABLE, 1).data == Data {F::addressTableBytes()[0]});
         }
         else
@@ -187,17 +189,36 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
 
         if (F::spiBackend())
         {
-            // The user EEPROM isn't in the flash, storeLoadState() keeps the order (see the next test case)
-            REQUIRE(iap_program_log_count >= 1);
-            REQUIRE(iap_program_log[iap_program_log_count - 1] < USER_EEPROM_FLASH);
+            // Nothing in the flash: user EEPROM and the former MemMapper range are in the chip, written in the order
+            // of the telegrams
+            REQUIRE(iap_program_log_count == 0);
+            const uint32_t data = F::SPI_EXTENSION + UserEepromSpi::HEADER_SIZE;
+            REQUIRE(F::spiChip().memory[data] == 0x11);
+            REQUIRE(F::spiChip().memory[data + 1] == 0x22);
             return;
         }
-        // the mirror writes 3 chunks of 1024 bytes, the flash backend the page with the load states
-        unsigned int userEepromWrites = 3;
         if (F::flashBackend())
         {
-            userEepromWrites = 1;
+            // The extension in the flash shares the cache with the user EEPROM: writing it wrote the page with the
+            // load states back already, in the order of the telegrams like the SPI chip. Flush writes the extension.
+            REQUIRE(iap_program_log_count == 1);
+            REQUIRE(iap_program_log[0] == F::FLASH_EXTENSION);
+            REQUIRE(FLASH[F::FLASH_EXTENSION] == 0x11);
+            REQUIRE(FLASH[F::FLASH_EXTENSION + 1] == 0x22);
+            return;
         }
+        if (F::storeBackend())
+        {
+            // The extension in the flash has a cache of its own and goes first. The store commits the page in RAM with
+            // the load states afterwards: data unit and directory, both in the last sector.
+            REQUIRE(iap_program_log_count == 3);
+            REQUIRE(iap_program_log[0] == F::FLASH_EXTENSION);
+            REQUIRE(iap_program_log[1] >= USER_EEPROM_FLASH);
+            REQUIRE(iap_program_log[2] >= USER_EEPROM_FLASH);
+            return;
+        }
+        // the mirror writes 3 chunks of 1024 bytes
+        const unsigned int userEepromWrites = 3;
         REQUIRE(iap_program_log_count > userEepromWrites);
         REQUIRE(iap_program_log[0] < USER_EEPROM_FLASH);
         REQUIRE(iap_program_log[iap_program_log_count - 1] >= USER_EEPROM_FLASH);
@@ -213,9 +234,9 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
         REQUIRE(f.mirrorByte(F::USER_EEPROM_LAST) == 0x5A);
         flush(f);
         uint8_t expected = 0x00;
-        if (F::spiBackend())
+        if (F::spiBackend() || F::storeBackend())
         {
-            expected = 0x5A; // the SPI chip has a header instead of a marker
+            expected = 0x5A; // the SPI chip has a header and the store a directory instead of a marker
         }
         REQUIRE(f.mirrorByte(F::USER_EEPROM_LAST) == expected);
         REQUIRE(F::flashByte(F::USER_EEPROM_LAST) == expected);
@@ -225,10 +246,12 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
     {
         flush(f);
         const int erases = iap_calls[I_ERASE];
+        const int pageErases = iap_calls[I_ERASE_PAGE];
         const int programs = iap_calls[I_RAM2FLASH];
 
         flush(f);
         REQUIRE(iap_calls[I_ERASE] == erases);
+        REQUIRE(iap_calls[I_ERASE_PAGE] == pageErases);
         REQUIRE(iap_calls[I_RAM2FLASH] == programs);
 
         const auto cycles = F::spiChip().writeCycles;
@@ -241,12 +264,20 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
         }
         else if (F::flashBackend())
         {
-            REQUIRE(iap_calls[I_ERASE] == erases); // erases only the page, the emulation doesn't count that
+            REQUIRE(iap_calls[I_ERASE] == erases); // erases only the page, not the sector
+            REQUIRE(iap_calls[I_ERASE_PAGE] == pageErases + 1);
             REQUIRE(iap_calls[I_RAM2FLASH] == programs + 1);
+        }
+        else if (F::storeBackend())
+        {
+            REQUIRE(iap_calls[I_ERASE] == erases); // a commit erases and programs a data unit and the directory unit
+            REQUIRE(iap_calls[I_ERASE_PAGE] == pageErases + 2);
+            REQUIRE(iap_calls[I_RAM2FLASH] == programs + 2);
         }
         else
         {
             REQUIRE(iap_calls[I_ERASE] == erases + 1);
+            REQUIRE(iap_calls[I_ERASE_PAGE] == pageErases);
             REQUIRE(iap_calls[I_RAM2FLASH] == programs + 3); // 3072 bytes in chunks of 1024 bytes
         }
     }
@@ -254,10 +285,19 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
     SECTION("loop() flushes only without a transport layer connection")
     {
         flush(f);
+        // Later than the connection timeout after the start, like after other test cases: their order must not matter.
+        // millis() and the clock of the emulated SPI chip together, forwards only (the chip sets millis() to its own).
+        const uint64_t chipMillis = F::spiChip().timeNs / 1'000'000;
+        const uint64_t later = std::max<uint64_t>(millis(), chipMillis) + TL4_CONNECTION_TIMEOUT_MS;
+        F::spiChip().timeNs = later * 1'000'000;
+        setMillis(static_cast<unsigned int>(later));
         const int programs = iap_calls[I_RAM2FLASH];
         f.memoryWrite(F::USER_EEPROM_FIRST + 0x20, {0x01});
         setMillis(millis() + 51); // behind the write delay of 50ms
 
+        // a connection opened just now; with connectedTime 0 loop() would close it after its timeout and queue a
+        // T_DISCONNECT, which no host test sends: sendingFrame() stays true and the next loop() doesn't flush
+        f.bcu->connectedTime = millis();
         f.bcu->state = TLayer4::OPEN_IDLE;
         f.bcu->loop();
         REQUIRE(iap_calls[I_RAM2FLASH] == programs);
@@ -281,15 +321,38 @@ TEST_CASE("MASK0701 writes the MemMapper before a load state changes", "[poc][lo
 {
     // A backend may persist the load state right away (SPI, a page of the flash backend); a power loss after it
     // must not leave a loaded state with parameters that are still in the RAM buffer of the MemMapper.
+    if (F::spiBackend())
+    {
+        return; // no MemMapper, the extension in the chip is written right away
+    }
     F f;
     flush(f);
     f.loadControlMem(OT_APPLICATION, LC_START_LOADING);
     f.memoryWrite(F::MAPPER_START, {0x11, 0x22});
-    REQUIRE(f.memMapper->isModified());
+    const bool extensionInFlash = F::flashBackend() || F::storeBackend();
+    if (extensionInFlash)
+    {
+        // The extension in the flash instead of the MemMapper: its page waits in the cache (with the flash backend
+        // shared with the user EEPROM)
+        REQUIRE(FLASH[F::FLASH_EXTENSION] == 0xff);
+    }
+    else
+    {
+        REQUIRE(f.memMapper->isModified());
+    }
 
     iap_program_log_count = 0;
     f.loadControlMem(OT_APPLICATION, LC_LOAD_COMPLETED);
-    REQUIRE_FALSE(f.memMapper->isModified());
+    if (extensionInFlash)
+    {
+        REQUIRE(FLASH[F::FLASH_EXTENSION] == 0x11);
+        REQUIRE(FLASH[F::FLASH_EXTENSION + 1] == 0x22);
+        REQUIRE(iap_program_log[0] == F::FLASH_EXTENSION); // before the page with the load state
+    }
+    else
+    {
+        REQUIRE_FALSE(f.memMapper->isModified());
+    }
     REQUIRE(iap_program_log_count >= 1);
     REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_LOADED);
 
@@ -303,6 +366,10 @@ TEST_CASE("UserEeprom::writeDelayElapsed() waits for the write delay of a modifi
 {
     F f;
     UserEeprom* eeprom = f.bcu->userEeprom;
+    if (eeprom->backend() != nullptr)
+    {
+        REQUIRE(eeprom->backend()->flush()); // begin() formatted an empty SPI chip, wait for its write cycle
+    }
     setMillis(1000);
 
     SECTION("modified: elapsed after the 50ms delay")
@@ -322,5 +389,35 @@ TEST_CASE("UserEeprom::writeDelayElapsed() waits for the write delay of a modifi
         REQUIRE_FALSE(eeprom->writeDelayElapsed());
         setMillis(0);
         REQUIRE_FALSE(eeprom->writeDelayElapsed());
+    }
+}
+
+TEST_CASE("MASK0701 allocates a data segment only in a known memory", "[poc][loadstate]")
+{
+    // Additional Load Control AllocAbsDataSeg over DMP_LoadStateMachineWrite_RCo_Mem, as ETS sends it for the segment
+    // 0x6000-0x6EFF of the MultiSensorAktor (LdCtrlAbsSegment LsmIdx 3, MemType 3, SegFlags 0x80), recorded 06.11.2026.
+    // The range is the MemMapper range of the fixture, or with the SPI backend the extension of the user memory.
+    const auto allocData = [](F& f, const uint16_t address, const uint16_t length) {
+        f.memoryWrite(0x104, {static_cast<uint8_t>((OT_APPLICATION << 4) | LC_ADDITIONAL_LOAD_CONTROLS), 0x00,
+                              HIGH_BYTE(address), lowByte(address), HIGH_BYTE(length), lowByte(length), 0xFF, 0x03,
+                              0x80, 0x00});
+        return f.bcu->userEeprom->loadState(OT_APPLICATION);
+    };
+    F f;
+    f.loadControlMem(OT_APPLICATION, LC_START_LOADING);
+
+    SECTION("the segment of the MultiSensorAktor")
+    {
+        REQUIRE(allocData(f, 0x6000, 0x0F00) == LS_LOADING);
+    }
+
+    SECTION("inside of the user EEPROM")
+    {
+        REQUIRE(allocData(f, 0x4800, 0x0100) == LS_LOADING);
+    }
+
+    SECTION("outside of every memory")
+    {
+        REQUIRE(allocData(f, 0x9000, 0x0100) == LS_ERROR);
     }
 }

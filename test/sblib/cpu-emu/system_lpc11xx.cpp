@@ -70,11 +70,210 @@ typedef enum
     BUSY
 } IAP_Status;
 
-int iap_calls [6] = {0, 0, 0, 0, 0, 0};
+int iap_calls [7] = {0, 0, 0, 0, 0, 0, 0};
+
+static bool strictProgram = IAP_EMU_STRICT_DEFAULT;
+static unsigned int programOnDirty = 0;
+static unsigned int cutRemaining = 0;
+static IAP_Emu_CutMode cutMode = IAP_EMU_CUT_DROP;
+static bool cutOccurred = false;
+static unsigned int eraseCount[FLASH_SIZE / FLASH_PAGE_SIZE];
+static uint32_t partId = IAP_EMU_PART_ID_LPC1115_303;
+static bool pageEraseSupported = true;
+static bool prepared = false;
+static uintptr_t preparedFirst = 0;
+static uintptr_t preparedLast = 0;
 
 void IAP_Init_Flash(unsigned char value)
 {
     memset(FLASH, value, FLASH_SIZE);
+    strictProgram = IAP_EMU_STRICT_DEFAULT;
+    programOnDirty = 0;
+    cutRemaining = 0;
+    cutOccurred = false;
+    IAP_Emu_ResetEraseCounts();
+    partId = IAP_EMU_PART_ID_LPC1115_303;
+    pageEraseSupported = true;
+    prepared = false;
+}
+
+void IAP_Emu_SetPartId(uint32_t id)
+{
+    partId = id;
+}
+
+void IAP_Emu_SetPageEraseSupported(bool supported)
+{
+    pageEraseSupported = supported;
+}
+
+unsigned int IAP_Emu_GetEraseCount(unsigned int page)
+{
+    if (page >= FLASH_SIZE / FLASH_PAGE_SIZE)
+    {
+        return 0;
+    }
+    return eraseCount [page];
+}
+
+void IAP_Emu_ResetEraseCounts(void)
+{
+    memset(eraseCount, 0, sizeof(eraseCount));
+}
+
+void IAP_Emu_PowerCutAfter(unsigned int n, IAP_Emu_CutMode mode)
+{
+    cutRemaining = n;
+    cutMode = mode;
+    cutOccurred = false;
+}
+
+void IAP_Emu_PowerOn(void)
+{
+    cutOccurred = false;
+    cutRemaining = 0;
+}
+
+bool IAP_Emu_PowerCutOccurred(void)
+{
+    return cutOccurred;
+}
+
+typedef enum
+{
+    POWER_ON,  // the operation runs completely
+    POWER_CUT, // the power is cut during this operation
+    POWER_OFF  // the power was cut before, nothing happens
+} PowerState;
+
+// Called once per writing operation
+static PowerState powerState(void)
+{
+    if (cutOccurred)
+    {
+        return POWER_OFF;
+    }
+    if (cutRemaining > 0)
+    {
+        cutRemaining--;
+        if (cutRemaining == 0)
+        {
+            cutOccurred = true;
+            return POWER_CUT;
+        }
+    }
+    return POWER_ON;
+}
+
+// The hardware needs a PREPARE of the sectors before each erase or program, and the PREPARE is used up by that
+// operation. Checked in the strict mode only, as many tests do not prepare.
+static bool sectorsPrepared(uintptr_t firstSector, uintptr_t lastSector)
+{
+    bool ok = true;
+
+    if (strictProgram)
+    {
+        ok = prepared && firstSector >= preparedFirst && lastSector <= preparedLast;
+    }
+    prepared = false;
+    return ok;
+}
+
+// Every page that has an erased or disturbed byte wears out once
+static void countErase(unsigned int from, unsigned int to)
+{
+    unsigned int page;
+
+    for (page = from / FLASH_PAGE_SIZE; page <= (to - 1) / FLASH_PAGE_SIZE; page++)
+    {
+        eraseCount [page]++;
+    }
+}
+
+// Erase the bytes from..to-1 (set to 0xFF)
+static void eraseBytes(unsigned int from, unsigned int to)
+{
+    PowerState power = powerState();
+
+    if (to > FLASH_SIZE)
+    {
+        to = FLASH_SIZE;
+    }
+    if (power == POWER_OFF || from >= to)
+    {
+        return;
+    }
+    if (power == POWER_CUT)
+    {
+        if (cutMode == IAP_EMU_CUT_DROP)
+        {
+            return;
+        }
+        if (cutMode == IAP_EMU_CUT_PATTERN)
+        {
+            countErase(from, to);
+            memset(FLASH + from, IAP_EMU_CUT_PATTERN_BYTE, to - from);
+            return;
+        }
+        to = from + (to - from) / 2;
+        if (from >= to)
+        {
+            return;
+        }
+    }
+    countErase(from, to);
+    memset(FLASH + from, 0xFF, to - from);
+}
+
+void IAP_Emu_SetStrictProgram(bool strict)
+{
+    strictProgram = strict;
+}
+
+unsigned int IAP_Emu_GetProgramOnDirty(void)
+{
+    return programOnDirty;
+}
+
+// Program size bytes. Real flash can only clear bits (1 -> 0), only an erase sets them again.
+// A byte that is not erased (not 0xFF) cannot be programmed reliably, so it is counted.
+static void programBytes(uint8_t * rom, const uint8_t * ram, unsigned int size)
+{
+    unsigned int i;
+    PowerState power = powerState();
+
+    if (power == POWER_OFF)
+    {
+        return;
+    }
+    if (power == POWER_CUT)
+    {
+        if (cutMode == IAP_EMU_CUT_DROP)
+        {
+            return;
+        }
+        if (cutMode == IAP_EMU_CUT_PATTERN)
+        {
+            memset(rom, IAP_EMU_CUT_PATTERN_BYTE, size);
+            return;
+        }
+        size /= 2;
+    }
+    for (i = 0; i < size; i++)
+    {
+        if (rom [i] != 0xFF)
+        {
+            programOnDirty++;
+        }
+        if (strictProgram)
+        {
+            rom [i] &= ram [i];
+        }
+        else
+        {
+            rom [i] = ram [i];
+        }
+    }
 }
 
 unsigned int iap_program_log[IAP_PROGRAM_LOG_SIZE];
@@ -109,9 +308,35 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
     {
     case IAP_PREPARE :
         iap_calls [I_PREPARE]++;
+        // like the hardware: a range behind the flash or with start > end prepares nothing
+        if (* (cmd + 1) > * (cmd + 2) || * (cmd + 2) >= FLASH_SIZE / SECTOR_SIZE)
+        {
+            * stat = INVALID_SECTOR;
+            prepared = false;
+            break;
+        }
+        prepared = true;
+        preparedFirst = * (cmd + 1);
+        preparedLast  = * (cmd + 2);
         break;
     case IAP_ERASE :
         iap_calls [I_ERASE]++;
+        // checked before the power cut, an invalid call is no writing operation
+        if (* (cmd + 1) > * (cmd + 2))
+        {
+            * stat = INVALID_COMMAND;
+            break;
+        }
+        if (* (cmd + 2) >= FLASH_SIZE / SECTOR_SIZE)
+        {
+            * stat = INVALID_SECTOR;
+            break;
+        }
+        if (!sectorsPrepared (* (cmd + 1), * (cmd + 2)))
+        {
+            * stat = SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION;
+            break;
+        }
         if (iapFails())
         {
             * stat = BUSY;
@@ -119,10 +344,7 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
         }
         i    =  * (cmd + 1)      * SECTOR_SIZE;
         end  = (* (cmd + 2) + 1) * SECTOR_SIZE;
-        for (; i < end; i++)
-        {
-            FLASH [i] = 0xFF;
-        }
+        eraseBytes (i, end);
         break;
     case IAP_BLANK_CHECK :
         iap_calls [I_BLANK_CHECK]++;
@@ -149,15 +371,43 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
         break;
     case IAP_COPY_RAM2FLASH :
         iap_calls [I_RAM2FLASH]++;
+        rom = (uint8_t *) (* (cmd + 1));
+        ram = (uint8_t *) (* (cmd + 2));
+        i   = * (cmd + 3);
+        // the same parameter checks as the hardware, destination relative to the start of the flash
+        if (((uintptr_t) ram % 4) != 0)
+        {
+            * stat = SRC_ADDR_ERROR;
+            break;
+        }
+        if ((((uintptr_t) rom - (uintptr_t) FLASH) % FLASH_PAGE_SIZE) != 0)
+        {
+            * stat = DST_ADDR_ERROR;
+            break;
+        }
+        if (i != 256 && i != 512 && i != 1024 && i != 4096)
+        {
+            * stat = COUNT_ERROR;
+            break;
+        }
+        if ((uintptr_t) rom < (uintptr_t) FLASH || (uintptr_t) rom - (uintptr_t) FLASH >= FLASH_SIZE
+                || i > FLASH_SIZE - ((uintptr_t) rom - (uintptr_t) FLASH))
+        {
+            * stat = DST_ADDR_NOT_MAPPED;
+            break;
+        }
+        end = (uintptr_t) rom - (uintptr_t) FLASH;
+        if (!sectorsPrepared (end / SECTOR_SIZE, (end + i - 1) / SECTOR_SIZE))
+        {
+            * stat = SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION;
+            break;
+        }
         if (iapFails())
         {
             * stat = BUSY;
             break;
         }
-        rom = (uint8_t *) (* (cmd + 1));
-        ram = (uint8_t *) (* (cmd + 2));
-        i   = * (cmd + 3);
-        memcpy (rom, ram, i);
+        programBytes (rom, ram, i);
         if (iap_program_log_count < IAP_PROGRAM_LOG_SIZE)
         {
             iap_program_log[iap_program_log_count++] = static_cast<unsigned int>(rom - FLASH);
@@ -183,18 +433,41 @@ void IAP_Call (uintptr_t * cmd, uintptr_t * stat)
         break;
     }
 
+    case IAP_READ_PART_ID:
+        // the result starts behind cmd[5] (stat), like in IAP_Parameter
+        *(cmd + 6) = partId;
+        break;
+
     case IAP_ERASE_PAGE:
+        iap_calls [I_ERASE_PAGE]++;
+        if (!pageEraseSupported)
+        {
+            * stat = INVALID_COMMAND;
+            break;
+        }
+        i =  *(cmd + 1) * FLASH_PAGE_SIZE;        // start page number
+        end = (*(cmd + 2) + 1) * FLASH_PAGE_SIZE; // end page number
+        if (*(cmd + 1) > *(cmd + 2))
+        {
+            * stat = INVALID_COMMAND;
+            break;
+        }
+        if (end > FLASH_SIZE)
+        {
+            * stat = INVALID_SECTOR;
+            break;
+        }
+        if (!sectorsPrepared(i / SECTOR_SIZE, (end - 1) / SECTOR_SIZE))
+        {
+            * stat = SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION;
+            break;
+        }
         if (iapFails())
         {
             * stat = BUSY;
             break;
         }
-        i =  *(cmd + 1) * FLASH_PAGE_SIZE;        // start page number
-        end = (*(cmd + 2) + 1) * FLASH_PAGE_SIZE; // end page number
-        for (; i < end && i < FLASH_SIZE; i++)
-        {
-            FLASH[i] = 0xff;
-        }
+        eraseBytes(i, end);
         break;
 
     default:

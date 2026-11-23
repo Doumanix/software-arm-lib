@@ -32,7 +32,7 @@ and the user EEPROM backend `UserEepromFlash`; they are listed in `SBLIB_RP2350_
 | `PICO_BOARD` | `pico2` | Pico SDK board (flash size, clocks). Expected for `pico2_testboard`. |
 | `SBLIB_RP2350_PIO_BUS` | `ON` (default), `OFF` | KNX bus by PIO, see below. |
 | `SBLIB_RP2350_TIMER_STATS` | `OFF` (default) | Diagnostic counters of the timer emulation and of `Bus::pause()`. |
-| `SBLIB_RP2350_STORAGE_SIZE` | `16384` (default) | Size of the persistent storage at the end of the flash in bytes, multiple of 4096. |
+| `SBLIB_RP2350_STORAGE_SIZE` | `32768` (default) | Size of the persistent storage at the end of the flash in bytes, multiple of 4096. The last 5 sectors are the region of the `EepromPageStore`, the rest (3 sectors in the default) is free for a `MemMapper`. Below 20480 bytes the configuration fails (the number of sectors comes from `EepromStoreRegion::Rp2350Units`); an existing build directory with a smaller value in its CMake cache has to be configured anew. |
 
 In C++ code the platform is detected by `sblib/platform_detect.h`, which defines exactly one of
 `SBLIB_PLATFORM_LPC11XX` and `SBLIB_PLATFORM_RP2350`. The board defines
@@ -83,8 +83,10 @@ Time critical interrupt code of the timer emulation runs from RAM. Measured timi
 
 `sblib/linker/rp2350_storage.ld` reserves the last `SBLIB_RP2350_STORAGE_SIZE` bytes of the flash.
 The link fails if the firmware reaches into that area. The area holds `UserEeprom` (last sector) and
-the `MemMapper` region. `sblib/src/rp2350/iap.cpp` implements the LPC11xx IAP interface on the
-Pico SDK flash functions and erases or programs only inside this area. The flash geometry is
+the `MemMapper` region; the last five sectors (`eepromStoreRegion()`, `sblib/eib/eepromStoreRegion.h`) are the
+region of the `EepromPageStore`, whose last sector is the one of the legacy `UserEeprom`.
+`sblib/src/rp2350/iap.cpp` implements the LPC11xx IAP interface on the Pico SDK flash functions and
+erases or programs only inside this area. The flash geometry is
 4 KiB sectors and 256 byte pages. Because the managed region lies at the end of a flash with more
 than 256 pages, a `MemMapper` allocation table entry is wider than one byte there (see
 `mem_mapper.h`).

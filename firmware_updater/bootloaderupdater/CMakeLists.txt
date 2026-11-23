@@ -98,9 +98,8 @@ if(CMAKE_CROSSCOMPILING)
         $<$<CONFIG:Release>: -Os>
     )
 
-    # Keep the handlers global with LTO, otherwise __valid_user_code_checksum (LPC boot ROM "valid user code"
-    # check) in the linker script is calculated from the wrong addresses.
-    target_link_options(${TARGET_ARM} PRIVATE -Wl,--undefined=NMI_Handler -Wl,--undefined=HardFault_Handler)
+    include(${CMAKE_CURRENT_LIST_DIR}/../../lpc11xx/lpc11xx_firmware.cmake)
+    sb_lpc11xx_keep_handlers(${TARGET_ARM})
     set(linkerScript ${CMAKE_CURRENT_SOURCE_DIR}/linkscripts/bootloaderupdater_Flashstart_0x3000_combined.ld)
     target_link_options(${TARGET_ARM} PRIVATE -T ${linkerScript})
     # Relink when the linker script changes, the build system does not track files passed with -T
@@ -113,11 +112,7 @@ if(CMAKE_CROSSCOMPILING)
         COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${TARGET_ARM}> $<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.bin
     )
     # Stop if the vector table checksum of the image is wrong; the image starts at 0x3000 (flash origin in linkerScript)
-    add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -DIMAGE=$<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.bin -DFLASH_START=0x3000
-                -P ${SB_BOOTLOADER_PATH}/check_crp_word.cmake
-        VERBATIM
-    )
+    sb_lpc11xx_check_image(${TARGET_ARM} $<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.bin FLASH_START 0x3000)
 else()
     message(FATAL_ERROR "Unknown architecture. Only cross-compiling for ARM is supported.")
 endif()

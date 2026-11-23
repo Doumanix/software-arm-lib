@@ -1,10 +1,8 @@
 /*
- * Linker script of the LPC1115 build (CMake, own start-up code of examples/common/lpc11xx).
+ * Linker script of the LPC1115 build (CMake, own start-up code of lpc11xx in the library root).
  * Memory layout as the other examples: flash 0x0 up to 0xF000, RAM 8 KB.
  * Stack reserve as sb_lpc11xx_firmware() of the CMake build of the applications.
- * Sections: common/lpc11xx/lpc11xx_app_sections.ld, found through the library search path (-L in CMakeLists.txt)
- *
- * Copyright (c) 2026 Doumanix <doumanix@gmx.de>
+ * Sections: lpc11xx/lpc11xx_app_sections.ld, found through the library search path (-L in CMakeLists.txt)
  *
  * Copyright 2008-2013 Code Red Technologies Ltd,
  * Copyright 2013-2026 NXP

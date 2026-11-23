@@ -18,6 +18,8 @@
 #include <sblib/eib/apci.h>
 #include <sblib/eib/knx_lpdu.h>
 #include <sblib/eib/knx_npdu.h>
+#include <sblib/timer.h>
+#include <sblib/usr_callback.h>
 
 #include <cstdint>
 #include <vector>
@@ -160,6 +162,31 @@ inline void flush(const Mask0701Fixture& f)
     REQUIRE(f.bcu->flushUserMemory(UsrCallbackType::flash));
 }
 
+/**
+ * Chooses the backend of the user EEPROM for the fixtures booted during the lifetime of the object, instead of the
+ * environment variable SBLIB_TEST_USER_EEPROM: "flash", "spi", "store", anything else for the RAM mirror.
+ */
+class BackendChoice
+{
+public:
+    explicit BackendChoice(const char* name)
+    {
+        Mask0701Fixture::backendOverride = name;
+    }
+    ~BackendChoice()
+    {
+        Mask0701Fixture::backendOverride = nullptr;
+    }
+    BackendChoice(const BackendChoice&) = delete;
+    BackendChoice& operator=(const BackendChoice&) = delete;
+
+    /** Chooses another backend, for the next boot (e.g. Mask0701Fixture::restart). */
+    void choose(const char* name)
+    {
+        Mask0701Fixture::backendOverride = name;
+    }
+};
+
 struct ResetResponse
 {
     uint8_t errorCode; //!< error code of the A_Restart response
@@ -178,6 +205,61 @@ inline ResetResponse masterReset(const Mask0701Fixture& f, const uint8_t eraseCo
     REQUIRE(f.bcu->processApci(APCI_MASTER_RESET_PDU, telegram, 10, sendBuffer));
     REQUIRE(sendBuffer[9] == 0);
     return {sendBuffer[8], sendBuffer[10]};
+}
+
+/** Records the time of every flush of the user memory, BcuDefault::flushUserMemory notifies each of them */
+class FlushTimes final : public UsrCallback
+{
+public:
+    void Notify(const UsrCallbackType type) override
+    {
+        if (type == UsrCallbackType::flash)
+        {
+            times.push_back(millis());
+        }
+    }
+
+    std::vector<uint32_t> times;
+};
+
+/**
+ * Runs loop() every 10 ms until millis() reaches @p end, returns the times of the flushes in between. Only while no
+ * emulated SPI chip is accessed, it sets millis() to its own clock.
+ */
+inline std::vector<uint32_t> loopUntil(const Mask0701Fixture& f, FlushTimes& flushes, const uint32_t end)
+{
+    flushes.times.clear();
+    while (millis() < end)
+    {
+        f.bcu->loop();
+        setMillis(millis() + 10);
+    }
+    return flushes.times;
+}
+
+/**
+ * Sends a Memory_Write with DEVCTRL_MEM_AUTO_RESPONSE set, like ETS with verify mode.
+ *
+ * @return the number of bytes of the automatic Memory_Response, 0 if the write failed
+ */
+inline uint8_t memoryWriteResponseCount(const Mask0701Fixture& f, const uint32_t address, const Data& data)
+{
+    f.bcu->userRam->deviceControl() |= DEVCTRL_MEM_AUTO_RESPONSE;
+    uint8_t telegram[32] = {};
+    uint8_t sendBuffer[32] = {};
+    initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD);
+    initLpdu(sendBuffer, PRIORITY_LOW, false, FRAME_STANDARD);
+    REQUIRE(data.size() <= 15);
+    telegram[7] = static_cast<uint8_t>(data.size());
+    telegram[8] = HIGH_BYTE(address);
+    telegram[9] = lowByte(address);
+    std::copy(data.begin(), data.end(), &telegram[10]);
+    const bool response =
+            f.bcu->processApci(APCI_MEMORY_WRITE_PDU, telegram, static_cast<uint8_t>(10 + data.size() + 1), sendBuffer);
+    f.bcu->userRam->deviceControl() &= ~DEVCTRL_MEM_AUTO_RESPONSE;
+    REQUIRE(response);
+    REQUIRE(makeWord(sendBuffer[8], sendBuffer[9]) == address);
+    return sendBuffer[7] & 0x0f;
 }
 } // namespace mask07xx
 

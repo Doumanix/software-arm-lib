@@ -2,9 +2,10 @@
  * Host emulation of the LPC111x device header for the unit tests: interrupt numbers, Cortex-M0 configuration and
  * the peripheral register blocks as variables _LPC_* (defined in system_lpc11xx.cpp) instead of fixed addresses
  *
- * The register layout is the one of the target, from vendor/CMSIS_CORE_LPC11xx/inc/lpc11xx_registers.h. It is
- * included by a relative path, so the vendor directory with the target LPC11xx.h stays out of the host include
- * path. __I, __O and __IO come from the host core_cm0.h in this directory. C_CAN is not included.
+ * The interrupt numbers and the register layout are the ones of the target, from
+ * vendor/CMSIS_CORE_LPC11xx/inc/lpc11xx_irqn.h and lpc11xx_registers.h. They are included by a relative path,
+ * so the vendor directory with the target LPC11xx.h stays out of the host include path. __I, __O and __IO come
+ * from the host core_cm0.h in this directory. C_CAN is not included.
  *
  * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  *
@@ -21,8 +22,8 @@
 extern "C" {
 #endif
 
-// First pass: IRQn_Type, needed by core_cm0.h
-#include "../../../vendor/CMSIS_CORE_LPC11xx/inc/lpc11xx_registers.h"
+// IRQn_Type, needed by core_cm0.h
+#include "../../../vendor/CMSIS_CORE_LPC11xx/inc/lpc11xx_irqn.h"
 
 // Cortex-M0 configuration for core_cm0.h, as on the target
 #define __MPU_PRESENT 0
@@ -32,7 +33,7 @@ extern "C" {
 #include "core_cm0.h"
 #include "system_LPC11xx.h"
 
-// Second pass: register structures, with __I, __O and __IO of the host core_cm0.h
+// Register structures, with __I, __O and __IO of the host core_cm0.h
 #include "../../../vendor/CMSIS_CORE_LPC11xx/inc/lpc11xx_registers.h"
 
 // Emulated register blocks

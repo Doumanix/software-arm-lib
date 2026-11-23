@@ -75,11 +75,29 @@ if(SBLIB_MCU STREQUAL "RP2350")
         target_link_libraries(sblib_rp2350 PUBLIC hardware_dma hardware_pio)
     endif()
 
-    # Persistent storage at the end of the flash (UserEeprom, MemMapper), see linker/rp2350_storage.ld
-    set(SBLIB_RP2350_STORAGE_SIZE 16384 CACHE STRING "Size of the persistent storage at the end of the flash in bytes (multiple of 4096)")
+    # Persistent storage at the end of the flash (UserEeprom, MemMapper), see linker/rp2350_storage.ld.
+    # The last EepromStoreRegion::Rp2350Units sectors are the region of the EepromPageStore (eepromStoreRegion(),
+    # includes the sector of the legacy UserEeprom). The sectors in front of them are free for a MemMapper.
+    set(SBLIB_RP2350_STORAGE_SIZE 32768 CACHE STRING "Size of the persistent storage at the end of the flash in bytes (multiple of 4096)")
     math(EXPR _storage_rest "${SBLIB_RP2350_STORAGE_SIZE} % 4096")
     if(SBLIB_RP2350_STORAGE_SIZE LESS 4096 OR NOT _storage_rest EQUAL 0)
         message(FATAL_ERROR "SBLIB_RP2350_STORAGE_SIZE (${SBLIB_RP2350_STORAGE_SIZE}) must be a multiple of 4096 and at least 4096")
+    endif()
+    # The number of sectors of the store region has one source, EepromStoreRegion::Rp2350Units in the header.
+    # A smaller storage (e.g. a stale cache entry of an earlier default) would leave the store without a region,
+    # eepromStoreRegion() would report 0 units and the device would fail only at its start.
+    set(_store_region_header ${CMAKE_CURRENT_SOURCE_DIR}/inc/sblib/eib/eepromStoreRegion.h)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${_store_region_header})
+    file(STRINGS ${_store_region_header} _store_units REGEX "Rp2350Units = [0-9]+")
+    string(REGEX REPLACE ".*Rp2350Units = ([0-9]+).*" "\\1" _store_units "${_store_units}")
+    if(NOT _store_units MATCHES "^[0-9]+$")
+        message(FATAL_ERROR "EepromStoreRegion::Rp2350Units not found in ${_store_region_header}")
+    endif()
+    math(EXPR _store_region_size "${_store_units} * 4096")
+    if(SBLIB_RP2350_STORAGE_SIZE LESS _store_region_size)
+        message(FATAL_ERROR "SBLIB_RP2350_STORAGE_SIZE (${SBLIB_RP2350_STORAGE_SIZE}) is smaller than the "
+                "${_store_region_size} bytes of the EepromPageStore region (${_store_units} sectors). Stale CMake "
+                "cache? Set -DSBLIB_RP2350_STORAGE_SIZE=32768 or remove the cache entry.")
     endif()
     set(_storage_ld ${CMAKE_CURRENT_SOURCE_DIR}/linker/rp2350_storage.ld)
     target_link_options(sblib_rp2350 INTERFACE
@@ -228,6 +246,11 @@ foreach(target ${TARGET_X86} ${TARGET_X64})
         $<$<CONFIG:Release>: -Os>
     )
 endforeach()
+
+# ARM specific compile options
+# Debug with -Og like the sblib Debug configuration of the IDE, so the Debug images fit into the flash.
+# It follows -O0 of CMAKE_CXX_FLAGS_DEBUG, the last option wins.
+target_compile_options(${TARGET_ARM} PRIVATE $<$<CONFIG:Debug>:-Og>)
 
 # Logging source
 if(DEFINED SBLIB_INCLUDE_LOGGING)

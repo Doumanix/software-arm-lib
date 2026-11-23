@@ -158,11 +158,35 @@ void BcuDefault::loop()
         }
     }
 
-    // A failed flush leaves the user EEPROM modified, the next loop() tries again
+    // A failed flush leaves the user EEPROM modified, a later loop() tries again
     if (userEeprom->isModified() && !directConnection() && userEeprom->writeDelayElapsed())
     {
-        flushUserMemory(UsrCallbackType::flash);
+        flushUserMemoryFromLoop(userEeprom->flushHeld());
     }
+}
+
+void BcuDefault::flushUserMemoryFromLoop(const bool held)
+{
+    if (flushGivenUp())
+    {
+        if (held)
+        {
+            return; // until a change or a restart, the changes are only in RAM
+        }
+        flushFailures = 0; // a change starts a new series of attempts
+    }
+    else if ((flushFailures != 0) && (elapsed(flushFailTime) < (FLUSH_RETRY_MS << (flushFailures - 1))))
+    {
+        return; // don't pause the bus and wear the flash in every loop() while it fails
+    }
+    if (flushUserMemory(UsrCallbackType::flash))
+    {
+        flushFailures = 0;
+        return;
+    }
+    userEeprom->holdFlush(); // also if the extension failed and the user EEPROM wasn't written
+    flushFailures++;
+    flushFailTime = millis();
 }
 
 void BcuDefault::end()
@@ -403,7 +427,9 @@ bool BcuDefault::processApciMemoryOperation(unsigned int addressStart, uint8_t* 
             }
             else
             {
-                if (!userEeprom->write(addressStart, &payLoad[0], copyCount))
+                // After the flush gave up, a write would only reach the RAM: it is rejected, changes nothing and
+                // doesn't start new attempts (flushUserMemoryFromLoop). Only a restart tries again.
+                if (flushGivenUp() || !userEeprom->write(addressStart, &payLoad[0], copyCount))
                 {
                     return (false);
                 }
@@ -425,7 +451,7 @@ bool BcuDefault::processApciMemoryOperation(unsigned int addressStart, uint8_t* 
             }
             else
             {
-                if (!userEeprom->write(addressStart, &payLoad[0], copyCount))
+                if (flushGivenUp() || !userEeprom->write(addressStart, &payLoad[0], copyCount)) // see above
                 {
                     return (false);
                 }
@@ -710,6 +736,11 @@ bool BcuDefault::flushUserMemory(const UsrCallbackType reason) const
     if (memMapper)
     {
         memMapper->doFlash();
+    }
+    if (!flushUserMemoryExtension())
+    {
+        bus->resume();
+        return false; // the user EEPROM waits, its load states must not come before the extension
     }
 
     const bool flushed = userEeprom->writeUserEeprom();

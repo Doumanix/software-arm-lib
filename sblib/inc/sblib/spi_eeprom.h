@@ -152,7 +152,8 @@ public:
     /**
      * Asks the chip once whether a write cycle still runs, without waiting.
      *
-     * @return True while the chip is in a write cycle, false if it is ready.
+     * @return True while the chip is in a write cycle, false if it is ready. Also false once the write cycle
+     *         runs for longer than the write timeout of the chip type: then @ref waitReady reports the failure.
      */
     [[nodiscard]] bool busy();
 
@@ -169,6 +170,7 @@ private:
     SpiEepromBus& bus;
     const SpiEepromType type;
     bool writeCycleRunning = false; //!< True if the chip may still be in a write cycle
+    uint32_t writeCycleStart = 0;   //!< millis() when the last write cycle started, see @ref busy
 };
 
 #endif /* SBLIB_SPI_EEPROM_H_ */

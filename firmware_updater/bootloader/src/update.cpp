@@ -58,7 +58,12 @@ constexpr uint32_t DEVICE_UNLOCKED = ~DEVICE_LOCKED; //!< Magic number for the d
  *          Maximum extended frame length is 254 bytes - 1 byte for the @ref UPD_Command totaling in 1265 bytes
  */
 constexpr uint16_t bufferSize = 1265;
-alignas(FLASH_RAM_BUFFER_ALIGNMENT) static uint8_t ramBuffer[bufferSize]; //!< RAM buffer used for flash operations
+/**
+ * Size in bytes of the storage of @ref ramBuffer, @ref bufferSize rounded up to whole flash pages.
+ * @details The final page of @ref UPD_PROGRAM is always written as a whole page.
+ */
+constexpr uint16_t bufferStorageSize = (bufferSize + FLASH_PAGE_SIZE - 1) / FLASH_PAGE_SIZE * FLASH_PAGE_SIZE;
+alignas(FLASH_RAM_BUFFER_ALIGNMENT) static uint8_t ramBuffer[bufferStorageSize]; //!< RAM buffer used for flash operations
 static uint8_t * retTelegram = nullptr;                  //!< pointer to return buffer, as a field for easier access and smaller code size
 
 // Try to avoid direct access to these global variables.
@@ -243,7 +248,7 @@ void setRAMBufferPosition(const uint16_t newRAMBufferPosition)
 
 uint16_t getRAMBufferSize()
 {
-    return sizeof(ramBuffer)/sizeof(ramBuffer[0]);
+    return bufferSize;
 }
 
 void resetRAMBuffer()
@@ -537,7 +542,8 @@ void updProgram(const uint8_t * data)
 
         if (error == UDP_IAP_SUCCESS && flash_count > 0 && flash_count <= FLASH_PAGE_SIZE)
         {
-            // This is the final flash page to program
+            // This is the final flash page to program, fill the rest of the page like erased flash
+            memset(&ramBuffer[bufferPosition + flash_count], 0xFF, FLASH_PAGE_SIZE - flash_count);
             error = executeProgramFlash(address, &ramBuffer[bufferPosition], FLASH_PAGE_SIZE);
             break; // exit topmost while
         }
@@ -755,7 +761,7 @@ void updUpdateBootDescriptorBlock(const uint8_t * data)
     const uint32_t crcReceived = streamToUIn32(data + 4); // data[4..7]
 
     // check for a possible ramBuffer overflow
-    if (count > sizeof(ramBuffer)/sizeof(ramBuffer[0]))
+    if (count > bufferSize)
     {
         setLastError(UDP_RAM_BUFFER_OVERFLOW);
         dump(serial.println("ramBuffer Full");)
@@ -817,6 +823,11 @@ void updUpdateBootDescriptorBlock(const uint8_t * data)
         }
 
         dump(serial.print("Flash Page:");)
+        // fill the rest of the page like erased flash, the memcmp above uses count bytes only
+        if (count < FLASH_PAGE_SIZE)
+        {
+            memset(&ramBuffer[count], 0xFF, FLASH_PAGE_SIZE - count);
+        }
 
         bcu.bus->pause();
         result = executeProgramFlash(address, ramBuffer, FLASH_PAGE_SIZE, true); // no less than 256 byte can be flashed
