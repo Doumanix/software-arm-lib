@@ -280,7 +280,11 @@ protected:
      */
     void flushUserMemoryFromLoop(bool held);
 
-    /** @return true if @ref flushUserMemoryFromLoop gave up, see there */
+    /**
+     * @return true if @ref flushUserMemoryFromLoop gave up, see there. Meanwhile a Memory_Write to the user EEPROM
+     *         fails (@ref processApciMemoryOperation) and changes nothing, so it starts no new series; the way back
+     *         is a restart (or a change of the user memory by the application).
+     */
     [[nodiscard]] bool flushGivenUp() const { return flushFailures >= FLUSH_ATTEMPTS; }
 
     static constexpr uint32_t FLUSH_RETRY_MS = 1000; //!< wait after the first failed flush from @ref loop
