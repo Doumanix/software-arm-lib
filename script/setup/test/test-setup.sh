@@ -49,6 +49,11 @@ echo "$*" >> "$log"
 echo "ninja in PATH: $(command -v ninja || echo none)" >> "$log"
 case $1 in
     -S)
+        # Test of an interruption: tell the test that the build runs, then wait
+        if [ -n "${SB_TEST_CMAKE_SLEEP:-}" ]; then
+            : > "$log.waiting"
+            sleep "$SB_TEST_CMAKE_SLEEP"
+        fi
         mkdir -p "$build"
         for arg in "$@"; do
             case $arg in -DCMAKE_INSTALL_PREFIX=*) echo "${arg#-DCMAKE_INSTALL_PREFIX=}" > "$build/prefix" ;; esac
@@ -757,6 +762,50 @@ if [[ $RC == 0 ]] && grep -qF "Ninja 1.12.1 already in $DIR/tools/ninja-1.12.1" 
     pass
 else
     fail "rc $RC: $(grep '^ninja in PATH' "$DIR/picotool-cmake.log" 2>/dev/null | sort -u | tr '\n' ' ')"
+fi
+
+# Interruption: kill -TERM while the picotool build runs, then the same command again
+start "term during step 4 is logged"
+eigen_args
+run --yes --stop-after 3 "${EIGEN[@]}"
+RC=0
+SB_TEST_CMAKE_SLEEP=2 bash "$DIR/selfbus-setup.sh" --yes --stop-after 4 > "$OUT" 2>&1 < /dev/null &
+pid=$!
+for _ in $(seq 1 100); do
+    if [[ -e $DIR/picotool-cmake.log.waiting ]]; then
+        break
+    fi
+    sleep 0.1
+done
+kill -TERM "$pid"
+wait "$pid" || RC=$?
+if [[ $RC == 143 ]] && grep -qF "[4] interrupted in step 4 (TERM); start the script again to continue" "$DIR/setup.log" &&
+   ! grep -qx 'done=4' "$DIR/setup-state.txt"; then
+    OUT="$DIR.resume.out"
+    run --yes --stop-after 4
+    if [[ $RC == 0 ]] && grep -qF "continuing an earlier run, done steps: 0 1 2 3" "$OUT" &&
+       grep -qx 'done=4' "$DIR/setup-state.txt"; then
+        pass
+    else
+        fail "resume rc $RC"
+    fi
+else
+    fail "rc $RC"
+fi
+
+start "int handler logs the step"
+RC=0
+(
+    # shellcheck source=../selfbus-setup.sh
+    source "$SETUP"
+    SB_LOG="$DIR/setup.log"
+    SB_STEP=6
+    on_signal INT 130
+) > "$OUT" 2>&1 || RC=$?
+if [[ $RC == 130 ]] && grep -qF "[6] interrupted in step 6 (INT)" "$DIR/setup.log"; then
+    pass
+else
+    fail "rc $RC"
 fi
 
 # Debug: OpenOCD, udev rule

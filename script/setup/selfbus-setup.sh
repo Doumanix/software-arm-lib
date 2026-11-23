@@ -1570,11 +1570,21 @@ step_7() {
     fi
 }
 
+# Ctrl+C (INT) or kill (TERM): notes the step in setup.log and ends with 128 + signal number; the next start continues
+# at the first open step as after any other stop
+on_signal() {
+    trap - INT TERM
+    say "interrupted in step $SB_STEP ($1); start the script again to continue"
+    exit "$2"
+}
+
 main() {
     local step
     parse_args "$@"
     cd -- "$SB_ROOT"
     log_line "=== selfbus-setup.sh $* (folder $SB_ROOT)"
+    trap 'on_signal INT 130' INT
+    trap 'on_signal TERM 143' TERM
     if [[ $SB_DRY_RUN == 1 ]]; then
         say "dry run: only the plan, nothing is downloaded or written except setup.log"
     fi
