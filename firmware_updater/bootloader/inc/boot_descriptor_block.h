@@ -50,7 +50,26 @@ constexpr uint16_t BL_FEATURES = BL_FEATURE_LINE_PHYS_ADDR_PROGRAMMING |
 #define BL_ID_STRING         "[SB KNX BL ]" //!< bootloader identity string for getAppVersion()
 constexpr uint8_t BL_ID_STRING_LENGTH = 13; //!< length of the bootloader identity string
 
-constexpr uint16_t BOOT_BLOCK_DESC_SIZE = FLASH_PAGE_SIZE; //!< 1 flash page, any changes must also be done in the BLU's app_main.cpp
+constexpr uint16_t BOOT_BLOCK_DESC_SIZE = FLASH_PAGE_SIZE; //!< 1 flash page, the BLU erases this page, see @ref BOOT_DESCRIPTOR_BLOCK_ADDRESS
+
+/**
+ * @def APPLICATION_FIRST_ADDRESS
+ * @brief Start address of the application firmware in flash memory.
+ */
+#ifdef DEBUG
+    constexpr uint32_t APPLICATION_FIRST_ADDRESS = 0x7000;
+#else
+    constexpr uint32_t APPLICATION_FIRST_ADDRESS = 0x3000;
+#endif
+
+static_assert((APPLICATION_FIRST_ADDRESS % FLASH_PAGE_SIZE) == 0,
+    "APPLICATION_FIRST_ADDRESS must be FLASH_PAGE_SIZE aligned");
+
+/**
+ * Start address of the boot descriptor block, placed in front of the application.
+ * Also used by the BLU's app_main.cpp to erase the descriptor of the new bootloader.
+ */
+constexpr uint32_t BOOT_DESCRIPTOR_BLOCK_ADDRESS = APPLICATION_FIRST_ADDRESS - BOOT_BLOCK_DESC_SIZE;
 
 extern char bl_id_string[BL_ID_STRING_LENGTH]; //!< default bootloader identity "string" used in @ref getAppVersion()
 
