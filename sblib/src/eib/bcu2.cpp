@@ -254,7 +254,8 @@ bool BCU2::extensionMemoryOperation(uint32_t addressStart, uint8_t* payLoad, con
             }
             else
             {
-                done = memoryExtension->write(addressStart, payLoad, count);
+                // like the user EEPROM (BcuDefault::processApciMemoryOperation): rejected after the flush gave up
+                done = !flushGivenUp() && memoryExtension->write(addressStart, payLoad, count);
             }
         }
         else

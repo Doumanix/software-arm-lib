@@ -10,6 +10,8 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
+#include "mask0701_fixture.h"
+#include "mask07xx_test_helpers.h"
 #include "test_user_eeprom.h"
 #include <iap_emu.h>
 #include <protocol.h> // grants access to private and protected members of the bcu classes
@@ -249,11 +251,11 @@ TEST_CASE("BcuDefault::loop() waits longer after every failed flush, up to 64 s"
         CHECK_FALSE(bcu.flushGivenUp());
     }
 
-    SECTION("a write by a memory telegram starts a new series")
+    SECTION("a change marked with modified(true) starts a new series")
     {
         times = flushTimes(bcu, *backend, 680000);
         REQUIRE(bcu.flushGivenUp());
-        bcu.userEeprom->modified(true); // like BcuDefault::processApciMemoryOperation after a write
+        bcu.userEeprom->modified(true); // a Memory_Write doesn't get here any more, it is rejected
         times = flushTimes(bcu, *backend, 682000);
         CHECK(times == std::vector<uint32_t> {680060, 681060});
     }
@@ -466,3 +468,189 @@ TEST_CASE("Before a stop fatalError() follows if writing the user EEPROM fails t
     CHECK(bcu.userEeprom->isModified());
 }
 #endif
+
+namespace
+{
+    /** Runs loop() every 10 ms until millis() reaches @p end */
+    void loopUntil(BcuDefault& bcu, const uint32_t end)
+    {
+        while (millis() < end)
+        {
+            bcu.loop();
+            setMillis(millis() + 10);
+        }
+    }
+
+    /** Memory_Write of one byte to @p address, without the transport layer */
+    bool memoryWrite(BcuDefault& bcu, const int address, uint8_t value)
+    {
+        return bcu.processApciMemoryWritePDU(address, &value, 1);
+    }
+}
+
+TEST_CASE("BCU1: after the flush gave up, a Memory_Write to the user EEPROM fails and changes nothing",
+          "[userEeprom][backend]")
+{
+    IAP_Init_Flash(0xff);
+    setMillis(1000);
+    {
+        BCU1 bcu;
+        bcu.begin(0x004c, 0x03f2, 0x10);
+        REQUIRE(bcu.userEeprom->backend() == nullptr); // the BCU1 keeps the RAM mirror
+        REQUIRE(memoryWrite(bcu, 0x1f0, 0x5a));
+
+        iap_fail_all = true;
+        loopUntil(bcu, 1100);
+        REQUIRE(bcu.flushFailures == 1);
+        CHECK(memoryWrite(bcu, 0x1f1, 0x5b)); // up to 7 failures the write succeeds, a later attempt may work
+        loopUntil(bcu, 600000);
+        REQUIRE(bcu.flushGivenUp());
+        CHECK(bcu.userEeprom->getUInt8(0x1f1) == 0x5b);
+
+        const int calls = iap_calls[I_ERASE] + iap_calls[I_RAM2FLASH];
+        CHECK_FALSE(memoryWrite(bcu, 0x1f2, 0x77));
+        CHECK(bcu.userEeprom->getUInt8(0x1f2) != 0x77);
+        CHECK(bcu.userEeprom->flushHeld());
+        CHECK(bcu.flushFailures == BcuDefault::FLUSH_ATTEMPTS);
+        loopUntil(bcu, 700000);
+        CHECK(iap_calls[I_ERASE] + iap_calls[I_RAM2FLASH] == calls); // no new series
+        iap_fail_all = false;
+        CHECK_FALSE(memoryWrite(bcu, 0x1f2, 0x77)); // also with a working flash, until a restart
+    }
+
+    BCU1 restarted;
+    restarted.begin(0x004c, 0x03f2, 0x10);
+    CHECK_FALSE(restarted.flushGivenUp());
+    CHECK(memoryWrite(restarted, 0x1f2, 0x77));
+    loopUntil(restarted, 701000);
+    CHECK_FALSE(restarted.userEeprom->isModified());
+}
+
+TEST_CASE("MASK0701: after the flush gave up, a Memory_Write to the user EEPROM is answered as failed",
+          "[poc][flushGivenUp]")
+{
+    using F = Mask0701Fixture;
+    const char* const name = GENERATE("mirror", "flash", "spi", "store");
+    mask07xx::BackendChoice backend(name);
+    mask07xx::FlushTimes flushes; // outlives the fixture
+    F f;
+    mask07xx::flush(f);
+    f.bcu->setUsrCallback(&flushes);
+    const uint32_t address = F::USER_EEPROM_FIRST + 0x20;
+    CHECK(mask07xx::memoryWriteResponseCount(f, address, {0xA5}) == 1);
+
+    const uint32_t start = millis();
+    if (F::spiBackend())
+    {
+        F::spiChip().ignoreWriteEnable = true;
+        CHECK(mask07xx::memoryWriteResponseCount(f, address + 1, {0x5A}) == 0); // fails in this write (failed())
+        F::spiChip().ignoreWriteEnable = false;
+    }
+    else
+    {
+        iap_fail_all = true;
+        std::vector<uint32_t> times = mask07xx::loopUntil(f, flushes, start + 1000);
+        REQUIRE(times.size() == 1);
+        const uint8_t answered = mask07xx::memoryWriteResponseCount(f, address + 1, {0x5A});
+        if (F::storeBackend())
+        {
+            CHECK(answered == 0); // the store failed (failed())
+        }
+        else
+        {
+            CHECK(answered == 1); // RAM mirror and UserEepromFlash: a temporary failure stays invisible
+        }
+    }
+    std::vector<uint32_t> times = mask07xx::loopUntil(f, flushes, start + 600000);
+    REQUIRE(f.bcu->flushGivenUp());
+
+    const uint8_t before = f.bcu->userEeprom->getUInt8(address + 2);
+    const bool modified = f.bcu->userEeprom->isModified();
+    CHECK(mask07xx::memoryWriteResponseCount(f, address + 2, {static_cast<uint8_t>(before ^ 0xFF)}) == 0);
+    CHECK(f.bcu->userEeprom->getUInt8(address + 2) == before);
+    CHECK(f.bcu->userEeprom->isModified() == modified);
+
+    // starts in the user EEPROM and ends behind it: the part in the user EEPROM is rejected as well
+    const uint32_t last = f.bcu->userEeprom->endAddr();
+    const uint8_t lastBytes[2] = {f.bcu->userEeprom->getUInt8(last - 1), f.bcu->userEeprom->getUInt8(last)};
+    CHECK(mask07xx::memoryWriteResponseCount(
+                  f, last - 1, {static_cast<uint8_t>(lastBytes[0] ^ 0xFF), static_cast<uint8_t>(lastBytes[1] ^ 0xFF),
+                                0x11, 0x22}) == 0);
+    CHECK(f.bcu->userEeprom->getUInt8(last - 1) == lastBytes[0]);
+    CHECK(f.bcu->userEeprom->getUInt8(last) == lastBytes[1]);
+    CHECK(f.bcu->userEeprom->isModified() == modified);
+    CHECK(f.bcu->userEeprom->flushHeld());
+    CHECK(f.bcu->flushFailures == BcuDefault::FLUSH_ATTEMPTS);
+    times = mask07xx::loopUntil(f, flushes, start + 700000);
+    CHECK(times.empty()); // no new series
+    CHECK(mask07xx::memoryWriteResponseCount(f, F::OBJECT_RAM, {0x42}) == 1); // the user RAM isn't persistent
+    iap_fail_all = false;
+    f.bcu->setUsrCallback(nullptr);
+
+    f.restart();
+    CHECK_FALSE(f.bcu->flushGivenUp());
+    CHECK(mask07xx::memoryWriteResponseCount(f, address + 2, {0x33}) == 1);
+    mask07xx::flush(f);
+    CHECK(F::flashByte(address + 2) == 0x33);
+}
+
+TEST_CASE("BCU2: after the flush gave up, a Memory_Write to the extension or the user EEPROM fails",
+          "[userEeprom][backend]")
+{
+    IAP_Init_Flash(0xff);
+    auto* backend = new ProbeBackend(UserEepromMASK0701::SIZE);
+    auto* extensionBackend = new ProbeBackend(256);
+    setMillis(10000);
+    {
+        MASK0701 bcu(backend);
+        bcu.begin(0x004c, 0x03f2, 0x10);
+        auto* extension = new UserMemoryExtension(EXTENSION_START, 256, extensionBackend);
+        bcu.setUserMemoryExtension(extension);
+        REQUIRE(bcu.flushUserMemory(UsrCallbackType::flash));
+
+        SECTION("only the extension failed")
+        {
+            extensionBackend->failFlush = true;
+            REQUIRE(memoryWrite(bcu, EXTENSION_START, 0x5a));
+            REQUIRE(memoryWrite(bcu, 0x4000, 0x5a));
+            std::vector<uint32_t> times = flushTimes(bcu, *extensionBackend, 10100);
+            REQUIRE(times.size() == 1);
+            CHECK(memoryWrite(bcu, EXTENSION_START + 1, 0x11)); // up to 7 failures the writes succeed
+            CHECK(memoryWrite(bcu, 0x4001, 0x11));
+            times = flushTimes(bcu, *extensionBackend, 680000);
+            REQUIRE(bcu.flushGivenUp());
+            CHECK(backend->flushes == 1); // the user EEPROM waits for the extension, it was never written
+        }
+
+        SECTION("only the user EEPROM failed")
+        {
+            backend->failFlush = true;
+            REQUIRE(memoryWrite(bcu, 0x4000, 0x5a));
+            const std::vector<uint32_t> times = flushTimes(bcu, *backend, 680000);
+            REQUIRE(times.size() == BcuDefault::FLUSH_ATTEMPTS);
+            REQUIRE(bcu.flushGivenUp());
+        }
+
+        const int flushes = backend->flushes + extensionBackend->flushes;
+        CHECK_FALSE(memoryWrite(bcu, EXTENSION_START + 2, 0x22));
+        CHECK(extension->getUInt8(EXTENSION_START + 2) != 0x22);
+        CHECK_FALSE(memoryWrite(bcu, 0x4002, 0x22));
+        CHECK(bcu.userEeprom->getUInt8(0x4002) != 0x22);
+        CHECK(bcu.userEeprom->flushHeld());
+        CHECK(bcu.flushFailures == BcuDefault::FLUSH_ATTEMPTS);
+        CHECK(flushTimes(bcu, *backend, 690000).empty()); // no new series
+        CHECK(backend->flushes + extensionBackend->flushes == flushes);
+    }
+
+    backend->failFlush = false;
+    extensionBackend->failFlush = false;
+    MASK0701 restarted(backend); // the state of the attempts is in RAM
+    restarted.begin(0x004c, 0x03f2, 0x10);
+    restarted.setUserMemoryExtension(new UserMemoryExtension(EXTENSION_START, 256, extensionBackend));
+    CHECK_FALSE(restarted.flushGivenUp());
+    CHECK(memoryWrite(restarted, EXTENSION_START + 2, 0x22));
+    CHECK(memoryWrite(restarted, 0x4002, 0x22));
+    CHECK(flushTimes(restarted, *backend, 691000).size() == 1);
+    CHECK_FALSE(restarted.userEeprom->isModified());
+    CHECK_FALSE(restarted.userMemoryExtension()->isModified());
+}

@@ -427,7 +427,9 @@ bool BcuDefault::processApciMemoryOperation(unsigned int addressStart, uint8_t* 
             }
             else
             {
-                if (!userEeprom->write(addressStart, &payLoad[0], copyCount))
+                // After the flush gave up, a write would only reach the RAM: it is rejected, changes nothing and
+                // doesn't start new attempts (flushUserMemoryFromLoop). Only a restart tries again.
+                if (flushGivenUp() || !userEeprom->write(addressStart, &payLoad[0], copyCount))
                 {
                     return (false);
                 }
@@ -449,7 +451,7 @@ bool BcuDefault::processApciMemoryOperation(unsigned int addressStart, uint8_t* 
             }
             else
             {
-                if (!userEeprom->write(addressStart, &payLoad[0], copyCount))
+                if (flushGivenUp() || !userEeprom->write(addressStart, &payLoad[0], copyCount)) // see above
                 {
                     return (false);
                 }
