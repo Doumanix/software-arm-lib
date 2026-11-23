@@ -33,6 +33,14 @@ extern const uint8_t incbin_bl_end[];
 
 const BootloaderDescriptor* blDescriptor = nullptr;
 
+// main() erases exactly the page of the boot descriptor block the new BL reads, whatever its size
+static_assert(BOOT_BLOCK_DESC_SIZE == FLASH_PAGE_SIZE,
+    "The boot descriptor block must be one flash page");
+static_assert((BOOT_DESCRIPTOR_BLOCK_ADDRESS % FLASH_PAGE_SIZE) == 0,
+    "BOOT_DESCRIPTOR_BLOCK_ADDRESS must be FLASH_PAGE_SIZE aligned");
+static_assert(BOOT_DESCRIPTOR_BLOCK_ADDRESS + BOOT_BLOCK_DESC_SIZE == APPLICATION_FIRST_ADDRESS,
+    "The boot descriptor block must be the page in front of the application");
+
 void setup()
 {
     dump(
