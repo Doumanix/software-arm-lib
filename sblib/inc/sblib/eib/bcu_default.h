@@ -281,13 +281,13 @@ protected:
     void flushUserMemoryFromLoop(bool held);
 
     /**
-     * @return true if @ref flushUserMemoryFromLoop gave up, see there. Meanwhile a Memory_Write to the user EEPROM
-     *         (@ref processApciMemoryOperation) or to an extension of the user memory (@ref BCU2) fails and
-     *         changes nothing, so it starts no new series; the way back
-     *         is a restart (or a change of the user memory by the application). A PropertyValue_Write of a
-     *         property in the user EEPROM or of load control data isn't rejected: like a change by the
-     *         application it marks the user EEPROM modified, with the RAM mirror and @ref UserEepromFlash that
-     *         starts a new series (@ref UserEeprom::modified).
+     * @return true if @ref flushUserMemoryFromLoop gave up, see there. Meanwhile no bus service changes the user
+     *         EEPROM or an extension of the user memory, so none starts a new series: a Memory_Write to them fails
+     *         (@ref processApciMemoryOperation, @ref BCU2), a PropertyValue_Write of a property in the user EEPROM
+     *         fails like one of a property that isn't writable, and a load event is answered with the load state
+     *         Error without storing anything (@ref PropertiesBCU2::propertyValueWriteTelegram,
+     *         @ref MASK0701::processApciMemoryWritePDU). The way back is a restart (or a change of the user memory
+     *         by the application, @ref UserEeprom::modified).
      */
     [[nodiscard]] bool flushGivenUp() const { return flushFailures >= FLUSH_ATTEMPTS; }
 
