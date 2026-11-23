@@ -569,6 +569,16 @@ TEST_CASE("MASK0701: after the flush gave up, a Memory_Write to the user EEPROM 
     CHECK(mask07xx::memoryWriteResponseCount(f, address + 2, {static_cast<uint8_t>(before ^ 0xFF)}) == 0);
     CHECK(f.bcu->userEeprom->getUInt8(address + 2) == before);
     CHECK(f.bcu->userEeprom->isModified() == modified);
+
+    // starts in the user EEPROM and ends behind it: the part in the user EEPROM is rejected as well
+    const uint32_t last = f.bcu->userEeprom->endAddr();
+    const uint8_t lastBytes[2] = {f.bcu->userEeprom->getUInt8(last - 1), f.bcu->userEeprom->getUInt8(last)};
+    CHECK(mask07xx::memoryWriteResponseCount(
+                  f, last - 1, {static_cast<uint8_t>(lastBytes[0] ^ 0xFF), static_cast<uint8_t>(lastBytes[1] ^ 0xFF),
+                                0x11, 0x22}) == 0);
+    CHECK(f.bcu->userEeprom->getUInt8(last - 1) == lastBytes[0]);
+    CHECK(f.bcu->userEeprom->getUInt8(last) == lastBytes[1]);
+    CHECK(f.bcu->userEeprom->isModified() == modified);
     CHECK(f.bcu->userEeprom->flushHeld());
     CHECK(f.bcu->flushFailures == BcuDefault::FLUSH_ATTEMPTS);
     times = mask07xx::loopUntil(f, flushes, start + 700000);
