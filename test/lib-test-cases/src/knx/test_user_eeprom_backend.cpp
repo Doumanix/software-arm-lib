@@ -583,3 +583,64 @@ TEST_CASE("MASK0701: after the flush gave up, a Memory_Write to the user EEPROM 
     mask07xx::flush(f);
     CHECK(F::flashByte(address + 2) == 0x33);
 }
+
+TEST_CASE("BCU2: after the flush gave up, a Memory_Write to the extension or the user EEPROM fails",
+          "[userEeprom][backend]")
+{
+    IAP_Init_Flash(0xff);
+    auto* backend = new ProbeBackend(UserEepromMASK0701::SIZE);
+    auto* extensionBackend = new ProbeBackend(256);
+    setMillis(10000);
+    {
+        MASK0701 bcu(backend);
+        bcu.begin(0x004c, 0x03f2, 0x10);
+        auto* extension = new UserMemoryExtension(EXTENSION_START, 256, extensionBackend);
+        bcu.setUserMemoryExtension(extension);
+        REQUIRE(bcu.flushUserMemory(UsrCallbackType::flash));
+
+        SECTION("only the extension failed")
+        {
+            extensionBackend->failFlush = true;
+            REQUIRE(memoryWrite(bcu, EXTENSION_START, 0x5a));
+            REQUIRE(memoryWrite(bcu, 0x4000, 0x5a));
+            std::vector<uint32_t> times = flushTimes(bcu, *extensionBackend, 10100);
+            REQUIRE(times.size() == 1);
+            CHECK(memoryWrite(bcu, EXTENSION_START + 1, 0x11)); // up to 7 failures the writes succeed
+            CHECK(memoryWrite(bcu, 0x4001, 0x11));
+            times = flushTimes(bcu, *extensionBackend, 680000);
+            REQUIRE(bcu.flushGivenUp());
+            CHECK(backend->flushes == 1); // the user EEPROM waits for the extension, it was never written
+        }
+
+        SECTION("only the user EEPROM failed")
+        {
+            backend->failFlush = true;
+            REQUIRE(memoryWrite(bcu, 0x4000, 0x5a));
+            const std::vector<uint32_t> times = flushTimes(bcu, *backend, 680000);
+            REQUIRE(times.size() == BcuDefault::FLUSH_ATTEMPTS);
+            REQUIRE(bcu.flushGivenUp());
+        }
+
+        const int flushes = backend->flushes + extensionBackend->flushes;
+        CHECK_FALSE(memoryWrite(bcu, EXTENSION_START + 2, 0x22));
+        CHECK(extension->getUInt8(EXTENSION_START + 2) != 0x22);
+        CHECK_FALSE(memoryWrite(bcu, 0x4002, 0x22));
+        CHECK(bcu.userEeprom->getUInt8(0x4002) != 0x22);
+        CHECK(bcu.userEeprom->flushHeld());
+        CHECK(bcu.flushFailures == BcuDefault::FLUSH_ATTEMPTS);
+        CHECK(flushTimes(bcu, *backend, 690000).empty()); // no new series
+        CHECK(backend->flushes + extensionBackend->flushes == flushes);
+    }
+
+    backend->failFlush = false;
+    extensionBackend->failFlush = false;
+    MASK0701 restarted(backend); // the state of the attempts is in RAM
+    restarted.begin(0x004c, 0x03f2, 0x10);
+    restarted.setUserMemoryExtension(new UserMemoryExtension(EXTENSION_START, 256, extensionBackend));
+    CHECK_FALSE(restarted.flushGivenUp());
+    CHECK(memoryWrite(restarted, EXTENSION_START + 2, 0x22));
+    CHECK(memoryWrite(restarted, 0x4002, 0x22));
+    CHECK(flushTimes(restarted, *backend, 691000).size() == 1);
+    CHECK_FALSE(restarted.userEeprom->isModified());
+    CHECK_FALSE(restarted.userMemoryExtension()->isModified());
+}

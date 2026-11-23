@@ -255,7 +255,8 @@ protected:
 
     /**
      * Reads or writes a memory telegram if there is an extension (@ref setUserMemoryExtension): in pieces, the part in
-     * the extension directly, the parts in front of and behind it through @ref BcuDefault.
+     * the extension directly, the parts in front of and behind it through @ref BcuDefault. After the flush gave up
+     * (@ref flushGivenUp), a write to the extension fails like one to the user EEPROM.
      *
      * @return true if all pieces were done, false at the first one that failed (the pieces before are done)
      */
