@@ -558,6 +558,11 @@ bool PropertiesBCU2::propertyValueWriteTelegram(const int objectIdx, const Prope
     }
     else
     {
+        if (bcu->flushGivenUp() && (def->valueMemory(bcu) == bcu->userEeprom))
+        {
+            return false; // the flush gave up, the user EEPROM stays unchanged until a restart
+        }
+
         // all properties of the property tables have exactly one element
         const int numElements = 1;
         if (start == 0)

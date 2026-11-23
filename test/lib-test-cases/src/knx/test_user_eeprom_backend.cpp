@@ -17,10 +17,12 @@
 #include <protocol.h> // grants access to private and protected members of the bcu classes
 #include <sblib/eib/bcu1.h>
 #include <sblib/eib/mask0701.h>
+#include <sblib/eib/systemb.h>
 #include <sblib/eib/userEepromSYSTEMB.h>
 #include <sblib/eib/userEepromBackend.h>
 #include <sblib/eib/userMemoryExtension.h>
 #include <sblib/timer.h>
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -653,4 +655,159 @@ TEST_CASE("BCU2: after the flush gave up, a Memory_Write to the extension or the
     CHECK(flushTimes(restarted, *backend, 691000).size() == 1);
     CHECK_FALSE(restarted.userEeprom->isModified());
     CHECK_FALSE(restarted.userMemoryExtension()->isModified());
+}
+
+namespace
+{
+    /** Gives up the flush of the user EEPROM of @p f like the Memory_Write test above, starts at millis() */
+    void giveUpFlush(Mask0701Fixture& f, mask07xx::FlushTimes& flushes)
+    {
+        const uint32_t start = millis();
+        if (Mask0701Fixture::spiBackend())
+        {
+            Mask0701Fixture::spiChip().ignoreWriteEnable = true;
+            f.bcu->userEeprom->setUInt8(Mask0701Fixture::USER_EEPROM_FIRST + 0x30, 0x5A); // fails (failed())
+            Mask0701Fixture::spiChip().ignoreWriteEnable = false;
+        }
+        else
+        {
+            iap_fail_all = true;
+            f.bcu->userEeprom->setUInt8(Mask0701Fixture::USER_EEPROM_FIRST + 0x30, 0x5A);
+        }
+        mask07xx::loopUntil(f, flushes, start + 600000);
+        REQUIRE(f.bcu->flushGivenUp());
+    }
+
+    /** A_PropertyValue_Write like Mask0701Fixture::propertyWrite(), for any BCU2 (one element at start index 1) */
+    Mask0701Fixture::ReadResult propertyWrite(BCU2& bcu, const uint8_t objectIdx, const uint8_t propertyId,
+                                              const std::vector<uint8_t>& data)
+    {
+        uint8_t telegram[32] = {};
+        uint8_t sendBuffer[32] = {};
+        initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD);
+        initLpdu(sendBuffer, PRIORITY_LOW, false, FRAME_STANDARD);
+        telegram[8] = objectIdx;
+        telegram[9] = propertyId;
+        telegram[10] = 1 << 4;
+        telegram[11] = 1;
+        REQUIRE(data.size() <= sizeof(telegram) - 13);
+        std::copy(data.begin(), data.end(), &telegram[12]);
+        std::memcpy(const_cast<uint8_t*>(bcu.bus->telegram), telegram, sizeof(telegram));
+        bcu.bus->telegramLen = static_cast<uint8_t>(13 + data.size());
+        REQUIRE(bcu.processApci(APCI_PROPERTY_VALUE_WRITE_PDU, telegram, bcu.bus->telegramLen, sendBuffer));
+        bcu.bus->telegramLen = 0;
+        const uint8_t dataLength = (sendBuffer[5] & 0x0f) - 5;
+        return {static_cast<uint8_t>(sendBuffer[10] >> 4),
+                std::vector<uint8_t>(&sendBuffer[12], &sendBuffer[12 + dataLength])};
+    }
+
+    /** The stored bytes of the property @p propertyId in the user EEPROM */
+    std::vector<uint8_t> eepromValue(BCU2& bcu, const int objectIdx, const PropertyID propertyId)
+    {
+        const PropertyDef* def = bcu.properties->propertyDef(objectIdx, propertyId);
+        REQUIRE(def != nullptr);
+        REQUIRE(def->valueMemory(&bcu) == bcu.userEeprom);
+        std::vector<uint8_t> value(def->size());
+        REQUIRE(def->readValue(&bcu, 0, value.data(), static_cast<uint32_t>(value.size())));
+        return value;
+    }
+}
+
+TEST_CASE("MASK0701: after the flush gave up, a PropertyValue_Write to the user EEPROM is answered as not writable",
+          "[poc][flushGivenUp]")
+{
+    using F = Mask0701Fixture;
+    const char* const name = GENERATE("mirror", "flash", "spi", "store");
+    mask07xx::BackendChoice backend(name);
+    mask07xx::FlushTimes flushes; // outlives the fixture
+    F f;
+    mask07xx::flush(f);
+    f.bcu->setUsrCallback(&flushes);
+    CHECK(f.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x12, 0x34}).count == 1);
+    CHECK(eepromValue(*f.bcu, OT_DEVICE, PID_SERVICE_CONTROL) == std::vector<uint8_t>{0x34, 0x12});
+
+    if (!F::spiBackend() && !F::storeBackend())
+    {
+        iap_fail_all = true;
+        const uint32_t start = millis();
+        REQUIRE(mask07xx::loopUntil(f, flushes, start + 1000).size() == 1);
+        REQUIRE(f.bcu->flushFailures == 1);
+        // RAM mirror and UserEepromFlash: a temporary failure stays invisible
+        CHECK(f.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x23, 0x45}).count == 1);
+        CHECK(eepromValue(*f.bcu, OT_DEVICE, PID_SERVICE_CONTROL) == std::vector<uint8_t>{0x45, 0x23});
+    }
+    giveUpFlush(f, flushes);
+
+    const std::vector<uint8_t> before = eepromValue(*f.bcu, OT_DEVICE, PID_SERVICE_CONTROL);
+    const bool modified = f.bcu->userEeprom->isModified();
+    CHECK(f.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x56, 0x78}).count == 0);
+    CHECK(eepromValue(*f.bcu, OT_DEVICE, PID_SERVICE_CONTROL) == before);
+    CHECK(f.bcu->userEeprom->isModified() == modified);
+    CHECK(f.bcu->userEeprom->flushHeld());
+    CHECK(f.bcu->flushFailures == BcuDefault::FLUSH_ATTEMPTS);
+    CHECK(mask07xx::loopUntil(f, flushes, millis() + 100000).empty()); // no new series
+
+    // a property in the user RAM stays writable
+    const std::vector<uint8_t> custom = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
+    const F::ReadResult ram = f.propertyWrite(OT_APPLICATION, PID_ABB_CUSTOM, custom);
+    CHECK(ram.count == 1);
+    CHECK(ram.data == custom);
+    CHECK(f.propertyRead(OT_APPLICATION, PID_ABB_CUSTOM).data == custom);
+    CHECK(f.bcu->userEeprom->isModified() == modified);
+    iap_fail_all = false;
+    f.bcu->setUsrCallback(nullptr);
+
+    f.restart();
+    CHECK_FALSE(f.bcu->flushGivenUp());
+    CHECK(f.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x56, 0x78}).count == 1);
+    mask07xx::flush(f);
+    f.restart();
+    CHECK(eepromValue(*f.bcu, OT_DEVICE, PID_SERVICE_CONTROL) == std::vector<uint8_t>{0x78, 0x56});
+}
+
+TEST_CASE("SYSTEM B: after the flush gave up, a PropertyValue_Write to the user EEPROM is answered as not writable",
+          "[userEeprom][backend]")
+{
+    IAP_Init_Flash(0xff);
+    setMillis(1000);
+    {
+        SYSTEMB bcu;
+        bcu.begin(0x004c, 0x03f2, 0x10);
+        REQUIRE(bcu.userEeprom->backend() == nullptr); // System B keeps the RAM mirror
+        CHECK(propertyWrite(bcu, OT_DEVICE, PID_SERVICE_CONTROL, {0x12, 0x34}).count == 1);
+
+        iap_fail_all = true;
+        loopUntil(bcu, 1100);
+        REQUIRE(bcu.flushFailures == 1);
+        CHECK(propertyWrite(bcu, OT_DEVICE, PID_SERVICE_CONTROL, {0x23, 0x45}).count == 1); // a temporary failure
+        loopUntil(bcu, 600000);
+        REQUIRE(bcu.flushGivenUp());
+        CHECK(eepromValue(bcu, OT_DEVICE, PID_SERVICE_CONTROL) == std::vector<uint8_t>{0x45, 0x23});
+
+        const int calls = iap_calls[I_ERASE] + iap_calls[I_RAM2FLASH];
+        CHECK(propertyWrite(bcu, OT_DEVICE, PID_SERVICE_CONTROL, {0x56, 0x78}).count == 0);
+        // a converted property of the device object takes another way to the user EEPROM
+        const std::vector<uint8_t> retry = eepromValue(bcu, OT_DEVICE, PID_MAX_RETRY_COUNT);
+        CHECK(propertyWrite(bcu, OT_DEVICE, PID_MAX_RETRY_COUNT, {static_cast<uint8_t>(retry[0] ^ 0x11)}).count == 0);
+        CHECK(eepromValue(bcu, OT_DEVICE, PID_MAX_RETRY_COUNT) == retry);
+        CHECK(eepromValue(bcu, OT_DEVICE, PID_SERVICE_CONTROL) == std::vector<uint8_t>{0x45, 0x23});
+        CHECK(bcu.userEeprom->flushHeld());
+        CHECK(bcu.flushFailures == BcuDefault::FLUSH_ATTEMPTS);
+        loopUntil(bcu, 700000);
+        CHECK(iap_calls[I_ERASE] + iap_calls[I_RAM2FLASH] == calls); // no new series
+
+        // the device control is a shadow byte in the RAM
+        const uint8_t control = bcu.userRam->deviceControl() ^ DEVCTRL_OWN_ADDRESS_IN_USE;
+        CHECK(propertyWrite(bcu, OT_DEVICE, PID_DEVICE_CONTROL, {control}).count == 1);
+        CHECK(bcu.userRam->deviceControl() == control);
+        CHECK(bcu.userEeprom->flushHeld());
+        iap_fail_all = false;
+    }
+
+    SYSTEMB restarted;
+    restarted.begin(0x004c, 0x03f2, 0x10);
+    CHECK_FALSE(restarted.flushGivenUp());
+    CHECK(propertyWrite(restarted, OT_DEVICE, PID_SERVICE_CONTROL, {0x56, 0x78}).count == 1);
+    loopUntil(restarted, 701000);
+    CHECK_FALSE(restarted.userEeprom->isModified());
 }

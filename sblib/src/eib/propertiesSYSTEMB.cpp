@@ -1048,6 +1048,11 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
     }
     else
     {
+        if (bcu->flushGivenUp() && (memory == bcu->userEeprom))
+        {
+            return false; // the flush gave up, the user EEPROM stays unchanged until a restart
+        }
+
         const int numElements = propertyElements(objectIdx, propertyId);
         if (start == 0)
         {
