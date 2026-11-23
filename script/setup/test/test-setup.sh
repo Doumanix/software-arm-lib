@@ -122,6 +122,7 @@ os_release() {
     local file="$WORK/os-release $1"
     case $1 in
         ubuntu) printf 'PRETTY_NAME="Ubuntu 24.04.1 LTS"\nNAME="Ubuntu"\nVERSION_ID="24.04"\nID=ubuntu\n' > "$file" ;;
+        ubuntu26) printf 'PRETTY_NAME="Ubuntu 26.04.1 LTS"\nNAME="Ubuntu"\nVERSION_ID="26.04"\nID=ubuntu\n' > "$file" ;;
         debian) printf 'PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\nVERSION_ID="12"\nID=debian\r\n' > "$file" ;;
         fedora) printf 'NAME="Fedora Linux"\nVERSION_ID=40\nID=fedora\nPRETTY_NAME="Fedora Linux 40"\n' > "$file" ;;
         missing) rm -f -- "$file" ;;
@@ -287,6 +288,10 @@ expect 2 "--stop-after needs a step"
 start "ubuntu 24.04 supported"
 run --yes --dry-run
 expect 0 "Ubuntu 24.04.1 LTS: supported"
+
+start "ubuntu 26.04 supported"
+SB_SETUP_OS_RELEASE=$(os_release ubuntu26) run --yes --dry-run
+expect 0 "Ubuntu 26.04.1 LTS: supported"
 
 start "debian 12 supported (CRLF)"
 SB_SETUP_OS_RELEASE=$(os_release debian) run --yes --dry-run

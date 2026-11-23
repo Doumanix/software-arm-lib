@@ -34,7 +34,7 @@ checkout or below `build-lpc/`; Git ignores only `build-lpc/`.
 
 ## Setup script (Linux)
 [script/setup/selfbus-setup.sh](script/setup/selfbus-setup.sh) sets up a complete LPC11xx build environment on
-Linux x86_64 (tested on Ubuntu 24.04 and Debian 12). Copy the file into an empty folder and run it there:
+Linux x86_64 (tested on Ubuntu 24.04, Ubuntu 26.04 and Debian 12). Copy the file into an empty folder and run it there:
 ```
 bash selfbus-setup.sh                 # guided, Enter takes the recommended answer
 bash selfbus-setup.sh --yes           # no questions, default profile forks

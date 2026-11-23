@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Guided setup of the Selfbus build environment for the LPC11xx and the RP2350 on Linux (x86_64, Ubuntu 24.04 and
-# Debian 12).
+# Guided setup of the Selfbus build environment for the LPC11xx and the RP2350 on Linux (x86_64, Ubuntu 24.04, Ubuntu
+# 26.04 and Debian 12).
 #
 # Put this file into an empty folder and start it there: bash selfbus-setup.sh [options]
 # Everything is written below that folder (only the optional "sudo apt-get install" asks first):
@@ -67,7 +67,7 @@ declare -A SB_PROFILE_TEXT=(
 SB_SOURCE_DATE_EPOCH=1735689600
 SB_MIN_CMAKE="3.28"
 SB_MIN_FREE_KB=$((10 * 1024 * 1024))
-SB_SUPPORTED_DISTROS=("ubuntu 24.04" "debian 12")
+SB_SUPPORTED_DISTROS=("ubuntu 24.04" "ubuntu 26.04" "debian 12")
 SB_PACKAGES=(git curl ca-certificates xz-utils unzip tar coreutils)
 # Without these picotool is built without USB
 SB_PACKAGES_USB=(libusb-1.0-0-dev pkg-config)
@@ -597,7 +597,7 @@ step_0() {
     if distro_supported; then
         say "$SB_OS_NAME: supported"
     else
-        warn "$SB_OS_NAME is not tested, only Ubuntu 24.04 and Debian 12 are"
+        warn "$SB_OS_NAME is not tested, only Ubuntu 24.04, Ubuntu 26.04 and Debian 12 are"
         if [[ ${SB_OPT[force_distro]} == 1 ]]; then
             say "continuing because of --force-distro"
         elif confirm "Continue on a distribution that is not tested?" n; then
