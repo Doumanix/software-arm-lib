@@ -281,13 +281,16 @@ protected:
     void flushUserMemoryFromLoop(bool held);
 
     /**
-     * @return true if @ref flushUserMemoryFromLoop gave up, see there. Meanwhile no bus service changes the user
-     *         EEPROM or an extension of the user memory, so none starts a new series: a Memory_Write to them fails
-     *         (@ref processApciMemoryOperation, @ref BCU2), a PropertyValue_Write of a property in the user EEPROM
-     *         fails like one of a property that isn't writable, and a load event is answered with the load state
-     *         Error without storing anything (@ref PropertiesBCU2::propertyValueWriteTelegram,
-     *         @ref MASK0701::processApciMemoryWritePDU). The way back is a restart (or a change of the user memory
-     *         by the application, @ref UserEeprom::modified).
+     * @return true if @ref flushUserMemoryFromLoop gave up, see there. Meanwhile the configuration services change
+     *         neither the user EEPROM nor an extension of the user memory, so they start no new series: a
+     *         Memory_Write to them fails (@ref processApciMemoryOperation, @ref BCU2), a PropertyValue_Write of a
+     *         property in the user EEPROM fails like one of a property that isn't writable, and a load event is
+     *         answered with the load state Error without storing anything
+     *         (@ref PropertiesBCU2::propertyValueWriteTelegram, @ref MASK0701::processApciMemoryWritePDU).
+     *         The way back is a restart or a change of the user memory by the application (@ref UserEeprom::modified).
+     *         A new individual address changes the user EEPROM like the application and starts a new series as
+     *         well: A_IndividualAddress_Write (@ref setOwnAddress) and A_IndividualAddress_SerialNumber_Write
+     *         (@ref BCU2, which also calls @ref flushUserMemory at once).
      */
     [[nodiscard]] bool flushGivenUp() const { return flushFailures >= FLUSH_ATTEMPTS; }
 
