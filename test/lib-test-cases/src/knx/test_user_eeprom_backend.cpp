@@ -24,6 +24,7 @@
 #include <sblib/timer.h>
 #include <algorithm>
 #include <cstring>
+#include <memory>
 #include <vector>
 
 namespace
@@ -965,14 +966,14 @@ TEST_CASE("BCU2 and SYSTEM B: after the flush gave up, a load event is answered 
     IAP_Init_Flash(0xff);
     setMillis(1000);
     const bool systemB = GENERATE(false, true);
-    auto make = [systemB]() -> BCU2* {
+    auto make = [systemB]() -> std::unique_ptr<BCU2> {
         if (systemB)
         {
-            return new SYSTEMB();
+            return std::make_unique<SYSTEMB>();
         }
-        return new BCU2();
+        return std::make_unique<BCU2>();
     };
-    BCU2* bcu = make();
+    std::unique_ptr<BCU2> bcu = make();
     bcu->begin(0x004c, 0x03f2, 0x10);
     REQUIRE(bcu->userEeprom->backend() == nullptr); // both keep the RAM mirror
     const auto table = static_cast<uint16_t>(bcu->userEeprom->startAddr() + 0x40);
@@ -994,12 +995,11 @@ TEST_CASE("BCU2 and SYSTEM B: after the flush gave up, a load event is answered 
     loopUntil(*bcu, 700000);
     CHECK(iap_calls[I_ERASE] + iap_calls[I_RAM2FLASH] == calls); // no new series
     iap_fail_all = false;
-    delete bcu;
+    bcu.reset(); // the state of the attempts is in RAM
 
-    BCU2* restarted = make();
+    const std::unique_ptr<BCU2> restarted = make();
     restarted->begin(0x004c, 0x03f2, 0x10);
     CHECK_FALSE(restarted->flushGivenUp());
     CHECK(restarted->userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED);
     download(*restarted, OT_ADDR_TABLE, table);
-    delete restarted;
 }
