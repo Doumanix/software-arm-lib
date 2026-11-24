@@ -96,6 +96,9 @@ public:
      */
     bool storeLoadState(uint8_t objectIdx, uint8_t state);
 
+    // for the property services (PropertiesBCU2): after giving up they change no persistent memory
+    using BcuDefault::flushGivenUp;
+
     /**
      * A further range of configuration memory beside the user EEPROM, e.g. instead of a @ref MemMapper range when the
      * user EEPROM is in an external EEPROM. Memory telegrams and @ref readUserMemory / @ref writeUserMemory reach it,
