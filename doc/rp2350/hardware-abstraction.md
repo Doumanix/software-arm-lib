@@ -33,7 +33,7 @@ Compiled unchanged for both platforms:
 | Time (`millis()`, `delay()`, `delayMicroseconds()`) | `src/timer.cpp` (SysTick) | `src/rp2350/time.cpp` (64 bit counter of TIMER0, no interrupt) |
 | Flash programming (`internal/iap.h`) | `src/iap.cpp` (IAP ROM calls) | `src/rp2350/iap.cpp` (Pico SDK flash functions, storage boundary checks) |
 | Platform services (`platform.h`: `NVIC_SystemReset()`, `SystemCoreClock`, `hwRandom()`) | `src/lpc11xx/platform.cpp` | `src/rp2350/platform.cpp` (watchdog reboot, `get_rand_32()`) |
-| Startup and linker script | application (for example `cr_startup_lpc11xx.cpp` and a generated `.ld`) | Pico SDK runtime plus `linker/rp2350_storage.ld` |
+| Startup and linker script | own start-up code and linker script parts in `lpc11xx/` (see `lpc11xx/README.md`), used by the application | Pico SDK runtime plus `linker/rp2350_storage.ld` |
 
 On the RP2350 the pin modes of the LPC11xx (`PULL_UP`, `PULL_DOWN`, `REPEATER_MODE`,
 `OUTPUT_MATCH`, ...) are mapped to the RP2350 pad configuration. `HYSTERESIS` is ignored and
