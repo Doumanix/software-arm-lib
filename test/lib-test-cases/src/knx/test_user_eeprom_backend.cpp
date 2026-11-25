@@ -1003,3 +1003,36 @@ TEST_CASE("BCU2 and SYSTEM B: after the flush gave up, a load event is answered 
     CHECK(restarted->userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED);
     download(*restarted, OT_ADDR_TABLE, table);
 }
+
+TEST_CASE("BCU2 and SYSTEM B read the load states from the RAM mirror, also after a load event and a reset",
+          "[userEeprom][loadStateCopy]")
+{
+    IAP_Init_Flash(0xff);
+    const bool systemB = GENERATE(false, true);
+    std::unique_ptr<BCU2> bcu;
+    if (systemB)
+    {
+        bcu = std::make_unique<SYSTEMB>();
+    }
+    else
+    {
+        bcu = std::make_unique<BCU2>();
+    }
+    bcu->begin(0x004c, 0x03f2, 0x10);
+    REQUIRE(bcu->userEeprom->backend() == nullptr);
+    const auto table = static_cast<uint16_t>(bcu->userEeprom->startAddr() + 0x40);
+    const uint32_t loadState = bcu->userEeprom->startAddr() + bcu->userEeprom->fieldOffset(0x370) + OT_ADDR_TABLE;
+
+    download(*bcu, OT_ADDR_TABLE, table);
+    CHECK(bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED);
+    CHECK(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_UNLOAD)) == LS_UNLOADED);
+    CHECK(bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_UNLOADED);
+    CHECK((*bcu->userEeprom)[loadState] == LS_UNLOADED);
+    if (systemB)
+    {
+        download(*bcu, OT_ADDR_TABLE, table);
+        static_cast<SYSTEMB*>(bcu.get())->resetToDefaultState(); // the master reset
+        CHECK(bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_UNLOADED);
+        CHECK((*bcu->userEeprom)[loadState] == LS_UNLOADED);
+    }
+}
