@@ -4,8 +4,9 @@
 # CMake uses this file and lpc11xx_app.ld.in, which sets MEMORY, the memory symbols and __StackSize and includes
 # the sections from lpc11xx_app_sections.ld. MCUXpresso projects that are switched to the own start-up code
 # (e.g. the apps misc/MultiSensorAktor, sensors/binary-inputs/in16-bim112 and the examples) link this directory as
-# src/lpc11xx and include the same lpc11xx_app_sections.ld from their linkscripts/<project>_mcux_<layout>.ld; the
-# other MCUXpresso projects still compile their own src/ with cr_startup_lpc11xx.cpp.
+# src/lpc11xx and include the same lpc11xx_app_sections.ld from their linkscripts/<project>_mcux_<layout>.ld. No
+# cr_startup_lpc11xx.cpp is left in the repositories; only the LPC11U14 USB interface (misc/USB-Interface-bcu1 in
+# theportapps) still compiles NXP start-up files, and it is not part of this directory.
 #
 # Usage in the CMakeLists.txt of an app, after add_executable(<target> ...) without cr_startup_lpc11xx.cpp
 # and cr_cpp_config.cpp:
