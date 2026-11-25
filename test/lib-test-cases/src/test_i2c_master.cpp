@@ -24,13 +24,13 @@
 #include "i2c_bus_model.h"
 #include "system_time_simulator.h"
 #include "test_i2c_scenarios.h"
+#include "wait_hook.h"
 #include "../../common/i2c_master_cases.h"
 #include <catch.hpp>
 #include <atomic>
-#include <chrono>
 #include <functional>
+#include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace
@@ -42,12 +42,6 @@ namespace
     constexpr uint32_t ConI2en = 1u << 6;
     constexpr uint32_t PinScl = 1u << 4;
     constexpr uint32_t PinSda = 1u << 5;
-
-    // One simulated millisecond per real millisecond
-    constexpr uint32_t TimeTickNs = 1000000;
-
-    // Real time after which a held simulated time runs again (see TestTime)
-    constexpr auto TimeHoldLimit = std::chrono::seconds(2);
 
     // Bus recovery hook: SCL pulses so far, SDA released after this pulse (0: never), SCL driven low in every pulse
     std::atomic<uint32_t> recoveryPulses{0};
@@ -87,18 +81,13 @@ namespace
     };
 
     /**
-     * @brief Simulated time: one millisecond per real millisecond until holdWhen() is true, then the time stands
-     *        still. A held time ends no time limit, so the model may answer at any speed. After TimeHoldLimit real
-     *        time the time runs again: a model that never answers ends in a Timeout instead of a hang.
+     * @brief Simulated time: one millisecond per wait of the driver in which the model did not act. The time stands
+     *        still while the model answers, so only a state that does not change (stall, busy bus) ends a time limit.
      */
     class TestTime
     {
     public:
-        explicit TestTime(std::function<bool()> holdWhen) :
-            hold(std::move(holdWhen)),
-            running(false)
-        {}
-
+        TestTime() = default;
         ~TestTime() { stop(); }
 
         TestTime(const TestTime&) = delete;
@@ -106,42 +95,21 @@ namespace
 
         void start()
         {
-            running.store(true);
-            worker = std::thread([this]() { run(); });
+            hook = std::make_unique<WaitHook>(
+                    [](const bool modelActed)
+                    {
+                        if (!modelActed)
+                        {
+                            setMillis(millis() + 1);
+                        }
+                        return false;
+                    });
         }
 
-        void stop()
-        {
-            running.store(false);
-            if (worker.joinable())
-            {
-                worker.join();
-            }
-        }
+        void stop() { hook.reset(); }
 
     private:
-        void run()
-        {
-            bool held = false;
-            auto heldSince = std::chrono::steady_clock::now();
-            while (running.load())
-            {
-                std::this_thread::sleep_for(std::chrono::nanoseconds(TimeTickNs));
-                if (!held && hold && hold())
-                {
-                    held = true;
-                    heldSince = std::chrono::steady_clock::now();
-                }
-                if (!held || ((std::chrono::steady_clock::now() - heldSince) > TimeHoldLimit))
-                {
-                    setMillis(millis() + 1);
-                }
-            }
-        }
-
-        std::function<bool()> hold;
-        std::atomic<bool> running;
-        std::thread worker;
+        std::unique_ptr<WaitHook> hook;
     };
 
     /**
@@ -165,17 +133,11 @@ namespace
     }
 
     template<typename Call>
-    MasterRun runMaster(const std::vector<I2cModelStep>& steps, Call call, const bool advanceTime = false,
-                        const std::function<bool(I2cBusModel&)>& holdTimeWhen = nullptr)
+    MasterRun runMaster(const std::vector<I2cModelStep>& steps, Call call, const bool advanceTime = false)
     {
         initMaster();
         I2cBusModel model(steps);
-        std::function<bool()> hold = nullptr;
-        if (holdTimeWhen)
-        {
-            hold = [&]() { return holdTimeWhen(model); };
-        }
-        TestTime time(hold);
+        TestTime time;
         model.start();
         if (advanceTime)
         {
@@ -187,11 +149,6 @@ namespace
         model.stop();
         REQUIRE(idle);
         return {result, model.busActions(), model.records(), model.stepsUsed(), model.overrun()};
-    }
-
-    bool recoveryStarted(I2cBusModel&)
-    {
-        return recoveryPulses.load() > 0;
     }
 
     void requireNoStoInConclr(const std::vector<I2cModelRecord>& records)
@@ -359,7 +316,7 @@ TEST_CASE("I2C master time limit", "[i2c][i2c_master]")
                 {
                     start = millis();
                     const I2cMasterResult result = i2cMaster.write(i2c_scenario::SlaveAddress, data, 1, TimeoutMs);
-                    duration = elapsed(start);
+                    duration = millis() - start;
                     return result;
                 },
                 true);
@@ -399,27 +356,10 @@ TEST_CASE("I2C master time limit", "[i2c][i2c_master]")
 TEST_CASE("I2C master forced access to a busy bus", "[i2c][i2c_master]")
 {
     // 15.10.6.3, Fig 59: no START within half the time limit, STO with STA still set, then the START follows.
-    // The simulated time stops once the driver has forced the access, so the model may answer at any speed.
+    // The simulated time runs only while the bus is busy, after the forced access the model answers each wait.
     const std::vector<I2cModelStep> steps{{I2cModelBusBusy, 0}, {0x08, 0}, {0x18, 0}, {0x28, 0}};
     const uint8_t data[1]{i2c_scenario::TxBytes[0]};
-    const auto forcedAccessSeen = [](I2cBusModel& model)
-    {
-        // The driver's STO without the model marker, or the model's record of it
-        if (LPC_I2C->CONSET == ConSto)
-        {
-            return true;
-        }
-        for (const auto& record: model.records())
-        {
-            if (record.forced)
-            {
-                return true;
-            }
-        }
-        return false;
-    };
-    const auto run = runMaster(
-            steps, [&]() { return i2cMaster.write(i2c_scenario::SlaveAddress, data, 1, 20); }, true, forcedAccessSeen);
+    const auto run = runMaster(steps, [&]() { return i2cMaster.write(i2c_scenario::SlaveAddress, data, 1, 20); }, true);
 
     REQUIRE(run.result == I2cMasterResult::Ok);
     REQUIRE(run.bus == std::vector<std::string>{"S", "FORCE", "08:ADDR 46", "18:TX 01", "28:P"});
@@ -489,7 +429,7 @@ TEST_CASE("I2C master bus recovery", "[i2c][i2c_master]")
     {
         initMaster();
         LPC_GPIO0->DATA = 0;
-        SystemTimeSimulator time(TimeTickNs, 1);
+        SystemTimeSimulator time(1);
         time.start();
         const I2cMasterResult result = i2cMaster.recoverBus(5);
         time.stop();
@@ -594,7 +534,7 @@ TEST_CASE("I2C master error handling for sensor drivers", "[i2c][i2c_master]")
                     LPC_GPIO0->DATA = PinScl;
                     return i2cMaster.writeWithRetry(i2c_scenario::SlaveAddress, data, 1, TimeoutMs);
                 },
-                true, recoveryStarted);
+                true);
 
         REQUIRE(run.result == I2cMasterResult::Ok);
         REQUIRE(recoveryPulses.load() == 1);
@@ -721,7 +661,7 @@ TEST_CASE("I2C master error handling for sensor drivers", "[i2c][i2c_master]")
                     LPC_GPIO0->DATA = PinScl;
                     return i2cMaster.writeReadWithRetry(i2c_scenario::SlaveAddress, command, 1, rx, 2, TimeoutMs);
                 },
-                true, recoveryStarted);
+                true);
 
         REQUIRE(run.result == I2cMasterResult::Ok);
         REQUIRE(recoveryPulses.load() == 2);
@@ -770,14 +710,13 @@ namespace
     };
 
     /**
-     * @brief Simulated time of a shared case: one millisecond per real millisecond whenever tickWhen() is true.
+     * @brief Simulated time of a shared case: one millisecond per wait of the driver whenever tickWhen() is true.
      */
     class CaseTime
     {
     public:
         explicit CaseTime(std::function<bool()> tickWhen) :
-            tick(std::move(tickWhen)),
-            running(false)
+            tick(std::move(tickWhen))
         {}
 
         ~CaseTime() { stop(); }
@@ -787,35 +726,22 @@ namespace
 
         void start()
         {
-            running.store(true);
-            worker = std::thread([this]() { run(); });
+            hook = std::make_unique<WaitHook>(
+                    [this](bool)
+                    {
+                        if (tick())
+                        {
+                            setMillis(millis() + 1);
+                        }
+                        return false;
+                    });
         }
 
-        void stop()
-        {
-            running.store(false);
-            if (worker.joinable())
-            {
-                worker.join();
-            }
-        }
+        void stop() { hook.reset(); }
 
     private:
-        void run()
-        {
-            while (running.load())
-            {
-                std::this_thread::sleep_for(std::chrono::nanoseconds(TimeTickNs));
-                if (tick())
-                {
-                    setMillis(millis() + 1);
-                }
-            }
-        }
-
         std::function<bool()> tick;
-        std::atomic<bool> running;
-        std::thread worker;
+        std::unique_ptr<WaitHook> hook;
     };
 
     /**
@@ -967,7 +893,7 @@ namespace
             }
             const uint32_t start = millis();
             observed.result = cases::callMaster(*master, c, rx);
-            const uint32_t duration = elapsed(start);
+            const uint32_t duration = millis() - start;
             time.stop();
             // The time runs freely here: after the limit, and at most once the limit later
             observed.endedAtLimit = (duration > c.timeoutMs) && (duration <= ((2 * c.timeoutMs) + 1));
@@ -1010,7 +936,7 @@ namespace
             time.start();
             const uint32_t start = millis();
             observed.result = cases::callMaster(*master, c, rx);
-            const uint32_t duration = elapsed(start);
+            const uint32_t duration = millis() - start;
             time.stop();
             const bool idle = model.waitIdle();
             model.stop();

@@ -112,6 +112,13 @@ foreach(target ${TARGET_X86} ${TARGET_X64})
     )
 endforeach()
 
+# Every elapsed() of the code under test runs the wait hooks: the peripheral models and the simulated time advance in
+# the waiting thread, see test/sblib/cpu-emu/wait_hook.h
+foreach(target ${TARGET_X86} ${TARGET_X64})
+    target_sources(${target} PRIVATE src/elapsed_wait_hook.cpp)
+    target_link_options(${target} PRIVATE -Wl,--wrap=_Z7elapsedj)
+endforeach()
+
 foreach(target ${TARGET_X86} ${TARGET_X64})
     target_link_options(${target} PRIVATE
         #-fuse-ld=lld

@@ -1,0 +1,57 @@
+/**
+ * Hooks that run in every wait of the code under test, in the waiting thread
+ *
+ * The code under test waits in loops that end when a peripheral changes its registers or when millis() reaches a
+ * time limit, for example the I2C driver (elapsed() in each loop), Stream::timedRead() (elapsed()) and delay()
+ * (__WFI()). On the host the peripheral models and the simulated time used to run in threads of their own; then the
+ * waiting thread spins and the result and the duration of a test depend on how often these threads get the CPU.
+ *
+ * Instead, each wait calls runWaitHooks(): elapsed() through the linker option --wrap=_Z7elapsedj (see
+ * test/lib-test-cases/CMakeLists.txt) and __WFI() through _test_wfi(). The hooks run in the order they were
+ * installed: first the peripheral models (they answer the driver), then the simulated time.
+ *
+ * The test program has to be linked with --wrap=_Z7elapsedj and elapsed_wait_hook.cpp, as in
+ * test/lib-test-cases/CMakeLists.txt. Without it the hooks run only in delay(), and a loop on elapsed() never ends.
+ *
+ * Every call of elapsed() runs the hooks, also one that only measures a time (BcuDefault::loop(), a duration in a
+ * test). A test therefore measures a duration with millis() - start, not with elapsed(start).
+ *
+ * @par
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 3 as
+ * published by the Free Software Foundation.
+ */
+
+#ifndef SBLIB_TEST_CPU_EMU_WAIT_HOOK_H_
+#define SBLIB_TEST_CPU_EMU_WAIT_HOOK_H_
+
+#include <functional>
+
+/**
+ * @brief One hook, installed for the lifetime of the object.
+ *
+ * The function gets whether a hook before it in this wait acted (changed a register) and returns whether it acted
+ * itself. A simulated time can so stand still while a model answers.
+ */
+class WaitHook
+{
+public:
+    using Function = std::function<bool(bool actedBefore)>;
+
+    explicit WaitHook(Function function);
+    ~WaitHook();
+
+    WaitHook(const WaitHook&) = delete;
+    WaitHook& operator=(const WaitHook&) = delete;
+
+private:
+    Function hook;
+};
+
+/**
+ * @brief Run all installed hooks once.
+ * @return true if one of them acted.
+ */
+bool runWaitHooks();
+
+#endif /* SBLIB_TEST_CPU_EMU_WAIT_HOOK_H_ */

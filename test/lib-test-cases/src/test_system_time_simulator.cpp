@@ -16,9 +16,9 @@ TEST_CASE("SystemTimeSimulator::", "[system_time_simulator]") {
     SECTION("Simulate time increments as expected")
     {
         setMillis(0);
-        SystemTimeSimulator sim(1);  // 1ns tick interval
+        SystemTimeSimulator sim;  // one millisecond per wait
         sim.start();
-        delay(50);  // wait till 50ns elapsed
+        delay(50);  // wait till 50 ms elapsed
         REQUIRE(millis() >= 50);
         sim.stop();
     }
