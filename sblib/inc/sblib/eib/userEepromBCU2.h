@@ -33,12 +33,39 @@ public:
     [[nodiscard]] virtual uint8_t appType() const { return field8(appTypeOffset); }
     /**
      * @brief Load state of an interface object.
+     * @details With a backend from a copy of all load states in RAM, so the loop doesn't access the backend. The
+     *          copy is read from the backend at the first call and again after it was marked as outdated: by every
+     *          write (@ref writeBlock, also those of @ref BCU2::begin after @ref UserEepromBackend::begin) and by
+     *          @ref readUserEeprom. So it holds what the backend reads. A failed backend
+     *          (@ref UserEepromBackend::failed) is read directly, like before the copy: a @ref UserEepromSpi reads 0
+     *          then, without a transfer. Without a backend the RAM mirror is read.
      * @param objectIdx  The index of the interface object.
      * @return The load state.
      */
     [[nodiscard]] virtual uint8_t loadState(const uint32_t objectIdx) const
     {
-        return field8(fieldOffset(loadStateOffset) + objectIdx);
+        const uint32_t first = fieldOffset(loadStateOffset);
+        const UserEepromBackend* const source = backend();
+        if ((source == nullptr) || (objectIdx >= LOAD_STATE_COUNT) || source->failed())
+        {
+            return field8(first + objectIdx);
+        }
+        if (loadStatesCopied == 0)
+        {
+            source->read(first, loadStates, LOAD_STATE_COUNT);
+            loadStatesCopied = 1;
+        }
+        return loadStates[objectIdx];
+    }
+
+    /**
+     * @brief Read the user EEPROM from its persistent copy again, like @ref UserEeprom::readUserEeprom; the copy of
+     *        the load states is read again at the next @ref loadState.
+     */
+    void readUserEeprom()
+    {
+        UserEeprom::readUserEeprom();
+        loadStatesCopied = 0;
     }
 
     /**
@@ -167,6 +194,18 @@ protected:
         return write(startAddr() + offset, bytes, 2);
     }
 
+    /**
+     * @copydoc UserEeprom::writeBlock
+     * @note Marks the copy of the load states as outdated (see @ref loadState), every block: checking whether it
+     *       touches a load state would cost a larger stack frame in the write path on the Cortex-M0. Writes are
+     *       rare outside of a download, the next @ref loadState reads the load states once.
+     */
+    [[nodiscard]] bool writeBlock(const uint32_t address, const uint8_t* src, const uint32_t count) override
+    {
+        loadStatesCopied = 0;
+        return UserEeprom::writeBlock(address, src, count);
+    }
+
     /// @param shift  Bytes the fields of the system interface objects are moved down from the BCU2 layout
     UserEepromBCU2(const uint32_t start, const uint32_t size, UserEepromBackend* backend, const uint16_t shift = 0)
        :
@@ -179,6 +218,14 @@ private:
     friend class PropertiesSYSTEMB;
 
     const uint16_t fieldsShift; //!< Moves the fields of the system interface objects, 0 is the BCU2 layout
+
+    /// Load states in the copy, the whole field 0x470-0x477: BCU2 and System B use 0-5, MASK0701 and MASK0705
+    /// @ref INTERFACE_OBJECT_COUNT (8)
+    static constexpr uint32_t LOAD_STATE_COUNT = 8;
+    /// 0 while the copy is outdated. 16 bits right behind fieldsShift: Thumb stores it with an immediate offset,
+    /// so @ref writeBlock needs no further register (smallest stack frame)
+    mutable uint16_t loadStatesCopied = 0;
+    mutable uint8_t loadStates[LOAD_STATE_COUNT]; //!< copy of the load states, valid if loadStatesCopied isn't 0
 
     static constexpr uint32_t manufacturerHOffset = 0x03; //!< 0x0103: Software manufacturer high byte
     static constexpr uint32_t portADDROffset = 0x0c; //!< 0x010c: Port A DDR settings
