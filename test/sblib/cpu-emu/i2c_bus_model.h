@@ -3,7 +3,8 @@
  *
  * The model works on the emulated register block _LPC_I2C (LPC_I2C_TypeDef from lpc11xx_registers.h, UM10398
  * chapter 15, Table 219). The driver under test runs in the test thread and polls the registers as on the target;
- * the model runs in a second thread and plays the controller hardware:
+ * the model plays the controller hardware. It takes one step in each wait of the driver (elapsed() in its wait loops,
+ * delay()), in the test thread (see wait_hook.h), so the driver never waits for a thread that does not get the CPU:
  *  - it waits for the driver's action (START request in CONSET, or SIC in CONCLR after a state was handled),
  *  - it records the written CONSET, CONCLR and DAT values and the resulting control bits,
  *  - it presents the next status code of the scenario in STAT (with SI set in CONSET).
@@ -13,15 +14,16 @@
  * Handshake: on the host, CONSET and CONCLR are plain memory, so the model sees only the last written value.
  *  - A START request is complete when CONSET holds STA; the driver writes CONCLR before CONSET.
  *  - A state is handled when CONCLR holds SIC; the driver writes DAT and CONSET before CONCLR.
- * After that the driver waits for SI or for STO to be cleared, so the model can answer without racing the driver.
+ * After that the driver waits for SI or for STO to be cleared, so the model answers in that wait.
  * After arbitration lost the driver does not wait; the model then writes nothing but STAT. Model values carry the
  * marker bit 31 (reserved in Table 220) in CONSET and the bits 31:16 (reserved in Table 222) in DAT, to tell them
  * apart from driver writes.
  *
  * Real time limit: the driver call between start() and stop() may wait in loops that only the model or the simulated
- * time can end. If the model and the driver lose step while the simulated time stands still, such a loop would never
- * end. A watchdog thread therefore ends the program with an error message (test case, scenario) and exit code
- * RealTimeLimitExitCode if stop() is not called within RealTimeLimitMs real time.
+ * time can end. If the model and the driver lose step while the simulated time stands still, or if the driver spins
+ * in a loop without a wait, such a loop would never end. A watchdog thread therefore ends the program with an error
+ * message (test case, scenario) and exit code RealTimeLimitExitCode if stop() is not called within RealTimeLimitMs
+ * real time.
  *
  * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  *
@@ -37,10 +39,12 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
+#include "wait_hook.h"
 
 /**
  * @brief One state change of the controller as presented to the driver.
@@ -91,7 +95,7 @@ class I2cBusModel
 {
 public:
     /// Real time from start() to stop() after which the watchdog ends the program, see the file comment.
-    /// Only protects against a hanging driver; runs under load may be slow (the longest case needs about 1.3 s).
+    /// Only protects against a hanging driver; the model and the simulated time do not depend on the real time.
     static constexpr uint32_t RealTimeLimitMs = 30000;
 
     /// Exit code of the program if the real time limit is exceeded.
@@ -108,18 +112,19 @@ public:
     I2cBusModel(const I2cBusModel&) = delete;
     I2cBusModel& operator=(const I2cBusModel&) = delete;
 
-    /// Start the model thread and the watchdog. The register block has to be in the state left by the driver's init.
+    /// Install the model in the waits and start the watchdog. The register block has to be in the state left by the
+    /// driver's init.
     void start();
 
-    /// Stop the watchdog and the model thread.
+    /// Stop the watchdog and remove the model from the waits.
     void stop();
 
     /**
-     * @brief Wait until the model is idle again (no transfer active) or until all steps are used.
-     * @param timeoutMs Real time limit in milliseconds.
-     * @return true if idle within the limit.
+     * @brief After the driver call: let the model take its remaining steps until it is idle again (no transfer
+     *        active) or until all steps are used.
+     * @return true if idle, false if the model waits for a driver action.
      */
-    bool waitIdle(uint32_t timeoutMs = 2000);
+    bool waitIdle();
 
     /// @return Recorded driver actions.
     [[nodiscard]] std::vector<I2cModelRecord> records();
@@ -140,16 +145,15 @@ public:
     [[nodiscard]] bool overrun();
 
     /**
-     * @brief Advance the simulated time (millis()) by this many milliseconds before each presented state, in the
-     *        model thread. The driver then sees a time that depends on the scenario only, not on the real time.
+     * @brief Advance the simulated time (millis()) by this many milliseconds before each presented state. The driver
+     *        then sees a time that depends on the scenario only, not on the real time.
      * @param ms Milliseconds per state, 0 (default): the model does not touch the time.
      */
     void setMillisPerState(uint32_t ms);
 
     /**
-     * @brief Advance the simulated time (millis()) by this many milliseconds when the model enters a stall, in the
-     *        model thread. With more than the driver's time limit the driver times out at once, in a time that
-     *        depends on the scenario only.
+     * @brief Advance the simulated time (millis()) by this many milliseconds when the model enters a stall. With more
+     *        than the driver's time limit the driver times out at once, in a time that depends on the scenario only.
      * @param ms Milliseconds per stall, 0 (default): the model does not touch the time.
      */
     void setMillisPerStall(uint32_t ms);
@@ -163,7 +167,8 @@ private:
         Stalled, //!< no further state change until a new START request
     };
 
-    void run();
+    /// One step under the lock, in the waiting thread. @return true if the model acted.
+    bool step();
     void watch();
     void handleStartRequest();
     void handleStep();
@@ -186,7 +191,7 @@ private:
     std::mutex lock;
     std::atomic<bool> running;
     std::atomic<bool> idle;
-    std::thread worker;
+    std::unique_ptr<WaitHook> waitHook;
     std::string testName;
     std::mutex watchLock;
     std::condition_variable watchWake;

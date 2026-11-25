@@ -98,7 +98,7 @@ void I2cBusModel::start()
     _LPC_I2C.DAT = DatModelMarker;
     writeStat(I2cModelNoState);
     running.store(true);
-    worker = std::thread([this]() { run(); });
+    waitHook = std::make_unique<WaitHook>([this](bool) { return step(); });
 
     // Read in the test thread, the watchdog only prints it
     testName = Catch::getResultCapture().getCurrentTestName();
@@ -120,23 +120,19 @@ void I2cBusModel::stop()
     {
         watchdog.join();
     }
+    waitHook.reset();
     running.store(false);
-    if (worker.joinable())
-    {
-        worker.join();
-    }
 }
 
-bool I2cBusModel::waitIdle(const uint32_t timeoutMs)
+bool I2cBusModel::waitIdle()
 {
-    const auto limit = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    // The driver call has returned: only the model itself can still act
     while (!idle.load())
     {
-        if (std::chrono::steady_clock::now() > limit)
+        if (!step())
         {
             return false;
         }
-        std::this_thread::yield();
     }
     return true;
 }
@@ -236,33 +232,30 @@ void I2cBusModel::setMillisPerStall(const uint32_t ms)
     millisPerStall = ms;
 }
 
-void I2cBusModel::run()
+bool I2cBusModel::step()
 {
-    while (running.load())
+    std::lock_guard<std::mutex> guard(lock);
+    // Every action of the model records the driver's action it answers
+    const size_t recordsBefore = recorded.size();
+    switch (phase)
     {
-        {
-            std::lock_guard<std::mutex> guard(lock);
-            switch (phase)
-            {
-                case Phase::Idle:
-                    handleStartRequest();
-                    break;
+        case Phase::Idle:
+            handleStartRequest();
+            break;
 
-                case Phase::Active:
-                    handleStep();
-                    break;
+        case Phase::Active:
+            handleStep();
+            break;
 
-                case Phase::Busy:
-                    handleForcedAccess();
-                    break;
+        case Phase::Busy:
+            handleForcedAccess();
+            break;
 
-                case Phase::Stalled:
-                    handleRestart();
-                    break;
-            }
-        }
-        std::this_thread::yield();
+        case Phase::Stalled:
+            handleRestart();
+            break;
     }
+    return recorded.size() != recordsBefore;
 }
 
 void I2cBusModel::watch()
@@ -273,7 +266,7 @@ void I2cBusModel::watch()
         return;
     }
 
-    // The test thread hangs in the driver call. The model thread holds its lock only for one step.
+    // The test thread hangs in the driver call. It holds the model's lock only for one step.
     size_t used = 0;
     unsigned status = 0;
     bool overrunNow = false;
