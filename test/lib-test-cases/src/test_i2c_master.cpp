@@ -316,7 +316,7 @@ TEST_CASE("I2C master time limit", "[i2c][i2c_master]")
                 {
                     start = millis();
                     const I2cMasterResult result = i2cMaster.write(i2c_scenario::SlaveAddress, data, 1, TimeoutMs);
-                    duration = elapsed(start);
+                    duration = millis() - start;
                     return result;
                 },
                 true);
@@ -893,7 +893,7 @@ namespace
             }
             const uint32_t start = millis();
             observed.result = cases::callMaster(*master, c, rx);
-            const uint32_t duration = elapsed(start);
+            const uint32_t duration = millis() - start;
             time.stop();
             // The time runs freely here: after the limit, and at most once the limit later
             observed.endedAtLimit = (duration > c.timeoutMs) && (duration <= ((2 * c.timeoutMs) + 1));
@@ -936,7 +936,7 @@ namespace
             time.start();
             const uint32_t start = millis();
             observed.result = cases::callMaster(*master, c, rx);
-            const uint32_t duration = elapsed(start);
+            const uint32_t duration = millis() - start;
             time.stop();
             const bool idle = model.waitIdle();
             model.stop();
