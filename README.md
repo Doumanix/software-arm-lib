@@ -32,6 +32,33 @@ size and SHA-256 of each image, the same table is in `build-lpc/build-lpc-summar
 with `-DSB_BUILD_DIR=<dir>`, the number of parallel jobs with `-DSB_JOBS=<n>`. Choose a build folder outside the
 checkout or below `build-lpc/`; Git ignores only `build-lpc/`.
 
+## Setup script (Linux)
+[script/setup/selfbus-setup.sh](script/setup/selfbus-setup.sh) sets up a complete LPC11xx build environment on
+Linux x86_64 (tested on Ubuntu 24.04, Ubuntu 26.04 and Debian 12). Copy the file into an empty folder and run it there:
+```
+bash selfbus-setup.sh                 # guided, Enter takes the recommended answer
+bash selfbus-setup.sh --yes           # no questions, default profile forks
+bash selfbus-setup.sh --dry-run       # only show the plan
+```
+It checks the system, offers missing packages (`sudo apt-get`, only after asking), clones the apps
+(software-arm-incubation) with this library as submodule `software-arm-lib` on the branch of the chosen profile
+(`--profile forks|selfbus|darthyson|eigen`), downloads CMake from `script/tool-pins.txt` only if the system CMake is
+older than 3.28, and runs a build check: `build-lpc.cmake` (Arm GNU Toolchain and Ninja go to `.toolchain/`) and
+out8-bcu1, optionally the host tests (`--with-host-tests`). The check uses `SOURCE_DATE_EPOCH=1735689600`, so the
+image hashes in `setup-report.txt` can be compared. Everything stays in the folder; `source selfbus-env.sh` sets
+`ARM_TOOLCHAIN_PATH` and `PATH`. A stopped run continues where it ended, `--restart` starts again. `--help` lists all
+options. Offline tests: `bash script/setup/test/test-setup.sh`. The submodule pointer of the apps is not changed, so
+`git submodule update` in the apps would set the library back to that older commit; switch the branch in
+`software-arm-lib` instead.
+
+For the RP2350 it clones the Pico SDK 2.2.0 to `tools/` (commit checked, no submodules) and builds picotool there,
+with USB if `libusb-1.0-0-dev` and `pkg-config` are installed. For debugging it extracts the pinned xPack OpenOCD
+(CMSIS-DAP probes, RP2350 and LPC11xx) to `tools/`, checks `arm-none-eabi-gdb` and writes the udev rule
+`60-selfbus-debug.rules`; copying it to `/etc/udev/rules.d/` and adding you to `plugdev`/`dialout` needs a yes. The
+build check then also builds the RP2350 examples and out8-bcu1 (`build-rp2350-pico2-all`), and `selfbus-env.sh`
+sets `PICO_SDK_PATH`, `PICOTOOL_DIR` and `openocd` in `PATH`. `--no-rp` and `--no-debug` leave these parts out.
+Without `--probe-check` no hardware is touched; with it OpenOCD only connects to a plugged in probe and reads.
+
 ## Unit tests of the sblib
 For unit testing of the sblib, the following projects must be imported into the workspace and opened:  
 - [lib-test-cases](test/lib-test-cases)  

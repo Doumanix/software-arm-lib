@@ -1,0 +1,1638 @@
+#!/usr/bin/env bash
+# Guided setup of the Selfbus build environment for the LPC11xx and the RP2350 on Linux (x86_64, Ubuntu 24.04, Ubuntu
+# 26.04 and Debian 12).
+#
+# Put this file into an empty folder and start it there: bash selfbus-setup.sh [options]
+# Everything is written below that folder (only the optional "sudo apt-get install" asks first):
+#   repos/software-arm-incubation/    apps, submodule software-arm-lib = the library on the branch of the profile
+#   tools/cmake-<version>/            only if the system CMake is older than 3.28
+#   tools/pico-sdk-<version>/         Pico SDK at the pinned tag and commit, without submodules (not with --no-rp)
+#   tools/picotool-<version>/         picotool built from source (not with --no-rp)
+#   tools/ninja-<version>/            only if there is no ninja in PATH to build picotool
+#   tools/openocd-<version>/          xPack OpenOCD for CMSIS-DAP probes, RP2350 and LPC11xx (not with --no-debug)
+#   downloads/                        downloads, each checked with its SHA-256 before it is extracted
+#   60-selfbus-debug.rules            udev rule for the probes; copied to /etc/udev/rules.d/ only after asking
+#   selfbus-env.sh                    source it to get ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR and PATH
+#   setup-state.txt, setup.log, setup-report.txt
+# The Arm GNU Toolchain (with GDB) and Ninja are not pinned here: script/build-lpc.cmake of the library downloads them
+# to <lib>/.toolchain/. CMake, Pico SDK, picotool and OpenOCD are pinned in script/tool-pins.txt of the library.
+#
+# Steps: 0 checks, 1 profile, 2 system packages, 3 repositories, 4 tools (CMake, 4b Pico SDK, 4c picotool), 5 IDE (not
+# part of this version yet), 6 debug tools (6a OpenOCD, 6b udev rule, 6c GDB), 7 build check and report (LPC11xx,
+# RP2350, OpenOCD, GDB; a probe only with --probe-check). An interrupted run continues at the first open step.
+#
+# Test hooks (only for script/setup/test/, not for normal use):
+#   SB_SETUP_OS_RELEASE=<file>             instead of /etc/os-release
+#   SB_SETUP_ARCH=<arch>                   instead of uname -m
+#   SB_SETUP_FAKE_FREE_KB=<n>              free space in KiB
+#   SB_SETUP_FAKE_NET=ok|fail              result of the network check
+#   SB_SETUP_FAKE_CMAKE_VERSION=<v>|none   version of the system CMake
+#   SB_SETUP_FAKE_APT_CMAKE_VERSION=<v>    CMake version the package manager offers
+#   SB_SETUP_FAKE_INSTALLED_PKGS="<list>"  installed system packages
+#   SB_SETUP_FAKE_CMAKE_BASE_URL=<url>     download CMake from here (file:// works), the SHA-256 is checked anyway
+#   SB_SETUP_FAKE_NINJA_BASE_URL=<url>     the same for Ninja
+#   SB_SETUP_FAKE_PICO_SDK_GIT_URL=<url>   clone the Pico SDK from here (local path works), the commit is checked anyway
+#   SB_SETUP_FAKE_PICOTOOL_GIT_URL=<url>   the same for picotool
+#   SB_SETUP_FAKE_OPENOCD_BASE_URL=<url>   download OpenOCD from here (file:// works), the SHA-256 is checked anyway
+
+set -euo pipefail
+
+# Profiles: library and apps repository with branch, and where the library is checked out.
+# Layout "submodule": the submodule software-arm-lib of the apps is the library. "neighbour": the library next to the
+# apps in repos/software-arm-lib (prepared, not implemented yet).
+SB_FORKS_BRANCH="RP235x-compatibility"
+SB_PROFILES=(forks selfbus darthyson eigen)
+SB_DEFAULT_PROFILE="forks"
+declare -A SB_PROFILE_LIB_URL=(
+    [forks]="https://github.com/Doumanix/software-arm-lib.git"
+    [selfbus]="https://github.com/selfbus/software-arm-lib.git"
+    [darthyson]="https://github.com/Darthyson/software-arm-lib.git"
+)
+declare -A SB_PROFILE_LIB_BRANCH=([forks]="$SB_FORKS_BRANCH" [selfbus]="main" [darthyson]="dev/lib-refactor")
+declare -A SB_PROFILE_APPS_URL=(
+    [forks]="https://github.com/Doumanix/software-arm-incubation.git"
+    [selfbus]="https://github.com/selfbus/software-arm-incubation.git"
+    [darthyson]="https://github.com/Darthyson/software-arm-incubation.git"
+)
+declare -A SB_PROFILE_APPS_BRANCH=([forks]="$SB_FORKS_BRANCH" [selfbus]="main" [darthyson]="dev/apps-lib-refactor")
+declare -A SB_PROFILE_LAYOUT=([forks]="submodule" [selfbus]="submodule" [darthyson]="submodule" [eigen]="submodule")
+declare -A SB_PROFILE_TEXT=(
+    [forks]="public forks with the CMake build (recommended)"
+    [selfbus]="Selfbus upstream main (script/build-lpc.cmake may be missing)"
+    [darthyson]="Darthyson dev/*lib-refactor (script/build-lpc.cmake may be missing)"
+    [eigen]="own URLs and branches (--lib-url, --lib-branch, --apps-url, --apps-branch)"
+)
+
+# Fixed time stamp for the build check, so that the image hashes can be compared (2025-01-01 00:00:00 UTC)
+SB_SOURCE_DATE_EPOCH=1735689600
+SB_MIN_CMAKE="3.28"
+SB_MIN_FREE_KB=$((10 * 1024 * 1024))
+SB_SUPPORTED_DISTROS=("ubuntu 24.04" "ubuntu 26.04" "debian 12")
+SB_PACKAGES=(git curl ca-certificates xz-utils unzip tar coreutils)
+# Without these picotool is built without USB
+SB_PACKAGES_USB=(libusb-1.0-0-dev pkg-config)
+
+# USB IDs (vendor:product) of the udev rule in step 6
+SB_UDEV_RULES_NAME="60-selfbus-debug.rules"
+# Raspberry Pi Debug Probe, CMSIS-DAP (raspberrypi/debugprobe, src/usb_descriptors.c)
+SB_USB_ID_DEBUG_PROBE="2e8a:000c"
+# RP2350 in BOOTSEL mode, used by picotool (RP2350 datasheet, USB boot: PID 0x000f)
+SB_USB_ID_RP2350_BOOT="2e8a:000f"
+# SBDAP, CMSIS-DAP: not known yet. With the probe plugged in, lsusb shows it as "ID <vendor>:<product>".
+SB_USB_ID_SBDAP="unknown"
+SB_TOOLS=(git curl tar unzip xz sha256sum)
+SB_STEPS=(0 1 2 3 4 5 6 7)
+
+SB_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+SB_START_DIR="$(pwd -P)"
+SB_LOG="$SB_ROOT/setup.log"
+SB_STATE="$SB_ROOT/setup-state.txt"
+SB_ENV_FILE="$SB_ROOT/selfbus-env.sh"
+SB_REPORT="$SB_ROOT/setup-report.txt"
+SB_APPS_DIR="$SB_ROOT/repos/software-arm-incubation"
+SB_TOOLS_DIR="$SB_ROOT/tools"
+SB_DOWNLOADS="$SB_ROOT/downloads"
+
+# Options and state
+SB_YES=0
+SB_DRY_RUN=0
+SB_PROBE_CHECK=0
+SB_RESTART=0
+SB_ALLOW_SUDO=0
+SB_STOP_AFTER=""
+declare -A SB_OPT=([profile]="" [lib_url]="" [lib_branch]="" [apps_url]="" [apps_branch]="" [with_host_tests]="0"
+                   [force_distro]="0" [no_download]="0" [no_rp]="0" [no_debug]="0")
+declare -A SB_CLI=()
+declare -A SB_STATE_VALUES=()
+declare -A SB_RESULT=()
+declare -A SB_PIN=()
+SB_DONE=" "
+SB_STEP="-"
+
+usage() {
+    cat <<'EOF'
+Usage: bash selfbus-setup.sh [options]
+
+Sets up the Selfbus build environment for the LPC11xx and the RP2350 in the folder of this script (Linux x86_64).
+
+  --profile <name>       forks (default), selfbus, darthyson or eigen
+  --lib-url <url>        library repository for the profile eigen (URL, file:// or local path)
+  --lib-branch <branch>  library branch for the profile eigen
+  --apps-url <url>       apps repository for the profile eigen
+  --apps-branch <branch> apps branch for the profile eigen
+  --yes                  no questions, take the recommended answers; no sudo unless --allow-sudo
+  --allow-sudo           allow "sudo apt-get install" for missing packages together with --yes
+  --force-distro         continue on a distribution that is not tested
+  --with-host-tests      also build and run the host tests of the library (needs build-essential)
+  --no-download          the build check downloads nothing (-DSB_NO_DOWNLOAD=ON for build-lpc.cmake)
+  --no-rp                only the LPC11xx: no Pico SDK, no picotool, no RP2350 build check
+  --no-debug             no debug tools: no OpenOCD, no udev rule, no GDB check
+  --probe-check          with a plugged in probe and RP2350: OpenOCD only connects and reads (init, targets,
+                         shutdown); no flash, no reset. Without this option the setup touches no hardware.
+  --dry-run              only show the plan, write nothing but setup.log
+  --restart              start again at step 0 (keeps repositories and tools, the old state goes to setup-state.txt.old)
+  --stop-after <step>    stop after this step, 0 to 7 or 4b (for tests)
+  --help                 this text
+EOF
+}
+
+log_line() {
+    printf '[%(%Y-%m-%d %H:%M:%S)T] %s\n' -1 "$*" >> "$SB_LOG"
+}
+
+say() {
+    if [[ $SB_STEP == "-" ]]; then
+        printf '%s\n' "$*"
+        log_line "$*"
+    else
+        printf '[%s] %s\n' "$SB_STEP" "$*"
+        log_line "[$SB_STEP] $*"
+    fi
+}
+
+warn() {
+    say "WARNING: $*"
+}
+
+# Stops the script with a message; <code> 2 = stopped by a check or an answer, 3 = packages missing, 4 = repository
+# conflict, 5 = build check failed
+die() {
+    local code=$1
+    shift
+    say "ERROR: $*"
+    exit "$code"
+}
+
+# Runs a command, its output goes to the terminal and to the log; returns the exit code of the command
+run_logged() {
+    local line status
+    log_line "> $*"
+    set +e
+    "$@" 2>&1 | while IFS= read -r line; do
+        printf '%s\n' "$line"
+        log_line "$line"
+    done
+    status=("${PIPESTATUS[@]}")
+    set -e
+    return "${status[0]}"
+}
+
+# Runs a command in a directory, see run_logged
+run_in() {
+    local dir=$1
+    shift
+    run_logged env -C "$dir" "$@"
+}
+
+# ask <question> <default>: the answer is in SB_ANSWER; Enter or --yes takes the default. Without any input (end of
+# file, no terminal) SB_ANSWER_EOF is 1 and the default is taken too; only use this for harmless defaults.
+ask() {
+    local answer=""
+    SB_ANSWER_EOF=0
+    if [[ $SB_YES == 1 ]]; then
+        SB_ANSWER=$2
+        log_line "$1 -> $2 (--yes)"
+        return
+    fi
+    printf '%s [%s]: ' "$1" "$2"
+    if ! IFS= read -r answer && [[ -z $answer ]]; then
+        printf '\n'
+        SB_ANSWER_EOF=1
+    fi
+    if [[ -z $answer ]]; then
+        answer=$2
+    fi
+    SB_ANSWER=$answer
+    log_line "$1 -> $answer"
+}
+
+# confirm <question> <y|n>: returns 0 for yes. Without any input the answer is no, whatever the default
+# (a yes may run sudo or continue on an untested system).
+confirm() {
+    local hint="y/N"
+    if [[ $2 == y ]]; then
+        hint="Y/n"
+    fi
+    ask "$1 ($hint)" "$2"
+    if [[ $SB_ANSWER_EOF == 1 ]]; then
+        say "no answer, taken as no"
+        return 1
+    fi
+    [[ ${SB_ANSWER,,} == y || ${SB_ANSWER,,} == yes ]]
+}
+
+# version_ge <a> <b>: returns 0 if version a >= b (numeric parts, suffixes such as -rc1 are ignored)
+version_ge() {
+    local -a a b
+    local i x y
+    IFS=. read -r -a a <<< "${1%%[-+~]*}"
+    IFS=. read -r -a b <<< "${2%%[-+~]*}"
+    for i in 0 1 2; do
+        x=${a[i]:-0}
+        y=${b[i]:-0}
+        x=${x//[!0-9]/}
+        y=${y//[!0-9]/}
+        x=$((10#${x:-0}))
+        y=$((10#${y:-0}))
+        if ((x > y)); then
+            return 0
+        elif ((x < y)); then
+            return 1
+        fi
+    done
+    return 0
+}
+
+# True if <url> is a local path (not scheme://... and not user@host:...)
+is_local_path() {
+    [[ $1 != *://* && ! $1 =~ ^[^/]+@[^/]+: ]]
+}
+
+# Compares two repository URLs; local paths are compared as resolved directories
+same_url() {
+    local a=$1 b=$2
+    if [[ $a == "$b" ]]; then
+        return 0
+    fi
+    if is_local_path "$a" && is_local_path "$b" && [[ -d $a && -d $b ]]; then
+        [[ $a -ef $b ]]
+        return
+    fi
+    return 1
+}
+
+# Reads ID, VERSION_ID and PRETTY_NAME from os-release without executing it
+read_os_release() {
+    local file=${SB_SETUP_OS_RELEASE:-/etc/os-release} key value
+    SB_OS_ID=""
+    SB_OS_VERSION=""
+    SB_OS_NAME="unknown distribution (no $file)"
+    if [[ ! -r $file ]]; then
+        return
+    fi
+    while IFS='=' read -r key value; do
+        value=${value%$'\r'}
+        value=${value#\"}
+        value=${value%\"}
+        value=${value#\'}
+        value=${value%\'}
+        case $key in
+            ID) SB_OS_ID=$value ;;
+            VERSION_ID) SB_OS_VERSION=$value ;;
+            PRETTY_NAME) SB_OS_NAME=$value ;;
+        esac
+    done < "$file"
+}
+
+distro_supported() {
+    local entry
+    for entry in "${SB_SUPPORTED_DISTROS[@]}"; do
+        if [[ "$SB_OS_ID $SB_OS_VERSION" == "$entry" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+host_arch() {
+    if [[ -n ${SB_SETUP_ARCH:-} ]]; then
+        printf '%s\n' "$SB_SETUP_ARCH"
+    else
+        uname -m
+    fi
+}
+
+free_kb() {
+    local _ avail
+    if [[ -n ${SB_SETUP_FAKE_FREE_KB:-} ]]; then
+        printf '%s\n' "$SB_SETUP_FAKE_FREE_KB"
+        return
+    fi
+    df -Pk -- "$SB_ROOT" | {
+        read -r _
+        read -r _ _ _ avail _
+        printf '%s\n' "$avail"
+    }
+}
+
+net_ok() {
+    case ${SB_SETUP_FAKE_NET:-} in
+        ok) return 0 ;;
+        fail) return 1 ;;
+    esac
+    curl --head --silent --fail --max-time 15 --output /dev/null https://github.com
+}
+
+# Version of the CMake in PATH, empty if there is none
+system_cmake_version() {
+    local line
+    if [[ -n ${SB_SETUP_FAKE_CMAKE_VERSION:-} ]]; then
+        if [[ $SB_SETUP_FAKE_CMAKE_VERSION != none ]]; then
+            printf '%s\n' "$SB_SETUP_FAKE_CMAKE_VERSION"
+        fi
+        return
+    fi
+    if command -v cmake > /dev/null 2>&1; then
+        line=$(cmake --version 2>/dev/null | head -n 1) || true
+        printf '%s\n' "${line##* }"
+    fi
+}
+
+# CMake version the package manager would install, empty if unknown
+apt_cmake_version() {
+    local key value
+    if [[ -n ${SB_SETUP_FAKE_APT_CMAKE_VERSION:-} ]]; then
+        printf '%s\n' "$SB_SETUP_FAKE_APT_CMAKE_VERSION"
+        return
+    fi
+    if ! command -v apt-cache > /dev/null 2>&1; then
+        return
+    fi
+    apt-cache policy cmake 2>/dev/null | while read -r key value; do
+        if [[ $key == Candidate: && $value != "(none)" ]]; then
+            value=${value#*:}
+            printf '%s\n' "${value%%-*}"
+        fi
+    done
+}
+
+# Command that shows that a package is installed, for systems without dpkg
+declare -A SB_PACKAGE_COMMAND=([git]=git [curl]=curl [xz-utils]=xz [unzip]=unzip [tar]=tar [coreutils]=sha256sum
+                               [cmake]=cmake [build-essential]=make [pkg-config]=pkg-config)
+
+package_installed() {
+    local pkg=$1 status
+    if [[ -n ${SB_SETUP_FAKE_INSTALLED_PKGS+set} ]]; then
+        [[ " $SB_SETUP_FAKE_INSTALLED_PKGS " == *" $pkg "* ]]
+        return
+    fi
+    if command -v dpkg-query > /dev/null 2>&1; then
+        status=$(dpkg-query -W -f='${Status}' "$pkg" 2>/dev/null) || true
+        [[ $status == "install ok installed" ]]
+        return
+    fi
+    if [[ -z ${SB_PACKAGE_COMMAND[$pkg]:-} ]]; then
+        return 0
+    fi
+    command -v "${SB_PACKAGE_COMMAND[$pkg]}" > /dev/null 2>&1
+}
+
+# Reads <file> (KEY=VALUE, rules in its header) into SB_PIN
+read_pins() {
+    local file=$1 line key number=0
+    SB_PIN=()
+    while IFS= read -r line || [[ -n $line ]]; do
+        number=$((number + 1))
+        line=${line%$'\r'}
+        if [[ $line =~ ^[[:space:]]*(#.*)?$ ]]; then
+            continue
+        fi
+        if [[ $line == *[][\;]* ]]; then
+            die 2 "$file:$number: unsupported character"
+        fi
+        if [[ ! $line =~ ^([A-Z0-9_]+)=(.*)$ ]]; then
+            die 2 "$file:$number: expected KEY=VALUE, found '$line'"
+        fi
+        key=${BASH_REMATCH[1]}
+        if [[ -n ${SB_PIN[$key]+set} ]]; then
+            die 2 "$file:$number: duplicate key $key"
+        fi
+        SB_PIN[$key]=${BASH_REMATCH[2]}
+    done < "$file"
+}
+
+# Checks that the download pins of <tool> (CMAKE, NINJA, ...) exist and that the base URL and a file name with a
+# version number contain the version
+check_download_pins() {
+    local file=$1 tool=$2 key version
+    for key in "${tool}_VERSION" "${tool}_BASE_URL" "${tool}_LINUX_X86_64_FILE" "${tool}_LINUX_X86_64_SHA256"; do
+        if [[ -z ${SB_PIN[$key]:-} ]]; then
+            die 2 "$file: missing value for $key"
+        fi
+    done
+    version=${SB_PIN[${tool}_VERSION]}
+    for key in "${tool}_BASE_URL" "${tool}_LINUX_X86_64_FILE"; do
+        if [[ ${SB_PIN[$key]} != *"$version"* && ( $key == *_BASE_URL || ${SB_PIN[$key]} =~ [0-9]\.[0-9] ) ]]; then
+            die 2 "$file: $key does not contain the version $version of ${tool}_VERSION"
+        fi
+    done
+    if [[ ${SB_PIN[${tool}_BASE_URL]} != https://* ]]; then
+        die 2 "$file: ${tool}_BASE_URL must start with https://"
+    fi
+    if [[ ! ${SB_PIN[${tool}_LINUX_X86_64_SHA256]} =~ ^[0-9a-f]{64}$ ]]; then
+        die 2 "$file: ${tool}_LINUX_X86_64_SHA256 is not a SHA-256 (64 lower-case hex digits)"
+    fi
+}
+
+# Checks the pins of a Git source <tool> (PICO_SDK, PICOTOOL): tag = version, the commit of the tag is the pin
+check_git_pins() {
+    local file=$1 tool=$2 key
+    for key in "${tool}_VERSION" "${tool}_COMMIT" "${tool}_GIT_URL"; do
+        if [[ -z ${SB_PIN[$key]:-} ]]; then
+            die 2 "$file: missing value for $key"
+        fi
+    done
+    if [[ ${SB_PIN[${tool}_GIT_URL]} != https://* ]]; then
+        die 2 "$file: ${tool}_GIT_URL must start with https://"
+    fi
+    if [[ ! ${SB_PIN[${tool}_COMMIT]} =~ ^[0-9a-f]{40}$ ]]; then
+        die 2 "$file: ${tool}_COMMIT is not a commit hash (40 lower-case hex digits)"
+    fi
+}
+
+# State file: one KEY=VALUE per line, read without executing it
+load_state() {
+    local key value
+    if [[ ! -f $SB_STATE ]]; then
+        return
+    fi
+    while IFS= read -r line || [[ -n $line ]]; do
+        if [[ $line == \#* || $line != *=* ]]; then
+            continue
+        fi
+        key=${line%%=*}
+        value=${line#*=}
+        if [[ $key == done ]]; then
+            SB_DONE+="$value "
+        else
+            SB_STATE_VALUES[$key]=$value
+        fi
+    done < "$SB_STATE"
+}
+
+save_state() {
+    local key step
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        return
+    fi
+    {
+        printf '# State of selfbus-setup.sh, written %(%Y-%m-%d %H:%M:%S)T. Use --restart to start again.\n' -1
+        for key in "${!SB_OPT[@]}"; do
+            printf 'option.%s=%s\n' "$key" "${SB_OPT[$key]}"
+        done | sort
+        for key in "${!SB_STATE_VALUES[@]}"; do
+            if [[ $key != option.* ]]; then
+                printf '%s=%s\n' "$key" "${SB_STATE_VALUES[$key]}"
+            fi
+        done | sort
+        for step in $SB_DONE; do
+            printf 'done=%s\n' "$step"
+        done
+    } > "$SB_STATE.tmp"
+    mv -f -- "$SB_STATE.tmp" "$SB_STATE"
+}
+
+step_done() {
+    [[ $SB_DONE == *" $1 "* ]]
+}
+
+mark_done() {
+    if ! step_done "$1"; then
+        SB_DONE+="$1 "
+    fi
+    save_state
+}
+
+# Takes the options of an earlier run; an option given now must match it
+merge_state_options() {
+    local key stored
+    for key in "${!SB_OPT[@]}"; do
+        if [[ -z ${SB_STATE_VALUES[option.$key]+set} ]]; then
+            continue
+        fi
+        stored=${SB_STATE_VALUES[option.$key]}
+        if [[ -n ${SB_CLI[$key]:-} && ${SB_OPT[$key]} != "$stored" ]]; then
+            die 2 "option $key is '${SB_OPT[$key]}', the earlier run used '$stored'. Use --restart to start again."
+        fi
+        SB_OPT[$key]=$stored
+    done
+}
+
+lib_dir() {
+    case ${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]} in
+        submodule) printf '%s\n' "$SB_APPS_DIR/software-arm-lib" ;;
+        neighbour) printf '%s\n' "$SB_ROOT/repos/software-arm-lib" ;;
+    esac
+}
+
+# True if <url> needs no network (local path or file://)
+is_offline_url() {
+    is_local_path "$1" || [[ $1 == file://* ]]
+}
+
+need_network() {
+    [[ ${SB_OPT[profile]} != eigen ]] || ! is_offline_url "${SB_OPT[lib_url]}" || ! is_offline_url "${SB_OPT[apps_url]}"
+}
+
+parse_args() {
+    local key
+    while (($# > 0)); do
+        case $1 in
+            --profile | --lib-url | --lib-branch | --apps-url | --apps-branch | --stop-after)
+                if (($# < 2)); then
+                    die 2 "$1 needs a value"
+                fi
+                if [[ $1 == --stop-after ]]; then
+                    SB_STOP_AFTER=$2
+                else
+                    key=${1#--}
+                    key=${key//-/_}
+                    SB_OPT[$key]=$2
+                    SB_CLI[$key]=1
+                fi
+                shift 2
+                continue
+                ;;
+            --yes) SB_YES=1 ;;
+            --allow-sudo) SB_ALLOW_SUDO=1 ;;
+            --force-distro) SB_OPT[force_distro]=1; SB_CLI[force_distro]=1 ;;
+            --with-host-tests) SB_OPT[with_host_tests]=1; SB_CLI[with_host_tests]=1 ;;
+            --no-download) SB_OPT[no_download]=1; SB_CLI[no_download]=1 ;;
+            --no-rp) SB_OPT[no_rp]=1; SB_CLI[no_rp]=1 ;;
+            --no-debug) SB_OPT[no_debug]=1; SB_CLI[no_debug]=1 ;;
+            --dry-run) SB_DRY_RUN=1 ;;
+            --probe-check) SB_PROBE_CHECK=1 ;;
+            --restart) SB_RESTART=1 ;;
+            --help | -h)
+                usage
+                exit 0
+                ;;
+            *)
+                usage >&2
+                die 2 "unknown option $1"
+                ;;
+        esac
+        shift
+    done
+    if [[ -n ${SB_OPT[profile]} && -z ${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]+set} ]]; then
+        die 2 "unknown profile '${SB_OPT[profile]}', choose one of: ${SB_PROFILES[*]}"
+    fi
+    for key in lib_url lib_branch apps_url apps_branch; do
+        if [[ -n ${SB_CLI[$key]:-} ]]; then
+            if [[ -z ${SB_OPT[profile]} ]]; then
+                SB_OPT[profile]=eigen
+                SB_CLI[profile]=1
+            elif [[ ${SB_OPT[profile]} != eigen ]]; then
+                die 2 "--${key//_/-} is only used with --profile eigen"
+            fi
+        fi
+    done
+    for key in lib_url apps_url; do
+        if [[ -n ${SB_OPT[$key]} ]] && is_local_path "${SB_OPT[$key]}" && [[ ${SB_OPT[$key]} != /* ]]; then
+            SB_OPT[$key]="$SB_START_DIR/${SB_OPT[$key]}"
+        fi
+    done
+    if [[ -n $SB_STOP_AFTER && ! $SB_STOP_AFTER =~ ^([0-7]|4b)$ ]]; then
+        die 2 "--stop-after needs a step 0 to 7 or 4b"
+    fi
+}
+
+# Step 0: distribution, architecture, free space, network, tools
+step_0() {
+    local arch free tool missing=()
+    if ((BASH_VERSINFO[0] < 5)); then
+        die 2 "Bash $BASH_VERSION is too old, Bash 5 or newer is needed"
+    fi
+    read_os_release
+    if distro_supported; then
+        say "$SB_OS_NAME: supported"
+    else
+        warn "$SB_OS_NAME is not tested, only Ubuntu 24.04, Ubuntu 26.04 and Debian 12 are"
+        if [[ ${SB_OPT[force_distro]} == 1 ]]; then
+            say "continuing because of --force-distro"
+        elif confirm "Continue on a distribution that is not tested?" n; then
+            SB_OPT[force_distro]=1
+        else
+            die 2 "stopped on a distribution that is not tested (--force-distro continues anyway)"
+        fi
+    fi
+    arch=$(host_arch)
+    if [[ $arch != x86_64 ]]; then
+        die 2 "architecture $arch is not supported: script/build-lpc.cmake has no pinned Arm GNU Toolchain and Ninja" \
+              "downloads for it, only for x86_64"
+    fi
+    say "architecture $arch: supported"
+    free=$(free_kb)
+    if ((free < SB_MIN_FREE_KB)); then
+        die 2 "only $((free / 1024 / 1024)) GB free in $SB_ROOT, $((SB_MIN_FREE_KB / 1024 / 1024)) GB are needed"
+    fi
+    say "free space: $((free / 1024 / 1024)) GB"
+    if net_ok; then
+        say "network: github.com reachable"
+    elif need_network; then
+        die 2 "github.com is not reachable (curl --head https://github.com failed); check the network or proxy"
+    else
+        warn "github.com is not reachable; the local repositories of the profile eigen do not need it"
+    fi
+    for tool in "${SB_TOOLS[@]}"; do
+        if ! command -v "$tool" > /dev/null 2>&1; then
+            missing+=("$tool")
+        fi
+    done
+    if ((${#missing[@]} > 0)); then
+        warn "missing tools: ${missing[*]} (step 2 offers the packages)"
+    else
+        say "tools: ${SB_TOOLS[*]} found"
+    fi
+}
+
+# Step 1: profile
+step_1() {
+    local name key
+    if [[ -z ${SB_OPT[profile]} ]]; then
+        if [[ $SB_YES == 0 ]]; then
+            say "profiles:"
+            for name in "${SB_PROFILES[@]}"; do
+                printf '  %-10s %s\n' "$name" "${SB_PROFILE_TEXT[$name]}"
+            done
+        fi
+        ask "Profile" "$SB_DEFAULT_PROFILE"
+        if [[ -z ${SB_PROFILE_LAYOUT[$SB_ANSWER]+set} ]]; then
+            die 2 "unknown profile '$SB_ANSWER', choose one of: ${SB_PROFILES[*]}"
+        fi
+        SB_OPT[profile]=$SB_ANSWER
+    fi
+    name=${SB_OPT[profile]}
+    if [[ $name == eigen ]]; then
+        for key in lib_url lib_branch apps_url apps_branch; do
+            if [[ -z ${SB_OPT[$key]} ]]; then
+                if [[ $SB_YES == 1 ]]; then
+                    die 2 "the profile eigen needs --${key//_/-}"
+                fi
+                ask "${key//_/ }" ""
+                if [[ -z $SB_ANSWER ]]; then
+                    die 2 "the profile eigen needs a ${key//_/ }"
+                fi
+                SB_OPT[$key]=$SB_ANSWER
+            fi
+        done
+    else
+        SB_OPT[lib_url]=${SB_PROFILE_LIB_URL[$name]}
+        SB_OPT[lib_branch]=${SB_PROFILE_LIB_BRANCH[$name]}
+        SB_OPT[apps_url]=${SB_PROFILE_APPS_URL[$name]}
+        SB_OPT[apps_branch]=${SB_PROFILE_APPS_BRANCH[$name]}
+    fi
+    if [[ $name == selfbus || $name == darthyson ]]; then
+        warn "the profile $name may not contain script/build-lpc.cmake yet; step 7 then reports it as FAIL"
+    fi
+    # The pins of the Pico SDK, picotool and OpenOCD are not yet in the libraries of these profiles
+    if [[ $name != eigen && ( ${SB_OPT[no_rp]} == 0 || ${SB_OPT[no_debug]} == 0 ) ]]; then
+        warn "the library of the profile $name may not have the Pico SDK, picotool and OpenOCD pins in" \
+             "script/tool-pins.txt yet; step 4 or 6 then stops. --no-rp and --no-debug set up the LPC11xx part only"
+    fi
+    say "profile $name, layout ${SB_PROFILE_LAYOUT[$name]}"
+    say "  lib:  ${SB_OPT[lib_url]} (${SB_OPT[lib_branch]})"
+    say "  apps: ${SB_OPT[apps_url]} (${SB_OPT[apps_branch]})"
+}
+
+# Step 2: system packages
+step_2() {
+    local pkg version candidate missing=() missing_optional=() all=() packages=("${SB_PACKAGES[@]}") optional=()
+    # A host compiler for the host tests and for building picotool
+    if [[ ${SB_OPT[with_host_tests]} == 1 || ${SB_OPT[no_rp]} == 0 ]]; then
+        packages+=(build-essential)
+    fi
+    if [[ ${SB_OPT[no_rp]} == 0 ]]; then
+        optional=("${SB_PACKAGES_USB[@]}")
+    fi
+    version=$(system_cmake_version)
+    if [[ -n $version ]] && version_ge "$version" "$SB_MIN_CMAKE"; then
+        say "system CMake $version is used"
+    else
+        candidate=$(apt_cmake_version)
+        if [[ -n $candidate ]] && version_ge "$candidate" "$SB_MIN_CMAKE"; then
+            packages+=(cmake)
+            say "system CMake ${version:-none} is too old or missing, the package cmake $candidate is enough"
+        else
+            say "system CMake ${version:-none} is older than $SB_MIN_CMAKE, step 4 downloads CMake" \
+                "(package: ${candidate:-unknown})"
+        fi
+    fi
+    for pkg in "${packages[@]}"; do
+        if ! package_installed "$pkg"; then
+            missing+=("$pkg")
+        fi
+    done
+    for pkg in "${optional[@]}"; do
+        if ! package_installed "$pkg"; then
+            missing_optional+=("$pkg")
+        fi
+    done
+    all=("${missing[@]}" "${missing_optional[@]}")
+    if ((${#all[@]} == 0)); then
+        say "all packages installed: ${packages[*]} ${optional[*]}"
+        return
+    fi
+    if ((${#missing[@]} > 0)); then
+        say "missing packages: ${missing[*]}"
+    fi
+    if ((${#missing_optional[@]} > 0)); then
+        say "missing optional packages: ${missing_optional[*]} (without them picotool has no USB)"
+    fi
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: offer sudo apt-get install -y ${all[*]}"
+        return
+    fi
+    if command -v sudo > /dev/null 2>&1 && command -v apt-get > /dev/null 2>&1; then
+        if { [[ $SB_YES == 1 && $SB_ALLOW_SUDO == 1 ]]; } ||
+           { [[ $SB_YES == 0 ]] && confirm "Install them with sudo apt-get install -y ${all[*]}?" y; }; then
+            run_logged sudo apt-get update || die 3 "sudo apt-get update failed"
+            run_logged sudo apt-get install -y -- "${all[@]}" || die 3 "sudo apt-get install failed"
+            return
+        fi
+    fi
+    if ((${#missing[@]} == 0)); then
+        say "continuing without the optional packages"
+        return
+    fi
+    say "install them and start this script again:"
+    say "  sudo apt-get install -y ${all[*]}"
+    exit 3
+}
+
+# Clones <url> <branch> to <dir>, or checks that an existing clone has this origin and branch
+clone_or_check() {
+    local what=$1 url=$2 branch=$3 dir=$4 origin current
+    if [[ -e $dir/.git ]]; then
+        origin=$(git -C "$dir" remote get-url origin 2>/dev/null) || origin="(none)"
+        current=$(git -C "$dir" symbolic-ref -q --short HEAD 2>/dev/null) || current="(detached)"
+        if ! same_url "$origin" "$url" || [[ $current != "$branch" ]]; then
+            die 4 "$what: $dir exists with origin $origin and branch $current, expected $url and $branch." \
+                  "Nothing changed; move the folder away or choose the matching profile."
+        fi
+        say "$what: existing clone kept ($dir, $branch)"
+        return
+    fi
+    if [[ -d $dir && -n "$(ls -A -- "$dir")" ]]; then
+        die 4 "$what: $dir exists and is not empty, nothing changed"
+    fi
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: git clone --branch $branch $url $dir"
+        return
+    fi
+    say "$what: cloning $url ($branch)"
+    run_logged git clone --branch "$branch" -- "$url" "$dir" || die 4 "$what: git clone of $url ($branch) failed"
+}
+
+# Step 3: repositories
+step_3() {
+    local lib
+    lib=$(lib_dir)
+    if [[ ${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]} != submodule ]]; then
+        die 2 "layout ${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]} is not yet implemented, only submodule"
+    fi
+    if [[ $SB_DRY_RUN == 0 ]]; then
+        mkdir -p -- "$SB_ROOT/repos"
+    fi
+    clone_or_check apps "${SB_OPT[apps_url]}" "${SB_OPT[apps_branch]}" "$SB_APPS_DIR"
+    if [[ $SB_DRY_RUN == 1 && ! -d $SB_APPS_DIR ]]; then
+        say "plan: clone the library into the submodule path $lib and set its remote in the apps"
+        return
+    fi
+    if [[ "$(git -C "$SB_APPS_DIR" ls-files --stage -- software-arm-lib)" != 160000* ]]; then
+        warn "the apps have no submodule software-arm-lib, the library is cloned to that path anyway"
+    fi
+    # The submodule pointer of the apps is too old for the CMake build, so the library is cloned on the branch of
+    # the profile into the submodule path. The pointer is not committed.
+    clone_or_check lib "${SB_OPT[lib_url]}" "${SB_OPT[lib_branch]}" "$lib"
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        return
+    fi
+    git -C "$SB_APPS_DIR" config submodule.software-arm-lib.url "${SB_OPT[lib_url]}"
+    git -C "$SB_APPS_DIR" config submodule.software-arm-lib.active true
+    SB_STATE_VALUES[hash.apps]=$(git -C "$SB_APPS_DIR" rev-parse HEAD)
+    SB_STATE_VALUES[hash.lib]=$(git -C "$lib" rev-parse HEAD)
+    say "apps ${SB_STATE_VALUES[hash.apps]} (${SB_OPT[apps_branch]})"
+    say "lib  ${SB_STATE_VALUES[hash.lib]} (${SB_OPT[lib_branch]})"
+}
+
+# Downloads <url> to downloads/<file> and checks its SHA-256; a wrong hash removes the file. <file-allowed> is "file"
+# only when a test hook gives the URL.
+download_checked() {
+    local url=$1 file=$2 sha256=$3 actual proto="=https"
+    # Only HTTPS, also after redirects; file:// only for the test hooks
+    if [[ ${4:-} == file ]]; then
+        proto="=https,file"
+    fi
+    mkdir -p -- "$SB_DOWNLOADS"
+    if [[ -f $SB_DOWNLOADS/$file ]]; then
+        actual=$(sha256sum -- "$SB_DOWNLOADS/$file")
+        if [[ ${actual%% *} == "$sha256" ]]; then
+            say "$file already downloaded"
+            return
+        fi
+        rm -f -- "$SB_DOWNLOADS/$file"
+    fi
+    say "downloading $url"
+    if ! run_logged curl --proto "$proto" --proto-redir =https --fail --location --silent --show-error --retry 2 \
+         --output "$SB_DOWNLOADS/$file.part" -- "$url"; then
+        rm -f -- "$SB_DOWNLOADS/$file.part"
+        die 2 "download of $url failed"
+    fi
+    actual=$(sha256sum -- "$SB_DOWNLOADS/$file.part")
+    if [[ ${actual%% *} != "$sha256" ]]; then
+        rm -f -- "$SB_DOWNLOADS/$file.part"
+        die 2 "SHA-256 of $file is ${actual%% *}, expected $sha256. Nothing extracted."
+    fi
+    mv -f -- "$SB_DOWNLOADS/$file.part" "$SB_DOWNLOADS/$file"
+}
+
+# Extracts downloads/<file> (tar.gz) and moves its only top folder, which must contain <probe>, to <target>
+extract_tool() {
+    local file=$1 probe=$2 target=$3 tmp="$SB_TOOLS_DIR/.extract" top
+    rm -rf -- "$tmp"
+    mkdir -p -- "$tmp"
+    run_logged tar -xzf "$SB_DOWNLOADS/$file" -C "$tmp" || die 2 "extracting $file failed"
+    top=("$tmp"/*/"$probe")
+    if ((${#top[@]} != 1)) || [[ ! -x ${top[0]} ]]; then
+        die 2 "$file does not contain exactly one */$probe"
+    fi
+    rm -rf -- "$target"
+    mv -- "${top[0]%/"$probe"}" "$target"
+    rm -rf -- "$tmp"
+}
+
+# Step 4: tools. Arm GNU and Ninja come with build-lpc.cmake in step 7, here CMake, the Pico SDK and picotool
+step_4() {
+    local lib pins version url file target gcc
+    lib=$(lib_dir)
+    pins="$lib/script/tool-pins.txt"
+    version=$(system_cmake_version)
+    if [[ -n $version ]] && version_ge "$version" "$SB_MIN_CMAKE"; then
+        SB_STATE_VALUES[tool.cmake]=$(command -v cmake || printf 'cmake')
+        say "CMake $version from the system"
+    elif [[ ${SB_OPT[no_download]} == 1 ]]; then
+        die 2 "CMake ${version:-none} is older than $SB_MIN_CMAKE and --no-download is set"
+    elif [[ $SB_DRY_RUN == 1 && ! -f $pins ]]; then
+        say "plan: download the CMake pinned in script/tool-pins.txt of the library to tools/"
+    elif [[ ! -f $pins ]]; then
+        die 2 "CMake ${version:-none} is older than $SB_MIN_CMAKE and the library has no script/tool-pins.txt" \
+              "with a CMake pin; install CMake $SB_MIN_CMAKE or newer"
+    else
+        read_pins "$pins"
+        check_download_pins "$pins" CMAKE
+        target="$SB_TOOLS_DIR/cmake-${SB_PIN[CMAKE_VERSION]}"
+        file=${SB_PIN[CMAKE_LINUX_X86_64_FILE]}
+        url="${SB_SETUP_FAKE_CMAKE_BASE_URL:-${SB_PIN[CMAKE_BASE_URL]}}/$file"
+        if [[ $SB_DRY_RUN == 1 ]]; then
+            say "plan: download $url (SHA-256 ${SB_PIN[CMAKE_LINUX_X86_64_SHA256]}) and extract it to $target"
+        elif [[ -x $target/bin/cmake ]]; then
+            say "CMake ${SB_PIN[CMAKE_VERSION]} already in $target"
+        else
+            download_checked "$url" "$file" "${SB_PIN[CMAKE_LINUX_X86_64_SHA256]}" \
+                             "${SB_SETUP_FAKE_CMAKE_BASE_URL:+file}"
+            extract_tool "$file" bin/cmake "$target"
+            say "CMake ${SB_PIN[CMAKE_VERSION]} extracted to $target"
+        fi
+        SB_STATE_VALUES[tool.cmake]="$target/bin/cmake"
+    fi
+    gcc=$(command -v arm-none-eabi-gcc 2>/dev/null) || true
+    if [[ -n $gcc ]]; then
+        say "note: $gcc is not used, the build check takes Arm GNU from <lib>/.toolchain/ for comparable images"
+    fi
+    if [[ -n ${ARM_TOOLCHAIN_PATH:-} ]]; then
+        say "note: ARM_TOOLCHAIN_PATH=$ARM_TOOLCHAIN_PATH is not used by the build check"
+    fi
+    if [[ ${SB_OPT[no_rp]} == 1 ]]; then
+        say "Pico SDK and picotool: skipped (--no-rp)"
+        return
+    fi
+    if [[ ! -f $pins ]]; then
+        if [[ $SB_DRY_RUN == 1 ]]; then
+            say "plan: clone the Pico SDK and build picotool as pinned in script/tool-pins.txt of the library"
+            return
+        fi
+        die 2 "the library has no script/tool-pins.txt with the Pico SDK and picotool pins (--no-rp skips them)"
+    fi
+    read_pins "$pins"
+    setup_pico_sdk "$pins"
+    if [[ $SB_STOP_AFTER == 4b ]]; then
+        say "stopped after step 4b (--stop-after)"
+        exit 0
+    fi
+    setup_picotool "$pins" "${SB_STATE_VALUES[tool.cmake]:-cmake}"
+}
+
+# Clones the tag <tag> of <url> to <dir> without submodules and checks that it is <commit>; otherwise <dir> is removed.
+# Only HTTPS, a local path only for the test hooks (<file-allowed> = "file").
+clone_pinned() {
+    local what=$1 url=$2 tag=$3 commit=$4 dir=$5 actual
+    local -a protocols=(-c protocol.allow=never -c protocol.https.allow=always)
+    if [[ ${6:-} == file ]]; then
+        protocols+=(-c protocol.file.allow=always)
+    fi
+    if ! run_logged git "${protocols[@]}" clone --quiet --depth 1 --branch "$tag" --no-recurse-submodules -- \
+         "$url" "$dir"; then
+        rm -rf -- "$dir"
+        die 2 "$what: git clone of $url ($tag) failed"
+    fi
+    actual=$(git -C "$dir" rev-parse HEAD)
+    if [[ $actual != "$commit" ]]; then
+        rm -rf -- "$dir"
+        die 2 "$what: tag $tag of $url is commit $actual, expected $commit. Nothing kept."
+    fi
+}
+
+# Step 4b: Pico SDK at the pinned tag, without submodules, commit checked against the pin
+setup_pico_sdk() {
+    local pins=$1 dir part url tag commit actual
+    check_git_pins "$pins" PICO_SDK
+    tag=${SB_PIN[PICO_SDK_VERSION]}
+    commit=${SB_PIN[PICO_SDK_COMMIT]}
+    dir="$SB_TOOLS_DIR/pico-sdk-$tag"
+    url=${SB_SETUP_FAKE_PICO_SDK_GIT_URL:-${SB_PIN[PICO_SDK_GIT_URL]}}
+    if [[ -e $dir/.git ]]; then
+        actual=$(git -C "$dir" rev-parse HEAD 2>/dev/null) || actual="(none)"
+        if [[ $actual != "$commit" ]]; then
+            die 2 "Pico SDK: $dir is at commit $actual, expected $commit. Nothing changed; move the folder away."
+        fi
+        say "Pico SDK $tag already in $dir"
+    elif [[ -e $dir ]]; then
+        die 2 "Pico SDK: $dir exists and is no Git clone, nothing changed"
+    elif [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: git clone --depth 1 --branch $tag $url $dir (without submodules), check commit $commit"
+        return
+    else
+        # Clone to <dir>.part and rename it only after the commit check, so that an interrupted clone (Ctrl+C,
+        # network) is not taken for the SDK; the next run removes the old .part
+        part="$SB_TOOLS_DIR/.pico-sdk-$tag.part"
+        mkdir -p -- "$SB_TOOLS_DIR"
+        rm -rf -- "$part"
+        say "Pico SDK: cloning $url ($tag) without submodules"
+        clone_pinned "Pico SDK" "$url" "$tag" "$commit" "$part" "${SB_SETUP_FAKE_PICO_SDK_GIT_URL:+file}"
+        mv -- "$part" "$dir"
+        say "Pico SDK $tag in $dir, commit $commit checked"
+    fi
+    SB_STATE_VALUES[tool.pico_sdk]=$dir
+    SB_STATE_VALUES[hash.pico_sdk]=$commit
+}
+
+# Ninja to build picotool in SB_NINJA: the one in PATH, otherwise the pinned download in tools/ninja-<version>/
+find_ninja() {
+    local pins=$1 dir file url
+    SB_NINJA=$(command -v ninja 2>/dev/null) || SB_NINJA=""
+    if [[ -n $SB_NINJA ]]; then
+        say "Ninja $SB_NINJA"
+        return
+    fi
+    check_download_pins "$pins" NINJA
+    dir="$SB_TOOLS_DIR/ninja-${SB_PIN[NINJA_VERSION]}"
+    SB_NINJA="$dir/ninja"
+    if [[ -x $SB_NINJA ]]; then
+        say "Ninja ${SB_PIN[NINJA_VERSION]} already in $dir"
+        return
+    fi
+    file=${SB_PIN[NINJA_LINUX_X86_64_FILE]}
+    url="${SB_SETUP_FAKE_NINJA_BASE_URL:-${SB_PIN[NINJA_BASE_URL]}}/$file"
+    download_checked "$url" "$file" "${SB_PIN[NINJA_LINUX_X86_64_SHA256]}" "${SB_SETUP_FAKE_NINJA_BASE_URL:+file}"
+    mkdir -p -- "$dir"
+    run_logged unzip -q -o "$SB_DOWNLOADS/$file" -d "$dir" || die 2 "extracting $file failed"
+    if [[ ! -x $SB_NINJA ]]; then
+        die 2 "$file contains no ninja"
+    fi
+    say "Ninja ${SB_PIN[NINJA_VERSION]} extracted to $dir"
+}
+
+# Directory of picotoolConfig.cmake below <prefix>, empty if there is none
+picotool_config_dir() {
+    local found=""
+    if [[ -d $1 ]]; then
+        found=$(find "$1" -name picotoolConfig.cmake -print -quit)
+    fi
+    if [[ -n $found ]]; then
+        dirname -- "$found"
+    fi
+}
+
+# Step 4c: picotool from the pinned tag, built with the Pico SDK and installed to tools/picotool-<version>/. With USB
+# only if libusb-1.0-0-dev and pkg-config are installed; without USB it serves the build, flashing goes over the probe.
+setup_picotool() {
+    local pins=$1 cmake=$2 prefix url tag commit src build config path usb=yes
+    local -a args
+    check_git_pins "$pins" PICOTOOL
+    tag=${SB_PIN[PICOTOOL_VERSION]}
+    commit=${SB_PIN[PICOTOOL_COMMIT]}
+    prefix="$SB_TOOLS_DIR/picotool-$tag"
+    url=${SB_SETUP_FAKE_PICOTOOL_GIT_URL:-${SB_PIN[PICOTOOL_GIT_URL]}}
+    if ! package_installed libusb-1.0-0-dev || ! package_installed pkg-config; then
+        usb=no
+    fi
+    config=$(picotool_config_dir "$prefix")
+    if [[ -n $config ]]; then
+        usb=${SB_STATE_VALUES[picotool.usb]:-$usb}
+        say "picotool $tag already in $prefix"
+    elif [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: build picotool $tag from $url (commit $commit, USB: $usb) with the Pico SDK, install it to $prefix"
+        return
+    else
+        find_ninja "$pins"
+        src="$SB_TOOLS_DIR/.picotool-src"
+        build="$SB_TOOLS_DIR/.picotool-build"
+        rm -rf -- "$src" "$build"
+        say "picotool: cloning $url ($tag)"
+        clone_pinned picotool "$url" "$tag" "$commit" "$src" "${SB_SETUP_FAKE_PICOTOOL_GIT_URL:+file}"
+        args=(-S "$src" -B "$build" -G Ninja "-DCMAKE_MAKE_PROGRAM=$SB_NINJA"
+              "-DPICO_SDK_PATH=${SB_STATE_VALUES[tool.pico_sdk]}" -DCMAKE_BUILD_TYPE=Release
+              "-DCMAKE_INSTALL_PREFIX=$prefix")
+        if [[ $usb == no ]]; then
+            args+=(-DPICOTOOL_NO_LIBUSB=1)
+        fi
+        say "picotool: cmake ${args[*]}"
+        # picotool builds helper programs as external projects with the same generator but without
+        # CMAKE_MAKE_PROGRAM, so they look for ninja in PATH
+        path="$(dirname -- "$SB_NINJA"):$PATH"
+        if ! run_logged env PATH="$path" "$cmake" "${args[@]}" ||
+           ! run_logged env PATH="$path" "$cmake" --build "$build" ||
+           ! run_logged env PATH="$path" "$cmake" --install "$build"; then
+            die 2 "picotool: build failed, see setup.log (needs a host compiler from build-essential and Ninja)"
+        fi
+        rm -rf -- "$src" "$build"
+        config=$(picotool_config_dir "$prefix")
+        if [[ -z $config ]]; then
+            die 2 "picotool: no picotoolConfig.cmake in $prefix after the install"
+        fi
+        say "picotool $tag installed to $prefix (commit $commit)"
+    fi
+    if [[ $usb == no ]]; then
+        warn "picotool without USB (libusb-1.0-0-dev or pkg-config missing): no USB: flash over the debug probe"
+    fi
+    SB_STATE_VALUES[tool.picotool_dir]=$config
+    SB_STATE_VALUES[picotool.usb]=$usb
+    SB_STATE_VALUES[hash.picotool]=$commit
+}
+
+step_5() {
+    say "IDE setup is not part of this version yet; use selfbus-env.sh with CMake and an editor of your choice"
+}
+
+# Step 6a: the pinned xPack OpenOCD in tools/openocd-<version>/
+setup_openocd() {
+    local pins=$1 target file url
+    check_download_pins "$pins" OPENOCD
+    target="$SB_TOOLS_DIR/openocd-${SB_PIN[OPENOCD_VERSION]}"
+    file=${SB_PIN[OPENOCD_LINUX_X86_64_FILE]}
+    url="${SB_SETUP_FAKE_OPENOCD_BASE_URL:-${SB_PIN[OPENOCD_BASE_URL]}}/$file"
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: download $url (SHA-256 ${SB_PIN[OPENOCD_LINUX_X86_64_SHA256]}) and extract it to $target"
+        return
+    elif [[ -x $target/bin/openocd ]]; then
+        say "OpenOCD ${SB_PIN[OPENOCD_VERSION]} already in $target"
+    else
+        download_checked "$url" "$file" "${SB_PIN[OPENOCD_LINUX_X86_64_SHA256]}" \
+                         "${SB_SETUP_FAKE_OPENOCD_BASE_URL:+file}"
+        extract_tool "$file" bin/openocd "$target"
+        say "OpenOCD ${SB_PIN[OPENOCD_VERSION]} extracted to $target"
+    fi
+    SB_STATE_VALUES[tool.openocd]=$target
+    SB_STATE_VALUES[hash.openocd]=${SB_PIN[OPENOCD_LINUX_X86_64_SHA256]}
+}
+
+# One line of the udev rule for <vendor:product>, or a comment if the ID is not known
+udev_rule() {
+    local text=$1 id=$2
+    if [[ $id =~ ^([0-9a-f]{4}):([0-9a-f]{4})$ ]]; then
+        printf '# %s\nATTRS{idVendor}=="%s", ATTRS{idProduct}=="%s", MODE="660", GROUP="plugdev", TAG+="uaccess"\n' \
+            "$text" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+    else
+        printf '# %s: USB ID not known yet; add a line like the ones above (lsusb shows "ID <vendor>:<product>")\n' \
+            "$text"
+    fi
+}
+
+# Step 6b: the udev rule for the probes in the folder. It goes to /etc/udev/rules.d/ and the user to the groups
+# plugdev and dialout (UART of the probe) only after a yes (--yes needs --allow-sudo); otherwise the commands are shown.
+setup_udev() {
+    local rules="$SB_ROOT/$SB_UDEV_RULES_NAME" installed="/etc/udev/rules.d/$SB_UDEV_RULES_NAME"
+    local user group groups="" line
+    local -a commands
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: write $rules, offer to copy it to /etc/udev/rules.d/ and to add the user to plugdev and dialout"
+        return
+    fi
+    {
+        printf '# udev rule for the debug probes of the Selfbus setup, written by selfbus-setup.sh\n'
+        udev_rule "Raspberry Pi Debug Probe (CMSIS-DAP)" "$SB_USB_ID_DEBUG_PROBE"
+        udev_rule "RP2350 in BOOTSEL mode (picotool)" "$SB_USB_ID_RP2350_BOOT"
+        udev_rule "SBDAP (CMSIS-DAP)" "$SB_USB_ID_SBDAP"
+    } > "$rules"
+    say "wrote $rules"
+    if [[ ! $SB_USB_ID_SBDAP =~ ^[0-9a-f]{4}:[0-9a-f]{4}$ ]]; then
+        warn "the USB ID of the SBDAP is not known yet, the rule has no line for it (open)"
+    fi
+    user=$(id -un)
+    for group in plugdev dialout; do
+        if [[ " $(id -nG "$user") " != *" $group "* ]]; then
+            groups+="${groups:+,}$group"
+        fi
+    done
+    commands=("sudo install -m 0644 $(printf '%q' "$rules") $installed" "sudo udevadm control --reload-rules")
+    if [[ -n $groups ]]; then
+        commands+=("sudo usermod -aG $groups $user")
+    fi
+    if [[ -f $installed && -z $groups ]] && cmp -s -- "$rules" "$installed"; then
+        say "udev rule already installed, $user is in plugdev and dialout"
+        SB_STATE_VALUES[udev]="installed"
+        return
+    fi
+    if command -v sudo > /dev/null 2>&1 && command -v udevadm > /dev/null 2>&1; then
+        if { [[ $SB_YES == 1 && $SB_ALLOW_SUDO == 1 ]]; } ||
+           { [[ $SB_YES == 0 ]] && confirm "Install the udev rule and add $user to plugdev and dialout with sudo?" y; }
+        then
+            if run_logged sudo install -m 0644 -- "$rules" "$installed" &&
+               run_logged sudo udevadm control --reload-rules &&
+               { [[ -z $groups ]] || run_logged sudo usermod -aG "$groups" "$user"; }; then
+                SB_STATE_VALUES[udev]="installed"
+                say "udev rule installed; plug the probe in again (and log in again if groups were added)"
+                return
+            fi
+            warn "installing the udev rule failed, see setup.log"
+        fi
+    fi
+    printf -v line '%s; ' "${commands[@]}"
+    SB_STATE_VALUES[udev]="not installed, to install: ${line%; }"
+    say "udev rule not installed; to install it later:"
+    for line in "${commands[@]}"; do
+        say "  $line"
+    done
+}
+
+# Step 6c and 7: <gdb> --version. If GDB does not start, the missing libraries (ldd) and a package proposal are shown;
+# never fatal.
+check_gdb() {
+    local gdb=$1 out lib packages=()
+    if [[ ! -x $gdb ]]; then
+        SB_STATE_VALUES[gdb]="not found ($gdb)"
+        warn "GDB not found: $gdb"
+        return 1
+    fi
+    if out=$("$gdb" --version 2>&1); then
+        SB_STATE_VALUES[gdb]=${out%%$'\n'*}
+        say "GDB: ${SB_STATE_VALUES[gdb]}"
+        return 0
+    fi
+    warn "$gdb --version failed: ${out%%$'\n'*}"
+    while read -r lib _; do
+        say "  ldd: $lib => not found"
+        case $lib in
+            libncurses.so.5 | libtinfo.so.5) packages+=(libncurses5 libtinfo5) ;;
+            libncursesw.so.6 | libtinfo.so.6) packages+=(libncursesw6 libtinfo6) ;;
+            libpython3*) packages+=("${lib%%.so*}") ;;
+            *) packages+=("<apt-file search $lib>") ;;
+        esac
+    done < <(ldd "$gdb" 2>/dev/null | grep 'not found' || true)
+    SB_STATE_VALUES[gdb]="does not start (${out%%$'\n'*}), packages: ${packages[*]:-unknown}"
+    say "GDB needs: sudo apt-get install -y ${packages[*]:-<see ldd above>}"
+    return 1
+}
+
+# Path of arm-none-eabi-gdb in the Arm GNU Toolchain that build-lpc.cmake downloads
+gdb_path() {
+    printf '%s/.toolchain/arm-gnu-toolchain-%s/bin/arm-none-eabi-gdb\n' "$(lib_dir)" \
+        "${SB_PIN[ARM_GNU_VERSION]:-unknown}"
+}
+
+# Step 6: debug tools for CMSIS-DAP probes (RP2350 and LPC11xx): OpenOCD, udev rule, GDB
+step_6() {
+    local pins gdb
+    if [[ ${SB_OPT[no_debug]} == 1 ]]; then
+        say "debug tools: skipped (--no-debug)"
+        return
+    fi
+    pins="$(lib_dir)/script/tool-pins.txt"
+    if [[ -f $pins ]]; then
+        read_pins "$pins"
+        setup_openocd "$pins"
+    elif [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: download the OpenOCD pinned in script/tool-pins.txt of the library to tools/"
+    else
+        die 2 "the library has no script/tool-pins.txt with the OpenOCD pins (--no-debug skips them)"
+    fi
+    setup_udev
+    gdb=$(gdb_path)
+    if [[ -x $gdb ]]; then
+        check_gdb "$gdb" || true
+    else
+        say "GDB comes with the Arm GNU Toolchain of the build check, step 7 checks it"
+    fi
+}
+
+# Step 7 (a): build-lpc.cmake in the library. A foreign arm-none-eabi-gcc or ninja is not taken: either the copies in
+# .toolchain/ are passed, or find_program is switched off for PATH, the system paths and the CMake environment
+# variables (CMAKE_PROGRAM_PATH, CMAKE_PREFIX_PATH), so that the pinned ones are downloaded.
+check_build_lpc() {
+    local lib=$1 cmake=$2 arm=$3 ninja=$4 args=()
+    if [[ ! -f $lib/script/build-lpc.cmake ]]; then
+        say "(a) FAIL: no script/build-lpc.cmake in the library of the profile ${SB_OPT[profile]}"
+        return 1
+    fi
+    if [[ -x $arm/bin/arm-none-eabi-gcc ]]; then
+        args+=("-DARM_TOOLCHAIN_PATH=$arm")
+    fi
+    if [[ -x $ninja/ninja ]]; then
+        args+=("-DNINJA=$ninja/ninja")
+    fi
+    if ((${#args[@]} < 2)); then
+        args+=(-DCMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH=OFF -DCMAKE_FIND_USE_CMAKE_SYSTEM_PATH=OFF
+               -DCMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH=OFF)
+    fi
+    if [[ ${SB_OPT[no_download]} == 1 ]]; then
+        args+=(-DSB_NO_DOWNLOAD=ON)
+    fi
+    say "(a) cmake ${args[*]} -P script/build-lpc.cmake"
+    if ! run_in "$lib" env -u ARM_TOOLCHAIN_PATH SOURCE_DATE_EPOCH="$SB_SOURCE_DATE_EPOCH" "$cmake" "${args[@]}" \
+         -P script/build-lpc.cmake; then
+        say "(a) FAIL: build-lpc.cmake failed, see setup.log"
+        return 1
+    fi
+    say "(a) PASS"
+}
+
+# Step 7 (b): out8-bcu1 of the apps with the toolchain and Ninja from .toolchain/
+check_out8() {
+    local cmake=$1 arm=$2 ninja=$3 dir="$SB_APPS_DIR/actuators/outputs/out8-bcu1"
+    if [[ ! -f $dir/CMakePresets.json ]]; then
+        say "(b) FAIL: $dir/CMakePresets.json missing"
+        return 1
+    fi
+    if [[ ! -x $arm/bin/arm-none-eabi-gcc || ! -x $ninja/ninja ]]; then
+        say "(b) FAIL: no Arm GNU Toolchain or Ninja in .toolchain/ (from (a))"
+        return 1
+    fi
+    say "(b) out8-bcu1: cmake --workflow --preset build-arm-all --fresh"
+    if ! run_in "$dir" env ARM_TOOLCHAIN_PATH="$arm" PATH="$ninja:$(dirname -- "$cmake"):$PATH" \
+         SOURCE_DATE_EPOCH="$SB_SOURCE_DATE_EPOCH" "$cmake" --workflow --preset build-arm-all --fresh; then
+        say "(b) FAIL: out8-bcu1 build failed, see setup.log"
+        return 1
+    fi
+    say "(b) PASS"
+}
+
+# Step 7 (c): host tests of the library as in the CI
+check_host_tests() {
+    local lib=$1 cmake=$2 ninja=$3 dir="$1/test/lib-test-cases" bin
+    bin="$(dirname -- "$cmake")"
+    say "(c) host tests in test/lib-test-cases (x64, debug-x64, test-debug-x64)"
+    if run_in "$dir" env PATH="$ninja:$bin:$PATH" "$cmake" --preset x64 &&
+       run_in "$dir" env PATH="$ninja:$bin:$PATH" "$cmake" --build --preset debug-x64 &&
+       run_in "$dir" env PATH="$ninja:$bin:$PATH" "$bin/ctest" --preset test-debug-x64 --output-on-failure \
+              --no-tests=error; then
+        say "(c) PASS"
+        return 0
+    fi
+    say "(c) FAIL: host tests failed, see setup.log"
+    return 1
+}
+
+# Step 7 (d): RP2350 builds as in the CI, two examples of the library and out8-bcu1 of the apps
+check_rp_builds() {
+    local lib=$1 cmake=$2 arm=$3 ninja=$4 dir failed=0
+    local -a dirs=("$lib/examples/rp2350-smoke" "$lib/examples/rp2350-knx-bcu1"
+                   "$SB_APPS_DIR/actuators/outputs/out8-bcu1")
+    if [[ ! -x $arm/bin/arm-none-eabi-gcc || ! -x $ninja/ninja ]]; then
+        say "(d) FAIL: no Arm GNU Toolchain or Ninja in .toolchain/ (from (a))"
+        return 1
+    fi
+    for dir in "${dirs[@]}"; do
+        if [[ ! -f $dir/CMakePresets.json ]]; then
+            say "(d) FAIL: $dir/CMakePresets.json missing"
+            failed=1
+            continue
+        fi
+        say "(d) ${dir#"$SB_ROOT/"}: cmake --workflow --preset build-rp2350-pico2-all --fresh"
+        if ! run_in "$dir" env ARM_TOOLCHAIN_PATH="$arm" PICO_SDK_PATH="${SB_STATE_VALUES[tool.pico_sdk]:-}" \
+             PICOTOOL_DIR="${SB_STATE_VALUES[tool.picotool_dir]:-}" PATH="$ninja:$(dirname -- "$cmake"):$PATH" \
+             SOURCE_DATE_EPOCH="$SB_SOURCE_DATE_EPOCH" "$cmake" --workflow --preset build-rp2350-pico2-all --fresh; then
+            say "(d) FAIL: RP2350 build in $dir failed, see setup.log"
+            failed=1
+        fi
+    done
+    if [[ $failed == 0 ]]; then
+        say "(d) PASS"
+    fi
+    return "$failed"
+}
+
+# Step 7 (e): host tests of the RP2350 port as in the CI
+check_rp_host_tests() {
+    local dir="$1/test/rp2350-host" cmake=$2 ninja=$3
+    say "(e) RP2350 host tests in test/rp2350-host (workflow host-test)"
+    if run_in "$dir" env PICO_SDK_PATH="${SB_STATE_VALUES[tool.pico_sdk]:-}" \
+              PATH="$ninja:$(dirname -- "$cmake"):$PATH" "$cmake" --workflow --preset host-test --fresh; then
+        say "(e) PASS"
+        return 0
+    fi
+    say "(e) FAIL: RP2350 host tests failed, see setup.log"
+    return 1
+}
+
+# Step 7 (f): openocd --version and the target configurations for the RP2350 and the LPC11xx
+check_openocd() {
+    local openocd=$1 cfg failed=0
+    if [[ ! -x $openocd/bin/openocd ]]; then
+        say "(f) FAIL: no OpenOCD in $openocd"
+        return 1
+    fi
+    SB_STATE_VALUES[openocd.version]=$("$openocd/bin/openocd" --version 2>&1 | head -n 1) || true
+    say "(f) ${SB_STATE_VALUES[openocd.version]}"
+    for cfg in target/rp2350.cfg target/lpc11xx.cfg; do
+        if [[ -f $openocd/openocd/scripts/$cfg ]]; then
+            say "(f) $cfg found"
+        else
+            say "(f) FAIL: $openocd/openocd/scripts/$cfg missing"
+            failed=1
+        fi
+    done
+    if [[ $failed == 0 ]]; then
+        say "(f) PASS"
+    fi
+    return "$failed"
+}
+
+# Step 7 (h), only with --probe-check: OpenOCD with openocd/sbdap_pico2.cfg of the library connects to the probe and
+# the RP2350 and only reads: init, targets, shutdown (no flash, no reset)
+check_probe() {
+    local openocd=$1 lib=$2
+    if [[ ! -x $openocd/bin/openocd || ! -f $lib/openocd/sbdap_pico2.cfg ]]; then
+        say "(h) FAIL: no OpenOCD in $openocd or no openocd/sbdap_pico2.cfg in the library"
+        return 1
+    fi
+    say "(h) probe check: openocd -f openocd/sbdap_pico2.cfg -c init -c targets -c shutdown"
+    if ! run_in "$lib" "$openocd/bin/openocd" -s "$openocd/openocd/scripts" -f openocd/sbdap_pico2.cfg \
+         -c init -c targets -c shutdown; then
+        say "(h) FAIL: OpenOCD found no probe or no target, see setup.log"
+        return 1
+    fi
+    say "(h) PASS"
+}
+
+write_env() {
+    local cmake=$1 arm=$2 ninja=$3 dir
+    local -a path=("$ninja" "$(dirname -- "$cmake")")
+    if [[ -n ${SB_STATE_VALUES[tool.openocd]:-} ]]; then
+        path+=("${SB_STATE_VALUES[tool.openocd]}/bin")
+    fi
+    {
+        printf '# Written by selfbus-setup.sh %(%Y-%m-%d %H:%M:%S)T. Use: source selfbus-env.sh\n' -1
+        printf '# Profile %s, layout %s\n' "${SB_OPT[profile]}" "${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]}"
+        printf '# lib  %s %s %s\n' "${SB_OPT[lib_url]}" "${SB_OPT[lib_branch]}" "${SB_STATE_VALUES[hash.lib]:-}"
+        printf '# apps %s %s %s\n' "${SB_OPT[apps_url]}" "${SB_OPT[apps_branch]}" "${SB_STATE_VALUES[hash.apps]:-}"
+        printf 'export ARM_TOOLCHAIN_PATH=%q\n' "$arm"
+        if [[ -n ${SB_STATE_VALUES[tool.pico_sdk]:-} ]]; then
+            printf 'export PICO_SDK_PATH=%q\n' "${SB_STATE_VALUES[tool.pico_sdk]}"
+        fi
+        if [[ -n ${SB_STATE_VALUES[tool.picotool_dir]:-} ]]; then
+            printf 'export PICOTOOL_DIR=%q\n' "${SB_STATE_VALUES[tool.picotool_dir]}"
+        fi
+        printf 'export PATH='
+        for dir in "${path[@]}"; do
+            printf '%q:' "$dir"
+        done
+        printf '"$PATH"\n'
+    } > "$SB_ENV_FILE"
+    say "wrote $SB_ENV_FILE"
+}
+
+tool_version() {
+    if [[ -x $1 ]]; then
+        "$1" --version 2>/dev/null | head -n 1
+    else
+        printf 'not found\n'
+    fi
+}
+
+write_report() {
+    local cmake=$1 arm=$2 ninja=$3 lib=$4 step summary bins=()
+    summary="$lib/build-lpc/build-lpc-summary.txt"
+    {
+        printf 'Selfbus setup report, %(%Y-%m-%d %H:%M:%S)T\n\n' -1
+        printf 'Folder:  %s\n' "$SB_ROOT"
+        printf 'Profile: %s, layout %s\n' "${SB_OPT[profile]}" "${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]}"
+        printf 'lib:     %s %s %s\n' "${SB_OPT[lib_url]}" "${SB_OPT[lib_branch]}" "${SB_STATE_VALUES[hash.lib]:-}"
+        printf 'apps:    %s %s %s\n' "${SB_OPT[apps_url]}" "${SB_OPT[apps_branch]}" "${SB_STATE_VALUES[hash.apps]:-}"
+        printf 'SOURCE_DATE_EPOCH: %s\n\n' "$SB_SOURCE_DATE_EPOCH"
+        printf 'Steps:\n'
+        for step in "${SB_STEPS[@]}" 7a 7b 7c 7d 7e 7f 7g 7h; do
+            printf '  %-3s %s\n' "$step" "${SB_RESULT[$step]:-PASS (earlier run)}"
+        done
+        printf '\nTools:\n'
+        printf '  CMake:    %s (%s)\n' "$(tool_version "$cmake")" "$cmake"
+        printf '  Arm GNU:  %s (%s)\n' "$(tool_version "$arm/bin/arm-none-eabi-gcc")" "$arm"
+        printf '  Ninja:    %s (%s)\n' "$(tool_version "$ninja/ninja")" "$ninja"
+        if [[ ${SB_OPT[no_rp]} == 1 ]]; then
+            printf '  Pico SDK, picotool: not set up (--no-rp)\n'
+        else
+            printf '  Pico SDK: %s, commit %s (%s)\n' "${SB_PIN[PICO_SDK_VERSION]:-?}" \
+                "${SB_STATE_VALUES[hash.pico_sdk]:-?}" "${SB_STATE_VALUES[tool.pico_sdk]:-?}"
+            printf '  picotool: %s, commit %s, USB %s (PICOTOOL_DIR %s)\n' "${SB_PIN[PICOTOOL_VERSION]:-?}" \
+                "${SB_STATE_VALUES[hash.picotool]:-?}" "${SB_STATE_VALUES[picotool.usb]:-?}" \
+                "${SB_STATE_VALUES[tool.picotool_dir]:-?}"
+            if [[ ${SB_STATE_VALUES[picotool.usb]:-} == no ]]; then
+                printf '            no USB: flash over the debug probe\n'
+            fi
+        fi
+        if [[ ${SB_OPT[no_debug]} == 1 ]]; then
+            printf '  OpenOCD, udev, GDB: not set up (--no-debug)\n'
+        else
+            printf '  OpenOCD:  %s, SHA-256 %s (%s)\n' "${SB_STATE_VALUES[openocd.version]:-?}" \
+                "${SB_STATE_VALUES[hash.openocd]:-?}" "${SB_STATE_VALUES[tool.openocd]:-?}"
+            printf '  GDB:      %s\n' "${SB_STATE_VALUES[gdb]:-?}"
+            printf '  udev:     %s\n' "${SB_STATE_VALUES[udev]:-?}"
+            if [[ ! $SB_USB_ID_SBDAP =~ ^[0-9a-f]{4}:[0-9a-f]{4}$ ]]; then
+                printf '  OPEN:     USB ID of the SBDAP not known yet, %s has no line for it\n' "$SB_UDEV_RULES_NAME"
+            fi
+        fi
+        printf '\nbuild-lpc-summary.txt:\n'
+        if [[ -f $summary ]]; then
+            cat -- "$summary"
+        else
+            printf '  (missing)\n'
+        fi
+        printf '\nout8-bcu1 images (SHA-256):\n'
+        shopt -s nullglob
+        bins=("$SB_APPS_DIR"/actuators/outputs/out8-bcu1/cmake-build/arm/*/*.bin)
+        shopt -u nullglob
+        if ((${#bins[@]} > 0)); then
+            (cd -- "$SB_APPS_DIR/actuators/outputs/out8-bcu1/cmake-build/arm" &&
+             sha256sum -- "${bins[@]#"$SB_APPS_DIR/actuators/outputs/out8-bcu1/cmake-build/arm/"}")
+        else
+            printf '  (none)\n'
+        fi
+    } > "$SB_REPORT"
+    say "wrote $SB_REPORT"
+}
+
+# Step 7: build check, selfbus-env.sh and report
+step_7() {
+    local lib cmake arm ninja ok=1
+    lib=$(lib_dir)
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: (a) cmake [-D...] -P script/build-lpc.cmake in $lib (SOURCE_DATE_EPOCH=$SB_SOURCE_DATE_EPOCH)"
+        say "plan: (b) cmake --workflow --preset build-arm-all in actuators/outputs/out8-bcu1"
+        if [[ ${SB_OPT[with_host_tests]} == 1 ]]; then
+            say "plan: (c) host tests in test/lib-test-cases"
+        fi
+        if [[ ${SB_OPT[no_rp]} == 0 ]]; then
+            say "plan: (d) cmake --workflow --preset build-rp2350-pico2-all in examples/rp2350-smoke," \
+                "examples/rp2350-knx-bcu1 and out8-bcu1"
+            if [[ ${SB_OPT[with_host_tests]} == 1 ]]; then
+                say "plan: (e) RP2350 host tests in test/rp2350-host"
+            fi
+        fi
+        if [[ ${SB_OPT[no_debug]} == 0 ]]; then
+            say "plan: (f) openocd --version, target/rp2350.cfg and target/lpc11xx.cfg; (g) arm-none-eabi-gdb --version"
+            if [[ $SB_PROBE_CHECK == 1 ]]; then
+                say "plan: (h) probe check, openocd -c init -c targets -c shutdown"
+            fi
+        fi
+        say "plan: write $SB_ENV_FILE and $SB_REPORT"
+        return
+    fi
+    cmake=${SB_STATE_VALUES[tool.cmake]:-cmake}
+    if [[ -f $lib/script/tool-pins.txt ]]; then
+        read_pins "$lib/script/tool-pins.txt"
+    fi
+    arm="$lib/.toolchain/arm-gnu-toolchain-${SB_PIN[ARM_GNU_VERSION]:-unknown}"
+    ninja="$lib/.toolchain/ninja-${SB_PIN[NINJA_VERSION]:-unknown}"
+    if check_build_lpc "$lib" "$cmake" "$arm" "$ninja"; then
+        SB_RESULT[7a]=PASS
+    else
+        SB_RESULT[7a]=FAIL
+        ok=0
+    fi
+    if check_out8 "$cmake" "$arm" "$ninja"; then
+        SB_RESULT[7b]=PASS
+    else
+        SB_RESULT[7b]=FAIL
+        ok=0
+    fi
+    if [[ ${SB_OPT[with_host_tests]} == 0 ]]; then
+        SB_RESULT[7c]="SKIP (no --with-host-tests)"
+    elif check_host_tests "$lib" "$cmake" "$ninja"; then
+        SB_RESULT[7c]=PASS
+    else
+        SB_RESULT[7c]=FAIL
+        ok=0
+    fi
+    if [[ ${SB_OPT[no_rp]} == 1 ]]; then
+        SB_RESULT[7d]="SKIP (--no-rp)"
+        SB_RESULT[7e]="SKIP (--no-rp)"
+    else
+        if check_rp_builds "$lib" "$cmake" "$arm" "$ninja"; then
+            SB_RESULT[7d]=PASS
+        else
+            SB_RESULT[7d]=FAIL
+            ok=0
+        fi
+        if [[ ${SB_OPT[with_host_tests]} == 0 ]]; then
+            SB_RESULT[7e]="SKIP (no --with-host-tests)"
+        elif check_rp_host_tests "$lib" "$cmake" "$ninja"; then
+            SB_RESULT[7e]=PASS
+        else
+            SB_RESULT[7e]=FAIL
+            ok=0
+        fi
+    fi
+    if [[ ${SB_OPT[no_debug]} == 1 ]]; then
+        SB_RESULT[7f]="SKIP (--no-debug)"
+        SB_RESULT[7g]="SKIP (--no-debug)"
+        SB_RESULT[7h]="SKIP (--no-debug)"
+    else
+        if check_openocd "${SB_STATE_VALUES[tool.openocd]:-}"; then
+            SB_RESULT[7f]=PASS
+        else
+            SB_RESULT[7f]=FAIL
+            ok=0
+        fi
+        # GDB only warns: the build does not need it
+        if check_gdb "$arm/bin/arm-none-eabi-gdb"; then
+            SB_RESULT[7g]=PASS
+        else
+            SB_RESULT[7g]="WARN (${SB_STATE_VALUES[gdb]})"
+        fi
+        if [[ $SB_PROBE_CHECK == 0 ]]; then
+            SB_RESULT[7h]="SKIP (no --probe-check)"
+        elif check_probe "${SB_STATE_VALUES[tool.openocd]:-}" "$lib"; then
+            SB_RESULT[7h]=PASS
+        else
+            SB_RESULT[7h]=FAIL
+            ok=0
+        fi
+    fi
+    write_env "$cmake" "$arm" "$ninja"
+    if [[ $ok == 1 ]]; then
+        SB_RESULT[7]=PASS
+    else
+        SB_RESULT[7]=FAIL
+    fi
+    write_report "$cmake" "$arm" "$ninja" "$lib"
+    if [[ $ok == 0 ]]; then
+        die 5 "build check failed, see $SB_REPORT and $SB_LOG"
+    fi
+}
+
+# Ctrl+C (INT) or kill (TERM): notes the step in setup.log and ends with 128 + signal number; the next start continues
+# at the first open step as after any other stop
+on_signal() {
+    trap - INT TERM
+    say "interrupted in step $SB_STEP ($1); start the script again to continue"
+    exit "$2"
+}
+
+main() {
+    local step
+    parse_args "$@"
+    cd -- "$SB_ROOT"
+    log_line "=== selfbus-setup.sh $* (folder $SB_ROOT)"
+    trap 'on_signal INT 130' INT
+    trap 'on_signal TERM 143' TERM
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        say "dry run: only the plan, nothing is downloaded or written except setup.log"
+    fi
+    if [[ -f $SB_STATE && $SB_RESTART == 1 ]]; then
+        if [[ $SB_DRY_RUN == 0 ]]; then
+            mv -f -- "$SB_STATE" "$SB_STATE.old"
+        fi
+        say "restart: the earlier state is not used (repositories and tools stay)"
+    else
+        load_state
+        merge_state_options
+        if [[ $SB_DONE != " " ]]; then
+            say "continuing an earlier run, done steps:$SB_DONE"
+        fi
+    fi
+    if [[ $SB_PROBE_CHECK == 1 && ${SB_OPT[no_debug]} == 1 ]]; then
+        die 2 "--probe-check needs the debug tools, it does not work with --no-debug"
+    fi
+    for step in "${SB_STEPS[@]}"; do
+        SB_STEP=$step
+        if step_done "$step"; then
+            say "done in an earlier run"
+            # The probe check after a finished setup: only (h)
+            if [[ $step == 7 && $SB_PROBE_CHECK == 1 && $SB_DRY_RUN == 0 ]] &&
+               ! check_probe "${SB_STATE_VALUES[tool.openocd]:-}" "$(lib_dir)"; then
+                die 5 "probe check failed, see $SB_LOG"
+            fi
+        else
+            "step_$step"
+            SB_RESULT[$step]=PASS
+            mark_done "$step"
+        fi
+        # 4b stops inside step 4 after the Pico SDK; when step 4 does not get there (--no-rp, done earlier, dry run
+        # without pins) it stops here after step 4
+        if [[ $SB_STOP_AFTER == "$step" || ( $SB_STOP_AFTER == 4b && $step == 4 ) ]]; then
+            say "stopped after step $step (--stop-after $SB_STOP_AFTER)"
+            exit 0
+        fi
+    done
+    SB_STEP="-"
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        say "dry run finished"
+    else
+        say "setup finished: all checks PASS. Use: source \"$SB_ENV_FILE\""
+    fi
+}
+
+# Testhook: the tests source this file to call single functions
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
+fi

@@ -11,7 +11,11 @@
 # a reader strips a trailing CR.
 #
 # Source of the hashes: Arm publishes them as <file name>.sha256asc next to the download, ninja-build in the
-# release notes of the release. Change the version, the base URL, the file names and the hashes together.
+# release notes of the release, Kitware in cmake-<version>-SHA-256.txt next to the download, xPack in <file name>.sha
+# next to the download. Change the version, the base URL, the file names and the hashes together.
+#
+# Git sources (<tool>_GIT_URL) are cloned at the tag <tool>_VERSION; instead of a SHA-256 the commit of that tag is the
+# pin (<tool>_COMMIT, 40 lower-case hex digits). Change the version and the commit together.
 
 ARM_GNU_VERSION=14.2.rel1
 ARM_GNU_BASE_URL=https://developer.arm.com/-/media/Files/downloads/gnu/14.2.rel1/binrel
@@ -24,3 +28,23 @@ NINJA_VERSION=1.12.1
 NINJA_BASE_URL=https://github.com/ninja-build/ninja/releases/download/v1.12.1
 NINJA_LINUX_X86_64_FILE=ninja-linux.zip
 NINJA_LINUX_X86_64_SHA256=6f98805688d19672bd699fbbfa2c2cf0fc054ac3df1f0e6a47664d963d530255
+
+# CMake for the setup script (script/setup/selfbus-setup.sh), only used when the system CMake is older than 3.28
+CMAKE_VERSION=3.31.8
+CMAKE_BASE_URL=https://github.com/Kitware/CMake/releases/download/v3.31.8
+CMAKE_LINUX_X86_64_FILE=cmake-3.31.8-linux-x86_64.tar.gz
+CMAKE_LINUX_X86_64_SHA256=630615d8e98ac33eba7fbe472626dff5c899c85af3c024585ae109166a6909d0
+
+# Pico SDK and picotool for the RP2350 part of the setup script (script/setup/selfbus-setup.sh)
+PICO_SDK_VERSION=2.2.0
+PICO_SDK_COMMIT=a1438dff1d38bd9c65dbd693f0e5db4b9ae91779
+PICO_SDK_GIT_URL=https://github.com/raspberrypi/pico-sdk.git
+PICOTOOL_VERSION=2.2.0
+PICOTOOL_COMMIT=a7eb3988f0645239185fadb4e25d8279478c2dbb
+PICOTOOL_GIT_URL=https://github.com/raspberrypi/picotool.git
+
+# OpenOCD (xPack) for the debug part of the setup script
+OPENOCD_VERSION=0.12.0-7
+OPENOCD_BASE_URL=https://github.com/xpack-dev-tools/openocd-xpack/releases/download/v0.12.0-7
+OPENOCD_LINUX_X86_64_FILE=xpack-openocd-0.12.0-7-linux-x64.tar.gz
+OPENOCD_LINUX_X86_64_SHA256=94b3790983beaf8ed57e646c0620dd66d705fddae03d290823a6ed3b439468d6

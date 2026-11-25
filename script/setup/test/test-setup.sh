@@ -1,0 +1,968 @@
+#!/usr/bin/env bash
+# Offline tests of script/setup/selfbus-setup.sh: no network, no sudo, no build. The environment of the script is
+# set with its test hooks (SB_SETUP_*), the repositories are local fixtures.
+#
+# Usage: bash script/setup/test/test-setup.sh [work folder]
+# The work folder (default: a new folder from mktemp) gets one subfolder per test, its name contains a space.
+
+set -euo pipefail
+
+SETUP="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/selfbus-setup.sh"
+WORK=${1:-$(mktemp -d)}
+mkdir -p -- "$WORK"
+WORK="$(cd -- "$WORK" && pwd -P)"
+PASSED=0
+FAILED=0
+CASE=""
+OUT=""
+RC=0
+
+export SB_SETUP_ARCH=x86_64
+export SB_SETUP_FAKE_NET=ok
+export SB_SETUP_FAKE_FREE_KB=$((50 * 1024 * 1024))
+export SB_SETUP_FAKE_CMAKE_VERSION=3.28.3
+export SB_SETUP_FAKE_APT_CMAKE_VERSION=3.25.1
+export SB_SETUP_FAKE_INSTALLED_PKGS="git curl ca-certificates xz-utils unzip tar coreutils build-essential"
+USB_PKGS="libusb-1.0-0-dev pkg-config"
+# No test may reach the network: a CMake or Ninja download goes to a file:// address that does not exist, the Pico SDK,
+# picotool and OpenOCD come from the fixtures (make_fixtures)
+export SB_SETUP_FAKE_CMAKE_BASE_URL="file:///nonexistent-sb-setup-test"
+export SB_SETUP_FAKE_NINJA_BASE_URL="file:///nonexistent-sb-setup-test"
+export SB_SETUP_FAKE_PICO_SDK_GIT_URL="/nonexistent-sb-setup-test"
+export SB_SETUP_FAKE_PICOTOOL_GIT_URL="/nonexistent-sb-setup-test"
+export SB_SETUP_FAKE_OPENOCD_BASE_URL="file:///nonexistent-sb-setup-test"
+GIT=(git -c user.name=test -c user.email=test@example.invalid -c init.defaultBranch=main -c core.autocrlf=false)
+
+# Stubs in PATH: ninja, and cmake for the picotool build. The stub cmake writes its arguments and the ninja it finds in
+# PATH to picotool-cmake.log in the setup folder and installs an empty picotoolConfig.cmake.
+STUBS="$WORK/stub tools"
+mkdir -p -- "$STUBS"
+cat > "$STUBS/cmake" <<'EOF'
+#!/bin/sh
+case $1 in
+    --version) echo "cmake version 3.28.3"; exit 0 ;;
+    -S) build=$4 ;;
+    *) build=$2 ;;
+esac
+log="$(dirname "$(dirname "$build")")/picotool-cmake.log"
+echo "$*" >> "$log"
+echo "ninja in PATH: $(command -v ninja || echo none)" >> "$log"
+case $1 in
+    -S)
+        # Test of an interruption: tell the test that the build runs, then wait
+        if [ -n "${SB_TEST_CMAKE_SLEEP:-}" ]; then
+            : > "$log.waiting"
+            sleep "$SB_TEST_CMAKE_SLEEP"
+        fi
+        mkdir -p "$build"
+        for arg in "$@"; do
+            case $arg in -DCMAKE_INSTALL_PREFIX=*) echo "${arg#-DCMAKE_INSTALL_PREFIX=}" > "$build/prefix" ;; esac
+        done
+        ;;
+    --install)
+        prefix=$(cat "$build/prefix")
+        mkdir -p "$prefix/lib/cmake/picotool"
+        : > "$prefix/lib/cmake/picotool/picotoolConfig.cmake"
+        ;;
+esac
+EOF
+printf '#!/bin/sh\necho 1.12.1\n' > "$STUBS/ninja"
+chmod +x "$STUBS/cmake" "$STUBS/ninja"
+export PATH="$STUBS:$PATH"
+
+pass() {
+    PASSED=$((PASSED + 1))
+    printf 'PASS  %s\n' "$CASE"
+}
+
+fail() {
+    FAILED=$((FAILED + 1))
+    printf 'FAIL  %s: %s\n' "$CASE" "$*"
+    if [[ -n $OUT && -f $OUT ]]; then
+        sed 's/^/      | /' "$OUT" | tail -n 15
+    fi
+}
+
+# Starts a test: a new folder "<n> <name>" with a copy of the setup script
+start() {
+    CASE=$1
+    DIR="$WORK/$(printf '%02d' $((PASSED + FAILED + 1))) ${1// /-} with space"
+    rm -rf -- "$DIR"
+    mkdir -p -- "$DIR"
+    cp -- "$SETUP" "$DIR/selfbus-setup.sh"
+    OUT="$DIR.out"
+}
+
+# Runs the copy of the script in DIR; output in OUT, exit code in RC
+run() {
+    RC=0
+    bash "$DIR/selfbus-setup.sh" "$@" > "$OUT" 2>&1 < /dev/null || RC=$?
+}
+
+# Like run, with standard input from the first argument
+run_input() {
+    local input=$1
+    shift
+    RC=0
+    printf '%b' "$input" | bash "$DIR/selfbus-setup.sh" "$@" > "$OUT" 2>&1 || RC=$?
+}
+
+expect() {
+    local rc=$1 text=$2
+    if [[ $RC != "$rc" ]]; then
+        fail "exit code $RC, expected $rc"
+    elif [[ -n $text ]] && ! grep -qF -- "$text" "$OUT"; then
+        fail "output lacks '$text'"
+    else
+        pass
+    fi
+}
+
+os_release() {
+    local file="$WORK/os-release $1"
+    case $1 in
+        ubuntu) printf 'PRETTY_NAME="Ubuntu 24.04.1 LTS"\nNAME="Ubuntu"\nVERSION_ID="24.04"\nID=ubuntu\n' > "$file" ;;
+        ubuntu26) printf 'PRETTY_NAME="Ubuntu 26.04.1 LTS"\nNAME="Ubuntu"\nVERSION_ID="26.04"\nID=ubuntu\n' > "$file" ;;
+        debian) printf 'PRETTY_NAME="Debian GNU/Linux 12 (bookworm)"\nVERSION_ID="12"\nID=debian\r\n' > "$file" ;;
+        fedora) printf 'NAME="Fedora Linux"\nVERSION_ID=40\nID=fedora\nPRETTY_NAME="Fedora Linux 40"\n' > "$file" ;;
+        missing) rm -f -- "$file" ;;
+    esac
+    printf '%s\n' "$file"
+}
+
+# file:// URL of a local path; Git Bash on Windows (only for the offline tests there) needs the drive letter
+file_url() {
+    local path=$1
+    if command -v cygpath > /dev/null 2>&1; then
+        path="/$(cygpath -m -- "$path")"
+    fi
+    printf 'file://%s\n' "${path// /%20}"
+}
+
+# A Git repository <dir> with one commit and the tag 2.2.0; prints the commit
+make_tagged_repo() {
+    mkdir -p -- "$1"
+    printf 'fixture\n' > "$1/README"
+    "${GIT[@]}" -C "$1" init -q
+    "${GIT[@]}" -C "$1" add -A
+    "${GIT[@]}" -C "$1" commit -q -m fixture
+    "${GIT[@]}" -C "$1" tag 2.2.0
+    "${GIT[@]}" -C "$1" rev-parse HEAD
+}
+
+# Fixtures: a library with script/tool-pins.txt on branch work, apps with a submodule software-arm-lib, Pico SDK and
+# picotool repositories with the tag 2.2.0 and an OpenOCD archive whose openocd stub writes its arguments to
+# openocd-marker in the current folder
+make_fixtures() {
+    local base="$WORK/fixture repos" lib_hash sdk_hash picotool_hash openocd_sha top
+    FIX_LIB="$base/lib"
+    FIX_APPS="$base/apps"
+    FIX_CMAKE="$base/cmake files"
+    FIX_CMAKE_URL=$(file_url "$FIX_CMAKE")
+    FIX_OPENOCD="$base/openocd files"
+    export SB_SETUP_FAKE_PICO_SDK_GIT_URL="$base/pico-sdk"
+    export SB_SETUP_FAKE_PICOTOOL_GIT_URL="$base/picotool"
+    SB_SETUP_FAKE_OPENOCD_BASE_URL=$(file_url "$FIX_OPENOCD")
+    export SB_SETUP_FAKE_OPENOCD_BASE_URL
+    if [[ -d $base ]]; then
+        return
+    fi
+    mkdir -p -- "$FIX_LIB/script" "$FIX_LIB/openocd" "$FIX_APPS/actuators/outputs/out8-bcu1" \
+        "$FIX_CMAKE/cmake-9.9.9-linux-x86_64/bin"
+    printf '#!/bin/sh\nif [ "$1" = --version ]; then echo "cmake version 9.9.9"; else exec "%s/cmake" "$@"; fi\n' \
+        "$STUBS" > "$FIX_CMAKE/cmake-9.9.9-linux-x86_64/bin/cmake"
+    chmod +x "$FIX_CMAKE/cmake-9.9.9-linux-x86_64/bin/cmake"
+    tar -czf "$FIX_CMAKE/cmake-9.9.9-linux-x86_64.tar.gz" -C "$FIX_CMAKE" cmake-9.9.9-linux-x86_64
+    FIX_CMAKE_SHA=$(sha256sum -- "$FIX_CMAKE/cmake-9.9.9-linux-x86_64.tar.gz")
+    FIX_CMAKE_SHA=${FIX_CMAKE_SHA%% *}
+    sdk_hash=$(make_tagged_repo "$base/pico-sdk")
+    picotool_hash=$(make_tagged_repo "$base/picotool")
+    top="$FIX_OPENOCD/xpack-openocd-0.12.0-7"
+    mkdir -p -- "$top/bin" "$top/openocd/scripts/target" "$top/openocd/scripts/interface"
+    printf '#!/bin/sh\nif [ "$1" = --version ]; then echo "xPack Open On-Chip Debugger 0.12.0+dev" >&2; exit 0; fi\n' \
+        > "$top/bin/openocd"
+    printf 'echo "$*" >> openocd-marker\n' >> "$top/bin/openocd"
+    chmod +x "$top/bin/openocd"
+    touch "$top/openocd/scripts/target/rp2350.cfg" "$top/openocd/scripts/target/lpc11xx.cfg" \
+        "$top/openocd/scripts/interface/cmsis-dap.cfg"
+    tar -czf "$FIX_OPENOCD/xpack-openocd-0.12.0-7-linux-x64.tar.gz" -C "$FIX_OPENOCD" xpack-openocd-0.12.0-7
+    openocd_sha=$(sha256sum -- "$FIX_OPENOCD/xpack-openocd-0.12.0-7-linux-x64.tar.gz")
+    printf '# test\n' > "$FIX_LIB/openocd/sbdap_pico2.cfg"
+    {
+        printf '# test pins\nNINJA_VERSION=1.12.1\nARM_GNU_VERSION=14.2.rel1\nCMAKE_VERSION=9.9.9\n'
+        printf 'NINJA_BASE_URL=https://example.invalid/v1.12.1\nNINJA_LINUX_X86_64_FILE=ninja-linux.zip\n'
+        printf 'NINJA_LINUX_X86_64_SHA256=%s\n' "$(printf '1%.0s' {1..64})"
+        printf 'CMAKE_BASE_URL=https://example.invalid/v9.9.9\n'
+        printf 'CMAKE_LINUX_X86_64_FILE=cmake-9.9.9-linux-x86_64.tar.gz\n'
+        printf 'CMAKE_LINUX_X86_64_SHA256=%s\n' "$FIX_CMAKE_SHA"
+        printf 'PICO_SDK_VERSION=2.2.0\nPICO_SDK_COMMIT=%s\n' "$sdk_hash"
+        printf 'PICO_SDK_GIT_URL=https://example.invalid/pico-sdk.git\n'
+        printf 'PICOTOOL_VERSION=2.2.0\nPICOTOOL_COMMIT=%s\n' "$picotool_hash"
+        printf 'PICOTOOL_GIT_URL=https://example.invalid/picotool.git\n'
+        printf 'OPENOCD_VERSION=0.12.0-7\nOPENOCD_BASE_URL=https://example.invalid/v0.12.0-7\n'
+        printf 'OPENOCD_LINUX_X86_64_FILE=xpack-openocd-0.12.0-7-linux-x64.tar.gz\n'
+        printf 'OPENOCD_LINUX_X86_64_SHA256=%s\n' "${openocd_sha%% *}"
+    } > "$FIX_LIB/script/tool-pins.txt"
+    "${GIT[@]}" -C "$FIX_LIB" init -q
+    "${GIT[@]}" -C "$FIX_LIB" add -A
+    "${GIT[@]}" -C "$FIX_LIB" commit -q -m lib
+    "${GIT[@]}" -C "$FIX_LIB" branch -q work
+    lib_hash=$("${GIT[@]}" -C "$FIX_LIB" rev-parse HEAD)
+    printf '[submodule "software-arm-lib"]\n\tpath = software-arm-lib\n\turl = https://example.invalid/lib.git\n' \
+        > "$FIX_APPS/.gitmodules"
+    printf '{}\n' > "$FIX_APPS/actuators/outputs/out8-bcu1/CMakePresets.json"
+    "${GIT[@]}" -C "$FIX_APPS" init -q
+    "${GIT[@]}" -C "$FIX_APPS" add -A
+    "${GIT[@]}" -C "$FIX_APPS" update-index --add --cacheinfo "160000,$lib_hash,software-arm-lib"
+    "${GIT[@]}" -C "$FIX_APPS" commit -q -m apps
+    "${GIT[@]}" -C "$FIX_APPS" branch -q work
+}
+
+EIGEN=()
+eigen_args() {
+    make_fixtures
+    EIGEN=(--profile eigen --lib-url "$FIX_LIB" --lib-branch work --apps-url "$FIX_APPS" --apps-branch work)
+}
+
+# Files in DIR besides the script, sorted
+files_in_dir() {
+    (cd -- "$DIR" && ls -A | grep -vx 'selfbus-setup.sh' | tr '\n' ' ')
+}
+
+export SB_SETUP_OS_RELEASE
+SB_SETUP_OS_RELEASE=$(os_release ubuntu)
+
+printf 'Work folder: %s\n' "$WORK"
+
+# Options and profiles
+start "help"
+run --help
+expect 0 "--profile <name>"
+
+start "unknown option"
+run --nonsense
+expect 2 "unknown option --nonsense"
+
+start "unknown profile"
+run --yes --dry-run --profile other
+expect 2 "unknown profile 'other'"
+
+start "lib url only with eigen"
+run --yes --dry-run --profile forks --lib-url /x
+expect 2 "--lib-url is only used with --profile eigen"
+
+start "eigen needs all urls with yes"
+run --yes --dry-run --profile eigen --lib-url /x
+expect 2 "the profile eigen needs --lib-branch"
+
+start "lib url implies eigen"
+eigen_args
+run --yes --dry-run --lib-url "$FIX_LIB" --lib-branch work --apps-url "$FIX_APPS" --apps-branch work
+expect 0 "profile eigen, layout submodule"
+
+start "default profile forks"
+run --yes --dry-run
+expect 0 "https://github.com/Doumanix/software-arm-lib.git (RP235x-compatibility)"
+
+start "profile selfbus warns"
+run --yes --dry-run --profile selfbus
+expect 0 "may not contain script/build-lpc.cmake"
+
+start "profile darthyson branches"
+run --yes --dry-run --profile darthyson
+expect 0 "software-arm-incubation.git (dev/apps-lib-refactor)"
+
+start "interactive profile choice"
+run_input 'selfbus\n' --dry-run
+expect 0 "https://github.com/selfbus/software-arm-lib.git (main)"
+
+start "interactive enter takes forks"
+run_input '\n' --dry-run
+expect 0 "profile forks"
+
+start "stop-after needs a step"
+run --yes --dry-run --stop-after 9
+expect 2 "--stop-after needs a step"
+
+# os-release and architecture
+start "ubuntu 24.04 supported"
+run --yes --dry-run
+expect 0 "Ubuntu 24.04.1 LTS: supported"
+
+start "ubuntu 26.04 supported"
+SB_SETUP_OS_RELEASE=$(os_release ubuntu26) run --yes --dry-run
+expect 0 "Ubuntu 26.04.1 LTS: supported"
+
+start "debian 12 supported (CRLF)"
+SB_SETUP_OS_RELEASE=$(os_release debian) run --yes --dry-run
+expect 0 "Debian GNU/Linux 12 (bookworm): supported"
+
+start "fedora stops with yes"
+SB_SETUP_OS_RELEASE=$(os_release fedora) run --yes --dry-run
+expect 2 "Fedora Linux 40 is not tested"
+
+start "fedora with force-distro"
+SB_SETUP_OS_RELEASE=$(os_release fedora) run --yes --dry-run --force-distro
+expect 0 "continuing because of --force-distro"
+
+start "fedora interactive yes"
+SB_SETUP_OS_RELEASE=$(os_release fedora) run_input 'y\n\n' --dry-run
+expect 0 "dry run finished"
+
+start "missing os-release"
+SB_SETUP_OS_RELEASE=$(os_release missing) run --yes --dry-run
+expect 2 "unknown distribution"
+
+start "aarch64 stops"
+SB_SETUP_ARCH=aarch64 run --yes --dry-run
+expect 2 "architecture aarch64 is not supported: script/build-lpc.cmake has no pinned"
+
+start "too little space"
+SB_SETUP_FAKE_FREE_KB=1000 run --yes --dry-run
+expect 2 "GB are needed"
+
+start "no network with forks"
+SB_SETUP_FAKE_NET=fail run --yes --dry-run
+expect 2 "github.com is not reachable"
+
+start "no network with local eigen"
+eigen_args
+SB_SETUP_FAKE_NET=fail run --yes --dry-run "${EIGEN[@]}"
+expect 0 "do not need it"
+
+start "no network with file urls"
+SB_SETUP_FAKE_NET=fail run --yes --dry-run --profile eigen --lib-url file:///x/lib --lib-branch work \
+    --apps-url file:///x/apps --apps-branch work
+expect 0 "do not need it"
+
+start "no network with one remote url"
+SB_SETUP_FAKE_NET=fail run --yes --dry-run --profile eigen --lib-url file:///x/lib --lib-branch work \
+    --apps-url https://example.invalid/apps.git --apps-branch work
+expect 2 "github.com is not reachable"
+
+# CMake version
+CASE="version_ge"
+if (
+    # shellcheck source=../selfbus-setup.sh
+    source "$SETUP"
+    ! version_ge 3.25 3.28 && ! version_ge 3.25.1 3.28 && version_ge 3.28.3 3.28 && version_ge 3.31.8 3.28 &&
+        version_ge 4.1 3.28 && version_ge 4.1.0-rc1 3.28 && version_ge 3.28 3.28 && ! version_ge 3.9 3.28 &&
+        version_ge 3.100 3.28
+); then pass; else fail "wrong comparison"; fi
+
+for version in 3.25.1 3.28.3 3.31.8 4.1.2 none; do
+    start "system cmake $version"
+    SB_SETUP_FAKE_CMAKE_VERSION=$version run --yes --dry-run
+    case $version in
+        3.25.1 | none) expect 0 "step 4 downloads CMake" ;;
+        *) expect 0 "system CMake $version is used" ;;
+    esac
+done
+
+start "cmake 3.25 but apt offers 3.28"
+SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 SB_SETUP_FAKE_APT_CMAKE_VERSION=3.28.3 run --yes --dry-run
+expect 0 "missing packages: cmake"
+
+# Packages
+start "missing packages without sudo"
+SB_SETUP_FAKE_INSTALLED_PKGS="git curl" run --yes --stop-after 2 --dry-run
+expect 0 "plan: offer sudo apt-get install -y ca-certificates xz-utils unzip tar coreutils"
+
+start "missing packages end cleanly"
+SB_SETUP_FAKE_INSTALLED_PKGS="git curl tar coreutils" run --yes --profile forks
+if [[ $RC == 3 ]] && grep -qF "sudo apt-get install -y ca-certificates xz-utils unzip" "$OUT" &&
+   grep -qx 'done=1' "$DIR/setup-state.txt" && ! grep -qx 'done=2' "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "exit code $RC or state wrong"
+fi
+
+# Stubs for sudo and apt-get that only leave a marker
+make_sudo_stubs() {
+    mkdir -p -- "$DIR/stub bin"
+    printf '#!/bin/sh\necho "$0 $*" >> "%s/sudo-marker"\n' "$DIR" > "$DIR/stub bin/sudo"
+    cp -- "$DIR/stub bin/sudo" "$DIR/stub bin/apt-get"
+    chmod +x "$DIR/stub bin/sudo" "$DIR/stub bin/apt-get"
+}
+
+start "no sudo without an answer"
+make_sudo_stubs
+PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="git curl" run --profile forks
+if [[ $RC == 3 && ! -e $DIR/sudo-marker ]] && grep -qF "no answer, taken as no" "$OUT" &&
+   grep -qF "sudo apt-get install -y ca-certificates" "$OUT"; then
+    pass
+else
+    fail "exit code $RC or sudo was called"
+fi
+
+start "sudo after yes"
+make_sudo_stubs
+PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="git curl" run_input 'y\n' --profile forks --stop-after 2
+if [[ $RC == 0 ]] && grep -qF "install -y -- ca-certificates" "$DIR/sudo-marker"; then
+    pass
+else
+    fail "exit code $RC or sudo not called"
+fi
+
+start "untested distribution without an answer"
+SB_SETUP_OS_RELEASE=$(os_release fedora) run --dry-run
+expect 2 "no answer, taken as no"
+
+start "host tests need build-essential"
+SB_SETUP_FAKE_INSTALLED_PKGS="git curl ca-certificates xz-utils unzip tar coreutils" \
+    run --yes --dry-run --with-host-tests
+expect 0 "missing packages: build-essential"
+
+# dry run
+start "dry run writes only the log"
+eigen_args
+run --yes --dry-run "${EIGEN[@]}"
+if [[ $RC == 0 && "$(files_in_dir)" == "setup.log " ]]; then pass; else fail "rc $RC, files: $(files_in_dir)"; fi
+
+# Repositories, state and resume
+start "clone until step 3"
+eigen_args
+run --yes --stop-after 3 "${EIGEN[@]}"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+if [[ $RC == 0 && -f $lib/script/tool-pins.txt ]] &&
+   [[ "$(git -C "$lib" symbolic-ref --short HEAD)" == work ]] &&
+   [[ "$(git -C "$DIR/repos/software-arm-incubation" config submodule.software-arm-lib.url)" -ef $FIX_LIB ]] &&
+   grep -q '^hash.lib=[0-9a-f]\{40\}$' "$DIR/setup-state.txt" && grep -qx 'done=3' "$DIR/setup-state.txt" &&
+   grep -q '\[3\] lib  [0-9a-f]\{40\} (work)' "$DIR/setup.log"; then
+    pass
+else
+    fail "rc $RC or clone/state wrong"
+fi
+CLONED="$DIR"
+
+start "resume skips done steps"
+DIR="$CLONED"
+OUT="$DIR.resume.out"
+run --yes --stop-after 4
+if [[ $RC == 0 ]] && grep -qF "continuing an earlier run, done steps: 0 1 2 3" "$OUT" &&
+   grep -qF "[3] done in an earlier run" "$OUT" && grep -qF "[4] CMake 3.28.3 from the system" "$OUT" &&
+   grep -qx 'done=4' "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "resume rejects other options"
+DIR="$CLONED"
+OUT="$DIR.conflict.out"
+run --yes --stop-after 4 --profile eigen --lib-url "$FIX_LIB" --lib-branch other --apps-url "$FIX_APPS" \
+    --apps-branch work
+expect 2 "the earlier run used 'work'. Use --restart"
+
+start "restart keeps repos"
+DIR="$CLONED"
+OUT="$DIR.restart.out"
+run --yes --restart --stop-after 3 "${EIGEN[@]}"
+if [[ $RC == 0 && -f $DIR/setup-state.txt.old ]] && grep -qF "[3] lib: existing clone kept" "$OUT" &&
+   grep -qF "[3] apps: existing clone kept" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "existing clone with wrong remote"
+eigen_args
+mkdir -p -- "$DIR/repos"
+git clone -q -- "$FIX_LIB" "$DIR/repos/software-arm-incubation"
+before=$(git -C "$DIR/repos/software-arm-incubation" rev-parse HEAD)
+run --yes --stop-after 3 "${EIGEN[@]}"
+if [[ $RC == 4 ]] && grep -qF "Nothing changed" "$OUT" &&
+   [[ "$(git -C "$DIR/repos/software-arm-incubation" rev-parse HEAD)" == "$before" ]] &&
+   [[ "$(git -C "$DIR/repos/software-arm-incubation" status --porcelain)" == "" ]]; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "not empty folder is kept"
+eigen_args
+mkdir -p -- "$DIR/repos/software-arm-incubation"
+printf 'mine\n' > "$DIR/repos/software-arm-incubation/file.txt"
+run --yes --stop-after 3 "${EIGEN[@]}"
+expect 4 "exists and is not empty"
+
+start "dry run on existing clone"
+DIR="$CLONED"
+OUT="$DIR.dry.out"
+run --yes --dry-run --restart "${EIGEN[@]}"
+expect 0 "[3] lib: existing clone kept"
+
+# CMake download (file://) and pins
+start "cmake download with hash"
+eigen_args
+SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 SB_SETUP_FAKE_CMAKE_BASE_URL="$FIX_CMAKE_URL" \
+    run --yes --stop-after 4 "${EIGEN[@]}"
+if [[ $RC == 0 && -x $DIR/tools/cmake-9.9.9/bin/cmake && -f $DIR/downloads/cmake-9.9.9-linux-x86_64.tar.gz ]] &&
+   grep -qF "tool.cmake=$DIR/tools/cmake-9.9.9/bin/cmake" "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "cmake download wrong hash"
+eigen_args
+run --yes --stop-after 3 "${EIGEN[@]}"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+zeros=0000000000000000000000000000000000000000000000000000000000000000
+sed -i "s/^CMAKE_LINUX_X86_64_SHA256=.*/CMAKE_LINUX_X86_64_SHA256=$zeros/" "$lib/script/tool-pins.txt"
+SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 SB_SETUP_FAKE_CMAKE_BASE_URL="$FIX_CMAKE_URL" run --yes --stop-after 4
+if [[ $RC == 2 && ! -e $DIR/tools/cmake-9.9.9 && ! -e $DIR/downloads/cmake-9.9.9-linux-x86_64.tar.gz ]] &&
+   grep -qF "Nothing extracted" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "pins cmake url not https"
+eigen_args
+run --yes --stop-after 3 "${EIGEN[@]}"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+sed -i 's|^CMAKE_BASE_URL=https://|CMAKE_BASE_URL=http://|' "$lib/script/tool-pins.txt"
+SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 run --yes --stop-after 4
+if [[ $RC == 2 && ! -e $DIR/downloads ]] && grep -qF "CMAKE_BASE_URL must start with https://" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "pins cmake hash not hex"
+eigen_args
+run --yes --stop-after 3 "${EIGEN[@]}"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+sed -i 's/^CMAKE_LINUX_X86_64_SHA256=.*/CMAKE_LINUX_X86_64_SHA256=ABC/' "$lib/script/tool-pins.txt"
+SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 run --yes --stop-after 4
+if [[ $RC == 2 && ! -e $DIR/downloads ]] && grep -qF "is not a SHA-256" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "pins duplicate key"
+eigen_args
+run --yes --stop-after 3 "${EIGEN[@]}"
+printf 'CMAKE_VERSION=1\n' >> "$DIR/repos/software-arm-incubation/software-arm-lib/script/tool-pins.txt"
+SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 run --yes --stop-after 4
+expect 2 "duplicate key CMAKE_VERSION"
+
+start "no download and old cmake"
+eigen_args
+SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 run --yes --stop-after 4 --no-download "${EIGEN[@]}"
+expect 2 "--no-download is set"
+
+# Steps 0-4 with the system CMake of the hook, then a stub CMake that leaves a marker with its arguments and environment
+setup_fake_cmake() {
+    eigen_args
+    run --yes --stop-after 4 "${EIGEN[@]}" "$@"
+    printf '#!/bin/sh\necho "args: $*" >> "%s/cmake-marker"\necho "ARM_TOOLCHAIN_PATH=${ARM_TOOLCHAIN_PATH-unset}' \
+        "$DIR" > "$DIR/fake-cmake"
+    printf ' SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH-unset}" >> "%s/cmake-marker"\n' "$DIR" >> "$DIR/fake-cmake"
+    chmod +x "$DIR/fake-cmake"
+    if grep -q '^tool.cmake=' "$DIR/setup-state.txt"; then
+        sed -i "s|^tool.cmake=.*|tool.cmake=$DIR/fake-cmake|" "$DIR/setup-state.txt"
+    fi
+    OUT="$DIR.step7.out"
+}
+
+start "build check reports missing build-lpc.cmake"
+setup_fake_cmake
+run --yes
+if [[ $RC == 5 ]] && grep -qF "args: --version" "$DIR/cmake-marker" && ! grep -qF -- "-P " "$DIR/cmake-marker" &&
+   grep -qF "(a) FAIL: no script/build-lpc.cmake" "$OUT" &&
+   grep -qF "7a  FAIL" "$DIR/setup-report.txt" && grep -qF "Profile: eigen" "$DIR/setup-report.txt" &&
+   grep -qF "tool.cmake=$DIR/fake-cmake" "$DIR/setup-state.txt" &&
+   [[ -f $DIR/selfbus-env.sh ]] && bash -n "$DIR/selfbus-env.sh"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "build check calls build-lpc.cmake"
+setup_fake_cmake
+printf '# stub\n' > "$DIR/repos/software-arm-incubation/software-arm-lib/script/build-lpc.cmake"
+ARM_TOOLCHAIN_PATH=/foreign/gcc run --yes
+if [[ $RC == 5 ]] && grep -qF "(a) PASS" "$OUT" && grep -qF "7a  PASS" "$DIR/setup-report.txt" &&
+   grep -qF "args: -DCMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH=OFF -DCMAKE_FIND_USE_CMAKE_SYSTEM_PATH=OFF" \
+       "$DIR/cmake-marker" &&
+   grep -qF -- "-DCMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH=OFF -P script/build-lpc.cmake" "$DIR/cmake-marker" &&
+   grep -qF "ARM_TOOLCHAIN_PATH=unset SOURCE_DATE_EPOCH=1735689600" "$DIR/cmake-marker" &&
+   grep -qF "(b) FAIL: no Arm GNU Toolchain" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# RP2350: options, Pico SDK and picotool
+start "profile without rp pins names no-rp"
+run --yes --dry-run --profile darthyson
+if [[ $RC == 0 ]] && grep -qF "may not have the Pico SDK, picotool and OpenOCD pins" "$OUT" &&
+   grep -qF -- "--no-rp and --no-debug set up the LPC11xx part only" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "no pins warning with no-rp and no-debug"
+run --yes --dry-run --profile forks --no-rp --no-debug
+if [[ $RC == 0 ]] && ! grep -qF "may not have the Pico SDK" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "dry run plans rp and debug"
+run --yes --dry-run
+if [[ $RC == 0 ]] && grep -qF "plan: clone the Pico SDK and build picotool" "$OUT" &&
+   grep -qF "plan: download the OpenOCD pinned" "$OUT" && grep -qF "(d) cmake --workflow --preset build-rp2350" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "no-rp skips rp and build-essential"
+SB_SETUP_FAKE_INSTALLED_PKGS="git curl ca-certificates xz-utils unzip tar coreutils" run --yes --dry-run --no-rp
+if [[ $RC == 0 ]] && grep -qF "Pico SDK and picotool: skipped (--no-rp)" "$OUT" &&
+   grep -qF "all packages installed" "$OUT" && ! grep -qF "plan: (d)" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "missing usb packages are optional"
+run --yes --profile forks --stop-after 2
+if [[ $RC == 0 ]] && grep -qF "missing optional packages: libusb-1.0-0-dev pkg-config" "$OUT" &&
+   grep -qF "continuing without the optional packages" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "pico sdk until step 4b"
+eigen_args
+run --yes --stop-after 4b "${EIGEN[@]}"
+sdk="$DIR/tools/pico-sdk-2.2.0"
+pin=$(sed -n 's/^PICO_SDK_COMMIT=//p' "$FIX_LIB/script/tool-pins.txt")
+if [[ $RC == 0 && "$(git -C "$sdk" rev-parse HEAD)" == "$pin" && ! -e $DIR/tools/picotool-2.2.0 ]] &&
+   grep -qF "stopped after step 4b" "$OUT" && grep -qF "commit $pin checked" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "stop-after 4b with no-rp"
+eigen_args
+run --yes --no-rp --stop-after 4b "${EIGEN[@]}"
+if [[ $RC == 0 ]] && grep -qF "stopped after step 4 (--stop-after 4b)" "$OUT" && ! grep -q '^\[[567]\]' "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "stop-after 4b when step 4 is done"
+eigen_args
+run --yes --stop-after 4 "${EIGEN[@]}"
+run --yes --stop-after 4b
+if [[ $RC == 0 ]] && grep -qF "[4] done in an earlier run" "$OUT" && ! grep -q '^\[[567]\]' "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "stop-after 4b in a dry run without pins"
+eigen_args
+run --yes --dry-run --stop-after 4b "${EIGEN[@]}"
+if [[ $RC == 0 ]] && grep -qF "stopped after step 4 (--stop-after 4b)" "$OUT" && ! grep -q '^\[[567]\]' "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "pico sdk wrong commit"
+eigen_args
+run --yes --stop-after 3 "${EIGEN[@]}"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+sed -i "s/^PICO_SDK_COMMIT=.*/PICO_SDK_COMMIT=$(printf '0%.0s' {1..40})/" "$lib/script/tool-pins.txt"
+run --yes --stop-after 4b
+if [[ $RC == 2 && ! -e $DIR/tools/pico-sdk-2.2.0 && ! -e $DIR/tools/.pico-sdk-2.2.0.part ]] &&
+   grep -qF "expected 0000000000" "$OUT" && grep -qF "Nothing kept" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "pico sdk after an interrupted clone"
+eigen_args
+run --yes --stop-after 3 "${EIGEN[@]}"
+mkdir -p -- "$DIR/tools/.pico-sdk-2.2.0.part"
+"${GIT[@]}" -C "$DIR/tools/.pico-sdk-2.2.0.part" init -q
+run --yes --stop-after 4b
+if [[ $RC == 0 && "$(git -C "$DIR/tools/pico-sdk-2.2.0" rev-parse HEAD)" == "$pin" ]] &&
+   [[ ! -e $DIR/tools/.pico-sdk-2.2.0.part ]]; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "pins pico sdk url not https"
+eigen_args
+run --yes --stop-after 3 "${EIGEN[@]}"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+sed -i 's|^PICO_SDK_GIT_URL=https://|PICO_SDK_GIT_URL=http://|' "$lib/script/tool-pins.txt"
+run --yes --stop-after 4b
+if [[ $RC == 2 && ! -e $DIR/tools/pico-sdk-2.2.0 ]] && grep -qF "PICO_SDK_GIT_URL must start with https://" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "picotool without usb"
+eigen_args
+run --yes --stop-after 4 "${EIGEN[@]}"
+if [[ $RC == 0 && -f $DIR/tools/picotool-2.2.0/lib/cmake/picotool/picotoolConfig.cmake ]] &&
+   [[ ! -e $DIR/tools/.picotool-src && ! -e $DIR/tools/.picotool-build ]] &&
+   grep -qF -- "-DPICOTOOL_NO_LIBUSB=1" "$DIR/picotool-cmake.log" &&
+   grep -qF -- "-DPICO_SDK_PATH=$DIR/tools/pico-sdk-2.2.0" "$DIR/picotool-cmake.log" &&
+   grep -qF "no USB: flash over the debug probe" "$OUT" &&
+   grep -qxF "tool.picotool_dir=$DIR/tools/picotool-2.2.0/lib/cmake/picotool" "$DIR/setup-state.txt" &&
+   grep -qx "picotool.usb=no" "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "picotool with usb"
+eigen_args
+SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" run --yes --stop-after 4 "${EIGEN[@]}"
+if [[ $RC == 0 ]] && grep -qF -- "--install" "$DIR/picotool-cmake.log" &&
+   ! grep -qF -- "-DPICOTOOL_NO_LIBUSB" "$DIR/picotool-cmake.log" && grep -qx "picotool.usb=yes" "$DIR/setup-state.txt"
+then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# PATH without any ninja, only the stub cmake: the picotool build must find the Ninja in tools/ninja-<version>/
+start "picotool build finds ninja from tools"
+eigen_args
+run --yes --stop-after 3 "${EIGEN[@]}"
+mkdir -p -- "$DIR/tools/ninja-1.12.1" "$DIR/cmake only"
+cp -- "$STUBS/ninja" "$DIR/tools/ninja-1.12.1/ninja"
+cp -- "$STUBS/cmake" "$DIR/cmake only/cmake"
+no_ninja="$DIR/cmake only"
+IFS=: read -r -a dirs <<< "$PATH"
+for d in "${dirs[@]}"; do
+    if [[ ! -x $d/ninja ]]; then
+        no_ninja+=":$d"
+    fi
+done
+PATH="$no_ninja" run --yes --stop-after 4
+ninja="$DIR/tools/ninja-1.12.1/ninja"
+if [[ $RC == 0 ]] && grep -qF "Ninja 1.12.1 already in $DIR/tools/ninja-1.12.1" "$OUT" &&
+   [[ "$(grep -c "^ninja in PATH: $ninja$" "$DIR/picotool-cmake.log")" == 3 ]] &&
+   ! grep -q '^ninja in PATH: none$' "$DIR/picotool-cmake.log"; then
+    pass
+else
+    fail "rc $RC: $(grep '^ninja in PATH' "$DIR/picotool-cmake.log" 2>/dev/null | sort -u | tr '\n' ' ')"
+fi
+
+# Interruption: kill -TERM while the picotool build runs, then the same command again
+start "term during step 4 is logged"
+eigen_args
+run --yes --stop-after 3 "${EIGEN[@]}"
+RC=0
+SB_TEST_CMAKE_SLEEP=2 bash "$DIR/selfbus-setup.sh" --yes --stop-after 4 > "$OUT" 2>&1 < /dev/null &
+pid=$!
+for _ in $(seq 1 100); do
+    if [[ -e $DIR/picotool-cmake.log.waiting ]]; then
+        break
+    fi
+    sleep 0.1
+done
+kill -TERM "$pid"
+wait "$pid" || RC=$?
+if [[ $RC == 143 ]] && grep -qF "[4] interrupted in step 4 (TERM); start the script again to continue" "$DIR/setup.log" &&
+   ! grep -qx 'done=4' "$DIR/setup-state.txt"; then
+    OUT="$DIR.resume.out"
+    run --yes --stop-after 4
+    if [[ $RC == 0 ]] && grep -qF "continuing an earlier run, done steps: 0 1 2 3" "$OUT" &&
+       grep -qx 'done=4' "$DIR/setup-state.txt"; then
+        pass
+    else
+        fail "resume rc $RC"
+    fi
+else
+    fail "rc $RC"
+fi
+
+start "int handler logs the step"
+RC=0
+(
+    # shellcheck source=../selfbus-setup.sh
+    source "$SETUP"
+    SB_LOG="$DIR/setup.log"
+    SB_STEP=6
+    on_signal INT 130
+) > "$OUT" 2>&1 || RC=$?
+if [[ $RC == 130 ]] && grep -qF "[6] interrupted in step 6 (INT)" "$DIR/setup.log"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Debug: OpenOCD, udev rule
+start "openocd download and udev rule"
+eigen_args
+run --yes --stop-after 6 "${EIGEN[@]}"
+rules="$DIR/60-selfbus-debug.rules"
+if [[ $RC == 0 && -x $DIR/tools/openocd-0.12.0-7/bin/openocd ]] &&
+   [[ -f $DIR/downloads/xpack-openocd-0.12.0-7-linux-x64.tar.gz ]] &&
+   grep -q '^hash.openocd=[0-9a-f]\{64\}$' "$DIR/setup-state.txt" &&
+   grep -qF 'ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="000c"' "$rules" &&
+   grep -qF 'ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="000f"' "$rules" &&
+   grep -qF "# SBDAP (CMSIS-DAP): USB ID not known yet" "$rules" &&
+   grep -qF "USB ID of the SBDAP is not known yet" "$OUT" && grep -qF "udev rule not installed" "$OUT" &&
+   grep -qF "step 7 checks it" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "openocd wrong hash"
+eigen_args
+run --yes --stop-after 5 "${EIGEN[@]}"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+sed -i "s/^OPENOCD_LINUX_X86_64_SHA256=.*/OPENOCD_LINUX_X86_64_SHA256=$zeros/" "$lib/script/tool-pins.txt"
+run --yes --stop-after 6
+if [[ $RC == 2 && ! -e $DIR/tools/openocd-0.12.0-7 ]] &&
+   [[ ! -e $DIR/downloads/xpack-openocd-0.12.0-7-linux-x64.tar.gz ]] && grep -qF "Nothing extracted" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "no-debug skips step 6"
+eigen_args
+run --yes --stop-after 6 --no-debug "${EIGEN[@]}"
+if [[ $RC == 0 && ! -e $DIR/tools/openocd-0.12.0-7 && ! -e $DIR/60-selfbus-debug.rules ]] &&
+   grep -qF "debug tools: skipped (--no-debug)" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Stubs for sudo, apt-get and udevadm (marker only); with the USB packages there is no package question
+make_udev_stubs() {
+    make_sudo_stubs
+    cp -- "$DIR/stub bin/sudo" "$DIR/stub bin/udevadm"
+}
+
+start "udev declined"
+eigen_args
+make_udev_stubs
+PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
+    run_input 'n\n' --stop-after 6 "${EIGEN[@]}"
+if [[ $RC == 0 && ! -e $DIR/sudo-marker && -f $DIR/60-selfbus-debug.rules ]] &&
+   grep -qF "Install the udev rule" "$OUT" && grep -qF "sudo udevadm control --reload-rules" "$OUT" &&
+   grep -q '^udev=not installed, to install: sudo install -m 0644 ' "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC or sudo was called"
+fi
+
+start "udev without an answer"
+eigen_args
+make_udev_stubs
+PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
+    run --stop-after 6 "${EIGEN[@]}"
+if [[ $RC == 0 && ! -e $DIR/sudo-marker ]] && grep -qF "no answer, taken as no" "$OUT" &&
+   grep -qF "udev rule not installed" "$OUT"; then
+    pass
+else
+    fail "rc $RC or sudo was called"
+fi
+
+start "udev with yes and allow-sudo"
+eigen_args
+make_udev_stubs
+PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
+    run --yes --allow-sudo --stop-after 6 "${EIGEN[@]}"
+if [[ $RC == 0 ]] && grep -qF "install -m 0644 -- $DIR/60-selfbus-debug.rules /etc/udev/rules.d/60-selfbus-debug.rules" \
+       "$DIR/sudo-marker" && grep -qF "udevadm control --reload-rules" "$DIR/sudo-marker" &&
+   grep -qx "udev=installed" "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Build check with RP2350 and debug tools, selfbus-env.sh, probe check
+start "build check with rp and debug parts"
+setup_fake_cmake
+run --yes
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+if [[ $RC == 5 ]] && grep -qF "7d  FAIL" "$DIR/setup-report.txt" && grep -qF "7f  PASS" "$DIR/setup-report.txt" &&
+   grep -qF "7g  WARN (not found" "$DIR/setup-report.txt" && grep -qF "7h  SKIP (no --probe-check)" "$DIR/setup-report.txt" &&
+   grep -qF "(f) target/rp2350.cfg found" "$OUT" && grep -qF "(f) target/lpc11xx.cfg found" "$OUT" &&
+   grep -qF "OPEN:     USB ID of the SBDAP" "$DIR/setup-report.txt" &&
+   grep -qF "picotool: 2.2.0, commit" "$DIR/setup-report.txt" && [[ ! -e $lib/openocd-marker ]]; then
+    pass
+else
+    fail "rc $RC"
+fi
+ENVDIR="$DIR"
+
+start "selfbus-env.sh has the rp and debug variables"
+DIR="$ENVDIR"
+# shellcheck disable=SC2016
+if bash -c 'source "$1/selfbus-env.sh" && [[ -d $PICO_SDK_PATH/.git && -f $PICOTOOL_DIR/picotoolConfig.cmake ]] &&
+            [[ "$(command -v openocd)" == "$1/tools/openocd-0.12.0-7/bin/openocd" ]]' _ "$DIR"; then
+    pass
+else
+    fail "$(cat "$DIR/selfbus-env.sh")"
+fi
+
+start "build check with no-rp and no-debug"
+setup_fake_cmake --no-rp --no-debug
+run --yes
+if [[ $RC == 5 ]] && grep -qF "7d  SKIP (--no-rp)" "$DIR/setup-report.txt" &&
+   grep -qF "7f  SKIP (--no-debug)" "$DIR/setup-report.txt" && ! grep -qF "PICO_SDK_PATH" "$DIR/selfbus-env.sh" &&
+   ! grep -qF "openocd" "$DIR/selfbus-env.sh" && [[ ! -e $DIR/tools/pico-sdk-2.2.0 ]]; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "probe check with a stub"
+setup_fake_cmake
+run --yes --probe-check
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+if [[ $RC == 5 ]] && grep -qF "7h  PASS" "$DIR/setup-report.txt" &&
+   grep -qF -- "-f openocd/sbdap_pico2.cfg -c init -c targets -c shutdown" "$lib/openocd-marker" &&
+   [[ "$(wc -l < "$lib/openocd-marker")" == 1 ]]; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "probe check after a finished setup"
+setup_fake_cmake
+run --yes
+printf 'done=7\n' >> "$DIR/setup-state.txt"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+run --yes --probe-check
+if [[ $RC == 0 ]] && grep -qF "(h) PASS" "$OUT" && grep -qF -- "-c init -c targets -c shutdown" "$lib/openocd-marker"
+then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "probe check needs the debug tools"
+run --yes --dry-run --probe-check --no-debug
+expect 2 "--probe-check needs the debug tools"
+
+printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
+((FAILED == 0))
