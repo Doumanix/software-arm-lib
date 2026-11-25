@@ -110,7 +110,8 @@ void setKNX_TX_Pin(int newTxPin);
 #endif
 
 /**
- * Interrupt service routine to override the default HardFault exception handler in cr_startup_lpc11xx.cpp
+ * Interrupt service routine that replaces the weak default HardFault exception handler of the start-up code
+ * (lpc11xx/startup_lpc11xx.cpp on the LPC1115; on the RP2350 it is the alias isr_hardfault in utils.cpp).
  * This function will never return and the program/fatalError LED
  * will blink rapidly to indicate the error.
  */
