@@ -163,17 +163,39 @@ die() {
     exit "$code"
 }
 
-# Runs a command, its output goes to the terminal and to the log; returns the exit code of the command
+# Output of run_logged to the terminal and to the log. It is in the process group of the command: on INT or TERM it
+# goes on reading until the command ends and then exits with 130 or 143.
+log_output() {
+    local line signal=0
+    trap 'signal=130' INT
+    trap 'signal=143' TERM
+    while true; do
+        if IFS= read -r line; then
+            printf '%s\n' "$line"
+            log_line "$line"
+        elif (($? <= 128)); then
+            break
+        fi
+    done
+    if ((signal != 0)); then
+        exit "$signal"
+    fi
+}
+
+# Runs a command, its output goes to the terminal and to the log; returns the exit code of the command.
+# Commands such as ninja catch INT and end with an error code; bash then does not run the INT trap, because it takes
+# the signal as handled by the command. The status of log_output tells the signal, so it ends in on_signal, not in die.
 run_logged() {
-    local line status
+    local status
     log_line "> $*"
     set +e
-    "$@" 2>&1 | while IFS= read -r line; do
-        printf '%s\n' "$line"
-        log_line "$line"
-    done
+    "$@" 2>&1 | log_output
     status=("${PIPESTATUS[@]}")
     set -e
+    case ${status[1]} in
+        130) on_signal INT 130 ;;
+        143) on_signal TERM 143 ;;
+    esac
     return "${status[0]}"
 }
 

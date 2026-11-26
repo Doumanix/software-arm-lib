@@ -813,6 +813,44 @@ else
     fail "rc $RC"
 fi
 
+# A command that catches the signal and ends with an error code (ninja). On Linux bash then does not run the trap of
+# the script; here the script ignores the signal instead, so only the output of run_logged can tell it. The signal goes
+# to the process group as with Ctrl+C; set -m gives the script its own group.
+for signal in INT TERM; do
+    start "$signal during a command that catches it"
+    cat > "$DIR/driver.sh" <<'EOF'
+source "$1"
+SB_LOG="$2/setup.log"
+SB_STEP=4
+trap '' "$3"
+run_logged sh -c ': > "$1/waiting"; sleep 2; echo "build stopped"; exit 1' _ "$2" || die 2 "build failed"
+EOF
+    RC=0
+    (
+        set -m
+        bash "$DIR/driver.sh" "$SETUP" "$DIR" "$signal" > "$OUT" 2>&1 < /dev/null &
+        pid=$!
+        for _ in $(seq 1 100); do
+            if [[ -e $DIR/waiting ]]; then
+                break
+            fi
+            sleep 0.1
+        done
+        kill -"$signal" -- "-$pid"
+        wait "$pid"
+    ) || RC=$?
+    code=130
+    if [[ $signal == TERM ]]; then
+        code=143
+    fi
+    if [[ $RC == "$code" ]] && grep -qF "[4] interrupted in step 4 ($signal)" "$DIR/setup.log" &&
+       grep -qF "build stopped" "$DIR/setup.log" && ! grep -qF "ERROR" "$DIR/setup.log"; then
+        pass
+    else
+        fail "rc $RC"
+    fi
+done
+
 # Debug: OpenOCD, udev rule
 start "openocd download and udev rule"
 eigen_args
