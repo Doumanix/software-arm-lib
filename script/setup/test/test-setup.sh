@@ -389,7 +389,8 @@ start "no sudo without an answer"
 make_sudo_stubs
 PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="git curl" run --profile forks
 if [[ $RC == 3 && ! -e $DIR/sudo-marker ]] && grep -qF "no answer, taken as no" "$OUT" &&
-   grep -qF "sudo apt-get install -y ca-certificates" "$OUT"; then
+   grep -qF "sudo apt-get install -y ca-certificates" "$OUT" && grep -qF "? (Y/n) -> (no answer)" "$DIR/setup.log" &&
+   ! grep -qF "(Y/n) -> y" "$DIR/setup.log"; then
     pass
 else
     fail "exit code $RC or sudo was called"
@@ -398,7 +399,8 @@ fi
 start "sudo after yes"
 make_sudo_stubs
 PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="git curl" run_input 'y\n' --profile forks --stop-after 2
-if [[ $RC == 0 ]] && grep -qF "install -y -- ca-certificates" "$DIR/sudo-marker"; then
+if [[ $RC == 0 ]] && grep -qF "install -y -- ca-certificates" "$DIR/sudo-marker" &&
+   grep -qF "? (Y/n) -> y" "$DIR/setup.log"; then
     pass
 else
     fail "exit code $RC or sudo not called"

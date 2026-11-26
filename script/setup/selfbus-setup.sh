@@ -225,7 +225,11 @@ ask() {
         answer=$2
     fi
     SB_ANSWER=$answer
-    log_line "$1 -> $answer"
+    if [[ $SB_ANSWER_EOF == 1 ]]; then
+        log_line "$1 -> (no answer)"
+    else
+        log_line "$1 -> $answer"
+    fi
 }
 
 # confirm <question> <y|n>: returns 0 for yes. Without any input the answer is no, whatever the default
