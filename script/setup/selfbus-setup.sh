@@ -1398,8 +1398,12 @@ check_probe() {
 }
 
 write_env() {
-    local cmake=$1 arm=$2 ninja=$3 dir
-    local -a path=("$ninja" "$(dirname -- "$cmake")")
+    local cmake=$1 arm=$2 ninja=$3 dir picotool=${SB_STATE_VALUES[tool.picotool_dir]:-}
+    local -a path=("$ninja" "$(dirname -- "$cmake")" "$arm/bin")
+    # PICOTOOL_DIR is <prefix>/lib/cmake/picotool, the program is in <prefix>/bin
+    if [[ -n $picotool && -x ${picotool%/*/*/*}/bin/picotool ]]; then
+        path+=("${picotool%/*/*/*}/bin")
+    fi
     if [[ -n ${SB_STATE_VALUES[tool.openocd]:-} ]]; then
         path+=("${SB_STATE_VALUES[tool.openocd]}/bin")
     fi

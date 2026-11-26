@@ -34,7 +34,7 @@ export SB_SETUP_FAKE_OPENOCD_BASE_URL="file:///nonexistent-sb-setup-test"
 GIT=(git -c user.name=test -c user.email=test@example.invalid -c init.defaultBranch=main -c core.autocrlf=false)
 
 # Stubs in PATH: ninja, and cmake for the picotool build. The stub cmake writes its arguments and the ninja it finds in
-# PATH to picotool-cmake.log in the setup folder and installs an empty picotoolConfig.cmake.
+# PATH to picotool-cmake.log in the setup folder and installs an empty picotoolConfig.cmake and a picotool stub.
 STUBS="$WORK/stub tools"
 mkdir -p -- "$STUBS"
 cat > "$STUBS/cmake" <<'EOF'
@@ -63,6 +63,9 @@ case $1 in
         prefix=$(cat "$build/prefix")
         mkdir -p "$prefix/lib/cmake/picotool"
         : > "$prefix/lib/cmake/picotool/picotoolConfig.cmake"
+        mkdir -p "$prefix/bin"
+        printf '#!/bin/sh\n' > "$prefix/bin/picotool"
+        chmod +x "$prefix/bin/picotool"
         ;;
 esac
 EOF
@@ -983,6 +986,16 @@ DIR="$ENVDIR"
 # shellcheck disable=SC2016
 if bash -c 'source "$1/selfbus-env.sh" && [[ -d $PICO_SDK_PATH/.git && -f $PICOTOOL_DIR/picotoolConfig.cmake ]] &&
             [[ "$(command -v openocd)" == "$1/tools/openocd-0.12.0-7/bin/openocd" ]]' _ "$DIR"; then
+    pass
+else
+    fail "$(cat "$DIR/selfbus-env.sh")"
+fi
+
+start "selfbus-env.sh puts arm gnu and picotool into PATH"
+DIR="$ENVDIR"
+# shellcheck disable=SC2016
+if bash -c 'source "$1/selfbus-env.sh" && [[ :$PATH: == *":$ARM_TOOLCHAIN_PATH/bin:"* ]] &&
+            [[ "$(command -v picotool)" == "$1/tools/picotool-2.2.0/bin/picotool" ]]' _ "$DIR"; then
     pass
 else
     fail "$(cat "$DIR/selfbus-env.sh")"
