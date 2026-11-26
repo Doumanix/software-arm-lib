@@ -110,6 +110,8 @@ declare -A SB_RESULT=()
 declare -A SB_PIN=()
 SB_DONE=" "
 SB_STEP="-"
+# Groups added in this run (step 6b), they apply after logging in again
+SB_GROUPS_ADDED=""
 
 usage() {
     cat <<'EOF'
@@ -1174,6 +1176,7 @@ setup_udev() {
                run_logged sudo udevadm control --reload-rules &&
                { [[ -z $groups ]] || run_logged sudo usermod -aG "$groups" "$user"; }; then
                 SB_STATE_VALUES[udev]="installed"
+                SB_GROUPS_ADDED=$groups
                 say "udev rule installed; plug the probe in again (and log in again if groups were added)"
                 return
             fi
@@ -1493,8 +1496,19 @@ write_report() {
         else
             printf '  (none)\n'
         fi
+        printf '\nNext:\n'
+        final_hints | sed 's/^/  /'
     } > "$SB_REPORT"
     say "wrote $SB_REPORT"
+}
+
+# The last lines of a run, in setup-report.txt and on the console. The script does not change ~/.bashrc.
+final_hints() {
+    printf 'Use: source "%s"\n' "$SB_ENV_FILE"
+    printf 'For every new shell add this line to ~/.bashrc: source "%s"\n' "$SB_ENV_FILE"
+    if [[ -n $SB_GROUPS_ADDED ]]; then
+        printf 'Log in again: the groups %s were added in this run\n' "$SB_GROUPS_ADDED"
+    fi
 }
 
 # Step 7: build check, selfbus-env.sh and report
@@ -1615,7 +1629,7 @@ on_signal() {
 }
 
 main() {
-    local step
+    local step line
     parse_args "$@"
     cd -- "$SB_ROOT"
     log_line "=== selfbus-setup.sh $* (folder $SB_ROOT)"
@@ -1664,7 +1678,10 @@ main() {
     if [[ $SB_DRY_RUN == 1 ]]; then
         say "dry run finished"
     else
-        say "setup finished: all checks PASS. Use: source \"$SB_ENV_FILE\""
+        say "setup finished: all checks PASS"
+        while IFS= read -r line; do
+            say "$line"
+        done < <(final_hints)
     fi
 }
 

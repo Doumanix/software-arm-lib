@@ -1037,6 +1037,33 @@ else
     fail "rc $RC"
 fi
 
+# The last lines: ~/.bashrc as a hint only, "log in again" only if this run added groups
+start "final hints name bashrc and log in again"
+setup_fake_cmake
+make_udev_stubs
+printf '#!/bin/sh\ncase $1 in -un) echo tester ;; -nG) echo users ;; esac\n' > "$DIR/stub bin/id"
+chmod +x "$DIR/stub bin/id"
+mkdir -p -- "$DIR/home"
+HOME="$DIR/home" PATH="$DIR/stub bin:$PATH" run --yes --allow-sudo
+bashrc="For every new shell add this line to ~/.bashrc: source \"$DIR/selfbus-env.sh\""
+if [[ $RC == 5 ]] && grep -qF "usermod -aG plugdev,dialout tester" "$DIR/sudo-marker" &&
+   grep -qF "$bashrc" "$DIR/setup-report.txt" &&
+   grep -qF "Log in again: the groups plugdev,dialout were added in this run" "$DIR/setup-report.txt" &&
+   [[ "$(tail -n 1 "$DIR/setup-report.txt")" == "  Log in again"* ]]; then
+    printf 'done=7\n' >> "$DIR/setup-state.txt"
+    OUT="$DIR.finished.out"
+    HOME="$DIR/home" run --yes
+    if [[ $RC == 0 ]] && grep -qF "setup finished: all checks PASS" "$OUT" &&
+       [[ "$(tail -n 1 "$OUT")" == "$bashrc" ]] && ! grep -qF "Log in again" "$OUT" &&
+       [[ ! -e $DIR/home/.bashrc ]]; then
+        pass
+    else
+        fail "rc $RC at the end of the setup"
+    fi
+else
+    fail "rc $RC or setup-report.txt without the hints"
+fi
+
 start "probe check needs the debug tools"
 run --yes --dry-run --probe-check --no-debug
 expect 2 "--probe-check needs the debug tools"
