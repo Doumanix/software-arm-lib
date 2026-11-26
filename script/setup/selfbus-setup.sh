@@ -66,7 +66,9 @@ declare -A SB_PROFILE_TEXT=(
 # Fixed time stamp for the build check, so that the image hashes can be compared (2025-01-01 00:00:00 UTC)
 SB_SOURCE_DATE_EPOCH=1735689600
 SB_MIN_CMAKE="3.28"
-SB_MIN_FREE_KB=$((10 * 1024 * 1024))
+# Free space: below the minimum the setup stops, below the warning it only warns (one run needs about 2.5 GB)
+SB_MIN_FREE_KB=$((4 * 1024 * 1024))
+SB_WARN_FREE_KB=$((10 * 1024 * 1024))
 SB_SUPPORTED_DISTROS=("ubuntu 24.04" "ubuntu 26.04" "debian 12")
 SB_PACKAGES=(git curl ca-certificates xz-utils unzip tar coreutils)
 # Without these picotool is built without USB
@@ -643,6 +645,10 @@ step_0() {
         die 2 "only $((free / 1024 / 1024)) GB free in $SB_ROOT, $((SB_MIN_FREE_KB / 1024 / 1024)) GB are needed"
     fi
     say "free space: $((free / 1024 / 1024)) GB"
+    if ((free < SB_WARN_FREE_KB)); then
+        warn "less than $((SB_WARN_FREE_KB / 1024 / 1024)) GB free: enough for this setup (about 2.5 GB)," \
+             "but little room for more builds and an IDE"
+    fi
     if net_ok; then
         say "network: github.com reachable"
     elif need_network; then

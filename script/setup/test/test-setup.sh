@@ -321,6 +321,30 @@ start "too little space"
 SB_SETUP_FAKE_FREE_KB=1000 run --yes --dry-run
 expect 2 "GB are needed"
 
+start "space limit to stop is 4 GB"
+SB_SETUP_FAKE_FREE_KB=$((4 * 1024 * 1024 - 1)) run --yes --dry-run
+if [[ $RC == 2 ]] && grep -qF "only 3 GB free in $DIR, 4 GB are needed" "$OUT"; then
+    OUT="$DIR.4gb.out"
+    SB_SETUP_FAKE_FREE_KB=$((4 * 1024 * 1024)) run --yes --dry-run
+    expect 0 "WARNING: less than 10 GB free"
+else
+    fail "rc $RC below 4 GB"
+fi
+
+start "space limit to warn is 10 GB"
+SB_SETUP_FAKE_FREE_KB=$((10 * 1024 * 1024 - 1)) run --yes --dry-run
+if [[ $RC == 0 ]] && grep -qF "WARNING: less than 10 GB free" "$OUT"; then
+    OUT="$DIR.10gb.out"
+    SB_SETUP_FAKE_FREE_KB=$((10 * 1024 * 1024)) run --yes --dry-run
+    if [[ $RC == 0 ]] && grep -qF "free space: 10 GB" "$OUT" && ! grep -qF "less than 10 GB" "$OUT"; then
+        pass
+    else
+        fail "rc $RC or warning at 10 GB"
+    fi
+else
+    fail "rc $RC or no warning below 10 GB"
+fi
+
 start "no network with forks"
 SB_SETUP_FAKE_NET=fail run --yes --dry-run
 expect 2 "github.com is not reachable"
