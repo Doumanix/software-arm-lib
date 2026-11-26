@@ -34,7 +34,7 @@ export SB_SETUP_FAKE_OPENOCD_BASE_URL="file:///nonexistent-sb-setup-test"
 GIT=(git -c user.name=test -c user.email=test@example.invalid -c init.defaultBranch=main -c core.autocrlf=false)
 
 # Stubs in PATH: ninja, and cmake for the picotool build. The stub cmake writes its arguments and the ninja it finds in
-# PATH to picotool-cmake.log in the setup folder and installs an empty picotoolConfig.cmake.
+# PATH to picotool-cmake.log in the setup folder and installs an empty picotoolConfig.cmake and a picotool stub.
 STUBS="$WORK/stub tools"
 mkdir -p -- "$STUBS"
 cat > "$STUBS/cmake" <<'EOF'
@@ -63,6 +63,9 @@ case $1 in
         prefix=$(cat "$build/prefix")
         mkdir -p "$prefix/lib/cmake/picotool"
         : > "$prefix/lib/cmake/picotool/picotoolConfig.cmake"
+        mkdir -p "$prefix/bin"
+        printf '#!/bin/sh\n' > "$prefix/bin/picotool"
+        chmod +x "$prefix/bin/picotool"
         ;;
 esac
 EOF
@@ -321,6 +324,30 @@ start "too little space"
 SB_SETUP_FAKE_FREE_KB=1000 run --yes --dry-run
 expect 2 "GB are needed"
 
+start "space limit to stop is 4 GB"
+SB_SETUP_FAKE_FREE_KB=$((4 * 1024 * 1024 - 1)) run --yes --dry-run
+if [[ $RC == 2 ]] && grep -qF "only 3 GB free in $DIR, 4 GB are needed" "$OUT"; then
+    OUT="$DIR.4gb.out"
+    SB_SETUP_FAKE_FREE_KB=$((4 * 1024 * 1024)) run --yes --dry-run
+    expect 0 "WARNING: less than 10 GB free"
+else
+    fail "rc $RC below 4 GB"
+fi
+
+start "space limit to warn is 10 GB"
+SB_SETUP_FAKE_FREE_KB=$((10 * 1024 * 1024 - 1)) run --yes --dry-run
+if [[ $RC == 0 ]] && grep -qF "WARNING: less than 10 GB free" "$OUT"; then
+    OUT="$DIR.10gb.out"
+    SB_SETUP_FAKE_FREE_KB=$((10 * 1024 * 1024)) run --yes --dry-run
+    if [[ $RC == 0 ]] && grep -qF "free space: 10 GB" "$OUT" && ! grep -qF "less than 10 GB" "$OUT"; then
+        pass
+    else
+        fail "rc $RC or warning at 10 GB"
+    fi
+else
+    fail "rc $RC or no warning below 10 GB"
+fi
+
 start "no network with forks"
 SB_SETUP_FAKE_NET=fail run --yes --dry-run
 expect 2 "github.com is not reachable"
@@ -389,7 +416,8 @@ start "no sudo without an answer"
 make_sudo_stubs
 PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="git curl" run --profile forks
 if [[ $RC == 3 && ! -e $DIR/sudo-marker ]] && grep -qF "no answer, taken as no" "$OUT" &&
-   grep -qF "sudo apt-get install -y ca-certificates" "$OUT"; then
+   grep -qF "sudo apt-get install -y ca-certificates" "$OUT" && grep -qF "? (Y/n) -> (no answer)" "$DIR/setup.log" &&
+   ! grep -qF "(Y/n) -> y" "$DIR/setup.log"; then
     pass
 else
     fail "exit code $RC or sudo was called"
@@ -398,7 +426,8 @@ fi
 start "sudo after yes"
 make_sudo_stubs
 PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="git curl" run_input 'y\n' --profile forks --stop-after 2
-if [[ $RC == 0 ]] && grep -qF "install -y -- ca-certificates" "$DIR/sudo-marker"; then
+if [[ $RC == 0 ]] && grep -qF "install -y -- ca-certificates" "$DIR/sudo-marker" &&
+   grep -qF "? (Y/n) -> y" "$DIR/setup.log"; then
     pass
 else
     fail "exit code $RC or sudo not called"
@@ -813,6 +842,44 @@ else
     fail "rc $RC"
 fi
 
+# A command that catches the signal and ends with an error code (ninja). On Linux bash then does not run the trap of
+# the script; here the script ignores the signal instead, so only the output of run_logged can tell it. The signal goes
+# to the process group as with Ctrl+C; set -m gives the script its own group.
+for signal in INT TERM; do
+    start "$signal during a command that catches it"
+    cat > "$DIR/driver.sh" <<'EOF'
+source "$1"
+SB_LOG="$2/setup.log"
+SB_STEP=4
+trap '' "$3"
+run_logged sh -c ': > "$1/waiting"; sleep 2; echo "build stopped"; exit 1' _ "$2" || die 2 "build failed"
+EOF
+    RC=0
+    (
+        set -m
+        bash "$DIR/driver.sh" "$SETUP" "$DIR" "$signal" > "$OUT" 2>&1 < /dev/null &
+        pid=$!
+        for _ in $(seq 1 100); do
+            if [[ -e $DIR/waiting ]]; then
+                break
+            fi
+            sleep 0.1
+        done
+        kill -"$signal" -- "-$pid"
+        wait "$pid"
+    ) || RC=$?
+    code=130
+    if [[ $signal == TERM ]]; then
+        code=143
+    fi
+    if [[ $RC == "$code" ]] && grep -qF "[4] interrupted in step 4 ($signal)" "$DIR/setup.log" &&
+       grep -qF "build stopped" "$DIR/setup.log" && ! grep -qF "ERROR" "$DIR/setup.log"; then
+        pass
+    else
+        fail "rc $RC"
+    fi
+done
+
 # Debug: OpenOCD, udev rule
 start "openocd download and udev rule"
 eigen_args
@@ -924,6 +991,16 @@ else
     fail "$(cat "$DIR/selfbus-env.sh")"
 fi
 
+start "selfbus-env.sh puts arm gnu and picotool into PATH"
+DIR="$ENVDIR"
+# shellcheck disable=SC2016
+if bash -c 'source "$1/selfbus-env.sh" && [[ :$PATH: == *":$ARM_TOOLCHAIN_PATH/bin:"* ]] &&
+            [[ "$(command -v picotool)" == "$1/tools/picotool-2.2.0/bin/picotool" ]]' _ "$DIR"; then
+    pass
+else
+    fail "$(cat "$DIR/selfbus-env.sh")"
+fi
+
 start "build check with no-rp and no-debug"
 setup_fake_cmake --no-rp --no-debug
 run --yes
@@ -958,6 +1035,33 @@ then
     pass
 else
     fail "rc $RC"
+fi
+
+# The last lines: ~/.bashrc as a hint only, "log in again" only if this run added groups
+start "final hints name bashrc and log in again"
+setup_fake_cmake
+make_udev_stubs
+printf '#!/bin/sh\ncase $1 in -un) echo tester ;; -nG) echo users ;; esac\n' > "$DIR/stub bin/id"
+chmod +x "$DIR/stub bin/id"
+mkdir -p -- "$DIR/home"
+HOME="$DIR/home" PATH="$DIR/stub bin:$PATH" run --yes --allow-sudo
+bashrc="For every new shell add this line to ~/.bashrc: source \"$DIR/selfbus-env.sh\""
+if [[ $RC == 5 ]] && grep -qF "usermod -aG plugdev,dialout tester" "$DIR/sudo-marker" &&
+   grep -qF "$bashrc" "$DIR/setup-report.txt" &&
+   grep -qF "Log in again: the groups plugdev,dialout were added in this run" "$DIR/setup-report.txt" &&
+   [[ "$(tail -n 1 "$DIR/setup-report.txt")" == "  Log in again"* ]]; then
+    printf 'done=7\n' >> "$DIR/setup-state.txt"
+    OUT="$DIR.finished.out"
+    HOME="$DIR/home" run --yes
+    if [[ $RC == 0 ]] && grep -qF "setup finished: all checks PASS" "$OUT" &&
+       [[ "$(tail -n 1 "$OUT")" == "$bashrc" ]] && ! grep -qF "Log in again" "$OUT" &&
+       [[ ! -e $DIR/home/.bashrc ]]; then
+        pass
+    else
+        fail "rc $RC at the end of the setup"
+    fi
+else
+    fail "rc $RC or setup-report.txt without the hints"
 fi
 
 start "probe check needs the debug tools"

@@ -66,7 +66,9 @@ declare -A SB_PROFILE_TEXT=(
 # Fixed time stamp for the build check, so that the image hashes can be compared (2025-01-01 00:00:00 UTC)
 SB_SOURCE_DATE_EPOCH=1735689600
 SB_MIN_CMAKE="3.28"
-SB_MIN_FREE_KB=$((10 * 1024 * 1024))
+# Free space: below the minimum the setup stops, below the warning it only warns (one run needs about 2.5 GB)
+SB_MIN_FREE_KB=$((4 * 1024 * 1024))
+SB_WARN_FREE_KB=$((10 * 1024 * 1024))
 SB_SUPPORTED_DISTROS=("ubuntu 24.04" "ubuntu 26.04" "debian 12")
 SB_PACKAGES=(git curl ca-certificates xz-utils unzip tar coreutils)
 # Without these picotool is built without USB
@@ -108,6 +110,8 @@ declare -A SB_RESULT=()
 declare -A SB_PIN=()
 SB_DONE=" "
 SB_STEP="-"
+# Groups added in this run (step 6b), they apply after logging in again
+SB_GROUPS_ADDED=""
 
 usage() {
     cat <<'EOF'
@@ -163,17 +167,39 @@ die() {
     exit "$code"
 }
 
-# Runs a command, its output goes to the terminal and to the log; returns the exit code of the command
+# Output of run_logged to the terminal and to the log. It is in the process group of the command: on INT or TERM it
+# goes on reading until the command ends and then exits with 130 or 143.
+log_output() {
+    local line signal=0
+    trap 'signal=130' INT
+    trap 'signal=143' TERM
+    while true; do
+        if IFS= read -r line; then
+            printf '%s\n' "$line"
+            log_line "$line"
+        elif (($? <= 128)); then
+            break
+        fi
+    done
+    if ((signal != 0)); then
+        exit "$signal"
+    fi
+}
+
+# Runs a command, its output goes to the terminal and to the log; returns the exit code of the command.
+# Commands such as ninja catch INT and end with an error code; bash then does not run the INT trap, because it takes
+# the signal as handled by the command. The status of log_output tells the signal, so it ends in on_signal, not in die.
 run_logged() {
-    local line status
+    local status
     log_line "> $*"
     set +e
-    "$@" 2>&1 | while IFS= read -r line; do
-        printf '%s\n' "$line"
-        log_line "$line"
-    done
+    "$@" 2>&1 | log_output
     status=("${PIPESTATUS[@]}")
     set -e
+    case ${status[1]} in
+        130) on_signal INT 130 ;;
+        143) on_signal TERM 143 ;;
+    esac
     return "${status[0]}"
 }
 
@@ -203,7 +229,11 @@ ask() {
         answer=$2
     fi
     SB_ANSWER=$answer
-    log_line "$1 -> $answer"
+    if [[ $SB_ANSWER_EOF == 1 ]]; then
+        log_line "$1 -> (no answer)"
+    else
+        log_line "$1 -> $answer"
+    fi
 }
 
 # confirm <question> <y|n>: returns 0 for yes. Without any input the answer is no, whatever the default
@@ -617,6 +647,10 @@ step_0() {
         die 2 "only $((free / 1024 / 1024)) GB free in $SB_ROOT, $((SB_MIN_FREE_KB / 1024 / 1024)) GB are needed"
     fi
     say "free space: $((free / 1024 / 1024)) GB"
+    if ((free < SB_WARN_FREE_KB)); then
+        warn "less than $((SB_WARN_FREE_KB / 1024 / 1024)) GB free: enough for this setup (about 2.5 GB)," \
+             "but little room for more builds and an IDE"
+    fi
     if net_ok; then
         say "network: github.com reachable"
     elif need_network; then
@@ -1142,6 +1176,7 @@ setup_udev() {
                run_logged sudo udevadm control --reload-rules &&
                { [[ -z $groups ]] || run_logged sudo usermod -aG "$groups" "$user"; }; then
                 SB_STATE_VALUES[udev]="installed"
+                SB_GROUPS_ADDED=$groups
                 say "udev rule installed; plug the probe in again (and log in again if groups were added)"
                 return
             fi
@@ -1366,8 +1401,12 @@ check_probe() {
 }
 
 write_env() {
-    local cmake=$1 arm=$2 ninja=$3 dir
-    local -a path=("$ninja" "$(dirname -- "$cmake")")
+    local cmake=$1 arm=$2 ninja=$3 dir picotool=${SB_STATE_VALUES[tool.picotool_dir]:-}
+    local -a path=("$ninja" "$(dirname -- "$cmake")" "$arm/bin")
+    # PICOTOOL_DIR is <prefix>/lib/cmake/picotool, the program is in <prefix>/bin
+    if [[ -n $picotool && -x ${picotool%/*/*/*}/bin/picotool ]]; then
+        path+=("${picotool%/*/*/*}/bin")
+    fi
     if [[ -n ${SB_STATE_VALUES[tool.openocd]:-} ]]; then
         path+=("${SB_STATE_VALUES[tool.openocd]}/bin")
     fi
@@ -1457,8 +1496,19 @@ write_report() {
         else
             printf '  (none)\n'
         fi
+        printf '\nNext:\n'
+        final_hints | sed 's/^/  /'
     } > "$SB_REPORT"
     say "wrote $SB_REPORT"
+}
+
+# The last lines of a run, in setup-report.txt and on the console. The script does not change ~/.bashrc.
+final_hints() {
+    printf 'Use: source "%s"\n' "$SB_ENV_FILE"
+    printf 'For every new shell add this line to ~/.bashrc: source "%s"\n' "$SB_ENV_FILE"
+    if [[ -n $SB_GROUPS_ADDED ]]; then
+        printf 'Log in again: the groups %s were added in this run\n' "$SB_GROUPS_ADDED"
+    fi
 }
 
 # Step 7: build check, selfbus-env.sh and report
@@ -1579,7 +1629,7 @@ on_signal() {
 }
 
 main() {
-    local step
+    local step line
     parse_args "$@"
     cd -- "$SB_ROOT"
     log_line "=== selfbus-setup.sh $* (folder $SB_ROOT)"
@@ -1628,7 +1678,10 @@ main() {
     if [[ $SB_DRY_RUN == 1 ]]; then
         say "dry run finished"
     else
-        say "setup finished: all checks PASS. Use: source \"$SB_ENV_FILE\""
+        say "setup finished: all checks PASS"
+        while IFS= read -r line; do
+            say "$line"
+        done < <(final_hints)
     fi
 }
 
