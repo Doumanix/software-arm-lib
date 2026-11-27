@@ -70,8 +70,9 @@ Versions, files and SHA-256 are pinned in `script/tool-pins.txt`; each download 
   rtos-views, peripheral-viewer), installed from the pinned VSIX files, not from the Marketplace. `workspace/code.sh`
   loads `selfbus-env.sh` and opens `workspace/selfbus.code-workspace`. Its folders are the projects of the build check
   (`out8-bcu1` of the apps, with the RP2350 part also `examples/rp2350-smoke` and `examples/rp2350-knx-bcu1`), the
-  library and the apps (without their copy of the library); CMake Tools configures each project folder from its
-  `CMakePresets.json` and writes `compile_commands.json` for the code completion. In `workspace/.vscode/` are two
+  library and the apps (without their copy of the library). The code completion of C/C++ takes the
+  `compile_commands.json` that the build check wrote for these projects; CMake Tools takes the `CMakePresets.json` of
+  each project folder and configures only when asked. In `workspace/.vscode/` are two
   tasks to flash the launch target ELF of CMake Tools to the RP2350, `picotool load -x` (board in BOOTSEL mode, only
   if picotool has USB) and OpenOCD `program` with `openocd/sbdap_pico2.cfg` (over the probe), and the debug
   configuration for Cortex-Debug (OpenOCD with the same configuration, `arm-none-eabi-gdb` of the Arm GNU Toolchain).

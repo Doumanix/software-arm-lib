@@ -1288,6 +1288,25 @@ write_starter() {
     chmod +x -- "$file"
 }
 
+# The projects of the build check in SB_WORKSPACE_PROJECTS; each is a folder of the VS Code workspace of its own,
+# because CMake Tools takes only the root of a folder and the roots of the repositories have no CMakePresets.json
+workspace_projects() {
+    SB_WORKSPACE_PROJECTS=("$SB_APPS_DIR/actuators/outputs/out8-bcu1")
+    if [[ ${SB_OPT[no_rp]} == 0 ]]; then
+        SB_WORKSPACE_PROJECTS+=("$(lib_dir)/examples/rp2350-smoke" "$(lib_dir)/examples/rp2350-knx-bcu1")
+    fi
+}
+
+# compile_commands.json of <project> from step 7: the presets write it to their binaryDir cmake-build/<preset>/;
+# out8-bcu1 is built with the configure presets arm (7b) and rp2350-pico2 (7d), the examples with rp2350-pico2
+compile_commands_of() {
+    local preset=rp2350-pico2
+    if [[ ${1##*/} == out8-bcu1 && ${SB_OPT[no_rp]} == 1 ]]; then
+        preset=arm
+    fi
+    printf '%s/cmake-build/%s/compile_commands.json\n' "$1" "$preset"
+}
+
 # Step 5: workspace/ in the setup folder, not in the repositories. The starter code.sh or clion.sh loads selfbus-env.sh
 # and starts the IDE. For VS Code also selfbus.code-workspace with the projects of the build check, the library and the
 # apps (CMake presets of CMake Tools, compile_commands.json for the code completion) and in workspace/.vscode/ the
@@ -1295,7 +1314,7 @@ write_starter() {
 # BOOTSEL mode, OpenOCD over the probe) and the debug configuration of Cortex-Debug. The ELF is the launch target of
 # CMake Tools. JSON without comments.
 write_workspace() {
-    local ide=$1 ws="$SB_ROOT/workspace" lib gdb openocd picotool cfg tasks=() projects=() folders="" item sep=""
+    local ide=$1 ws="$SB_ROOT/workspace" lib gdb openocd picotool cfg tasks=() commands=() folders="" item sep=""
     # shellcheck disable=SC2016
     local elf='${command:cmake.launchTargetPath}'
     if [[ $SB_DRY_RUN == 1 ]]; then
@@ -1313,36 +1332,36 @@ write_workspace() {
         return
     fi
     write_starter code.sh "VS Code" "${SB_STATE_VALUES[tool.vscode]}/bin/code" "$ws/selfbus.code-workspace"
+    workspace_projects
     lib=$(lib_dir)
     gdb=$(gdb_path)
     openocd="$SB_TOOLS_DIR/openocd-${SB_PIN[OPENOCD_VERSION]:-unknown}"
     picotool="$SB_TOOLS_DIR/picotool-${SB_PIN[PICOTOOL_VERSION]:-unknown}/bin/picotool"
     cfg="$lib/openocd/sbdap_pico2.cfg"
-    # The projects of the build check are folders of their own, because CMake Tools takes only the root of a folder
-    # and the roots of the repositories have no CMakePresets.json
-    projects=("$SB_APPS_DIR/actuators/outputs/out8-bcu1")
-    if [[ ${SB_OPT[no_rp]} == 0 ]]; then
-        projects+=("$lib/examples/rp2350-smoke" "$lib/examples/rp2350-knx-bcu1")
-    fi
-    for item in "${projects[@]}"; do
+    for item in "${SB_WORKSPACE_PROJECTS[@]}"; do
         if [[ -f $item/CMakePresets.json ]]; then
             folders+="        {\"name\": $(json_string "${item##*/}"), \"path\": $(json_string "$item")},"$'\n'
+            commands+=("$(json_string "$(compile_commands_of "$item")")")
         else
             warn "$item has no CMakePresets.json, it is not a folder of the workspace"
         fi
     done
+    printf -v item '%s, ' "${commands[@]}"
     {
         printf '{\n    "folders": [\n%s' "$folders"
         printf '        {"name": "software-arm-lib", "path": %s},\n' "$(json_string "$lib")"
         printf '        {"name": "software-arm-incubation", "path": %s},\n' "$(json_string "$SB_APPS_DIR")"
         printf '        {"name": "selfbus-setup", "path": "."}\n    ],\n    "settings": {\n'
         # "auto" takes the presets in each folder that has a CMakePresets.json; the other folders have no
-        # CMakeLists.txt either, CMake Tools leaves them alone. The library in the apps (submodule) is the folder
+        # CMakeLists.txt either, CMake Tools leaves them alone. CMake Tools keeps the chosen configure preset only in
+        # the state of VS Code, no setting selects one; configuring on open would ask for a preset in each project at
+        # the same time. So it configures only when asked, and C/C++ takes the compile_commands.json of the presets
+        # built in step 7 (a list is allowed in the workspace). The library in the apps (submodule) is the folder
         # software-arm-lib already, so the apps folder hides it.
         printf '        "cmake.useCMakePresets": "auto",\n        "cmake.ignoreCMakeListsMissing": true,\n'
-        printf '        "cmake.configureOnOpen": true,\n        "cmake.exportCompileCommandsFile": true,\n'
+        printf '        "cmake.configureOnOpen": false,\n        "cmake.exportCompileCommandsFile": true,\n'
         printf '        "cmake.cmakePath": %s,\n' "$(json_string "${SB_STATE_VALUES[tool.cmake]:-cmake}")"
-        printf '        "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",\n'
+        printf '        "C_Cpp.default.compileCommands": [%s],\n' "${item%, }"
         printf '        "files.exclude": {"software-arm-lib": true}\n    }\n}\n'
     } > "$ws/selfbus.code-workspace"
     if [[ ${SB_OPT[no_rp]} == 0 ]]; then
@@ -1804,6 +1823,17 @@ for name in sys.argv[1:]:
         else
             say "(i) workspace files are valid JSON"
         fi
+    fi
+    # The code completion of VS Code takes the compile_commands.json of the build check (C_Cpp.default.compileCommands)
+    if [[ $ide == vscode ]]; then
+        workspace_projects
+        for name in "${SB_WORKSPACE_PROJECTS[@]}"; do
+            file=$(compile_commands_of "$name")
+            if [[ -f $name/CMakePresets.json && ! -f $file ]]; then
+                say "(i) FAIL: $file missing, the code completion of VS Code needs it"
+                failed=1
+            fi
+        done
     fi
     if [[ $failed == 0 ]]; then
         say "(i) PASS"

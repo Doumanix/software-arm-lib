@@ -1345,7 +1345,7 @@ if [[ $RC == 0 && -x $ws/code.sh ]] &&
    grep -qF "{\"name\": \"software-arm-lib\", \"path\": \"$lib\"}" "$ws/selfbus.code-workspace" &&
    grep -qF "\"path\": \"$DIR/repos/software-arm-incubation\"}" "$ws/selfbus.code-workspace" &&
    grep -qF '"cmake.exportCompileCommandsFile": true' "$ws/selfbus.code-workspace" &&
-   grep -qF '"C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools"' "$ws/selfbus.code-workspace" &&
+   grep -qF '"C_Cpp.default.compileCommands": [' "$ws/selfbus.code-workspace" &&
    grep -qF "\"command\": \"$DIR/tools/picotool-2.2.0/bin/picotool\"" "$ws/.vscode/tasks.json" &&
    grep -qF "\"args\": [\"load\", \"-x\", \"$elf\"]" "$ws/.vscode/tasks.json" &&
    grep -qF "\"command\": \"$openocd/bin/openocd\"" "$ws/.vscode/tasks.json" &&
@@ -1419,6 +1419,31 @@ if [[ $RC == 0 && -z $missing && "$(workspace_folders "$ws")" == "$expected" ]] 
     pass
 else
     fail "rc $RC, without presets:$missing, folders: $(workspace_folders "$ws" | tr '\n' ' ')"
+fi
+PRESETDIR="$DIR"
+
+# No preset question on open (CMake Tools cannot preselect one): C/C++ takes the compile_commands.json of step 7, the
+# RP2350 preset of each project; without the RP2350 part the arm preset of out8-bcu1
+start "code completion from the build check"
+DIR="$PRESETDIR"
+ws="$DIR/workspace/selfbus.code-workspace"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+out8="$DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1"
+expected="\"C_Cpp.default.compileCommands\": [\"$out8/cmake-build/rp2350-pico2/compile_commands.json\", "
+expected+="\"$lib/examples/rp2350-smoke/cmake-build/rp2350-pico2/compile_commands.json\", "
+expected+="\"$lib/examples/rp2350-knx-bcu1/cmake-build/rp2350-pico2/compile_commands.json\"],"
+if grep -qF '"cmake.configureOnOpen": false' "$ws" && grep -qF "$expected" "$ws" &&
+   ! grep -qF "configurationProvider" "$ws"; then
+    OUT="$DIR.no-rp.out"
+    run --yes --restart --stop-after 5 --ide vscode --no-rp "${EIGEN[@]}"
+    if [[ $RC == 0 ]] && json_valid "$ws" &&
+       grep -qF "\"C_Cpp.default.compileCommands\": [\"$out8/cmake-build/arm/compile_commands.json\"]," "$ws"; then
+        pass
+    else
+        fail "rc $RC with no-rp: $(grep -F compileCommands "$ws")"
+    fi
+else
+    fail "$(grep -F compileCommands "$ws")"
 fi
 
 start "workspace leaves out projects without presets"
@@ -1737,6 +1762,10 @@ fi
 # Step 7 (i) and the IDE part of the report
 start "build check with vscode"
 SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" setup_fake_cmake
+# compile_commands.json as the RP2350 build of out8-bcu1 in step 7 leaves it (the stub cmake builds nothing)
+build="$DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1/cmake-build/rp2350-pico2"
+mkdir -p -- "$build"
+printf '[]\n' > "$build/compile_commands.json"
 run --yes --ide vscode
 report="$DIR/setup-report.txt"
 commit=$(printf 'c%.0s' {1..40})
@@ -1829,6 +1858,7 @@ invalid workspace json|json|(i) FAIL: not valid JSON:
 a missing starter|file|/workspace/code.sh missing
 another vs code version|version|pinned are 1.99.1 and cccc
 a vs code that does not start|start|(i) FAIL: VS Code in
+no compile_commands.json of the build check|none|rp2350-pico2/compile_commands.json missing, the code completion
 EOF
 
 start "dry run plans the ide check"
