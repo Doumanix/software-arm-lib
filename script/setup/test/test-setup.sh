@@ -1263,7 +1263,7 @@ code="$DIR/tools/vscode-1.99.0"
 if [[ $RC == 0 && -x $code/bin/code && ! -e $DIR/tools/.extract ]] &&
    [[ "$(cat "$code/data/extensions.txt")" == $'test.dep@1.0.0\ntest.main@2.0.0' ]] &&
    grep -qF '"update.mode": "none"' "$code/data/user-data/User/settings.json" &&
-   grep -qF '"extensions.autoUpdate": false' "$code/data/user-data/User/settings.json" &&
+   grep -qF '"extensions.autoUpdate": "off"' "$code/data/user-data/User/settings.json" &&
    grep -qF '"telemetry.telemetryLevel": "off"' "$code/data/user-data/User/settings.json" &&
    grep -qF '"cmake.enableAutomaticKitScan": false' "$code/data/user-data/User/settings.json" &&
    json_valid "$code/data/user-data/User/settings.json" &&
@@ -1287,6 +1287,7 @@ while read -r key value; do
         fail "no \"$key\": $value"
     fi
 done <<EOF
+extensions.autoUpdate "off"
 extensions.ignoreRecommendations true
 C_Cpp.intelliSenseCachePath "$cpptools"
 C_Cpp.default.browse.databaseFilename "$cpptools/browse/\${workspaceFolderBasename}.browse.vc.db"

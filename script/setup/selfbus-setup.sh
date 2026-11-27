@@ -1226,9 +1226,11 @@ setup_vscode() {
     if [[ ! -f $settings ]]; then
         # No updates, no telemetry; no kit scan of CMake Tools, the presets need no kits (the scan writes the
         # compilers it finds to ~/.local/share/CMakeTools, outside the portable VS Code). No recommendations: for C++
-        # files VS Code offers the C/C++ Extension Pack, one click installs extensions that are not pinned
-        printf '{\n    "update.mode": "none",\n    "extensions.autoUpdate": false,\n' > "$settings"
-        printf '    "extensions.autoCheckUpdates": false,\n    "extensions.ignoreRecommendations": true,\n' >> "$settings"
+        # files VS Code offers the C/C++ Extension Pack, one click installs extensions that are not pinned. The values
+        # are in the format of VS Code 1.148, which would otherwise rewrite them at the first start (false to "off")
+        printf '{\n    "update.mode": "none",\n    "extensions.autoUpdate": "off",\n' > "$settings"
+        printf '    "extensions.autoCheckUpdates": false,\n' >> "$settings"
+        printf '    "extensions.ignoreRecommendations": true,\n' >> "$settings"
         printf '    "telemetry.telemetryLevel": "off",\n    "cmake.enableAutomaticKitScan": false,\n' >> "$settings"
         # The C/C++ extension keeps its IntelliSense cache and the browse database of each folder in data/ (not in
         # ~/.cache/vscode-cpptools); no chat and AI features, so VS Code starts no Copilot runtime
