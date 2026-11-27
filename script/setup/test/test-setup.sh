@@ -1119,22 +1119,40 @@ EOF
     fi
 done
 
-# With INT ignored in the script only the command sees it, and ninja ends with 130; no signal reaches the reader
-start "command that ends with 130"
-RC=0
-(
-    # shellcheck source=../selfbus-setup.sh
-    source "$SETUP"
-    SB_LOG="$DIR/setup.log"
-    SB_STEP=4
-    run_logged sh -c 'echo "ninja: build stopped: interrupted by user."; exit 130' || die 2 "build failed"
-) > "$OUT" 2>&1 < /dev/null || RC=$?
-if [[ $RC == 130 ]] && grep -qF "[4] interrupted in step 4 (INT)" "$DIR/setup.log" &&
-   grep -qF "build stopped: interrupted by user" "$DIR/setup.log" && ! grep -qF "ERROR" "$DIR/setup.log"; then
-    pass
-else
-    fail "rc $RC"
-fi
+# With INT ignored in the script only the command sees it, and ninja ends with 130 (with TERM 143); no signal reaches
+# the reader. Any other exit code is an error of the command and ends in die.
+for code in 130 143 2; do
+    start "command that ends with $code"
+    RC=0
+    (
+        # shellcheck source=../selfbus-setup.sh
+        source "$SETUP"
+        SB_LOG="$DIR/setup.log"
+        SB_STEP=4
+        run_logged sh -c 'echo "ninja: build stopped: interrupted by user."; exit "$1"' _ "$code" ||
+            die 2 "build failed"
+    ) > "$OUT" 2>&1 < /dev/null || RC=$?
+    case $code in
+        130) signal=INT ;;
+        143) signal=TERM ;;
+        *) signal="" ;;
+    esac
+    if ! grep -qF "build stopped: interrupted by user" "$DIR/setup.log"; then
+        fail "rc $RC, no output of the command in setup.log"
+    elif [[ -n $signal ]]; then
+        if [[ $RC == "$code" ]] && grep -qF "[4] interrupted in step 4 ($signal)" "$DIR/setup.log" &&
+           ! grep -qF "ERROR" "$DIR/setup.log"; then
+            pass
+        else
+            fail "rc $RC"
+        fi
+    elif [[ $RC == 2 ]] && grep -qF "[4] ERROR: build failed" "$DIR/setup.log" &&
+         ! grep -qF "interrupted in step" "$DIR/setup.log"; then
+        pass
+    else
+        fail "rc $RC"
+    fi
+done
 
 # 7b counts the images: the workflow of the stub cmake ends with 0 and leaves <release> and 8 Debug images
 for release in 3 16; do
@@ -1535,9 +1553,14 @@ else
     fail "$(cat "$DIR/selfbus-env.sh")"
 fi
 
-# Order in PATH: Ninja, a downloaded CMake (only that one), Arm GNU, picotool, OpenOCD, then the old PATH
-for cmake_dir in /usr/bin tools/cmake-3.31.8/bin; do
-    start "selfbus-env.sh path order with cmake in $cmake_dir"
+# Order in PATH: Ninja, a downloaded CMake (only that one), Arm GNU, picotool, OpenOCD, then the old PATH. The last
+# case is the fallback "cmake" without a folder (no tool.cmake in the state): no "." in PATH.
+for cmake_dir in /usr/bin tools/cmake-3.31.8/bin ""; do
+    if [[ -n $cmake_dir ]]; then
+        start "selfbus-env.sh path order with cmake in $cmake_dir"
+    else
+        start "selfbus-env.sh path order with cmake without a folder"
+    fi
     RC=0
     (
         # shellcheck source=../selfbus-setup.sh
@@ -1552,18 +1575,20 @@ for cmake_dir in /usr/bin tools/cmake-3.31.8/bin; do
         SB_STATE_VALUES[tool.picotool_dir]="$DIR/tools/picotool-2.2.0/lib/cmake/picotool"
         SB_STATE_VALUES[tool.openocd]="$DIR/tools/openocd-0.12.0-7"
         cmake=$cmake_dir/cmake
-        if [[ $cmake_dir != /* ]]; then
+        if [[ -z $cmake_dir ]]; then
+            cmake=cmake
+        elif [[ $cmake_dir != /* ]]; then
             cmake=$DIR/$cmake
         fi
         write_env "$cmake" "$DIR/arm gnu" "$DIR/ninja"
     ) > "$OUT" 2>&1 || RC=$?
     expected="$DIR/ninja:$DIR/arm gnu/bin:$DIR/tools/picotool-2.2.0/bin:$DIR/tools/openocd-0.12.0-7/bin:/old path"
-    if [[ $cmake_dir != /* ]]; then
+    if [[ -n $cmake_dir && $cmake_dir != /* ]]; then
         expected="$DIR/ninja:$DIR/$cmake_dir:${expected#"$DIR/ninja:"}"
     fi
     # shellcheck disable=SC2016
-    if [[ $RC == 0 && "$(bash -c 'PATH="/old path"; source "$1"; printf %s "$PATH"' _ "$DIR/selfbus-env.sh")" == \
-          "$expected" ]]; then
+    path=$(bash -c 'PATH="/old path"; source "$1"; printf %s "$PATH"' _ "$DIR/selfbus-env.sh")
+    if [[ $RC == 0 && $path == "$expected" && :$path: != *:.:* ]]; then
         pass
     else
         fail "rc $RC: $(cat "$DIR/selfbus-env.sh" 2>&1)"
