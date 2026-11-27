@@ -22,8 +22,9 @@
 # to <lib>/.toolchain/. CMake, Pico SDK, picotool and OpenOCD are pinned in script/tool-pins.txt of the library.
 #
 # Steps: 0 checks, 1 profile, 2 system packages, 3 repositories, 4 tools (CMake, 4b Pico SDK, 4c picotool), 5 IDE
-# (choice with --ide), 6 debug tools (6a OpenOCD, 6b udev rule, 6c GDB), 7 build check and report (LPC11xx, RP2350,
-# OpenOCD, GDB; a probe only with --probe-check). An interrupted run continues at the first open step.
+# (VS Code or CLion with --ide, workspace/), 6 debug tools (6a OpenOCD, 6b udev rule, 6c GDB), 7 build check and report
+# (LPC11xx, RP2350, OpenOCD, GDB, IDE; a probe only with --probe-check). An interrupted run continues at the first open
+# step.
 #
 # Test hooks (only for script/setup/test/, not for normal use):
 #   SB_SETUP_OS_RELEASE=<file>             instead of /etc/os-release
@@ -1706,6 +1707,132 @@ check_probe() {
     say "(h) PASS"
 }
 
+# Step 7 (i): the IDE without hardware. It starts with --version; VS Code has the pinned version, commit and extensions
+# (code --list-extensions --show-versions); the files in workspace/ are there, the JSON files are valid (python3,
+# without it only a warning). Debugging on the board stays manual.
+check_ide() {
+    local ide=$1 ws="$SB_ROOT/workspace" dir out version commit list name id error failed=0 file
+    local -a names files=() json=()
+    case $ide in
+        vscode)
+            dir=${SB_STATE_VALUES[tool.vscode]:-}
+            files=("$ws/code.sh")
+            json=("$ws/selfbus.code-workspace" "$ws/.vscode/tasks.json" "$ws/.vscode/launch.json")
+            if [[ ! -x $dir/bin/code ]] || ! out=$("$dir/bin/code" --version 2>&1); then
+                say "(i) FAIL: VS Code in ${dir:-?} does not start with --version, see setup.log"
+                log_line "${out:-}"
+                return 1
+            fi
+            version=${out%%$'\n'*}
+            out=${out#*$'\n'}
+            commit=${out%%$'\n'*}
+            SB_STATE_VALUES[ide.version]="$version, commit $commit"
+            if [[ $version != "${SB_PIN[VSCODE_VERSION]:-}" || $commit != "${SB_PIN[VSCODE_COMMIT]:-}" ]]; then
+                say "(i) FAIL: VS Code ${SB_STATE_VALUES[ide.version]}, pinned are ${SB_PIN[VSCODE_VERSION]:-?} and" \
+                    "${SB_PIN[VSCODE_COMMIT]:-?}"
+                failed=1
+            else
+                say "(i) VS Code ${SB_STATE_VALUES[ide.version]}"
+            fi
+            list=$("$dir/bin/code" --list-extensions --show-versions 2>&1) || list=""
+            read -r -a names <<< "${SB_PIN[VSCODE_EXTENSIONS]:-}"
+            SB_STATE_VALUES[ide.extensions]=""
+            for name in "${names[@]}"; do
+                id="${SB_PIN[VSCODE_EXT_${name}_ID]:-?}@${SB_PIN[VSCODE_EXT_${name}_VERSION]:-?}"
+                if grep -qixF -- "$id" <<< "$list"; then
+                    SB_STATE_VALUES[ide.extensions]+="${SB_STATE_VALUES[ide.extensions]:+, }$id"
+                else
+                    say "(i) FAIL: extension $id is not installed"
+                    failed=1
+                fi
+            done
+            say "(i) extensions: ${SB_STATE_VALUES[ide.extensions]:-none}"
+            ;;
+        clion)
+            dir=${SB_STATE_VALUES[tool.clion]:-}
+            files=("$ws/clion.sh")
+            if [[ ! -x $dir/bin/clion.sh ]] || ! out=$("$dir/bin/clion.sh" --version 2>&1); then
+                say "(i) FAIL: CLion in ${dir:-?} does not start with --version, see setup.log"
+                log_line "${out:-}"
+                return 1
+            fi
+            SB_STATE_VALUES[ide.version]=${out%%$'\n'*}
+            say "(i) ${SB_STATE_VALUES[ide.version]}"
+            ;;
+    esac
+    for file in "${files[@]}" "${json[@]}"; do
+        if [[ ! -f $file ]]; then
+            say "(i) FAIL: $file missing"
+            failed=1
+        fi
+    done
+    if ((${#json[@]} > 0 && failed == 0)); then
+        if ! command -v python3 > /dev/null 2>&1; then
+            warn "(i) no python3, the JSON files in $ws are not checked"
+        elif ! error=$(python3 -c 'import json, sys
+for name in sys.argv[1:]:
+    with open(name, encoding="utf-8") as f:
+        try:
+            json.load(f)
+        except ValueError as e:
+            sys.exit(name + ": " + str(e))' "${json[@]}" 2>&1); then
+            say "(i) FAIL: not valid JSON: $error"
+            failed=1
+        else
+            say "(i) workspace files are valid JSON"
+        fi
+    fi
+    if [[ $failed == 0 ]]; then
+        say "(i) PASS"
+    fi
+    return "$failed"
+}
+
+# The IDE part of setup-report.txt
+report_ide() {
+    local ws="$SB_ROOT/workspace" flash
+    printf '\nIDE:\n'
+    case ${SB_OPT[ide]:-none} in
+        none)
+            printf '  none (--ide none)\n'
+            return
+            ;;
+        vscode)
+            printf '  VS Code:    %s, portable mode, settings and extensions in data/ (%s)\n' \
+                "${SB_STATE_VALUES[ide.version]:-?}" "${SB_STATE_VALUES[tool.vscode]:-?}"
+            printf '  Extensions: %s\n' "${SB_STATE_VALUES[ide.extensions]:-?}"
+            printf '  Start:      %s (loads selfbus-env.sh)\n' "$ws/code.sh"
+            printf '  Workspace:  %s, tasks and launch configuration in %s\n' "$ws/selfbus.code-workspace" "$ws/.vscode"
+            if [[ ${SB_OPT[no_rp]} == 1 ]]; then
+                printf '  RP2350 flash and debug: not set up (--no-rp)\n'
+            else
+                flash='"RP2350: flash over USB (BOOTSEL, picotool load -x)"'
+                if [[ ${SB_OPT[no_debug]} == 0 ]]; then
+                    flash+=' and "RP2350: flash over the probe (OpenOCD program)"'
+                fi
+                printf '  Flash:      tasks %s, for the launch target of CMake Tools\n' "$flash"
+                if [[ ${SB_OPT[no_debug]} == 1 ]]; then
+                    printf '  Debug:      not set up (--no-debug)\n'
+                else
+                    printf '  Debug:      %s: manual, needs the board\n' \
+                        '"RP2350: debug over the probe (Cortex-Debug, OpenOCD)"'
+                fi
+            fi
+            ;;
+        clion)
+            printf '  CLion:      %s (%s)\n' "${SB_STATE_VALUES[ide.version]:-?}" "${SB_STATE_VALUES[tool.clion]:-?}"
+            printf '  License:    your own JetBrains license (or the trial), CLion asks at the first start\n'
+            printf '  Start:      %s (loads selfbus-env.sh, so CLion finds CMake, Ninja and the toolchains)\n' \
+                "$ws/clion.sh"
+            printf '  Projects:   open a folder with CMakePresets.json, e.g. %s, and enable its presets\n' \
+                "$SB_APPS_DIR/actuators/outputs/out8-bcu1"
+            printf '              (Settings, Build, Execution, Deployment, CMake); nothing is written to .idea/\n'
+            printf '  Flash, debug: picotool and OpenOCD from selfbus-env.sh; debugging on the board: manual\n'
+            ;;
+    esac
+    printf '  LPC11xx debugging: not yet (no OpenOCD configuration for the probe and the LPC11xx)\n'
+}
+
 write_env() {
     local cmake=$1 arm=$2 ninja=$3 dir picotool=${SB_STATE_VALUES[tool.picotool_dir]:-}
     local -a path=("$ninja")
@@ -1762,7 +1889,7 @@ write_report() {
         printf 'apps:    %s %s %s\n' "${SB_OPT[apps_url]}" "${SB_OPT[apps_branch]}" "${SB_STATE_VALUES[hash.apps]:-}"
         printf 'SOURCE_DATE_EPOCH: %s\n\n' "$SB_SOURCE_DATE_EPOCH"
         printf 'Steps:\n'
-        for step in "${SB_STEPS[@]}" 7a 7b 7c 7d 7e 7f 7g 7h; do
+        for step in "${SB_STEPS[@]}" 7a 7b 7c 7d 7e 7f 7g 7h 7i; do
             printf '  %-3s %s\n' "$step" "${SB_RESULT[$step]:-PASS (earlier run)}"
         done
         printf '\nTools:\n'
@@ -1792,6 +1919,7 @@ write_report() {
                 printf '  OPEN:     USB ID of the SBDAP not known yet, %s has no line for it\n' "$SB_UDEV_RULES_NAME"
             fi
         fi
+        report_ide
         printf '\nbuild-lpc-summary.txt:\n'
         if [[ -f $summary ]]; then
             cat -- "$summary"
@@ -1820,6 +1948,10 @@ write_report() {
 
 # The last lines of a run, in setup-report.txt and on the console. The script does not change ~/.bashrc.
 final_hints() {
+    case ${SB_OPT[ide]:-none} in
+        vscode) printf 'Start VS Code: "%s"\n' "$SB_ROOT/workspace/code.sh" ;;
+        clion) printf 'Start CLion: "%s"\n' "$SB_ROOT/workspace/clion.sh" ;;
+    esac
     printf 'Use: source "%s"\n' "$SB_ENV_FILE"
     printf 'For every new shell add this line to ~/.bashrc: source "%s"\n' "$SB_ENV_FILE"
     if [[ -n $SB_GROUPS_ADDED ]]; then
@@ -1849,6 +1981,9 @@ step_7() {
             if [[ $SB_PROBE_CHECK == 1 ]]; then
                 say "plan: (h) probe check, openocd -c init -c targets -c shutdown"
             fi
+        fi
+        if [[ ${SB_OPT[ide]:-none} != none ]]; then
+            say "plan: (i) ${SB_OPT[ide]} --version, the pinned extensions of VS Code and the files in workspace/"
         fi
         say "plan: write $SB_ENV_FILE and $SB_REPORT"
         return
@@ -1923,6 +2058,14 @@ step_7() {
             SB_RESULT[7h]=FAIL
             ok=0
         fi
+    fi
+    if [[ ${SB_OPT[ide]:-none} == none ]]; then
+        SB_RESULT[7i]="SKIP (--ide none)"
+    elif check_ide "${SB_OPT[ide]}"; then
+        SB_RESULT[7i]=PASS
+    else
+        SB_RESULT[7i]=FAIL
+        ok=0
     fi
     write_env "$cmake" "$arm" "$ninja"
     if [[ $ok == 1 ]]; then

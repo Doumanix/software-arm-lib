@@ -74,6 +74,23 @@ esac
 EOF
 printf '#!/bin/sh\necho 1.12.1\n' > "$STUBS/ninja"
 chmod +x "$STUBS/cmake" "$STUBS/ninja"
+# Step 7 checks the workspace JSON with python3 -c <program> <file> ...; without python3 (Git Bash on Windows) a stub
+# checks the files with Node.js instead
+if ! command -v python3 > /dev/null 2>&1 && command -v node > /dev/null 2>&1; then
+    cat > "$STUBS/python3" <<'EOF'
+#!/bin/sh
+shift 2
+exec node -e 'for (const f of process.argv.slice(1)) {
+    try {
+        JSON.parse(require("fs").readFileSync(f, "utf8"));
+    } catch (e) {
+        console.error(f + ": " + e.message);
+        process.exit(1);
+    }
+}' "$@"
+EOF
+    chmod +x "$STUBS/python3"
+fi
 export PATH="$STUBS:$PATH"
 
 pass() {
@@ -1633,6 +1650,90 @@ if [[ $RC == 0 ]] && grep -qF "usermod -aG plugdev,dialout tester" "$DIR/sudo-ma
 else
     fail "rc $RC"
 fi
+
+# Step 7 (i) and the IDE part of the report
+start "build check with vscode"
+setup_fake_cmake
+run --yes --ide vscode
+report="$DIR/setup-report.txt"
+commit=$(printf 'c%.0s' {1..40})
+if [[ $RC == 5 ]] && grep -qF "7i  PASS" "$report" && grep -qF "(i) workspace files are valid JSON" "$OUT" &&
+   grep -qF "(i) VS Code 1.99.0, commit $commit" "$OUT" &&
+   grep -qF "  VS Code:    1.99.0, commit $commit, portable mode, settings and extensions in data/" "$report" &&
+   grep -qF "  Extensions: test.dep@1.0.0, test.main@2.0.0" "$report" &&
+   grep -qF "  Start:      $DIR/workspace/code.sh (loads selfbus-env.sh)" "$report" &&
+   grep -qF "  Workspace:  $DIR/workspace/selfbus.code-workspace" "$report" &&
+   grep -qF 'Flash:      tasks "RP2350: flash over USB (BOOTSEL, picotool load -x)" and "RP2350: flash' "$report" &&
+   grep -qF '(Cortex-Debug, OpenOCD)": manual, needs the board' "$report" &&
+   grep -qF "  LPC11xx debugging: not yet" "$report" && grep -qF "  Start VS Code: \"$DIR/workspace/code.sh\"" "$report"
+then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "build check with clion"
+setup_fake_cmake
+run --yes --ide clion
+report="$DIR/setup-report.txt"
+if [[ $RC == 5 ]] && grep -qF "7i  PASS" "$report" && grep -qF "(i) CLion 9.9.9" "$OUT" &&
+   grep -qF "  CLion:      CLion 9.9.9 ($DIR/tools/clion-9.9.9)" "$report" &&
+   grep -qF "  License:    your own JetBrains license" "$report" &&
+   grep -qF "  Start:      $DIR/workspace/clion.sh (loads selfbus-env.sh" "$report" &&
+   grep -qF "  Projects:   open a folder with CMakePresets.json" "$report" &&
+   grep -qF "  LPC11xx debugging: not yet" "$report" && grep -qF "  Start CLion: \"$DIR/workspace/clion.sh\"" "$report"
+then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# --ide none: no IDE, no workspace, no hint to start one, as before the IDE step
+start "build check with ide none"
+setup_fake_cmake
+run --yes --ide none
+report="$DIR/setup-report.txt"
+if [[ $RC == 5 && ! -e $DIR/workspace ]] && ! compgen -G "$DIR/tools/vscode-*" > /dev/null &&
+   ! compgen -G "$DIR/tools/clion-*" > /dev/null && ! compgen -G "$DIR/downloads/*.vsix" > /dev/null &&
+   grep -qF "7i  SKIP (--ide none)" "$report" && grep -A 1 -x "IDE:" "$report" | grep -qx "  none (--ide none)" &&
+   ! grep -qF "Start VS Code" "$report" && ! grep -qF "Start CLion" "$report"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Each case: a change after step 5, the FAIL line expected from (i)
+while IFS='|' read -r what change error; do
+    start "build check finds $what"
+    setup_fake_cmake
+    run --yes --ide vscode --stop-after 5
+    code="$DIR/tools/vscode-1.99.0"
+    pins="$DIR/repos/software-arm-incubation/software-arm-lib/script/tool-pins.txt"
+    case $change in
+        extension) sed -i '/^test.main@/d' "$code/data/extensions.txt" ;;
+        json) printf '{"version": "0.2.0",}\n' > "$DIR/workspace/.vscode/launch.json" ;;
+        file) rm -f -- "$DIR/workspace/code.sh" ;;
+        version) sed -i 's/^VSCODE_VERSION=.*/VSCODE_VERSION=1.99.1/' "$pins" ;;
+        start) printf '#!/bin/sh\nexit 1\n' > "$code/bin/code" ;;
+    esac
+    OUT="$DIR.step7.out"
+    run --yes
+    if [[ $RC == 5 ]] && grep -qF "7i  FAIL" "$DIR/setup-report.txt" && grep -qF "$error" "$OUT"; then
+        pass
+    else
+        fail "rc $RC"
+    fi
+done <<'EOF'
+a missing extension|extension|(i) FAIL: extension test.main@2.0.0 is not installed
+invalid workspace json|json|(i) FAIL: not valid JSON:
+a missing starter|file|/workspace/code.sh missing
+another vs code version|version|pinned are 1.99.1 and cccc
+a vs code that does not start|start|(i) FAIL: VS Code in
+EOF
+
+start "dry run plans the ide check"
+run --yes --dry-run
+expect 0 "[7] plan: (i) vscode --version, the pinned extensions of VS Code and the files in workspace/"
 
 start "probe check needs the debug tools"
 run --yes --dry-run --probe-check --no-debug
