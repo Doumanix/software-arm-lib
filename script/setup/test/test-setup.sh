@@ -1182,6 +1182,23 @@ else
     fail "rc $RC or setup-report.txt without the hints"
 fi
 
+# A finished run in which 6b adds the groups: "log in again" is the last line on the console (7 done earlier)
+start "final hints log in again on the console"
+setup_fake_cmake
+run --yes --stop-after 5
+make_udev_stubs
+printf '#!/bin/sh\ncase $1 in -un) echo tester ;; -nG) echo users ;; esac\n' > "$DIR/stub bin/id"
+chmod +x "$DIR/stub bin/id"
+printf 'done=7\n' >> "$DIR/setup-state.txt"
+PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" run --yes --allow-sudo
+if [[ $RC == 0 ]] && grep -qF "usermod -aG plugdev,dialout tester" "$DIR/sudo-marker" &&
+   grep -qF "setup finished: all checks PASS" "$OUT" &&
+   [[ "$(tail -n 1 "$OUT")" == "Log in again: the groups plugdev,dialout were added in this run" ]]; then
+    pass
+else
+    fail "rc $RC"
+fi
+
 start "probe check needs the debug tools"
 run --yes --dry-run --probe-check --no-debug
 expect 2 "--probe-check needs the debug tools"
