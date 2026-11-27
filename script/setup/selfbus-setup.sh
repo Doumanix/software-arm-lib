@@ -65,6 +65,9 @@ declare -A SB_PROFILE_TEXT=(
 
 # Fixed time stamp for the build check, so that the image hashes can be compared (2025-01-01 00:00:00 UTC)
 SB_SOURCE_DATE_EPOCH=1735689600
+# Images of out8-bcu1 after the workflow build-arm-all: 8 variants (OUT8_VARIANTS in its CMakeLists.txt), Debug only
+# standalone, Release standalone and for the Selfbus bootloader (target out8-bcu1_flashstart)
+declare -A SB_OUT8_IMAGES=([Release]=16 [Debug]=8)
 SB_MIN_CMAKE="3.28"
 # Free space: below the minimum the setup stops, below the warning it only warns (one run needs about 2.5 GB)
 SB_MIN_FREE_KB=$((4 * 1024 * 1024))
@@ -189,17 +192,22 @@ log_output() {
 # Runs a command, its output goes to the terminal and to the log; returns the exit code of the command.
 # Commands such as ninja catch INT and end with an error code; bash then does not run the INT trap, because it takes
 # the signal as handled by the command. The status of log_output tells the signal, so it ends in on_signal, not in die.
+# When the script ignores INT (started with "&" from a script, nohup), neither sees it, but ninja (1.12 and later) and
+# cmake still stop and end with 130; so the status 130 or 143 of the command counts as an interruption too, also when
+# a command ends with it on its own.
 run_logged() {
-    local status
+    local status code
     log_line "> $*"
     set +e
     "$@" 2>&1 | log_output
     status=("${PIPESTATUS[@]}")
     set -e
-    case ${status[1]} in
-        130) on_signal INT 130 ;;
-        143) on_signal TERM 143 ;;
-    esac
+    for code in "${status[1]}" "${status[0]}"; do
+        case $code in
+            130) on_signal INT 130 ;;
+            143) on_signal TERM 143 ;;
+        esac
+    done
     return "${status[0]}"
 }
 
@@ -721,7 +729,7 @@ step_1() {
 
 # Step 2: system packages
 step_2() {
-    local pkg version candidate missing=() missing_optional=() all=() packages=("${SB_PACKAGES[@]}") optional=()
+    local pkg version candidate hint="" missing=() missing_optional=() all=() packages=("${SB_PACKAGES[@]}") optional=()
     # A host compiler for the host tests and for building picotool
     if [[ ${SB_OPT[with_host_tests]} == 1 || ${SB_OPT[no_rp]} == 0 ]]; then
         packages+=(build-essential)
@@ -770,8 +778,13 @@ step_2() {
     if command -v sudo > /dev/null 2>&1 && command -v apt-get > /dev/null 2>&1; then
         if { [[ $SB_YES == 1 && $SB_ALLOW_SUDO == 1 ]]; } ||
            { [[ $SB_YES == 0 ]] && confirm "Install them with sudo apt-get install -y ${all[*]}?" y; }; then
-            run_logged sudo apt-get update || die 3 "sudo apt-get update failed"
-            run_logged sudo apt-get install -y -- "${all[@]}" || die 3 "sudo apt-get install failed"
+            # One broken source (often file:///cdrom from the installation) fails the update, but the others may
+            # still have the packages; the script does not change the sources
+            if ! run_logged sudo apt-get update; then
+                hint="; a package source is not reachable, see setup.log and /etc/apt/sources.list*"
+                warn "sudo apt-get update failed${hint}; trying the install anyway"
+            fi
+            run_logged sudo apt-get install -y -- "${all[@]}" || die 3 "sudo apt-get install failed${hint}"
             return
         fi
     fi
@@ -1284,7 +1297,7 @@ check_build_lpc() {
 
 # Step 7 (b): out8-bcu1 of the apps with the toolchain and Ninja from .toolchain/
 check_out8() {
-    local cmake=$1 arm=$2 ninja=$3 dir="$SB_APPS_DIR/actuators/outputs/out8-bcu1"
+    local cmake=$1 arm=$2 ninja=$3 dir="$SB_APPS_DIR/actuators/outputs/out8-bcu1" config failed=0 bins=()
     if [[ ! -f $dir/CMakePresets.json ]]; then
         say "(b) FAIL: $dir/CMakePresets.json missing"
         return 1
@@ -1297,6 +1310,20 @@ check_out8() {
     if ! run_in "$dir" env ARM_TOOLCHAIN_PATH="$arm" PATH="$ninja:$(dirname -- "$cmake"):$PATH" \
          SOURCE_DATE_EPOCH="$SB_SOURCE_DATE_EPOCH" "$cmake" --workflow --preset build-arm-all --fresh; then
         say "(b) FAIL: out8-bcu1 build failed, see setup.log"
+        return 1
+    fi
+    # The workflow can end with 0 although a build step stopped (cmake goes on with the next step), so count the images
+    for config in Release Debug; do
+        shopt -s nullglob
+        bins=("$dir/cmake-build/arm/$config"/*.bin)
+        shopt -u nullglob
+        if ((${#bins[@]} < SB_OUT8_IMAGES[$config])); then
+            say "(b) FAIL: ${#bins[@]} of ${SB_OUT8_IMAGES[$config]} $config images in cmake-build/arm/$config," \
+                "see setup.log"
+            failed=1
+        fi
+    done
+    if [[ $failed == 1 ]]; then
         return 1
     fi
     say "(b) PASS"
@@ -1402,7 +1429,13 @@ check_probe() {
 
 write_env() {
     local cmake=$1 arm=$2 ninja=$3 dir picotool=${SB_STATE_VALUES[tool.picotool_dir]:-}
-    local -a path=("$ninja" "$(dirname -- "$cmake")" "$arm/bin")
+    local -a path=("$ninja")
+    # Only a downloaded CMake (tools/); a system CMake is in PATH anyway, and /usr/bin in front would hide the pinned
+    # tools behind system packages of the same name
+    if [[ $(dirname -- "$cmake") == "$SB_ROOT"/* ]]; then
+        path+=("$(dirname -- "$cmake")")
+    fi
+    path+=("$arm/bin")
     # PICOTOOL_DIR is <prefix>/lib/cmake/picotool, the program is in <prefix>/bin
     if [[ -n $picotool && -x ${picotool%/*/*/*}/bin/picotool ]]; then
         path+=("${picotool%/*/*/*}/bin")
@@ -1496,7 +1529,11 @@ write_report() {
         else
             printf '  (none)\n'
         fi
-        printf '\nNext:\n'
+        printf '\n'
+        if [[ ${SB_RESULT[7]:-} == FAIL ]]; then
+            printf 'The build check failed: fix the FAIL items first\n'
+        fi
+        printf 'Next:\n'
         final_hints | sed 's/^/  /'
     } > "$SB_REPORT"
     say "wrote $SB_REPORT"

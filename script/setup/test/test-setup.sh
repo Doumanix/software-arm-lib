@@ -433,6 +433,36 @@ else
     fail "exit code $RC or sudo not called"
 fi
 
+# A package source that is not reachable: apt-get update fails, the install is tried anyway. The stub sudo runs the
+# stub apt-get, its install ends with SB_TEST_APT_INSTALL_RC.
+for install_rc in 0 100; do
+    start "apt-get update fails, install ends with $install_rc"
+    make_sudo_stubs
+    printf '#!/bin/sh\necho "sudo $*" >> "%s/sudo-marker"\nexec "$@"\n' "$DIR" > "$DIR/stub bin/sudo"
+    cat > "$DIR/stub bin/apt-get" <<'EOF'
+#!/bin/sh
+case $1 in
+    update) echo "E: The repository 'file:/cdrom noble Release' no longer has a Release file."; exit 100 ;;
+    install) exit "$SB_TEST_APT_INSTALL_RC" ;;
+esac
+EOF
+    SB_TEST_APT_INSTALL_RC=$install_rc PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="git curl" \
+        run --yes --allow-sudo --profile forks --stop-after 2
+    hint="a package source is not reachable, see setup.log and /etc/apt/sources.list*"
+    if grep -qF "WARNING: sudo apt-get update failed; $hint; trying the install anyway" "$OUT" &&
+       grep -qF "sudo apt-get install -y -- ca-certificates" "$DIR/sudo-marker" &&
+       grep -qF "no longer has a Release file" "$DIR/setup.log" &&
+       if [[ $install_rc == 0 ]]; then
+           [[ $RC == 0 ]] && ! grep -qF "ERROR" "$OUT"
+       else
+           [[ $RC == 3 ]] && grep -qF "ERROR: sudo apt-get install failed; $hint" "$OUT"
+       fi; then
+        pass
+    else
+        fail "exit code $RC"
+    fi
+done
+
 start "untested distribution without an answer"
 SB_SETUP_OS_RELEASE=$(os_release fedora) run --dry-run
 expect 2 "no answer, taken as no"
@@ -880,6 +910,58 @@ EOF
     fi
 done
 
+# With INT ignored in the script only the command sees it, and ninja ends with 130; no signal reaches the reader
+start "command that ends with 130"
+RC=0
+(
+    # shellcheck source=../selfbus-setup.sh
+    source "$SETUP"
+    SB_LOG="$DIR/setup.log"
+    SB_STEP=4
+    run_logged sh -c 'echo "ninja: build stopped: interrupted by user."; exit 130' || die 2 "build failed"
+) > "$OUT" 2>&1 < /dev/null || RC=$?
+if [[ $RC == 130 ]] && grep -qF "[4] interrupted in step 4 (INT)" "$DIR/setup.log" &&
+   grep -qF "build stopped: interrupted by user" "$DIR/setup.log" && ! grep -qF "ERROR" "$DIR/setup.log"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# 7b counts the images: the workflow of the stub cmake ends with 0 and leaves <release> and 8 Debug images
+for release in 3 16; do
+    start "out8-bcu1 workflow with $release release images"
+    out8="$DIR/apps/actuators/outputs/out8-bcu1"
+    mkdir -p -- "$out8" "$DIR/arm gnu/bin" "$DIR/ninja"
+    printf '{}\n' > "$out8/CMakePresets.json"
+    printf '#!/bin/sh\n' > "$DIR/arm gnu/bin/arm-none-eabi-gcc"
+    printf '#!/bin/sh\n' > "$DIR/ninja/ninja"
+    cat > "$DIR/fake-cmake" <<'EOF'
+#!/bin/sh
+for config in Release Debug; do
+    mkdir -p "cmake-build/arm/$config"
+done
+for i in $(seq 1 "$SB_TEST_RELEASE"); do : > "cmake-build/arm/Release/image $i.bin"; done
+for i in $(seq 1 8); do : > "cmake-build/arm/Debug/image $i.bin"; done
+EOF
+    chmod +x "$DIR/arm gnu/bin/arm-none-eabi-gcc" "$DIR/ninja/ninja" "$DIR/fake-cmake"
+    RC=0
+    (
+        # shellcheck source=../selfbus-setup.sh
+        source "$SETUP"
+        SB_LOG="$DIR/setup.log"
+        SB_STEP=7
+        SB_APPS_DIR="$DIR/apps"
+        SB_TEST_RELEASE=$release check_out8 "$DIR/fake-cmake" "$DIR/arm gnu" "$DIR/ninja"
+    ) > "$OUT" 2>&1 < /dev/null || RC=$?
+    if [[ $release == 3 ]]; then
+        expect 1 "(b) FAIL: 3 of 16 Release images in cmake-build/arm/Release"
+    elif grep -qF "FAIL" "$OUT"; then
+        fail "FAIL with all images"
+    else
+        expect 0 "(b) PASS"
+    fi
+done
+
 # Debug: OpenOCD, udev rule
 start "openocd download and udev rule"
 eigen_args
@@ -1001,6 +1083,41 @@ else
     fail "$(cat "$DIR/selfbus-env.sh")"
 fi
 
+# Order in PATH: Ninja, a downloaded CMake (only that one), Arm GNU, picotool, OpenOCD, then the old PATH
+for cmake_dir in /usr/bin tools/cmake-3.31.8/bin; do
+    start "selfbus-env.sh path order with cmake in $cmake_dir"
+    RC=0
+    (
+        # shellcheck source=../selfbus-setup.sh
+        source "$SETUP"
+        SB_ROOT="$DIR"
+        SB_LOG="$DIR/setup.log"
+        SB_ENV_FILE="$DIR/selfbus-env.sh"
+        SB_OPT[profile]=eigen
+        mkdir -p -- "$DIR/tools/picotool-2.2.0/bin"
+        printf '#!/bin/sh\n' > "$DIR/tools/picotool-2.2.0/bin/picotool"
+        chmod +x "$DIR/tools/picotool-2.2.0/bin/picotool"
+        SB_STATE_VALUES[tool.picotool_dir]="$DIR/tools/picotool-2.2.0/lib/cmake/picotool"
+        SB_STATE_VALUES[tool.openocd]="$DIR/tools/openocd-0.12.0-7"
+        cmake=$cmake_dir/cmake
+        if [[ $cmake_dir != /* ]]; then
+            cmake=$DIR/$cmake
+        fi
+        write_env "$cmake" "$DIR/arm gnu" "$DIR/ninja"
+    ) > "$OUT" 2>&1 || RC=$?
+    expected="$DIR/ninja:$DIR/arm gnu/bin:$DIR/tools/picotool-2.2.0/bin:$DIR/tools/openocd-0.12.0-7/bin:/old path"
+    if [[ $cmake_dir != /* ]]; then
+        expected="$DIR/ninja:$DIR/$cmake_dir:${expected#"$DIR/ninja:"}"
+    fi
+    # shellcheck disable=SC2016
+    if [[ $RC == 0 && "$(bash -c 'PATH="/old path"; source "$1"; printf %s "$PATH"' _ "$DIR/selfbus-env.sh")" == \
+          "$expected" ]]; then
+        pass
+    else
+        fail "rc $RC: $(cat "$DIR/selfbus-env.sh" 2>&1)"
+    fi
+done
+
 start "build check with no-rp and no-debug"
 setup_fake_cmake --no-rp --no-debug
 run --yes
@@ -1049,7 +1166,8 @@ bashrc="For every new shell add this line to ~/.bashrc: source \"$DIR/selfbus-en
 if [[ $RC == 5 ]] && grep -qF "usermod -aG plugdev,dialout tester" "$DIR/sudo-marker" &&
    grep -qF "$bashrc" "$DIR/setup-report.txt" &&
    grep -qF "Log in again: the groups plugdev,dialout were added in this run" "$DIR/setup-report.txt" &&
-   [[ "$(tail -n 1 "$DIR/setup-report.txt")" == "  Log in again"* ]]; then
+   [[ "$(tail -n 1 "$DIR/setup-report.txt")" == "  Log in again"* ]] &&
+   grep -B 1 -x "Next:" "$DIR/setup-report.txt" | grep -qF "fix the FAIL items first"; then
     printf 'done=7\n' >> "$DIR/setup-state.txt"
     OUT="$DIR.finished.out"
     HOME="$DIR/home" run --yes
@@ -1062,6 +1180,23 @@ if [[ $RC == 5 ]] && grep -qF "usermod -aG plugdev,dialout tester" "$DIR/sudo-ma
     fi
 else
     fail "rc $RC or setup-report.txt without the hints"
+fi
+
+# A finished run in which 6b adds the groups: "log in again" is the last line on the console (7 done earlier)
+start "final hints log in again on the console"
+setup_fake_cmake
+run --yes --stop-after 5
+make_udev_stubs
+printf '#!/bin/sh\ncase $1 in -un) echo tester ;; -nG) echo users ;; esac\n' > "$DIR/stub bin/id"
+chmod +x "$DIR/stub bin/id"
+printf 'done=7\n' >> "$DIR/setup-state.txt"
+PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" run --yes --allow-sudo
+if [[ $RC == 0 ]] && grep -qF "usermod -aG plugdev,dialout tester" "$DIR/sudo-marker" &&
+   grep -qF "setup finished: all checks PASS" "$OUT" &&
+   [[ "$(tail -n 1 "$OUT")" == "Log in again: the groups plugdev,dialout were added in this run" ]]; then
+    pass
+else
+    fail "rc $RC"
 fi
 
 start "probe check needs the debug tools"
