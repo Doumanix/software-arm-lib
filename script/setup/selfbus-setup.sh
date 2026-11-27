@@ -1880,6 +1880,7 @@ report_ide() {
             printf '  VS Code:    %s, portable mode, settings and extensions in data/ (%s)\n' \
                 "${SB_STATE_VALUES[ide.version]:-?}" "${SB_STATE_VALUES[tool.vscode]:-?}"
             printf '  Extensions: %s\n' "${SB_STATE_VALUES[ide.extensions]:-?}"
+            printf '  Space:      about 1.5 GB in tools/ with the extensions\n'
             printf '  Start:      %s (loads selfbus-env.sh)\n' "$ws/code.sh"
             printf '  Workspace:  %s, tasks and launch configuration in %s\n' "$ws/selfbus.code-workspace" "$ws/.vscode"
             printf '  First start: confirm "Trust" for the folders of the workspace, the extensions start only then;\n'
@@ -1915,6 +1916,7 @@ report_ide() {
             printf '  CLion:      %s (%s)\n' "${SB_STATE_VALUES[ide.version]:-?}" "${SB_STATE_VALUES[tool.clion]:-?}"
             printf '  License:    your own JetBrains license (or the trial), CLion asks at the first start\n'
             printf '  First start: confirm "Trust Project" when CLion opens a project\n'
+            printf '  Space:      about 5.8 GB in tools/\n'
             printf '  Start:      %s (loads selfbus-env.sh, so CLion finds CMake, Ninja and the toolchains)\n' \
                 "$ws/clion.sh"
             printf '  Projects:   open a folder with CMakePresets.json, e.g. %s, and enable its presets\n' \

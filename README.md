@@ -64,8 +64,12 @@ Without `--probe-check` no hardware is touched; with it OpenOCD only connects to
 ### IDE
 Step 5 sets up an IDE in the folder: `--ide vscode` (default, also with `--yes`), `--ide clion` or `--ide none` (no IDE,
 as before). Without the option the script asks. MCUXpresso is not part of this version, `--ide mcuxpresso` stops.
-Versions, files and SHA-256 are pinned in `script/tool-pins.txt`; each download is checked before it is extracted.
-- **VS Code** goes to `tools/vscode-<version>/` in portable mode (settings and extensions in its `data/`, updates off)
+Versions, files and SHA-256 are pinned in `script/tool-pins.txt`; each download is checked before it is extracted,
+the archive of the IDE is removed after that. Space (Ubuntu 24.04): VS Code with its extensions takes about 1.5 GB,
+CLion about 5.8 GB extracted (2 GB archive while it is extracted); a whole setup about 2.5 GB without an IDE, 4 GB with
+VS Code, 9.5 GB with CLion. Step 0 asks for at least 4, 6 or 12 GB free.
+- **VS Code** goes to `tools/vscode-<version>/` in portable mode (settings and extensions in its `data/`, updates and
+  telemetry off)
   with the extensions CMake Tools, C/C++ and Cortex-Debug with its dependencies (debug-tracker-vscode, memory-view,
   rtos-views, peripheral-viewer), installed from the pinned VSIX files, not from the Marketplace. `workspace/code.sh`
   loads `selfbus-env.sh` and opens `workspace/selfbus.code-workspace`. Its folders are the projects of the build check

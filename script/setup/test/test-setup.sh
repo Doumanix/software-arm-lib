@@ -1807,6 +1807,7 @@ if [[ $RC == 5 ]] && grep -qF "7i  PASS" "$report" && grep -qF "(i) workspace fi
    grep -qF "(i) VS Code 1.99.0, commit $commit" "$OUT" &&
    grep -qF "  VS Code:    1.99.0, commit $commit, portable mode, settings and extensions in data/" "$report" &&
    grep -qF "  Extensions: test.dep@1.0.0, test.main@2.0.0" "$report" &&
+   grep -qF "  Space:      about 1.5 GB in tools/ with the extensions" "$report" &&
    grep -qF "  Start:      $DIR/workspace/code.sh (loads selfbus-env.sh)" "$report" &&
    grep -qF "  Workspace:  $DIR/workspace/selfbus.code-workspace" "$report" &&
    grep -qF "  First start: confirm \"Trust\" for the folders of the workspace" "$report" &&
@@ -1845,6 +1846,7 @@ if [[ $RC == 5 ]] && grep -qF "7i  PASS" "$report" && grep -qF "(i) CLion 9.9.9"
    grep -qF "  CLion:      CLion 9.9.9 ($DIR/tools/clion-9.9.9)" "$report" &&
    grep -qF "  License:    your own JetBrains license" "$report" &&
    grep -qF "  First start: confirm \"Trust Project\" when CLion opens a project" "$report" &&
+   grep -qF "  Space:      about 5.8 GB in tools/" "$report" &&
    grep -qF "  Start:      $DIR/workspace/clion.sh (loads selfbus-env.sh" "$report" &&
    grep -qF "  Projects:   open a folder with CMakePresets.json" "$report" &&
    grep -qF "  LPC11xx debugging: not yet" "$report" && grep -qF "  Start CLion: \"$DIR/workspace/clion.sh\"" "$report"
