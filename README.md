@@ -72,13 +72,16 @@ Versions, files and SHA-256 are pinned in `script/tool-pins.txt`; each download 
   (`out8-bcu1` of the apps, with the RP2350 part also `examples/rp2350-smoke` and `examples/rp2350-knx-bcu1`), the
   library and the apps (without their copy of the library). The code completion of C/C++ takes the
   `compile_commands.json` that the build check wrote for these projects; CMake Tools takes the `CMakePresets.json` of
-  each project folder and configures only when asked. In `workspace/.vscode/` are two
+  each project folder and configures only when asked. At the first start confirm "Trust" for the folders of the
+  workspace (Workspace Trust stays on, the extensions start only after it); to build from VS Code choose a preset
+  once in each project with "CMake: Select Configure Preset". In `workspace/.vscode/` are two
   tasks to flash the launch target ELF of CMake Tools to the RP2350, `picotool load -x` (board in BOOTSEL mode, only
   if picotool has USB) and OpenOCD `program` with `openocd/sbdap_pico2.cfg` (over the probe), and the debug
   configuration for Cortex-Debug (OpenOCD with the same configuration, `arm-none-eabi-gdb` of the Arm GNU Toolchain).
 - **CLion** goes to `tools/clion-<version>/`, the license is yours (or the trial). Start it with `workspace/clion.sh`,
   so it finds the tools of `selfbus-env.sh`, open a project folder with `CMakePresets.json` (e.g.
-  `actuators/outputs/out8-bcu1` of the apps) and enable its presets. Nothing is written to `.idea/` in the repositories.
+  `actuators/outputs/out8-bcu1` of the apps) and enable its presets; confirm "Trust Project" at the first start.
+  Nothing is written to `.idea/` in the repositories.
 
 The IDE files are in `workspace/` of the setup folder, not in the repositories. The build check (7i) starts the IDE with
 `--version`, compares VS Code and its extensions with the pins and checks the workspace files; debugging on the board

@@ -1775,6 +1775,8 @@ if [[ $RC == 5 ]] && grep -qF "7i  PASS" "$report" && grep -qF "(i) workspace fi
    grep -qF "  Extensions: test.dep@1.0.0, test.main@2.0.0" "$report" &&
    grep -qF "  Start:      $DIR/workspace/code.sh (loads selfbus-env.sh)" "$report" &&
    grep -qF "  Workspace:  $DIR/workspace/selfbus.code-workspace" "$report" &&
+   grep -qF "  First start: confirm \"Trust\" for the folders of the workspace" "$report" &&
+   grep -qF "  Build:      \"CMake: Select Configure Preset\" once in each project" "$report" &&
    grep -qF 'Flash:      tasks "RP2350: flash over USB (BOOTSEL, picotool load -x)" and "RP2350: flash' "$report" &&
    grep -qF '(Cortex-Debug, OpenOCD)": manual, needs the board' "$report" &&
    grep -qF "  LPC11xx debugging: not yet" "$report" && grep -qF "  Start VS Code: \"$DIR/workspace/code.sh\"" "$report"
@@ -1808,6 +1810,7 @@ report="$DIR/setup-report.txt"
 if [[ $RC == 5 ]] && grep -qF "7i  PASS" "$report" && grep -qF "(i) CLion 9.9.9" "$OUT" &&
    grep -qF "  CLion:      CLion 9.9.9 ($DIR/tools/clion-9.9.9)" "$report" &&
    grep -qF "  License:    your own JetBrains license" "$report" &&
+   grep -qF "  First start: confirm \"Trust Project\" when CLion opens a project" "$report" &&
    grep -qF "  Start:      $DIR/workspace/clion.sh (loads selfbus-env.sh" "$report" &&
    grep -qF "  Projects:   open a folder with CMakePresets.json" "$report" &&
    grep -qF "  LPC11xx debugging: not yet" "$report" && grep -qF "  Start CLion: \"$DIR/workspace/clion.sh\"" "$report"
