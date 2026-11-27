@@ -85,6 +85,13 @@ uint8_t* AddrTablesBCU2::assocTable()
 
 bool AddrTablesBCU2::readAddrTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
+    if ((groupAddresses != nullptr) && (offset == 0) && (length == 1))
+    {
+        // the length from the copy, without the user EEPROM: the bus interrupt reads it for every group telegram
+        const uint16_t copiedLength = groupAddressLength;
+        *buffer = lowByte(copiedLength);
+        return (copiedLength >> 15) != 0;
+    }
     return bcu->readUserMemory(bcu->userEeprom->addrTabAddress() + offset, buffer, length);
 }
 
@@ -111,11 +118,17 @@ void AddrTablesBCU2::refreshGroupAddresses()
         return;
     }
 
+    // Straight from the user memory, readAddrTable() reads the length from the copy
     uint8_t num = 0;
-    if (!readAddrTable(0, &num, 1))
+    const bool lengthRead = bcu->readUserMemory(bcu->userEeprom->addrTabAddress(), &num, 1);
+    if (!lengthRead)
     {
         num = 0;
     }
+    // The length as it is, also if the addresses can't be read: a table read only in part has no length 0 then.
+    // It changes before the addresses: in between, the bus interrupt finds the old addresses with the new length.
+    // With length 0 it accepts all group addresses like after the change, otherwise only the old addresses.
+    groupAddressLength = static_cast<uint16_t>((lengthRead << 15) | num);
     if (num >= 2)
     {
         // Like indexOfAddr(): a table that runs over the end of the user memory is dropped as a whole,

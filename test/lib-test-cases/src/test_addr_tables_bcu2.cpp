@@ -142,6 +142,77 @@ TEST_CASE("BCU2 address table count includes the individual address", "[addr_tab
     }
 }
 
+TEST_CASE("BCU2 RAM copy of the group addresses holds the length of the table", "[addr_tables_bcu2]")
+{
+    TestAddrTablesBCU2 table;
+    auto* tables = static_cast<AddrTablesBCU2*>(table.bcu.addrTables);
+    putAddress(table.bytes + 1, 0, 0x1165);
+    putAddress(table.bytes + 1, 1, 0x0064);
+    uint8_t length = 0xff;
+
+    SECTION("the length of the last refresh, the other bytes from the user EEPROM")
+    {
+        table.bytes[0] = 0;
+        tables->enableGroupAddressCache();
+        REQUIRE(tables->readAddrTable(0, &length, 1));
+        CHECK(length == 0);
+        CHECK(table.addrCount() == 0);
+        CHECK(table.indexOfAddr(0x0064) == -1);
+
+        table.bytes[0] = 2;
+        CHECK(table.addrCount() == 0); // the copy changes only on a refresh
+        uint8_t twoBytes[2] = {};
+        REQUIRE(tables->readAddrTable(0, twoBytes, 2)); // not the length alone: from the user EEPROM
+        CHECK(twoBytes[0] == 2);
+        tables->refreshGroupAddresses();
+        CHECK(table.addrCount() == 2);
+        CHECK(table.indexOfAddr(0x0064) == 1);
+
+        table.bytes[0] = 1;
+        tables->refreshGroupAddresses();
+        CHECK(table.addrCount() == 1);
+        CHECK(table.indexOfAddr(0x0064) == -1);
+
+        table.bytes[0] = 255;
+        tables->refreshGroupAddresses();
+        CHECK(table.addrCount() == 255);
+    }
+
+    SECTION("a table whose length can't be read has no length, also after a table of length 0")
+    {
+        table.bytes[0] = 0;
+        tables->enableGroupAddressCache();
+        REQUIRE(table.addrCount() == 0);
+        REQUIRE(tables->readAddrTable(0, &length, 1));
+        table.bcu.userEeprom->addrTabAddr() = 0xF000; // neither in the user EEPROM nor in the user RAM
+        tables->refreshGroupAddresses();
+        CHECK_FALSE(tables->readAddrTable(0, &length, 1));
+        CHECK(table.indexOfAddr(0x0064) == -1);
+        table.bcu.userEeprom->addrTabAddr() = TestAddrTablesBCU2::TableAddress;
+        tables->refreshGroupAddresses();
+        REQUIRE(tables->readAddrTable(0, &length, 1));
+        CHECK(length == 0);
+    }
+
+    SECTION("a table read only in part keeps its length, it is no table of length 0")
+    {
+        // 40 bytes before the end of the UserEeprom 0x3f00..0x4aff, like above
+        constexpr uint16_t NearEnd = 0x4b00 - 40;
+        table.bcu.userEeprom->addrTabAddr() = NearEnd;
+        uint8_t* bytes = &table.bcu.userEeprom->userEepromData[NearEnd - table.bcu.userEeprom->startAddr()];
+        putAddress(bytes + 1, 0, 0x1165);
+        putAddress(bytes + 1, 1, 0x0064);
+        bytes[0] = 0;
+        tables->enableGroupAddressCache();
+        REQUIRE(table.addrCount() == 0);
+        bytes[0] = 255;
+        tables->refreshGroupAddresses();
+        REQUIRE(tables->readAddrTable(0, &length, 1));
+        CHECK(length == 255);
+        CHECK(table.indexOfAddr(0x0064) == -1);
+    }
+}
+
 TEST_CASE("BCU2 address count is the first byte of the table", "[addr_tables_bcu2]")
 {
     TestAddrTablesBCU2 table;
