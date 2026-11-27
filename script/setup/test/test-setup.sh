@@ -25,12 +25,14 @@ export SB_SETUP_FAKE_APT_CMAKE_VERSION=3.25.1
 export SB_SETUP_FAKE_INSTALLED_PKGS="git curl ca-certificates xz-utils unzip tar coreutils build-essential"
 USB_PKGS="libusb-1.0-0-dev pkg-config"
 # No test may reach the network: a CMake or Ninja download goes to a file:// address that does not exist, the Pico SDK,
-# picotool and OpenOCD come from the fixtures (make_fixtures)
+# picotool, OpenOCD, VS Code and its extensions come from the fixtures (make_fixtures)
 export SB_SETUP_FAKE_CMAKE_BASE_URL="file:///nonexistent-sb-setup-test"
 export SB_SETUP_FAKE_NINJA_BASE_URL="file:///nonexistent-sb-setup-test"
 export SB_SETUP_FAKE_PICO_SDK_GIT_URL="/nonexistent-sb-setup-test"
 export SB_SETUP_FAKE_PICOTOOL_GIT_URL="/nonexistent-sb-setup-test"
 export SB_SETUP_FAKE_OPENOCD_BASE_URL="file:///nonexistent-sb-setup-test"
+export SB_SETUP_FAKE_VSCODE_BASE_URL="file:///nonexistent-sb-setup-test"
+export SB_SETUP_FAKE_VSCODE_EXT_BASE_URL="file:///nonexistent-sb-setup-test"
 GIT=(git -c user.name=test -c user.email=test@example.invalid -c init.defaultBranch=main -c core.autocrlf=false)
 
 # Stubs in PATH: ninja, and cmake for the picotool build. The stub cmake writes its arguments and the ninja it finds in
@@ -153,9 +155,57 @@ make_tagged_repo() {
     "${GIT[@]}" -C "$1" rev-parse HEAD
 }
 
+# <sha256sum output>: only the hash
+hash_of() {
+    local line
+    line=$(sha256sum -- "$1")
+    printf '%s\n' "${line%% *}"
+}
+
+# VS Code 1.99.0 (commit c...c) in <dir>: its stub bin/code works only in portable mode (data/ next to bin/), keeps the
+# installed extensions in data/extensions.txt and writes the arguments of a start to data/start.log. Two extensions in
+# <dir>/vsix, a VSIX stub contains "<id>@<version>": test.dep and test.main, which needs test.dep. Prints the pins.
+make_vscode_fixture() {
+    local dir=$1 top="$1/VSCode-linux-x64" commit
+    commit=$(printf 'c%.0s' {1..40})
+    mkdir -p -- "$top/bin" "$dir/vsix"
+    cat > "$top/bin/code" <<EOF
+#!/bin/sh
+root=\$(cd "\$(dirname "\$0")/.." && pwd)
+case \$1 in
+    --version) printf '1.99.0\n$commit\nx64\n' ;;
+    --list-extensions) cat "\$root/data/extensions.txt" 2>/dev/null ;;
+    --install-extension)
+        if [ ! -d "\$root/data" ]; then echo "no portable mode: \$root/data missing" >&2; exit 1; fi
+        if [ "\$(cat "\$2")" = test.main@2.0.0 ] && ! grep -qx test.dep@1.0.0 "\$root/data/extensions.txt"; then
+            echo "test.dep missing, would go to the Marketplace" >&2; exit 1
+        fi
+        cat "\$2" >> "\$root/data/extensions.txt" ;;
+    *) for arg in "\$@"; do printf '%s\n' "\$arg"; done > "\$root/data/start.log" ;;
+esac
+EOF
+    chmod +x "$top/bin/code"
+    tar -czf "$dir/code-stable-x64-1.tar.gz" -C "$dir" VSCode-linux-x64
+    printf 'test.dep@1.0.0\n' > "$dir/vsix/test.dep-1.0.0.vsix"
+    printf 'test.main@2.0.0\n' > "$dir/vsix/test.main-2.0.0.vsix"
+    printf 'VSCODE_VERSION=1.99.0\nVSCODE_COMMIT=%s\n' "$commit"
+    printf 'VSCODE_BASE_URL=https://example.invalid/stable/%s\n' "$commit"
+    printf 'VSCODE_LINUX_X86_64_FILE=code-stable-x64-1.tar.gz\n'
+    printf 'VSCODE_LINUX_X86_64_SHA256=%s\n' "$(hash_of "$dir/code-stable-x64-1.tar.gz")"
+    printf 'VSCODE_EXTENSIONS=DEP MAIN\n'
+    printf 'VSCODE_EXT_DEP_ID=test.dep\nVSCODE_EXT_DEP_VERSION=1.0.0\n'
+    printf 'VSCODE_EXT_DEP_BASE_URL=https://example.invalid/dep/1.0.0\n'
+    printf 'VSCODE_EXT_DEP_LINUX_X86_64_FILE=test.dep-1.0.0.vsix\n'
+    printf 'VSCODE_EXT_DEP_LINUX_X86_64_SHA256=%s\n' "$(hash_of "$dir/vsix/test.dep-1.0.0.vsix")"
+    printf 'VSCODE_EXT_MAIN_ID=test.main\nVSCODE_EXT_MAIN_VERSION=2.0.0\n'
+    printf 'VSCODE_EXT_MAIN_BASE_URL=https://example.invalid/main/2.0.0\n'
+    printf 'VSCODE_EXT_MAIN_LINUX_X86_64_FILE=test.main-2.0.0.vsix\n'
+    printf 'VSCODE_EXT_MAIN_LINUX_X86_64_SHA256=%s\n' "$(hash_of "$dir/vsix/test.main-2.0.0.vsix")"
+}
+
 # Fixtures: a library with script/tool-pins.txt on branch work, apps with a submodule software-arm-lib, Pico SDK and
-# picotool repositories with the tag 2.2.0 and an OpenOCD archive whose openocd stub writes its arguments to
-# openocd-marker in the current folder
+# picotool repositories with the tag 2.2.0, an OpenOCD archive whose openocd stub writes its arguments to
+# openocd-marker in the current folder, and VS Code with two extensions (make_vscode_fixture)
 make_fixtures() {
     local base="$WORK/fixture repos" lib_hash sdk_hash picotool_hash openocd_sha top
     FIX_LIB="$base/lib"
@@ -163,10 +213,14 @@ make_fixtures() {
     FIX_CMAKE="$base/cmake files"
     FIX_CMAKE_URL=$(file_url "$FIX_CMAKE")
     FIX_OPENOCD="$base/openocd files"
+    FIX_VSCODE="$base/vscode files"
     export SB_SETUP_FAKE_PICO_SDK_GIT_URL="$base/pico-sdk"
     export SB_SETUP_FAKE_PICOTOOL_GIT_URL="$base/picotool"
     SB_SETUP_FAKE_OPENOCD_BASE_URL=$(file_url "$FIX_OPENOCD")
     export SB_SETUP_FAKE_OPENOCD_BASE_URL
+    SB_SETUP_FAKE_VSCODE_BASE_URL=$(file_url "$FIX_VSCODE")
+    SB_SETUP_FAKE_VSCODE_EXT_BASE_URL=$(file_url "$FIX_VSCODE/vsix")
+    export SB_SETUP_FAKE_VSCODE_BASE_URL SB_SETUP_FAKE_VSCODE_EXT_BASE_URL
     if [[ -d $base ]]; then
         return
     fi
@@ -205,6 +259,7 @@ make_fixtures() {
         printf 'OPENOCD_VERSION=0.12.0-7\nOPENOCD_BASE_URL=https://example.invalid/v0.12.0-7\n'
         printf 'OPENOCD_LINUX_X86_64_FILE=xpack-openocd-0.12.0-7-linux-x64.tar.gz\n'
         printf 'OPENOCD_LINUX_X86_64_SHA256=%s\n' "${openocd_sha%% *}"
+        make_vscode_fixture "$FIX_VSCODE"
     } > "$FIX_LIB/script/tool-pins.txt"
     "${GIT[@]}" -C "$FIX_LIB" init -q
     "${GIT[@]}" -C "$FIX_LIB" add -A
@@ -1053,6 +1108,98 @@ EOF
         expect 0 "(b) PASS"
     fi
 done
+
+# IDE: VS Code and its extensions from the fixtures
+start "profile without ide pins names ide none"
+run --yes --dry-run --profile forks
+if [[ $RC == 0 ]] && grep -qF "may not have the IDE pins in script/tool-pins.txt yet; step 5 then stops" "$OUT"; then
+    OUT="$DIR.none.out"
+    run --yes --dry-run --profile forks --ide none
+    if [[ $RC == 0 ]] && ! grep -qF "may not have the IDE pins" "$OUT"; then pass; else fail "warning with ide none"; fi
+else
+    fail "rc $RC"
+fi
+
+start "ide none sets up no ide"
+eigen_args
+run --yes --stop-after 5 --ide none "${EIGEN[@]}"
+if [[ $RC == 0 && ! -e $DIR/downloads && ! -e $DIR/workspace ]] && ! compgen -G "$DIR/tools/vscode-*" > /dev/null &&
+   grep -qF "[5] IDE: none (--ide none); use selfbus-env.sh with CMake" "$OUT" && grep -qx 'option.ide=none' \
+       "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "vscode in a dry run"
+eigen_args
+run --yes --stop-after 4 "${EIGEN[@]}"
+OUT="$DIR.dry.out"
+run --yes --dry-run --ide vscode
+if [[ $RC == 0 && ! -e $DIR/tools/vscode-1.99.0 && ! -e $DIR/downloads ]] &&
+   grep -qF "[5] plan: download $SB_SETUP_FAKE_VSCODE_BASE_URL/code-stable-x64-1.tar.gz (SHA-256 " "$OUT" &&
+   grep -qF "and extract it to $DIR/tools/vscode-1.99.0, portable mode (data/ in that folder)" "$OUT" &&
+   grep -qF "[5] plan: code --install-extension test.dep-1.0.0.vsix (test.dep 1.0.0, SHA-256 checked)" "$OUT" &&
+   grep -A 1 -F "test.dep-1.0.0.vsix" "$OUT" | grep -qF "test.main-2.0.0.vsix"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "vscode with stubs"
+eigen_args
+run --yes --stop-after 5 --ide vscode "${EIGEN[@]}"
+code="$DIR/tools/vscode-1.99.0"
+if [[ $RC == 0 && -x $code/bin/code && ! -e $DIR/tools/.extract ]] &&
+   [[ "$(cat "$code/data/extensions.txt")" == $'test.dep@1.0.0\ntest.main@2.0.0' ]] &&
+   grep -qF '"update.mode": "none"' "$code/data/user-data/User/settings.json" &&
+   grep -qF '"extensions.autoUpdate": false' "$code/data/user-data/User/settings.json" &&
+   grep -qxF "tool.vscode=$code" "$DIR/setup-state.txt" && grep -qx 'option.ide=vscode' "$DIR/setup-state.txt" &&
+   grep -qF "[5] extension test.main 2.0.0 installed" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+VSCODEDIR="$DIR"
+
+start "vscode again keeps its extensions"
+DIR="$VSCODEDIR"
+OUT="$DIR.again.out"
+run --yes --restart --stop-after 5 --ide vscode "${EIGEN[@]}"
+if [[ $RC == 0 && "$(wc -l < "$DIR/tools/vscode-1.99.0/data/extensions.txt")" == 2 ]] &&
+   grep -qF "[5] VS Code 1.99.0 already in" "$OUT" && grep -qF "[5] extension test.dep 1.0.0 already installed" "$OUT" &&
+   grep -qF "[5] extension test.main 2.0.0 already installed" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "vscode wrong hash stops before extracting"
+eigen_args
+run --yes --stop-after 4 "${EIGEN[@]}"
+sed -i "s/^VSCODE_LINUX_X86_64_SHA256=.*/VSCODE_LINUX_X86_64_SHA256=$zeros/" \
+    "$DIR/repos/software-arm-incubation/software-arm-lib/script/tool-pins.txt"
+run --yes --stop-after 5 --ide vscode
+if [[ $RC == 2 && ! -e $DIR/tools/vscode-1.99.0 && ! -e $DIR/tools/.extract ]] &&
+   [[ ! -e $DIR/downloads/code-stable-x64-1.tar.gz ]] && grep -qF "Nothing extracted" "$OUT" &&
+   ! grep -qx 'done=5' "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "vsix wrong hash stops before the install"
+eigen_args
+run --yes --stop-after 4 "${EIGEN[@]}"
+sed -i "s/^VSCODE_EXT_MAIN_LINUX_X86_64_SHA256=.*/VSCODE_EXT_MAIN_LINUX_X86_64_SHA256=$zeros/" \
+    "$DIR/repos/software-arm-incubation/software-arm-lib/script/tool-pins.txt"
+run --yes --stop-after 5 --ide vscode
+if [[ $RC == 2 && "$(cat "$DIR/tools/vscode-1.99.0/data/extensions.txt")" == "test.dep@1.0.0" ]] &&
+   [[ ! -e $DIR/downloads/test.main-2.0.0.vsix ]] && grep -qF "SHA-256 of test.main-2.0.0.vsix is" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
 
 # Debug: OpenOCD, udev rule
 start "openocd download and udev rule"

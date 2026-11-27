@@ -10,6 +10,7 @@
 #   tools/picotool-<version>/         picotool built from source (not with --no-rp)
 #   tools/ninja-<version>/            only if there is no ninja in PATH to build picotool
 #   tools/openocd-<version>/          xPack OpenOCD for CMSIS-DAP probes, RP2350 and LPC11xx (not with --no-debug)
+#   tools/vscode-<version>/           VS Code in portable mode with the pinned extensions in data/ (--ide vscode)
 #   downloads/                        downloads, each checked with its SHA-256 before it is extracted
 #   60-selfbus-debug.rules            udev rule for the probes; copied to /etc/udev/rules.d/ only after asking
 #   selfbus-env.sh                    source it to get ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR and PATH
@@ -34,6 +35,8 @@
 #   SB_SETUP_FAKE_PICO_SDK_GIT_URL=<url>   clone the Pico SDK from here (local path works), the commit is checked anyway
 #   SB_SETUP_FAKE_PICOTOOL_GIT_URL=<url>   the same for picotool
 #   SB_SETUP_FAKE_OPENOCD_BASE_URL=<url>   download OpenOCD from here (file:// works), the SHA-256 is checked anyway
+#   SB_SETUP_FAKE_VSCODE_BASE_URL=<url>    the same for VS Code
+#   SB_SETUP_FAKE_VSCODE_EXT_BASE_URL=<url> the same for all VSIX files of the VS Code extensions
 
 set -euo pipefail
 
@@ -766,6 +769,10 @@ step_1() {
         warn "the library of the profile $name may not have the Pico SDK, picotool and OpenOCD pins in" \
              "script/tool-pins.txt yet; step 4 or 6 then stops. --no-rp and --no-debug set up the LPC11xx part only"
     fi
+    if [[ $name != eigen && ${SB_OPT[ide]} != none ]]; then
+        warn "the library of the profile $name may not have the IDE pins in script/tool-pins.txt yet; step 5 then" \
+             "stops, --ide none leaves the IDE out"
+    fi
     say "profile $name, layout ${SB_PROFILE_LAYOUT[$name]}"
     say "  lib:  ${SB_OPT[lib_url]} (${SB_OPT[lib_branch]})"
     say "  apps: ${SB_OPT[apps_url]} (${SB_OPT[apps_branch]})"
@@ -1164,8 +1171,59 @@ check_ide_choice() {
     esac
 }
 
+# Step 5 (VS Code): the pinned tarball in tools/vscode-<version>/ in portable mode (its folder data/ keeps settings and
+# extensions in the setup folder) and the pinned extensions from their VSIX files, dependencies first. Without a pin
+# nothing comes from the Marketplace: the dependencies are installed before, and the settings switch updates off.
+setup_vscode() {
+    local pins=$1 target file url name id version installed settings
+    check_vscode_pins "$pins"
+    target="$SB_TOOLS_DIR/vscode-${SB_PIN[VSCODE_VERSION]}"
+    file=${SB_PIN[VSCODE_LINUX_X86_64_FILE]}
+    url="${SB_SETUP_FAKE_VSCODE_BASE_URL:-${SB_PIN[VSCODE_BASE_URL]}}/$file"
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: download $url (SHA-256 ${SB_PIN[VSCODE_LINUX_X86_64_SHA256]}) and extract it to $target," \
+            "portable mode (data/ in that folder)"
+        for name in "${SB_VSCODE_EXTENSIONS[@]}"; do
+            say "plan: code --install-extension ${SB_PIN[VSCODE_EXT_${name}_LINUX_X86_64_FILE]}" \
+                "(${SB_PIN[VSCODE_EXT_${name}_ID]} ${SB_PIN[VSCODE_EXT_${name}_VERSION]}, SHA-256 checked)"
+        done
+        return
+    fi
+    if [[ -x $target/bin/code ]]; then
+        say "VS Code ${SB_PIN[VSCODE_VERSION]} already in $target"
+    else
+        download_checked "$url" "$file" "${SB_PIN[VSCODE_LINUX_X86_64_SHA256]}" "${SB_SETUP_FAKE_VSCODE_BASE_URL:+file}"
+        extract_tool "$file" bin/code "$target"
+        say "VS Code ${SB_PIN[VSCODE_VERSION]} extracted to $target"
+    fi
+    settings="$target/data/user-data/User/settings.json"
+    mkdir -p -- "$target/data/extensions" "${settings%/*}"
+    if [[ ! -f $settings ]]; then
+        printf '{\n    "update.mode": "none",\n    "extensions.autoUpdate": false,\n' > "$settings"
+        printf '    "extensions.autoCheckUpdates": false\n}\n' >> "$settings"
+    fi
+    installed=$("$target/bin/code" --list-extensions --show-versions 2>/dev/null) || installed=""
+    for name in "${SB_VSCODE_EXTENSIONS[@]}"; do
+        id=${SB_PIN[VSCODE_EXT_${name}_ID]}
+        version=${SB_PIN[VSCODE_EXT_${name}_VERSION]}
+        if grep -qixF -- "$id@$version" <<< "$installed"; then
+            say "extension $id $version already installed"
+            continue
+        fi
+        file=${SB_PIN[VSCODE_EXT_${name}_LINUX_X86_64_FILE]}
+        url="${SB_SETUP_FAKE_VSCODE_EXT_BASE_URL:-${SB_PIN[VSCODE_EXT_${name}_BASE_URL]}}/$file"
+        download_checked "$url" "$file" "${SB_PIN[VSCODE_EXT_${name}_LINUX_X86_64_SHA256]}" \
+                         "${SB_SETUP_FAKE_VSCODE_EXT_BASE_URL:+file}"
+        run_logged "$target/bin/code" --install-extension "$SB_DOWNLOADS/$file" ||
+            die 2 "VS Code: installing the extension $id $version failed, see setup.log"
+        say "extension $id $version installed"
+    done
+    SB_STATE_VALUES[tool.vscode]=$target
+}
+
 # Step 5: IDE, from --ide or asked; Enter and --yes take vscode
 step_5() {
+    local pins
     if [[ -z ${SB_OPT[ide]} ]]; then
         ask "IDE (${SB_IDES[*]})" "$SB_DEFAULT_IDE"
         check_ide_choice "$SB_ANSWER"
@@ -1175,7 +1233,19 @@ step_5() {
         say "IDE: none (--ide none); use selfbus-env.sh with CMake and an editor of your choice"
         return
     fi
-    say "IDE ${SB_OPT[ide]}: setting it up is not part of this version yet; use selfbus-env.sh with CMake"
+    pins="$(lib_dir)/script/tool-pins.txt"
+    if [[ ! -f $pins ]]; then
+        if [[ $SB_DRY_RUN == 1 ]]; then
+            say "plan: set up ${SB_OPT[ide]} as pinned in script/tool-pins.txt of the library"
+            return
+        fi
+        die 2 "the library has no script/tool-pins.txt with the pins of ${SB_OPT[ide]} (--ide none skips the IDE)"
+    fi
+    read_pins "$pins"
+    case ${SB_OPT[ide]} in
+        vscode) setup_vscode "$pins" ;;
+        clion) say "IDE clion: setting it up is not part of this version yet; use selfbus-env.sh with CMake" ;;
+    esac
 }
 
 # Step 6a: the pinned xPack OpenOCD in tools/openocd-<version>/
