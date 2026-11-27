@@ -283,6 +283,40 @@ start "interactive enter takes forks"
 run_input '\n' --dry-run
 expect 0 "profile forks"
 
+# IDE choice
+start "yes takes vscode as ide"
+run --yes --dry-run
+if [[ $RC == 0 ]] && grep -qF "IDE (none vscode clion) -> vscode (--yes)" "$DIR/setup.log"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "interactive ide choice"
+run_input '\nclion\n' --dry-run
+if [[ $RC == 0 ]] && grep -qF "IDE (none vscode clion) [vscode]:" "$OUT" &&
+   grep -qF "IDE (none vscode clion) -> clion" "$DIR/setup.log"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "ide none in a dry run"
+run --yes --dry-run --ide none
+expect 0 "[5] IDE: none (--ide none)"
+
+start "ide mcuxpresso stops"
+run --yes --dry-run --ide mcuxpresso
+expect 2 "MCUXpresso is not part of this version, see the section IDE"
+
+start "interactive mcuxpresso stops"
+run_input '\nmcuxpresso\n' --dry-run
+expect 2 "MCUXpresso is not part of this version"
+
+start "unknown ide"
+run --yes --dry-run --ide eclipse
+expect 2 "unknown IDE 'eclipse', choose one of: none vscode clion"
+
 start "stop-after needs a step"
 run --yes --dry-run --stop-after 9
 expect 2 "--stop-after needs a step"
@@ -512,6 +546,17 @@ OUT="$DIR.conflict.out"
 run --yes --stop-after 4 --profile eigen --lib-url "$FIX_LIB" --lib-branch other --apps-url "$FIX_APPS" \
     --apps-branch work
 expect 2 "the earlier run used 'work'. Use --restart"
+
+# The earlier run stopped before step 5, so it has no IDE yet
+start "resume takes an ide given now"
+DIR="$CLONED"
+OUT="$DIR.ide.out"
+run --yes --stop-after 4 --ide clion
+if [[ $RC == 0 ]] && grep -qx 'option.ide=' "$DIR/setup-state.txt" && grep -qF "[4] done in an earlier run" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
 
 start "restart keeps repos"
 DIR="$CLONED"
@@ -1013,7 +1058,7 @@ start "udev declined"
 eigen_args
 make_udev_stubs
 PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
-    run_input 'n\n' --stop-after 6 "${EIGEN[@]}"
+    run_input 'n\n' --stop-after 6 --ide none "${EIGEN[@]}"
 if [[ $RC == 0 && ! -e $DIR/sudo-marker && -f $DIR/60-selfbus-debug.rules ]] &&
    grep -qF "Install the udev rule" "$OUT" && grep -qF "sudo udevadm control --reload-rules" "$OUT" &&
    grep -q '^udev=not installed, to install: sudo install -m 0644 ' "$DIR/setup-state.txt"; then

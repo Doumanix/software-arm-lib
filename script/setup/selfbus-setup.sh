@@ -17,8 +17,8 @@
 # The Arm GNU Toolchain (with GDB) and Ninja are not pinned here: script/build-lpc.cmake of the library downloads them
 # to <lib>/.toolchain/. CMake, Pico SDK, picotool and OpenOCD are pinned in script/tool-pins.txt of the library.
 #
-# Steps: 0 checks, 1 profile, 2 system packages, 3 repositories, 4 tools (CMake, 4b Pico SDK, 4c picotool), 5 IDE (not
-# part of this version yet), 6 debug tools (6a OpenOCD, 6b udev rule, 6c GDB), 7 build check and report (LPC11xx,
+# Steps: 0 checks, 1 profile, 2 system packages, 3 repositories, 4 tools (CMake, 4b Pico SDK, 4c picotool), 5 IDE (choice
+# with --ide), 6 debug tools (6a OpenOCD, 6b udev rule, 6c GDB), 7 build check and report (LPC11xx,
 # RP2350, OpenOCD, GDB; a probe only with --probe-check). An interrupted run continues at the first open step.
 #
 # Test hooks (only for script/setup/test/, not for normal use):
@@ -43,6 +43,9 @@ set -euo pipefail
 SB_FORKS_BRANCH="RP235x-compatibility"
 SB_PROFILES=(forks selfbus darthyson eigen)
 SB_DEFAULT_PROFILE="forks"
+# IDE of step 5; MCUXpresso is known, but not part of this version
+SB_IDES=(none vscode clion)
+SB_DEFAULT_IDE="vscode"
 declare -A SB_PROFILE_LIB_URL=(
     [forks]="https://github.com/Doumanix/software-arm-lib.git"
     [selfbus]="https://github.com/selfbus/software-arm-lib.git"
@@ -106,7 +109,7 @@ SB_RESTART=0
 SB_ALLOW_SUDO=0
 SB_STOP_AFTER=""
 declare -A SB_OPT=([profile]="" [lib_url]="" [lib_branch]="" [apps_url]="" [apps_branch]="" [with_host_tests]="0"
-                   [force_distro]="0" [no_download]="0" [no_rp]="0" [no_debug]="0")
+                   [force_distro]="0" [no_download]="0" [no_rp]="0" [no_debug]="0" [ide]="")
 declare -A SB_CLI=()
 declare -A SB_STATE_VALUES=()
 declare -A SB_RESULT=()
@@ -134,6 +137,7 @@ Sets up the Selfbus build environment for the LPC11xx and the RP2350 in the fold
   --no-download          the build check downloads nothing (-DSB_NO_DOWNLOAD=ON for build-lpc.cmake)
   --no-rp                only the LPC11xx: no Pico SDK, no picotool, no RP2350 build check
   --no-debug             no debug tools: no OpenOCD, no udev rule, no GDB check
+  --ide <name>           IDE of step 5: vscode (default), clion or none
   --probe-check          with a plugged in probe and RP2350: OpenOCD only connects and reads (init, targets,
                          shutdown); no flash, no reset. Without this option the setup touches no hardware.
   --dry-run              only show the plan, write nothing but setup.log
@@ -531,11 +535,12 @@ mark_done() {
     save_state
 }
 
-# Takes the options of an earlier run; an option given now must match it
+# Takes the options of an earlier run; an option given now must match it. An empty value was not chosen yet (the IDE
+# of a run that stopped before step 5), so the option given now counts.
 merge_state_options() {
     local key stored
     for key in "${!SB_OPT[@]}"; do
-        if [[ -z ${SB_STATE_VALUES[option.$key]+set} ]]; then
+        if [[ -z ${SB_STATE_VALUES[option.$key]:-} ]]; then
             continue
         fi
         stored=${SB_STATE_VALUES[option.$key]}
@@ -566,7 +571,7 @@ parse_args() {
     local key
     while (($# > 0)); do
         case $1 in
-            --profile | --lib-url | --lib-branch | --apps-url | --apps-branch | --stop-after)
+            --profile | --lib-url | --lib-branch | --apps-url | --apps-branch | --ide | --stop-after)
                 if (($# < 2)); then
                     die 2 "$1 needs a value"
                 fi
@@ -620,6 +625,9 @@ parse_args() {
             SB_OPT[$key]="$SB_START_DIR/${SB_OPT[$key]}"
         fi
     done
+    if [[ -n ${SB_OPT[ide]} ]]; then
+        check_ide_choice "${SB_OPT[ide]}"
+    fi
     if [[ -n $SB_STOP_AFTER && ! $SB_STOP_AFTER =~ ^([0-7]|4b)$ ]]; then
         die 2 "--stop-after needs a step 0 to 7 or 4b"
     fi
@@ -1108,8 +1116,29 @@ setup_picotool() {
     SB_STATE_VALUES[hash.picotool]=$commit
 }
 
+# Stops unless <ide> is one of SB_IDES
+check_ide_choice() {
+    case $1 in
+        none | vscode | clion) ;;
+        mcuxpresso)
+            die 2 "MCUXpresso is not part of this version, see the section IDE of the setup script in the README of"                   "the library; choose one of: ${SB_IDES[*]}"
+            ;;
+        *) die 2 "unknown IDE '$1', choose one of: ${SB_IDES[*]}" ;;
+    esac
+}
+
+# Step 5: IDE, from --ide or asked; Enter and --yes take vscode
 step_5() {
-    say "IDE setup is not part of this version yet; use selfbus-env.sh with CMake and an editor of your choice"
+    if [[ -z ${SB_OPT[ide]} ]]; then
+        ask "IDE (${SB_IDES[*]})" "$SB_DEFAULT_IDE"
+        check_ide_choice "$SB_ANSWER"
+        SB_OPT[ide]=$SB_ANSWER
+    fi
+    if [[ ${SB_OPT[ide]} == none ]]; then
+        say "IDE: none (--ide none); use selfbus-env.sh with CMake and an editor of your choice"
+        return
+    fi
+    say "IDE ${SB_OPT[ide]}: setting it up is not part of this version yet; use selfbus-env.sh with CMake"
 }
 
 # Step 6a: the pinned xPack OpenOCD in tools/openocd-<version>/
