@@ -475,6 +475,17 @@ start "too little space"
 SB_SETUP_FAKE_FREE_KB=1000 run --yes --stop-after 0
 expect 2 "GB are needed"
 
+# A dry run writes only setup.log: too little space is a warning there
+start "too little space in a dry run"
+SB_SETUP_FAKE_FREE_KB=1000 run --yes --dry-run --ide none
+if [[ $RC == 0 && "$(files_in_dir)" == "setup.log " ]] &&
+   grep -qF "WARNING: only 0 GB free in $DIR, 4 GB are needed (about 2.5 GB); the setup would stop here" "$OUT" &&
+   grep -qF "dry run finished" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
 # Minimum and warning by IDE (GB): none 4 and 10, vscode 6 and 12, clion 12 and 18; --yes without --ide is vscode
 while read -r ide min warning; do
     start "space limits with ide $ide are $min and $warning GB"

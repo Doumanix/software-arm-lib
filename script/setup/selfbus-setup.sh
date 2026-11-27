@@ -681,13 +681,18 @@ parse_args() {
     fi
 }
 
-# Stops if there is less free space than the setup with <ide> needs, warns if little is left for more builds
+# Stops if there is less free space than the setup with <ide> needs, warns if little is left for more builds. A dry
+# run writes only setup.log, so it only warns.
 check_free_space() {
-    local ide=$1 free
+    local ide=$1 free text
     free=$(free_kb)
     if ((free < SB_MIN_FREE_GB[$ide] * 1024 * 1024)); then
-        die 2 "only $((free / 1024 / 1024)) GB free in $SB_ROOT, ${SB_MIN_FREE_GB[$ide]} GB are needed" \
-              "(${SB_SETUP_SIZE[$ide]})"
+        text="only $((free / 1024 / 1024)) GB free in $SB_ROOT, ${SB_MIN_FREE_GB[$ide]} GB are needed"
+        if [[ $SB_DRY_RUN == 1 ]]; then
+            warn "$text (${SB_SETUP_SIZE[$ide]}); the setup would stop here"
+            return
+        fi
+        die 2 "$text (${SB_SETUP_SIZE[$ide]})"
     fi
     say "free space: $((free / 1024 / 1024)) GB"
     if ((free < SB_WARN_FREE_GB[$ide] * 1024 * 1024)); then
