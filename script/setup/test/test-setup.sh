@@ -1275,6 +1275,19 @@ else
 fi
 VSCODEDIR="$DIR"
 
+# One line each in settings.json of the portable VS Code
+while read -r key value; do
+    start "vscode setting $key"
+    if grep -qxF -e "    \"$key\": $value," -e "    \"$key\": $value" \
+            "$VSCODEDIR/tools/vscode-1.99.0/data/user-data/User/settings.json"; then
+        pass
+    else
+        fail "no \"$key\": $value"
+    fi
+done <<'EOF'
+extensions.ignoreRecommendations true
+EOF
+
 start "vscode again keeps its extensions"
 DIR="$VSCODEDIR"
 OUT="$DIR.again.out"
@@ -1807,6 +1820,7 @@ if [[ $RC == 5 ]] && grep -qF "7i  PASS" "$report" && grep -qF "(i) workspace fi
    grep -qF "(i) VS Code 1.99.0, commit $commit" "$OUT" &&
    grep -qF "  VS Code:    1.99.0, commit $commit, portable mode, settings and extensions in data/" "$report" &&
    grep -qF "  Extensions: test.dep@1.0.0, test.main@2.0.0" "$report" &&
+   grep -qF "              no other extensions are needed; recommendations are off" "$report" &&
    grep -qF "  Space:      about 1.5 GB in tools/ with the extensions" "$report" &&
    grep -qF "  Start:      $DIR/workspace/code.sh (loads selfbus-env.sh)" "$report" &&
    grep -qF "  Workspace:  $DIR/workspace/selfbus.code-workspace" "$report" &&

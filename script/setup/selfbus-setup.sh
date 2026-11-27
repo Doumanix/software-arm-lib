@@ -1224,10 +1224,11 @@ setup_vscode() {
     mkdir -p -- "$target/data/extensions" "${settings%/*}"
     if [[ ! -f $settings ]]; then
         # No updates, no telemetry; no kit scan of CMake Tools, the presets need no kits (the scan writes the
-        # compilers it finds to ~/.local/share/CMakeTools, outside the portable VS Code)
+        # compilers it finds to ~/.local/share/CMakeTools, outside the portable VS Code). No recommendations: for C++
+        # files VS Code offers the C/C++ Extension Pack, one click installs extensions that are not pinned
         printf '{\n    "update.mode": "none",\n    "extensions.autoUpdate": false,\n' > "$settings"
-        printf '    "extensions.autoCheckUpdates": false,\n    "telemetry.telemetryLevel": "off",\n' >> "$settings"
-        printf '    "cmake.enableAutomaticKitScan": false\n}\n' >> "$settings"
+        printf '    "extensions.autoCheckUpdates": false,\n    "extensions.ignoreRecommendations": true,\n' >> "$settings"
+        printf '    "telemetry.telemetryLevel": "off",\n    "cmake.enableAutomaticKitScan": false\n}\n' >> "$settings"
     fi
     installed=$("$target/bin/code" --list-extensions --show-versions 2>/dev/null) || installed=""
     for name in "${SB_VSCODE_EXTENSIONS[@]}"; do
@@ -1879,6 +1880,7 @@ report_ide() {
             printf '  VS Code:    %s, portable mode, settings and extensions in data/ (%s)\n' \
                 "${SB_STATE_VALUES[ide.version]:-?}" "${SB_STATE_VALUES[tool.vscode]:-?}"
             printf '  Extensions: %s\n' "${SB_STATE_VALUES[ide.extensions]:-?}"
+            printf '              no other extensions are needed; recommendations are off\n'
             printf '  Space:      about 1.5 GB in tools/ with the extensions\n'
             printf '  Start:      %s (loads selfbus-env.sh)\n' "$ws/code.sh"
             printf '  Workspace:  %s, tasks and launch configuration in %s\n' "$ws/selfbus.code-workspace" "$ws/.vscode"
