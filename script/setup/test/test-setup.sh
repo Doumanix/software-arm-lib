@@ -472,31 +472,49 @@ SB_SETUP_ARCH=aarch64 run --yes --dry-run
 expect 2 "architecture aarch64 is not supported: script/build-lpc.cmake has no pinned"
 
 start "too little space"
-SB_SETUP_FAKE_FREE_KB=1000 run --yes --dry-run
+SB_SETUP_FAKE_FREE_KB=1000 run --yes --stop-after 0
 expect 2 "GB are needed"
 
-start "space limit to stop is 4 GB"
-SB_SETUP_FAKE_FREE_KB=$((4 * 1024 * 1024 - 1)) run --yes --dry-run
-if [[ $RC == 2 ]] && grep -qF "only 3 GB free in $DIR, 4 GB are needed" "$OUT"; then
-    OUT="$DIR.4gb.out"
-    SB_SETUP_FAKE_FREE_KB=$((4 * 1024 * 1024)) run --yes --dry-run
-    expect 0 "WARNING: less than 10 GB free"
-else
-    fail "rc $RC below 4 GB"
-fi
-
-start "space limit to warn is 10 GB"
-SB_SETUP_FAKE_FREE_KB=$((10 * 1024 * 1024 - 1)) run --yes --dry-run
-if [[ $RC == 0 ]] && grep -qF "WARNING: less than 10 GB free" "$OUT"; then
-    OUT="$DIR.10gb.out"
-    SB_SETUP_FAKE_FREE_KB=$((10 * 1024 * 1024)) run --yes --dry-run
-    if [[ $RC == 0 ]] && grep -qF "free space: 10 GB" "$OUT" && ! grep -qF "less than 10 GB" "$OUT"; then
+# Minimum and warning by IDE (GB): none 4 and 10, vscode 6 and 12, clion 12 and 18; --yes without --ide is vscode
+while read -r ide min warning; do
+    start "space limits with ide $ide are $min and $warning GB"
+    args=(--yes --stop-after 0)
+    if [[ $ide != default ]]; then
+        args+=(--ide "$ide")
+    fi
+    SB_SETUP_FAKE_FREE_KB=$((min * 1024 * 1024 - 1)) run "${args[@]}"
+    rc_min=$RC
+    below_min=$(grep -cF "only $((min - 1)) GB free in $DIR, $min GB are needed" "$OUT") || true
+    rm -f -- "$DIR/setup-state.txt"
+    SB_SETUP_FAKE_FREE_KB=$((min * 1024 * 1024)) run "${args[@]}"
+    rc_warn=$RC
+    warned=$(grep -cF "WARNING: less than $warning GB free: enough for this setup" "$OUT") || true
+    rm -f -- "$DIR/setup-state.txt"
+    SB_SETUP_FAKE_FREE_KB=$((warning * 1024 * 1024)) run "${args[@]}"
+    if [[ $rc_min == 2 && $below_min == 1 && $rc_warn == 0 && $warned == 1 && $RC == 0 ]] &&
+       grep -qF "free space: $warning GB" "$OUT" && ! grep -qF "less than" "$OUT"; then
         pass
     else
-        fail "rc $RC or warning at 10 GB"
+        fail "rc $rc_min below $min GB, $rc_warn at $min GB, $RC at $warning GB"
     fi
+done <<'EOF'
+none 4 10
+vscode 6 12
+default 6 12
+clion 12 18
+EOF
+
+# Step 0 counts the default vscode; CLion chosen in step 5 is checked again before its download
+start "clion chosen in step 5 checks the space again"
+eigen_args
+SB_SETUP_FAKE_FREE_KB=$((8 * 1024 * 1024)) SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
+    run_input 'clion\n' --stop-after 5 "${EIGEN[@]}"
+if [[ $RC == 2 && ! -e $DIR/tools/clion-9.9.9 && ! -e $DIR/downloads/CLion-9.9.9.tar.gz ]] &&
+   grep -qF "[0] free space: 8 GB" "$OUT" && grep -qF "[5] ERROR: only 8 GB free in $DIR, 12 GB are needed" "$OUT"
+then
+    pass
 else
-    fail "rc $RC or no warning below 10 GB"
+    fail "rc $RC"
 fi
 
 start "no network with forks"
@@ -1235,6 +1253,7 @@ if [[ $RC == 0 && -x $code/bin/code && ! -e $DIR/tools/.extract ]] &&
    grep -qF '"update.mode": "none"' "$code/data/user-data/User/settings.json" &&
    grep -qF '"extensions.autoUpdate": false' "$code/data/user-data/User/settings.json" &&
    grep -qxF "tool.vscode=$code" "$DIR/setup-state.txt" && grep -qx 'option.ide=vscode' "$DIR/setup-state.txt" &&
+   [[ ! -e $DIR/downloads/code-stable-x64-1.tar.gz && -f $DIR/downloads/test.main-2.0.0.vsix ]] &&
    grep -qF "[5] extension test.main 2.0.0 installed" "$OUT"; then
     pass
 else
@@ -1302,6 +1321,7 @@ run --yes --stop-after 5 --ide clion "${EIGEN[@]}"
 if [[ $RC == 0 && -x $DIR/tools/clion-9.9.9/bin/clion.sh && ! -e $DIR/tools/vscode-1.99.0 ]] &&
    [[ -z "$(find "$DIR/repos" -name .idea)" ]] &&
    grep -qxF "tool.clion=$DIR/tools/clion-9.9.9" "$DIR/setup-state.txt" &&
+   [[ ! -e $DIR/downloads/CLion-9.9.9.tar.gz ]] &&
    grep -qF "[5] CLion 9.9.9 extracted to $DIR/tools/clion-9.9.9" "$OUT"; then
     pass
 else

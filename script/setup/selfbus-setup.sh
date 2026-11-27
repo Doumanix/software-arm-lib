@@ -81,9 +81,12 @@ SB_SOURCE_DATE_EPOCH=1735689600
 # standalone, Release standalone and for the Selfbus bootloader (target out8-bcu1_flashstart)
 declare -A SB_OUT8_IMAGES=([Release]=16 [Debug]=8)
 SB_MIN_CMAKE="3.28"
-# Free space: below the minimum the setup stops, below the warning it only warns (one run needs about 2.5 GB)
-SB_MIN_FREE_KB=$((4 * 1024 * 1024))
-SB_WARN_FREE_KB=$((10 * 1024 * 1024))
+# Free space in GB by IDE: below the minimum the setup stops, below the warning it only warns. Measured on Ubuntu
+# 24.04: a run takes about 2.5 GB without an IDE, 3.9 GB with VS Code and 9.5 GB with CLion (5.8 GB extracted, its
+# 2 GB archive until it is extracted)
+declare -A SB_MIN_FREE_GB=([none]=4 [vscode]=6 [clion]=12)
+declare -A SB_WARN_FREE_GB=([none]=10 [vscode]=12 [clion]=18)
+declare -A SB_SETUP_SIZE=([none]="about 2.5 GB" [vscode]="about 4 GB with VS Code" [clion]="about 9.5 GB with CLion")
 SB_SUPPORTED_DISTROS=("ubuntu 24.04" "ubuntu 26.04" "debian 12")
 SB_PACKAGES=(git curl ca-certificates xz-utils unzip tar coreutils)
 # Without these picotool is built without USB
@@ -678,6 +681,21 @@ parse_args() {
     fi
 }
 
+# Stops if there is less free space than the setup with <ide> needs, warns if little is left for more builds
+check_free_space() {
+    local ide=$1 free
+    free=$(free_kb)
+    if ((free < SB_MIN_FREE_GB[$ide] * 1024 * 1024)); then
+        die 2 "only $((free / 1024 / 1024)) GB free in $SB_ROOT, ${SB_MIN_FREE_GB[$ide]} GB are needed" \
+              "(${SB_SETUP_SIZE[$ide]})"
+    fi
+    say "free space: $((free / 1024 / 1024)) GB"
+    if ((free < SB_WARN_FREE_GB[$ide] * 1024 * 1024)); then
+        warn "less than ${SB_WARN_FREE_GB[$ide]} GB free: enough for this setup (${SB_SETUP_SIZE[$ide]})," \
+             "but little room for more builds"
+    fi
+}
+
 # Step 0: distribution, architecture, free space, network, tools
 step_0() {
     local arch free tool missing=()
@@ -703,15 +721,8 @@ step_0() {
               "downloads for it, only for x86_64"
     fi
     say "architecture $arch: supported"
-    free=$(free_kb)
-    if ((free < SB_MIN_FREE_KB)); then
-        die 2 "only $((free / 1024 / 1024)) GB free in $SB_ROOT, $((SB_MIN_FREE_KB / 1024 / 1024)) GB are needed"
-    fi
-    say "free space: $((free / 1024 / 1024)) GB"
-    if ((free < SB_WARN_FREE_KB)); then
-        warn "less than $((SB_WARN_FREE_KB / 1024 / 1024)) GB free: enough for this setup (about 2.5 GB)," \
-             "but little room for more builds and an IDE"
-    fi
+    # An IDE that step 5 asks for is counted as the default
+    check_free_space "${SB_OPT[ide]:-$SB_DEFAULT_IDE}"
     if net_ok; then
         say "network: github.com reachable"
     elif need_network; then
@@ -1200,7 +1211,9 @@ setup_vscode() {
     else
         download_checked "$url" "$file" "${SB_PIN[VSCODE_LINUX_X86_64_SHA256]}" "${SB_SETUP_FAKE_VSCODE_BASE_URL:+file}"
         extract_tool "$file" bin/code "$target"
-        say "VS Code ${SB_PIN[VSCODE_VERSION]} extracted to $target"
+        # The archive is not needed again: the next run finds VS Code in tools/
+        rm -f -- "$SB_DOWNLOADS/$file"
+        say "VS Code ${SB_PIN[VSCODE_VERSION]} extracted to $target, downloads/$file removed"
     fi
     settings="$target/data/user-data/User/settings.json"
     mkdir -p -- "$target/data/extensions" "${settings%/*}"
@@ -1243,7 +1256,8 @@ setup_clion() {
     else
         download_checked "$url" "$file" "${SB_PIN[CLION_LINUX_X86_64_SHA256]}" "${SB_SETUP_FAKE_CLION_BASE_URL:+file}"
         extract_tool "$file" bin/clion.sh "$target"
-        say "CLion ${SB_PIN[CLION_VERSION]} extracted to $target"
+        rm -f -- "$SB_DOWNLOADS/$file"
+        say "CLion ${SB_PIN[CLION_VERSION]} extracted to $target, downloads/$file removed"
     fi
     SB_STATE_VALUES[tool.clion]=$target
 }
@@ -1413,6 +1427,10 @@ step_5() {
         ask "IDE (${SB_IDES[*]})" "$SB_DEFAULT_IDE"
         check_ide_choice "$SB_ANSWER"
         SB_OPT[ide]=$SB_ANSWER
+        # Step 0 counted the default; an IDE that needs more is checked again before its download
+        if ((SB_MIN_FREE_GB[${SB_OPT[ide]}] > SB_MIN_FREE_GB[$SB_DEFAULT_IDE])); then
+            check_free_space "${SB_OPT[ide]}"
+        fi
     fi
     if [[ ${SB_OPT[ide]} == none ]]; then
         say "IDE: none (--ide none); use selfbus-env.sh with CMake and an editor of your choice"
