@@ -61,6 +61,26 @@ build check then also builds the RP2350 examples and out8-bcu1 (`build-rp2350-pi
 sets `PICO_SDK_PATH`, `PICOTOOL_DIR` and `openocd` in `PATH`. `--no-rp` and `--no-debug` leave these parts out.
 Without `--probe-check` no hardware is touched; with it OpenOCD only connects to a plugged in probe and reads.
 
+### IDE
+Step 5 sets up an IDE in the folder: `--ide vscode` (default, also with `--yes`), `--ide clion` or `--ide none` (no IDE,
+as before). Without the option the script asks. MCUXpresso is not part of this version, `--ide mcuxpresso` stops.
+Versions, files and SHA-256 are pinned in `script/tool-pins.txt`; each download is checked before it is extracted.
+- **VS Code** goes to `tools/vscode-<version>/` in portable mode (settings and extensions in its `data/`, updates off)
+  with the extensions CMake Tools, C/C++ and Cortex-Debug with its dependencies (debug-tracker-vscode, memory-view,
+  rtos-views, peripheral-viewer), installed from the pinned VSIX files, not from the Marketplace. `workspace/code.sh`
+  loads `selfbus-env.sh` and opens `workspace/selfbus.code-workspace` with the library and the apps; CMake Tools takes
+  the presets and writes `compile_commands.json` for the code completion. In `workspace/.vscode/` are two tasks to flash
+  the launch target ELF of CMake Tools to the RP2350, `picotool load -x` (board in BOOTSEL mode) and OpenOCD `program`
+  with `openocd/sbdap_pico2.cfg` (over the probe), and the debug configuration for Cortex-Debug (OpenOCD with the same
+  configuration, `arm-none-eabi-gdb` of the Arm GNU Toolchain).
+- **CLion** goes to `tools/clion-<version>/`, the license is yours (or the trial). Start it with `workspace/clion.sh`,
+  so it finds the tools of `selfbus-env.sh`, open a project folder with `CMakePresets.json` (e.g.
+  `actuators/outputs/out8-bcu1` of the apps) and enable its presets. Nothing is written to `.idea/` in the repositories.
+
+The IDE files are in `workspace/` of the setup folder, not in the repositories. The build check (7i) starts the IDE with
+`--version`, compares VS Code and its extensions with the pins and checks the workspace files; debugging on the board
+stays a manual step. Debugging the LPC11xx is not available yet.
+
 ## Unit tests of the sblib
 For unit testing of the sblib, the following projects must be imported into the workspace and opened:  
 - [lib-test-cases](test/lib-test-cases)  
