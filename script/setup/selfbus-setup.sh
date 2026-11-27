@@ -1529,7 +1529,11 @@ write_report() {
         else
             printf '  (none)\n'
         fi
-        printf '\nNext:\n'
+        printf '\n'
+        if [[ ${SB_RESULT[7]:-} == FAIL ]]; then
+            printf 'The build check failed: fix the FAIL items first\n'
+        fi
+        printf 'Next:\n'
         final_hints | sed 's/^/  /'
     } > "$SB_REPORT"
     say "wrote $SB_REPORT"

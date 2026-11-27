@@ -1166,7 +1166,8 @@ bashrc="For every new shell add this line to ~/.bashrc: source \"$DIR/selfbus-en
 if [[ $RC == 5 ]] && grep -qF "usermod -aG plugdev,dialout tester" "$DIR/sudo-marker" &&
    grep -qF "$bashrc" "$DIR/setup-report.txt" &&
    grep -qF "Log in again: the groups plugdev,dialout were added in this run" "$DIR/setup-report.txt" &&
-   [[ "$(tail -n 1 "$DIR/setup-report.txt")" == "  Log in again"* ]]; then
+   [[ "$(tail -n 1 "$DIR/setup-report.txt")" == "  Log in again"* ]] &&
+   grep -B 1 -x "Next:" "$DIR/setup-report.txt" | grep -qF "fix the FAIL items first"; then
     printf 'done=7\n' >> "$DIR/setup-state.txt"
     OUT="$DIR.finished.out"
     HOME="$DIR/home" run --yes
