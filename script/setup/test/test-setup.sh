@@ -486,8 +486,9 @@ else
     fail "rc $RC"
 fi
 
-# Minimum and warning by IDE (GB): none 4 and 10, vscode 6 and 12, clion 12 and 18; --yes without --ide is vscode
-while read -r ide min warning; do
+# Minimum and warning by IDE (GB): none 4 and 10, vscode 6 and 12, clion 12 and 18; --yes without --ide is vscode.
+# With enough space step 0 names the minimum of the IDE
+while read -r ide min warning with; do
     start "space limits with ide $ide are $min and $warning GB"
     args=(--yes --stop-after 0)
     if [[ $ide != default ]]; then
@@ -503,16 +504,16 @@ while read -r ide min warning; do
     rm -f -- "$DIR/setup-state.txt"
     SB_SETUP_FAKE_FREE_KB=$((warning * 1024 * 1024)) run "${args[@]}"
     if [[ $rc_min == 2 && $below_min == 1 && $rc_warn == 0 && $warned == 1 && $RC == 0 ]] &&
-       grep -qF "free space: $warning GB" "$OUT" && ! grep -qF "less than" "$OUT"; then
+       grep -qF "[0] free space: $warning GB, $min GB needed $with" "$OUT" && ! grep -qF "less than" "$OUT"; then
         pass
     else
         fail "rc $rc_min below $min GB, $rc_warn at $min GB, $RC at $warning GB"
     fi
 done <<'EOF'
-none 4 10
-vscode 6 12
-default 6 12
-clion 12 18
+none 4 10 without an IDE
+vscode 6 12 with VS Code
+default 6 12 with VS Code
+clion 12 18 with CLion
 EOF
 
 # Step 0 counts the default vscode; CLion chosen in step 5 is checked again before its download
@@ -521,8 +522,8 @@ eigen_args
 SB_SETUP_FAKE_FREE_KB=$((8 * 1024 * 1024)) SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
     run_input 'clion\n' --stop-after 5 "${EIGEN[@]}"
 if [[ $RC == 2 && ! -e $DIR/tools/clion-9.9.9 && ! -e $DIR/downloads/CLion-9.9.9.tar.gz ]] &&
-   grep -qF "[0] free space: 8 GB" "$OUT" && grep -qF "[5] ERROR: only 8 GB free in $DIR, 12 GB are needed" "$OUT"
-then
+   grep -qF "[0] free space: 8 GB, 6 GB needed with VS Code" "$OUT" &&
+   grep -qF "[5] ERROR: only 8 GB free in $DIR, 12 GB are needed" "$OUT"; then
     pass
 else
     fail "rc $RC"

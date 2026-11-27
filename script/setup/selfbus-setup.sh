@@ -87,6 +87,7 @@ SB_MIN_CMAKE="3.28"
 declare -A SB_MIN_FREE_GB=([none]=4 [vscode]=6 [clion]=12)
 declare -A SB_WARN_FREE_GB=([none]=10 [vscode]=12 [clion]=18)
 declare -A SB_SETUP_SIZE=([none]="about 2.5 GB" [vscode]="about 4 GB with VS Code" [clion]="about 9.5 GB with CLion")
+declare -A SB_IDE_WITH=([none]="without an IDE" [vscode]="with VS Code" [clion]="with CLion")
 SB_SUPPORTED_DISTROS=("ubuntu 24.04" "ubuntu 26.04" "debian 12")
 SB_PACKAGES=(git curl ca-certificates xz-utils unzip tar coreutils)
 # Without these picotool is built without USB
@@ -694,7 +695,7 @@ check_free_space() {
         fi
         die 2 "$text (${SB_SETUP_SIZE[$ide]})"
     fi
-    say "free space: $((free / 1024 / 1024)) GB"
+    say "free space: $((free / 1024 / 1024)) GB, ${SB_MIN_FREE_GB[$ide]} GB needed ${SB_IDE_WITH[$ide]}"
     if ((free < SB_WARN_FREE_GB[$ide] * 1024 * 1024)); then
         warn "less than ${SB_WARN_FREE_GB[$ide]} GB free: enough for this setup (${SB_SETUP_SIZE[$ide]})," \
              "but little room for more builds"
