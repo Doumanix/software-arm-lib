@@ -910,6 +910,58 @@ EOF
     fi
 done
 
+# With INT ignored in the script only the command sees it, and ninja ends with 130; no signal reaches the reader
+start "command that ends with 130"
+RC=0
+(
+    # shellcheck source=../selfbus-setup.sh
+    source "$SETUP"
+    SB_LOG="$DIR/setup.log"
+    SB_STEP=4
+    run_logged sh -c 'echo "ninja: build stopped: interrupted by user."; exit 130' || die 2 "build failed"
+) > "$OUT" 2>&1 < /dev/null || RC=$?
+if [[ $RC == 130 ]] && grep -qF "[4] interrupted in step 4 (INT)" "$DIR/setup.log" &&
+   grep -qF "build stopped: interrupted by user" "$DIR/setup.log" && ! grep -qF "ERROR" "$DIR/setup.log"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# 7b counts the images: the workflow of the stub cmake ends with 0 and leaves <release> and 8 Debug images
+for release in 3 16; do
+    start "out8-bcu1 workflow with $release release images"
+    out8="$DIR/apps/actuators/outputs/out8-bcu1"
+    mkdir -p -- "$out8" "$DIR/arm gnu/bin" "$DIR/ninja"
+    printf '{}\n' > "$out8/CMakePresets.json"
+    printf '#!/bin/sh\n' > "$DIR/arm gnu/bin/arm-none-eabi-gcc"
+    printf '#!/bin/sh\n' > "$DIR/ninja/ninja"
+    cat > "$DIR/fake-cmake" <<'EOF'
+#!/bin/sh
+for config in Release Debug; do
+    mkdir -p "cmake-build/arm/$config"
+done
+for i in $(seq 1 "$SB_TEST_RELEASE"); do : > "cmake-build/arm/Release/image $i.bin"; done
+for i in $(seq 1 8); do : > "cmake-build/arm/Debug/image $i.bin"; done
+EOF
+    chmod +x "$DIR/arm gnu/bin/arm-none-eabi-gcc" "$DIR/ninja/ninja" "$DIR/fake-cmake"
+    RC=0
+    (
+        # shellcheck source=../selfbus-setup.sh
+        source "$SETUP"
+        SB_LOG="$DIR/setup.log"
+        SB_STEP=7
+        SB_APPS_DIR="$DIR/apps"
+        SB_TEST_RELEASE=$release check_out8 "$DIR/fake-cmake" "$DIR/arm gnu" "$DIR/ninja"
+    ) > "$OUT" 2>&1 < /dev/null || RC=$?
+    if [[ $release == 3 ]]; then
+        expect 1 "(b) FAIL: 3 of 16 Release images in cmake-build/arm/Release"
+    elif grep -qF "FAIL" "$OUT"; then
+        fail "FAIL with all images"
+    else
+        expect 0 "(b) PASS"
+    fi
+done
+
 # Debug: OpenOCD, udev rule
 start "openocd download and udev rule"
 eigen_args
