@@ -33,6 +33,7 @@ export SB_SETUP_FAKE_PICOTOOL_GIT_URL="/nonexistent-sb-setup-test"
 export SB_SETUP_FAKE_OPENOCD_BASE_URL="file:///nonexistent-sb-setup-test"
 export SB_SETUP_FAKE_VSCODE_BASE_URL="file:///nonexistent-sb-setup-test"
 export SB_SETUP_FAKE_VSCODE_EXT_BASE_URL="file:///nonexistent-sb-setup-test"
+export SB_SETUP_FAKE_CLION_BASE_URL="file:///nonexistent-sb-setup-test"
 GIT=(git -c user.name=test -c user.email=test@example.invalid -c init.defaultBranch=main -c core.autocrlf=false)
 
 # Stubs in PATH: ninja, and cmake for the picotool build. The stub cmake writes its arguments and the ninja it finds in
@@ -203,9 +204,28 @@ EOF
     printf 'VSCODE_EXT_MAIN_LINUX_X86_64_SHA256=%s\n' "$(hash_of "$dir/vsix/test.main-2.0.0.vsix")"
 }
 
+# CLion 9.9.9 in <dir>: its stub bin/clion.sh writes the arguments of a start to start.log next to bin/. Prints the
+# pins.
+make_clion_fixture() {
+    local dir=$1 top="$1/clion-9.9.9"
+    mkdir -p -- "$top/bin"
+    cat > "$top/bin/clion.sh" <<'EOF'
+#!/bin/sh
+case $1 in
+    --version) printf 'CLion 9.9.9\nBuild #CL-999.1\n' ;;
+    *) for arg in "$@"; do printf '%s\n' "$arg"; done > "$(dirname "$0")/../start.log" ;;
+esac
+EOF
+    chmod +x "$top/bin/clion.sh"
+    tar -czf "$dir/CLion-9.9.9.tar.gz" -C "$dir" clion-9.9.9
+    printf 'CLION_VERSION=9.9.9\nCLION_BASE_URL=https://example.invalid/cpp\n'
+    printf 'CLION_LINUX_X86_64_FILE=CLion-9.9.9.tar.gz\n'
+    printf 'CLION_LINUX_X86_64_SHA256=%s\n' "$(hash_of "$dir/CLion-9.9.9.tar.gz")"
+}
+
 # Fixtures: a library with script/tool-pins.txt on branch work, apps with a submodule software-arm-lib, Pico SDK and
 # picotool repositories with the tag 2.2.0, an OpenOCD archive whose openocd stub writes its arguments to
-# openocd-marker in the current folder, and VS Code with two extensions (make_vscode_fixture)
+# openocd-marker in the current folder, VS Code with two extensions (make_vscode_fixture) and CLion
 make_fixtures() {
     local base="$WORK/fixture repos" lib_hash sdk_hash picotool_hash openocd_sha top
     FIX_LIB="$base/lib"
@@ -214,13 +234,15 @@ make_fixtures() {
     FIX_CMAKE_URL=$(file_url "$FIX_CMAKE")
     FIX_OPENOCD="$base/openocd files"
     FIX_VSCODE="$base/vscode files"
+    FIX_CLION="$base/clion files"
     export SB_SETUP_FAKE_PICO_SDK_GIT_URL="$base/pico-sdk"
     export SB_SETUP_FAKE_PICOTOOL_GIT_URL="$base/picotool"
     SB_SETUP_FAKE_OPENOCD_BASE_URL=$(file_url "$FIX_OPENOCD")
     export SB_SETUP_FAKE_OPENOCD_BASE_URL
     SB_SETUP_FAKE_VSCODE_BASE_URL=$(file_url "$FIX_VSCODE")
     SB_SETUP_FAKE_VSCODE_EXT_BASE_URL=$(file_url "$FIX_VSCODE/vsix")
-    export SB_SETUP_FAKE_VSCODE_BASE_URL SB_SETUP_FAKE_VSCODE_EXT_BASE_URL
+    SB_SETUP_FAKE_CLION_BASE_URL=$(file_url "$FIX_CLION")
+    export SB_SETUP_FAKE_VSCODE_BASE_URL SB_SETUP_FAKE_VSCODE_EXT_BASE_URL SB_SETUP_FAKE_CLION_BASE_URL
     if [[ -d $base ]]; then
         return
     fi
@@ -260,6 +282,8 @@ make_fixtures() {
         printf 'OPENOCD_LINUX_X86_64_FILE=xpack-openocd-0.12.0-7-linux-x64.tar.gz\n'
         printf 'OPENOCD_LINUX_X86_64_SHA256=%s\n' "${openocd_sha%% *}"
         make_vscode_fixture "$FIX_VSCODE"
+        mkdir -p -- "$FIX_CLION"
+        make_clion_fixture "$FIX_CLION"
     } > "$FIX_LIB/script/tool-pins.txt"
     "${GIT[@]}" -C "$FIX_LIB" init -q
     "${GIT[@]}" -C "$FIX_LIB" add -A
@@ -1167,7 +1191,8 @@ DIR="$VSCODEDIR"
 OUT="$DIR.again.out"
 run --yes --restart --stop-after 5 --ide vscode "${EIGEN[@]}"
 if [[ $RC == 0 && "$(wc -l < "$DIR/tools/vscode-1.99.0/data/extensions.txt")" == 2 ]] &&
-   grep -qF "[5] VS Code 1.99.0 already in" "$OUT" && grep -qF "[5] extension test.dep 1.0.0 already installed" "$OUT" &&
+   grep -qF "[5] VS Code 1.99.0 already in" "$OUT" &&
+   grep -qF "[5] extension test.dep 1.0.0 already installed" "$OUT" &&
    grep -qF "[5] extension test.main 2.0.0 already installed" "$OUT"; then
     pass
 else
@@ -1196,6 +1221,45 @@ sed -i "s/^VSCODE_EXT_MAIN_LINUX_X86_64_SHA256=.*/VSCODE_EXT_MAIN_LINUX_X86_64_S
 run --yes --stop-after 5 --ide vscode
 if [[ $RC == 2 && "$(cat "$DIR/tools/vscode-1.99.0/data/extensions.txt")" == "test.dep@1.0.0" ]] &&
    [[ ! -e $DIR/downloads/test.main-2.0.0.vsix ]] && grep -qF "SHA-256 of test.main-2.0.0.vsix is" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# IDE: CLion from the fixture
+start "clion in a dry run"
+eigen_args
+run --yes --stop-after 4 "${EIGEN[@]}"
+OUT="$DIR.dry.out"
+run --yes --dry-run --ide clion
+if [[ $RC == 0 && ! -e $DIR/tools/clion-9.9.9 && ! -e $DIR/downloads ]] &&
+   grep -qF "[5] plan: download $SB_SETUP_FAKE_CLION_BASE_URL/CLion-9.9.9.tar.gz (SHA-256 " "$OUT" &&
+   grep -qF "and extract it to $DIR/tools/clion-9.9.9" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "clion with stubs"
+eigen_args
+run --yes --stop-after 5 --ide clion "${EIGEN[@]}"
+if [[ $RC == 0 && -x $DIR/tools/clion-9.9.9/bin/clion.sh && ! -e $DIR/tools/vscode-1.99.0 ]] &&
+   [[ -z "$(find "$DIR/repos" -name .idea)" ]] &&
+   grep -qxF "tool.clion=$DIR/tools/clion-9.9.9" "$DIR/setup-state.txt" &&
+   grep -qF "[5] CLion 9.9.9 extracted to $DIR/tools/clion-9.9.9" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "clion wrong hash stops before extracting"
+eigen_args
+run --yes --stop-after 4 "${EIGEN[@]}"
+sed -i "s/^CLION_LINUX_X86_64_SHA256=.*/CLION_LINUX_X86_64_SHA256=$zeros/" \
+    "$DIR/repos/software-arm-incubation/software-arm-lib/script/tool-pins.txt"
+run --yes --stop-after 5 --ide clion
+if [[ $RC == 2 && ! -e $DIR/tools/clion-9.9.9 && ! -e $DIR/downloads/CLion-9.9.9.tar.gz ]] &&
+   grep -qF "Nothing extracted" "$OUT"; then
     pass
 else
     fail "rc $RC"

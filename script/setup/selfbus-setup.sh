@@ -11,6 +11,7 @@
 #   tools/ninja-<version>/            only if there is no ninja in PATH to build picotool
 #   tools/openocd-<version>/          xPack OpenOCD for CMSIS-DAP probes, RP2350 and LPC11xx (not with --no-debug)
 #   tools/vscode-<version>/           VS Code in portable mode with the pinned extensions in data/ (--ide vscode)
+#   tools/clion-<version>/            CLion, the license is up to the developer (--ide clion)
 #   downloads/                        downloads, each checked with its SHA-256 before it is extracted
 #   60-selfbus-debug.rules            udev rule for the probes; copied to /etc/udev/rules.d/ only after asking
 #   selfbus-env.sh                    source it to get ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR and PATH
@@ -37,6 +38,7 @@
 #   SB_SETUP_FAKE_OPENOCD_BASE_URL=<url>   download OpenOCD from here (file:// works), the SHA-256 is checked anyway
 #   SB_SETUP_FAKE_VSCODE_BASE_URL=<url>    the same for VS Code
 #   SB_SETUP_FAKE_VSCODE_EXT_BASE_URL=<url> the same for all VSIX files of the VS Code extensions
+#   SB_SETUP_FAKE_CLION_BASE_URL=<url>     the same for CLion
 
 set -euo pipefail
 
@@ -1221,6 +1223,27 @@ setup_vscode() {
     SB_STATE_VALUES[tool.vscode]=$target
 }
 
+# Step 5 (CLion): the pinned tarball in tools/clion-<version>/. The license is up to the developer; nothing is written
+# to .idea/ in the repositories, CLion takes the CMake presets of a project.
+setup_clion() {
+    local pins=$1 target file url
+    check_download_pins "$pins" CLION ide
+    target="$SB_TOOLS_DIR/clion-${SB_PIN[CLION_VERSION]}"
+    file=${SB_PIN[CLION_LINUX_X86_64_FILE]}
+    url="${SB_SETUP_FAKE_CLION_BASE_URL:-${SB_PIN[CLION_BASE_URL]}}/$file"
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: download $url (SHA-256 ${SB_PIN[CLION_LINUX_X86_64_SHA256]}) and extract it to $target"
+        return
+    elif [[ -x $target/bin/clion.sh ]]; then
+        say "CLion ${SB_PIN[CLION_VERSION]} already in $target"
+    else
+        download_checked "$url" "$file" "${SB_PIN[CLION_LINUX_X86_64_SHA256]}" "${SB_SETUP_FAKE_CLION_BASE_URL:+file}"
+        extract_tool "$file" bin/clion.sh "$target"
+        say "CLion ${SB_PIN[CLION_VERSION]} extracted to $target"
+    fi
+    SB_STATE_VALUES[tool.clion]=$target
+}
+
 # Step 5: IDE, from --ide or asked; Enter and --yes take vscode
 step_5() {
     local pins
@@ -1244,7 +1267,7 @@ step_5() {
     read_pins "$pins"
     case ${SB_OPT[ide]} in
         vscode) setup_vscode "$pins" ;;
-        clion) say "IDE clion: setting it up is not part of this version yet; use selfbus-env.sh with CMake" ;;
+        clion) setup_clion "$pins" ;;
     esac
 }
 
