@@ -1334,7 +1334,8 @@ fi
 
 start "vscode workspace"
 eigen_args
-run --yes --stop-after 5 --ide vscode "${EIGEN[@]}"
+SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
+    run --yes --stop-after 5 --ide vscode "${EIGEN[@]}"
 ws="$DIR/workspace"
 lib="$DIR/repos/software-arm-incubation/software-arm-lib"
 openocd="$DIR/tools/openocd-0.12.0-7"
@@ -1452,7 +1453,8 @@ fi
 
 start "vscode workspace without debug"
 eigen_args
-run --yes --stop-after 5 --ide vscode --no-debug "${EIGEN[@]}"
+SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
+    run --yes --stop-after 5 --ide vscode --no-debug "${EIGEN[@]}"
 ws="$DIR/workspace"
 if [[ $RC == 0 ]] && json_valid "$ws/.vscode/tasks.json" "$ws/.vscode/launch.json" &&
    grep -qF '"label": "RP2350: flash over USB (BOOTSEL, picotool load -x)"' "$ws/.vscode/tasks.json" &&
@@ -1734,7 +1736,7 @@ fi
 
 # Step 7 (i) and the IDE part of the report
 start "build check with vscode"
-setup_fake_cmake
+SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" setup_fake_cmake
 run --yes --ide vscode
 report="$DIR/setup-report.txt"
 commit=$(printf 'c%.0s' {1..40})
@@ -1748,6 +1750,23 @@ if [[ $RC == 5 ]] && grep -qF "7i  PASS" "$report" && grep -qF "(i) workspace fi
    grep -qF '(Cortex-Debug, OpenOCD)": manual, needs the board' "$report" &&
    grep -qF "  LPC11xx debugging: not yet" "$report" && grep -qF "  Start VS Code: \"$DIR/workspace/code.sh\"" "$report"
 then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# picotool without USB (the fixtures have no libusb): no BOOTSEL task, the report names the probe
+start "vscode without a bootsel task when picotool has no usb"
+setup_fake_cmake
+run --yes --ide vscode
+report="$DIR/setup-report.txt"
+tasks="$DIR/workspace/.vscode/tasks.json"
+if [[ $RC == 5 ]] && grep -qx "picotool.usb=no" "$DIR/setup-state.txt" && json_valid "$tasks" &&
+   ! grep -qF "bin/picotool" "$tasks" && ! grep -qF '"load"' "$tasks" &&
+   grep -qF '"label": "RP2350: flash over the probe (OpenOCD program)"' "$tasks" &&
+   grep -qF '  Flash:      tasks "RP2350: flash over the probe (OpenOCD program)", for the launch' "$report" &&
+   grep -qF "no BOOTSEL task: picotool has no USB, flash over the probe" "$report" && ! grep -qF "BOOTSEL, picotool" \
+       "$report"; then
     pass
 else
     fail "rc $RC"

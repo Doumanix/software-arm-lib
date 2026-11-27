@@ -72,9 +72,9 @@ Versions, files and SHA-256 are pinned in `script/tool-pins.txt`; each download 
   (`out8-bcu1` of the apps, with the RP2350 part also `examples/rp2350-smoke` and `examples/rp2350-knx-bcu1`), the
   library and the apps (without their copy of the library); CMake Tools configures each project folder from its
   `CMakePresets.json` and writes `compile_commands.json` for the code completion. In `workspace/.vscode/` are two
-  tasks to flash the launch target ELF of CMake Tools to the RP2350, `picotool load -x` (board in BOOTSEL mode) and
-  OpenOCD `program` with `openocd/sbdap_pico2.cfg` (over the probe), and the debug configuration for Cortex-Debug
-  (OpenOCD with the same configuration, `arm-none-eabi-gdb` of the Arm GNU Toolchain).
+  tasks to flash the launch target ELF of CMake Tools to the RP2350, `picotool load -x` (board in BOOTSEL mode, only
+  if picotool has USB) and OpenOCD `program` with `openocd/sbdap_pico2.cfg` (over the probe), and the debug
+  configuration for Cortex-Debug (OpenOCD with the same configuration, `arm-none-eabi-gdb` of the Arm GNU Toolchain).
 - **CLion** goes to `tools/clion-<version>/`, the license is yours (or the trial). Start it with `workspace/clion.sh`,
   so it finds the tools of `selfbus-env.sh`, open a project folder with `CMakePresets.json` (e.g.
   `actuators/outputs/out8-bcu1` of the apps) and enable its presets. Nothing is written to `.idea/` in the repositories.

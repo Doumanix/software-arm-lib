@@ -1346,7 +1346,10 @@ write_workspace() {
         printf '        "files.exclude": {"software-arm-lib": true}\n    }\n}\n'
     } > "$ws/selfbus.code-workspace"
     if [[ ${SB_OPT[no_rp]} == 0 ]]; then
-        tasks+=("$(json_task "RP2350: flash over USB (BOOTSEL, picotool load -x)" "$picotool" load -x "$elf")")
+        # picotool without USB (step 4c) cannot load over BOOTSEL
+        if [[ ${SB_STATE_VALUES[picotool.usb]:-} != no ]]; then
+            tasks+=("$(json_task "RP2350: flash over USB (BOOTSEL, picotool load -x)" "$picotool" load -x "$elf")")
+        fi
         if [[ ${SB_OPT[no_debug]} == 0 ]]; then
             # Braces keep an ELF path with spaces together for the Tcl of OpenOCD
             tasks+=("$(json_task "RP2350: flash over the probe (OpenOCD program)" "$openocd/bin/openocd" \
@@ -1826,11 +1829,21 @@ report_ide() {
             if [[ ${SB_OPT[no_rp]} == 1 ]]; then
                 printf '  RP2350 flash and debug: not set up (--no-rp)\n'
             else
-                flash='"RP2350: flash over USB (BOOTSEL, picotool load -x)"'
-                if [[ ${SB_OPT[no_debug]} == 0 ]]; then
-                    flash+=' and "RP2350: flash over the probe (OpenOCD program)"'
+                flash=""
+                if [[ ${SB_STATE_VALUES[picotool.usb]:-} != no ]]; then
+                    flash='"RP2350: flash over USB (BOOTSEL, picotool load -x)"'
                 fi
-                printf '  Flash:      tasks %s, for the launch target of CMake Tools\n' "$flash"
+                if [[ ${SB_OPT[no_debug]} == 0 ]]; then
+                    flash+="${flash:+ and }"'"RP2350: flash over the probe (OpenOCD program)"'
+                fi
+                if [[ -n $flash ]]; then
+                    printf '  Flash:      tasks %s, for the launch target of CMake Tools\n' "$flash"
+                else
+                    printf '  Flash:      no task (picotool without USB, no OpenOCD with --no-debug)\n'
+                fi
+                if [[ ${SB_STATE_VALUES[picotool.usb]:-} == no ]]; then
+                    printf '              no BOOTSEL task: picotool has no USB, flash over the probe\n'
+                fi
                 if [[ ${SB_OPT[no_debug]} == 1 ]]; then
                     printf '  Debug:      not set up (--no-debug)\n'
                 else
