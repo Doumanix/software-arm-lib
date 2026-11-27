@@ -10,16 +10,22 @@
 #   tools/picotool-<version>/         picotool built from source (not with --no-rp)
 #   tools/ninja-<version>/            only if there is no ninja in PATH to build picotool
 #   tools/openocd-<version>/          xPack OpenOCD for CMSIS-DAP probes, RP2350 and LPC11xx (not with --no-debug)
+#   tools/vscode-<version>/           VS Code in portable mode with the pinned extensions in data/ (--ide vscode)
+#   tools/clion-<version>/            CLion, the license is up to the developer (--ide clion)
+#   workspace/                        starter code.sh or clion.sh that loads selfbus-env.sh; for VS Code also
+#                                     selfbus.code-workspace and .vscode/ with the flash tasks and the debug setup
 #   downloads/                        downloads, each checked with its SHA-256 before it is extracted
 #   60-selfbus-debug.rules            udev rule for the probes; copied to /etc/udev/rules.d/ only after asking
 #   selfbus-env.sh                    source it to get ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR and PATH
 #   setup-state.txt, setup.log, setup-report.txt
 # The Arm GNU Toolchain (with GDB) and Ninja are not pinned here: script/build-lpc.cmake of the library downloads them
-# to <lib>/.toolchain/. CMake, Pico SDK, picotool and OpenOCD are pinned in script/tool-pins.txt of the library.
+# to <lib>/.toolchain/. CMake, Pico SDK, picotool, OpenOCD, VS Code with its extensions and CLion are pinned in
+# script/tool-pins.txt of the library.
 #
-# Steps: 0 checks, 1 profile, 2 system packages, 3 repositories, 4 tools (CMake, 4b Pico SDK, 4c picotool), 5 IDE (not
-# part of this version yet), 6 debug tools (6a OpenOCD, 6b udev rule, 6c GDB), 7 build check and report (LPC11xx,
-# RP2350, OpenOCD, GDB; a probe only with --probe-check). An interrupted run continues at the first open step.
+# Steps: 0 checks, 1 profile, 2 system packages, 3 repositories, 4 tools (CMake, 4b Pico SDK, 4c picotool), 5 IDE
+# (VS Code or CLion with --ide, workspace/), 6 debug tools (6a OpenOCD, 6b udev rule, 6c GDB), 7 build check and report
+# (LPC11xx, RP2350, OpenOCD, GDB, IDE; a probe only with --probe-check). An interrupted run continues at the first open
+# step.
 #
 # Test hooks (only for script/setup/test/, not for normal use):
 #   SB_SETUP_OS_RELEASE=<file>             instead of /etc/os-release
@@ -34,6 +40,9 @@
 #   SB_SETUP_FAKE_PICO_SDK_GIT_URL=<url>   clone the Pico SDK from here (local path works), the commit is checked anyway
 #   SB_SETUP_FAKE_PICOTOOL_GIT_URL=<url>   the same for picotool
 #   SB_SETUP_FAKE_OPENOCD_BASE_URL=<url>   download OpenOCD from here (file:// works), the SHA-256 is checked anyway
+#   SB_SETUP_FAKE_VSCODE_BASE_URL=<url>    the same for VS Code
+#   SB_SETUP_FAKE_VSCODE_EXT_BASE_URL=<url> the same for all VSIX files of the VS Code extensions
+#   SB_SETUP_FAKE_CLION_BASE_URL=<url>     the same for CLion
 
 set -euo pipefail
 
@@ -43,6 +52,9 @@ set -euo pipefail
 SB_FORKS_BRANCH="RP235x-compatibility"
 SB_PROFILES=(forks selfbus darthyson eigen)
 SB_DEFAULT_PROFILE="forks"
+# IDE of step 5; MCUXpresso is known, but not part of this version
+SB_IDES=(none vscode clion)
+SB_DEFAULT_IDE="vscode"
 declare -A SB_PROFILE_LIB_URL=(
     [forks]="https://github.com/Doumanix/software-arm-lib.git"
     [selfbus]="https://github.com/selfbus/software-arm-lib.git"
@@ -69,9 +81,12 @@ SB_SOURCE_DATE_EPOCH=1735689600
 # standalone, Release standalone and for the Selfbus bootloader (target out8-bcu1_flashstart)
 declare -A SB_OUT8_IMAGES=([Release]=16 [Debug]=8)
 SB_MIN_CMAKE="3.28"
-# Free space: below the minimum the setup stops, below the warning it only warns (one run needs about 2.5 GB)
-SB_MIN_FREE_KB=$((4 * 1024 * 1024))
-SB_WARN_FREE_KB=$((10 * 1024 * 1024))
+# Free space in GB by IDE: below the minimum the setup stops, below the warning it only warns. Measured on Ubuntu
+# 24.04: a run takes about 2.5 GB without an IDE, 3.9 GB with VS Code and 9.5 GB with CLion (5.8 GB extracted, its
+# 2 GB archive until it is extracted)
+declare -A SB_MIN_FREE_GB=([none]=4 [vscode]=6 [clion]=12)
+declare -A SB_WARN_FREE_GB=([none]=10 [vscode]=12 [clion]=18)
+declare -A SB_SETUP_SIZE=([none]="about 2.5 GB" [vscode]="about 4 GB with VS Code" [clion]="about 9.5 GB with CLion")
 SB_SUPPORTED_DISTROS=("ubuntu 24.04" "ubuntu 26.04" "debian 12")
 SB_PACKAGES=(git curl ca-certificates xz-utils unzip tar coreutils)
 # Without these picotool is built without USB
@@ -106,7 +121,7 @@ SB_RESTART=0
 SB_ALLOW_SUDO=0
 SB_STOP_AFTER=""
 declare -A SB_OPT=([profile]="" [lib_url]="" [lib_branch]="" [apps_url]="" [apps_branch]="" [with_host_tests]="0"
-                   [force_distro]="0" [no_download]="0" [no_rp]="0" [no_debug]="0")
+                   [force_distro]="0" [no_download]="0" [no_rp]="0" [no_debug]="0" [ide]="")
 declare -A SB_CLI=()
 declare -A SB_STATE_VALUES=()
 declare -A SB_RESULT=()
@@ -134,6 +149,7 @@ Sets up the Selfbus build environment for the LPC11xx and the RP2350 in the fold
   --no-download          the build check downloads nothing (-DSB_NO_DOWNLOAD=ON for build-lpc.cmake)
   --no-rp                only the LPC11xx: no Pico SDK, no picotool, no RP2350 build check
   --no-debug             no debug tools: no OpenOCD, no udev rule, no GDB check
+  --ide <name>           IDE of step 5: vscode (default), clion or none
   --probe-check          with a plugged in probe and RP2350: OpenOCD only connects and reads (init, targets,
                          shutdown); no flash, no reset. Without this option the setup touches no hardware.
   --dry-run              only show the plan, write nothing but setup.log
@@ -440,7 +456,8 @@ read_pins() {
 }
 
 # Checks that the download pins of <tool> (CMAKE, NINJA, ...) exist and that the base URL and a file name with a
-# version number contain the version
+# version number contain the version. With "ide" one of the two is enough (JetBrains has no version in the base URL),
+# and the commit <tool>_COMMIT counts instead of the version if there is one (the download folder of VS Code).
 check_download_pins() {
     local file=$1 tool=$2 key version
     for key in "${tool}_VERSION" "${tool}_BASE_URL" "${tool}_LINUX_X86_64_FILE" "${tool}_LINUX_X86_64_SHA256"; do
@@ -449,8 +466,21 @@ check_download_pins() {
         fi
     done
     version=${SB_PIN[${tool}_VERSION]}
+    if [[ ${3:-} == ide ]]; then
+        if [[ -n ${SB_PIN[${tool}_COMMIT]:-} ]]; then
+            if [[ ! ${SB_PIN[${tool}_COMMIT]} =~ ^[0-9a-f]{40}$ ]]; then
+                die 2 "$file: ${tool}_COMMIT is not a commit hash (40 lower-case hex digits)"
+            fi
+            version=${SB_PIN[${tool}_COMMIT]}
+        fi
+        if [[ ${SB_PIN[${tool}_BASE_URL]} != *"$version"* && ${SB_PIN[${tool}_LINUX_X86_64_FILE]} != *"$version"* ]]
+        then
+            die 2 "$file: neither ${tool}_BASE_URL nor ${tool}_LINUX_X86_64_FILE contains $version"
+        fi
+    fi
     for key in "${tool}_BASE_URL" "${tool}_LINUX_X86_64_FILE"; do
-        if [[ ${SB_PIN[$key]} != *"$version"* && ( $key == *_BASE_URL || ${SB_PIN[$key]} =~ [0-9]\.[0-9] ) ]]; then
+        if [[ ${3:-} != ide && ${SB_PIN[$key]} != *"$version"* &&
+              ( $key == *_BASE_URL || ${SB_PIN[$key]} =~ [0-9]\.[0-9] ) ]]; then
             die 2 "$file: $key does not contain the version $version of ${tool}_VERSION"
         fi
     done
@@ -460,6 +490,28 @@ check_download_pins() {
     if [[ ! ${SB_PIN[${tool}_LINUX_X86_64_SHA256]} =~ ^[0-9a-f]{64}$ ]]; then
         die 2 "$file: ${tool}_LINUX_X86_64_SHA256 is not a SHA-256 (64 lower-case hex digits)"
     fi
+}
+
+# Checks the pins of VS Code (with its commit) and of the extensions in VSCODE_EXTENSIONS: download pins and the
+# extension ID VSCODE_EXT_<name>_ID. SB_VSCODE_EXTENSIONS gets the names in the order of the installation.
+check_vscode_pins() {
+    local file=$1 name
+    check_download_pins "$file" VSCODE ide
+    for name in VSCODE_COMMIT VSCODE_EXTENSIONS; do
+        if [[ -z ${SB_PIN[$name]:-} ]]; then
+            die 2 "$file: missing value for $name"
+        fi
+    done
+    read -r -a SB_VSCODE_EXTENSIONS <<< "${SB_PIN[VSCODE_EXTENSIONS]}"
+    for name in "${SB_VSCODE_EXTENSIONS[@]}"; do
+        if [[ ! $name =~ ^[A-Z0-9_]+$ ]]; then
+            die 2 "$file: VSCODE_EXTENSIONS: '$name' is not a name of A-Z, 0-9 and _"
+        fi
+        check_download_pins "$file" "VSCODE_EXT_$name"
+        if [[ ! ${SB_PIN[VSCODE_EXT_${name}_ID]:-} =~ ^[A-Za-z0-9-]+\.[A-Za-z0-9-]+$ ]]; then
+            die 2 "$file: VSCODE_EXT_${name}_ID is not an extension ID (<publisher>.<name>)"
+        fi
+    done
 }
 
 # Checks the pins of a Git source <tool> (PICO_SDK, PICOTOOL): tag = version, the commit of the tag is the pin
@@ -531,11 +583,12 @@ mark_done() {
     save_state
 }
 
-# Takes the options of an earlier run; an option given now must match it
+# Takes the options of an earlier run; an option given now must match it. An empty value was not chosen yet (the IDE
+# of a run that stopped before step 5), so the option given now counts.
 merge_state_options() {
     local key stored
     for key in "${!SB_OPT[@]}"; do
-        if [[ -z ${SB_STATE_VALUES[option.$key]+set} ]]; then
+        if [[ -z ${SB_STATE_VALUES[option.$key]:-} ]]; then
             continue
         fi
         stored=${SB_STATE_VALUES[option.$key]}
@@ -566,7 +619,7 @@ parse_args() {
     local key
     while (($# > 0)); do
         case $1 in
-            --profile | --lib-url | --lib-branch | --apps-url | --apps-branch | --stop-after)
+            --profile | --lib-url | --lib-branch | --apps-url | --apps-branch | --ide | --stop-after)
                 if (($# < 2)); then
                     die 2 "$1 needs a value"
                 fi
@@ -620,8 +673,31 @@ parse_args() {
             SB_OPT[$key]="$SB_START_DIR/${SB_OPT[$key]}"
         fi
     done
+    if [[ -n ${SB_OPT[ide]} ]]; then
+        check_ide_choice "${SB_OPT[ide]}"
+    fi
     if [[ -n $SB_STOP_AFTER && ! $SB_STOP_AFTER =~ ^([0-7]|4b)$ ]]; then
         die 2 "--stop-after needs a step 0 to 7 or 4b"
+    fi
+}
+
+# Stops if there is less free space than the setup with <ide> needs, warns if little is left for more builds. A dry
+# run writes only setup.log, so it only warns.
+check_free_space() {
+    local ide=$1 free text
+    free=$(free_kb)
+    if ((free < SB_MIN_FREE_GB[$ide] * 1024 * 1024)); then
+        text="only $((free / 1024 / 1024)) GB free in $SB_ROOT, ${SB_MIN_FREE_GB[$ide]} GB are needed"
+        if [[ $SB_DRY_RUN == 1 ]]; then
+            warn "$text (${SB_SETUP_SIZE[$ide]}); the setup would stop here"
+            return
+        fi
+        die 2 "$text (${SB_SETUP_SIZE[$ide]})"
+    fi
+    say "free space: $((free / 1024 / 1024)) GB"
+    if ((free < SB_WARN_FREE_GB[$ide] * 1024 * 1024)); then
+        warn "less than ${SB_WARN_FREE_GB[$ide]} GB free: enough for this setup (${SB_SETUP_SIZE[$ide]})," \
+             "but little room for more builds"
     fi
 }
 
@@ -650,15 +726,8 @@ step_0() {
               "downloads for it, only for x86_64"
     fi
     say "architecture $arch: supported"
-    free=$(free_kb)
-    if ((free < SB_MIN_FREE_KB)); then
-        die 2 "only $((free / 1024 / 1024)) GB free in $SB_ROOT, $((SB_MIN_FREE_KB / 1024 / 1024)) GB are needed"
-    fi
-    say "free space: $((free / 1024 / 1024)) GB"
-    if ((free < SB_WARN_FREE_KB)); then
-        warn "less than $((SB_WARN_FREE_KB / 1024 / 1024)) GB free: enough for this setup (about 2.5 GB)," \
-             "but little room for more builds and an IDE"
-    fi
+    # An IDE that step 5 asks for is counted as the default
+    check_free_space "${SB_OPT[ide]:-$SB_DEFAULT_IDE}"
     if net_ok; then
         say "network: github.com reachable"
     elif need_network; then
@@ -721,6 +790,10 @@ step_1() {
     if [[ $name != eigen && ( ${SB_OPT[no_rp]} == 0 || ${SB_OPT[no_debug]} == 0 ) ]]; then
         warn "the library of the profile $name may not have the Pico SDK, picotool and OpenOCD pins in" \
              "script/tool-pins.txt yet; step 4 or 6 then stops. --no-rp and --no-debug set up the LPC11xx part only"
+    fi
+    if [[ $name != eigen && ${SB_OPT[ide]} != none ]]; then
+        warn "the library of the profile $name may not have the IDE pins in script/tool-pins.txt yet; step 5 then" \
+             "stops, --ide none leaves the IDE out"
     fi
     say "profile $name, layout ${SB_PROFILE_LAYOUT[$name]}"
     say "  lib:  ${SB_OPT[lib_url]} (${SB_OPT[lib_branch]})"
@@ -1108,8 +1181,282 @@ setup_picotool() {
     SB_STATE_VALUES[hash.picotool]=$commit
 }
 
+# Stops unless <ide> is one of SB_IDES
+check_ide_choice() {
+    case $1 in
+        none | vscode | clion) ;;
+        mcuxpresso)
+            die 2 "MCUXpresso is not part of this version, see the section IDE of the setup script in the README of" \
+                  "the library; choose one of: ${SB_IDES[*]}"
+            ;;
+        *) die 2 "unknown IDE '$1', choose one of: ${SB_IDES[*]}" ;;
+    esac
+}
+
+# Step 5 (VS Code): the pinned tarball in tools/vscode-<version>/ in portable mode (its folder data/ keeps settings and
+# extensions in the setup folder) and the pinned extensions from their VSIX files, dependencies first. Without a pin
+# nothing comes from the Marketplace: the dependencies are installed before, and the settings switch updates off.
+setup_vscode() {
+    local pins=$1 target file url name id version installed settings
+    check_vscode_pins "$pins"
+    target="$SB_TOOLS_DIR/vscode-${SB_PIN[VSCODE_VERSION]}"
+    file=${SB_PIN[VSCODE_LINUX_X86_64_FILE]}
+    url="${SB_SETUP_FAKE_VSCODE_BASE_URL:-${SB_PIN[VSCODE_BASE_URL]}}/$file"
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: download $url (SHA-256 ${SB_PIN[VSCODE_LINUX_X86_64_SHA256]}) and extract it to $target," \
+            "portable mode (data/ in that folder)"
+        for name in "${SB_VSCODE_EXTENSIONS[@]}"; do
+            say "plan: code --install-extension ${SB_PIN[VSCODE_EXT_${name}_LINUX_X86_64_FILE]}" \
+                "(${SB_PIN[VSCODE_EXT_${name}_ID]} ${SB_PIN[VSCODE_EXT_${name}_VERSION]}, SHA-256 checked)"
+        done
+        return
+    fi
+    if [[ -x $target/bin/code ]]; then
+        say "VS Code ${SB_PIN[VSCODE_VERSION]} already in $target"
+    else
+        download_checked "$url" "$file" "${SB_PIN[VSCODE_LINUX_X86_64_SHA256]}" "${SB_SETUP_FAKE_VSCODE_BASE_URL:+file}"
+        extract_tool "$file" bin/code "$target"
+        # The archive is not needed again: the next run finds VS Code in tools/
+        rm -f -- "$SB_DOWNLOADS/$file"
+        say "VS Code ${SB_PIN[VSCODE_VERSION]} extracted to $target, downloads/$file removed"
+    fi
+    settings="$target/data/user-data/User/settings.json"
+    mkdir -p -- "$target/data/extensions" "${settings%/*}"
+    if [[ ! -f $settings ]]; then
+        # No updates, no telemetry; no kit scan of CMake Tools, the presets need no kits (the scan writes the
+        # compilers it finds to ~/.local/share/CMakeTools, outside the portable VS Code)
+        printf '{\n    "update.mode": "none",\n    "extensions.autoUpdate": false,\n' > "$settings"
+        printf '    "extensions.autoCheckUpdates": false,\n    "telemetry.telemetryLevel": "off",\n' >> "$settings"
+        printf '    "cmake.enableAutomaticKitScan": false\n}\n' >> "$settings"
+    fi
+    installed=$("$target/bin/code" --list-extensions --show-versions 2>/dev/null) || installed=""
+    for name in "${SB_VSCODE_EXTENSIONS[@]}"; do
+        id=${SB_PIN[VSCODE_EXT_${name}_ID]}
+        version=${SB_PIN[VSCODE_EXT_${name}_VERSION]}
+        if grep -qixF -- "$id@$version" <<< "$installed"; then
+            say "extension $id $version already installed"
+            continue
+        fi
+        file=${SB_PIN[VSCODE_EXT_${name}_LINUX_X86_64_FILE]}
+        url="${SB_SETUP_FAKE_VSCODE_EXT_BASE_URL:-${SB_PIN[VSCODE_EXT_${name}_BASE_URL]}}/$file"
+        download_checked "$url" "$file" "${SB_PIN[VSCODE_EXT_${name}_LINUX_X86_64_SHA256]}" \
+                         "${SB_SETUP_FAKE_VSCODE_EXT_BASE_URL:+file}"
+        run_logged "$target/bin/code" --install-extension "$SB_DOWNLOADS/$file" ||
+            die 2 "VS Code: installing the extension $id $version failed, see setup.log"
+        say "extension $id $version installed"
+    done
+    SB_STATE_VALUES[tool.vscode]=$target
+}
+
+# Step 5 (CLion): the pinned tarball in tools/clion-<version>/. The license is up to the developer; nothing is written
+# to .idea/ in the repositories, CLion takes the CMake presets of a project.
+setup_clion() {
+    local pins=$1 target file url
+    check_download_pins "$pins" CLION ide
+    target="$SB_TOOLS_DIR/clion-${SB_PIN[CLION_VERSION]}"
+    file=${SB_PIN[CLION_LINUX_X86_64_FILE]}
+    url="${SB_SETUP_FAKE_CLION_BASE_URL:-${SB_PIN[CLION_BASE_URL]}}/$file"
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: download $url (SHA-256 ${SB_PIN[CLION_LINUX_X86_64_SHA256]}) and extract it to $target"
+        return
+    elif [[ -x $target/bin/clion.sh ]]; then
+        say "CLion ${SB_PIN[CLION_VERSION]} already in $target"
+    else
+        download_checked "$url" "$file" "${SB_PIN[CLION_LINUX_X86_64_SHA256]}" "${SB_SETUP_FAKE_CLION_BASE_URL:+file}"
+        extract_tool "$file" bin/clion.sh "$target"
+        rm -f -- "$SB_DOWNLOADS/$file"
+        say "CLion ${SB_PIN[CLION_VERSION]} extracted to $target, downloads/$file removed"
+    fi
+    SB_STATE_VALUES[tool.clion]=$target
+}
+
+# <text> as a JSON string
+json_string() {
+    local text=$1
+    text=${text//\\/\\\\}
+    text=${text//\"/\\\"}
+    text=${text//$'\t'/\\t}
+    text=${text//$'\n'/\\n}
+    printf '"%s"' "$text"
+}
+
+# A task of tasks.json: <label> <command> [<argument> ...], run without a shell
+json_task() {
+    local label=$1 command=$2 arg sep=""
+    shift 2
+    printf '        {\n            "label": %s,\n            "type": "process",\n' "$(json_string "$label")"
+    printf '            "command": %s,\n            "args": [' "$(json_string "$command")"
+    for arg in "$@"; do
+        printf '%s%s' "$sep" "$(json_string "$arg")"
+        sep=", "
+    done
+    printf '],\n            "problemMatcher": []\n        }'
+}
+
+# workspace/<name>: starts <program> [<argument> ...] with the tools of selfbus-env.sh (written in step 7)
+write_starter() {
+    local file="$SB_ROOT/workspace/$1" text="$2 of the Selfbus setup"
+    shift 2
+    {
+        printf '#!/usr/bin/env bash\n# Starts %s with the tools of selfbus-env.sh, written by selfbus-setup.sh\n' \
+            "$text"
+        printf 'set -euo pipefail\nif [[ ! -f %q ]]; then\n' "$SB_ENV_FILE"
+        printf '    printf "%%s is missing, run selfbus-setup.sh to the end first\\n" %q >&2\n' "$SB_ENV_FILE"
+        printf '    exit 1\nfi\n'
+        printf 'source %q\nexec' "$SB_ENV_FILE"
+        printf ' %q' "$@"
+        printf ' "$@"\n'
+    } > "$file"
+    chmod +x -- "$file"
+}
+
+# The projects of the build check in SB_WORKSPACE_PROJECTS; each is a folder of the VS Code workspace of its own,
+# because CMake Tools takes only the root of a folder and the roots of the repositories have no CMakePresets.json
+workspace_projects() {
+    SB_WORKSPACE_PROJECTS=("$SB_APPS_DIR/actuators/outputs/out8-bcu1")
+    if [[ ${SB_OPT[no_rp]} == 0 ]]; then
+        SB_WORKSPACE_PROJECTS+=("$(lib_dir)/examples/rp2350-smoke" "$(lib_dir)/examples/rp2350-knx-bcu1")
+    fi
+}
+
+# compile_commands.json of <project> from step 7: the presets write it to their binaryDir cmake-build/<preset>/;
+# out8-bcu1 is built with the configure presets arm (7b) and rp2350-pico2 (7d), the examples with rp2350-pico2
+compile_commands_of() {
+    local preset=rp2350-pico2
+    if [[ ${1##*/} == out8-bcu1 && ${SB_OPT[no_rp]} == 1 ]]; then
+        preset=arm
+    fi
+    printf '%s/cmake-build/%s/compile_commands.json\n' "$1" "$preset"
+}
+
+# Step 5: workspace/ in the setup folder, not in the repositories. The starter code.sh or clion.sh loads selfbus-env.sh
+# and starts the IDE. For VS Code also selfbus.code-workspace with the projects of the build check, the library and
+# the apps (code completion from the compile_commands.json of step 7), and in workspace/.vscode/ the flash tasks
+# (picotool over USB in BOOTSEL mode, OpenOCD over the probe) and the debug configuration of Cortex-Debug. The ELF is
+# the launch target of CMake Tools. JSON without comments.
+write_workspace() {
+    local ide=$1 ws="$SB_ROOT/workspace" lib gdb openocd picotool cfg tasks=() commands=() folders="" item sep=""
+    # shellcheck disable=SC2016
+    local elf='${command:cmake.launchTargetPath}'
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        if [[ $ide == vscode ]]; then
+            say "plan: write $ws/code.sh, selfbus.code-workspace, .vscode/tasks.json and .vscode/launch.json"
+        else
+            say "plan: write $ws/clion.sh"
+        fi
+        return
+    fi
+    mkdir -p -- "$ws"
+    if [[ $ide == clion ]]; then
+        write_starter clion.sh CLion "${SB_STATE_VALUES[tool.clion]}/bin/clion.sh"
+        say "wrote $ws/clion.sh"
+        return
+    fi
+    write_starter code.sh "VS Code" "${SB_STATE_VALUES[tool.vscode]}/bin/code" "$ws/selfbus.code-workspace"
+    workspace_projects
+    lib=$(lib_dir)
+    gdb=$(gdb_path)
+    openocd="$SB_TOOLS_DIR/openocd-${SB_PIN[OPENOCD_VERSION]:-unknown}"
+    picotool="$SB_TOOLS_DIR/picotool-${SB_PIN[PICOTOOL_VERSION]:-unknown}/bin/picotool"
+    cfg="$lib/openocd/sbdap_pico2.cfg"
+    for item in "${SB_WORKSPACE_PROJECTS[@]}"; do
+        if [[ -f $item/CMakePresets.json ]]; then
+            folders+="        {\"name\": $(json_string "${item##*/}"), \"path\": $(json_string "$item")},"$'\n'
+            commands+=("$(json_string "$(compile_commands_of "$item")")")
+        else
+            warn "$item has no CMakePresets.json, it is not a folder of the workspace"
+        fi
+    done
+    printf -v item '%s, ' "${commands[@]}"
+    {
+        printf '{\n    "folders": [\n%s' "$folders"
+        printf '        {"name": "software-arm-lib", "path": %s},\n' "$(json_string "$lib")"
+        printf '        {"name": "software-arm-incubation", "path": %s},\n' "$(json_string "$SB_APPS_DIR")"
+        printf '        {"name": "selfbus-setup", "path": "."}\n    ],\n    "settings": {\n'
+        # "auto" takes the presets in each folder that has a CMakePresets.json; the other folders have no
+        # CMakeLists.txt either, CMake Tools leaves them alone. CMake Tools keeps the chosen configure preset only in
+        # the state of VS Code, no setting selects one; configuring on open would ask for a preset in each project at
+        # the same time. So it configures only when asked, and C/C++ takes the compile_commands.json of the presets
+        # built in step 7 (a list is allowed in the workspace). The library in the apps (submodule) is the folder
+        # software-arm-lib already, so the apps folder hides it.
+        printf '        "cmake.useCMakePresets": "auto",\n        "cmake.ignoreCMakeListsMissing": true,\n'
+        printf '        "cmake.configureOnOpen": false,\n        "cmake.exportCompileCommandsFile": true,\n'
+        printf '        "cmake.cmakePath": %s,\n' "$(json_string "${SB_STATE_VALUES[tool.cmake]:-cmake}")"
+        printf '        "C_Cpp.default.compileCommands": [%s],\n' "${item%, }"
+        printf '        "files.exclude": {"software-arm-lib": true}\n    }\n}\n'
+    } > "$ws/selfbus.code-workspace"
+    if [[ ${SB_OPT[no_rp]} == 0 ]]; then
+        # picotool without USB (step 4c) cannot load over BOOTSEL
+        if [[ ${SB_STATE_VALUES[picotool.usb]:-} != no ]]; then
+            tasks+=("$(json_task "RP2350: flash over USB (BOOTSEL, picotool load -x)" "$picotool" load -x "$elf")")
+        fi
+        if [[ ${SB_OPT[no_debug]} == 0 ]]; then
+            # Braces keep an ELF path with spaces together for the Tcl of OpenOCD
+            tasks+=("$(json_task "RP2350: flash over the probe (OpenOCD program)" "$openocd/bin/openocd" \
+                       -s "$openocd/openocd/scripts" -f "$cfg" -c "program {$elf} verify reset exit")")
+        fi
+    fi
+    mkdir -p -- "$ws/.vscode"
+    {
+        printf '{\n    "version": "2.0.0",\n    "tasks": ['
+        for item in "${tasks[@]}"; do
+            printf '%s\n%s' "$sep" "$item"
+            sep=","
+        done
+        if ((${#tasks[@]} > 0)); then
+            printf '\n    '
+        fi
+        printf ']\n}\n'
+    } > "$ws/.vscode/tasks.json"
+    {
+        printf '{\n    "version": "0.2.0",\n    "configurations": ['
+        if [[ ${SB_OPT[no_rp]} == 0 && ${SB_OPT[no_debug]} == 0 ]]; then
+            printf '\n        {\n            "name": "RP2350: debug over the probe (Cortex-Debug, OpenOCD)",\n'
+            printf '            "type": "cortex-debug",\n            "request": "launch",\n'
+            printf '            "servertype": "openocd",\n            "cwd": %s,\n' "$(json_string "$lib")"
+            printf '            "executable": %s,\n' "$(json_string "$elf")"
+            printf '            "serverpath": %s,\n' "$(json_string "$openocd/bin/openocd")"
+            printf '            "searchDir": [%s],\n' "$(json_string "$openocd/openocd/scripts")"
+            printf '            "configFiles": [%s],\n' "$(json_string "$cfg")"
+            printf '            "gdbPath": %s,\n' "$(json_string "$gdb")"
+            printf '            "armToolchainPath": %s,\n' "$(json_string "${gdb%/*}")"
+            printf '            "runToEntryPoint": "main"\n        }\n    '
+        fi
+        printf ']\n}\n'
+    } > "$ws/.vscode/launch.json"
+    say "wrote $ws/code.sh, selfbus.code-workspace, .vscode/tasks.json and .vscode/launch.json"
+}
+
+# Step 5: IDE, from --ide or asked; Enter and --yes take vscode
 step_5() {
-    say "IDE setup is not part of this version yet; use selfbus-env.sh with CMake and an editor of your choice"
+    local pins
+    if [[ -z ${SB_OPT[ide]} ]]; then
+        ask "IDE (${SB_IDES[*]})" "$SB_DEFAULT_IDE"
+        check_ide_choice "$SB_ANSWER"
+        SB_OPT[ide]=$SB_ANSWER
+        # Step 0 counted the default; an IDE that needs more is checked again before its download
+        if ((SB_MIN_FREE_GB[${SB_OPT[ide]}] > SB_MIN_FREE_GB[$SB_DEFAULT_IDE])); then
+            check_free_space "${SB_OPT[ide]}"
+        fi
+    fi
+    if [[ ${SB_OPT[ide]} == none ]]; then
+        say "IDE: none (--ide none); use selfbus-env.sh with CMake and an editor of your choice"
+        return
+    fi
+    pins="$(lib_dir)/script/tool-pins.txt"
+    if [[ ! -f $pins ]]; then
+        if [[ $SB_DRY_RUN == 1 ]]; then
+            say "plan: set up ${SB_OPT[ide]} as pinned in script/tool-pins.txt of the library"
+            return
+        fi
+        die 2 "the library has no script/tool-pins.txt with the pins of ${SB_OPT[ide]} (--ide none skips the IDE)"
+    fi
+    read_pins "$pins"
+    case ${SB_OPT[ide]} in
+        vscode) setup_vscode "$pins" ;;
+        clion) setup_clion "$pins" ;;
+    esac
+    write_workspace "${SB_OPT[ide]}"
 }
 
 # Step 6a: the pinned xPack OpenOCD in tools/openocd-<version>/
@@ -1427,6 +1774,160 @@ check_probe() {
     say "(h) PASS"
 }
 
+# Step 7 (i): the IDE without hardware. It starts with --version; VS Code has the pinned version, commit and extensions
+# (code --list-extensions --show-versions); the files in workspace/ are there, the JSON files are valid (python3,
+# without it only a warning). Debugging on the board stays manual.
+check_ide() {
+    local ide=$1 ws="$SB_ROOT/workspace" dir out version commit list name id error failed=0 file
+    local -a names files=() json=()
+    case $ide in
+        vscode)
+            dir=${SB_STATE_VALUES[tool.vscode]:-}
+            files=("$ws/code.sh")
+            json=("$ws/selfbus.code-workspace" "$ws/.vscode/tasks.json" "$ws/.vscode/launch.json")
+            if [[ ! -x $dir/bin/code ]] || ! out=$("$dir/bin/code" --version 2>&1); then
+                say "(i) FAIL: VS Code in ${dir:-?} does not start with --version, see setup.log"
+                log_line "${out:-}"
+                return 1
+            fi
+            version=${out%%$'\n'*}
+            out=${out#*$'\n'}
+            commit=${out%%$'\n'*}
+            SB_STATE_VALUES[ide.version]="$version, commit $commit"
+            if [[ $version != "${SB_PIN[VSCODE_VERSION]:-}" || $commit != "${SB_PIN[VSCODE_COMMIT]:-}" ]]; then
+                say "(i) FAIL: VS Code ${SB_STATE_VALUES[ide.version]}, pinned are ${SB_PIN[VSCODE_VERSION]:-?} and" \
+                    "${SB_PIN[VSCODE_COMMIT]:-?}"
+                failed=1
+            else
+                say "(i) VS Code ${SB_STATE_VALUES[ide.version]}"
+            fi
+            list=$("$dir/bin/code" --list-extensions --show-versions 2>&1) || list=""
+            read -r -a names <<< "${SB_PIN[VSCODE_EXTENSIONS]:-}"
+            SB_STATE_VALUES[ide.extensions]=""
+            for name in "${names[@]}"; do
+                id="${SB_PIN[VSCODE_EXT_${name}_ID]:-?}@${SB_PIN[VSCODE_EXT_${name}_VERSION]:-?}"
+                if grep -qixF -- "$id" <<< "$list"; then
+                    SB_STATE_VALUES[ide.extensions]+="${SB_STATE_VALUES[ide.extensions]:+, }$id"
+                else
+                    say "(i) FAIL: extension $id is not installed"
+                    failed=1
+                fi
+            done
+            say "(i) extensions: ${SB_STATE_VALUES[ide.extensions]:-none}"
+            ;;
+        clion)
+            dir=${SB_STATE_VALUES[tool.clion]:-}
+            files=("$ws/clion.sh")
+            if [[ ! -x $dir/bin/clion.sh ]] || ! out=$("$dir/bin/clion.sh" --version 2>&1); then
+                say "(i) FAIL: CLion in ${dir:-?} does not start with --version, see setup.log"
+                log_line "${out:-}"
+                return 1
+            fi
+            SB_STATE_VALUES[ide.version]=${out%%$'\n'*}
+            say "(i) ${SB_STATE_VALUES[ide.version]}"
+            ;;
+    esac
+    for file in "${files[@]}" "${json[@]}"; do
+        if [[ ! -f $file ]]; then
+            say "(i) FAIL: $file missing"
+            failed=1
+        fi
+    done
+    if ((${#json[@]} > 0 && failed == 0)); then
+        if ! command -v python3 > /dev/null 2>&1; then
+            warn "(i) no python3, the JSON files in $ws are not checked"
+        elif ! error=$(python3 -c 'import json, sys
+for name in sys.argv[1:]:
+    with open(name, encoding="utf-8") as f:
+        try:
+            json.load(f)
+        except ValueError as e:
+            sys.exit(name + ": " + str(e))' "${json[@]}" 2>&1); then
+            say "(i) FAIL: not valid JSON: $error"
+            failed=1
+        else
+            say "(i) workspace files are valid JSON"
+        fi
+    fi
+    # The code completion of VS Code takes the compile_commands.json of the build check (C_Cpp.default.compileCommands)
+    if [[ $ide == vscode ]]; then
+        workspace_projects
+        for name in "${SB_WORKSPACE_PROJECTS[@]}"; do
+            file=$(compile_commands_of "$name")
+            if [[ -f $name/CMakePresets.json && ! -f $file ]]; then
+                say "(i) FAIL: $file missing, the code completion of VS Code needs it"
+                failed=1
+            fi
+        done
+    fi
+    if [[ $failed == 0 ]]; then
+        say "(i) PASS"
+    fi
+    return "$failed"
+}
+
+# The IDE part of setup-report.txt
+report_ide() {
+    local ws="$SB_ROOT/workspace" flash
+    printf '\nIDE:\n'
+    case ${SB_OPT[ide]:-none} in
+        none)
+            printf '  none (--ide none)\n'
+            return
+            ;;
+        vscode)
+            printf '  VS Code:    %s, portable mode, settings and extensions in data/ (%s)\n' \
+                "${SB_STATE_VALUES[ide.version]:-?}" "${SB_STATE_VALUES[tool.vscode]:-?}"
+            printf '  Extensions: %s\n' "${SB_STATE_VALUES[ide.extensions]:-?}"
+            printf '  Space:      about 1.5 GB in tools/ with the extensions\n'
+            printf '  Start:      %s (loads selfbus-env.sh)\n' "$ws/code.sh"
+            printf '  Workspace:  %s, tasks and launch configuration in %s\n' "$ws/selfbus.code-workspace" "$ws/.vscode"
+            printf '  First start: confirm "Trust" for the folders of the workspace, the extensions start only then;\n'
+            printf '              the code completion takes the compile_commands.json of the build check\n'
+            printf '  Build:      "CMake: Select Configure Preset" once in each project, then "CMake: Build"\n'
+            if [[ ${SB_OPT[no_rp]} == 1 ]]; then
+                printf '  RP2350 flash and debug: not set up (--no-rp)\n'
+            else
+                flash=""
+                if [[ ${SB_STATE_VALUES[picotool.usb]:-} != no ]]; then
+                    flash='"RP2350: flash over USB (BOOTSEL, picotool load -x)"'
+                fi
+                if [[ ${SB_OPT[no_debug]} == 0 ]]; then
+                    flash+="${flash:+ and }"'"RP2350: flash over the probe (OpenOCD program)"'
+                fi
+                if [[ -n $flash ]]; then
+                    printf '  Flash:      tasks %s, for the launch target of CMake Tools\n' "$flash"
+                else
+                    printf '  Flash:      no task (picotool without USB, no OpenOCD with --no-debug)\n'
+                fi
+                # Without OpenOCD the line above says it all, there is no probe to name
+                if [[ -n $flash && ${SB_STATE_VALUES[picotool.usb]:-} == no ]]; then
+                    printf '              no BOOTSEL task: picotool has no USB, flash over the probe\n'
+                fi
+                if [[ ${SB_OPT[no_debug]} == 1 ]]; then
+                    printf '  Debug:      not set up (--no-debug)\n'
+                else
+                    printf '  Debug:      %s: manual, needs the board\n' \
+                        '"RP2350: debug over the probe (Cortex-Debug, OpenOCD)"'
+                fi
+            fi
+            ;;
+        clion)
+            printf '  CLion:      %s (%s)\n' "${SB_STATE_VALUES[ide.version]:-?}" "${SB_STATE_VALUES[tool.clion]:-?}"
+            printf '  License:    your own JetBrains license (or the trial), CLion asks at the first start\n'
+            printf '  First start: confirm "Trust Project" when CLion opens a project\n'
+            printf '  Space:      about 5.8 GB in tools/\n'
+            printf '  Start:      %s (loads selfbus-env.sh, so CLion finds CMake, Ninja and the toolchains)\n' \
+                "$ws/clion.sh"
+            printf '  Projects:   open a folder with CMakePresets.json, e.g. %s, and enable its presets\n' \
+                "$SB_APPS_DIR/actuators/outputs/out8-bcu1"
+            printf '              (Settings, Build, Execution, Deployment, CMake); nothing is written to .idea/\n'
+            printf '  Flash, debug: picotool and OpenOCD from selfbus-env.sh; debugging on the board: manual\n'
+            ;;
+    esac
+    printf '  LPC11xx debugging: not yet (no OpenOCD configuration for the probe and the LPC11xx)\n'
+}
+
 write_env() {
     local cmake=$1 arm=$2 ninja=$3 dir picotool=${SB_STATE_VALUES[tool.picotool_dir]:-}
     local -a path=("$ninja")
@@ -1483,7 +1984,7 @@ write_report() {
         printf 'apps:    %s %s %s\n' "${SB_OPT[apps_url]}" "${SB_OPT[apps_branch]}" "${SB_STATE_VALUES[hash.apps]:-}"
         printf 'SOURCE_DATE_EPOCH: %s\n\n' "$SB_SOURCE_DATE_EPOCH"
         printf 'Steps:\n'
-        for step in "${SB_STEPS[@]}" 7a 7b 7c 7d 7e 7f 7g 7h; do
+        for step in "${SB_STEPS[@]}" 7a 7b 7c 7d 7e 7f 7g 7h 7i; do
             printf '  %-3s %s\n' "$step" "${SB_RESULT[$step]:-PASS (earlier run)}"
         done
         printf '\nTools:\n'
@@ -1513,6 +2014,7 @@ write_report() {
                 printf '  OPEN:     USB ID of the SBDAP not known yet, %s has no line for it\n' "$SB_UDEV_RULES_NAME"
             fi
         fi
+        report_ide
         printf '\nbuild-lpc-summary.txt:\n'
         if [[ -f $summary ]]; then
             cat -- "$summary"
@@ -1541,6 +2043,10 @@ write_report() {
 
 # The last lines of a run, in setup-report.txt and on the console. The script does not change ~/.bashrc.
 final_hints() {
+    case ${SB_OPT[ide]:-none} in
+        vscode) printf 'Start VS Code: "%s"\n' "$SB_ROOT/workspace/code.sh" ;;
+        clion) printf 'Start CLion: "%s"\n' "$SB_ROOT/workspace/clion.sh" ;;
+    esac
     printf 'Use: source "%s"\n' "$SB_ENV_FILE"
     printf 'For every new shell add this line to ~/.bashrc: source "%s"\n' "$SB_ENV_FILE"
     if [[ -n $SB_GROUPS_ADDED ]]; then
@@ -1570,6 +2076,9 @@ step_7() {
             if [[ $SB_PROBE_CHECK == 1 ]]; then
                 say "plan: (h) probe check, openocd -c init -c targets -c shutdown"
             fi
+        fi
+        if [[ ${SB_OPT[ide]:-none} != none ]]; then
+            say "plan: (i) ${SB_OPT[ide]} --version, the pinned extensions of VS Code and the files in workspace/"
         fi
         say "plan: write $SB_ENV_FILE and $SB_REPORT"
         return
@@ -1644,6 +2153,14 @@ step_7() {
             SB_RESULT[7h]=FAIL
             ok=0
         fi
+    fi
+    if [[ ${SB_OPT[ide]:-none} == none ]]; then
+        SB_RESULT[7i]="SKIP (--ide none)"
+    elif check_ide "${SB_OPT[ide]}"; then
+        SB_RESULT[7i]=PASS
+    else
+        SB_RESULT[7i]=FAIL
+        ok=0
     fi
     write_env "$cmake" "$arm" "$ninja"
     if [[ $ok == 1 ]]; then

@@ -25,12 +25,15 @@ export SB_SETUP_FAKE_APT_CMAKE_VERSION=3.25.1
 export SB_SETUP_FAKE_INSTALLED_PKGS="git curl ca-certificates xz-utils unzip tar coreutils build-essential"
 USB_PKGS="libusb-1.0-0-dev pkg-config"
 # No test may reach the network: a CMake or Ninja download goes to a file:// address that does not exist, the Pico SDK,
-# picotool and OpenOCD come from the fixtures (make_fixtures)
+# picotool, OpenOCD, VS Code and its extensions come from the fixtures (make_fixtures)
 export SB_SETUP_FAKE_CMAKE_BASE_URL="file:///nonexistent-sb-setup-test"
 export SB_SETUP_FAKE_NINJA_BASE_URL="file:///nonexistent-sb-setup-test"
 export SB_SETUP_FAKE_PICO_SDK_GIT_URL="/nonexistent-sb-setup-test"
 export SB_SETUP_FAKE_PICOTOOL_GIT_URL="/nonexistent-sb-setup-test"
 export SB_SETUP_FAKE_OPENOCD_BASE_URL="file:///nonexistent-sb-setup-test"
+export SB_SETUP_FAKE_VSCODE_BASE_URL="file:///nonexistent-sb-setup-test"
+export SB_SETUP_FAKE_VSCODE_EXT_BASE_URL="file:///nonexistent-sb-setup-test"
+export SB_SETUP_FAKE_CLION_BASE_URL="file:///nonexistent-sb-setup-test"
 GIT=(git -c user.name=test -c user.email=test@example.invalid -c init.defaultBranch=main -c core.autocrlf=false)
 
 # Stubs in PATH: ninja, and cmake for the picotool build. The stub cmake writes its arguments and the ninja it finds in
@@ -71,6 +74,23 @@ esac
 EOF
 printf '#!/bin/sh\necho 1.12.1\n' > "$STUBS/ninja"
 chmod +x "$STUBS/cmake" "$STUBS/ninja"
+# Step 7 checks the workspace JSON with python3 -c <program> <file> ...; without python3 (Git Bash on Windows) a stub
+# checks the files with Node.js instead
+if ! command -v python3 > /dev/null 2>&1 && command -v node > /dev/null 2>&1; then
+    cat > "$STUBS/python3" <<'EOF'
+#!/bin/sh
+shift 2
+exec node -e 'for (const f of process.argv.slice(1)) {
+    try {
+        JSON.parse(require("fs").readFileSync(f, "utf8"));
+    } catch (e) {
+        console.error(f + ": " + e.message);
+        process.exit(1);
+    }
+}' "$@"
+EOF
+    chmod +x "$STUBS/python3"
+fi
 export PATH="$STUBS:$PATH"
 
 pass() {
@@ -121,6 +141,21 @@ expect() {
     fi
 }
 
+# True if all files are valid JSON without comments (Node.js or Python 3, whichever is there)
+json_valid() {
+    if command -v node > /dev/null 2>&1; then
+        # shellcheck disable=SC2016
+        node -e 'for (const f of process.argv.slice(1)) JSON.parse(require("fs").readFileSync(f, "utf8"))' "$@"
+    elif command -v python3 > /dev/null 2>&1; then
+        python3 -c 'import json, sys
+for f in sys.argv[1:]:
+    json.load(open(f, encoding="utf-8"))' "$@"
+    else
+        printf 'no JSON parser (node or python3)\n' >&2
+        return 1
+    fi
+}
+
 os_release() {
     local file="$WORK/os-release $1"
     case $1 in
@@ -153,9 +188,82 @@ make_tagged_repo() {
     "${GIT[@]}" -C "$1" rev-parse HEAD
 }
 
+# <sha256sum output>: only the hash
+hash_of() {
+    local line
+    line=$(sha256sum -- "$1")
+    printf '%s\n' "${line%% *}"
+}
+
+# VS Code 1.99.0 (commit c...c) in <dir>: its stub bin/code works only in portable mode (data/ next to bin/), keeps the
+# installed extensions in data/extensions.txt and writes the arguments of a start and SB_TEST_ENV to data/start.log
+# (the starter test sets SB_TEST_ENV in selfbus-env.sh). Two extensions in
+# <dir>/vsix, a VSIX stub contains "<id>@<version>": test.dep and test.main, which needs test.dep. Prints the pins.
+make_vscode_fixture() {
+    local dir=$1 top="$1/VSCode-linux-x64" commit
+    commit=$(printf 'c%.0s' {1..40})
+    mkdir -p -- "$top/bin" "$dir/vsix"
+    cat > "$top/bin/code" <<EOF
+#!/bin/sh
+root=\$(cd "\$(dirname "\$0")/.." && pwd)
+case \$1 in
+    --version) printf '1.99.0\n$commit\nx64\n' ;;
+    --list-extensions) cat "\$root/data/extensions.txt" 2>/dev/null ;;
+    --install-extension)
+        if [ ! -d "\$root/data" ]; then echo "no portable mode: \$root/data missing" >&2; exit 1; fi
+        if [ "\$(cat "\$2")" = test.main@2.0.0 ] && ! grep -qx test.dep@1.0.0 "\$root/data/extensions.txt"; then
+            echo "test.dep missing, would go to the Marketplace" >&2; exit 1
+        fi
+        cat "\$2" >> "\$root/data/extensions.txt" ;;
+    *)
+        for arg in "\$@"; do printf '%s\n' "\$arg"; done > "\$root/data/start.log"
+        echo "env \${SB_TEST_ENV-unset}" >> "\$root/data/start.log" ;;
+esac
+EOF
+    chmod +x "$top/bin/code"
+    tar -czf "$dir/code-stable-x64-1.tar.gz" -C "$dir" VSCode-linux-x64
+    printf 'test.dep@1.0.0\n' > "$dir/vsix/test.dep-1.0.0.vsix"
+    printf 'test.main@2.0.0\n' > "$dir/vsix/test.main-2.0.0.vsix"
+    printf 'VSCODE_VERSION=1.99.0\nVSCODE_COMMIT=%s\n' "$commit"
+    printf 'VSCODE_BASE_URL=https://example.invalid/stable/%s\n' "$commit"
+    printf 'VSCODE_LINUX_X86_64_FILE=code-stable-x64-1.tar.gz\n'
+    printf 'VSCODE_LINUX_X86_64_SHA256=%s\n' "$(hash_of "$dir/code-stable-x64-1.tar.gz")"
+    printf 'VSCODE_EXTENSIONS=DEP MAIN\n'
+    printf 'VSCODE_EXT_DEP_ID=test.dep\nVSCODE_EXT_DEP_VERSION=1.0.0\n'
+    printf 'VSCODE_EXT_DEP_BASE_URL=https://example.invalid/dep/1.0.0\n'
+    printf 'VSCODE_EXT_DEP_LINUX_X86_64_FILE=test.dep-1.0.0.vsix\n'
+    printf 'VSCODE_EXT_DEP_LINUX_X86_64_SHA256=%s\n' "$(hash_of "$dir/vsix/test.dep-1.0.0.vsix")"
+    printf 'VSCODE_EXT_MAIN_ID=test.main\nVSCODE_EXT_MAIN_VERSION=2.0.0\n'
+    printf 'VSCODE_EXT_MAIN_BASE_URL=https://example.invalid/main/2.0.0\n'
+    printf 'VSCODE_EXT_MAIN_LINUX_X86_64_FILE=test.main-2.0.0.vsix\n'
+    printf 'VSCODE_EXT_MAIN_LINUX_X86_64_SHA256=%s\n' "$(hash_of "$dir/vsix/test.main-2.0.0.vsix")"
+}
+
+# CLion 9.9.9 in <dir>: its stub bin/clion.sh writes the arguments of a start and SB_TEST_ENV to start.log next to
+# bin/. Prints the pins.
+make_clion_fixture() {
+    local dir=$1 top="$1/clion-9.9.9"
+    mkdir -p -- "$top/bin"
+    cat > "$top/bin/clion.sh" <<'EOF'
+#!/bin/sh
+log="$(dirname "$0")/../start.log"
+case $1 in
+    --version) printf 'CLion 9.9.9\nBuild #CL-999.1\n' ;;
+    *)
+        for arg in "$@"; do printf '%s\n' "$arg"; done > "$log"
+        echo "env ${SB_TEST_ENV-unset}" >> "$log" ;;
+esac
+EOF
+    chmod +x "$top/bin/clion.sh"
+    tar -czf "$dir/CLion-9.9.9.tar.gz" -C "$dir" clion-9.9.9
+    printf 'CLION_VERSION=9.9.9\nCLION_BASE_URL=https://example.invalid/cpp\n'
+    printf 'CLION_LINUX_X86_64_FILE=CLion-9.9.9.tar.gz\n'
+    printf 'CLION_LINUX_X86_64_SHA256=%s\n' "$(hash_of "$dir/CLion-9.9.9.tar.gz")"
+}
+
 # Fixtures: a library with script/tool-pins.txt on branch work, apps with a submodule software-arm-lib, Pico SDK and
-# picotool repositories with the tag 2.2.0 and an OpenOCD archive whose openocd stub writes its arguments to
-# openocd-marker in the current folder
+# picotool repositories with the tag 2.2.0, an OpenOCD archive whose openocd stub writes its arguments to
+# openocd-marker in the current folder, VS Code with two extensions (make_vscode_fixture) and CLion
 make_fixtures() {
     local base="$WORK/fixture repos" lib_hash sdk_hash picotool_hash openocd_sha top
     FIX_LIB="$base/lib"
@@ -163,10 +271,16 @@ make_fixtures() {
     FIX_CMAKE="$base/cmake files"
     FIX_CMAKE_URL=$(file_url "$FIX_CMAKE")
     FIX_OPENOCD="$base/openocd files"
+    FIX_VSCODE="$base/vscode files"
+    FIX_CLION="$base/clion files"
     export SB_SETUP_FAKE_PICO_SDK_GIT_URL="$base/pico-sdk"
     export SB_SETUP_FAKE_PICOTOOL_GIT_URL="$base/picotool"
     SB_SETUP_FAKE_OPENOCD_BASE_URL=$(file_url "$FIX_OPENOCD")
     export SB_SETUP_FAKE_OPENOCD_BASE_URL
+    SB_SETUP_FAKE_VSCODE_BASE_URL=$(file_url "$FIX_VSCODE")
+    SB_SETUP_FAKE_VSCODE_EXT_BASE_URL=$(file_url "$FIX_VSCODE/vsix")
+    SB_SETUP_FAKE_CLION_BASE_URL=$(file_url "$FIX_CLION")
+    export SB_SETUP_FAKE_VSCODE_BASE_URL SB_SETUP_FAKE_VSCODE_EXT_BASE_URL SB_SETUP_FAKE_CLION_BASE_URL
     if [[ -d $base ]]; then
         return
     fi
@@ -205,6 +319,9 @@ make_fixtures() {
         printf 'OPENOCD_VERSION=0.12.0-7\nOPENOCD_BASE_URL=https://example.invalid/v0.12.0-7\n'
         printf 'OPENOCD_LINUX_X86_64_FILE=xpack-openocd-0.12.0-7-linux-x64.tar.gz\n'
         printf 'OPENOCD_LINUX_X86_64_SHA256=%s\n' "${openocd_sha%% *}"
+        make_vscode_fixture "$FIX_VSCODE"
+        mkdir -p -- "$FIX_CLION"
+        make_clion_fixture "$FIX_CLION"
     } > "$FIX_LIB/script/tool-pins.txt"
     "${GIT[@]}" -C "$FIX_LIB" init -q
     "${GIT[@]}" -C "$FIX_LIB" add -A
@@ -283,6 +400,40 @@ start "interactive enter takes forks"
 run_input '\n' --dry-run
 expect 0 "profile forks"
 
+# IDE choice
+start "yes takes vscode as ide"
+run --yes --dry-run
+if [[ $RC == 0 ]] && grep -qF "IDE (none vscode clion) -> vscode (--yes)" "$DIR/setup.log"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "interactive ide choice"
+run_input '\nclion\n' --dry-run
+if [[ $RC == 0 ]] && grep -qF "IDE (none vscode clion) [vscode]:" "$OUT" &&
+   grep -qF "IDE (none vscode clion) -> clion" "$DIR/setup.log"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "ide none in a dry run"
+run --yes --dry-run --ide none
+expect 0 "[5] IDE: none (--ide none)"
+
+start "ide mcuxpresso stops"
+run --yes --dry-run --ide mcuxpresso
+expect 2 "MCUXpresso is not part of this version, see the section IDE"
+
+start "interactive mcuxpresso stops"
+run_input '\nmcuxpresso\n' --dry-run
+expect 2 "MCUXpresso is not part of this version"
+
+start "unknown ide"
+run --yes --dry-run --ide eclipse
+expect 2 "unknown IDE 'eclipse', choose one of: none vscode clion"
+
 start "stop-after needs a step"
 run --yes --dry-run --stop-after 9
 expect 2 "--stop-after needs a step"
@@ -321,31 +472,60 @@ SB_SETUP_ARCH=aarch64 run --yes --dry-run
 expect 2 "architecture aarch64 is not supported: script/build-lpc.cmake has no pinned"
 
 start "too little space"
-SB_SETUP_FAKE_FREE_KB=1000 run --yes --dry-run
+SB_SETUP_FAKE_FREE_KB=1000 run --yes --stop-after 0
 expect 2 "GB are needed"
 
-start "space limit to stop is 4 GB"
-SB_SETUP_FAKE_FREE_KB=$((4 * 1024 * 1024 - 1)) run --yes --dry-run
-if [[ $RC == 2 ]] && grep -qF "only 3 GB free in $DIR, 4 GB are needed" "$OUT"; then
-    OUT="$DIR.4gb.out"
-    SB_SETUP_FAKE_FREE_KB=$((4 * 1024 * 1024)) run --yes --dry-run
-    expect 0 "WARNING: less than 10 GB free"
+# A dry run writes only setup.log: too little space is a warning there
+start "too little space in a dry run"
+SB_SETUP_FAKE_FREE_KB=1000 run --yes --dry-run --ide none
+if [[ $RC == 0 && "$(files_in_dir)" == "setup.log " ]] &&
+   grep -qF "WARNING: only 0 GB free in $DIR, 4 GB are needed (about 2.5 GB); the setup would stop here" "$OUT" &&
+   grep -qF "dry run finished" "$OUT"; then
+    pass
 else
-    fail "rc $RC below 4 GB"
+    fail "rc $RC"
 fi
 
-start "space limit to warn is 10 GB"
-SB_SETUP_FAKE_FREE_KB=$((10 * 1024 * 1024 - 1)) run --yes --dry-run
-if [[ $RC == 0 ]] && grep -qF "WARNING: less than 10 GB free" "$OUT"; then
-    OUT="$DIR.10gb.out"
-    SB_SETUP_FAKE_FREE_KB=$((10 * 1024 * 1024)) run --yes --dry-run
-    if [[ $RC == 0 ]] && grep -qF "free space: 10 GB" "$OUT" && ! grep -qF "less than 10 GB" "$OUT"; then
+# Minimum and warning by IDE (GB): none 4 and 10, vscode 6 and 12, clion 12 and 18; --yes without --ide is vscode
+while read -r ide min warning; do
+    start "space limits with ide $ide are $min and $warning GB"
+    args=(--yes --stop-after 0)
+    if [[ $ide != default ]]; then
+        args+=(--ide "$ide")
+    fi
+    SB_SETUP_FAKE_FREE_KB=$((min * 1024 * 1024 - 1)) run "${args[@]}"
+    rc_min=$RC
+    below_min=$(grep -cF "only $((min - 1)) GB free in $DIR, $min GB are needed" "$OUT") || true
+    rm -f -- "$DIR/setup-state.txt"
+    SB_SETUP_FAKE_FREE_KB=$((min * 1024 * 1024)) run "${args[@]}"
+    rc_warn=$RC
+    warned=$(grep -cF "WARNING: less than $warning GB free: enough for this setup" "$OUT") || true
+    rm -f -- "$DIR/setup-state.txt"
+    SB_SETUP_FAKE_FREE_KB=$((warning * 1024 * 1024)) run "${args[@]}"
+    if [[ $rc_min == 2 && $below_min == 1 && $rc_warn == 0 && $warned == 1 && $RC == 0 ]] &&
+       grep -qF "free space: $warning GB" "$OUT" && ! grep -qF "less than" "$OUT"; then
         pass
     else
-        fail "rc $RC or warning at 10 GB"
+        fail "rc $rc_min below $min GB, $rc_warn at $min GB, $RC at $warning GB"
     fi
+done <<'EOF'
+none 4 10
+vscode 6 12
+default 6 12
+clion 12 18
+EOF
+
+# Step 0 counts the default vscode; CLion chosen in step 5 is checked again before its download
+start "clion chosen in step 5 checks the space again"
+eigen_args
+SB_SETUP_FAKE_FREE_KB=$((8 * 1024 * 1024)) SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
+    run_input 'clion\n' --stop-after 5 "${EIGEN[@]}"
+if [[ $RC == 2 && ! -e $DIR/tools/clion-9.9.9 && ! -e $DIR/downloads/CLion-9.9.9.tar.gz ]] &&
+   grep -qF "[0] free space: 8 GB" "$OUT" && grep -qF "[5] ERROR: only 8 GB free in $DIR, 12 GB are needed" "$OUT"
+then
+    pass
 else
-    fail "rc $RC or no warning below 10 GB"
+    fail "rc $RC"
 fi
 
 start "no network with forks"
@@ -513,6 +693,17 @@ run --yes --stop-after 4 --profile eigen --lib-url "$FIX_LIB" --lib-branch other
     --apps-branch work
 expect 2 "the earlier run used 'work'. Use --restart"
 
+# The earlier run stopped before step 5, so it has no IDE yet
+start "resume takes an ide given now"
+DIR="$CLONED"
+OUT="$DIR.ide.out"
+run --yes --stop-after 4 --ide clion
+if [[ $RC == 0 ]] && grep -qx 'option.ide=' "$DIR/setup-state.txt" && grep -qF "[4] done in an earlier run" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
 start "restart keeps repos"
 DIR="$CLONED"
 OUT="$DIR.restart.out"
@@ -607,6 +798,53 @@ run --yes --stop-after 3 "${EIGEN[@]}"
 printf 'CMAKE_VERSION=1\n' >> "$DIR/repos/software-arm-incubation/software-arm-lib/script/tool-pins.txt"
 SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 run --yes --stop-after 4
 expect 2 "duplicate key CMAKE_VERSION"
+
+# The IDE pins of this repository: checks of the script, all extensions, dependencies before the extensions that need
+# them (Cortex-Debug needs the four mcu-debug extensions, memory-view and rtos-views need debug-tracker-vscode)
+CASE="repository pins of vs code, its extensions and clion"
+RC=0
+OUT=""
+ide_pins=$(
+    # shellcheck source=../selfbus-setup.sh
+    source "$SETUP"
+    SB_LOG=/dev/null
+    read_pins "$(dirname -- "$SETUP")/../tool-pins.txt"
+    check_vscode_pins tool-pins.txt
+    check_download_pins tool-pins.txt CLION ide
+    for name in "${SB_VSCODE_EXTENSIONS[@]}"; do
+        printf '%s ' "${SB_PIN[VSCODE_EXT_${name}_ID]}"
+    done
+) || RC=$?
+expected="mcu-debug.debug-tracker-vscode mcu-debug.memory-view mcu-debug.rtos-views mcu-debug.peripheral-viewer"
+expected+=" marus25.cortex-debug ms-vscode.cmake-tools ms-vscode.cpptools "
+if [[ $RC == 0 && $ide_pins == "$expected" ]]; then pass; else fail "rc $RC: $ide_pins"; fi
+
+# Each case: a pin changed with sed, the error expected from the checks
+while IFS='|' read -r what change error; do
+    CASE="ide pins: $what"
+    RC=0
+    OUT="$WORK/ide-pins.out"
+    sed "$change" "$(dirname -- "$SETUP")/../tool-pins.txt" > "$WORK/ide pins.txt"
+    (
+        # shellcheck source=../selfbus-setup.sh
+        source "$SETUP"
+        SB_LOG=/dev/null
+        read_pins "$WORK/ide pins.txt"
+        check_vscode_pins "$WORK/ide pins.txt"
+        check_download_pins "$WORK/ide pins.txt" CLION ide
+    ) > "$OUT" 2>&1 || RC=$?
+    expect 2 "$error"
+done <<'EOF'
+vs code url without commit|/^VSCODE_BASE_URL=/s#/661626d0e72f97806550790a98fb87116c9db825##|neither VSCODE_BASE_URL
+vs code commit not a hash|s#^VSCODE_COMMIT=.*#VSCODE_COMMIT=1.148.0#|VSCODE_COMMIT is not a commit hash
+vs code hash not hex|s#^VSCODE_LINUX_X86_64_SHA256=.*#VSCODE_LINUX_X86_64_SHA256=abc#|is not a SHA-256
+clion url not https|s#^CLION_BASE_URL=https:#CLION_BASE_URL=http:#|CLION_BASE_URL must start with https://
+clion file without version|/^CLION_LINUX_X86_64_FILE=/s#-2026.3.0.2##|nor CLION_LINUX_X86_64_FILE
+extension name|s#^VSCODE_EXTENSIONS=#VSCODE_EXTENSIONS=cmake-tools #|'cmake-tools' is not a name of A-Z
+extension without a pin|s#^VSCODE_EXTENSIONS=#VSCODE_EXTENSIONS=OTHER #|missing value for VSCODE_EXT_OTHER_VERSION
+extension id|s#^VSCODE_EXT_CPPTOOLS_ID=.*#VSCODE_EXT_CPPTOOLS_ID=cpptools#|VSCODE_EXT_CPPTOOLS_ID is not an extension ID
+extension url without version|/^VSCODE_EXT_CORTEX_DEBUG_BASE_URL=/s#1.12.1/##|does not contain the version 1.12.1
+EOF
 
 start "no download and old cmake"
 eigen_args
@@ -910,22 +1148,40 @@ EOF
     fi
 done
 
-# With INT ignored in the script only the command sees it, and ninja ends with 130; no signal reaches the reader
-start "command that ends with 130"
-RC=0
-(
-    # shellcheck source=../selfbus-setup.sh
-    source "$SETUP"
-    SB_LOG="$DIR/setup.log"
-    SB_STEP=4
-    run_logged sh -c 'echo "ninja: build stopped: interrupted by user."; exit 130' || die 2 "build failed"
-) > "$OUT" 2>&1 < /dev/null || RC=$?
-if [[ $RC == 130 ]] && grep -qF "[4] interrupted in step 4 (INT)" "$DIR/setup.log" &&
-   grep -qF "build stopped: interrupted by user" "$DIR/setup.log" && ! grep -qF "ERROR" "$DIR/setup.log"; then
-    pass
-else
-    fail "rc $RC"
-fi
+# With INT ignored in the script only the command sees it, and ninja ends with 130 (with TERM 143); no signal reaches
+# the reader. Any other exit code is an error of the command and ends in die.
+for code in 130 143 2; do
+    start "command that ends with $code"
+    RC=0
+    (
+        # shellcheck source=../selfbus-setup.sh
+        source "$SETUP"
+        SB_LOG="$DIR/setup.log"
+        SB_STEP=4
+        run_logged sh -c 'echo "ninja: build stopped: interrupted by user."; exit "$1"' _ "$code" ||
+            die 2 "build failed"
+    ) > "$OUT" 2>&1 < /dev/null || RC=$?
+    case $code in
+        130) signal=INT ;;
+        143) signal=TERM ;;
+        *) signal="" ;;
+    esac
+    if ! grep -qF "build stopped: interrupted by user" "$DIR/setup.log"; then
+        fail "rc $RC, no output of the command in setup.log"
+    elif [[ -n $signal ]]; then
+        if [[ $RC == "$code" ]] && grep -qF "[4] interrupted in step 4 ($signal)" "$DIR/setup.log" &&
+           ! grep -qF "ERROR" "$DIR/setup.log"; then
+            pass
+        else
+            fail "rc $RC"
+        fi
+    elif [[ $RC == 2 ]] && grep -qF "[4] ERROR: build failed" "$DIR/setup.log" &&
+         ! grep -qF "interrupted in step" "$DIR/setup.log"; then
+        pass
+    else
+        fail "rc $RC"
+    fi
+done
 
 # 7b counts the images: the workflow of the stub cmake ends with 0 and leaves <release> and 8 Debug images
 for release in 3 16; do
@@ -961,6 +1217,337 @@ EOF
         expect 0 "(b) PASS"
     fi
 done
+
+# IDE: VS Code and its extensions from the fixtures
+start "profile without ide pins names ide none"
+run --yes --dry-run --profile forks
+if [[ $RC == 0 ]] && grep -qF "may not have the IDE pins in script/tool-pins.txt yet; step 5 then stops" "$OUT"; then
+    OUT="$DIR.none.out"
+    run --yes --dry-run --profile forks --ide none
+    if [[ $RC == 0 ]] && ! grep -qF "may not have the IDE pins" "$OUT"; then pass; else fail "warning with ide none"; fi
+else
+    fail "rc $RC"
+fi
+
+start "ide none sets up no ide"
+eigen_args
+run --yes --stop-after 5 --ide none "${EIGEN[@]}"
+if [[ $RC == 0 && ! -e $DIR/downloads && ! -e $DIR/workspace ]] && ! compgen -G "$DIR/tools/vscode-*" > /dev/null &&
+   grep -qF "[5] IDE: none (--ide none); use selfbus-env.sh with CMake" "$OUT" && grep -qx 'option.ide=none' \
+       "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "vscode in a dry run"
+eigen_args
+run --yes --stop-after 4 "${EIGEN[@]}"
+OUT="$DIR.dry.out"
+run --yes --dry-run --ide vscode
+if [[ $RC == 0 && ! -e $DIR/tools/vscode-1.99.0 && ! -e $DIR/downloads ]] &&
+   grep -qF "[5] plan: download $SB_SETUP_FAKE_VSCODE_BASE_URL/code-stable-x64-1.tar.gz (SHA-256 " "$OUT" &&
+   grep -qF "and extract it to $DIR/tools/vscode-1.99.0, portable mode (data/ in that folder)" "$OUT" &&
+   grep -qF "[5] plan: code --install-extension test.dep-1.0.0.vsix (test.dep 1.0.0, SHA-256 checked)" "$OUT" &&
+   grep -A 1 -F "test.dep-1.0.0.vsix" "$OUT" | grep -qF "test.main-2.0.0.vsix"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "vscode with stubs"
+eigen_args
+run --yes --stop-after 5 --ide vscode "${EIGEN[@]}"
+code="$DIR/tools/vscode-1.99.0"
+if [[ $RC == 0 && -x $code/bin/code && ! -e $DIR/tools/.extract ]] &&
+   [[ "$(cat "$code/data/extensions.txt")" == $'test.dep@1.0.0\ntest.main@2.0.0' ]] &&
+   grep -qF '"update.mode": "none"' "$code/data/user-data/User/settings.json" &&
+   grep -qF '"extensions.autoUpdate": false' "$code/data/user-data/User/settings.json" &&
+   grep -qF '"telemetry.telemetryLevel": "off"' "$code/data/user-data/User/settings.json" &&
+   grep -qF '"cmake.enableAutomaticKitScan": false' "$code/data/user-data/User/settings.json" &&
+   json_valid "$code/data/user-data/User/settings.json" &&
+   grep -qxF "tool.vscode=$code" "$DIR/setup-state.txt" && grep -qx 'option.ide=vscode' "$DIR/setup-state.txt" &&
+   [[ ! -e $DIR/downloads/code-stable-x64-1.tar.gz && -f $DIR/downloads/test.main-2.0.0.vsix ]] &&
+   grep -qF "[5] extension test.main 2.0.0 installed" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+VSCODEDIR="$DIR"
+
+start "vscode again keeps its extensions"
+DIR="$VSCODEDIR"
+OUT="$DIR.again.out"
+run --yes --restart --stop-after 5 --ide vscode "${EIGEN[@]}"
+if [[ $RC == 0 && "$(wc -l < "$DIR/tools/vscode-1.99.0/data/extensions.txt")" == 2 ]] &&
+   grep -qF "[5] VS Code 1.99.0 already in" "$OUT" &&
+   grep -qF "[5] extension test.dep 1.0.0 already installed" "$OUT" &&
+   grep -qF "[5] extension test.main 2.0.0 already installed" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "vscode wrong hash stops before extracting"
+eigen_args
+run --yes --stop-after 4 "${EIGEN[@]}"
+sed -i "s/^VSCODE_LINUX_X86_64_SHA256=.*/VSCODE_LINUX_X86_64_SHA256=$zeros/" \
+    "$DIR/repos/software-arm-incubation/software-arm-lib/script/tool-pins.txt"
+run --yes --stop-after 5 --ide vscode
+if [[ $RC == 2 && ! -e $DIR/tools/vscode-1.99.0 && ! -e $DIR/tools/.extract ]] &&
+   [[ ! -e $DIR/downloads/code-stable-x64-1.tar.gz ]] && grep -qF "Nothing extracted" "$OUT" &&
+   ! grep -qx 'done=5' "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "vsix wrong hash stops before the install"
+eigen_args
+run --yes --stop-after 4 "${EIGEN[@]}"
+sed -i "s/^VSCODE_EXT_MAIN_LINUX_X86_64_SHA256=.*/VSCODE_EXT_MAIN_LINUX_X86_64_SHA256=$zeros/" \
+    "$DIR/repos/software-arm-incubation/software-arm-lib/script/tool-pins.txt"
+run --yes --stop-after 5 --ide vscode
+if [[ $RC == 2 && "$(cat "$DIR/tools/vscode-1.99.0/data/extensions.txt")" == "test.dep@1.0.0" ]] &&
+   [[ ! -e $DIR/downloads/test.main-2.0.0.vsix ]] && grep -qF "SHA-256 of test.main-2.0.0.vsix is" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# IDE: CLion from the fixture
+start "clion in a dry run"
+eigen_args
+run --yes --stop-after 4 "${EIGEN[@]}"
+OUT="$DIR.dry.out"
+run --yes --dry-run --ide clion
+if [[ $RC == 0 && ! -e $DIR/tools/clion-9.9.9 && ! -e $DIR/downloads ]] &&
+   grep -qF "[5] plan: download $SB_SETUP_FAKE_CLION_BASE_URL/CLion-9.9.9.tar.gz (SHA-256 " "$OUT" &&
+   grep -qF "and extract it to $DIR/tools/clion-9.9.9" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "clion with stubs"
+eigen_args
+run --yes --stop-after 5 --ide clion "${EIGEN[@]}"
+if [[ $RC == 0 && -x $DIR/tools/clion-9.9.9/bin/clion.sh && ! -e $DIR/tools/vscode-1.99.0 ]] &&
+   [[ -z "$(find "$DIR/repos" -name .idea)" ]] &&
+   grep -qxF "tool.clion=$DIR/tools/clion-9.9.9" "$DIR/setup-state.txt" &&
+   [[ ! -e $DIR/downloads/CLion-9.9.9.tar.gz ]] &&
+   grep -qF "[5] CLion 9.9.9 extracted to $DIR/tools/clion-9.9.9" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "clion wrong hash stops before extracting"
+eigen_args
+run --yes --stop-after 4 "${EIGEN[@]}"
+sed -i "s/^CLION_LINUX_X86_64_SHA256=.*/CLION_LINUX_X86_64_SHA256=$zeros/" \
+    "$DIR/repos/software-arm-incubation/software-arm-lib/script/tool-pins.txt"
+run --yes --stop-after 5 --ide clion
+if [[ $RC == 2 && ! -e $DIR/tools/clion-9.9.9 && ! -e $DIR/downloads/CLion-9.9.9.tar.gz ]] &&
+   grep -qF "Nothing extracted" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Workspace in workspace/ of the setup folder
+CASE="json strings"
+# shellcheck disable=SC2016
+if [[ "$(bash -c 'source "$1"; json_string "a \"b\" c\\d"' _ "$SETUP")" == '"a \"b\" c\\d"' ]] &&
+   printf '{"a": [1, 2]}\n' > "$WORK/valid.json" && printf '{"a": 1, // comment\n}\n' > "$WORK/comment.json" &&
+   json_valid "$WORK/valid.json" && ! json_valid "$WORK/comment.json" 2> /dev/null; then
+    pass
+else
+    fail "json_string or json_valid wrong"
+fi
+
+start "vscode workspace"
+eigen_args
+SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
+    run --yes --stop-after 5 --ide vscode "${EIGEN[@]}"
+ws="$DIR/workspace"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+openocd="$DIR/tools/openocd-0.12.0-7"
+elf='${command:cmake.launchTargetPath}'
+if [[ $RC == 0 && -x $ws/code.sh ]] &&
+   json_valid "$ws/selfbus.code-workspace" "$ws/.vscode/tasks.json" "$ws/.vscode/launch.json" &&
+   grep -qF "{\"name\": \"software-arm-lib\", \"path\": \"$lib\"}" "$ws/selfbus.code-workspace" &&
+   grep -qF "\"path\": \"$DIR/repos/software-arm-incubation\"}" "$ws/selfbus.code-workspace" &&
+   grep -qF '"cmake.exportCompileCommandsFile": true' "$ws/selfbus.code-workspace" &&
+   grep -qF '"C_Cpp.default.compileCommands": [' "$ws/selfbus.code-workspace" &&
+   grep -qF "\"command\": \"$DIR/tools/picotool-2.2.0/bin/picotool\"" "$ws/.vscode/tasks.json" &&
+   grep -qF "\"args\": [\"load\", \"-x\", \"$elf\"]" "$ws/.vscode/tasks.json" &&
+   grep -qF "\"command\": \"$openocd/bin/openocd\"" "$ws/.vscode/tasks.json" &&
+   grep -qF "\"-f\", \"$lib/openocd/sbdap_pico2.cfg\", \"-c\", \"program {$elf} verify reset exit\"]" \
+       "$ws/.vscode/tasks.json" &&
+   grep -qF '"servertype": "openocd"' "$ws/.vscode/launch.json" &&
+   grep -qF "\"executable\": \"$elf\"" "$ws/.vscode/launch.json" &&
+   grep -qF "\"configFiles\": [\"$lib/openocd/sbdap_pico2.cfg\"]" "$ws/.vscode/launch.json" &&
+   grep -qF "\"gdbPath\": \"$lib/.toolchain/arm-gnu-toolchain-14.2.rel1/bin/arm-none-eabi-gdb\"" \
+       "$ws/.vscode/launch.json" &&
+   [[ -z "$(git -C "$lib" status --porcelain)" && -z "$(git -C "$DIR/repos/software-arm-incubation" status \
+       --porcelain)" ]]; then
+    pass
+else
+    fail "rc $RC"
+fi
+WSDIR="$DIR"
+
+# The starter loads selfbus-env.sh and passes the workspace and its own arguments, paths with spaces stay whole
+start "vscode starter"
+DIR="$WSDIR"
+OUT="$DIR.starter.out"
+RC=0
+"$DIR/workspace/code.sh" > "$OUT" 2>&1 || RC=$?
+if [[ $RC == 1 ]] && grep -qF "$DIR/selfbus-env.sh is missing, run selfbus-setup.sh to the end first" "$OUT"; then
+    printf 'export SB_TEST_ENV="loaded from env"\n' > "$DIR/selfbus-env.sh"
+    RC=0
+    "$DIR/workspace/code.sh" --new-window "a b" > "$OUT" 2>&1 || RC=$?
+    expected=$(printf '%s\n' "$DIR/workspace/selfbus.code-workspace" --new-window "a b" "env loaded from env")
+    if [[ $RC == 0 && "$(cat "$DIR/tools/vscode-1.99.0/data/start.log")" == "$expected" ]]; then
+        pass
+    else
+        fail "rc $RC: $(cat "$DIR/tools/vscode-1.99.0/data/start.log" 2>&1)"
+    fi
+else
+    fail "rc $RC without selfbus-env.sh"
+fi
+
+# The folders of the workspace in their order, one path per line
+workspace_folders() {
+    grep -o '"path": "[^"]*"' "$1" | sed 's/^"path": "//; s/"$//'
+}
+
+# CMake Tools takes only the root of a folder: each project folder has a CMakePresets.json, the roots of the
+# repositories and the setup folder have none and no CMakeLists.txt, presets only where they are ("auto")
+start "workspace folders are the preset projects"
+eigen_args
+run --yes --stop-after 4 "${EIGEN[@]}"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+apps="$DIR/repos/software-arm-incubation"
+for project in rp2350-smoke rp2350-knx-bcu1; do
+    mkdir -p -- "$lib/examples/$project"
+    printf '{}\n' > "$lib/examples/$project/CMakePresets.json"
+done
+run --yes --stop-after 5 --ide vscode
+ws="$DIR/workspace/selfbus.code-workspace"
+expected=$(printf '%s\n' "$apps/actuators/outputs/out8-bcu1" "$lib/examples/rp2350-smoke" \
+    "$lib/examples/rp2350-knx-bcu1" "$lib" "$apps" .)
+missing=""
+while IFS= read -r folder; do
+    case $folder in
+        "$lib" | "$apps" | .) ;;
+        *) [[ -f $folder/CMakePresets.json ]] || missing+=" $folder" ;;
+    esac
+done < <(workspace_folders "$ws")
+if [[ $RC == 0 && -z $missing && "$(workspace_folders "$ws")" == "$expected" ]] && json_valid "$ws" &&
+   [[ ! -e $lib/CMakePresets.json && ! -e $lib/CMakeLists.txt && ! -e $apps/CMakePresets.json ]] &&
+   grep -qF '{"name": "out8-bcu1", "path": ' "$ws" && grep -qF '"cmake.useCMakePresets": "auto"' "$ws" &&
+   grep -qF '"cmake.ignoreCMakeListsMissing": true' "$ws" &&
+   grep -qF '"files.exclude": {"software-arm-lib": true}' "$ws" && ! grep -qF "WARNING" "$OUT"; then
+    pass
+else
+    fail "rc $RC, without presets:$missing, folders: $(workspace_folders "$ws" | tr '\n' ' ')"
+fi
+PRESETDIR="$DIR"
+
+# No preset question on open (CMake Tools cannot preselect one): C/C++ takes the compile_commands.json of step 7, the
+# RP2350 preset of each project; without the RP2350 part the arm preset of out8-bcu1
+start "code completion from the build check"
+DIR="$PRESETDIR"
+ws="$DIR/workspace/selfbus.code-workspace"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+out8="$DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1"
+expected="\"C_Cpp.default.compileCommands\": [\"$out8/cmake-build/rp2350-pico2/compile_commands.json\", "
+expected+="\"$lib/examples/rp2350-smoke/cmake-build/rp2350-pico2/compile_commands.json\", "
+expected+="\"$lib/examples/rp2350-knx-bcu1/cmake-build/rp2350-pico2/compile_commands.json\"],"
+if grep -qF '"cmake.configureOnOpen": false' "$ws" && grep -qF "$expected" "$ws" &&
+   ! grep -qF "configurationProvider" "$ws"; then
+    OUT="$DIR.no-rp.out"
+    run --yes --restart --stop-after 5 --ide vscode --no-rp "${EIGEN[@]}"
+    if [[ $RC == 0 ]] && json_valid "$ws" &&
+       grep -qF "\"C_Cpp.default.compileCommands\": [\"$out8/cmake-build/arm/compile_commands.json\"]," "$ws"; then
+        pass
+    else
+        fail "rc $RC with no-rp: $(grep -F compileCommands "$ws")"
+    fi
+else
+    fail "$(grep -F compileCommands "$ws")"
+fi
+
+start "workspace leaves out projects without presets"
+eigen_args
+run --yes --stop-after 5 --ide vscode "${EIGEN[@]}"
+ws="$DIR/workspace/selfbus.code-workspace"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+if [[ $RC == 0 && "$(workspace_folders "$ws" | wc -l)" == 4 ]] && json_valid "$ws" &&
+   grep -qF "WARNING: $lib/examples/rp2350-smoke has no CMakePresets.json, it is not a folder of the" "$OUT" &&
+   grep -qF "WARNING: $lib/examples/rp2350-knx-bcu1 has no CMakePresets.json" "$OUT"; then
+    OUT="$DIR.no-rp.out"
+    run --yes --restart --stop-after 5 --ide vscode --no-rp "${EIGEN[@]}"
+    if [[ $RC == 0 ]] && ! grep -qF "rp2350" "$ws" && ! grep -qF "WARNING: $lib/examples" "$OUT"; then
+        pass
+    else
+        fail "rc $RC with no-rp"
+    fi
+else
+    fail "rc $RC"
+fi
+
+start "vscode workspace without rp and debug"
+eigen_args
+run --yes --stop-after 5 --ide vscode --no-rp --no-debug "${EIGEN[@]}"
+ws="$DIR/workspace"
+if [[ $RC == 0 ]] && json_valid "$ws/selfbus.code-workspace" "$ws/.vscode/tasks.json" "$ws/.vscode/launch.json" &&
+   grep -qF '"tasks": []' "$ws/.vscode/tasks.json" && grep -qF '"configurations": []' "$ws/.vscode/launch.json"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "vscode workspace without debug"
+eigen_args
+SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
+    run --yes --stop-after 5 --ide vscode --no-debug "${EIGEN[@]}"
+ws="$DIR/workspace"
+if [[ $RC == 0 ]] && json_valid "$ws/.vscode/tasks.json" "$ws/.vscode/launch.json" &&
+   grep -qF '"label": "RP2350: flash over USB (BOOTSEL, picotool load -x)"' "$ws/.vscode/tasks.json" &&
+   ! grep -qF "openocd" "$ws/.vscode/tasks.json" && grep -qF '"configurations": []' "$ws/.vscode/launch.json"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "clion workspace and starter"
+eigen_args
+run --yes --stop-after 5 --ide clion "${EIGEN[@]}"
+printf 'export SB_TEST_ENV=clion\n' > "$DIR/selfbus-env.sh"
+RC2=0
+"$DIR/workspace/clion.sh" "a b" > "$DIR.starter.out" 2>&1 || RC2=$?
+if [[ $RC == 0 && $RC2 == 0 && ! -e $DIR/workspace/selfbus.code-workspace && ! -e $DIR/workspace/.vscode ]] &&
+   [[ "$(cat "$DIR/tools/clion-9.9.9/start.log")" == $'a b\nenv clion' ]] &&
+   grep -qF "[5] wrote $DIR/workspace/clion.sh" "$OUT"; then
+    pass
+else
+    fail "rc $RC, starter $RC2"
+fi
+
+start "workspace in a dry run"
+eigen_args
+run --yes --stop-after 4 "${EIGEN[@]}"
+OUT="$DIR.dry.out"
+run --yes --dry-run --ide vscode
+if [[ $RC == 0 && ! -e $DIR/workspace ]] &&
+   grep -qF "[5] plan: write $DIR/workspace/code.sh, selfbus.code-workspace, .vscode/tasks.json" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
 
 # Debug: OpenOCD, udev rule
 start "openocd download and udev rule"
@@ -1013,7 +1600,7 @@ start "udev declined"
 eigen_args
 make_udev_stubs
 PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
-    run_input 'n\n' --stop-after 6 "${EIGEN[@]}"
+    run_input 'n\n' --stop-after 6 --ide none "${EIGEN[@]}"
 if [[ $RC == 0 && ! -e $DIR/sudo-marker && -f $DIR/60-selfbus-debug.rules ]] &&
    grep -qF "Install the udev rule" "$OUT" && grep -qF "sudo udevadm control --reload-rules" "$OUT" &&
    grep -q '^udev=not installed, to install: sudo install -m 0644 ' "$DIR/setup-state.txt"; then
@@ -1083,9 +1670,14 @@ else
     fail "$(cat "$DIR/selfbus-env.sh")"
 fi
 
-# Order in PATH: Ninja, a downloaded CMake (only that one), Arm GNU, picotool, OpenOCD, then the old PATH
-for cmake_dir in /usr/bin tools/cmake-3.31.8/bin; do
-    start "selfbus-env.sh path order with cmake in $cmake_dir"
+# Order in PATH: Ninja, a downloaded CMake (only that one), Arm GNU, picotool, OpenOCD, then the old PATH. The last
+# case is the fallback "cmake" without a folder (no tool.cmake in the state): no "." in PATH.
+for cmake_dir in /usr/bin tools/cmake-3.31.8/bin ""; do
+    if [[ -n $cmake_dir ]]; then
+        start "selfbus-env.sh path order with cmake in $cmake_dir"
+    else
+        start "selfbus-env.sh path order with cmake without a folder"
+    fi
     RC=0
     (
         # shellcheck source=../selfbus-setup.sh
@@ -1100,18 +1692,20 @@ for cmake_dir in /usr/bin tools/cmake-3.31.8/bin; do
         SB_STATE_VALUES[tool.picotool_dir]="$DIR/tools/picotool-2.2.0/lib/cmake/picotool"
         SB_STATE_VALUES[tool.openocd]="$DIR/tools/openocd-0.12.0-7"
         cmake=$cmake_dir/cmake
-        if [[ $cmake_dir != /* ]]; then
+        if [[ -z $cmake_dir ]]; then
+            cmake=cmake
+        elif [[ $cmake_dir != /* ]]; then
             cmake=$DIR/$cmake
         fi
         write_env "$cmake" "$DIR/arm gnu" "$DIR/ninja"
     ) > "$OUT" 2>&1 || RC=$?
     expected="$DIR/ninja:$DIR/arm gnu/bin:$DIR/tools/picotool-2.2.0/bin:$DIR/tools/openocd-0.12.0-7/bin:/old path"
-    if [[ $cmake_dir != /* ]]; then
+    if [[ -n $cmake_dir && $cmake_dir != /* ]]; then
         expected="$DIR/ninja:$DIR/$cmake_dir:${expected#"$DIR/ninja:"}"
     fi
     # shellcheck disable=SC2016
-    if [[ $RC == 0 && "$(bash -c 'PATH="/old path"; source "$1"; printf %s "$PATH"' _ "$DIR/selfbus-env.sh")" == \
-          "$expected" ]]; then
+    path=$(bash -c 'PATH="/old path"; source "$1"; printf %s "$PATH"' _ "$DIR/selfbus-env.sh")
+    if [[ $RC == 0 && $path == "$expected" && :$path: != *:.:* ]]; then
         pass
     else
         fail "rc $RC: $(cat "$DIR/selfbus-env.sh" 2>&1)"
@@ -1198,6 +1792,130 @@ if [[ $RC == 0 ]] && grep -qF "usermod -aG plugdev,dialout tester" "$DIR/sudo-ma
 else
     fail "rc $RC"
 fi
+
+# Step 7 (i) and the IDE part of the report
+start "build check with vscode"
+SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" setup_fake_cmake
+# compile_commands.json as the RP2350 build of out8-bcu1 in step 7 leaves it (the stub cmake builds nothing)
+build="$DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1/cmake-build/rp2350-pico2"
+mkdir -p -- "$build"
+printf '[]\n' > "$build/compile_commands.json"
+run --yes --ide vscode
+report="$DIR/setup-report.txt"
+commit=$(printf 'c%.0s' {1..40})
+if [[ $RC == 5 ]] && grep -qF "7i  PASS" "$report" && grep -qF "(i) workspace files are valid JSON" "$OUT" &&
+   grep -qF "(i) VS Code 1.99.0, commit $commit" "$OUT" &&
+   grep -qF "  VS Code:    1.99.0, commit $commit, portable mode, settings and extensions in data/" "$report" &&
+   grep -qF "  Extensions: test.dep@1.0.0, test.main@2.0.0" "$report" &&
+   grep -qF "  Space:      about 1.5 GB in tools/ with the extensions" "$report" &&
+   grep -qF "  Start:      $DIR/workspace/code.sh (loads selfbus-env.sh)" "$report" &&
+   grep -qF "  Workspace:  $DIR/workspace/selfbus.code-workspace" "$report" &&
+   grep -qF "  First start: confirm \"Trust\" for the folders of the workspace" "$report" &&
+   grep -qF "  Build:      \"CMake: Select Configure Preset\" once in each project" "$report" &&
+   grep -qF 'Flash:      tasks "RP2350: flash over USB (BOOTSEL, picotool load -x)" and "RP2350: flash' "$report" &&
+   grep -qF '(Cortex-Debug, OpenOCD)": manual, needs the board' "$report" &&
+   grep -qF "  LPC11xx debugging: not yet" "$report" && grep -qF "  Start VS Code: \"$DIR/workspace/code.sh\"" "$report"
+then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# picotool without USB (the fixtures have no libusb): no BOOTSEL task, the report names the probe
+start "vscode without a bootsel task when picotool has no usb"
+setup_fake_cmake
+run --yes --ide vscode
+report="$DIR/setup-report.txt"
+tasks="$DIR/workspace/.vscode/tasks.json"
+if [[ $RC == 5 ]] && grep -qx "picotool.usb=no" "$DIR/setup-state.txt" && json_valid "$tasks" &&
+   ! grep -qF "bin/picotool" "$tasks" && ! grep -qF '"load"' "$tasks" &&
+   grep -qF '"label": "RP2350: flash over the probe (OpenOCD program)"' "$tasks" &&
+   grep -qF '  Flash:      tasks "RP2350: flash over the probe (OpenOCD program)", for the launch' "$report" &&
+   grep -qF "no BOOTSEL task: picotool has no USB, flash over the probe" "$report" && ! grep -qF "BOOTSEL, picotool" \
+       "$report"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Without USB and without OpenOCD there is no flash task: one line, no hint to flash over a probe
+start "report without a flash task"
+setup_fake_cmake --no-debug
+run --yes --ide vscode
+report="$DIR/setup-report.txt"
+if [[ $RC == 5 ]] && grep -qF '"tasks": []' "$DIR/workspace/.vscode/tasks.json" &&
+   grep -qF "  Flash:      no task (picotool without USB, no OpenOCD with --no-debug)" "$report" &&
+   ! grep -qF "flash over the probe" "$report" && grep -qF "  Debug:      not set up (--no-debug)" "$report"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "build check with clion"
+setup_fake_cmake
+run --yes --ide clion
+report="$DIR/setup-report.txt"
+if [[ $RC == 5 ]] && grep -qF "7i  PASS" "$report" && grep -qF "(i) CLion 9.9.9" "$OUT" &&
+   grep -qF "  CLion:      CLion 9.9.9 ($DIR/tools/clion-9.9.9)" "$report" &&
+   grep -qF "  License:    your own JetBrains license" "$report" &&
+   grep -qF "  First start: confirm \"Trust Project\" when CLion opens a project" "$report" &&
+   grep -qF "  Space:      about 5.8 GB in tools/" "$report" &&
+   grep -qF "  Start:      $DIR/workspace/clion.sh (loads selfbus-env.sh" "$report" &&
+   grep -qF "  Projects:   open a folder with CMakePresets.json" "$report" &&
+   grep -qF "  LPC11xx debugging: not yet" "$report" && grep -qF "  Start CLion: \"$DIR/workspace/clion.sh\"" "$report"
+then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# --ide none: no IDE, no workspace, no hint to start one, as before the IDE step
+start "build check with ide none"
+setup_fake_cmake
+run --yes --ide none
+report="$DIR/setup-report.txt"
+if [[ $RC == 5 && ! -e $DIR/workspace ]] && ! compgen -G "$DIR/tools/vscode-*" > /dev/null &&
+   ! compgen -G "$DIR/tools/clion-*" > /dev/null && ! compgen -G "$DIR/downloads/*.vsix" > /dev/null &&
+   grep -qF "7i  SKIP (--ide none)" "$report" && grep -A 1 -x "IDE:" "$report" | grep -qx "  none (--ide none)" &&
+   ! grep -qF "Start VS Code" "$report" && ! grep -qF "Start CLion" "$report"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Each case: a change after step 5, the FAIL line expected from (i)
+while IFS='|' read -r what change error; do
+    start "build check finds $what"
+    setup_fake_cmake
+    run --yes --ide vscode --stop-after 5
+    code="$DIR/tools/vscode-1.99.0"
+    pins="$DIR/repos/software-arm-incubation/software-arm-lib/script/tool-pins.txt"
+    case $change in
+        extension) sed -i '/^test.main@/d' "$code/data/extensions.txt" ;;
+        json) printf '{"version": "0.2.0",}\n' > "$DIR/workspace/.vscode/launch.json" ;;
+        file) rm -f -- "$DIR/workspace/code.sh" ;;
+        version) sed -i 's/^VSCODE_VERSION=.*/VSCODE_VERSION=1.99.1/' "$pins" ;;
+        start) printf '#!/bin/sh\nexit 1\n' > "$code/bin/code" ;;
+    esac
+    OUT="$DIR.step7.out"
+    run --yes
+    if [[ $RC == 5 ]] && grep -qF "7i  FAIL" "$DIR/setup-report.txt" && grep -qF "$error" "$OUT"; then
+        pass
+    else
+        fail "rc $RC"
+    fi
+done <<'EOF'
+a missing extension|extension|(i) FAIL: extension test.main@2.0.0 is not installed
+invalid workspace json|json|(i) FAIL: not valid JSON:
+a missing starter|file|/workspace/code.sh missing
+another vs code version|version|pinned are 1.99.1 and cccc
+a vs code that does not start|start|(i) FAIL: VS Code in
+no compile_commands.json of the build check|none|rp2350-pico2/compile_commands.json missing, the code completion
+EOF
+
+start "dry run plans the ide check"
+run --yes --dry-run
+expect 0 "[7] plan: (i) vscode --version, the pinned extensions of VS Code and the files in workspace/"
 
 start "probe check needs the debug tools"
 run --yes --dry-run --probe-check --no-debug

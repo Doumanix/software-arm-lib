@@ -61,6 +61,36 @@ build check then also builds the RP2350 examples and out8-bcu1 (`build-rp2350-pi
 sets `PICO_SDK_PATH`, `PICOTOOL_DIR` and `openocd` in `PATH`. `--no-rp` and `--no-debug` leave these parts out.
 Without `--probe-check` no hardware is touched; with it OpenOCD only connects to a plugged in probe and reads.
 
+### IDE
+Step 5 sets up an IDE in the folder: `--ide vscode` (default, also with `--yes`), `--ide clion` or `--ide none` (no IDE,
+as before). Without the option the script asks. MCUXpresso is not part of this version, `--ide mcuxpresso` stops.
+Versions, files and SHA-256 are pinned in `script/tool-pins.txt`; each download is checked before it is extracted,
+the archive of the IDE is removed after that. Space (Ubuntu 24.04): VS Code with its extensions takes about 1.5 GB,
+CLion about 5.8 GB extracted (2 GB archive while it is extracted); a whole setup about 2.5 GB without an IDE, 4 GB with
+VS Code, 9.5 GB with CLion. Step 0 asks for at least 4, 6 or 12 GB free.
+- **VS Code** goes to `tools/vscode-<version>/` in portable mode (settings and extensions in its `data/`, updates and
+  telemetry off)
+  with the extensions CMake Tools, C/C++ and Cortex-Debug with its dependencies (debug-tracker-vscode, memory-view,
+  rtos-views, peripheral-viewer), installed from the pinned VSIX files, not from the Marketplace. `workspace/code.sh`
+  loads `selfbus-env.sh` and opens `workspace/selfbus.code-workspace`. Its folders are the projects of the build check
+  (`out8-bcu1` of the apps, with the RP2350 part also `examples/rp2350-smoke` and `examples/rp2350-knx-bcu1`), the
+  library and the apps (without their copy of the library). The code completion of C/C++ takes the
+  `compile_commands.json` that the build check wrote for these projects; CMake Tools takes the `CMakePresets.json` of
+  each project folder and configures only when asked. At the first start confirm "Trust" for the folders of the
+  workspace (Workspace Trust stays on, the extensions start only after it); to build from VS Code choose a preset
+  once in each project with "CMake: Select Configure Preset". In `workspace/.vscode/` are two
+  tasks to flash the launch target ELF of CMake Tools to the RP2350, `picotool load -x` (board in BOOTSEL mode, only
+  if picotool has USB) and OpenOCD `program` with `openocd/sbdap_pico2.cfg` (over the probe), and the debug
+  configuration for Cortex-Debug (OpenOCD with the same configuration, `arm-none-eabi-gdb` of the Arm GNU Toolchain).
+- **CLion** goes to `tools/clion-<version>/`, the license is yours (or the trial). Start it with `workspace/clion.sh`,
+  so it finds the tools of `selfbus-env.sh`, open a project folder with `CMakePresets.json` (e.g.
+  `actuators/outputs/out8-bcu1` of the apps) and enable its presets; confirm "Trust Project" at the first start.
+  Nothing is written to `.idea/` in the repositories.
+
+The IDE files are in `workspace/` of the setup folder, not in the repositories. The build check (7i) starts the IDE with
+`--version`, compares VS Code and its extensions with the pins and checks the workspace files; debugging on the board
+stays a manual step. Debugging the LPC11xx is not available yet.
+
 ## Unit tests of the sblib
 For unit testing of the sblib, the following projects must be imported into the workspace and opened:  
 - [lib-test-cases](test/lib-test-cases)  
