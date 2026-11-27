@@ -1838,6 +1838,19 @@ else
     fail "rc $RC"
 fi
 
+# Without USB and without OpenOCD there is no flash task: one line, no hint to flash over a probe
+start "report without a flash task"
+setup_fake_cmake --no-debug
+run --yes --ide vscode
+report="$DIR/setup-report.txt"
+if [[ $RC == 5 ]] && grep -qF '"tasks": []' "$DIR/workspace/.vscode/tasks.json" &&
+   grep -qF "  Flash:      no task (picotool without USB, no OpenOCD with --no-debug)" "$report" &&
+   ! grep -qF "flash over the probe" "$report" && grep -qF "  Debug:      not set up (--no-debug)" "$report"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
 start "build check with clion"
 setup_fake_cmake
 run --yes --ide clion

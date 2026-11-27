@@ -1330,11 +1330,10 @@ compile_commands_of() {
 }
 
 # Step 5: workspace/ in the setup folder, not in the repositories. The starter code.sh or clion.sh loads selfbus-env.sh
-# and starts the IDE. For VS Code also selfbus.code-workspace with the projects of the build check, the library and the
-# apps (CMake presets of CMake Tools, compile_commands.json for the code completion) and in workspace/.vscode/ the
-# flash tasks (picotool over USB in
-# BOOTSEL mode, OpenOCD over the probe) and the debug configuration of Cortex-Debug. The ELF is the launch target of
-# CMake Tools. JSON without comments.
+# and starts the IDE. For VS Code also selfbus.code-workspace with the projects of the build check, the library and
+# the apps (code completion from the compile_commands.json of step 7), and in workspace/.vscode/ the flash tasks
+# (picotool over USB in BOOTSEL mode, OpenOCD over the probe) and the debug configuration of Cortex-Debug. The ELF is
+# the launch target of CMake Tools. JSON without comments.
 write_workspace() {
     local ide=$1 ws="$SB_ROOT/workspace" lib gdb openocd picotool cfg tasks=() commands=() folders="" item sep=""
     # shellcheck disable=SC2016
@@ -1901,7 +1900,8 @@ report_ide() {
                 else
                     printf '  Flash:      no task (picotool without USB, no OpenOCD with --no-debug)\n'
                 fi
-                if [[ ${SB_STATE_VALUES[picotool.usb]:-} == no ]]; then
+                # Without OpenOCD the line above says it all, there is no probe to name
+                if [[ -n $flash && ${SB_STATE_VALUES[picotool.usb]:-} == no ]]; then
                     printf '              no BOOTSEL task: picotool has no USB, flash over the probe\n'
                 fi
                 if [[ ${SB_OPT[no_debug]} == 1 ]]; then
