@@ -721,7 +721,7 @@ step_1() {
 
 # Step 2: system packages
 step_2() {
-    local pkg version candidate missing=() missing_optional=() all=() packages=("${SB_PACKAGES[@]}") optional=()
+    local pkg version candidate hint="" missing=() missing_optional=() all=() packages=("${SB_PACKAGES[@]}") optional=()
     # A host compiler for the host tests and for building picotool
     if [[ ${SB_OPT[with_host_tests]} == 1 || ${SB_OPT[no_rp]} == 0 ]]; then
         packages+=(build-essential)
@@ -770,8 +770,13 @@ step_2() {
     if command -v sudo > /dev/null 2>&1 && command -v apt-get > /dev/null 2>&1; then
         if { [[ $SB_YES == 1 && $SB_ALLOW_SUDO == 1 ]]; } ||
            { [[ $SB_YES == 0 ]] && confirm "Install them with sudo apt-get install -y ${all[*]}?" y; }; then
-            run_logged sudo apt-get update || die 3 "sudo apt-get update failed"
-            run_logged sudo apt-get install -y -- "${all[@]}" || die 3 "sudo apt-get install failed"
+            # One broken source (often file:///cdrom from the installation) fails the update, but the others may
+            # still have the packages; the script does not change the sources
+            if ! run_logged sudo apt-get update; then
+                hint="; a package source is not reachable, see setup.log and /etc/apt/sources.list*"
+                warn "sudo apt-get update failed${hint}; trying the install anyway"
+            fi
+            run_logged sudo apt-get install -y -- "${all[@]}" || die 3 "sudo apt-get install failed${hint}"
             return
         fi
     fi

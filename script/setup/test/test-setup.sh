@@ -433,6 +433,36 @@ else
     fail "exit code $RC or sudo not called"
 fi
 
+# A package source that is not reachable: apt-get update fails, the install is tried anyway. The stub sudo runs the
+# stub apt-get, its install ends with SB_TEST_APT_INSTALL_RC.
+for install_rc in 0 100; do
+    start "apt-get update fails, install ends with $install_rc"
+    make_sudo_stubs
+    printf '#!/bin/sh\necho "sudo $*" >> "%s/sudo-marker"\nexec "$@"\n' "$DIR" > "$DIR/stub bin/sudo"
+    cat > "$DIR/stub bin/apt-get" <<'EOF'
+#!/bin/sh
+case $1 in
+    update) echo "E: The repository 'file:/cdrom noble Release' no longer has a Release file."; exit 100 ;;
+    install) exit "$SB_TEST_APT_INSTALL_RC" ;;
+esac
+EOF
+    SB_TEST_APT_INSTALL_RC=$install_rc PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="git curl" \
+        run --yes --allow-sudo --profile forks --stop-after 2
+    hint="a package source is not reachable, see setup.log and /etc/apt/sources.list*"
+    if grep -qF "WARNING: sudo apt-get update failed; $hint; trying the install anyway" "$OUT" &&
+       grep -qF "sudo apt-get install -y -- ca-certificates" "$DIR/sudo-marker" &&
+       grep -qF "no longer has a Release file" "$DIR/setup.log" &&
+       if [[ $install_rc == 0 ]]; then
+           [[ $RC == 0 ]] && ! grep -qF "ERROR" "$OUT"
+       else
+           [[ $RC == 3 ]] && grep -qF "ERROR: sudo apt-get install failed; $hint" "$OUT"
+       fi; then
+        pass
+    else
+        fail "exit code $RC"
+    fi
+done
+
 start "untested distribution without an answer"
 SB_SETUP_OS_RELEASE=$(os_release fedora) run --dry-run
 expect 2 "no answer, taken as no"
