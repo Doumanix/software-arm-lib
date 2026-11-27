@@ -56,6 +56,12 @@ public:
 
     [[nodiscard]] bool readAssocTable(uint32_t offset, uint8_t* buffer, uint32_t length) override;
 
+    /**
+     * @brief Read a part of the address table, see @ref AddrTables::readAddrTable.
+     * @details With the RAM copy of the group addresses (@ref enableGroupAddressCache) the first byte, the length of
+     *          the table, comes from the copy: the bus interrupt reads it for every group telegram, also through
+     *          @ref AddrTables::addrCount, to find a table of length 0.
+     */
     [[nodiscard]] bool readAddrTable(uint32_t offset, uint8_t* buffer, uint32_t length) override;
 
     /**
@@ -76,8 +82,9 @@ public:
      *          copy. It is read again by @ref refreshGroupAddresses, which @ref BCU2::storeLoadState calls whenever
      *          the load state of the address table changes. A table changed without load control stays unseen until
      *          the next start.
-     * @note Only @ref indexOfAddr uses the copy. @ref AddrTables::addrCount and @ref readAddrTable read the table in
-     *       the user EEPROM, in the main program; after a change without load control both differ until the next start.
+     * @note Only @ref indexOfAddr and the length of the table (@ref readAddrTable at offset 0, so also
+     *       @ref AddrTables::addrCount) use the copy. The other bytes @ref readAddrTable reads from the user EEPROM;
+     *       after a change without load control both differ until the next start.
      */
     void enableGroupAddressCache();
 
@@ -91,6 +98,9 @@ protected:
 private:
     BCU2* bcu;
     bool groupAddressCacheEnabled = false;
+    /** Length of the table for the copy: its first byte in the low byte, bit 15 set if it could be read.
+     *  One store, before @ref groupAddresses (see @ref refreshGroupAddresses); in the padding behind the flag. */
+    uint16_t groupAddressLength = 0;
     /** RAM copy of the group addresses: [0] number of addresses, then the addresses (high byte first in the table).
      *  Replaced as a whole, the bus interrupt reads the pointer once. */
     uint16_t* volatile groupAddresses = nullptr;
