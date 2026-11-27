@@ -1263,6 +1263,9 @@ if [[ $RC == 0 && -x $code/bin/code && ! -e $DIR/tools/.extract ]] &&
    [[ "$(cat "$code/data/extensions.txt")" == $'test.dep@1.0.0\ntest.main@2.0.0' ]] &&
    grep -qF '"update.mode": "none"' "$code/data/user-data/User/settings.json" &&
    grep -qF '"extensions.autoUpdate": false' "$code/data/user-data/User/settings.json" &&
+   grep -qF '"telemetry.telemetryLevel": "off"' "$code/data/user-data/User/settings.json" &&
+   grep -qF '"cmake.enableAutomaticKitScan": false' "$code/data/user-data/User/settings.json" &&
+   json_valid "$code/data/user-data/User/settings.json" &&
    grep -qxF "tool.vscode=$code" "$DIR/setup-state.txt" && grep -qx 'option.ide=vscode' "$DIR/setup-state.txt" &&
    [[ ! -e $DIR/downloads/code-stable-x64-1.tar.gz && -f $DIR/downloads/test.main-2.0.0.vsix ]] &&
    grep -qF "[5] extension test.main 2.0.0 installed" "$OUT"; then

@@ -1223,8 +1223,11 @@ setup_vscode() {
     settings="$target/data/user-data/User/settings.json"
     mkdir -p -- "$target/data/extensions" "${settings%/*}"
     if [[ ! -f $settings ]]; then
+        # No updates, no telemetry; no kit scan of CMake Tools, the presets need no kits (the scan writes the
+        # compilers it finds to ~/.local/share/CMakeTools, outside the portable VS Code)
         printf '{\n    "update.mode": "none",\n    "extensions.autoUpdate": false,\n' > "$settings"
-        printf '    "extensions.autoCheckUpdates": false\n}\n' >> "$settings"
+        printf '    "extensions.autoCheckUpdates": false,\n    "telemetry.telemetryLevel": "off",\n' >> "$settings"
+        printf '    "cmake.enableAutomaticKitScan": false\n}\n' >> "$settings"
     fi
     installed=$("$target/bin/code" --list-extensions --show-versions 2>/dev/null) || installed=""
     for name in "${SB_VSCODE_EXTENSIONS[@]}"; do
