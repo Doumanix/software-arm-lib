@@ -1383,6 +1383,62 @@ else
     fail "rc $RC without selfbus-env.sh"
 fi
 
+# The folders of the workspace in their order, one path per line
+workspace_folders() {
+    grep -o '"path": "[^"]*"' "$1" | sed 's/^"path": "//; s/"$//'
+}
+
+# CMake Tools takes only the root of a folder: each project folder has a CMakePresets.json, the roots of the
+# repositories and the setup folder have none and no CMakeLists.txt, presets only where they are ("auto")
+start "workspace folders are the preset projects"
+eigen_args
+run --yes --stop-after 4 "${EIGEN[@]}"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+apps="$DIR/repos/software-arm-incubation"
+for project in rp2350-smoke rp2350-knx-bcu1; do
+    mkdir -p -- "$lib/examples/$project"
+    printf '{}\n' > "$lib/examples/$project/CMakePresets.json"
+done
+run --yes --stop-after 5 --ide vscode
+ws="$DIR/workspace/selfbus.code-workspace"
+expected=$(printf '%s\n' "$apps/actuators/outputs/out8-bcu1" "$lib/examples/rp2350-smoke" \
+    "$lib/examples/rp2350-knx-bcu1" "$lib" "$apps" .)
+missing=""
+while IFS= read -r folder; do
+    case $folder in
+        "$lib" | "$apps" | .) ;;
+        *) [[ -f $folder/CMakePresets.json ]] || missing+=" $folder" ;;
+    esac
+done < <(workspace_folders "$ws")
+if [[ $RC == 0 && -z $missing && "$(workspace_folders "$ws")" == "$expected" ]] && json_valid "$ws" &&
+   [[ ! -e $lib/CMakePresets.json && ! -e $lib/CMakeLists.txt && ! -e $apps/CMakePresets.json ]] &&
+   grep -qF '{"name": "out8-bcu1", "path": ' "$ws" && grep -qF '"cmake.useCMakePresets": "auto"' "$ws" &&
+   grep -qF '"cmake.ignoreCMakeListsMissing": true' "$ws" &&
+   grep -qF '"files.exclude": {"software-arm-lib": true}' "$ws" && ! grep -qF "WARNING" "$OUT"; then
+    pass
+else
+    fail "rc $RC, without presets:$missing, folders: $(workspace_folders "$ws" | tr '\n' ' ')"
+fi
+
+start "workspace leaves out projects without presets"
+eigen_args
+run --yes --stop-after 5 --ide vscode "${EIGEN[@]}"
+ws="$DIR/workspace/selfbus.code-workspace"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+if [[ $RC == 0 && "$(workspace_folders "$ws" | wc -l)" == 4 ]] && json_valid "$ws" &&
+   grep -qF "WARNING: $lib/examples/rp2350-smoke has no CMakePresets.json, it is not a folder of the" "$OUT" &&
+   grep -qF "WARNING: $lib/examples/rp2350-knx-bcu1 has no CMakePresets.json" "$OUT"; then
+    OUT="$DIR.no-rp.out"
+    run --yes --restart --stop-after 5 --ide vscode --no-rp "${EIGEN[@]}"
+    if [[ $RC == 0 ]] && ! grep -qF "rp2350" "$ws" && ! grep -qF "WARNING: $lib/examples" "$OUT"; then
+        pass
+    else
+        fail "rc $RC with no-rp"
+    fi
+else
+    fail "rc $RC"
+fi
+
 start "vscode workspace without rp and debug"
 eigen_args
 run --yes --stop-after 5 --ide vscode --no-rp --no-debug "${EIGEN[@]}"
