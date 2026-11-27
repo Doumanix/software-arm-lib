@@ -12,6 +12,8 @@
 #   tools/openocd-<version>/          xPack OpenOCD for CMSIS-DAP probes, RP2350 and LPC11xx (not with --no-debug)
 #   tools/vscode-<version>/           VS Code in portable mode with the pinned extensions in data/ (--ide vscode)
 #   tools/clion-<version>/            CLion, the license is up to the developer (--ide clion)
+#   workspace/                        starter code.sh or clion.sh that loads selfbus-env.sh; for VS Code also
+#                                     selfbus.code-workspace and .vscode/ with the flash tasks and the debug setup
 #   downloads/                        downloads, each checked with its SHA-256 before it is extracted
 #   60-selfbus-debug.rules            udev rule for the probes; copied to /etc/udev/rules.d/ only after asking
 #   selfbus-env.sh                    source it to get ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR and PATH
@@ -1244,6 +1246,123 @@ setup_clion() {
     SB_STATE_VALUES[tool.clion]=$target
 }
 
+# <text> as a JSON string
+json_string() {
+    local text=$1
+    text=${text//\\/\\\\}
+    text=${text//\"/\\\"}
+    text=${text//$'\t'/\\t}
+    text=${text//$'\n'/\\n}
+    printf '"%s"' "$text"
+}
+
+# A task of tasks.json: <label> <command> [<argument> ...], run without a shell
+json_task() {
+    local label=$1 command=$2 arg sep=""
+    shift 2
+    printf '        {\n            "label": %s,\n            "type": "process",\n' "$(json_string "$label")"
+    printf '            "command": %s,\n            "args": [' "$(json_string "$command")"
+    for arg in "$@"; do
+        printf '%s%s' "$sep" "$(json_string "$arg")"
+        sep=", "
+    done
+    printf '],\n            "problemMatcher": []\n        }'
+}
+
+# workspace/<name>: starts <program> [<argument> ...] with the tools of selfbus-env.sh (written in step 7)
+write_starter() {
+    local file="$SB_ROOT/workspace/$1" text="$2 of the Selfbus setup"
+    shift 2
+    {
+        printf '#!/usr/bin/env bash\n# Starts %s with the tools of selfbus-env.sh, written by selfbus-setup.sh\n' \
+            "$text"
+        printf 'set -euo pipefail\nif [[ ! -f %q ]]; then\n' "$SB_ENV_FILE"
+        printf '    printf "%%s is missing, run selfbus-setup.sh to the end first\\n" %q >&2\n' "$SB_ENV_FILE"
+        printf '    exit 1\nfi\n'
+        printf 'source %q\nexec' "$SB_ENV_FILE"
+        printf ' %q' "$@"
+        printf ' "$@"\n'
+    } > "$file"
+    chmod +x -- "$file"
+}
+
+# Step 5: workspace/ in the setup folder, not in the repositories. The starter code.sh or clion.sh loads selfbus-env.sh
+# and starts the IDE. For VS Code also selfbus.code-workspace with the library and the apps (CMake presets of CMake
+# Tools, compile_commands.json for the code completion) and in workspace/.vscode/ the flash tasks (picotool over USB in
+# BOOTSEL mode, OpenOCD over the probe) and the debug configuration of Cortex-Debug. The ELF is the launch target of
+# CMake Tools. JSON without comments.
+write_workspace() {
+    local ide=$1 ws="$SB_ROOT/workspace" lib gdb openocd picotool cfg tasks=() item sep=""
+    # shellcheck disable=SC2016
+    local elf='${command:cmake.launchTargetPath}'
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        if [[ $ide == vscode ]]; then
+            say "plan: write $ws/code.sh, selfbus.code-workspace, .vscode/tasks.json and .vscode/launch.json"
+        else
+            say "plan: write $ws/clion.sh"
+        fi
+        return
+    fi
+    mkdir -p -- "$ws"
+    if [[ $ide == clion ]]; then
+        write_starter clion.sh CLion "${SB_STATE_VALUES[tool.clion]}/bin/clion.sh"
+        say "wrote $ws/clion.sh"
+        return
+    fi
+    write_starter code.sh "VS Code" "${SB_STATE_VALUES[tool.vscode]}/bin/code" "$ws/selfbus.code-workspace"
+    lib=$(lib_dir)
+    gdb=$(gdb_path)
+    openocd="$SB_TOOLS_DIR/openocd-${SB_PIN[OPENOCD_VERSION]:-unknown}"
+    picotool="$SB_TOOLS_DIR/picotool-${SB_PIN[PICOTOOL_VERSION]:-unknown}/bin/picotool"
+    cfg="$lib/openocd/sbdap_pico2.cfg"
+    {
+        printf '{\n    "folders": [\n'
+        printf '        {"name": "software-arm-lib", "path": %s},\n' "$(json_string "$lib")"
+        printf '        {"name": "software-arm-incubation", "path": %s},\n' "$(json_string "$SB_APPS_DIR")"
+        printf '        {"name": "selfbus-setup", "path": "."}\n    ],\n    "settings": {\n'
+        printf '        "cmake.useCMakePresets": "always",\n        "cmake.exportCompileCommandsFile": true,\n'
+        printf '        "cmake.cmakePath": %s,\n' "$(json_string "${SB_STATE_VALUES[tool.cmake]:-cmake}")"
+        printf '        "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools"\n    }\n}\n'
+    } > "$ws/selfbus.code-workspace"
+    if [[ ${SB_OPT[no_rp]} == 0 ]]; then
+        tasks+=("$(json_task "RP2350: flash over USB (BOOTSEL, picotool load -x)" "$picotool" load -x "$elf")")
+        if [[ ${SB_OPT[no_debug]} == 0 ]]; then
+            # Braces keep an ELF path with spaces together for the Tcl of OpenOCD
+            tasks+=("$(json_task "RP2350: flash over the probe (OpenOCD program)" "$openocd/bin/openocd" \
+                       -s "$openocd/openocd/scripts" -f "$cfg" -c "program {$elf} verify reset exit")")
+        fi
+    fi
+    mkdir -p -- "$ws/.vscode"
+    {
+        printf '{\n    "version": "2.0.0",\n    "tasks": ['
+        for item in "${tasks[@]}"; do
+            printf '%s\n%s' "$sep" "$item"
+            sep=","
+        done
+        if ((${#tasks[@]} > 0)); then
+            printf '\n    '
+        fi
+        printf ']\n}\n'
+    } > "$ws/.vscode/tasks.json"
+    {
+        printf '{\n    "version": "0.2.0",\n    "configurations": ['
+        if [[ ${SB_OPT[no_rp]} == 0 && ${SB_OPT[no_debug]} == 0 ]]; then
+            printf '\n        {\n            "name": "RP2350: debug over the probe (Cortex-Debug, OpenOCD)",\n'
+            printf '            "type": "cortex-debug",\n            "request": "launch",\n'
+            printf '            "servertype": "openocd",\n            "cwd": %s,\n' "$(json_string "$lib")"
+            printf '            "executable": %s,\n' "$(json_string "$elf")"
+            printf '            "serverpath": %s,\n' "$(json_string "$openocd/bin/openocd")"
+            printf '            "searchDir": [%s],\n' "$(json_string "$openocd/openocd/scripts")"
+            printf '            "configFiles": [%s],\n' "$(json_string "$cfg")"
+            printf '            "gdbPath": %s,\n' "$(json_string "$gdb")"
+            printf '            "armToolchainPath": %s,\n' "$(json_string "${gdb%/*}")"
+            printf '            "runToEntryPoint": "main"\n        }\n    '
+        fi
+        printf ']\n}\n'
+    } > "$ws/.vscode/launch.json"
+    say "wrote $ws/code.sh, selfbus.code-workspace, .vscode/tasks.json and .vscode/launch.json"
+}
+
 # Step 5: IDE, from --ide or asked; Enter and --yes take vscode
 step_5() {
     local pins
@@ -1269,6 +1388,7 @@ step_5() {
         vscode) setup_vscode "$pins" ;;
         clion) setup_clion "$pins" ;;
     esac
+    write_workspace "${SB_OPT[ide]}"
 }
 
 # Step 6a: the pinned xPack OpenOCD in tools/openocd-<version>/

@@ -124,6 +124,21 @@ expect() {
     fi
 }
 
+# True if all files are valid JSON without comments (Node.js or Python 3, whichever is there)
+json_valid() {
+    if command -v node > /dev/null 2>&1; then
+        # shellcheck disable=SC2016
+        node -e 'for (const f of process.argv.slice(1)) JSON.parse(require("fs").readFileSync(f, "utf8"))' "$@"
+    elif command -v python3 > /dev/null 2>&1; then
+        python3 -c 'import json, sys
+for f in sys.argv[1:]:
+    json.load(open(f, encoding="utf-8"))' "$@"
+    else
+        printf 'no JSON parser (node or python3)\n' >&2
+        return 1
+    fi
+}
+
 os_release() {
     local file="$WORK/os-release $1"
     case $1 in
@@ -164,7 +179,8 @@ hash_of() {
 }
 
 # VS Code 1.99.0 (commit c...c) in <dir>: its stub bin/code works only in portable mode (data/ next to bin/), keeps the
-# installed extensions in data/extensions.txt and writes the arguments of a start to data/start.log. Two extensions in
+# installed extensions in data/extensions.txt and writes the arguments of a start and SB_TEST_ENV to data/start.log
+# (the starter test sets SB_TEST_ENV in selfbus-env.sh). Two extensions in
 # <dir>/vsix, a VSIX stub contains "<id>@<version>": test.dep and test.main, which needs test.dep. Prints the pins.
 make_vscode_fixture() {
     local dir=$1 top="$1/VSCode-linux-x64" commit
@@ -182,7 +198,9 @@ case \$1 in
             echo "test.dep missing, would go to the Marketplace" >&2; exit 1
         fi
         cat "\$2" >> "\$root/data/extensions.txt" ;;
-    *) for arg in "\$@"; do printf '%s\n' "\$arg"; done > "\$root/data/start.log" ;;
+    *)
+        for arg in "\$@"; do printf '%s\n' "\$arg"; done > "\$root/data/start.log"
+        echo "env \${SB_TEST_ENV-unset}" >> "\$root/data/start.log" ;;
 esac
 EOF
     chmod +x "$top/bin/code"
@@ -204,16 +222,19 @@ EOF
     printf 'VSCODE_EXT_MAIN_LINUX_X86_64_SHA256=%s\n' "$(hash_of "$dir/vsix/test.main-2.0.0.vsix")"
 }
 
-# CLion 9.9.9 in <dir>: its stub bin/clion.sh writes the arguments of a start to start.log next to bin/. Prints the
-# pins.
+# CLion 9.9.9 in <dir>: its stub bin/clion.sh writes the arguments of a start and SB_TEST_ENV to start.log next to
+# bin/. Prints the pins.
 make_clion_fixture() {
     local dir=$1 top="$1/clion-9.9.9"
     mkdir -p -- "$top/bin"
     cat > "$top/bin/clion.sh" <<'EOF'
 #!/bin/sh
+log="$(dirname "$0")/../start.log"
 case $1 in
     --version) printf 'CLion 9.9.9\nBuild #CL-999.1\n' ;;
-    *) for arg in "$@"; do printf '%s\n' "$arg"; done > "$(dirname "$0")/../start.log" ;;
+    *)
+        for arg in "$@"; do printf '%s\n' "$arg"; done > "$log"
+        echo "env ${SB_TEST_ENV-unset}" >> "$log" ;;
 esac
 EOF
     chmod +x "$top/bin/clion.sh"
@@ -1260,6 +1281,117 @@ sed -i "s/^CLION_LINUX_X86_64_SHA256=.*/CLION_LINUX_X86_64_SHA256=$zeros/" \
 run --yes --stop-after 5 --ide clion
 if [[ $RC == 2 && ! -e $DIR/tools/clion-9.9.9 && ! -e $DIR/downloads/CLion-9.9.9.tar.gz ]] &&
    grep -qF "Nothing extracted" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Workspace in workspace/ of the setup folder
+CASE="json strings"
+# shellcheck disable=SC2016
+if [[ "$(bash -c 'source "$1"; json_string "a \"b\" c\\d"' _ "$SETUP")" == '"a \"b\" c\\d"' ]] &&
+   printf '{"a": [1, 2]}\n' > "$WORK/valid.json" && printf '{"a": 1, // comment\n}\n' > "$WORK/comment.json" &&
+   json_valid "$WORK/valid.json" && ! json_valid "$WORK/comment.json" 2> /dev/null; then
+    pass
+else
+    fail "json_string or json_valid wrong"
+fi
+
+start "vscode workspace"
+eigen_args
+run --yes --stop-after 5 --ide vscode "${EIGEN[@]}"
+ws="$DIR/workspace"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+openocd="$DIR/tools/openocd-0.12.0-7"
+elf='${command:cmake.launchTargetPath}'
+if [[ $RC == 0 && -x $ws/code.sh ]] &&
+   json_valid "$ws/selfbus.code-workspace" "$ws/.vscode/tasks.json" "$ws/.vscode/launch.json" &&
+   grep -qF "{\"name\": \"software-arm-lib\", \"path\": \"$lib\"}" "$ws/selfbus.code-workspace" &&
+   grep -qF "\"path\": \"$DIR/repos/software-arm-incubation\"}" "$ws/selfbus.code-workspace" &&
+   grep -qF '"cmake.exportCompileCommandsFile": true' "$ws/selfbus.code-workspace" &&
+   grep -qF '"C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools"' "$ws/selfbus.code-workspace" &&
+   grep -qF "\"command\": \"$DIR/tools/picotool-2.2.0/bin/picotool\"" "$ws/.vscode/tasks.json" &&
+   grep -qF "\"args\": [\"load\", \"-x\", \"$elf\"]" "$ws/.vscode/tasks.json" &&
+   grep -qF "\"command\": \"$openocd/bin/openocd\"" "$ws/.vscode/tasks.json" &&
+   grep -qF "\"-f\", \"$lib/openocd/sbdap_pico2.cfg\", \"-c\", \"program {$elf} verify reset exit\"]" \
+       "$ws/.vscode/tasks.json" &&
+   grep -qF '"servertype": "openocd"' "$ws/.vscode/launch.json" &&
+   grep -qF "\"executable\": \"$elf\"" "$ws/.vscode/launch.json" &&
+   grep -qF "\"configFiles\": [\"$lib/openocd/sbdap_pico2.cfg\"]" "$ws/.vscode/launch.json" &&
+   grep -qF "\"gdbPath\": \"$lib/.toolchain/arm-gnu-toolchain-14.2.rel1/bin/arm-none-eabi-gdb\"" \
+       "$ws/.vscode/launch.json" &&
+   [[ -z "$(git -C "$lib" status --porcelain)" && -z "$(git -C "$DIR/repos/software-arm-incubation" status \
+       --porcelain)" ]]; then
+    pass
+else
+    fail "rc $RC"
+fi
+WSDIR="$DIR"
+
+# The starter loads selfbus-env.sh and passes the workspace and its own arguments, paths with spaces stay whole
+start "vscode starter"
+DIR="$WSDIR"
+OUT="$DIR.starter.out"
+RC=0
+"$DIR/workspace/code.sh" > "$OUT" 2>&1 || RC=$?
+if [[ $RC == 1 ]] && grep -qF "$DIR/selfbus-env.sh is missing, run selfbus-setup.sh to the end first" "$OUT"; then
+    printf 'export SB_TEST_ENV="loaded from env"\n' > "$DIR/selfbus-env.sh"
+    RC=0
+    "$DIR/workspace/code.sh" --new-window "a b" > "$OUT" 2>&1 || RC=$?
+    expected=$(printf '%s\n' "$DIR/workspace/selfbus.code-workspace" --new-window "a b" "env loaded from env")
+    if [[ $RC == 0 && "$(cat "$DIR/tools/vscode-1.99.0/data/start.log")" == "$expected" ]]; then
+        pass
+    else
+        fail "rc $RC: $(cat "$DIR/tools/vscode-1.99.0/data/start.log" 2>&1)"
+    fi
+else
+    fail "rc $RC without selfbus-env.sh"
+fi
+
+start "vscode workspace without rp and debug"
+eigen_args
+run --yes --stop-after 5 --ide vscode --no-rp --no-debug "${EIGEN[@]}"
+ws="$DIR/workspace"
+if [[ $RC == 0 ]] && json_valid "$ws/selfbus.code-workspace" "$ws/.vscode/tasks.json" "$ws/.vscode/launch.json" &&
+   grep -qF '"tasks": []' "$ws/.vscode/tasks.json" && grep -qF '"configurations": []' "$ws/.vscode/launch.json"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "vscode workspace without debug"
+eigen_args
+run --yes --stop-after 5 --ide vscode --no-debug "${EIGEN[@]}"
+ws="$DIR/workspace"
+if [[ $RC == 0 ]] && json_valid "$ws/.vscode/tasks.json" "$ws/.vscode/launch.json" &&
+   grep -qF '"label": "RP2350: flash over USB (BOOTSEL, picotool load -x)"' "$ws/.vscode/tasks.json" &&
+   ! grep -qF "openocd" "$ws/.vscode/tasks.json" && grep -qF '"configurations": []' "$ws/.vscode/launch.json"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "clion workspace and starter"
+eigen_args
+run --yes --stop-after 5 --ide clion "${EIGEN[@]}"
+printf 'export SB_TEST_ENV=clion\n' > "$DIR/selfbus-env.sh"
+RC2=0
+"$DIR/workspace/clion.sh" "a b" > "$DIR.starter.out" 2>&1 || RC2=$?
+if [[ $RC == 0 && $RC2 == 0 && ! -e $DIR/workspace/selfbus.code-workspace && ! -e $DIR/workspace/.vscode ]] &&
+   [[ "$(cat "$DIR/tools/clion-9.9.9/start.log")" == $'a b\nenv clion' ]] &&
+   grep -qF "[5] wrote $DIR/workspace/clion.sh" "$OUT"; then
+    pass
+else
+    fail "rc $RC, starter $RC2"
+fi
+
+start "workspace in a dry run"
+eigen_args
+run --yes --stop-after 4 "${EIGEN[@]}"
+OUT="$DIR.dry.out"
+run --yes --dry-run --ide vscode
+if [[ $RC == 0 && ! -e $DIR/workspace ]] &&
+   grep -qF "[5] plan: write $DIR/workspace/code.sh, selfbus.code-workspace, .vscode/tasks.json" "$OUT"; then
     pass
 else
     fail "rc $RC"
