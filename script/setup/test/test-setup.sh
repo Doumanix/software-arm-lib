@@ -653,6 +653,53 @@ printf 'CMAKE_VERSION=1\n' >> "$DIR/repos/software-arm-incubation/software-arm-l
 SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 run --yes --stop-after 4
 expect 2 "duplicate key CMAKE_VERSION"
 
+# The IDE pins of this repository: checks of the script, all extensions, dependencies before the extensions that need
+# them (Cortex-Debug needs the four mcu-debug extensions, memory-view and rtos-views need debug-tracker-vscode)
+CASE="repository pins of vs code, its extensions and clion"
+RC=0
+OUT=""
+ide_pins=$(
+    # shellcheck source=../selfbus-setup.sh
+    source "$SETUP"
+    SB_LOG=/dev/null
+    read_pins "$(dirname -- "$SETUP")/../tool-pins.txt"
+    check_vscode_pins tool-pins.txt
+    check_download_pins tool-pins.txt CLION ide
+    for name in "${SB_VSCODE_EXTENSIONS[@]}"; do
+        printf '%s ' "${SB_PIN[VSCODE_EXT_${name}_ID]}"
+    done
+) || RC=$?
+expected="mcu-debug.debug-tracker-vscode mcu-debug.memory-view mcu-debug.rtos-views mcu-debug.peripheral-viewer"
+expected+=" marus25.cortex-debug ms-vscode.cmake-tools ms-vscode.cpptools "
+if [[ $RC == 0 && $ide_pins == "$expected" ]]; then pass; else fail "rc $RC: $ide_pins"; fi
+
+# Each case: a pin changed with sed, the error expected from the checks
+while IFS='|' read -r what change error; do
+    CASE="ide pins: $what"
+    RC=0
+    OUT="$WORK/ide-pins.out"
+    sed "$change" "$(dirname -- "$SETUP")/../tool-pins.txt" > "$WORK/ide pins.txt"
+    (
+        # shellcheck source=../selfbus-setup.sh
+        source "$SETUP"
+        SB_LOG=/dev/null
+        read_pins "$WORK/ide pins.txt"
+        check_vscode_pins "$WORK/ide pins.txt"
+        check_download_pins "$WORK/ide pins.txt" CLION ide
+    ) > "$OUT" 2>&1 || RC=$?
+    expect 2 "$error"
+done <<'EOF'
+vs code url without commit|/^VSCODE_BASE_URL=/s#/661626d0e72f97806550790a98fb87116c9db825##|neither VSCODE_BASE_URL
+vs code commit not a hash|s#^VSCODE_COMMIT=.*#VSCODE_COMMIT=1.148.0#|VSCODE_COMMIT is not a commit hash
+vs code hash not hex|s#^VSCODE_LINUX_X86_64_SHA256=.*#VSCODE_LINUX_X86_64_SHA256=abc#|is not a SHA-256
+clion url not https|s#^CLION_BASE_URL=https:#CLION_BASE_URL=http:#|CLION_BASE_URL must start with https://
+clion file without version|/^CLION_LINUX_X86_64_FILE=/s#-2026.3.0.2##|nor CLION_LINUX_X86_64_FILE
+extension name|s#^VSCODE_EXTENSIONS=#VSCODE_EXTENSIONS=cmake-tools #|'cmake-tools' is not a name of A-Z
+extension without a pin|s#^VSCODE_EXTENSIONS=#VSCODE_EXTENSIONS=OTHER #|missing value for VSCODE_EXT_OTHER_VERSION
+extension id|s#^VSCODE_EXT_CPPTOOLS_ID=.*#VSCODE_EXT_CPPTOOLS_ID=cpptools#|VSCODE_EXT_CPPTOOLS_ID is not an extension ID
+extension url without version|/^VSCODE_EXT_CORTEX_DEBUG_BASE_URL=/s#1.12.1/##|does not contain the version 1.12.1
+EOF
+
 start "no download and old cmake"
 eigen_args
 SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 run --yes --stop-after 4 --no-download "${EIGEN[@]}"

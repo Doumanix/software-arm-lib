@@ -17,9 +17,9 @@
 # The Arm GNU Toolchain (with GDB) and Ninja are not pinned here: script/build-lpc.cmake of the library downloads them
 # to <lib>/.toolchain/. CMake, Pico SDK, picotool and OpenOCD are pinned in script/tool-pins.txt of the library.
 #
-# Steps: 0 checks, 1 profile, 2 system packages, 3 repositories, 4 tools (CMake, 4b Pico SDK, 4c picotool), 5 IDE (choice
-# with --ide), 6 debug tools (6a OpenOCD, 6b udev rule, 6c GDB), 7 build check and report (LPC11xx,
-# RP2350, OpenOCD, GDB; a probe only with --probe-check). An interrupted run continues at the first open step.
+# Steps: 0 checks, 1 profile, 2 system packages, 3 repositories, 4 tools (CMake, 4b Pico SDK, 4c picotool), 5 IDE
+# (choice with --ide), 6 debug tools (6a OpenOCD, 6b udev rule, 6c GDB), 7 build check and report (LPC11xx, RP2350,
+# OpenOCD, GDB; a probe only with --probe-check). An interrupted run continues at the first open step.
 #
 # Test hooks (only for script/setup/test/, not for normal use):
 #   SB_SETUP_OS_RELEASE=<file>             instead of /etc/os-release
@@ -444,7 +444,8 @@ read_pins() {
 }
 
 # Checks that the download pins of <tool> (CMAKE, NINJA, ...) exist and that the base URL and a file name with a
-# version number contain the version
+# version number contain the version. With "ide" one of the two is enough (JetBrains has no version in the base URL),
+# and the commit <tool>_COMMIT counts instead of the version if there is one (the download folder of VS Code).
 check_download_pins() {
     local file=$1 tool=$2 key version
     for key in "${tool}_VERSION" "${tool}_BASE_URL" "${tool}_LINUX_X86_64_FILE" "${tool}_LINUX_X86_64_SHA256"; do
@@ -453,8 +454,21 @@ check_download_pins() {
         fi
     done
     version=${SB_PIN[${tool}_VERSION]}
+    if [[ ${3:-} == ide ]]; then
+        if [[ -n ${SB_PIN[${tool}_COMMIT]:-} ]]; then
+            if [[ ! ${SB_PIN[${tool}_COMMIT]} =~ ^[0-9a-f]{40}$ ]]; then
+                die 2 "$file: ${tool}_COMMIT is not a commit hash (40 lower-case hex digits)"
+            fi
+            version=${SB_PIN[${tool}_COMMIT]}
+        fi
+        if [[ ${SB_PIN[${tool}_BASE_URL]} != *"$version"* && ${SB_PIN[${tool}_LINUX_X86_64_FILE]} != *"$version"* ]]
+        then
+            die 2 "$file: neither ${tool}_BASE_URL nor ${tool}_LINUX_X86_64_FILE contains $version"
+        fi
+    fi
     for key in "${tool}_BASE_URL" "${tool}_LINUX_X86_64_FILE"; do
-        if [[ ${SB_PIN[$key]} != *"$version"* && ( $key == *_BASE_URL || ${SB_PIN[$key]} =~ [0-9]\.[0-9] ) ]]; then
+        if [[ ${3:-} != ide && ${SB_PIN[$key]} != *"$version"* &&
+              ( $key == *_BASE_URL || ${SB_PIN[$key]} =~ [0-9]\.[0-9] ) ]]; then
             die 2 "$file: $key does not contain the version $version of ${tool}_VERSION"
         fi
     done
@@ -464,6 +478,28 @@ check_download_pins() {
     if [[ ! ${SB_PIN[${tool}_LINUX_X86_64_SHA256]} =~ ^[0-9a-f]{64}$ ]]; then
         die 2 "$file: ${tool}_LINUX_X86_64_SHA256 is not a SHA-256 (64 lower-case hex digits)"
     fi
+}
+
+# Checks the pins of VS Code (with its commit) and of the extensions in VSCODE_EXTENSIONS: download pins and the
+# extension ID VSCODE_EXT_<name>_ID. SB_VSCODE_EXTENSIONS gets the names in the order of the installation.
+check_vscode_pins() {
+    local file=$1 name
+    check_download_pins "$file" VSCODE ide
+    for name in VSCODE_COMMIT VSCODE_EXTENSIONS; do
+        if [[ -z ${SB_PIN[$name]:-} ]]; then
+            die 2 "$file: missing value for $name"
+        fi
+    done
+    read -r -a SB_VSCODE_EXTENSIONS <<< "${SB_PIN[VSCODE_EXTENSIONS]}"
+    for name in "${SB_VSCODE_EXTENSIONS[@]}"; do
+        if [[ ! $name =~ ^[A-Z0-9_]+$ ]]; then
+            die 2 "$file: VSCODE_EXTENSIONS: '$name' is not a name of A-Z, 0-9 and _"
+        fi
+        check_download_pins "$file" "VSCODE_EXT_$name"
+        if [[ ! ${SB_PIN[VSCODE_EXT_${name}_ID]:-} =~ ^[A-Za-z0-9-]+\.[A-Za-z0-9-]+$ ]]; then
+            die 2 "$file: VSCODE_EXT_${name}_ID is not an extension ID (<publisher>.<name>)"
+        fi
+    done
 }
 
 # Checks the pins of a Git source <tool> (PICO_SDK, PICOTOOL): tag = version, the commit of the tag is the pin
@@ -1121,7 +1157,8 @@ check_ide_choice() {
     case $1 in
         none | vscode | clion) ;;
         mcuxpresso)
-            die 2 "MCUXpresso is not part of this version, see the section IDE of the setup script in the README of"                   "the library; choose one of: ${SB_IDES[*]}"
+            die 2 "MCUXpresso is not part of this version, see the section IDE of the setup script in the README of" \
+                  "the library; choose one of: ${SB_IDES[*]}"
             ;;
         *) die 2 "unknown IDE '$1', choose one of: ${SB_IDES[*]}" ;;
     esac
