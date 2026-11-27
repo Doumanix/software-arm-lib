@@ -1275,17 +1275,21 @@ else
 fi
 VSCODEDIR="$DIR"
 
-# One line each in settings.json of the portable VS Code
+# One line each in settings.json of the portable VS Code; the caches of the C/C++ extension in data/cpptools/
+cpptools="$VSCODEDIR/tools/vscode-1.99.0/data/cpptools"
 while read -r key value; do
     start "vscode setting $key"
     if grep -qxF -e "    \"$key\": $value," -e "    \"$key\": $value" \
-            "$VSCODEDIR/tools/vscode-1.99.0/data/user-data/User/settings.json"; then
+            "$VSCODEDIR/tools/vscode-1.99.0/data/user-data/User/settings.json" && [[ -d $cpptools/browse ]]; then
         pass
     else
         fail "no \"$key\": $value"
     fi
-done <<'EOF'
+done <<EOF
 extensions.ignoreRecommendations true
+C_Cpp.intelliSenseCachePath "$cpptools"
+C_Cpp.default.browse.databaseFilename "$cpptools/browse/\${workspaceFolderBasename}.browse.vc.db"
+chat.disableAIFeatures true
 EOF
 
 start "vscode again keeps its extensions"

@@ -1228,8 +1228,15 @@ setup_vscode() {
         # files VS Code offers the C/C++ Extension Pack, one click installs extensions that are not pinned
         printf '{\n    "update.mode": "none",\n    "extensions.autoUpdate": false,\n' > "$settings"
         printf '    "extensions.autoCheckUpdates": false,\n    "extensions.ignoreRecommendations": true,\n' >> "$settings"
-        printf '    "telemetry.telemetryLevel": "off",\n    "cmake.enableAutomaticKitScan": false\n}\n' >> "$settings"
+        printf '    "telemetry.telemetryLevel": "off",\n    "cmake.enableAutomaticKitScan": false,\n' >> "$settings"
+        # The C/C++ extension keeps its IntelliSense cache and the browse database of each folder in data/ (not in
+        # ~/.cache/vscode-cpptools); no chat and AI features, so VS Code starts no Copilot runtime
+        printf '    "C_Cpp.intelliSenseCachePath": %s,\n' "$(json_string "$target/data/cpptools")" >> "$settings"
+        printf '    "C_Cpp.default.browse.databaseFilename": %s,\n' \
+            "$(json_string "$target/data/cpptools/browse/\${workspaceFolderBasename}.browse.vc.db")" >> "$settings"
+        printf '    "chat.disableAIFeatures": true\n}\n' >> "$settings"
     fi
+    mkdir -p -- "$target/data/cpptools/browse"
     installed=$("$target/bin/code" --list-extensions --show-versions 2>/dev/null) || installed=""
     for name in "${SB_VSCODE_EXTENSIONS[@]}"; do
         id=${SB_PIN[VSCODE_EXT_${name}_ID]}
