@@ -1936,6 +1936,23 @@ start "dry run plans the ide check"
 run --yes --dry-run
 expect 0 "[7] plan: (i) vscode --version, the pinned extensions of VS Code and the files in workspace/"
 
+start "dry run plans the clion check without extensions"
+run --yes --dry-run --ide clion
+if [[ $RC == 0 ]] && grep -qF "[7] plan: (i) clion --version and the files in workspace/" "$OUT" &&
+   ! grep -qF "extensions of VS Code" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "dry run without an ide plans no ide check"
+run --yes --dry-run --ide none
+if [[ $RC == 0 ]] && grep -qF "[7] plan: write" "$OUT" && ! grep -qF "plan: (i)" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
 start "probe check needs the debug tools"
 run --yes --dry-run --probe-check --no-debug
 expect 2 "--probe-check needs the debug tools"

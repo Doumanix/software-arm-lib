@@ -2087,9 +2087,10 @@ step_7() {
                 say "plan: (h) probe check, openocd -c init -c targets -c shutdown"
             fi
         fi
-        if [[ ${SB_OPT[ide]:-none} != none ]]; then
-            say "plan: (i) ${SB_OPT[ide]} --version, the pinned extensions of VS Code and the files in workspace/"
-        fi
+        case ${SB_OPT[ide]:-none} in
+            vscode) say "plan: (i) vscode --version, the pinned extensions of VS Code and the files in workspace/" ;;
+            clion) say "plan: (i) clion --version and the files in workspace/" ;;
+        esac
         say "plan: write $SB_ENV_FILE and $SB_REPORT"
         return
     fi
