@@ -1407,7 +1407,13 @@ check_probe() {
 
 write_env() {
     local cmake=$1 arm=$2 ninja=$3 dir picotool=${SB_STATE_VALUES[tool.picotool_dir]:-}
-    local -a path=("$ninja" "$(dirname -- "$cmake")" "$arm/bin")
+    local -a path=("$ninja")
+    # Only a downloaded CMake (tools/); a system CMake is in PATH anyway, and /usr/bin in front would hide the pinned
+    # tools behind system packages of the same name
+    if [[ $(dirname -- "$cmake") == "$SB_ROOT"/* ]]; then
+        path+=("$(dirname -- "$cmake")")
+    fi
+    path+=("$arm/bin")
     # PICOTOOL_DIR is <prefix>/lib/cmake/picotool, the program is in <prefix>/bin
     if [[ -n $picotool && -x ${picotool%/*/*/*}/bin/picotool ]]; then
         path+=("${picotool%/*/*/*}/bin")

@@ -1031,6 +1031,41 @@ else
     fail "$(cat "$DIR/selfbus-env.sh")"
 fi
 
+# Order in PATH: Ninja, a downloaded CMake (only that one), Arm GNU, picotool, OpenOCD, then the old PATH
+for cmake_dir in /usr/bin tools/cmake-3.31.8/bin; do
+    start "selfbus-env.sh path order with cmake in $cmake_dir"
+    RC=0
+    (
+        # shellcheck source=../selfbus-setup.sh
+        source "$SETUP"
+        SB_ROOT="$DIR"
+        SB_LOG="$DIR/setup.log"
+        SB_ENV_FILE="$DIR/selfbus-env.sh"
+        SB_OPT[profile]=eigen
+        mkdir -p -- "$DIR/tools/picotool-2.2.0/bin"
+        printf '#!/bin/sh\n' > "$DIR/tools/picotool-2.2.0/bin/picotool"
+        chmod +x "$DIR/tools/picotool-2.2.0/bin/picotool"
+        SB_STATE_VALUES[tool.picotool_dir]="$DIR/tools/picotool-2.2.0/lib/cmake/picotool"
+        SB_STATE_VALUES[tool.openocd]="$DIR/tools/openocd-0.12.0-7"
+        cmake=$cmake_dir/cmake
+        if [[ $cmake_dir != /* ]]; then
+            cmake=$DIR/$cmake
+        fi
+        write_env "$cmake" "$DIR/arm gnu" "$DIR/ninja"
+    ) > "$OUT" 2>&1 || RC=$?
+    expected="$DIR/ninja:$DIR/arm gnu/bin:$DIR/tools/picotool-2.2.0/bin:$DIR/tools/openocd-0.12.0-7/bin:/old path"
+    if [[ $cmake_dir != /* ]]; then
+        expected="$DIR/ninja:$DIR/$cmake_dir:${expected#"$DIR/ninja:"}"
+    fi
+    # shellcheck disable=SC2016
+    if [[ $RC == 0 && "$(bash -c 'PATH="/old path"; source "$1"; printf %s "$PATH"' _ "$DIR/selfbus-env.sh")" == \
+          "$expected" ]]; then
+        pass
+    else
+        fail "rc $RC: $(cat "$DIR/selfbus-env.sh" 2>&1)"
+    fi
+done
+
 start "build check with no-rp and no-debug"
 setup_fake_cmake --no-rp --no-debug
 run --yes
