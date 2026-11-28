@@ -486,8 +486,9 @@ else
     fail "rc $RC"
 fi
 
-# Minimum and warning by IDE (GB): none 4 and 10, vscode 6 and 12, clion 12 and 18; --yes without --ide is vscode
-while read -r ide min warning; do
+# Minimum and warning by IDE (GB): none 4 and 10, vscode 6 and 12, clion 12 and 18; --yes without --ide is vscode.
+# With enough space step 0 names the minimum of the IDE
+while read -r ide min warning with; do
     start "space limits with ide $ide are $min and $warning GB"
     args=(--yes --stop-after 0)
     if [[ $ide != default ]]; then
@@ -503,16 +504,16 @@ while read -r ide min warning; do
     rm -f -- "$DIR/setup-state.txt"
     SB_SETUP_FAKE_FREE_KB=$((warning * 1024 * 1024)) run "${args[@]}"
     if [[ $rc_min == 2 && $below_min == 1 && $rc_warn == 0 && $warned == 1 && $RC == 0 ]] &&
-       grep -qF "free space: $warning GB" "$OUT" && ! grep -qF "less than" "$OUT"; then
+       grep -qF "[0] free space: $warning GB, $min GB needed $with" "$OUT" && ! grep -qF "less than" "$OUT"; then
         pass
     else
         fail "rc $rc_min below $min GB, $rc_warn at $min GB, $RC at $warning GB"
     fi
 done <<'EOF'
-none 4 10
-vscode 6 12
-default 6 12
-clion 12 18
+none 4 10 without an IDE
+vscode 6 12 with VS Code
+default 6 12 with VS Code
+clion 12 18 with CLion
 EOF
 
 # Step 0 counts the default vscode; CLion chosen in step 5 is checked again before its download
@@ -521,8 +522,8 @@ eigen_args
 SB_SETUP_FAKE_FREE_KB=$((8 * 1024 * 1024)) SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
     run_input 'clion\n' --stop-after 5 "${EIGEN[@]}"
 if [[ $RC == 2 && ! -e $DIR/tools/clion-9.9.9 && ! -e $DIR/downloads/CLion-9.9.9.tar.gz ]] &&
-   grep -qF "[0] free space: 8 GB" "$OUT" && grep -qF "[5] ERROR: only 8 GB free in $DIR, 12 GB are needed" "$OUT"
-then
+   grep -qF "[0] free space: 8 GB, 6 GB needed with VS Code" "$OUT" &&
+   grep -qF "[5] ERROR: only 8 GB free in $DIR, 12 GB are needed" "$OUT"; then
     pass
 else
     fail "rc $RC"
@@ -1262,7 +1263,7 @@ code="$DIR/tools/vscode-1.99.0"
 if [[ $RC == 0 && -x $code/bin/code && ! -e $DIR/tools/.extract ]] &&
    [[ "$(cat "$code/data/extensions.txt")" == $'test.dep@1.0.0\ntest.main@2.0.0' ]] &&
    grep -qF '"update.mode": "none"' "$code/data/user-data/User/settings.json" &&
-   grep -qF '"extensions.autoUpdate": false' "$code/data/user-data/User/settings.json" &&
+   grep -qF '"extensions.autoUpdate": "off"' "$code/data/user-data/User/settings.json" &&
    grep -qF '"telemetry.telemetryLevel": "off"' "$code/data/user-data/User/settings.json" &&
    grep -qF '"cmake.enableAutomaticKitScan": false' "$code/data/user-data/User/settings.json" &&
    json_valid "$code/data/user-data/User/settings.json" &&
@@ -1274,6 +1275,24 @@ else
     fail "rc $RC"
 fi
 VSCODEDIR="$DIR"
+
+# One line each in settings.json of the portable VS Code; the caches of the C/C++ extension in data/cpptools/
+cpptools="$VSCODEDIR/tools/vscode-1.99.0/data/cpptools"
+while read -r key value; do
+    start "vscode setting $key"
+    if grep -qxF -e "    \"$key\": $value," -e "    \"$key\": $value" \
+            "$VSCODEDIR/tools/vscode-1.99.0/data/user-data/User/settings.json" && [[ -d $cpptools/browse ]]; then
+        pass
+    else
+        fail "no \"$key\": $value"
+    fi
+done <<EOF
+extensions.autoUpdate "off"
+extensions.ignoreRecommendations true
+C_Cpp.intelliSenseCachePath "$cpptools"
+C_Cpp.default.browse.databaseFilename "$cpptools/browse/\${workspaceFolderBasename}.browse.vc.db"
+chat.disableAIFeatures true
+EOF
 
 start "vscode again keeps its extensions"
 DIR="$VSCODEDIR"
@@ -1807,6 +1826,7 @@ if [[ $RC == 5 ]] && grep -qF "7i  PASS" "$report" && grep -qF "(i) workspace fi
    grep -qF "(i) VS Code 1.99.0, commit $commit" "$OUT" &&
    grep -qF "  VS Code:    1.99.0, commit $commit, portable mode, settings and extensions in data/" "$report" &&
    grep -qF "  Extensions: test.dep@1.0.0, test.main@2.0.0" "$report" &&
+   grep -qF "              no other extensions are needed; recommendations are off" "$report" &&
    grep -qF "  Space:      about 1.5 GB in tools/ with the extensions" "$report" &&
    grep -qF "  Start:      $DIR/workspace/code.sh (loads selfbus-env.sh)" "$report" &&
    grep -qF "  Workspace:  $DIR/workspace/selfbus.code-workspace" "$report" &&
@@ -1916,6 +1936,23 @@ EOF
 start "dry run plans the ide check"
 run --yes --dry-run
 expect 0 "[7] plan: (i) vscode --version, the pinned extensions of VS Code and the files in workspace/"
+
+start "dry run plans the clion check without extensions"
+run --yes --dry-run --ide clion
+if [[ $RC == 0 ]] && grep -qF "[7] plan: (i) clion --version and the files in workspace/" "$OUT" &&
+   ! grep -qF "extensions of VS Code" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "dry run without an ide plans no ide check"
+run --yes --dry-run --ide none
+if [[ $RC == 0 ]] && grep -qF "[7] plan: write" "$OUT" && ! grep -qF "plan: (i)" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
 
 start "probe check needs the debug tools"
 run --yes --dry-run --probe-check --no-debug

@@ -87,6 +87,7 @@ SB_MIN_CMAKE="3.28"
 declare -A SB_MIN_FREE_GB=([none]=4 [vscode]=6 [clion]=12)
 declare -A SB_WARN_FREE_GB=([none]=10 [vscode]=12 [clion]=18)
 declare -A SB_SETUP_SIZE=([none]="about 2.5 GB" [vscode]="about 4 GB with VS Code" [clion]="about 9.5 GB with CLion")
+declare -A SB_IDE_WITH=([none]="without an IDE" [vscode]="with VS Code" [clion]="with CLion")
 SB_SUPPORTED_DISTROS=("ubuntu 24.04" "ubuntu 26.04" "debian 12")
 SB_PACKAGES=(git curl ca-certificates xz-utils unzip tar coreutils)
 # Without these picotool is built without USB
@@ -694,7 +695,7 @@ check_free_space() {
         fi
         die 2 "$text (${SB_SETUP_SIZE[$ide]})"
     fi
-    say "free space: $((free / 1024 / 1024)) GB"
+    say "free space: $((free / 1024 / 1024)) GB, ${SB_MIN_FREE_GB[$ide]} GB needed ${SB_IDE_WITH[$ide]}"
     if ((free < SB_WARN_FREE_GB[$ide] * 1024 * 1024)); then
         warn "less than ${SB_WARN_FREE_GB[$ide]} GB free: enough for this setup (${SB_SETUP_SIZE[$ide]})," \
              "but little room for more builds"
@@ -1224,11 +1225,21 @@ setup_vscode() {
     mkdir -p -- "$target/data/extensions" "${settings%/*}"
     if [[ ! -f $settings ]]; then
         # No updates, no telemetry; no kit scan of CMake Tools, the presets need no kits (the scan writes the
-        # compilers it finds to ~/.local/share/CMakeTools, outside the portable VS Code)
-        printf '{\n    "update.mode": "none",\n    "extensions.autoUpdate": false,\n' > "$settings"
-        printf '    "extensions.autoCheckUpdates": false,\n    "telemetry.telemetryLevel": "off",\n' >> "$settings"
-        printf '    "cmake.enableAutomaticKitScan": false\n}\n' >> "$settings"
+        # compilers it finds to ~/.local/share/CMakeTools, outside the portable VS Code). No recommendations: for C++
+        # files VS Code offers the C/C++ Extension Pack, one click installs extensions that are not pinned. The values
+        # are in the format of VS Code 1.148, which would otherwise rewrite them at the first start (false to "off")
+        printf '{\n    "update.mode": "none",\n    "extensions.autoUpdate": "off",\n' > "$settings"
+        printf '    "extensions.autoCheckUpdates": false,\n' >> "$settings"
+        printf '    "extensions.ignoreRecommendations": true,\n' >> "$settings"
+        printf '    "telemetry.telemetryLevel": "off",\n    "cmake.enableAutomaticKitScan": false,\n' >> "$settings"
+        # The C/C++ extension keeps its IntelliSense cache and the browse database of each folder in data/ (not in
+        # ~/.cache/vscode-cpptools); no chat and AI features, so VS Code starts no Copilot runtime
+        printf '    "C_Cpp.intelliSenseCachePath": %s,\n' "$(json_string "$target/data/cpptools")" >> "$settings"
+        printf '    "C_Cpp.default.browse.databaseFilename": %s,\n' \
+            "$(json_string "$target/data/cpptools/browse/\${workspaceFolderBasename}.browse.vc.db")" >> "$settings"
+        printf '    "chat.disableAIFeatures": true\n}\n' >> "$settings"
     fi
+    mkdir -p -- "$target/data/cpptools/browse"
     installed=$("$target/bin/code" --list-extensions --show-versions 2>/dev/null) || installed=""
     for name in "${SB_VSCODE_EXTENSIONS[@]}"; do
         id=${SB_PIN[VSCODE_EXT_${name}_ID]}
@@ -1879,6 +1890,7 @@ report_ide() {
             printf '  VS Code:    %s, portable mode, settings and extensions in data/ (%s)\n' \
                 "${SB_STATE_VALUES[ide.version]:-?}" "${SB_STATE_VALUES[tool.vscode]:-?}"
             printf '  Extensions: %s\n' "${SB_STATE_VALUES[ide.extensions]:-?}"
+            printf '              no other extensions are needed; recommendations are off\n'
             printf '  Space:      about 1.5 GB in tools/ with the extensions\n'
             printf '  Start:      %s (loads selfbus-env.sh)\n' "$ws/code.sh"
             printf '  Workspace:  %s, tasks and launch configuration in %s\n' "$ws/selfbus.code-workspace" "$ws/.vscode"
@@ -2077,9 +2089,10 @@ step_7() {
                 say "plan: (h) probe check, openocd -c init -c targets -c shutdown"
             fi
         fi
-        if [[ ${SB_OPT[ide]:-none} != none ]]; then
-            say "plan: (i) ${SB_OPT[ide]} --version, the pinned extensions of VS Code and the files in workspace/"
-        fi
+        case ${SB_OPT[ide]:-none} in
+            vscode) say "plan: (i) vscode --version, the pinned extensions of VS Code and the files in workspace/" ;;
+            clion) say "plan: (i) clion --version and the files in workspace/" ;;
+        esac
         say "plan: write $SB_ENV_FILE and $SB_REPORT"
         return
     fi
