@@ -725,6 +725,7 @@ bool BcuDefault::flushUserMemory(const UsrCallbackType reason) const
 #ifndef IAP_EMULATION
     bus->pause();
 #else
+    extern bool testFlushPauseEnabled; // false by default, a host test sets it to get the real pause
     if (testFlushPauseEnabled)
     {
         bus->pause();

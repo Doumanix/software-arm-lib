@@ -320,12 +320,4 @@ protected:
 #define  MAX_GROUP_TEL_PER_SECOND  28
 #define  DEFAULT_GROUP_TEL_WAIT_MILLIS  1000/MAX_GROUP_TEL_PER_SECOND
 
-#ifdef IAP_EMULATION
-/**
- * Host tests only: while true, @ref BcuDefault::flushUserMemory pauses the bus like on the device. false by default,
- * the emulated bus has no interrupt that ends a pause. Defined in test/sblib/cpu-emu/system_lpc11xx.cpp.
- */
-extern bool testFlushPauseEnabled;
-#endif
-
 #endif /* SBLIB_KNX_BCUDEFAULT_H_ */

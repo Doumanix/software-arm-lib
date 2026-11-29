@@ -15,6 +15,7 @@
 #include "mask0701_fixture.h"
 #include "mask07xx_test_helpers.h"
 
+#include <flush_pause.h>
 #include <sblib/eib/bcu_default.h>
 #include <sblib/eib/bus.h>
 #include <sblib/usr_callback.h>

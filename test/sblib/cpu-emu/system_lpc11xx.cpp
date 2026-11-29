@@ -3,6 +3,7 @@
 #include "iap_emu.h"
 #include "sblib/platform.h"
 #include "wait_hook.h"
+#include <flush_pause.h>
 
 SCB_Type           _SCB;
 SysTick_Type       _SysTick;
@@ -486,6 +487,6 @@ void _test_wfi(void)
     setMillis(millis() + wfiSystemTimeInc);
 }
 
-// Declared in sblib/eib/bcu_default.h. Here and not in a file of its own: the sblib refers to it, and this object is
-// in every test program (_test_wfi), also where the linker reads the sblib-test library before the sblib.
+// Declared in flush_pause.h. Here and not in a file of its own: the sblib refers to it, and this object is in
+// every test program (_test_wfi), also where the linker reads the sblib-test library before the sblib.
 bool testFlushPauseEnabled = false;
