@@ -6,8 +6,6 @@
  * turns each case into replies and line levels of the model and compares the result with the expectation for the
  * RP2350.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.

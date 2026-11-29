@@ -14,8 +14,6 @@
  * - Reply::AbortSdaHeld: the STOP of the abort ends normally, then a slave pulls SDA low and keeps it there
  *   (master idle, SDA low: the case of BusError in sblib/src/rp2350/i2c_master.cpp).
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.

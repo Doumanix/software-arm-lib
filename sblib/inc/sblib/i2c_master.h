@@ -25,8 +25,6 @@
  * RP2350: the Pico SDK reports a lost arbitration like an address NAK, so the RP2350 transport never returns
  * ArbitrationLost but AddressNak, and the ...WithRetry() functions make no further attempt.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * @par
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as

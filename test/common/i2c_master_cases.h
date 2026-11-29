@@ -20,8 +20,6 @@
  *         STOP after an abort, repeated START, recovery with STOP
  * A case that a model cannot show is marked as not mappable, with the reason.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * @par
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as

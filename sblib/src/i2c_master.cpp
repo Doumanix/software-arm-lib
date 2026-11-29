@@ -22,8 +22,6 @@
  * Slave states cannot occur, AA stays 0 outside the master receiver states (15.8.1, Table 232). A state that is
  * not in the list resets the controller (BusError).
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * @par
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
