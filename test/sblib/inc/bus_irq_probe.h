@@ -9,11 +9,12 @@
  * Scope: busTimerInterrupt() makes every call of Bus::timerInterruptHandler() in test/lib-test-cases/src/knx
  * (mask07xx_test_helpers.h: startBus(), finishSending(); test_bus_receive_group_copy.cpp) and in
  * test/lib-test-cases/src/test_prot_memory_lf.cpp. Outside of a scope, and so counted as foreground, are:
- * - test/sblib/src/protocol.cpp and test/sblib/src/wrapper.cc (the table driven tests with their own bcu)
- * - test/lib-test-cases/src/knx/test_mask0701_profile.cpp (preset x64_profile, it counts memory accesses instead)
- * - the direct calls of Bus::handleTelegram() in test_bus_receive_group_copy.cpp and test_bus_receive_no_pointer.cpp,
- *   they check the SPI chip or the pointers instead
- * - test/rp2350-host, a test program of its own without a BusIrqBackend
+ * - test/sblib/src/protocol.cpp:117, :126, :202, :244, :347, :349 (the table driven tests with their own bcu)
+ * - test/lib-test-cases/src/knx/test_mask0701_profile.cpp:163, :165 (preset x64_profile, it counts memory accesses)
+ * - the direct calls of Bus::handleTelegram() in test_bus_receive_group_copy.cpp:99 and
+ *   test_bus_receive_no_pointer.cpp:144, they check the SPI chip or the pointers instead
+ * - test/rp2350-host/src/test_bus.cpp:219, a test program of its own without a BusIrqBackend
+ * test/sblib/src/wrapper.cc:45 also calls the handler, but isn't built (commented out in sblib-test.cmake:19).
  *
  * Limit: a BusIrqBackend counts the calls of the backend interface (UserEepromBackend), not what the backend does
  * below it, e.g. a read of the emulated flash or a FlashGuard::pauseForFlash(). The SPI EEPROM has counters of its
