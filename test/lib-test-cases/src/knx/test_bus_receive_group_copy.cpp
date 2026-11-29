@@ -5,6 +5,10 @@
  * group addresses in a copy in RAM. Whether the table has length 0 and accepts all group addresses comes from the
  * copy too, so a group telegram makes no access to the backend.
  *
+ * The same holds for the other work of the bus interrupt: the reception of a telegram to the own address, to
+ * another one and a broadcast, and the end of a transmission with the repetitions of the transport layer. These
+ * tests count the calls of the store (BusIrqBackend, bus_irq_probe.h) and the accesses to the emulated SPI chip.
+ *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.
@@ -248,4 +252,269 @@ TEST_CASE("Group address copy: 1000 group telegrams make no access to the SPI ch
         CHECK(telegramTransactions == 0);
         CHECK(telegramBusBytes == 0);
     }
+}
+
+namespace
+{
+    constexpr uint16_t REMOTE_ADDRESS = 0x1201; //!< partner of the transport layer connection, not the own address
+
+    /** What the bus interrupt makes of a received telegram */
+    struct Reception
+    {
+        bool accepted;       //!< handed to the upper layers
+        uint8_t acknowledge; //!< the acknowledge the bus sends, 0 for none
+    };
+
+    /** Runs the bus interrupt at a timeout: no capture event, as in mask07xx::finishSending() */
+    void timeoutInterrupt(Bus& bus)
+    {
+        LPC_TMR16B1->IR = 0;
+        busTimerInterrupt(bus);
+    }
+
+    /**
+     * @brief Lets the bus interrupt end the reception of a group value write to @p destination.
+     *
+     * The frame is the one of receive(), with an individual @p destination if @p group is false. The interrupt
+     * comes at the end of the telegram (RECV_WAIT_FOR_STARTBIT_OR_TELEND in bus.cpp) and calls handleTelegram().
+     */
+    Reception receiveInInterrupt(const F& f, const uint16_t destination, const bool group)
+    {
+        uint8_t frame[] = {0xBC, 0x12, 0x01,
+                           static_cast<uint8_t>(destination >> 8), static_cast<uint8_t>(destination & 255),
+                           0x61, 0x00, 0x81, 0x00};
+        if (group)
+        {
+            frame[NPDU_CONTROL_BYTE] |= T_GROUP_ADDRESS_FLAG_Msk;
+        }
+        uint8_t checksum = 0xff;
+        for (unsigned int i = 0; i < sizeof(frame) - 1; ++i)
+        {
+            checksum ^= frame[i];
+        }
+        frame[sizeof(frame) - 1] = checksum;
+
+        Bus& bus = *f.bcu->bus;
+        bus.telegramLen = 0;
+        memcpy(bus.rx_telegram, frame, sizeof(frame));
+        bus.nextByteIndex = sizeof(frame);
+        bus.valid = true;
+        bus.checksum = 0;
+        bus.rx_error = RX_OK;
+        bus.state = Bus::RECV_WAIT_FOR_STARTBIT_OR_TELEND;
+        timeoutInterrupt(bus);
+        const Reception result{bus.telegramLen != 0, bus.sendAck};
+        bus.telegramLen = 0;
+        return result;
+    }
+
+    /**
+     * Checks that the bus interrupt made no call of the store (BusIrqBackend) and no access to the SPI chip since
+     * the counters of the chip were @p transactions and @p busBytes.
+     * Limit: for the store only the calls of its interface count, not its reads of the emulated flash and not
+     * FlashGuard::pauseForFlash() (bus_irq_probe.h).
+     */
+    void checkBackendUntouched(const F& f, const uint64_t transactions, const uint64_t busBytes)
+    {
+        if (f.irqBackendCalls != nullptr)
+        {
+            CHECK(f.irqBackendCalls->total() == 0);
+        }
+        CHECK(F::spiChip().transactions == transactions);
+        CHECK(F::spiChip().busBytes == busBytes);
+    }
+
+    /**
+     * Lets the bus interrupt receive the acknowledge of the telegram it sent, a positive one if @p successful,
+     * after the last repetition of the link layer (RECV_WAIT_FOR_STARTBIT_OR_TELEND in bus.cpp).
+     */
+    void completeTransmission(Bus& bus, const bool successful)
+    {
+        bus.wait_for_ack_from_remote = true;
+        bus.currentByte = SB_BUS_NACK;
+        if (successful)
+        {
+            bus.currentByte = SB_BUS_ACK;
+        }
+        bus.sendRetries = bus.sendRetriesMax;
+        bus.parity = 1;
+        bus.nextByteIndex = 1;
+        bus.rx_error = RX_OK;
+        bus.tx_error = TX_OK;
+        bus.valid = true;
+        bus.checksum = 0;
+        bus.state = Bus::RECV_WAIT_FOR_STARTBIT_OR_TELEND;
+        timeoutInterrupt(bus);
+    }
+
+    /** A store that receives a group telegram in the bus interrupt while its begin() runs */
+    class InterruptedStore final : public BusIrqBackend<UserEepromStore>
+    {
+    public:
+        explicit InterruptedStore(const F& f)
+            : BusIrqBackend<UserEepromStore>(UserEepromStore::PageSize, 0),
+              f(f)
+        {
+        }
+
+        void begin() override
+        {
+            if (!interrupted)
+            {
+                interrupted = true;
+                receiveInInterrupt(f, F::GROUP_ADDRESS_1, true);
+            }
+            BusIrqBackend<UserEepromStore>::begin();
+        }
+
+        bool interrupted = false;
+
+    private:
+        const F& f;
+    };
+} // namespace
+
+TEST_CASE("Bus interrupt probe: a backend read in the interrupt is counted", "[bus][busIrqRam]")
+{
+    const char* const name = GENERATE("spi", "store");
+    BackendChoice backend(name);
+    CAPTURE(name);
+    F f;
+    const UserEepromBackend* storage = f.bcu->userEeprom->backend();
+    uint8_t value = 0;
+    storage->read(0, &value, 1);
+    if (f.irqBackendCalls != nullptr)
+    {
+        CHECK(f.irqBackendCalls->total() == 0);
+    }
+    const uint64_t transactions = F::spiChip().transactions;
+    {
+        const BusIrqScope outer;
+        {
+            const BusIrqScope inner;
+        }
+        storage->read(0, &value, 1); // still inside the outer scope
+    }
+    CHECK_FALSE(BusIrqScope::active());
+    if (F::spiBackend())
+    {
+        CHECK(F::spiChip().transactions > transactions);
+    }
+    else
+    {
+        REQUIRE(f.irqBackendCalls != nullptr);
+        CHECK(f.irqBackendCalls->read == 1);
+        CHECK(f.irqBackendCalls->total() == 1);
+    }
+}
+
+TEST_CASE("Bus interrupt with the RAM copy: reception reads only RAM", "[bus][busIrqRam]")
+{
+    const char* const name = GENERATE("spi", "store");
+    BackendChoice backend(name);
+    CAPTURE(name);
+    F f;
+    downloadAndFlush(f);
+    REQUIRE(copyActive(f));
+    f.bcu->setOwnAddress(F::OWN_ADDRESS);
+    const uint64_t transactionsBeforeOwn = F::spiChip().transactions;
+    const uint64_t busBytesBeforeOwn = F::spiChip().busBytes;
+
+    const Reception own = receiveInInterrupt(f, F::OWN_ADDRESS, false);
+    CHECK(own.accepted);
+    CHECK(own.acknowledge == SB_BUS_ACK);
+    const Reception other = receiveInInterrupt(f, F::OWN_ADDRESS + 1, false);
+    CHECK_FALSE(other.accepted);
+    CHECK(other.acknowledge == 0);
+    f.bcu->layerStatus() &= ~BCU_STATUS_TRANSPORT_LAYER;
+    const Reception withoutTransportLayer = receiveInInterrupt(f, F::OWN_ADDRESS + 1, false);
+    CHECK(withoutTransportLayer.accepted);
+    CHECK(withoutTransportLayer.acknowledge == 0);
+    f.bcu->layerStatus() |= BCU_STATUS_TRANSPORT_LAYER;
+    f.bcu->layerStatus() &= ~BCU_STATUS_LINK_LAYER;
+    const Reception withoutLinkLayer = receiveInInterrupt(f, F::OWN_ADDRESS, false);
+    CHECK(withoutLinkLayer.accepted);
+    CHECK(withoutLinkLayer.acknowledge == 0);
+    f.bcu->layerStatus() |= BCU_STATUS_LINK_LAYER;
+    checkBackendUntouched(f, transactionsBeforeOwn, busBytesBeforeOwn);
+
+    // An address table of length 0 accepts every group address, one outside of the user memory none
+    const bool readable = GENERATE(false, true);
+    CAPTURE(readable);
+    if (readable)
+    {
+        loadAddressTable(f, addressTable(0));
+    }
+    else
+    {
+        loadAddressTable(f, {}, OUTSIDE_USER_MEMORY);
+    }
+    const uint64_t transactions = F::spiChip().transactions;
+    const uint64_t busBytes = F::spiChip().busBytes;
+    const Reception broadcast = receiveInInterrupt(f, BROADCAST, true);
+    CHECK(broadcast.accepted);
+    CHECK(broadcast.acknowledge == SB_BUS_ACK);
+    const Reception unknownGroup = receiveInInterrupt(f, UNKNOWN_GROUP_ADDRESS, true);
+    CHECK(unknownGroup.accepted == readable);
+    if (readable)
+    {
+        CHECK(unknownGroup.acknowledge == SB_BUS_ACK);
+    }
+    else
+    {
+        CHECK(unknownGroup.acknowledge == 0);
+    }
+    checkBackendUntouched(f, transactions, busBytes);
+}
+
+TEST_CASE("Bus interrupt with the RAM copy: the end of a transmission reads only RAM", "[bus][busIrqRam]")
+{
+    const char* const name = GENERATE("spi", "store");
+    const bool successful = GENERATE(false, true);
+    BackendChoice backend(name);
+    CAPTURE(name, successful);
+    F f;
+    downloadAndFlush(f);
+    startBus(f);
+    f.bcu->sendConControlTelegram(T_ACK_PDU, REMOTE_ADDRESS, 0);
+    Bus& bus = *f.bcu->bus;
+    REQUIRE(bus.sendCurTelegram != nullptr);
+    const Data prepared = sending(f);
+    const uint64_t transactions = F::spiChip().transactions;
+    const uint64_t busBytes = F::spiChip().busBytes;
+    if (!successful)
+    {
+        // The transport layer repeats the T_ACK after a failed transmission (TL4_MAX_REPETITION_COUNT, knx_tlayer4.h)
+        for (int8_t repetition = 1; repetition <= TL4_MAX_REPETITION_COUNT; repetition++)
+        {
+            completeTransmission(bus, false);
+            REQUIRE(bus.sendCurTelegram != nullptr);
+            CHECK(f.bcu->conCtrlRepCount == repetition);
+            CHECK(sending(f) == prepared);
+        }
+    }
+    completeTransmission(bus, successful);
+    CHECK(bus.sendCurTelegram == nullptr);
+    CHECK(f.bcu->conCtrlRepCount == 0);
+    checkBackendUntouched(f, transactions, busBytes);
+}
+
+/*
+ * Known gap: BCU2::setUserMemoryExtension() (bcu2.cpp) sets the extension, calls its begin() and only then switches
+ * on the copy of the group addresses. A bus interrupt in between, with the bus running since bcu.begin(), reads the
+ * address table from the backend of the extension. Hidden until the copy covers this window, run it with
+ * "[bus-irq-late-extension]".
+ */
+TEST_CASE("Bus interrupt with the RAM copy: an extension set after the start of the bus", "[.][bus-irq-late-extension]")
+{
+    BackendChoice mirror("mirror");
+    F f(std::vector<F::Range>{});
+    downloadAndFlush(f);
+
+    // The address table outside of the user EEPROM, in the range the extension brings
+    loadAddressTable(f, {}, OUTSIDE_USER_MEMORY);
+    auto* store = new InterruptedStore(f); // lives as long as the test program, like the bcu
+    f.bcu->setUserMemoryExtension(new UserMemoryExtension(OUTSIDE_USER_MEMORY, UserEepromStore::PageSize, store));
+    REQUIRE(store->interrupted);
+    CHECK(store->irqCalls.total() == 0);
 }
