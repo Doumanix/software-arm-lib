@@ -485,3 +485,7 @@ void _test_wfi(void)
     runWaitHooks();
     setMillis(millis() + wfiSystemTimeInc);
 }
+
+// Declared in sblib/eib/bcu_default.h. Here and not in a file of its own: the sblib refers to it, and this object is
+// in every test program (_test_wfi), also where the linker reads the sblib-test library before the sblib.
+bool testFlushPauseEnabled = false;
