@@ -58,8 +58,9 @@ public:
 
     explicit UserEepromSYSTEMB() : UserEepromSYSTEMB(eepromStart, eepromSize, 4096) {}
 
-    [[nodiscard]] uint16_t& addrTabAddr() const override { return directAccess_16(addrTabAddrOffset); }
-    [[nodiscard]] uint16_t& assocTabAddr() const override { return directAccess_16(assocTabAddrOffset); }
+    /// The table addresses lie at odd offsets, so they are read byte by byte with field16() and not as uint16_t.
+    [[nodiscard]] uint16_t addrTabAddr() const override { return field16(addrTabAddrOffset); }
+    [[nodiscard]] uint16_t assocTabAddr() const override { return field16(assocTabAddrOffset); }
 
     /// Setters for the table addresses, they write at the SYSTEM B offsets through the Memory API
     bool setAddrTabAddr(const uint16_t value) override { return setShadow16(addrTabAddrOffset, value); }
@@ -483,11 +484,6 @@ private:
                   "the allocation sizes must end at allocationSizeFieldEnd");
     static_assert(allocationSizeFieldEnd <= eepromStart + 0x370,
                   "the allocation sizes must end before the head inherited from BCU2");
-
-    ///\todo These two asserts fail, see UserEeprom::directAccess_16 for details.
-    ///      The offset must be 2-byte aligned to avoid unaligned memory access.
-    //static_assert(addrTabAddrOffset   % 2 == 0, "addrTabAddrOffset must be 2-byte aligned");
-    //static_assert(assocTabAddrOffset   % 2 == 0, "assocTabAddrOffset must be 2-byte aligned");
 };
 
 #endif /* SBLIB_KNX_USEREEPROM_SYSTEMB_H_ */

@@ -108,8 +108,8 @@ namespace
         bcuUnderTest->setOwnAddress(ownAddress);
 
         UserEepromSYSTEMB* userEeprom = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom);
-        userEeprom->addrTabAddr() = addrTableAddress;
-        userEeprom->assocTabAddr() = assocTableAddress;
+        REQUIRE(userEeprom->setAddrTabAddr(addrTableAddress));
+        REQUIRE(userEeprom->setAssocTabAddr(assocTableAddress));
         userEeprom->setCommsTabAddr(objectTableAddress);
 
         putWord(memory(addrTableAddress), objectCount);

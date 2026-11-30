@@ -414,8 +414,8 @@ static Telegram apciPropertyValueWriteTelegrams_SystemB[] =
 static void setSystemBTableAddresses([[maybe_unused]] void* state, [[maybe_unused]] unsigned int var)
 {
     UserEepromBCU2* eeprom = static_cast<UserEepromBCU2*>(bcuUnderTest->userEeprom);
-    eeprom->addrTabAddr() = 0x3456;
-    eeprom->assocTabAddr() = 0x3458;
+    REQUIRE(eeprom->setAddrTabAddr(0x3456));
+    REQUIRE(eeprom->setAssocTabAddr(0x3458));
     eeprom->setCommsTabAddr(0x3500);
     eeprom->setEibObjAddr(0x3600);
     eeprom->setCommsSeg0Addr(0x3700);

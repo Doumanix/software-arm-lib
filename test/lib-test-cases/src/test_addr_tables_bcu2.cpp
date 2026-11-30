@@ -31,7 +31,7 @@ namespace
         TestAddrTablesBCU2()
         {
             IAP_Init_Flash(0xff);
-            bcu.userEeprom->addrTabAddr() = TableAddress;
+            REQUIRE(bcu.userEeprom->setAddrTabAddr(TableAddress));
             bytes = &bcu.userEeprom->userEepromData[TableAddress - bcu.userEeprom->startAddr()];
         }
 
@@ -107,7 +107,7 @@ TEST_CASE("BCU2 address table count includes the individual address", "[addr_tab
     {
         // 40 bytes before the end of the UserEeprom 0x3f00..0x4aff, the first chunk of 16 entries fits
         constexpr uint16_t NearEnd = 0x4b00 - 40;
-        table.bcu.userEeprom->addrTabAddr() = NearEnd;
+        REQUIRE(table.bcu.userEeprom->setAddrTabAddr(NearEnd));
         uint8_t* bytes = &table.bcu.userEeprom->userEepromData[NearEnd - table.bcu.userEeprom->startAddr()];
         putAddress(bytes + 1, 0, 0x1165);
         putAddress(bytes + 1, 1, 0x0064);
@@ -122,7 +122,7 @@ TEST_CASE("BCU2 address table count includes the individual address", "[addr_tab
         // Same table as above, through the copy of an SPI backend (enabled directly, the bcu keeps the mirror)
         auto* tables = static_cast<AddrTablesBCU2*>(table.bcu.addrTables);
         constexpr uint16_t NearEnd = 0x4b00 - 40;
-        table.bcu.userEeprom->addrTabAddr() = NearEnd;
+        REQUIRE(table.bcu.userEeprom->setAddrTabAddr(NearEnd));
         uint8_t* bytes = &table.bcu.userEeprom->userEepromData[NearEnd - table.bcu.userEeprom->startAddr()];
         putAddress(bytes + 1, 0, 0x1165);
         putAddress(bytes + 1, 1, 0x0064);
@@ -184,11 +184,11 @@ TEST_CASE("BCU2 RAM copy of the group addresses holds the length of the table", 
         tables->enableGroupAddressCache();
         REQUIRE(table.addrCount() == 0);
         REQUIRE(tables->readAddrTable(0, &length, 1));
-        table.bcu.userEeprom->addrTabAddr() = 0xF000; // neither in the user EEPROM nor in the user RAM
+        REQUIRE(table.bcu.userEeprom->setAddrTabAddr(0xF000)); // neither in the user EEPROM nor in the user RAM
         tables->refreshGroupAddresses();
         CHECK_FALSE(tables->readAddrTable(0, &length, 1));
         CHECK(table.indexOfAddr(0x0064) == -1);
-        table.bcu.userEeprom->addrTabAddr() = TestAddrTablesBCU2::TableAddress;
+        REQUIRE(table.bcu.userEeprom->setAddrTabAddr(TestAddrTablesBCU2::TableAddress));
         tables->refreshGroupAddresses();
         REQUIRE(tables->readAddrTable(0, &length, 1));
         CHECK(length == 0);
@@ -198,7 +198,7 @@ TEST_CASE("BCU2 RAM copy of the group addresses holds the length of the table", 
     {
         // 40 bytes before the end of the UserEeprom 0x3f00..0x4aff, like above
         constexpr uint16_t NearEnd = 0x4b00 - 40;
-        table.bcu.userEeprom->addrTabAddr() = NearEnd;
+        REQUIRE(table.bcu.userEeprom->setAddrTabAddr(NearEnd));
         uint8_t* bytes = &table.bcu.userEeprom->userEepromData[NearEnd - table.bcu.userEeprom->startAddr()];
         putAddress(bytes + 1, 0, 0x1165);
         putAddress(bytes + 1, 1, 0x0064);

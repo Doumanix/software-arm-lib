@@ -24,7 +24,7 @@ namespace
 
         Fixture()
         {
-            bcu.userEeprom->addrTabAddr() = AddrTableAddress;
+            REQUIRE(bcu.userEeprom->setAddrTabAddr(AddrTableAddress));
             REQUIRE(bcu.userEeprom->setLoadState(OT_ADDR_TABLE, LS_LOADING));
         }
 
@@ -46,7 +46,7 @@ TEST_CASE("BCU2 address table count beyond the user memory finds nothing", "[own
     IAP_Init_Flash(0xff);
     BCU2 bcu;
     constexpr uint16_t LastAddress = 0x04f0; // 16 bytes before the end of the UserEeprom 0x0100..0x04ff
-    bcu.userEeprom->addrTabAddr() = LastAddress;
+    REQUIRE(bcu.userEeprom->setAddrTabAddr(LastAddress));
     uint8_t* table = bcu.addrTables->addrTable();
     REQUIRE(table != nullptr);
     const uint8_t content[] = {0x03, 0x11, 0x65, 0x00, 0x64, 0x00, 0x65};

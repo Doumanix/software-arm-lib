@@ -47,8 +47,8 @@ namespace
 
         Fixture()
         {
-            bcu.userEeprom->addrTabAddr() = AddrTableAddress;
-            bcu.userEeprom->assocTabAddr() = AssocTableAddress;
+            REQUIRE(bcu.userEeprom->setAddrTabAddr(AddrTableAddress));
+            REQUIRE(bcu.userEeprom->setAssocTabAddr(AssocTableAddress));
             bcu.userEeprom->setCommsTabAddr(ObjectTableAddress);
         }
 
@@ -307,8 +307,8 @@ TEST_CASE("SYSTEMB tables are read without pointers in the SYSTEM B layout", "[c
 
     SECTION("table outside of the user memory is not read")
     {
-        f.bcu.userEeprom->addrTabAddr() = 0x0100;
-        f.bcu.userEeprom->assocTabAddr() = 0x0100;
+        REQUIRE(f.bcu.userEeprom->setAddrTabAddr(0x0100));
+        REQUIRE(f.bcu.userEeprom->setAssocTabAddr(0x0100));
         CHECK_FALSE(tablesBCU2->readAddrTable(0, buffer, 2));
         CHECK_FALSE(tables->readAssocTable(0, buffer, 2));
     }
