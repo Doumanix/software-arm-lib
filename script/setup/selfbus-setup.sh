@@ -489,9 +489,11 @@ check_download_pins() {
 }
 
 # Checks the pins of VS Code (with its commit) and of the extensions in VSCODE_EXTENSIONS: download pins and the
-# extension ID VSCODE_EXT_<name>_ID. SB_VSCODE_EXTENSIONS gets the names in the order of the installation.
+# extension ID VSCODE_EXT_<name>_ID. Each name in VSCODE_EXT_<name>_DEPENDS must come before <name>, so that no
+# dependency comes from the Marketplace. SB_VSCODE_EXTENSIONS gets the names in the order of the installation.
 check_vscode_pins() {
-    local file=$1 name
+    local file=$1 name need before=" "
+    local -a needs
     check_download_pins "$file" VSCODE ide
     for name in VSCODE_COMMIT VSCODE_EXTENSIONS; do
         if [[ -z ${SB_PIN[$name]:-} ]]; then
@@ -507,6 +509,13 @@ check_vscode_pins() {
         if [[ ! ${SB_PIN[VSCODE_EXT_${name}_ID]:-} =~ ^[A-Za-z0-9-]+\.[A-Za-z0-9-]+$ ]]; then
             die 2 "$file: VSCODE_EXT_${name}_ID is not an extension ID (<publisher>.<name>)"
         fi
+        read -r -a needs <<< "${SB_PIN[VSCODE_EXT_${name}_DEPENDS]:-}"
+        for need in "${needs[@]}"; do
+            if [[ $before != *" $need "* ]]; then
+                die 2 "$file: VSCODE_EXT_${name}_DEPENDS: $need must come before $name in VSCODE_EXTENSIONS"
+            fi
+        done
+        before+="$name "
     done
 }
 

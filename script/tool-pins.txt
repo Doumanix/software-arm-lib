@@ -62,8 +62,8 @@ VSCODE_LINUX_X86_64_FILE=code-stable-x64-1795525921.tar.gz
 VSCODE_LINUX_X86_64_SHA256=7acdaf01a1d7a27c55828156ec3fdbe75b8e0809070fecd10de022c4982a0f16
 
 # VS Code extensions as VSIX files: <name> in VSCODE_EXTENSIONS, VSCODE_EXT_<name>_ID is the extension ID. They are
-# installed in this order, dependencies first: Cortex-Debug needs the four mcu-debug extensions, memory-view and
-# rtos-views need debug-tracker-vscode.
+# installed in this order, dependencies first. VSCODE_EXT_<name>_DEPENDS lists the names of the extensions it needs
+# (its extensionDependencies), each must come before it in VSCODE_EXTENSIONS; without the key it needs none.
 VSCODE_EXTENSIONS=DEBUG_TRACKER MEMORY_VIEW RTOS_VIEWS PERIPHERAL_VIEWER CORTEX_DEBUG CMAKE_TOOLS CPPTOOLS
 VSCODE_EXT_DEBUG_TRACKER_ID=mcu-debug.debug-tracker-vscode
 VSCODE_EXT_DEBUG_TRACKER_VERSION=0.0.15
@@ -75,11 +75,13 @@ VSCODE_EXT_MEMORY_VIEW_VERSION=0.0.29
 VSCODE_EXT_MEMORY_VIEW_BASE_URL=https://open-vsx.org/api/mcu-debug/memory-view/0.0.29/file
 VSCODE_EXT_MEMORY_VIEW_LINUX_X86_64_FILE=mcu-debug.memory-view-0.0.29.vsix
 VSCODE_EXT_MEMORY_VIEW_LINUX_X86_64_SHA256=3a874aa4f88481f56edc83fd8116525f8e589c00f0f57f6bb16a6304a11932bd
+VSCODE_EXT_MEMORY_VIEW_DEPENDS=DEBUG_TRACKER
 VSCODE_EXT_RTOS_VIEWS_ID=mcu-debug.rtos-views
 VSCODE_EXT_RTOS_VIEWS_VERSION=0.0.18
 VSCODE_EXT_RTOS_VIEWS_BASE_URL=https://open-vsx.org/api/mcu-debug/rtos-views/0.0.18/file
 VSCODE_EXT_RTOS_VIEWS_LINUX_X86_64_FILE=mcu-debug.rtos-views-0.0.18.vsix
 VSCODE_EXT_RTOS_VIEWS_LINUX_X86_64_SHA256=1f7ba752c4dad5b58898ae9bd077a9876d88a23384966553174755a2747151e7
+VSCODE_EXT_RTOS_VIEWS_DEPENDS=DEBUG_TRACKER
 VSCODE_EXT_PERIPHERAL_VIEWER_ID=mcu-debug.peripheral-viewer
 VSCODE_EXT_PERIPHERAL_VIEWER_VERSION=1.6.5
 VSCODE_EXT_PERIPHERAL_VIEWER_BASE_URL=https://open-vsx.org/api/mcu-debug/peripheral-viewer/1.6.5/file
@@ -90,6 +92,7 @@ VSCODE_EXT_CORTEX_DEBUG_VERSION=1.12.1
 VSCODE_EXT_CORTEX_DEBUG_BASE_URL=https://open-vsx.org/api/marus25/cortex-debug/1.12.1/file
 VSCODE_EXT_CORTEX_DEBUG_LINUX_X86_64_FILE=marus25.cortex-debug-1.12.1.vsix
 VSCODE_EXT_CORTEX_DEBUG_LINUX_X86_64_SHA256=f315306b5d964c1e40d2802fdf8aa2ec86c62c0a73477d46964666a8381da71f
+VSCODE_EXT_CORTEX_DEBUG_DEPENDS=DEBUG_TRACKER MEMORY_VIEW RTOS_VIEWS PERIPHERAL_VIEWER
 VSCODE_EXT_CMAKE_TOOLS_ID=ms-vscode.cmake-tools
 VSCODE_EXT_CMAKE_TOOLS_VERSION=1.25.10
 VSCODE_EXT_CMAKE_TOOLS_BASE_URL=https://open-vsx.org/api/ms-vscode/cmake-tools/1.25.10/file
