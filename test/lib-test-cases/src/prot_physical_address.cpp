@@ -148,6 +148,27 @@ static Telegram apciIndividualAddressSerialNumberWriteTelegrams[] =
     //{TEL_RX, 20 , 0, 0, NULL, {0xB0, 0x31, 0xE7, 0x00, 0x00, 0xED, 0x03, 0xDE, 0xC8, 0xAC, 0x02, 0x4C, 0x4F, 0x98, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00}},
 };
 
+static int flashesAfterForeignSerialNumber = -1; //!< flushes until the step of the telegram with a foreign serial number
+
+static void foreignSerialNumberReceived([[maybe_unused]] void * state, [[maybe_unused]] unsigned int param)
+{
+    flashesAfterForeignSerialNumber = flushCounter.flashes;
+}
+
+static Telegram apciIndividualAddressForeignSerialNumberWriteTelegrams[] =
+{
+    // 1. APCI_INDIVIDUALADDRESS_SERIALNUMBER_WRITE_PDU
+    //      from sourceAddr=10.0.1 to destAddr=0.0.0
+    //      SerialNumber C8 AC 02 4C 4F 99, not the own serial number C8 AC 02 4C 4F 98
+    //      new phys. address 15.15.255
+    //      Only the device with this serial number takes the address (KNX 03_05_02 2.5, KNX 03_03_07 3.2.5),
+    //      the own address stays 1.1.102
+    {TEL_RX, 20 , 0, 0, foreignSerialNumberReceived, {0xB0, 0xA0, 0x01, 0x00, 0x00, 0xED, 0x03, 0xDE, 0xC8, 0xAC, 0x02, 0x4C, 0x4F, 0x99, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00}},
+    // 2. Check for empty TX-Response
+    {CHECK_TX_BUFFER, 0, 0, 0, NULL, {}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 static Telegram apciIndividualAddressSerialNumberReadTelegrams[] =
 {
     // 1. APCI_INDIVIDUALADDRESS_SERIALNUMBER_READ_PDU
@@ -201,6 +222,19 @@ static Test_Case testCaseApciIndividualAddressSerialNumberWritePdu =
     (TestCaseState *) &protoState[0],
     (TestCaseState *) &protoState[1],
     apciIndividualAddressSerialNumberWriteTelegrams
+};
+
+static Test_Case testCaseApciIndividualAddressForeignSerialNumberWritePdu =
+{
+    "APCI_INDIVIDUALADDRESS_SERIALNUMBER_WRITE_PDU with a foreign serial number",
+    MANUFACTURER, DEVICE, VERSION,
+    0,    //powerOnDelay
+    NULL, // eePromSetup
+    tc_setupWithSerialNumberAndCounter,
+    (StateFunction *) gatherProtocolState,
+    (TestCaseState *) &protoState[0],
+    (TestCaseState *) &protoState[1],
+    apciIndividualAddressForeignSerialNumberWriteTelegrams
 };
 
 static Test_Case testCaseApciIndividualAddressSerialNumberReadPdu =
@@ -271,5 +305,34 @@ TEST_CASE("Programming of the physical address with serial number", "[protocol][
     SECTION("BCU 0x07B0") {
         write(BCU_07B0);
         executeTest(BCU_07B0, tcRead);
+    }
+}
+
+TEST_CASE("A foreign serial number does not change the physical address", "[protocol][address]")
+{
+    // BCU 1 doesn't support programming via serial number
+
+    Test_Case* tcWrite = &testCaseApciIndividualAddressForeignSerialNumberWritePdu;
+    // The address is unchanged (gatherProtocolState) and nothing is persisted
+    const auto write = [tcWrite](const BcuType bcuType)
+    {
+        flashesAfterForeignSerialNumber = -1;
+        executeTest(bcuType, tcWrite);
+        CHECK(flashesAfterForeignSerialNumber == 0);
+    };
+    SECTION("BCU 2") {
+        write(BCU_2);
+    }
+
+    SECTION("BCU 0x0701 (BIM112)") {
+        write(BCU_0701);
+    }
+
+    SECTION("BCU 0x0705 (BIM112)") {
+        write(BCU_0705);
+    }
+
+    SECTION("BCU 0x07B0") {
+        write(BCU_07B0);
     }
 }
