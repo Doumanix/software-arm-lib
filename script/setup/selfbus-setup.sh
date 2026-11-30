@@ -1201,7 +1201,8 @@ check_ide_choice() {
 # extensions in the setup folder) and the pinned extensions from their VSIX files, dependencies first. Without a pin
 # nothing comes from the Marketplace: the dependencies are installed before, and the settings switch updates off.
 setup_vscode() {
-    local pins=$1 target file url name id version installed settings
+    local pins=$1 target file url name id version installed settings missing sep="" i
+    local -a values
     check_vscode_pins "$pins"
     target="$SB_TOOLS_DIR/vscode-${SB_PIN[VSCODE_VERSION]}"
     file=${SB_PIN[VSCODE_LINUX_X86_64_FILE]}
@@ -1226,21 +1227,44 @@ setup_vscode() {
     fi
     settings="$target/data/user-data/User/settings.json"
     mkdir -p -- "$target/data/extensions" "${settings%/*}"
+    # Name and JSON value in pairs. No updates, no telemetry; no kit scan of CMake Tools, the presets need no kits (the
+    # scan writes the compilers it finds to ~/.local/share/CMakeTools, outside the portable VS Code). No
+    # recommendations: for C++ files VS Code offers the C/C++ Extension Pack, one click installs extensions that are
+    # not pinned. The C/C++ extension keeps its IntelliSense cache and the browse database of each folder in data/
+    # (not in ~/.cache/vscode-cpptools); no chat and AI features, so VS Code starts no Copilot runtime. The values are
+    # in the format of VS Code 1.148, which would otherwise rewrite them at the first start (false to "off").
+    values=("update.mode" '"none"' "extensions.autoUpdate" '"off"' "extensions.autoCheckUpdates" false
+            "extensions.ignoreRecommendations" true "telemetry.telemetryLevel" '"off"'
+            "cmake.enableAutomaticKitScan" false
+            "C_Cpp.intelliSenseCachePath" "$(json_string "$target/data/cpptools")"
+            "C_Cpp.default.browse.databaseFilename"
+            "$(json_string "$target/data/cpptools/browse/\${workspaceFolderBasename}.browse.vc.db")"
+            "chat.disableAIFeatures" true)
     if [[ ! -f $settings ]]; then
-        # No updates, no telemetry; no kit scan of CMake Tools, the presets need no kits (the scan writes the
-        # compilers it finds to ~/.local/share/CMakeTools, outside the portable VS Code). No recommendations: for C++
-        # files VS Code offers the C/C++ Extension Pack, one click installs extensions that are not pinned. The values
-        # are in the format of VS Code 1.148, which would otherwise rewrite them at the first start (false to "off")
-        printf '{\n    "update.mode": "none",\n    "extensions.autoUpdate": "off",\n' > "$settings"
-        printf '    "extensions.autoCheckUpdates": false,\n' >> "$settings"
-        printf '    "extensions.ignoreRecommendations": true,\n' >> "$settings"
-        printf '    "telemetry.telemetryLevel": "off",\n    "cmake.enableAutomaticKitScan": false,\n' >> "$settings"
-        # The C/C++ extension keeps its IntelliSense cache and the browse database of each folder in data/ (not in
-        # ~/.cache/vscode-cpptools); no chat and AI features, so VS Code starts no Copilot runtime
-        printf '    "C_Cpp.intelliSenseCachePath": %s,\n' "$(json_string "$target/data/cpptools")" >> "$settings"
-        printf '    "C_Cpp.default.browse.databaseFilename": %s,\n' \
-            "$(json_string "$target/data/cpptools/browse/\${workspaceFolderBasename}.browse.vc.db")" >> "$settings"
-        printf '    "chat.disableAIFeatures": true\n}\n' >> "$settings"
+        {
+            printf '{'
+            for ((i = 0; i < ${#values[@]}; i += 2)); do
+                printf '%s\n    "%s": %s' "$sep" "${values[i]}" "${values[i + 1]}"
+                sep=","
+            done
+            printf '\n}\n'
+        } > "$settings"
+        SB_STATE_VALUES[ide.settings_missing]=""
+    else
+        # The file is the developer's now and stays as it is (merging JSON with comments in Bash could break it);
+        # only the keys of the setup that it lacks are named
+        missing=""
+        for ((i = 0; i < ${#values[@]}; i += 2)); do
+            if ! grep -qF -- "\"${values[i]}\"" "$settings"; then
+                missing+="${missing:+, }${values[i]}"
+            fi
+        done
+        SB_STATE_VALUES[ide.settings_missing]=$missing
+        if [[ -n $missing ]]; then
+            warn "the existing $settings lacks $missing; delete it and run the setup again with --restart to get them"
+        else
+            say "existing settings.json kept, it has all keys of the setup"
+        fi
     fi
     mkdir -p -- "$target/data/cpptools/browse"
     installed=$("$target/bin/code" --list-extensions --show-versions 2>/dev/null) || installed=""
@@ -1907,6 +1931,12 @@ report_ide() {
                 "${SB_STATE_VALUES[ide.version]:-?}" "${SB_STATE_VALUES[tool.vscode]:-?}"
             printf '  Extensions: %s\n' "${SB_STATE_VALUES[ide.extensions]:-?}"
             printf '              no other extensions are needed; recommendations are off\n'
+            if [[ -n ${SB_STATE_VALUES[ide.settings_missing]:-} ]]; then
+                printf '  Settings:   %s existed before the setup and lacks %s;\n' \
+                    "${SB_STATE_VALUES[tool.vscode]:-?}/data/user-data/User/settings.json" \
+                    "${SB_STATE_VALUES[ide.settings_missing]}"
+                printf '              delete it and run the setup again with --restart to get them\n'
+            fi
             printf '  Space:      about 1.5 GB in tools/ with the extensions\n'
             printf '  Start:      %s (loads selfbus-env.sh)\n' "$ws/code.sh"
             printf '  Workspace:  %s, tasks and launch configuration in %s\n' "$ws/selfbus.code-workspace" "$ws/.vscode"

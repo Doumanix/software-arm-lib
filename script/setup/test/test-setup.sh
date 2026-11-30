@@ -1466,6 +1466,21 @@ else
     fail "rc $RC"
 fi
 
+# settings.json is written only if it is missing; a run again leaves it byte for byte
+start "vscode again keeps settings.json"
+DIR="$VSCODEDIR"
+OUT="$DIR.settings.out"
+settings="$DIR/tools/vscode-1.99.0/data/user-data/User/settings.json"
+cp -- "$settings" "$DIR/settings.json.before"
+run --yes --restart --stop-after 5 --ide vscode "${CUSTOM[@]}"
+if [[ $RC == 0 ]] && cmp -s -- "$settings" "$DIR/settings.json.before" &&
+   grep -qF "[5] existing settings.json kept, it has all keys of the setup" "$OUT" &&
+   grep -qx 'ide.settings_missing=' "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC or settings.json changed"
+fi
+
 start "vscode wrong hash stops before extracting"
 custom_args
 run --yes --stop-after 4 "${CUSTOM[@]}"
@@ -2038,6 +2053,28 @@ report="$DIR/setup-report.txt"
 if [[ $RC == 5 ]] && grep -qF '"tasks": []' "$DIR/workspace/.vscode/tasks.json" &&
    grep -qF "  Flash:      no task (picotool without USB, no OpenOCD with --no-debug)" "$report" &&
    ! grep -qF "flash over the probe" "$report" && grep -qF "  Debug:      not set up (--no-debug)" "$report"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# An existing settings.json of the developer (with a comment) stays as it is; step 5 and the report name the keys of the
+# setup it lacks
+start "report names keys missing in an existing settings.json"
+setup_fake_cmake
+run --yes --ide vscode --stop-after 5
+settings="$DIR/tools/vscode-1.99.0/data/user-data/User/settings.json"
+printf '{\n    // mine\n    "update.mode": "none",\n    "chat.disableAIFeatures": true\n}\n' > "$settings"
+cp -- "$settings" "$DIR/settings.json.before"
+sed -i '/^done=5$/d' "$DIR/setup-state.txt"
+run --yes
+report="$DIR/setup-report.txt"
+lacks="extensions.autoUpdate, extensions.autoCheckUpdates, extensions.ignoreRecommendations, telemetry.telemetryLevel"
+lacks+=", cmake.enableAutomaticKitScan, C_Cpp.intelliSenseCachePath, C_Cpp.default.browse.databaseFilename"
+if [[ $RC == 5 ]] && cmp -s -- "$settings" "$DIR/settings.json.before" &&
+   grep -qF "[5] WARNING: the existing $settings lacks $lacks; delete it" "$OUT" &&
+   grep -qF "  Settings:   $settings existed before the setup and lacks $lacks;" "$report" &&
+   grep -qF "              delete it and run the setup again with --restart to get them" "$report"; then
     pass
 else
     fail "rc $RC"
