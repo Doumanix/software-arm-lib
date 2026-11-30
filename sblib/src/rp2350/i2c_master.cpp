@@ -1,6 +1,7 @@
 /**
- * I2C-bus master, transport of the RP2350, see i2c_master.h. The parameter checks and the error handling of the
- * ...WithRetry() functions are in ../i2c_master.cpp.
+ * I2C-bus master, transport of the RP2350, see i2c_master.h. The parameter checks are the same for all MCUs:
+ * initialized, address and time limit in I2cMaster::parametersValid() with the constants in i2c_master.h, buffers
+ * and lengths and the error handling of the ...WithRetry() functions in ../i2c_master.cpp.
  *
  * The transfers use the Pico SDK hardware_i2c (SDK 2.2.0, src/rp2_common/hardware_i2c/i2c.c) in its polling
  * functions i2c_write_blocking_until() and i2c_read_blocking_until(), no interrupt, no DMA. One deadline covers the
@@ -62,12 +63,7 @@ namespace
     static_assert((SclPin % 2) == 1, "PIO_SCL is no I2C SCL pin (GPIO 4n+1 or 4n+3)");
     static_assert(((SclPin >> 1) & 1) == I2cIndex, "PIO_SDA and PIO_SCL belong to different I2C instances");
 
-    constexpr uint8_t AddressMax = 0x7F;
     constexpr uint64_t MicrosecondsPerMs = 1000;
-
-    // Bus recovery: up to 9 clock pulses; half period of 100 kHz
-    constexpr uint32_t RecoveryPulsesMax = 9;
-    constexpr uint32_t RecoveryHalfPeriodUs = 5;
 
     uint baudrate = 0; //!< SCL bit rate of init(), for the reset after a time limit
 
@@ -170,7 +166,7 @@ void I2cMaster::init(const I2cMasterSpeed speed)
 I2cMasterResult I2cMaster::transfer(const uint8_t address, const uint8_t* txData, const uint32_t txLength,
                                     uint8_t* rxData, const uint32_t rxLength, const uint32_t timeoutMs)
 {
-    if (!initialized || (address > AddressMax) || (timeoutMs < MinTimeoutMs))
+    if (!parametersValid(timeoutMs, address))
     {
         return I2cMasterResult::InvalidParameter;
     }
@@ -209,7 +205,7 @@ I2cMasterResult I2cMaster::transfer(const uint8_t address, const uint8_t* txData
 // 3.1.16 "Bus clear" (nine clock pulses).
 I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
 {
-    if (!initialized || (timeoutMs < MinTimeoutMs))
+    if (!parametersValid(timeoutMs))
     {
         return I2cMasterResult::InvalidParameter;
     }

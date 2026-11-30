@@ -73,6 +73,15 @@ public:
     /// almost 0 ms, and the forced access after half the limit would start at once.
     static constexpr uint32_t MinTimeoutMs = 2;
 
+    /// Highest 7-bit slave address
+    static constexpr uint8_t AddressMax = 0x7F;
+
+    /// Most clock pulses of recoverBus() (UM10398 15.10.6.4, RP2350 datasheet 12.2.13.1, UM10204 3.1.16)
+    static constexpr uint32_t RecoveryPulsesMax = 9;
+
+    /// Half a clock period of recoverBus() in microseconds, for 100 kHz
+    static constexpr uint32_t RecoveryHalfPeriodUs = 5;
+
     /**
      * @brief Configure the pins, the clock and the bit rate and enable the controller as master.
      *
@@ -169,8 +178,22 @@ private:
     I2cMasterResult transferWithRetry(uint8_t address, const uint8_t* txData, uint32_t txLength, uint8_t* rxData,
                                       uint32_t rxLength, uint32_t timeoutMs);
 
+    /**
+     * @brief Transfer of the MCU: txLength bytes to send, then rxLength bytes to receive after a repeated START.
+     */
     I2cMasterResult transfer(uint8_t address, const uint8_t* txData, uint32_t txLength, uint8_t* rxData,
                              uint32_t rxLength, uint32_t timeoutMs);
+
+    /**
+     * @brief Parameter check of transfer() and recoverBus(), the same for all MCUs: init() called, time limit at
+     *        least MinTimeoutMs, address at most AddressMax.
+     *
+     * @return true if the call may access the bus.
+     */
+    bool parametersValid(const uint32_t timeoutMs, const uint8_t address = 0) const
+    {
+        return initialized && (timeoutMs >= MinTimeoutMs) && (address <= AddressMax);
+    }
 
     bool initialized = false; //!< init() was called
 };

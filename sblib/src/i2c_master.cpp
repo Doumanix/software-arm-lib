@@ -1,9 +1,11 @@
 /**
  * I2C-bus master, see i2c_master.h
  *
- * The parameter checks of write(), read(), writeRead() and the error handling of the ...WithRetry() functions are
- * the same for all MCUs. Each MCU has its own transport: init(), transfer() and recoverBus(). The transport of the
- * LPC111x I2C-bus controller is in this file, the one of the RP2350 in rp2350/i2c_master.cpp.
+ * The parameter checks are the same for all MCUs: buffers and lengths of write(), read(), writeRead() and of the
+ * ...WithRetry() functions here, initialized, address and time limit in I2cMaster::parametersValid() (i2c_master.h),
+ * the constants in i2c_master.h. The error handling of the ...WithRetry() functions is here as well. Each MCU has its
+ * own transport: init(), transfer() and recoverBus(). The transport of the LPC111x I2C-bus controller is in this
+ * file, the one of the RP2350 in rp2350/i2c_master.cpp.
  *
  * LPC111x source: NXP user manual UM10398 (Rev. 12.4, 22 December 2016), chapter 15. Each master state handled below names
  * its status code and table:
@@ -68,7 +70,6 @@ namespace
 
     // Direction bit after the 7-bit address, 15.8.1/15.8.2
     constexpr uint8_t AddressReadBit = 0x01;
-    constexpr uint8_t AddressMax = 0x7F;
 
     // Pins (15.6, Table 218): IOCON_PIO0_4 = SCL, IOCON_PIO0_5 = SDA, chapter 8, Table 116 and Table 117
     constexpr uint32_t IoconFuncMask = 0x7;
@@ -84,10 +85,6 @@ namespace
 
     // SCLH and SCLL, 15.7.5.1: each at least 4
     constexpr uint32_t SclCountMin = 4;
-
-    // Bus recovery, 15.10.6.4: up to 9 clock pulses; half period of 100 kHz
-    constexpr uint32_t RecoveryPulsesMax = 9;
-    constexpr uint32_t RecoveryHalfPeriodUs = 5;
 
     /**
      * @brief One transfer: bytes to send, then bytes to receive after a repeated START.
@@ -318,7 +315,7 @@ namespace
         {
             LPC_GPIO0->DIR &= ~pinMask;
         }
-        delayMicroseconds(RecoveryHalfPeriodUs);
+        delayMicroseconds(I2cMaster::RecoveryHalfPeriodUs);
     }
 } // namespace
 
@@ -393,7 +390,7 @@ I2cMasterResult I2cMaster::writeRead(const uint8_t address, const uint8_t* txDat
 I2cMasterResult I2cMaster::transfer(const uint8_t address, const uint8_t* txData, const uint32_t txLength,
                                     uint8_t* rxData, const uint32_t rxLength, const uint32_t timeoutMs)
 {
-    if (!initialized || (address > AddressMax) || (timeoutMs < MinTimeoutMs))
+    if (!parametersValid(timeoutMs, address))
     {
         return I2cMasterResult::InvalidParameter;
     }
@@ -460,7 +457,7 @@ I2cMasterResult I2cMaster::transferWithRetry(const uint8_t address, const uint8_
 // 3.1.16 "Bus clear" (nine clock pulses). The START of the next transfer synchronizes the slaves (15.10.6.4).
 I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
 {
-    if (!initialized || (timeoutMs < MinTimeoutMs))
+    if (!parametersValid(timeoutMs))
     {
         return I2cMasterResult::InvalidParameter;
     }
