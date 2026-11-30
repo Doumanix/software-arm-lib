@@ -256,6 +256,13 @@ public:
     void noInterrupts() const;
 
     /**
+     * @brief Clear a pending interrupt of this timer that its handler hasn't taken yet.
+     *
+     * @details Use with noInterrupts() and resetFlags(), so the interrupt doesn't come once more after interrupts().
+     */
+    void clearPendingInterrupt() const;
+
+    /**
      * Read the interrupt flags of the timer. This register contains the flags that caused an
      * interrupt for the timer.
      *
@@ -609,6 +616,11 @@ ALWAYS_INLINE void Timer::noInterrupts() const
     NVIC_DisableIRQ((IRQn_Type)(TIMER_16_0_IRQn + timerNum));
 }
 
+ALWAYS_INLINE void Timer::clearPendingInterrupt() const
+{
+    NVIC_ClearPendingIRQ(static_cast<IRQn_Type>(TIMER_16_0_IRQn + timerNum));
+}
+
 
 ALWAYS_INLINE unsigned int Timer::match(const int channel) const
 {
@@ -704,6 +716,7 @@ public:
     void value(unsigned int val) const;
     void interrupts() const;
     void noInterrupts() const;
+    void clearPendingInterrupt() const;
     int flags() const;
     void resetFlags() const;
     void resetFlag(TimerMatch match) const;

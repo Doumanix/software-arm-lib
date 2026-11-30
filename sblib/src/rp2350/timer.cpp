@@ -2149,6 +2149,12 @@ void Timer::noInterrupts() const
     timers[timerNum].irqEnabled = false;
 }
 
+void Timer::clearPendingInterrupt() const
+{
+    // The emulation has no interrupt pending of its own: interrupts() interrupts for the flags set meanwhile
+    modifyFlags(timerNum, 0xffffffffu);
+}
+
 int Timer::flags() const
 {
     return static_cast<int>(timers[timerNum].flags);
