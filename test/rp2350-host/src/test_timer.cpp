@@ -122,6 +122,8 @@ extern "C" void TIMER32_1_IRQHandler()
     onTimerIrq(TIMER32_1);
 }
 
+uint32_t SystemCoreClock = SYS_CLK_HZ; // sblib/platform.h, as in src/rp2350/platform.cpp:17
+
 // ---------------------------------------------------------------------------------------------
 // Counter
 // ---------------------------------------------------------------------------------------------
@@ -1169,6 +1171,34 @@ TEST_CASE("RP2350 timer: capture during a global interrupt lock is handled after
     // Software capture: the value is the time of the handler, not of the edge (latency)
     CHECK(timer16_1.capture(CAP0) == 120);
 #endif
+}
+
+// ---------------------------------------------------------------------------------------------
+// Not emulated: prescaler other than 1 MHz, counter mode, match pin actions (fatalError() throws)
+// ---------------------------------------------------------------------------------------------
+
+TEST_CASE("RP2350 timer: prescaler() accepts only 1 MHz, another value stops with fatalError()", "[rp2350][timer]")
+{
+    constexpr unsigned int Prescaler1MHz = SYS_CLK_HZ / 1000000 - 1;   // TIMER_PRESCALER, sblib/eib/bus_const.h:106
+    constexpr unsigned int Prescaler100kHz = SYS_CLK_HZ / 100000 - 1; // 10 us per tick
+    fresh();
+    timer32_0.begin();
+    CHECK_NOTHROW(timer32_0.prescaler(Prescaler1MHz));
+    CHECK(timer32_0.prescaler() == Prescaler1MHz);
+    CHECK_THROWS(timer32_0.prescaler(Prescaler100kHz));
+    CHECK_THROWS(timer32_0.prescaler(0));
+}
+
+TEST_CASE("RP2350 timer: counterMode() and matchModePinConfig() accept only DISABLE, else fatalError()",
+          "[rp2350][timer]")
+{
+    fresh();
+    timer16_0.begin();
+    CHECK_NOTHROW(timer16_0.counterMode(DISABLE, DISABLE));
+    CHECK_THROWS(timer16_0.counterMode(CAP0 | RISING_EDGE, DISABLE));
+    CHECK_THROWS(timer16_0.counterMode(DISABLE, CAP0 | FALLING_EDGE));
+    CHECK_NOTHROW(timer16_0.matchModePinConfig(TIMER_MATCH_MAT0, DISABLE));
+    CHECK_THROWS(timer16_0.matchModePinConfig(TIMER_MATCH_MAT0, SET));
 }
 
 // ---------------------------------------------------------------------------------------------

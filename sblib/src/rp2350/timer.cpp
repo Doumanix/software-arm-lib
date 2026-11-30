@@ -47,7 +47,8 @@
  *  alarm pool replaced by a dedicated hardware alarm.
  *
  *  Not emulated: prescaler (always 1 MHz), counterMode(), match pin actions CLEAR/SET/TOGGLE
- *  except the bus PWM, capture on other pins and timers.
+ *  except the bus PWM, capture on other pins and timers. A prescaler other than 1 MHz and
+ *  counterMode() or matchModePinConfig() other than DISABLE call fatalError().
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
@@ -2061,7 +2062,12 @@ void Timer::end() const
 
 void Timer::prescaler(const unsigned int factor) const
 {
-    timers[timerNum].prescaler = factor; // not used, the timer always counts microseconds
+    // The timer always counts microseconds: only the prescaler for 1 MHz (TIMER_PRESCALER of the bus) is possible
+    if (factor != SystemCoreClock / 1000000 - 1)
+    {
+        fatalError();
+    }
+    timers[timerNum].prescaler = factor;
 }
 
 unsigned int Timer::prescaler() const
@@ -2253,14 +2259,22 @@ void Timer::pwmDisable(const int channel) const
     scheduleNextAlarm(timerNum);
 }
 
-void Timer::counterMode([[maybe_unused]] const int mode, [[maybe_unused]] const int clearMode) const
+void Timer::counterMode(const int mode, const int clearMode) const
 {
-    // Counter mode (counting edges) is not emulated
+    // Counter mode (counting edges) and clearing by a capture input are not emulated, only the default DISABLE
+    if (mode != DISABLE || clearMode != DISABLE)
+    {
+        fatalError();
+    }
 }
 
-void Timer::matchModePinConfig([[maybe_unused]] const int channel, [[maybe_unused]] const int mode) const
+void Timer::matchModePinConfig([[maybe_unused]] const int channel, const int mode) const
 {
-    // Match pin actions are only emulated for the bus PWM (MAT0/MAT2 of timer16_1)
+    // Match pin actions are emulated only for the bus PWM (pwmEnable() of timer16_1), only the default DISABLE
+    if (mode != DISABLE)
+    {
+        fatalError();
+    }
 }
 
 bool Timer::getMatchChannelLevel(const int channel) const
