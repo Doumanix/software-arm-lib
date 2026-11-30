@@ -1,13 +1,13 @@
 /**
  * I2C-bus master (polling, no interrupt, no slave mode) with one transport per MCU: the LPC111x I2C-bus controller
- * (src/i2c_master.cpp) and the RP2350 I2C controller with the Pico SDK hardware_i2c (src/rp2350/i2c_master.cpp,
- * which lists the results of the SDK and the I2cMasterResult they give).
+ * (src/lpc11xx/i2c_master.cpp) and the RP2350 I2C controller with the Pico SDK hardware_i2c
+ * (src/rp2350/i2c_master.cpp, which lists the results of the SDK and the I2cMasterResult they give).
  *
  * LPC111x: written from the NXP user manual UM10398 (Rev. 12.4, 22 December 2016), chapter 15 "I2C-bus controller":
  * basic configuration 15.2, pins 15.6 (Table 218), registers 15.7 (Table 219 to Table 227), bit rate 15.7.5 with
  * Table 226, master transmitter and receiver mode 15.8.1/15.8.2, status codes Table 236 (master transmitter),
  * Table 237 (master receiver) and Table 242 (miscellaneous states), special cases 15.10.6.3 to 15.10.6.5
- * (Fig 59, Fig 60). The states are listed with their table in i2c_master.cpp.
+ * (Fig 59, Fig 60). The states are listed with their table in lpc11xx/i2c_master.cpp.
  *
  * Every transfer ends within the time limit of the call. LPC111x: the time base is millis(), so the functions must
  * not be called with the SysTick interrupt disabled or from an interrupt with a higher priority than SysTick. On
