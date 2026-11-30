@@ -728,6 +728,12 @@ static constexpr int NR_OF_ELEM_SHIFT = 4; // nr_of_elem is the upper nibble of 
 // the number of associations (2 octets), each association has the TSAP and the ASAP with 2 octets each
 static constexpr uint32_t ASSOCIATION_LENGTH_SIZE = 2;
 static constexpr uint32_t ASSOCIATION_ENTRY_SIZE = 4;
+// the maximum length of PID_TABLE is fixed in the device (KNX 03_05_01 4.17.5.2.5): the associations that fit into
+// the whole range of the data relative allocation, independent of the segment allocated at the moment
+static constexpr uint32_t ASSOCIATION_MAX_ELEMENTS =
+    (UserEepromSYSTEMB::allocationEnd - UserEepromSYSTEMB::allocationStart - ASSOCIATION_LENGTH_SIZE) /
+    ASSOCIATION_ENTRY_SIZE;
+static_assert(ASSOCIATION_MAX_ELEMENTS <= 0xFFF, "max_nr_of_elem of PID_TABLE has 12 bit");
 
 /**
  * Write access level of a property of the interface objects 1 to 5 (KNX Spec 06 Profiles A.2.4 to A.2.8, column 07B0h).
@@ -815,16 +821,21 @@ int PropertiesSYSTEMB::propertyElements(const int objectIdx, const PropertyID pr
 
     if ((propertyId == PID_TABLE) && (objectIdx == OIDX_ASSOCIATION_TABLE))
     {
-        // the maximum length follows from the data relative allocation (KNX 03_05_01 4.17.5.2.5)
-        const uint32_t size =
-            static_cast<UserEepromSYSTEMB*>(bcu->userEeprom)->allocationSize(OIDX_ASSOCIATION_TABLE - 1);
-        if (size < ASSOCIATION_LENGTH_SIZE)
-        {
-            return 0;
-        }
-        return static_cast<int>((size - ASSOCIATION_LENGTH_SIZE) / ASSOCIATION_ENTRY_SIZE);
+        // also without an allocated segment, the management client reads it before the unload (KNX 03_05_01
+        // 4.17.5.3.1) and 0 indicates a problem (KNX 03_03_07 3.4.3.1)
+        return static_cast<int>(ASSOCIATION_MAX_ELEMENTS);
     }
     return 1;
+}
+
+uint32_t PropertiesSYSTEMB::allocatedAssociations() const
+{
+    const uint32_t size = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom)->allocationSize(OIDX_ASSOCIATION_TABLE - 1);
+    if (size < ASSOCIATION_LENGTH_SIZE)
+    {
+        return 0;
+    }
+    return (size - ASSOCIATION_LENGTH_SIZE) / ASSOCIATION_ENTRY_SIZE;
 }
 
 uint32_t PropertiesSYSTEMB::associationCount() const
@@ -838,8 +849,7 @@ uint32_t PropertiesSYSTEMB::associationCount() const
     }
 
     // a length beyond the allocated segment does not let PID_TABLE read behind the segment
-    const uint32_t maximum = static_cast<uint32_t>(propertyElements(OIDX_ASSOCIATION_TABLE, PID_TABLE));
-    return std::min(static_cast<uint32_t>(makeWord(length[0], length[1])), maximum);
+    return std::min(static_cast<uint32_t>(makeWord(length[0], length[1])), allocatedAssociations());
 }
 
 bool PropertiesSYSTEMB::associationTableReadTelegram(const int count, const int start, uint8_t* sendBuffer)

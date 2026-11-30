@@ -42,19 +42,30 @@ private:
 
     /**
      * Maximum number of elements of a property of the property tables: the elements of the MCB for PID_MCB_TABLE of
-     * the interface objects 1 to 5 (UserEepromSYSTEMB::mcbElements()), the associations that fit into the allocated
-     * segment for PID_TABLE of the association table object, 1 for all other properties. Except for PID_TABLE the
-     * arrays have a fixed length, so the current number is the maximum number.
+     * the interface objects 1 to 5 (UserEepromSYSTEMB::mcbElements()), the associations that fit into the whole
+     * range of the data relative allocation [UserEepromSYSTEMB::allocationStart, UserEepromSYSTEMB::allocationEnd)
+     * for PID_TABLE of the association table object, 1 for all other properties. The maximum of PID_TABLE is fixed in
+     * the device and does not depend on the allocated segment, so it is never 0. The other arrays have a fixed length,
+     * so the current number is the maximum number.
      *
      * @return the number of elements
      */
     int propertyElements(int objectIdx, PropertyID propertyId) const;
 
     /**
+     * Number of associations that fit into the segment allocated for the association table at the moment
+     * (UserEepromSYSTEMB::allocationSize()), 0 without an allocation. It limits the reading of PID_TABLE to the
+     * segment.
+     *
+     * @return the number of associations
+     */
+    uint32_t allocatedAssociations() const;
+
+    /**
      * Current number of associations of PID_TABLE of the association table object, the length at the start of the
      * table read through AddrTables::readAssocTable(). The content is valid in the load state Loaded only (KNX
      * 03_05_01 4.17.5.2.5), so the number is 0 in the other load states and without a table. It is at most the
-     * maximum number from the allocated segment (see propertyElements()).
+     * number of associations in the allocated segment (see allocatedAssociations()).
      */
     uint32_t associationCount() const;
 
@@ -148,7 +159,8 @@ private:
      *
      * PID_TABLE (3/(3), 06 Profiles A.2.5, column 07B0h) is read only. Its PDT_GENERIC_04 shows the format 1 of the
      * table (KNX 03_05_01 4.17.5.2.5, Table 82). The value is not stored at a fixed place but read from the table at
-     * the table reference, see associationTableReadTelegram().
+     * the table reference, see associationTableReadTelegram(). The maximum number of elements is fixed, see
+     * propertyElements().
      */
     const PropertyDef assocTabProps[7] =
     {

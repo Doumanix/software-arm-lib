@@ -36,20 +36,23 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
     telegramPreparation(bcuUnderTest, tel, telCount);
 }
 
-// the last parameter of the _ELEMS variants is max_nr_of_elem, the other properties have 1 element
-#define TEL_DESC_BY_ID_ELEMS(seq, obj, pid, type, access, elems) \
-    TEL_DESC_READ(seq, obj, pid), TEL_DESC_RESPONSE(seq, obj, pid, type, elems, access)
-#define TEL_DESC_BY_ID(seq, obj, pid, type, access) TEL_DESC_BY_ID_ELEMS(seq, obj, pid, type, access, 0x01)
+// the last two parameters of the _ELEMS variants are max_nr_of_elem (upper 4 bit, lower octet), the other properties
+// have 1 element
+#define TEL_DESC_BY_ID_ELEMS(seq, obj, pid, type, access, elemsHigh, elems) \
+    TEL_DESC_READ(seq, obj, pid), \
+    {TEL_TX, 15, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(seq), 0xD9, obj, pid, 0x00, type, \
+                              elemsHigh, elems, access}}, \
+    TEL_ACK_RX(seq)
+#define TEL_DESC_BY_ID(seq, obj, pid, type, access) TEL_DESC_BY_ID_ELEMS(seq, obj, pid, type, access, 0x00, 0x01)
 // selected by the index, the property id is sent by the device (property id 0 in the request)
-#define TEL_DESC_BY_INDEX_ELEMS(seq, obj, pid, index, type, access, elems) \
+#define TEL_DESC_BY_INDEX_ELEMS(seq, obj, pid, index, type, access, elemsHigh, elems) \
     {TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD8, obj, 0x00, index}}, \
     TEL_ACK_TX(seq), \
     {TEL_TX, 15, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(seq), 0xD9, obj, pid, index, type, \
-                              0x00, \
-                              elems, access}}, \
+                              elemsHigh, elems, access}}, \
     TEL_ACK_RX(seq)
 #define TEL_DESC_BY_INDEX(seq, obj, pid, index, type, access) \
-    TEL_DESC_BY_INDEX_ELEMS(seq, obj, pid, index, type, access, 0x01)
+    TEL_DESC_BY_INDEX_ELEMS(seq, obj, pid, index, type, access, 0x00, 0x01)
 
 // Object 1, address table (Vol 6 Profiles A.2.4, column 07B0h): by property id, then by property index
 static Telegram descriptionObject1Telegrams[] =
@@ -69,20 +72,21 @@ static Telegram descriptionObject1Telegrams[] =
 };
 
 // Object 2, association table (Vol 6 Profiles A.2.5, column 07B0h): by property id, then by property index.
-// PID_TABLE is read only (format 1, PDT_GENERIC_04), without an allocated segment it has no elements.
+// PID_TABLE is read only (format 1, PDT_GENERIC_04), its maximum number of elements is fixed and does not
+// depend on an allocated segment: (0x3F00 - 0x3700 - 2) / 4 = 511.
 static Telegram descriptionObject2Telegrams[] =
 {
     TEL_CONNECT,
     TEL_DESC_BY_ID(0, 2, 0x01, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
     TEL_DESC_BY_ID(1, 2, 0x05, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
     TEL_DESC_BY_ID(2, 2, 0x07, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
-    TEL_DESC_BY_ID_ELEMS(3, 2, 0x17, PDT_GENERIC_04, ACCESS_RO, 0x00), // PID_TABLE
+    TEL_DESC_BY_ID_ELEMS(3, 2, 0x17, PDT_GENERIC_04, ACCESS_RO, 0x01, 0xFF), // PID_TABLE, 511 elements
     TEL_DESC_BY_ID(4, 2, 0x1B, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW), // PID_MCB_TABLE
     TEL_DESC_BY_ID(5, 2, 0x1C, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
     TEL_DESC_BY_INDEX(6, 2, 0x01, 0, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
     TEL_DESC_BY_INDEX(7, 2, 0x05, 1, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
     TEL_DESC_BY_INDEX(8, 2, 0x07, 2, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
-    TEL_DESC_BY_INDEX_ELEMS(9, 2, 0x17, 3, PDT_GENERIC_04, ACCESS_RO, 0x00), // PID_TABLE
+    TEL_DESC_BY_INDEX_ELEMS(9, 2, 0x17, 3, PDT_GENERIC_04, ACCESS_RO, 0x01, 0xFF), // PID_TABLE, 511 elements
     TEL_DESC_BY_INDEX(10, 2, 0x1B, 4, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW), // PID_MCB_TABLE
     TEL_DESC_BY_INDEX(11, 2, 0x1C, 5, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
     {END, 0, 0, 0, nullptr, {0}}
@@ -115,7 +119,7 @@ static Telegram descriptionObject4Telegrams[] =
     TEL_DESC_BY_ID(3, 4, 0x07, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
     TEL_DESC_BY_ID(4, 4, 0x0D, PDT_GENERIC_05 | WRITE_ENABLE, ACCESS_RW), // PID_PROGRAM_VERSION
     TEL_DESC_BY_ID(5, 4, 0x10, PDT_UNSIGNED_CHAR | WRITE_ENABLE, ACCESS_RW), // PID_PEI_TYPE
-    TEL_DESC_BY_ID_ELEMS(6, 4, 0x1B, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW, 3), // PID_MCB_TABLE, 3 elements
+    TEL_DESC_BY_ID_ELEMS(6, 4, 0x1B, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW, 0x00, 3), // PID_MCB_TABLE, 3 elements
     TEL_DESC_BY_ID(7, 4, 0x1C, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
     TEL_DESC_BY_INDEX(8, 4, 0x01, 0, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
     TEL_DESC_BY_INDEX(9, 4, 0x05, 1, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
@@ -123,7 +127,7 @@ static Telegram descriptionObject4Telegrams[] =
     TEL_DESC_BY_INDEX(11, 4, 0x07, 3, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
     TEL_DESC_BY_INDEX(12, 4, 0x0D, 4, PDT_GENERIC_05 | WRITE_ENABLE, ACCESS_RW), // PID_PROGRAM_VERSION
     TEL_DESC_BY_INDEX(13, 4, 0x10, 5, PDT_UNSIGNED_CHAR | WRITE_ENABLE, ACCESS_RW), // PID_PEI_TYPE
-    TEL_DESC_BY_INDEX_ELEMS(14, 4, 0x1B, 6, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW, 3), // PID_MCB_TABLE, 3 elements
+    TEL_DESC_BY_INDEX_ELEMS(14, 4, 0x1B, 6, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW, 0x00, 3), // PID_MCB_TABLE, 3
     TEL_DESC_BY_INDEX(15, 4, 0x1C, 7, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
     {END, 0, 0, 0, nullptr, {0}}
 };
