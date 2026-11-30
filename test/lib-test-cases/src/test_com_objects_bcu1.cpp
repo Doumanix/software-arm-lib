@@ -1,0 +1,96 @@
+/*
+ * Tests of the reception of group telegrams by ComObjectsBCU1 (com_objectsBCU1.cpp), with the BCU1 and the BCU2,
+ * which inherits processGroupTelegram()
+ */
+
+#include "com_objects_tables.h"
+
+#include <protocol.h>
+
+#include <catch.hpp> // If possible, include catch.hpp as last header
+
+namespace
+{
+    constexpr int Manufacturer = 0x0004;
+    constexpr int DeviceType = 0x2060;
+    constexpr int Version = 0x01;
+
+    constexpr uint16_t OwnAddress = 0x1105; // 1.1.5
+    constexpr uint16_t GroupAddress = 0x0801; // 1/0/1
+
+    constexpr uint8_t ReceivingObject = 1;
+    constexpr uint8_t StaleObject = 2;
+    constexpr uint8_t WrittenValue = 0x5A;
+    constexpr unsigned int InitialValue = 0;
+
+    /// Config octet: bit 7 is 1 for BCU1 and Update Enable for BCU2, communication and write enabled, low priority
+    /// (KNX 03_05_01 4.18.3.1.2.1 and 4.18.4.1)
+    constexpr uint8_t WritableConfig = COMCONF_UPDATE | COMCONF_WRITE | COMCONF_COMM | COMCONF_PRIO_LOW;
+
+    /// The association is the first entry of the second and of the third chunk of the association table
+    constexpr int AssociationCounts[] = {TABLE_READ_CHUNK + 1, 2 * TABLE_READ_CHUNK + 1};
+
+    int associationCount = 0; //!< size of the association table of the next test run
+
+    void tablesWithAssociations()
+    {
+        BcuDefault& bcu = *bcuUnderTest;
+        comObjectsTables::locateTables(bcu);
+        comObjectsTables::writeAddressTable(bcu, OwnAddress, {GroupAddress});
+        comObjectsTables::writeAssociationTable(bcu, associationCount, ReceivingObject, StaleObject);
+        comObjectsTables::writeObjectTable(bcu, {WritableConfig, WritableConfig, WritableConfig});
+    }
+
+    void tc_setup([[maybe_unused]] Telegram* tel, [[maybe_unused]] uint16_t telCount)
+    {
+        bcuUnderTest->setOwnAddress(OwnAddress);
+    }
+
+    void onlyReceivingObjectWritten([[maybe_unused]] void* state, [[maybe_unused]] unsigned int param)
+    {
+        CHECK(bcuUnderTest->comObjects->objectRead(ReceivingObject) == WrittenValue);
+        CHECK(bcuUnderTest->comObjects->objectRead(StaleObject) == InitialValue);
+    }
+
+    Telegram groupValueWriteTelegrams[] =
+    {
+        // 1. A_GroupValue_Write (APCI 0080h, KNX 03_03_07 Table 1) of one octet from 1.1.1 to 1/0/1, low priority
+        {TEL_RX, 9, 0, 0, onlyReceivingObjectWritten,
+            {0xBC, 0x11, 0x01, HIGH_BYTE(GroupAddress), lowByte(GroupAddress), 0xE2, 0x00, 0x80, WrittenValue}},
+        {END, 0, 0, 0, nullptr, {0}}
+    };
+
+    Test_Case groupValueWriteCase =
+    {
+        "A_GroupValue_Write behind the first chunk of the association table",
+        Manufacturer, DeviceType, Version,
+        0,
+        tablesWithAssociations,
+        tc_setup,
+        nullptr,
+        nullptr,
+        nullptr,
+        groupValueWriteTelegrams
+    };
+
+    void receiveBehindFirstChunk(const BcuType bcuType)
+    {
+        for (const int associations : AssociationCounts)
+        {
+            INFO(associations << " associations");
+            associationCount = associations;
+            executeTest(bcuType, &groupValueWriteCase);
+        }
+    }
+} // namespace
+
+TEST_CASE("A group telegram reaches the object behind the first chunk of the association table", "[com_objects_bcu1]")
+{
+    SECTION("BCU 1") {
+        receiveBehindFirstChunk(BCU_1);
+    }
+
+    SECTION("BCU 2") {
+        receiveBehindFirstChunk(BCU_2);
+    }
+}

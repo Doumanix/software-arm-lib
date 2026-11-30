@@ -15,6 +15,9 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_addr_tables_bcu2.cpp
         src/test_addr_tables_mask07xx.cpp
         src/test_ccs811.cpp
+        src/com_objects_tables.h
+        src/test_com_objects.cpp
+        src/test_com_objects_bcu1.cpp
         src/test_com_objects_group_priority.cpp
         src/test_com_objects_systemb.cpp
         src/test_own_address_tables.cpp
