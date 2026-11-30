@@ -338,10 +338,10 @@ make_fixtures() {
     "${GIT[@]}" -C "$FIX_APPS" branch -q work
 }
 
-EIGEN=()
-eigen_args() {
+CUSTOM=()
+custom_args() {
     make_fixtures
-    EIGEN=(--profile eigen --lib-url "$FIX_LIB" --lib-branch work --apps-url "$FIX_APPS" --apps-branch work)
+    CUSTOM=(--profile custom --lib-url "$FIX_LIB" --lib-branch work --apps-url "$FIX_APPS" --apps-branch work)
 }
 
 # Files in DIR besides the script, sorted
@@ -367,18 +367,18 @@ start "unknown profile"
 run --yes --dry-run --profile other
 expect 2 "unknown profile 'other'"
 
-start "lib url only with eigen"
+start "lib url only with custom"
 run --yes --dry-run --profile forks --lib-url /x
-expect 2 "--lib-url is only used with --profile eigen"
+expect 2 "--lib-url is only used with --profile custom"
 
-start "eigen needs all urls with yes"
-run --yes --dry-run --profile eigen --lib-url /x
-expect 2 "the profile eigen needs --lib-branch"
+start "custom needs all urls with yes"
+run --yes --dry-run --profile custom --lib-url /x
+expect 2 "the profile custom needs --lib-branch"
 
-start "lib url implies eigen"
-eigen_args
+start "lib url implies custom"
+custom_args
 run --yes --dry-run --lib-url "$FIX_LIB" --lib-branch work --apps-url "$FIX_APPS" --apps-branch work
-expect 0 "profile eigen, layout submodule"
+expect 0 "profile custom"
 
 start "default profile forks"
 run --yes --dry-run
@@ -518,9 +518,9 @@ EOF
 
 # Step 0 counts the default vscode; CLion chosen in step 5 is checked again before its download
 start "clion chosen in step 5 checks the space again"
-eigen_args
+custom_args
 SB_SETUP_FAKE_FREE_KB=$((8 * 1024 * 1024)) SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
-    run_input 'clion\n' --stop-after 5 "${EIGEN[@]}"
+    run_input 'clion\n' --stop-after 5 "${CUSTOM[@]}"
 if [[ $RC == 2 && ! -e $DIR/tools/clion-9.9.9 && ! -e $DIR/downloads/CLion-9.9.9.tar.gz ]] &&
    grep -qF "[0] free space: 8 GB, 6 GB needed with VS Code" "$OUT" &&
    grep -qF "[5] ERROR: only 8 GB free in $DIR, 12 GB are needed" "$OUT"; then
@@ -533,18 +533,18 @@ start "no network with forks"
 SB_SETUP_FAKE_NET=fail run --yes --dry-run
 expect 2 "github.com is not reachable"
 
-start "no network with local eigen"
-eigen_args
-SB_SETUP_FAKE_NET=fail run --yes --dry-run "${EIGEN[@]}"
+start "no network with local custom"
+custom_args
+SB_SETUP_FAKE_NET=fail run --yes --dry-run "${CUSTOM[@]}"
 expect 0 "do not need it"
 
 start "no network with file urls"
-SB_SETUP_FAKE_NET=fail run --yes --dry-run --profile eigen --lib-url file:///x/lib --lib-branch work \
+SB_SETUP_FAKE_NET=fail run --yes --dry-run --profile custom --lib-url file:///x/lib --lib-branch work \
     --apps-url file:///x/apps --apps-branch work
 expect 0 "do not need it"
 
 start "no network with one remote url"
-SB_SETUP_FAKE_NET=fail run --yes --dry-run --profile eigen --lib-url file:///x/lib --lib-branch work \
+SB_SETUP_FAKE_NET=fail run --yes --dry-run --profile custom --lib-url file:///x/lib --lib-branch work \
     --apps-url https://example.invalid/apps.git --apps-branch work
 expect 2 "github.com is not reachable"
 
@@ -655,14 +655,14 @@ expect 0 "missing packages: build-essential"
 
 # dry run
 start "dry run writes only the log"
-eigen_args
-run --yes --dry-run "${EIGEN[@]}"
+custom_args
+run --yes --dry-run "${CUSTOM[@]}"
 if [[ $RC == 0 && "$(files_in_dir)" == "setup.log " ]]; then pass; else fail "rc $RC, files: $(files_in_dir)"; fi
 
 # Repositories, state and resume
 start "clone until step 3"
-eigen_args
-run --yes --stop-after 3 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 3 "${CUSTOM[@]}"
 lib="$DIR/repos/software-arm-incubation/software-arm-lib"
 if [[ $RC == 0 && -f $lib/script/tool-pins.txt ]] &&
    [[ "$(git -C "$lib" symbolic-ref --short HEAD)" == work ]] &&
@@ -690,9 +690,24 @@ fi
 start "resume rejects other options"
 DIR="$CLONED"
 OUT="$DIR.conflict.out"
-run --yes --stop-after 4 --profile eigen --lib-url "$FIX_LIB" --lib-branch other --apps-url "$FIX_APPS" \
+run --yes --stop-after 4 --profile custom --lib-url "$FIX_LIB" --lib-branch other --apps-url "$FIX_APPS" \
     --apps-branch work
 expect 2 "the earlier run used 'work'. Use --restart"
+
+# The profile custom was called eigen in earlier versions; such a state continues, also with --profile custom
+start "resume takes the old profile name eigen as custom"
+custom_args
+{
+    printf 'option.profile=eigen\noption.lib_url=%s\noption.lib_branch=work\n' "$FIX_LIB"
+    printf 'option.apps_url=%s\noption.apps_branch=work\ndone=0\ndone=1\n' "$FIX_APPS"
+} > "$DIR/setup-state.txt"
+run --yes --stop-after 2 "${CUSTOM[@]}"
+if [[ $RC == 0 ]] && grep -qF "the earlier run used the profile eigen, now called custom" "$OUT" &&
+   grep -qx 'option.profile=custom' "$DIR/setup-state.txt" && grep -qx 'done=2' "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC"
+fi
 
 # The earlier run stopped before step 5, so it has no IDE yet
 start "resume takes an ide given now"
@@ -708,7 +723,7 @@ fi
 start "restart keeps repos"
 DIR="$CLONED"
 OUT="$DIR.restart.out"
-run --yes --restart --stop-after 3 "${EIGEN[@]}"
+run --yes --restart --stop-after 3 "${CUSTOM[@]}"
 if [[ $RC == 0 && -f $DIR/setup-state.txt.old ]] && grep -qF "[3] lib: existing clone kept" "$OUT" &&
    grep -qF "[3] apps: existing clone kept" "$OUT"; then
     pass
@@ -717,11 +732,11 @@ else
 fi
 
 start "existing clone with wrong remote"
-eigen_args
+custom_args
 mkdir -p -- "$DIR/repos"
 git clone -q -- "$FIX_LIB" "$DIR/repos/software-arm-incubation"
 before=$(git -C "$DIR/repos/software-arm-incubation" rev-parse HEAD)
-run --yes --stop-after 3 "${EIGEN[@]}"
+run --yes --stop-after 3 "${CUSTOM[@]}"
 if [[ $RC == 4 ]] && grep -qF "Nothing changed" "$OUT" &&
    [[ "$(git -C "$DIR/repos/software-arm-incubation" rev-parse HEAD)" == "$before" ]] &&
    [[ "$(git -C "$DIR/repos/software-arm-incubation" status --porcelain)" == "" ]]; then
@@ -731,23 +746,23 @@ else
 fi
 
 start "not empty folder is kept"
-eigen_args
+custom_args
 mkdir -p -- "$DIR/repos/software-arm-incubation"
 printf 'mine\n' > "$DIR/repos/software-arm-incubation/file.txt"
-run --yes --stop-after 3 "${EIGEN[@]}"
+run --yes --stop-after 3 "${CUSTOM[@]}"
 expect 4 "exists and is not empty"
 
 start "dry run on existing clone"
 DIR="$CLONED"
 OUT="$DIR.dry.out"
-run --yes --dry-run --restart "${EIGEN[@]}"
+run --yes --dry-run --restart "${CUSTOM[@]}"
 expect 0 "[3] lib: existing clone kept"
 
 # CMake download (file://) and pins
 start "cmake download with hash"
-eigen_args
+custom_args
 SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 SB_SETUP_FAKE_CMAKE_BASE_URL="$FIX_CMAKE_URL" \
-    run --yes --stop-after 4 "${EIGEN[@]}"
+    run --yes --stop-after 4 "${CUSTOM[@]}"
 if [[ $RC == 0 && -x $DIR/tools/cmake-9.9.9/bin/cmake && -f $DIR/downloads/cmake-9.9.9-linux-x86_64.tar.gz ]] &&
    grep -qF "tool.cmake=$DIR/tools/cmake-9.9.9/bin/cmake" "$DIR/setup-state.txt"; then
     pass
@@ -756,8 +771,8 @@ else
 fi
 
 start "cmake download wrong hash"
-eigen_args
-run --yes --stop-after 3 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 3 "${CUSTOM[@]}"
 lib="$DIR/repos/software-arm-incubation/software-arm-lib"
 zeros=0000000000000000000000000000000000000000000000000000000000000000
 sed -i "s/^CMAKE_LINUX_X86_64_SHA256=.*/CMAKE_LINUX_X86_64_SHA256=$zeros/" "$lib/script/tool-pins.txt"
@@ -770,8 +785,8 @@ else
 fi
 
 start "pins cmake url not https"
-eigen_args
-run --yes --stop-after 3 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 3 "${CUSTOM[@]}"
 lib="$DIR/repos/software-arm-incubation/software-arm-lib"
 sed -i 's|^CMAKE_BASE_URL=https://|CMAKE_BASE_URL=http://|' "$lib/script/tool-pins.txt"
 SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 run --yes --stop-after 4
@@ -782,8 +797,8 @@ else
 fi
 
 start "pins cmake hash not hex"
-eigen_args
-run --yes --stop-after 3 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 3 "${CUSTOM[@]}"
 lib="$DIR/repos/software-arm-incubation/software-arm-lib"
 sed -i 's/^CMAKE_LINUX_X86_64_SHA256=.*/CMAKE_LINUX_X86_64_SHA256=ABC/' "$lib/script/tool-pins.txt"
 SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 run --yes --stop-after 4
@@ -794,8 +809,8 @@ else
 fi
 
 start "pins duplicate key"
-eigen_args
-run --yes --stop-after 3 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 3 "${CUSTOM[@]}"
 printf 'CMAKE_VERSION=1\n' >> "$DIR/repos/software-arm-incubation/software-arm-lib/script/tool-pins.txt"
 SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 run --yes --stop-after 4
 expect 2 "duplicate key CMAKE_VERSION"
@@ -848,14 +863,14 @@ extension url without version|/^VSCODE_EXT_CORTEX_DEBUG_BASE_URL=/s#1.12.1/##|do
 EOF
 
 start "no download and old cmake"
-eigen_args
-SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 run --yes --stop-after 4 --no-download "${EIGEN[@]}"
+custom_args
+SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 run --yes --stop-after 4 --no-download "${CUSTOM[@]}"
 expect 2 "--no-download is set"
 
 # Steps 0-4 with the system CMake of the hook, then a stub CMake that leaves a marker with its arguments and environment
 setup_fake_cmake() {
-    eigen_args
-    run --yes --stop-after 4 "${EIGEN[@]}" "$@"
+    custom_args
+    run --yes --stop-after 4 "${CUSTOM[@]}" "$@"
     printf '#!/bin/sh\necho "args: $*" >> "%s/cmake-marker"\necho "ARM_TOOLCHAIN_PATH=${ARM_TOOLCHAIN_PATH-unset}' \
         "$DIR" > "$DIR/fake-cmake"
     printf ' SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH-unset}" >> "%s/cmake-marker"\n' "$DIR" >> "$DIR/fake-cmake"
@@ -871,7 +886,7 @@ setup_fake_cmake
 run --yes
 if [[ $RC == 5 ]] && grep -qF "args: --version" "$DIR/cmake-marker" && ! grep -qF -- "-P " "$DIR/cmake-marker" &&
    grep -qF "(a) FAIL: no script/build-lpc.cmake" "$OUT" &&
-   grep -qF "7a  FAIL" "$DIR/setup-report.txt" && grep -qF "Profile: eigen" "$DIR/setup-report.txt" &&
+   grep -qF "7a  FAIL" "$DIR/setup-report.txt" && grep -qF "Profile: custom" "$DIR/setup-report.txt" &&
    grep -qF "tool.cmake=$DIR/fake-cmake" "$DIR/setup-state.txt" &&
    [[ -f $DIR/selfbus-env.sh ]] && bash -n "$DIR/selfbus-env.sh"; then
     pass
@@ -940,8 +955,8 @@ else
 fi
 
 start "pico sdk until step 4b"
-eigen_args
-run --yes --stop-after 4b "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 4b "${CUSTOM[@]}"
 sdk="$DIR/tools/pico-sdk-2.2.0"
 pin=$(sed -n 's/^PICO_SDK_COMMIT=//p' "$FIX_LIB/script/tool-pins.txt")
 if [[ $RC == 0 && "$(git -C "$sdk" rev-parse HEAD)" == "$pin" && ! -e $DIR/tools/picotool-2.2.0 ]] &&
@@ -952,8 +967,8 @@ else
 fi
 
 start "stop-after 4b with no-rp"
-eigen_args
-run --yes --no-rp --stop-after 4b "${EIGEN[@]}"
+custom_args
+run --yes --no-rp --stop-after 4b "${CUSTOM[@]}"
 if [[ $RC == 0 ]] && grep -qF "stopped after step 4 (--stop-after 4b)" "$OUT" && ! grep -q '^\[[567]\]' "$OUT"; then
     pass
 else
@@ -961,8 +976,8 @@ else
 fi
 
 start "stop-after 4b when step 4 is done"
-eigen_args
-run --yes --stop-after 4 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 4 "${CUSTOM[@]}"
 run --yes --stop-after 4b
 if [[ $RC == 0 ]] && grep -qF "[4] done in an earlier run" "$OUT" && ! grep -q '^\[[567]\]' "$OUT"; then
     pass
@@ -971,8 +986,8 @@ else
 fi
 
 start "stop-after 4b in a dry run without pins"
-eigen_args
-run --yes --dry-run --stop-after 4b "${EIGEN[@]}"
+custom_args
+run --yes --dry-run --stop-after 4b "${CUSTOM[@]}"
 if [[ $RC == 0 ]] && grep -qF "stopped after step 4 (--stop-after 4b)" "$OUT" && ! grep -q '^\[[567]\]' "$OUT"; then
     pass
 else
@@ -980,8 +995,8 @@ else
 fi
 
 start "pico sdk wrong commit"
-eigen_args
-run --yes --stop-after 3 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 3 "${CUSTOM[@]}"
 lib="$DIR/repos/software-arm-incubation/software-arm-lib"
 sed -i "s/^PICO_SDK_COMMIT=.*/PICO_SDK_COMMIT=$(printf '0%.0s' {1..40})/" "$lib/script/tool-pins.txt"
 run --yes --stop-after 4b
@@ -993,8 +1008,8 @@ else
 fi
 
 start "pico sdk after an interrupted clone"
-eigen_args
-run --yes --stop-after 3 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 3 "${CUSTOM[@]}"
 mkdir -p -- "$DIR/tools/.pico-sdk-2.2.0.part"
 "${GIT[@]}" -C "$DIR/tools/.pico-sdk-2.2.0.part" init -q
 run --yes --stop-after 4b
@@ -1006,8 +1021,8 @@ else
 fi
 
 start "pins pico sdk url not https"
-eigen_args
-run --yes --stop-after 3 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 3 "${CUSTOM[@]}"
 lib="$DIR/repos/software-arm-incubation/software-arm-lib"
 sed -i 's|^PICO_SDK_GIT_URL=https://|PICO_SDK_GIT_URL=http://|' "$lib/script/tool-pins.txt"
 run --yes --stop-after 4b
@@ -1018,8 +1033,8 @@ else
 fi
 
 start "picotool without usb"
-eigen_args
-run --yes --stop-after 4 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 4 "${CUSTOM[@]}"
 if [[ $RC == 0 && -f $DIR/tools/picotool-2.2.0/lib/cmake/picotool/picotoolConfig.cmake ]] &&
    [[ ! -e $DIR/tools/.picotool-src && ! -e $DIR/tools/.picotool-build ]] &&
    grep -qF -- "-DPICOTOOL_NO_LIBUSB=1" "$DIR/picotool-cmake.log" &&
@@ -1033,8 +1048,8 @@ else
 fi
 
 start "picotool with usb"
-eigen_args
-SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" run --yes --stop-after 4 "${EIGEN[@]}"
+custom_args
+SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" run --yes --stop-after 4 "${CUSTOM[@]}"
 if [[ $RC == 0 ]] && grep -qF -- "--install" "$DIR/picotool-cmake.log" &&
    ! grep -qF -- "-DPICOTOOL_NO_LIBUSB" "$DIR/picotool-cmake.log" && grep -qx "picotool.usb=yes" "$DIR/setup-state.txt"
 then
@@ -1045,8 +1060,8 @@ fi
 
 # PATH without any ninja, only the stub cmake: the picotool build must find the Ninja in tools/ninja-<version>/
 start "picotool build finds ninja from tools"
-eigen_args
-run --yes --stop-after 3 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 3 "${CUSTOM[@]}"
 mkdir -p -- "$DIR/tools/ninja-1.12.1" "$DIR/cmake only"
 cp -- "$STUBS/ninja" "$DIR/tools/ninja-1.12.1/ninja"
 cp -- "$STUBS/cmake" "$DIR/cmake only/cmake"
@@ -1069,8 +1084,8 @@ fi
 
 # Interruption: kill -TERM while the picotool build runs, then the same command again
 start "term during step 4 is logged"
-eigen_args
-run --yes --stop-after 3 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 3 "${CUSTOM[@]}"
 RC=0
 SB_TEST_CMAKE_SLEEP=2 bash "$DIR/selfbus-setup.sh" --yes --stop-after 4 > "$OUT" 2>&1 < /dev/null &
 pid=$!
@@ -1231,8 +1246,8 @@ else
 fi
 
 start "ide none sets up no ide"
-eigen_args
-run --yes --stop-after 5 --ide none "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 5 --ide none "${CUSTOM[@]}"
 if [[ $RC == 0 && ! -e $DIR/downloads && ! -e $DIR/workspace ]] && ! compgen -G "$DIR/tools/vscode-*" > /dev/null &&
    grep -qF "[5] IDE: none (--ide none); use selfbus-env.sh with CMake" "$OUT" && grep -qx 'option.ide=none' \
        "$DIR/setup-state.txt"; then
@@ -1242,8 +1257,8 @@ else
 fi
 
 start "vscode in a dry run"
-eigen_args
-run --yes --stop-after 4 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 4 "${CUSTOM[@]}"
 OUT="$DIR.dry.out"
 run --yes --dry-run --ide vscode
 if [[ $RC == 0 && ! -e $DIR/tools/vscode-1.99.0 && ! -e $DIR/downloads ]] &&
@@ -1257,8 +1272,8 @@ else
 fi
 
 start "vscode with stubs"
-eigen_args
-run --yes --stop-after 5 --ide vscode "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 5 --ide vscode "${CUSTOM[@]}"
 code="$DIR/tools/vscode-1.99.0"
 if [[ $RC == 0 && -x $code/bin/code && ! -e $DIR/tools/.extract ]] &&
    [[ "$(cat "$code/data/extensions.txt")" == $'test.dep@1.0.0\ntest.main@2.0.0' ]] &&
@@ -1297,7 +1312,7 @@ EOF
 start "vscode again keeps its extensions"
 DIR="$VSCODEDIR"
 OUT="$DIR.again.out"
-run --yes --restart --stop-after 5 --ide vscode "${EIGEN[@]}"
+run --yes --restart --stop-after 5 --ide vscode "${CUSTOM[@]}"
 if [[ $RC == 0 && "$(wc -l < "$DIR/tools/vscode-1.99.0/data/extensions.txt")" == 2 ]] &&
    grep -qF "[5] VS Code 1.99.0 already in" "$OUT" &&
    grep -qF "[5] extension test.dep 1.0.0 already installed" "$OUT" &&
@@ -1308,8 +1323,8 @@ else
 fi
 
 start "vscode wrong hash stops before extracting"
-eigen_args
-run --yes --stop-after 4 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 4 "${CUSTOM[@]}"
 sed -i "s/^VSCODE_LINUX_X86_64_SHA256=.*/VSCODE_LINUX_X86_64_SHA256=$zeros/" \
     "$DIR/repos/software-arm-incubation/software-arm-lib/script/tool-pins.txt"
 run --yes --stop-after 5 --ide vscode
@@ -1322,8 +1337,8 @@ else
 fi
 
 start "vsix wrong hash stops before the install"
-eigen_args
-run --yes --stop-after 4 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 4 "${CUSTOM[@]}"
 sed -i "s/^VSCODE_EXT_MAIN_LINUX_X86_64_SHA256=.*/VSCODE_EXT_MAIN_LINUX_X86_64_SHA256=$zeros/" \
     "$DIR/repos/software-arm-incubation/software-arm-lib/script/tool-pins.txt"
 run --yes --stop-after 5 --ide vscode
@@ -1336,8 +1351,8 @@ fi
 
 # IDE: CLion from the fixture
 start "clion in a dry run"
-eigen_args
-run --yes --stop-after 4 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 4 "${CUSTOM[@]}"
 OUT="$DIR.dry.out"
 run --yes --dry-run --ide clion
 if [[ $RC == 0 && ! -e $DIR/tools/clion-9.9.9 && ! -e $DIR/downloads ]] &&
@@ -1349,8 +1364,8 @@ else
 fi
 
 start "clion with stubs"
-eigen_args
-run --yes --stop-after 5 --ide clion "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 5 --ide clion "${CUSTOM[@]}"
 if [[ $RC == 0 && -x $DIR/tools/clion-9.9.9/bin/clion.sh && ! -e $DIR/tools/vscode-1.99.0 ]] &&
    [[ -z "$(find "$DIR/repos" -name .idea)" ]] &&
    grep -qxF "tool.clion=$DIR/tools/clion-9.9.9" "$DIR/setup-state.txt" &&
@@ -1362,8 +1377,8 @@ else
 fi
 
 start "clion wrong hash stops before extracting"
-eigen_args
-run --yes --stop-after 4 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 4 "${CUSTOM[@]}"
 sed -i "s/^CLION_LINUX_X86_64_SHA256=.*/CLION_LINUX_X86_64_SHA256=$zeros/" \
     "$DIR/repos/software-arm-incubation/software-arm-lib/script/tool-pins.txt"
 run --yes --stop-after 5 --ide clion
@@ -1386,9 +1401,9 @@ else
 fi
 
 start "vscode workspace"
-eigen_args
+custom_args
 SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
-    run --yes --stop-after 5 --ide vscode "${EIGEN[@]}"
+    run --yes --stop-after 5 --ide vscode "${CUSTOM[@]}"
 ws="$DIR/workspace"
 lib="$DIR/repos/software-arm-incubation/software-arm-lib"
 openocd="$DIR/tools/openocd-0.12.0-7"
@@ -1445,8 +1460,8 @@ workspace_folders() {
 # CMake Tools takes only the root of a folder: each project folder has a CMakePresets.json, the roots of the
 # repositories and the setup folder have none and no CMakeLists.txt, presets only where they are ("auto")
 start "workspace folders are the preset projects"
-eigen_args
-run --yes --stop-after 4 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 4 "${CUSTOM[@]}"
 lib="$DIR/repos/software-arm-incubation/software-arm-lib"
 apps="$DIR/repos/software-arm-incubation"
 for project in rp2350-smoke rp2350-knx-bcu1; do
@@ -1488,7 +1503,7 @@ expected+="\"$lib/examples/rp2350-knx-bcu1/cmake-build/rp2350-pico2/compile_comm
 if grep -qF '"cmake.configureOnOpen": false' "$ws" && grep -qF "$expected" "$ws" &&
    ! grep -qF "configurationProvider" "$ws"; then
     OUT="$DIR.no-rp.out"
-    run --yes --restart --stop-after 5 --ide vscode --no-rp "${EIGEN[@]}"
+    run --yes --restart --stop-after 5 --ide vscode --no-rp "${CUSTOM[@]}"
     if [[ $RC == 0 ]] && json_valid "$ws" &&
        grep -qF "\"C_Cpp.default.compileCommands\": [\"$out8/cmake-build/arm/compile_commands.json\"]," "$ws"; then
         pass
@@ -1500,15 +1515,15 @@ else
 fi
 
 start "workspace leaves out projects without presets"
-eigen_args
-run --yes --stop-after 5 --ide vscode "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 5 --ide vscode "${CUSTOM[@]}"
 ws="$DIR/workspace/selfbus.code-workspace"
 lib="$DIR/repos/software-arm-incubation/software-arm-lib"
 if [[ $RC == 0 && "$(workspace_folders "$ws" | wc -l)" == 4 ]] && json_valid "$ws" &&
    grep -qF "WARNING: $lib/examples/rp2350-smoke has no CMakePresets.json, it is not a folder of the" "$OUT" &&
    grep -qF "WARNING: $lib/examples/rp2350-knx-bcu1 has no CMakePresets.json" "$OUT"; then
     OUT="$DIR.no-rp.out"
-    run --yes --restart --stop-after 5 --ide vscode --no-rp "${EIGEN[@]}"
+    run --yes --restart --stop-after 5 --ide vscode --no-rp "${CUSTOM[@]}"
     if [[ $RC == 0 ]] && ! grep -qF "rp2350" "$ws" && ! grep -qF "WARNING: $lib/examples" "$OUT"; then
         pass
     else
@@ -1519,8 +1534,8 @@ else
 fi
 
 start "vscode workspace without rp and debug"
-eigen_args
-run --yes --stop-after 5 --ide vscode --no-rp --no-debug "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 5 --ide vscode --no-rp --no-debug "${CUSTOM[@]}"
 ws="$DIR/workspace"
 if [[ $RC == 0 ]] && json_valid "$ws/selfbus.code-workspace" "$ws/.vscode/tasks.json" "$ws/.vscode/launch.json" &&
    grep -qF '"tasks": []' "$ws/.vscode/tasks.json" && grep -qF '"configurations": []' "$ws/.vscode/launch.json"; then
@@ -1530,9 +1545,9 @@ else
 fi
 
 start "vscode workspace without debug"
-eigen_args
+custom_args
 SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
-    run --yes --stop-after 5 --ide vscode --no-debug "${EIGEN[@]}"
+    run --yes --stop-after 5 --ide vscode --no-debug "${CUSTOM[@]}"
 ws="$DIR/workspace"
 if [[ $RC == 0 ]] && json_valid "$ws/.vscode/tasks.json" "$ws/.vscode/launch.json" &&
    grep -qF '"label": "RP2350: flash over USB (BOOTSEL, picotool load -x)"' "$ws/.vscode/tasks.json" &&
@@ -1543,8 +1558,8 @@ else
 fi
 
 start "clion workspace and starter"
-eigen_args
-run --yes --stop-after 5 --ide clion "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 5 --ide clion "${CUSTOM[@]}"
 printf 'export SB_TEST_ENV=clion\n' > "$DIR/selfbus-env.sh"
 RC2=0
 "$DIR/workspace/clion.sh" "a b" > "$DIR.starter.out" 2>&1 || RC2=$?
@@ -1557,8 +1572,8 @@ else
 fi
 
 start "workspace in a dry run"
-eigen_args
-run --yes --stop-after 4 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 4 "${CUSTOM[@]}"
 OUT="$DIR.dry.out"
 run --yes --dry-run --ide vscode
 if [[ $RC == 0 && ! -e $DIR/workspace ]] &&
@@ -1570,8 +1585,8 @@ fi
 
 # Debug: OpenOCD, udev rule
 start "openocd download and udev rule"
-eigen_args
-run --yes --stop-after 6 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 6 "${CUSTOM[@]}"
 rules="$DIR/60-selfbus-debug.rules"
 if [[ $RC == 0 && -x $DIR/tools/openocd-0.12.0-7/bin/openocd ]] &&
    [[ -f $DIR/downloads/xpack-openocd-0.12.0-7-linux-x64.tar.gz ]] &&
@@ -1587,8 +1602,8 @@ else
 fi
 
 start "openocd wrong hash"
-eigen_args
-run --yes --stop-after 5 "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 5 "${CUSTOM[@]}"
 lib="$DIR/repos/software-arm-incubation/software-arm-lib"
 sed -i "s/^OPENOCD_LINUX_X86_64_SHA256=.*/OPENOCD_LINUX_X86_64_SHA256=$zeros/" "$lib/script/tool-pins.txt"
 run --yes --stop-after 6
@@ -1600,8 +1615,8 @@ else
 fi
 
 start "no-debug skips step 6"
-eigen_args
-run --yes --stop-after 6 --no-debug "${EIGEN[@]}"
+custom_args
+run --yes --stop-after 6 --no-debug "${CUSTOM[@]}"
 if [[ $RC == 0 && ! -e $DIR/tools/openocd-0.12.0-7 && ! -e $DIR/60-selfbus-debug.rules ]] &&
    grep -qF "debug tools: skipped (--no-debug)" "$OUT"; then
     pass
@@ -1616,10 +1631,10 @@ make_udev_stubs() {
 }
 
 start "udev declined"
-eigen_args
+custom_args
 make_udev_stubs
 PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
-    run_input 'n\n' --stop-after 6 --ide none "${EIGEN[@]}"
+    run_input 'n\n' --stop-after 6 --ide none "${CUSTOM[@]}"
 if [[ $RC == 0 && ! -e $DIR/sudo-marker && -f $DIR/60-selfbus-debug.rules ]] &&
    grep -qF "Install the udev rule" "$OUT" && grep -qF "sudo udevadm control --reload-rules" "$OUT" &&
    grep -q '^udev=not installed, to install: sudo install -m 0644 ' "$DIR/setup-state.txt"; then
@@ -1629,10 +1644,10 @@ else
 fi
 
 start "udev without an answer"
-eigen_args
+custom_args
 make_udev_stubs
 PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
-    run --stop-after 6 "${EIGEN[@]}"
+    run --stop-after 6 "${CUSTOM[@]}"
 if [[ $RC == 0 && ! -e $DIR/sudo-marker ]] && grep -qF "no answer, taken as no" "$OUT" &&
    grep -qF "udev rule not installed" "$OUT"; then
     pass
@@ -1641,10 +1656,10 @@ else
 fi
 
 start "udev with yes and allow-sudo"
-eigen_args
+custom_args
 make_udev_stubs
 PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
-    run --yes --allow-sudo --stop-after 6 "${EIGEN[@]}"
+    run --yes --allow-sudo --stop-after 6 "${CUSTOM[@]}"
 if [[ $RC == 0 ]] && grep -qF "install -m 0644 -- $DIR/60-selfbus-debug.rules /etc/udev/rules.d/60-selfbus-debug.rules" \
        "$DIR/sudo-marker" && grep -qF "udevadm control --reload-rules" "$DIR/sudo-marker" &&
    grep -qx "udev=installed" "$DIR/setup-state.txt"; then
@@ -1704,7 +1719,7 @@ for cmake_dir in /usr/bin tools/cmake-3.31.8/bin ""; do
         SB_ROOT="$DIR"
         SB_LOG="$DIR/setup.log"
         SB_ENV_FILE="$DIR/selfbus-env.sh"
-        SB_OPT[profile]=eigen
+        SB_OPT[profile]=custom
         mkdir -p -- "$DIR/tools/picotool-2.2.0/bin"
         printf '#!/bin/sh\n' > "$DIR/tools/picotool-2.2.0/bin/picotool"
         chmod +x "$DIR/tools/picotool-2.2.0/bin/picotool"

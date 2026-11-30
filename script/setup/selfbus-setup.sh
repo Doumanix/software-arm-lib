@@ -46,11 +46,10 @@
 
 set -euo pipefail
 
-# Profiles: library and apps repository with branch, and where the library is checked out.
-# Layout "submodule": the submodule software-arm-lib of the apps is the library. "neighbour": the library next to the
-# apps in repos/software-arm-lib (prepared, not implemented yet).
+# Profiles: library and apps repository with branch. The library is cloned into the path of the submodule
+# software-arm-lib of the apps.
 SB_FORKS_BRANCH="RP235x-compatibility"
-SB_PROFILES=(forks selfbus darthyson eigen)
+SB_PROFILES=(forks selfbus darthyson custom)
 SB_DEFAULT_PROFILE="forks"
 # IDE of step 5; MCUXpresso is known, but not part of this version
 SB_IDES=(none vscode clion)
@@ -67,12 +66,11 @@ declare -A SB_PROFILE_APPS_URL=(
     [darthyson]="https://github.com/Darthyson/software-arm-incubation.git"
 )
 declare -A SB_PROFILE_APPS_BRANCH=([forks]="$SB_FORKS_BRANCH" [selfbus]="main" [darthyson]="dev/apps-lib-refactor")
-declare -A SB_PROFILE_LAYOUT=([forks]="submodule" [selfbus]="submodule" [darthyson]="submodule" [eigen]="submodule")
 declare -A SB_PROFILE_TEXT=(
     [forks]="public forks with the CMake build (recommended)"
     [selfbus]="Selfbus upstream main (script/build-lpc.cmake may be missing)"
     [darthyson]="Darthyson dev/*lib-refactor (script/build-lpc.cmake may be missing)"
-    [eigen]="own URLs and branches (--lib-url, --lib-branch, --apps-url, --apps-branch)"
+    [custom]="own URLs and branches (--lib-url, --lib-branch, --apps-url, --apps-branch)"
 )
 
 # Fixed time stamp for the build check, so that the image hashes can be compared (2025-01-01 00:00:00 UTC)
@@ -138,11 +136,11 @@ Usage: bash selfbus-setup.sh [options]
 
 Sets up the Selfbus build environment for the LPC11xx and the RP2350 in the folder of this script (Linux x86_64).
 
-  --profile <name>       forks (default), selfbus, darthyson or eigen
-  --lib-url <url>        library repository for the profile eigen (URL, file:// or local path)
-  --lib-branch <branch>  library branch for the profile eigen
-  --apps-url <url>       apps repository for the profile eigen
-  --apps-branch <branch> apps branch for the profile eigen
+  --profile <name>       forks (default), selfbus, darthyson or custom
+  --lib-url <url>        library repository for the profile custom (URL, file:// or local path)
+  --lib-branch <branch>  library branch for the profile custom
+  --apps-url <url>       apps repository for the profile custom
+  --apps-branch <branch> apps branch for the profile custom
   --yes                  no questions, take the recommended answers; no sudo unless --allow-sudo
   --allow-sudo           allow "sudo apt-get install" for missing packages together with --yes
   --force-distro         continue on a distribution that is not tested
@@ -585,9 +583,14 @@ mark_done() {
 }
 
 # Takes the options of an earlier run; an option given now must match it. An empty value was not chosen yet (the IDE
-# of a run that stopped before step 5), so the option given now counts.
+# of a run that stopped before step 5), so the option given now counts. The profile custom was called eigen before;
+# a state with that name continues as custom, the URLs and branches in the state stay the same.
 merge_state_options() {
     local key stored
+    if [[ ${SB_STATE_VALUES[option.profile]:-} == eigen ]]; then
+        SB_STATE_VALUES[option.profile]=custom
+        say "the earlier run used the profile eigen, now called custom"
+    fi
     for key in "${!SB_OPT[@]}"; do
         if [[ -z ${SB_STATE_VALUES[option.$key]:-} ]]; then
             continue
@@ -601,10 +604,7 @@ merge_state_options() {
 }
 
 lib_dir() {
-    case ${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]} in
-        submodule) printf '%s\n' "$SB_APPS_DIR/software-arm-lib" ;;
-        neighbour) printf '%s\n' "$SB_ROOT/repos/software-arm-lib" ;;
-    esac
+    printf '%s\n' "$SB_APPS_DIR/software-arm-lib"
 }
 
 # True if <url> needs no network (local path or file://)
@@ -613,7 +613,7 @@ is_offline_url() {
 }
 
 need_network() {
-    [[ ${SB_OPT[profile]} != eigen ]] || ! is_offline_url "${SB_OPT[lib_url]}" || ! is_offline_url "${SB_OPT[apps_url]}"
+    [[ ${SB_OPT[profile]} != custom ]] || ! is_offline_url "${SB_OPT[lib_url]}" || ! is_offline_url "${SB_OPT[apps_url]}"
 }
 
 parse_args() {
@@ -656,16 +656,16 @@ parse_args() {
         esac
         shift
     done
-    if [[ -n ${SB_OPT[profile]} && -z ${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]+set} ]]; then
+    if [[ -n ${SB_OPT[profile]} && -z ${SB_PROFILE_TEXT[${SB_OPT[profile]}]+set} ]]; then
         die 2 "unknown profile '${SB_OPT[profile]}', choose one of: ${SB_PROFILES[*]}"
     fi
     for key in lib_url lib_branch apps_url apps_branch; do
         if [[ -n ${SB_CLI[$key]:-} ]]; then
             if [[ -z ${SB_OPT[profile]} ]]; then
-                SB_OPT[profile]=eigen
+                SB_OPT[profile]=custom
                 SB_CLI[profile]=1
-            elif [[ ${SB_OPT[profile]} != eigen ]]; then
-                die 2 "--${key//_/-} is only used with --profile eigen"
+            elif [[ ${SB_OPT[profile]} != custom ]]; then
+                die 2 "--${key//_/-} is only used with --profile custom"
             fi
         fi
     done
@@ -734,7 +734,7 @@ step_0() {
     elif need_network; then
         die 2 "github.com is not reachable (curl --head https://github.com failed); check the network or proxy"
     else
-        warn "github.com is not reachable; the local repositories of the profile eigen do not need it"
+        warn "github.com is not reachable; the local repositories of the profile custom do not need it"
     fi
     for tool in "${SB_TOOLS[@]}"; do
         if ! command -v "$tool" > /dev/null 2>&1; then
@@ -759,21 +759,21 @@ step_1() {
             done
         fi
         ask "Profile" "$SB_DEFAULT_PROFILE"
-        if [[ -z ${SB_PROFILE_LAYOUT[$SB_ANSWER]+set} ]]; then
+        if [[ -z ${SB_PROFILE_TEXT[$SB_ANSWER]+set} ]]; then
             die 2 "unknown profile '$SB_ANSWER', choose one of: ${SB_PROFILES[*]}"
         fi
         SB_OPT[profile]=$SB_ANSWER
     fi
     name=${SB_OPT[profile]}
-    if [[ $name == eigen ]]; then
+    if [[ $name == custom ]]; then
         for key in lib_url lib_branch apps_url apps_branch; do
             if [[ -z ${SB_OPT[$key]} ]]; then
                 if [[ $SB_YES == 1 ]]; then
-                    die 2 "the profile eigen needs --${key//_/-}"
+                    die 2 "the profile custom needs --${key//_/-}"
                 fi
                 ask "${key//_/ }" ""
                 if [[ -z $SB_ANSWER ]]; then
-                    die 2 "the profile eigen needs a ${key//_/ }"
+                    die 2 "the profile custom needs a ${key//_/ }"
                 fi
                 SB_OPT[$key]=$SB_ANSWER
             fi
@@ -788,15 +788,15 @@ step_1() {
         warn "the profile $name may not contain script/build-lpc.cmake yet; step 7 then reports it as FAIL"
     fi
     # The pins of the Pico SDK, picotool and OpenOCD are not yet in the libraries of these profiles
-    if [[ $name != eigen && ( ${SB_OPT[no_rp]} == 0 || ${SB_OPT[no_debug]} == 0 ) ]]; then
+    if [[ $name != custom && ( ${SB_OPT[no_rp]} == 0 || ${SB_OPT[no_debug]} == 0 ) ]]; then
         warn "the library of the profile $name may not have the Pico SDK, picotool and OpenOCD pins in" \
              "script/tool-pins.txt yet; step 4 or 6 then stops. --no-rp and --no-debug set up the LPC11xx part only"
     fi
-    if [[ $name != eigen && ${SB_OPT[ide]} != none ]]; then
+    if [[ $name != custom && ${SB_OPT[ide]} != none ]]; then
         warn "the library of the profile $name may not have the IDE pins in script/tool-pins.txt yet; step 5 then" \
              "stops, --ide none leaves the IDE out"
     fi
-    say "profile $name, layout ${SB_PROFILE_LAYOUT[$name]}"
+    say "profile $name"
     say "  lib:  ${SB_OPT[lib_url]} (${SB_OPT[lib_branch]})"
     say "  apps: ${SB_OPT[apps_url]} (${SB_OPT[apps_branch]})"
 }
@@ -899,9 +899,6 @@ clone_or_check() {
 step_3() {
     local lib
     lib=$(lib_dir)
-    if [[ ${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]} != submodule ]]; then
-        die 2 "layout ${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]} is not yet implemented, only submodule"
-    fi
     if [[ $SB_DRY_RUN == 0 ]]; then
         mkdir -p -- "$SB_ROOT/repos"
     fi
@@ -1958,7 +1955,7 @@ write_env() {
     fi
     {
         printf '# Written by selfbus-setup.sh %(%Y-%m-%d %H:%M:%S)T. Use: source selfbus-env.sh\n' -1
-        printf '# Profile %s, layout %s\n' "${SB_OPT[profile]}" "${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]}"
+        printf '# Profile %s\n' "${SB_OPT[profile]}"
         printf '# lib  %s %s %s\n' "${SB_OPT[lib_url]}" "${SB_OPT[lib_branch]}" "${SB_STATE_VALUES[hash.lib]:-}"
         printf '# apps %s %s %s\n' "${SB_OPT[apps_url]}" "${SB_OPT[apps_branch]}" "${SB_STATE_VALUES[hash.apps]:-}"
         printf 'export ARM_TOOLCHAIN_PATH=%q\n' "$arm"
@@ -1991,7 +1988,7 @@ write_report() {
     {
         printf 'Selfbus setup report, %(%Y-%m-%d %H:%M:%S)T\n\n' -1
         printf 'Folder:  %s\n' "$SB_ROOT"
-        printf 'Profile: %s, layout %s\n' "${SB_OPT[profile]}" "${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]}"
+        printf 'Profile: %s\n' "${SB_OPT[profile]}"
         printf 'lib:     %s %s %s\n' "${SB_OPT[lib_url]}" "${SB_OPT[lib_branch]}" "${SB_STATE_VALUES[hash.lib]:-}"
         printf 'apps:    %s %s %s\n' "${SB_OPT[apps_url]}" "${SB_OPT[apps_branch]}" "${SB_STATE_VALUES[hash.apps]:-}"
         printf 'SOURCE_DATE_EPOCH: %s\n\n' "$SB_SOURCE_DATE_EPOCH"
