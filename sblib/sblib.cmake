@@ -49,6 +49,7 @@ set(SBLIB_CORE_SRC
         src/lpc11xx/digital_pin_port.cpp
         src/lpc11xx/digital_pin_pulse.cpp
         src/lpc11xx/eepromStoreRegion.cpp
+        src/lpc11xx/i2c_master.cpp
         src/lpc11xx/platform.cpp
         src/analog_pin.cpp
         src/arrays.cpp
@@ -264,6 +265,7 @@ set(SBLIB_RP2350_EXCLUDED_SRC
         src/lpc11xx/digital_pin_port.cpp
         src/lpc11xx/digital_pin_pulse.cpp
         src/lpc11xx/eepromStoreRegion.cpp
+        src/lpc11xx/i2c_master.cpp
         src/lpc11xx/platform.cpp
         src/iap.cpp
         src/timer.cpp

@@ -1,13 +1,13 @@
 /**
  * I2C-bus master (polling, no interrupt, no slave mode) with one transport per MCU: the LPC111x I2C-bus controller
- * (src/i2c_master.cpp) and the RP2350 I2C controller with the Pico SDK hardware_i2c (src/rp2350/i2c_master.cpp,
- * which lists the results of the SDK and the I2cMasterResult they give).
+ * (src/lpc11xx/i2c_master.cpp) and the RP2350 I2C controller with the Pico SDK hardware_i2c
+ * (src/rp2350/i2c_master.cpp, which lists the results of the SDK and the I2cMasterResult they give).
  *
  * LPC111x: written from the NXP user manual UM10398 (Rev. 12.4, 22 December 2016), chapter 15 "I2C-bus controller":
  * basic configuration 15.2, pins 15.6 (Table 218), registers 15.7 (Table 219 to Table 227), bit rate 15.7.5 with
  * Table 226, master transmitter and receiver mode 15.8.1/15.8.2, status codes Table 236 (master transmitter),
  * Table 237 (master receiver) and Table 242 (miscellaneous states), special cases 15.10.6.3 to 15.10.6.5
- * (Fig 59, Fig 60). The states are listed with their table in i2c_master.cpp.
+ * (Fig 59, Fig 60). The states are listed with their table in lpc11xx/i2c_master.cpp.
  *
  * Every transfer ends within the time limit of the call. LPC111x: the time base is millis(), so the functions must
  * not be called with the SysTick interrupt disabled or from an interrupt with a higher priority than SysTick. On
@@ -24,8 +24,6 @@
  *
  * RP2350: the Pico SDK reports a lost arbitration like an address NAK, so the RP2350 transport never returns
  * ArbitrationLost but AddressNak, and the ...WithRetry() functions make no further attempt.
- *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  *
  * @par
  * This program is free software; you can redistribute it and/or modify
@@ -74,6 +72,15 @@ public:
     /// Smallest time limit in milliseconds. millis() counts in steps of 1 ms, so a limit of 1 ms can end after
     /// almost 0 ms, and the forced access after half the limit would start at once.
     static constexpr uint32_t MinTimeoutMs = 2;
+
+    /// Highest 7-bit slave address
+    static constexpr uint8_t AddressMax = 0x7F;
+
+    /// Most clock pulses of recoverBus() (UM10398 15.10.6.4, RP2350 datasheet 12.2.13.1, UM10204 3.1.16)
+    static constexpr uint32_t RecoveryPulsesMax = 9;
+
+    /// Half a clock period of recoverBus() in microseconds, for 100 kHz
+    static constexpr uint32_t RecoveryHalfPeriodUs = 5;
 
     /**
      * @brief Configure the pins, the clock and the bit rate and enable the controller as master.
@@ -127,11 +134,12 @@ public:
                               uint32_t rxLength, uint32_t timeoutMs = DefaultTimeoutMs);
 
     /**
-     * @brief Free a bus that a slave blocks with SDA held low (UM10398 15.10.6.4, Fig 60).
+     * @brief Free a bus that a slave blocks with SDA held low (UM10398 15.10.6.4, Fig 60; RP2350 datasheet
+     *        12.2.13.1; UM10204 3.1.16 "Bus clear").
      *
      * @details The pins are switched to GPIO and up to 9 clock pulses are sent on SCL until the slave releases
-     *          SDA. Then the pins return to I2C and the controller is enabled again; the START of the next transfer
-     *          synchronizes the slaves. The RP2350 sends a STOP after the pulses.
+     *          SDA, then a STOP (SDA rises while SCL is high). Then the pins return to I2C and the controller is
+     *          enabled again; the START of the next transfer synchronizes the slaves.
      *
      * @param timeoutMs Time limit in milliseconds for SCL to go high (a slave can hold SCL), at least MinTimeoutMs.
      * @return Ok if SDA is high, BusError if SDA is still low after 9 pulses, Timeout if SCL stays low,
@@ -170,8 +178,22 @@ private:
     I2cMasterResult transferWithRetry(uint8_t address, const uint8_t* txData, uint32_t txLength, uint8_t* rxData,
                                       uint32_t rxLength, uint32_t timeoutMs);
 
+    /**
+     * @brief Transfer of the MCU: txLength bytes to send, then rxLength bytes to receive after a repeated START.
+     */
     I2cMasterResult transfer(uint8_t address, const uint8_t* txData, uint32_t txLength, uint8_t* rxData,
                              uint32_t rxLength, uint32_t timeoutMs);
+
+    /**
+     * @brief Parameter check of transfer() and recoverBus(), the same for all MCUs: init() called, time limit at
+     *        least MinTimeoutMs, address at most AddressMax.
+     *
+     * @return true if the call may access the bus.
+     */
+    bool parametersValid(const uint32_t timeoutMs, const uint8_t address = 0) const
+    {
+        return initialized && (timeoutMs >= MinTimeoutMs) && (address <= AddressMax);
+    }
 
     bool initialized = false; //!< init() was called
 };
@@ -181,14 +203,5 @@ private:
  *        the board header pins.
  */
 extern I2cMaster i2cMaster;
-
-#ifdef IAP_EMULATION
-/**
- * @brief Host tests only: called by recoverBus() while it drives SCL low, with the number of the pulse (from 1).
- *        The emulated GPIO registers are plain memory, so a test uses it to count the pulses and to release SDA
- *        like a slave.
- */
-extern void (*i2cMasterRecoveryPulseHook)(uint32_t pulse);
-#endif
 
 #endif /* SBLIB_I2C_MASTER_H_ */

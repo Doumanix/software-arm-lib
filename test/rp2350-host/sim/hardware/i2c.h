@@ -2,8 +2,6 @@
  * Pico SDK hardware/i2c.h for host tests: the functions of the I2C master (sblib/src/rp2350/i2c_master.cpp) on a
  * model of the bus with scripted slave replies, see ../i2c_sim.cpp
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.
