@@ -129,6 +129,20 @@ static Telegram inconsistentHeadTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
+// An empty device without an allocated segment, read in the order of the ETS before a download: the description has
+// the fixed maximum (not 0, KNX 03_03_07 3.4.3.1), element 0 is 0 and the elements from 1 on do not exist
+static Telegram emptyDeviceTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_ASSOC_DESC(0),
+    TEL_ASSOC_COUNT(1, 0x00),
+    TEL_ASSOC_READ_REJECTED(2, 1, 0x01),
+    TEL_ASSOC_READ_REJECTED(3, 2, 0x01),
+    TEL_ASSOC_READ_REJECTED(4, 1, 0x02),
+    TEL_ASSOC_READ_REJECTED(5, 1, 0xFF),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 // The other interface objects have no PID_TABLE
 static Telegram otherObjectsTelegrams[] =
 {
@@ -146,10 +160,16 @@ ASSOC_TABLE_TEST_CASE(testCaseAssociationTable, "SYSTEM B PID_TABLE of the assoc
 ASSOC_TABLE_TEST_CASE(testCaseOtherObjects, "SYSTEM B PID_TABLE of the other objects", otherObjectsTelegrams);
 ASSOC_TABLE_TEST_CASE(testCaseInconsistentHead, "SYSTEM B PID_TABLE with an inconsistent table head",
                       inconsistentHeadTelegrams);
+ASSOC_TABLE_TEST_CASE(testCaseEmptyDevice, "SYSTEM B PID_TABLE of an empty device", emptyDeviceTelegrams);
 
 TEST_CASE("SYSTEM B PID_TABLE", "[protocol][assoc-table]")
 {
     executeTest(BCU_07B0, &testCaseAssociationTable);
     executeTest(BCU_07B0, &testCaseOtherObjects);
     executeTest(BCU_07B0, &testCaseInconsistentHead);
+}
+
+TEST_CASE("SYSTEM B PID_TABLE of an empty device", "[protocol][assoc-table][assoc-table-empty]")
+{
+    executeTest(BCU_07B0, &testCaseEmptyDevice);
 }
