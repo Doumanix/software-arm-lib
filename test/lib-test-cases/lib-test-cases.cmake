@@ -26,6 +26,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_eeprom_page_store.cpp
         src/test_user_eeprom_write_delay.cpp
         src/test_user_eeprom_systemb_setters.cpp
+        src/test_systemb_table_addr_bytes.cpp
         src/test_user_eeprom_bcu1_setters.cpp
         src/test_user_eeprom_interface_setters.cpp
         src/test_hashing.cpp
