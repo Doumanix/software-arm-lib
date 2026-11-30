@@ -523,8 +523,8 @@ TEST_CASE("I2C master error handling for sensor drivers", "[i2c][i2c_master]")
                 true);
 
         REQUIRE(run.result == I2cMasterResult::Timeout);
-        // SDA stays low: the recovery gives up after 9 pulses, the second attempt follows anyway
-        REQUIRE(lines.pulses() == 9);
+        // SDA stays low: the recovery gives up after RecoveryPulsesMax pulses, the second attempt follows anyway
+        REQUIRE(lines.pulses() == I2cMaster::RecoveryPulsesMax);
         REQUIRE(run.bus == std::vector<std::string>{"S", "08:ADDR 46", "S", "08:ADDR 46"});
         REQUIRE(LPC_I2C->CONSET == ConI2en);
     }

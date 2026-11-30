@@ -3,8 +3,8 @@
  * handling of the ...WithRetry() functions are in ../i2c_master.cpp and in I2cMaster::parametersValid(), the same for
  * all MCUs.
  *
- * LPC111x source: NXP user manual UM10398 (Rev. 12.4, 22 December 2016), chapter 15. Each master state handled below names
- * its status code and table:
+ * LPC111x source: NXP user manual UM10398 (Rev. 12.4, 22 December 2016), chapter 15. Each master state handled below
+ * names its status code and table:
  *   0x08 START sent                   Table 236/237   address with direction bit into DAT, clear STA
  *   0x10 repeated START sent          Table 236/237   as 0x08, direction read after the bytes to send
  *   0x18 SLA+W sent, ACK              Table 236       load the next byte, or repeated START, or STOP
@@ -353,6 +353,8 @@ I2cMasterResult I2cMaster::transfer(const uint8_t address, const uint8_t* txData
 // it), RP2350 datasheet 12.2.13.1 step 1 (up to nine clock pulses until SDA is recovered) and step 2 (then a STOP to
 // release the bus; step 3, SDA still low after nine pulses, is left to the caller as BusError), UM10204 Rev. 7.0
 // 3.1.16 "Bus clear" (nine clock pulses). The START of the next transfer synchronizes the slaves (15.10.6.4).
+// At the end the LPC first gives the pins back to I2C and then resets the controller (the RP does it the other way
+// round); this is equivalent, because I2EN is already cleared at the beginning.
 I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
 {
     if (!parametersValid(timeoutMs))
