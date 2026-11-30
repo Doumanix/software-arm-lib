@@ -22,7 +22,7 @@ namespace
     {
         Bcu bcu;
 
-        TableFixture() { bcu.userEeprom->addrTabAddr() = TableAddress; }
+        TableFixture() { REQUIRE(bcu.userEeprom->setAddrTabAddr(TableAddress)); }
 
         uint8_t* table() { return &bcu.userEeprom->userEepromData[TableAddress - bcu.userEeprom->startAddr()]; }
 
@@ -96,7 +96,7 @@ TEMPLATE_TEST_CASE("MASK07xx address table count includes the individual address
 
     SECTION("table address outside of the user memory finds nothing")
     {
-        f.bcu.userEeprom->addrTabAddr() = 0x0100; // BCU2 EEPROM, not mapped by the mask
+        REQUIRE(f.bcu.userEeprom->setAddrTabAddr(0x0100)); // BCU2 EEPROM, not mapped by the mask
         CHECK(f.bcu.addrTables->addrTable() == nullptr);
         CHECK(f.bcu.addrTables->indexOfAddr(0x1401) == -1);
     }

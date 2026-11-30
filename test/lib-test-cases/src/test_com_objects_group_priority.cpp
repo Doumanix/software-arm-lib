@@ -154,8 +154,8 @@ namespace
         // empty address and association table: no local receiver for the group telegrams
         const uint16_t addrTableAddress = bcu.userEeprom->startAddr() + 0x100;
         const uint16_t assocTableAddress = bcu.userEeprom->startAddr() + 0x200;
-        bcu.userEeprom->addrTabAddr() = addrTableAddress;
-        bcu.userEeprom->assocTabAddr() = assocTableAddress;
+        REQUIRE(bcu.userEeprom->setAddrTabAddr(addrTableAddress));
+        REQUIRE(bcu.userEeprom->setAssocTabAddr(assocTableAddress));
         putWord(bcu.userMemoryPtr(addrTableAddress), 0);
         putWord(bcu.userMemoryPtr(assocTableAddress), 0);
 

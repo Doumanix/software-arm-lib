@@ -196,15 +196,17 @@ namespace
         CHECK(orderInfo[orderLength - 1] == 0xD3);
         if (bcu2Layout != 0)
         {
-            CHECK(addressOf(&e->addrTabAddr()) == fieldsBase + 0x08);
-            CHECK(addressOf(&e->assocTabAddr()) == fieldsBase + 0x0A);
+            putWordAt(fieldsBase + 0x08, 0x5A08);
+            putWordAt(fieldsBase + 0x0A, 0x5A0A);
         }
         else
         {
             // SYSTEM B has its own offsets for these two
-            CHECK(addressOf(&e->addrTabAddr()) == 0x3321);
-            CHECK(addressOf(&e->assocTabAddr()) == 0x3323);
+            putWordAt(0x3321, 0x5A08);
+            putWordAt(0x3323, 0x5A0A);
         }
+        CHECK(e->addrTabAddr() == 0x5A08);
+        CHECK(e->assocTabAddr() == 0x5A0A);
     }
 
     struct PropertyRow

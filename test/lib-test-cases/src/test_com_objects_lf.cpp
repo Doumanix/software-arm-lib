@@ -93,8 +93,8 @@ namespace
         Fixture()
         {
             IAP_Init_Flash(0xff);
-            bcu.userEeprom->addrTabAddr() = AddrTableAddress;
-            bcu.userEeprom->assocTabAddr() = AssocTableAddress;
+            REQUIRE(bcu.userEeprom->setAddrTabAddr(AddrTableAddress));
+            REQUIRE(bcu.userEeprom->setAssocTabAddr(AssocTableAddress));
             bcu.userEeprom->setCommsTabAddr(ObjectTableAddress);
 
             putWord(memory(AddrTableAddress), ObjectCount);

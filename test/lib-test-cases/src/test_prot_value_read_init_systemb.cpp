@@ -62,8 +62,8 @@ namespace
     void eepromSetup()
     {
         auto* userEeprom = static_cast<SYSTEMB*>(bcuUnderTest)->userEeprom;
-        userEeprom->addrTabAddr() = AddrTableAddress;
-        userEeprom->assocTabAddr() = AssocTableAddress;
+        REQUIRE(userEeprom->setAddrTabAddr(AddrTableAddress));
+        REQUIRE(userEeprom->setAssocTabAddr(AssocTableAddress));
         userEeprom->setCommsTabAddr(ObjectTableAddress);
 
         putWord(memory(AddrTableAddress), 2);

@@ -115,7 +115,7 @@ void setup(Bcu& bcu, const std::vector<uint8_t>& table)
 {
     bcu.begin(0x13A, 0x01, 0x0B);
     bcu.setOwnAddress(OWN_ADDRESS);
-    bcu.userEeprom->addrTabAddr() = Bcu::TableAddress;
+    REQUIRE(bcu.userEeprom->setAddrTabAddr(Bcu::TableAddress));
     REQUIRE(bcu.userEeprom->write(Bcu::TableAddress, table.data(), table.size()));
     bcu.layerStatus() |= BCU_STATUS_LINK_LAYER | BCU_STATUS_TRANSPORT_LAYER;
     bcu.eeprom->armed = true;
@@ -178,7 +178,7 @@ void checkReception()
     {
         // Without a readable length the table is no table of length 0, see bus.cpp
         setup(bcu, addressTable(0, {}));
-        bcu.userEeprom->addrTabAddr() = OUTSIDE_USER_MEMORY;
+        REQUIRE(bcu.userEeprom->setAddrTabAddr(OUTSIDE_USER_MEMORY));
         CHECK_FALSE(receive(bcu, UNKNOWN_GROUP_ADDRESS));
         CHECK(receive(bcu, BROADCAST));
     }
