@@ -156,6 +156,7 @@ void Bus::begin(const uint16_t physicalAddress)
     rx_error = RX_OK;
     tx_error = TX_OK;
     sendCurTelegram = nullptr;
+    stopped = false;
     prepareForSending();
     //initialize bus-timer( e.g. defined as 16bit timer1)
     timer.setIRQPriority(InterruptPriority::highest); // ensure highest IRQ-priority for the Bus timer
@@ -266,12 +267,39 @@ void Bus::resume()
     // take the easy (and small) route.
 
     noInterrupts();
-    initState();
+    if (!stopped)
+    {
+        initState();
+    }
+    interrupts();
+}
+
+void Bus::stopImmediately()
+{
+    noInterrupts();
+    timer.noInterrupts();
+    timer.captureMode(captureChannel, FALLING_EDGE); // as in pause(): no capture interrupt
+    timer.matchMode(timeChannel, RESET);             // no timeout interrupt
+    timer.match(timeChannel, 0xfffe);
+    timer.match(pwmChannel, 0xffff); // no further pulse
+    timer.restart();                 // a pulse ends with the counter reset, TX low
+    timer.resetFlags();
+    timer.clearPendingInterrupt();
+    state = INIT;
+    sendAck = 0;
+    sendCurTelegram = nullptr; // begin() prepares the next sending
+    stopped = true;
     interrupts();
 }
 
 bool Bus::canPause(const bool waitForTelegramSent) const
 {
+    // A stopped bus is paused already, no interrupt would bring it to IDLE
+    if (stopped)
+    {
+        return true;
+    }
+
     // Trivial case: IDLE is always safe.
     if (state == IDLE)
         return true;
