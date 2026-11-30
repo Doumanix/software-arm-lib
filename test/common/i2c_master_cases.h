@@ -10,14 +10,18 @@
  *  - RP2350:  test/rp2350-host/src/test_i2c_master.cpp, replies and line levels of sim/hardware/i2c.h
  * The header lies in test/common because both targets use it and neither owns it.
  *
- * Where the two transports differ, the case has one expectation per MCU and names the source. Sources of the
- * expectations (named in the cases):
- *  - [H]  sblib/inc/sblib/i2c_master.h: file comment (time limit, forced access, error handling, RP2350 and lost
- *         arbitration), comments of I2cMasterResult and of the functions
- *  - [L]  file comment of sblib/src/i2c_master.cpp: master states of the LPC111x with their action (UM10398
- *         Table 236, Table 237, Table 242)
- *  - [R]  file comment of sblib/src/rp2350/i2c_master.cpp: results of the Pico SDK and the I2cMasterResult they give,
- *         STOP after an abort, repeated START, recovery with STOP
+ * Where the two transports differ, the case has one expectation per MCU. Each expectation names its source (the
+ * Src... strings below) in the manuals:
+ *  - UM10204  I2C-bus specification and user manual, Rev. 7.0, 1 October 2021: 3.1.4 START and STOP conditions,
+ *             3.1.6 ACK and NACK, 3.1.8 arbitration, 3.1.9 clock stretching, 3.1.10 target address and R/W bit
+ *             (Figure 13 combined format with repeated START), 3.1.16 bus clear
+ *  - UM10398  LPC111x user manual, Rev. 12.4: chapter 15, Table 236 (master transmitter), Table 237 (master
+ *             receiver), Table 242 (bus error), 15.10.6.3 forced access (Fig 59), 15.10.6.4 obstructed bus (Fig 60)
+ *  - DS       RP2350 datasheet (RP-008373-DS-3): 12.2.5.2 combined formats, 12.2.7 RESTART and STOP generation,
+ *             12.2.8 arbitration, 12.2.13.1 bus clear, 12.2.17 registers IC_TX_ABRT_SOURCE and IC_STATUS
+ *  - SDK      Pico SDK 2.2.0 hardware_i2c, functions i2c_write_blocking_until() and i2c_read_blocking_until()
+ * Where no manual prescribes the behaviour, the source says "driver decision, i2c_master.h": the result follows from
+ * the choices documented in sblib/inc/sblib/i2c_master.h (time limit, parameter checks, error handling).
  * A case that a model cannot show is marked as not mappable, with the reason.
  *
  * @par
@@ -146,35 +150,49 @@ namespace i2c_master_cases
     constexpr uint32_t Limit = 20; //!< time limit of the cases with a stall, as in the tests of the LPC111x
 
     // Sources of the expectations, see the file comment
-    constexpr const char* SrcOk = "[H] write/read/writeRead, Ok: transfer complete, STOP sent; [R] length -> Ok";
-    constexpr const char* SrcWriteRead = "[H] writeRead: Sr, SLA+R; [L] 0x18/0x28, 0x10; [R] nostop, restart_on_next";
-    constexpr const char* SrcAddressNak = "[H]/[L] 0x20/0x48 STOP -> AddressNak; [R] PICO_ERROR_GENERIC, STOP";
-    constexpr const char* SrcDataNak = "[H]/[L] 0x30 STOP -> DataNak; [R] write returns 0 .. length - 1, STOP";
-    constexpr const char* SrcTimeout = "[H] every transfer ends within the time limit, Timeout; [R] PICO_ERROR_TIMEOUT";
-    constexpr const char* SrcAddressMax = "[H] 7-bit address, InvalidParameter only above 0x7F";
-    constexpr const char* SrcInvalid = "[H] InvalidParameter: address, buffer, length 0, limit below MinTimeoutMs";
-    constexpr const char* SrcNotInitialized = "[H] InvalidParameter: not initialized; isInitialized()";
-    constexpr const char* SrcRetry = "[H] error handling: Timeout/BusError -> recoverBus() once, one more attempt";
-    constexpr const char* SrcRetryNak = "[H] error handling: AddressNak/DataNak no further attempt";
-    constexpr const char* SrcRecoveryRp = "[H] recoverBus(): a STOP after the pulses; [R] recovery";
-    // [R] recoverBus() sends the pulses "until the slave releases SDA and then a STOP (SDA rises while SCL is high)".
-    // A STOP needs SDA to rise while SCL is high: with SDA still held after 9 pulses (BusError) or SCL held by a
-    // slave (Timeout) the master cannot make one, so the RP2350 sends the STOP only after a recovery with Ok.
-    constexpr const char* SrcRecoveryRpNoStop = "[H] recoverBus() BusError/Timeout; [R] STOP only once SDA is "
-                                                "released: no STOP with SDA or SCL held";
+    constexpr const char* SrcOk = "UM10204 3.1.10, Figure 9: transfer ends with a STOP; UM10398 Table 236 0x28, "
+                                  "Table 237 0x58: STOP; SDK: return value = length";
+    constexpr const char* SrcWriteRead = "UM10204 3.1.10, Figure 13: repeated START, SLA+R; UM10398 Table 236 0x28 "
+                                         "STA, Table 237 0x10; DS 12.2.5.2, 12.2.7 RESTART";
+    constexpr const char* SrcAddressNak = "UM10204 3.1.6: NACK, STOP; UM10398 Table 236 0x20, Table 237 0x48: STOP; "
+                                          "DS 12.2.17 ABRT_7B_ADDR_NOACK; SDK: PICO_ERROR_GENERIC";
+    constexpr const char* SrcDataNak = "UM10204 3.1.6: NACK, STOP; UM10398 Table 236 0x30: STOP; DS 12.2.17 "
+                                       "ABRT_TXDATA_NOACK; SDK i2c_write_blocking_until(): bytes sent";
+    constexpr const char* SrcTimeout = "UM10204 3.1.9: clock stretching without limit; Timeout at the limit, reset "
+                                       "without STOP: driver decision, i2c_master.h";
+    constexpr const char* SrcAddressMax = "UM10204 3.1.10: 7-bit address; reserved addresses (3.1.12) not checked: "
+                                          "driver decision, i2c_master.h";
+    constexpr const char* SrcInvalid = "driver decision, i2c_master.h: InvalidParameter for address, buffer, length 0 "
+                                       "and limit below MinTimeoutMs";
+    constexpr const char* SrcNotInitialized = "driver decision, i2c_master.h: InvalidParameter if not initialized";
+    constexpr const char* SrcRetry = "driver decision, i2c_master.h: Timeout/BusError -> recoverBus() once, one more "
+                                     "attempt";
+    constexpr const char* SrcRetryNak = "driver decision, i2c_master.h: AddressNak/DataNak no further attempt";
+    constexpr const char* SrcRecovery = "DS 12.2.13.1 steps 1 and 2: up to nine pulses, then STOP; UM10398 "
+                                        "15.10.6.4, Fig 60; UM10204 3.1.16, 3.1.4";
+    constexpr const char* SrcRecoveryNoStop = "DS 12.2.13.1 step 3, UM10204 3.1.16: SDA low after nine pulses, no "
+                                              "STOP; SCL held: UM10398 15.10.6.4, DS 12.2.13.2; BusError/Timeout: "
+                                              "driver decision, i2c_master.h";
 
-    constexpr const char* SrcArbitrationLpc = "[H]/[L] 0x38 bus released -> ArbitrationLost, no retry";
-    constexpr const char* SrcArbitrationRp = "[H] RP2350 never returns ArbitrationLost but AddressNak; [R] STOP";
-    constexpr const char* SrcArbitrationRetryLpc = "[H] error handling: ArbitrationLost one more attempt, no recovery";
-    constexpr const char* SrcArbitrationRetryRp = "[H] RP2350: AddressNak, ...WithRetry() no further attempt";
-    constexpr const char* SrcBusErrorLpc = "[H]/[L] 0x00 (Table 242) STO, SI cleared -> BusError, no STOP on the bus";
-    constexpr const char* SrcBusErrorRp = "[R] PICO_ERROR_GENERIC, STOP, master idle and SDA still low -> BusError";
+    constexpr const char* SrcArbitrationLpc = "UM10204 3.1.8; UM10398 Table 236/237 0x38: bus released, no STOP -> "
+                                              "ArbitrationLost";
+    constexpr const char* SrcArbitrationRp = "DS 12.2.8, 12.2.17 ARB_LOST; SDK: every abort PICO_ERROR_GENERIC, STOP "
+                                             "after it; AddressNak: driver decision, i2c_master.h";
+    constexpr const char* SrcArbitrationRetryLpc = "driver decision, i2c_master.h: ArbitrationLost one more attempt, "
+                                                   "no recovery";
+    constexpr const char* SrcArbitrationRetryRp = "driver decision, i2c_master.h: AddressNak, no further attempt";
+    constexpr const char* SrcBusErrorLpc = "UM10398 Table 242 0x00, 15.10.6.5: STO set, SI cleared, no STOP on the "
+                                           "bus -> BusError";
+    constexpr const char* SrcBusErrorRp = "SDK: PICO_ERROR_GENERIC, STOP; DS 12.2.17 IC_STATUS MST_ACTIVITY 0 and "
+                                          "SDA low -> BusError: driver decision, i2c_master.h";
     constexpr const char* SrcSdaHeldLpc = "not mappable: the LPC model ends every STOP, it has no line a slave can "
                                           "hold (cpu-emu/i2c_bus_model.h)";
-    constexpr const char* SrcSdaHeldRp = "[R] a slave holds SDA, the STOP cannot end, no idle master -> Timeout";
-    constexpr const char* SrcForcedLpc = "[H] no START within half the limit: forced access, then the transfer";
-    constexpr const char* SrcForcedRp = "not mappable: [H] the RP2350 transport has no forced access, the model has "
-                                        "no busy bus";
+    constexpr const char* SrcSdaHeldRp = "UM10204 3.1.4: no STOP while a slave holds SDA; Timeout: driver decision, "
+                                         "i2c_master.h (behaviour of the controller not in DS 12.2)";
+    constexpr const char* SrcForcedLpc = "UM10398 15.10.6.3, Fig 59: forced access, then the transfer; after half "
+                                         "the limit: driver decision, i2c_master.h";
+    constexpr const char* SrcForcedRp = "not mappable: the RP2350 transport has no forced access (i2c_master.h), the "
+                                        "model has no busy bus";
 
     /// The shared cases
     inline const Case Cases[]{
@@ -307,28 +325,28 @@ namespace i2c_master_cases
         // ---- bus recovery ----
         {"recovery: SDA free", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false, Default,
          {Bus::None}, 0, 0, false, false,
-         expect(R::Ok, 0, 0, 0, Stop::Yes, false, SrcRecoveryRp),
-         expect(R::Ok, 0, 0, 0, Stop::Yes, false, SrcRecoveryRp)},
+         expect(R::Ok, 0, 0, 0, Stop::Yes, false, SrcRecovery),
+         expect(R::Ok, 0, 0, 0, Stop::Yes, false, SrcRecovery)},
         {"recovery: SDA released after 1 pulse", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false,
          Default, {Bus::None}, 0, 1, false, false,
-         expect(R::Ok, 0, 0, 1, Stop::Yes, false, SrcRecoveryRp),
-         expect(R::Ok, 0, 0, 1, Stop::Yes, false, SrcRecoveryRp)},
+         expect(R::Ok, 0, 0, 1, Stop::Yes, false, SrcRecovery),
+         expect(R::Ok, 0, 0, 1, Stop::Yes, false, SrcRecovery)},
         {"recovery: SDA released after 9 pulses", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false,
          Default, {Bus::None}, 0, 9, false, false,
-         expect(R::Ok, 0, 0, 9, Stop::Yes, false, SrcRecoveryRp),
-         expect(R::Ok, 0, 0, 9, Stop::Yes, false, SrcRecoveryRp)},
+         expect(R::Ok, 0, 0, 9, Stop::Yes, false, SrcRecovery),
+         expect(R::Ok, 0, 0, 9, Stop::Yes, false, SrcRecovery)},
         {"recovery: SDA released after 10 pulses", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false,
          Default, {Bus::None}, 0, 10, false, false,
-         expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryRpNoStop),
-         expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryRpNoStop)},
+         expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryNoStop),
+         expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryNoStop)},
         {"recovery: SDA never released", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false, Default,
          {Bus::None}, 0, Never, false, false,
-         expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryRpNoStop),
-         expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryRpNoStop)},
+         expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryNoStop),
+         expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryNoStop)},
         {"recovery: SCL held", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false, 5,
          {Bus::None}, 0, Never, true, true,
-         expect(R::Timeout, 0, 0, 0, Stop::No, false, SrcRecoveryRpNoStop),
-         expect(R::Timeout, 0, 0, 0, Stop::No, false, SrcRecoveryRpNoStop)},
+         expect(R::Timeout, 0, 0, 0, Stop::No, false, SrcRecoveryNoStop),
+         expect(R::Timeout, 0, 0, 0, Stop::No, false, SrcRecoveryNoStop)},
 
         // ---- invalid parameters ----
 #define I2C_CASE_INVALID(name, call, retry, address, tx, rx, txNull, rxNull, timeout)                                  \
@@ -476,8 +494,8 @@ namespace i2c_master_cases
         if (c.call != Call::RecoverBus)
         {
             REQUIRE(o.recoveries == e.recoveries);
-            // [H] I2cMasterResult::Timeout: the controller is reset to idle; [R] PICO_ERROR_TIMEOUT: reset to idle with
-            // i2c_init(). No other result of a transfer ends with a reset.
+            // Driver decision, i2c_master.h: I2cMasterResult::Timeout resets the controller to idle (on the RP2350 with
+            // i2c_init()). No other result of a transfer ends with a reset.
             REQUIRE(o.resetAtEnd == (e.result == I2cMasterResult::Timeout));
         }
         REQUIRE(o.pulses == e.pulses);
