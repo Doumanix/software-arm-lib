@@ -6,7 +6,9 @@
  * as used in the app misc/ft12, with the memory layout:
  *   flash 0x0 / 60 KB (last 4 KB sector = UserEeprom), RAM 0x10000000 / 8 KB
  *   FLASH_START 0xWXYZ (Selfbus bootloader): flash 0xWXYZ / 60 KB - 0xWXYZ,
- *                                            RAM 0x100000d4 / 8 KB - 0xd4 (bus updater copies 0xd4 bytes)
+ *                                            RAM 0x100000d4 / 8 KB - 0xd4: the bootloader copies the vector table
+ *                                            (192 bytes) to the start of the RAM and expects the
+ *                                            BootloaderDescriptor (20 bytes) behind it
  * Sections: lpc11xx/lpc11xx_app_sections.ld, the same file as in the MCUXpresso projects
  * (same sections and symbols as linkscripts/out8-bcu1.ld.in of the app actuators/outputs/out8-bcu1).
  *
