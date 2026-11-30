@@ -1,16 +1,17 @@
 /**
- * Unit tests of the I2C master driver (sblib/src/i2c_master.cpp) with the host model of the I2C controller
+ * Unit tests of the I2C master driver (sblib/src/i2c_master.cpp with the transport sblib/src/lpc11xx/i2c_master.cpp)
+ * with the host model of the I2C controller
  *
  * The transfers use the scenarios of test_i2c_scenarios.h and must produce the bus actions given there (DAT bytes,
  * START, repeated START, STOP and acknowledge as in UM10398 Table 236/237). Further cases are the time limit (no state
- * change, clock stretching), forced access to a busy bus (15.10.6.3), bus recovery with clock pulses (15.10.6.4),
- * arbitration lost without retry and invalid parameters, and the error handling for sensor drivers (one recovery and
- * one more attempt, see i2c_master.h).
+ * change, clock stretching), forced access to a busy bus (15.10.6.3), bus recovery with clock pulses and STOP
+ * (15.10.6.4), arbitration lost without retry and invalid parameters, and the error handling for sensor drivers (one
+ * recovery and one more attempt, see i2c_master.h). The recovery runs against the model of the lines SCL and SDA
+ * (cpu-emu/i2c_line_model.h), which counts the clock pulses and the STOP.
  *
- * At the end the shared cases of all transports (test/common/i2c_master_cases.h) run against the model: the adapter
- * turns each case into a sequence of status codes and compares the result with the expectation for the LPC111x.
- *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
+ * At the end the shared cases of all transports (test/common/i2c_master_cases.h) run against the models: the adapter
+ * turns each case into a sequence of status codes and line levels and compares the result with the expectation for
+ * the LPC111x.
  *
  * @par
  * This program is free software; you can redistribute it and/or modify
@@ -22,12 +23,12 @@
 #include "sblib/platform.h"
 #include "sblib/timer.h"
 #include "i2c_bus_model.h"
+#include "i2c_line_model.h"
 #include "system_time_simulator.h"
 #include "test_i2c_scenarios.h"
 #include "wait_hook.h"
 #include "../../common/i2c_master_cases.h"
 #include <catch.hpp>
-#include <atomic>
 #include <functional>
 #include <memory>
 #include <string>
@@ -42,43 +43,6 @@ namespace
     constexpr uint32_t ConI2en = 1u << 6;
     constexpr uint32_t PinScl = 1u << 4;
     constexpr uint32_t PinSda = 1u << 5;
-
-    // Bus recovery hook: SCL pulses so far, SDA released after this pulse (0: never), SCL driven low in every pulse
-    std::atomic<uint32_t> recoveryPulses{0};
-    uint32_t releaseSdaAfterPulse = 0;
-    bool sclLowInEveryPulse = true;
-
-    void countRecoveryPulse(const uint32_t pulse)
-    {
-        recoveryPulses.store(pulse);
-        if (((LPC_GPIO0->DIR & PinScl) == 0) || ((LPC_IOCON->PIO0_4 & 0x7) != 0))
-        {
-            sclLowInEveryPulse = false;
-        }
-        if (pulse == releaseSdaAfterPulse)
-        {
-            LPC_GPIO0->DATA |= PinSda;
-        }
-    }
-
-    /**
-     * @brief Installs the recovery hook for one test case and removes it at the end.
-     */
-    struct RecoveryPulseCounter
-    {
-        explicit RecoveryPulseCounter(const uint32_t releaseAfter)
-        {
-            recoveryPulses.store(0);
-            releaseSdaAfterPulse = releaseAfter;
-            sclLowInEveryPulse = true;
-            i2cMasterRecoveryPulseHook = countRecoveryPulse;
-        }
-
-        ~RecoveryPulseCounter() { i2cMasterRecoveryPulseHook = nullptr; }
-
-        RecoveryPulseCounter(const RecoveryPulseCounter&) = delete;
-        RecoveryPulseCounter& operator=(const RecoveryPulseCounter&) = delete;
-    };
 
     /**
      * @brief Simulated time: one millisecond per wait of the driver in which the model did not act. The time stands
@@ -369,71 +333,77 @@ TEST_CASE("I2C master forced access to a busy bus", "[i2c][i2c_master]")
 
 TEST_CASE("I2C master bus recovery", "[i2c][i2c_master]")
 {
-    SECTION("SDA high: nothing to do, pins back to I2C")
+    // Pulses are counted only while the pins have the GPIO function (cpu-emu/i2c_line_model.h). A STOP ends every
+    // recovery with Ok (RP2350 datasheet 12.2.13.1 step 2, i2c_master.h), none ends one with BusError or Timeout.
+    SECTION("SDA high: no pulse, STOP, pins back to I2C")
     {
         initMaster();
+        const I2cLineModel lines(0);
         REQUIRE(i2cMaster.recoverBus() == I2cMasterResult::Ok);
+        REQUIRE(lines.pulses() == 0);
+        REQUIRE(lines.stops() == 1);
+        REQUIRE(lines.starts() == 0);
         REQUIRE((LPC_IOCON->PIO0_4 & 0x7) == 0x01);
         REQUIRE((LPC_IOCON->PIO0_5 & 0x7) == 0x01);
         REQUIRE((LPC_GPIO0->DIR & (PinScl | PinSda)) == 0);
         REQUIRE(LPC_I2C->CONSET == ConI2en);
     }
 
-    SECTION("SDA held low: 9 clock pulses, then BusError")
+    SECTION("SDA held low: 9 clock pulses, then BusError without STOP")
     {
         initMaster();
-        const RecoveryPulseCounter pulses(0);
-        LPC_GPIO0->DATA = PinScl;
+        const I2cLineModel lines(I2cLineModel::Never);
         REQUIRE(i2cMaster.recoverBus() == I2cMasterResult::BusError);
-        REQUIRE(recoveryPulses.load() == 9);
+        REQUIRE(lines.pulses() == I2cMaster::RecoveryPulsesMax);
+        REQUIRE(lines.stops() == 0);
         REQUIRE((LPC_IOCON->PIO0_4 & 0x7) == 0x01);
         REQUIRE((LPC_GPIO0->DIR & (PinScl | PinSda)) == 0);
         REQUIRE(LPC_I2C->CONSET == ConI2en);
     }
 
-    SECTION("SDA released after 1 pulse: Ok after 1 pulse")
+    SECTION("SDA released after 1 pulse: Ok after 1 pulse and a STOP")
     {
         initMaster();
-        const RecoveryPulseCounter pulses(1);
-        LPC_GPIO0->DATA = PinScl;
+        const I2cLineModel lines(1);
         REQUIRE(i2cMaster.recoverBus() == I2cMasterResult::Ok);
-        REQUIRE(recoveryPulses.load() == 1);
-        REQUIRE(sclLowInEveryPulse);
+        REQUIRE(lines.pulses() == 1);
+        REQUIRE(lines.stops() == 1);
+        REQUIRE(lines.starts() == 0);
         REQUIRE((LPC_IOCON->PIO0_4 & 0x7) == 0x01);
         REQUIRE((LPC_GPIO0->DIR & (PinScl | PinSda)) == 0);
     }
 
-    SECTION("SDA released after 9 pulses: Ok after 9 pulses")
+    SECTION("SDA released after 9 pulses: Ok after 9 pulses and a STOP")
     {
         initMaster();
-        const RecoveryPulseCounter pulses(9);
-        LPC_GPIO0->DATA = PinScl;
+        const I2cLineModel lines(I2cMaster::RecoveryPulsesMax);
         REQUIRE(i2cMaster.recoverBus() == I2cMasterResult::Ok);
-        REQUIRE(recoveryPulses.load() == 9);
-        REQUIRE(sclLowInEveryPulse);
+        REQUIRE(lines.pulses() == I2cMaster::RecoveryPulsesMax);
+        REQUIRE(lines.stops() == 1);
     }
 
-    SECTION("SDA released after 10 pulses: BusError after 9 pulses")
+    SECTION("SDA released after 10 pulses: BusError after 9 pulses without STOP")
     {
         initMaster();
-        const RecoveryPulseCounter pulses(10);
-        LPC_GPIO0->DATA = PinScl;
+        const I2cLineModel lines(I2cMaster::RecoveryPulsesMax + 1);
         REQUIRE(i2cMaster.recoverBus() == I2cMasterResult::BusError);
-        REQUIRE(recoveryPulses.load() == 9);
-        REQUIRE(sclLowInEveryPulse);
+        REQUIRE(lines.pulses() == I2cMaster::RecoveryPulsesMax);
+        REQUIRE(lines.stops() == 0);
         REQUIRE((LPC_IOCON->PIO0_5 & 0x7) == 0x01);
         REQUIRE(LPC_I2C->CONSET == ConI2en);
     }
 
-    SECTION("SCL held low: Timeout")
+    SECTION("SCL held low: Timeout without pulse and STOP")
     {
         initMaster();
-        LPC_GPIO0->DATA = 0;
+        const I2cLineModel lines(I2cLineModel::Never, true);
         SystemTimeSimulator time(1);
         time.start();
         const I2cMasterResult result = i2cMaster.recoverBus(5);
         time.stop();
         REQUIRE(result == I2cMasterResult::Timeout);
+        REQUIRE(lines.pulses() == 0);
+        REQUIRE(lines.stops() == 0);
         REQUIRE((LPC_IOCON->PIO0_5 & 0x7) == 0x01);
         REQUIRE(LPC_I2C->CONSET == ConI2en);
     }
@@ -509,147 +479,139 @@ TEST_CASE("I2C master error handling for sensor drivers", "[i2c][i2c_master]")
 
     SECTION("Ok: one attempt, no recovery")
     {
-        const RecoveryPulseCounter pulses(1);
+        const I2cLineModel lines(1); // SDA held: a recovery would count pulses
         const uint8_t two[2]{i2c_scenario::TxBytes[0], i2c_scenario::TxBytes[1]};
         const auto run = runMaster(i2c_scenario::WriteSteps,
                                    [&]()
                                    {
-                                       LPC_GPIO0->DATA = PinScl; // SDA low: a recovery would count pulses
                                        return i2cMaster.writeWithRetry(i2c_scenario::SlaveAddress, two, 2);
                                    });
 
         REQUIRE(run.result == I2cMasterResult::Ok);
         REQUIRE(run.bus == i2c_scenario::WriteBus);
-        REQUIRE(recoveryPulses.load() == 0);
+        REQUIRE(lines.pulses() == 0);
     }
 
     SECTION("Timeout: recovery, then the second attempt succeeds")
     {
-        const RecoveryPulseCounter pulses(1);
+        const I2cLineModel lines(1); // SDA held: a recovery would count pulses
         const std::vector<I2cModelStep> steps{{0x08, 0}, {I2cModelStall, 0}, {0x08, 0}, {0x18, 0}, {0x28, 0}};
         const auto run = runMaster(
                 steps,
                 [&]()
                 {
-                    LPC_GPIO0->DATA = PinScl;
                     return i2cMaster.writeWithRetry(i2c_scenario::SlaveAddress, data, 1, TimeoutMs);
                 },
                 true);
 
         REQUIRE(run.result == I2cMasterResult::Ok);
-        REQUIRE(recoveryPulses.load() == 1);
+        REQUIRE(lines.pulses() == 1);
         REQUIRE(run.bus == std::vector<std::string>{"S", "08:ADDR 46", "S", "08:ADDR 46", "18:TX 01", "28:P"});
         REQUIRE_FALSE(run.overrun);
     }
 
     SECTION("Timeout twice: one recovery, one more attempt, then Timeout")
     {
-        const RecoveryPulseCounter pulses(0);
+        const I2cLineModel lines(I2cLineModel::Never);
         const std::vector<I2cModelStep> steps{{0x08, 0}, {I2cModelStall, 0}, {0x08, 0}, {I2cModelStall, 0}};
         const auto run = runMaster(
                 steps,
                 [&]()
                 {
-                    LPC_GPIO0->DATA = PinScl;
                     return i2cMaster.writeWithRetry(i2c_scenario::SlaveAddress, data, 1, TimeoutMs);
                 },
                 true);
 
         REQUIRE(run.result == I2cMasterResult::Timeout);
         // SDA stays low: the recovery gives up after 9 pulses, the second attempt follows anyway
-        REQUIRE(recoveryPulses.load() == 9);
+        REQUIRE(lines.pulses() == 9);
         REQUIRE(run.bus == std::vector<std::string>{"S", "08:ADDR 46", "S", "08:ADDR 46"});
         REQUIRE(LPC_I2C->CONSET == ConI2en);
     }
 
     SECTION("BusError: recovery, then the second attempt succeeds")
     {
-        const RecoveryPulseCounter pulses(1);
+        const I2cLineModel lines(1); // SDA held: a recovery would count pulses
         const std::vector<I2cModelStep> steps{{0x08, 0}, {0x00, 0}, {0x08, 0}, {0x18, 0}, {0x28, 0}};
         const auto run = runMaster(steps,
                                    [&]()
                                    {
-                                       LPC_GPIO0->DATA = PinScl;
                                        return i2cMaster.writeWithRetry(i2c_scenario::SlaveAddress, data, 1);
                                    });
 
         REQUIRE(run.result == I2cMasterResult::Ok);
-        REQUIRE(recoveryPulses.load() == 1);
+        REQUIRE(lines.pulses() == 1);
         REQUIRE(run.bus == std::vector<std::string>{"S", "08:ADDR 46", "00:P", "S", "08:ADDR 46", "18:TX 01", "28:P"});
     }
 
     SECTION("ArbitrationLost: second attempt without recovery")
     {
-        const RecoveryPulseCounter pulses(1);
+        const I2cLineModel lines(1); // SDA held: a recovery would count pulses
         const std::vector<I2cModelStep> steps{{0x08, 0}, {0x38, 0}, {0x08, 0}, {0x18, 0}, {0x28, 0}};
         const auto run = runMaster(steps,
                                    [&]()
                                    {
-                                       LPC_GPIO0->DATA = PinScl;
                                        return i2cMaster.writeWithRetry(i2c_scenario::SlaveAddress, data, 1);
                                    });
 
         REQUIRE(run.result == I2cMasterResult::Ok);
-        REQUIRE(recoveryPulses.load() == 0);
+        REQUIRE(lines.pulses() == 0);
         REQUIRE(run.bus ==
                 std::vector<std::string>{"S", "08:ADDR 46", "38:REL", "S", "08:ADDR 46", "18:TX 01", "28:P"});
     }
 
     SECTION("ArbitrationLost twice: only one more attempt")
     {
-        const RecoveryPulseCounter pulses(1);
+        const I2cLineModel lines(1); // SDA held: a recovery would count pulses
         const std::vector<I2cModelStep> steps{{0x08, 0}, {0x38, 0}, {0x08, 0}, {0x38, 0},
                                               {0x08, 0}, {0x18, 0}, {0x28, 0}};
         const auto run = runMaster(steps,
                                    [&]()
                                    {
-                                       LPC_GPIO0->DATA = PinScl;
                                        return i2cMaster.writeWithRetry(i2c_scenario::SlaveAddress, data, 1);
                                    });
 
         REQUIRE(run.result == I2cMasterResult::ArbitrationLost);
         REQUIRE(run.stepsUsed == 4);
-        REQUIRE(recoveryPulses.load() == 0);
+        REQUIRE(lines.pulses() == 0);
     }
 
     SECTION("AddressNak: no further attempt")
     {
-        const RecoveryPulseCounter pulses(1);
+        const I2cLineModel lines(1); // SDA held: a recovery would count pulses
         uint8_t rx[2]{0, 0};
         const std::vector<I2cModelStep> steps{{0x08, 0}, {0x48, 0}, {0x08, 0}, {0x40, 0}, {0x50, 0x12}, {0x58, 0x34}};
         const auto run = runMaster(steps,
                                    [&]()
                                    {
-                                       LPC_GPIO0->DATA = PinScl;
                                        return i2cMaster.readWithRetry(i2c_scenario::SlaveAddress, rx, 2);
                                    });
 
         REQUIRE(run.result == I2cMasterResult::AddressNak);
         REQUIRE(run.stepsUsed == 2);
-        REQUIRE(recoveryPulses.load() == 0);
+        REQUIRE(lines.pulses() == 0);
     }
 
     SECTION("DataNak: no further attempt")
     {
-        const RecoveryPulseCounter pulses(1);
+        const I2cLineModel lines(1); // SDA held: a recovery would count pulses
         const uint8_t tx[3]{i2c_scenario::TxBytes[0], i2c_scenario::TxBytes[1], i2c_scenario::TxBytes[2]};
         std::vector<I2cModelStep> steps = i2c_scenario::DataNakSteps;
         steps.insert(steps.end(), i2c_scenario::WriteSteps.begin(), i2c_scenario::WriteSteps.end());
         const auto run = runMaster(steps,
                                    [&]()
                                    {
-                                       LPC_GPIO0->DATA = PinScl;
                                        return i2cMaster.writeWithRetry(i2c_scenario::SlaveAddress, tx, 3);
                                    });
 
         REQUIRE(run.result == I2cMasterResult::DataNak);
         REQUIRE(run.stepsUsed == i2c_scenario::DataNakSteps.size());
-        REQUIRE(recoveryPulses.load() == 0);
+        REQUIRE(lines.pulses() == 0);
     }
 
     SECTION("writeRead: Timeout while receiving, recovery, second attempt")
     {
-        const RecoveryPulseCounter pulses(2);
+        const I2cLineModel lines(2);
         const uint8_t command[1]{i2c_scenario::TxBytes[0]};
         uint8_t rx[2]{0, 0};
         std::vector<I2cModelStep> steps{{0x08, 0}, {0x18, 0}, {0x28, 0}, {0x10, 0}, {0x40, 0}, {I2cModelStall, 0}};
@@ -658,14 +620,13 @@ TEST_CASE("I2C master error handling for sensor drivers", "[i2c][i2c_master]")
                 steps,
                 [&]()
                 {
-                    LPC_GPIO0->DATA = PinScl;
                     return i2cMaster.writeReadWithRetry(i2c_scenario::SlaveAddress, command, 1, rx, 2, TimeoutMs);
                 },
                 true);
 
         REQUIRE(run.result == I2cMasterResult::Ok);
-        REQUIRE(recoveryPulses.load() == 2);
-        REQUIRE(sclLowInEveryPulse);
+        REQUIRE(lines.pulses() == 2);
+        REQUIRE(lines.stops() == 1);
         REQUIRE(rx[0] == i2c_scenario::RxBytes[0]);
         REQUIRE(rx[1] == i2c_scenario::RxBytes[1]);
         REQUIRE_FALSE(run.overrun);
@@ -675,39 +636,6 @@ TEST_CASE("I2C master error handling for sensor drivers", "[i2c][i2c_master]")
 namespace
 {
     namespace cases = i2c_master_cases;
-
-    // Recovery of a shared case: pulses of all runs, runs (pulse 1 of each run), SDA released after this many pulses
-    std::atomic<uint32_t> casePulses{0};
-    std::atomic<uint32_t> caseRecoveries{0};
-    uint32_t caseSdaReleasedAfter = 0;
-
-    // Value of the output latch of SCL and SDA before a shared case; recoverBus() sets it to 0
-    constexpr uint32_t RecoveryMarker = 0xA5A5A5A5u;
-
-    void countCasePulse(const uint32_t pulse)
-    {
-        if (pulse == 1)
-        {
-            ++caseRecoveries;
-        }
-        const uint32_t total = ++casePulses;
-        if (total == caseSdaReleasedAfter)
-        {
-            LPC_GPIO0->DATA |= PinSda;
-        }
-    }
-
-    /**
-     * @brief Installs the hook of the shared cases and removes it at the end, also if a check fails.
-     */
-    struct CasePulseHook
-    {
-        CasePulseHook() { i2cMasterRecoveryPulseHook = countCasePulse; }
-        ~CasePulseHook() { i2cMasterRecoveryPulseHook = nullptr; }
-
-        CasePulseHook(const CasePulseHook&) = delete;
-        CasePulseHook& operator=(const CasePulseHook&) = delete;
-    };
 
     /**
      * @brief Simulated time of a shared case: one millisecond per wait of the driver whenever tickWhen() is true.
@@ -845,12 +773,11 @@ namespace
     /**
      * @brief Run a shared case against the model.
      *
-     * @details The GPIO registers of the host are plain memory and only recoverBus() uses them. SDA is low there if
-     *          the case says the slave holds it (sdaReleasedAfter). The hook counts the runs with pulses; a run with
-     *          SDA free shows as the cleared output latch (MASKED_ACCESS of SCL and SDA, written only by
-     *          recoverBus()) and counts as one run. The model advances the time by the time limit when it stalls, and
-     *          the time runs one more millisecond per stall: a call that keeps the limit ends 1 ms after it
-     *          (elapsed() > limit). While the bus is busy the time runs freely until the forced access.
+     * @details The model of the lines (cpu-emu/i2c_line_model.h) holds SDA as the case says (sdaReleasedAfter, over
+     *          all recovery runs of the call) and SCL if sclHeld is set; it counts the recovery runs, the clock pulses
+     *          and the STOP of recoverBus(). The model of the controller advances the time by the time limit when it
+     *          stalls, and the time runs one more millisecond per stall: a call that keeps the limit ends 1 ms after
+     *          it (elapsed() > limit). While the bus is busy the time runs freely until the forced access.
      */
     cases::Observed runLpcCase(const cases::Case& c)
     {
@@ -866,21 +793,7 @@ namespace
             I2cBusModel::resetRegisters();
         }
 
-        uint32_t lines = PinScl | PinSda;
-        if (c.sdaReleasedAfter != 0)
-        {
-            lines &= ~PinSda;
-        }
-        if (c.sclHeld)
-        {
-            lines &= ~PinScl;
-        }
-        LPC_GPIO0->DATA = lines;
-        LPC_GPIO0->MASKED_ACCESS[PinScl | PinSda] = RecoveryMarker;
-        casePulses.store(0);
-        caseRecoveries.store(0);
-        caseSdaReleasedAfter = c.sdaReleasedAfter;
-        const CasePulseHook hook;
+        const I2cLineModel lines(c.sdaReleasedAfter, c.sclHeld);
 
         uint8_t rx[sizeof(cases::RxBytes)]{};
         cases::Observed observed{};
@@ -897,6 +810,8 @@ namespace
             time.stop();
             // The time runs freely here: after the limit, and at most once the limit later
             observed.endedAtLimit = (duration > c.timeoutMs) && (duration <= ((2 * c.timeoutMs) + 1));
+            // The STOP of the recovery, on the lines
+            observed.stop = lines.stops() > 0;
         }
         else
         {
@@ -963,13 +878,8 @@ namespace
             observed.resetAtEnd =
                     (LPC_I2C->CONCLR == (ConAa | ConSi | ConSta | ConI2en)) && (LPC_I2C->CONSET == ConI2en);
         }
-        observed.recoveries = caseRecoveries.load();
-        if ((observed.recoveries == 0) && (LPC_GPIO0->MASKED_ACCESS[PinScl | PinSda] != RecoveryMarker))
-        {
-            // A recovery without pulses (SDA free): it cleared the output latch, the hook was not called
-            observed.recoveries = 1;
-        }
-        observed.pulses = casePulses.load();
+        observed.recoveries = lines.recoveries();
+        observed.pulses = lines.pulses();
         observed.received = cases::receivedAll(rx, c.rxLength);
         return observed;
     }

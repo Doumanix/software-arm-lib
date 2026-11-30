@@ -156,7 +156,6 @@ namespace i2c_master_cases
     constexpr const char* SrcNotInitialized = "[H] InvalidParameter: not initialized; isInitialized()";
     constexpr const char* SrcRetry = "[H] error handling: Timeout/BusError -> recoverBus() once, one more attempt";
     constexpr const char* SrcRetryNak = "[H] error handling: AddressNak/DataNak no further attempt";
-    constexpr const char* SrcRecovery = "[H] recoverBus(): up to 9 pulses, Ok/BusError/Timeout; STOP: no line level";
     constexpr const char* SrcRecoveryRp = "[H] recoverBus(): a STOP after the pulses; [R] recovery";
     // [R] recoverBus() sends the pulses "until the slave releases SDA and then a STOP (SDA rises while SCL is high)".
     // A STOP needs SDA to rise while SCL is high: with SDA still held after 9 pulses (BusError) or SCL held by a
@@ -308,27 +307,27 @@ namespace i2c_master_cases
         // ---- bus recovery ----
         {"recovery: SDA free", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false, Default,
          {Bus::None}, 0, 0, false, false,
-         expect(R::Ok, 0, 0, 0, Stop::Unchecked, false, SrcRecovery),
+         expect(R::Ok, 0, 0, 0, Stop::Yes, false, SrcRecoveryRp),
          expect(R::Ok, 0, 0, 0, Stop::Yes, false, SrcRecoveryRp)},
         {"recovery: SDA released after 1 pulse", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false,
          Default, {Bus::None}, 0, 1, false, false,
-         expect(R::Ok, 0, 0, 1, Stop::Unchecked, false, SrcRecovery),
+         expect(R::Ok, 0, 0, 1, Stop::Yes, false, SrcRecoveryRp),
          expect(R::Ok, 0, 0, 1, Stop::Yes, false, SrcRecoveryRp)},
         {"recovery: SDA released after 9 pulses", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false,
          Default, {Bus::None}, 0, 9, false, false,
-         expect(R::Ok, 0, 0, 9, Stop::Unchecked, false, SrcRecovery),
+         expect(R::Ok, 0, 0, 9, Stop::Yes, false, SrcRecoveryRp),
          expect(R::Ok, 0, 0, 9, Stop::Yes, false, SrcRecoveryRp)},
         {"recovery: SDA released after 10 pulses", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false,
          Default, {Bus::None}, 0, 10, false, false,
-         expect(R::BusError, 0, 0, 9, Stop::Unchecked, false, SrcRecovery),
+         expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryRpNoStop),
          expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryRpNoStop)},
         {"recovery: SDA never released", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false, Default,
          {Bus::None}, 0, Never, false, false,
-         expect(R::BusError, 0, 0, 9, Stop::Unchecked, false, SrcRecovery),
+         expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryRpNoStop),
          expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryRpNoStop)},
         {"recovery: SCL held", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false, 5,
          {Bus::None}, 0, Never, true, true,
-         expect(R::Timeout, 0, 0, 0, Stop::Unchecked, false, SrcRecovery),
+         expect(R::Timeout, 0, 0, 0, Stop::No, false, SrcRecoveryRpNoStop),
          expect(R::Timeout, 0, 0, 0, Stop::No, false, SrcRecoveryRpNoStop)},
 
         // ---- invalid parameters ----

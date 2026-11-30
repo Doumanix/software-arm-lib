@@ -204,13 +204,4 @@ private:
  */
 extern I2cMaster i2cMaster;
 
-#ifdef IAP_EMULATION
-/**
- * @brief Host tests only: called by recoverBus() while it drives SCL low, with the number of the pulse (from 1).
- *        The emulated GPIO registers are plain memory, so a test uses it to count the pulses and to release SDA
- *        like a slave.
- */
-extern void (*i2cMasterRecoveryPulseHook)(uint32_t pulse);
-#endif
-
 #endif /* SBLIB_I2C_MASTER_H_ */

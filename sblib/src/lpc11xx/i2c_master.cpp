@@ -30,10 +30,6 @@
 #include "sblib/platform.h"
 #include "sblib/timer.h"
 
-#ifdef IAP_EMULATION
-void (*i2cMasterRecoveryPulseHook)(uint32_t pulse) = nullptr;
-#endif
-
 namespace
 {
     // Control bits, CONSET Table 220 and CONCLR Table 227. CONCLR bit 4 is reserved: STO is cleared by the hardware.
@@ -387,12 +383,6 @@ I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
             break;
         }
         pullLow(PinSclMask, true);
-#ifdef IAP_EMULATION
-        if (i2cMasterRecoveryPulseHook != nullptr)
-        {
-            i2cMasterRecoveryPulseHook(pulses + 1);
-        }
-#endif
         pullLow(PinSclMask, false);
         ++pulses;
     }
