@@ -27,6 +27,15 @@ namespace
     /// (KNX 03_05_01 4.18.3.1.2.1 and 4.18.4.1)
     constexpr uint8_t WritableConfig = COMCONF_UPDATE | COMCONF_WRITE | COMCONF_COMM | COMCONF_PRIO_LOW;
 
+    /// Config octet with Read Enable (KNX 03_05_01 4.18.3.1.2.1): the object answers an A_GroupValue_Read
+    constexpr uint8_t ReadableConfig = COMCONF_UPDATE | COMCONF_READ | COMCONF_COMM | COMCONF_PRIO_LOW;
+
+    /// Config octet without Read Enable: an A_GroupValue_Read is ignored, no response (KNX 03_05_01 4.18.3.1.2.1)
+    constexpr uint8_t UnreadableConfig = COMCONF_UPDATE | COMCONF_COMM | COMCONF_PRIO_LOW;
+
+    constexpr uint8_t ObjectValue = 0xA5;
+    constexpr int OneAssociation = 1;
+
     /// The association is the first entry of the second and of the third chunk of the association table
     constexpr int AssociationCounts[] = {TABLE_READ_CHUNK + 1, 2 * TABLE_READ_CHUNK + 1};
 
@@ -73,6 +82,78 @@ namespace
         groupValueWriteTelegrams
     };
 
+    /** One association of the group address with the receiving object, which has the value ObjectValue */
+    void tablesWithObjectConfig(const uint8_t configOctet)
+    {
+        BcuDefault& bcu = *bcuUnderTest;
+        comObjectsTables::locateTables(bcu);
+        comObjectsTables::writeAddressTable(bcu, OwnAddress, {GroupAddress});
+        comObjectsTables::writeAssociationTable(bcu, OneAssociation, ReceivingObject, StaleObject);
+        comObjectsTables::writeObjectTable(bcu, {configOctet, configOctet, configOctet});
+        comObjectsTables::writeTable(bcu, comObjectsTables::ValuesAddress + ReceivingObject, {ObjectValue});
+    }
+
+    void tablesWithReadableObject()
+    {
+        tablesWithObjectConfig(ReadableConfig);
+    }
+
+    void tablesWithUnreadableObject()
+    {
+        tablesWithObjectConfig(UnreadableConfig);
+    }
+
+    Telegram readWithResponseTelegrams[] =
+    {
+        // 1. A_GroupValue_Read (APCI 0000h, KNX 03_03_07 Table 1) from 1.1.1 to 1/0/1, low priority
+        {TEL_RX, 8, 0, 0, nullptr,
+            {0xBC, 0x11, 0x01, HIGH_BYTE(GroupAddress), lowByte(GroupAddress), 0xE1, 0x00, 0x00}},
+        // 2. A_GroupValue_Response (APCI 0040h) with the value of the object, from 1.1.5 to 1/0/1, with the priority
+        //    of the object (KNX 03_02_02 2.2.2) and the hop count 6
+        {TEL_TX, 9, 0, 0, nullptr,
+            {0xBC, HIGH_BYTE(OwnAddress), lowByte(OwnAddress), HIGH_BYTE(GroupAddress), lowByte(GroupAddress), 0xE2,
+             0x00, 0x40, ObjectValue}},
+        // 3. only one response (KNX 03_03_07 3.1.1)
+        {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+        {END, 0, 0, 0, nullptr, {0}}
+    };
+
+    Telegram readWithoutResponseTelegrams[] =
+    {
+        // 1. A_GroupValue_Read from 1.1.1 to 1/0/1
+        {TEL_RX, 8, 0, 0, nullptr,
+            {0xBC, 0x11, 0x01, HIGH_BYTE(GroupAddress), lowByte(GroupAddress), 0xE1, 0x00, 0x00}},
+        // 2. no response
+        {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+        {END, 0, 0, 0, nullptr, {0}}
+    };
+
+    Test_Case readWithResponseCase =
+    {
+        "A_GroupValue_Read of an object with Read Enable",
+        Manufacturer, DeviceType, Version,
+        0,
+        tablesWithReadableObject,
+        tc_setup,
+        nullptr,
+        nullptr,
+        nullptr,
+        readWithResponseTelegrams
+    };
+
+    Test_Case readWithoutResponseCase =
+    {
+        "A_GroupValue_Read of an object without Read Enable",
+        Manufacturer, DeviceType, Version,
+        0,
+        tablesWithUnreadableObject,
+        tc_setup,
+        nullptr,
+        nullptr,
+        nullptr,
+        readWithoutResponseTelegrams
+    };
+
     void receiveBehindFirstChunk(const BcuType bcuType)
     {
         for (const int associations : AssociationCounts)
@@ -92,5 +173,27 @@ TEST_CASE("A group telegram reaches the object behind the first chunk of the ass
 
     SECTION("BCU 2") {
         receiveBehindFirstChunk(BCU_2);
+    }
+}
+
+TEST_CASE("An object with Read Enable answers an A_GroupValue_Read with its value", "[com_objects_bcu1]")
+{
+    SECTION("BCU 1") {
+        executeTest(BCU_1, &readWithResponseCase);
+    }
+
+    SECTION("BCU 2") {
+        executeTest(BCU_2, &readWithResponseCase);
+    }
+}
+
+TEST_CASE("An object without Read Enable does not answer an A_GroupValue_Read", "[com_objects_bcu1]")
+{
+    SECTION("BCU 1") {
+        executeTest(BCU_1, &readWithoutResponseCase);
+    }
+
+    SECTION("BCU 2") {
+        executeTest(BCU_2, &readWithoutResponseCase);
     }
 }
