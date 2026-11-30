@@ -1683,7 +1683,7 @@ check_build_lpc() {
 
 # Step 7 (b): out8-bcu1 of the apps with the toolchain and Ninja from .toolchain/
 check_out8() {
-    local cmake=$1 arm=$2 ninja=$3 dir="$SB_APPS_DIR/actuators/outputs/out8-bcu1" config failed=0 bins=() configs=()
+    local cmake=$1 arm=$2 ninja=$3 dir="$SB_APPS_DIR/actuators/outputs/out8-bcu1" config failed=0 bins=() configs=() outputs=()
     if [[ ! -f $dir/CMakePresets.json ]]; then
         say "(b) FAIL: $dir/CMakePresets.json missing"
         return 1
@@ -1698,18 +1698,20 @@ check_out8() {
         say "(b) FAIL: out8-bcu1 build failed, see setup.log"
         return 1
     fi
-    # The workflow can end with 0 although a build step stopped (cmake goes on with the next step), so each built
-    # configuration needs an image. Ninja Multi-Config writes build-<config>.ninja for each configuration and the
-    # folder <config>/ only when it builds one; the number of variants is up to the project.
+    # Each built configuration needs an image, also when the workflow ends with 0 (a project without an objcopy step
+    # links only). Ninja Multi-Config creates the folder <config>/ of each configuration in CMAKE_CONFIGURATION_TYPES
+    # when it configures, the workflow builds only some of them: a configuration counts as built when its folder has a
+    # link output (*.elf, *.axf) or an image (*.bin); the number of variants is up to the project.
     shopt -s nullglob
     for config in "$dir/cmake-build/arm"/build-*.ninja; do
         config=${config##*/build-}
         config=${config%.ninja}
-        if [[ ! -d $dir/cmake-build/arm/$config ]]; then
+        bins=("$dir/cmake-build/arm/$config"/*.bin)
+        outputs=("$dir/cmake-build/arm/$config"/*.elf "$dir/cmake-build/arm/$config"/*.axf "${bins[@]}")
+        if ((${#outputs[@]} == 0)); then
             continue
         fi
         configs+=("$config")
-        bins=("$dir/cmake-build/arm/$config"/*.bin)
         if ((${#bins[@]} == 0)); then
             say "(b) FAIL: no $config image in cmake-build/arm/$config, see setup.log"
             failed=1

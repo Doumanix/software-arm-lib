@@ -1330,11 +1330,12 @@ for code in 130 143 2; do
     fi
 done
 
-# 7b needs an image in each built configuration, whatever the number of variants: the workflow of the stub cmake ends
-# with 0, writes build-<config>.ninja for Release, Debug and RelWithDebInfo (not built, no folder) and leaves 3 Release
-# images and <debug> Debug images; "none" builds no configuration at all
-for debug in 0 1 none; do
-    start "out8-bcu1 workflow with debug images $debug"
+# 7b needs an image in each built configuration, whatever the number of variants. The workflow of the stub cmake ends
+# with 0; like Ninja Multi-Config it writes build-<config>.ninja and the folder <config>/ for Release, Debug and
+# RelWithDebInfo when it configures. It builds 3 Release images and in Debug: one image (1), a link output without an
+# image (elf) or nothing (none: no configuration built). RelWithDebInfo stays empty, it is not built.
+for debug in 1 elf none; do
+    start "out8-bcu1 workflow with debug output $debug"
     out8="$DIR/apps/actuators/outputs/out8-bcu1"
     mkdir -p -- "$out8" "$DIR/arm gnu/bin" "$DIR/ninja"
     printf '{}\n' > "$out8/CMakePresets.json"
@@ -1344,16 +1345,15 @@ for debug in 0 1 none; do
 #!/bin/sh
 mkdir -p cmake-build/arm/CMakeFiles
 for config in Release Debug RelWithDebInfo; do
+    mkdir -p "cmake-build/arm/$config"
     : > "cmake-build/arm/build-$config.ninja"
 done
-if [ "$SB_TEST_DEBUG" = none ]; then
-    exit 0
-fi
-mkdir -p cmake-build/arm/Release cmake-build/arm/Debug
+case $SB_TEST_DEBUG in
+    none) exit 0 ;;
+    1) : > "cmake-build/arm/Debug/image 1.bin" ;;
+    elf) : > "cmake-build/arm/Debug/image 1.elf" ;;
+esac
 for i in 1 2 3; do : > "cmake-build/arm/Release/image $i.bin"; done
-if [ "$SB_TEST_DEBUG" = 1 ]; then
-    : > "cmake-build/arm/Debug/image 1.bin"
-fi
 EOF
     chmod +x "$DIR/arm gnu/bin/arm-none-eabi-gcc" "$DIR/ninja/ninja" "$DIR/fake-cmake"
     RC=0
@@ -1366,7 +1366,7 @@ EOF
         SB_TEST_DEBUG=$debug check_out8 "$DIR/fake-cmake" "$DIR/arm gnu" "$DIR/ninja"
     ) > "$OUT" 2>&1 < /dev/null || RC=$?
     case $debug in
-        0) expect 1 "(b) FAIL: no Debug image in cmake-build/arm/Debug" ;;
+        elf) expect 1 "(b) FAIL: no Debug image in cmake-build/arm/Debug" ;;
         none) expect 1 "(b) FAIL: no configuration built in cmake-build/arm" ;;
         *)
             if grep -qF "FAIL" "$OUT" || ! grep -qF "(b) 3 Release images" "$OUT"; then
