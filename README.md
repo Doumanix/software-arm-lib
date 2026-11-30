@@ -44,7 +44,7 @@ bash selfbus-setup.sh --dry-run       # only show the plan
 ```
 It checks the system, offers missing packages (`sudo apt-get`, only after asking), clones the apps
 (software-arm-incubation) with this library as submodule `software-arm-lib` on the branch of the chosen profile
-(`--profile forks|selfbus|darthyson|eigen`), downloads CMake from `script/tool-pins.txt` only if the system CMake is
+(`--profile forks|selfbus|darthyson|custom`), downloads CMake from `script/tool-pins.txt` only if the system CMake is
 older than 3.28, and runs a build check: `build-lpc.cmake` (Arm GNU Toolchain and Ninja go to `.toolchain/`) and
 out8-bcu1, optionally the host tests (`--with-host-tests`). The check uses `SOURCE_DATE_EPOCH=1735689600`, so the
 image hashes in `setup-report.txt` can be compared. Everything stays in the folder; `source selfbus-env.sh` sets

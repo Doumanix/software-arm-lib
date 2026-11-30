@@ -46,11 +46,10 @@
 
 set -euo pipefail
 
-# Profiles: library and apps repository with branch, and where the library is checked out.
-# Layout "submodule": the submodule software-arm-lib of the apps is the library. "neighbour": the library next to the
-# apps in repos/software-arm-lib (prepared, not implemented yet).
+# Profiles: library and apps repository with branch. The library is cloned into the path of the submodule
+# software-arm-lib of the apps.
 SB_FORKS_BRANCH="RP235x-compatibility"
-SB_PROFILES=(forks selfbus darthyson eigen)
+SB_PROFILES=(forks selfbus darthyson custom)
 SB_DEFAULT_PROFILE="forks"
 # IDE of step 5; MCUXpresso is known, but not part of this version
 SB_IDES=(none vscode clion)
@@ -67,19 +66,15 @@ declare -A SB_PROFILE_APPS_URL=(
     [darthyson]="https://github.com/Darthyson/software-arm-incubation.git"
 )
 declare -A SB_PROFILE_APPS_BRANCH=([forks]="$SB_FORKS_BRANCH" [selfbus]="main" [darthyson]="dev/apps-lib-refactor")
-declare -A SB_PROFILE_LAYOUT=([forks]="submodule" [selfbus]="submodule" [darthyson]="submodule" [eigen]="submodule")
 declare -A SB_PROFILE_TEXT=(
     [forks]="public forks with the CMake build (recommended)"
     [selfbus]="Selfbus upstream main (script/build-lpc.cmake may be missing)"
     [darthyson]="Darthyson dev/*lib-refactor (script/build-lpc.cmake may be missing)"
-    [eigen]="own URLs and branches (--lib-url, --lib-branch, --apps-url, --apps-branch)"
+    [custom]="own URLs and branches (--lib-url, --lib-branch, --apps-url, --apps-branch)"
 )
 
 # Fixed time stamp for the build check, so that the image hashes can be compared (2025-01-01 00:00:00 UTC)
 SB_SOURCE_DATE_EPOCH=1735689600
-# Images of out8-bcu1 after the workflow build-arm-all: 8 variants (OUT8_VARIANTS in its CMakeLists.txt), Debug only
-# standalone, Release standalone and for the Selfbus bootloader (target out8-bcu1_flashstart)
-declare -A SB_OUT8_IMAGES=([Release]=16 [Debug]=8)
 SB_MIN_CMAKE="3.28"
 # Free space in GB by IDE: below the minimum the setup stops, below the warning it only warns. Measured on Ubuntu
 # 24.04: a run takes about 2.5 GB without an IDE, 3.9 GB with VS Code and 9.5 GB with CLion (5.8 GB extracted, its
@@ -138,11 +133,11 @@ Usage: bash selfbus-setup.sh [options]
 
 Sets up the Selfbus build environment for the LPC11xx and the RP2350 in the folder of this script (Linux x86_64).
 
-  --profile <name>       forks (default), selfbus, darthyson or eigen
-  --lib-url <url>        library repository for the profile eigen (URL, file:// or local path)
-  --lib-branch <branch>  library branch for the profile eigen
-  --apps-url <url>       apps repository for the profile eigen
-  --apps-branch <branch> apps branch for the profile eigen
+  --profile <name>       forks (default), selfbus, darthyson or custom
+  --lib-url <url>        library repository for the profile custom (URL, file:// or local path)
+  --lib-branch <branch>  library branch for the profile custom
+  --apps-url <url>       apps repository for the profile custom
+  --apps-branch <branch> apps branch for the profile custom
   --yes                  no questions, take the recommended answers; no sudo unless --allow-sudo
   --allow-sudo           allow "sudo apt-get install" for missing packages together with --yes
   --force-distro         continue on a distribution that is not tested
@@ -494,9 +489,11 @@ check_download_pins() {
 }
 
 # Checks the pins of VS Code (with its commit) and of the extensions in VSCODE_EXTENSIONS: download pins and the
-# extension ID VSCODE_EXT_<name>_ID. SB_VSCODE_EXTENSIONS gets the names in the order of the installation.
+# extension ID VSCODE_EXT_<name>_ID. Each name in VSCODE_EXT_<name>_DEPENDS must come before <name>, so that no
+# dependency comes from the Marketplace. SB_VSCODE_EXTENSIONS gets the names in the order of the installation.
 check_vscode_pins() {
-    local file=$1 name
+    local file=$1 name need before=" "
+    local -a needs
     check_download_pins "$file" VSCODE ide
     for name in VSCODE_COMMIT VSCODE_EXTENSIONS; do
         if [[ -z ${SB_PIN[$name]:-} ]]; then
@@ -512,6 +509,13 @@ check_vscode_pins() {
         if [[ ! ${SB_PIN[VSCODE_EXT_${name}_ID]:-} =~ ^[A-Za-z0-9-]+\.[A-Za-z0-9-]+$ ]]; then
             die 2 "$file: VSCODE_EXT_${name}_ID is not an extension ID (<publisher>.<name>)"
         fi
+        read -r -a needs <<< "${SB_PIN[VSCODE_EXT_${name}_DEPENDS]:-}"
+        for need in "${needs[@]}"; do
+            if [[ $before != *" $need "* ]]; then
+                die 2 "$file: VSCODE_EXT_${name}_DEPENDS: $need must come before $name in VSCODE_EXTENSIONS"
+            fi
+        done
+        before+="$name "
     done
 }
 
@@ -533,7 +537,7 @@ check_git_pins() {
 
 # State file: one KEY=VALUE per line, read without executing it
 load_state() {
-    local key value
+    local line key value
     if [[ ! -f $SB_STATE ]]; then
         return
     fi
@@ -585,9 +589,14 @@ mark_done() {
 }
 
 # Takes the options of an earlier run; an option given now must match it. An empty value was not chosen yet (the IDE
-# of a run that stopped before step 5), so the option given now counts.
+# of a run that stopped before step 5), so the option given now counts. The profile custom was called eigen before;
+# a state with that name continues as custom, the URLs and branches in the state stay the same.
 merge_state_options() {
     local key stored
+    if [[ ${SB_STATE_VALUES[option.profile]:-} == eigen ]]; then
+        SB_STATE_VALUES[option.profile]=custom
+        say "the earlier run used the profile eigen, now called custom"
+    fi
     for key in "${!SB_OPT[@]}"; do
         if [[ -z ${SB_STATE_VALUES[option.$key]:-} ]]; then
             continue
@@ -601,10 +610,7 @@ merge_state_options() {
 }
 
 lib_dir() {
-    case ${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]} in
-        submodule) printf '%s\n' "$SB_APPS_DIR/software-arm-lib" ;;
-        neighbour) printf '%s\n' "$SB_ROOT/repos/software-arm-lib" ;;
-    esac
+    printf '%s\n' "$SB_APPS_DIR/software-arm-lib"
 }
 
 # True if <url> needs no network (local path or file://)
@@ -613,7 +619,8 @@ is_offline_url() {
 }
 
 need_network() {
-    [[ ${SB_OPT[profile]} != eigen ]] || ! is_offline_url "${SB_OPT[lib_url]}" || ! is_offline_url "${SB_OPT[apps_url]}"
+    [[ ${SB_OPT[profile]} != custom ]] || ! is_offline_url "${SB_OPT[lib_url]}" ||
+        ! is_offline_url "${SB_OPT[apps_url]}"
 }
 
 parse_args() {
@@ -656,16 +663,16 @@ parse_args() {
         esac
         shift
     done
-    if [[ -n ${SB_OPT[profile]} && -z ${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]+set} ]]; then
+    if [[ -n ${SB_OPT[profile]} && -z ${SB_PROFILE_TEXT[${SB_OPT[profile]}]+set} ]]; then
         die 2 "unknown profile '${SB_OPT[profile]}', choose one of: ${SB_PROFILES[*]}"
     fi
     for key in lib_url lib_branch apps_url apps_branch; do
         if [[ -n ${SB_CLI[$key]:-} ]]; then
             if [[ -z ${SB_OPT[profile]} ]]; then
-                SB_OPT[profile]=eigen
+                SB_OPT[profile]=custom
                 SB_CLI[profile]=1
-            elif [[ ${SB_OPT[profile]} != eigen ]]; then
-                die 2 "--${key//_/-} is only used with --profile eigen"
+            elif [[ ${SB_OPT[profile]} != custom ]]; then
+                die 2 "--${key//_/-} is only used with --profile custom"
             fi
         fi
     done
@@ -734,7 +741,7 @@ step_0() {
     elif need_network; then
         die 2 "github.com is not reachable (curl --head https://github.com failed); check the network or proxy"
     else
-        warn "github.com is not reachable; the local repositories of the profile eigen do not need it"
+        warn "github.com is not reachable; the local repositories of the profile custom do not need it"
     fi
     for tool in "${SB_TOOLS[@]}"; do
         if ! command -v "$tool" > /dev/null 2>&1; then
@@ -759,21 +766,21 @@ step_1() {
             done
         fi
         ask "Profile" "$SB_DEFAULT_PROFILE"
-        if [[ -z ${SB_PROFILE_LAYOUT[$SB_ANSWER]+set} ]]; then
+        if [[ -z ${SB_PROFILE_TEXT[$SB_ANSWER]+set} ]]; then
             die 2 "unknown profile '$SB_ANSWER', choose one of: ${SB_PROFILES[*]}"
         fi
         SB_OPT[profile]=$SB_ANSWER
     fi
     name=${SB_OPT[profile]}
-    if [[ $name == eigen ]]; then
+    if [[ $name == custom ]]; then
         for key in lib_url lib_branch apps_url apps_branch; do
             if [[ -z ${SB_OPT[$key]} ]]; then
                 if [[ $SB_YES == 1 ]]; then
-                    die 2 "the profile eigen needs --${key//_/-}"
+                    die 2 "the profile custom needs --${key//_/-}"
                 fi
                 ask "${key//_/ }" ""
                 if [[ -z $SB_ANSWER ]]; then
-                    die 2 "the profile eigen needs a ${key//_/ }"
+                    die 2 "the profile custom needs a ${key//_/ }"
                 fi
                 SB_OPT[$key]=$SB_ANSWER
             fi
@@ -788,15 +795,15 @@ step_1() {
         warn "the profile $name may not contain script/build-lpc.cmake yet; step 7 then reports it as FAIL"
     fi
     # The pins of the Pico SDK, picotool and OpenOCD are not yet in the libraries of these profiles
-    if [[ $name != eigen && ( ${SB_OPT[no_rp]} == 0 || ${SB_OPT[no_debug]} == 0 ) ]]; then
+    if [[ $name != custom && ( ${SB_OPT[no_rp]} == 0 || ${SB_OPT[no_debug]} == 0 ) ]]; then
         warn "the library of the profile $name may not have the Pico SDK, picotool and OpenOCD pins in" \
              "script/tool-pins.txt yet; step 4 or 6 then stops. --no-rp and --no-debug set up the LPC11xx part only"
     fi
-    if [[ $name != eigen && ${SB_OPT[ide]} != none ]]; then
+    if [[ $name != custom && ${SB_OPT[ide]} != none ]]; then
         warn "the library of the profile $name may not have the IDE pins in script/tool-pins.txt yet; step 5 then" \
              "stops, --ide none leaves the IDE out"
     fi
-    say "profile $name, layout ${SB_PROFILE_LAYOUT[$name]}"
+    say "profile $name"
     say "  lib:  ${SB_OPT[lib_url]} (${SB_OPT[lib_branch]})"
     say "  apps: ${SB_OPT[apps_url]} (${SB_OPT[apps_branch]})"
 }
@@ -899,9 +906,6 @@ clone_or_check() {
 step_3() {
     local lib
     lib=$(lib_dir)
-    if [[ ${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]} != submodule ]]; then
-        die 2 "layout ${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]} is not yet implemented, only submodule"
-    fi
     if [[ $SB_DRY_RUN == 0 ]]; then
         mkdir -p -- "$SB_ROOT/repos"
     fi
@@ -1198,7 +1202,8 @@ check_ide_choice() {
 # extensions in the setup folder) and the pinned extensions from their VSIX files, dependencies first. Without a pin
 # nothing comes from the Marketplace: the dependencies are installed before, and the settings switch updates off.
 setup_vscode() {
-    local pins=$1 target file url name id version installed settings
+    local pins=$1 target file url name id version installed settings missing sep="" i
+    local -a values
     check_vscode_pins "$pins"
     target="$SB_TOOLS_DIR/vscode-${SB_PIN[VSCODE_VERSION]}"
     file=${SB_PIN[VSCODE_LINUX_X86_64_FILE]}
@@ -1223,21 +1228,44 @@ setup_vscode() {
     fi
     settings="$target/data/user-data/User/settings.json"
     mkdir -p -- "$target/data/extensions" "${settings%/*}"
+    # Name and JSON value in pairs. No updates, no telemetry; no kit scan of CMake Tools, the presets need no kits (the
+    # scan writes the compilers it finds to ~/.local/share/CMakeTools, outside the portable VS Code). No
+    # recommendations: for C++ files VS Code offers the C/C++ Extension Pack, one click installs extensions that are
+    # not pinned. The C/C++ extension keeps its IntelliSense cache and the browse database of each folder in data/
+    # (not in ~/.cache/vscode-cpptools); no chat and AI features, so VS Code starts no Copilot runtime. The values are
+    # in the format of VS Code 1.148, which would otherwise rewrite them at the first start (false to "off").
+    values=("update.mode" '"none"' "extensions.autoUpdate" '"off"' "extensions.autoCheckUpdates" false
+            "extensions.ignoreRecommendations" true "telemetry.telemetryLevel" '"off"'
+            "cmake.enableAutomaticKitScan" false
+            "C_Cpp.intelliSenseCachePath" "$(json_string "$target/data/cpptools")"
+            "C_Cpp.default.browse.databaseFilename"
+            "$(json_string "$target/data/cpptools/browse/\${workspaceFolderBasename}.browse.vc.db")"
+            "chat.disableAIFeatures" true)
     if [[ ! -f $settings ]]; then
-        # No updates, no telemetry; no kit scan of CMake Tools, the presets need no kits (the scan writes the
-        # compilers it finds to ~/.local/share/CMakeTools, outside the portable VS Code). No recommendations: for C++
-        # files VS Code offers the C/C++ Extension Pack, one click installs extensions that are not pinned. The values
-        # are in the format of VS Code 1.148, which would otherwise rewrite them at the first start (false to "off")
-        printf '{\n    "update.mode": "none",\n    "extensions.autoUpdate": "off",\n' > "$settings"
-        printf '    "extensions.autoCheckUpdates": false,\n' >> "$settings"
-        printf '    "extensions.ignoreRecommendations": true,\n' >> "$settings"
-        printf '    "telemetry.telemetryLevel": "off",\n    "cmake.enableAutomaticKitScan": false,\n' >> "$settings"
-        # The C/C++ extension keeps its IntelliSense cache and the browse database of each folder in data/ (not in
-        # ~/.cache/vscode-cpptools); no chat and AI features, so VS Code starts no Copilot runtime
-        printf '    "C_Cpp.intelliSenseCachePath": %s,\n' "$(json_string "$target/data/cpptools")" >> "$settings"
-        printf '    "C_Cpp.default.browse.databaseFilename": %s,\n' \
-            "$(json_string "$target/data/cpptools/browse/\${workspaceFolderBasename}.browse.vc.db")" >> "$settings"
-        printf '    "chat.disableAIFeatures": true\n}\n' >> "$settings"
+        {
+            printf '{'
+            for ((i = 0; i < ${#values[@]}; i += 2)); do
+                printf '%s\n    "%s": %s' "$sep" "${values[i]}" "${values[i + 1]}"
+                sep=","
+            done
+            printf '\n}\n'
+        } > "$settings"
+        SB_STATE_VALUES[ide.settings_missing]=""
+    else
+        # The file is the developer's now and stays as it is (merging JSON with comments in Bash could break it);
+        # only the keys of the setup that it lacks are named
+        missing=""
+        for ((i = 0; i < ${#values[@]}; i += 2)); do
+            if ! grep -qF -- "\"${values[i]}\"" "$settings"; then
+                missing+="${missing:+, }${values[i]}"
+            fi
+        done
+        SB_STATE_VALUES[ide.settings_missing]=$missing
+        if [[ -n $missing ]]; then
+            warn "the existing $settings lacks $missing; delete it and run the setup again with --restart to get them"
+        else
+            say "existing settings.json kept, it has all keys of the setup"
+        fi
     fi
     mkdir -p -- "$target/data/cpptools/browse"
     installed=$("$target/bin/code" --list-extensions --show-versions 2>/dev/null) || installed=""
@@ -1340,11 +1368,11 @@ compile_commands_of() {
     printf '%s/cmake-build/%s/compile_commands.json\n' "$1" "$preset"
 }
 
-# Step 5: workspace/ in the setup folder, not in the repositories. The starter code.sh or clion.sh loads selfbus-env.sh
-# and starts the IDE. For VS Code also selfbus.code-workspace with the projects of the build check, the library and
-# the apps (code completion from the compile_commands.json of step 7), and in workspace/.vscode/ the flash tasks
-# (picotool over USB in BOOTSEL mode, OpenOCD over the probe) and the debug configuration of Cortex-Debug. The ELF is
-# the launch target of CMake Tools. JSON without comments.
+# Step 5: workspace/ in the setup folder, not in the repositories, with the starter code.sh or clion.sh that loads
+# selfbus-env.sh and starts the IDE. For VS Code also selfbus.code-workspace with the projects of the build check, the
+# library and the apps (code completion from the compile_commands.json of step 7), and workspace/.vscode/ with the
+# flash tasks and the debug configuration of Cortex-Debug. picotool flashes over USB in BOOTSEL mode, OpenOCD over the
+# probe; the ELF is the launch target of CMake Tools. JSON without comments.
 write_workspace() {
     local ide=$1 ws="$SB_ROOT/workspace" lib gdb openocd picotool cfg tasks=() commands=() folders="" item sep=""
     # shellcheck disable=SC2016
@@ -1655,7 +1683,8 @@ check_build_lpc() {
 
 # Step 7 (b): out8-bcu1 of the apps with the toolchain and Ninja from .toolchain/
 check_out8() {
-    local cmake=$1 arm=$2 ninja=$3 dir="$SB_APPS_DIR/actuators/outputs/out8-bcu1" config failed=0 bins=()
+    local cmake=$1 arm=$2 ninja=$3 dir="$SB_APPS_DIR/actuators/outputs/out8-bcu1" config failed=0
+    local -a bins=() configs=() outputs=()
     if [[ ! -f $dir/CMakePresets.json ]]; then
         say "(b) FAIL: $dir/CMakePresets.json missing"
         return 1
@@ -1670,17 +1699,32 @@ check_out8() {
         say "(b) FAIL: out8-bcu1 build failed, see setup.log"
         return 1
     fi
-    # The workflow can end with 0 although a build step stopped (cmake goes on with the next step), so count the images
-    for config in Release Debug; do
-        shopt -s nullglob
+    # Each built configuration needs an image, also when the workflow ends with 0 (a project without an objcopy step
+    # links only). Ninja Multi-Config creates the folder <config>/ of each configuration in CMAKE_CONFIGURATION_TYPES
+    # when it configures, the workflow builds only some of them: a configuration counts as built when its folder has a
+    # link output (*.elf, *.axf) or an image (*.bin); the number of variants is up to the project.
+    shopt -s nullglob
+    for config in "$dir/cmake-build/arm"/build-*.ninja; do
+        config=${config##*/build-}
+        config=${config%.ninja}
         bins=("$dir/cmake-build/arm/$config"/*.bin)
-        shopt -u nullglob
-        if ((${#bins[@]} < SB_OUT8_IMAGES[$config])); then
-            say "(b) FAIL: ${#bins[@]} of ${SB_OUT8_IMAGES[$config]} $config images in cmake-build/arm/$config," \
-                "see setup.log"
+        outputs=("$dir/cmake-build/arm/$config"/*.elf "$dir/cmake-build/arm/$config"/*.axf "${bins[@]}")
+        if ((${#outputs[@]} == 0)); then
+            continue
+        fi
+        configs+=("$config")
+        if ((${#bins[@]} == 0)); then
+            say "(b) FAIL: no $config image in cmake-build/arm/$config, see setup.log"
             failed=1
+        else
+            say "(b) ${#bins[@]} $config images"
         fi
     done
+    shopt -u nullglob
+    if ((${#configs[@]} == 0)); then
+        say "(b) FAIL: no configuration built in cmake-build/arm, see setup.log"
+        failed=1
+    fi
     if [[ $failed == 1 ]]; then
         return 1
     fi
@@ -1891,6 +1935,12 @@ report_ide() {
                 "${SB_STATE_VALUES[ide.version]:-?}" "${SB_STATE_VALUES[tool.vscode]:-?}"
             printf '  Extensions: %s\n' "${SB_STATE_VALUES[ide.extensions]:-?}"
             printf '              no other extensions are needed; recommendations are off\n'
+            if [[ -n ${SB_STATE_VALUES[ide.settings_missing]:-} ]]; then
+                printf '  Settings:   %s existed before the setup and lacks %s;\n' \
+                    "${SB_STATE_VALUES[tool.vscode]:-?}/data/user-data/User/settings.json" \
+                    "${SB_STATE_VALUES[ide.settings_missing]}"
+                printf '              delete it and run the setup again with --restart to get them\n'
+            fi
             printf '  Space:      about 1.5 GB in tools/ with the extensions\n'
             printf '  Start:      %s (loads selfbus-env.sh)\n' "$ws/code.sh"
             printf '  Workspace:  %s, tasks and launch configuration in %s\n' "$ws/selfbus.code-workspace" "$ws/.vscode"
@@ -1958,7 +2008,7 @@ write_env() {
     fi
     {
         printf '# Written by selfbus-setup.sh %(%Y-%m-%d %H:%M:%S)T. Use: source selfbus-env.sh\n' -1
-        printf '# Profile %s, layout %s\n' "${SB_OPT[profile]}" "${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]}"
+        printf '# Profile %s\n' "${SB_OPT[profile]}"
         printf '# lib  %s %s %s\n' "${SB_OPT[lib_url]}" "${SB_OPT[lib_branch]}" "${SB_STATE_VALUES[hash.lib]:-}"
         printf '# apps %s %s %s\n' "${SB_OPT[apps_url]}" "${SB_OPT[apps_branch]}" "${SB_STATE_VALUES[hash.apps]:-}"
         printf 'export ARM_TOOLCHAIN_PATH=%q\n' "$arm"
@@ -1991,7 +2041,7 @@ write_report() {
     {
         printf 'Selfbus setup report, %(%Y-%m-%d %H:%M:%S)T\n\n' -1
         printf 'Folder:  %s\n' "$SB_ROOT"
-        printf 'Profile: %s, layout %s\n' "${SB_OPT[profile]}" "${SB_PROFILE_LAYOUT[${SB_OPT[profile]}]}"
+        printf 'Profile: %s\n' "${SB_OPT[profile]}"
         printf 'lib:     %s %s %s\n' "${SB_OPT[lib_url]}" "${SB_OPT[lib_branch]}" "${SB_STATE_VALUES[hash.lib]:-}"
         printf 'apps:    %s %s %s\n' "${SB_OPT[apps_url]}" "${SB_OPT[apps_branch]}" "${SB_STATE_VALUES[hash.apps]:-}"
         printf 'SOURCE_DATE_EPOCH: %s\n\n' "$SB_SOURCE_DATE_EPOCH"
@@ -2011,7 +2061,8 @@ write_report() {
             printf '  picotool: %s, commit %s, USB %s (PICOTOOL_DIR %s)\n' "${SB_PIN[PICOTOOL_VERSION]:-?}" \
                 "${SB_STATE_VALUES[hash.picotool]:-?}" "${SB_STATE_VALUES[picotool.usb]:-?}" \
                 "${SB_STATE_VALUES[tool.picotool_dir]:-?}"
-            if [[ ${SB_STATE_VALUES[picotool.usb]:-} == no ]]; then
+            # With --no-debug there is no probe to name; the lines on OpenOCD and the IDE say the rest
+            if [[ ${SB_STATE_VALUES[picotool.usb]:-} == no && ${SB_OPT[no_debug]} == 0 ]]; then
                 printf '            no USB: flash over the debug probe\n'
             fi
         fi
