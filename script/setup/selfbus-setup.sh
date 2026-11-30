@@ -619,7 +619,8 @@ is_offline_url() {
 }
 
 need_network() {
-    [[ ${SB_OPT[profile]} != custom ]] || ! is_offline_url "${SB_OPT[lib_url]}" || ! is_offline_url "${SB_OPT[apps_url]}"
+    [[ ${SB_OPT[profile]} != custom ]] || ! is_offline_url "${SB_OPT[lib_url]}" ||
+        ! is_offline_url "${SB_OPT[apps_url]}"
 }
 
 parse_args() {
@@ -1367,11 +1368,11 @@ compile_commands_of() {
     printf '%s/cmake-build/%s/compile_commands.json\n' "$1" "$preset"
 }
 
-# Step 5: workspace/ in the setup folder, not in the repositories. The starter code.sh or clion.sh loads selfbus-env.sh
-# and starts the IDE. For VS Code also selfbus.code-workspace with the projects of the build check, the library and
-# the apps (code completion from the compile_commands.json of step 7), and in workspace/.vscode/ the flash tasks
-# (picotool over USB in BOOTSEL mode, OpenOCD over the probe) and the debug configuration of Cortex-Debug. The ELF is
-# the launch target of CMake Tools. JSON without comments.
+# Step 5: workspace/ in the setup folder, not in the repositories, with the starter code.sh or clion.sh that loads
+# selfbus-env.sh and starts the IDE. For VS Code also selfbus.code-workspace with the projects of the build check, the
+# library and the apps (code completion from the compile_commands.json of step 7), and workspace/.vscode/ with the
+# flash tasks and the debug configuration of Cortex-Debug. picotool flashes over USB in BOOTSEL mode, OpenOCD over the
+# probe; the ELF is the launch target of CMake Tools. JSON without comments.
 write_workspace() {
     local ide=$1 ws="$SB_ROOT/workspace" lib gdb openocd picotool cfg tasks=() commands=() folders="" item sep=""
     # shellcheck disable=SC2016
@@ -2057,7 +2058,8 @@ write_report() {
             printf '  picotool: %s, commit %s, USB %s (PICOTOOL_DIR %s)\n' "${SB_PIN[PICOTOOL_VERSION]:-?}" \
                 "${SB_STATE_VALUES[hash.picotool]:-?}" "${SB_STATE_VALUES[picotool.usb]:-?}" \
                 "${SB_STATE_VALUES[tool.picotool_dir]:-?}"
-            if [[ ${SB_STATE_VALUES[picotool.usb]:-} == no ]]; then
+            # With --no-debug there is no probe to name; the lines on OpenOCD and the IDE say the rest
+            if [[ ${SB_STATE_VALUES[picotool.usb]:-} == no && ${SB_OPT[no_debug]} == 0 ]]; then
                 printf '            no USB: flash over the debug probe\n'
             fi
         fi

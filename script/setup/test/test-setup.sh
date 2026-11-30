@@ -2037,6 +2037,7 @@ tasks="$DIR/workspace/.vscode/tasks.json"
 if [[ $RC == 5 ]] && grep -qx "picotool.usb=no" "$DIR/setup-state.txt" && json_valid "$tasks" &&
    ! grep -qF "bin/picotool" "$tasks" && ! grep -qF '"load"' "$tasks" &&
    grep -qF '"label": "RP2350: flash over the probe (OpenOCD program)"' "$tasks" &&
+   grep -qxF "            no USB: flash over the debug probe" "$report" &&
    grep -qF '  Flash:      tasks "RP2350: flash over the probe (OpenOCD program)", for the launch' "$report" &&
    grep -qF "no BOOTSEL task: picotool has no USB, flash over the probe" "$report" && ! grep -qF "BOOTSEL, picotool" \
        "$report"; then
@@ -2052,7 +2053,8 @@ run --yes --ide vscode
 report="$DIR/setup-report.txt"
 if [[ $RC == 5 ]] && grep -qF '"tasks": []' "$DIR/workspace/.vscode/tasks.json" &&
    grep -qF "  Flash:      no task (picotool without USB, no OpenOCD with --no-debug)" "$report" &&
-   ! grep -qF "flash over the probe" "$report" && grep -qF "  Debug:      not set up (--no-debug)" "$report"; then
+   ! grep -qF -e "flash over the probe" -e "flash over the debug probe" "$report" &&
+   grep -qF "  Debug:      not set up (--no-debug)" "$report"; then
     pass
 else
     fail "rc $RC"
