@@ -615,6 +615,16 @@ else
     fail "exit code $RC or sudo not called"
 fi
 
+# --yes alone takes the recommended answers but never runs sudo; the udev rule: see "udev with yes without allow-sudo"
+start "packages with yes without allow-sudo"
+make_sudo_stubs
+PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="git curl" run --yes --profile forks --stop-after 2
+if [[ $RC == 3 && ! -e $DIR/sudo-marker ]] && grep -qF "sudo apt-get install -y ca-certificates" "$OUT"; then
+    pass
+else
+    fail "exit code $RC or sudo was called"
+fi
+
 # A package source that is not reachable: apt-get update fails, the install is tried anyway. The stub sudo runs the
 # stub apt-get, its install ends with SB_TEST_APT_INSTALL_RC.
 for install_rc in 0 100; do
@@ -780,6 +790,55 @@ sed -i "s/^CMAKE_LINUX_X86_64_SHA256=.*/CMAKE_LINUX_X86_64_SHA256=$zeros/" "$lib
 SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 SB_SETUP_FAKE_CMAKE_BASE_URL="$FIX_CMAKE_URL" run --yes --stop-after 4
 if [[ $RC == 2 && ! -e $DIR/tools/cmake-9.9.9 && ! -e $DIR/downloads/cmake-9.9.9-linux-x86_64.tar.gz ]] &&
    grep -qF "Nothing extracted" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# A file in downloads/ whose hash does not match the pin is not used: it is downloaded again
+start "changed file in downloads is downloaded again"
+custom_args
+run --yes --stop-after 3 "${CUSTOM[@]}"
+mkdir -p -- "$DIR/downloads"
+printf 'changed\n' > "$DIR/downloads/cmake-9.9.9-linux-x86_64.tar.gz"
+SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 SB_SETUP_FAKE_CMAKE_BASE_URL="$FIX_CMAKE_URL" run --yes --stop-after 4
+if [[ $RC == 0 && -x $DIR/tools/cmake-9.9.9/bin/cmake ]] &&
+   [[ "$(hash_of "$DIR/downloads/cmake-9.9.9-linux-x86_64.tar.gz")" == \
+      "$(hash_of "$FIX_CMAKE/cmake-9.9.9-linux-x86_64.tar.gz")" ]] &&
+   grep -qF "downloading $FIX_CMAKE_URL/cmake-9.9.9-linux-x86_64.tar.gz" "$OUT" &&
+   ! grep -qF "already downloaded" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# An archive with the pinned hash but without bin/cmake in its top folder is not taken
+start "cmake archive without bin/cmake"
+custom_args
+run --yes --stop-after 3 "${CUSTOM[@]}"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+mkdir -p -- "$DIR/bad cmake/cmake-9.9.9-linux-x86_64/bin"
+printf '#!/bin/sh\n' > "$DIR/bad cmake/cmake-9.9.9-linux-x86_64/bin/ctest"
+chmod +x "$DIR/bad cmake/cmake-9.9.9-linux-x86_64/bin/ctest"
+tar -czf "$DIR/bad cmake/cmake-9.9.9-linux-x86_64.tar.gz" -C "$DIR/bad cmake" cmake-9.9.9-linux-x86_64
+sed -i "s/^CMAKE_LINUX_X86_64_SHA256=.*/CMAKE_LINUX_X86_64_SHA256=$(hash_of \
+    "$DIR/bad cmake/cmake-9.9.9-linux-x86_64.tar.gz")/" "$lib/script/tool-pins.txt"
+SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 SB_SETUP_FAKE_CMAKE_BASE_URL=$(file_url "$DIR/bad cmake") run --yes --stop-after 4
+if [[ $RC == 2 && ! -e $DIR/tools/cmake-9.9.9 ]] &&
+   grep -qF "cmake-9.9.9-linux-x86_64.tar.gz does not contain exactly one */bin/cmake" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "pins with a square bracket"
+custom_args
+run --yes --stop-after 3 "${CUSTOM[@]}"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+printf 'OTHER_VALUE=a[b\n' >> "$lib/script/tool-pins.txt"
+run --yes --stop-after 4
+if [[ $RC == 2 && ! -e $DIR/tools/pico-sdk-2.2.0 ]] &&
+   grep -qF "tool-pins.txt:$(wc -l < "$lib/script/tool-pins.txt"): unsupported character" "$OUT"; then
     pass
 else
     fail "rc $RC"
@@ -1021,6 +1080,62 @@ if [[ $RC == 2 && ! -e $DIR/tools/pico-sdk-2.2.0 && ! -e $DIR/tools/.pico-sdk-2.
     pass
 else
     fail "rc $RC"
+fi
+
+# A Pico SDK folder from elsewhere at another commit is neither used nor changed
+start "pico sdk folder at another commit"
+custom_args
+run --yes --stop-after 3 "${CUSTOM[@]}"
+other=$(make_tagged_repo "$DIR/tools/pico-sdk-2.2.0")
+run --yes --stop-after 4b
+if [[ $RC == 2 && "$(git -C "$DIR/tools/pico-sdk-2.2.0" rev-parse HEAD)" == "$other" ]] &&
+   grep -qF "is at commit $other, expected $pin. Nothing changed" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "pins pico sdk commit with 39 digits"
+custom_args
+run --yes --stop-after 3 "${CUSTOM[@]}"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+sed -i 's/^\(PICO_SDK_COMMIT=.\{39\}\).$/\1/' "$lib/script/tool-pins.txt"
+run --yes --stop-after 4b
+if [[ $RC == 2 && ! -e $DIR/tools/pico-sdk-2.2.0 ]] && grep -qF "PICO_SDK_COMMIT is not a commit hash" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Without the test hooks curl gets only HTTPS (also after redirects) and git only https://; the calls in setup.log of
+# stubs for curl and git that fail
+start "downloads and clones only over https"
+mkdir -p -- "$DIR/stub bin"
+printf '#!/bin/sh\nexit 1\n' > "$DIR/stub bin/curl"
+cp -- "$DIR/stub bin/curl" "$DIR/stub bin/git"
+chmod +x "$DIR/stub bin/curl" "$DIR/stub bin/git"
+RC=0
+for call in download clone; do
+    (
+        # shellcheck source=../selfbus-setup.sh
+        source "$SETUP"
+        SB_LOG="$DIR/setup.log"
+        SB_DOWNLOADS="$DIR/downloads"
+        PATH="$DIR/stub bin:$PATH"
+        if [[ $call == download ]]; then
+            download_checked https://example.invalid/x.tar.gz x.tar.gz "$(printf '1%.0s' {1..64})"
+        else
+            clone_pinned test https://example.invalid/x.git 2.2.0 "$(printf '1%.0s' {1..40})" "$DIR/x"
+        fi
+    ) >> "$OUT" 2>&1 < /dev/null || RC=$((RC + $?))
+done
+if [[ $RC == 4 ]] &&
+   grep -qF "> curl --proto =https --proto-redir =https --fail" "$DIR/setup.log" &&
+   grep -qF "> git -c protocol.allow=never -c protocol.https.allow=always clone" "$DIR/setup.log" &&
+   ! grep -qF -e "protocol.file" -e "https,file" "$DIR/setup.log"; then
+    pass
+else
+    fail "rc $RC: $(cat "$DIR/setup.log")"
 fi
 
 start "pico sdk after an interrupted clone"
@@ -1695,6 +1810,19 @@ if [[ $RC == 0 ]] && grep -qF "install -m 0644 -- $DIR/60-selfbus-debug.rules /e
     pass
 else
     fail "rc $RC"
+fi
+
+start "udev with yes without allow-sudo"
+custom_args
+make_udev_stubs
+PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
+    run --yes --stop-after 6 --ide none "${CUSTOM[@]}"
+if [[ $RC == 0 && ! -e $DIR/sudo-marker && -f $DIR/60-selfbus-debug.rules ]] &&
+   grep -qF "udev rule not installed" "$OUT" &&
+   grep -q '^udev=not installed, to install: sudo install -m 0644 ' "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC or sudo was called"
 fi
 
 # Build check with RP2350 and debug tools, selfbus-env.sh, probe check
