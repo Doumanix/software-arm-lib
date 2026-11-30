@@ -125,11 +125,12 @@ public:
                               uint32_t rxLength, uint32_t timeoutMs = DefaultTimeoutMs);
 
     /**
-     * @brief Free a bus that a slave blocks with SDA held low (UM10398 15.10.6.4, Fig 60).
+     * @brief Free a bus that a slave blocks with SDA held low (UM10398 15.10.6.4, Fig 60; RP2350 datasheet
+     *        12.2.13.1; UM10204 3.1.16 "Bus clear").
      *
      * @details The pins are switched to GPIO and up to 9 clock pulses are sent on SCL until the slave releases
-     *          SDA. Then the pins return to I2C and the controller is enabled again; the START of the next transfer
-     *          synchronizes the slaves. The RP2350 sends a STOP after the pulses.
+     *          SDA, then a STOP (SDA rises while SCL is high). Then the pins return to I2C and the controller is
+     *          enabled again; the START of the next transfer synchronizes the slaves.
      *
      * @param timeoutMs Time limit in milliseconds for SCL to go high (a slave can hold SCL), at least MinTimeoutMs.
      * @return Ok if SDA is high, BusError if SDA is still low after 9 pulses, Timeout if SCL stays low,

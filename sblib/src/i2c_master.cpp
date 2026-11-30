@@ -304,6 +304,22 @@ namespace
         }
         return true;
     }
+
+    /**
+     * @brief Pull an open-drain line low (true) or release it (false), then wait half a clock period of the recovery.
+     */
+    void pullLow(const uint32_t pinMask, const bool low)
+    {
+        if (low)
+        {
+            LPC_GPIO0->DIR |= pinMask;
+        }
+        else
+        {
+            LPC_GPIO0->DIR &= ~pinMask;
+        }
+        delayMicroseconds(RecoveryHalfPeriodUs);
+    }
 } // namespace
 
 void I2cMaster::init(const I2cMasterSpeed speed)
@@ -437,6 +453,11 @@ I2cMasterResult I2cMaster::transferWithRetry(const uint8_t address, const uint8_
 
 #if defined(SBLIB_PLATFORM_LPC11XX)
 
+// Bus recovery, the same sequence as in rp2350/i2c_master.cpp. Sources: UM10398 15.10.6.4 with Fig 60 (software forces
+// up to 9 clock pulses on SCL until the slave releases SDA; SCL held low can only be resolved by the device that holds
+// it), RP2350 datasheet 12.2.13.1 step 1 (up to nine clock pulses until SDA is recovered) and step 2 (then a STOP to
+// release the bus; step 3, SDA still low after nine pulses, is left to the caller as BusError), UM10204 Rev. 7.0
+// 3.1.16 "Bus clear" (nine clock pulses). The START of the next transfer synchronizes the slaves (15.10.6.4).
 I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
 {
     if (!initialized || (timeoutMs < MinTimeoutMs))
@@ -466,21 +487,36 @@ I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
             result = I2cMasterResult::Timeout;
             break;
         }
-        LPC_GPIO0->DIR |= PinSclMask;
+        pullLow(PinSclMask, true);
 #ifdef IAP_EMULATION
         if (i2cMasterRecoveryPulseHook != nullptr)
         {
             i2cMasterRecoveryPulseHook(pulses + 1);
         }
 #endif
-        delayMicroseconds(RecoveryHalfPeriodUs);
-        LPC_GPIO0->DIR &= ~PinSclMask;
-        delayMicroseconds(RecoveryHalfPeriodUs);
+        pullLow(PinSclMask, false);
         ++pulses;
     }
-    if ((result == I2cMasterResult::Ok) && !waitPinHigh(PinSclMask, start, timeoutMs))
+
+    if (result == I2cMasterResult::Ok)
     {
-        result = I2cMasterResult::Timeout;
+        if (!waitPinHigh(PinSclMask, start, timeoutMs))
+        {
+            result = I2cMasterResult::Timeout;
+        }
+        else
+        {
+            // STOP: SDA low while SCL is low, SCL released, then SDA released while SCL is high
+            pullLow(PinSclMask, true);
+            pullLow(PinSdaMask, true);
+            LPC_GPIO0->DIR &= ~PinSclMask;
+            if (!waitPinHigh(PinSclMask, start, timeoutMs))
+            {
+                result = I2cMasterResult::Timeout;
+            }
+            delayMicroseconds(RecoveryHalfPeriodUs);
+            pullLow(PinSdaMask, false);
+        }
     }
 
     setPinFunction(IoconFuncI2c);

@@ -202,6 +202,11 @@ I2cMasterResult I2cMaster::transfer(const uint8_t address, const uint8_t* txData
     return result;
 }
 
+// Bus recovery, the same sequence as in the LPC111x transport (../i2c_master.cpp). Sources: RP2350 datasheet 12.2.13.1
+// step 1 (up to nine clock pulses until SDA is recovered) and step 2 (then a STOP to release the bus; step 3, SDA still
+// low after nine pulses, is left to the caller as BusError), UM10398 15.10.6.4 with Fig 60 (up to 9 clock pulses on
+// SCL until the slave releases SDA; SCL held low can only be resolved by the device that holds it), UM10204 Rev. 7.0
+// 3.1.16 "Bus clear" (nine clock pulses).
 I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
 {
     if (!initialized || (timeoutMs < MinTimeoutMs))

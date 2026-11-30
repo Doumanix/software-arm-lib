@@ -156,8 +156,8 @@ namespace i2c_master_cases
     constexpr const char* SrcNotInitialized = "[H] InvalidParameter: not initialized; isInitialized()";
     constexpr const char* SrcRetry = "[H] error handling: Timeout/BusError -> recoverBus() once, one more attempt";
     constexpr const char* SrcRetryNak = "[H] error handling: AddressNak/DataNak no further attempt";
-    constexpr const char* SrcRecovery = "[H] recoverBus(): up to 9 pulses, Ok/BusError/Timeout, STOP only on RP2350";
-    constexpr const char* SrcRecoveryRp = "[H] recoverBus(): RP2350 sends a STOP after the pulses; [R] recovery";
+    constexpr const char* SrcRecovery = "[H] recoverBus(): up to 9 pulses, Ok/BusError/Timeout; STOP: no line level";
+    constexpr const char* SrcRecoveryRp = "[H] recoverBus(): a STOP after the pulses; [R] recovery";
     // [R] recoverBus() sends the pulses "until the slave releases SDA and then a STOP (SDA rises while SCL is high)".
     // A STOP needs SDA to rise while SCL is high: with SDA still held after 9 pulses (BusError) or SCL held by a
     // slave (Timeout) the master cannot make one, so the RP2350 sends the STOP only after a recovery with Ok.
