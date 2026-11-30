@@ -1683,7 +1683,8 @@ check_build_lpc() {
 
 # Step 7 (b): out8-bcu1 of the apps with the toolchain and Ninja from .toolchain/
 check_out8() {
-    local cmake=$1 arm=$2 ninja=$3 dir="$SB_APPS_DIR/actuators/outputs/out8-bcu1" config failed=0 bins=() configs=() outputs=()
+    local cmake=$1 arm=$2 ninja=$3 dir="$SB_APPS_DIR/actuators/outputs/out8-bcu1" config failed=0
+    local -a bins=() configs=() outputs=()
     if [[ ! -f $dir/CMakePresets.json ]]; then
         say "(b) FAIL: $dir/CMakePresets.json missing"
         return 1
