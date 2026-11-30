@@ -27,7 +27,8 @@
  *    capture interrupts of the bus timer, so a TX edge is exact also while they run the timer
  *    interrupt handler of the bus (bus.cpp, in flash). The match processing then follows in the
  *    alarm interrupt of the timer.
- *    Sentinels as used by the bus: MAT0 >= 0xffff and MAT2 >= 0xfffe are disabled.
+ *    Sentinels as used by the bus: MAT0 >= 0xffff and MAT2 >= 0xfffe are disabled. They apply
+ *    to the bus timer only, the other timers match every value as on the LPC11xx.
  *  - Capture CAP0 of timer16_1: falling edge of PIN_EIB_RX via a raw GPIO interrupt handler.
  *    As with the LPC11xx the capture value is latched with FALLING_EDGE also without INTERRUPT;
  *    the capture flag and the interrupt handler need INTERRUPT. Every edge is captured as on the
@@ -414,8 +415,9 @@ namespace
         {
             return st.deadlineState[ch] == DeadlineState::Pending;
         }
-        if ((ch == PwmEndChannel && st.matchValue[ch] >= 0xfffeu) ||
-            (ch == PwmStartChannel && st.matchValue[ch] >= 0xffffu))
+        // Sentinels of the bus (bus.cpp), only on the bus timer: MAT0 >= 0xffff and MAT2 >= 0xfffe are off
+        if (hasBusPins(timerNum) && ((ch == PwmEndChannel && st.matchValue[ch] >= 0xfffeu) ||
+                                     (ch == PwmStartChannel && st.matchValue[ch] >= 0xffffu)))
         {
             return false;
         }
@@ -2198,10 +2200,10 @@ void Timer::match(const int channel, const unsigned int value) const
     st.matchFired[channel] = false;
 
     // MAT0 (pulse start) is one-shot after a fire; every new match(MAT0, value) re-arms it,
-    // 0xffff keeps it off.
+    // on the bus timer 0xffff keeps it off.
     if (channel == PwmStartChannel)
     {
-        st.pwmEnabled[channel] = (value < 0xffffu);
+        st.pwmEnabled[channel] = !hasBusPins(timerNum) || value < 0xffffu;
 #if defined(SBLIB_RP2350_PIO_BUS)
         st.pwmArmedUs = nowUs();
 #endif

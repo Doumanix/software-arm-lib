@@ -389,6 +389,40 @@ TEST_CASE("RP2350 timer: 32 bit timer, a fired match waits for match()", "[rp235
     CHECK(calls[1].timeUs == t0 + 300000);
 }
 
+// The sentinels of the bus (MAT0 >= 0xffff and MAT2 >= 0xfffe are off) belong to the bus timer only
+TEST_CASE("RP2350 timer: 32 bit timer matches MAT0 and MAT2 above 16 bit", "[rp2350][timer]")
+{
+    const auto t0 = fresh();
+    timer32_0.begin();
+    timer32_0.matchMode(TIMER_MATCH_MAT0, INTERRUPT);
+    timer32_0.match(TIMER_MATCH_MAT0, 300000);
+    timer32_0.matchMode(TIMER_MATCH_MAT2, INTERRUPT);
+    timer32_0.match(TIMER_MATCH_MAT2, 100000);
+    timer32_0.interrupts();
+    timer32_0.start();
+    sim::advance(400000);
+    REQUIRE(calls.size() == 2);
+    CHECK(calls[0].timeUs == t0 + 100000);
+    CHECK(calls[0].flags == Timer::flagMask(TIMER_MATCH_MAT2));
+    CHECK(calls[1].timeUs == t0 + 300000);
+    CHECK(calls[1].flags == Timer::flagMask(TIMER_MATCH_MAT0));
+}
+
+TEST_CASE("RP2350 timer: 16 bit timer matches MAT2 at 0xffff", "[rp2350][timer]")
+{
+    // A match event at TC == MR, also for the last counter value before the wrap
+    const auto t0 = fresh();
+    timer16_0.begin();
+    timer16_0.matchMode(TIMER_MATCH_MAT2, INTERRUPT);
+    timer16_0.match(TIMER_MATCH_MAT2, 0xffff);
+    timer16_0.interrupts();
+    timer16_0.start();
+    sim::advance(0x10000);
+    REQUIRE(calls.size() == 1);
+    CHECK(calls[0].timeUs == t0 + 0xffff);
+    CHECK(calls[0].flags == Timer::flagMask(TIMER_MATCH_MAT2));
+}
+
 TEST_CASE("RP2350 timer: match on a stopped timer does not fire", "[rp2350][timer]")
 {
     fresh();
@@ -576,6 +610,23 @@ TEST_CASE("RP2350 timer: bus PWM sentinels 0xffff (MAT0) and 0xfffe (MAT2) are o
     timer16_1.begin();
     timer16_1.pwmEnable(TIMER_MATCH_MAT0);
     timer16_1.matchMode(TIMER_MATCH_MAT2, RESET);
+    timer16_1.match(TIMER_MATCH_MAT2, 0xfffe);
+    timer16_1.match(TIMER_MATCH_MAT0, 0xffff);
+    timer16_1.interrupts();
+    timer16_1.restart();
+    sim::advance(200000);
+    CHECK(sim::pinLog(PIN_EIB_TX).empty());
+    CHECK(calls.empty());
+    CHECK(sim::alarmIrqCount() == 0);
+}
+
+TEST_CASE("RP2350 timer: bus PWM sentinels are off also with INTERRUPT", "[rp2350][timer][bus]")
+{
+    fresh();
+    timer16_1.begin();
+    timer16_1.pwmEnable(TIMER_MATCH_MAT0);
+    timer16_1.matchMode(TIMER_MATCH_MAT0, INTERRUPT);
+    timer16_1.matchMode(TIMER_MATCH_MAT2, INTERRUPT | RESET);
     timer16_1.match(TIMER_MATCH_MAT2, 0xfffe);
     timer16_1.match(TIMER_MATCH_MAT0, 0xffff);
     timer16_1.interrupts();
