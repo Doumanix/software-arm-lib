@@ -292,12 +292,17 @@ namespace
 
     /**
      * @brief Pull an open-drain line low (true) or release it (false), then wait half a clock period of the recovery.
+     *
+     * UM10398 12.3.1: a write of GPIOnDATA has no effect on the pin level while the pin is a GPIO input or has another
+     * function, and a pin switched to output first drives the level it had. So the DIR bit is set first and the output
+     * value 0 is written afterwards; clearing the DIR bit releases the line.
      */
     void pullLow(const uint32_t pinMask, const bool low)
     {
         if (low)
         {
             LPC_GPIO0->DIR |= pinMask;
+            LPC_GPIO0->MASKED_ACCESS[pinMask] = 0;
         }
         else
         {
@@ -363,9 +368,9 @@ I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
     }
     const uint32_t start = millis();
 
-    // Controller off, pins as GPIO (open-drain): output latch low, both lines released (direction input)
+    // Controller off, pins as GPIO (open-drain) with both lines released (direction input). No output value here: it
+    // would have no effect (12.3.1), pullLow() writes it after the switch to output.
     LPC_I2C->CONCLR = ConAa | ConSi | ConSta | ConI2en;
-    LPC_GPIO0->MASKED_ACCESS[PinSclMask | PinSdaMask] = 0;
     LPC_GPIO0->DIR &= ~(PinSclMask | PinSdaMask);
     setPinFunction(IoconFuncGpio);
 
