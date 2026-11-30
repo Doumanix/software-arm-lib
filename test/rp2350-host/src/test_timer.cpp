@@ -277,6 +277,21 @@ TEST_CASE("RP2350 timer: RESET cycle has MR + 1 microseconds", "[rp2350][timer]"
     }
 }
 
+TEST_CASE("RP2350 timer: RESET without INTERRUPT resets the counter, sets no flag, calls no handler", "[rp2350][timer]")
+{
+    // The flags hold only the sources of an interrupt (sblib/inc/sblib/timer.h:259)
+    fresh();
+    timer16_0.begin();
+    timer16_0.matchMode(TIMER_MATCH_MAT1, RESET);
+    timer16_0.match(TIMER_MATCH_MAT1, 99);
+    timer16_0.interrupts();
+    timer16_0.start();
+    sim::advance(250);
+    CHECK(timer16_0.value() == 50); // RESET cycle of 100 us
+    CHECK_FALSE(timer16_0.flag(TIMER_MATCH_MAT1));
+    CHECK(calls.empty());
+}
+
 TEST_CASE("RP2350 timer: STOP stops the counter at the match value", "[rp2350][timer]")
 {
     const auto t0 = fresh();

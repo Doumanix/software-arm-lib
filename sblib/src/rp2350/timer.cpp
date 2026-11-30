@@ -6,8 +6,9 @@
  *  KNX bus (src/eib/bus.cpp) uses them:
  *
  *  - Match channels with INTERRUPT, RESET, STOP: one dedicated hardware alarm per timer is
- *    programmed to the next due match. The alarm interrupt sets the match flags, applies
- *    RESET/STOP and calls the interrupt handler of the timer (e.g. TIMER16_1_IRQHandler).
+ *    programmed to the next due match. The alarm interrupt applies RESET/STOP; as on the LPC11xx
+ *    only a channel with INTERRUPT sets its match flag and calls the interrupt handler of the
+ *    timer (e.g. TIMER16_1_IRQHandler).
  *    No SDK alarm pool and no SDK alarm callback is used: the alarm interrupts come directly
  *    from the vector table to the code in RAM, the alarms are programmed by register.
  *  - A match event happens when the timer value reaches the match value. A match value that
@@ -1467,7 +1468,11 @@ namespace
                     continue;
                 }
 
-                st.flags |= Timer::flagMask(static_cast<TimerMatch>(ch));
+                // As on the LPC11xx only INTERRUPT sets the flag and calls the handler, RESET and STOP act without it
+                if (st.matchModeValue[ch] & INTERRUPT)
+                {
+                    st.flags |= Timer::flagMask(static_cast<TimerMatch>(ch));
+                }
 #if defined(SBLIB_RP2350_TIMER_STATS)
                 anyMatch = true;
 #endif
