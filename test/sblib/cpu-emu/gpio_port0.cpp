@@ -13,7 +13,10 @@ namespace
 {
     GpioPort0Lines* installedLines = nullptr;
 
-    GpioPort0Registers port0{{}, {}, _LPC_GPIO0.MASKED_ACCESS};
+    // A write of DATA reaches all pins
+    constexpr uint32_t AllPins = UINT32_MAX;
+
+    GpioPort0Registers port0{};
 
     void writeDirection(const uint32_t value)
     {
@@ -21,6 +24,15 @@ namespace
         if (installedLines != nullptr)
         {
             installedLines->directionWritten(value);
+        }
+    }
+
+    void writeData(const uint32_t value)
+    {
+        _LPC_GPIO0.DATA = value;
+        if (installedLines != nullptr)
+        {
+            installedLines->dataWritten(AllPins, value);
         }
     }
 } // namespace
@@ -43,20 +55,49 @@ GpioPort0Data::operator uint32_t() const
 
 GpioPort0Data& GpioPort0Data::operator=(const uint32_t value)
 {
-    _LPC_GPIO0.DATA = value;
+    writeData(value);
     return *this;
 }
 
 GpioPort0Data& GpioPort0Data::operator|=(const uint32_t value)
 {
-    _LPC_GPIO0.DATA |= value;
+    writeData(*this | value);
     return *this;
 }
 
 GpioPort0Data& GpioPort0Data::operator&=(const uint32_t value)
 {
-    _LPC_GPIO0.DATA &= value;
+    writeData(*this & value);
     return *this;
+}
+
+GpioPort0MaskedData::GpioPort0MaskedData(const uint32_t pins) :
+    mask(pins)
+{
+}
+
+GpioPort0MaskedData::operator uint32_t() const
+{
+    if (installedLines == nullptr)
+    {
+        return _LPC_GPIO0.MASKED_ACCESS[mask];
+    }
+    return port0.DATA & mask;
+}
+
+GpioPort0MaskedData& GpioPort0MaskedData::operator=(const uint32_t value)
+{
+    _LPC_GPIO0.MASKED_ACCESS[mask] = value;
+    if (installedLines != nullptr)
+    {
+        installedLines->dataWritten(mask, value);
+    }
+    return *this;
+}
+
+GpioPort0MaskedData GpioPort0MaskedAccess::operator[](const uint32_t mask) const
+{
+    return GpioPort0MaskedData(mask);
 }
 
 GpioPort0Direction::operator uint32_t() const

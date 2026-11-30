@@ -58,11 +58,45 @@ void I2cLineModel::directionWritten(const uint32_t direction)
         ++recoveryCount;
     }
     pinsGpio = gpio;
+    update(direction, 0, 0);
+}
 
+void I2cLineModel::dataWritten(const uint32_t mask, const uint32_t value)
+{
+    update(_LPC_GPIO0.DIR, mask, value);
+}
+
+void I2cLineModel::update(const uint32_t direction, const uint32_t mask, const uint32_t value)
+{
     const bool sclWasHigh = sclHigh();
     const bool sdaWasHigh = sdaHigh();
-    const bool sclDriven = sclGpio && ((direction & PinScl) != 0);
-    const bool sdaDriven = sdaGpio && ((direction & PinSda) != 0);
+
+    // UM10398 12.3.1: a pin switched to output first drives the level of its line
+    const bool sclOut = isGpio(_LPC_IOCON.PIO0_4) && ((direction & PinScl) != 0);
+    const bool sdaOut = isGpio(_LPC_IOCON.PIO0_5) && ((direction & PinSda) != 0);
+    if (sclOut && !sclOutput)
+    {
+        sclLatch = sclWasHigh;
+    }
+    if (sdaOut && !sdaOutput)
+    {
+        sdaLatch = sdaWasHigh;
+    }
+    sclOutput = sclOut;
+    sdaOutput = sdaOut;
+
+    // 12.3.1: a write reaches only GPIO outputs
+    if (sclOutput && ((mask & PinScl) != 0))
+    {
+        sclLatch = (value & PinScl) != 0;
+    }
+    if (sdaOutput && ((mask & PinSda) != 0))
+    {
+        sdaLatch = (value & PinSda) != 0;
+    }
+
+    const bool sclDriven = sclOutput && !sclLatch;
+    const bool sdaDriven = sdaOutput && !sdaLatch;
 
     if (sclDriven && !masterScl && slaveHoldsSda && ((pulseCount + 1) == releaseAfter))
     {
@@ -97,12 +131,23 @@ uint32_t I2cLineModel::lineMask() const
 
 uint32_t I2cLineModel::lineLevels() const
 {
+    // 12.3.1: a GPIO output reads its latch, any other pin the level of the line
+    bool scl = sclHigh();
+    if (sclOutput)
+    {
+        scl = sclLatch;
+    }
+    bool sda = sdaHigh();
+    if (sdaOutput)
+    {
+        sda = sdaLatch;
+    }
     uint32_t levels = 0;
-    if (sclHigh())
+    if (scl)
     {
         levels |= PinScl;
     }
-    if (sdaHigh())
+    if (sda)
     {
         levels |= PinSda;
     }

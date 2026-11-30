@@ -2,10 +2,16 @@
  * Host model of the I2C lines SCL (PIO0_4) and SDA (PIO0_5) while the I2C master drives them as GPIOs, for the bus
  * recovery (UM10398 15.10.6.4, Fig 60)
  *
- * The model is a GpioPort0Lines (gpio_port0.h): it sees each write of DIR and gives the levels of SCL and SDA in DATA.
- * Both lines are open-drain with pull-ups: a line is low if the master drives it (DIR bit set while the pin has the
- * GPIO function in IOCON, FUNC = 0, chapter 8, Table 116 and Table 117; the output latch is 0) or if the slave holds
- * it, else high. The slave
+ * The model is a GpioPort0Lines (gpio_port0.h): it sees each write of DIR, DATA and MASKED_ACCESS and gives the levels
+ * of SCL and SDA in DATA. A pin is a GPIO output if its DIR bit is set and it has the GPIO function in IOCON (FUNC = 0,
+ * chapter 8, Table 116 and Table 117). The data register follows UM10398 12.3.1:
+ *  - a write changes the output latch of a pin only while the pin is a GPIO output ("If a pin is configured as GPIO
+ *    input, a write to the GPIOnDATA register has no effect on the pin level", the same for another function),
+ *  - a pin that becomes a GPIO output takes the level of its line into the latch ("the pins mirror the current logic
+ *    level"),
+ *  - DATA reads the latch of a GPIO output and the level of the line for any other pin.
+ * Both lines are open-drain with pull-ups: a line is low if its pin is a GPIO output with the latch 0 (the master
+ * drives it) or if the slave holds it, else high. The slave
  *  - holds SDA low until the master has sent sdaReleasedAfter clock pulses and releases it while SCL is low in the
  *    last of them (a slave that is out of synchronization and finishes its byte), 0: SDA is free from the start,
  *  - holds SCL low all the time if sclHeld is set (no clock pulse can end).
@@ -50,6 +56,7 @@ public:
     I2cLineModel& operator=(const I2cLineModel&) = delete;
 
     void directionWritten(uint32_t direction) override;
+    void dataWritten(uint32_t mask, uint32_t value) override;
     [[nodiscard]] uint32_t lineMask() const override;
     [[nodiscard]] uint32_t lineLevels() const override;
 
@@ -69,9 +76,19 @@ private:
     [[nodiscard]] bool sclHigh() const;
     [[nodiscard]] bool sdaHigh() const;
 
+    /**
+     * @brief Apply a write of the pins: outputs from direction and IOCON, then value to the latches of the pins in
+     *        mask that are GPIO outputs, then the levels and the events on the lines.
+     */
+    void update(uint32_t direction, uint32_t mask, uint32_t value);
+
     uint32_t releaseAfter;
     bool slaveHoldsScl;
     bool slaveHoldsSda;
+    bool sclOutput = false; //!< the SCL pin is a GPIO output
+    bool sdaOutput = false; //!< the SDA pin is a GPIO output
+    bool sclLatch = true;   //!< output latch of the SCL pin (true: high)
+    bool sdaLatch = true;   //!< output latch of the SDA pin (true: high)
     bool masterScl = false; //!< the master drives SCL low
     bool masterSda = false; //!< the master drives SDA low
     bool pinsGpio = true;   //!< the pins had the GPIO function at the last write of DIR (no recovery run before)
