@@ -75,9 +75,6 @@ declare -A SB_PROFILE_TEXT=(
 
 # Fixed time stamp for the build check, so that the image hashes can be compared (2025-01-01 00:00:00 UTC)
 SB_SOURCE_DATE_EPOCH=1735689600
-# Images of out8-bcu1 after the workflow build-arm-all: 8 variants (OUT8_VARIANTS in its CMakeLists.txt), Debug only
-# standalone, Release standalone and for the Selfbus bootloader (target out8-bcu1_flashstart)
-declare -A SB_OUT8_IMAGES=([Release]=16 [Debug]=8)
 SB_MIN_CMAKE="3.28"
 # Free space in GB by IDE: below the minimum the setup stops, below the warning it only warns. Measured on Ubuntu
 # 24.04: a run takes about 2.5 GB without an IDE, 3.9 GB with VS Code and 9.5 GB with CLion (5.8 GB extracted, its
@@ -531,7 +528,7 @@ check_git_pins() {
 
 # State file: one KEY=VALUE per line, read without executing it
 load_state() {
-    local key value
+    local line key value
     if [[ ! -f $SB_STATE ]]; then
         return
     fi
@@ -1652,7 +1649,7 @@ check_build_lpc() {
 
 # Step 7 (b): out8-bcu1 of the apps with the toolchain and Ninja from .toolchain/
 check_out8() {
-    local cmake=$1 arm=$2 ninja=$3 dir="$SB_APPS_DIR/actuators/outputs/out8-bcu1" config failed=0 bins=()
+    local cmake=$1 arm=$2 ninja=$3 dir="$SB_APPS_DIR/actuators/outputs/out8-bcu1" config failed=0 bins=() configs=()
     if [[ ! -f $dir/CMakePresets.json ]]; then
         say "(b) FAIL: $dir/CMakePresets.json missing"
         return 1
@@ -1667,17 +1664,30 @@ check_out8() {
         say "(b) FAIL: out8-bcu1 build failed, see setup.log"
         return 1
     fi
-    # The workflow can end with 0 although a build step stopped (cmake goes on with the next step), so count the images
-    for config in Release Debug; do
-        shopt -s nullglob
+    # The workflow can end with 0 although a build step stopped (cmake goes on with the next step), so each built
+    # configuration needs an image. Ninja Multi-Config writes build-<config>.ninja for each configuration and the
+    # folder <config>/ only when it builds one; the number of variants is up to the project.
+    shopt -s nullglob
+    for config in "$dir/cmake-build/arm"/build-*.ninja; do
+        config=${config##*/build-}
+        config=${config%.ninja}
+        if [[ ! -d $dir/cmake-build/arm/$config ]]; then
+            continue
+        fi
+        configs+=("$config")
         bins=("$dir/cmake-build/arm/$config"/*.bin)
-        shopt -u nullglob
-        if ((${#bins[@]} < SB_OUT8_IMAGES[$config])); then
-            say "(b) FAIL: ${#bins[@]} of ${SB_OUT8_IMAGES[$config]} $config images in cmake-build/arm/$config," \
-                "see setup.log"
+        if ((${#bins[@]} == 0)); then
+            say "(b) FAIL: no $config image in cmake-build/arm/$config, see setup.log"
             failed=1
+        else
+            say "(b) ${#bins[@]} $config images"
         fi
     done
+    shopt -u nullglob
+    if ((${#configs[@]} == 0)); then
+        say "(b) FAIL: no configuration built in cmake-build/arm, see setup.log"
+        failed=1
+    fi
     if [[ $failed == 1 ]]; then
         return 1
     fi

@@ -1199,9 +1199,11 @@ for code in 130 143 2; do
     fi
 done
 
-# 7b counts the images: the workflow of the stub cmake ends with 0 and leaves <release> and 8 Debug images
-for release in 3 16; do
-    start "out8-bcu1 workflow with $release release images"
+# 7b needs an image in each built configuration, whatever the number of variants: the workflow of the stub cmake ends
+# with 0, writes build-<config>.ninja for Release, Debug and RelWithDebInfo (not built, no folder) and leaves 3 Release
+# images and <debug> Debug images; "none" builds no configuration at all
+for debug in 0 1 none; do
+    start "out8-bcu1 workflow with debug images $debug"
     out8="$DIR/apps/actuators/outputs/out8-bcu1"
     mkdir -p -- "$out8" "$DIR/arm gnu/bin" "$DIR/ninja"
     printf '{}\n' > "$out8/CMakePresets.json"
@@ -1209,11 +1211,18 @@ for release in 3 16; do
     printf '#!/bin/sh\n' > "$DIR/ninja/ninja"
     cat > "$DIR/fake-cmake" <<'EOF'
 #!/bin/sh
-for config in Release Debug; do
-    mkdir -p "cmake-build/arm/$config"
+mkdir -p cmake-build/arm/CMakeFiles
+for config in Release Debug RelWithDebInfo; do
+    : > "cmake-build/arm/build-$config.ninja"
 done
-for i in $(seq 1 "$SB_TEST_RELEASE"); do : > "cmake-build/arm/Release/image $i.bin"; done
-for i in $(seq 1 8); do : > "cmake-build/arm/Debug/image $i.bin"; done
+if [ "$SB_TEST_DEBUG" = none ]; then
+    exit 0
+fi
+mkdir -p cmake-build/arm/Release cmake-build/arm/Debug
+for i in 1 2 3; do : > "cmake-build/arm/Release/image $i.bin"; done
+if [ "$SB_TEST_DEBUG" = 1 ]; then
+    : > "cmake-build/arm/Debug/image 1.bin"
+fi
 EOF
     chmod +x "$DIR/arm gnu/bin/arm-none-eabi-gcc" "$DIR/ninja/ninja" "$DIR/fake-cmake"
     RC=0
@@ -1223,15 +1232,19 @@ EOF
         SB_LOG="$DIR/setup.log"
         SB_STEP=7
         SB_APPS_DIR="$DIR/apps"
-        SB_TEST_RELEASE=$release check_out8 "$DIR/fake-cmake" "$DIR/arm gnu" "$DIR/ninja"
+        SB_TEST_DEBUG=$debug check_out8 "$DIR/fake-cmake" "$DIR/arm gnu" "$DIR/ninja"
     ) > "$OUT" 2>&1 < /dev/null || RC=$?
-    if [[ $release == 3 ]]; then
-        expect 1 "(b) FAIL: 3 of 16 Release images in cmake-build/arm/Release"
-    elif grep -qF "FAIL" "$OUT"; then
-        fail "FAIL with all images"
-    else
-        expect 0 "(b) PASS"
-    fi
+    case $debug in
+        0) expect 1 "(b) FAIL: no Debug image in cmake-build/arm/Debug" ;;
+        none) expect 1 "(b) FAIL: no configuration built in cmake-build/arm" ;;
+        *)
+            if grep -qF "FAIL" "$OUT" || ! grep -qF "(b) 3 Release images" "$OUT"; then
+                fail "FAIL or no count with an image in each configuration"
+            else
+                expect 0 "(b) PASS"
+            fi
+            ;;
+    esac
 done
 
 # IDE: VS Code and its extensions from the fixtures
