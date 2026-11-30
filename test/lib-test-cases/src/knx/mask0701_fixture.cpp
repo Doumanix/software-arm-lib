@@ -121,7 +121,9 @@ void Mask0701Fixture::boot()
     {
         // A new backend on every boot: a restart loses the RAM page. It lives as long as the test program.
         // The copy of the RAM mirror of MASK0701 is a whole sector, the store takes it over on the first start.
-        bcu = new MASK0701(new UserEepromStore(UserEepromMASK0701::SIZE, FLASH_SECTOR_SIZE));
+        auto* store = new BusIrqBackend<UserEepromStore>(UserEepromMASK0701::SIZE, FLASH_SECTOR_SIZE);
+        irqBackendCalls = &store->irqCalls;
+        bcu = new MASK0701(store);
         // The MemMapper range stays in the flash, where the MemMapper keeps it, with a cache of its own
         REQUIRE(mapperRanges.size() <= 1);
         for (const auto& [start, length] : mapperRanges)
@@ -145,6 +147,7 @@ void Mask0701Fixture::boot()
 
 void Mask0701Fixture::shutdown()
 {
+    irqBackendCalls = nullptr;
     bcuUnderTest = nullptr;
     delete bcu;
     bcu = nullptr;

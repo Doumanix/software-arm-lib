@@ -12,6 +12,7 @@
 #define TEST_SBLIB_KNX_MASK0701_FIXTURE_H_
 
 #include <protocol.h> // grants access to private and protected members of the bcu classes
+#include <bus_irq_probe.h>
 #include <spi_eeprom_emulator.h>
 
 #include <sblib/eib/userEepromFlash.h>
@@ -146,6 +147,8 @@ public:
     static SpiEepromEmulator& spiChip();
 
     UserEepromSpi* spiUserEeprom = nullptr; //!< the backend if @ref spiBackend
+    /** Calls of the store in the emulated bus interrupt if @ref storeBackend, else nullptr (bus_irq_probe.h) */
+    const BackendCalls* irqBackendCalls = nullptr;
     /**
      * With @ref spiBackend the MemMapper range is an extension of the user memory in the chip, at @ref SPI_EXTENSION.
      * With @ref flashBackend it is one in the flash at @ref FLASH_EXTENSION, sharing the cache of the user EEPROM.

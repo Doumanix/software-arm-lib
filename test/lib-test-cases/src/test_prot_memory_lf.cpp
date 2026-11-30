@@ -9,6 +9,7 @@
  *  published by the Free Software Foundation.
  */
 #include <protocol.h>
+#include <bus_irq_probe.h>
 #include <sblib/eib/bus_const.h>
 #include <sblib/eib/knx_npdu.h>
 #include <sblib/eib/userEepromSYSTEMB.h>
@@ -141,7 +142,7 @@ namespace
         LPC_TMR16B1->IR = 0x00;
         if (bus->state == Bus::WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE)
         {
-            bus->timerInterruptHandler();
+            busTimerInterrupt(*bus);
         }
         if (bus->sendCurTelegram == nullptr)
         {
@@ -155,7 +156,7 @@ namespace
         {
             _LPC_TMR16B1.TC += 10;
             bus->state = Bus::SEND_END_OF_TX;
-            bus->timerInterruptHandler();
+            busTimerInterrupt(*bus);
             if (bus->state == Bus::SEND_WAIT_FOR_RX_ACK_WINDOW)
             {
                 bus->telegram[0] = bus->currentByte = SB_BUS_ACK;
@@ -164,7 +165,7 @@ namespace
                 bus->nextByteIndex = 1;
                 bus->parity = 1;
                 _LPC_TMR16B1.IR = 0;
-                bus->timerInterruptHandler();
+                busTimerInterrupt(*bus);
                 bus->telegramLen = 0;
                 LPC_TMR16B1->IR = 0x00;
             }

@@ -724,6 +724,12 @@ bool BcuDefault::flushUserMemory(const UsrCallbackType reason) const
 ///\todo workaround for lib test cases running into an infinitive loop
 #ifndef IAP_EMULATION
     bus->pause();
+#else
+    extern bool testFlushPauseEnabled; // false by default, a host test sets it to get the real pause
+    if (testFlushPauseEnabled)
+    {
+        bus->pause();
+    }
 #endif
 
     if (usrCallback)

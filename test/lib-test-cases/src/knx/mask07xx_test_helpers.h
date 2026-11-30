@@ -15,6 +15,8 @@
 
 #include "mask0701_fixture.h"
 
+#include <bus_irq_probe.h>
+
 #include <sblib/eib/apci.h>
 #include <sblib/eib/knx_lpdu.h>
 #include <sblib/eib/knx_npdu.h>
@@ -32,9 +34,9 @@ using Data = std::vector<uint8_t>;
 inline void startBus(const Mask0701Fixture& f)
 {
     _LPC_TMR16B1.IR = 4;
-    f.bcu->bus->timerInterruptHandler();
+    busTimerInterrupt(*f.bcu->bus);
     _LPC_TMR16B1.IR = 4;
-    f.bcu->bus->timerInterruptHandler();
+    busTimerInterrupt(*f.bcu->bus);
 }
 
 /** The telegram the bus is sending, empty if none */
@@ -55,13 +57,13 @@ inline void finishSending(const Mask0701Fixture& f)
     LPC_TMR16B1->IR = 0x00; // no capture event: the next interrupt is a timeout
     if (bus->state == Bus::WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE)
     {
-        bus->timerInterruptHandler();
+        busTimerInterrupt(*bus);
     }
     if (bus->state == Bus::SEND_START_BIT)
     {
         _LPC_TMR16B1.TC += 10;
         bus->state = Bus::SEND_END_OF_TX;
-        bus->timerInterruptHandler();
+        busTimerInterrupt(*bus);
         if (bus->state == Bus::SEND_WAIT_FOR_RX_ACK_WINDOW)
         {
             bus->telegram[0] = bus->currentByte = SB_BUS_ACK;
@@ -70,7 +72,7 @@ inline void finishSending(const Mask0701Fixture& f)
             bus->nextByteIndex = 1;
             bus->parity = 1;
             _LPC_TMR16B1.IR = 0;
-            bus->timerInterruptHandler();
+            busTimerInterrupt(*bus);
             bus->telegramLen = 0;
             LPC_TMR16B1->IR = 0x00;
         }
