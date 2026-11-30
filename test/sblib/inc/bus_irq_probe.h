@@ -7,11 +7,11 @@
  * BusIrqBackend counts the calls of its backend interface inside such a scope.
  *
  * Scope: busTimerInterrupt() makes every call of Bus::timerInterruptHandler() in test/lib-test-cases/src/knx
- * (mask07xx_test_helpers.h: startBus(), finishSending(); test_bus_receive_group_copy.cpp) and in
+ * (mask07xx_test_helpers.h: startBus(), finishSending(); test_bus_irq_ram_only.cpp) and in
  * test/lib-test-cases/src/test_prot_memory_lf.cpp. Outside of a scope, and so counted as foreground, are:
  * - test/sblib/src/protocol.cpp:117, :126, :202, :244, :347, :349 (the table driven tests with their own bcu)
  * - test/lib-test-cases/src/knx/test_mask0701_profile.cpp:163, :165 (preset x64_profile, it counts memory accesses)
- * - the direct calls of Bus::handleTelegram() in test_bus_receive_group_copy.cpp:99 and
+ * - the direct calls of Bus::handleTelegram() in test_bus_receive_group_copy.cpp:95 and
  *   test_bus_receive_no_pointer.cpp:144, they check the SPI chip or the pointers instead
  * - test/rp2350-host/src/test_bus.cpp:219, a test program of its own without a BusIrqBackend
  * test/sblib/src/wrapper.cc:45 also calls the handler, but isn't built (commented out in sblib-test.cmake:19).
