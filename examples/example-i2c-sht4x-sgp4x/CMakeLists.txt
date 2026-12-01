@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.28)
 
 # SHT4x and SGP4x measurement example for the LPC1115 (preset arm) and the RP2350 (preset rp2350-pico2, Pico 2
 # test board). Both builds use the same src/main.cpp, the output is selected there by the platform of the sblib.
-#   LPC1115: sblib_arm, own start-up code of lpc11xx (library root), linkscripts/example-i2c-sht4x-sgp4x_lpc1115.ld
+#   LPC1115: sblib_arm, start-up code and linker script by sb_lpc11xx_firmware() (lpc11xx/lpc11xx_firmware.cmake)
 #   RP2350:  sblib_rp2350, Pico SDK stdio on UART1 (TX GPIO8, RX GPIO9, 115200 8N1)
 
 set(SBLIB_MCU "LPC1115" CACHE STRING "Target microcontroller (LPC1115, RP2350)")
@@ -74,8 +74,6 @@ set(_lpc11xxDir "${CMAKE_CURRENT_LIST_DIR}/../../lpc11xx")
 set(TARGET_ARM ${TARGET}_arm)
 add_executable(${TARGET_ARM}
     src/main.cpp
-    ${_lpc11xxDir}/libc_stubs.cpp
-    ${_lpc11xxDir}/startup_lpc11xx.cpp
 )
 add_subdirectory(${SBLIB_PATH} sblib)
 add_subdirectory(${SBLPC_DIR} CMSIS_CORE_LPC11xx)
@@ -88,23 +86,6 @@ target_compile_definitions(${TARGET_ARM} PRIVATE
 )
 
 include(${_lpc11xxDir}/lpc11xx_firmware.cmake)
-sb_lpc11xx_keep_handlers(${TARGET_ARM})
-set(_linkerScript "${CMAKE_CURRENT_LIST_DIR}/linkscripts/${TARGET}_lpc1115.ld")
-target_link_options(${TARGET_ARM} PRIVATE
-    # INCLUDE lpc11xx_app_sections.ld of the linker script
-    -L "${_lpc11xxDir}"
-    -T "${_linkerScript}"
-    -Xlinker -Map=$<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.map
-)
-# Relink when a linker script changes, the build system does not track files passed with -T
-set_target_properties(${TARGET_ARM} PROPERTIES LINK_DEPENDS "${_linkerScript};${_lpc11xxDir}/lpc11xx_app_sections.ld")
 
-# HEX, BIN and the check of the code read protection word at 0x2FC (the image starts at 0x0)
-set(_base "$<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}")
-add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
-    COMMAND ${CMAKE_SIZE} $<TARGET_FILE:${TARGET_ARM}>
-    COMMAND ${CMAKE_OBJCOPY} -O ihex $<TARGET_FILE:${TARGET_ARM}> ${_base}.hex
-    COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${TARGET_ARM}> ${_base}.bin
-    VERBATIM
-)
-sb_lpc11xx_check_image(${TARGET_ARM} ${_base}.bin)
+# Start-up code, linker script (flash 0x0 up to 0xF000), map, HEX, BIN and image check
+sb_lpc11xx_firmware(${TARGET_ARM} 0xF000)
