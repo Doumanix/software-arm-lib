@@ -394,30 +394,55 @@ TEST_CASE("UserEeprom::writeDelayElapsed() waits for the write delay of a modifi
 
 TEST_CASE("MASK0701 allocates a data segment only in a known memory", "[poc][loadstate]")
 {
-    // Additional Load Control AllocAbsDataSeg over DMP_LoadStateMachineWrite_RCo_Mem, as ETS sends it for the segment
-    // 0x6000-0x6EFF of the MultiSensorAktor (LdCtrlAbsSegment LsmIdx 3, MemType 3, SegFlags 0x80), recorded 06.11.2026.
-    // The range is the MemMapper range of the fixture, or with the SPI backend the extension of the user memory.
-    const auto allocData = [](F& f, const uint16_t address, const uint16_t length) {
-        f.memoryWrite(0x104, {static_cast<uint8_t>((OT_APPLICATION << 4) | LC_ADDITIONAL_LOAD_CONTROLS), 0x00,
-                              HIGH_BYTE(address), lowByte(address), HIGH_BYTE(length), lowByte(length), 0xFF, 0x03,
-                              0x80, 0x00});
-        return f.bcu->userEeprom->loadState(OT_APPLICATION);
+    // LoadEvent AllocAbsDataSeg of DMP_LoadStateMachineWrite_RCo_Mem (KNX 03_05_02 3.31.2, p. 136)
+    const auto allocData = [](Mask0701Fixture& fixture, const uint16_t address, const uint16_t length) {
+        fixture.memoryWrite(MASK0701::LOAD_CONTROL_ADDR,
+                            {static_cast<uint8_t>((OT_APPLICATION << 4) | LC_ADDITIONAL_LOAD_CONTROLS), 0x00,
+                             HIGH_BYTE(address), lowByte(address), HIGH_BYTE(length), lowByte(length), 0xFF, 0x03,
+                             0x80, 0x00});
+        return fixture.bcu->userEeprom->loadState(OT_APPLICATION);
     };
-    F f;
-    f.loadControlMem(OT_APPLICATION, LC_START_LOADING);
+    Mask0701Fixture fixture;
+    fixture.loadControlMem(OT_APPLICATION, LC_START_LOADING);
 
     SECTION("the segment of the MultiSensorAktor")
     {
-        REQUIRE(allocData(f, 0x6000, 0x0F00) == LS_LOADING);
+        REQUIRE(allocData(fixture, 0x6000, 0x0F00) == LS_LOADING);
     }
 
     SECTION("inside of the user EEPROM")
     {
-        REQUIRE(allocData(f, 0x4800, 0x0100) == LS_LOADING);
+        REQUIRE(allocData(fixture, 0x4800, 0x0100) == LS_LOADING);
     }
 
     SECTION("outside of every memory")
     {
-        REQUIRE(allocData(f, 0x9000, 0x0100) == LS_ERROR);
+        REQUIRE(allocData(fixture, 0x9000, 0x0100) == LS_ERROR);
+    }
+
+    // A segment over the end or the start of the MemMapper range (with the SPI backend the extension of the user
+    // memory) is rejected, half of it is outside of every memory. The memory inside stays unchanged.
+    constexpr uint16_t SegmentLength = 0x0100;
+    constexpr uint16_t HalfSegment = SegmentLength / 2;
+    constexpr uint8_t CheckedOctets = 4;
+
+    SECTION("begins inside and ends outside of the MemMapper range")
+    {
+        constexpr uint16_t SegmentStart = Mask0701Fixture::MAPPER_END + 1 - HalfSegment;
+        const Mask0701Fixture::ReadResult before = fixture.memoryRead(SegmentStart, CheckedOctets);
+        REQUIRE(allocData(fixture, SegmentStart, SegmentLength) == LS_ERROR);
+        const Mask0701Fixture::ReadResult after = fixture.memoryRead(SegmentStart, CheckedOctets);
+        CHECK(after.count == before.count);
+        CHECK(after.data == before.data);
+    }
+
+    SECTION("begins outside and ends inside of the MemMapper range")
+    {
+        constexpr uint16_t SegmentStart = Mask0701Fixture::MAPPER_START - HalfSegment;
+        const Mask0701Fixture::ReadResult before = fixture.memoryRead(Mask0701Fixture::MAPPER_START, CheckedOctets);
+        REQUIRE(allocData(fixture, SegmentStart, SegmentLength) == LS_ERROR);
+        const Mask0701Fixture::ReadResult after = fixture.memoryRead(Mask0701Fixture::MAPPER_START, CheckedOctets);
+        CHECK(after.count == before.count);
+        CHECK(after.data == before.data);
     }
 }
