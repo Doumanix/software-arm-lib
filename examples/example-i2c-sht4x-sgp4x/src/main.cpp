@@ -94,10 +94,9 @@ namespace
     constexpr uint32_t Sht4xMeasureMs = 10;    ///< Longer than a high precision measurement (max. 8.3 ms, table 5)
 
     /**
-     * Address without a slave for the fault cases. Not 0x50: the IO module (io-16x-fused-fm.sch) has the place U3
-     * for the optional EEPROM MCP24AA32 on SCL/SDA, whose address lies in 0x50..0x57. The sensor board has the
-     * SHT41 at 0x44 and the SGP4x at 0x59, the Pico 2 test board has no other slave on I2C0. 0x30 is not used by
-     * any of them nor by a driver of sblib/src/i2c and is not a reserved address (0x00..0x07, 0x78..0x7F).
+     * Address without a slave for the fault cases. 0x30 is used by neither sensor (SHT41 at 0x44, SGP4x at 0x59) nor
+     * by a driver of sblib/src/i2c and is not a reserved address (0x00..0x07, 0x78..0x7F). If another device on the
+     * bus answers at 0x30, change it to an address that nothing on the bus uses.
      */
     constexpr uint8_t FreeAddress = 0x30;
 

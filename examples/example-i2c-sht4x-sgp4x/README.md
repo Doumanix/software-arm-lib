@@ -8,13 +8,15 @@ No KNX stack. The sensor drivers are `sblib/src/i2c/SHT4x.cpp` and `SGP4x.cpp` (
 Wiring
 ------
 
-| | LPC1115 (IO module 16x fused flush mount) | RP2350 (Pico 2 test board) |
+| | LPC1115 | RP2350 (Pico 2, `SBLIB_BOARD pico2_testboard`) |
 |---|---|---|
 | I2C | `PIO0_4/SCL`, `PIO0_5/SDA` (I2C controller) | I2C0: `PIO_SDA` GPIO4, `PIO_SCL` GPIO5 (`gpio_rp2350_pico2_testboard.h`) |
-| Pull-ups | 3.3 kOhm on the board (R70, R71) | 3.3 kOhm external, the internal pulls are off |
+| Pull-ups | external 3.3 kOhm on SCL and SDA | external 3.3 kOhm on SCL and SDA, the internal pulls are off |
 | Output | sblib `serial`: TX `PIO1_7`, RX `PIO1_6` (SWD/JTAG connector) | UART1: TX GPIO8, RX GPIO9 (`PIN_TX`/`PIN_RX`) |
 
-Both outputs: 115200 baud, 8N1. Sensor board: SHT41 at 0x44, SGP40/SGP41 at 0x59, supply 3.3 V.
+Both outputs: 115200 baud, 8N1. Sensors: SHT41 at 0x44, SGP40/SGP41 at 0x59, supply 3.3 V. The fault cases read from
+0x30 (`FreeAddress` in `src/main.cpp`), which neither sensor nor a driver in `sblib/src/i2c` uses; change it if
+another device on the bus uses 0x30.
 
 Build
 -----
@@ -27,7 +29,8 @@ cmake --workflow --preset build-rp2350-pico2-all  # RP2350, Debug and Release
 Toolchain from `ARM_TOOLCHAIN_PATH` (or `MCUXPRESSO_TOOLCHAIN_PATH`), the RP2350 build needs the Pico SDK 2.2.0 in
 `PICO_SDK_PATH`. Images:
 
-- LPC1115: `cmake-build/arm/<config>/example-i2c-sht4x-sgp4x_arm.bin` (and `.hex`), from 0x0
+- LPC1115: `cmake-build/arm/<config>/example-i2c-sht4x-sgp4x_arm.bin` (and `.hex`, `.map`), from 0x0, flash up to
+  0xF000. Start-up code, linker script and image check come from `sb_lpc11xx_firmware()` (`lpc11xx/`).
 - RP2350: `cmake-build/rp2350-pico2/<config>/example-i2c-sht4x-sgp4x.bin` (and `.elf`)
 
 Output

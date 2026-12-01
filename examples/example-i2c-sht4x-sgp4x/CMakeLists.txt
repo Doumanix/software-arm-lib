@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.28)
 
 # SHT4x and SGP4x measurement example for the LPC1115 (preset arm) and the RP2350 (preset rp2350-pico2, Pico 2
-# test board). Both builds use the same src/main.cpp, the output is selected there by the platform of the sblib.
+# board of the sblib). Both builds use the same src/main.cpp, the output is selected there by the platform of the sblib.
 #   LPC1115: sblib_arm, start-up code and linker script by sb_lpc11xx_firmware() (lpc11xx/lpc11xx_firmware.cmake)
 #   RP2350:  sblib_rp2350, Pico SDK stdio on UART1 (TX GPIO8, RX GPIO9, 115200 8N1)
 
