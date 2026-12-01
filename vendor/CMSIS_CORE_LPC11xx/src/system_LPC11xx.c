@@ -4,6 +4,10 @@
  * Written from the NXP user manual UM10398 (Rev. 12.4, 22 December 2016), chapter 3
  * "LPC111x/LPC11Cxx System configuration (SYSCON)". Section numbers below refer to this manual.
  *
+ * SystemInit() uses the same register sequence and values as the CMSIS system_LPC11xx.c V1.00 (ARM, 2009)
+ * it replaces, including the 200-loop oscillator wait and the 1-0-1 writes to the clock update registers;
+ * each value was checked against UM10398.
+ *
  * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  *
  * @par
