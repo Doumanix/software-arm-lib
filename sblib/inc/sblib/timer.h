@@ -690,10 +690,11 @@ extern Timer timer32_1;
 /**
  * Emulation of the LPC11xx timers on the RP2350, see src/rp2350/timer.cpp.
  *
- * Same interface as the LPC11xx Timer class. The timer counts microseconds (the prescaler
- * is stored but not used, the KNX bus sets it for 1 MHz). Matches are scheduled with a
- * dedicated hardware alarm per timer, the interrupt handler TIMERxx_y_IRQHandler() of the
- * timer is called from the alarm interrupt.
+ * Same interface as the LPC11xx Timer class. The timer counts microseconds: prescaler()
+ * accepts only the value for 1 MHz (SystemCoreClock / 1000000 - 1, as set by the KNX bus),
+ * counterMode() and matchModePinConfig() only DISABLE; any other value calls fatalError().
+ * Matches are scheduled with a dedicated hardware alarm per timer, the interrupt handler
+ * TIMERxx_y_IRQHandler() of the timer is called from the alarm interrupt.
  *
  * Pins as with the LPC11xx 16 bit timer #1 (CT16B1): capture CAP0 is PIN_EIB_RX (falling
  * edge, GPIO interrupt), the PWM output of match MAT0 is PIN_EIB_TX (HIGH from the MAT0

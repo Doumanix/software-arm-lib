@@ -64,7 +64,9 @@ TEST_CASE("BCU2 address table count includes the individual address", "[addr_tab
 {
     TestAddrTablesBCU2 table;
 
-    SECTION("count zero is empty")
+    // Count 0 accepts all group telegrams (KNX 03_05_01 4.16.3.3.1), none of them has an index. The bus accepts
+    // them, see test/rp2350-host/src/test_bus_t9.cpp:1359
+    SECTION("count zero has no index")
     {
         table.bytes[0] = 0;
         CHECK(table.indexOfAddr(0x1401) == -1);
@@ -243,13 +245,15 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_
 {
     TestAddrTablesSYSTEMB table;
 
-    SECTION("count zero accepts all group addresses without an index")
+    // Count 0 accepts all group telegrams (KNX 03_05_01 4.16.3.3.1), none of them has an index, as for BCU1 and BCU2.
+    // The bus accepts them, see test/rp2350-host/src/test_bus_t9.cpp:1359
+    SECTION("count zero has no index")
     {
         table.bytes[0] = 0;
         table.bytes[1] = 0;
         putAddress(table.bytes.data() + 2, 0, 0x1401);
-        CHECK(table.indexOfAddr(0x1401) == 0);
-        CHECK(table.indexOfAddr(0x0064) == 0);
+        CHECK(table.indexOfAddr(0x1401) == -1);
+        CHECK(table.indexOfAddr(0x0064) == -1);
     }
 
     SECTION("count one holds one group address")

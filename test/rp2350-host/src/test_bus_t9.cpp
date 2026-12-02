@@ -1391,6 +1391,83 @@ TEST_CASE("bus acknowledge: an address table of length 0 accepts all group addre
     }
 }
 
+namespace
+{
+
+    // Answers like AddrTablesSYSTEMB (sblib/src/eib/addr_tablesSYSTEMB.cpp) for a table that knows GroupAddress from
+    // count 1 on: a count of 2 octets (big endian, without the individual address), count 0 has no index
+    class SystemBAddrTables : public AddrTables
+    {
+    public:
+        int indexOfAddr(const int addr) override
+        {
+            if (addr == GroupAddress && addrCount() >= 1)
+            {
+                return 1;
+            }
+            return -1;
+        }
+        uint8_t* addrTable() override { return countOctets; }
+        uint8_t* assocTable() override { return nullptr; }
+        bool readAssocTable(uint32_t, uint8_t*, uint32_t) override { return false; }
+        bool readAddrTable(const uint32_t offset, uint8_t* buffer, const uint32_t length) override
+        {
+            // the table holds only its count
+            if (offset + length > sizeof(countOctets))
+            {
+                return false;
+            }
+            std::copy_n(countOctets + offset, length, buffer);
+            return true;
+        }
+        uint16_t addrCount() override { return static_cast<uint16_t>((countOctets[0] << 8) | countOctets[1]); }
+
+        uint8_t countOctets[2] = {};
+    };
+
+} // namespace
+
+TEST_CASE("bus acknowledge: a SYSTEMB address table of length 0 accepts all group addresses", "[rp2350][bus][ack]")
+{
+    // KNX 03_05_01 4.16.3.3.1 as above. With SYSTEMB, indexOfAddr() finds no index for count 0 and the count has
+    // 2 octets: the bus takes it from addrCount() (bus.cpp:541-548), so count 1 (first octet 0) accepts only the
+    // known group address
+    constexpr uint8_t UnknownGroupAddress = GroupAddress + 1;
+    const auto unknownGroupWrite = withChecksum({0xBC, 0x11, 0x02, 0x00, UnknownGroupAddress, 0xE1, 0x00, 0x81});
+    struct Case
+    {
+        uint16_t count;
+        bool taken;
+    };
+    for (const auto& c: {Case{0, true}, Case{1, false}})
+    {
+        DYNAMIC_SECTION("count " << c.count)
+        {
+            startBus();
+            SystemBAddrTables systemBTables;
+            systemBTables.countOctets[0] = static_cast<uint8_t>(c.count >> 8);
+            systemBTables.countOctets[1] = static_cast<uint8_t>(c.count & 0xff);
+            bus->setAddressTable(&systemBTables);
+            Peer peer;
+            peer.attach();
+            Consumer consumer;
+            peer.send(sim::now() + 1000, unknownGroupWrite);
+            peer.send(sim::now() + 60000, remoteGroupWrite());
+            runMain(consumer, 120000);
+            bus->setAddressTable(&addrTables);
+            REQUIRE(peer.sent.size() == 2);
+            CHECK((peer.acknowledgeOf(peer.sent[0]) != nullptr) == c.taken);
+            CHECK(peer.acknowledgeOf(peer.sent[1]) != nullptr);
+            size_t received = 1;
+            if (c.taken)
+            {
+                received = 2;
+            }
+            CHECK(consumer.received.size() == received);
+        }
+    }
+}
+
 // ------------------------------------------------------------------ GPIO interrupt of the application
 
 namespace

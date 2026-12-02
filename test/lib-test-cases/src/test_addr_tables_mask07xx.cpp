@@ -47,7 +47,9 @@ TEMPLATE_TEST_CASE("MASK07xx address table count includes the individual address
         CHECK(f.bcu.addrTables->addrTable() == f.table());
     }
 
-    SECTION("count zero is empty")
+    // Count 0 accepts all group telegrams (KNX 03_05_01 4.16.3.3.1), none of them has an index. The bus accepts
+    // them, see test/rp2350-host/src/test_bus_t9.cpp:1359
+    SECTION("count zero has no index")
     {
         f.table()[0] = 0;
         CHECK(f.bcu.addrTables->indexOfAddr(0x1401) == -1);

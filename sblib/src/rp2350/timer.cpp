@@ -6,8 +6,9 @@
  *  KNX bus (src/eib/bus.cpp) uses them:
  *
  *  - Match channels with INTERRUPT, RESET, STOP: one dedicated hardware alarm per timer is
- *    programmed to the next due match. The alarm interrupt sets the match flags, applies
- *    RESET/STOP and calls the interrupt handler of the timer (e.g. TIMER16_1_IRQHandler).
+ *    programmed to the next due match. The alarm interrupt applies RESET/STOP; as on the LPC11xx
+ *    only a channel with INTERRUPT sets its match flag and calls the interrupt handler of the
+ *    timer (e.g. TIMER16_1_IRQHandler).
  *    No SDK alarm pool and no SDK alarm callback is used: the alarm interrupts come directly
  *    from the vector table to the code in RAM, the alarms are programmed by register.
  *  - A match event happens when the timer value reaches the match value. A match value that
@@ -27,7 +28,8 @@
  *    capture interrupts of the bus timer, so a TX edge is exact also while they run the timer
  *    interrupt handler of the bus (bus.cpp, in flash). The match processing then follows in the
  *    alarm interrupt of the timer.
- *    Sentinels as used by the bus: MAT0 >= 0xffff and MAT2 >= 0xfffe are disabled.
+ *    Sentinels as used by the bus: MAT0 >= 0xffff and MAT2 >= 0xfffe are disabled. They apply
+ *    to the bus timer only, the other timers match every value as on the LPC11xx.
  *  - Capture CAP0 of timer16_1: falling edge of PIN_EIB_RX via a raw GPIO interrupt handler.
  *    As with the LPC11xx the capture value is latched with FALLING_EDGE also without INTERRUPT;
  *    the capture flag and the interrupt handler need INTERRUPT. Every edge is captured as on the
@@ -45,7 +47,8 @@
  *  alarm pool replaced by a dedicated hardware alarm.
  *
  *  Not emulated: prescaler (always 1 MHz), counterMode(), match pin actions CLEAR/SET/TOGGLE
- *  except the bus PWM, capture on other pins and timers.
+ *  except the bus PWM, capture on other pins and timers. A prescaler other than 1 MHz and
+ *  counterMode() or matchModePinConfig() other than DISABLE call fatalError().
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
@@ -414,8 +417,9 @@ namespace
         {
             return st.deadlineState[ch] == DeadlineState::Pending;
         }
-        if ((ch == PwmEndChannel && st.matchValue[ch] >= 0xfffeu) ||
-            (ch == PwmStartChannel && st.matchValue[ch] >= 0xffffu))
+        // Sentinels of the bus (bus.cpp), only on the bus timer: MAT0 >= 0xffff and MAT2 >= 0xfffe are off
+        if (hasBusPins(timerNum) && ((ch == PwmEndChannel && st.matchValue[ch] >= 0xfffeu) ||
+                                     (ch == PwmStartChannel && st.matchValue[ch] >= 0xffffu)))
         {
             return false;
         }
@@ -1465,7 +1469,11 @@ namespace
                     continue;
                 }
 
-                st.flags |= Timer::flagMask(static_cast<TimerMatch>(ch));
+                // As on the LPC11xx only INTERRUPT sets the flag and calls the handler, RESET and STOP act without it
+                if (st.matchModeValue[ch] & INTERRUPT)
+                {
+                    st.flags |= Timer::flagMask(static_cast<TimerMatch>(ch));
+                }
 #if defined(SBLIB_RP2350_TIMER_STATS)
                 anyMatch = true;
 #endif
@@ -2054,7 +2062,12 @@ void Timer::end() const
 
 void Timer::prescaler(const unsigned int factor) const
 {
-    timers[timerNum].prescaler = factor; // not used, the timer always counts microseconds
+    // The timer always counts microseconds: only the prescaler for 1 MHz (TIMER_PRESCALER of the bus) is possible
+    if (factor != SystemCoreClock / 1000000 - 1)
+    {
+        fatalError();
+    }
+    timers[timerNum].prescaler = factor;
 }
 
 unsigned int Timer::prescaler() const
@@ -2204,10 +2217,10 @@ void Timer::match(const int channel, const unsigned int value) const
     st.matchFired[channel] = false;
 
     // MAT0 (pulse start) is one-shot after a fire; every new match(MAT0, value) re-arms it,
-    // 0xffff keeps it off.
+    // on the bus timer 0xffff keeps it off.
     if (channel == PwmStartChannel)
     {
-        st.pwmEnabled[channel] = (value < 0xffffu);
+        st.pwmEnabled[channel] = !hasBusPins(timerNum) || value < 0xffffu;
 #if defined(SBLIB_RP2350_PIO_BUS)
         st.pwmArmedUs = nowUs();
 #endif
@@ -2252,14 +2265,22 @@ void Timer::pwmDisable(const int channel) const
     scheduleNextAlarm(timerNum);
 }
 
-void Timer::counterMode([[maybe_unused]] const int mode, [[maybe_unused]] const int clearMode) const
+void Timer::counterMode(const int mode, const int clearMode) const
 {
-    // Counter mode (counting edges) is not emulated
+    // Counter mode (counting edges) and clearing by a capture input are not emulated, only the default DISABLE
+    if (mode != DISABLE || clearMode != DISABLE)
+    {
+        fatalError();
+    }
 }
 
-void Timer::matchModePinConfig([[maybe_unused]] const int channel, [[maybe_unused]] const int mode) const
+void Timer::matchModePinConfig([[maybe_unused]] const int channel, const int mode) const
 {
-    // Match pin actions are only emulated for the bus PWM (MAT0/MAT2 of timer16_1)
+    // Match pin actions are emulated only for the bus PWM (pwmEnable() of timer16_1), only the default DISABLE
+    if (mode != DISABLE)
+    {
+        fatalError();
+    }
 }
 
 bool Timer::getMatchChannelLevel(const int channel) const

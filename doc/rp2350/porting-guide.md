@@ -141,6 +141,15 @@ workaround for `PIO0_5` in the out8-bcu1 pin table is therefore not needed there
 
 **Bus power-fail detection** (`BUSFAIL`, ADC based) is not available.
 
+**Differences from the LPC11xx** of the emulated timers (`src/rp2350/timer.cpp`):
+
+- The timers count microseconds only. `prescaler()` accepts only the value for 1 MHz
+  (`SystemCoreClock / 1000000 - 1`, as the bus sets it); any other value, as well as
+  `counterMode()` or `matchModePinConfig()` other than `DISABLE`, calls `fatalError()`.
+  Convert the match values of the application to microseconds instead.
+- A match value that the counter has already passed fires at once. The LPC11xx fires it only
+  after the counter wrapped and reached the value again.
+
 ## 7. Tests
 
 1. Build the library tests and the RP2350 host tests (`test/lib-test-cases`, `test/rp2350-host`,
