@@ -11,6 +11,8 @@
 # (lib-test-cases x64, test/rp2350-host), RP2350 examples, out8-bcu1 RP2350 variants.
 # Order 564: host tests of lib-test-cases also with the preset x64_rp (MemMapper large indices, SBLIB_MEMMAPPER_LARGE_INDICES=ON as on the
 # RP2350); a lib ref without that preset fails the step.
+# Order 583: host tests of lib-test-cases x64 once more in an own build folder with -fsanitize=alignment -fsanitize-undefined-trap-on-error
+# (misaligned access = abort, as the HardFault on the Cortex-M0), right after x64; same step in both files.
 # Toolchain download: curl with retries, SHA-256 against ARM_GNU_SHA256 (from Arm's .sha256asc), only then unpacked; optional
 # second source: release asset from ARM_GNU_MIRROR_REPO/ARM_GNU_MIRROR_TAG (empty = off, same hash, gh with github.token).
 # The job is skipped in private repositories, which bring their own CI.
@@ -190,6 +192,28 @@ jobs:
           cmake --preset x64
           cmake --build --preset debug-x64
           ctest --preset test-debug-x64 --output-on-failure
+      - name: Host tests (lib-test-cases x64, alignment trap)
+        working-directory: apps/software-arm-lib/test/lib-test-cases
+        shell: bash
+        run: |
+          # Whole suite of preset x64 in its own build folder (the normal x64 run above stays untouched), with an alignment trap:
+          # a misaligned access aborts the test program (as the HardFault on the Cortex-M0 of the LPC1115), no libubsan needed (order 583).
+          # -D sets the cache entries; the preset sets none of them, so nothing of the preset is displaced.
+          flags="-fsanitize=alignment -fsanitize-undefined-trap-on-error"
+          cmake --preset x64 -B cmake-build/x64_align -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_EXE_LINKER_FLAGS="$flags"
+          cmake --build cmake-build/x64_align --config Debug --target lib-test-cases_x64
+          log="${RUNNER_TEMP:-/tmp}/ctest-x64-align.log"
+          if ! ctest --test-dir cmake-build/x64_align -C Debug --output-on-failure --no-tests=error 2>&1 | tee "$log"; then
+            detail=$(sed -n 's/.*tests passed, \([0-9]*\) tests failed out of \([0-9]*\).*/\1 of \2 CTest cases failed/p' "$log" | tail -1)
+            echo "lib-test-cases x64 (alignment trap): FAILED, ${detail:-ctest error, trap or no CTest case found}" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          total=$(sed -n 's/.*tests passed, 0 tests failed out of \([0-9]*\).*/\1/p' "$log" | tail -1)
+          if [ -z "$total" ] || [ "$total" -lt 1 ]; then
+            echo "lib-test-cases x64 (alignment trap): FAILED, no CTest case counted" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "lib-test-cases x64 (alignment trap): ${total} CTest cases, all passed" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Host tests (lib-test-cases x64_rp, MemMapper large indices)
         working-directory: apps/software-arm-lib/test/lib-test-cases
         shell: bash
