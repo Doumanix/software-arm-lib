@@ -8,8 +8,6 @@
  * uses 32 octets (0x20): the allocation range of SYSTEM B is 0x3700 to 0x3EFF (2304 octets), the content of the
  * segment is not interpreted by the device and the size has no influence on what the test checks (base pointer, CRC).
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.

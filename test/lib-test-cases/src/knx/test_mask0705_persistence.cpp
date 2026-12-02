@@ -1,8 +1,6 @@
 /*
  * Characterization tests of load states and persistence of a MASK0705
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * Holds the current behavior of the load state machine (memory and property), the flash mirror of the user EEPROM
  * and the MemMapper after a restart, the flush rules, the page marker and the write delay. The tests document the
  * current behavior, even where it looks wrong.

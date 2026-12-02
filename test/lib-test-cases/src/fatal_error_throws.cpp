@@ -5,8 +5,6 @@
  * instead of hanging, and REQUIRE_THROWS can check an expected fatalError() (SBLIB_TEST_FATAL_ERROR_THROWS).
  * The firmware is not affected, the wrapper exists only in this test build.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.

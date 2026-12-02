@@ -4,8 +4,6 @@
  * Same interface as the CMSIS system file, written from the NXP user manual UM10398 (Rev. 12.4),
  * chapter 3 "LPC111x/LPC11Cxx System configuration (SYSCON)".
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * @par
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as

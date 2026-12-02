@@ -4,8 +4,6 @@
  * for the application program 1 (object 4). A write takes effect in the load state Loading only (4.2.27) and carries
  * exactly count elements (03_03_07 3.4.4.2). Accesses with count > 1 need long APDUs, see test_prot_memory_lf.cpp.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.

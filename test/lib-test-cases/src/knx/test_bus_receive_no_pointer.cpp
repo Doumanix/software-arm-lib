@@ -5,8 +5,6 @@
  * backend without a mirror in RAM, operator[] and BcuDefault::userMemoryPtr() are not available, the decision
  * must use the pointer free read functions only.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.

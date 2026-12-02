@@ -5,8 +5,6 @@
  * test_addr_tables_bcu2.cpp the table is reached through a complete BCU instance: the address of
  * the table is taken from the UserEeprom and mapped into the EEPROM range of the mask (0x3f00).
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.

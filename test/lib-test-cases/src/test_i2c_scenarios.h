@@ -5,8 +5,6 @@
  * transmitter, Table 237 master receiver, Table 242 miscellaneous states) and the bus actions a driver has to take,
  * in the notation of I2cBusModel::busActions(). The tests of the master driver (test_i2c_master.cpp) use these tables.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * @par
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as

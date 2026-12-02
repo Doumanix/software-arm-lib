@@ -4,8 +4,6 @@
  * PID_ERROR_CODE is a PDT_ENUM8 (03_05_01 4.2.28). Every property of the five objects is read by its id and by its
  * index.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.

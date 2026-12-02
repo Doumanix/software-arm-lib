@@ -4,8 +4,6 @@
  * BCU2 and MASK07xx keep the individual address behind the 1 octet count of the address table.
  * SYSTEMB has a 2 octet count and group addresses only, so its address table must stay untouched.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.

@@ -1,8 +1,6 @@
 /**
  * Host model of the LPC111x I2C-bus controller in master mode, see i2c_bus_model.h
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * @par
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as

@@ -11,8 +11,6 @@
  * presented state (setMillisPerState) and when it stalls (setMillisPerStall). The time the driver sees depends on the
  * scenario only.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * @par
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as

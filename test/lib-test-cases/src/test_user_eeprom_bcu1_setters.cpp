@@ -2,8 +2,6 @@
  * Tests for the non-virtual setters of the 8 bit system fields of UserEepromBCU1: each one writes its value at the
  * address of its field, changes no other byte and marks the user EEPROM as modified only if the byte changes.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.

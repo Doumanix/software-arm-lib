@@ -4,8 +4,6 @@
  * relative allocation does not fit (03_05_03 3.5.1.3) and reset to 0 when the object leaves the load state Error
  * (03_05_01 4.2.28).
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.

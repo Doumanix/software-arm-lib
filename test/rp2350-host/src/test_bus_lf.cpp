@@ -7,8 +7,6 @@
  *  with the repeat flag, collision; no acknowledge for a frame above the receive capacity, never NACK
  *  or BUSY), 3/3/2 2.2.5.
  *
- *  @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.

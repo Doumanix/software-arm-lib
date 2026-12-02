@@ -13,8 +13,6 @@
  *    so the pulse lasts MR2 + 1 - MR0 ticks (bus.cpp: match(pwm, t), match(time, t + 35 - 1))
  *  Deliberate deviations of the emulation are named "deviation" in the test name.
  *
- *  @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.

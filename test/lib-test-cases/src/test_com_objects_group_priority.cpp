@@ -6,8 +6,6 @@
  * the config octet value is the value of KNXPriority. The names of the COMCONF_PRIO_* constants do not match
  * the names of KNXPriority, therefore the objects below are configured by value.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.

@@ -1,8 +1,6 @@
 /*
  * Characterization tests of the address and association table of a MASK0705
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * Holds the current behavior of the tables after a download with A_Memory_Write: table pointers (little endian in the
  * mirror), indexOfAddr(), addrCount(), firstObjectAddr(), the com object table, the table end and the area of the
  * tables behind the load states at 0x3F70-0x3FD5. The tests document the current behavior, even where it looks wrong.

@@ -2,8 +2,6 @@
  *  test_user_ram_run_state.cpp - Run state, device control and PEI type are properties without a user RAM address
  *                                (KNX 3/5/1 4.2.6, 4.2.14, 4.2.16 and 4.24.2/4.24.3).
  *
- *  @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.

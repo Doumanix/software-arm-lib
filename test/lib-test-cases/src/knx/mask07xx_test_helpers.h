@@ -1,8 +1,6 @@
 /*
  * Helpers shared by the characterization tests of MASK0701 and MASK0705
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * The helpers take the base fixture, so they work with a Mask0701Fixture and a Mask0705Fixture.
  *
  * This program is free software; you can redistribute it and/or modify

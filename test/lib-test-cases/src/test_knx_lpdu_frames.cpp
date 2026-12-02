@@ -2,8 +2,6 @@
  *  test_knx_lpdu_frames.cpp - Unit tests of the LPDU helpers for standard and extended frames
  *                             (knx_lpdu.h, KNX 3/2/2 2.2.4 and 2.2.5).
  *
- *  @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.

@@ -11,8 +11,6 @@
  * (SWD/JTAG connector, as examples/example-i2c-sgp4x), RP2350 Pico SDK stdio on UART1 of the board header
  * (PIN_TX GPIO8, PIN_RX GPIO9), both 115200 8N1.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.

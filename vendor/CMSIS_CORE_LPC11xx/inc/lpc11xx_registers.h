@@ -11,8 +11,6 @@
  * __I, __O and __IO of core_cm0.h and is therefore read by the device headers after core_cm0.h. The interrupt
  * numbers are in lpc11xx_irqn.h.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * @par
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as

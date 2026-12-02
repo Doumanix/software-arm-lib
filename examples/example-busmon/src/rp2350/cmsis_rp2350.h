@@ -4,8 +4,6 @@
  * Included before src/app_main.cpp by CMakeLists.txt (-include), so the source stays as it is
  * for the LPC1115.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.
