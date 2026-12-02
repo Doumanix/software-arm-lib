@@ -1,8 +1,6 @@
 /*
  * Characterization tests of the property services of a MASK0705
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * Holds the current behavior of A_PropertyValue_Read/Write in the real handler: the properties of the device, address
  * table, association table and application object, PDT_UNSIGNED_INT (reversed) against PDT_GENERIC_xx (copied), the
  * load state control, the table references, run state, device control and PEI type, and the device descriptor with

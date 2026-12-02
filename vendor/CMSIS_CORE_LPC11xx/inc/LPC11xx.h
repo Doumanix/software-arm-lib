@@ -8,8 +8,6 @@
  * Names are the CMSIS names the callers use.
  * C_CAN (LPC11Cxx only) is not included.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * @par
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as

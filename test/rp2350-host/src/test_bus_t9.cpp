@@ -15,8 +15,6 @@
  *  (line numbers of sblib/src/eib/bus.cpp, inc/sblib/eib/bus_const.h at the time of writing).
  *  Observed deviations are tagged [!shouldfail] and described at the test case.
  *
- *  @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.

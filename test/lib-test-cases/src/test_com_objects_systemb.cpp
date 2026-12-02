@@ -5,8 +5,6 @@
  * SYSTEMB association table: 2 octets count, then entries of 4 octets (address table index, object number),
  * both big endian. The address table index of the first group address is 1, like in indexOfAddr().
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.

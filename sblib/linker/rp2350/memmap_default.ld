@@ -20,7 +20,6 @@
  * - newlib: memcpy, memcmp, memset, memmove (the SDK pattern lib_a-mem*.o does not match the
  *   member names libc_a-mem*.o of the Arm GNU toolchain 13; with nosys.specs they come from libg.a)
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
  */
 
 /* Based on GCC ARM embedded samples.

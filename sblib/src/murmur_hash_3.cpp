@@ -2,7 +2,6 @@
 // MurmurHash3 was written by Austin Appleby, and is placed in the public
 // domain. The author hereby disclaims copyright to this source code.
 //
-// Copyright (c) 2026 Doumanix <doumanix@gmx.de>
 
 // origin https://github.com/aappleby/smhasher
 

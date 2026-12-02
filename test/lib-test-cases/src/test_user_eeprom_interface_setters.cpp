@@ -2,8 +2,6 @@
  * Tests for the setters of the user EEPROM interface: a call through UserEeprom* behaves like the call through
  * the concrete type of every mask.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.

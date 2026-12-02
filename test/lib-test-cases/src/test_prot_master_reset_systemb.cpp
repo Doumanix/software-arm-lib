@@ -4,8 +4,6 @@
  * Supported Erase Codes are 01h (Confirmed Restart), 02h (Factory Reset) and 07h (Factory Reset without IA). The
  * other Erase Codes are answered with "Unsupported Erase Code", Process Time 0 and without restart.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.

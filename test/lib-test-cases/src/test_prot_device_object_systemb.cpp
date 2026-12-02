@@ -3,8 +3,6 @@
  * all properties, PID_VERSION, PID_ROUTING_COUNT, PID_MAX_RETRY_COUNT and PID_PROGMODE
  * (KNX Spec 03_05_01 4.2.25, 4.3.2, 4.3.3, 4.3.5).
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.

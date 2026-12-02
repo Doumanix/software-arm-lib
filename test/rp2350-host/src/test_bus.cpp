@@ -9,8 +9,6 @@
  *  KNX TP1 character: start bit (0), 8 data bits LSB first, even parity, stop bit (1), then at
  *  least 2 bit times pause; a 0 bit is a 35 us pulse at the start of its 104 us bit time.
  *
- *  @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.

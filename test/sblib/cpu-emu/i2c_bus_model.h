@@ -25,8 +25,6 @@
  * message (test case, scenario) and exit code RealTimeLimitExitCode if stop() is not called within RealTimeLimitMs
  * real time.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * @par
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as

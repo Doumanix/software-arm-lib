@@ -6,8 +6,6 @@
  *  the value. Up to 14 octets the frame is a standard frame, above it is an extended frame with the frame type
  *  bit 0 in the control field, the address type and hop count in CTRLE and the APDU length in octet 6.
  *
- *  @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.

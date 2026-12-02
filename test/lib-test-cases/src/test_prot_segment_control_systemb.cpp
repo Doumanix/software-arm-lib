@@ -5,8 +5,6 @@
  * 3.9.3.3). The record sets the table reference and, for the application programs, PID_PEI_TYPE and
  * PID_PROGRAM_VERSION of the object.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.

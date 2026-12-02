@@ -8,8 +8,6 @@
  * it replaces, including the 200-loop oscillator wait and the 1-0-1 writes to the clock update registers;
  * each value was checked against UM10398.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * @par
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as

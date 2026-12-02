@@ -6,8 +6,6 @@
  *  frames, the responses are extended frames with an APDU length of 66 and 253. The write requests are extended
  *  frames, the last one has the largest APDU length of 254, so the telegram has 263 octets with the checksum.
  *
- *  @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.

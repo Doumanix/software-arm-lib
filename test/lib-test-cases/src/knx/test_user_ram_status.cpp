@@ -2,8 +2,6 @@
  *  test_user_ram_status.cpp - The system status of the user RAM at the absolute address 0060h
  *                             (KNX 3/5/1 4.26.3.2, 9/4/1 3.1.10.2.1.2 and 5.1.2.12.3, 6 4.4.1.1).
  *
- *  @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.

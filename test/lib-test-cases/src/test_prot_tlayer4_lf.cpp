@@ -2,8 +2,6 @@
  *  test_prot_tlayer4_lf.cpp - Transport layer and APCI access with L_Data_Extended frames
  *                             (KNX 3/2/2 2.2.5, 3/3/4, 3/3/7).
  *
- *  @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.

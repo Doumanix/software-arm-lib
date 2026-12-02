@@ -21,8 +21,6 @@
  *  is registered with the Pico SDK (gpio_add_raw_irq_handler) by the module using it and
  *  the interrupt is enabled with enableInterrupt(IO_IRQ_BANK0).
  *
- *  @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.

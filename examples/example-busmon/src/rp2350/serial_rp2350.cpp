@@ -6,8 +6,6 @@
  * TX on GPIO8, RX on GPIO9. Received bytes stay in the 32 byte FIFO of the UART, writing waits
  * for room in the transmit FIFO.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.

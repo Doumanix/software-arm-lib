@@ -1,8 +1,6 @@
 /*
  * Characterization tests of the master reset of a MASK0705
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * Holds the current behavior of A_Restart with master reset: invalid erase codes, confirmed restart, the erasing codes
  * (answered as unsupported, nothing is erased, no restart) and the magic word that restarts into the bootloader.
  * The tests document the current behavior, even where it looks wrong.
