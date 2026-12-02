@@ -9,6 +9,8 @@
 #
 # Linux, official Arm GNU Toolchain 14.2.rel1 (reference toolchain since order 345, before 13.2.rel1 as in MCUXpresso 24.9.25): host tests
 # (lib-test-cases x64, test/rp2350-host), RP2350 examples, out8-bcu1 RP2350 variants.
+# Order 564: host tests of lib-test-cases also with the preset x64_rp (MemMapper large indices, SBLIB_MEMMAPPER_LARGE_INDICES=ON as on the
+# RP2350); a lib ref without that preset fails the step.
 # Toolchain download: curl with retries, SHA-256 against ARM_GNU_SHA256 (from Arm's .sha256asc), only then unpacked; optional
 # second source: release asset from ARM_GNU_MIRROR_REPO/ARM_GNU_MIRROR_TAG (empty = off, same hash, gh with github.token).
 # The job is skipped in private repositories, which bring their own CI.
@@ -188,6 +190,33 @@ jobs:
           cmake --preset x64
           cmake --build --preset debug-x64
           ctest --preset test-debug-x64 --output-on-failure
+      - name: Host tests (lib-test-cases x64_rp, MemMapper large indices)
+        working-directory: apps/software-arm-lib/test/lib-test-cases
+        shell: bash
+        run: |
+          # x64_rp = x64 with SBLIB_MEMMAPPER_LARGE_INDICES=ON (16-bit MemMapper entries as on the RP2350). The preset is mandatory:
+          # a lib ref without it fails here instead of passing silently (order 564).
+          presets=$(cmake --list-presets 2>&1) || true
+          if ! grep -q '"x64_rp"' <<< "$presets"; then
+            echo "::error::Preset x64_rp is missing in test/lib-test-cases/CMakePresets.json of the lib ref ${LIB_REF}; the RP2350 variant (MemMapper large indices) is not tested"
+            echo "lib-test-cases x64_rp: FAILED (preset x64_rp missing in the lib ref)" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "$presets" | tail -5
+            exit 1
+          fi
+          cmake --preset x64_rp
+          cmake --build --preset debug-x64-rp
+          log="${RUNNER_TEMP:-/tmp}/ctest-x64-rp.log"
+          if ! ctest --preset test-debug-x64-rp --output-on-failure --no-tests=error 2>&1 | tee "$log"; then
+            detail=$(sed -n 's/.*tests passed, \([0-9]*\) tests failed out of \([0-9]*\).*/\1 of \2 CTest cases failed/p' "$log" | tail -1)
+            echo "lib-test-cases x64_rp (MemMapper large indices): FAILED, ${detail:-ctest error or no CTest case found}" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          total=$(sed -n 's/.*tests passed, 0 tests failed out of \([0-9]*\).*/\1/p' "$log" | tail -1)
+          if [ -z "$total" ] || [ "$total" -lt 1 ]; then
+            echo "lib-test-cases x64_rp (MemMapper large indices): FAILED, no CTest case counted" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "lib-test-cases x64_rp (MemMapper large indices): ${total} CTest cases, all passed" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Host tests (RP2350 port, test/rp2350-host)
         working-directory: apps/software-arm-lib/test/rp2350-host
         run: |
