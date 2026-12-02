@@ -191,7 +191,7 @@ jobs:
         run: |
           cmake --preset x64
           cmake --build --preset debug-x64
-          ctest --preset test-debug-x64 --output-on-failure
+          ctest --preset test-debug-x64 --output-on-failure --no-tests=error
       - name: Host tests (lib-test-cases x64, alignment trap)
         working-directory: apps/software-arm-lib/test/lib-test-cases
         shell: bash
