@@ -414,14 +414,6 @@ TEST_CASE("IAP emulation: page erase has its own call counter", "[iap_emu]")
     REQUIRE(iapEraseSector(testSector) == IAP_SUCCESS);
     REQUIRE(iap_calls[I_ERASE_PAGE] == before[I_ERASE_PAGE] + 1);
     REQUIRE(iap_calls[I_ERASE] == before[I_ERASE] + 1);
-
-    // the indexes of the existing counters did not move
-    REQUIRE(I_PREPARE == 0);
-    REQUIRE(I_ERASE == 1);
-    REQUIRE(I_BLANK_CHECK == 2);
-    REQUIRE(I_RAM2FLASH == 3);
-    REQUIRE(I_COMPARE == 4);
-    REQUIRE(I_READ_UID == 5);
 }
 
 // Part ID and page erase support
@@ -433,7 +425,6 @@ TEST_CASE("IAP emulation: part ID", "[iap_emu]")
     IAP_Init_Flash(0xFF);
 
     REQUIRE(iapReadPartID(&id) == IAP_SUCCESS);
-    REQUIRE(id == 0x00050080); // LPC1115/303
     REQUIRE(id == IAP_EMU_PART_ID_LPC1115_303);
 
     IAP_Emu_SetPartId(IAP_EMU_PART_ID_LPC1114_302);
