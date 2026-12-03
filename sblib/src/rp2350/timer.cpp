@@ -24,13 +24,15 @@
  *    re-arms it; the match value stays readable as on the LPC11xx.
  *    The TX edges are switched like by the PWM hardware of the LPC11xx: a PIO state machine with
  *    its own copy of the system time switches PIN_EIB_TX at the planned edge times, independent of
- *    the interrupts. The match processing takes the edge over in the alarm interrupt of the timer.
+ *    the interrupts (timer_pio_tx.cpp). The match processing takes the edge over in the alarm
+ *    interrupt of the timer.
  *    Sentinels as used by the bus: MAT0 >= 0xffff and MAT2 >= 0xfffe are disabled. They apply
  *    to the bus timer only, the other timers match every value as on the LPC11xx.
  *  - Capture CAP0 of timer16_1: a PIO state machine detects the falling edges of PIN_EIB_RX and
  *    DMA copies the system time (TIMERAWL) of each edge. The capture value is the timer value at
  *    that time, as latched by the LPC11xx capture hardware, independent of the interrupt latency.
- *    The DMA interrupt then sets the capture flag and calls the interrupt handler of the timer.
+ *    The DMA interrupt then sets the capture flag and calls the interrupt handler of the timer
+ *    (timer_pio_rx.cpp).
  *    As with the LPC11xx the capture value is latched with FALLING_EDGE also without INTERRUPT;
  *    the capture flag and the interrupt handler need INTERRUPT. Every edge is captured as on the
  *    LPC11xx, there is no spike filter (bus.cpp checks short pulses itself).
@@ -53,27 +55,19 @@
  * published by the Free Software Foundation.
  */
 #include "sblib/timer.h"
+#include "sblib/timer.h"
 #include "sblib/interrupt.h"
 #include "sblib/io_pin_names.h"
 #include "sblib/utils.h"
+#include "timer_emulation.h"
 
-#include <hardware/clocks.h>
-#include <hardware/dma.h>
 #include <hardware/gpio.h>
 #include <hardware/irq.h>
-#include <hardware/pio.h>
-#include <hardware/pio_instructions.h>
 #include <hardware/sync.h>
 #include <hardware/timer.h>
 
-// Time critical interrupt code runs from RAM (no flash cache misses); host simulation: normal code
-#if defined(__not_in_flash_func)
-#   define TIMER_RAM_FUNC(name) __not_in_flash_func(name)
-#else
-#   define TIMER_RAM_FUNC(name) name
-#endif
+using namespace timer_emulation;
 
-// Interrupt handlers of the timers, defined by the user of a timer, e.g. the KNX bus with
 // BUS_TIMER_INTERRUPT_HANDLER(TIMER16_1_IRQHandler, ...). Weak, not every timer has one.
 extern "C" void TIMER16_0_IRQHandler() __attribute__((weak));
 extern "C" void TIMER16_1_IRQHandler() __attribute__((weak));
@@ -85,138 +79,16 @@ Timer timer16_1(TIMER16_1);
 Timer timer32_0(TIMER32_0);
 Timer timer32_1(TIMER32_1);
 
+namespace timer_emulation
+{
+    TimerState timers[TimerCount];
+}
+
 namespace
 {
-    constexpr int TimerCount = 4;
-    constexpr int MatchChannels = 4;
-    constexpr int CaptureChannels = 2;
-    constexpr int PwmStartChannel = TIMER_MATCH_MAT0; // bus PWM: pulse start (TX HIGH)
-    constexpr int PwmEndChannel = TIMER_MATCH_MAT2;   // bus PWM: pulse end (TX LOW)
-    constexpr int MatchActions = INTERRUPT | RESET | STOP | CLEAR | SET | TOGGLE;
     constexpr uint32_t PulseEndBusyWaitUs = 4; // bus PWM: wait in the interrupt for a pulse end this close
 
-    // Match deadline: register value (compared with the timer value) or absolute time
-    enum class DeadlineState : uint8_t
-    {
-        Register,
-        Pending,
-        Fired
-    };
-
-    struct TimerState
-    {
-        bool initialized = false;
-        bool running = false;
-        bool irqEnabled = false;
-        int alarmNum = -1;
-        InterruptPriority priority = InterruptPriority::medium;
-
-        uint32_t prescaler = 0;
-        uint32_t startUs = 0;      // system time at timer value 0
-        uint32_t stoppedValue = 0; // timer value while stopped
-        uint32_t stoppedCycle = 0; // counter cycle (16 bit wraps) when stopped
-        bool holdActive = false;   // after a RESET: the microsecond before startUs reads holdValue
-        uint32_t holdValue = 0;    // match value of the RESET (the LPC11xx holds it for one tick)
-
-        uint32_t matchValue[MatchChannels] = {0xffff, 0xffff, 0xffff, 0xffff};
-        int matchModeValue[MatchChannels] = {};
-        uint32_t deadlineUs[MatchChannels] = {};
-        DeadlineState deadlineState[MatchChannels] = {};
-        bool matchFired[MatchChannels] = {}; // register match fired in counter cycle firedCycle
-        uint32_t firedCycle[MatchChannels] = {};
-        bool pwmEnabled[MatchChannels] = {};
-        bool matchLevel[MatchChannels] = {};
-        bool pulseEndPending = false; // bus PWM: pulse ends at the counter reset after the MAT2 event
-        uint32_t pulseEndUs = 0;
-        uint32_t pulseStartUs = 0; // bus PWM: actual start of the pulse (TX HIGH)
-        uint32_t pulseWidthUs = 0; // bus PWM: nominal width MAT2 + 1 - MAT0
-
-        uint32_t captureValue[CaptureChannels] = {};
-        int captureModeValue[CaptureChannels] = {};
-        // Last restart of the counter (RESET, value(), restart()): capture of an edge before it
-        uint32_t cycleChangeUs = 0; // system time from which startUs is valid
-        uint32_t prevStartUs = 0;   // startUs before
-        uint32_t pwmArmedUs = 0;    // system time of the last match(MAT0, value)
-
-        volatile uint32_t flags = 0;
-    };
-
-    TimerState timers[TimerCount];
-
-    // KNX bus by PIO: PIO0, because digital_pin.cpp gives PIN_EIB_TX the function of PIO0
-    PIO const BusPio = pio0;
-    constexpr uint RxDmaIrq = DMA_IRQ_0;
-
-    /**
-     * RX by PIO and DMA: the state machine pushes one word per falling edge of PIN_EIB_RX. DMA channel
-     * drainChannel takes it from the RX FIFO and triggers stampChannel, which copies TIMERAWL to edgeUs and
-     * triggers drainChannel again. The end of stampChannel raises RxDmaIrq.
-     */
-    struct PioRx
-    {
-        int sm = -1;
-        int programOffset = -1;
-        int drainChannel = -1;
-        int stampChannel = -1;
-        uint32_t drainSink = 0;       // the words of the RX FIFO (not used)
-        volatile uint32_t edgeUs = 0; // system time of the last falling edge, written by DMA
-        bool hasEdge = false;         // lastEdgeUs is valid
-        uint32_t lastEdgeUs = 0;      // the last edge time processed
-    };
-
-    PioRx pioRx;
-
-    // RX program: one word into the RX FIFO per falling edge of the input pin
-    constexpr uint RxProgramLength = 3;
-    uint16_t rxProgramInstructions[RxProgramLength];
-    pio_program_t rxProgram = {};
-
-    /**
-     * TX by a state machine with its own copy of the system time: X = -TIMERAWL, decremented once per
-     * microsecond (TxCyclesPerUs cycles at clk_sys / divider). ISR holds the time of the next edge, OSR the one
-     * after it (encoded -t, 0 = none): a pulse start with its end. When X reaches ISR, the state machine toggles
-     * PIN_EIB_TX, pushes -t as confirmation and continues with OSR. The emulation gives it pairs of edge times.
-     */
-    struct PioTxEdge
-    {
-        uint32_t edgeUs = 0;   // time of the edge
-        uint32_t wantedUs = 0; // time the emulation wanted (edgeUs is later for a late target)
-        bool rising = false;
-    };
-
-    struct PioTx
-    {
-        int sm = -1;
-        int programOffset = -1;
-        PioTxEdge planned[2]; // edges given to the state machine, in time order
-        uint8_t plannedCount = 0;
-        bool high = false; // TX level of the state machine after the last edge taken over
-    };
-
-    PioTx pioTx;
-
-    constexpr uint32_t TxCyclesPerUs = 10;
-    constexpr uint32_t TxSmHz = 1000000 * TxCyclesPerUs;
-    // An edge time must be this far ahead: the state machine reads its TX FIFO once per microsecond
-    constexpr int32_t PioTargetLeadUs = 3;
-    // The state machine switches an edge about 0.5 us into its microsecond: wait this long for the confirmation
-    constexpr int32_t PioConfirmWaitUs = 3;
-    constexpr int PioSyncAttempts = 5;
-    // A pulse end planned with its start: at most this long after it (longer: planned after the start)
-    constexpr uint32_t PioMaxPlannedPulseUs = 200;
-
-    constexpr uint TxProgramLength = 17;
-    constexpr uint TxProgramStart = 4; // loop, the wrap target
-    constexpr uint TxProgramWrap = 12; // tick, the end of the loop
-    uint16_t txProgramInstructions[TxProgramLength];
-    pio_program_t txProgram = {};
-
     int8_t timerOfAlarm[NUM_GENERIC_TIMERS * NUM_ALARMS] = {-1, -1, -1, -1, -1, -1, -1, -1};
-
-    inline uint32_t nowUs()
-    {
-        return timer_hw->timerawl;
-    }
 
     // Hardware alarms by register (TIMER0): no SDK functions in flash and no spin lock in the interrupt path
 
@@ -258,45 +130,6 @@ namespace
         timer_hw->intr = mask;
     }
 
-    inline uint32_t timerMask(const uint8_t timerNum)
-    {
-        uint32_t mask = 0xffffu;
-        if (timerNum >= TIMER32_0)
-        {
-            mask = 0xffffffffu;
-        }
-        return mask;
-    }
-
-    /**
-     * Position of the counter: the timer value, or -1 in the microsecond after a RESET event
-     * (the timer still reads the match value, the next tick is 0).
-     */
-    inline int64_t counterPos(const uint8_t timerNum, const uint32_t now)
-    {
-        const TimerState& st = timers[timerNum];
-        if (!st.running)
-        {
-            return st.stoppedValue;
-        }
-        const uint32_t elapsed = now - st.startUs;
-        if (st.holdActive && elapsed == 0xffffffffu)
-        {
-            return -1;
-        }
-        return elapsed & timerMask(timerNum);
-    }
-
-    inline uint32_t currentValue(const uint8_t timerNum, const uint32_t now)
-    {
-        const int64_t pos = counterPos(timerNum, now);
-        if (pos >= 0)
-        {
-            return static_cast<uint32_t>(pos);
-        }
-        return timers[timerNum].holdValue;
-    }
-
     // Counter cycle of a running 16 bit timer (number of wraps since startUs)
     inline uint32_t counterCycle(const TimerState& st, const uint32_t now)
     {
@@ -307,11 +140,6 @@ namespace
     inline uint32_t valueAt(const uint8_t timerNum, const uint32_t atUs)
     {
         return (atUs - timers[timerNum].startUs) & timerMask(timerNum);
-    }
-
-    inline bool hasBusPins(const uint8_t timerNum)
-    {
-        return timerNum == TIMER16_1;
     }
 
     // The counter starts a new cycle (RESET, value(), restart()): all match channels match again.
@@ -335,6 +163,10 @@ namespace
         st.cycleChangeUs = changeUs;
     }
 
+} // namespace
+
+namespace timer_emulation
+{
     void TIMER_RAM_FUNC(callIrqHandler)(const uint8_t timerNum)
     {
         void (*handler)() = nullptr;
@@ -378,6 +210,10 @@ namespace
         return !(st.matchFired[ch] && timerNum >= TIMER32_0);
     }
 
+} // namespace timer_emulation
+
+namespace
+{
     // Register match armed: not fired in the current counter cycle
     bool TIMER_RAM_FUNC(matchArmed)(const uint8_t timerNum, const int ch, const uint32_t now)
     {
@@ -429,6 +265,10 @@ namespace
         st.matchLevel[PwmStartChannel] = false;
     }
 
+} // namespace
+
+namespace timer_emulation
+{
     // Time of the next match event of a channel: due (passed) or in the future
     uint32_t TIMER_RAM_FUNC(matchEventUs)(const uint8_t timerNum, const int ch, const int64_t pos, const uint32_t now)
     {
@@ -512,383 +352,10 @@ namespace
         return false;
     }
 
+} // namespace timer_emulation
 
-    /**
-     * TX program. Every path through the loop takes TxCyclesPerUs = 10 cycles, so X counts microseconds:
-     *    0 command: pull noblock          ; first edge time (the TX FIFO holds two words)
-     *    1        mov isr, osr
-     *    2        pull noblock            ; second edge time stays in OSR
-     *    3        jmp x--, loop      [1]  ; one microsecond (x = 0 continues at loop as well)
-     *    4 loop:  mov y, isr              ; Y = time of the next edge (-t)
-     *    5        jmp !y, idle            ; no edge planned
-     *    6        jmp x!=y, wait          ; not yet
-     *    7        mov pins, ~pins         ; edge: TX toggles in the 4th cycle of the microsecond
-     *    8        mov isr, x
-     *    9        push noblock            ; confirmation -t
-     *   10        mov isr, osr            ; the edge after it (pulse end), if any
-     *   11        mov osr, null
-     *   12 tick:  jmp x--, loop      [1]  ; one microsecond (end of the wrap)
-     *   13 idle:  nop                     ; the same cycles as wait
-     *   14 wait:  mov y, status           ; Y = 0 if two words (a pair of edge times) wait in the TX FIFO
-     *   15        jmp !y, command
-     *   16        jmp tick           [2]
-     * A pair replaces the planned edges, (0, 0) cancels them. Jump addresses are relative to the start,
-     * pio_add_program() relocates them.
-     */
-    void buildTxProgram()
-    {
-        constexpr uint Command = 0;
-        constexpr uint Loop = TxProgramStart;
-        constexpr uint Tick = TxProgramWrap;
-        constexpr uint Idle = 13;
-        constexpr uint Wait = 14;
-        const uint program[TxProgramLength] = {
-                pio_encode_pull(false, false),
-                pio_encode_mov(pio_isr, pio_osr),
-                pio_encode_pull(false, false),
-                pio_encode_jmp_x_dec(Loop) | pio_encode_delay(1),
-                pio_encode_mov(pio_y, pio_isr),
-                pio_encode_jmp_not_y(Idle),
-                pio_encode_jmp_x_ne_y(Wait),
-                pio_encode_mov_not(pio_pins, pio_pins),
-                pio_encode_mov(pio_isr, pio_x),
-                pio_encode_push(false, false),
-                pio_encode_mov(pio_isr, pio_osr),
-                pio_encode_mov(pio_osr, pio_null),
-                pio_encode_jmp_x_dec(Loop) | pio_encode_delay(1),
-                pio_encode_nop(),
-                pio_encode_mov(pio_y, pio_status),
-                pio_encode_jmp_not_y(Command),
-                pio_encode_jmp(Tick) | pio_encode_delay(2),
-        };
-        for (uint i = 0; i < TxProgramLength; ++i)
-        {
-            txProgramInstructions[i] = static_cast<uint16_t>(program[i]);
-        }
-        txProgram.instructions = txProgramInstructions;
-        txProgram.length = TxProgramLength;
-        txProgram.origin = -1;
-    }
-
-    // Wait until TIMERAWL changed count times (at least count - 1 microseconds)
-    void TIMER_RAM_FUNC(waitTicks)(const uint32_t count)
-    {
-        uint32_t last = nowUs();
-        uint32_t seen = 0;
-        while (seen < count)
-        {
-            const uint32_t t = nowUs();
-            if (t != last)
-            {
-                last = t;
-                ++seen;
-            }
-        }
-    }
-
-    // Execute an instruction on the stopped TX state machine
-    void TIMER_RAM_FUNC(pioTxExec)(const uint instr)
-    {
-        pio_sm_exec(BusPio, static_cast<uint>(pioTx.sm), instr);
-        waitTicks(2);
-    }
-
-    /**
-     * Start the TX state machine with X = -TIMERAWL: X is preloaded with -startUs, the state machine starts
-     * right after TIMERAWL reached startUs (and its clock divider restarts with it), so its microseconds follow
-     * the ticks of TIMERAWL with a fixed delay of the start (clk_sys and the timer tick come from the same crystal).
-     * TX is LOW, no edge planned. Called with disabled interrupts.
-     * @return true if the start was within the microsecond startUs
-     */
-    bool TIMER_RAM_FUNC(pioTxStartSynchronised)()
-    {
-        const uint sm = static_cast<uint>(pioTx.sm);
-        pio_sm_set_enabled(BusPio, sm, false);
-        pio_sm_clear_fifos(BusPio, sm);
-        pio_sm_restart(BusPio, sm);
-        pioTxExec(pio_encode_set(pio_pins, 0));
-        pioTxExec(pio_encode_mov(pio_isr, pio_null));
-        pioTxExec(pio_encode_jmp(static_cast<uint>(pioTx.programOffset) + TxProgramStart));
-        const uint32_t startUs = nowUs() + 6;
-        pio_sm_put(BusPio, sm, 0u - startUs);
-        pioTxExec(pio_encode_pull(false, true));
-        pioTxExec(pio_encode_mov(pio_x, pio_osr));
-        pioTxExec(pio_encode_mov(pio_osr, pio_null));
-        while (static_cast<int32_t>(startUs - nowUs()) > 0)
-        {
-            // wait for the tick of startUs
-        }
-        pio_enable_sm_mask_in_sync(BusPio, 1u << sm);
-        const bool inTime = (nowUs() == startUs);
-        pioTx.plannedCount = 0;
-        pioTx.high = false;
-        return inTime;
-    }
-
-    // Start the TX state machine synchronised to TIMERAWL, several attempts. Called with disabled interrupts.
-    void TIMER_RAM_FUNC(pioTxSynchronise)()
-    {
-        for (int attempt = 0; attempt < PioSyncAttempts; ++attempt)
-        {
-            if (pioTxStartSynchronised())
-            {
-                return;
-            }
-        }
-        fatalError(); // TIMERAWL and the state machine cannot be synchronised
-    }
-
-    // Give the TX state machine a pair of edge times (encoded -t, 0 = none)
-    void TIMER_RAM_FUNC(pioTxSend)(const uint32_t first, const uint32_t second)
-    {
-        const uint sm = static_cast<uint>(pioTx.sm);
-        while (pio_sm_get_tx_fifo_level(BusPio, sm) > 2)
-        {
-            // the state machine takes one pair per microsecond
-        }
-        pio_sm_put(BusPio, sm, first);
-        pio_sm_put(BusPio, sm, second);
-    }
-
-    // Delay of the alarm that takes over a planned edge: one microsecond after it
-    uint32_t TIMER_RAM_FUNC(takeOverDelay)(const uint32_t edgeUs, const uint32_t now)
-    {
-        const int32_t delay = static_cast<int32_t>(edgeUs - now) + 1;
-        uint32_t result = 1;
-        if (delay > 1)
-        {
-            result = static_cast<uint32_t>(delay);
-        }
-        return result;
-    }
-
-    // A pulse end is planned in the TX state machine
-    bool TIMER_RAM_FUNC(pioTxEndPlanned)()
-    {
-        for (uint8_t i = 0; i < pioTx.plannedCount; ++i)
-        {
-            if (!pioTx.planned[i].rising)
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * End of a pulse that starts at riseUs, as alarmCallback() and nextPwmEdge() will take it: one microsecond
-     * after the MAT2 event with RESET (pioBusPulseEnd()).
-     * @return false if MAT2 does not end the pulse (not set yet) or the pulse would last longer than
-     *         PioMaxPlannedPulseUs; the end is then planned after the start
-     */
-    bool TIMER_RAM_FUNC(pioPulseEnd)(const uint8_t timerNum, const uint32_t now, const uint32_t riseUs, uint32_t& endUs)
-    {
-        const TimerState& st = timers[timerNum];
-        if (!st.running || !(st.matchModeValue[PwmEndChannel] & MatchActions) || !matchActive(timerNum, PwmEndChannel))
-        {
-            return false;
-        }
-        uint32_t endOffset = 1u;
-        if (!(st.matchModeValue[PwmEndChannel] & RESET))
-        {
-            endOffset = 0u;
-        }
-        const uint32_t nominalUs = matchEventUs(timerNum, PwmEndChannel, counterPos(timerNum, now), now) + endOffset;
-        const uint32_t end = pioBusPulseEnd(riseUs, nominalUs);
-        if (end - riseUs > PioMaxPlannedPulseUs)
-        {
-            return false;
-        }
-        endUs = end;
-        return true;
-    }
-
-    /**
-     * TX by PIO: give the state machine the next edges of the bus PWM, a pulse start together with its end.
-     * Called with disabled interrupts (scheduleNextAlarm()).
-     * - The first planned edge is fixed less than PioTargetLeadUs before it, and the one after it with it.
-     * - Planned edges are replaced by a new pair; a planned pulse start can be cancelled, a running pulse ends.
-     * - TX HIGH without a pulse of the emulation (not expected) ends as soon as possible.
-     * @return microseconds until the match processing takes over the first planned edge, 0 if none is planned
-     */
-    uint32_t TIMER_RAM_FUNC(pioPlanTxEdge)(const uint8_t timerNum, const uint32_t now)
-    {
-        const TimerState& st = timers[timerNum];
-        if (pioTx.plannedCount > 0 && static_cast<int32_t>(pioTx.planned[0].edgeUs - now) < PioTargetLeadUs)
-        {
-            return takeOverDelay(pioTx.planned[0].edgeUs, now);
-        }
-
-        bool wanted = false;
-        uint32_t wantedUs = 0;
-        bool rising = false;
-        uint32_t alarmUs = 0;
-        if (pioTx.high && !st.matchLevel[PwmStartChannel])
-        {
-            wanted = true;
-            wantedUs = now;
-        }
-        else if (nextPwmEdge(timerNum, now, wantedUs, alarmUs, rising) && rising != pioTx.high)
-        {
-            wanted = true; // (an edge to the level TX has already, after a resync, is not needed)
-        }
-
-        if (!wanted)
-        {
-            if (pioTx.plannedCount > 0 && pioTx.planned[0].rising)
-            {
-                pioTxSend(0, 0);
-                pioTx.plannedCount = 0;
-            }
-            if (pioTx.plannedCount == 0)
-            {
-                return 0;
-            }
-            return takeOverDelay(pioTx.planned[0].edgeUs, now);
-        }
-
-        uint32_t firstUs = wantedUs;
-        const uint32_t sendUs = nowUs();
-        // The planned edge became fixed meanwhile (the time advanced while computing): keep it
-        if (pioTx.plannedCount > 0 && static_cast<int32_t>(pioTx.planned[0].edgeUs - sendUs) < PioTargetLeadUs)
-        {
-            return takeOverDelay(pioTx.planned[0].edgeUs, now);
-        }
-        if (static_cast<int32_t>(firstUs - sendUs) < PioTargetLeadUs)
-        {
-            firstUs = sendUs + PioTargetLeadUs;
-        }
-        if (firstUs == 0)
-        {
-            firstUs = 1; // the encoded time 0 means "no edge"
-        }
-        uint32_t secondUs = 0;
-        const bool withEnd = rising && pioPulseEnd(timerNum, now, firstUs, secondUs);
-        if (withEnd && secondUs == 0)
-        {
-            secondUs = 1;
-        }
-
-        const PioTxEdge& planned = pioTx.planned[0];
-        const bool sameFirst = pioTx.plannedCount > 0 && planned.rising == rising && planned.wantedUs == wantedUs;
-        bool sameSecond = (pioTx.plannedCount == 1 && !withEnd);
-        if (pioTx.plannedCount == 2 && withEnd)
-        {
-            sameSecond = (pioTx.planned[1].edgeUs == secondUs);
-        }
-        if (sameFirst && sameSecond)
-        {
-            return takeOverDelay(planned.edgeUs, now);
-        }
-
-        uint32_t encodedSecond = 0;
-        if (withEnd)
-        {
-            encodedSecond = 0u - secondUs;
-        }
-        pioTxSend(0u - firstUs, encodedSecond);
-        pioTx.planned[0].edgeUs = firstUs;
-        pioTx.planned[0].wantedUs = wantedUs;
-        pioTx.planned[0].rising = rising;
-        pioTx.plannedCount = 1;
-        if (withEnd)
-        {
-            pioTx.planned[1].edgeUs = secondUs;
-            pioTx.planned[1].wantedUs = secondUs;
-            pioTx.planned[1].rising = false;
-            pioTx.plannedCount = 2;
-        }
-        return takeOverDelay(firstUs, now);
-    }
-
-    /**
-     * TX by PIO: take over the first planned edge once its time has come (the state machine switched it then)
-     * and check the confirmation of the state machine. A missing or wrong confirmation (synchronisation lost,
-     * not expected): TX LOW and the state machine is synchronised again. Called in the alarm interrupt.
-     * @return true if an edge was taken over (rising, edgeUs)
-     */
-    bool TIMER_RAM_FUNC(pioTxTakeOver)(bool& rising, uint32_t& edgeUs)
-    {
-        const uint32_t entryUs = nowUs();
-        if (pioTx.plannedCount == 0 || static_cast<int32_t>(entryUs - pioTx.planned[0].edgeUs) < 0)
-        {
-            return false;
-        }
-        const uint sm = static_cast<uint>(pioTx.sm);
-        rising = pioTx.planned[0].rising;
-        edgeUs = pioTx.planned[0].edgeUs;
-        pioTx.planned[0] = pioTx.planned[1];
-        --pioTx.plannedCount;
-
-        while (pio_sm_is_rx_fifo_empty(BusPio, sm) && static_cast<int32_t>(nowUs() - edgeUs) < PioConfirmWaitUs)
-        {
-            // wait for the confirmation of the edge
-        }
-        bool confirmed = false;
-        if (!pio_sm_is_rx_fifo_empty(BusPio, sm))
-        {
-            confirmed = (pio_sm_get(BusPio, sm) == 0u - edgeUs);
-        }
-        if (confirmed)
-        {
-            pioTx.high = rising;
-        }
-        else
-        {
-            const uint32_t irqState = save_and_disable_interrupts();
-            pioTxSynchronise(); // TX LOW, nothing planned
-            restore_interrupts(irqState);
-        }
-        return true;
-    }
-
-    // Start the TX state machine (Timer::begin() of the bus timer)
-    void pioTxBegin()
-    {
-        const uint32_t sysHz = clock_get_hz(clk_sys);
-        if (sysHz % TxSmHz != 0 || sysHz / TxSmHz > 0xffffu)
-        {
-            fatalError(); // the state machine needs an integer divider to 10 MHz
-        }
-        pioTx = PioTx{};
-        buildTxProgram();
-        pioTx.sm = pio_claim_unused_sm(BusPio, true);
-        pioTx.programOffset = pio_add_program(BusPio, &txProgram);
-        const uint sm = static_cast<uint>(pioTx.sm);
-        const uint offset = static_cast<uint>(pioTx.programOffset);
-
-        pio_sm_config smConfig = pio_get_default_sm_config();
-        sm_config_set_wrap(&smConfig, offset + TxProgramStart, offset + TxProgramWrap);
-        sm_config_set_out_pins(&smConfig, PIN_EIB_TX, 1);
-        sm_config_set_set_pins(&smConfig, PIN_EIB_TX, 1);
-        sm_config_set_in_pins(&smConfig, PIN_EIB_TX);
-        sm_config_set_mov_status(&smConfig, STATUS_TX_LESSTHAN, 2);
-        sm_config_set_clkdiv_int_frac(&smConfig, static_cast<uint16_t>(sysHz / TxSmHz), 0);
-        pio_sm_init(BusPio, sm, offset + TxProgramStart, &smConfig);
-        pio_sm_set_consecutive_pindirs(BusPio, sm, PIN_EIB_TX, 1, true);
-        pio_gpio_init(BusPio, PIN_EIB_TX);
-
-        const uint32_t irqState = save_and_disable_interrupts();
-        pioTxSynchronise();
-        restore_interrupts(irqState);
-    }
-
-    // Stop the TX state machine, TX LOW by SIO (Timer::end() of the bus timer)
-    void pioTxEnd()
-    {
-        if (pioTx.sm < 0)
-        {
-            return;
-        }
-        const uint sm = static_cast<uint>(pioTx.sm);
-        pio_sm_set_enabled(BusPio, sm, false);
-        pioTxExec(pio_encode_set(pio_pins, 0));
-        gpio_set_function(PIN_EIB_TX, GPIO_FUNC_SIO);
-        pio_remove_program(BusPio, &txProgram, static_cast<uint>(pioTx.programOffset));
-        pio_sm_unclaim(BusPio, sm);
-        pioTx = PioTx{};
-    }
-
+namespace
+{
     // Program the hardware alarm of the timer to the next due match (and the TX edges of the bus timer).
     void TIMER_RAM_FUNC(scheduleNextAlarm)(const uint8_t timerNum)
     {
@@ -905,7 +372,7 @@ namespace
         uint32_t bestDelta = 0;
         bool found = false;
 
-        if (hasBusPins(timerNum) && pioTx.sm >= 0)
+        if (hasBusPins(timerNum) && pioTxRunning())
         {
             // The match processing takes over the edge of the state machine one microsecond after it
             const uint32_t takeOverUs = pioPlanTxEdge(timerNum, now);
@@ -1027,7 +494,7 @@ namespace
             // consumed with it. A MAT0 after the planned pulse end is the next pulse.
             if (!pwmDue && txRiseDone && st.pwmEnabled[PwmStartChannel] && matchActive(timerNum, PwmStartChannel) &&
                 static_cast<int32_t>(st.pwmArmedUs - txRiseUs) >= 0 && pioTxEndPlanned() &&
-                static_cast<int32_t>(matchEventUs(timerNum, PwmStartChannel, pos, now) - pioTx.planned[0].edgeUs) < 0)
+                static_cast<int32_t>(matchEventUs(timerNum, PwmStartChannel, pos, now) - pioTxFirstPlannedUs()) < 0)
             {
                 pwmDue = true;
             }
@@ -1236,147 +703,6 @@ namespace
         hardware_alarm_unclaim(static_cast<uint>(alarmNum));
     }
 
-
-    /**
-     * Timer value at the time of a past edge, as the LPC11xx capture register latched it: also if the counter
-     * started a new cycle (RESET, value(), restart()) between the edge and now.
-     */
-    uint32_t TIMER_RAM_FUNC(captureValueAt)(const uint8_t timerNum, const uint32_t edgeUs)
-    {
-        const TimerState& st = timers[timerNum];
-        const uint32_t beforeChangeUs = st.cycleChangeUs - edgeUs;
-        // Edge up to one 16 bit cycle before the last restart of the counter: value of the cycle before
-        if (st.running && beforeChangeUs - 1 < 0x10000u)
-        {
-            return (edgeUs - st.prevStartUs) & timerMask(timerNum);
-        }
-        return currentValue(timerNum, edgeUs);
-    }
-
-    // Capture event of a timer: falling edge on the capture pin at the system time edgeUs
-    void TIMER_RAM_FUNC(captureEventAt)(const uint8_t timerNum, const int ch, const uint32_t edgeUs)
-    {
-        TimerState& st = timers[timerNum];
-        if (!(st.captureModeValue[ch] & FALLING_EDGE))
-        {
-            return;
-        }
-
-        st.captureValue[ch] = captureValueAt(timerNum, edgeUs);
-        if (st.captureModeValue[ch] & INTERRUPT)
-        {
-            st.flags |= Timer::flagMask(static_cast<TimerCapture>(ch));
-            if (st.irqEnabled)
-            {
-                callIrqHandler(timerNum);
-            }
-        }
-    }
-
-    // DMA interrupt of the RX edges (capture CAP0 of timer16_1): the time stamp of the last falling edge
-    void TIMER_RAM_FUNC(pioRxIrq)()
-    {
-        dma_channel_acknowledge_irq0(static_cast<uint>(pioRx.stampChannel));
-        const uint32_t edgeUs = pioRx.edgeUs;
-        // Several edges before this interrupt: only the last one counts, as with the capture register
-        if (pioRx.hasEdge && edgeUs == pioRx.lastEdgeUs)
-        {
-            return;
-        }
-        pioRx.hasEdge = true;
-        pioRx.lastEdgeUs = edgeUs;
-        captureEventAt(TIMER16_1, CAP0, edgeUs);
-    }
-
-    void buildRxProgram()
-    {
-        rxProgramInstructions[0] = static_cast<uint16_t>(pio_encode_wait_pin(true, 0));  // wait for HIGH
-        rxProgramInstructions[1] = static_cast<uint16_t>(pio_encode_wait_pin(false, 0)); // falling edge
-        rxProgramInstructions[2] = static_cast<uint16_t>(pio_encode_push(false, false)); // one word, no stall
-        rxProgram.instructions = rxProgramInstructions;
-        rxProgram.length = RxProgramLength;
-        rxProgram.origin = -1;
-    }
-
-    // Start the RX edge detection: state machine, DMA channels and DMA interrupt
-    void pioRxBegin()
-    {
-        pioRx = PioRx{};
-        buildRxProgram();
-        pioRx.sm = pio_claim_unused_sm(BusPio, true);
-        pioRx.programOffset = pio_add_program(BusPio, &rxProgram);
-        const uint sm = static_cast<uint>(pioRx.sm);
-        const uint offset = static_cast<uint>(pioRx.programOffset);
-
-        pio_sm_config smConfig = pio_get_default_sm_config();
-        sm_config_set_wrap(&smConfig, offset, offset + RxProgramLength - 1);
-        sm_config_set_in_pins(&smConfig, PIN_EIB_RX);
-        sm_config_set_clkdiv_int_frac(&smConfig, 1, 0);
-        pio_sm_init(BusPio, sm, offset, &smConfig);
-
-        pioRx.drainChannel = dma_claim_unused_channel(true);
-        pioRx.stampChannel = dma_claim_unused_channel(true);
-        const uint drain = static_cast<uint>(pioRx.drainChannel);
-        const uint stamp = static_cast<uint>(pioRx.stampChannel);
-
-        dma_channel_config drainConfig = dma_channel_get_default_config(drain);
-        channel_config_set_transfer_data_size(&drainConfig, DMA_SIZE_32);
-        channel_config_set_read_increment(&drainConfig, false);
-        channel_config_set_write_increment(&drainConfig, false);
-        channel_config_set_dreq(&drainConfig, pio_get_dreq(BusPio, sm, false));
-        channel_config_set_chain_to(&drainConfig, stamp);
-        channel_config_set_high_priority(&drainConfig, true);
-        dma_channel_configure(drain, &drainConfig, &pioRx.drainSink, &BusPio->rxf[sm], 1, false);
-
-        dma_channel_config stampConfig = dma_channel_get_default_config(stamp);
-        channel_config_set_transfer_data_size(&stampConfig, DMA_SIZE_32);
-        channel_config_set_read_increment(&stampConfig, false);
-        channel_config_set_write_increment(&stampConfig, false);
-        channel_config_set_dreq(&stampConfig, DREQ_FORCE);
-        channel_config_set_chain_to(&stampConfig, drain);
-        channel_config_set_high_priority(&stampConfig, true);
-        dma_channel_configure(stamp, &stampConfig, &pioRx.edgeUs, &timer_hw->timerawl, 1, false);
-
-        dma_channel_acknowledge_irq0(stamp);
-        dma_channel_set_irq0_enabled(stamp, true);
-        irq_set_exclusive_handler(RxDmaIrq, pioRxIrq);
-        irq_set_enabled(RxDmaIrq, true);
-
-        dma_channel_start(drain); // waits for the first word of the state machine
-        pio_sm_set_enabled(BusPio, sm, true);
-    }
-
-    // Stop the RX edge detection and release its resources
-    void pioRxEnd()
-    {
-        if (pioRx.sm < 0)
-        {
-            return;
-        }
-        const uint sm = static_cast<uint>(pioRx.sm);
-        const uint drain = static_cast<uint>(pioRx.drainChannel);
-        const uint stamp = static_cast<uint>(pioRx.stampChannel);
-
-        pio_sm_set_enabled(BusPio, sm, false);
-        irq_set_enabled(RxDmaIrq, false);
-        irq_remove_handler(RxDmaIrq, pioRxIrq);
-        // No chaining anymore before the abort (an aborted channel must not trigger the other one)
-        dma_channel_config drainConfig = dma_get_channel_config(drain);
-        channel_config_set_chain_to(&drainConfig, drain);
-        dma_channel_set_config(drain, &drainConfig, false);
-        dma_channel_config stampConfig = dma_get_channel_config(stamp);
-        channel_config_set_chain_to(&stampConfig, stamp);
-        dma_channel_set_config(stamp, &stampConfig, false);
-        dma_channel_cleanup(drain);
-        dma_channel_cleanup(stamp);
-        dma_channel_unclaim(drain);
-        dma_channel_unclaim(stamp);
-
-        pio_remove_program(BusPio, &rxProgram, static_cast<uint>(pioRx.programOffset));
-        pio_sm_unclaim(BusPio, sm);
-        pioRx = PioRx{};
-    }
-
     void updateRxEdgeInterrupt(const uint8_t timerNum)
     {
         if (!hasBusPins(timerNum))
@@ -1388,9 +714,7 @@ namespace
         const bool enable = st.initialized && (st.captureModeValue[CAP0] & FALLING_EDGE);
         if (enable)
         {
-            // discard edges detected before: a pending DMA interrupt of an old edge finds no new edge time
-            pioRx.hasEdge = true;
-            pioRx.lastEdgeUs = pioRx.edgeUs;
+            pioRxDiscardEdges(); // a pending DMA interrupt of an old edge finds no new edge time
         }
     }
 

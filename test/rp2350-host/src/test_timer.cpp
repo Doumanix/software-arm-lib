@@ -1,8 +1,8 @@
 /*
  *  test_timer.cpp - Host unit tests of the RP2350 emulation of the LPC11xx timers
- *                   (sblib/src/rp2350/timer.cpp).
+ *                   (sblib/src/rp2350/timer.cpp, timer_pio_tx.cpp, timer_pio_rx.cpp).
  *
- *  The emulation source is included directly (white box), so every test starts with a fresh
+ *  The emulation sources are included directly (white box), so every test starts with a fresh
  *  internal state. The Pico SDK is simulated by sim/pico_sim.cpp (time, alarms, GPIO IRQs).
  *
  *  Expected behaviour is the one of the LPC11xx timers as used by src/eib/bus.cpp
@@ -17,7 +17,9 @@
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.
  */
-#include <rp2350/timer.cpp> // the unit under test, incl. its anonymous namespace
+#include <rp2350/timer.cpp> // the unit under test, incl. its anonymous namespaces
+#include <rp2350/timer_pio_rx.cpp>
+#include <rp2350/timer_pio_tx.cpp>
 
 #include <algorithm>
 #include <functional>

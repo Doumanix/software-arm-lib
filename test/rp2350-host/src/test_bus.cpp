@@ -14,6 +14,8 @@
  *  published by the Free Software Foundation.
  */
 #include <rp2350/timer.cpp> // white box: fresh emulation state for every test
+#include <rp2350/timer_pio_rx.cpp>
+#include <rp2350/timer_pio_tx.cpp>
 
 #include "bus_test_support.h"
 
