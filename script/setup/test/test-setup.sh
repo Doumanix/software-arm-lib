@@ -270,9 +270,50 @@ EOF
 make_mcuxpresso_fixture() {
     local dir=$1 file="$1/mcuxpressoide-25.6.136.x86_64.deb.bin"
     mkdir -p -- "$dir"
+    # The IDE stub notes each call and SWT_GTK3, UBUNTU_MENUPROXY in calls.log next to it. -import <dir> registers the
+    # project of <dir>/.project in the workspace (-data) and rewrites the files like the IDE: projectStorage in the
+    # .cproject of CMSIS, useByScannerDiscovery in the one of sblib (SB_TEST_IDE_IMPORT_FAIL: exits with 1 after it).
+    # -cleanBuild <project>/<config> writes <config>/<project>.axf into the project (SB_TEST_IDE_ERRORS: 2 errors;
+    # SB_TEST_IDE_CHANGES: changes the .project of the project).
     cat > "$dir/mcuxpressoide" <<'EOF'
 #!/bin/sh
-echo "$*" >> "$(dirname "$0")/calls.log"
+log="$(dirname "$0")/calls.log"
+echo "$*" >> "$log"
+echo "env SWT_GTK3=${SWT_GTK3-unset} UBUNTU_MENUPROXY=${UBUNTU_MENUPROXY-unset}" >> "$log"
+ws=""
+status=0
+while [ $# -gt 0 ]; do
+    case $1 in
+        -data) ws=$2; shift ;;
+        -import)
+            name=$(sed -n 's/.*<name>\([^<]*\)<\/name>.*/\1/p' "$2/.project" | head -n 1)
+            mkdir -p "$ws/.metadata/.plugins/org.eclipse.core.resources/.projects/$name"
+            echo "$2" > "$ws/.metadata/.plugins/org.eclipse.core.resources/.projects/$name/location"
+            case $name in
+                CMSIS_CORE_LPC11xx) echo '<storageModule moduleId="projectStorage"/>' >> "$2/.cproject" ;;
+                sblib) echo '<option useByScannerDiscovery="false"/>' >> "$2/.cproject" ;;
+            esac
+            if [ -n "${SB_TEST_IDE_IMPORT_FAIL:-}" ]; then status=1; fi
+            shift ;;
+        -cleanBuild)
+            project=${2%%/*}
+            config=${2#*/}
+            location=$(cat "$ws/.metadata/.plugins/org.eclipse.core.resources/.projects/$project/location")
+            echo "Building $project/$config"
+            if [ -n "${SB_TEST_IDE_ERRORS:-}" ]; then
+                echo "Build Finished. 2 errors, 0 warnings. (took 1s)"
+                status=1
+            else
+                mkdir -p "$location/$config"
+                printf 'image of %s\n' "$2" > "$location/$config/$project.axf"
+                echo "Build Finished. 0 errors, 1 warnings. (took 1s)"
+            fi
+            if [ -n "${SB_TEST_IDE_CHANGES:-}" ]; then echo '<!-- changed -->' >> "$location/.project"; fi
+            shift ;;
+    esac
+    shift
+done
+exit $status
 EOF
     {
         printf '#!/bin/sh\n# dummy of the MCUXpresso installer for test-setup.sh\n'
@@ -288,6 +329,14 @@ EOF
     printf 'MCUXPRESSO_VERSION=25.6.136\nMCUXPRESSO_LINUX_X86_64_FILE=%s\n' "${file##*/}"
     printf 'MCUXPRESSO_LINUX_X86_64_SHA256=%s\n' "$(hash_of "$file")"
     printf 'MCUXPRESSO_LINUX_X86_64_SIZE=%s\n' "$(stat -c %s -- "$file")"
+}
+
+# .project with the name <name> and an empty .cproject in <dir>
+eclipse_fixture() {
+    mkdir -p -- "$1"
+    printf '<?xml version="1.0" encoding="UTF-8"?>\n<projectDescription>\n\t<name>%s</name>\n' "$2" > "$1/.project"
+    printf '\t<projects>\n\t</projects>\n</projectDescription>\n' >> "$1/.project"
+    printf '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n<cproject/>\n' > "$1/.cproject"
 }
 
 # Fixtures: a library with script/tool-pins.txt on branch work, apps with a submodule software-arm-lib, Pico SDK and
@@ -336,6 +385,13 @@ make_fixtures() {
     tar -czf "$FIX_OPENOCD/xpack-openocd-0.12.0-7-linux-x64.tar.gz" -C "$FIX_OPENOCD" xpack-openocd-0.12.0-7
     openocd_sha=$(sha256sum -- "$FIX_OPENOCD/xpack-openocd-0.12.0-7-linux-x64.tar.gz")
     printf '# test\n' > "$FIX_LIB/openocd/sbdap_pico2.cfg"
+    # Eclipse projects of the MCUXpresso workspace; build folders are ignored as in the repositories
+    eclipse_fixture "$FIX_LIB/sblib" sblib
+    eclipse_fixture "$FIX_LIB/vendor/CMSIS_CORE_LPC11xx" CMSIS_CORE_LPC11xx
+    eclipse_fixture "$FIX_LIB/logging" logger
+    eclipse_fixture "$FIX_APPS/actuators/outputs/out8-bcu1" out8-bcu1
+    printf 'Release*\n' > "$FIX_LIB/.gitignore"
+    printf 'Release*\n' > "$FIX_APPS/.gitignore"
     {
         printf '# test pins\nNINJA_VERSION=1.12.1\nARM_GNU_VERSION=14.2.rel1\nCMAKE_VERSION=9.9.9\n'
         printf 'NINJA_BASE_URL=https://example.invalid/v1.12.1\nNINJA_LINUX_X86_64_FILE=ninja-linux.zip\n'
@@ -1918,7 +1974,9 @@ mcuxpresso_run '' --dry-run --ide mcuxpresso
 if [[ $RC == 0 && ! -e $DIR/usr\ local && ! -e $DIR/downloads && ! -e $DIR/sudo-marker ]] &&
    grep -qF "[5] plan: wait for downloads/$MCUX_FILE (download with an NXP account), check its size" "$OUT" &&
    grep -qF "[5] plan: after a question sudo apt-get install libncurses6 libncursesw6 and sudo ./$MCUX_FILE" "$OUT" &&
-   grep -qF "NXP installs to $MCUX_DIR" "$OUT"; then
+   grep -qF "NXP installs to $MCUX_DIR" "$OUT" &&
+   grep -qF "[5] plan: workspace/mcuxpresso-ws/: import sblib, vendor/CMSIS_CORE_LPC11xx, logging and out8-bcu1" "$OUT" &&
+   [[ ! -e $DIR/workspace ]]; then
     pass
 else
     fail "rc $RC"
@@ -2061,6 +2119,93 @@ mcuxpresso_prepare
 mcuxpresso_download
 SB_TEST_LICENSE_DECLINED=1 mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
 expect 2 "the installer ended with 1, but $MCUX_DIR/ide/mcuxpressoide is missing (license not accepted"
+
+# The MCUXpresso workspace: the projects of the clones imported headless without a copy, the import rewrites of the
+# library reset with git checkout (only files without changes of the developer), the starter with SWT_GTK3=0
+start "mcuxpresso workspace imports without a copy"
+mcuxpresso_prepare
+mcuxpresso_download
+mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+MCUX_LIB="$DIR/repos/software-arm-incubation/software-arm-lib"
+MCUX_WS="$DIR/workspace/mcuxpresso-ws"
+MCUX_PROJECTS="$MCUX_WS/.metadata/.plugins/org.eclipse.core.resources/.projects"
+expected="-nosplash --launcher.suppressErrors -application org.eclipse.cdt.managedbuilder.core.headlessbuild"
+expected+=" -data $MCUX_WS -import $MCUX_LIB/sblib -import $MCUX_LIB/vendor/CMSIS_CORE_LPC11xx"
+expected+=" -import $MCUX_LIB/logging -import $DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1"
+if [[ $RC == 0 && -d $MCUX_PROJECTS/sblib && -d $MCUX_PROJECTS/CMSIS_CORE_LPC11xx && -d $MCUX_PROJECTS/logger &&
+      -d $MCUX_PROJECTS/out8-bcu1 && "$(ls -A "$MCUX_WS")" == .metadata ]] &&
+   [[ "$(cat "$MCUX_PROJECTS/sblib/location")" == "$MCUX_LIB/sblib" ]] &&
+   grep -qxF -- "$expected" "$MCUX_DIR/ide/calls.log" &&
+   [[ -z "$(git -C "$MCUX_LIB" status --porcelain)" ]] &&
+   grep -qF "[5] reset the import change of vendor/CMSIS_CORE_LPC11xx/.cproject" "$OUT" &&
+   grep -qF "[5] reset the import change of sblib/.cproject" "$OUT" &&
+   grep -qF "[5] wrote $DIR/workspace/mcuxpresso.sh" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+MCUX_DONE="$DIR"
+
+# A second run of step 5 finds the IDE and the projects: no sudo, no second import
+start "mcuxpresso workspace again imports nothing"
+DIR="$MCUX_DONE"
+OUT="$DIR.again.out"
+rm -f -- "$DIR/sudo-marker"
+sed -i '/^done=5$/d' "$DIR/setup-state.txt"
+mcuxpresso_run '' --stop-after 5
+imports=$(grep -c -- "-import" "$MCUX_DIR/ide/calls.log") || true
+if [[ $RC == 0 && $imports == 1 && ! -e $DIR/sudo-marker ]] &&
+   grep -qF "[5] project sblib is in the workspace already" "$OUT" &&
+   grep -qF "[5] project out8-bcu1 is in the workspace already" "$OUT"; then
+    pass
+else
+    fail "rc $RC, $imports imports"
+fi
+
+start "mcuxpresso starter"
+DIR="$MCUX_DONE"
+OUT=""
+printf 'export SB_TEST_ENV=mcuxpresso\n' > "$DIR/selfbus-env.sh"
+RC2=0
+"$DIR/workspace/mcuxpresso.sh" "a b" > "$DIR.starter.out" 2>&1 || RC2=$?
+if [[ $RC2 == 0 ]] &&
+   [[ "$(tail -n 2 "$MCUX_DIR/ide/calls.log")" == "-data $MCUX_WS a b"$'\n'"env SWT_GTK3=0 UBUNTU_MENUPROXY=0" ]]; then
+    pass
+else
+    fail "starter $RC2"
+fi
+
+# Changes of the developer stay: sblib/.cproject had one before the import, so it is not reset; the other files too
+start "mcuxpresso workspace keeps changes of the developer"
+mcuxpresso_prepare
+mcuxpresso_download
+MCUX_LIB="$DIR/repos/software-arm-incubation/software-arm-lib"
+printf '<!-- mine -->\n' >> "$MCUX_LIB/sblib/.cproject"
+printf '<!-- mine -->\n' >> "$MCUX_LIB/logging/.project"
+printf 'mine\n' > "$MCUX_LIB/notes.txt"
+mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+if [[ $RC == 0 ]] && grep -qF "<!-- mine -->" "$MCUX_LIB/sblib/.cproject" &&
+   grep -qF "useByScannerDiscovery" "$MCUX_LIB/sblib/.cproject" &&
+   grep -qF "<!-- mine -->" "$MCUX_LIB/logging/.project" && [[ -f $MCUX_LIB/notes.txt ]] &&
+   git -C "$MCUX_LIB" diff --quiet -- vendor/CMSIS_CORE_LPC11xx/.cproject &&
+   grep -qF "WARNING: sblib/.cproject has changes of your own; the setup does not reset it" "$OUT" &&
+   ! grep -qF "reset the import change of sblib/.cproject" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "mcuxpresso failed import resets the rewrites"
+mcuxpresso_prepare
+mcuxpresso_download
+SB_TEST_IDE_IMPORT_FAIL=1 mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+if [[ $RC == 2 && -z "$(git -C "$DIR/repos/software-arm-incubation/software-arm-lib" status --porcelain)" ]] &&
+   grep -qF "ERROR: the import into $DIR/workspace/mcuxpresso-ws failed with 1 (124: time limit)" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
 start "workspace in a dry run"
 custom_args
 run --yes --stop-after 4 "${CUSTOM[@]}"

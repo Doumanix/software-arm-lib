@@ -95,6 +95,12 @@ declare -A SB_IDE_WITH=([none]="without an IDE" [vscode]="with VS Code" [clion]=
 SB_MCUXPRESSO_MIN_FREE_GB=4
 # Page of the MCUXpresso IDE at NXP, its downloads need an NXP account
 SB_MCUXPRESSO_PAGE="https://www.nxp.com/mcuxpresso/ide"
+# The IDE rewrites these files of the library when it imports the projects (CMSIS: projectStorage, sblib:
+# useByScannerDiscovery); the setup resets them, they are never committed
+SB_MCUXPRESSO_IMPORT_REWRITES=(vendor/CMSIS_CORE_LPC11xx/.cproject sblib/.cproject)
+# Time limits of a headless run of the IDE in seconds: the import, and one build in step 7j
+SB_MCUXPRESSO_IMPORT_TIMEOUT=900
+SB_MCUXPRESSO_BUILD_TIMEOUT=3600
 SB_SUPPORTED_DISTROS=("ubuntu 24.04" "ubuntu 26.04" "debian 12")
 SB_PACKAGES=(git curl ca-certificates xz-utils unzip tar coreutils)
 # Without these picotool is built without USB
@@ -1545,6 +1551,93 @@ setup_mcuxpresso() {
     SB_STATE_VALUES[mcuxpresso.package]=$(mcuxpresso_package "$dir")
 }
 
+# The projects of the MCUXpresso workspace in SB_MCUXPRESSO_PROJECTS, folders in the clones: sblib, CMSIS and logging
+# of the library, out8-bcu1 of the apps
+mcuxpresso_projects() {
+    local lib
+    lib=$(lib_dir)
+    SB_MCUXPRESSO_PROJECTS=("$lib/sblib" "$lib/vendor/CMSIS_CORE_LPC11xx" "$lib/logging"
+                            "$SB_APPS_DIR/actuators/outputs/out8-bcu1")
+}
+
+# Name of the Eclipse project in <dir>: the first <name> of <dir>/.project
+eclipse_project_name() {
+    local line re='<name>([^<]+)</name>'
+    while IFS= read -r line; do
+        if [[ $line =~ $re ]]; then
+            printf '%s\n' "${BASH_REMATCH[1]}"
+            return
+        fi
+    done < "$1/.project"
+}
+
+# Runs the IDE headless with the workspace: mcuxpresso_headless <seconds> <argument> ...; the command line program
+# ide/mcuxpressoidec if there is one, otherwise ide/mcuxpressoide
+mcuxpresso_headless() {
+    local seconds=$1 dir=${SB_STATE_VALUES[tool.mcuxpresso]} ide
+    shift
+    ide="$dir/ide/mcuxpressoidec"
+    if [[ ! -x $ide ]]; then
+        ide="$dir/ide/mcuxpressoide"
+    fi
+    run_logged timeout "$seconds" "$ide" -nosplash --launcher.suppressErrors -application \
+        org.eclipse.cdt.managedbuilder.core.headlessbuild -data "$SB_ROOT/workspace/mcuxpresso-ws" "$@"
+}
+
+# Step 5 (MCUXpresso): workspace/mcuxpresso-ws/ with the projects of the clones, imported headless without a copy;
+# a project that is in the workspace already is not imported again. The files the import rewrites in the library are
+# reset with git checkout, but only if they had no changes before. workspace/mcuxpresso.sh starts the IDE with this
+# workspace (SWT_GTK3=0 and UBUNTU_MENUPROXY=0 as NXP advises for GNOME).
+write_mcuxpresso_workspace() {
+    local ws="$SB_ROOT/workspace/mcuxpresso-ws" lib project name file status=0
+    local -a imports=() names=() reset=()
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        say "plan: workspace/mcuxpresso-ws/: import sblib, vendor/CMSIS_CORE_LPC11xx, logging and out8-bcu1" \
+            "headless without a copy, reset the import changes of ${SB_MCUXPRESSO_IMPORT_REWRITES[*]} with git" \
+            "checkout; write workspace/mcuxpresso.sh"
+        return
+    fi
+    lib=$(lib_dir)
+    mkdir -p -- "$ws"
+    write_starter mcuxpresso.sh "the MCUXpresso IDE" env SWT_GTK3=0 UBUNTU_MENUPROXY=0 \
+        "${SB_STATE_VALUES[tool.mcuxpresso]}/ide/mcuxpressoide" -data "$ws"
+    say "wrote $SB_ROOT/workspace/mcuxpresso.sh"
+    mcuxpresso_projects
+    for project in "${SB_MCUXPRESSO_PROJECTS[@]}"; do
+        if [[ ! -f $project/.project ]]; then
+            die 2 "$project has no .project, the MCUXpresso workspace needs it"
+        fi
+        name=$(eclipse_project_name "$project")
+        if [[ -d $ws/.metadata/.plugins/org.eclipse.core.resources/.projects/$name ]]; then
+            say "project $name is in the workspace already"
+        else
+            imports+=(-import "$project")
+            names+=("$name")
+        fi
+    done
+    if ((${#imports[@]} == 0)); then
+        return
+    fi
+    for file in "${SB_MCUXPRESSO_IMPORT_REWRITES[@]}"; do
+        if git -C "$lib" diff --quiet HEAD -- "$file"; then
+            reset+=("$file")
+        else
+            warn "$file has changes of your own; the setup does not reset it after the import"
+        fi
+    done
+    say "importing ${names[*]} into $ws (without a copy)"
+    mcuxpresso_headless "$SB_MCUXPRESSO_IMPORT_TIMEOUT" "${imports[@]}" || status=$?
+    for file in "${reset[@]}"; do
+        if ! git -C "$lib" diff --quiet HEAD -- "$file"; then
+            run_logged git -C "$lib" checkout -- "$file" || die 2 "git checkout -- $file in $lib failed"
+            say "reset the import change of $file"
+        fi
+    done
+    if ((status != 0)); then
+        die 2 "the import into $ws failed with $status (124: time limit), see setup.log"
+    fi
+}
+
 # <text> as a JSON string
 json_string() {
     local text=$1
@@ -1738,6 +1831,7 @@ step_5() {
         clion) setup_clion "$pins" ;;
         mcuxpresso)
             setup_mcuxpresso "$pins"
+            write_mcuxpresso_workspace
             return
             ;;
     esac
@@ -2130,6 +2224,7 @@ check_ide() {
         mcuxpresso)
             # The IDE has no --version; it is not started, 7j builds with it headless
             dir=${SB_STATE_VALUES[tool.mcuxpresso]:-}
+            files=("$ws/mcuxpresso.sh")
             if [[ ! -x $dir/ide/mcuxpressoide ]]; then
                 say "(i) FAIL: no MCUXpresso IDE in ${dir:-?}/ide/mcuxpressoide"
                 return 1
@@ -2399,7 +2494,7 @@ step_7() {
         case ${SB_OPT[ide]:-none} in
             vscode) say "plan: (i) vscode --version, the pinned extensions of VS Code and the files in workspace/" ;;
             clion) say "plan: (i) clion --version and the files in workspace/" ;;
-            mcuxpresso) say "plan: (i) the MCUXpresso IDE in $(mcuxpresso_prefix)" ;;
+            mcuxpresso) say "plan: (i) the MCUXpresso IDE in $(mcuxpresso_prefix) and the files in workspace/" ;;
         esac
         say "plan: write $SB_ENV_FILE and $SB_REPORT"
         return
