@@ -32,6 +32,8 @@ NINJA_VERSION=1.12.1
 NINJA_BASE_URL=https://github.com/ninja-build/ninja/releases/download/v1.12.1
 NINJA_LINUX_X86_64_FILE=ninja-linux.zip
 NINJA_LINUX_X86_64_SHA256=6f98805688d19672bd699fbbfa2c2cf0fc054ac3df1f0e6a47664d963d530255
+NINJA_WINDOWS_X86_64_FILE=ninja-win.zip
+NINJA_WINDOWS_X86_64_SHA256=f550fec705b6d6ff58f2db3c374c2277a37691678d6aba463adcbb129108467a
 
 # CMake for the setup script (script/setup/selfbus-setup.sh), only used when the system CMake is older than 3.28
 CMAKE_VERSION=3.31.8

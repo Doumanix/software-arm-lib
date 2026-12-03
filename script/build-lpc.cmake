@@ -70,7 +70,8 @@ foreach(_sb_pin_line IN LISTS _sb_pin_lines)
 endforeach()
 foreach(_sb_pin_key ARM_GNU_VERSION ARM_GNU_BASE_URL ARM_GNU_LINUX_X86_64_FILE ARM_GNU_LINUX_X86_64_SHA256
                     ARM_GNU_WINDOWS_X86_64_FILE ARM_GNU_WINDOWS_X86_64_SHA256 NINJA_VERSION NINJA_BASE_URL
-                    NINJA_LINUX_X86_64_FILE NINJA_LINUX_X86_64_SHA256)
+                    NINJA_LINUX_X86_64_FILE NINJA_LINUX_X86_64_SHA256 NINJA_WINDOWS_X86_64_FILE
+                    NINJA_WINDOWS_X86_64_SHA256)
     if(NOT _sb_pin_key IN_LIST _sb_pin_keys OR "${SBPIN_${_sb_pin_key}}" STREQUAL "")
         message(FATAL_ERROR "${_sb_pins_file}: missing value for ${_sb_pin_key}")
     endif()
@@ -98,8 +99,8 @@ set(SB_NINJA_SHA256 "")
 if(CMAKE_HOST_WIN32)
     set(SB_ARM_FILE "${SBPIN_ARM_GNU_WINDOWS_X86_64_FILE}")
     set(SB_ARM_SHA256 "${SBPIN_ARM_GNU_WINDOWS_X86_64_SHA256}")
-    set(SB_NINJA_FILE "ninja-win.zip")
-    set(SB_NINJA_MISSING_HASH "Ninja for Windows not pinned yet, install ninja or pass -DNINJA=<path>")
+    set(SB_NINJA_FILE "${SBPIN_NINJA_WINDOWS_X86_64_FILE}")
+    set(SB_NINJA_SHA256 "${SBPIN_NINJA_WINDOWS_X86_64_SHA256}")
 elseif(CMAKE_HOST_APPLE)
     set(SB_ARM_MISSING_HASH "Download for macOS not pinned and not tested yet, install the Arm GNU Toolchain "
                             "${SB_ARM_VERSION} and pass -DARM_TOOLCHAIN_PATH=<dir>")
