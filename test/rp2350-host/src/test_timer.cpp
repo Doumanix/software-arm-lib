@@ -888,7 +888,8 @@ TEST_CASE("RP2350 timer PIO: a TX state machine that takes no edge times stops w
         sim::pioSmHalt(static_cast<uint>(pioTx.sm));
         timer16_1.match(TIMER_MATCH_MAT0, 150);
         const auto sendUs = sim::now();
-        CHECK_THROWS(timer16_1.match(TIMER_MATCH_MAT0, 200));
+        // the exception of fatalError() (src/main.cpp), not one of the simulation (e.g. a write to a full TX FIFO)
+        CHECK_THROWS_WITH(timer16_1.match(TIMER_MATCH_MAT0, 200), "fatalError() called");
         // not before PioSendWaitUs (the simulated time advances while the code polls it)
         CHECK(sim::now() - sendUs >= static_cast<uint64_t>(PioSendWaitUs));
         CHECK(sim::now() - sendUs <= static_cast<uint64_t>(PioSendWaitUs) + 1);
