@@ -86,10 +86,15 @@ public:
      */
     void flush() override
     {
-        while (txState_ != UartState::Idle || !transmitBuffer_.empty())
+        // A byte takes 10 steps (start, 8 data and stop bit). The shift register and the full Tx buffer hold at
+        // most BUFFER_SIZE bytes, the bound ends a loop that never reaches Idle
+        constexpr uint32_t MaxSteps = 10 * static_cast<uint32_t>(BUFFER_SIZE);
+        for (uint32_t step = 0; (txState_ != UartState::Idle || !transmitBuffer_.empty()) && step < MaxSteps; step++)
         {
             handleTxBit();
         }
+        REQUIRE(txState_ == UartState::Idle);
+        REQUIRE(transmitBuffer_.empty());
     }
 };
 
