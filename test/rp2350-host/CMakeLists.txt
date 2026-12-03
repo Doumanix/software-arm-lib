@@ -38,7 +38,6 @@ target_compile_definitions(rp2350_host_tests PRIVATE
     SBLIB_PLATFORM_DETECT_H_
     SBLIB_PLATFORM_RP2350=1
     SBLIB_BOARD_RP2350_PICO2_TESTBOARD
-    SBLIB_RP2350_TIMER_STATS         # diagnostics counters of the emulation (short capture gaps)
 )
 target_compile_options(rp2350_host_tests PRIVATE -Wall -Wextra -Wno-unused-parameter)
 

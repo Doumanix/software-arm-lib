@@ -423,6 +423,8 @@ namespace sim
     // PIO0 and DMA
     bool pioSmClaimed(uint sm);
     bool pioSmEnabled(uint sm);
+    // Times the TX state machine was started (pio_sm_set_enabled), e.g. 1 after begin() without a resynchronisation
+    uint32_t pioSmStarts(uint sm);
     uint32_t pioProgramWordsUsed();
     bool dmaChannelClaimed(uint channel);
     // System clock returned by clock_get_hz(clk_sys)

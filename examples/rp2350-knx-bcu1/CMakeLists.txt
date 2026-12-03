@@ -18,8 +18,6 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 pico_sdk_init()
 
-# Diagnostics of the timer emulation, printed once per second (see src/app_main.cpp)
-option(SBLIB_RP2350_TIMER_STATS "Diagnostics: counters of the RP2350 timer emulation" ON)
 
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../sblib sblib)
 

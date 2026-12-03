@@ -33,8 +33,7 @@
  *    The DMA interrupt then sets the capture flag and calls the interrupt handler of the timer.
  *    As with the LPC11xx the capture value is latched with FALLING_EDGE also without INTERRUPT;
  *    the capture flag and the interrupt handler need INTERRUPT. Every edge is captured as on the
- *    LPC11xx, there is no spike filter (bus.cpp checks short pulses itself). For diagnostics
- *    timerEmulationStats() counts edges closer than 8 us (system time) to the previous one.
+ *    LPC11xx, there is no spike filter (bus.cpp checks short pulses itself).
  *  - A flag set while the timer interrupt is disabled calls the handler as soon as
  *    interrupts() enables it again, like a pending NVIC interrupt.
  *
@@ -95,9 +94,6 @@ namespace
     constexpr int PwmEndChannel = TIMER_MATCH_MAT2;   // bus PWM: pulse end (TX LOW)
     constexpr int MatchActions = INTERRUPT | RESET | STOP | CLEAR | SET | TOGGLE;
     constexpr uint32_t PulseEndBusyWaitUs = 4; // bus PWM: wait in the interrupt for a pulse end this close
-    // Bus PWM: the alarm of a TX edge fires this much earlier, the interrupt waits for the exact edge
-    // time and switches TX. Covers interrupt entry and short phases with disabled interrupts.
-    constexpr uint32_t PwmEdgeLeadUs = 4;
 
     // Match deadline: register value (compared with the timer value) or absolute time
     enum class DeadlineState : uint8_t
@@ -137,10 +133,6 @@ namespace
 
         uint32_t captureValue[CaptureChannels] = {};
         int captureModeValue[CaptureChannels] = {};
-#if defined(SBLIB_RP2350_TIMER_STATS)
-        uint32_t lastCaptureUs = 0; // system time of the previous capture edge (diagnostics only)
-        bool hasCapture = false;
-#endif
         // Last restart of the counter (RESET, value(), restart()): capture of an edge before it
         uint32_t cycleChangeUs = 0; // system time from which startUs is valid
         uint32_t prevStartUs = 0;   // startUs before
@@ -219,12 +211,6 @@ namespace
     uint16_t txProgramInstructions[TxProgramLength];
     pio_program_t txProgram = {};
 
-#if defined(SBLIB_RP2350_TIMER_STATS)
-    volatile TimerEmulationStats stats = {};
-#   define STAT_INC(field) (++stats.field)
-#else
-#   define STAT_INC(field) ((void)0)
-#endif
     int8_t timerOfAlarm[NUM_GENERIC_TIMERS * NUM_ALARMS] = {-1, -1, -1, -1, -1, -1, -1, -1};
 
     inline uint32_t nowUs()
@@ -371,7 +357,6 @@ namespace
         }
         if (handler)
         {
-            STAT_INC(handlerCalls);
             handler();
         }
     }
@@ -527,132 +512,6 @@ namespace
         return false;
     }
 
-#if defined(SBLIB_RP2350_TIMER_STATS)
-    // Diagnostics of the TX edges (bus PWM) and of the RX edge interrupt, no influence on the timing
-    constexpr uint32_t FirstPulseGapUs = 1000; // a TX pulse without a pulse in this time before starts a telegram
-
-    struct TxDiagnostics
-    {
-        uint32_t riseUs = 0; // last rising TX edge
-        uint32_t fallUs = 0; // last falling TX edge
-        bool hasFall = false;
-        bool firstPulse = false;     // the current pulse is the first one of a telegram
-        uint32_t edgeScheduleUs = 0; // when the alarm of the next TX edge was programmed the last time
-        uint32_t alarmTargetUs = 0;  // target time of the alarm of the next TX edge
-        uint32_t rxExitUs = 0;       // end of the last RX edge interrupt
-    };
-
-    TxDiagnostics txDiag;
-
-    inline uint32_t delayClass(const uint32_t fromUs, const uint32_t toUs)
-    {
-        uint32_t delay = 0;
-        if (static_cast<int32_t>(toUs - fromUs) > 0)
-        {
-            delay = toUs - fromUs;
-        }
-        if (delay > 7)
-        {
-            delay = 7;
-        }
-        return delay;
-    }
-
-    // Count a switched TX edge: delay after its exact time, pulse width, cause of a delay
-    void TIMER_RAM_FUNC(countTxEdge)(const bool rising, const uint32_t edgeUs, const uint32_t switchUs,
-                                     const uint32_t irqEntryUs)
-    {
-        const uint32_t late = delayClass(edgeUs, switchUs);
-        if (rising)
-        {
-            txDiag.firstPulse = !txDiag.hasFall || switchUs - txDiag.fallUs > FirstPulseGapUs;
-            txDiag.riseUs = switchUs;
-            ++stats.txRiseLateUs[late];
-        }
-        else
-        {
-            const uint32_t widthUs = switchUs - txDiag.riseUs;
-            uint32_t widthClass = 0;
-            if (widthUs > 33)
-            {
-                widthClass = widthUs - 33;
-            }
-            if (widthClass > 7)
-            {
-                widthClass = 7;
-            }
-            ++stats.txFallLateUs[late];
-            ++stats.txWidthUs[widthClass];
-            if (txDiag.firstPulse)
-            {
-                ++stats.txFirstFallLateUs[late];
-                ++stats.txFirstWidthUs[widthClass];
-            }
-            txDiag.fallUs = switchUs;
-            txDiag.hasFall = true;
-        }
-
-        if (late == 0)
-        {
-            return;
-        }
-        if (static_cast<int32_t>(edgeUs - txDiag.edgeScheduleUs) <= static_cast<int32_t>(PwmEdgeLeadUs))
-        {
-            ++stats.lateEdgesScheduledLate;
-        }
-        else if (static_cast<int32_t>(txDiag.rxExitUs - txDiag.alarmTargetUs) >= 0 &&
-                 static_cast<int32_t>(irqEntryUs - txDiag.rxExitUs) >= 0)
-        {
-            ++stats.lateEdgesAfterRx;
-        }
-        else
-        {
-            ++stats.lateEdgesOther;
-        }
-    }
-
-    // Count an RX edge interrupt (capture incl. timer interrupt handler) from entryUs to exitUs
-    void TIMER_RAM_FUNC(countRxIrq)(const uint32_t entryUs, const uint32_t exitUs, const bool firstEcho)
-    {
-        const uint32_t durationUs = exitUs - entryUs;
-        ++stats.rxEdgeIrqs;
-        stats.irqBusyUs += durationUs;
-        uint32_t durationClass = 0;
-        uint32_t limitUs = 2;
-        while (durationClass < 7 && durationUs >= limitUs)
-        {
-            ++durationClass;
-            limitUs <<= 1;
-        }
-        ++stats.rxIrqUs[durationClass];
-        if (durationUs > stats.rxIrqMaxUs)
-        {
-            stats.rxIrqMaxUs = durationUs;
-        }
-        if (firstEcho && durationUs > stats.rxIrqFirstEchoMaxUs)
-        {
-            stats.rxIrqFirstEchoMaxUs = durationUs;
-        }
-        txDiag.rxExitUs = exitUs;
-    }
-
-    // Count the delay from an RX edge (DMA time stamp) to its interrupt
-    void TIMER_RAM_FUNC(countRxEdgeDelay)(const uint32_t delayUs)
-    {
-        uint32_t delayClass = 0;
-        uint32_t limitUs = 2;
-        while (delayClass < 7 && delayUs >= limitUs)
-        {
-            ++delayClass;
-            limitUs <<= 1;
-        }
-        ++stats.rxEdgeDelayUs[delayClass];
-        if (delayUs > stats.rxEdgeDelayMaxUs)
-        {
-            stats.rxEdgeDelayMaxUs = delayUs;
-        }
-    }
-#endif
 
     /**
      * TX program. Every path through the loop takes TxCyclesPerUs = 10 cycles, so X counts microseconds:
@@ -744,7 +603,6 @@ namespace
     bool TIMER_RAM_FUNC(pioTxStartSynchronised)()
     {
         const uint sm = static_cast<uint>(pioTx.sm);
-        STAT_INC(pioTxSyncAttempts);
         pio_sm_set_enabled(BusPio, sm, false);
         pio_sm_clear_fifos(BusPio, sm);
         pio_sm_restart(BusPio, sm);
@@ -865,10 +723,8 @@ namespace
         uint32_t wantedUs = 0;
         bool rising = false;
         uint32_t alarmUs = 0;
-        bool stray = false;
         if (pioTx.high && !st.matchLevel[PwmStartChannel])
         {
-            stray = true;
             wanted = true;
             wantedUs = now;
         }
@@ -883,7 +739,6 @@ namespace
             {
                 pioTxSend(0, 0);
                 pioTx.plannedCount = 0;
-                STAT_INC(pioTxCancels);
             }
             if (pioTx.plannedCount == 0)
             {
@@ -893,7 +748,6 @@ namespace
         }
 
         uint32_t firstUs = wantedUs;
-        bool late = false;
         const uint32_t sendUs = nowUs();
         // The planned edge became fixed meanwhile (the time advanced while computing): keep it
         if (pioTx.plannedCount > 0 && static_cast<int32_t>(pioTx.planned[0].edgeUs - sendUs) < PioTargetLeadUs)
@@ -903,7 +757,6 @@ namespace
         if (static_cast<int32_t>(firstUs - sendUs) < PioTargetLeadUs)
         {
             firstUs = sendUs + PioTargetLeadUs;
-            late = true;
         }
         if (firstUs == 0)
         {
@@ -934,15 +787,6 @@ namespace
             encodedSecond = 0u - secondUs;
         }
         pioTxSend(0u - firstUs, encodedSecond);
-        if (late)
-        {
-            STAT_INC(pioTxLateTargets);
-        }
-        if (stray)
-        {
-            STAT_INC(pioTxStrayHigh);
-        }
-        STAT_INC(pioTxTargets);
         pioTx.planned[0].edgeUs = firstUs;
         pioTx.planned[0].wantedUs = wantedUs;
         pioTx.planned[0].rising = rising;
@@ -987,19 +831,14 @@ namespace
         }
         if (confirmed)
         {
-            STAT_INC(pioTxConfirmed);
             pioTx.high = rising;
         }
         else
         {
-            STAT_INC(pioTxResyncs);
             const uint32_t irqState = save_and_disable_interrupts();
             pioTxSynchronise(); // TX LOW, nothing planned
             restore_interrupts(irqState);
         }
-#   if defined(SBLIB_RP2350_TIMER_STATS)
-        countTxEdge(rising, edgeUs, edgeUs, entryUs);
-#   endif
         return true;
     }
 
@@ -1103,15 +942,8 @@ namespace
             {
                 bestDelta = 1;
             }
-            if (bestDelta <= 2)
-            {
-                STAT_INC(shortSchedules);
-            }
             // If the time already passed, run the interrupt handler as soon as possible
-            if (armAlarm(st.alarmNum, now + bestDelta))
-            {
-                STAT_INC(forcedIrqs);
-            }
+            armAlarm(st.alarmNum, now + bestDelta);
         }
 
         restore_interrupts(irqState);
@@ -1128,11 +960,6 @@ namespace
 
         const uint8_t timerNum = static_cast<uint8_t>(timerNumOfAlarm);
         TimerState& st = timers[timerNum];
-        STAT_INC(alarmIrqs);
-#if defined(SBLIB_RP2350_TIMER_STATS)
-        const uint32_t flagsBefore = st.flags;
-        bool anyMatch = false;
-#endif
 
         // Bus PWM: take over the TX edge switched by the state machine. The match processing below then finds
         // the match due and only does the bookkeeping.
@@ -1163,16 +990,8 @@ namespace
         // (not expected for the bus timer: the state machine ends it)
         if (st.pulseEndPending && static_cast<int32_t>(now - st.pulseEndUs) >= 0)
         {
-            STAT_INC(txEdgeFallbacks);
-#if defined(SBLIB_RP2350_TIMER_STATS)
-            const uint32_t pendingEndUs = st.pulseEndUs;
-            const uint32_t fallUs = nowUs();
-#endif
             pulseEndedUs = st.pulseEndUs;
             endPulse(timerNum);
-#if defined(SBLIB_RP2350_TIMER_STATS)
-            countTxEdge(false, pendingEndUs, fallUs, now);
-#endif
         }
 
         if (st.running)
@@ -1266,9 +1085,6 @@ namespace
                 {
                     st.flags |= Timer::flagMask(static_cast<TimerMatch>(ch));
                 }
-#if defined(SBLIB_RP2350_TIMER_STATS)
-                anyMatch = true;
-#endif
                 // Time of the match event: the deadline, or when the counter reached the match value
                 uint32_t eventUs;
                 if (st.deadlineState[ch] == DeadlineState::Pending)
@@ -1354,17 +1170,7 @@ namespace
                     {
                         // wait for the pulse end
                     }
-#if defined(SBLIB_RP2350_TIMER_STATS)
-                    const uint32_t fallUs = nowUs();
-#endif
                     endPulse(timerNum);
-#if defined(SBLIB_RP2350_TIMER_STATS)
-                    if (hasBusPins(timerNum))
-                    {
-                        ++stats.txEdgeFallbacks;
-                        countTxEdge(false, pulseEndUs, fallUs, now);
-                    }
-#endif
                 }
                 else
                 {
@@ -1390,30 +1196,11 @@ namespace
                 }
                 rearmMatches(st);
             }
-#if defined(SBLIB_RP2350_TIMER_STATS)
-            anyMatch = anyMatch || pwmDue;
-#endif
         }
-#if defined(SBLIB_RP2350_TIMER_STATS)
-        if (!anyMatch && flagsBefore == st.flags)
-        {
-            STAT_INC(alarmIrqsWithoutMatch);
-        }
-#endif
 
         if (st.irqEnabled && st.flags)
         {
-#if defined(SBLIB_RP2350_TIMER_STATS)
-            const uint32_t handlerStartUs = nowUs();
-#endif
             callIrqHandler(timerNum);
-#if defined(SBLIB_RP2350_TIMER_STATS)
-            const uint32_t handlerUs = nowUs() - handlerStartUs;
-            if (hasBusPins(timerNum) && handlerUs > stats.alarmHandlerMaxUs)
-            {
-                stats.alarmHandlerMaxUs = handlerUs;
-            }
-#endif
         }
 
         scheduleNextAlarm(timerNum);
@@ -1422,15 +1209,9 @@ namespace
     // Alarm interrupt of a timer, directly from the vector table (no SDK alarm handler in flash)
     void TIMER_RAM_FUNC(alarmIrq)()
     {
-#if defined(SBLIB_RP2350_TIMER_STATS)
-        const uint32_t entryUs = nowUs();
-#endif
         const uint alarmNum = TIMER_ALARM_NUM_FROM_IRQ(__get_current_exception() - VTABLE_FIRST_IRQ);
         acknowledgeAlarm(static_cast<int>(alarmNum));
         alarmCallback(alarmNum);
-#if defined(SBLIB_RP2350_TIMER_STATS)
-        stats.irqBusyUs += nowUs() - entryUs;
-#endif
     }
 
     // Claim a hardware alarm and route its interrupt to handler
@@ -1455,32 +1236,6 @@ namespace
         hardware_alarm_unclaim(static_cast<uint>(alarmNum));
     }
 
-#if defined(SBLIB_RP2350_TIMER_STATS)
-    constexpr uint32_t ShortGapUs = 8; // capture edges this close to the previous one are counted
-    static_assert(sizeof(stats.shortGapUs) / sizeof(stats.shortGapUs[0]) == ShortGapUs,
-                  "one counter per distance below ShortGapUs");
-
-    // Diagnostics only, no influence on the capture: count an edge closer than ShortGapUs to the previous one
-    void TIMER_RAM_FUNC(countShortGap)(TimerState& st, const uint32_t edgeUs)
-    {
-        const uint32_t gapUs = edgeUs - st.lastCaptureUs;
-        if (st.hasCapture && gapUs < ShortGapUs)
-        {
-            if (stats.shortGapCaptures == 0 || gapUs < stats.minShortGapUs)
-            {
-                stats.minShortGapUs = gapUs;
-            }
-            ++stats.shortGapCaptures;
-            if (st.matchLevel[PwmStartChannel])
-            {
-                ++stats.shortGapCapturesInTx;
-            }
-            ++stats.shortGapUs[gapUs];
-        }
-        st.lastCaptureUs = edgeUs;
-        st.hasCapture = true;
-    }
-#endif
 
     /**
      * Timer value at the time of a past edge, as the LPC11xx capture register latched it: also if the counter
@@ -1508,10 +1263,6 @@ namespace
         }
 
         st.captureValue[ch] = captureValueAt(timerNum, edgeUs);
-#   if defined(SBLIB_RP2350_TIMER_STATS)
-        countShortGap(st, edgeUs);
-#   endif
-        STAT_INC(captureEvents);
         if (st.captureModeValue[ch] & INTERRUPT)
         {
             st.flags |= Timer::flagMask(static_cast<TimerCapture>(ch));
@@ -1525,27 +1276,16 @@ namespace
     // DMA interrupt of the RX edges (capture CAP0 of timer16_1): the time stamp of the last falling edge
     void TIMER_RAM_FUNC(pioRxIrq)()
     {
-#   if defined(SBLIB_RP2350_TIMER_STATS)
-        const uint32_t entryUs = nowUs();
-#   endif
         dma_channel_acknowledge_irq0(static_cast<uint>(pioRx.stampChannel));
         const uint32_t edgeUs = pioRx.edgeUs;
         // Several edges before this interrupt: only the last one counts, as with the capture register
         if (pioRx.hasEdge && edgeUs == pioRx.lastEdgeUs)
         {
-            STAT_INC(rxEdgeDuplicates);
             return;
         }
         pioRx.hasEdge = true;
         pioRx.lastEdgeUs = edgeUs;
-#   if defined(SBLIB_RP2350_TIMER_STATS)
-        countRxEdgeDelay(entryUs - edgeUs);
-        const bool firstEcho = timers[TIMER16_1].matchLevel[PwmStartChannel] && txDiag.firstPulse;
-#   endif
         captureEventAt(TIMER16_1, CAP0, edgeUs);
-#   if defined(SBLIB_RP2350_TIMER_STATS)
-        countRxIrq(entryUs, nowUs(), firstEcho);
-#   endif
     }
 
     void buildRxProgram()
@@ -1827,7 +1567,6 @@ void Timer::interrupts() const
     // Flags set while the interrupt was disabled: interrupt now, like a pending NVIC interrupt
     if (st.flags && st.alarmNum >= 0)
     {
-        STAT_INC(forcedIrqs);
         forceAlarm(st.alarmNum);
     }
 }
@@ -1968,9 +1707,3 @@ void Timer::setIRQPriority(const InterruptPriority newPriority) const
     applyPriority(timerNum);
 }
 
-#if defined(SBLIB_RP2350_TIMER_STATS)
-const volatile TimerEmulationStats& timerEmulationStats()
-{
-    return stats;
-}
-#endif

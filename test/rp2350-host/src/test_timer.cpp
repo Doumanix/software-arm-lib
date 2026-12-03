@@ -20,7 +20,6 @@
 #include <rp2350/timer.cpp> // the unit under test, incl. its anonymous namespace
 
 #include <algorithm>
-#include <cstring>
 #include <functional>
 #include <vector>
 #include "pio_cycle_model.h"
@@ -72,9 +71,6 @@ namespace
         }
         calls.clear();
         handlerHook = nullptr;
-        // Counters of the emulation (volatile, no assignment of the whole struct) and diagnostics state
-        std::memset(const_cast<TimerEmulationStats*>(&stats), 0, sizeof(stats));
-        txDiag = TxDiagnostics{};
         pioRx = PioRx{};
         pioTx = PioTx{};
         return startUs;
@@ -92,6 +88,12 @@ namespace
             }
         }
         return result;
+    }
+
+    // Starts of the TX state machine: 1 after begin(), one more for each synchronisation after a lost edge
+    uint32_t txStateMachineStarts()
+    {
+        return sim::pioSmStarts(static_cast<uint>(pioTx.sm));
     }
 
     constexpr uint32_t BitPulseTime = 35; // bus.cpp BIT_PULSE_TIME
@@ -657,7 +659,7 @@ TEST_CASE("RP2350 timer: bus PWM next bit re-arms MAT0", "[rp2350][timer][bus]")
 }
 
 // ---------------------------------------------------------------------------------------------
-// Bus PWM: TX edges and long interrupts, diagnostics counters of the TX edges
+// Bus PWM: TX edges and long interrupts
 // ---------------------------------------------------------------------------------------------
 
 namespace
@@ -684,31 +686,28 @@ namespace
 
 } // namespace
 
-TEST_CASE("RP2350 timer: bus PWM edge counters of an exact pulse", "[rp2350][timer][bus]")
+TEST_CASE("RP2350 timer: bus PWM exact pulse, the state machine confirms both edges", "[rp2350][timer][bus]")
 {
+    // Both edges at their time and taken over with a matching confirmation: the state machine is not
+    // synchronised again (started once by begin())
     fresh();
-    startBusPulse(104);
+    const auto t0 = startBusPulse(104);
     sim::advance(300);
 
-    REQUIRE(txEdges(true).size() == 1);
-    REQUIRE(txEdges(false).size() == 1);
-    CHECK(stats.txRiseLateUs[0] == 1);
-    CHECK(stats.txFallLateUs[0] == 1);
-    CHECK(stats.txFirstFallLateUs[0] == 1);
-    CHECK(stats.txWidthUs[BitPulseTime - 33] == 1);
-    CHECK(stats.txFirstWidthUs[BitPulseTime - 33] == 1);
-    CHECK(stats.lateEdgesScheduledLate == 0);
-    CHECK(stats.lateEdgesAfterRx == 0);
-    CHECK(stats.lateEdgesOther == 0);
-    CHECK(stats.pioTxConfirmed == 2);
-    CHECK(stats.pioTxLateTargets == 0);
-    CHECK(stats.pioTxResyncs == 0);
+    const auto high = txEdges(true);
+    const auto low = txEdges(false);
+    REQUIRE(high.size() == 1);
+    REQUIRE(low.size() == 1);
+    CHECK(high[0] == t0 + 104);
+    CHECK(low[0] == t0 + 104 + BitPulseTime);
+    CHECK(txStateMachineStarts() == 1);
 }
 
-TEST_CASE("RP2350 timer: bus PWM edge counters with alarm interrupt latency", "[rp2350][timer][bus]")
+TEST_CASE("RP2350 timer: bus PWM with alarm interrupt latency, the state machine stays synchronised",
+          "[rp2350][timer][bus]")
 {
-    // 6 us latency, 2 us more than PwmEdgeLeadUs: the pulse starts 2 us late (cause: interrupt entry),
-    // the end alarm has the same latency and ends the pulse 35 us after the actual start
+    // 6 us latency of the alarm interrupt: the state machine switches both edges at their time, the late take over
+    // still finds the confirmation
     fresh();
     sim::setAlarmLatency(6);
     const auto t0 = startBusPulse(104);
@@ -718,47 +717,15 @@ TEST_CASE("RP2350 timer: bus PWM edge counters with alarm interrupt latency", "[
     const auto low = txEdges(false);
     REQUIRE(high.size() == 1);
     REQUIRE(low.size() == 1);
-    // The state machine switches both edges at their time, independent of the alarm interrupt
     CHECK(high[0] == t0 + 104);
     CHECK(low[0] - high[0] == BitPulseTime);
-    CHECK(stats.txRiseLateUs[0] == 1);
-    CHECK(stats.txFallLateUs[0] == 1);
-    CHECK(stats.txWidthUs[BitPulseTime - 33] == 1);
-    CHECK(stats.lateEdgesOther == 0);
-    CHECK(stats.pioTxConfirmed == 2);
-}
-
-TEST_CASE("RP2350 timer: bus PWM edge counters - pulse end during a long RX edge interrupt", "[rp2350][timer][bus]")
-{
-    // The own echo of the pulse start runs the timer interrupt handler for 40 us. The TX edge interrupt
-    // (higher priority) interrupts it and ends the pulse at its exact time.
-    fresh();
-    slowCaptureHandler(40);
-    const auto t0 = startBusPulse(104);
-    sim::at(t0 + 105, [] { sim::fallingEdge(PIN_EIB_RX); }); // own echo
-    sim::advance(300);
-
-    const auto high = txEdges(true);
-    const auto low = txEdges(false);
-    REQUIRE(high.size() == 1);
-    REQUIRE(low.size() == 1);
-    CHECK(high[0] == t0 + 104);
-    CHECK(low[0] == t0 + 139);
-    CHECK(stats.txFallLateUs[0] == 1);
-    CHECK(stats.txFirstFallLateUs[0] == 1);
-    CHECK(stats.txFirstWidthUs[BitPulseTime - 33] == 1);
-    CHECK(stats.lateEdgesAfterRx == 0);
-    CHECK(stats.lateEdgesScheduledLate == 0);
-    CHECK(stats.lateEdgesOther == 0);
-    CHECK(stats.txEdgeFallbacks == 0);
-    CHECK(stats.rxIrqUs[5] == 1); // 32..63 us
-    CHECK(stats.rxIrqMaxUs == 40);
+    CHECK(txStateMachineStarts() == 1);
 }
 
 TEST_CASE("RP2350 timer: bus PWM - a long RX edge interrupt does not delay the pulse end", "[rp2350][timer][bus]")
 {
     // LPC11xx: the PWM output is hardware, the pulse ends after 35 us whatever interrupt runs.
-    // The TX edge interrupt has a higher priority than the RX edge interrupt.
+    // The state machine switches the TX edges independent of the interrupts.
     for (const uint32_t handlerUs: {20u, 33u, 40u, 80u})
     {
         DYNAMIC_SECTION("handler " << handlerUs << " us")
@@ -825,7 +792,6 @@ TEST_CASE("RP2350 timer: bus PWM - a long alarm interrupt handler does not delay
     REQUIRE(low.size() == 1);
     CHECK(high[0] == t0 + 104);
     CHECK(low[0] == t0 + 139);
-    CHECK(stats.txEdgeFallbacks == 0);
 }
 
 TEST_CASE("RP2350 timer PIO: a planned pulse start moved at least 3 us before it is replaced",
@@ -848,8 +814,7 @@ TEST_CASE("RP2350 timer PIO: a planned pulse start moved at least 3 us before it
     REQUIRE(low.size() == 1);
     CHECK(high[0] == t0 + 200);
     CHECK(low[0] - high[0] == BitPulseTime);
-    CHECK(stats.pioTxStrayHigh == 0);
-    CHECK(stats.pioTxResyncs == 0);
+    CHECK(txStateMachineStarts() == 1);
 }
 
 TEST_CASE("RP2350 timer PIO: a pulse start less than 3 us ahead is fixed, the stray pulse ends at once",
@@ -872,8 +837,7 @@ TEST_CASE("RP2350 timer PIO: a pulse start less than 3 us ahead is fixed, the st
     CHECK(low[0] - high[0] <= static_cast<uint64_t>(PioTargetLeadUs) + 2);
     CHECK(high[1] == t0 + 200);
     CHECK(low[1] - high[1] == BitPulseTime);
-    CHECK(stats.pioTxStrayHigh == 1);
-    CHECK(stats.pioTxResyncs == 0);
+    CHECK(txStateMachineStarts() == 1);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -919,7 +883,7 @@ TEST_CASE("RP2350 timer: capture without FALLING_EDGE ignores edges, old edges a
 TEST_CASE("RP2350 timer: edges closer than 8 us are captured (no spike filter)", "[rp2350][timer][capture]")
 {
     // As the LPC11xx the emulation captures every edge, bus.cpp checks short
-    // pulses itself. The diagnostics counters only count the short distances.
+    // pulses itself.
     fresh();
     timer16_1.begin();
     timer16_1.captureMode(CAP0, FALLING_EDGE);
@@ -935,13 +899,10 @@ TEST_CASE("RP2350 timer: edges closer than 8 us are captured (no spike filter)",
     sim::fallingEdge(PIN_EIB_RX);
     CHECK(timer16_1.capture(CAP0) == 108);
 
-    timer16_1.restart(); // a new time base, the distance to the previous edge still counts
+    timer16_1.restart(); // a new time base, 3 us after the previous edge
     sim::advance(3);
     sim::fallingEdge(PIN_EIB_RX);
     CHECK(timer16_1.capture(CAP0) == 3);
-
-    CHECK(stats.captureEvents == 4);
-    CHECK(stats.shortGapCaptures == 3);
 }
 
 TEST_CASE("RP2350 timer: an edge one RESET cycle later at a close timer value is captured", "[rp2350][timer][capture]")
@@ -1005,58 +966,62 @@ TEST_CASE("RP2350 timer: edges closer than 8 us are captured also over a RESET",
         }
     }
     CHECK(captures == std::vector<uint32_t>{101, 2, 5});
-    CHECK(stats.shortGapCaptures == 2);
-    CHECK(stats.shortGapUs[3] == 1);
-    CHECK(stats.shortGapUs[5] == 1);
 }
 
-TEST_CASE("RP2350 timer: edges closer than 8 us are counted with their distance", "[rp2350][timer][capture]")
+TEST_CASE("RP2350 timer: edges 1 to 8 us apart are captured each, two in the same microsecond once",
+          "[rp2350][timer][capture]")
 {
-    // Diagnostics (SBLIB_RP2350_TIMER_STATS): edges closer than 8 us to the previous one, all captured
+    // Every edge is captured with its own time; two edges in the same microsecond have the same time stamp
+    // and give one capture, as the LPC11xx capture register keeps only the last one
     fresh();
+    std::vector<uint32_t> captures; // capture values of the interrupt handler calls
+    handlerHook = [&captures](uint8_t)
+    {
+        captures.push_back(timer16_1.capture(CAP0));
+        timer16_1.resetFlags();
+    };
     timer16_1.begin();
-    timer16_1.captureMode(CAP0, FALLING_EDGE);
+    timer16_1.captureMode(CAP0, FALLING_EDGE | INTERRUPT);
+    timer16_1.interrupts();
     timer16_1.start();
 
     sim::advance(100);
-    sim::fallingEdge(PIN_EIB_RX); // first edge: no distance
-    CHECK(stats.shortGapCaptures == 0);
+    sim::fallingEdge(PIN_EIB_RX);
     sim::advance(5);
-    sim::fallingEdge(PIN_EIB_RX); // 5 us: counted
+    sim::fallingEdge(PIN_EIB_RX); // 5 us
     sim::advance(1);
-    sim::fallingEdge(PIN_EIB_RX); // 1 us: counted
+    sim::fallingEdge(PIN_EIB_RX); // 1 us
     sim::advance(2);
-    sim::fallingEdge(PIN_EIB_RX); // 2 us: counted
-    sim::fallingEdge(PIN_EIB_RX); // same microsecond: counted (PIO: the same time stamp, one capture)
+    sim::fallingEdge(PIN_EIB_RX); // 2 us
+    sim::fallingEdge(PIN_EIB_RX); // same microsecond
     sim::advance(8);
-    sim::fallingEdge(PIN_EIB_RX); // 8 us: not counted
+    sim::fallingEdge(PIN_EIB_RX); // 8 us
     sim::advance(7);
-    sim::fallingEdge(PIN_EIB_RX); // 7 us: counted
+    sim::fallingEdge(PIN_EIB_RX); // 7 us
     CHECK(timer16_1.capture(CAP0) == 123);
-
-    CHECK(stats.captureEvents == 6);
-    CHECK(stats.shortGapCaptures == 4);
-    CHECK(stats.rxEdgeDuplicates == 1);
-    CHECK(stats.minShortGapUs == 1);
-    CHECK(stats.shortGapUs[0] == 0);
-    CHECK(stats.shortGapCapturesInTx == 0);
-    CHECK(stats.shortGapUs[1] == 1);
-    CHECK(stats.shortGapUs[2] == 1);
-    CHECK(stats.shortGapUs[5] == 1);
-    CHECK(stats.shortGapUs[6] == 0);
-    CHECK(stats.shortGapUs[7] == 1);
+    CHECK(captures == std::vector<uint32_t>{100, 105, 106, 108, 116, 123});
 }
 
-TEST_CASE("RP2350 timer: edges closer than 8 us during an own TX pulse are counted", "[rp2350][timer][capture]")
+TEST_CASE("RP2350 timer: edges 3 and 4 us apart during and after an own TX pulse are captured",
+          "[rp2350][timer][capture]")
 {
     // Pulse t0 + 104 .. t0 + 139 (TX HIGH). An edge during the pulse and one after it, 3 and 4 us
-    // after the previous edge: only the first one counts as "during an own TX pulse".
+    // after the previous edge: each one is captured with its time and calls the handler.
     fresh();
     const auto t0 = startBusPulse(104);
+    std::vector<uint32_t> captures;
+    handlerHook = [&captures](uint8_t)
+    {
+        if (timer16_1.flag(CAP0))
+        {
+            captures.push_back(timer16_1.capture(CAP0));
+        }
+        timer16_1.resetFlags();
+    };
     sim::at(t0 + 105, [] { sim::fallingEdge(PIN_EIB_RX); }); // own echo
-    sim::at(t0 + 108, [] { sim::fallingEdge(PIN_EIB_RX); }); // during the pulse: counted, in TX
+    sim::at(t0 + 108, [] { sim::fallingEdge(PIN_EIB_RX); }); // during the pulse
     sim::at(t0 + 150, [] { sim::fallingEdge(PIN_EIB_RX); }); // after the pulse
-    sim::at(t0 + 154, [] { sim::fallingEdge(PIN_EIB_RX); }); // after the pulse: counted
+    sim::at(t0 + 154, [] { sim::fallingEdge(PIN_EIB_RX); }); // after the pulse
     sim::advance(300);
 
     const auto high = txEdges(true);
@@ -1065,12 +1030,8 @@ TEST_CASE("RP2350 timer: edges closer than 8 us during an own TX pulse are count
     REQUIRE(low.size() == 1);
     REQUIRE(high[0] == t0 + 104);
     REQUIRE(low[0] == t0 + 139);
-    CHECK(stats.captureEvents == 4);
-    CHECK(stats.shortGapCaptures == 2);
-    CHECK(stats.shortGapCapturesInTx == 1);
-    CHECK(stats.minShortGapUs == 3);
-    CHECK(stats.shortGapUs[3] == 1);
-    CHECK(stats.shortGapUs[4] == 1);
+    // RESET at the MAT2 event t0 + 138: the counter restarts at t0 + 139
+    CHECK(captures == std::vector<uint32_t>{105, 108, 150 - 139, 154 - 139});
 }
 
 TEST_CASE("RP2350 timer: capture during a global interrupt lock is handled after the lock", "[rp2350][timer][capture]")
@@ -1179,7 +1140,7 @@ TEST_CASE("RP2350 timer PIO: the bus timer claims one alarm and the TX state mac
     CHECK(sim::pioSmEnabled(sm));
     CHECK(static_cast<int>(sm) != pioRx.sm);
     CHECK(sim::pioProgramWordsUsed() == TxProgramLength + RxProgramLength);
-    CHECK(stats.pioTxSyncAttempts == 1);
+    CHECK(sim::pioSmStarts(sm) == 1); // synchronised to TIMERAWL at the first attempt
     CHECK_FALSE(sim::pinLevel(PIN_EIB_TX));
 
     timer16_1.end();
@@ -1233,10 +1194,11 @@ TEST_CASE("RP2350 timer PIO: the capture value is the timer value of the edge, a
           "[rp2350][timer][pio][capture]")
 {
     // The timer interrupt handler runs 30 us (match MAT1); an edge 5 us into it is captured with its own time.
-    // The software capture of the GPIO interrupt would read the time after the handler.
+    // A capture by software in the interrupt would read the time after the handler.
     fresh();
     uint32_t captured = 0;
     uint64_t captureCallUs = 0;
+    int captureCalls = 0;
     handlerHook = [&](uint8_t)
     {
         if (timer16_1.flag(TIMER_MATCH_MAT1))
@@ -1251,6 +1213,7 @@ TEST_CASE("RP2350 timer PIO: the capture value is the timer value of the edge, a
         {
             captured = timer16_1.capture(CAP0);
             captureCallUs = sim::now();
+            ++captureCalls;
         }
         timer16_1.resetFlags();
     };
@@ -1266,8 +1229,7 @@ TEST_CASE("RP2350 timer PIO: the capture value is the timer value of the edge, a
     sim::advance(200);
     CHECK(captured == 105);
     CHECK(captureCallUs >= t0 + 130);
-    CHECK(stats.rxEdgeDelayMaxUs >= 25);
-    CHECK(stats.rxEdgeIrqs == 1);
+    CHECK(captureCalls == 1); // one capture interrupt for the edge, 25 us or more after it
 }
 
 TEST_CASE("RP2350 timer PIO: an edge before a RESET is captured with the value of the old cycle",
@@ -1348,8 +1310,8 @@ TEST_CASE("RP2350 timer PIO: MAT0 re-armed during a running pulse does not start
 {
     // bus.cpp SEND_START_BIT syncs to a foreign edge captured 1 us before our pulse start, while our pulse runs
     // already: match(pwm, value + 1) and match(time, captureTime + 34). As on the LPC11xx the MAT0 match does not
-    // change the HIGH output. The software capture without PIO reads the edge after our pulse start, so bus.cpp
-    // does not sync there.
+    // change the HIGH output. A capture by software in the interrupt would read the edge after our pulse start, so
+    // bus.cpp would not sync there.
     fresh();
     const auto t0 = startBusPulse(104);
     sim::advance(104 + 3);

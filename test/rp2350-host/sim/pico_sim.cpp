@@ -65,6 +65,7 @@ namespace
         uint32_t isr = 0; // edge time, 0 = none
         uint32_t osr = 0;
         uint64_t enabledAtUs = 0;
+        uint32_t starts = 0;        // times the state machine was enabled
         uint64_t lastCommandUs = 0; // time the last pair of the TX FIFO became the edge times
         uint32_t pendingPairs = 0;  // pairs in the TX FIFO with a scheduled take over
         uint64_t edgeToken = 0;     // changes with the edge time (a scheduled edge of an old one is void)
@@ -1066,6 +1067,7 @@ namespace
         PioSm& st = s.sms[sm];
         st.enabled = true;
         st.enabledAtUs = s.nowUs;
+        ++st.starts;
         st.lastCommandUs = 0;
         st.pendingPairs = 0;
         ++st.commandToken;
@@ -1682,6 +1684,11 @@ namespace sim
     bool pioSmEnabled(const uint sm)
     {
         return s.sms[sm].enabled;
+    }
+
+    uint32_t pioSmStarts(const uint sm)
+    {
+        return s.sms[sm].starts;
     }
 
     uint32_t pioProgramWordsUsed()

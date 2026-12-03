@@ -434,7 +434,7 @@ TEST_CASE("bus: a telegram with a wrong checksum is neither taken nor acknowledg
 
 TEST_CASE("bus: late timer interrupts keep the frame and the pulse width", "[rp2350][bus]")
 {
-    // Up to PwmEdgeLeadUs the TX edge alarms come early enough: exact raster; above, at most the rest
+    // The state machine switches the TX edges at their time: exact raster with any alarm interrupt latency
     for (const uint32_t latency: {1u, 3u, 4u, 8u})
     {
         DYNAMIC_SECTION("alarm interrupt latency " << latency << " us")
@@ -453,12 +453,7 @@ TEST_CASE("bus: late timer interrupts keep the frame and the pulse width", "[rp2
             {
                 INFO("character " << n);
                 CHECK(chars[n].value == expected[n]);
-                int late = 0;
-                if (latency > PwmEdgeLeadUs)
-                {
-                    late = static_cast<int>(latency - PwmEdgeLeadUs);
-                }
-                CHECK(chars[n].maxBitOffsetUs <= late);
+                CHECK(chars[n].maxBitOffsetUs == 0);
                 for (const auto w: chars[n].widths)
                 {
                     CHECK(w == PulseTime);
@@ -472,10 +467,9 @@ TEST_CASE("bus: late timer interrupts keep the frame and the pulse width", "[rp2
 TEST_CASE("bus: a slow timer interrupt handler (bus.cpp from flash) keeps the frame and the pulse width",
           "[rp2350][bus]")
 {
-    // The TX edge interrupt interrupts the handler, the match processing follows it.
+    // The state machine switches the TX edges independent of the handler, the match processing follows it.
     // Up to 40 us per handler call in total (test board: at most 30 us in the alarm interrupt, 38 us in the
-    // RX edge interrupt). With the RX edge interrupt above the TX edge this failed from 40 us on; from 60 us on
-    // bus.cpp misses its next match also with the TX edge interrupt (the handler runs into the next bit).
+    // RX edge interrupt).
     const std::vector<uint8_t> longTelegram = {0xBC, 0x00, 0x00, 0x00, 0x01, 0x64, 0x62, 0x41, 0x01, 0x0E, 0xE0};
     for (const uint32_t before: {0u, 10u, 30u})
     {

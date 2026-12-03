@@ -49,12 +49,10 @@ if(SBLIB_MCU STREQUAL "RP2350")
     include(sblib.cmake)
     add_library(sblib_rp2350 STATIC ${SBLIB_RP2350_SRC})
     target_include_directories(sblib_rp2350 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/inc)
-    option(SBLIB_RP2350_TIMER_STATS "Diagnostics: counters of the RP2350 timer emulation (timerEmulationStats())" OFF)
     target_compile_definitions(sblib_rp2350 PUBLIC
         ${SBLIB_BOARD_DEFINITION}
         $<$<CONFIG:Release>:NDEBUG>
         $<$<CONFIG:Debug>:DEBUG>
-        $<$<BOOL:${SBLIB_RP2350_TIMER_STATS}>:SBLIB_RP2350_TIMER_STATS>
         SBLIB_MAX_APDU_LENGTH=${SBLIB_MAX_APDU_LENGTH}
     )
     target_link_libraries(sblib_rp2350 PUBLIC
