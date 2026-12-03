@@ -1217,6 +1217,17 @@ TEST_CASE("RP2350 timer PIO: begin() stops with fatalError() if clk_sys has no i
     sim::setSysClockHz(SYS_CLK_HZ);
 }
 
+TEST_CASE("RP2350 timer PIO: the TX state machine starts at its first attempt also with a delay of the code",
+          "[rp2350][timer][pio]")
+{
+    // The start time is PioSyncLeadUs ahead: three pioTxExec() take 6 ticks, so a delay of the code by 1 us after
+    // the start time was set still reaches the wait for its tick (timer_pio_tx.cpp pioTxStartSynchronised())
+    fresh();
+    sim::stallNextPioPut(1); // the first pio_sm_put() of begin() writes the start time
+    timer16_1.begin();
+    CHECK(txStateMachineStarts() == 1);
+}
+
 // ---------------------------------------------------------------------------------------------
 // KNX bus by PIO: RX edges by a state machine and DMA
 // ---------------------------------------------------------------------------------------------

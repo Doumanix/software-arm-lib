@@ -60,6 +60,14 @@ namespace
     // after the current one. 1 us more as margin.
     constexpr int32_t PioSendWaitUs = 4;
     constexpr int PioSyncAttempts = 5;
+    // pioTxExec(): the instruction takes one cycle of the state machine (0.1 us at TxSmHz); waitTicks(2) returns
+    // right after the second tick of TIMERAWL, 1 to 2 us later
+    constexpr uint32_t PioExecTicks = 2;
+    // Start time of the state machine, ahead of TIMERAWL when it is set (pioTxStartSynchronised()): after it the
+    // code does three pioTxExec() and returns at the latest right after the 3 * PioExecTicks = 6th tick (the first
+    // waitTicks() starts within a microsecond, the other ones right after a tick). With 2 ticks more the loop
+    // waits at least 1 us for the tick of the start time, a delay of the code by up to 1 us keeps the start valid.
+    constexpr uint32_t PioSyncLeadUs = 3 * PioExecTicks + 2;
     // A pulse end planned with its start: at most this long after it (longer: planned after the start)
     constexpr uint32_t PioMaxPlannedPulseUs = 200;
 
@@ -146,7 +154,7 @@ namespace
     void TIMER_RAM_FUNC(pioTxExec)(const uint instr)
     {
         pio_sm_exec(BusPio, static_cast<uint>(pioTx.sm), instr);
-        waitTicks(2);
+        waitTicks(PioExecTicks);
     }
 
     /**
@@ -165,7 +173,7 @@ namespace
         pioTxExec(pio_encode_set(pio_pins, 0));
         pioTxExec(pio_encode_mov(pio_isr, pio_null));
         pioTxExec(pio_encode_jmp(static_cast<uint>(pioTx.programOffset) + TxProgramStart));
-        const uint32_t startUs = nowUs() + 6;
+        const uint32_t startUs = nowUs() + PioSyncLeadUs;
         pio_sm_put(BusPio, sm, 0u - startUs);
         pioTxExec(pio_encode_pull(false, true));
         pioTxExec(pio_encode_mov(pio_x, pio_osr));

@@ -428,6 +428,8 @@ namespace sim
     // Fault injection (not expected on the chip): the TX state machine stops executing, it takes no pair from its
     // TX FIFO and switches no edge, until pio_sm_restart()
     void pioSmHalt(uint sm);
+    // Delay of the code: the next pio_sm_put() returns us microseconds later (e.g. a slow memory access after it)
+    void stallNextPioPut(uint32_t us);
     uint32_t pioProgramWordsUsed();
     bool dmaChannelClaimed(uint channel);
     // System clock returned by clock_get_hz(clk_sys)

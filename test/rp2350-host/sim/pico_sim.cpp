@@ -119,6 +119,7 @@ namespace
         std::function<bool()> inputModel[GpioCount];
 
         bool busyWaitAdvance = false;
+        uint32_t pioPutStallUs = 0; // the next pio_sm_put() takes this long (sim::stallNextPioPut())
         uint32_t readsWithoutProgress = 0;
         bool processingEvents = false;
         uint32_t processingIsrLevel = 0; // insideIsr when the busy wait processing started
@@ -1353,6 +1354,20 @@ void pio_sm_put(const PIO pio, const uint sm, const uint32_t data)
     {
         txScheduleCommands(sm);
     }
+    if (s.pioPutStallUs > 0)
+    {
+        // The code is delayed after the write (busy wait model: the time moves on while it is read)
+        if (!s.busyWaitAdvance)
+        {
+            throw std::logic_error("pico_sim: stallNextPioPut() needs the busy wait model");
+        }
+        const uint64_t endUs = s.nowUs + s.pioPutStallUs;
+        s.pioPutStallUs = 0;
+        while (readTime() < endUs)
+        {
+            // the code is stalled
+        }
+    }
 }
 
 void pio_sm_restart(const PIO pio, const uint sm)
@@ -1695,6 +1710,11 @@ namespace sim
     void pioSmHalt(const uint sm)
     {
         s.sms[sm].halted = true;
+    }
+
+    void stallNextPioPut(const uint32_t us)
+    {
+        s.pioPutStallUs = us;
     }
 
     uint32_t pioProgramWordsUsed()
