@@ -20,6 +20,7 @@ RC=0
 export SB_SETUP_ARCH=x86_64
 export SB_SETUP_FAKE_NET=ok
 export SB_SETUP_FAKE_FREE_KB=$((50 * 1024 * 1024))
+export SB_SETUP_FAKE_USR_LOCAL_FREE_KB=$((50 * 1024 * 1024))
 export SB_SETUP_FAKE_CMAKE_VERSION=3.28.3
 export SB_SETUP_FAKE_APT_CMAKE_VERSION=3.25.1
 export SB_SETUP_FAKE_INSTALLED_PKGS="git curl ca-certificates xz-utils unzip tar coreutils build-essential"
@@ -404,7 +405,7 @@ expect 0 "profile forks"
 # IDE choice
 start "yes takes vscode as ide"
 run --yes --dry-run
-if [[ $RC == 0 ]] && grep -qF "IDE (none vscode clion) -> vscode (--yes)" "$DIR/setup.log"; then
+if [[ $RC == 0 ]] && grep -qF "IDE (none vscode clion mcuxpresso) -> vscode (--yes)" "$DIR/setup.log"; then
     pass
 else
     fail "rc $RC"
@@ -412,8 +413,8 @@ fi
 
 start "interactive ide choice"
 run_input '\nclion\n' --dry-run
-if [[ $RC == 0 ]] && grep -qF "IDE (none vscode clion) [vscode]:" "$OUT" &&
-   grep -qF "IDE (none vscode clion) -> clion" "$DIR/setup.log"; then
+if [[ $RC == 0 ]] && grep -qF "IDE (none vscode clion mcuxpresso) [vscode]:" "$OUT" &&
+   grep -qF "IDE (none vscode clion mcuxpresso) -> clion" "$DIR/setup.log"; then
     pass
 else
     fail "rc $RC"
@@ -423,17 +424,89 @@ start "ide none in a dry run"
 run --yes --dry-run --ide none
 expect 0 "[5] IDE: none (--ide none)"
 
-start "ide mcuxpresso stops"
+# MCUXpresso needs the developer (NXP account, sudo, license): never with --yes, also not from an earlier run
+start "mcuxpresso with yes stops"
 run --yes --dry-run --ide mcuxpresso
-expect 2 "MCUXpresso is not part of this version, see the section IDE"
+if [[ $RC == 2 && ! -e $DIR/setup-state.txt ]] &&
+   grep -qF "ERROR: --ide mcuxpresso does not work with --yes: the download needs your NXP account" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
 
-start "interactive mcuxpresso stops"
+start "yes stops when the earlier run chose mcuxpresso"
+printf 'option.ide=mcuxpresso\ndone=0\n' > "$DIR/setup-state.txt"
+run --yes --stop-after 1
+expect 2 "--ide mcuxpresso does not work with --yes"
+
+start "interactive mcuxpresso in a dry run"
 run_input '\nmcuxpresso\n' --dry-run
-expect 2 "MCUXpresso is not part of this version"
+if [[ $RC == 0 ]] && grep -qF "IDE (none vscode clion mcuxpresso) -> mcuxpresso" "$DIR/setup.log" &&
+   grep -qF "[5] free space in /usr/local: 50 GB, 4 GB needed for the MCUXpresso IDE" "$OUT" &&
+   ! grep -qF "not supported by NXP" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "mcuxpresso on ubuntu without the nxp warning"
+run --stop-after 0 --ide mcuxpresso
+if [[ $RC == 0 ]] && grep -qF "[0] free space: 50 GB, 6 GB needed with MCUXpresso" "$OUT" &&
+   grep -qF "[0] free space in /usr/local: 50 GB, 4 GB needed for the MCUXpresso IDE" "$OUT" &&
+   ! grep -qF "not supported by NXP" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Debian 12: NXP does not support the IDE there, only a yes continues
+start "mcuxpresso on debian without an answer stops"
+SB_SETUP_OS_RELEASE=$(os_release debian) run --dry-run --ide mcuxpresso
+if [[ $RC == 2 ]] && grep -qF "the MCUXpresso IDE is not supported by NXP on Debian GNU/Linux 12 (bookworm)" "$OUT" &&
+   grep -qF "no answer, taken as no" "$OUT" && grep -qF "ERROR: stopped: the MCUXpresso IDE is not supported" "$OUT"
+then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "mcuxpresso on debian with no stops"
+SB_SETUP_OS_RELEASE=$(os_release debian) run_input '\n' --stop-after 0 --ide mcuxpresso
+expect 2 "stopped: the MCUXpresso IDE is not supported by NXP on Debian"
+
+start "mcuxpresso on debian after yes"
+SB_SETUP_OS_RELEASE=$(os_release debian) run_input 'y\n' --stop-after 0 --ide mcuxpresso
+if [[ $RC == 0 ]] && grep -qF "Continue with the MCUXpresso IDE on Debian GNU/Linux 12 (bookworm)? (y/N) -> y" \
+       "$DIR/setup.log"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "mcuxpresso chosen in step 5 on debian asks"
+SB_SETUP_OS_RELEASE=$(os_release debian) run_input '\nmcuxpresso\n' --dry-run
+if [[ $RC == 2 ]] && grep -qF "[5] WARNING: the MCUXpresso IDE is not supported by NXP" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# /usr/local, where NXP installs the IDE, is checked in step 0; a dry run only warns
+start "too little space in usr local"
+SB_SETUP_FAKE_USR_LOCAL_FREE_KB=$((4 * 1024 * 1024 - 1)) run --stop-after 0 --ide mcuxpresso
+expect 2 "ERROR: only 3 GB free in /usr/local, the MCUXpresso IDE needs 4 GB there"
+
+start "too little space in usr local in a dry run"
+SB_SETUP_FAKE_USR_LOCAL_FREE_KB=1000 run --dry-run --stop-after 0 --ide mcuxpresso
+expect 0 "WARNING: only 0 GB free in /usr/local, the MCUXpresso IDE needs 4 GB there; the setup would stop here"
+
+start "usr local that does not exist yet"
+SB_SETUP_FAKE_USR_LOCAL="$DIR/no such/local" SB_SETUP_FAKE_USR_LOCAL_FREE_KB="" run --stop-after 0 --ide mcuxpresso
+expect 0 "[0] free space in $DIR/no such/local: "
 
 start "unknown ide"
 run --yes --dry-run --ide eclipse
-expect 2 "unknown IDE 'eclipse', choose one of: none vscode clion"
+expect 2 "unknown IDE 'eclipse', choose one of: none vscode clion mcuxpresso"
 
 start "stop-after needs a step"
 run --yes --dry-run --stop-after 9
@@ -487,11 +560,15 @@ else
     fail "rc $RC"
 fi
 
-# Minimum and warning by IDE (GB): none 4 and 10, vscode 6 and 12, clion 12 and 18; --yes without --ide is vscode.
+# Minimum and warning by IDE (GB): none 4 and 10, vscode 6 and 12, clion 12 and 18, mcuxpresso 6 and 12 (without
+# --yes, which it refuses); --yes without --ide is vscode.
 # With enough space step 0 names the minimum of the IDE
 while read -r ide min warning with; do
     start "space limits with ide $ide are $min and $warning GB"
-    args=(--yes --stop-after 0)
+    args=(--stop-after 0)
+    if [[ $ide != mcuxpresso ]]; then
+        args+=(--yes)
+    fi
     if [[ $ide != default ]]; then
         args+=(--ide "$ide")
     fi
@@ -515,6 +592,7 @@ none 4 10 without an IDE
 vscode 6 12 with VS Code
 default 6 12 with VS Code
 clion 12 18 with CLion
+mcuxpresso 6 12 with MCUXpresso
 EOF
 
 # Step 0 counts the default vscode; CLion chosen in step 5 is checked again before its download

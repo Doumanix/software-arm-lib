@@ -31,6 +31,8 @@
 #   SB_SETUP_OS_RELEASE=<file>             instead of /etc/os-release
 #   SB_SETUP_ARCH=<arch>                   instead of uname -m
 #   SB_SETUP_FAKE_FREE_KB=<n>              free space in KiB
+#   SB_SETUP_FAKE_USR_LOCAL=<dir>          instead of /usr/local, the folder of the MCUXpresso IDE
+#   SB_SETUP_FAKE_USR_LOCAL_FREE_KB=<n>    free space in KiB there
 #   SB_SETUP_FAKE_NET=ok|fail              result of the network check
 #   SB_SETUP_FAKE_CMAKE_VERSION=<v>|none   version of the system CMake
 #   SB_SETUP_FAKE_APT_CMAKE_VERSION=<v>    CMake version the package manager offers
@@ -51,8 +53,9 @@ set -euo pipefail
 SB_FORKS_BRANCH="RP235x-compatibility"
 SB_PROFILES=(forks selfbus darthyson custom)
 SB_DEFAULT_PROFILE="forks"
-# IDE of step 5; MCUXpresso is known, but not part of this version
-SB_IDES=(none vscode clion)
+# IDE of step 5; MCUXpresso is installed half-automatically (download with an NXP account, sudo, license), so not
+# with --yes
+SB_IDES=(none vscode clion mcuxpresso)
 SB_DEFAULT_IDE="vscode"
 declare -A SB_PROFILE_LIB_URL=(
     [forks]="https://github.com/Doumanix/software-arm-lib.git"
@@ -78,11 +81,15 @@ SB_SOURCE_DATE_EPOCH=1735689600
 SB_MIN_CMAKE="3.28"
 # Free space in GB by IDE: below the minimum the setup stops, below the warning it only warns. Measured on Ubuntu
 # 24.04: a run takes about 2.5 GB without an IDE, 3.9 GB with VS Code and 9.5 GB with CLion (5.8 GB extracted, its
-# 2 GB archive until it is extracted)
-declare -A SB_MIN_FREE_GB=([none]=4 [vscode]=6 [clion]=12)
-declare -A SB_WARN_FREE_GB=([none]=10 [vscode]=12 [clion]=18)
-declare -A SB_SETUP_SIZE=([none]="about 2.5 GB" [vscode]="about 4 GB with VS Code" [clion]="about 9.5 GB with CLion")
-declare -A SB_IDE_WITH=([none]="without an IDE" [vscode]="with VS Code" [clion]="with CLion")
+# 2 GB archive until it is extracted). MCUXpresso: the folder as without an IDE plus 2 GB for the installer in
+# downloads/; the IDE itself goes to /usr/local, which needs SB_MCUXPRESSO_MIN_FREE_GB GB (both to be measured)
+declare -A SB_MIN_FREE_GB=([none]=4 [vscode]=6 [clion]=12 [mcuxpresso]=6)
+declare -A SB_WARN_FREE_GB=([none]=10 [vscode]=12 [clion]=18 [mcuxpresso]=12)
+declare -A SB_SETUP_SIZE=([none]="about 2.5 GB" [vscode]="about 4 GB with VS Code" [clion]="about 9.5 GB with CLion"
+                          [mcuxpresso]="about 4 GB with the MCUXpresso installer, to be measured")
+declare -A SB_IDE_WITH=([none]="without an IDE" [vscode]="with VS Code" [clion]="with CLion"
+                        [mcuxpresso]="with MCUXpresso")
+SB_MCUXPRESSO_MIN_FREE_GB=4
 SB_SUPPORTED_DISTROS=("ubuntu 24.04" "ubuntu 26.04" "debian 12")
 SB_PACKAGES=(git curl ca-certificates xz-utils unzip tar coreutils)
 # Without these picotool is built without USB
@@ -145,7 +152,7 @@ Sets up the Selfbus build environment for the LPC11xx and the RP2350 in the fold
   --no-download          the build check downloads nothing (-DSB_NO_DOWNLOAD=ON for build-lpc.cmake)
   --no-rp                only the LPC11xx: no Pico SDK, no picotool, no RP2350 build check
   --no-debug             no debug tools: no OpenOCD, no udev rule, no GDB check
-  --ide <name>           IDE of step 5: vscode (default), clion or none
+  --ide <name>           IDE of step 5: vscode (default), clion, mcuxpresso (not with --yes) or none
   --probe-check          with a plugged in probe and RP2350: OpenOCD only connects and reads (init, targets,
                          shutdown); no flash, no reset. Without this option the setup touches no hardware.
   --dry-run              only show the plan, write nothing but setup.log
@@ -353,16 +360,30 @@ host_arch() {
 }
 
 free_kb() {
-    local _ avail
     if [[ -n ${SB_SETUP_FAKE_FREE_KB:-} ]]; then
         printf '%s\n' "$SB_SETUP_FAKE_FREE_KB"
         return
     fi
-    df -Pk -- "$SB_ROOT" | {
+    free_kb_in "$SB_ROOT"
+}
+
+# Free space in KiB in the file system of <dir>, or of its nearest existing parent
+free_kb_in() {
+    local dir=$1 _ avail
+    while [[ ! -d $dir && $dir == /?* ]]; do
+        dir=${dir%/*}
+        dir=${dir:-/}
+    done
+    df -Pk -- "$dir" | {
         read -r _
         read -r _ _ _ avail _
         printf '%s\n' "$avail"
     }
+}
+
+# Folder of the MCUXpresso IDE installations (NXP installs to /usr/local/mcuxpressoide-<version>)
+mcuxpresso_prefix() {
+    printf '%s\n' "${SB_SETUP_FAKE_USR_LOCAL:-/usr/local}"
 }
 
 net_ok() {
@@ -734,6 +755,43 @@ check_free_space() {
     fi
 }
 
+# The MCUXpresso IDE goes to /usr/local, maybe another file system: stops if it has less than
+# SB_MCUXPRESSO_MIN_FREE_GB free; a dry run only warns
+check_mcuxpresso_space() {
+    local dir free text
+    dir=$(mcuxpresso_prefix)
+    if [[ -n ${SB_SETUP_FAKE_USR_LOCAL_FREE_KB:-} ]]; then
+        free=$SB_SETUP_FAKE_USR_LOCAL_FREE_KB
+    else
+        free=$(free_kb_in "$dir")
+    fi
+    if ((free < SB_MCUXPRESSO_MIN_FREE_GB * 1024 * 1024)); then
+        text="only $((free / 1024 / 1024)) GB free in $dir, the MCUXpresso IDE needs"
+        text+=" $SB_MCUXPRESSO_MIN_FREE_GB GB there"
+        if [[ $SB_DRY_RUN == 1 ]]; then
+            warn "$text; the setup would stop here"
+            return
+        fi
+        die 2 "$text"
+    fi
+    say "free space in $dir: $((free / 1024 / 1024)) GB, $SB_MCUXPRESSO_MIN_FREE_GB GB needed for the MCUXpresso IDE"
+}
+
+# NXP supports the MCUXpresso IDE on Ubuntu 22.04 and 24.04 LTS only: on Debian continue only after a yes (without an
+# answer it stops)
+check_mcuxpresso_distro() {
+    read_os_release
+    if [[ $SB_OS_ID != debian ]]; then
+        return
+    fi
+    warn "the MCUXpresso IDE is not supported by NXP on $SB_OS_NAME (only Ubuntu 22.04 and 24.04 LTS); its" \
+         "installer or its toolchain may not work"
+    if ! confirm "Continue with the MCUXpresso IDE on $SB_OS_NAME?" n; then
+        die 2 "stopped: the MCUXpresso IDE is not supported by NXP on $SB_OS_NAME (--ide vscode, clion or none" \
+              "work there)"
+    fi
+}
+
 # Step 0: distribution, architecture, free space, network, tools
 step_0() {
     local arch free tool missing=()
@@ -761,6 +819,10 @@ step_0() {
     say "architecture $arch: supported"
     # An IDE that step 5 asks for is counted as the default
     check_free_space "${SB_OPT[ide]:-$SB_DEFAULT_IDE}"
+    if [[ ${SB_OPT[ide]} == mcuxpresso ]]; then
+        check_mcuxpresso_distro
+        check_mcuxpresso_space
+    fi
     if net_ok; then
         say "network: github.com reachable"
     elif need_network; then
@@ -1214,13 +1276,17 @@ setup_picotool() {
 # Stops unless <ide> is one of SB_IDES
 check_ide_choice() {
     case $1 in
-        none | vscode | clion) ;;
-        mcuxpresso)
-            die 2 "MCUXpresso is not part of this version, see the section IDE of the setup script in the README of" \
-                  "the library; choose one of: ${SB_IDES[*]}"
-            ;;
+        none | vscode | clion | mcuxpresso) ;;
         *) die 2 "unknown IDE '$1', choose one of: ${SB_IDES[*]}" ;;
     esac
+}
+
+# The MCUXpresso IDE needs the developer: the download with an NXP account, sudo and the license of the installer
+check_mcuxpresso_not_yes() {
+    if [[ $SB_YES == 1 && ${SB_OPT[ide]} == mcuxpresso ]]; then
+        die 2 "--ide mcuxpresso does not work with --yes: the download needs your NXP account, the installer sudo and" \
+              "your answer to its license; start without --yes"
+    fi
 }
 
 # Step 5 (VS Code): the pinned tarball in tools/vscode-<version>/ in portable mode (its folder data/ keeps settings and
@@ -1502,6 +1568,10 @@ step_5() {
         if ((SB_MIN_FREE_GB[${SB_OPT[ide]}] > SB_MIN_FREE_GB[$SB_DEFAULT_IDE])); then
             check_free_space "${SB_OPT[ide]}"
         fi
+        if [[ ${SB_OPT[ide]} == mcuxpresso ]]; then
+            check_mcuxpresso_distro
+            check_mcuxpresso_space
+        fi
     fi
     if [[ ${SB_OPT[ide]} == none ]]; then
         say "IDE: none (--ide none); use selfbus-env.sh with CMake and an editor of your choice"
@@ -1519,6 +1589,7 @@ step_5() {
     case ${SB_OPT[ide]} in
         vscode) setup_vscode "$pins" ;;
         clion) setup_clion "$pins" ;;
+        mcuxpresso) die 2 "the installation of the MCUXpresso IDE is not part of this version yet" ;;
     esac
     write_workspace "${SB_OPT[ide]}"
 }
@@ -2293,6 +2364,7 @@ main() {
             say "continuing an earlier run, done steps:$SB_DONE"
         fi
     fi
+    check_mcuxpresso_not_yes
     if [[ $SB_PROBE_CHECK == 1 && ${SB_OPT[no_debug]} == 1 ]]; then
         die 2 "--probe-check needs the debug tools, it does not work with --no-debug"
     fi
