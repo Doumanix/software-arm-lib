@@ -31,6 +31,18 @@ void reverseCopy(uint8_t* dest, const uint8_t* src, int len);
 void fatalError();
 
 /**
+ * Call after an error was handled like the specification demands, not instead of that handling.
+ * A debug build (DEBUG defined) stops in @ref fatalError() then, so the error is found while debugging.
+ * Without DEBUG it does nothing.
+ */
+inline void failHardInDebug()
+{
+#ifdef DEBUG
+    fatalError();
+#endif
+}
+
+/**
  * Set the Pin for fatalError()
  * @param newPin - the new Pin
  */

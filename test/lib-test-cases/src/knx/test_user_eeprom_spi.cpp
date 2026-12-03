@@ -9,6 +9,7 @@
 #include "mask0701_fixture.h"
 #include "mask07xx_test_helpers.h"
 #include "test_user_eeprom.h"
+#include "../fatal_error_throws.h"
 
 #include <sblib/eib/userEepromSpi.h>
 #include <sblib/timer.h>
@@ -350,11 +351,23 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: power loss during a d
     // Every 7th bus byte is enough to hit each phase of every write, all bytes take too long
     const Data addressTable = F::addressTableBytes();
     uint64_t loadedAfterFailure = 0;
+    int roundsFailingHard = 0; //!< rounds in which a write the power loss broke ended in failHardInDebug()
     for (uint64_t failAt = 0; failAt <= downloadBytes + 7; failAt += 7)
     {
         F f; // erases the chip and boots
         chip.powerFailAfterBytes(failAt);
+        ExpectFailHardInDebug powerLoss; // not const: fatalError() counts in it
         f.downloadTables();
+        // a write the power loss breaks ends in failHardInDebug(); a download without power loss in none, and without
+        // DEBUG it does nothing
+        if ((failAt >= downloadBytes) || (failHardCallsInDebug(1) == 0))
+        {
+            CHECK(powerLoss.calls == 0);
+        }
+        if (powerLoss.calls > 0)
+        {
+            roundsFailingHard++;
+        }
         f.restart(); // powers the chip on again
 
         INFO("power loss at bus byte " << failAt << " of " << downloadBytes);
@@ -367,6 +380,7 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: power loss during a d
         REQUIRE(chip.violations == 0);
     }
     REQUIRE(loadedAfterFailure > 0);
+    CHECK(roundsFailingHard >= failHardCallsInDebug(1)); // with DEBUG at least one power loss breaks a write
 }
 
 TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: group addresses without SPI in the bus interrupt",
@@ -449,7 +463,7 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: the extension of the 
         REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_LOADING);
         f.memoryWrite(F::MAPPER_START, {0x11, 0x22});
         chip.stuckInWriteCycle = true;
-        f.loadControlMem(OT_APPLICATION, LC_LOAD_COMPLETED);
+        static_cast<void>(FAILS_HARD_IN_DEBUG(f.loadControlMem(OT_APPLICATION, LC_LOAD_COMPLETED)));
         chip.stuckInWriteCycle = false; // the user EEPROM in the same chip can be read again
         // an error during the load process (KNX 03_05_01 4.23.2.3.2)
         REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_ERROR);
@@ -489,10 +503,12 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: a Memory_Write to a f
     CHECK(mask07xx::memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x20, {0xA5}) == 1);
 
     chip.ignoreWriteEnable = true;
-    CHECK(mask07xx::memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x21, {0x5A}) == 0); // fails in this write
+    // fails in this write
+    CHECK(FAILS_HARD_IN_DEBUG(mask07xx::memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x21, {0x5A})) == 0);
     chip.ignoreWriteEnable = false;
     REQUIRE(f.spiUserEeprom->failed());
-    CHECK(mask07xx::memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x22, {0x33}) == 0); // failed before
+    // failed before
+    CHECK(FAILS_HARD_IN_DEBUG(mask07xx::memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x22, {0x33})) == 0);
     const uint8_t value = 0x33;
     CHECK_FALSE(f.bcu->writeUserMemory(F::USER_EEPROM_FIRST + 0x22, &value, 1));
 }

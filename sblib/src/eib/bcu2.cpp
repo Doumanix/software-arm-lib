@@ -130,7 +130,8 @@ uint8_t BCU2::storeLoadState(const uint8_t objectIdx, uint8_t state)
         flashGuard.resumeAfterFlash();
     }
     // marks the user EEPROM as modified only on a change; no state before the data of the extension
-    if (!flushed || !userEeprom->setLoadState(objectIdx, state))
+    const bool failed = !flushed || !userEeprom->setLoadState(objectIdx, state);
+    if (failed)
     {
         userMemoryWriteFailed();
         state = LS_ERROR;
@@ -139,6 +140,10 @@ uint8_t BCU2::storeLoadState(const uint8_t objectIdx, uint8_t state)
     if (objectIdx == OT_ADDR_TABLE)
     {
         static_cast<AddrTablesBCU2*>(addrTables)->refreshGroupAddresses();
+    }
+    if (failed)
+    {
+        failHardInDebug();
     }
     return state;
 }
@@ -272,6 +277,7 @@ bool BCU2::extensionMemoryOperation(uint32_t addressStart, uint8_t* payLoad, con
                 if (!done)
                 {
                     userMemoryWriteFailed(); // in range: the backend failed
+                    failHardInDebug();
                 }
             }
         }
