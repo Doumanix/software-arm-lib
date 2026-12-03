@@ -351,14 +351,23 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: power loss during a d
     // Every 7th bus byte is enough to hit each phase of every write, all bytes take too long
     const Data addressTable = F::addressTableBytes();
     uint64_t loadedAfterFailure = 0;
+    int roundsFailingHard = 0; //!< rounds in which a write the power loss broke ended in failHardInDebug()
     for (uint64_t failAt = 0; failAt <= downloadBytes + 7; failAt += 7)
     {
         F f; // erases the chip and boots
         chip.powerFailAfterBytes(failAt);
         ExpectFailHardInDebug powerLoss; // not const: fatalError() counts in it
         f.downloadTables();
-        // a write the power loss breaks ends in failHardInDebug(), a download without power loss in none
-        CHECK(((powerLoss.calls == 0) || (failAt < downloadBytes)));
+        // a write the power loss breaks ends in failHardInDebug(); a download without power loss in none, and without
+        // DEBUG it does nothing
+        if ((failAt >= downloadBytes) || (failHardCallsInDebug(1) == 0))
+        {
+            CHECK(powerLoss.calls == 0);
+        }
+        if (powerLoss.calls > 0)
+        {
+            roundsFailingHard++;
+        }
         f.restart(); // powers the chip on again
 
         INFO("power loss at bus byte " << failAt << " of " << downloadBytes);
@@ -371,6 +380,7 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: power loss during a d
         REQUIRE(chip.violations == 0);
     }
     REQUIRE(loadedAfterFailure > 0);
+    CHECK(roundsFailingHard >= failHardCallsInDebug(1)); // with DEBUG at least one power loss breaks a write
 }
 
 TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: group addresses without SPI in the bus interrupt",
