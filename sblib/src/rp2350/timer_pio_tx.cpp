@@ -57,8 +57,9 @@ namespace
     // Wait this long for room for a pair in the TX FIFO (4 words). The state machine takes a pair in every
     // microsecond without an edge (wait: mov y, status) and none in a microsecond with an edge; a pulse start and
     // its end can follow in the next two microseconds, so a pair is taken at the latest in the third microsecond
-    // after the current one. 1 us more as margin.
-    constexpr int32_t PioSendWaitUs = 4;
+    // after the current one (about 0.5 us into it), before the 4th tick. The wait ends with the 5th tick: 1 us more
+    // as margin.
+    constexpr int32_t PioSendWaitUs = 5;
     constexpr int PioSyncAttempts = 5;
     // pioTxExec(): the instruction takes one cycle of the state machine (0.1 us at TxSmHz); waitTicks(2) returns
     // right after the second tick of TIMERAWL, 1 to 2 us later
