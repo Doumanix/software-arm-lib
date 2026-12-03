@@ -1,6 +1,6 @@
 /*
- * Tests for the repetition of a failed write of the RAM mirror of the user EEPROM (UserEeprom::writeMirror) by
- * BcuDefault::loop(), with the user EEPROM of BCU1 and BCU2
+ * Tests for the write of the RAM mirror of the user EEPROM (UserEeprom::writeMirror) that follows a failed one: after
+ * a change BcuDefault::loop() writes again, with the user EEPROM of BCU1 and BCU2
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -21,11 +21,10 @@ namespace
     /** In the user EEPROM from 0x0100 of both masks (userEepromBCU1.h:25, userEepromBCU2.h:27) */
     constexpr uint16_t Address = 0x01f0;
     constexpr uint32_t WriteDelayMs = 50; //!< write delay after a change of the user EEPROM (userEeprom.cpp:272)
-    /** Wait of loop() after the first failed flush, BcuDefault::FLUSH_RETRY_MS (bcu_default.h:297) */
-    constexpr uint32_t FlushRetryMs = 1000;
     constexpr uint32_t TargetPage = 2; //!< the failing copy is the third page of the sector, not its first one
     constexpr uint8_t OldValue = 0x22; //!< content of the valid page before the failing copy
     constexpr uint8_t NewValue = 0x6c; //!< content of the failing copy, not IAP_EMU_CUT_PATTERN_BYTE (iap_emu.h:97)
+    constexpr uint8_t NextValue = 0x6d; //!< the change after the failing copy, not IAP_EMU_CUT_PATTERN_BYTE either
 
     template<class Bcu>
     struct Mask;
@@ -100,10 +99,33 @@ namespace
     }
 } // namespace
 
+TEMPLATE_TEST_CASE("After a failed program of a copy in the middle of the sector the next change takes the same page",
+                   "[userEeprom][mirror-retry]", BCU1, BCU2)
+{
+    auto bcu = startBeforeTargetPage<TestType>();
+    UserEeprom& eeprom = *bcu->userEeprom;
+    const int erases = iap_calls[I_ERASE];
+    const unsigned int programs = iap_program_log_count;
+
+    iap_fail_countdown = 1; // the copy to the next page fails and writes nothing (iap_emu.h:47-49)
+    changeAndFlush(*bcu, eeprom, NewValue);
+    REQUIRE(iap_fail_countdown == 0);
+    CHECK(eeprom.isModified());
+    CHECK(iap_program_log_count == programs);
+
+    changeAndFlush(*bcu, eeprom, NextValue); // a failed flush isn't repeated, a change writes again
+    CHECK_FALSE(eeprom.isModified());
+    CHECK(iap_program_log_count == programs + 1);
+    CHECK(lastProgrammedPage(eeprom) == TargetPage);
+    CHECK(iap_calls[I_ERASE] == erases);
+    CHECK(IAP_Emu_GetProgramOnDirty() == 0);
+    CHECK(valueAfterRestart(bcu) == NextValue);
+}
+
 // The power cut of the IAP emulation programs a part of the copy, the compare of iapProgram() (iap.cpp:199-205)
 // fails. IAP_Emu_PowerOn() without new objects lets the device run on, as after a short drop of the supply.
 
-TEMPLATE_TEST_CASE("BcuDefault::loop() doesn't repeat a partly programmed copy on the same page",
+TEMPLATE_TEST_CASE("After a partly programmed copy the next change doesn't take the same page",
                    "[.][userEeprom][mirror-retry]", BCU1, BCU2)
 {
     auto bcu = startBeforeTargetPage<TestType>();
@@ -117,11 +139,10 @@ TEMPLATE_TEST_CASE("BcuDefault::loop() doesn't repeat a partly programmed copy o
     IAP_Emu_PowerOn();
     const unsigned int dirty = IAP_Emu_GetProgramOnDirty();
 
-    setMillis(millis() + FlushRetryMs);
-    bcu->loop();
+    changeAndFlush(*bcu, eeprom, NextValue);
     CHECK_FALSE(eeprom.isModified());
     CHECK(IAP_Emu_GetProgramOnDirty() == dirty); // fails: the same page again, without erasing
-    CHECK(valueAfterRestart(bcu) == NewValue);
+    CHECK(valueAfterRestart(bcu) == NextValue);
 }
 
 TEMPLATE_TEST_CASE("A partly programmed copy with its mark doesn't become the valid copy",
@@ -136,14 +157,13 @@ TEMPLATE_TEST_CASE("A partly programmed copy with its mark doesn't become the va
     CHECK(eeprom.isModified());
     CHECK(lastProgrammedPage(eeprom) == TargetPage);
 
-    SECTION("loop() repeats the flush")
+    SECTION("the next change writes again")
     {
         IAP_Emu_PowerOn();
-        setMillis(millis() + FlushRetryMs);
-        bcu->loop();
+        changeAndFlush(*bcu, eeprom, NextValue);
         CHECK_FALSE(eeprom.isModified());
         CHECK(IAP_Emu_GetProgramOnDirty() == 0);
-        CHECK(valueAfterRestart(bcu) == NewValue);
+        CHECK(valueAfterRestart(bcu) == NextValue);
     }
 
     SECTION("a restart comes first")
