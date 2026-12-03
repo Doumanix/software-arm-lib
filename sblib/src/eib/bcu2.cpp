@@ -135,6 +135,7 @@ uint8_t BCU2::storeLoadState(const uint8_t objectIdx, uint8_t state)
         userMemoryWriteFailed();
         state = LS_ERROR;
         static_cast<void>(userEeprom->setLoadState(objectIdx, state)); // in RAM if it can't be written
+        failHardInDebug();
     }
     if (objectIdx == OT_ADDR_TABLE)
     {
@@ -272,6 +273,7 @@ bool BCU2::extensionMemoryOperation(uint32_t addressStart, uint8_t* payLoad, con
                 if (!done)
                 {
                     userMemoryWriteFailed(); // in range: the backend failed
+                    failHardInDebug();
                 }
             }
         }

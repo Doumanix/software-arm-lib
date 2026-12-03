@@ -594,6 +594,7 @@ bool PropertiesBCU2::propertyValueWriteTelegram(const int objectIdx, const Prope
             if (def->valueMemory(bcu) == bcu->userEeprom)
             {
                 bcu->userMemoryWriteFailed(); // the elements are checked above: the backend failed
+                failHardInDebug();
             }
             return false;
         }

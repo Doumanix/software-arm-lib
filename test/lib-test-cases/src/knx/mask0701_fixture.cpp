@@ -244,8 +244,10 @@ Mask0701Fixture::ReadResult Mask0701Fixture::propertyWrite(const uint8_t objectI
     std::memcpy(const_cast<uint8_t*>(bcu->bus->telegram), telegram,
                 std::min<size_t>(sizeof(telegram), TelegramBufferSize));
     bcu->bus->telegramLen = static_cast<uint8_t>(13 + data.size());
-    REQUIRE(bcu->processApci(APCI_PROPERTY_VALUE_WRITE_PDU, telegram, bcu->bus->telegramLen, sendBuffer));
+    // outside of REQUIRE: the fatalError() of a debug build reaches the caller (fatal_error_throws.h)
+    const bool response = bcu->processApci(APCI_PROPERTY_VALUE_WRITE_PDU, telegram, bcu->bus->telegramLen, sendBuffer);
     bcu->bus->telegramLen = 0;
+    REQUIRE(response);
 
     const uint8_t responseCount = sendBuffer[10] >> 4;
     REQUIRE((sendBuffer[5] & 0x0f) >= 5); // without a response the length would wrap around
