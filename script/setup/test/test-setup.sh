@@ -2263,6 +2263,46 @@ else
     fail "rc $RC"
 fi
 
+# The report: the IDE part, the part "not in the folder" with the Debian package from dpkg -S and the hints
+start "report names mcuxpresso and what is not in the folder"
+DIR="$MCUX_BUILT"
+OUT="$DIR.report.out"
+mcuxpresso_run ''
+report="$DIR/setup-report.txt"
+if [[ $RC == 5 ]] && grep -qxF "Not in the folder:" "$report" &&
+   grep -qxF "  $MCUX_DIR: MCUXpresso IDE, installed by this setup" "$report" &&
+   grep -qxF "    Debian package mcuxpressoide-test, remove it with: sudo dpkg -r mcuxpressoide-test" "$report" &&
+   grep -qxF "    NXP recommends a restart after the installation" "$report" &&
+   grep -qxF "  MCUXpresso: MCUXpresso IDE 25.6.136 ($MCUX_DIR), installed by this setup" "$report" &&
+   grep -qF "  Start:      $DIR/workspace/mcuxpresso.sh (loads selfbus-env.sh; SWT_GTK3=0" "$report" &&
+   grep -qF "  Build:      7j builds sblib/Release out8-bcu1/Release o8 4t headless" "$report" &&
+   grep -qxF "  libpython3.8: missing, the GDB of the IDE toolchain may not start" "$report" &&
+   grep -qxF "  Debug:      not set up in the IDE (no LinkServer)" "$report" &&
+   grep -qF "  Restart the computer: NXP recommends it after the installation" "$report" &&
+   grep -qF "  Start MCUXpresso: \"$DIR/workspace/mcuxpresso.sh\"" "$report"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Without a package from dpkg -S the report says so; an IDE that was there before needs no restart
+start "report without the package of mcuxpresso"
+DIR="$MCUX_BUILT"
+OUT="$DIR.report2.out"
+sed -i 's/^mcuxpresso.package=.*/mcuxpresso.package=/; s/^mcuxpresso.installed=.*/mcuxpresso.installed=before this setup/' \
+    "$DIR/setup-state.txt"
+mcuxpresso_run ''
+report="$DIR/setup-report.txt"
+if [[ $RC == 5 ]] &&
+   grep -qxF "    Debian package unknown (dpkg -S $MCUX_DIR found none); remove it with: sudo dpkg -r <package>" \
+       "$report" &&
+   grep -qxF "  $MCUX_DIR: MCUXpresso IDE, installed before this setup" "$report" &&
+   ! grep -qF "Restart the computer" "$report"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
 start "dry run plans the mcuxpresso build check"
 run --dry-run --ide mcuxpresso
 expect 0 "[7] plan: (j) MCUXpresso headless -cleanBuild sblib/Release out8-bcu1/Release o8 4t, 0 errors"
@@ -2645,7 +2685,7 @@ report="$DIR/setup-report.txt"
 if [[ $RC == 5 && ! -e $DIR/workspace ]] && ! compgen -G "$DIR/tools/vscode-*" > /dev/null &&
    ! compgen -G "$DIR/tools/clion-*" > /dev/null && ! compgen -G "$DIR/downloads/*.vsix" > /dev/null &&
    grep -qF "7i  SKIP (--ide none)" "$report" && grep -A 1 -x "IDE:" "$report" | grep -qx "  none (--ide none)" &&
-   grep -qF "7j  SKIP (no --ide mcuxpresso)" "$report" &&
+   grep -qF "7j  SKIP (no --ide mcuxpresso)" "$report" && ! grep -qF "Not in the folder" "$report" &&
    ! grep -qF "Start VS Code" "$report" && ! grep -qF "Start CLion" "$report"; then
     pass
 else

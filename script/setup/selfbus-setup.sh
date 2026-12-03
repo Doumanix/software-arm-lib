@@ -2396,8 +2396,39 @@ report_ide() {
             printf '              (Settings, Build, Execution, Deployment, CMake); nothing is written to .idea/\n'
             printf '  Flash, debug: picotool and OpenOCD from selfbus-env.sh; debugging on the board: manual\n'
             ;;
+        mcuxpresso)
+            printf '  MCUXpresso: %s (%s), installed %s\n' "${SB_STATE_VALUES[ide.version]:-?}" \
+                "${SB_STATE_VALUES[tool.mcuxpresso]:-?}" "${SB_STATE_VALUES[mcuxpresso.installed]:-?}"
+            printf '  License:    accepted by you in the installer of NXP\n'
+            printf '  Start:      %s (loads selfbus-env.sh; SWT_GTK3=0 UBUNTU_MENUPROXY=0)\n' "$ws/mcuxpresso.sh"
+            printf '  Workspace:  %s: sblib, CMSIS_CORE_LPC11xx, logger and out8-bcu1 of the clones, not copied;\n' \
+                "$ws/mcuxpresso-ws"
+            printf '              never commit the import changes of the .cproject files, the setup resets them\n'
+            printf '  Build:      7j builds %s headless\n' "${SB_MCUXPRESSO_BUILDS[*]}"
+            if [[ ${SB_STATE_VALUES[mcuxpresso.libpython]:-} == missing ]]; then
+                printf '  libpython3.8: missing, the GDB of the IDE toolchain may not start\n'
+            fi
+            printf '  Debug:      not set up in the IDE (no LinkServer)\n'
+            ;;
     esac
     printf '  LPC11xx debugging: not yet (no OpenOCD configuration for the probe and the LPC11xx)\n'
+}
+
+# The part "not in the folder" of setup-report.txt: what sudo installed outside of the setup folder and how to
+# remove it. The Debian package of the MCUXpresso IDE comes from dpkg -S of its folder (step 5).
+report_not_in_folder() {
+    local dir=${SB_STATE_VALUES[tool.mcuxpresso]:-} package=${SB_STATE_VALUES[mcuxpresso.package]:-}
+    if [[ ${SB_OPT[ide]:-none} != mcuxpresso || -z $dir ]]; then
+        return
+    fi
+    printf '\nNot in the folder:\n'
+    printf '  %s: MCUXpresso IDE, installed %s\n' "$dir" "${SB_STATE_VALUES[mcuxpresso.installed]:-?}"
+    if [[ -n $package ]]; then
+        printf '    Debian package %s, remove it with: sudo dpkg -r %s\n' "$package" "$package"
+    else
+        printf '    Debian package unknown (dpkg -S %s found none); remove it with: sudo dpkg -r <package>\n' "$dir"
+    fi
+    printf '    NXP recommends a restart after the installation\n'
 }
 
 write_env() {
@@ -2488,6 +2519,7 @@ write_report() {
             fi
         fi
         report_ide
+        report_not_in_folder
         printf '\nbuild-lpc-summary.txt:\n'
         if [[ -f $summary ]]; then
             cat -- "$summary"
@@ -2519,6 +2551,12 @@ final_hints() {
     case ${SB_OPT[ide]:-none} in
         vscode) printf 'Start VS Code: "%s"\n' "$SB_ROOT/workspace/code.sh" ;;
         clion) printf 'Start CLion: "%s"\n' "$SB_ROOT/workspace/clion.sh" ;;
+        mcuxpresso)
+            if [[ ${SB_STATE_VALUES[mcuxpresso.installed]:-} == "by this setup" ]]; then
+                printf 'Restart the computer: NXP recommends it after the installation of the MCUXpresso IDE\n'
+            fi
+            printf 'Start MCUXpresso: "%s"\n' "$SB_ROOT/workspace/mcuxpresso.sh"
+            ;;
     esac
     printf 'Use: source "%s"\n' "$SB_ENV_FILE"
     printf 'For every new shell add this line to ~/.bashrc: source "%s"\n' "$SB_ENV_FILE"
