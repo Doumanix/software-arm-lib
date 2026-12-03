@@ -104,8 +104,8 @@ VS Code, 9.5 GB with CLion. Step 0 asks for at least 4, 6 or 12 GB free; with MC
   no changes before), never commit them. Start the IDE with `workspace/mcuxpresso.sh` (`SWT_GTK3=0
   UBUNTU_MENUPROXY=0`). The build check (7j) builds sblib Release and out8-bcu1 "Release o8 4t" headless and fails if
   the repositories changed. Limits: no LinkServer, no debugging in the IDE; without `libpython3.8` (Ubuntu 24.04,
-  Debian 12) the GDB of the IDE toolchain may not start; NXP supports Ubuntu 22.04 and 24.04 only, on Debian 12 the
-  IDE is not tested and the script continues only after a yes.
+  Debian 12) the GDB of the IDE toolchain may not start; NXP supports Ubuntu 22.04 and 24.04 only, on other
+  distributions (Debian 12, Ubuntu 26.04) the IDE is not tested and the script continues only after a yes.
 
 The IDE files are in `workspace/` of the setup folder, not in the repositories. The build check (7i) starts the IDE with
 `--version` (MCUXpresso is not started, 7j builds with it), compares VS Code and its extensions with the pins and checks

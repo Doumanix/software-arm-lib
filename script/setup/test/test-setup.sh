@@ -584,6 +584,25 @@ else
     fail "rc $RC"
 fi
 
+# Ubuntu 26.04 is supported by the setup, but not by NXP: the same question as on Debian
+start "mcuxpresso on ubuntu 26.04 without an answer stops"
+SB_SETUP_OS_RELEASE=$(os_release ubuntu26) run --stop-after 0 --ide mcuxpresso
+if [[ $RC == 2 ]] && grep -qF "[0] Ubuntu 26.04.1 LTS: supported" "$OUT" &&
+   grep -qF "the MCUXpresso IDE is not supported by NXP on Ubuntu 26.04.1 LTS (only Ubuntu 22.04 and 24.04 LTS)" "$OUT" &&
+   grep -qF "no answer, taken as no" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "mcuxpresso on ubuntu 26.04 after yes"
+SB_SETUP_OS_RELEASE=$(os_release ubuntu26) run_input 'y\n' --stop-after 0 --ide mcuxpresso
+if [[ $RC == 0 ]] && grep -qF "Continue with the MCUXpresso IDE on Ubuntu 26.04.1 LTS? (y/N) -> y" "$DIR/setup.log"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
 # /usr/local, where NXP installs the IDE, is checked in step 0; a dry run only warns
 start "too little space in usr local"
 SB_SETUP_FAKE_USR_LOCAL_FREE_KB=$((4 * 1024 * 1024 - 1)) run --stop-after 0 --ide mcuxpresso

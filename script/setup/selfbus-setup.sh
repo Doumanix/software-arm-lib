@@ -794,11 +794,11 @@ check_mcuxpresso_space() {
     say "free space in $dir: $((free / 1024 / 1024)) GB, $SB_MCUXPRESSO_MIN_FREE_GB GB needed for the MCUXpresso IDE"
 }
 
-# NXP supports the MCUXpresso IDE on Ubuntu 22.04 and 24.04 LTS only: on Debian continue only after a yes (without an
-# answer it stops)
+# NXP supports the MCUXpresso IDE on Ubuntu 22.04 and 24.04 LTS only: on any other distribution (Debian 12, Ubuntu
+# 26.04, ...) continue only after a yes (without an answer it stops)
 check_mcuxpresso_distro() {
     read_os_release
-    if [[ $SB_OS_ID != debian ]]; then
+    if [[ $SB_OS_ID == ubuntu && ( $SB_OS_VERSION == 22.04 || $SB_OS_VERSION == 24.04 ) ]]; then
         return
     fi
     warn "the MCUXpresso IDE is not supported by NXP on $SB_OS_NAME (only Ubuntu 22.04 and 24.04 LTS); its" \
