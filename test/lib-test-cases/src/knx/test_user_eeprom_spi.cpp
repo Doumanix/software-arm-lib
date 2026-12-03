@@ -18,8 +18,6 @@
 
 #include <numeric>
 #include <random>
-#include <stdexcept>
-#include <string>
 
 using Data = std::vector<uint8_t>;
 
@@ -357,15 +355,10 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: power loss during a d
     {
         F f; // erases the chip and boots
         chip.powerFailAfterBytes(failAt);
-        try
-        {
-            f.downloadTables();
-        }
-        catch (const std::logic_error& error)
-        {
-            // a write the power loss breaks ends in failHardInDebug(), a debug build stops there
-            REQUIRE(std::string(error.what()) == "fatalError()");
-        }
+        ExpectFailHardInDebug powerLoss; // not const: fatalError() counts in it
+        f.downloadTables();
+        // a write the power loss breaks ends in failHardInDebug(), a download without power loss in none
+        CHECK(((powerLoss.calls == 0) || (failAt < downloadBytes)));
         f.restart(); // powers the chip on again
 
         INFO("power loss at bus byte " << failAt << " of " << downloadBytes);
@@ -460,7 +453,7 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: the extension of the 
         REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_LOADING);
         f.memoryWrite(F::MAPPER_START, {0x11, 0x22});
         chip.stuckInWriteCycle = true;
-        REQUIRE_FAILS_HARD_IN_DEBUG(f.loadControlMem(OT_APPLICATION, LC_LOAD_COMPLETED));
+        static_cast<void>(FAILS_HARD_IN_DEBUG(f.loadControlMem(OT_APPLICATION, LC_LOAD_COMPLETED)));
         chip.stuckInWriteCycle = false; // the user EEPROM in the same chip can be read again
         // an error during the load process (KNX 03_05_01 4.23.2.3.2)
         REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_ERROR);
@@ -501,11 +494,11 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: a Memory_Write to a f
 
     chip.ignoreWriteEnable = true;
     // fails in this write
-    REQUIRE_FAILS_HARD_IN_DEBUG(mask07xx::memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x21, {0x5A}));
+    CHECK(FAILS_HARD_IN_DEBUG(mask07xx::memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x21, {0x5A})) == 0);
     chip.ignoreWriteEnable = false;
     REQUIRE(f.spiUserEeprom->failed());
     // failed before
-    REQUIRE_FAILS_HARD_IN_DEBUG(mask07xx::memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x22, {0x33}));
+    CHECK(FAILS_HARD_IN_DEBUG(mask07xx::memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x22, {0x33})) == 0);
     const uint8_t value = 0x33;
     CHECK_FALSE(f.bcu->writeUserMemory(F::USER_EEPROM_FIRST + 0x22, &value, 1));
 }

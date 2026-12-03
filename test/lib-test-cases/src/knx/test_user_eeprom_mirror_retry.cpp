@@ -109,7 +109,7 @@ TEMPLATE_TEST_CASE("After a failed program of a copy in the middle of the sector
     const unsigned int programs = iap_program_log_count;
 
     iap_fail_countdown = 1; // the copy to the next page fails and writes nothing (iap_emu.h:47-49)
-    REQUIRE_FAILS_HARD_IN_DEBUG(changeAndFlush(*bcu, eeprom, NewValue));
+    FAILS_HARD_IN_DEBUG(changeAndFlush(*bcu, eeprom, NewValue));
     REQUIRE(iap_fail_countdown == 0);
     CHECK(eeprom.isModified());
     CHECK(iap_program_log_count == programs);

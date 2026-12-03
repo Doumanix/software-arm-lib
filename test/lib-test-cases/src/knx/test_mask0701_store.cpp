@@ -125,7 +125,7 @@ TEST_CASE("MASK0701 store: a Memory_Write in State::Fail is answered as failed",
     CHECK_FALSE(f.bcu->flushUserMemory(UsrCallbackType::flash));
     iap_fail_all = false;
     REQUIRE(pageStore(f).isFailed());
-    REQUIRE_FAILS_HARD_IN_DEBUG(memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x21, {0x5A}));
+    CHECK(FAILS_HARD_IN_DEBUG(memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x21, {0x5A})) == 0);
     const uint8_t value = 0x5A;
     CHECK_FALSE(f.bcu->writeUserMemory(F::USER_EEPROM_FIRST + 0x21, &value, 1));
 

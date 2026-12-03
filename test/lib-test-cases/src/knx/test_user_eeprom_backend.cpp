@@ -384,20 +384,24 @@ namespace
         }
     }
 
-    /**
-     * Memory_Write after @ref failWrites: the SPI chip fails in this write, its handling ends in failHardInDebug(); the
-     * RAM mirror takes it.
-     */
+    /** Memory_Write after @ref failWrites: the SPI chip fails in this write (failHardInDebug()), the mirror takes it */
     void memoryWriteWhileFailing(F& f, const uint32_t address, const std::vector<uint8_t>& data)
     {
+        int failedWrites = 0;
         if (F::spiBackend())
         {
-            REQUIRE_FAILS_HARD_IN_DEBUG(f.memoryWrite(address, data));
+            failedWrites = 1;
         }
-        else
-        {
-            f.memoryWrite(address, data);
-        }
+        static_cast<void>(FAILS_HARD_IN_DEBUG_TIMES(failedWrites, f.memoryWrite(address, data)));
+    }
+
+    /** mask07xx::loopUntil() while every flush fails: the handling of each one ends in failHardInDebug() */
+    std::vector<uint32_t> loopUntilFlushesFail(F& f, mask07xx::FlushTimes& flushes, const uint32_t end)
+    {
+        ExpectFailHardInDebug failedFlushes; // not const: fatalError() counts in it
+        const std::vector<uint32_t> times = mask07xx::loopUntil(f, flushes, end);
+        CHECK(failedFlushes.calls == failHardCallsInDebug(static_cast<int>(times.size())));
+        return times;
     }
 
     /** Load state in the response to a load event over PID_LOAD_STATE_CONTROL (DMP_LoadStateMachineWrite_RCo_IO) */
@@ -426,26 +430,6 @@ namespace
         REQUIRE(loadEventIo(f, OT_APPLICATION, LC_START_LOADING) == LS_LOADING);
         mask07xx::flush(f);
     }
-
-    /**
-     * mask07xx::loopUntil() over flushes that fail: the handling of each failed flush ends in failHardInDebug(), a
-     * debug build stops there. The loop goes on after it until @p end.
-     *
-     * @return the times of all flushes
-     */
-    std::vector<uint32_t> loopUntilFailingHard(F& f, mask07xx::FlushTimes& flushes, const uint32_t end,
-                                               const int failedFlushes)
-    {
-        std::vector<uint32_t> times;
-        for (int failure = 0; failure < failedFlushes; failure++)
-        {
-            REQUIRE_FAILS_HARD_IN_DEBUG(mask07xx::loopUntil(f, flushes, end));
-            times.insert(times.end(), flushes.times.begin(), flushes.times.end());
-        }
-        const std::vector<uint32_t> later = mask07xx::loopUntil(f, flushes, end);
-        times.insert(times.end(), later.begin(), later.end());
-        return times;
-    }
 }
 
 // KNX 03_05_01 4.23.2.3.2: the Load State Machine goes to Error at an error, also an internal one of the device.
@@ -464,7 +448,7 @@ TEST_CASE("MASK0701: a failed flush while loading sets the load state Error and 
 
     iap_fail_countdown = 1; // the next write of the flash fails, the following ones work
     f.memoryWrite(PARAMETER, {0xA5});
-    const std::vector<uint32_t> times = loopUntilFailingHard(f, flushes, millis() + ONE_SECOND, 1);
+    const std::vector<uint32_t> times = FAILS_HARD_IN_DEBUG(mask07xx::loopUntil(f, flushes, millis() + ONE_SECOND));
     CHECK(times.size() == 2); // the failed flush, then the one of Error
     CHECK_FALSE(f.bcu->userEeprom->isModified());
     CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
@@ -490,18 +474,18 @@ TEST_CASE("MASK0701: Error that can't be stored is kept in RAM until a restart",
 
     failWrites();
     memoryWriteWhileFailing(f, PARAMETER, {0xA5});
+    const std::vector<uint32_t> times = loopUntilFlushesFail(f, flushes, millis() + ONE_SECOND);
     if (F::spiBackend())
     {
         // A failed chip reads as zeros (userEepromBCU2.h, loadState), the loop finds no load state Loading.
         // The next load event can't be written: an error during the load process.
-        CHECK(loopUntilFailingHard(f, flushes, millis() + ONE_SECOND, 1).size() == 1);
         REQUIRE(f.spiUserEeprom->failed());
-        REQUIRE_FAILS_HARD_IN_DEBUG(loadEventIo(f, OT_APPLICATION, LC_LOAD_COMPLETED));
+        CHECK(times.size() == 1);
+        CHECK(FAILS_HARD_IN_DEBUG(loadEventIo(f, OT_APPLICATION, LC_LOAD_COMPLETED)) == LS_ERROR);
     }
     else
     {
-        // the flush of Error fails as well
-        CHECK(loopUntilFailingHard(f, flushes, millis() + ONE_SECOND, 2).size() == 2);
+        CHECK(times.size() == 2); // the flush of Error fails as well
     }
     CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
     CHECK(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_ERROR);
@@ -537,16 +521,20 @@ TEST_CASE("MASK0701: a Load Completed after a failed flush is answered with Erro
         REQUIRE(f.extension != nullptr);
         f.memoryWrite(F::MAPPER_START, {0x11, 0x22});
         iap_fail_countdown = 1;
-        REQUIRE_FAILS_HARD_IN_DEBUG(loadEventIo(f, OT_APPLICATION, LC_LOAD_COMPLETED));
     }
     else
     {
         // the RAM mirror flushes the parameters in the loop, before the Load Completed
         iap_fail_countdown = 1;
         f.memoryWrite(PARAMETER, {0xA5});
-        loopUntilFailingHard(f, flushes, millis() + ONE_SECOND, 1);
-        CHECK(loadEventIo(f, OT_APPLICATION, LC_LOAD_COMPLETED) == LS_ERROR);
+        static_cast<void>(FAILS_HARD_IN_DEBUG(mask07xx::loopUntil(f, flushes, millis() + ONE_SECOND)));
     }
+    int failedWrites = 0; // the mirror failed before, the extension can't be made persistent now
+    if (F::flashBackend())
+    {
+        failedWrites = 1;
+    }
+    CHECK(FAILS_HARD_IN_DEBUG_TIMES(failedWrites, loadEventIo(f, OT_APPLICATION, LC_LOAD_COMPLETED)) == LS_ERROR);
     CHECK(iap_fail_countdown == 0);
     CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
     CHECK_FALSE(f.bcu->applicationRunning());
@@ -567,14 +555,14 @@ TEST_CASE("MASK0701: only Unload leaves the load state Error", "[userEeprom][bac
 
     failWrites();
     memoryWriteWhileFailing(f, PARAMETER, {0xA5});
+    loopUntilFlushesFail(f, flushes, millis() + ONE_SECOND);
     if (F::spiBackend())
     {
-        loopUntilFailingHard(f, flushes, millis() + ONE_SECOND, 1);
-        REQUIRE_FAILS_HARD_IN_DEBUG(loadEventIo(f, OT_APPLICATION, LC_LOAD_COMPLETED)); // see the test case above
+        // see the test case above
+        REQUIRE(FAILS_HARD_IN_DEBUG(loadEventIo(f, OT_APPLICATION, LC_LOAD_COMPLETED)) == LS_ERROR);
     }
     else
     {
-        loopUntilFailingHard(f, flushes, millis() + ONE_SECOND, 2);
         iap_fail_all = false; // the flash works again, Error is stored with the next change
     }
     REQUIRE(readLoadState(f, OT_APPLICATION) == LS_ERROR);
@@ -592,7 +580,7 @@ TEST_CASE("MASK0701: only Unload leaves the load state Error", "[userEeprom][bac
     if (F::spiBackend())
     {
         // Unloaded can't be written to the failed chip
-        REQUIRE_FAILS_HARD_IN_DEBUG(loadEventIo(f, OT_APPLICATION, LC_UNLOAD));
+        CHECK(FAILS_HARD_IN_DEBUG(loadEventIo(f, OT_APPLICATION, LC_UNLOAD)) == LS_ERROR);
         CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
     }
     else
@@ -619,7 +607,7 @@ TEST_CASE("MASK0701: after a failed flush later writes of the user EEPROM aren't
 
     iap_fail_all = true;
     f.memoryWrite(PARAMETER, {0xA5});
-    REQUIRE(loopUntilFailingHard(f, flushes, millis() + ONE_SECOND, 1).size() == 1);
+    REQUIRE(FAILS_HARD_IN_DEBUG(mask07xx::loopUntil(f, flushes, millis() + ONE_SECOND)).size() == 1);
     REQUIRE(f.bcu->userEeprom->isModified());
 
     CHECK(mask07xx::memoryWriteResponseCount(f, PARAMETER + 1, {0x5A}) == 1);
@@ -649,7 +637,7 @@ TEST_CASE("MASK0701: the loop doesn't repeat a failed flush without a change", "
     failWrites();
     memoryWriteWhileFailing(f, PARAMETER, {0xA5});
     REQUIRE(f.bcu->userEeprom->isModified()); // the SPI chip may have taken a part
-    CHECK(loopUntilFailingHard(f, flushes, millis() + TEN_MINUTES, 1).size() == 1);
+    CHECK(loopUntilFlushesFail(f, flushes, millis() + TEN_MINUTES).size() == 1);
 
     static_cast<void>(f.bcu->userEeprom->setUInt8(PARAMETER, 0xA5)); // unchanged, like the application writes it
     CHECK(mask07xx::loopUntil(f, flushes, millis() + TEN_MINUTES).empty());
@@ -661,7 +649,7 @@ TEST_CASE("MASK0701: the loop doesn't repeat a failed flush without a change", "
     }
     else
     {
-        CHECK(loopUntilFailingHard(f, flushes, millis() + TEN_MINUTES, 1).size() == 1);
+        CHECK(loopUntilFlushesFail(f, flushes, millis() + TEN_MINUTES).size() == 1);
     }
     f.bcu->setUsrCallback(nullptr);
 }
@@ -677,7 +665,7 @@ TEST_CASE("MASK0701: a failed write to the extension of the user memory is answe
     CHECK(mask07xx::memoryWriteResponseCount(f, F::MAPPER_START, {0x11}) == 1);
 
     F::spiChip().ignoreWriteEnable = true;
-    REQUIRE_FAILS_HARD_IN_DEBUG(mask07xx::memoryWriteResponseCount(f, F::MAPPER_START + 1, {0x22}));
+    CHECK(FAILS_HARD_IN_DEBUG(mask07xx::memoryWriteResponseCount(f, F::MAPPER_START + 1, {0x22})) == 0);
 }
 
 // KNX 03_05_01 4.23.2.3.2: a write that fails during the load process is an error, the Load State Machine goes to
@@ -706,7 +694,7 @@ TEST_CASE("MASK0701: a failed write while loading sets the load state Error", "[
     if (extension)
     {
         F::spiChip().ignoreWriteEnable = true; // the extension in the chip fails in this write
-        REQUIRE_FAILS_HARD_IN_DEBUG(mask07xx::memoryWriteResponseCount(f, F::MAPPER_START, {0x11}));
+        CHECK(FAILS_HARD_IN_DEBUG(mask07xx::memoryWriteResponseCount(f, F::MAPPER_START, {0x11})) == 0);
         // Error can't be written to the same chip either: kept in RAM, the failed chip reads the other states as 0
         CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
     }
@@ -720,11 +708,11 @@ TEST_CASE("MASK0701: a failed write while loading sets the load state Error", "[
         REQUIRE(readLoadState(f, OT_APPLICATION) == LS_LOADING);
         if (write == "user EEPROM")
         {
-            REQUIRE_FAILS_HARD_IN_DEBUG(mask07xx::memoryWriteResponseCount(f, PARAMETER, {0x5A}));
+            CHECK(FAILS_HARD_IN_DEBUG(mask07xx::memoryWriteResponseCount(f, PARAMETER, {0x5A})) == 0);
         }
         else
         {
-            REQUIRE_FAILS_HARD_IN_DEBUG(f.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x12, 0x34}));
+            CHECK(FAILS_HARD_IN_DEBUG(f.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x12, 0x34})).count == 0);
         }
         CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
         CHECK(readLoadState(f, OT_ADDR_TABLE) == LS_LOADED); // not loading: unchanged
