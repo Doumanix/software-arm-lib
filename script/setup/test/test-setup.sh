@@ -281,7 +281,8 @@ make_mcuxpresso_fixture() {
     # project of <dir>/.project in the workspace (-data) and rewrites the files like the IDE: projectStorage in the
     # .cproject of CMSIS, useByScannerDiscovery in the one of sblib (SB_TEST_IDE_IMPORT_FAIL: exits with 1 after it).
     # -cleanBuild <project>/<config> writes <config>/<project>.axf into the project (SB_TEST_IDE_ERRORS: 2 errors;
-    # SB_TEST_IDE_CHANGES: changes the .project of the project).
+    # SB_TEST_IDE_BUILD_FAILED: also "Build Failed", exit code 0; SB_TEST_IDE_CHANGES: changes the .project of the
+    # project).
     cat > "$dir/mcuxpressoide" <<'EOF'
 #!/bin/sh
 log="$(dirname "$0")/calls.log"
@@ -315,6 +316,7 @@ while [ $# -gt 0 ]; do
                 printf 'image of %s\n' "$2" > "$location/$config/$project.axf"
                 echo "Build Finished. 0 errors, 1 warnings. (took 1s)"
             fi
+            if [ -n "${SB_TEST_IDE_BUILD_FAILED:-}" ]; then echo "Build Failed. (took 1s)"; fi
             if [ -n "${SB_TEST_IDE_CHANGES:-}" ]; then echo '<!-- changed -->' >> "$location/.project"; fi
             shift ;;
     esac
@@ -2307,6 +2309,19 @@ SB_TEST_IDE_ERRORS=1 mcuxpresso_run ''
 if [[ $RC == 5 ]] && grep -qF "7j  FAIL" "$DIR/setup-report.txt" &&
    grep -qF "[7] (j) FAIL: sblib/Release ended with 1 (124: time limit) and 1 build results" "$OUT" &&
    grep -qF "[7] (j) FAIL: sblib/Release: 2 errors, see setup.log" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# "Build Failed" counts as FAIL, also with the exit code 0 and "0 errors"
+start "build check 7j fails on build failed"
+DIR="$MCUX_BUILT"
+OUT="$DIR.failed.out"
+SB_TEST_IDE_BUILD_FAILED=1 mcuxpresso_run ''
+if [[ $RC == 5 ]] && grep -qF "7j  FAIL" "$DIR/setup-report.txt" &&
+   grep -qF "[7] (j) FAIL: sblib/Release: Build Failed, see setup.log" "$OUT" &&
+   ! grep -qF "ended with" "$OUT" && ! grep -qF "(j) PASS" "$OUT"; then
     pass
 else
     fail "rc $RC"

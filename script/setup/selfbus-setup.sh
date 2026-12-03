@@ -2282,9 +2282,10 @@ for name in sys.argv[1:]:
 }
 
 # Step 7 (j): the MCUXpresso IDE builds headless in its workspace, each build of SB_MCUXPRESSO_BUILDS with -cleanBuild
-# and a time limit; PASS needs the exit code 0 and "0 errors" in each result line of the IDE. Then git status of the
-# library and of the apps (without their submodule, which is the library) must be empty, otherwise the changed files
-# are listed. The size of the outputs is only shown.
+# and a time limit; PASS needs the exit code 0, "0 errors" in each result line of the IDE and no "Build Failed" (CDT
+# writes it when a build fails, also besides a count of errors). Then git status of the library and of the apps
+# (without their submodule, which is the library) must be empty, otherwise the changed files are listed. The size of
+# the outputs is only shown.
 check_mcuxpresso_build() {
     local lib build project config dir file start status result failed=0 changes
     local -a results outputs
@@ -2298,7 +2299,7 @@ check_mcuxpresso_build() {
         status=0
         mcuxpresso_headless "$SB_MCUXPRESSO_BUILD_TIMEOUT" -cleanBuild "$build" || status=$?
         mapfile -t results < <(tail -n +"$((start + 1))" -- "$SB_LOG" |
-                                   grep -o 'Build Finished\. [0-9]* errors' || true)
+                                   grep -oE 'Build Finished\. [0-9]* errors|Build Failed' || true)
         if ((status != 0 || ${#results[@]} == 0)); then
             say "(j) FAIL: $build ended with $status (124: time limit) and ${#results[@]} build results, see setup.log"
             failed=1
