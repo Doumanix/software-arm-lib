@@ -525,7 +525,8 @@ TEST_CASE("EepromPageStore: write, read and commit", "[EEPROM][PageStore]")
             value = 0x55;
             REQUIRE(store->write(101, &value, 1));
             REQUIRE(store->readByte(101) == 0x55); // the RAM page stays valid during the commit
-            while (store->isBusy())
+            // A commit with one retry per phase ends after at most 8 steps, the bound ends a loop that stays busy
+            for (unsigned int step = 0; store->isBusy() && step < 10; step++)
             {
                 store->loop();
             }
@@ -1112,10 +1113,12 @@ TEST_CASE("EepromPageStore: verification of D(1) fails", "[EEPROM][PageStore][Mi
 
     SECTION("the retry writes D(1) to another unit")
     {
-        while (store->state() != EepromPageStore::State::ProgDir)
+        // A commit with one retry per phase reaches ProgDir after at most 6 steps, the bound ends the loop on Fail
+        for (unsigned int step = 0; store->state() != EepromPageStore::State::ProgDir && step < 8; step++)
         {
             store->loop();
         }
+        REQUIRE(store->state() == EepromPageStore::State::ProgDir);
         injectDefect(config);
         REQUIRE(store->flush());
         REQUIRE(store->sequence() == 1);
@@ -1652,6 +1655,7 @@ namespace
                 erased = unit;
             }
         }
+        REQUIRE(store.state() == target);
         return erased;
     }
 } // namespace

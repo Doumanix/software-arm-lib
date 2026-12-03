@@ -415,6 +415,9 @@ void copyAllTelegrams(Telegram* telCopy, const Telegram* telOriginal, uint16_t l
 
 void executeTest(BcuType testBcuType, Test_Case * tc)
 {
+    // The constructor of a BCU can read the flash, so it must not see the flash of the previous test case
+    IAP_Init_Flash(0xFF);
+
     BcuDefault* bcuToTest = nullptr;
     switch (testBcuType)
     {

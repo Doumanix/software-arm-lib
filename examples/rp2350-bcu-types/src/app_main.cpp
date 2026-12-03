@@ -7,8 +7,8 @@
  * No communication objects are used.
  *
  * MASK0701, MASK0705 and SYSTEMB also get a MemMapper. It uses the persistent storage at the
- * end of the flash (linker/rp2350_storage.ld) in front of the last sector, which holds the
- * UserEeprom, and maps 0x300 bytes behind the UserEeprom range.
+ * end of the flash (linker/rp2350_storage.ld) in front of the region of the EepromPageStore,
+ * which holds the UserEeprom, and maps 0x300 bytes behind the UserEeprom range.
  *
  * PIN_RUN blinks slowly while the application runs, fast otherwise.
  *

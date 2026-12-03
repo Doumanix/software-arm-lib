@@ -25,6 +25,12 @@
 #include <sblib/eib/userEepromBackend.h>
 #include <sblib/platform.h>
 
+#if defined(SBLIB_PLATFORM_RP2350)
+// iapErasePage() in rp2350/iap.cpp erases the whole sector and programs the other pages back with interrupts
+// enabled in between. A power loss in between loses the other pages of the sector.
+#   error "UserEepromFlash is not supported on the RP2350, use UserEepromStore"
+#endif
+
 class UserEepromFlash;
 
 /**
