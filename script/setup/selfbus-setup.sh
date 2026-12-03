@@ -112,7 +112,8 @@ SB_PACKAGES_USB=(libusb-1.0-0-dev pkg-config)
 SB_UDEV_RULES_NAME="60-selfbus-debug.rules"
 # Raspberry Pi Debug Probe, CMSIS-DAP (raspberrypi/debugprobe, src/usb_descriptors.c)
 SB_USB_ID_DEBUG_PROBE="2e8a:000c"
-# RP2350 in BOOTSEL mode, used by picotool (RP2350 datasheet, USB boot: PID 0x000f)
+# RP2350 in BOOTSEL mode, used by picotool (RP2350 Datasheet RP-008373-DS-3, 5.6 p. 369: idProduct 0x000f; 5.7.1
+# p. 376)
 SB_USB_ID_RP2350_BOOT="2e8a:000f"
 # SBDAP, CMSIS-DAP: not known yet. With the probe plugged in, lsusb shows it as "ID <vendor>:<product>".
 SB_USB_ID_SBDAP="unknown"
