@@ -13,6 +13,7 @@ mkdir -p -- "$WORK"
 WORK="$(cd -- "$WORK" && pwd -P)"
 PASSED=0
 FAILED=0
+SKIPPED=0
 CASE=""
 OUT=""
 RC=0
@@ -99,6 +100,12 @@ pass() {
     printf 'PASS  %s\n' "$CASE"
 }
 
+# A case that cannot run on this system (e.g. no symbolic links in Git Bash on Windows)
+skip() {
+    SKIPPED=$((SKIPPED + 1))
+    printf 'SKIP  %s: %s\n' "$CASE" "$*"
+}
+
 fail() {
     FAILED=$((FAILED + 1))
     printf 'FAIL  %s: %s\n' "$CASE" "$*"
@@ -110,7 +117,7 @@ fail() {
 # Starts a test: a new folder "<n> <name>" with a copy of the setup script
 start() {
     CASE=$1
-    DIR="$WORK/$(printf '%02d' $((PASSED + FAILED + 1))) ${1// /-} with space"
+    DIR="$WORK/$(printf '%02d' $((PASSED + FAILED + SKIPPED + 1))) ${1// /-} with space"
     rm -rf -- "$DIR"
     mkdir -p -- "$DIR"
     cp -- "$SETUP" "$DIR/selfbus-setup.sh"
@@ -2042,6 +2049,42 @@ else
     fail "rc $RC or sudo was called"
 fi
 
+# The file is checked again after the question, right before chmod +x: here the stub sudo exchanges it (same size)
+# while apt-get runs, as a second download could while the question waits
+start "mcuxpresso file exchanged after the question stops before the installer"
+mcuxpresso_prepare
+mcuxpresso_download
+printf '#!/bin/sh\necho "sudo $*" >> %q\ncase $1 in\n    apt-get) sed -i "s/dummy of/Dummy of/" %q ;;\n' \
+    "$DIR/sudo-marker" "$DIR/downloads/$MCUX_FILE" > "$DIR/stub bin/sudo"
+printf '    ./*) exec "$@" ;;\nesac\n' >> "$DIR/stub bin/sudo"
+mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+checked=$(grep -cF "size and SHA-256 match the pins" "$OUT") || true
+if [[ $RC == 2 && $checked == 1 && ! -e $DIR/usr\ local/installer.log ]] &&
+   [[ "$(cat "$DIR/sudo-marker")" == "sudo apt-get install -y -- libncurses6 libncursesw6" ]] &&
+   grep -qF "ERROR: SHA-256 of downloads/$MCUX_FILE is $(hash_of "$DIR/downloads/$MCUX_FILE"), expected" "$OUT"; then
+    pass
+else
+    fail "rc $RC, checked $checked times, or the installer ran"
+fi
+
+# A symbolic link in downloads/ is refused (its target could change after the check); Git Bash on Windows copies
+# instead of linking, there the case is skipped
+start "mcuxpresso refuses a symbolic link"
+mcuxpresso_prepare
+mkdir -p -- "$DIR/downloads"
+ln -s -- "$FIX_MCUX/$MCUX_FILE" "$DIR/downloads/$MCUX_FILE" 2> /dev/null || true
+if [[ ! -L $DIR/downloads/$MCUX_FILE ]]; then
+    skip "ln -s creates no symbolic link on this system"
+else
+    mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+    if [[ $RC == 2 && ! -e $DIR/sudo-marker ]] &&
+       grep -qF "ERROR: downloads/$MCUX_FILE is a symbolic link; copy the file itself" "$OUT"; then
+        pass
+    else
+        fail "rc $RC or sudo was called"
+    fi
+fi
+
 start "mcuxpresso without an answer runs no sudo"
 mcuxpresso_prepare
 mcuxpresso_download
@@ -2747,5 +2790,5 @@ start "probe check needs the debug tools"
 run --yes --dry-run --probe-check --no-debug
 expect 2 "--probe-check needs the debug tools"
 
-printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
+printf '\n%d passed, %d failed, %d skipped\n' "$PASSED" "$FAILED" "$SKIPPED"
 ((FAILED == 0))

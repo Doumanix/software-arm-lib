@@ -1441,9 +1441,13 @@ wait_for_mcuxpresso() {
     done
 }
 
-# Step 5 (MCUXpresso): size, then SHA-256 of downloads/<file> against the pins; a wrong file stops before anything runs
+# Step 5 (MCUXpresso): size, then SHA-256 of downloads/<file> against the pins; a wrong file stops before anything runs.
+# A symbolic link is refused: its target could change after the check.
 check_mcuxpresso_file() {
     local file=$1 path="$SB_DOWNLOADS/$1" size actual
+    if [[ -L $path ]]; then
+        die 2 "downloads/$file is a symbolic link; copy the file itself into $SB_DOWNLOADS and start the script again"
+    fi
     size=$(stat -c %s -- "$path")
     if [[ $size != "${SB_PIN[MCUXPRESSO_LINUX_X86_64_SIZE]}" ]]; then
         die 2 "downloads/$file has $size bytes, expected ${SB_PIN[MCUXPRESSO_LINUX_X86_64_SIZE]} (download not" \
@@ -1504,7 +1508,9 @@ install_mcuxpresso() {
     if ((${#packages[@]} > 0)); then
         run_logged sudo apt-get install -y -- "${packages[@]}" || die 3 "sudo apt-get install ${packages[*]} failed"
     fi
-    # Only the checked file becomes executable
+    # The file may have changed while the question waited: check it again right before it becomes executable, only
+    # the checked file does
+    check_mcuxpresso_file "$file"
     chmod +x -- "$SB_DOWNLOADS/$file"
     log_line "> sudo ./$file in $SB_DOWNLOADS (the output stays in the terminal)"
     set +e
