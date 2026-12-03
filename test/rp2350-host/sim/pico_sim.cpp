@@ -68,6 +68,7 @@ namespace
         uint32_t starts = 0;        // times the state machine was enabled
         uint64_t lastCommandUs = 0; // time the last pair of the TX FIFO became the edge times
         uint32_t pendingPairs = 0;  // pairs in the TX FIFO with a scheduled take over
+        bool halted = false;        // fault injection: executes nothing until pio_sm_restart()
         uint64_t edgeToken = 0;     // changes with the edge time (a scheduled edge of an old one is void)
         uint64_t commandToken = 0;  // changes when the FIFO is cleared or the state machine stops
     };
@@ -1004,7 +1005,7 @@ namespace
                  [sm, token]()
                  {
                      PioSm& t = s.sms[sm];
-                     if (!t.enabled || t.edgeToken != token)
+                     if (!t.enabled || t.halted || t.edgeToken != token)
                      {
                          return;
                      }
@@ -1039,7 +1040,7 @@ namespace
                  [sm, token]()
                  {
                      PioSm& t = s.sms[sm];
-                     if (!t.enabled || t.commandToken != token || t.txFifo.size() < 2)
+                     if (!t.enabled || t.halted || t.commandToken != token || t.txFifo.size() < 2)
                      {
                          return;
                      }
@@ -1356,7 +1357,7 @@ void pio_sm_put(const PIO pio, const uint sm, const uint32_t data)
 
 void pio_sm_restart(const PIO pio, const uint sm)
 {
-    (void)smOf(pio, sm);
+    smOf(pio, sm).halted = false;
 }
 
 bool pio_sm_is_tx_fifo_full(const PIO pio, const uint sm)
@@ -1689,6 +1690,11 @@ namespace sim
     uint32_t pioSmStarts(const uint sm)
     {
         return s.sms[sm].starts;
+    }
+
+    void pioSmHalt(const uint sm)
+    {
+        s.sms[sm].halted = true;
     }
 
     uint32_t pioProgramWordsUsed()

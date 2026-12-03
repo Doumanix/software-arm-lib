@@ -54,6 +54,11 @@ namespace
     constexpr int32_t PioTargetLeadUs = 3;
     // The state machine switches an edge about 0.5 us into its microsecond: wait this long for the confirmation
     constexpr int32_t PioConfirmWaitUs = 3;
+    // Wait this long for room for a pair in the TX FIFO (4 words). The state machine takes a pair in every
+    // microsecond without an edge (wait: mov y, status) and none in a microsecond with an edge; a pulse start and
+    // its end can follow in the next two microseconds, so a pair is taken at the latest in the third microsecond
+    // after the current one. 1 us more as margin.
+    constexpr int32_t PioSendWaitUs = 4;
     constexpr int PioSyncAttempts = 5;
     // A pulse end planned with its start: at most this long after it (longer: planned after the start)
     constexpr uint32_t PioMaxPlannedPulseUs = 200;
@@ -193,9 +198,14 @@ namespace
     void TIMER_RAM_FUNC(pioTxSend)(const uint32_t first, const uint32_t second)
     {
         const uint sm = static_cast<uint>(pioTx.sm);
-        while (pio_sm_get_tx_fifo_level(BusPio, sm) > 2)
+        const uint32_t startUs = nowUs();
+        while (pio_sm_get_tx_fifo_level(BusPio, sm) > 2 && static_cast<int32_t>(nowUs() - startUs) < PioSendWaitUs)
         {
             // the state machine takes one pair per microsecond
+        }
+        if (pio_sm_get_tx_fifo_level(BusPio, sm) > 2)
+        {
+            fatalError(); // the state machine takes no edge times (not expected)
         }
         pio_sm_put(BusPio, sm, first);
         pio_sm_put(BusPio, sm, second);

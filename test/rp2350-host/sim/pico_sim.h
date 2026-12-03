@@ -425,6 +425,9 @@ namespace sim
     bool pioSmEnabled(uint sm);
     // Times the TX state machine was started (pio_sm_set_enabled), e.g. 1 after begin() without a resynchronisation
     uint32_t pioSmStarts(uint sm);
+    // Fault injection (not expected on the chip): the TX state machine stops executing, it takes no pair from its
+    // TX FIFO and switches no edge, until pio_sm_restart()
+    void pioSmHalt(uint sm);
     uint32_t pioProgramWordsUsed();
     bool dmaChannelClaimed(uint channel);
     // System clock returned by clock_get_hz(clk_sys)

@@ -863,6 +863,38 @@ TEST_CASE("RP2350 timer PIO: a pulse start less than 3 us ahead is fixed, the st
     CHECK(txStateMachineStarts() == 1);
 }
 
+TEST_CASE("RP2350 timer PIO: a TX state machine that takes no edge times stops with fatalError()",
+          "[rp2350][timer][bus][pio]")
+{
+    // Two new pulse starts in the same microsecond after startBusPulse(): with its pair the TX FIFO (two pairs) is
+    // full, the pair of the second one has to wait for room
+    fresh();
+    const auto t0 = startBusPulse(104);
+    SECTION("running: the state machine takes a pair, the new one follows")
+    {
+        timer16_1.match(TIMER_MATCH_MAT0, 150);
+        CHECK_NOTHROW(timer16_1.match(TIMER_MATCH_MAT0, 200));
+        timer16_1.match(TIMER_MATCH_MAT2, 200 + BitPulseTime - 1);
+        sim::advance(300);
+        const auto high = txEdges(true);
+        const auto low = txEdges(false);
+        REQUIRE(high.size() == 1);
+        REQUIRE(low.size() == 1);
+        CHECK(high[0] == t0 + 200);
+        CHECK(low[0] - high[0] == BitPulseTime);
+    }
+    SECTION("halted: no room within PioSendWaitUs")
+    {
+        sim::pioSmHalt(static_cast<uint>(pioTx.sm));
+        timer16_1.match(TIMER_MATCH_MAT0, 150);
+        const auto sendUs = sim::now();
+        CHECK_THROWS(timer16_1.match(TIMER_MATCH_MAT0, 200));
+        // not before PioSendWaitUs (the simulated time advances while the code polls it)
+        CHECK(sim::now() - sendUs >= static_cast<uint64_t>(PioSendWaitUs));
+        CHECK(sim::now() - sendUs <= static_cast<uint64_t>(PioSendWaitUs) + 1);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Capture (timer16_1 CAP0 = PIN_EIB_RX)
 // ---------------------------------------------------------------------------------------------
