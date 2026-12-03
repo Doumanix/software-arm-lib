@@ -29,7 +29,7 @@ Compiled unchanged for both platforms:
 | Interface (shared header) | LPC11xx implementation | RP2350 implementation |
 |---|---|---|
 | Digital pins (`digital_pin.h`, `ioports.h`) | `src/lpc11xx/digital_pin.cpp`, `digital_pin_port.cpp`, `digital_pin_pulse.cpp` | `src/rp2350/digital_pin.cpp` |
-| Timers (`timer.h`, class `Timer`) | `src/timer.cpp` (hardware timers) | `src/rp2350/timer.cpp` (emulation on the 1 MHz system timer; PIO and DMA for the bus) |
+| Timers (`timer.h`, class `Timer`) | `src/timer.cpp` (hardware timers) | `src/rp2350/timer.cpp` (emulation on the 1 MHz system timer), `timer_pio_tx.cpp` and `timer_pio_rx.cpp` (PIO and DMA for the bus) |
 | Time (`millis()`, `delay()`, `delayMicroseconds()`) | `src/timer.cpp` (SysTick) | `src/rp2350/time.cpp` (64 bit counter of TIMER0, no interrupt) |
 | Flash programming (`internal/iap.h`) | `src/iap.cpp` (IAP ROM calls) | `src/rp2350/iap.cpp` (Pico SDK flash functions, storage boundary checks) |
 | Platform services (`platform.h`: `NVIC_SystemReset()`, `SystemCoreClock`, `hwRandom()`) | `src/lpc11xx/platform.cpp` | `src/rp2350/platform.cpp` (watchdog reboot, `get_rand_32()`) |
