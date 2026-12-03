@@ -132,7 +132,7 @@ namespace
     }
 } // namespace
 
-TEST_CASE("Bus voltage failure during the flush from loop: the bus stops until begin()", "[bus][pause-shutdown]")
+TEST_CASE("Bus voltage failure during the flush from loop: the bus stops until begin()", "[bus][pause-shutdown][no_eeprom_pointer]")
 {
     F f(std::vector<F::Range>{});
     startBus(f);
@@ -192,7 +192,7 @@ TEST_CASE("Bus voltage failure during the flush from loop: the bus stops until b
     CHECK((NVIC->ISER[0] & BUS_TIMER_IRQ) != 0);
 }
 
-TEST_CASE("Bus::stopImmediately() discards a telegram being sent and the pending interrupt", "[bus][pause-shutdown]")
+TEST_CASE("Bus::stopImmediately() discards a telegram being sent and the pending interrupt", "[bus][pause-shutdown][no_eeprom_pointer]")
 {
     F f(std::vector<F::Range>{});
     startBus(f);

@@ -21,7 +21,7 @@ using F = Mask0705Fixture;
 using Data = std::vector<uint8_t>;
 using namespace mask07xx;
 
-TEST_CASE("MASK0705 load state machine", "[poc][loadstate][mask0705]")
+TEST_CASE("MASK0705 load state machine", "[poc][loadstate][mask0705][no_eeprom_pointer]")
 {
     F f;
     auto loadState = [&f](const uint32_t objectIdx) { return f.bcu->userEeprom->loadState(objectIdx); };
@@ -85,7 +85,7 @@ TEST_CASE("MASK0705 load state machine", "[poc][loadstate][mask0705]")
     }
 }
 
-TEST_CASE("MASK0705 persistence", "[poc][loadstate][mask0705]")
+TEST_CASE("MASK0705 persistence", "[poc][loadstate][mask0705][no_eeprom_pointer]")
 {
     F f;
 
@@ -224,7 +224,7 @@ TEST_CASE("MASK0705 persistence", "[poc][loadstate][mask0705]")
     }
 }
 
-TEST_CASE("MASK0705 write delay of a modified mirror", "[poc][userEeprom][mask0705]")
+TEST_CASE("MASK0705 write delay of a modified mirror", "[poc][userEeprom][mask0705][no_eeprom_pointer]")
 {
     F f;
     UserEeprom* eeprom = f.bcu->userEeprom;

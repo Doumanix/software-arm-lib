@@ -39,7 +39,7 @@ const std::vector<PropertyCase> propertyCases = {
 };
 }
 
-TEST_CASE("MASK0701 properties and memory access the same bytes", "[poc][properties]")
+TEST_CASE("MASK0701 properties and memory access the same bytes", "[poc][properties][no_eeprom_pointer]")
 {
     SECTION("memory write -> property read")
     {
@@ -89,7 +89,7 @@ TEST_CASE("MASK0701 properties and memory access the same bytes", "[poc][propert
     }
 }
 
-TEST_CASE("MASK0701 property errors", "[poc][properties]")
+TEST_CASE("MASK0701 property errors", "[poc][properties][no_eeprom_pointer]")
 {
     F f;
     f.bcu->userEeprom->modified(false);

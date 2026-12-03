@@ -191,7 +191,7 @@ namespace
     };
 } // namespace
 
-TEST_CASE("Bus interrupt probe: a backend read in the interrupt is counted", "[bus][busIrqRam]")
+TEST_CASE("Bus interrupt probe: a backend read in the interrupt is counted", "[bus][busIrqRam][no_eeprom_pointer]")
 {
     const char* const name = GENERATE("spi", "store");
     BackendChoice backend(name);
@@ -225,7 +225,7 @@ TEST_CASE("Bus interrupt probe: a backend read in the interrupt is counted", "[b
     }
 }
 
-TEST_CASE("Bus interrupt with the RAM copy: reception reads only RAM", "[bus][busIrqRam]")
+TEST_CASE("Bus interrupt with the RAM copy: reception reads only RAM", "[bus][busIrqRam][no_eeprom_pointer]")
 {
     const char* const name = GENERATE("spi", "store");
     BackendChoice backend(name);
@@ -289,7 +289,7 @@ TEST_CASE("Bus interrupt with the RAM copy: reception reads only RAM", "[bus][bu
     checkBackendUntouched(f, transactions, busBytes);
 }
 
-TEST_CASE("Bus interrupt with the RAM copy: the end of a transmission reads only RAM", "[bus][busIrqRam]")
+TEST_CASE("Bus interrupt with the RAM copy: the end of a transmission reads only RAM", "[bus][busIrqRam][no_eeprom_pointer]")
 {
     const char* const name = GENERATE("spi", "store");
     const bool successful = GENERATE(false, true);

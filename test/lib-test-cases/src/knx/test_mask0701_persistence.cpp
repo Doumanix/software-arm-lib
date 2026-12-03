@@ -22,7 +22,7 @@ using F = Mask0701Fixture;
 using Data = std::vector<uint8_t>;
 using namespace mask07xx;
 
-TEST_CASE("MASK0701 load state machine", "[poc][loadstate]")
+TEST_CASE("MASK0701 load state machine", "[poc][loadstate][no_eeprom_pointer]")
 {
     F f;
     auto loadState = [&f](const uint32_t objectIdx) { return f.bcu->userEeprom->loadState(objectIdx); };
@@ -86,7 +86,7 @@ TEST_CASE("MASK0701 load state machine", "[poc][loadstate]")
     }
 }
 
-TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
+TEST_CASE("MASK0701 persistence", "[poc][loadstate][no_eeprom_pointer]")
 {
     F f;
 
@@ -315,7 +315,7 @@ TEST_CASE("MASK0701 persistence", "[poc][loadstate]")
     }
 }
 
-TEST_CASE("MASK0701 writes the MemMapper before a load state changes", "[poc][loadstate]")
+TEST_CASE("MASK0701 writes the MemMapper before a load state changes", "[poc][loadstate][no_eeprom_pointer]")
 {
     // A backend may persist the load state right away (SPI, a page of the flash backend); a power loss after it
     // must not leave a loaded state with parameters that are still in the RAM buffer of the MemMapper.
@@ -360,7 +360,7 @@ TEST_CASE("MASK0701 writes the MemMapper before a load state changes", "[poc][lo
     REQUIRE(iap_program_log_count == 0);
 }
 
-TEST_CASE("UserEeprom::writeDelayElapsed() waits for the write delay of a modified mirror", "[poc][userEeprom]")
+TEST_CASE("UserEeprom::writeDelayElapsed() waits for the write delay of a modified mirror", "[poc][userEeprom][no_eeprom_pointer]")
 {
     F f;
     UserEeprom* eeprom = f.bcu->userEeprom;
@@ -390,7 +390,7 @@ TEST_CASE("UserEeprom::writeDelayElapsed() waits for the write delay of a modifi
     }
 }
 
-TEST_CASE("MASK0701 allocates a data segment only in a known memory", "[poc][loadstate]")
+TEST_CASE("MASK0701 allocates a data segment only in a known memory", "[poc][loadstate][no_eeprom_pointer]")
 {
     // LoadEvent AllocAbsDataSeg of DMP_LoadStateMachineWrite_RCo_Mem (KNX 03_05_02 3.31.2, p. 136)
     const auto allocData = [](Mask0701Fixture& fixture, const uint16_t address, const uint16_t length) {

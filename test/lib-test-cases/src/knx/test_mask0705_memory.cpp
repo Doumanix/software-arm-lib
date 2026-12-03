@@ -21,7 +21,7 @@ using Data = std::vector<uint8_t>;
 
 static const Data PATTERN = {0xCA, 0xFE, 0xBA, 0xBE};
 
-TEST_CASE("MASK0705 memory ranges", "[poc][memory][mask0705]")
+TEST_CASE("MASK0705 memory ranges", "[poc][memory][mask0705][no_eeprom_pointer]")
 {
     F f;
     f.bcu->userEeprom->modified(false); // the first start on empty flash marks it as modified
@@ -98,7 +98,7 @@ TEST_CASE("MASK0705 memory ranges", "[poc][memory][mask0705]")
     }
 }
 
-TEST_CASE("MASK0705 memory lengths", "[poc][memory][mask0705]")
+TEST_CASE("MASK0705 memory lengths", "[poc][memory][mask0705][no_eeprom_pointer]")
 {
     F f;
     uint8_t buffer[16] = {};
@@ -124,7 +124,7 @@ TEST_CASE("MASK0705 memory lengths", "[poc][memory][mask0705]")
 #endif
 }
 
-TEST_CASE("MASK0705 memory operations over range boundaries", "[poc][memory][mask0705]")
+TEST_CASE("MASK0705 memory operations over range boundaries", "[poc][memory][mask0705][no_eeprom_pointer]")
 {
     SECTION("end of the user EEPROM into unmapped memory: all or nothing on read, partly on write")
     {
@@ -195,7 +195,7 @@ TEST_CASE("MASK0705 memory operations over range boundaries", "[poc][memory][mas
     }
 }
 
-TEST_CASE("MASK0705 memory write with auto response", "[poc][memory][mask0705]")
+TEST_CASE("MASK0705 memory write with auto response", "[poc][memory][mask0705][no_eeprom_pointer]")
 {
     F f;
     f.bcu->userRam->deviceControl() = DEVCTRL_MEM_AUTO_RESPONSE;
@@ -224,7 +224,7 @@ TEST_CASE("MASK0705 memory write with auto response", "[poc][memory][mask0705]")
     }
 }
 
-TEST_CASE("MASK0705 load control and load state addresses", "[poc][memory][mask0705]")
+TEST_CASE("MASK0705 load control and load state addresses", "[poc][memory][mask0705][no_eeprom_pointer]")
 {
     F f;
 

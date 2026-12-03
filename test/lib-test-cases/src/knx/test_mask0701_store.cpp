@@ -65,7 +65,7 @@ namespace
     }
 } // namespace
 
-TEST_CASE("MASK0701 store: the first start takes the RAM mirror over", "[poc][loadstate][storeBackend]")
+TEST_CASE("MASK0701 store: the first start takes the RAM mirror over", "[poc][loadstate][storeBackend][no_eeprom_pointer]")
 {
     BackendChoice backend("mirror");
     F f;
@@ -83,7 +83,7 @@ TEST_CASE("MASK0701 store: the first start takes the RAM mirror over", "[poc][lo
 }
 
 TEST_CASE("MASK0701 store: the first start takes the user EEPROM of UserEepromFlash over",
-          "[poc][loadstate][storeBackend]")
+          "[poc][loadstate][storeBackend][no_eeprom_pointer]")
 {
     // UserEepromFlash keeps the user EEPROM of MASK0701 in the layout of the RAM mirror (one copy of a whole sector,
     // valid marker in the last byte), so the store takes it over like the mirror
@@ -101,7 +101,7 @@ TEST_CASE("MASK0701 store: the first start takes the user EEPROM of UserEepromFl
     checkFurtherChange(f);
 }
 
-TEST_CASE("MASK0701 store: an empty flash starts empty", "[poc][loadstate][storeBackend]")
+TEST_CASE("MASK0701 store: an empty flash starts empty", "[poc][loadstate][storeBackend][no_eeprom_pointer]")
 {
     BackendChoice backend("store");
     F f;
@@ -114,7 +114,7 @@ TEST_CASE("MASK0701 store: an empty flash starts empty", "[poc][loadstate][store
     REQUIRE(f.memoryRead(F::MAPPER_START, 2).data == Data{0x11, 0x22});
 }
 
-TEST_CASE("MASK0701 store: a Memory_Write in State::Fail is answered as failed", "[poc][storeBackend]")
+TEST_CASE("MASK0701 store: a Memory_Write in State::Fail is answered as failed", "[poc][storeBackend][no_eeprom_pointer]")
 {
     BackendChoice backend("store");
     F f;

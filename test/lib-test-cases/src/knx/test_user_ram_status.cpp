@@ -237,7 +237,7 @@ namespace
 
 } // namespace
 
-TEST_CASE("User RAM status at 0060h as a single byte", "[memory_api][user_ram]")
+TEST_CASE("User RAM status at 0060h as a single byte", "[memory_api][user_ram][no_eeprom_pointer]")
 {
     SECTION("BCU 1")
     {
@@ -285,7 +285,7 @@ TEST_CASE("User RAM status at 0060h with A_Memory_Read/Write", "[protocol][APCI]
     }
 }
 
-TEST_CASE("User RAM status inside of a block of the user RAM", "[memory_api][user_ram]")
+TEST_CASE("User RAM status inside of a block of the user RAM", "[memory_api][user_ram][no_eeprom_pointer]")
 {
     SECTION("BCU 1")
     {
@@ -297,7 +297,7 @@ TEST_CASE("User RAM status inside of a block of the user RAM", "[memory_api][use
     }
 }
 
-TEST_CASE("User RAM status in front of the user RAM", "[memory_api][user_ram]")
+TEST_CASE("User RAM status in front of the user RAM", "[memory_api][user_ram][no_eeprom_pointer]")
 {
     SECTION("BCU 0x0701")
     {
@@ -313,7 +313,7 @@ TEST_CASE("User RAM status in front of the user RAM", "[memory_api][user_ram]")
     }
 }
 
-TEST_CASE("User RAM byte at offset 60h is not the status", "[memory_api][user_ram]")
+TEST_CASE("User RAM byte at offset 60h is not the status", "[memory_api][user_ram][no_eeprom_pointer]")
 {
     SECTION("BCU 0x0701")
     {

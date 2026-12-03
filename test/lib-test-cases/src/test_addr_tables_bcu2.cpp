@@ -58,7 +58,7 @@ namespace
     }
 }
 
-TEST_CASE("BCU2 address table count includes the individual address", "[addr_tables_bcu2]")
+TEST_CASE("BCU2 address table count includes the individual address", "[addr_tables_bcu2][no_eeprom_pointer]")
 {
     TestAddrTablesBCU2 table;
 
@@ -142,7 +142,7 @@ TEST_CASE("BCU2 address table count includes the individual address", "[addr_tab
     }
 }
 
-TEST_CASE("BCU2 RAM copy of the group addresses holds the length of the table", "[addr_tables_bcu2]")
+TEST_CASE("BCU2 RAM copy of the group addresses holds the length of the table", "[addr_tables_bcu2][no_eeprom_pointer]")
 {
     TestAddrTablesBCU2 table;
     auto* tables = static_cast<AddrTablesBCU2*>(table.bcu.addrTables);
@@ -213,7 +213,7 @@ TEST_CASE("BCU2 RAM copy of the group addresses holds the length of the table", 
     }
 }
 
-TEST_CASE("BCU2 address count is the first byte of the table", "[addr_tables_bcu2]")
+TEST_CASE("BCU2 address count is the first byte of the table", "[addr_tables_bcu2][no_eeprom_pointer]")
 {
     TestAddrTablesBCU2 table;
 

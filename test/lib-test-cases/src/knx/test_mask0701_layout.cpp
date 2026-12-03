@@ -56,7 +56,7 @@ uint8_t* ram(const F& f, const uint16_t address)
 }
 }
 
-TEST_CASE("MASK0701 com object layout of the application", "[poc][comobjects]")
+TEST_CASE("MASK0701 com object layout of the application", "[poc][comobjects][no_eeprom_pointer]")
 {
     F f;
     f.downloadTables();

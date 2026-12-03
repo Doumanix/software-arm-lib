@@ -139,7 +139,7 @@ TEST_CASE("Memory read API of UserEeprom", "[memory_api]")
     checkReadApi(userEeprom);
 }
 
-TEST_CASE("Memory read API of UserRam", "[memory_api]")
+TEST_CASE("Memory read API of UserRam", "[memory_api][no_eeprom_pointer]")
 {
     UserRamBCU1 userRam;
     checkReadApi(userRam);
@@ -250,7 +250,7 @@ TEST_CASE("Memory write API of UserEeprom", "[memory_api]")
     checkWriteApi(userEeprom, isModified, clearModified);
 }
 
-TEST_CASE("Memory write API of UserRam", "[memory_api]")
+TEST_CASE("Memory write API of UserRam", "[memory_api][no_eeprom_pointer]")
 {
     UserRamBCU1 userRam;
     auto isModified = []() { return false; };
@@ -376,7 +376,7 @@ private:
     mutable uint8_t data[memSize];
 };
 
-TEST_CASE("Memory::fill writes in pieces", "[memory_api]")
+TEST_CASE("Memory::fill writes in pieces", "[memory_api][no_eeprom_pointer]")
 {
     CountingMemory memory;
     const uint32_t first = memory.startAddr();
