@@ -328,7 +328,7 @@ TEST_CASE("User EEPROM in an SPI EEPROM reports changes, its write cycle and err
     }
 }
 
-TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: power loss during a download", "[poc][spiBackend][no_eeprom_pointer]")
+TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: power loss during a download", "[mask0701][spiBackend][no_eeprom_pointer]")
 {
     // Only with the SPI backend; the fixture keeps the chip over restarts
     if (!Mask0701Fixture::spiBackend())
@@ -384,7 +384,7 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: power loss during a d
 }
 
 TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: group addresses without SPI in the bus interrupt",
-          "[poc][spiBackend][no_eeprom_pointer]")
+          "[mask0701][spiBackend][no_eeprom_pointer]")
 {
     // The bus interrupt calls indexOfAddr() for every group telegram; an SPI transfer there would break one of the
     // main program. With the SPI backend the group addresses are kept in RAM.
@@ -412,7 +412,7 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: group addresses witho
     REQUIRE(chip.busBytes == busBytes);
 }
 
-TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: the extension of the user memory", "[poc][spiBackend][no_eeprom_pointer]")
+TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: the extension of the user memory", "[mask0701][spiBackend][no_eeprom_pointer]")
 {
     // The fixture puts the MemMapper range into the chip, as an extension of the user memory
     if (!Mask0701Fixture::spiBackend())
@@ -494,7 +494,7 @@ TEST_CASE("A failure of the SPI backend reaches the writer of the user EEPROM", 
 }
 
 TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: a Memory_Write to a failed chip is answered as failed",
-          "[poc][spiBackend][no_eeprom_pointer]")
+          "[mask0701][spiBackend][no_eeprom_pointer]")
 {
     using F = Mask0701Fixture;
     mask07xx::BackendChoice backend("spi");

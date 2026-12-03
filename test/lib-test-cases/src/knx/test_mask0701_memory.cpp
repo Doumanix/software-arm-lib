@@ -20,7 +20,7 @@ using Data = std::vector<uint8_t>;
 
 static const Data PATTERN = {0xCA, 0xFE, 0xBA, 0xBE};
 
-TEST_CASE("MASK0701 memory ranges", "[poc][memory][no_eeprom_pointer]")
+TEST_CASE("MASK0701 memory ranges", "[mask0701][memory][no_eeprom_pointer]")
 {
     Mask0701Fixture f;
     f.bcu->userEeprom->modified(false); // the first start on empty flash marks it as modified, see [loadstate]
@@ -88,7 +88,7 @@ TEST_CASE("MASK0701 memory ranges", "[poc][memory][no_eeprom_pointer]")
     }
 }
 
-TEST_CASE("MASK0701 memory lengths", "[poc][memory][no_eeprom_pointer]")
+TEST_CASE("MASK0701 memory lengths", "[mask0701][memory][no_eeprom_pointer]")
 {
     Mask0701Fixture f;
     uint8_t buffer[16] = {};
@@ -115,7 +115,7 @@ TEST_CASE("MASK0701 memory lengths", "[poc][memory][no_eeprom_pointer]")
 #endif
 }
 
-TEST_CASE("MASK0701 memory operations over range boundaries", "[poc][memory][no_eeprom_pointer]")
+TEST_CASE("MASK0701 memory operations over range boundaries", "[mask0701][memory][no_eeprom_pointer]")
 {
     SECTION("end of the user EEPROM into unmapped memory: all or nothing on read, partly on write")
     {
@@ -199,7 +199,7 @@ TEST_CASE("MASK0701 memory operations over range boundaries", "[poc][memory][no_
     }
 }
 
-TEST_CASE("MASK0701 memory write with auto response", "[poc][memory][no_eeprom_pointer]")
+TEST_CASE("MASK0701 memory write with auto response", "[mask0701][memory][no_eeprom_pointer]")
 {
     Mask0701Fixture f;
     f.bcu->userRam->deviceControl() = DEVCTRL_MEM_AUTO_RESPONSE;
@@ -229,7 +229,7 @@ TEST_CASE("MASK0701 memory write with auto response", "[poc][memory][no_eeprom_p
     }
 }
 
-TEST_CASE("MASK0701 load control and load state addresses", "[poc][memory][no_eeprom_pointer]")
+TEST_CASE("MASK0701 load control and load state addresses", "[mask0701][memory][no_eeprom_pointer]")
 {
     Mask0701Fixture f;
 
@@ -277,7 +277,7 @@ namespace
     };
 }
 
-TEST_CASE("Load states are read inside the user EEPROM only", "[poc][memory][no_eeprom_pointer]")
+TEST_CASE("Load states are read inside the user EEPROM only", "[mask0701][memory][no_eeprom_pointer]")
 {
     LoadStatesAtTheEnd eeprom;
     for (uint8_t i = 0; i < INTERFACE_OBJECT_COUNT; i++)
@@ -302,7 +302,7 @@ TEST_CASE("Load states are read inside the user EEPROM only", "[poc][memory][no_
     }
 }
 
-TEST_CASE("MASK0701 readUserMemory reaches the range of the MemMapper", "[poc][memory][no_eeprom_pointer]")
+TEST_CASE("MASK0701 readUserMemory reaches the range of the MemMapper", "[mask0701][memory][no_eeprom_pointer]")
 {
     // With the SPI backend the fixture keeps the range as an extension of the user memory, the result is the same
     Mask0701Fixture f;
@@ -356,7 +356,7 @@ constexpr uint32_t EXTENSION_START = 0x7000; //!< behind the MemMapper range of 
 constexpr uint32_t EXTENSION_SIZE = 0x100;
 }
 
-TEST_CASE("MASK0701 with an extension of the user memory", "[poc][memory][no_eeprom_pointer]")
+TEST_CASE("MASK0701 with an extension of the user memory", "[mask0701][memory][no_eeprom_pointer]")
 {
     Mask0701Fixture f;
     CountingBackend backend(EXTENSION_SIZE, true);
@@ -415,7 +415,7 @@ TEST_CASE("MASK0701 with an extension of the user memory", "[poc][memory][no_eep
 }
 
 TEST_CASE("MASK0701 with an extension that can't be read in an interrupt keeps the group addresses in RAM",
-          "[poc][memory][no_eeprom_pointer]")
+          "[mask0701][memory][no_eeprom_pointer]")
 {
     Mask0701Fixture f;
     auto* tables = static_cast<AddrTablesBCU2*>(f.bcu->addrTables);

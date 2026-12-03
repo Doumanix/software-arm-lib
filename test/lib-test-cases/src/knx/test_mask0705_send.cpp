@@ -22,7 +22,7 @@ using F = Mask0705Fixture;
 using Data = std::vector<uint8_t>;
 using namespace mask07xx;
 
-TEST_CASE("MASK0705 sending of group telegrams", "[poc][comobjects][mask0705][no_eeprom_pointer]")
+TEST_CASE("MASK0705 sending of group telegrams", "[comobjects][mask0705][no_eeprom_pointer]")
 {
     F f;
     f.downloadTables();
@@ -121,7 +121,7 @@ TEST_CASE("MASK0705 sending of group telegrams", "[poc][comobjects][mask0705][no
     }
 }
 
-TEST_CASE("MASK0705 sending after a restart uses the downloaded tables", "[poc][comobjects][mask0705][no_eeprom_pointer]")
+TEST_CASE("MASK0705 sending after a restart uses the downloaded tables", "[comobjects][mask0705][no_eeprom_pointer]")
 {
     F f;
     f.downloadTables();

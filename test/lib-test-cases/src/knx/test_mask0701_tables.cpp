@@ -13,7 +13,7 @@
 using F = Mask0701Fixture;
 using Data = std::vector<uint8_t>;
 
-TEST_CASE("MASK0701 tables after a download", "[poc][tables]")
+TEST_CASE("MASK0701 tables after a download", "[mask0701][tables]")
 {
     F f;
     f.downloadTables();
@@ -110,7 +110,7 @@ TEST_CASE("MASK0701 tables after a download", "[poc][tables]")
     }
 }
 
-TEST_CASE("MASK0701 load states below the table area (issue #112)", "[poc][tables]")
+TEST_CASE("MASK0701 load states below the table area (issue #112)", "[mask0701][tables]")
 {
     F f;
 

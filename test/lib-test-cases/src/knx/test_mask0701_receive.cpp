@@ -20,7 +20,7 @@ using F = Mask0701Fixture;
 using Data = std::vector<uint8_t>;
 using namespace mask07xx;
 
-TEST_CASE("MASK0701 receiving of group telegrams", "[poc][comobjects][no_eeprom_pointer]")
+TEST_CASE("MASK0701 receiving of group telegrams", "[mask0701][comobjects][no_eeprom_pointer]")
 {
     F f;
     f.downloadTables();

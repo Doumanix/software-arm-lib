@@ -284,7 +284,7 @@ namespace
 } // namespace
 
 TEST_CASE("MASK0701 store: a power cut in every flash step of a download leaves no inconsistent state",
-          "[poc][loadstate][PowerCut][no_eeprom_pointer]")
+          "[mask0701][loadstate][PowerCut][no_eeprom_pointer]")
 {
     const CutResult result = cutEveryStep("store");
     CHECK(result.steps > 0);
