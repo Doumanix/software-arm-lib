@@ -10,9 +10,11 @@
 # appear twice. The download URL of a file is <tool>_BASE_URL/<file name>. The file uses LF line endings,
 # a reader strips a trailing CR.
 #
-# Source of the hashes: Arm publishes them as <file name>.sha256asc next to the download, ninja-build in the
-# release notes of the release, Kitware in cmake-<version>-SHA-256.txt next to the download, xPack in <file name>.sha
-# next to the download. Microsoft gives the VS Code hash as sha256hash in the update API
+# Source of the hashes: Arm publishes them as <file name>.sha256asc next to the download. ninja-build publishes none
+# (neither in the release notes nor as digest of the release asset): the Ninja hashes are the SHA-256 of an own
+# download, the Windows one equals InstallerSha256 in the winget manifest of Ninja-build.Ninja (microsoft/winget-pkgs).
+# Kitware publishes them in cmake-<version>-SHA-256.txt next to the download, xPack in <file name>.sha next to the
+# download. Microsoft gives the VS Code hash as sha256hash in the update API
 # (https://update.code.visualstudio.com/api/versions/<version>/linux-x64/stable, which also gives the URL), JetBrains
 # as <file name>.sha256 next to the download. Open VSX gives the hash of a VSIX as <name>.sha256 next to it
 # (.../file/<name>.sha256), GitHub as the digest of the release asset. Change the version, the base URL, the file
