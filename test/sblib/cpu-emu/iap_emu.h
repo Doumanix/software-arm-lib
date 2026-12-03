@@ -39,28 +39,18 @@ extern unsigned int iap_fail_countdown; //!< 0: no error, n: the n-th following 
 extern bool iap_fail_all; //!< true: every erase and RAM to flash call fails
 
 /**
- * Fill the flash with value and reset the emulation: strict mode, program-on-dirty and erase counters, power cut,
- * part ID, page erase switch and PREPARE. It does not reset iap_calls, iap_program_log_count, iap_fail_countdown
- * and iap_fail_all; a test that uses them sets them itself.
+ * Fill the flash with value and reset the emulation: program-on-dirty and erase counters, power cut, part ID, page
+ * erase switch and PREPARE. It does not reset iap_calls, iap_program_log_count, iap_fail_countdown and iap_fail_all;
+ * a test that uses them sets them itself.
  *
- * A writing call (IAP_ERASE, IAP_ERASE_PAGE, IAP_COPY_RAM2FLASH) checks its parameters and the PREPARE first. Only a
- * call that passes the checks counts for iap_fail_countdown and iap_fail_all; it ends with BUSY, uses up the PREPARE
- * and writes and logs nothing.
+ * Like real flash, a writing call (IAP_ERASE, IAP_ERASE_PAGE, IAP_COPY_RAM2FLASH) needs a PREPARE of its sectors, and
+ * IAP_COPY_RAM2FLASH combines each byte with AND (FLASH[i] &= ram[i]), bits only change from 1 to 0.
+ *
+ * A writing call checks its parameters and the PREPARE first. Only a call that passes the checks counts for
+ * iap_fail_countdown and iap_fail_all; it ends with BUSY, uses up the PREPARE and writes and logs nothing.
  */
 void IAP_Init_Flash(unsigned char value);
 void IAP_Call (uintptr_t * cmd, uintptr_t * stat);
-
-// Initial value of the strict programming mode, IAP_Init_Flash() restores it
-#ifndef IAP_EMU_STRICT_DEFAULT
-#define IAP_EMU_STRICT_DEFAULT  false
-#endif
-
-/**
- * Switch the programming behaviour of IAP_COPY_RAM2FLASH.
- * Off (default): the RAM content replaces the flash content (memcpy).
- * On: like real flash, each byte is combined with AND (FLASH[i] &= ram[i]), bits only change from 1 to 0.
- */
-void IAP_Emu_SetStrictProgram(bool strict);
 
 /** Number of bytes that were programmed although they were not erased (not 0xFF) since IAP_Init_Flash(). */
 unsigned int IAP_Emu_GetProgramOnDirty(void);

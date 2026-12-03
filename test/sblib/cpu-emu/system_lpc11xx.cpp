@@ -74,7 +74,6 @@ typedef enum
 
 int iap_calls [7] = {0, 0, 0, 0, 0, 0, 0};
 
-static bool strictProgram = IAP_EMU_STRICT_DEFAULT;
 static unsigned int programOnDirty = 0;
 static unsigned int cutRemaining = 0;
 static IAP_Emu_CutMode cutMode = IAP_EMU_CUT_DROP;
@@ -89,7 +88,6 @@ static uintptr_t preparedLast = 0;
 void IAP_Init_Flash(unsigned char value)
 {
     memset(FLASH, value, FLASH_SIZE);
-    strictProgram = IAP_EMU_STRICT_DEFAULT;
     programOnDirty = 0;
     cutRemaining = 0;
     cutOccurred = false;
@@ -168,15 +166,11 @@ static PowerState powerState(void)
 }
 
 // The hardware needs a PREPARE of the sectors before each erase or program, and the PREPARE is used up by that
-// operation. Checked in the strict mode only, as many tests do not prepare.
+// operation.
 static bool sectorsPrepared(uintptr_t firstSector, uintptr_t lastSector)
 {
-    bool ok = true;
+    bool ok = prepared && firstSector >= preparedFirst && lastSector <= preparedLast;
 
-    if (strictProgram)
-    {
-        ok = prepared && firstSector >= preparedFirst && lastSector <= preparedLast;
-    }
     prepared = false;
     return ok;
 }
@@ -227,11 +221,6 @@ static void eraseBytes(unsigned int from, unsigned int to)
     memset(FLASH + from, 0xFF, to - from);
 }
 
-void IAP_Emu_SetStrictProgram(bool strict)
-{
-    strictProgram = strict;
-}
-
 unsigned int IAP_Emu_GetProgramOnDirty(void)
 {
     return programOnDirty;
@@ -267,14 +256,7 @@ static void programBytes(uint8_t * rom, const uint8_t * ram, unsigned int size)
         {
             programOnDirty++;
         }
-        if (strictProgram)
-        {
-            rom [i] &= ram [i];
-        }
-        else
-        {
-            rom [i] = ram [i];
-        }
+        rom [i] &= ram [i];
     }
 }
 
