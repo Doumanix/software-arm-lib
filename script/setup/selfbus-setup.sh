@@ -535,6 +535,31 @@ check_git_pins() {
     fi
 }
 
+# Checks the pins of the MCUXpresso IDE: version, file name with the version, SHA-256 and size in bytes. There is no
+# base URL, the developer downloads the file with an NXP account.
+check_mcuxpresso_pins() {
+    local file=$1 key
+    for key in MCUXPRESSO_VERSION MCUXPRESSO_LINUX_X86_64_FILE MCUXPRESSO_LINUX_X86_64_SHA256 \
+               MCUXPRESSO_LINUX_X86_64_SIZE; do
+        if [[ -z ${SB_PIN[$key]:-} ]]; then
+            die 2 "$file: missing value for $key"
+        fi
+    done
+    if [[ ! ${SB_PIN[MCUXPRESSO_VERSION]} =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+        die 2 "$file: MCUXPRESSO_VERSION is not a version of digits and dots"
+    fi
+    if [[ ${SB_PIN[MCUXPRESSO_LINUX_X86_64_FILE]} != *"${SB_PIN[MCUXPRESSO_VERSION]}"* ||
+          ${SB_PIN[MCUXPRESSO_LINUX_X86_64_FILE]} == */* ]]; then
+        die 2 "$file: MCUXPRESSO_LINUX_X86_64_FILE is not a file name with the version ${SB_PIN[MCUXPRESSO_VERSION]}"
+    fi
+    if [[ ! ${SB_PIN[MCUXPRESSO_LINUX_X86_64_SHA256]} =~ ^[0-9a-f]{64}$ ]]; then
+        die 2 "$file: MCUXPRESSO_LINUX_X86_64_SHA256 is not a SHA-256 (64 lower-case hex digits)"
+    fi
+    if [[ ! ${SB_PIN[MCUXPRESSO_LINUX_X86_64_SIZE]} =~ ^[1-9][0-9]*$ ]]; then
+        die 2 "$file: MCUXPRESSO_LINUX_X86_64_SIZE is not a size in bytes"
+    fi
+}
+
 # State file: one KEY=VALUE per line, read without executing it
 load_state() {
     local line key value

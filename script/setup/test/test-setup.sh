@@ -937,6 +937,45 @@ dependency not listed|s#^VSCODE_EXT_CPPTOOLS_ID=#VSCODE_EXT_CPPTOOLS_DEPENDS=OTH
 extensions in reverse order|reversed|must come before
 EOF
 
+# The MCUXpresso pins of this repository: file, SHA-256 and size of an own download, no base URL (NXP account)
+CASE="repository pins of mcuxpresso"
+RC=0
+OUT="$WORK/mcuxpresso-pins.out"
+(
+    # shellcheck source=../selfbus-setup.sh
+    source "$SETUP"
+    SB_LOG=/dev/null
+    read_pins "$(dirname -- "$SETUP")/../tool-pins.txt"
+    check_mcuxpresso_pins tool-pins.txt
+    printf 'pins %s|%s|%s|%s|%s\n' "${SB_PIN[MCUXPRESSO_VERSION]}" "${SB_PIN[MCUXPRESSO_LINUX_X86_64_FILE]}" \
+        "${SB_PIN[MCUXPRESSO_LINUX_X86_64_SHA256]}" "${SB_PIN[MCUXPRESSO_LINUX_X86_64_SIZE]}" \
+        "${SB_PIN[MCUXPRESSO_BASE_URL]-no base url}"
+) > "$OUT" 2>&1 || RC=$?
+expect 0 "pins 25.6.136|mcuxpressoide-25.6.136.x86_64.deb.bin|$(printf '%s' \
+    0f51cb9e29d85aadcf9e10c1721f9b3886095a1cec9c98e1d0d74b063578596a)|1388685759|no base url"
+
+while IFS='|' read -r what change error; do
+    CASE="mcuxpresso pins: $what"
+    RC=0
+    OUT="$WORK/mcuxpresso-pins.out"
+    sed "$change" "$(dirname -- "$SETUP")/../tool-pins.txt" > "$WORK/mcuxpresso pins.txt"
+    (
+        # shellcheck source=../selfbus-setup.sh
+        source "$SETUP"
+        SB_LOG=/dev/null
+        read_pins "$WORK/mcuxpresso pins.txt"
+        check_mcuxpresso_pins "$WORK/mcuxpresso pins.txt"
+    ) > "$OUT" 2>&1 || RC=$?
+    expect 2 "$error"
+done <<'EOF'
+size missing|/^MCUXPRESSO_LINUX_X86_64_SIZE=/d|missing value for MCUXPRESSO_LINUX_X86_64_SIZE
+size not a number|s#^MCUXPRESSO_LINUX_X86_64_SIZE=.*#MCUXPRESSO_LINUX_X86_64_SIZE=1.3G#|SIZE is not a size in bytes
+hash not hex|s#^MCUXPRESSO_LINUX_X86_64_SHA256=.*#MCUXPRESSO_LINUX_X86_64_SHA256=ABC#|SHA256 is not a SHA-256
+file without version|s#^\(MCUXPRESSO_LINUX_X86_64_FILE=\).*#\1ide.deb.bin#|is not a file name with
+file with a path|s#^MCUXPRESSO_LINUX_X86_64_FILE=#&../#|is not a file name with the version
+version not numeric|s#^MCUXPRESSO_VERSION=.*#MCUXPRESSO_VERSION=latest#|MCUXPRESSO_VERSION is not a version
+EOF
+
 start "no download and old cmake"
 custom_args
 SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 run --yes --stop-after 4 --no-download "${CUSTOM[@]}"

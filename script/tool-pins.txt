@@ -17,8 +17,9 @@
 # download. Microsoft gives the VS Code hash as sha256hash in the update API
 # (https://update.code.visualstudio.com/api/versions/<version>/linux-x64/stable, which also gives the URL), JetBrains
 # as <file name>.sha256 next to the download. Open VSX gives the hash of a VSIX as <name>.sha256 next to it
-# (.../file/<name>.sha256), GitHub as the digest of the release asset. Change the version, the base URL, the file
-# names and the hashes together.
+# (.../file/<name>.sha256), GitHub as the digest of the release asset. NXP publishes no hash of the MCUXpresso IDE
+# (neither in its installation guide UG10060 nor on the download page): its SHA-256 and size are those of an own
+# download from nxp.com with an NXP account. Change the version, the base URL, the file names and the hashes together.
 #
 # Git sources (<tool>_GIT_URL) are cloned at the tag <tool>_VERSION; instead of a SHA-256 the commit of that tag is the
 # pin (<tool>_COMMIT, 40 lower-case hex digits). Change the version and the commit together.
@@ -113,3 +114,10 @@ CLION_VERSION=2026.3.0.2
 CLION_BASE_URL=https://download.jetbrains.com/cpp
 CLION_LINUX_X86_64_FILE=CLion-2026.3.0.2.tar.gz
 CLION_LINUX_X86_64_SHA256=a2e9a7de5c851c44df7fdfb073ae709d6c24b8e2d3769bc693381c9292adfef9
+
+# MCUXpresso IDE (Linux installer, run with sudo) for the IDE step of the setup script (--ide mcuxpresso). No download
+# URL: the developer downloads the file with an NXP account. The setup checks its size and SHA-256 before it runs it.
+MCUXPRESSO_VERSION=25.6.136
+MCUXPRESSO_LINUX_X86_64_FILE=mcuxpressoide-25.6.136.x86_64.deb.bin
+MCUXPRESSO_LINUX_X86_64_SHA256=0f51cb9e29d85aadcf9e10c1721f9b3886095a1cec9c98e1d0d74b063578596a
+MCUXPRESSO_LINUX_X86_64_SIZE=1388685759
