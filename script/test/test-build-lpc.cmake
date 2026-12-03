@@ -11,11 +11,13 @@
 # projects with their own CMakePresets.json, runs it as a process of its own and checks the exit code, the
 # message and the files below .toolchain/ and the build directory. Downloads use file:// URLs to archives made
 # by the test (-DSB_ARM_TOOLCHAIN_URL, -DSB_NINJA_URL), with their SHA-256 in the test tool-pins.txt. The
-# compiler and Ninja of the download and search cases are copies of the running cmake executable: the script
-# only runs them with --version. The preset cases build projects without a language with the Ninja given above;
-# a custom target writes a small .bin instead of compiling. PATH of the script holds no compiler and no Ninja,
-# the environment variable ARM_TOOLCHAIN_PATH is cleared. Each case prints PASS, FAIL or SKIP, the last line
-# the sum; the exit code is not 0 if a case fails.
+# compiler and Ninja of the download and search cases are hard links to one copy of the running cmake executable
+# in the test folder: the script only runs them with --version. Archives that are never extracted to a working
+# tool hold text files. The preset cases build projects without a language with the Ninja given above; a custom
+# target writes a small .bin instead of compiling. PATH of the script holds no compiler and no Ninja, the
+# environment variable ARM_TOOLCHAIN_PATH is cleared. Each case prints PASS, FAIL or SKIP, the last line the sum;
+# the exit code is not 0 if a case fails. The first line names the test folder; it stays when the test itself
+# stops with an error.
 #
 # Not checked: downloads over the network and the pinned hashes of tool-pins.txt, macOS and other hosts without a
 # pin, the text/data/bss columns of the summary (they need arm-none-eabi-size and an ELF), -DSB_JOBS, the real
@@ -46,24 +48,32 @@ file(MAKE_DIRECTORY "${_parent}")
 get_filename_component(_parent "${_parent}" REALPATH)
 set(T_WORK "${_parent}/test-build-lpc-${_id}")
 file(MAKE_DIRECTORY "${T_WORK}")
+message("Test folder: ${T_WORK}")
+
+# Stops the test itself; the test folder stays and is named
+function(t_fatal text)
+    message(FATAL_ERROR "${text}\nThe test folder ${T_WORK} is left behind, remove it by hand.")
+endfunction()
 
 if(NOT NINJA)
     find_program(NINJA ninja NO_CACHE)
 endif()
 
 # Results
-set_property(GLOBAL PROPERTY T_PASS 0)
-set_property(GLOBAL PROPERTY T_FAIL 0)
-set_property(GLOBAL PROPERTY T_SKIP 0)
+foreach(_kind PASS FAIL SKIP)
+    set_property(GLOBAL PROPERTY T_${_kind} 0)
+endforeach()
 set_property(GLOBAL PROPERTY T_FAILED "")
 
-function(t_count kind)
+# Counts a result PASS, FAIL or SKIP and prints it with the case name
+function(t_result kind name)
     get_property(_n GLOBAL PROPERTY T_${kind})
     math(EXPR _n "${_n} + 1")
     set_property(GLOBAL PROPERTY T_${kind} ${_n})
+    message("${kind} ${name}")
 endfunction()
 
-# A case: t_begin, any number of t_expect_*, t_end
+# A case: t_begin, any number of t_expect_* and t_error, t_end
 function(t_begin name)
     set_property(GLOBAL PROPERTY T_CASE "${name}")
     set_property(GLOBAL PROPERTY T_ERRORS "")
@@ -76,24 +86,16 @@ endfunction()
 function(t_end)
     get_property(_case GLOBAL PROPERTY T_CASE)
     get_property(_errors GLOBAL PROPERTY T_ERRORS)
-    if(_errors)
-        t_count(FAIL)
-        set_property(GLOBAL APPEND PROPERTY T_FAILED "${_case}")
-        message("FAIL ${_case}")
-        foreach(_e IN LISTS _errors)
-            message("       ${_e}")
-        endforeach()
-        get_property(_out GLOBAL PROPERTY T_OUT)
-        message("       output: ${_out}")
-    else()
-        t_count(PASS)
-        message("PASS ${_case}")
+    if(NOT _errors)
+        t_result(PASS "${_case}")
+        return()
     endif()
-endfunction()
-
-function(t_skip name why)
-    t_count(SKIP)
-    message("SKIP ${name} (${why})")
+    t_result(FAIL "${_case}")
+    set_property(GLOBAL APPEND PROPERTY T_FAILED "${_case}")
+    get_property(_out GLOBAL PROPERTY T_OUT)
+    foreach(_e IN LISTS _errors ITEMS "output: ${_out}")
+        message("       ${_e}")
+    endforeach()
 endfunction()
 
 # Runs a copy of build-lpc.cmake in <root> with the -D options in ARGN. The output, with all white space folded to
@@ -125,91 +127,63 @@ endfunction()
 
 function(t_expect_rc what)
     get_property(_rc GLOBAL PROPERTY T_RC)
-    if(what STREQUAL "0" AND NOT _rc STREQUAL "0")
-        t_error("exit code ${_rc}, expected 0")
-    elseif(what STREQUAL "error" AND _rc STREQUAL "0")
-        t_error("exit code 0, expected an error")
+    if(what STREQUAL "0" AND NOT _rc STREQUAL "0" OR NOT what STREQUAL "0" AND _rc STREQUAL "0")
+        t_error("exit code ${_rc}, expected ${what}")
     endif()
 endfunction()
 
+# The output contains <text>; with a second argument ABSENT it does not
 function(t_expect_text text)
+    set(_absent 0)
+    if(ARGC GREATER 1 AND ARGV1 STREQUAL "ABSENT")
+        set(_absent 1)
+    endif()
     get_property(_out GLOBAL PROPERTY T_OUT)
-    string(REGEX REPLACE "[ \t\r\n]+" " " text "${text}")
     string(FIND "${_out}" "${text}" _pos)
-    if(_pos EQUAL -1)
+    if(_absent AND NOT _pos EQUAL -1)
+        t_error("unexpected in the output: ${text}")
+    elseif(NOT _absent AND _pos EQUAL -1)
         t_error("missing in the output: ${text}")
     endif()
 endfunction()
 
-function(t_expect_no_text text)
-    get_property(_out GLOBAL PROPERTY T_OUT)
-    string(FIND "${_out}" "${text}" _pos)
-    if(NOT _pos EQUAL -1)
-        t_error("unexpected in the output: ${text}")
-    endif()
-endfunction()
-
-function(t_expect_exists path)
-    if(NOT EXISTS "${path}")
-        t_error("missing: ${path}")
-    endif()
-endfunction()
-
-function(t_expect_missing path)
-    if(EXISTS "${path}")
-        t_error("should not exist: ${path}")
-    endif()
-endfunction()
-
-function(t_expect_sha256 path sha)
-    if(NOT EXISTS "${path}")
-        t_error("missing: ${path}")
-        return()
-    endif()
-    file(SHA256 "${path}" _actual)
-    if(NOT _actual STREQUAL sha)
-        t_error("SHA-256 of ${path} is ${_actual}, expected ${sha}")
-    endif()
-endfunction()
-
-# file:// URL of a local file
-function(t_url path out)
-    if(path MATCHES "^/")
-        set(${out} "file://${path}" PARENT_SCOPE)
-    else()
-        set(${out} "file:///${path}" PARENT_SCOPE)
-    endif()
-endfunction()
-
-# Fake tools: copies of cmake, which runs with --version, and files that do not run
+# Fake tools: hard links to one copy of cmake (it runs with --version), and text files that do not run
 set(T_FAKE "${T_WORK}/fake")
-file(MAKE_DIRECTORY "${T_WORK}/empty-path" "${T_FAKE}/arm/bin" "${T_FAKE}/ninja" "${T_FAKE}/no-gcc"
-                    "${T_FAKE}/broken/bin")
-function(t_copy_cmake dest)
+file(MAKE_DIRECTORY "${T_WORK}/empty-path" "${T_FAKE}/no-gcc")
+file(COPY_FILE "${CMAKE_COMMAND}" "${T_FAKE}/cmake${T_EXE}" RESULT _rc)
+if(_rc)
+    t_fatal("Could not copy ${CMAKE_COMMAND}: ${_rc}")
+endif()
+function(t_link_cmake dest)
     get_filename_component(_dir "${dest}" DIRECTORY)
-    get_filename_component(_name "${dest}" NAME)
     file(MAKE_DIRECTORY "${_dir}")
-    file(COPY_FILE "${CMAKE_COMMAND}" "${dest}")
+    file(CREATE_LINK "${T_FAKE}/cmake${T_EXE}" "${dest}" RESULT _rc COPY_ON_ERROR)
+    if(_rc)
+        t_fatal("Could not link ${dest}: ${_rc}")
+    endif()
     file(CHMOD "${dest}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE)
 endfunction()
-t_copy_cmake("${T_FAKE}/arm/bin/arm-none-eabi-gcc${T_EXE}")
-t_copy_cmake("${T_FAKE}/ninja/ninja${T_EXE}")
-foreach(_f "${T_FAKE}/broken/bin/arm-none-eabi-gcc${T_EXE}" "${T_FAKE}/broken/ninja${T_EXE}")
-    file(WRITE "${_f}" "not a program\n")
-    file(CHMOD "${_f}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
-endforeach()
+function(t_write_text dest)
+    file(WRITE "${dest}" "not a program\n")
+    file(CHMOD "${dest}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+endfunction()
+set(_gcc "bin/arm-none-eabi-gcc${T_EXE}")
+t_link_cmake("${T_FAKE}/arm/${_gcc}")
+t_link_cmake("${T_FAKE}/ninja/ninja${T_EXE}")
+t_write_text("${T_FAKE}/broken/${_gcc}")
+t_write_text("${T_FAKE}/broken/ninja${T_EXE}")
 set(T_FAKE_ARM -DARM_TOOLCHAIN_PATH=${T_FAKE}/arm)
 set(T_FAKE_NINJA -DNINJA=${T_FAKE}/ninja/ninja${T_EXE})
 
-# Archives: <name>.zip of the folder <stage>/<name>
+# Archives: <name>.zip of the folder stage/<name>; an entry <path>=cmake is a working tool, any other a text file
 set(T_ARCHIVES "${T_WORK}/archives")
 function(t_archive name)
     set(_stage "${T_WORK}/stage/${name}")
     foreach(_entry IN LISTS ARGN)
         if(_entry MATCHES "^(.*)=cmake$")
-            t_copy_cmake("${_stage}/${CMAKE_MATCH_1}")
+            t_link_cmake("${_stage}/${CMAKE_MATCH_1}")
         else()
-            file(WRITE "${_stage}/${_entry}" "test\n")
+            t_write_text("${_stage}/${_entry}")
         endif()
     endforeach()
     file(MAKE_DIRECTORY "${T_ARCHIVES}")
@@ -217,63 +191,54 @@ function(t_archive name)
     execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${T_ARCHIVES}/${name}.zip" --format=zip ${_top}
                     WORKING_DIRECTORY "${_stage}" RESULT_VARIABLE _rc)
     if(NOT _rc EQUAL 0)
-        message(FATAL_ERROR "Could not create the test archive ${name}.zip")
+        t_fatal("Could not create the test archive ${name}.zip")
     endif()
     file(SHA256 "${T_ARCHIVES}/${name}.zip" _sha)
     set(T_SHA_${name} "${_sha}" PARENT_SCOPE)
-    t_url("${T_ARCHIVES}/${name}.zip" _url)
+    string(REGEX REPLACE "^/?" "file:///" _url "${T_ARCHIVES}/${name}.zip")
     set(T_URL_${name} "${_url}" PARENT_SCOPE)
 endfunction()
-set(_gcc "bin/arm-none-eabi-gcc${T_EXE}")
 t_archive(arm-top "arm-gnu-toolchain-test/${_gcc}=cmake" "arm-gnu-toolchain-test/share/readme.txt")
 t_archive(arm-flat "${_gcc}=cmake" "share/readme.txt")
+t_archive(arm-text "${_gcc}")
 t_archive(arm-none "bin/readme.txt")
-t_archive(arm-two "a/${_gcc}=cmake" "b/${_gcc}=cmake")
+t_archive(arm-two "a/${_gcc}" "b/${_gcc}")
 t_archive(ninja-flat "ninja${T_EXE}=cmake")
 t_archive(ninja-top "ninja-test/ninja${T_EXE}=cmake")
+t_archive(ninja-text "ninja${T_EXE}")
 t_archive(ninja-none "readme.txt")
-t_url("${T_WORK}/does-not-exist.zip" T_URL_missing)
+string(REGEX REPLACE "^/?" "file:///" T_URL_missing "${T_WORK}/does-not-exist.zip")
 
-# Pins: the required keys with test values; ARGN replaces lines (KEY=VALUE), removes them (KEY=<remove>) or
-# appends lines (+<line>)
+# Pins: the required keys with test values; ARGN replaces lines (KEY=VALUE) or removes them (KEY=<remove>)
 set(T_ARM_VERSION "9.9.rel9")
 set(T_NINJA_VERSION "9.9.9")
 set(T_ARM_DIR ".toolchain/arm-gnu-toolchain-${T_ARM_VERSION}")
 set(T_NINJA_DIR ".toolchain/ninja-${T_NINJA_VERSION}")
+set(T_REQUIRED ARM_GNU_VERSION ARM_GNU_BASE_URL ARM_GNU_LINUX_X86_64_FILE ARM_GNU_LINUX_X86_64_SHA256
+               ARM_GNU_WINDOWS_X86_64_FILE ARM_GNU_WINDOWS_X86_64_SHA256 NINJA_VERSION NINJA_BASE_URL
+               NINJA_LINUX_X86_64_FILE NINJA_LINUX_X86_64_SHA256 NINJA_WINDOWS_X86_64_FILE NINJA_WINDOWS_X86_64_SHA256)
 function(t_pins out arm_sha ninja_sha)
-    set(_lines
-        "# test pins"
-        ""
-        "ARM_GNU_VERSION=${T_ARM_VERSION}"
-        "ARM_GNU_BASE_URL=file:///unused/${T_ARM_VERSION}/binrel"
+    set(_lines "# test pins" ""
+        "ARM_GNU_VERSION=${T_ARM_VERSION}" "ARM_GNU_BASE_URL=file:///unused/${T_ARM_VERSION}/binrel"
         "ARM_GNU_LINUX_X86_64_FILE=arm-gnu-toolchain-${T_ARM_VERSION}-x86_64.tar.xz"
         "ARM_GNU_LINUX_X86_64_SHA256=${arm_sha}"
         "ARM_GNU_WINDOWS_X86_64_FILE=arm-gnu-toolchain-${T_ARM_VERSION}-mingw.zip"
         "ARM_GNU_WINDOWS_X86_64_SHA256=${arm_sha}"
-        "NINJA_VERSION=${T_NINJA_VERSION}"
-        "NINJA_BASE_URL=file:///unused/v${T_NINJA_VERSION}"
-        "NINJA_LINUX_X86_64_FILE=ninja-linux.zip"
-        "NINJA_LINUX_X86_64_SHA256=${ninja_sha}"
-        "NINJA_WINDOWS_X86_64_FILE=ninja-win.zip"
-        "NINJA_WINDOWS_X86_64_SHA256=${ninja_sha}")
+        "NINJA_VERSION=${T_NINJA_VERSION}" "NINJA_BASE_URL=file:///unused/v${T_NINJA_VERSION}"
+        "NINJA_LINUX_X86_64_FILE=ninja-linux.zip" "NINJA_LINUX_X86_64_SHA256=${ninja_sha}"
+        "NINJA_WINDOWS_X86_64_FILE=ninja-win.zip" "NINJA_WINDOWS_X86_64_SHA256=${ninja_sha}")
     foreach(_change IN LISTS ARGN)
-        if(_change MATCHES "^\\+(.*)$")
-            list(APPEND _lines "${CMAKE_MATCH_1}")
-        elseif(_change MATCHES "^([A-Z0-9_]+)=(.*)$")
-            set(_key "${CMAKE_MATCH_1}")
-            set(_value "${CMAKE_MATCH_2}")
-            set(_new "")
-            foreach(_line IN LISTS _lines)
-                if(_line MATCHES "^${_key}=")
-                    if(NOT _value STREQUAL "<remove>")
-                        list(APPEND _new "${_key}=${_value}")
-                    endif()
-                else()
-                    list(APPEND _new "${_line}")
-                endif()
-            endforeach()
-            set(_lines "${_new}")
-        endif()
+        string(REGEX MATCH "^[A-Z0-9_]+" _key "${_change}")
+        string(REGEX REPLACE "^[A-Z0-9_]+=" "" _value "${_change}")
+        set(_new "")
+        foreach(_line IN LISTS _lines)
+            if(NOT _line MATCHES "^${_key}=")
+                list(APPEND _new "${_line}")
+            elseif(NOT _value STREQUAL "<remove>")
+                list(APPEND _new "${_key}=${_value}")
+            endif()
+        endforeach()
+        set(_lines "${_new}")
     endforeach()
     list(JOIN _lines "\n" _text)
     set(${out} "${_text}\n" PARENT_SCOPE)
@@ -283,16 +248,14 @@ t_pins(T_PINS_DEFAULT "${T_SHA_arm-top}" "${T_SHA_ninja-flat}")
 # Test trees: <root>/script/build-lpc.cmake and tool-pins.txt, the four fixed projects and examples/.
 # Kind "stop": sblib has no workflow build-arm-all, so the script stops right after the tools ("no workflowPresets
 # entry"). Kind "step": the workflow of sblib starts with a step of type package. Kind "build": all projects build.
-set(T_FIXED sblib vendor/CMSIS_CORE_LPC11xx firmware_updater/bootloader firmware_updater/bootloaderupdater)
-set(T_TREE_INDEX 0)
-function(t_presets dir json)
-    file(WRITE "${dir}/CMakePresets.json" "${json}")
-endfunction()
-
 # Presets of a buildable project: configure preset cfg (Ninja Multi-Config, Debug and Release), the hidden build
-# presets base (Release, target two) and mid (inherits base as a list), and the build step given as JSON
+# presets base (Release, target two) and mid (inherits base as a list), the build step given as JSON and the
+# workflow <workflow> (build-arm-all by default) with the steps cfg and that build step
 function(t_build_project dir step_json)
-    file(MAKE_DIRECTORY "${dir}")
+    set(_workflow "build-arm-all")
+    if(ARGC GREATER 2)
+        set(_workflow "${ARGV2}")
+    endif()
     file(WRITE "${dir}/one.txt" "one\n")
     file(WRITE "${dir}/two.txt" "two two\n")
     file(WRITE "${dir}/CMakeLists.txt" [=[
@@ -306,61 +269,42 @@ foreach(_name one two)
 endforeach()
 ]=])
     string(JSON _name GET "${step_json}" name)
-    t_presets("${dir}" "{
-  \"version\": 6,
-  \"configurePresets\": [
-    {\"name\": \"cfg\", \"generator\": \"Ninja Multi-Config\",
-     \"cacheVariables\": {\"CMAKE_CONFIGURATION_TYPES\": \"Debug;Release\"}}
-  ],
-  \"buildPresets\": [
-    {\"name\": \"base\", \"hidden\": true, \"configurePreset\": \"cfg\", \"configuration\": \"Release\",
-     \"targets\": [\"two\"]},
-    {\"name\": \"mid\", \"hidden\": true, \"inherits\": [\"base\"]},
-    ${step_json}
-  ],
-  \"workflowPresets\": [
-    {\"name\": \"other\", \"steps\": [{\"type\": \"configure\", \"name\": \"cfg\"}]},
-    {\"name\": \"build-arm-all\", \"steps\": [{\"type\": \"configure\", \"name\": \"cfg\"},
-                                            {\"type\": \"build\", \"name\": \"${_name}\"}]}
-  ]
-}
-")
+    string(CONFIGURE [=[{"version": 6,
+  "configurePresets": [{"name": "cfg", "generator": "Ninja Multi-Config",
+                        "cacheVariables": {"CMAKE_CONFIGURATION_TYPES": "Debug;Release"}}],
+  "buildPresets": [
+    {"name": "base", "hidden": true, "configurePreset": "cfg", "configuration": "Release", "targets": ["two"]},
+    {"name": "mid", "hidden": true, "inherits": ["base"]}, @step_json@],
+  "workflowPresets": [{"name": "other", "steps": [{"type": "configure", "name": "cfg"}]},
+    {"name": "@_workflow@", "steps": [{"type": "configure", "name": "cfg"}, {"type": "build", "name": "@_name@"}]}]}
+]=] _json @ONLY)
+    file(WRITE "${dir}/CMakePresets.json" "${_json}")
 endfunction()
 
 function(t_tree kind pins out)
     get_property(_index GLOBAL PROPERTY T_TREE_INDEX)
-    if(NOT _index)
-        set(_index 0)
-    endif()
-    math(EXPR _index "${_index} + 1")
+    math(EXPR _index "0${_index} + 1")
     set_property(GLOBAL PROPERTY T_TREE_INDEX ${_index})
     set(_root "${T_WORK}/tree-${_index}")
-    file(MAKE_DIRECTORY "${_root}/script")
+    file(MAKE_DIRECTORY "${_root}/script" "${_root}/sblib")
     file(COPY_FILE "${T_SCRIPT}" "${_root}/script/build-lpc.cmake")
     file(WRITE "${_root}/script/tool-pins.txt" "${pins}")
     if(kind STREQUAL "stop")
-        file(MAKE_DIRECTORY "${_root}/sblib")
-        t_presets("${_root}/sblib" "{\"version\": 6, \"workflowPresets\": []}\n")
+        file(WRITE "${_root}/sblib/CMakePresets.json" [=[{"version": 6, "workflowPresets": []}]=])
     elseif(kind STREQUAL "step")
-        file(MAKE_DIRECTORY "${_root}/sblib")
-        t_presets("${_root}/sblib" "{\"version\": 6, \"workflowPresets\": [{\"name\": \"build-arm-all\", \"steps\": [
-    {\"type\": \"package\", \"name\": \"pkg\"}, {\"type\": \"configure\", \"name\": \"cfg\"}]}]}\n")
+        file(WRITE "${_root}/sblib/CMakePresets.json" [=[{"version": 6, "workflowPresets": [{"name": "build-arm-all",
+  "steps": [{"type": "package", "name": "pkg"}, {"type": "configure", "name": "cfg"}]}]}]=])
     elseif(kind STREQUAL "build")
         # sblib: configuration and targets (as a string) directly; vendor: inherits a string; bootloader: inherits
         # a list; bootloaderupdater: two targets; examples/a: inherits over two levels; examples/b: no build-arm-all
         t_build_project("${_root}/sblib"
                         [=[{"name": "direct", "configurePreset": "cfg", "configuration": "Debug", "targets": "one"}]=])
-        t_build_project("${_root}/vendor/CMSIS_CORE_LPC11xx"
-                        "{\"name\": \"by-string\", \"inherits\": \"base\"}")
-        t_build_project("${_root}/firmware_updater/bootloader"
-                        "{\"name\": \"by-list\", \"inherits\": [\"base\"]}")
+        t_build_project("${_root}/vendor/CMSIS_CORE_LPC11xx" [=[{"name": "by-string", "inherits": "base"}]=])
+        t_build_project("${_root}/firmware_updater/bootloader" [=[{"name": "by-list", "inherits": ["base"]}]=])
         t_build_project("${_root}/firmware_updater/bootloaderupdater"
         [=[{"name": "both", "configurePreset": "cfg", "configuration": "Debug", "targets": ["one", "two"]}]=])
-        t_build_project("${_root}/examples/a" "{\"name\": \"leaf\", \"inherits\": \"mid\"}")
-        t_build_project("${_root}/examples/b" "{\"name\": \"leaf\", \"inherits\": \"mid\"}")
-        file(READ "${_root}/examples/b/CMakePresets.json" _json)
-        string(REPLACE "build-arm-all" "build-other" _json "${_json}")
-        file(WRITE "${_root}/examples/b/CMakePresets.json" "${_json}")
+        t_build_project("${_root}/examples/a" [=[{"name": "leaf", "inherits": "mid"}]=])
+        t_build_project("${_root}/examples/b" [=[{"name": "leaf", "inherits": "mid"}]=] build-other)
         file(MAKE_DIRECTORY "${_root}/examples/no-presets")
     endif()
     set(${out} "${_root}" PARENT_SCOPE)
@@ -368,433 +312,323 @@ endfunction()
 
 set(T_STOP_TEXT "sblib/CMakePresets.json: no workflowPresets entry 'build-arm-all'")
 
-# ---------------------------------------------------------------------------------------------------------------
-# Pins parser
-t_begin("pins: comments, indented comments and empty lines are ignored")
-t_pins(_pins "${T_SHA_arm-top}" "${T_SHA_ninja-flat}" "+   # indented comment" "+" "+  " "+#KEY=no")
-t_tree(stop "${_pins}" _root)
-t_run("${_root}" ${T_FAKE_ARM} ${T_FAKE_NINJA})
-t_expect_rc(error)
-t_expect_text("Compiler from -DARM_TOOLCHAIN_PATH")
-t_expect_text("${T_STOP_TEXT}")
-t_end()
-
-t_begin("pins: CRLF line endings are accepted, the CR is not part of the value")
-string(REPLACE "\n" "\r\n" _pins "${T_PINS_DEFAULT}")
-t_tree(stop "${_pins}" _root)
-t_run("${_root}" ${T_FAKE_ARM} ${T_FAKE_NINJA})
-t_expect_rc(error)
-t_expect_text("Ninja from -DNINJA")
-t_expect_text("${T_STOP_TEXT}")
-t_end()
-
-# Square brackets and semicolons would disturb CMake lists, so the line is appended as text
-function(t_case_character what line)
-    t_begin("pins: ${what} in a value is rejected")
-    set(_pins "${T_PINS_DEFAULT}")
-    string(APPEND _pins "${line}\n")
-    t_tree(stop "${_pins}" _root)
-    t_run("${_root}" ${T_FAKE_ARM} ${T_FAKE_NINJA})
-    t_expect_rc(error)
-    t_expect_text("tool-pins.txt:15: unsupported character")
+# t_case(<title> [TREE stop|step] [PINS <variable>] [PREPARE <step>] [ENV_ARM <dir>] [PATH <dir>] [RC 0|error]
+#        RUN <option>... TEXT <text>... NO_TEXT <text>... EXISTS <path>... MISSING <path>... SHA256 <path> <sha>...)
+# One case in a new test tree. Defaults: TREE stop, PINS T_PINS_DEFAULT, RC error. Paths are relative to the tree,
+# <stop> in a TEXT is T_STOP_TEXT, <root> the tree. PREPARE: wrong-archive or right-archive puts arm-top.zip with
+# wrong or right content into .toolchain/downloads/, earlier-download puts compiler and Ninja into .toolchain/.
+function(t_case title)
+    cmake_parse_arguments(PARSE_ARGV 1 _c "" "TREE;PINS;PREPARE;ENV_ARM;PATH;RC"
+                          "RUN;TEXT;NO_TEXT;EXISTS;MISSING;SHA256")
+    foreach(_pair "TREE;stop" "PINS;T_PINS_DEFAULT" "RC;error")
+        list(GET _pair 0 _key)
+        if(NOT DEFINED _c_${_key})
+            list(GET _pair 1 _c_${_key})
+        endif()
+    endforeach()
+    t_begin("${title}")
+    t_tree(${_c_TREE} "${${_c_PINS}}" _root)
+    set(_downloads "${_root}/.toolchain/downloads")
+    if(_c_PREPARE STREQUAL "wrong-archive")
+        file(WRITE "${_downloads}/arm-top.zip" "old and broken\n")
+    elseif(_c_PREPARE STREQUAL "right-archive")
+        file(MAKE_DIRECTORY "${_downloads}")
+        file(COPY_FILE "${T_ARCHIVES}/arm-top.zip" "${_downloads}/arm-top.zip")
+    elseif(_c_PREPARE STREQUAL "earlier-download")
+        t_link_cmake("${_root}/${T_ARM_DIR}/${_gcc}")
+        t_link_cmake("${_root}/${T_NINJA_DIR}/ninja${T_EXE}")
+    endif()
+    set(T_RUN_ARM_ENV "${_c_ENV_ARM}")
+    set(T_RUN_PATH "${_c_PATH}")
+    t_run("${_root}" ${_c_RUN})
+    t_expect_rc(${_c_RC})
+    foreach(_text IN LISTS _c_TEXT)
+        string(REPLACE "<stop>" "${T_STOP_TEXT}" _text "${_text}")
+        string(REPLACE "<root>" "${_root}" _text "${_text}")
+        t_expect_text("${_text}")
+    endforeach()
+    foreach(_text IN LISTS _c_NO_TEXT)
+        t_expect_text("${_text}" ABSENT)
+    endforeach()
+    foreach(_path IN LISTS _c_EXISTS)
+        if(NOT EXISTS "${_root}/${_path}")
+            t_error("missing: ${_path}")
+        endif()
+    endforeach()
+    foreach(_path IN LISTS _c_MISSING)
+        if(EXISTS "${_root}/${_path}")
+            t_error("should not exist: ${_path}")
+        endif()
+    endforeach()
+    while(_c_SHA256)
+        list(POP_FRONT _c_SHA256 _path _sha)
+        set(_actual "")
+        if(EXISTS "${_root}/${_path}")
+            file(SHA256 "${_root}/${_path}" _actual)
+        endif()
+        if(NOT _actual STREQUAL _sha)
+            t_error("SHA-256 of ${_path} is '${_actual}', expected ${_sha}")
+        endif()
+    endwhile()
     t_end()
 endfunction()
-t_case_character("an opening square bracket" "EXTRA_URL=file:///unused/x[1")
-t_case_character("a closing square bracket" "EXTRA_URL=file:///unused/x]1")
-t_case_character("a semicolon" "EXTRA_FILE=a\;b")
 
-t_begin("pins: a line without = is rejected")
-t_pins(_pins "${T_SHA_arm-top}" "${T_SHA_ninja-flat}" "+NINJA_VERSION")
-t_tree(stop "${_pins}" _root)
-t_run("${_root}" ${T_FAKE_ARM} ${T_FAKE_NINJA})
-t_expect_rc(error)
-t_expect_text("tool-pins.txt:15: expected KEY=VALUE, found 'NINJA_VERSION'")
-t_end()
-
-t_begin("pins: a key with lower-case letters is rejected")
-t_pins(_pins "${T_SHA_arm-top}" "${T_SHA_ninja-flat}" "+Ninja_Extra=1")
-t_tree(stop "${_pins}" _root)
-t_run("${_root}" ${T_FAKE_ARM} ${T_FAKE_NINJA})
-t_expect_rc(error)
-t_expect_text("tool-pins.txt:15: expected KEY=VALUE")
-t_end()
-
-t_begin("pins: a duplicate key is rejected")
-t_pins(_pins "${T_SHA_arm-top}" "${T_SHA_ninja-flat}" "+NINJA_VERSION=${T_NINJA_VERSION}")
-t_tree(stop "${_pins}" _root)
-t_run("${_root}" ${T_FAKE_ARM} ${T_FAKE_NINJA})
-t_expect_rc(error)
-t_expect_text("tool-pins.txt:15: duplicate key NINJA_VERSION")
-t_end()
-
-foreach(_key ARM_GNU_VERSION ARM_GNU_BASE_URL ARM_GNU_LINUX_X86_64_FILE ARM_GNU_LINUX_X86_64_SHA256
-             ARM_GNU_WINDOWS_X86_64_FILE ARM_GNU_WINDOWS_X86_64_SHA256 NINJA_VERSION NINJA_BASE_URL
-             NINJA_LINUX_X86_64_FILE NINJA_LINUX_X86_64_SHA256 NINJA_WINDOWS_X86_64_FILE NINJA_WINDOWS_X86_64_SHA256)
-    t_begin("pins: missing ${_key} is rejected")
-    t_pins(_pins "${T_SHA_arm-top}" "${T_SHA_ninja-flat}" "${_key}=<remove>")
-    t_tree(stop "${_pins}" _root)
-    t_run("${_root}" ${T_FAKE_ARM} ${T_FAKE_NINJA})
-    t_expect_rc(error)
-    t_expect_text("tool-pins.txt: missing value for ${_key}")
-    t_end()
+# ---------------------------------------------------------------------------------------------------------------
+# Pins parser, one row per case: title|change|expected text[&text]. The change appends a line (+<text>), replaces
+# or removes a key (=KEY=VALUE, =KEY=<remove>) or turns all line ends into CRLF (crlf). In a row <lb>, <rb>, <sc>
+# and <nl> stand for [, ], ; and a line end, which CMake lists do not keep; <15> for "tool-pins.txt:15: ", the
+# number of the first appended line.
+set(_version "does not contain the version")
+set(_rows
+    "comments, indented comments and empty lines are ignored|+   # indented comment<nl><nl>  <nl>#KEY=no|\
+Compiler from -DARM_TOOLCHAIN_PATH&<stop>"
+    "CRLF line endings are accepted, the CR is not part of the value|crlf|Ninja from -DNINJA&<stop>"
+    "an opening square bracket in a value is rejected|+EXTRA_URL=file:///unused/x<lb>1|<15>unsupported character"
+    "a closing square bracket in a value is rejected|+EXTRA_URL=file:///unused/x<rb>1|<15>unsupported character"
+    "a semicolon in a value is rejected|+EXTRA_FILE=a<sc>b|<15>unsupported character"
+    "a line without = is rejected|+NINJA_VERSION|<15>expected KEY=VALUE, found 'NINJA_VERSION'"
+    "a key with lower-case letters is rejected|+Ninja_Extra=1|<15>expected KEY=VALUE"
+    "a duplicate key is rejected|+NINJA_VERSION=${T_NINJA_VERSION}|<15>duplicate key NINJA_VERSION"
+    "an empty value of a required key is rejected|=NINJA_WINDOWS_X86_64_SHA256=|\
+missing value for NINJA_WINDOWS_X86_64_SHA256"
+    "ARM_GNU_BASE_URL without the version is rejected|=ARM_GNU_BASE_URL=file:///unused/9.9.rel8/binrel|\
+ARM_GNU_BASE_URL ${_version} ${T_ARM_VERSION}"
+    "ARM_GNU_LINUX_X86_64_FILE without the version is rejected|=ARM_GNU_LINUX_X86_64_FILE=arm-x86_64.tar.xz|\
+ARM_GNU_LINUX_X86_64_FILE ${_version}"
+    "ARM_GNU_WINDOWS_X86_64_FILE without the version is rejected|=ARM_GNU_WINDOWS_X86_64_FILE=arm-mingw.zip|\
+ARM_GNU_WINDOWS_X86_64_FILE ${_version}"
+    "NINJA_BASE_URL without the version is rejected|=NINJA_BASE_URL=file:///unused/v9.9.8|\
+NINJA_BASE_URL does not contain NINJA_VERSION ${T_NINJA_VERSION}")
+foreach(_key IN LISTS T_REQUIRED)
+    list(APPEND _rows "missing ${_key} is rejected|=${_key}=<remove>|tool-pins.txt: missing value for ${_key}")
 endforeach()
-
-t_begin("pins: an empty value of a required key is rejected")
-t_pins(_pins "${T_SHA_arm-top}" "${T_SHA_ninja-flat}" "NINJA_WINDOWS_X86_64_SHA256=")
-t_tree(stop "${_pins}" _root)
-t_run("${_root}" ${T_FAKE_ARM} ${T_FAKE_NINJA})
-t_expect_rc(error)
-t_expect_text("tool-pins.txt: missing value for NINJA_WINDOWS_X86_64_SHA256")
-t_end()
-
-foreach(_case "ARM_GNU_BASE_URL;file:///unused/9.9.rel8/binrel;does not contain the version ${T_ARM_VERSION}"
-              "ARM_GNU_LINUX_X86_64_FILE;arm-gnu-toolchain-x86_64.tar.xz;does not contain the version"
-              "ARM_GNU_WINDOWS_X86_64_FILE;arm-gnu-toolchain-mingw.zip;does not contain the version"
-              "NINJA_BASE_URL;file:///unused/v9.9.8;does not contain NINJA_VERSION ${T_NINJA_VERSION}")
-    list(GET _case 0 _key)
-    list(GET _case 1 _value)
-    list(GET _case 2 _text)
-    t_begin("pins: ${_key} without the version is rejected")
-    t_pins(_pins "${T_SHA_arm-top}" "${T_SHA_ninja-flat}" "${_key}=${_value}")
-    t_tree(stop "${_pins}" _root)
-    t_run("${_root}" ${T_FAKE_ARM} ${T_FAKE_NINJA})
-    t_expect_rc(error)
-    t_expect_text("${_key} ${_text}")
-    t_end()
+foreach(_row IN LISTS _rows)
+    string(REPLACE "<15>" "tool-pins.txt:15: " _row "${_row}")
+    string(REPLACE "|" ";" _row "${_row}")
+    list(POP_FRONT _row _title _change _texts)
+    string(REPLACE "&" ";" _texts "${_texts}")
+    set(_pins "${T_PINS_DEFAULT}")
+    if(_change STREQUAL "crlf")
+        string(REPLACE "\n" "\r\n" _pins "${_pins}")
+    elseif(_change MATCHES "^=(.*)$")
+        t_pins(_pins "${T_SHA_arm-top}" "${T_SHA_ninja-flat}" "${CMAKE_MATCH_1}")
+    else()
+        string(SUBSTRING "${_change}" 1 -1 _line)
+        foreach(_code "<lb>;[" "<rb>;]" "<sc>;\\;" "<nl>;\n")
+            list(POP_FRONT _code _from _to)
+            string(REPLACE "${_from}" "${_to}" _line "${_line}")
+        endforeach()
+        string(APPEND _pins "${_line}\n")
+    endif()
+    t_case("pins: ${_title}" PINS _pins RUN ${T_FAKE_ARM} ${T_FAKE_NINJA} TEXT ${_texts})
 endforeach()
 
 # ---------------------------------------------------------------------------------------------------------------
 # Download
 foreach(_archive arm-top arm-flat)
-    t_begin("download: Arm GNU with the right hash (${_archive}) is extracted to .toolchain/")
     t_pins(_pins "${T_SHA_${_archive}}" "${T_SHA_ninja-flat}")
-    t_tree(stop "${_pins}" _root)
-    t_run("${_root}" ${T_FAKE_NINJA} "-DSB_ARM_TOOLCHAIN_URL=${T_URL_${_archive}}")
-    t_expect_rc(error)
-    t_expect_text("Downloading Arm GNU Toolchain ${T_ARM_VERSION}")
-    t_expect_text("Compiler from .toolchain:")
-    t_expect_text("${T_STOP_TEXT}")
-    t_expect_exists("${_root}/${T_ARM_DIR}/${_gcc}")
-    t_expect_exists("${_root}/${T_ARM_DIR}/share/readme.txt")
-    t_expect_sha256("${_root}/.toolchain/downloads/${_archive}.zip" "${T_SHA_${_archive}}")
-    t_expect_missing("${_root}/.toolchain/downloads/${_archive}.zip.part")
-    t_expect_missing("${_root}/${T_ARM_DIR}.extract")
-    t_end()
+    t_case("download: Arm GNU with the right hash (${_archive}) is extracted to .toolchain/" PINS _pins
+           RUN ${T_FAKE_NINJA} "-DSB_ARM_TOOLCHAIN_URL=${T_URL_${_archive}}"
+           TEXT "Downloading Arm GNU Toolchain ${T_ARM_VERSION}" "Compiler from .toolchain:" "<stop>"
+           EXISTS "${T_ARM_DIR}/${_gcc}" "${T_ARM_DIR}/share/readme.txt"
+           MISSING ".toolchain/downloads/${_archive}.zip.part" "${T_ARM_DIR}.extract"
+           SHA256 ".toolchain/downloads/${_archive}.zip" "${T_SHA_${_archive}}")
 endforeach()
 
 foreach(_archive ninja-flat ninja-top)
-    t_begin("download: Ninja with the right hash (${_archive}) is extracted to .toolchain/")
     t_pins(_pins "${T_SHA_arm-top}" "${T_SHA_${_archive}}")
-    t_tree(stop "${_pins}" _root)
-    t_run("${_root}" ${T_FAKE_ARM} "-DSB_NINJA_URL=${T_URL_${_archive}}")
-    t_expect_rc(error)
-    t_expect_text("Downloading Ninja ${T_NINJA_VERSION}")
-    t_expect_text("Ninja from .toolchain:")
-    t_expect_text("${T_STOP_TEXT}")
-    t_expect_exists("${_root}/${T_NINJA_DIR}/ninja${T_EXE}")
-    t_expect_missing("${_root}/.toolchain/downloads/${_archive}.zip.part")
-    t_expect_missing("${_root}/${T_NINJA_DIR}.extract")
-    t_end()
+    t_case("download: Ninja with the right hash (${_archive}) is extracted to .toolchain/" PINS _pins
+           RUN ${T_FAKE_ARM} "-DSB_NINJA_URL=${T_URL_${_archive}}"
+           TEXT "Downloading Ninja ${T_NINJA_VERSION}" "Ninja from .toolchain:" "<stop>"
+           EXISTS "${T_NINJA_DIR}/ninja${T_EXE}"
+           MISSING ".toolchain/downloads/${_archive}.zip.part" "${T_NINJA_DIR}.extract")
 endforeach()
 
-t_begin("download: Arm GNU with a wrong hash stops, nothing extracted, no .part")
-t_pins(_pins "${T_SHA_arm-flat}" "${T_SHA_ninja-flat}")
-t_tree(stop "${_pins}" _root)
-t_run("${_root}" ${T_FAKE_NINJA} "-DSB_ARM_TOOLCHAIN_URL=${T_URL_arm-top}")
-t_expect_rc(error)
-t_expect_text("SHA-256 of ${T_URL_arm-top} is ${T_SHA_arm-top}, expected ${T_SHA_arm-flat}. Nothing extracted.")
-t_expect_no_text("Compiler from")
-t_expect_missing("${_root}/.toolchain/downloads/arm-top.zip.part")
-t_expect_missing("${_root}/.toolchain/downloads/arm-top.zip")
-t_expect_missing("${_root}/${T_ARM_DIR}")
-t_expect_missing("${_root}/${T_ARM_DIR}.extract")
-t_end()
+t_case("download: Arm GNU with a wrong hash stops, nothing extracted, no .part"
+       RUN ${T_FAKE_NINJA} "-DSB_ARM_TOOLCHAIN_URL=${T_URL_arm-text}"
+       TEXT "SHA-256 of ${T_URL_arm-text} is ${T_SHA_arm-text}, expected ${T_SHA_arm-top}. Nothing extracted."
+       NO_TEXT "Compiler from"
+       MISSING ".toolchain/downloads/arm-text.zip.part" ".toolchain/downloads/arm-text.zip" "${T_ARM_DIR}"
+               "${T_ARM_DIR}.extract")
 
-t_begin("download: Ninja with a wrong hash stops, nothing extracted, no .part")
-t_pins(_pins "${T_SHA_arm-top}" "${T_SHA_ninja-top}")
-t_tree(stop "${_pins}" _root)
-t_run("${_root}" ${T_FAKE_ARM} "-DSB_NINJA_URL=${T_URL_ninja-flat}")
-t_expect_rc(error)
-t_expect_text("SHA-256 of ${T_URL_ninja-flat} is ${T_SHA_ninja-flat}, expected ${T_SHA_ninja-top}. Nothing extracted.")
-t_expect_no_text("Ninja from")
-t_expect_missing("${_root}/.toolchain/downloads/ninja-flat.zip.part")
-t_expect_missing("${_root}/.toolchain/downloads/ninja-flat.zip")
-t_expect_missing("${_root}/${T_NINJA_DIR}")
-t_end()
+t_case("download: Ninja with a wrong hash stops, nothing extracted, no .part"
+       RUN ${T_FAKE_ARM} "-DSB_NINJA_URL=${T_URL_ninja-text}"
+       TEXT "SHA-256 of ${T_URL_ninja-text} is ${T_SHA_ninja-text}, expected ${T_SHA_ninja-flat}. Nothing extracted."
+       NO_TEXT "Ninja from"
+       MISSING ".toolchain/downloads/ninja-text.zip.part" ".toolchain/downloads/ninja-text.zip" "${T_NINJA_DIR}")
 
-t_begin("download: an unreachable URL stops, no .part")
-t_tree(stop "${T_PINS_DEFAULT}" _root)
-t_run("${_root}" ${T_FAKE_NINJA} "-DSB_ARM_TOOLCHAIN_URL=${T_URL_missing}")
-t_expect_rc(error)
-t_expect_text("Download of Arm GNU Toolchain ${T_ARM_VERSION} from ${T_URL_missing} failed:")
-t_expect_missing("${_root}/.toolchain/downloads/does-not-exist.zip.part")
-t_expect_missing("${_root}/.toolchain/downloads/does-not-exist.zip")
-t_expect_missing("${_root}/${T_ARM_DIR}")
-t_end()
+# file(DOWNLOAD) leaves a .part file for a missing file:// source, so this case also checks that it is removed
+t_case("download: an unreachable URL stops, no .part"
+       RUN ${T_FAKE_NINJA} "-DSB_ARM_TOOLCHAIN_URL=${T_URL_missing}"
+       TEXT "Download of Arm GNU Toolchain ${T_ARM_VERSION} from ${T_URL_missing} failed:"
+       MISSING ".toolchain/downloads/does-not-exist.zip.part" ".toolchain/downloads/does-not-exist.zip"
+               "${T_ARM_DIR}")
 
-foreach(_case "arm-none;Arm GNU archive without the compiler stops;SB_ARM_TOOLCHAIN_URL;${_gcc}"
-              "arm-two;Arm GNU archive with two compilers stops;SB_ARM_TOOLCHAIN_URL;${_gcc}"
-              "ninja-none;Ninja archive without ninja stops;SB_NINJA_URL;ninja${T_EXE}")
-    list(GET _case 0 _archive)
-    list(GET _case 1 _title)
-    list(GET _case 2 _option)
-    list(GET _case 3 _probe)
-    t_begin("download: ${_title}")
-    if(_archive MATCHES "^arm")
-        t_pins(_pins "${T_SHA_${_archive}}" "${T_SHA_ninja-flat}")
-        set(_tool ${T_FAKE_NINJA})
-    else()
-        t_pins(_pins "${T_SHA_arm-top}" "${T_SHA_${_archive}}")
-        set(_tool ${T_FAKE_ARM})
-    endif()
-    t_tree(stop "${_pins}" _root)
-    t_run("${_root}" ${_tool} "-D${_option}=${T_URL_${_archive}}")
-    t_expect_rc(error)
-    t_expect_text("${_archive}.zip does not contain exactly one ${_probe}")
-    t_end()
-endforeach()
+t_pins(_pins "${T_SHA_arm-none}" "${T_SHA_ninja-flat}")
+t_case("download: Arm GNU archive without the compiler stops" PINS _pins
+       RUN ${T_FAKE_NINJA} "-DSB_ARM_TOOLCHAIN_URL=${T_URL_arm-none}"
+       TEXT "arm-none.zip does not contain exactly one ${_gcc}")
+t_pins(_pins "${T_SHA_arm-two}" "${T_SHA_ninja-flat}")
+t_case("download: Arm GNU archive with two compilers stops" PINS _pins
+       RUN ${T_FAKE_NINJA} "-DSB_ARM_TOOLCHAIN_URL=${T_URL_arm-two}"
+       TEXT "arm-two.zip does not contain exactly one ${_gcc}")
+t_pins(_pins "${T_SHA_arm-top}" "${T_SHA_ninja-none}")
+t_case("download: Ninja archive without ninja stops" PINS _pins
+       RUN ${T_FAKE_ARM} "-DSB_NINJA_URL=${T_URL_ninja-none}"
+       TEXT "ninja-none.zip does not contain exactly one ninja${T_EXE}")
 
-t_begin("download: an archive with a wrong hash in downloads/ is replaced")
-t_tree(stop "${T_PINS_DEFAULT}" _root)
-file(WRITE "${_root}/.toolchain/downloads/arm-top.zip" "old and broken\n")
-t_run("${_root}" ${T_FAKE_NINJA} "-DSB_ARM_TOOLCHAIN_URL=${T_URL_arm-top}")
-t_expect_rc(error)
-t_expect_text("Downloading Arm GNU Toolchain ${T_ARM_VERSION}")
-t_expect_text("Compiler from .toolchain:")
-t_expect_sha256("${_root}/.toolchain/downloads/arm-top.zip" "${T_SHA_arm-top}")
-t_expect_exists("${_root}/${T_ARM_DIR}/${_gcc}")
-t_end()
+t_case("download: an archive with a wrong hash in downloads/ is replaced" PREPARE wrong-archive
+       RUN ${T_FAKE_NINJA} "-DSB_ARM_TOOLCHAIN_URL=${T_URL_arm-top}"
+       TEXT "Downloading Arm GNU Toolchain ${T_ARM_VERSION}" "Compiler from .toolchain:"
+       EXISTS "${T_ARM_DIR}/${_gcc}" SHA256 ".toolchain/downloads/arm-top.zip" "${T_SHA_arm-top}")
 
-t_begin("download: an archive with the right hash in downloads/ is used without download")
-t_tree(stop "${T_PINS_DEFAULT}" _root)
-file(MAKE_DIRECTORY "${_root}/.toolchain/downloads")
-file(COPY_FILE "${T_ARCHIVES}/arm-top.zip" "${_root}/.toolchain/downloads/arm-top.zip")
 string(REPLACE "does-not-exist" "arm-top" _url "${T_URL_missing}")
-t_run("${_root}" ${T_FAKE_NINJA} "-DSB_ARM_TOOLCHAIN_URL=${_url}")
-t_expect_rc(error)
-t_expect_no_text("Downloading")
-t_expect_text("Compiler from .toolchain:")
-t_expect_exists("${_root}/${T_ARM_DIR}/${_gcc}")
-t_end()
+t_case("download: an archive with the right hash in downloads/ is used without download" PREPARE right-archive
+       RUN ${T_FAKE_NINJA} "-DSB_ARM_TOOLCHAIN_URL=${_url}"
+       TEXT "Compiler from .toolchain:" NO_TEXT "Downloading" EXISTS "${T_ARM_DIR}/${_gcc}")
 
-t_begin("download: -DSB_NO_DOWNLOAD=ON stops without download")
-t_tree(stop "${T_PINS_DEFAULT}" _root)
-t_run("${_root}" ${T_FAKE_NINJA} -DSB_NO_DOWNLOAD=ON "-DSB_ARM_TOOLCHAIN_URL=${T_URL_arm-top}")
-t_expect_rc(error)
-t_expect_text("Arm GNU Toolchain ${T_ARM_VERSION} not found and downloads are switched off (-DSB_NO_DOWNLOAD=ON)")
-t_expect_no_text("Downloading")
-t_expect_missing("${_root}/.toolchain")
-t_end()
+t_case("download: -DSB_NO_DOWNLOAD=ON stops without download"
+       RUN ${T_FAKE_NINJA} -DSB_NO_DOWNLOAD=ON "-DSB_ARM_TOOLCHAIN_URL=${T_URL_arm-top}"
+       TEXT "Arm GNU Toolchain ${T_ARM_VERSION} not found and downloads are switched off (-DSB_NO_DOWNLOAD=ON)"
+       NO_TEXT "Downloading" MISSING ".toolchain")
 
-t_begin("download: Ninja with -DSB_NO_DOWNLOAD=ON stops without download")
-t_tree(stop "${T_PINS_DEFAULT}" _root)
-t_run("${_root}" ${T_FAKE_ARM} -DSB_NO_DOWNLOAD=ON "-DSB_NINJA_URL=${T_URL_ninja-flat}")
-t_expect_rc(error)
-t_expect_text("Ninja ${T_NINJA_VERSION} not found and downloads are switched off")
-t_expect_missing("${_root}/.toolchain")
-t_end()
+t_case("download: Ninja with -DSB_NO_DOWNLOAD=ON stops without download"
+       RUN ${T_FAKE_ARM} -DSB_NO_DOWNLOAD=ON "-DSB_NINJA_URL=${T_URL_ninja-flat}"
+       TEXT "Ninja ${T_NINJA_VERSION} not found and downloads are switched off" NO_TEXT "Downloading"
+       MISSING ".toolchain")
 
-t_begin("download: an earlier download in .toolchain/ is used without download")
-t_tree(stop "${T_PINS_DEFAULT}" _root)
-t_copy_cmake("${_root}/${T_ARM_DIR}/${_gcc}")
-t_copy_cmake("${_root}/${T_NINJA_DIR}/ninja${T_EXE}")
-t_run("${_root}" -DSB_NO_DOWNLOAD=ON)
-t_expect_rc(error)
-t_expect_text("Compiler from .toolchain:")
-t_expect_text("Ninja from .toolchain:")
-t_expect_text("${T_STOP_TEXT}")
-t_end()
+t_case("download: an earlier download in .toolchain/ is used without download" PREPARE earlier-download
+       RUN -DSB_NO_DOWNLOAD=ON TEXT "Compiler from .toolchain:" "Ninja from .toolchain:" "<stop>")
 
 # ---------------------------------------------------------------------------------------------------------------
 # Tool search
-t_begin("search: -DARM_TOOLCHAIN_PATH without compiler stops and names the source")
-t_tree(stop "${T_PINS_DEFAULT}" _root)
-t_run("${_root}" "-DARM_TOOLCHAIN_PATH=${T_FAKE}/no-gcc" ${T_FAKE_NINJA})
-t_expect_rc(error)
-t_expect_text("No ${_gcc} in ${T_FAKE}/no-gcc (from -DARM_TOOLCHAIN_PATH)")
-t_end()
-
-t_begin("search: ARM_TOOLCHAIN_PATH from the environment without compiler names the source")
-t_tree(stop "${T_PINS_DEFAULT}" _root)
-set(T_RUN_ARM_ENV "${T_FAKE}/no-gcc")
-t_run("${_root}" ${T_FAKE_NINJA})
-set(T_RUN_ARM_ENV "")
-t_expect_rc(error)
-t_expect_text("No ${_gcc} in ${T_FAKE}/no-gcc (from environment ARM_TOOLCHAIN_PATH)")
-t_end()
-
-t_begin("search: a compiler in PATH is used")
-t_tree(stop "${T_PINS_DEFAULT}" _root)
-set(T_RUN_PATH "${T_FAKE}/arm/bin")
-t_run("${_root}" ${T_FAKE_NINJA} -DSB_NO_DOWNLOAD=ON)
-set(T_RUN_PATH "")
-t_expect_rc(error)
-t_expect_text("Compiler from PATH: ${T_FAKE}/arm")
-t_expect_text("${T_STOP_TEXT}")
-t_end()
-
-t_begin("search: a compiler that does not run stops")
-t_tree(stop "${T_PINS_DEFAULT}" _root)
-t_run("${_root}" "-DARM_TOOLCHAIN_PATH=${T_FAKE}/broken" ${T_FAKE_NINJA})
-t_expect_rc(error)
-t_expect_text("${T_FAKE}/broken/${_gcc} does not run")
-t_end()
-
-t_begin("search: a Ninja that does not run stops")
-t_tree(stop "${T_PINS_DEFAULT}" _root)
-t_run("${_root}" ${T_FAKE_ARM} "-DNINJA=${T_FAKE}/broken/ninja${T_EXE}")
-t_expect_rc(error)
-t_expect_text("Ninja ${T_FAKE}/broken/ninja${T_EXE} (from -DNINJA) does not run")
-t_end()
-
-t_begin("search: -DNINJA=<dir> takes ninja in that folder")
-t_tree(stop "${T_PINS_DEFAULT}" _root)
-t_run("${_root}" ${T_FAKE_ARM} "-DNINJA=${T_FAKE}/ninja")
-t_expect_rc(error)
-t_expect_text("Ninja from -DNINJA: ${T_FAKE}/ninja/ninja${T_EXE}")
-t_expect_text("${T_STOP_TEXT}")
-t_end()
+t_case("search: -DARM_TOOLCHAIN_PATH without compiler stops and names the source"
+       RUN "-DARM_TOOLCHAIN_PATH=${T_FAKE}/no-gcc" ${T_FAKE_NINJA}
+       TEXT "No ${_gcc} in ${T_FAKE}/no-gcc (from -DARM_TOOLCHAIN_PATH)")
+t_case("search: ARM_TOOLCHAIN_PATH from the environment without compiler names the source"
+       ENV_ARM "${T_FAKE}/no-gcc" RUN ${T_FAKE_NINJA}
+       TEXT "No ${_gcc} in ${T_FAKE}/no-gcc (from environment ARM_TOOLCHAIN_PATH)")
+t_case("search: a compiler in PATH is used" PATH "${T_FAKE}/arm/bin" RUN ${T_FAKE_NINJA} -DSB_NO_DOWNLOAD=ON
+       TEXT "Compiler from PATH: ${T_FAKE}/arm" "<stop>")
+t_case("search: a compiler that does not run stops" RUN "-DARM_TOOLCHAIN_PATH=${T_FAKE}/broken" ${T_FAKE_NINJA}
+       TEXT "${T_FAKE}/broken/${_gcc} does not run")
+t_case("search: a Ninja that does not run stops" RUN ${T_FAKE_ARM} "-DNINJA=${T_FAKE}/broken/ninja${T_EXE}"
+       TEXT "Ninja ${T_FAKE}/broken/ninja${T_EXE} (from -DNINJA) does not run")
+t_case("search: -DNINJA=<dir> takes ninja in that folder" RUN ${T_FAKE_ARM} "-DNINJA=${T_FAKE}/ninja"
+       TEXT "Ninja from -DNINJA: ${T_FAKE}/ninja/ninja${T_EXE}" "<stop>")
 
 # ---------------------------------------------------------------------------------------------------------------
 # Presets
-t_begin("presets: a missing workflow build-arm-all stops and names the file")
-t_tree(stop "${T_PINS_DEFAULT}" _root)
-t_run("${_root}" ${T_FAKE_ARM} ${T_FAKE_NINJA})
-t_expect_rc(error)
-t_expect_text("${_root}/${T_STOP_TEXT}")
-t_end()
+t_case("presets: a missing workflow build-arm-all stops and names the file" RUN ${T_FAKE_ARM} ${T_FAKE_NINJA}
+       TEXT "<root>/<stop>")
+t_case("presets: an unsupported workflow step type stops" TREE step RUN ${T_FAKE_ARM} ${T_FAKE_NINJA}
+       TEXT "sblib: workflow step type 'package' is not supported")
 
-t_begin("presets: an unsupported workflow step type stops")
-t_tree(step "${T_PINS_DEFAULT}" _root)
-t_run("${_root}" ${T_FAKE_ARM} ${T_FAKE_NINJA})
-t_expect_rc(error)
-t_expect_text("sblib: workflow step type 'package' is not supported")
-t_end()
-
-set(_build_cases
-    "build run ends with exit code 0"
-    "projects: the fixed ones and only examples with build-arm-all"
-    "build preset with configuration and targets (string)"
-    "build preset inherits a string"
-    "build preset inherits a list"
-    "build preset inherits over two levels"
-    "build preset with two targets"
-    "summary with size and SHA-256 of each .bin")
+# One run builds all projects. One row per case: title|expected text|summary rows that must be there (project,
+# config and one or two, split by ",")|summary rows that must not be there (project and one or two)
+set(_rows
+    "build preset with configuration and targets (string)|sblib: build direct (Debug)|sblib Debug one|sblib two"
+    "build preset inherits a string|vendor/CMSIS_CORE_LPC11xx: build by-string (Release)|\
+vendor/CMSIS_CORE_LPC11xx Release two|vendor/CMSIS_CORE_LPC11xx one"
+    "build preset inherits a list|firmware_updater/bootloader: build by-list (Release)|\
+firmware_updater/bootloader Release two|firmware_updater/bootloader one"
+    "build preset inherits over two levels|examples/a: build leaf (Release)|examples/a Release two|examples/a one"
+    "build preset with two targets|firmware_updater/bootloaderupdater: build both (Debug)|\
+firmware_updater/bootloaderupdater Debug one,firmware_updater/bootloaderupdater Debug two|")
+set(_titles "build run ends with exit code 0" "projects: the fixed ones and only examples with build-arm-all")
+foreach(_row IN LISTS _rows)
+    string(REGEX REPLACE "\\|.*" "" _title "${_row}")
+    list(APPEND _titles "${_title}")
+endforeach()
+list(APPEND _titles "summary with size and SHA-256 of each .bin")
 if(NOT NINJA)
-    foreach(_case IN LISTS _build_cases)
-        t_skip("presets: ${_case}" "no Ninja, pass -DNINJA=<file>")
+    foreach(_title IN LISTS _titles)
+        t_result(SKIP "presets: ${_title} (no Ninja, pass -DNINJA=<file>)")
     endforeach()
 else()
     file(TO_CMAKE_PATH "${NINJA}" NINJA)
     t_tree(build "${T_PINS_DEFAULT}" _root)
     t_run("${_root}" ${T_FAKE_ARM} "-DNINJA=${NINJA}" -DSB_JOBS=1)
-    set(_build "${_root}/build-lpc")
     set(_summary "")
-    if(EXISTS "${_build}/build-lpc-summary.txt")
-        file(STRINGS "${_build}/build-lpc-summary.txt" _summary)
+    if(EXISTS "${_root}/build-lpc/build-lpc-summary.txt")
+        file(STRINGS "${_root}/build-lpc/build-lpc-summary.txt" _summary)
     endif()
-    file(SHA256 "${_root}/sblib/one.txt" _sha_one)
-    file(SHA256 "${_root}/sblib/two.txt" _sha_two)
-    file(SIZE "${_root}/sblib/one.txt" _size_one)
-    file(SIZE "${_root}/sblib/two.txt" _size_two)
-    # t_expect_row(<project> <config> <one|two>): the summary has this row; t_expect_no_row: it has not
-    function(t_expect_row project config name)
-        set(_regex "^${project} +${config} +${name}\\.bin +${_size_${name}} +- +- +- +- +${_sha_${name}}$")
+    foreach(_name one two)
+        file(SHA256 "${_root}/sblib/${_name}.txt" _sha_${_name})
+        file(SIZE "${_root}/sblib/${_name}.txt" _size_${_name})
+    endforeach()
+    # Number of summary lines that match <regex>, in <out>
+    function(t_summary_count regex out)
+        set(_n 0)
         foreach(_line IN LISTS _summary)
-            if(_line MATCHES "${_regex}")
-                return()
+            if(_line MATCHES "${regex}")
+                math(EXPR _n "${_n} + 1")
             endif()
         endforeach()
-        t_error("no summary row ${project} ${config} ${name}.bin ${_size_${name}} ${_sha_${name}}")
-    endfunction()
-    function(t_expect_no_row project name)
-        foreach(_line IN LISTS _summary)
-            if(_line MATCHES "^${project} .* ${name}\\.bin ")
-                t_error("unexpected summary row: ${_line}")
-            endif()
-        endforeach()
+        set(${out} ${_n} PARENT_SCOPE)
     endfunction()
 
-    list(GET _build_cases 0 _case)
-    t_begin("presets: ${_case}")
+    list(POP_FRONT _titles _title)
+    t_begin("presets: ${_title}")
     t_expect_rc(0)
     t_expect_text("Ninja from -DNINJA: ${NINJA}")
     t_end()
 
-    list(GET _build_cases 1 _case)
-    t_begin("presets: ${_case}")
-    t_expect_text("Projects (5): sblib, vendor/CMSIS_CORE_LPC11xx, firmware_updater/bootloader, "
-                  "firmware_updater/bootloaderupdater, examples/a --")
+    list(POP_FRONT _titles _title)
+    t_begin("presets: ${_title}")
+    t_expect_text("Projects (5): sblib, vendor/CMSIS_CORE_LPC11xx, firmware_updater/bootloader, \
+firmware_updater/bootloaderupdater, examples/a --")
     t_end()
 
-    list(GET _build_cases 2 _case)
-    t_begin("presets: ${_case}")
-    t_expect_text("sblib: build direct (Debug)")
-    t_expect_row(sblib Debug one)
-    t_expect_no_row(sblib two)
-    t_end()
-
-    list(GET _build_cases 3 _case)
-    t_begin("presets: ${_case}")
-    t_expect_text("vendor/CMSIS_CORE_LPC11xx: build by-string (Release)")
-    t_expect_row(vendor/CMSIS_CORE_LPC11xx Release two)
-    t_expect_no_row(vendor/CMSIS_CORE_LPC11xx one)
-    t_end()
-
-    list(GET _build_cases 4 _case)
-    t_begin("presets: ${_case}")
-    t_expect_text("firmware_updater/bootloader: build by-list (Release)")
-    t_expect_row(firmware_updater/bootloader Release two)
-    t_expect_no_row(firmware_updater/bootloader one)
-    t_end()
-
-    list(GET _build_cases 5 _case)
-    t_begin("presets: ${_case}")
-    t_expect_text("examples/a: build leaf (Release)")
-    t_expect_row(examples/a Release two)
-    t_expect_no_row(examples/a one)
-    t_end()
-
-    list(GET _build_cases 6 _case)
-    t_begin("presets: ${_case}")
-    t_expect_text("firmware_updater/bootloaderupdater: build both (Debug)")
-    t_expect_row(firmware_updater/bootloaderupdater Debug one)
-    t_expect_row(firmware_updater/bootloaderupdater Debug two)
-    t_end()
-
-    list(GET _build_cases 7 _case)
-    t_begin("presets: ${_case}")
-    t_expect_exists("${_build}/build-lpc-summary.txt")
-    # one row per built .bin: sblib 1, vendor 1, bootloader 1, bootloaderupdater 2, examples/a 1
-    set(_rows 0)
-    set(_header 0)
-    foreach(_line IN LISTS _summary)
-        if(_line MATCHES "^[^ ]+ +(Debug|Release) +[^ ]+\\.bin +[0-9]+ ")
-            math(EXPR _rows "${_rows} + 1")
-        elseif(_line MATCHES "^Project +Config +File +Bytes +text +data +bss +Flash +SHA-256")
-            set(_header 1)
+    foreach(_row IN LISTS _rows)
+        string(REPLACE "|" ";" _row "${_row}")
+        list(POP_FRONT _row _title _text _expected _absent)
+        t_begin("presets: ${_title}")
+        t_expect_text("${_text}")
+        string(REPLACE "," ";" _expected "${_expected}")
+        foreach(_cells IN LISTS _expected)
+            string(REPLACE " " ";" _cells "${_cells}")
+            list(POP_FRONT _cells _project _config _name)
+            t_summary_count("^${_project} +${_config} +${_name}\\.bin +${_size_${_name}} +- +- +- +- +${_sha_${_name}}$"
+                            _n)
+            if(NOT _n EQUAL 1)
+                t_error("no summary row ${_project} ${_config} ${_name}.bin ${_size_${_name}} ${_sha_${_name}}")
+            endif()
+        endforeach()
+        if(_absent)
+            string(REPLACE " " ";" _cells "${_absent}")
+            list(POP_FRONT _cells _project _name)
+            t_summary_count("^${_project} .* ${_name}\\.bin " _n)
+            if(NOT _n EQUAL 0)
+                t_error("unexpected summary row for ${_project} ${_name}.bin")
+            endif()
         endif()
+        t_end()
     endforeach()
+
+    # one row per built .bin: sblib 1, vendor 1, bootloader 1, bootloaderupdater 2, examples/a 1
+    t_begin("presets: summary with size and SHA-256 of each .bin")
+    t_summary_count("^[^ ]+ +(Debug|Release) +[^ ]+\\.bin +[0-9]+ " _rows)
+    t_summary_count("^Project +Config +File +Bytes +text +data +bss +Flash +SHA-256" _header)
     if(NOT _rows EQUAL 6 OR NOT _header EQUAL 1)
         t_error("summary has ${_rows} image rows (expected 6) and header ${_header} (expected 1)")
     endif()
-    t_expect_text("Project Config File Bytes text data bss Flash SHA-256")
-    t_expect_no_text("examples/b")
+    t_expect_text("examples/b" ABSENT)
     t_end()
 endif()
 
 # ---------------------------------------------------------------------------------------------------------------
-get_property(_pass GLOBAL PROPERTY T_PASS)
-get_property(_fail GLOBAL PROPERTY T_FAIL)
-get_property(_skip GLOBAL PROPERTY T_SKIP)
-math(EXPR _total "${_pass} + ${_fail} + ${_skip}")
+foreach(_kind PASS FAIL SKIP)
+    get_property(_${_kind} GLOBAL PROPERTY T_${_kind})
+endforeach()
+math(EXPR _total "${_PASS} + ${_FAIL} + ${_SKIP}")
 if(T_KEEP)
     message("Test folder kept: ${T_WORK}")
 else()
     file(REMOVE_RECURSE "${T_WORK}")
 endif()
-message("test-build-lpc: ${_total} cases, ${_pass} passed, ${_fail} failed, ${_skip} skipped")
-if(_fail GREATER 0)
+message("test-build-lpc: ${_total} cases, ${_PASS} passed, ${_FAIL} failed, ${_SKIP} skipped")
+if(_FAIL GREATER 0)
     get_property(_failed GLOBAL PROPERTY T_FAILED)
     string(REPLACE ";" "\n  " _failed "${_failed}")
     message(FATAL_ERROR "Failed:\n  ${_failed}")
