@@ -49,14 +49,10 @@ if(SBLIB_MCU STREQUAL "RP2350")
     include(sblib.cmake)
     add_library(sblib_rp2350 STATIC ${SBLIB_RP2350_SRC})
     target_include_directories(sblib_rp2350 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/inc)
-    option(SBLIB_RP2350_TIMER_STATS "Diagnostics: counters of the RP2350 timer emulation (timerEmulationStats())" OFF)
-    option(SBLIB_RP2350_PIO_BUS "KNX bus RX capture and TX pulses by PIO state machines (OFF: GPIO interrupt and alarm)" ON)
     target_compile_definitions(sblib_rp2350 PUBLIC
         ${SBLIB_BOARD_DEFINITION}
         $<$<CONFIG:Release>:NDEBUG>
         $<$<CONFIG:Debug>:DEBUG>
-        $<$<BOOL:${SBLIB_RP2350_TIMER_STATS}>:SBLIB_RP2350_TIMER_STATS>
-        $<$<BOOL:${SBLIB_RP2350_PIO_BUS}>:SBLIB_RP2350_PIO_BUS>
         SBLIB_MAX_APDU_LENGTH=${SBLIB_MAX_APDU_LENGTH}
     )
     target_link_libraries(sblib_rp2350 PUBLIC
@@ -70,10 +66,9 @@ if(SBLIB_MCU STREQUAL "RP2350")
         hardware_watchdog
         pico_rand
         pico_unique_id
+        hardware_dma
+        hardware_pio
     )
-    if(SBLIB_RP2350_PIO_BUS)
-        target_link_libraries(sblib_rp2350 PUBLIC hardware_dma hardware_pio)
-    endif()
 
     # Persistent storage at the end of the flash (UserEeprom, MemMapper), see linker/rp2350_storage.ld.
     # The last EepromStoreRegion::Rp2350Units sectors are the region of the EepromPageStore (eepromStoreRegion(),

@@ -116,25 +116,23 @@ program cycle therefore stops the bus ISR for its duration. `BcuDefault::flushUs
 `Bus::pause()` before `UserEeprom::writeUserEeprom()` so that no telegram is cut in half. A pause
 longer than about 85 ms (three repetitions of the sender) can lose a telegram, as the host test
 documents (`test/rp2350-host`, `pause()`/`resume()` cases). Keep flash writes short and do not start your own long flash operations from the application.
-The diagnostic counters of `Bus::pause()` are available with `SBLIB_RP2350_TIMER_STATS`.
 
 **Interrupt code in RAM.** Code that runs in the bus-timing path must not be fetched from flash,
 otherwise a cache miss changes the pulse timing. The sblib timer emulation uses
-`__not_in_flash_func` (macro `TIMER_RAM_FUNC` in `src/rp2350/timer.cpp`) and takes its alarm
+`__not_in_flash_func` (macro `TIMER_RAM_FUNC` in `src/rp2350/timer_emulation.h`) and takes its alarm
 interrupts directly from the vector table in RAM. Application interrupt handlers that are
-time critical should be placed the same way. The whole bus interrupt path (`alarmIrq`, `pioRxIrq`,
-`rxEdgeHandler`, `txEdgeIrq` and everything they call: bus state machine in `bus.cpp`, timer
-emulation, `millis()`, the bus callbacks of the BCU, user RAM/EEPROM, memory and address table
-access, the error path) is placed in RAM by the linker script `sblib/linker/rp2350/memmap_default.ld`,
+time critical should be placed the same way. The whole bus interrupt path (`alarmIrq`, `pioRxIrq`
+and everything they call: bus state machine in `bus.cpp`, timer emulation in `timer.cpp`,
+`timer_pio_tx.cpp` and `timer_pio_rx.cpp`, `millis()`, the bus callbacks of the BCU, user
+RAM/EEPROM, memory and address table access, the error path) is placed in RAM by the linker script `sblib/linker/rp2350/memmap_default.ld`,
 which `cmake/rp2350/pico_sdk_setup.cmake` selects through `PICO_LINKER_SCRIPT_PATH` unless the
 application sets it. The script is the SDK memory map with additional object files in the
 `EXCLUDE_FILE` lists of `.text` and `.rodata`; their code and constants are copied to RAM by crt0.
 Code outside this path (for example `Bus::pause()` callers in the application) still runs from
 flash. Host tests with slow interrupt handlers cover the timing.
 
-**Pin function of the TX pin.** With `SBLIB_RP2350_PIO_BUS` the `OUTPUT_MATCH` pin mode of
-`PIN_EIB_TX` selects the PIO function; with the GPIO bus it is a plain output. Do not configure
-`PIN_EIB_TX` or `PIN_EIB_RX` in the application.
+**Pin function of the TX pin.** The `OUTPUT_MATCH` pin mode of `PIN_EIB_TX` selects the PIO
+function. Do not configure `PIN_EIB_TX` or `PIN_EIB_RX` in the application.
 
 **Open drain outputs** do not exist on the RP2350 (`fatalError()` in `digital_pin.cpp`). The LPC
 workaround for `PIO0_5` in the out8-bcu1 pin table is therefore not needed there.

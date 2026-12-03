@@ -8,11 +8,12 @@
  * Only change: the object files listed in the EXCLUDE_FILE lists of .text and .rodata are
  * not placed in flash. The .data section collects their code and constants, so crt0 copies
  * them to RAM. These are the objects with functions reachable from the bus, timer and PIO
- * interrupts (alarmIrq, pioRxIrq, rxEdgeHandler, txEdgeIrq): no XIP access, no flash cache
- * miss in the interrupt path. The functions of these objects that do not run in an interrupt
- * are copied to RAM as well (a few KB).
+ * interrupts (alarmIrq, pioRxIrq): no XIP access, no flash cache miss in the interrupt path.
+ * The functions of these objects that do not run in an interrupt are copied to RAM as well
+ * (a few KB).
  *
- * - libsblib_rp2350.a: bus state machine, Timer emulation, millis(), the bus callbacks of the
+ * - libsblib_rp2350.a: bus state machine, Timer emulation with the KNX bus by PIO (timer.cpp,
+ *   timer_pio_tx.cpp, timer_pio_rx.cpp), millis(), the bus callbacks of the
  *   BCU (CallbackBcu, BcuBase, BcuDefault, TLayer4), user RAM/EEPROM and memory access,
  *   address tables, fatalError() and pinMode() of the error path, and the objects of the BCU
  *   types, which hold the inline functions of the user EEPROM classes (e.g. addrTabSize())
@@ -88,6 +89,7 @@ SECTIONS
         *(EXCLUDE_FILE(*libgcc.a: *libc.a:*lib_a-mem*.o *libm.a:
                       *hardware_timer*timer.c.obj *hardware_gpio*gpio.c.obj *libc.a:libc_a-mem*.o *libg.a:libc_a-mem*.o
                       *libsblib_rp2350.a:bus.cpp.obj *libsblib_rp2350.a:timer.cpp.obj *libsblib_rp2350.a:time.cpp.obj
+                      *libsblib_rp2350.a:timer_pio_rx.cpp.obj *libsblib_rp2350.a:timer_pio_tx.cpp.obj
                       *libsblib_rp2350.a:callback_bcu.cpp.obj *libsblib_rp2350.a:bcu_base.cpp.obj
                       *libsblib_rp2350.a:bcu_default.cpp.obj *libsblib_rp2350.a:knx_tlayer4.cpp.obj
                       *libsblib_rp2350.a:userRam.cpp.obj *libsblib_rp2350.a:userEeprom.cpp.obj
@@ -161,6 +163,7 @@ SECTIONS
         *(EXCLUDE_FILE(*libgcc.a: *libc.a:*lib_a-mem*.o *libm.a:
                       *hardware_timer*timer.c.obj *hardware_gpio*gpio.c.obj *libc.a:libc_a-mem*.o *libg.a:libc_a-mem*.o
                       *libsblib_rp2350.a:bus.cpp.obj *libsblib_rp2350.a:timer.cpp.obj *libsblib_rp2350.a:time.cpp.obj
+                      *libsblib_rp2350.a:timer_pio_rx.cpp.obj *libsblib_rp2350.a:timer_pio_tx.cpp.obj
                       *libsblib_rp2350.a:callback_bcu.cpp.obj *libsblib_rp2350.a:bcu_base.cpp.obj
                       *libsblib_rp2350.a:bcu_default.cpp.obj *libsblib_rp2350.a:knx_tlayer4.cpp.obj
                       *libsblib_rp2350.a:userRam.cpp.obj *libsblib_rp2350.a:userEeprom.cpp.obj

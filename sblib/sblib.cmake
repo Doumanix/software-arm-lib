@@ -257,6 +257,9 @@ set(SBLIB_RP2350_PLATFORM_SRC
         src/rp2350/platform.cpp
         src/rp2350/time.cpp
         src/rp2350/timer.cpp
+        src/rp2350/timer_emulation.h
+        src/rp2350/timer_pio_rx.cpp
+        src/rp2350/timer_pio_tx.cpp
 )
 set(SBLIB_RP2350_EXCLUDED_SRC
         # LPC11xx platform, replaced by src/rp2350

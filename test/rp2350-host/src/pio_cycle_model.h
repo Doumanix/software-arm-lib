@@ -1,6 +1,6 @@
 /*
  *  pio_cycle_model.h - Cycle accurate model of one PIO state machine for the host tests of the PIO
- *                      programs of the timer emulation (SBLIB_RP2350_PIO_BUS).
+ *                      programs of the timer emulation (KNX bus by PIO).
  *
  *  Executes the instructions the programs use, as described in the RP2350 datasheet (chapter PIO):
  *  JMP (all conditions), WAIT PIN, PUSH/PULL (block and noblock, PULL noblock of an empty FIFO copies X),

@@ -30,8 +30,6 @@ they are listed in `SBLIB_RP2350_EXCLUDED_SRC` in `sblib/sblib.cmake`. The user 
 | `SBLIB_BOARD` | `pico2_testboard` (default), `custom` | Pin mapping. `custom` needs `SBLIB_BOARD_HEADER`, the file name of an own board header found via the include path. |
 | `PICO_PLATFORM` | `rp2350-arm-s` (default) | Cortex-M33, secure. |
 | `PICO_BOARD` | `pico2` | Pico SDK board (flash size, clocks). Expected for `pico2_testboard`. |
-| `SBLIB_RP2350_PIO_BUS` | `ON` (default), `OFF` | KNX bus by PIO, see below. |
-| `SBLIB_RP2350_TIMER_STATS` | `OFF` (default) | Diagnostic counters of the timer emulation and of `Bus::pause()`. |
 | `SBLIB_RP2350_STORAGE_SIZE` | `32768` (default) | Size of the persistent storage at the end of the flash in bytes, multiple of 4096. The last 5 sectors are the region of the `EepromPageStore`, the rest (3 sectors in the default) is free for a `MemMapper`. Below 20480 bytes the configuration fails (the number of sectors comes from `EepromStoreRegion::Rp2350Units`); an existing build directory with a smaller value in its CMake cache has to be configured anew. |
 
 In C++ code the platform is detected by `sblib/platform_detect.h`, which defines exactly one of
@@ -63,18 +61,21 @@ Minimal examples: `examples/rp2350-smoke` (board check, timer, flash), `examples
 (complete BCU1 device), `examples/rp2350-bcu-types` (link check of BCU2, MASK0701, MASK0705 and
 SYSTEMB).
 
-## KNX bus: PIO or GPIO
+## KNX bus by PIO
 
 The bus code (`sblib/src/eib/bus.cpp`) is shared with the LPC11xx and uses the LPC11xx timer
-interface. On the RP2350 `sblib/src/rp2350/timer.cpp` emulates that interface from the 1 MHz
-system timer. The bus interrupt path runs from RAM (`sblib/linker/rp2350/memmap_default.ld`,
-see the porting guide, "Interrupt code in RAM").
+interface. On the RP2350 the timer emulation emulates that interface from the 1 MHz system timer,
+in three files under `sblib/src/rp2350/`:
 
-- **PIO bus (`SBLIB_RP2350_PIO_BUS=ON`, default):** a PIO state machine detects the falling edges
+- `timer.cpp`: the `Timer` class, match processing in the alarm interrupt of each timer.
+- `timer_pio_tx.cpp`: the TX pulses of the bus timer. A PIO state machine switches the TX pin at
+  the planned edge times, independent of the interrupts.
+- `timer_pio_rx.cpp`: the capture of the RX edges. A PIO state machine detects the falling edges
   of the RX pin and DMA copies the system time of each edge, so the capture value does not depend
-  on the interrupt latency. A PIO state machine also generates the TX pulses.
-- **GPIO bus (`OFF`):** RX edges come from a GPIO interrupt, TX pulses from a hardware alarm
-  interrupt. The capture value then includes the interrupt latency.
+  on the interrupt latency.
+
+The bus interrupt path runs from RAM (`sblib/linker/rp2350/memmap_default.ld`, see the porting
+guide, "Interrupt code in RAM").
 
 Time critical interrupt code of the timer emulation runs from RAM. Measured timing is in
 [tp1-timing.md](tp1-timing.md).
@@ -115,8 +116,7 @@ MASK0701 bcu = MASK0701(&userEepromStore);
 
 - `test/rp2350-host`: unit tests of the RP2350 sources on the development host against a small
   simulation of the Pico SDK (IAP, pins, timer emulation, the unchanged `bus.cpp` on a simulated
-  bus line). Run with `cmake --workflow --preset host-test`. The test programs are built with and
-  without `SBLIB_RP2350_PIO_BUS`. Details: `test/rp2350-host/README.md`.
+  bus line). Run with `cmake --workflow --preset host-test`. Details: `test/rp2350-host/README.md`.
 - `test/lib-test-cases`: the library test cases (x64 host build).
 - `.github/workflows/rp235x-ci.yml`: builds and runs the host tests, builds the RP2350 examples
   and the RP2350 variants of the out8-bcu1 application (Arm GNU Toolchain 13.2.rel1, Pico SDK

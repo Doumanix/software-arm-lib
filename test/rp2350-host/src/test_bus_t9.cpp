@@ -633,7 +633,6 @@ TEST_CASE("bus collision: the peer wins later in the frame (source address, last
     }
 }
 
-#if defined(SBLIB_RP2350_PIO_BUS)
 TEST_CASE("bus collision PIO: start bit synced to a foreign edge before ours ends 35 us after that edge",
           "[rp2350][bus][collision][pio]")
 {
@@ -665,7 +664,6 @@ TEST_CASE("bus collision PIO: start bit synced to a foreign edge before ours end
         }
     }
 }
-#endif
 
 TEST_CASE("bus collision: a peer that starts more than 30 us before us is no collision, we defer",
           "[rp2350][bus][collision]")

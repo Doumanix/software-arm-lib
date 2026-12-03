@@ -65,8 +65,11 @@ namespace
         uint32_t isr = 0; // edge time, 0 = none
         uint32_t osr = 0;
         uint64_t enabledAtUs = 0;
+        uint32_t starts = 0;        // times the state machine was enabled
         uint64_t lastCommandUs = 0; // time the last pair of the TX FIFO became the edge times
         uint32_t pendingPairs = 0;  // pairs in the TX FIFO with a scheduled take over
+        bool halted = false;        // fault injection: executes nothing until pio_sm_restart()
+        bool wrongConfirm = false;  // fault injection: the next confirmation is X + 1 instead of X
         uint64_t edgeToken = 0;     // changes with the edge time (a scheduled edge of an old one is void)
         uint64_t commandToken = 0;  // changes when the FIFO is cleared or the state machine stops
     };
@@ -117,6 +120,7 @@ namespace
         std::function<bool()> inputModel[GpioCount];
 
         bool busyWaitAdvance = false;
+        uint32_t pioPutStallUs = 0; // the next pio_sm_put() takes this long (sim::stallNextPioPut())
         uint32_t readsWithoutProgress = 0;
         bool processingEvents = false;
         uint32_t processingIsrLevel = 0; // insideIsr when the busy wait processing started
@@ -1003,14 +1007,20 @@ namespace
                  [sm, token]()
                  {
                      PioSm& t = s.sms[sm];
-                     if (!t.enabled || t.edgeToken != token)
+                     if (!t.enabled || t.halted || t.edgeToken != token)
                      {
                          return;
                      }
                      driveLevel(t.config.outBase, !s.level[t.config.outBase]);
                      if (t.rxFifo.size() < FifoDepth)
                      {
-                         t.rxFifo.push_back(t.isr);
+                         uint32_t confirmation = t.isr;
+                         if (t.wrongConfirm)
+                         {
+                             confirmation = t.isr + 1;
+                             t.wrongConfirm = false;
+                         }
+                         t.rxFifo.push_back(confirmation);
                      }
                      t.isr = t.osr; // the edge after it, compared from the next microsecond on
                      t.osr = 0;
@@ -1038,7 +1048,7 @@ namespace
                  [sm, token]()
                  {
                      PioSm& t = s.sms[sm];
-                     if (!t.enabled || t.commandToken != token || t.txFifo.size() < 2)
+                     if (!t.enabled || t.halted || t.commandToken != token || t.txFifo.size() < 2)
                      {
                          return;
                      }
@@ -1066,6 +1076,7 @@ namespace
         PioSm& st = s.sms[sm];
         st.enabled = true;
         st.enabledAtUs = s.nowUs;
+        ++st.starts;
         st.lastCommandUs = 0;
         st.pendingPairs = 0;
         ++st.commandToken;
@@ -1350,11 +1361,25 @@ void pio_sm_put(const PIO pio, const uint sm, const uint32_t data)
     {
         txScheduleCommands(sm);
     }
+    if (s.pioPutStallUs > 0)
+    {
+        // The code is delayed after the write (busy wait model: the time moves on while it is read)
+        if (!s.busyWaitAdvance)
+        {
+            throw std::logic_error("pico_sim: stallNextPioPut() needs the busy wait model");
+        }
+        const uint64_t endUs = s.nowUs + s.pioPutStallUs;
+        s.pioPutStallUs = 0;
+        while (readTime() < endUs)
+        {
+            // the code is stalled
+        }
+    }
 }
 
 void pio_sm_restart(const PIO pio, const uint sm)
 {
-    (void)smOf(pio, sm);
+    smOf(pio, sm).halted = false;
 }
 
 bool pio_sm_is_tx_fifo_full(const PIO pio, const uint sm)
@@ -1682,6 +1707,26 @@ namespace sim
     bool pioSmEnabled(const uint sm)
     {
         return s.sms[sm].enabled;
+    }
+
+    uint32_t pioSmStarts(const uint sm)
+    {
+        return s.sms[sm].starts;
+    }
+
+    void pioSmHalt(const uint sm)
+    {
+        s.sms[sm].halted = true;
+    }
+
+    void pioSmWrongConfirmation(const uint sm)
+    {
+        s.sms[sm].wrongConfirm = true;
+    }
+
+    void stallNextPioPut(const uint32_t us)
+    {
+        s.pioPutStallUs = us;
     }
 
     uint32_t pioProgramWordsUsed()

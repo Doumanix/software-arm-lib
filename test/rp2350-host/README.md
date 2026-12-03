@@ -14,9 +14,9 @@ Models of other bus devices react to our TX pin (`sim::onPinChange`) with hardwa
 cmake --workflow --preset host-test
 ```
 
-Every test program is built twice: `<name>_pio` with `SBLIB_RP2350_PIO_BUS` (KNX bus by PIO, the
-default of the sblib) and `<name>` without it (`-DSBLIB_RP2350_PIO_BUS=OFF`: GPIO
-interrupt and alarm).
+The KNX bus runs on the PIO state machines and DMA channels of the timer emulation; the simulation
+models them (`sim/pico_sim.h`), including fault injection for the TX state machine (halted, wrong
+confirmation).
 
 ## Tests
 
@@ -69,18 +69,16 @@ IO functions. GPIO configuration records SDK function, direction, pulls, input b
 call counts. Tests cover peripheral functions, analog/bus keeper/unsupported modes, invalid
 pins, both 32-bit port masks and interrupt configuration/registration/dispatch. IRQ mode
 mapping is checked as SDK event masks; the simulation's existing edge model is not extended
-to a full pad/electrical or level-interrupt model. The program is also built with `SBLIB_RP2350_PIO_BUS` (`rp2350_pin_tests_pio`), because
-the function of the bus TX pin depends on the bus variant.
+to a full pad/electrical or level-interrupt model.
 
 
 `src/test_timer.cpp` (`rp2350_host_tests`): emulation of the LPC11xx timers
-(`sblib/src/rp2350/timer.cpp`) as the KNX bus (`src/eib/bus.cpp`) uses it: counter, match with
-INTERRUPT/RESET/STOP, bus PWM (MAT0 pulse start, MAT2 pulse end) also with interrupt latency and
-with long interrupt handlers (TX edge interrupt above the alarm and capture interrupts),
-capture CAP0 (every edge, no spike filter), interrupt enable and pending flags, begin()/end(),
-priorities. Built with `SBLIB_RP2350_TIMER_STATS`, so the diagnostics counters (edges closer
-than 8 us to the previous one, delay and width of the TX edges, duration of the RX edge
-interrupt) are tested too; `rp2350_bus_tests` is built without it.
+(`sblib/src/rp2350/timer.cpp`, `timer_pio_tx.cpp`, `timer_pio_rx.cpp`) as the KNX bus
+(`src/eib/bus.cpp`) uses it: counter, match with INTERRUPT/RESET/STOP, bus PWM (MAT0 pulse start,
+MAT2 pulse end) also with interrupt latency and with long interrupt handlers (the state machine
+switches the TX edges), the TX state machine (edge times, start in its microsecond, no room in
+the TX FIFO, lost synchronisation), capture CAP0 (every edge, no spike filter), interrupt enable
+and pending flags, begin()/end(), priorities.
 The expected values follow the LPC11xx (UM10398, CT16B), deliberate deviations of the emulation
 are marked "deviation" in the test name.
 
@@ -101,8 +99,8 @@ together with ours, or sends a series of telegrams with repetitions like a downl
   in the last data byte; we stop at the collided bit, receive and acknowledge the peer's
   telegram and repeat ours with the repeat flag unchanged after 50 bit times; a peer more than
   30 us earlier is no collision (we defer); 4 lost arbitrations give the telegram up
-  (COLLISION_RETRY_MAX); our ACK against the NACK of another receiver. With the KNX bus by PIO
-  (`_pio`): a peer 1..20 us before our start bit, our start bit synced to it ends 35 us after the
+  (COLLISION_RETRY_MAX); our ACK against the NACK of another receiver. A peer 1..20 us before our
+  start bit: our start bit synced to it ends 35 us after the
   peer's edge as on the LPC11xx.
 - Own telegram series like `example-txstresstest` (one send buffer, the next telegram a pause
   after the previous one) with foreign traffic: a collision, a foreign frame instead of the
@@ -137,8 +135,8 @@ Fixed so far:
 | RESET cycle length | A RESET cycle had MR microseconds instead of MR + 1 (TX pulse 34 instead of 35 us, bit timing 1 us short per cycle; on the bus up to 9 us off the bit raster within a byte) |
 | Match without RESET | A match without RESET fired again every microsecond until the match value changed (LPC11xx: once per counter cycle) |
 | Spike filter on timer values | The capture spike filter compared timer values, not times: with a match RESET every bit time an edge 104 us after the last one had the same timer value and was dropped; a peer winning the arbitration in the control field was received as 0xB4 instead of 0xB0 and not acknowledged (fixed: filter on system time) |
-| Spike filter after a spike | The capture spike filter (8 us) dropped the real edge of a 0 bit after a 2 us spike 3..7 us before it, the telegram was lost; the LPC11xx captures both edges and bus.cpp rejects the spike itself (fixed: filter removed, edges closer than 8 us are only counted with `SBLIB_RP2350_TIMER_STATS`; on the test board none in 1.17 million edges) |
-| TX pulse width with long interrupts | The alarm of a TX edge had the priority of the RX edge interrupt and came through the SDK alarm handler in flash: a long RX edge interrupt (own echo, bus.cpp) or a slow interrupt entry made TX pulses wider (on the test board up to 43 us, first pulse of a telegram 37.2 us; fixed: TX edge interrupt with its own alarm above the alarm and capture interrupts, alarm interrupts from the vector table in RAM) |
+| Spike filter after a spike | The capture spike filter (8 us) dropped the real edge of a 0 bit after a 2 us spike 3..7 us before it, the telegram was lost; the LPC11xx captures both edges and bus.cpp rejects the spike itself (fixed: filter removed; on the test board no edges closer than 8 us in 1.17 million edges) |
+| TX pulse width with long interrupts | The alarm of a TX edge had the priority of the RX edge interrupt and came through the SDK alarm handler in flash: a long RX edge interrupt (own echo, bus.cpp) or a slow interrupt entry made TX pulses wider (on the test board up to 43 us, first pulse of a telegram 37.2 us; fixed: TX edges switched by a PIO state machine, alarm interrupts from the vector table in RAM) |
 
 Accepted behaviour (deliberately tolerated, the test case checks it as it is):
 
