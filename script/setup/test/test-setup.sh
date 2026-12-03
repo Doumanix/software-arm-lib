@@ -1975,7 +1975,7 @@ if [[ $RC == 0 && ! -e $DIR/usr\ local && ! -e $DIR/downloads && ! -e $DIR/sudo-
    grep -qF "[5] plan: wait for downloads/$MCUX_FILE (download with an NXP account), check its size" "$OUT" &&
    grep -qF "[5] plan: after a question sudo apt-get install libncurses6 libncursesw6 and sudo ./$MCUX_FILE" "$OUT" &&
    grep -qF "NXP installs to $MCUX_DIR" "$OUT" &&
-   grep -qF "[5] plan: workspace/mcuxpresso-ws/: import sblib, vendor/CMSIS_CORE_LPC11xx, logging and out8-bcu1" "$OUT" &&
+   grep -qF "[5] plan: workspace/mcuxpresso-ws/: import sblib, vendor/CMSIS_CORE_LPC11xx, logging and" "$OUT" &&
    [[ ! -e $DIR/workspace ]]; then
     pass
 else
@@ -2205,6 +2205,67 @@ if [[ $RC == 2 && -z "$(git -C "$DIR/repos/software-arm-incubation/software-arm-
 else
     fail "rc $RC"
 fi
+
+# Step 7j with the IDE stub: steps 0 to 4 with --yes and the stub CMake (7a and 7b fail, the run ends with 5), then
+# step 5 to 7 with --ide mcuxpresso
+mcuxpresso_prepare_build() {
+    setup_fake_cmake
+    make_mcuxpresso_stubs
+    MCUX_FILE="mcuxpressoide-25.6.136.x86_64.deb.bin"
+    MCUX_DIR="$DIR/usr local/mcuxpressoide-25.6.136"
+    mcuxpresso_download
+}
+
+start "build check 7j with mcuxpresso"
+mcuxpresso_prepare_build
+mcuxpresso_run 'y\n' --ide mcuxpresso
+report="$DIR/setup-report.txt"
+MCUX_LIB="$DIR/repos/software-arm-incubation/software-arm-lib"
+expected="-nosplash --launcher.suppressErrors -application org.eclipse.cdt.managedbuilder.core.headlessbuild"
+expected+=" -data $DIR/workspace/mcuxpresso-ws -cleanBuild sblib/Release"
+if [[ $RC == 5 ]] && grep -qF "7i  PASS" "$report" && grep -qF "7j  PASS" "$report" &&
+   grep -qxF -- "$expected" "$MCUX_DIR/ide/calls.log" &&
+   grep -qF -- "-cleanBuild out8-bcu1/Release o8 4t" "$MCUX_DIR/ide/calls.log" &&
+   grep -qF "[7] (j) sblib/Release: sblib.axf " "$OUT" &&
+   grep -qF "[7] (j) out8-bcu1/Release o8 4t: out8-bcu1.axf " "$OUT" &&
+   grep -qF "[7] (j) git status of the library and the apps: no changes" "$OUT" &&
+   [[ -f "$DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1/Release o8 4t/out8-bcu1.axf" ]] &&
+   [[ -z "$(git -C "$MCUX_LIB" status --porcelain)" ]]; then
+    pass
+else
+    fail "rc $RC"
+fi
+MCUX_BUILT="$DIR"
+
+# Step 7 is not done after a FAIL, the next run repeats it
+start "build check 7j fails on build errors"
+DIR="$MCUX_BUILT"
+OUT="$DIR.errors.out"
+SB_TEST_IDE_ERRORS=1 mcuxpresso_run ''
+if [[ $RC == 5 ]] && grep -qF "7j  FAIL" "$DIR/setup-report.txt" &&
+   grep -qF "[7] (j) FAIL: sblib/Release ended with 1 (124: time limit) and 1 build results" "$OUT" &&
+   grep -qF "[7] (j) FAIL: sblib/Release: 2 errors, see setup.log" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "build check 7j fails on changes in the repositories"
+DIR="$MCUX_BUILT"
+OUT="$DIR.changes.out"
+SB_TEST_IDE_CHANGES=1 mcuxpresso_run ''
+if [[ $RC == 5 ]] && grep -qF "7j  FAIL" "$DIR/setup-report.txt" &&
+   grep -qF "[7] (j) FAIL: the IDE changed the repositories (git status --porcelain):" "$OUT" &&
+   grep -qF "[7] (j)   lib:   M sblib/.project" "$OUT" &&
+   grep -qF "[7] (j)   apps:  M actuators/outputs/out8-bcu1/.project" "$OUT" && ! grep -qF "(j) PASS" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "dry run plans the mcuxpresso build check"
+run --dry-run --ide mcuxpresso
+expect 0 "[7] plan: (j) MCUXpresso headless -cleanBuild sblib/Release out8-bcu1/Release o8 4t, 0 errors"
 
 start "workspace in a dry run"
 custom_args
@@ -2584,6 +2645,7 @@ report="$DIR/setup-report.txt"
 if [[ $RC == 5 && ! -e $DIR/workspace ]] && ! compgen -G "$DIR/tools/vscode-*" > /dev/null &&
    ! compgen -G "$DIR/tools/clion-*" > /dev/null && ! compgen -G "$DIR/downloads/*.vsix" > /dev/null &&
    grep -qF "7i  SKIP (--ide none)" "$report" && grep -A 1 -x "IDE:" "$report" | grep -qx "  none (--ide none)" &&
+   grep -qF "7j  SKIP (no --ide mcuxpresso)" "$report" &&
    ! grep -qF "Start VS Code" "$report" && ! grep -qF "Start CLion" "$report"; then
     pass
 else

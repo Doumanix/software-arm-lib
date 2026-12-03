@@ -27,8 +27,8 @@
 #
 # Steps: 0 checks, 1 profile, 2 system packages, 3 repositories, 4 tools (CMake, 4b Pico SDK, 4c picotool), 5 IDE
 # (VS Code, CLion or MCUXpresso with --ide, workspace/), 6 debug tools (6a OpenOCD, 6b udev rule, 6c GDB), 7 build
-# check and report (LPC11xx, RP2350, OpenOCD, GDB, IDE; a probe only with --probe-check). An interrupted run continues
-# at the first open step.
+# check and report (LPC11xx, RP2350, OpenOCD, GDB, IDE, MCUXpresso build; a probe only with --probe-check). An
+# interrupted run continues at the first open step.
 #
 # Test hooks (only for script/setup/test/, not for normal use):
 #   SB_SETUP_OS_RELEASE=<file>             instead of /etc/os-release
@@ -101,6 +101,8 @@ SB_MCUXPRESSO_IMPORT_REWRITES=(vendor/CMSIS_CORE_LPC11xx/.cproject sblib/.cproje
 # Time limits of a headless run of the IDE in seconds: the import, and one build in step 7j
 SB_MCUXPRESSO_IMPORT_TIMEOUT=900
 SB_MCUXPRESSO_BUILD_TIMEOUT=3600
+# Builds of step 7j, <project>/<configuration> of -cleanBuild: sblib first, out8-bcu1 links its libsblib.a
+SB_MCUXPRESSO_BUILDS=("sblib/Release" "out8-bcu1/Release o8 4t")
 SB_SUPPORTED_DISTROS=("ubuntu 24.04" "ubuntu 26.04" "debian 12")
 SB_PACKAGES=(git curl ca-certificates xz-utils unzip tar coreutils)
 # Without these picotool is built without USB
@@ -2272,6 +2274,63 @@ for name in sys.argv[1:]:
     return "$failed"
 }
 
+# Step 7 (j): the MCUXpresso IDE builds headless in its workspace, each build of SB_MCUXPRESSO_BUILDS with -cleanBuild
+# and a time limit; PASS needs the exit code 0 and "0 errors" in each result line of the IDE. Then git status of the
+# library and of the apps (without their submodule, which is the library) must be empty, otherwise the changed files
+# are listed. The size of the outputs is only shown.
+check_mcuxpresso_build() {
+    local lib build project config dir file start status result failed=0 changes
+    local -a results outputs
+    lib=$(lib_dir)
+    mcuxpresso_projects
+    for build in "${SB_MCUXPRESSO_BUILDS[@]}"; do
+        project=${build%%/*}
+        config=${build#*/}
+        say "(j) MCUXpresso headless -cleanBuild $build"
+        start=$(wc -l < "$SB_LOG")
+        status=0
+        mcuxpresso_headless "$SB_MCUXPRESSO_BUILD_TIMEOUT" -cleanBuild "$build" || status=$?
+        mapfile -t results < <(tail -n +"$((start + 1))" -- "$SB_LOG" |
+                                   grep -o 'Build Finished\. [0-9]* errors' || true)
+        if ((status != 0 || ${#results[@]} == 0)); then
+            say "(j) FAIL: $build ended with $status (124: time limit) and ${#results[@]} build results, see setup.log"
+            failed=1
+        fi
+        for result in "${results[@]}"; do
+            if [[ $result != "Build Finished. 0 errors" ]]; then
+                say "(j) FAIL: $build: ${result#Build Finished. }, see setup.log"
+                failed=1
+            fi
+        done
+        # Size only as information: the outputs in the folder of the configuration
+        for dir in "${SB_MCUXPRESSO_PROJECTS[@]}"; do
+            if [[ $(eclipse_project_name "$dir") == "$project" ]]; then
+                shopt -s nullglob
+                outputs=("$dir/$config"/*.axf "$dir/$config"/*.a "$dir/$config"/*.bin)
+                shopt -u nullglob
+                for file in "${outputs[@]}"; do
+                    say "(j) $build: ${file##*/} $(stat -c %s -- "$file") bytes (information)"
+                done
+            fi
+        done
+    done
+    changes=$(git -C "$lib" status --porcelain | sed 's/^/lib:  /'
+              git -C "$SB_APPS_DIR" status --porcelain --ignore-submodules=all | sed 's/^/apps: /')
+    if [[ -n $changes ]]; then
+        say "(j) FAIL: the IDE changed the repositories (git status --porcelain):"
+        while IFS= read -r file; do
+            say "(j)   $file"
+        done <<< "$changes"
+        failed=1
+    else
+        say "(j) git status of the library and the apps: no changes"
+    fi
+    if [[ $failed == 0 ]]; then
+        say "(j) PASS"
+    fi
+    return "$failed"
+}
+
 # The IDE part of setup-report.txt
 report_ide() {
     local ws="$SB_ROOT/workspace" flash
@@ -2397,7 +2456,7 @@ write_report() {
         printf 'apps:    %s %s %s\n' "${SB_OPT[apps_url]}" "${SB_OPT[apps_branch]}" "${SB_STATE_VALUES[hash.apps]:-}"
         printf 'SOURCE_DATE_EPOCH: %s\n\n' "$SB_SOURCE_DATE_EPOCH"
         printf 'Steps:\n'
-        for step in "${SB_STEPS[@]}" 7a 7b 7c 7d 7e 7f 7g 7h 7i; do
+        for step in "${SB_STEPS[@]}" 7a 7b 7c 7d 7e 7f 7g 7h 7i 7j; do
             printf '  %-3s %s\n' "$step" "${SB_RESULT[$step]:-PASS (earlier run)}"
         done
         printf '\nTools:\n'
@@ -2494,7 +2553,11 @@ step_7() {
         case ${SB_OPT[ide]:-none} in
             vscode) say "plan: (i) vscode --version, the pinned extensions of VS Code and the files in workspace/" ;;
             clion) say "plan: (i) clion --version and the files in workspace/" ;;
-            mcuxpresso) say "plan: (i) the MCUXpresso IDE in $(mcuxpresso_prefix) and the files in workspace/" ;;
+            mcuxpresso)
+                say "plan: (i) the MCUXpresso IDE in $(mcuxpresso_prefix) and the files in workspace/"
+                say "plan: (j) MCUXpresso headless -cleanBuild ${SB_MCUXPRESSO_BUILDS[*]}, 0 errors; then git status" \
+                    "of the library and the apps without changes"
+                ;;
         esac
         say "plan: write $SB_ENV_FILE and $SB_REPORT"
         return
@@ -2576,6 +2639,14 @@ step_7() {
         SB_RESULT[7i]=PASS
     else
         SB_RESULT[7i]=FAIL
+        ok=0
+    fi
+    if [[ ${SB_OPT[ide]:-none} != mcuxpresso ]]; then
+        SB_RESULT[7j]="SKIP (no --ide mcuxpresso)"
+    elif check_mcuxpresso_build; then
+        SB_RESULT[7j]=PASS
+    else
+        SB_RESULT[7j]=FAIL
         ok=0
     fi
     write_env "$cmake" "$arm" "$ninja"
