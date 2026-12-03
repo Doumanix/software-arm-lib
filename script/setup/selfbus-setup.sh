@@ -15,17 +15,20 @@
 #   workspace/                        starter code.sh or clion.sh that loads selfbus-env.sh; for VS Code also
 #                                     selfbus.code-workspace and .vscode/ with the flash tasks and the debug setup
 #   downloads/                        downloads, each checked with its SHA-256 before it is extracted
+#                                     (the MCUXpresso installer: download it yourself, see --ide mcuxpresso)
 #   60-selfbus-debug.rules            udev rule for the probes; copied to /etc/udev/rules.d/ only after asking
 #   selfbus-env.sh                    source it to get ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR and PATH
 #   setup-state.txt, setup.log, setup-report.txt
+# Only with --ide mcuxpresso and after asking, sudo runs the installer of NXP: the IDE goes to
+#   /usr/local/mcuxpressoide-<version>/, not into the folder; you accept its license in the installer.
 # The Arm GNU Toolchain (with GDB) and Ninja are not pinned here: script/build-lpc.cmake of the library downloads them
 # to <lib>/.toolchain/. CMake, Pico SDK, picotool, OpenOCD, VS Code with its extensions and CLion are pinned in
-# script/tool-pins.txt of the library.
+# script/tool-pins.txt of the library, the MCUXpresso IDE with its file name, size and SHA-256.
 #
 # Steps: 0 checks, 1 profile, 2 system packages, 3 repositories, 4 tools (CMake, 4b Pico SDK, 4c picotool), 5 IDE
-# (VS Code or CLion with --ide, workspace/), 6 debug tools (6a OpenOCD, 6b udev rule, 6c GDB), 7 build check and report
-# (LPC11xx, RP2350, OpenOCD, GDB, IDE; a probe only with --probe-check). An interrupted run continues at the first open
-# step.
+# (VS Code, CLion or MCUXpresso with --ide, workspace/), 6 debug tools (6a OpenOCD, 6b udev rule, 6c GDB), 7 build
+# check and report (LPC11xx, RP2350, OpenOCD, GDB, IDE; a probe only with --probe-check). An interrupted run continues
+# at the first open step.
 #
 # Test hooks (only for script/setup/test/, not for normal use):
 #   SB_SETUP_OS_RELEASE=<file>             instead of /etc/os-release
@@ -90,6 +93,8 @@ declare -A SB_SETUP_SIZE=([none]="about 2.5 GB" [vscode]="about 4 GB with VS Cod
 declare -A SB_IDE_WITH=([none]="without an IDE" [vscode]="with VS Code" [clion]="with CLion"
                         [mcuxpresso]="with MCUXpresso")
 SB_MCUXPRESSO_MIN_FREE_GB=4
+# Page of the MCUXpresso IDE at NXP, its downloads need an NXP account
+SB_MCUXPRESSO_PAGE="https://www.nxp.com/mcuxpresso/ide"
 SB_SUPPORTED_DISTROS=("ubuntu 24.04" "ubuntu 26.04" "debian 12")
 SB_PACKAGES=(git curl ca-certificates xz-utils unzip tar coreutils)
 # Without these picotool is built without USB
@@ -121,6 +126,7 @@ SB_YES=0
 SB_DRY_RUN=0
 SB_PROBE_CHECK=0
 SB_RESTART=0
+SB_RESUME=0
 SB_ALLOW_SUDO=0
 SB_STOP_AFTER=""
 declare -A SB_OPT=([profile]="" [lib_url]="" [lib_branch]="" [apps_url]="" [apps_branch]="" [with_host_tests]="0"
@@ -157,6 +163,7 @@ Sets up the Selfbus build environment for the LPC11xx and the RP2350 in the fold
                          shutdown); no flash, no reset. Without this option the setup touches no hardware.
   --dry-run              only show the plan, write nothing but setup.log
   --restart              start again at step 0 (keeps repositories and tools, the old state goes to setup-state.txt.old)
+  --resume               continue the earlier run in this folder (as without the option); stops if there is none
   --stop-after <step>    stop after this step, 0 to 7 or 4b (for tests)
   --help                 this text
 EOF
@@ -698,6 +705,7 @@ parse_args() {
             --dry-run) SB_DRY_RUN=1 ;;
             --probe-check) SB_PROBE_CHECK=1 ;;
             --restart) SB_RESTART=1 ;;
+            --resume) SB_RESUME=1 ;;
             --help | -h)
                 usage
                 exit 0
@@ -1400,6 +1408,143 @@ setup_clion() {
     SB_STATE_VALUES[tool.clion]=$target
 }
 
+# Step 5 (MCUXpresso): waits until the developer has put <file> into downloads/; Enter looks again, q or no input
+# stops (the next run continues here)
+wait_for_mcuxpresso() {
+    local file=$1 path="$SB_DOWNLOADS/$1"
+    mkdir -p -- "$SB_DOWNLOADS"
+    if [[ -f $path ]]; then
+        return
+    fi
+    say "the MCUXpresso IDE needs an NXP account for the download, the setup cannot fetch it:"
+    say "  1. sign in at $SB_MCUXPRESSO_PAGE and open the downloads of the IDE"
+    say "  2. download exactly $file (Linux)"
+    say "  3. put it into $SB_DOWNLOADS"
+    while [[ ! -f $path ]]; do
+        ask "Press Enter when the file is there, q stops" ""
+        if [[ $SB_ANSWER_EOF == 1 || ${SB_ANSWER,,} == q ]]; then
+            die 2 "stopped while waiting for downloads/$file; put it there and continue with: bash selfbus-setup.sh" \
+                  "--resume"
+        fi
+        if [[ ! -f $path ]]; then
+            say "$path not found yet"
+        fi
+    done
+}
+
+# Step 5 (MCUXpresso): size, then SHA-256 of downloads/<file> against the pins; a wrong file stops before anything runs
+check_mcuxpresso_file() {
+    local file=$1 path="$SB_DOWNLOADS/$1" size actual
+    size=$(stat -c %s -- "$path")
+    if [[ $size != "${SB_PIN[MCUXPRESSO_LINUX_X86_64_SIZE]}" ]]; then
+        die 2 "downloads/$file has $size bytes, expected ${SB_PIN[MCUXPRESSO_LINUX_X86_64_SIZE]} (download not" \
+              "complete or another file). Nothing run; replace it with the file from NXP and start the script again"
+    fi
+    actual=$(sha256sum -- "$path")
+    actual=${actual%% *}
+    if [[ $actual != "${SB_PIN[MCUXPRESSO_LINUX_X86_64_SHA256]}" ]]; then
+        die 2 "SHA-256 of downloads/$file is $actual, expected ${SB_PIN[MCUXPRESSO_LINUX_X86_64_SHA256]}. Nothing" \
+              "run; replace it with the file from NXP and start the script again"
+    fi
+    say "downloads/$file: size and SHA-256 match the pins"
+}
+
+# Debian package that owns <dir> (dpkg -S), empty if none is known
+mcuxpresso_package() {
+    local line=""
+    if command -v dpkg > /dev/null 2>&1; then
+        line=$(dpkg -S -- "$1" 2>/dev/null | head -n 1) || line=""
+    fi
+    if [[ $line == *": "* ]]; then
+        printf '%s\n' "${line%%: *}"
+    fi
+}
+
+# Step 5 (MCUXpresso): after one question with all commands, sudo installs the missing libncurses6 and libncursesw6
+# and runs the checked installer of NXP in the terminal. The developer accepts the license there, the setup sends no
+# input; the output of the installer is not logged, it needs the terminal.
+install_mcuxpresso() {
+    local file=$1 dir=$2 pkg line status
+    local -a packages=() commands=()
+    if ! package_installed libpython3.8; then
+        SB_STATE_VALUES[mcuxpresso.libpython]="missing"
+        warn "libpython3.8 is missing (Ubuntu 24.04 and Debian 12 have none): the IDE installs, but the GDB of its" \
+             "own toolchain may not start; the setup does not debug in the IDE"
+    fi
+    for pkg in libncurses6 libncursesw6; do
+        if ! package_installed "$pkg"; then
+            packages+=("$pkg")
+        fi
+    done
+    if ((${#packages[@]} > 0)); then
+        commands+=("sudo apt-get install -y ${packages[*]}")
+    fi
+    commands+=("chmod +x $(printf '%q' "$SB_DOWNLOADS/$file")" "cd $(printf '%q' "$SB_DOWNLOADS") && sudo ./$file")
+    say "to install the MCUXpresso IDE to $dir the setup runs:"
+    for line in "${commands[@]}"; do
+        say "  $line"
+    done
+    say "the installer of NXP then shows its license in this terminal: read it and accept it yourself, the setup" \
+        "sends no input. NXP recommends a restart after the installation."
+    if ! command -v sudo > /dev/null 2>&1; then
+        die 2 "sudo not found: run the commands above yourself, then start the script again"
+    fi
+    if ! confirm "Run these commands now (sudo)?" n; then
+        die 2 "MCUXpresso IDE not installed: run the commands above yourself or answer y, then start the script again"
+    fi
+    if ((${#packages[@]} > 0)); then
+        run_logged sudo apt-get install -y -- "${packages[@]}" || die 3 "sudo apt-get install ${packages[*]} failed"
+    fi
+    # Only the checked file becomes executable
+    chmod +x -- "$SB_DOWNLOADS/$file"
+    log_line "> sudo ./$file in $SB_DOWNLOADS (the output stays in the terminal)"
+    set +e
+    (cd -- "$SB_DOWNLOADS" && sudo "./$file")
+    status=$?
+    set -e
+    log_line "the installer ended with $status"
+    if [[ ! -x $dir/ide/mcuxpressoide ]]; then
+        die 2 "the installer ended with $status, but $dir/ide/mcuxpressoide is missing (license not accepted or" \
+              "installation failed, see its output above); start the script again to try once more"
+    fi
+}
+
+# Step 5 (MCUXpresso): the pinned installer of NXP; nothing is installed if its folder in /usr/local is there already
+setup_mcuxpresso() {
+    local pins=$1 version file dir
+    check_mcuxpresso_pins "$pins"
+    version=${SB_PIN[MCUXPRESSO_VERSION]}
+    file=${SB_PIN[MCUXPRESSO_LINUX_X86_64_FILE]}
+    dir="$(mcuxpresso_prefix)/mcuxpressoide-$version"
+    if [[ $SB_DRY_RUN == 1 ]]; then
+        if [[ -e $dir ]]; then
+            say "plan: MCUXpresso IDE $version already in $dir, nothing to install"
+        else
+            say "plan: wait for downloads/$file (download with an NXP account), check its size" \
+                "${SB_PIN[MCUXPRESSO_LINUX_X86_64_SIZE]} and SHA-256 ${SB_PIN[MCUXPRESSO_LINUX_X86_64_SHA256]}"
+            say "plan: after a question sudo apt-get install libncurses6 libncursesw6 and sudo ./$file, the license" \
+                "in the terminal; NXP installs to $dir"
+        fi
+        return
+    fi
+    if [[ -e $dir ]]; then
+        say "MCUXpresso IDE $version already in $dir, nothing installed"
+        SB_STATE_VALUES[mcuxpresso.installed]=${SB_STATE_VALUES[mcuxpresso.installed]:-"before this setup"}
+    else
+        wait_for_mcuxpresso "$file"
+        check_mcuxpresso_file "$file"
+        install_mcuxpresso "$file" "$dir"
+        SB_STATE_VALUES[mcuxpresso.installed]="by this setup"
+        say "MCUXpresso IDE $version installed to $dir"
+    fi
+    if [[ ! -x $dir/ide/mcuxpressoide ]]; then
+        die 2 "$dir has no ide/mcuxpressoide; remove the folder with sudo dpkg -r <package> (dpkg -S $dir) and" \
+              "start the script again"
+    fi
+    SB_STATE_VALUES[tool.mcuxpresso]=$dir
+    SB_STATE_VALUES[mcuxpresso.package]=$(mcuxpresso_package "$dir")
+}
+
 # <text> as a JSON string
 json_string() {
     local text=$1
@@ -1573,6 +1718,8 @@ step_5() {
             check_mcuxpresso_space
         fi
     fi
+    # A run that stops in this step (MCUXpresso waits for its download) continues with this IDE
+    save_state
     if [[ ${SB_OPT[ide]} == none ]]; then
         say "IDE: none (--ide none); use selfbus-env.sh with CMake and an editor of your choice"
         return
@@ -1589,7 +1736,10 @@ step_5() {
     case ${SB_OPT[ide]} in
         vscode) setup_vscode "$pins" ;;
         clion) setup_clion "$pins" ;;
-        mcuxpresso) die 2 "the installation of the MCUXpresso IDE is not part of this version yet" ;;
+        mcuxpresso)
+            setup_mcuxpresso "$pins"
+            return
+            ;;
     esac
     write_workspace "${SB_OPT[ide]}"
 }
@@ -1977,6 +2127,16 @@ check_ide() {
             SB_STATE_VALUES[ide.version]=${out%%$'\n'*}
             say "(i) ${SB_STATE_VALUES[ide.version]}"
             ;;
+        mcuxpresso)
+            # The IDE has no --version; it is not started, 7j builds with it headless
+            dir=${SB_STATE_VALUES[tool.mcuxpresso]:-}
+            if [[ ! -x $dir/ide/mcuxpressoide ]]; then
+                say "(i) FAIL: no MCUXpresso IDE in ${dir:-?}/ide/mcuxpressoide"
+                return 1
+            fi
+            SB_STATE_VALUES[ide.version]="MCUXpresso IDE ${dir##*/mcuxpressoide-}"
+            say "(i) ${SB_STATE_VALUES[ide.version]} in $dir"
+            ;;
     esac
     for file in "${files[@]}" "${json[@]}"; do
         if [[ ! -f $file ]]; then
@@ -2239,6 +2399,7 @@ step_7() {
         case ${SB_OPT[ide]:-none} in
             vscode) say "plan: (i) vscode --version, the pinned extensions of VS Code and the files in workspace/" ;;
             clion) say "plan: (i) clion --version and the files in workspace/" ;;
+            mcuxpresso) say "plan: (i) the MCUXpresso IDE in $(mcuxpresso_prefix)" ;;
         esac
         say "plan: write $SB_ENV_FILE and $SB_REPORT"
         return
@@ -2351,6 +2512,12 @@ main() {
     trap 'on_signal TERM 143' TERM
     if [[ $SB_DRY_RUN == 1 ]]; then
         say "dry run: only the plan, nothing is downloaded or written except setup.log"
+    fi
+    if [[ $SB_RESUME == 1 && $SB_RESTART == 1 ]]; then
+        die 2 "--resume continues the earlier run, --restart starts again: choose one"
+    fi
+    if [[ $SB_RESUME == 1 && ! -f $SB_STATE ]]; then
+        die 2 "--resume: there is no earlier run in $SB_ROOT ($SB_STATE is missing); start without --resume"
     fi
     if [[ -f $SB_STATE && $SB_RESTART == 1 ]]; then
         if [[ $SB_DRY_RUN == 0 ]]; then

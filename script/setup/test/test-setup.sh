@@ -263,9 +263,37 @@ EOF
     printf 'CLION_LINUX_X86_64_SHA256=%s\n' "$(hash_of "$dir/CLion-9.9.9.tar.gz")"
 }
 
+# A dummy of the MCUXpresso installer in <dir>, never the file of NXP. It writes to installer.log in
+# SB_SETUP_FAKE_USR_LOCAL how it was started and what it got as input, then installs the IDE stub
+# <dir>/mcuxpressoide as ide/mcuxpressoide and ide/mcuxpressoidec of mcuxpressoide-25.6.136 there; with
+# SB_TEST_LICENSE_DECLINED it installs nothing (license not accepted). Prints the pins with its size and SHA-256.
+make_mcuxpresso_fixture() {
+    local dir=$1 file="$1/mcuxpressoide-25.6.136.x86_64.deb.bin"
+    mkdir -p -- "$dir"
+    cat > "$dir/mcuxpressoide" <<'EOF'
+#!/bin/sh
+echo "$*" >> "$(dirname "$0")/calls.log"
+EOF
+    {
+        printf '#!/bin/sh\n# dummy of the MCUXpresso installer for test-setup.sh\n'
+        printf 'mkdir -p "$SB_SETUP_FAKE_USR_LOCAL"\nlog="$SB_SETUP_FAKE_USR_LOCAL/installer.log"\n'
+        printf 'echo "started in $(pwd)" >> "$log"\n'
+        printf 'if IFS= read -r line; then echo "input: $line" >> "$log"; else echo "input: none" >> "$log"; fi\n'
+        printf 'if [ -n "${SB_TEST_LICENSE_DECLINED:-}" ]; then exit 1; fi\n'
+        printf 'ide="$SB_SETUP_FAKE_USR_LOCAL/mcuxpressoide-25.6.136/ide"\n'
+        printf 'mkdir -p "$ide"\n'
+        printf 'cp %q "$ide/mcuxpressoide"\ncp %q "$ide/mcuxpressoidec"\n' "$dir/mcuxpressoide" "$dir/mcuxpressoide"
+        printf 'chmod +x "$ide/mcuxpressoide" "$ide/mcuxpressoidec"\n'
+    } > "$file"
+    printf 'MCUXPRESSO_VERSION=25.6.136\nMCUXPRESSO_LINUX_X86_64_FILE=%s\n' "${file##*/}"
+    printf 'MCUXPRESSO_LINUX_X86_64_SHA256=%s\n' "$(hash_of "$file")"
+    printf 'MCUXPRESSO_LINUX_X86_64_SIZE=%s\n' "$(stat -c %s -- "$file")"
+}
+
 # Fixtures: a library with script/tool-pins.txt on branch work, apps with a submodule software-arm-lib, Pico SDK and
 # picotool repositories with the tag 2.2.0, an OpenOCD archive whose openocd stub writes its arguments to
-# openocd-marker in the current folder, VS Code with two extensions (make_vscode_fixture) and CLion
+# openocd-marker in the current folder, VS Code with two extensions (make_vscode_fixture), CLion and the dummy of the
+# MCUXpresso installer (make_mcuxpresso_fixture)
 make_fixtures() {
     local base="$WORK/fixture repos" lib_hash sdk_hash picotool_hash openocd_sha top
     FIX_LIB="$base/lib"
@@ -275,6 +303,7 @@ make_fixtures() {
     FIX_OPENOCD="$base/openocd files"
     FIX_VSCODE="$base/vscode files"
     FIX_CLION="$base/clion files"
+    FIX_MCUX="$base/mcuxpresso files"
     export SB_SETUP_FAKE_PICO_SDK_GIT_URL="$base/pico-sdk"
     export SB_SETUP_FAKE_PICOTOOL_GIT_URL="$base/picotool"
     SB_SETUP_FAKE_OPENOCD_BASE_URL=$(file_url "$FIX_OPENOCD")
@@ -324,6 +353,7 @@ make_fixtures() {
         make_vscode_fixture "$FIX_VSCODE"
         mkdir -p -- "$FIX_CLION"
         make_clion_fixture "$FIX_CLION"
+        make_mcuxpresso_fixture "$FIX_MCUX"
     } > "$FIX_LIB/script/tool-pins.txt"
     "${GIT[@]}" -C "$FIX_LIB" init -q
     "${GIT[@]}" -C "$FIX_LIB" add -A
@@ -1847,6 +1877,190 @@ else
     fail "rc $RC, starter $RC2"
 fi
 
+# IDE: MCUXpresso with the dummy installer (make_mcuxpresso_fixture), never the file of NXP. /usr/local is
+# "<test>/usr local"; the stub sudo notes each call in sudo-marker and runs only the installer (./<file>), the stub
+# dpkg names the package of an existing folder.
+make_mcuxpresso_stubs() {
+    mkdir -p -- "$DIR/stub bin"
+    printf '#!/bin/sh\necho "sudo $*" >> "%s/sudo-marker"\ncase $1 in ./*) exec "$@" ;; esac\n' "$DIR" \
+        > "$DIR/stub bin/sudo"
+    printf '#!/bin/sh\nif [ "$1" = -S ] && [ -d "$3" ]; then echo "mcuxpressoide-test: $3"; else exit 1; fi\n' \
+        > "$DIR/stub bin/dpkg"
+    chmod +x "$DIR/stub bin/sudo" "$DIR/stub bin/dpkg"
+}
+
+# Steps 0 to 4 with --yes, then the stubs; step 5 with --ide mcuxpresso runs without --yes (mcuxpresso_run)
+mcuxpresso_prepare() {
+    custom_args
+    run --yes --stop-after 4 "${CUSTOM[@]}"
+    make_mcuxpresso_stubs
+    MCUX_FILE="mcuxpressoide-25.6.136.x86_64.deb.bin"
+    MCUX_DIR="$DIR/usr local/mcuxpressoide-25.6.136"
+}
+
+# mcuxpresso_run <input> <option> ...: the copy of the script with the stubs and the fake /usr/local
+mcuxpresso_run() {
+    local input=$1
+    shift
+    PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_USR_LOCAL="$DIR/usr local" run_input "$input" "$@"
+}
+
+# The dummy installer in downloads/, like after the download of the developer
+mcuxpresso_download() {
+    mkdir -p -- "$DIR/downloads"
+    cp -- "$FIX_MCUX/$MCUX_FILE" "$DIR/downloads/"
+}
+
+start "mcuxpresso in a dry run"
+mcuxpresso_prepare
+OUT="$DIR.dry.out"
+mcuxpresso_run '' --dry-run --ide mcuxpresso
+if [[ $RC == 0 && ! -e $DIR/usr\ local && ! -e $DIR/downloads && ! -e $DIR/sudo-marker ]] &&
+   grep -qF "[5] plan: wait for downloads/$MCUX_FILE (download with an NXP account), check its size" "$OUT" &&
+   grep -qF "[5] plan: after a question sudo apt-get install libncurses6 libncursesw6 and sudo ./$MCUX_FILE" "$OUT" &&
+   grep -qF "NXP installs to $MCUX_DIR" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "mcuxpresso installs after yes"
+mcuxpresso_prepare
+mcuxpresso_download
+mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+if [[ $RC == 0 && -x $MCUX_DIR/ide/mcuxpressoide ]] &&
+   [[ "$(cat "$DIR/sudo-marker")" == "sudo apt-get install -y -- libncurses6 libncursesw6"$'\n'"sudo ./$MCUX_FILE" ]] &&
+   [[ "$(cat "$DIR/usr local/installer.log")" == "started in $DIR/downloads"$'\n'"input: none" ]] &&
+   grep -qF "[5] downloads/$MCUX_FILE: size and SHA-256 match the pins" "$OUT" &&
+   grep -qF "[5]   cd $(printf '%q' "$DIR/downloads") && sudo ./$MCUX_FILE" "$OUT" &&
+   grep -qF "read it and accept it yourself, the setup sends no input" "$OUT" &&
+   grep -qF "WARNING: libpython3.8 is missing" "$OUT" &&
+   grep -qF "Run these commands now (sudo)? (y/N) -> y" "$DIR/setup.log" &&
+   grep -qxF "tool.mcuxpresso=$MCUX_DIR" "$DIR/setup-state.txt" &&
+   grep -qxF "mcuxpresso.package=mcuxpressoide-test" "$DIR/setup-state.txt" &&
+   grep -qxF "mcuxpresso.installed=by this setup" "$DIR/setup-state.txt" && grep -qx 'done=5' "$DIR/setup-state.txt"
+then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# The installed libraries are not asked for again; with libpython3.8 there is no warning
+start "mcuxpresso with its libraries installed"
+mcuxpresso_prepare
+mcuxpresso_download
+SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS libncurses6 libncursesw6 libpython3.8" \
+    mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+if [[ $RC == 0 && "$(cat "$DIR/sudo-marker")" == "sudo ./$MCUX_FILE" ]] && ! grep -qF "libpython3.8" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# A wrong file stops before sudo: the size first, then the SHA-256 (same size, other content)
+start "mcuxpresso wrong size stops before sudo"
+mcuxpresso_prepare
+mcuxpresso_download
+printf 'x' >> "$DIR/downloads/$MCUX_FILE"
+mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+if [[ $RC == 2 && ! -e $DIR/sudo-marker && ! -e $DIR/usr\ local/installer.log ]] &&
+   grep -qF "ERROR: downloads/$MCUX_FILE has $(stat -c %s -- "$DIR/downloads/$MCUX_FILE") bytes, expected" "$OUT" &&
+   ! grep -qF "Run these commands now" "$OUT"; then
+    pass
+else
+    fail "rc $RC or sudo was called"
+fi
+
+start "mcuxpresso wrong hash stops before sudo"
+mcuxpresso_prepare
+mcuxpresso_download
+sed -i 's/dummy of the MCUXpresso/Dummy of the MCUXpresso/' "$DIR/downloads/$MCUX_FILE"
+mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+if [[ $RC == 2 && ! -e $DIR/sudo-marker && ! -e $DIR/usr\ local/installer.log ]] &&
+   grep -qF "ERROR: SHA-256 of downloads/$MCUX_FILE is $(hash_of "$DIR/downloads/$MCUX_FILE"), expected" "$OUT" &&
+   ! grep -qF "size and SHA-256 match" "$OUT" && ! grep -qF "Run these commands now" "$OUT"; then
+    pass
+else
+    fail "rc $RC or sudo was called"
+fi
+
+start "mcuxpresso without an answer runs no sudo"
+mcuxpresso_prepare
+mcuxpresso_download
+mcuxpresso_run '' --stop-after 5 --ide mcuxpresso
+if [[ $RC == 2 && ! -e $DIR/sudo-marker && ! -e $MCUX_DIR ]] && grep -qF "no answer, taken as no" "$OUT" &&
+   grep -qF "ERROR: MCUXpresso IDE not installed: run the commands above yourself" "$OUT"; then
+    pass
+else
+    fail "rc $RC or sudo was called"
+fi
+
+start "mcuxpresso enter runs no sudo"
+mcuxpresso_prepare
+mcuxpresso_download
+mcuxpresso_run '\n' --stop-after 5 --ide mcuxpresso
+if [[ $RC == 2 && ! -e $DIR/sudo-marker ]] && grep -qF "(y/N) -> n" "$DIR/setup.log"; then
+    pass
+else
+    fail "rc $RC or sudo was called"
+fi
+
+# Waiting for the download: Enter looks again, q stops; --resume continues with the IDE of that run
+start "mcuxpresso q while waiting and resume"
+mcuxpresso_prepare
+mcuxpresso_run '\nq\n' --stop-after 5 --ide mcuxpresso
+rc_wait=$RC
+waiting=$(grep -cF "[5] $DIR/downloads/$MCUX_FILE not found yet" "$OUT") || true
+if [[ $rc_wait == 2 && $waiting == 1 && ! -e $DIR/sudo-marker ]] &&
+   grep -qF "  2. download exactly $MCUX_FILE (Linux)" "$OUT" &&
+   grep -qF "put it there and continue with: bash selfbus-setup.sh --resume" "$OUT" &&
+   grep -qx 'option.ide=mcuxpresso' "$DIR/setup-state.txt"; then
+    mcuxpresso_download
+    OUT="$DIR.resume.out"
+    mcuxpresso_run 'y\n' --resume --stop-after 5
+    if [[ $RC == 0 && -x $MCUX_DIR/ide/mcuxpressoide ]] && grep -qF "sudo ./$MCUX_FILE" "$DIR/sudo-marker"; then
+        pass
+    else
+        fail "resume: rc $RC"
+    fi
+else
+    fail "waiting: rc $rc_wait, $waiting times not found"
+fi
+
+start "mcuxpresso no input while waiting stops"
+mcuxpresso_prepare
+mcuxpresso_run '' --stop-after 5 --ide mcuxpresso
+expect 2 "stopped while waiting for downloads/mcuxpressoide-25.6.136.x86_64.deb.bin"
+
+start "resume without an earlier run"
+run --resume --dry-run
+expect 2 "--resume: there is no earlier run in $DIR"
+
+start "resume and restart"
+run --resume --restart --dry-run
+expect 2 "--resume continues the earlier run, --restart starts again: choose one"
+
+# NXP installs to /usr/local/mcuxpressoide-<version>: if it is there, nothing is downloaded or run with sudo
+start "mcuxpresso already installed runs no sudo"
+mcuxpresso_prepare
+mkdir -p -- "$MCUX_DIR/ide"
+cp -- "$FIX_MCUX/mcuxpressoide" "$MCUX_DIR/ide/mcuxpressoide"
+chmod +x "$MCUX_DIR/ide/mcuxpressoide"
+mcuxpresso_run '' --stop-after 5 --ide mcuxpresso
+if [[ $RC == 0 && ! -e $DIR/sudo-marker && ! -e $DIR/downloads/$MCUX_FILE ]] &&
+   grep -qF "[5] MCUXpresso IDE 25.6.136 already in $MCUX_DIR, nothing installed" "$OUT" &&
+   grep -qxF "mcuxpresso.installed=before this setup" "$DIR/setup-state.txt" &&
+   grep -qxF "tool.mcuxpresso=$MCUX_DIR" "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC or sudo was called"
+fi
+
+start "mcuxpresso license not accepted"
+mcuxpresso_prepare
+mcuxpresso_download
+SB_TEST_LICENSE_DECLINED=1 mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+expect 2 "the installer ended with 1, but $MCUX_DIR/ide/mcuxpressoide is missing (license not accepted"
 start "workspace in a dry run"
 custom_args
 run --yes --stop-after 4 "${CUSTOM[@]}"
