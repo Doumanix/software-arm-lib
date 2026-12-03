@@ -100,30 +100,6 @@ namespace
     }
 } // namespace
 
-TEMPLATE_TEST_CASE("BcuDefault::loop() repeats a failed program of a copy in the middle of the sector",
-                   "[userEeprom][mirror-retry]", BCU1, BCU2)
-{
-    auto bcu = startBeforeTargetPage<TestType>();
-    UserEeprom& eeprom = *bcu->userEeprom;
-    const int erases = iap_calls[I_ERASE];
-    const unsigned int programs = iap_program_log_count;
-
-    iap_fail_countdown = 1; // the copy to the next page fails and writes nothing (iap_emu.h:47-49)
-    changeAndFlush(*bcu, eeprom, NewValue);
-    REQUIRE(iap_fail_countdown == 0);
-    CHECK(eeprom.isModified());
-    CHECK(iap_program_log_count == programs);
-
-    setMillis(millis() + FlushRetryMs);
-    bcu->loop();
-    CHECK_FALSE(eeprom.isModified());
-    CHECK(iap_program_log_count == programs + 1);
-    CHECK(lastProgrammedPage(eeprom) == TargetPage);
-    CHECK(iap_calls[I_ERASE] == erases);
-    CHECK(IAP_Emu_GetProgramOnDirty() == 0);
-    CHECK(valueAfterRestart(bcu) == NewValue);
-}
-
 // The power cut of the IAP emulation programs a part of the copy, the compare of iapProgram() (iap.cpp:199-205)
 // fails. IAP_Emu_PowerOn() without new objects lets the device run on, as after a short drop of the supply.
 

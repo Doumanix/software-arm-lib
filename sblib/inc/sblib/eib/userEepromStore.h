@@ -52,7 +52,7 @@
  *          needed for the new page and the error can't be reported.
  * @note After a failed commit the store stays in @ref EepromPageStore::State::Fail until @ref reload or a restart:
  *       @ref failed is true, writes change nothing and @ref flush reports false. @ref BcuDefault doesn't call
- *       @ref reload (it would lose the changes in RAM), its @ref BcuDefault::loop gives up after a few attempts.
+ *       @ref reload (it would lose the changes in RAM), its @ref BcuDefault::loop doesn't repeat a failed flush.
  */
 class UserEepromStore : public UserEepromBackend
 {
@@ -73,7 +73,7 @@ public:
      * @copydoc UserEepromBackend::write
      * @warning Calls @ref fatalError() if committing the RAM page fails on a change of the page.
      * @note In @ref EepromPageStore::State::Fail nothing is written and no change is reported (see @ref failed), so
-     *       a write doesn't start a new series of flushes (@ref BcuDefault::flushUserMemoryFromLoop).
+     *       a write doesn't start a new flush (@ref BcuDefault::flushUserMemoryFromLoop).
      */
     bool write(uint32_t offset, const uint8_t* buffer, uint32_t length) override;
 

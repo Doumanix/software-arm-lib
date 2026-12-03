@@ -547,26 +547,17 @@ bool PropertiesBCU2::propertyValueWriteTelegram(const int objectIdx, const Prope
     int len;
     if (type == PDT_CONTROL)
     {
-        int state = LS_ERROR; // after the flush gave up only the response tells Error, nothing is stored
-        if (!bcu->flushGivenUp())
+        len = bcu->bus->telegramLen - (dataIndex + 1);
+        const int state = loadProperty(objectIdx, data, len);
+        if (!bcu->storeLoadState(objectIdx, state))
         {
-            len = bcu->bus->telegramLen - (dataIndex + 1);
-            state = loadProperty(objectIdx, data, len);
-            if (!bcu->storeLoadState(objectIdx, state))
-            {
-                return false; // load state not set
-            }
+            return false; // load state not set
         }
         sendBuffer[telegramTpciIndex(sendBuffer) + 6] = state;
         len = 1;
     }
     else
     {
-        if (bcu->flushGivenUp() && (def->valueMemory(bcu) == bcu->userEeprom))
-        {
-            return false; // the flush gave up, the user EEPROM stays unchanged until a restart
-        }
-
         // all properties of the property tables have exactly one element
         const int numElements = 1;
         if (start == 0)

@@ -149,13 +149,13 @@ void BCU2::loop()
 {
     BcuDefault::loop();
 
-    // A changed extension without a change of the user EEPROM: BcuDefault::loop() didn't flush it. After it gave up,
-    // a change of the extension starts a new series of attempts, also with an unwritten user EEPROM.
+    // A changed extension that BcuDefault::loop() didn't flush: the user EEPROM is unchanged, or it waits for a change
+    // after a failed flush. A change of the extension tries again, also with an unwritten user EEPROM.
     if (enabled && (memoryExtension != nullptr) && memoryExtension->isModified() &&
-        (!userEeprom->isModified() || flushGivenUp()) && !directConnection() && !bus->sendingFrame() &&
+        (!userEeprom->isModified() || userEeprom->flushHeld()) && !directConnection() && !bus->sendingFrame() &&
         memoryExtension->writeDelayElapsed())
     {
-        flushUserMemoryFromLoop(memoryExtension->flushHeld()); // shares the count with the user EEPROM
+        flushUserMemoryFromLoop(memoryExtension->flushHeld());
     }
 
     UserEepromBackend* const backend = userEeprom->backend();
@@ -254,8 +254,7 @@ bool BCU2::extensionMemoryOperation(uint32_t addressStart, uint8_t* payLoad, con
             }
             else
             {
-                // like the user EEPROM (BcuDefault::processApciMemoryOperation): rejected after the flush gave up
-                done = !flushGivenUp() && memoryExtension->write(addressStart, payLoad, count);
+                done = memoryExtension->write(addressStart, payLoad, count);
             }
         }
         else

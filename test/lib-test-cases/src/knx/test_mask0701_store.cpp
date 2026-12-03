@@ -113,64 +113,6 @@ TEST_CASE("MASK0701 store: an empty flash starts empty", "[poc][loadstate][store
     REQUIRE(f.memoryRead(F::MAPPER_START, 2).data == Data{0x11, 0x22});
 }
 
-TEST_CASE("MASK0701 store: State::Fail doesn't flush in every loop(), a write in Fail starts no new flushes",
-          "[poc][storeBackend]")
-{
-    BackendChoice backend("store");
-    FlushTimes flushes; // outlives the fixture
-    F f;
-    f.bcu->setUsrCallback(&flushes);
-    flush(f);
-    setMillis(10000);
-    const auto* store = static_cast<const UserEepromStore*>(f.bcu->userEeprom->backend());
-
-    iap_fail_all = true;
-    f.memoryWrite(F::USER_EEPROM_FIRST + 0x20, {0xA5});
-    std::vector<uint32_t> times = loopUntil(f, flushes, 680000);
-    CHECK(times ==
-          std::vector<uint32_t> {10060, 11060, 13060, 17060, 25060, 41060, 73060, 137060}); // then it gives up
-    REQUIRE(pageStore(f).isFailed());
-    CHECK(store->failed());
-    CHECK_FALSE(store->busy());
-    CHECK(f.bcu->flushGivenUp());
-    CHECK(f.bcu->userEeprom->isModified()); // the change is only in RAM
-
-    // A write in Fail changes nothing: no new series of flushes
-    f.memoryWrite(F::USER_EEPROM_FIRST + 0x21, {0x5A});
-    times = loopUntil(f, flushes, 690000);
-    CHECK(times.empty());
-    iap_fail_all = false;
-
-    SECTION("reload() repairs the store, the changes in RAM are lost; a Memory_Write waits for a restart")
-    {
-        f.bcu->userEeprom->readUserEeprom();
-        REQUIRE_FALSE(store->failed());
-        CHECK_FALSE(f.bcu->userEeprom->isModified());
-        CHECK(f.mirrorByte(F::USER_EEPROM_FIRST + 0x20) != 0xA5);
-        CHECK(memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x22, {0x33}) == 0); // the flush still gave up
-        CHECK(f.mirrorByte(F::USER_EEPROM_FIRST + 0x22) != 0x33);
-
-        REQUIRE(f.bcu->userEeprom->setUInt8(F::USER_EEPROM_FIRST + 0x22, 0x33)); // a change by the application
-        times = loopUntil(f, flushes, 691000);
-        CHECK(times == std::vector<uint32_t> {690060});
-        CHECK_FALSE(f.bcu->userEeprom->isModified());
-        CHECK(F::flashByte(F::USER_EEPROM_FIRST + 0x22) == 0x33);
-        CHECK(memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x23, {0x44}) == 1); // the new series succeeded
-    }
-
-    SECTION("a restart is the way back")
-    {
-        f.restart();
-        f.bcu->setUsrCallback(&flushes);
-        REQUIRE_FALSE(f.bcu->userEeprom->backend()->failed());
-        f.memoryWrite(F::USER_EEPROM_FIRST + 0x22, {0x33});
-        times = loopUntil(f, flushes, 691000);
-        CHECK(times == std::vector<uint32_t> {690060});
-        CHECK(F::flashByte(F::USER_EEPROM_FIRST + 0x22) == 0x33);
-    }
-    f.bcu->setUsrCallback(nullptr);
-}
-
 TEST_CASE("MASK0701 store: a Memory_Write in State::Fail is answered as failed", "[poc][storeBackend]")
 {
     BackendChoice backend("store");

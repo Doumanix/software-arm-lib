@@ -1050,25 +1050,14 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
 
     if (type == PDT_CONTROL)
     {
-        // After the flush gave up only the response tells Error, nothing is stored. That includes PID_ERROR_CODE:
-        // it is in the user EEPROM like the load state and belongs to the stored state Error (KNX 03_05_01 4.2.28).
-        int state = LS_ERROR;
-        if (!bcu->flushGivenUp())
-        {
-            len = bcu->bus->telegramLen - (dataIndex + 1);
-            state = loadProperty(objectIdx, data, len);
-            bcu->userEeprom->setLoadState(objectIdx, state);
-        }
+        len = bcu->bus->telegramLen - (dataIndex + 1);
+        const int state = loadProperty(objectIdx, data, len);
+        bcu->userEeprom->setLoadState(objectIdx, state);
         sendBuffer[telegramTpciIndex(sendBuffer) + 6] = state;
         len = 1;
     }
     else
     {
-        if (bcu->flushGivenUp() && (memory == bcu->userEeprom))
-        {
-            return false; // the flush gave up, the user EEPROM stays unchanged until a restart
-        }
-
         const int numElements = propertyElements(objectIdx, propertyId);
         if (start == 0)
         {

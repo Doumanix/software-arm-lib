@@ -268,34 +268,13 @@ protected:
     void flushUserMemoryBeforeStop(UsrCallbackType reason) const;
 
     /**
-     * Flushes the user memory from @ref loop (@ref flushUserMemory), but not too often after a failure: the next
-     * attempt waits @ref FLUSH_RETRY_MS, every further failure in a row doubles the wait up to 64 s. A success
-     * resets the wait. The user EEPROM and an extension of the user memory (@ref BCU2::loop) share the count, they
-     * are flushed together.
-     * After @ref FLUSH_ATTEMPTS failures in a row (about two minutes) it gives up: no further attempt until the
-     * user memory changes (@ref UserEeprom::flushHeld, @ref UserMemoryExtension::flushHeld) or the device restarts.
-     * Until then the changes are only in RAM; @ref flushUserMemoryBeforeStop still tries before a stop.
+     * Flushes the user memory from @ref loop (@ref flushUserMemory). A failed flush isn't repeated: the next attempt
+     * follows a change of the user memory (@ref UserEeprom::flushHeld, @ref UserMemoryExtension::flushHeld) or a
+     * restart. Until then the changes are only in RAM; @ref flushUserMemoryBeforeStop still tries before a stop.
      *
      * @param held true if the memory to flush didn't change since its last failed flush
      */
     void flushUserMemoryFromLoop(bool held);
-
-    /**
-     * @return true if @ref flushUserMemoryFromLoop gave up, see there. Meanwhile the configuration services change
-     *         neither the user EEPROM nor an extension of the user memory, so they start no new series: a
-     *         Memory_Write to them fails (@ref processApciMemoryOperation, @ref BCU2), a PropertyValue_Write of a
-     *         property in the user EEPROM fails like one of a property that isn't writable, and a load event is
-     *         answered with the load state Error without storing anything
-     *         (@ref PropertiesBCU2::propertyValueWriteTelegram, @ref MASK0701::processApciMemoryWritePDU).
-     *         The way back is a restart or a change of the user memory by the application (@ref UserEeprom::modified).
-     *         A new individual address changes the user EEPROM like the application and starts a new series as
-     *         well: A_IndividualAddress_Write (@ref setOwnAddress) and A_IndividualAddress_SerialNumber_Write
-     *         (@ref BCU2, which also calls @ref flushUserMemory at once).
-     */
-    [[nodiscard]] bool flushGivenUp() const { return flushFailures >= FLUSH_ATTEMPTS; }
-
-    static constexpr uint32_t FLUSH_RETRY_MS = 1000; //!< wait after the first failed flush from @ref loop
-    static constexpr uint8_t FLUSH_ATTEMPTS = 8;     //!< failed flushes in a row until @ref loop gives up
 
     /**
      * Called by @ref flushUserMemory with the bus paused, before the user EEPROM is written: a mask with further
@@ -311,10 +290,8 @@ protected:
     MemMapper* memMapper;
     UsrCallback* usrCallback;
     bool sendGrpTelEnabled; //!< Sending of group telegrams is enabled. Usually set, but can be disabled.
-    uint8_t flushFailures = 0; //!< failed flushes from @ref loop in a row, see @ref flushUserMemoryFromLoop
     unsigned int groupTelWaitMillis;
     unsigned int groupTelSent;
-    uint32_t flushFailTime = 0; //!< millis() of the last failed flush from @ref loop
 };
 
 #define  MAX_GROUP_TEL_PER_SECOND  28

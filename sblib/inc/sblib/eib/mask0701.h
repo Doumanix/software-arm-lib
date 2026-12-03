@@ -55,9 +55,6 @@ public:
     /**
      * A Memory_Write to @ref LOAD_CONTROL_ADDR is a load event of DMP_LoadStateMachineWrite_RCo_Mem (KNX 03_05_02
      * 3.31.2, deprecated), other addresses go to BCU2::processApciMemoryWritePDU.
-     * @details After the flush gave up (@ref BcuDefault::flushGivenUp) the load event fails like a Memory_Write to
-     *          the user EEPROM and changes nothing. The management client reads the stored load state at
-     *          @ref LOAD_STATE_ADDR afterwards and sees the wrong state.
      */
     bool processApciMemoryWritePDU(int addressStart, uint8_t* payLoad, int lengthPayLoad) override;
 

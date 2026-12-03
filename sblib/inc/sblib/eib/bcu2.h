@@ -96,16 +96,13 @@ public:
      */
     bool storeLoadState(uint8_t objectIdx, uint8_t state);
 
-    // for the property services (PropertiesBCU2): after giving up they change no persistent memory
-    using BcuDefault::flushGivenUp;
-
     /**
      * A further range of configuration memory beside the user EEPROM, e.g. instead of a @ref MemMapper range when the
      * user EEPROM is in an external EEPROM. Memory telegrams and @ref readUserMemory / @ref writeUserMemory reach it,
      * @ref flushUserMemory and @ref storeLoadState make it persistent before the user EEPROM. Calls the begin() of
      * its backend, so it can be set before or after @ref begin.
      * A change of the extension alone is flushed by @ref loop after the same delay as the user EEPROM
-     * (@ref UserMemoryExtension::writeDelayElapsed); after a failed flush it waits like the user EEPROM
+     * (@ref UserMemoryExtension::writeDelayElapsed); after a failed flush it waits for a change like the user EEPROM
      * (@ref flushUserMemoryFromLoop).
      * @note An extension that can't be read in an interrupt (e.g. @ref UserEepromSpi) also puts the group addresses
      *       into RAM (@ref AddrTablesBCU2::enableGroupAddressCache): the bus interrupt reads the address table, a
@@ -258,8 +255,7 @@ protected:
 
     /**
      * Reads or writes a memory telegram if there is an extension (@ref setUserMemoryExtension): in pieces, the part in
-     * the extension directly, the parts in front of and behind it through @ref BcuDefault. After the flush gave up
-     * (@ref flushGivenUp), a write to the extension fails like one to the user EEPROM.
+     * the extension directly, the parts in front of and behind it through @ref BcuDefault.
      *
      * @return true if all pieces were done, false at the first one that failed (the pieces before are done)
      */

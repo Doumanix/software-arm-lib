@@ -50,10 +50,6 @@ bool MASK0701::processApciMemoryWritePDU(const int addressStart, uint8_t* payLoa
     // See KNX Spec. 3/5/2 3.28.2 p.109 (deprecated)
     if (addressStart == LOAD_CONTROL_ADDR)
     {
-        if (flushGivenUp())
-        {
-            return false; // like a Memory_Write to the user EEPROM, a later read shows the stored load state
-        }
         const unsigned int objectIdx = payLoad[0] >> 4;
         DB_PROPERTIES(serial.println(" LOAD_CONTROL_ADDR: objectIdx:", objectIdx, HEX));
         if (objectIdx < INTERFACE_OBJECT_COUNT)
