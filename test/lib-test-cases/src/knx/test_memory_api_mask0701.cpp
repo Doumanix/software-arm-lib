@@ -111,7 +111,7 @@ namespace
     }
 }
 
-TEST_CASE("Memory access methods on the user EEPROM", "[memory_api]")
+TEST_CASE("Memory access methods on the user EEPROM", "[memory_api][no_eeprom_pointer]")
 {
     F f;
     UserEeprom& eeprom = *f.bcu->userEeprom;
@@ -170,7 +170,7 @@ TEST_CASE("Memory access methods on the user EEPROM", "[memory_api]")
     }
 }
 
-TEST_CASE("Memory access methods on the user RAM", "[memory_api]")
+TEST_CASE("Memory access methods on the user RAM", "[memory_api][no_eeprom_pointer]")
 {
     F f;
     UserRam& ram = *f.bcu->userRam;
@@ -195,7 +195,7 @@ TEST_CASE("Memory access methods on the user RAM", "[memory_api]")
     }
 }
 
-TEST_CASE("Memory access methods agree with the existing access paths", "[memory_api]")
+TEST_CASE("Memory access methods agree with the existing access paths", "[memory_api][no_eeprom_pointer]")
 {
     F f;
     f.downloadTables();

@@ -17,10 +17,10 @@ repository root); components of the Pico SDK are covered in
 The RP2350 build contains the complete KNX stack (BCU1, BCU2, MASK0701, MASK0705, SYSTEMB), the
 bus timer emulation, the persistent storage, the digital pin functions, the I2C master
 (`i2c_master.h`, see [hardware-abstraction.md](hardware-abstraction.md)) and the I2C sensor
-drivers (`src/i2c/*`). Not ported yet are the ADC, SPI and serial drivers, the driver of the SPI
-memory chips of the 25xx family (`spi_eeprom.cpp`) with the user EEPROM backend `UserEepromSpi`,
-and the user EEPROM backend `UserEepromFlash`; they are listed in `SBLIB_RP2350_EXCLUDED_SRC` in
-`sblib/sblib.cmake`.
+drivers (`src/i2c/*`). Not ported yet are the ADC, SPI and serial drivers and the driver of the SPI
+memory chips of the 25xx family (`spi_eeprom.cpp`) with the user EEPROM backend `UserEepromSpi`;
+they are listed in `SBLIB_RP2350_EXCLUDED_SRC` in `sblib/sblib.cmake`. The user EEPROM backend
+`UserEepromFlash` is left out on purpose, see [User EEPROM on the RP2350](#user-eeprom-on-the-rp2350).
 
 ## Selecting the platform
 
@@ -90,6 +90,26 @@ erases or programs only inside this area. The flash geometry is
 4 KiB sectors and 256 byte pages. Because the managed region lies at the end of a flash with more
 than 256 pages, a `MemMapper` allocation table entry is wider than one byte there (see
 `mem_mapper.h`).
+
+## User EEPROM on the RP2350
+
+The application chooses where the user EEPROM is kept when it creates the BCU, at runtime; there is
+no build option. Without a backend the user EEPROM is a RAM mirror, saved in the last flash sector
+(default of all BCU types). `MASK0701` takes a `UserEepromBackend` in its constructor:
+
+```
+UserEepromStore userEepromStore(UserEepromMASK0701::SIZE, FLASH_SECTOR_SIZE);
+MASK0701 bcu = MASK0701(&userEepromStore);
+```
+
+| Way | On the RP2350 | Power loss |
+|---|---|---|
+| RAM mirror (default) | yes | The mirror is written to a page of the last sector; when it starts again at the first page, the sector is erased first. With MASK0701 the page is the whole sector, so every save erases it. A power loss while the sector is erased loses the whole user EEPROM. |
+| `UserEepromStore` | yes, recommended | The `EepromPageStore` in the region of `eepromStoreRegion()` (last 5 sectors of the storage, one sector of 4 KiB in RAM). A commit never erases or programs the current directory and the sectors it maps, so after a power loss every logical page reads its old or its new content. Changes not committed yet are lost. On the first start the store takes over the RAM mirror from the last sector (second argument), so the ETS programming is kept. |
+| `UserEepromSpi` | no | The SPI EEPROM driver uses the SSP port of the LPC11xx, there is no RP2350 SPI driver. |
+| `UserEepromFlash` | no | `iapErasePage()` erases the whole sector and programs the other pages back with interrupts enabled in between, a power loss in between loses them. `userEepromFlash.h` stops the compilation on the RP2350 with an `#error`. |
+
+`examples/rp2350-bcu-types` builds `rp2350-bcu-mask0701-store`, a MASK0701 with `UserEepromStore`.
 
 ## Tests and CI
 

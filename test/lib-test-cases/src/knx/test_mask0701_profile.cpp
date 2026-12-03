@@ -217,7 +217,7 @@ void profile(const uint16_t objects)
 }
 }
 
-TEST_CASE("Access profile of a MultiSensorAktor like configuration", "[poc][profile]")
+TEST_CASE("Access profile of a MultiSensorAktor like configuration", "[mask0701][profile]")
 {
     setMillis(0);
     printHeader();

@@ -2,7 +2,9 @@
  * rp2350-bcu-types - link check of the BCU types BCU2, MASK0701, MASK0705 and SYSTEMB on the RP2350.
  *
  * One firmware per BCU type, selected by the macro BCU_TYPE_BCU2, BCU_TYPE_MASK0701,
- * BCU_TYPE_MASK0705 or BCU_TYPE_SYSTEMB (see CMakeLists.txt). Uses the main() of the sblib:
+ * BCU_TYPE_MASK0705 or BCU_TYPE_SYSTEMB (see CMakeLists.txt). BCU_TYPE_MASK0701_STORE is a MASK0701
+ * with the user EEPROM in the power fail safe store (UserEepromStore) instead of the RAM mirror.
+ * Uses the main() of the sblib:
  * setup() creates the BCU and calls begin(), then bcu.loop() and loop() or loop_noapp().
  * No communication objects are used.
  *
@@ -25,6 +27,9 @@
 #   include "sblib/eibMASK0705.h"
 #elif defined(BCU_TYPE_SYSTEMB)
 #   include "sblib/eibSYSTEMB.h"
+#elif defined(BCU_TYPE_MASK0701_STORE)
+#   include "sblib/eibMASK0701.h"
+#   include "sblib/eib/userEepromStore.h"
 #else
 #   error "No BCU type macro defined"
 #endif
@@ -51,6 +56,10 @@ MASK0701 bcu = MASK0701();
 MASK0705 bcu = MASK0705();
 #elif defined(BCU_TYPE_SYSTEMB)
 SYSTEMB bcu = SYSTEMB();
+#elif defined(BCU_TYPE_MASK0701_STORE)
+// Takes the RAM mirror of the last sector (UserEeprom::flashSize() of MASK0701) over on the first start
+static UserEepromStore userEepromStore(UserEepromMASK0701::SIZE, FLASH_SECTOR_SIZE);
+MASK0701 bcu = MASK0701(&userEepromStore);
 #endif
 
 static Timeout blinkTimeout;

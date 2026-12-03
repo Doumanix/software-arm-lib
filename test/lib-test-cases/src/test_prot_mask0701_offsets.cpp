@@ -356,7 +356,7 @@ namespace
 } // namespace
 
 TEST_CASE("The fields of the system interface objects of a BIM M112 do not overlap the tables",
-          "[protocol][mask0701-offsets]")
+          "[protocol][mask0701-offsets][no_eeprom_pointer]")
 {
     fieldsBase = 0x3F70; // 0x370 - 0x300 + 0x3F00
     executeTest(BCU_0701, &tableTestCase);

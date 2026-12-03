@@ -54,7 +54,7 @@ bool download(SpiEeprom& eeprom, const Data& tables, const uint32_t tablesAddres
 }
 }
 
-TEST_CASE("SpiEepromEmulator", "[poc][spi]")
+TEST_CASE("SpiEepromEmulator", "[spi][no_eeprom_pointer]")
 {
     setMillis(0);
     SpiEepromEmulator chip = SpiEepromEmulator::m95512r();
@@ -123,7 +123,7 @@ TEST_CASE("SpiEepromEmulator", "[poc][spi]")
     }
 }
 
-TEST_CASE("SpiEeprom begin", "[poc][spi]")
+TEST_CASE("SpiEeprom begin", "[spi][no_eeprom_pointer]")
 {
     setMillis(0);
     SpiEepromEmulator chip = SpiEepromEmulator::m95512r();
@@ -163,7 +163,7 @@ TEST_CASE("SpiEeprom begin", "[poc][spi]")
     }
 }
 
-TEST_CASE("SpiEeprom read and write", "[poc][spi]")
+TEST_CASE("SpiEeprom read and write", "[spi][no_eeprom_pointer]")
 {
     setMillis(0);
 
@@ -295,7 +295,7 @@ TEST_CASE("SpiEeprom read and write", "[poc][spi]")
     }
 }
 
-TEST_CASE("SpiEeprom power loss at every byte of a download", "[poc][spi]")
+TEST_CASE("SpiEeprom power loss at every byte of a download", "[spi][no_eeprom_pointer]")
 {
     // A short write cycle, every status poll is a further point of failure which adds nothing new
     constexpr uint32_t WRITE_TIME_US = 50;

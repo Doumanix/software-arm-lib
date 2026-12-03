@@ -20,7 +20,7 @@ using F = Mask0705Fixture;
 using Data = std::vector<uint8_t>;
 using namespace mask07xx;
 
-TEST_CASE("MASK0705 master reset", "[poc][masterreset][mask0705]")
+TEST_CASE("MASK0705 master reset", "[masterreset][mask0705][no_eeprom_pointer]")
 {
     F f;
     f.downloadTables();

@@ -45,7 +45,7 @@ const std::vector<PropertyCase> propertyCases = {
 };
 }
 
-TEST_CASE("MASK0705 properties and memory access the same bytes", "[poc][properties][mask0705]")
+TEST_CASE("MASK0705 properties and memory access the same bytes", "[properties][mask0705][no_eeprom_pointer]")
 {
     SECTION("memory write -> property read")
     {
@@ -95,7 +95,7 @@ TEST_CASE("MASK0705 properties and memory access the same bytes", "[poc][propert
     }
 }
 
-TEST_CASE("MASK0705 table references after a download", "[poc][properties][mask0705]")
+TEST_CASE("MASK0705 table references after a download", "[properties][mask0705][no_eeprom_pointer]")
 {
     F f;
     f.downloadTables();
@@ -128,7 +128,7 @@ TEST_CASE("MASK0705 table references after a download", "[poc][properties][mask0
     }
 }
 
-TEST_CASE("MASK0705 load state control by property", "[poc][properties][mask0705]")
+TEST_CASE("MASK0705 load state control by property", "[properties][mask0705][no_eeprom_pointer]")
 {
     F f;
 
@@ -150,7 +150,7 @@ TEST_CASE("MASK0705 load state control by property", "[poc][properties][mask0705
     }
 }
 
-TEST_CASE("MASK0705 run state, device control and PEI type by property", "[poc][properties][mask0705]")
+TEST_CASE("MASK0705 run state, device control and PEI type by property", "[properties][mask0705][no_eeprom_pointer]")
 {
     F f;
 
@@ -190,7 +190,7 @@ TEST_CASE("MASK0705 run state, device control and PEI type by property", "[poc][
     }
 }
 
-TEST_CASE("MASK0705 property errors", "[poc][properties][mask0705]")
+TEST_CASE("MASK0705 property errors", "[properties][mask0705][no_eeprom_pointer]")
 {
     F f;
     f.bcu->userEeprom->modified(false);
@@ -215,7 +215,7 @@ TEST_CASE("MASK0705 property errors", "[poc][properties][mask0705]")
     }
 }
 
-TEST_CASE("MASK0705 device descriptor", "[poc][properties][mask0705]")
+TEST_CASE("MASK0705 device descriptor", "[properties][mask0705][no_eeprom_pointer]")
 {
     F f;
     uint8_t telegram[32] = {};

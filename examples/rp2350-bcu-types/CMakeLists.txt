@@ -2,7 +2,9 @@ cmake_minimum_required(VERSION 3.28)
 
 # Link check of the BCU types BCU2, MASK0701, MASK0705 and SYSTEMB on the RP2350:
 # one minimal firmware per type (instance, begin(), sblib main loop), see src/app_main.cpp.
-# Targets: rp2350-bcu-bcu2, rp2350-bcu-mask0701, rp2350-bcu-mask0705, rp2350-bcu-systemb.
+# MASK0701_STORE is a MASK0701 with the user EEPROM in the power fail safe store (UserEepromStore).
+# Targets: rp2350-bcu-bcu2, rp2350-bcu-mask0701, rp2350-bcu-mask0705, rp2350-bcu-systemb,
+# rp2350-bcu-mask0701-store.
 
 set(SBLIB_MCU "RP2350" CACHE STRING "Target microcontroller")
 include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/rp2350/pico_sdk_setup.cmake)
@@ -24,8 +26,9 @@ if(NOT CMAKE_SIZE)
     find_program(CMAKE_SIZE NAMES arm-none-eabi-size HINTS "${_toolchain_bin}" NO_DEFAULT_PATH REQUIRED)
 endif()
 
-foreach(_type BCU2 MASK0701 MASK0705 SYSTEMB)
+foreach(_type BCU2 MASK0701 MASK0705 SYSTEMB MASK0701_STORE)
     string(TOLOWER ${_type} _name)
+    string(REPLACE "_" "-" _name ${_name})
     set(_target rp2350-bcu-${_name})
     add_executable(${_target} src/app_main.cpp)
     target_link_libraries(${_target} PRIVATE pico_stdlib sblib_rp2350)

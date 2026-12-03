@@ -15,7 +15,7 @@
 using F = Mask0705Fixture;
 using Data = std::vector<uint8_t>;
 
-TEST_CASE("MASK0705 tables after a download", "[poc][tables][mask0705]")
+TEST_CASE("MASK0705 tables after a download", "[tables][mask0705]")
 {
     F f;
     f.downloadTables();
@@ -106,7 +106,7 @@ TEST_CASE("MASK0705 tables after a download", "[poc][tables][mask0705]")
     }
 }
 
-TEST_CASE("MASK0705 tables are written to the user EEPROM only", "[poc][tables][mask0705]")
+TEST_CASE("MASK0705 tables are written to the user EEPROM only", "[tables][mask0705]")
 {
     F f;
     f.downloadTables();
@@ -128,7 +128,7 @@ TEST_CASE("MASK0705 tables are written to the user EEPROM only", "[poc][tables][
     }
 }
 
-TEST_CASE("MASK0705 load states below the table area (issue #112)", "[poc][tables][mask0705]")
+TEST_CASE("MASK0705 load states below the table area (issue #112)", "[tables][mask0705]")
 {
     F f;
 
