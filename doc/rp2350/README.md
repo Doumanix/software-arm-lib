@@ -109,6 +109,8 @@ MASK0701 bcu = MASK0701(&userEepromStore);
 | `UserEepromSpi` | no | The SPI EEPROM driver uses the SSP port of the LPC11xx, there is no RP2350 SPI driver. |
 | `UserEepromFlash` | no | `iapErasePage()` erases the whole sector and programs the other pages back with interrupts enabled in between, a power loss in between loses them. `userEepromFlash.h` stops the compilation on the RP2350 with an `#error`. |
 
+`examples/rp2350-bcu-types` builds `rp2350-bcu-mask0701-store`, a MASK0701 with `UserEepromStore`.
+
 ## Tests and CI
 
 - `test/rp2350-host`: unit tests of the RP2350 sources on the development host against a small
