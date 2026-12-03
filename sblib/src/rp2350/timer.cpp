@@ -22,26 +22,21 @@
  *    reset by MAT2 ends it (PIN_EIB_TX LOW one microsecond after the MAT2 event, so the pulse
  *    lasts MAT2 + 1 - MAT0). MAT0 is one-shot: after it fired, the next match(MAT0, value)
  *    re-arms it; the match value stays readable as on the LPC11xx.
- *    The TX edges are switched like by the PWM hardware of the LPC11xx: a second hardware alarm
- *    of the bus timer fires PwmEdgeLeadUs before the next edge, its interrupt waits for the exact
- *    edge time and switches TX. It has a higher priority than the alarm (match processing) and
- *    capture interrupts of the bus timer, so a TX edge is exact also while they run the timer
- *    interrupt handler of the bus (bus.cpp, in flash). The match processing then follows in the
- *    alarm interrupt of the timer.
+ *    The TX edges are switched like by the PWM hardware of the LPC11xx: a PIO state machine with
+ *    its own copy of the system time switches PIN_EIB_TX at the planned edge times, independent of
+ *    the interrupts. The match processing takes the edge over in the alarm interrupt of the timer.
  *    Sentinels as used by the bus: MAT0 >= 0xffff and MAT2 >= 0xfffe are disabled. They apply
  *    to the bus timer only, the other timers match every value as on the LPC11xx.
- *  - Capture CAP0 of timer16_1: falling edge of PIN_EIB_RX via a raw GPIO interrupt handler.
+ *  - Capture CAP0 of timer16_1: a PIO state machine detects the falling edges of PIN_EIB_RX and
+ *    DMA copies the system time (TIMERAWL) of each edge. The capture value is the timer value at
+ *    that time, as latched by the LPC11xx capture hardware, independent of the interrupt latency.
+ *    The DMA interrupt then sets the capture flag and calls the interrupt handler of the timer.
  *    As with the LPC11xx the capture value is latched with FALLING_EDGE also without INTERRUPT;
  *    the capture flag and the interrupt handler need INTERRUPT. Every edge is captured as on the
  *    LPC11xx, there is no spike filter (bus.cpp checks short pulses itself). For diagnostics
  *    timerEmulationStats() counts edges closer than 8 us (system time) to the previous one.
  *  - A flag set while the timer interrupt is disabled calls the handler as soon as
  *    interrupts() enables it again, like a pending NVIC interrupt.
- *  - With the CMake option SBLIB_RP2350_PIO_BUS (default ON): a PIO state machine
- *    detects the falling edges of PIN_EIB_RX and DMA copies the system time (TIMERAWL) of each edge.
- *    The capture value is the timer value at that time, as latched by the LPC11xx capture hardware,
- *    independent of the interrupt latency. The DMA interrupt then sets the capture flag and calls the
- *    interrupt handler of the timer.
  *
  *  Timer logic taken over from the RP2354 bring-up (theport), the scheduling with the SDK
  *  alarm pool replaced by a dedicated hardware alarm.
@@ -63,16 +58,14 @@
 #include "sblib/io_pin_names.h"
 #include "sblib/utils.h"
 
+#include <hardware/clocks.h>
+#include <hardware/dma.h>
 #include <hardware/gpio.h>
 #include <hardware/irq.h>
+#include <hardware/pio.h>
+#include <hardware/pio_instructions.h>
 #include <hardware/sync.h>
 #include <hardware/timer.h>
-#if defined(SBLIB_RP2350_PIO_BUS)
-#   include <hardware/clocks.h>
-#   include <hardware/dma.h>
-#   include <hardware/pio.h>
-#   include <hardware/pio_instructions.h>
-#endif
 
 // Time critical interrupt code runs from RAM (no flash cache misses); host simulation: normal code
 #if defined(__not_in_flash_func)
@@ -105,9 +98,6 @@ namespace
     // Bus PWM: the alarm of a TX edge fires this much earlier, the interrupt waits for the exact edge
     // time and switches TX. Covers interrupt entry and short phases with disabled interrupts.
     constexpr uint32_t PwmEdgeLeadUs = 4;
-    // Hardware priority of the alarm and capture interrupts of the bus timer: one of the 16 levels
-    // below its TX edge interrupt (which has the priority set with setIRQPriority())
-    constexpr uint8_t BelowTxEdgePriority = 0x10;
 
     // Match deadline: register value (compared with the timer value) or absolute time
     enum class DeadlineState : uint8_t
@@ -151,35 +141,16 @@ namespace
         uint32_t lastCaptureUs = 0; // system time of the previous capture edge (diagnostics only)
         bool hasCapture = false;
 #endif
-#if defined(SBLIB_RP2350_PIO_BUS)
         // Last restart of the counter (RESET, value(), restart()): capture of an edge before it
         uint32_t cycleChangeUs = 0; // system time from which startUs is valid
         uint32_t prevStartUs = 0;   // startUs before
         uint32_t pwmArmedUs = 0;    // system time of the last match(MAT0, value)
-#endif
 
         volatile uint32_t flags = 0;
     };
 
     TimerState timers[TimerCount];
 
-    // Bus PWM: the next TX edge, switched by txEdgeIrq() at its exact time. Planned by scheduleNextAlarm()
-    // with disabled interrupts; a switched edge is taken over by the match processing (alarmCallback()).
-    struct TxEdge
-    {
-        int alarmNum = -1;
-        volatile bool armed = false; // edge planned, alarm programmed to alarmUs
-        volatile bool rising = false;
-        volatile uint32_t edgeUs = 0;
-        volatile uint32_t alarmUs = 0;
-        volatile bool switched = false; // edge switched, not taken over yet
-        volatile bool switchedRising = false;
-        volatile uint32_t switchedUs = 0;
-    };
-
-    TxEdge txEdge;
-
-#if defined(SBLIB_RP2350_PIO_BUS)
     // KNX bus by PIO: PIO0, because digital_pin.cpp gives PIN_EIB_TX the function of PIO0
     PIO const BusPio = pio0;
     constexpr uint RxDmaIrq = DMA_IRQ_0;
@@ -247,7 +218,6 @@ namespace
     constexpr uint TxProgramWrap = 12; // tick, the end of the loop
     uint16_t txProgramInstructions[TxProgramLength];
     pio_program_t txProgram = {};
-#endif
 
 #if defined(SBLIB_RP2350_TIMER_STATS)
     volatile TimerEmulationStats stats = {};
@@ -371,7 +341,6 @@ namespace
         }
     }
 
-#if defined(SBLIB_RP2350_PIO_BUS)
     // The counter starts a new cycle at changeUs (RESET, value(), restart()): keep the old start for the
     // capture of an edge before (captureValueAt())
     void TIMER_RAM_FUNC(noteCycleChange)(TimerState& st, const uint32_t changeUs)
@@ -379,7 +348,6 @@ namespace
         st.prevStartUs = st.startUs;
         st.cycleChangeUs = changeUs;
     }
-#endif
 
     void TIMER_RAM_FUNC(callIrqHandler)(const uint8_t timerNum)
     {
@@ -469,34 +437,10 @@ namespace
         return static_cast<uint32_t>(static_cast<int64_t>(timerMask(timerNum)) + 1 - pos + mv);
     }
 
-    void TIMER_RAM_FUNC(driveTx)(const bool pulse)
-    {
-        gpio_put(PIN_EIB_TX, pulse);
-    }
-
-    // Bus PWM: drop the planned or switched TX edge (the match processing switches TX itself)
-    void TIMER_RAM_FUNC(cancelTxEdge)()
-    {
-        if (txEdge.alarmNum < 0)
-        {
-            return;
-        }
-        const uint32_t irqState = save_and_disable_interrupts();
-        txEdge.armed = false;
-        txEdge.switched = false;
-        cancelAlarm(txEdge.alarmNum);
-        restore_interrupts(irqState);
-    }
-
     void TIMER_RAM_FUNC(endPulse)(const uint8_t timerNum)
     {
         TimerState& st = timers[timerNum];
         st.pulseEndPending = false;
-        if (hasBusPins(timerNum))
-        {
-            cancelTxEdge();
-            driveTx(false);
-        }
         st.matchLevel[PwmStartChannel] = false;
     }
 
@@ -515,7 +459,6 @@ namespace
         return now + matchDelay(timerNum, ch, pos, now);
     }
 
-#if defined(SBLIB_RP2350_PIO_BUS)
     /**
      * Bus PWM by PIO: end of a pulse that starts at riseUs, from the end given by MAT2 (event + 1 with RESET).
      * As on the LPC11xx the output falls with the counter reset by MAT2, also if the pulse is then shorter
@@ -534,17 +477,13 @@ namespace
         }
         return end;
     }
-#endif
 
     /**
      * Next edge of the bus PWM output (PIN_EIB_TX): the end of the running pulse, or the start of
      * the next one (MAT0). Same rules as alarmCallback(): the pulse ends one microsecond after the
-     * MAT2 event with RESET, and lasts at least its nominal width from the actual start (with
-     * SBLIB_RP2350_PIO_BUS it ends at the MAT2 event, pioBusPulseEnd()).
-     * @param edgeUs  exact time of the edge (the interrupt waits for it)
-     * @param alarmUs time the alarm is planned from (minus PwmEdgeLeadUs): the nominal pulse end
-     *                (MAT2 event + 1). If the pulse started late because of interrupt latency, the end
-     *                alarm has about the same latency, so it arrives in time for the later edge.
+     * MAT2 event with RESET (pioBusPulseEnd()).
+     * @param edgeUs  time of the edge
+     * @param alarmUs nominal time of the edge: the pulse end without pioBusPulseEnd() (MAT2 event + 1)
      * @return false if no edge is scheduled
      */
     bool TIMER_RAM_FUNC(nextPwmEdge)(const uint8_t timerNum, const uint32_t now, uint32_t& edgeUs, uint32_t& alarmUs,
@@ -575,17 +514,7 @@ namespace
             const uint32_t nominalEndUs =
                     matchEventUs(timerNum, PwmEndChannel, pos, now) + static_cast<uint32_t>(withReset);
             alarmUs = nominalEndUs;
-#if defined(SBLIB_RP2350_PIO_BUS)
             edgeUs = pioBusPulseEnd(st.pulseStartUs, nominalEndUs);
-#else
-            const uint32_t minEndUs = st.pulseStartUs + st.pulseWidthUs;
-            uint32_t edge = minEndUs;
-            if (static_cast<int32_t>(minEndUs - nominalEndUs) <= 0)
-            {
-                edge = nominalEndUs;
-            }
-            edgeUs = edge;
-#endif
             return true;
         }
 
@@ -707,7 +636,6 @@ namespace
         txDiag.rxExitUs = exitUs;
     }
 
-#   if defined(SBLIB_RP2350_PIO_BUS)
     // Count the delay from an RX edge (DMA time stamp) to its interrupt
     void TIMER_RAM_FUNC(countRxEdgeDelay)(const uint32_t delayUs)
     {
@@ -724,54 +652,8 @@ namespace
             stats.rxEdgeDelayMaxUs = delayUs;
         }
     }
-#   endif
 #endif
 
-    /**
-     * Bus PWM: plan the next TX edge with the TX edge alarm, PwmEdgeLeadUs early (txEdgeIrq() waits for the
-     * exact time). Called with disabled interrupts.
-     * @return true if an edge switched by txEdgeIrq() still needs its match processing (alarmCallback() at once);
-     *         then no new edge is planned before it.
-     */
-    bool TIMER_RAM_FUNC(planTxEdge)(const uint8_t timerNum, const uint32_t now)
-    {
-        if (txEdge.switched)
-        {
-            return true;
-        }
-        txEdge.armed = false;
-        cancelAlarm(txEdge.alarmNum);
-
-        uint32_t edgeUs;
-        uint32_t alarmUs;
-        bool rising;
-        if (!nextPwmEdge(timerNum, now, edgeUs, alarmUs, rising))
-        {
-            return false;
-        }
-        int32_t remaining = static_cast<int32_t>(alarmUs - now) - static_cast<int32_t>(PwmEdgeLeadUs);
-        if (remaining <= 0) // nominal time passed (late pulse start): plan from the edge itself
-        {
-            remaining = static_cast<int32_t>(edgeUs - now) - static_cast<int32_t>(PwmEdgeLeadUs);
-        }
-        uint32_t targetUs = now;
-        if (remaining > 0)
-        {
-            targetUs = now + static_cast<uint32_t>(remaining);
-        }
-        txEdge.edgeUs = edgeUs;
-        txEdge.rising = rising;
-        txEdge.alarmUs = targetUs;
-        txEdge.armed = true;
-#if defined(SBLIB_RP2350_TIMER_STATS)
-        txDiag.edgeScheduleUs = now;
-        txDiag.alarmTargetUs = targetUs;
-#endif
-        armAlarm(txEdge.alarmNum, targetUs);
-        return false;
-    }
-
-#if defined(SBLIB_RP2350_PIO_BUS)
     /**
      * TX program. Every path through the loop takes TxCyclesPerUs = 10 cycles, so X counts microseconds:
      *    0 command: pull noblock          ; first edge time (the TX FIFO holds two words)
@@ -1167,9 +1049,8 @@ namespace
         pio_sm_unclaim(BusPio, sm);
         pioTx = PioTx{};
     }
-#endif
 
-    // Program the hardware alarm of the timer to the next due match (and the TX edge alarm of the bus timer).
+    // Program the hardware alarm of the timer to the next due match (and the TX edges of the bus timer).
     void TIMER_RAM_FUNC(scheduleNextAlarm)(const uint8_t timerNum)
     {
         TimerState& st = timers[timerNum];
@@ -1185,12 +1066,6 @@ namespace
         uint32_t bestDelta = 0;
         bool found = false;
 
-        if (hasBusPins(timerNum) && txEdge.alarmNum >= 0 && planTxEdge(timerNum, now))
-        {
-            found = true;
-            bestDelta = 1u;
-        }
-#if defined(SBLIB_RP2350_PIO_BUS)
         if (hasBusPins(timerNum) && pioTx.sm >= 0)
         {
             // The match processing takes over the edge of the state machine one microsecond after it
@@ -1201,7 +1076,6 @@ namespace
                 bestDelta = takeOverUs;
             }
         }
-#endif
 
         if (st.running)
         {
@@ -1243,50 +1117,6 @@ namespace
         restore_interrupts(irqState);
     }
 
-#if !defined(SBLIB_RP2350_PIO_BUS)
-    // TX edge interrupt of the bus timer (above its alarm and capture interrupts): switch the planned TX edge
-    // at its exact time, then let the alarm interrupt of the timer do the match processing.
-    void TIMER_RAM_FUNC(txEdgeIrq)()
-    {
-        acknowledgeAlarm(txEdge.alarmNum);
-        const uint32_t entryUs = nowUs();
-        // Not planned anymore, or planned again for a later time (old interrupt): nothing to do now
-        if (!txEdge.armed || static_cast<int32_t>(txEdge.alarmUs - entryUs) > 0)
-        {
-            return;
-        }
-
-        const uint32_t edgeUs = txEdge.edgeUs;
-        const bool rising = txEdge.rising;
-        if (static_cast<int32_t>(edgeUs - entryUs) < 0)
-        {
-            STAT_INC(lateTxEdges);
-        }
-        while (static_cast<int32_t>(edgeUs - nowUs()) > 0)
-        {
-            // wait for the exact edge time
-        }
-        const uint32_t switchUs = nowUs();
-        driveTx(rising);
-
-        txEdge.armed = false;
-        txEdge.switchedRising = rising;
-        txEdge.switchedUs = switchUs;
-        txEdge.switched = true;
-        const int matchAlarm = timers[TIMER16_1].alarmNum;
-        if (matchAlarm >= 0)
-        {
-            forceAlarm(matchAlarm);
-        }
-#   if defined(SBLIB_RP2350_TIMER_STATS)
-        ++stats.edgeIrqLatencyUs[delayClass(txEdge.alarmUs, entryUs)];
-        countTxEdge(rising, edgeUs, switchUs, entryUs);
-        ++stats.txEdgeIrqs; // without the interrupts for an old or cancelled edge
-        stats.irqBusyUs += nowUs() - entryUs;
-#   endif
-    }
-#endif
-
     // Hardware alarm interrupt: process the due matches of the timer.
     void TIMER_RAM_FUNC(alarmCallback)(const uint alarmNum)
     {
@@ -1304,33 +1134,13 @@ namespace
         bool anyMatch = false;
 #endif
 
-        // Bus PWM: take over the TX edge switched by txEdgeIrq(). The match processing below then finds the
-        // match due and only does the bookkeeping.
+        // Bus PWM: take over the TX edge switched by the state machine. The match processing below then finds
+        // the match due and only does the bookkeeping.
         bool txRiseDone = false;
         uint32_t txRiseUs = 0;
-#if defined(SBLIB_RP2350_PIO_BUS)
         // A pulse that ends in this interrupt: its end time (a MAT0 event before it falls into the pulse)
         const bool pulseBefore = st.matchLevel[PwmStartChannel];
         uint32_t pulseEndedUs = 0;
-#endif
-        if (hasBusPins(timerNum) && txEdge.switched)
-        {
-            txEdge.switched = false;
-            if (txEdge.switchedRising)
-            {
-                txRiseDone = true;
-                txRiseUs = txEdge.switchedUs;
-            }
-            else
-            {
-#if defined(SBLIB_RP2350_PIO_BUS)
-                pulseEndedUs = txEdge.switchedUs;
-#endif
-                endPulse(timerNum);
-            }
-        }
-#if defined(SBLIB_RP2350_PIO_BUS)
-        // Bus PWM: take over the TX edge switched by the state machine
         bool pioRising = false;
         uint32_t pioEdgeUs = 0;
         if (hasBusPins(timerNum) && pioTxTakeOver(pioRising, pioEdgeUs))
@@ -1346,12 +1156,11 @@ namespace
                 endPulse(timerNum);
             }
         }
-#endif
 
         const uint32_t now = nowUs();
 
         // Bus PWM: the pulse ends with the counter reset one microsecond after the MAT2 event
-        // (not expected: the TX edge interrupt ends it)
+        // (not expected for the bus timer: the state machine ends it)
         if (st.pulseEndPending && static_cast<int32_t>(now - st.pulseEndUs) >= 0)
         {
             STAT_INC(txEdgeFallbacks);
@@ -1359,9 +1168,7 @@ namespace
             const uint32_t pendingEndUs = st.pulseEndUs;
             const uint32_t fallUs = nowUs();
 #endif
-#if defined(SBLIB_RP2350_PIO_BUS)
             pulseEndedUs = st.pulseEndUs;
-#endif
             endPulse(timerNum);
 #if defined(SBLIB_RP2350_TIMER_STATS)
             countTxEdge(false, pendingEndUs, fallUs, now);
@@ -1378,8 +1185,7 @@ namespace
             bool firedPulseEnd = false;
             uint32_t pulseEndUs = 0;
 
-#if defined(SBLIB_RP2350_PIO_BUS)
-            bool pwmDue = st.pwmEnabled[PwmStartChannel] && matchActive(timerNum, PwmStartChannel) &&
+            bool pwmDue =st.pwmEnabled[PwmStartChannel] && matchActive(timerNum, PwmStartChannel) &&
                           matchDue(timerNum, PwmStartChannel, pos, now);
             // MAT0 re-armed during a running pulse (bus.cpp syncs to a foreign edge captured just before our
             // pulse start): the output is HIGH already, so as on the LPC11xx the match changes nothing. It is
@@ -1412,10 +1218,6 @@ namespace
                 // late), the match processing follows when it takes over the edge
                 pwmDue = false;
             }
-#else
-            const bool pwmDue = st.pwmEnabled[PwmStartChannel] && matchActive(timerNum, PwmStartChannel) &&
-                                matchDue(timerNum, PwmStartChannel, pos, now);
-#endif
             const bool pulseEndDue = (st.matchModeValue[PwmEndChannel] & MatchActions) &&
                                      matchActive(timerNum, PwmEndChannel) &&
                                      matchDue(timerNum, PwmEndChannel, pos, now);
@@ -1436,13 +1238,9 @@ namespace
             // If pulse start and pulse end are both due in the same interrupt (late interrupt),
             // don't collapse the pulse: the pulse starts now and the MAT2 event moves by the pulse
             // width. The match value of MAT2 stays unchanged.
-#if defined(SBLIB_RP2350_PIO_BUS)
             // The state machine started the pulse at its time (txRiseDone): the pulse end is due at its own time
             const bool movePulseEnd = pwmDue && pulseEndDue && !txRiseDone;
             if (movePulseEnd)
-#else
-            if (pwmDue && pulseEndDue)
-#endif
             {
                 st.deadlineUs[PwmEndChannel] = now + pulseWidth - endOffset;
                 st.deadlineState[PwmEndChannel] = DeadlineState::Pending;
@@ -1454,11 +1252,7 @@ namespace
                 {
                     continue;
                 }
-#if defined(SBLIB_RP2350_PIO_BUS)
                 if (ch == PwmEndChannel && movePulseEnd)
-#else
-                if (ch == PwmEndChannel && pwmDue && pulseEndDue)
-#endif
                 {
                     continue;
                 }
@@ -1516,9 +1310,6 @@ namespace
 
             if (pwmDue)
             {
-#if defined(SBLIB_RP2350_TIMER_STATS)
-                const uint32_t riseEdgeUs = matchEventUs(timerNum, PwmStartChannel, pos, now);
-#endif
                 // MAT0 is a one-shot pulse start, re-armed by the next match(MAT0, value).
                 // The match value is kept as on the LPC11xx: bus.cpp compares the captured echo of
                 // our own pulse with timer.match(pwmChannel) to detect collisions. The bring-up set
@@ -1529,36 +1320,19 @@ namespace
                     st.deadlineState[PwmStartChannel] = DeadlineState::Fired;
                 }
 
-                // Actual start of the pulse: when TX went HIGH (TX edge interrupt, or now)
+                // Actual start of the pulse: when the state machine switched TX HIGH, or now (other timers)
                 if (!txRiseDone)
                 {
                     txRiseUs = nowUs();
-                    if (hasBusPins(timerNum))
-                    {
-                        // Not expected: the TX edge interrupt did not switch the pulse start
-                        STAT_INC(txEdgeFallbacks);
-                        cancelTxEdge();
-                        driveTx(true);
-#if defined(SBLIB_RP2350_TIMER_STATS)
-                        countTxEdge(true, riseEdgeUs, txRiseUs, now);
-#endif
-                    }
                 }
                 st.matchLevel[PwmStartChannel] = true;
                 st.pulseEndPending = false;
                 st.pulseStartUs = txRiseUs;
                 st.pulseWidthUs = pulseWidth;
             }
-            else if (txRiseDone)
-            {
-                // Not expected: the edge was switched, but the pulse start isn't due. Never leave TX
-                // HIGH without a pulse (it would block the bus).
-                driveTx(false);
-            }
 
             if (firedPulseEnd && st.matchLevel[PwmStartChannel])
             {
-#if defined(SBLIB_RP2350_PIO_BUS)
                 if (hasBusPins(timerNum))
                 {
                     // The state machine started the pulse in time: it ends at the MAT2 event as on the LPC11xx
@@ -1569,25 +1343,13 @@ namespace
                     // A late start interrupt must not shorten the pulse: at least the nominal width
                     pulseEndUs = st.pulseStartUs + st.pulseWidthUs;
                 }
-#else
-                // A late start interrupt must not shorten the pulse: at least the nominal width
-                const uint32_t minEndUs = st.pulseStartUs + st.pulseWidthUs;
-                if (static_cast<int32_t>(minEndUs - pulseEndUs) > 0)
-                {
-                    pulseEndUs = minEndUs;
-                }
-#endif
                 const int32_t remaining = static_cast<int32_t>(pulseEndUs - now);
-#if defined(SBLIB_RP2350_PIO_BUS)
                 // The state machine switches a planned pulse end, no busy wait for it
                 const bool pioPlannedEnd = hasBusPins(timerNum) && pioTxEndPlanned();
                 if (remaining <= static_cast<int32_t>(PulseEndBusyWaitUs) && !pioPlannedEnd)
-#else
-                if (remaining <= static_cast<int32_t>(PulseEndBusyWaitUs))
-#endif
                 {
                     // Usually 1 us (the reset tick): wait here, another interrupt would add its latency.
-                    // Not expected for the bus pins, the TX edge interrupt ends the pulse.
+                    // Not expected for the bus pins, the state machine ends the pulse.
                     while (static_cast<int32_t>(pulseEndUs - nowUs()) > 0)
                     {
                         // wait for the pulse end
@@ -1617,9 +1379,7 @@ namespace
             {
                 if (st.running)
                 {
-#if defined(SBLIB_RP2350_PIO_BUS)
                     noteCycleChange(st, resetEventUs + 1);
-#endif
                     st.startUs = resetEventUs + 1;
                     st.holdValue = resetHoldValue;
                     st.holdActive = true;
@@ -1722,51 +1482,6 @@ namespace
     }
 #endif
 
-#if !defined(SBLIB_RP2350_PIO_BUS)
-    // Capture event of a timer (falling edge on the capture pin)
-    void TIMER_RAM_FUNC(captureEvent)(const uint8_t timerNum, const int ch)
-    {
-        TimerState& st = timers[timerNum];
-        if (!(st.captureModeValue[ch] & FALLING_EDGE))
-        {
-            return;
-        }
-
-        const uint32_t edgeUs = nowUs();
-        st.captureValue[ch] = currentValue(timerNum, edgeUs);
-#   if defined(SBLIB_RP2350_TIMER_STATS)
-        countShortGap(st, edgeUs);
-#   endif
-        STAT_INC(captureEvents);
-        if (st.captureModeValue[ch] & INTERRUPT)
-        {
-            st.flags |= Timer::flagMask(static_cast<TimerCapture>(ch));
-            if (st.irqEnabled)
-            {
-                callIrqHandler(timerNum);
-            }
-        }
-    }
-
-    // Raw GPIO interrupt handler for PIN_EIB_RX (capture CAP0 of timer16_1)
-    void TIMER_RAM_FUNC(rxEdgeHandler)()
-    {
-        if (!(gpio_get_irq_event_mask(PIN_EIB_RX) & GPIO_IRQ_EDGE_FALL))
-        {
-            return;
-        }
-
-#   if defined(SBLIB_RP2350_TIMER_STATS)
-        const uint32_t entryUs = nowUs();
-        const bool firstEcho = timers[TIMER16_1].matchLevel[PwmStartChannel] && txDiag.firstPulse;
-#   endif
-        gpio_acknowledge_irq(PIN_EIB_RX, GPIO_IRQ_EDGE_FALL);
-        captureEvent(TIMER16_1, CAP0);
-#   if defined(SBLIB_RP2350_TIMER_STATS)
-        countRxIrq(entryUs, nowUs(), firstEcho);
-#   endif
-    }
-#else
     /**
      * Timer value at the time of a past edge, as the LPC11xx capture register latched it: also if the counter
      * started a new cycle (RESET, value(), restart()) between the edge and now.
@@ -1921,7 +1636,6 @@ namespace
         pio_sm_unclaim(BusPio, sm);
         pioRx = PioRx{};
     }
-#endif
 
     void updateRxEdgeInterrupt(const uint8_t timerNum)
     {
@@ -1932,44 +1646,25 @@ namespace
 
         const TimerState& st = timers[timerNum];
         const bool enable = st.initialized && (st.captureModeValue[CAP0] & FALLING_EDGE);
-#if defined(SBLIB_RP2350_PIO_BUS)
         if (enable)
         {
             // discard edges detected before: a pending DMA interrupt of an old edge finds no new edge time
             pioRx.hasEdge = true;
             pioRx.lastEdgeUs = pioRx.edgeUs;
         }
-#else
-        if (enable)
-        {
-            gpio_acknowledge_irq(PIN_EIB_RX, GPIO_IRQ_EDGE_FALL); // discard edges detected before
-        }
-        gpio_set_irq_enabled(PIN_EIB_RX, GPIO_IRQ_EDGE_FALL, enable);
-#endif
     }
 
     void applyPriority(const uint8_t timerNum)
     {
         const TimerState& st = timers[timerNum];
         // Hardware priority as setInterruptPriority(): highest 0x00, high 0x40, medium 0x80, low 0xc0
-        uint8_t priority = static_cast<uint8_t>(static_cast<uint8_t>(st.priority) << 6);
+        const uint8_t priority = static_cast<uint8_t>(static_cast<uint8_t>(st.priority) << 6);
         if (hasBusPins(timerNum))
         {
-            // The TX edge interrupt interrupts the alarm and capture interrupts of the bus timer, like the
-            // PWM hardware of the LPC11xx switches TX independent of the interrupts
-            if (txEdge.alarmNum >= 0)
-            {
-                irq_set_priority(hardware_alarm_get_irq_num(static_cast<uint>(txEdge.alarmNum)), priority);
-            }
-#if defined(SBLIB_RP2350_PIO_BUS)
-            // No TX edge interrupt: alarm and capture (DMA) interrupt with the priority of the timer. The capture
-            // interrupt must not interrupt the match interrupt and vice versa.
+            // The state machine switches TX independent of the interrupts, like the PWM hardware of the LPC11xx.
+            // Alarm and capture (DMA) interrupt with the priority of the timer: the capture interrupt must not
+            // interrupt the match interrupt and vice versa.
             irq_set_priority(RxDmaIrq, priority);
-#else
-            priority += BelowTxEdgePriority;
-            // The capture interrupt must not interrupt the match interrupt and vice versa
-            irq_set_priority(IO_IRQ_BANK0, priority);
-#endif
         }
         if (st.alarmNum >= 0)
         {
@@ -2009,17 +1704,11 @@ void Timer::begin() const
 
     if (hasBusPins(timerNum))
     {
-        // Output latch LOW (no pulse). The direction is set by pinMode(PIN_EIB_TX, OUTPUT_MATCH).
-        driveTx(false);
-        txEdge = TxEdge{};
-#if defined(SBLIB_RP2350_PIO_BUS)
+        // SIO output latch LOW (no pulse) for the time the pin is not driven by the state machine. The direction
+        // is set by pinMode(PIN_EIB_TX, OUTPUT_MATCH).
+        gpio_put(PIN_EIB_TX, false);
         pioTxBegin();
         pioRxBegin();
-#else
-        txEdge.alarmNum = claimAlarm(txEdgeIrq);
-        gpio_add_raw_irq_handler(PIN_EIB_RX, rxEdgeHandler);
-        irq_set_enabled(IO_IRQ_BANK0, true);
-#endif
     }
 
     applyPriority(timerNum);
@@ -2044,17 +1733,9 @@ void Timer::end() const
 
     if (hasBusPins(timerNum))
     {
-#if defined(SBLIB_RP2350_PIO_BUS)
         pioTxEnd();
         pioRxEnd();
-#else
-        cancelTxEdge();
-        releaseAlarm(txEdge.alarmNum, txEdgeIrq);
-        txEdge.alarmNum = -1;
-        updateRxEdgeInterrupt(timerNum);
-        gpio_remove_raw_irq_handler(PIN_EIB_RX, rxEdgeHandler);
-#endif
-        driveTx(false);
+        gpio_put(PIN_EIB_TX, false);
     }
 }
 
@@ -2106,9 +1787,7 @@ void Timer::stop() const
 void Timer::restart() const
 {
     TimerState& st = timers[timerNum];
-#if defined(SBLIB_RP2350_PIO_BUS)
     noteCycleChange(st, nowUs());
-#endif
     st.stoppedValue = 0;
     st.startUs = nowUs();
     st.holdActive = false;
@@ -2130,9 +1809,7 @@ unsigned int Timer::value() const
 void Timer::value(const unsigned int val) const
 {
     TimerState& st = timers[timerNum];
-#if defined(SBLIB_RP2350_PIO_BUS)
     noteCycleChange(st, nowUs());
-#endif
     st.stoppedValue = val & timerMask(timerNum);
     st.startUs = nowUs() - st.stoppedValue;
     st.holdActive = false;
@@ -2219,9 +1896,7 @@ void Timer::match(const int channel, const unsigned int value) const
     if (channel == PwmStartChannel)
     {
         st.pwmEnabled[channel] = !hasBusPins(timerNum) || value < 0xffffu;
-#if defined(SBLIB_RP2350_PIO_BUS)
         st.pwmArmedUs = nowUs();
-#endif
     }
 
     scheduleNextAlarm(timerNum);

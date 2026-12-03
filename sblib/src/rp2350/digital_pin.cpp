@@ -9,9 +9,8 @@
  *    INPUT_ANALOG           digital input buffer disabled, no pulls (ADC input)
  *    PinModeFunc(PF_RXD...) UART, SPI, I2C function of the pin
  *    INPUT_CAPTURE,         SIO input / output. Capture and match of the LPC11xx timers are
- *    OUTPUT_MATCH           emulated by the Timer class. With SBLIB_RP2350_PIO_BUS
- *                           PIN_EIB_TX gets the function PIO0: a state machine of the timer emulation
- *                           switches it.
+ *    OUTPUT_MATCH           emulated by the Timer class. PIN_EIB_TX gets the function PIO0:
+ *                           a state machine of the timer emulation switches it.
  *    OPEN_DRAIN             not supported (fatalError)
  *
  *  Pins that do not exist on the chip (e.g. GPIO_NC) are ignored.
@@ -27,10 +26,8 @@
  */
 #include "sblib/digital_pin.h"
 #include "sblib/platform.h"
+#include "sblib/io_pin_names.h"
 #include "sblib/utils.h"
-#if defined(SBLIB_RP2350_PIO_BUS)
-#   include "sblib/io_pin_names.h"
-#endif
 
 #include <hardware/timer.h>
 
@@ -138,7 +135,6 @@ void pinMode(const uint32_t pin, const uint32_t mode)
 
     // Function. gpio_set_function() also enables the input buffer and removes the pad isolation.
     // The output latch of the pin is not changed, as with the LPC11xx.
-#if defined(SBLIB_RP2350_PIO_BUS)
     if (type == OUTPUT_MATCH && gpio == digitalPinToGpio(PIN_EIB_TX))
     {
         gpio_set_function(gpio, GPIO_FUNC_PIO0); // the TX state machine of the timer emulation drives the pin
@@ -147,9 +143,6 @@ void pinMode(const uint32_t pin, const uint32_t mode)
     {
         gpio_set_function(gpio, gpioFunction(getPinFunction(mode)));
     }
-#else
-    gpio_set_function(gpio, gpioFunction(getPinFunction(mode)));
-#endif
 
     // As last step, set pin direction after the function is configured
     const bool isOutput = (type == OUTPUT) || (type == OUTPUT_MATCH);

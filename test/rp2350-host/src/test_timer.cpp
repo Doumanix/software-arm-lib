@@ -23,9 +23,7 @@
 #include <cstring>
 #include <functional>
 #include <vector>
-#if defined(SBLIB_RP2350_PIO_BUS)
-#   include "pio_cycle_model.h"
-#endif
+#include "pio_cycle_model.h"
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
@@ -77,11 +75,8 @@ namespace
         // Counters of the emulation (volatile, no assignment of the whole struct) and diagnostics state
         std::memset(const_cast<TimerEmulationStats*>(&stats), 0, sizeof(stats));
         txDiag = TxDiagnostics{};
-        txEdge = TxEdge{};
-#if defined(SBLIB_RP2350_PIO_BUS)
         pioRx = PioRx{};
         pioTx = PioTx{};
-#endif
         return startUs;
     }
 
@@ -555,23 +550,15 @@ TEST_CASE("RP2350 timer: bus PWM pulse lasts MR2 + 1 - MR0 (35 us)", "[rp2350][t
     // the match value stays readable (bus.cpp compares the own echo with match(pwmChannel))
     CHECK(timer16_1.match(TIMER_MATCH_MAT0) == 104);
     REQUIRE(calls.size() >= 1);
-#if defined(SBLIB_RP2350_PIO_BUS)
     // MAT2 event at TC == MR2: the state machine ends the pulse one microsecond later, the interrupt calls the
     // handler at once. The handler reads TC == MR2 (held for the reset tick), as on the LPC11xx.
     CHECK(calls[0].timeUs == t0 + 104 + BitPulseTime - 1);
     CHECK(calls[0].value == 104 + BitPulseTime - 1);
-#else
-    // MAT2 event at TC == MR2; the interrupt first ends the pulse one microsecond later (busy
-    // wait), then calls the handler. The handler reads the timer (0 after the reset tick).
-    CHECK(calls[0].timeUs == t0 + 104 + BitPulseTime);
-    CHECK(calls[0].value == 0);
-#endif
 }
 
 TEST_CASE("RP2350 timer: bus PWM pulse keeps 35 us with alarm interrupt latency", "[rp2350][timer][bus]")
 {
-    // The TX edge alarms fire PwmEdgeLeadUs early: up to this latency the edges are exact,
-    // above it the pulse starts late by the rest, but still lasts 35 us.
+    // The state machine switches both edges at their time, independent of the alarm interrupt latency
     for (const uint32_t latency: {1u, 2u, 4u, 5u, 10u, 20u})
     {
         DYNAMIC_SECTION("latency " << latency << " us")
@@ -584,14 +571,7 @@ TEST_CASE("RP2350 timer: bus PWM pulse keeps 35 us with alarm interrupt latency"
             const auto low = txEdges(false);
             REQUIRE(high.size() == 1);
             REQUIRE(low.size() == 1);
-            uint32_t late = 0;
-#if !defined(SBLIB_RP2350_PIO_BUS) // PIO: the state machine switches both edges at their time
-            if (latency > PwmEdgeLeadUs)
-            {
-                late = latency - PwmEdgeLeadUs;
-            }
-#endif
-            CHECK(high[0] == t0 + 104 + late);
+            CHECK(high[0] == t0 + 104);
             CHECK(low[0] - high[0] == BitPulseTime);
         }
     }
@@ -611,11 +591,7 @@ TEST_CASE("RP2350 timer: bus PWM late interrupt keeps the pulse width", "[rp2350
     const auto low = txEdges(false);
     REQUIRE(high.size() == 1);
     REQUIRE(low.size() == 1);
-#if defined(SBLIB_RP2350_PIO_BUS)
     CHECK(high[0] == t0 + 104); // the state machine switches the planned pulse during the lock
-#else
-    CHECK(high[0] == t0 + 144);
-#endif
     CHECK(low[0] - high[0] == BitPulseTime);
 }
 
@@ -724,13 +700,9 @@ TEST_CASE("RP2350 timer: bus PWM edge counters of an exact pulse", "[rp2350][tim
     CHECK(stats.lateEdgesScheduledLate == 0);
     CHECK(stats.lateEdgesAfterRx == 0);
     CHECK(stats.lateEdgesOther == 0);
-#if defined(SBLIB_RP2350_PIO_BUS)
     CHECK(stats.pioTxConfirmed == 2);
     CHECK(stats.pioTxLateTargets == 0);
     CHECK(stats.pioTxResyncs == 0);
-#else
-    CHECK(stats.edgeIrqLatencyUs[0] == 2);
-#endif
 }
 
 TEST_CASE("RP2350 timer: bus PWM edge counters with alarm interrupt latency", "[rp2350][timer][bus]")
@@ -746,7 +718,6 @@ TEST_CASE("RP2350 timer: bus PWM edge counters with alarm interrupt latency", "[
     const auto low = txEdges(false);
     REQUIRE(high.size() == 1);
     REQUIRE(low.size() == 1);
-#if defined(SBLIB_RP2350_PIO_BUS)
     // The state machine switches both edges at their time, independent of the alarm interrupt
     CHECK(high[0] == t0 + 104);
     CHECK(low[0] - high[0] == BitPulseTime);
@@ -755,16 +726,6 @@ TEST_CASE("RP2350 timer: bus PWM edge counters with alarm interrupt latency", "[
     CHECK(stats.txWidthUs[BitPulseTime - 33] == 1);
     CHECK(stats.lateEdgesOther == 0);
     CHECK(stats.pioTxConfirmed == 2);
-#else
-    CHECK(high[0] == t0 + 106);
-    CHECK(low[0] - high[0] == BitPulseTime);
-    CHECK(stats.txRiseLateUs[2] == 1);
-    CHECK(stats.txFallLateUs[0] == 1);
-    CHECK(stats.txWidthUs[BitPulseTime - 33] == 1);
-    CHECK(stats.lateEdgesOther == 1);
-    CHECK(stats.lateEdgesAfterRx == 0);
-    CHECK(stats.edgeIrqLatencyUs[6] == 2);
-#endif
 }
 
 TEST_CASE("RP2350 timer: bus PWM edge counters - pulse end during a long RX edge interrupt", "[rp2350][timer][bus]")
@@ -792,9 +753,6 @@ TEST_CASE("RP2350 timer: bus PWM edge counters - pulse end during a long RX edge
     CHECK(stats.txEdgeFallbacks == 0);
     CHECK(stats.rxIrqUs[5] == 1); // 32..63 us
     CHECK(stats.rxIrqMaxUs == 40);
-#if !defined(SBLIB_RP2350_PIO_BUS) // PIO: the echo can come before the match processing of the pulse start
-    CHECK(stats.rxIrqFirstEchoMaxUs == 40);
-#endif
 }
 
 TEST_CASE("RP2350 timer: bus PWM - a long RX edge interrupt does not delay the pulse end", "[rp2350][timer][bus]")
@@ -870,31 +828,6 @@ TEST_CASE("RP2350 timer: bus PWM - a long alarm interrupt handler does not delay
     CHECK(stats.txEdgeFallbacks == 0);
 }
 
-#if !defined(SBLIB_RP2350_PIO_BUS)
-TEST_CASE("RP2350 timer: bus PWM - an old TX edge interrupt does not switch a moved edge", "[rp2350][timer][bus]")
-{
-    // The TX edge alarm fires (t0 + 100) while the interrupts are disabled, then the bus moves the pulse
-    // start to 200. The NVIC still runs the edge interrupt once after the lock: it must wait for the new edge.
-    fresh();
-    const auto t0 = startBusPulse(104);
-    sim::advance(98);
-    noInterrupts();
-    sim::advance(3);
-    timer16_1.match(TIMER_MATCH_MAT0, 200);
-    timer16_1.match(TIMER_MATCH_MAT2, 200 + BitPulseTime - 1);
-    interrupts();
-    CHECK(txEdges(true).empty());
-    sim::advance(300);
-
-    const auto high = txEdges(true);
-    const auto low = txEdges(false);
-    REQUIRE(high.size() == 1);
-    REQUIRE(low.size() == 1);
-    CHECK(high[0] == t0 + 200);
-    CHECK(low[0] - high[0] == BitPulseTime);
-    CHECK(stats.txEdgeFallbacks == 0);
-}
-#else
 TEST_CASE("RP2350 timer PIO: a planned pulse start moved at least 3 us before it is replaced",
           "[rp2350][timer][bus][pio]")
 {
@@ -942,7 +875,6 @@ TEST_CASE("RP2350 timer PIO: a pulse start less than 3 us ahead is fixed, the st
     CHECK(stats.pioTxStrayHigh == 1);
     CHECK(stats.pioTxResyncs == 0);
 }
-#endif
 
 // ---------------------------------------------------------------------------------------------
 // Capture (timer16_1 CAP0 = PIN_EIB_RX)
@@ -1102,18 +1034,11 @@ TEST_CASE("RP2350 timer: edges closer than 8 us are counted with their distance"
     sim::fallingEdge(PIN_EIB_RX); // 7 us: counted
     CHECK(timer16_1.capture(CAP0) == 123);
 
-#if defined(SBLIB_RP2350_PIO_BUS)
     CHECK(stats.captureEvents == 6);
     CHECK(stats.shortGapCaptures == 4);
     CHECK(stats.rxEdgeDuplicates == 1);
     CHECK(stats.minShortGapUs == 1);
     CHECK(stats.shortGapUs[0] == 0);
-#else
-    CHECK(stats.captureEvents == 7);
-    CHECK(stats.shortGapCaptures == 5);
-    CHECK(stats.minShortGapUs == 0);
-    CHECK(stats.shortGapUs[0] == 1);
-#endif
     CHECK(stats.shortGapCapturesInTx == 0);
     CHECK(stats.shortGapUs[1] == 1);
     CHECK(stats.shortGapUs[2] == 1);
@@ -1162,13 +1087,8 @@ TEST_CASE("RP2350 timer: capture during a global interrupt lock is handled after
     CHECK(calls.empty());
     interrupts();
     REQUIRE(calls.size() == 1);
-#if defined(SBLIB_RP2350_PIO_BUS)
     // PIO and DMA: the time of the edge, as the LPC11xx capture hardware
     CHECK(timer16_1.capture(CAP0) == 100);
-#else
-    // Software capture: the value is the time of the handler, not of the edge (latency)
-    CHECK(timer16_1.capture(CAP0) == 120);
-#endif
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1233,20 +1153,11 @@ TEST_CASE("RP2350 timer: setIRQPriority() before begin() applies to alarm and GP
     fresh();
     timer16_1.setIRQPriority(InterruptPriority::highest);
     timer16_1.begin();
-#if defined(SBLIB_RP2350_PIO_BUS)
-    // PIO: no TX edge interrupt; alarm and capture interrupt (DMA) with the set priority, the GPIO interrupt
+    // Alarm and capture interrupt (DMA) with the set priority, the GPIO interrupt
     // is not used
     constexpr uint RxIrq = DMA_IRQ_0;
     constexpr uint8_t BusIrqPriority = 0x00;
-    CHECK(txEdge.alarmNum == -1);
     CHECK(sim::irqPriority(IO_IRQ_BANK0) == 0x80);
-#else
-    // Bus timer: the TX edge interrupt has the set priority, alarm and capture interrupt one hardware
-    // level less
-    constexpr uint RxIrq = IO_IRQ_BANK0;
-    constexpr uint8_t BusIrqPriority = 0x10;
-    CHECK(sim::irqPriority(hardware_alarm_get_irq_num(txEdge.alarmNum)) == 0x00);
-#endif
     CHECK(sim::irqPriority(hardware_alarm_get_irq_num(timers[TIMER16_1].alarmNum)) == BusIrqPriority);
     CHECK(sim::irqPriority(RxIrq) == BusIrqPriority);
 
@@ -1256,32 +1167,12 @@ TEST_CASE("RP2350 timer: setIRQPriority() before begin() applies to alarm and GP
     CHECK(sim::irqPriority(RxIrq) == BusIrqPriority); // timer16_0 has no pins
 }
 
-#if !defined(SBLIB_RP2350_PIO_BUS)
-TEST_CASE("RP2350 timer: the bus timer claims a second alarm for the TX edges, end() releases both", "[rp2350][timer]")
-{
-    fresh();
-    timer16_1.begin();
-    REQUIRE(timers[TIMER16_1].alarmNum >= 0);
-    REQUIRE(txEdge.alarmNum >= 0);
-    CHECK(txEdge.alarmNum != timers[TIMER16_1].alarmNum);
-    const int firstAlarm = std::min(timers[TIMER16_1].alarmNum, txEdge.alarmNum);
-    const int secondAlarm = std::max(timers[TIMER16_1].alarmNum, txEdge.alarmNum);
-
-    timer16_1.end();
-    CHECK(timers[TIMER16_1].alarmNum == -1);
-    CHECK(txEdge.alarmNum == -1);
-    // both alarms are free again
-    CHECK(hardware_alarm_claim_unused(true) == firstAlarm);
-    CHECK(hardware_alarm_claim_unused(true) == secondAlarm);
-}
-#else
 TEST_CASE("RP2350 timer PIO: the bus timer claims one alarm and the TX state machine, end() releases them",
           "[rp2350][timer][pio]")
 {
     fresh();
     timer16_1.begin();
     REQUIRE(timers[TIMER16_1].alarmNum >= 0);
-    CHECK(txEdge.alarmNum == -1);
     REQUIRE(pioTx.sm >= 0);
     const uint sm = static_cast<uint>(pioTx.sm);
     CHECK(sim::pioSmClaimed(sm));
@@ -1309,11 +1200,9 @@ TEST_CASE("RP2350 timer PIO: begin() stops with fatalError() if clk_sys has no i
     CHECK_THROWS(timer16_1.begin());
     sim::setSysClockHz(SYS_CLK_HZ);
 }
-#endif
 
-#if defined(SBLIB_RP2350_PIO_BUS)
 // ---------------------------------------------------------------------------------------------
-// KNX bus by PIO (SBLIB_RP2350_PIO_BUS): RX edges by a state machine and DMA
+// KNX bus by PIO: RX edges by a state machine and DMA
 // ---------------------------------------------------------------------------------------------
 
 TEST_CASE("RP2350 timer PIO: begin() claims the RX state machine and two DMA channels, end() releases them",
@@ -1475,9 +1364,7 @@ TEST_CASE("RP2350 timer PIO: MAT0 re-armed during a running pulse does not start
     // As on the LPC11xx the pulse ends with the reset by MAT2, 35 us after the foreign edge
     CHECK(txEdges(false)[0] == t0 + 103 + BitPulseTime);
 }
-#endif
 
-#if defined(SBLIB_RP2350_PIO_BUS)
 // ---------------------------------------------------------------------------------------------
 // The PIO programs themselves, cycle by cycle (pio_cycle_model.h, RP2350 datasheet chapter PIO)
 // ---------------------------------------------------------------------------------------------
@@ -1728,4 +1615,3 @@ TEST_CASE("RP2350 PIO RX program: one word per falling edge of the input pin", "
     CHECK(fallCycles.size() == 3);
     CHECK(pushes == 3);
 }
-#endif

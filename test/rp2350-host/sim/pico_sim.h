@@ -7,7 +7,7 @@
  *  GPIO output levels, GPIO edge events with raw IRQ handlers, the global interrupt enable
  *  (save_and_disable_interrupts...).
  *
- *  For SBLIB_RP2350_PIO_BUS: PIO0 with behaviour models of the state machines of the
+ *  PIO0 with behaviour models of the state machines of the
  *  timer emulation (recognised by their program), and the DMA channels as far as the emulation uses
  *  them (32 bit single transfers, DREQ of a PIO RX FIFO or unpaced, chaining, IRQ 0). The RX state
  *  machine pushes one word per falling edge of its input pin. The TX state machine counts X down once per
@@ -420,7 +420,7 @@ namespace sim
     // Times when the bus went low / high (all senders)
     const std::vector<PinEvent>& busLog();
 
-    // PIO0 and DMA (SBLIB_RP2350_PIO_BUS)
+    // PIO0 and DMA
     bool pioSmClaimed(uint sm);
     bool pioSmEnabled(uint sm);
     uint32_t pioProgramWordsUsed();

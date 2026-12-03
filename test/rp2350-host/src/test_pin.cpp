@@ -88,11 +88,7 @@ TEST_CASE_METHOD(PinFixture, "Pin peripheral function mappings", "[pin]")
 TEST_CASE_METHOD(PinFixture, "Pin bus match function follows selected backend", "[pin]")
 {
     pinMode(PIN_EIB_TX, OUTPUT_MATCH);
-#if defined(SBLIB_RP2350_PIO_BUS)
     REQUIRE(sim::pinConfig(digitalPinToGpio(PIN_EIB_TX)).function == GPIO_FUNC_PIO0);
-#else
-    REQUIRE(sim::pinConfig(digitalPinToGpio(PIN_EIB_TX)).function == GPIO_FUNC_SIO);
-#endif
     REQUIRE(sim::pinConfig(digitalPinToGpio(PIN_EIB_TX)).output);
 }
 TEST_CASE_METHOD(PinFixture, "Pin invalid pins have no SDK effects", "[pin]")

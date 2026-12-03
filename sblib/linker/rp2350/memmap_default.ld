@@ -8,9 +8,9 @@
  * Only change: the object files listed in the EXCLUDE_FILE lists of .text and .rodata are
  * not placed in flash. The .data section collects their code and constants, so crt0 copies
  * them to RAM. These are the objects with functions reachable from the bus, timer and PIO
- * interrupts (alarmIrq, pioRxIrq, rxEdgeHandler, txEdgeIrq): no XIP access, no flash cache
- * miss in the interrupt path. The functions of these objects that do not run in an interrupt
- * are copied to RAM as well (a few KB).
+ * interrupts (alarmIrq, pioRxIrq): no XIP access, no flash cache miss in the interrupt path.
+ * The functions of these objects that do not run in an interrupt are copied to RAM as well
+ * (a few KB).
  *
  * - libsblib_rp2350.a: bus state machine, Timer emulation, millis(), the bus callbacks of the
  *   BCU (CallbackBcu, BcuBase, BcuDefault, TLayer4), user RAM/EEPROM and memory access,

@@ -30,6 +30,7 @@ target_include_directories(rp2350_host_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/sim  # hardware/*.h of the Pico SDK (simulation)
     ${SBLIB_PATH}/inc
     ${SBLIB_PATH}/src                # rp2350/timer.cpp is included by the test
+    ${PICO_SDK_PIO_INCLUDE}
     ${CATCH_PATH}/inc
 )
 target_compile_definitions(rp2350_host_tests PRIVATE
@@ -61,6 +62,7 @@ target_include_directories(rp2350_bus_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/sim
     ${SBLIB_PATH}/inc
     ${SBLIB_PATH}/src
+    ${PICO_SDK_PIO_INCLUDE}
     ${CATCH_PATH}/inc
 )
 target_compile_definitions(rp2350_bus_tests PRIVATE
@@ -71,18 +73,6 @@ target_compile_definitions(rp2350_bus_tests PRIVATE
 target_compile_options(rp2350_bus_tests PRIVATE -Wall -Wextra -Wno-unused-parameter)
 
 add_test(NAME rp2350_bus_tests COMMAND rp2350_bus_tests)
-
-# The same tests with the KNX bus by PIO (CMake option SBLIB_RP2350_PIO_BUS of the sblib)
-foreach(name rp2350_host_tests rp2350_bus_tests)
-    get_target_property(_sources ${name} SOURCES)
-    get_target_property(_includes ${name} INCLUDE_DIRECTORIES)
-    get_target_property(_definitions ${name} COMPILE_DEFINITIONS)
-    add_executable(${name}_pio ${_sources})
-    target_include_directories(${name}_pio PRIVATE ${_includes} ${PICO_SDK_PIO_INCLUDE})
-    target_compile_definitions(${name}_pio PRIVATE ${_definitions} SBLIB_RP2350_PIO_BUS)
-    target_compile_options(${name}_pio PRIVATE -Wall -Wextra -Wno-unused-parameter)
-    add_test(NAME ${name}_pio COMMAND ${name}_pio)
-endforeach()
 
 # The bus tests with L_Data_Extended frames (CMake option SBLIB_MAX_APDU_LENGTH of the sblib):
 # 254 with all bus tests, 56 for a frame above the buffer size
@@ -103,7 +93,8 @@ endforeach()
 # Flash and pin modules compile unchanged against the SDK simulation.
 foreach(module iap pin)
     add_executable(rp2350_${module}_tests src/main.cpp src/test_${module}.cpp sim/pico_sim.cpp)
-    target_include_directories(rp2350_${module}_tests PRIVATE sim ${SBLIB_PATH}/inc ${SBLIB_PATH}/src ${CATCH_PATH}/inc)
+    target_include_directories(rp2350_${module}_tests PRIVATE sim ${SBLIB_PATH}/inc ${SBLIB_PATH}/src ${CATCH_PATH}/inc
+        ${PICO_SDK_PIO_INCLUDE})
     target_compile_definitions(rp2350_${module}_tests PRIVATE SBLIB_PLATFORM_DETECT_H_ SBLIB_PLATFORM_RP2350=1
         SBLIB_BOARD_RP2350_PICO2_TESTBOARD)
     target_compile_options(rp2350_${module}_tests PRIVATE -Wall -Wextra -Wno-unused-parameter)
@@ -133,12 +124,3 @@ target_compile_definitions(rp2350_store_tests PRIVATE SBLIB_PLATFORM_DETECT_H_ S
     SBLIB_BOARD_RP2350_PICO2_TESTBOARD IAP_EMULATION)
 target_compile_options(rp2350_store_tests PRIVATE -Wall -Wextra -Wno-unused-parameter)
 add_test(NAME rp2350_store_tests COMMAND rp2350_store_tests)
-
-# The pin tests with the KNX bus by PIO (OUTPUT_MATCH of the bus TX pin selects the PIO function)
-add_executable(rp2350_pin_tests_pio src/main.cpp src/test_pin.cpp sim/pico_sim.cpp)
-target_include_directories(rp2350_pin_tests_pio PRIVATE sim ${SBLIB_PATH}/inc ${SBLIB_PATH}/src ${CATCH_PATH}/inc
-    ${PICO_SDK_PIO_INCLUDE})
-target_compile_definitions(rp2350_pin_tests_pio PRIVATE SBLIB_PLATFORM_DETECT_H_ SBLIB_PLATFORM_RP2350=1
-    SBLIB_BOARD_RP2350_PICO2_TESTBOARD SBLIB_RP2350_PIO_BUS)
-target_compile_options(rp2350_pin_tests_pio PRIVATE -Wall -Wextra -Wno-unused-parameter)
-add_test(NAME rp2350_pin_tests_pio COMMAND rp2350_pin_tests_pio)
