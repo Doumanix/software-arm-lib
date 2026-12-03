@@ -141,6 +141,11 @@ if(SBLIB_ARCHITECTURE STREQUAL "x86")
     )
     target_link_libraries(${TARGET_X86} sblib-test_x86)
 
+    # fatalError() throws instead of looping forever, a test case can expect it (as for x64)
+    target_sources(${TARGET_X86} PRIVATE src/fatal_error_throws.cpp)
+    target_compile_definitions(${TARGET_X86} PRIVATE SBLIB_TEST_FATAL_ERROR_THROWS)
+    target_link_options(${TARGET_X86} PRIVATE -Wl,--wrap=_Z10fatalErrorv)
+
     # Register test to run with JUnit XML output
     add_test(NAME ${TARGET_X86}_junit
         COMMAND ${TARGET_X86} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_X86}>/${TARGET_X86}_result.xml
