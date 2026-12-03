@@ -18,11 +18,11 @@
 #include <sblib/eib/systemb.h>
 #include <sblib/eib/userEepromSYSTEMB.h>
 #include <sblib/eib/userEepromBackend.h>
-#include <sblib/eib/userMemoryExtension.h>
 #include <sblib/timer.h>
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace
@@ -140,227 +140,6 @@ TEST_CASE("A failed flash write of the RAM mirror keeps the user EEPROM modified
     CHECK(page[0x10] == 0x5a);
 }
 
-TEST_CASE("BcuDefault::loop() repeats a failed flush of the user EEPROM", "[userEeprom][backend]")
-{
-    IAP_Init_Flash(0xff);
-    BCU1 bcu;
-    bcu.begin(0x004c, 0x03f2, 0x10);
-    REQUIRE(bcu.userEeprom->backend() == nullptr); // the BCU1 keeps the RAM mirror
-
-    setMillis(1000);
-    REQUIRE(bcu.userEeprom->setUInt8(0x1f0, 0x5a));
-    setMillis(1051); // writeDelayElapsed()
-    const int programs = iap_calls[I_RAM2FLASH];
-
-    iap_fail_countdown = 2; // erasing works, programming fails
-    bcu.loop();
-    CHECK(iap_fail_countdown == 0);
-    CHECK(bcu.userEeprom->isModified());
-
-    setMillis(1051 + BcuDefault::FLUSH_RETRY_MS - 1);
-    bcu.loop(); // waits
-    CHECK(iap_calls[I_RAM2FLASH] == programs + 1);
-
-    setMillis(1051 + BcuDefault::FLUSH_RETRY_MS);
-    bcu.loop();
-    CHECK(iap_calls[I_RAM2FLASH] == programs + 2);
-    CHECK_FALSE(bcu.userEeprom->isModified());
-
-    bcu.loop();
-    CHECK(iap_calls[I_RAM2FLASH] == programs + 2);
-}
-
-namespace
-{
-    /** Times of the flushes of @p backend, while loop() runs every 10 ms until @p end. */
-    std::vector<uint32_t> flushTimes(BcuDefault& bcu, const ProbeBackend& backend, const uint32_t end)
-    {
-        std::vector<uint32_t> times;
-        while (millis() < end)
-        {
-            const int flushes = backend.flushes;
-            bcu.loop();
-            if (backend.flushes != flushes)
-            {
-                times.push_back(millis());
-            }
-            setMillis(millis() + 10);
-        }
-        return times;
-    }
-
-    /** Differences between the times */
-    std::vector<uint32_t> waits(const std::vector<uint32_t>& times)
-    {
-        std::vector<uint32_t> result;
-        for (size_t i = 1; i < times.size(); i++)
-        {
-            result.push_back(times[i] - times[i - 1]);
-        }
-        return result;
-    }
-
-    constexpr uint32_t EXTENSION_START = 0x6000;
-}
-
-TEST_CASE("BcuDefault::loop() waits longer after every failed flush, up to 64 s", "[userEeprom][backend]")
-{
-    IAP_Init_Flash(0xff);
-    auto* backend = new ProbeBackend(UserEepromMASK0701::SIZE);
-    MASK0701 bcu(backend);
-    bcu.begin(0x004c, 0x03f2, 0x10);
-    REQUIRE(bcu.flushUserMemory(UsrCallbackType::flash)); // begin() changed the user EEPROM
-    setMillis(10000);
-
-    backend->failFlush = true;
-    REQUIRE(bcu.userEeprom->setUInt8(0x4000, 0x5a));
-    std::vector<uint32_t> times = flushTimes(bcu, *backend, 80000);
-    REQUIRE(times.size() == 7);
-    CHECK(times[0] == 10060); // the write delay of 50 ms elapsed
-    CHECK(waits(times) == std::vector<uint32_t> {1000, 2000, 4000, 8000, 16000, 32000});
-    CHECK(bcu.userEeprom->isModified());
-
-    SECTION("a success resets the wait")
-    {
-        backend->failFlush = false;
-        times = flushTimes(bcu, *backend, 200000);
-        CHECK(times == std::vector<uint32_t> {73060 + 64000});
-        CHECK_FALSE(bcu.userEeprom->isModified());
-
-        backend->failFlush = true;
-        REQUIRE(bcu.userEeprom->setUInt8(0x4000, 0xa5));
-        times = flushTimes(bcu, *backend, 204000);
-        CHECK(times == std::vector<uint32_t> {200060, 201060, 203060});
-    }
-
-    SECTION("after 8 failures in a row no attempt until a change, the change stays in RAM")
-    {
-        times = flushTimes(bcu, *backend, 680000); // 10 minutes
-        CHECK(times == std::vector<uint32_t> {137060});
-        CHECK(bcu.flushGivenUp());
-        CHECK(bcu.userEeprom->flushHeld());
-        CHECK(bcu.userEeprom->isModified());
-        CHECK(bcu.userEeprom->getUInt8(0x4000) == 0x5a);
-
-        REQUIRE(bcu.userEeprom->setUInt8(0x4000, 0x5a)); // unchanged
-        times = flushTimes(bcu, *backend, 690000);
-        CHECK(times.empty());
-
-        REQUIRE(bcu.userEeprom->setUInt8(0x4001, 0x11)); // a change starts a new series
-        times = flushTimes(bcu, *backend, 694000);
-        CHECK(times == std::vector<uint32_t> {690060, 691060, 693060});
-        CHECK_FALSE(bcu.flushGivenUp());
-    }
-
-    SECTION("a change marked with modified(true) starts a new series")
-    {
-        times = flushTimes(bcu, *backend, 680000);
-        REQUIRE(bcu.flushGivenUp());
-        bcu.userEeprom->modified(true); // a Memory_Write doesn't get here any more, it is rejected
-        times = flushTimes(bcu, *backend, 682000);
-        CHECK(times == std::vector<uint32_t> {680060, 681060});
-    }
-
-#ifdef SBLIB_TEST_FATAL_ERROR_THROWS
-    SECTION("before a stop it still tries twice, then fatalError()")
-    {
-        times = flushTimes(bcu, *backend, 680000);
-        REQUIRE(bcu.flushGivenUp());
-        const int flushes = backend->flushes;
-        CHECK_THROWS(bcu.flushUserMemoryBeforeStop(UsrCallbackType::reset));
-        CHECK(backend->flushes == flushes + 2);
-    }
-#endif
-}
-
-TEST_CASE("After a restart BcuDefault::loop() tries a failing flush again", "[userEeprom][backend]")
-{
-    IAP_Init_Flash(0xff);
-    auto* backend = new ProbeBackend(UserEepromMASK0701::SIZE);
-    backend->failFlush = true;
-    setMillis(10000);
-    {
-        MASK0701 bcu(backend);
-        bcu.begin(0x004c, 0x03f2, 0x10);
-        REQUIRE(bcu.userEeprom->setUInt8(0x4000, 0x5a));
-        const std::vector<uint32_t> times = flushTimes(bcu, *backend, 680000);
-        CHECK(times.size() == BcuDefault::FLUSH_ATTEMPTS);
-        REQUIRE(bcu.flushGivenUp());
-    }
-
-    MASK0701 restarted(backend); // the state of the attempts is in RAM
-    restarted.begin(0x004c, 0x03f2, 0x10);
-    CHECK_FALSE(restarted.flushGivenUp());
-    REQUIRE(restarted.userEeprom->setUInt8(0x4000, 0x77));
-    const std::vector<uint32_t> times = flushTimes(restarted, *backend, 682000);
-    CHECK(times == std::vector<uint32_t> {680060, 681060});
-}
-
-TEST_CASE("The extension of the user memory shares the wait after a failed flush", "[userEeprom][backend]")
-{
-    IAP_Init_Flash(0xff);
-    auto* backend = new ProbeBackend(UserEepromMASK0701::SIZE);
-    auto* extensionBackend = new ProbeBackend(256);
-    auto* extension = new UserMemoryExtension(EXTENSION_START, 256, extensionBackend);
-    MASK0701 bcu(backend);
-    bcu.begin(0x004c, 0x03f2, 0x10);
-    bcu.setUserMemoryExtension(extension);
-    REQUIRE(bcu.flushUserMemory(UsrCallbackType::flash));
-    setMillis(10000);
-
-    SECTION("a change of the extension alone")
-    {
-        extensionBackend->failFlush = true;
-        REQUIRE(extension->setUInt8(EXTENSION_START, 0x5a));
-        const std::vector<uint32_t> times = flushTimes(bcu, *extensionBackend, 50000);
-        CHECK(waits(times) == std::vector<uint32_t> {1000, 2000, 4000, 8000, 16000});
-        CHECK(backend->flushes == 1); // the user EEPROM waits for the extension, it wasn't flushed
-        CHECK_FALSE(bcu.userEeprom->isModified());
-    }
-
-    SECTION("a failure of the extension delays the flush of a later change of the user EEPROM")
-    {
-        extensionBackend->failFlush = true;
-        REQUIRE(extension->setUInt8(EXTENSION_START, 0x5a));
-        std::vector<uint32_t> times = flushTimes(bcu, *extensionBackend, 10100);
-        REQUIRE(times == std::vector<uint32_t> {10060});
-
-        extensionBackend->failFlush = false;
-        REQUIRE(bcu.userEeprom->setUInt8(0x4000, 0x5a)); // its write delay ends at 10150
-        times = flushTimes(bcu, *backend, 12000);
-        CHECK(times == std::vector<uint32_t> {11060});
-        CHECK_FALSE(bcu.userEeprom->isModified());
-        CHECK_FALSE(extension->isModified());
-    }
-
-    SECTION("after giving up, a change of the extension starts a new series, also with an unwritten user EEPROM")
-    {
-        extensionBackend->failFlush = true;
-        REQUIRE(extension->setUInt8(EXTENSION_START, 0x5a));
-        REQUIRE(bcu.userEeprom->setUInt8(0x4000, 0x5a));
-        std::vector<uint32_t> times = flushTimes(bcu, *extensionBackend, 680000);
-        CHECK(times.size() == BcuDefault::FLUSH_ATTEMPTS);
-        REQUIRE(bcu.flushGivenUp());
-        CHECK(extension->flushHeld());
-        CHECK(bcu.userEeprom->flushHeld()); // it waits for the extension, it wasn't written
-
-        REQUIRE(extension->setUInt8(EXTENSION_START, 0x5a)); // unchanged
-        times = flushTimes(bcu, *extensionBackend, 690000);
-        CHECK(times.empty());
-
-        REQUIRE(extension->setUInt8(EXTENSION_START + 1, 0x11));
-        CHECK_FALSE(extension->flushHeld());
-        times = flushTimes(bcu, *extensionBackend, 694000);
-        CHECK(times == std::vector<uint32_t> {690060, 691060, 693060});
-
-        extensionBackend->failFlush = false;
-        times = flushTimes(bcu, *backend, 698000);
-        CHECK(times == std::vector<uint32_t> {697060}); // the next attempt writes both
-        CHECK_FALSE(extension->isModified());
-        CHECK_FALSE(bcu.userEeprom->isModified());
-    }
-}
-
 TEST_CASE("BCU2::loop() gives the backend of the user EEPROM a step", "[userEeprom][backend]")
 {
     IAP_Init_Flash(0xff);
@@ -472,219 +251,10 @@ TEST_CASE("Before a stop fatalError() follows if writing the user EEPROM fails t
 
 namespace
 {
-    /** Runs loop() every 10 ms until millis() reaches @p end */
-    void loopUntil(BcuDefault& bcu, const uint32_t end)
-    {
-        while (millis() < end)
-        {
-            bcu.loop();
-            setMillis(millis() + 10);
-        }
-    }
-
     /** Memory_Write of one byte to @p address, without the transport layer */
     bool memoryWrite(BcuDefault& bcu, const int address, uint8_t value)
     {
         return bcu.processApciMemoryWritePDU(address, &value, 1);
-    }
-}
-
-TEST_CASE("BCU1: after the flush gave up, a Memory_Write to the user EEPROM fails and changes nothing",
-          "[userEeprom][backend]")
-{
-    IAP_Init_Flash(0xff);
-    setMillis(1000);
-    {
-        BCU1 bcu;
-        bcu.begin(0x004c, 0x03f2, 0x10);
-        REQUIRE(bcu.userEeprom->backend() == nullptr); // the BCU1 keeps the RAM mirror
-        REQUIRE(memoryWrite(bcu, 0x1f0, 0x5a));
-
-        iap_fail_all = true;
-        loopUntil(bcu, 1100);
-        REQUIRE(bcu.flushFailures == 1);
-        CHECK(memoryWrite(bcu, 0x1f1, 0x5b)); // up to 7 failures the write succeeds, a later attempt may work
-        loopUntil(bcu, 600000);
-        REQUIRE(bcu.flushGivenUp());
-        CHECK(bcu.userEeprom->getUInt8(0x1f1) == 0x5b);
-
-        const int calls = iap_calls[I_ERASE] + iap_calls[I_RAM2FLASH];
-        CHECK_FALSE(memoryWrite(bcu, 0x1f2, 0x77));
-        CHECK(bcu.userEeprom->getUInt8(0x1f2) != 0x77);
-        CHECK(bcu.userEeprom->flushHeld());
-        CHECK(bcu.flushFailures == BcuDefault::FLUSH_ATTEMPTS);
-        loopUntil(bcu, 700000);
-        CHECK(iap_calls[I_ERASE] + iap_calls[I_RAM2FLASH] == calls); // no new series
-        iap_fail_all = false;
-        CHECK_FALSE(memoryWrite(bcu, 0x1f2, 0x77)); // also with a working flash, until a restart
-    }
-
-    BCU1 restarted;
-    restarted.begin(0x004c, 0x03f2, 0x10);
-    CHECK_FALSE(restarted.flushGivenUp());
-    CHECK(memoryWrite(restarted, 0x1f2, 0x77));
-    loopUntil(restarted, 701000);
-    CHECK_FALSE(restarted.userEeprom->isModified());
-}
-
-TEST_CASE("MASK0701: after the flush gave up, a Memory_Write to the user EEPROM is answered as failed",
-          "[poc][flushGivenUp]")
-{
-    using F = Mask0701Fixture;
-    const char* const name = GENERATE("mirror", "flash", "spi", "store");
-    mask07xx::BackendChoice backend(name);
-    mask07xx::FlushTimes flushes; // outlives the fixture
-    F f;
-    mask07xx::flush(f);
-    f.bcu->setUsrCallback(&flushes);
-    const uint32_t address = F::USER_EEPROM_FIRST + 0x20;
-    CHECK(mask07xx::memoryWriteResponseCount(f, address, {0xA5}) == 1);
-
-    const uint32_t start = millis();
-    if (F::spiBackend())
-    {
-        F::spiChip().ignoreWriteEnable = true;
-        CHECK(mask07xx::memoryWriteResponseCount(f, address + 1, {0x5A}) == 0); // fails in this write (failed())
-        F::spiChip().ignoreWriteEnable = false;
-    }
-    else
-    {
-        iap_fail_all = true;
-        std::vector<uint32_t> times = mask07xx::loopUntil(f, flushes, start + 1000);
-        REQUIRE(times.size() == 1);
-        const uint8_t answered = mask07xx::memoryWriteResponseCount(f, address + 1, {0x5A});
-        if (F::storeBackend())
-        {
-            CHECK(answered == 0); // the store failed (failed())
-        }
-        else
-        {
-            CHECK(answered == 1); // RAM mirror and UserEepromFlash: a temporary failure stays invisible
-        }
-    }
-    std::vector<uint32_t> times = mask07xx::loopUntil(f, flushes, start + 600000);
-    REQUIRE(f.bcu->flushGivenUp());
-
-    const uint8_t before = f.bcu->userEeprom->getUInt8(address + 2);
-    const bool modified = f.bcu->userEeprom->isModified();
-    CHECK(mask07xx::memoryWriteResponseCount(f, address + 2, {static_cast<uint8_t>(before ^ 0xFF)}) == 0);
-    CHECK(f.bcu->userEeprom->getUInt8(address + 2) == before);
-    CHECK(f.bcu->userEeprom->isModified() == modified);
-
-    // starts in the user EEPROM and ends behind it: the part in the user EEPROM is rejected as well
-    const uint32_t last = f.bcu->userEeprom->endAddr();
-    const uint8_t lastBytes[2] = {f.bcu->userEeprom->getUInt8(last - 1), f.bcu->userEeprom->getUInt8(last)};
-    CHECK(mask07xx::memoryWriteResponseCount(
-                  f, last - 1, {static_cast<uint8_t>(lastBytes[0] ^ 0xFF), static_cast<uint8_t>(lastBytes[1] ^ 0xFF),
-                                0x11, 0x22}) == 0);
-    CHECK(f.bcu->userEeprom->getUInt8(last - 1) == lastBytes[0]);
-    CHECK(f.bcu->userEeprom->getUInt8(last) == lastBytes[1]);
-    CHECK(f.bcu->userEeprom->isModified() == modified);
-    CHECK(f.bcu->userEeprom->flushHeld());
-    CHECK(f.bcu->flushFailures == BcuDefault::FLUSH_ATTEMPTS);
-    times = mask07xx::loopUntil(f, flushes, start + 700000);
-    CHECK(times.empty()); // no new series
-    CHECK(mask07xx::memoryWriteResponseCount(f, F::OBJECT_RAM, {0x42}) == 1); // the user RAM isn't persistent
-    iap_fail_all = false;
-    f.bcu->setUsrCallback(nullptr);
-
-    f.restart();
-    CHECK_FALSE(f.bcu->flushGivenUp());
-    CHECK(mask07xx::memoryWriteResponseCount(f, address + 2, {0x33}) == 1);
-    mask07xx::flush(f);
-    CHECK(F::flashByte(address + 2) == 0x33);
-}
-
-TEST_CASE("BCU2: after the flush gave up, a Memory_Write to the extension or the user EEPROM fails",
-          "[userEeprom][backend]")
-{
-    IAP_Init_Flash(0xff);
-    auto* backend = new ProbeBackend(UserEepromMASK0701::SIZE);
-    auto* extensionBackend = new ProbeBackend(256);
-    setMillis(10000);
-    {
-        MASK0701 bcu(backend);
-        bcu.begin(0x004c, 0x03f2, 0x10);
-        auto* extension = new UserMemoryExtension(EXTENSION_START, 256, extensionBackend);
-        bcu.setUserMemoryExtension(extension);
-        REQUIRE(bcu.flushUserMemory(UsrCallbackType::flash));
-
-        SECTION("only the extension failed")
-        {
-            extensionBackend->failFlush = true;
-            REQUIRE(memoryWrite(bcu, EXTENSION_START, 0x5a));
-            REQUIRE(memoryWrite(bcu, 0x4000, 0x5a));
-            std::vector<uint32_t> times = flushTimes(bcu, *extensionBackend, 10100);
-            REQUIRE(times.size() == 1);
-            CHECK(memoryWrite(bcu, EXTENSION_START + 1, 0x11)); // up to 7 failures the writes succeed
-            CHECK(memoryWrite(bcu, 0x4001, 0x11));
-            times = flushTimes(bcu, *extensionBackend, 680000);
-            REQUIRE(bcu.flushGivenUp());
-            CHECK(backend->flushes == 1); // the user EEPROM waits for the extension, it was never written
-        }
-
-        SECTION("only the user EEPROM failed")
-        {
-            backend->failFlush = true;
-            REQUIRE(memoryWrite(bcu, 0x4000, 0x5a));
-            const std::vector<uint32_t> times = flushTimes(bcu, *backend, 680000);
-            REQUIRE(times.size() == BcuDefault::FLUSH_ATTEMPTS);
-            REQUIRE(bcu.flushGivenUp());
-        }
-
-        const int flushes = backend->flushes + extensionBackend->flushes;
-        CHECK_FALSE(memoryWrite(bcu, EXTENSION_START + 2, 0x22));
-        CHECK(extension->getUInt8(EXTENSION_START + 2) != 0x22);
-        CHECK_FALSE(memoryWrite(bcu, 0x4002, 0x22));
-        CHECK(bcu.userEeprom->getUInt8(0x4002) != 0x22);
-        CHECK(bcu.userEeprom->flushHeld());
-        CHECK(bcu.flushFailures == BcuDefault::FLUSH_ATTEMPTS);
-        CHECK(flushTimes(bcu, *backend, 690000).empty()); // no new series
-        CHECK(backend->flushes + extensionBackend->flushes == flushes);
-    }
-
-    backend->failFlush = false;
-    extensionBackend->failFlush = false;
-    MASK0701 restarted(backend); // the state of the attempts is in RAM
-    restarted.begin(0x004c, 0x03f2, 0x10);
-    restarted.setUserMemoryExtension(new UserMemoryExtension(EXTENSION_START, 256, extensionBackend));
-    CHECK_FALSE(restarted.flushGivenUp());
-    CHECK(memoryWrite(restarted, EXTENSION_START + 2, 0x22));
-    CHECK(memoryWrite(restarted, 0x4002, 0x22));
-    CHECK(flushTimes(restarted, *backend, 691000).size() == 1);
-    CHECK_FALSE(restarted.userEeprom->isModified());
-    CHECK_FALSE(restarted.userMemoryExtension()->isModified());
-}
-
-namespace
-{
-    /** Ends the failures of the flash also when a REQUIRE ends the test early, the next tests need a working flash */
-    struct FlashFailureReset
-    {
-        ~FlashFailureReset()
-        {
-            iap_fail_all = false;
-            Mask0701Fixture::spiChip().ignoreWriteEnable = false;
-        }
-    };
-
-    /** Gives up the flush of the user EEPROM of @p f like the Memory_Write test above, starts at millis() */
-    void giveUpFlush(Mask0701Fixture& f, mask07xx::FlushTimes& flushes)
-    {
-        const uint32_t start = millis();
-        if (Mask0701Fixture::spiBackend())
-        {
-            Mask0701Fixture::spiChip().ignoreWriteEnable = true;
-            f.bcu->userEeprom->setUInt8(Mask0701Fixture::USER_EEPROM_FIRST + 0x30, 0x5A); // fails (failed())
-            Mask0701Fixture::spiChip().ignoreWriteEnable = false;
-        }
-        else
-        {
-            iap_fail_all = true;
-            f.bcu->userEeprom->setUInt8(Mask0701Fixture::USER_EEPROM_FIRST + 0x30, 0x5A);
-        }
-        mask07xx::loopUntil(f, flushes, start + 600000);
-        REQUIRE(f.bcu->flushGivenUp());
     }
 
     /** A_PropertyValue_Write like Mask0701Fixture::propertyWrite(), for any BCU2 (one element at start index 1) */
@@ -711,137 +281,6 @@ namespace
                 std::vector<uint8_t>(&sendBuffer[12], &sendBuffer[12 + dataLength])};
     }
 
-    /** The stored bytes of the property @p propertyId in the user EEPROM */
-    std::vector<uint8_t> eepromValue(BCU2& bcu, const int objectIdx, const PropertyID propertyId)
-    {
-        const PropertyDef* def = bcu.properties->propertyDef(objectIdx, propertyId);
-        REQUIRE(def != nullptr);
-        REQUIRE(def->valueMemory(&bcu) == bcu.userEeprom);
-        std::vector<uint8_t> value(def->size());
-        REQUIRE(def->readValue(&bcu, 0, value.data(), static_cast<uint32_t>(value.size())));
-        return value;
-    }
-}
-
-TEST_CASE("MASK0701: after the flush gave up, a PropertyValue_Write to the user EEPROM is answered as not writable",
-          "[poc][flushGivenUp]")
-{
-    const FlashFailureReset reset;
-    using F = Mask0701Fixture;
-    const char* const name = GENERATE("mirror", "flash", "spi", "store");
-    mask07xx::BackendChoice backend(name);
-    mask07xx::FlushTimes flushes; // outlives the fixture
-    F f;
-    mask07xx::flush(f);
-    f.bcu->setUsrCallback(&flushes);
-    CHECK(f.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x12, 0x34}).count == 1);
-    CHECK(eepromValue(*f.bcu, OT_DEVICE, PID_SERVICE_CONTROL) == std::vector<uint8_t>{0x34, 0x12});
-
-    if (!F::spiBackend() && !F::storeBackend())
-    {
-        iap_fail_all = true;
-        const uint32_t start = millis();
-        REQUIRE(mask07xx::loopUntil(f, flushes, start + 1000).size() == 1);
-        REQUIRE(f.bcu->flushFailures == 1);
-        // RAM mirror and UserEepromFlash: a temporary failure stays invisible
-        CHECK(f.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x23, 0x45}).count == 1);
-        CHECK(eepromValue(*f.bcu, OT_DEVICE, PID_SERVICE_CONTROL) == std::vector<uint8_t>{0x45, 0x23});
-    }
-    giveUpFlush(f, flushes);
-
-    const std::vector<uint8_t> before = eepromValue(*f.bcu, OT_DEVICE, PID_SERVICE_CONTROL);
-    const bool modified = f.bcu->userEeprom->isModified();
-    CHECK(f.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x56, 0x78}).count == 0);
-    CHECK(eepromValue(*f.bcu, OT_DEVICE, PID_SERVICE_CONTROL) == before);
-    CHECK(f.bcu->userEeprom->isModified() == modified);
-    CHECK(f.bcu->userEeprom->flushHeld());
-    CHECK(f.bcu->flushFailures == BcuDefault::FLUSH_ATTEMPTS);
-    CHECK(mask07xx::loopUntil(f, flushes, millis() + 100000).empty()); // no new series
-
-    // a property in the user RAM stays writable
-    const std::vector<uint8_t> custom = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10};
-    const F::ReadResult ram = f.propertyWrite(OT_APPLICATION, PID_ABB_CUSTOM, custom);
-    CHECK(ram.count == 1);
-    CHECK(ram.data == custom);
-    CHECK(f.propertyRead(OT_APPLICATION, PID_ABB_CUSTOM).data == custom);
-    CHECK(f.bcu->userEeprom->isModified() == modified);
-    iap_fail_all = false;
-    f.bcu->setUsrCallback(nullptr);
-
-    f.restart();
-    CHECK_FALSE(f.bcu->flushGivenUp());
-    CHECK(f.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x56, 0x78}).count == 1);
-    mask07xx::flush(f);
-    f.restart();
-    CHECK(eepromValue(*f.bcu, OT_DEVICE, PID_SERVICE_CONTROL) == std::vector<uint8_t>{0x78, 0x56});
-}
-
-TEST_CASE("SYSTEM B: after the flush gave up, a PropertyValue_Write to the user EEPROM is answered as not writable",
-          "[userEeprom][backend]")
-{
-    const FlashFailureReset reset;
-    IAP_Init_Flash(0xff);
-    setMillis(1000);
-    {
-        SYSTEMB bcu;
-        bcu.begin(0x004c, 0x03f2, 0x10);
-        REQUIRE(bcu.userEeprom->backend() == nullptr); // System B keeps the RAM mirror
-        CHECK(propertyWrite(bcu, OT_DEVICE, PID_SERVICE_CONTROL, {0x12, 0x34}).count == 1);
-
-        iap_fail_all = true;
-        loopUntil(bcu, 1100);
-        REQUIRE(bcu.flushFailures == 1);
-        CHECK(propertyWrite(bcu, OT_DEVICE, PID_SERVICE_CONTROL, {0x23, 0x45}).count == 1); // a temporary failure
-        loopUntil(bcu, 600000);
-        REQUIRE(bcu.flushGivenUp());
-        CHECK(eepromValue(bcu, OT_DEVICE, PID_SERVICE_CONTROL) == std::vector<uint8_t>{0x45, 0x23});
-
-        const int calls = iap_calls[I_ERASE] + iap_calls[I_RAM2FLASH];
-        CHECK(propertyWrite(bcu, OT_DEVICE, PID_SERVICE_CONTROL, {0x56, 0x78}).count == 0);
-        // a converted property of the device object takes another way to the user EEPROM
-        const std::vector<uint8_t> retry = eepromValue(bcu, OT_DEVICE, PID_MAX_RETRY_COUNT);
-        CHECK(propertyWrite(bcu, OT_DEVICE, PID_MAX_RETRY_COUNT, {static_cast<uint8_t>(retry[0] ^ 0x11)}).count == 0);
-        CHECK(eepromValue(bcu, OT_DEVICE, PID_MAX_RETRY_COUNT) == retry);
-        CHECK(eepromValue(bcu, OT_DEVICE, PID_SERVICE_CONTROL) == std::vector<uint8_t>{0x45, 0x23});
-        CHECK(bcu.userEeprom->flushHeld());
-        CHECK(bcu.flushFailures == BcuDefault::FLUSH_ATTEMPTS);
-        loopUntil(bcu, 700000);
-        CHECK(iap_calls[I_ERASE] + iap_calls[I_RAM2FLASH] == calls); // no new series
-
-        // the device control is a shadow byte in the RAM
-        const uint8_t control = bcu.userRam->deviceControl() ^ DEVCTRL_OWN_ADDRESS_IN_USE;
-        CHECK(propertyWrite(bcu, OT_DEVICE, PID_DEVICE_CONTROL, {control}).count == 1);
-        CHECK(bcu.userRam->deviceControl() == control);
-        CHECK(bcu.userEeprom->flushHeld());
-        iap_fail_all = false;
-    }
-
-    SYSTEMB restarted;
-    restarted.begin(0x004c, 0x03f2, 0x10);
-    CHECK_FALSE(restarted.flushGivenUp());
-    CHECK(propertyWrite(restarted, OT_DEVICE, PID_SERVICE_CONTROL, {0x56, 0x78}).count == 1);
-    loopUntil(restarted, 701000);
-    CHECK_FALSE(restarted.userEeprom->isModified());
-}
-
-namespace
-{
-    /** A_PropertyValue_Read of one element at start index 1, for any BCU2: the data of the response */
-    std::vector<uint8_t> propertyRead(BCU2& bcu, const uint8_t objectIdx, const uint8_t propertyId)
-    {
-        uint8_t telegram[32] = {};
-        uint8_t sendBuffer[32] = {};
-        initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD);
-        initLpdu(sendBuffer, PRIORITY_LOW, false, FRAME_STANDARD);
-        telegram[8] = objectIdx;
-        telegram[9] = propertyId;
-        telegram[10] = 1 << 4;
-        telegram[11] = 1;
-        REQUIRE(bcu.processApci(APCI_PROPERTY_VALUE_READ_PDU, telegram, 12, sendBuffer));
-        const uint8_t dataLength = (sendBuffer[5] & 0x0f) - 5;
-        return std::vector<uint8_t>(&sendBuffer[12], &sendBuffer[12 + dataLength]);
-    }
-
     /** Load state in the response to a load event (DMP_LoadStateMachineWrite_RCo_IO) */
     int loadEvent(BCU2& bcu, const uint8_t objectIdx, const std::vector<uint8_t>& data)
     {
@@ -861,14 +300,6 @@ namespace
         return data;
     }
 
-    /** All bytes of the user EEPROM, through the Memory API */
-    std::vector<uint8_t> userEepromBytes(const UserEeprom& eeprom)
-    {
-        std::vector<uint8_t> bytes(eeprom.size());
-        REQUIRE(eeprom.read(eeprom.startAddr(), bytes.data(), eeprom.size()));
-        return bytes;
-    }
-
     /** Download of the table @p objectIdx at @p table like ETS, every step succeeds */
     void download(BCU2& bcu, const uint8_t objectIdx, const uint16_t table)
     {
@@ -877,129 +308,6 @@ namespace
         CHECK(memoryWrite(bcu, table, 0x01));
         CHECK(loadEvent(bcu, objectIdx, mask07xx::loadControlIo(LC_LOAD_COMPLETED)) == LS_LOADED);
     }
-
-    /**
-     * The download of download() after the flush gave up: every load event is answered with Error, the Memory_Write
-     * fails, the user EEPROM and the state of the flush stay unchanged, a read shows the stored load state.
-     */
-    void checkDownloadRejected(BCU2& bcu, const uint8_t objectIdx, const uint16_t table)
-    {
-        REQUIRE(bcu.flushGivenUp());
-        const std::vector<uint8_t> before = userEepromBytes(*bcu.userEeprom);
-        const bool modified = bcu.userEeprom->isModified();
-        const uint8_t stored = bcu.userEeprom->loadState(objectIdx);
-        CHECK(loadEvent(bcu, objectIdx, mask07xx::loadControlIo(LC_START_LOADING)) == LS_ERROR);
-        CHECK(loadEvent(bcu, objectIdx, taskSegmentIo(table ^ 0x0100)) == LS_ERROR);
-        CHECK_FALSE(memoryWrite(bcu, table, 0x02));
-        CHECK(loadEvent(bcu, objectIdx, mask07xx::loadControlIo(LC_LOAD_COMPLETED)) == LS_ERROR);
-        CHECK(loadEvent(bcu, objectIdx, mask07xx::loadControlIo(LC_UNLOAD)) == LS_ERROR);
-        CHECK(propertyRead(bcu, objectIdx, PID_LOAD_STATE_CONTROL) == std::vector<uint8_t>{stored});
-        CHECK(userEepromBytes(*bcu.userEeprom) == before);
-        CHECK(bcu.userEeprom->isModified() == modified);
-        CHECK(bcu.userEeprom->flushHeld());
-        CHECK(bcu.flushFailures == BcuDefault::FLUSH_ATTEMPTS);
-    }
-}
-
-TEST_CASE("MASK0701: after the flush gave up, a load event is answered with Error and changes nothing",
-          "[poc][flushGivenUp]")
-{
-    const FlashFailureReset reset;
-    using F = Mask0701Fixture;
-    const char* const name = GENERATE("mirror", "flash", "spi", "store");
-    mask07xx::BackendChoice backend(name);
-    mask07xx::FlushTimes flushes; // outlives the fixture
-    F f;
-    // on the page of the load states: with UserEepromFlash a change of the page fails while the flash fails
-    const auto table = static_cast<uint16_t>(F::USER_EEPROM_FIRST + 0x40);
-    download(*f.bcu, OT_ADDR_TABLE, table);
-    mask07xx::flush(f);
-    f.bcu->setUsrCallback(&flushes);
-
-    if (!F::spiBackend() && !F::storeBackend())
-    {
-        iap_fail_all = true;
-        const uint32_t start = millis();
-        f.bcu->userEeprom->setUInt8(F::USER_EEPROM_FIRST + 0x30, 0x5A);
-        REQUIRE(mask07xx::loopUntil(f, flushes, start + 1000).size() == 1);
-        REQUIRE(f.bcu->flushFailures == 1);
-        download(*f.bcu, OT_ADDR_TABLE, table); // RAM mirror and UserEepromFlash: as without a failure
-    }
-    giveUpFlush(f, flushes);
-
-    checkDownloadRejected(*f.bcu, OT_ADDR_TABLE, table);
-    CHECK(mask07xx::loopUntil(f, flushes, millis() + 100000).empty()); // no new series
-
-    // the same through the memory mapped Load State Machine (DMP_LoadStateMachineWrite_RCo_Mem, deprecated)
-    const std::vector<uint8_t> before = userEepromBytes(*f.bcu->userEeprom);
-    const uint8_t stored = f.bcu->userEeprom->loadState(OT_ADDR_TABLE);
-    std::vector<uint8_t> loadControl(DMP_LOADSTATE_MACHINE_WRITE_RCO_MEM_LENGTH, 0);
-    loadControl[0] = (OT_ADDR_TABLE << 4) | LC_START_LOADING;
-    CHECK(mask07xx::memoryWriteResponseCount(f, MASK0701::LOAD_CONTROL_ADDR, loadControl) == 0);
-    loadControl[0] = (OT_ADDR_TABLE << 4) | LC_ADDITIONAL_LOAD_CONTROLS;
-    loadControl[1] = ST_ALLOC_ABS_TASK_SEG;
-    loadControl[DMP_LOADSTATE_MACHINE_WRITE_RCO_MEM_PAYLOAD_OFFSET] = 0x41; // table at 0x4100
-    CHECK(mask07xx::memoryWriteResponseCount(f, MASK0701::LOAD_CONTROL_ADDR, loadControl) == 0);
-    loadControl[0] = (OT_ADDR_TABLE << 4) | LC_UNLOAD;
-    CHECK(mask07xx::memoryWriteResponseCount(f, MASK0701::LOAD_CONTROL_ADDR, loadControl) == 0);
-    CHECK(f.memoryRead(MASK0701::LOAD_STATE_ADDR + OT_ADDR_TABLE, 1).data == std::vector<uint8_t>{stored});
-    CHECK(userEepromBytes(*f.bcu->userEeprom) == before);
-    CHECK(f.bcu->userEeprom->flushHeld());
-    CHECK(mask07xx::loopUntil(f, flushes, millis() + 100000).empty());
-    iap_fail_all = false;
-    f.bcu->setUsrCallback(nullptr);
-
-    f.restart();
-    CHECK_FALSE(f.bcu->flushGivenUp());
-    CHECK(f.bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED);
-    download(*f.bcu, OT_ADDR_TABLE, table);
-    f.loadControlMem(OT_ADDR_TABLE, LC_UNLOAD);
-    CHECK(f.memoryRead(MASK0701::LOAD_STATE_ADDR + OT_ADDR_TABLE, 1).data == std::vector<uint8_t>{LS_UNLOADED});
-}
-
-TEST_CASE("BCU2 and SYSTEM B: after the flush gave up, a load event is answered with Error and changes nothing",
-          "[userEeprom][backend]")
-{
-    const FlashFailureReset reset;
-    IAP_Init_Flash(0xff);
-    setMillis(1000);
-    const bool systemB = GENERATE(false, true);
-    auto make = [systemB]() -> std::unique_ptr<BCU2> {
-        if (systemB)
-        {
-            return std::make_unique<SYSTEMB>();
-        }
-        return std::make_unique<BCU2>();
-    };
-    std::unique_ptr<BCU2> bcu = make();
-    bcu->begin(0x004c, 0x03f2, 0x10);
-    REQUIRE(bcu->userEeprom->backend() == nullptr); // both keep the RAM mirror
-    const auto table = static_cast<uint16_t>(bcu->userEeprom->startAddr() + 0x40);
-    download(*bcu, OT_ADDR_TABLE, table);
-    REQUIRE(bcu->flushUserMemory(UsrCallbackType::flash));
-
-    iap_fail_all = true;
-    REQUIRE(bcu->userEeprom->setUInt8(bcu->userEeprom->startAddr() + 0x30, 0x5A));
-    loopUntil(*bcu, 1100);
-    REQUIRE(bcu->flushFailures == 1);
-    download(*bcu, OT_ADDR_TABLE, table); // a temporary failure stays invisible
-    loopUntil(*bcu, 600000);
-    const int calls = iap_calls[I_ERASE] + iap_calls[I_RAM2FLASH];
-    checkDownloadRejected(*bcu, OT_ADDR_TABLE, table);
-    if (systemB)
-    {
-        CHECK(propertyRead(*bcu, OT_ADDR_TABLE, PID_ERROR_CODE) == std::vector<uint8_t>{0}); // no error code
-    }
-    loopUntil(*bcu, 700000);
-    CHECK(iap_calls[I_ERASE] + iap_calls[I_RAM2FLASH] == calls); // no new series
-    iap_fail_all = false;
-    bcu.reset(); // the state of the attempts is in RAM
-
-    const std::unique_ptr<BCU2> restarted = make();
-    restarted->begin(0x004c, 0x03f2, 0x10);
-    CHECK_FALSE(restarted->flushGivenUp());
-    CHECK(restarted->userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED);
-    download(*restarted, OT_ADDR_TABLE, table);
 }
 
 TEST_CASE("BCU2 and SYSTEM B read the load states from the RAM mirror, also after a load event and a reset",
@@ -1032,5 +340,353 @@ TEST_CASE("BCU2 and SYSTEM B read the load states from the RAM mirror, also afte
         static_cast<SYSTEMB*>(bcu.get())->resetToDefaultState(); // the master reset
         CHECK(bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_UNLOADED);
         CHECK((*bcu->userEeprom)[loadState] == LS_UNLOADED);
+    }
+}
+
+namespace
+{
+    using F = Mask0701Fixture;
+
+    /**
+     * A byte of the application in the user EEPROM. On the page of the load states (offset 0x370 - 0x300,
+     * userEepromBCU2.h loadStateOffset, userEepromMASK0701.h fieldsShiftMask0701; pages of FLASH_PAGE_SIZE,
+     * platform.h): UserEepromFlash keeps one page in its cache and can't change the page while a flush fails.
+     */
+    constexpr uint32_t PARAMETER = F::USER_EEPROM_FIRST + 0x20;
+    /** DMP_LoadStateMachineRead_RCo_Mem reads the load states here (mask0701.h LOAD_STATE_ADDR) */
+    constexpr uint32_t LOAD_STATE_ADDRESS = 0xB6E9;
+    constexpr uint32_t ONE_SECOND = 1000;    //!< in ms, long enough for the write delays of a few flushes
+    constexpr uint32_t TEN_MINUTES = 600000; //!< in ms, long enough for any repetition
+
+    /** Ends the write failures also when a REQUIRE ends the test early, the next tests need a working memory */
+    struct WriteFailureReset
+    {
+        ~WriteFailureReset()
+        {
+            iap_fail_all = false;
+            iap_fail_countdown = 0;
+            F::spiChip().ignoreWriteEnable = false;
+            F::spiChip().stuckInWriteCycle = false;
+        }
+    };
+
+    /** Writing the user EEPROM fails from now on: the flash, or the SPI chip with the SPI backend */
+    void failWrites()
+    {
+        if (F::spiBackend())
+        {
+            F::spiChip().ignoreWriteEnable = true;
+        }
+        else
+        {
+            iap_fail_all = true;
+        }
+    }
+
+    /** Load state in the response to a load event over PID_LOAD_STATE_CONTROL (DMP_LoadStateMachineWrite_RCo_IO) */
+    uint8_t loadEventIo(F& f, const uint8_t objectIdx, const uint8_t loadControl)
+    {
+        const F::ReadResult response =
+                f.propertyWrite(objectIdx, PID_LOAD_STATE_CONTROL, mask07xx::loadControlIo(loadControl));
+        REQUIRE(response.count == 1);
+        REQUIRE(response.data.size() == 1);
+        return response.data[0];
+    }
+
+    /** Load state as a management client reads it, with A_PropertyValue_Read and with A_Memory_Read; both agree */
+    uint8_t readLoadState(F& f, const uint8_t objectIdx)
+    {
+        const F::ReadResult property = f.propertyRead(objectIdx, PID_LOAD_STATE_CONTROL);
+        REQUIRE(property.data.size() == 1);
+        CHECK(f.memoryRead(LOAD_STATE_ADDRESS + objectIdx, 1).data == property.data);
+        return property.data[0];
+    }
+
+    /** The tables are loaded, the application is loading again; all of it is stored */
+    void loadingApplication(F& f)
+    {
+        f.downloadTables();
+        REQUIRE(loadEventIo(f, OT_APPLICATION, LC_START_LOADING) == LS_LOADING);
+        mask07xx::flush(f);
+    }
+}
+
+// KNX 03_05_01 4.23.2.3.2: the Load State Machine goes to Error at an error, also an internal one of the device.
+// 4.23.1, 4.23.2.2: the load state is kept in non-volatile memory, so is Error. 4.23.2.3.3 Table 94: Error stays
+// Error at a restart.
+TEST_CASE("MASK0701: a failed flush while loading sets the load state Error and stores it",
+          "[userEeprom][backend][loadStateError]")
+{
+    const WriteFailureReset reset;
+    const char* const name = GENERATE("mirror", "flash");
+    mask07xx::BackendChoice backend(name);
+    mask07xx::FlushTimes flushes; // outlives the fixture
+    F f;
+    loadingApplication(f);
+    f.bcu->setUsrCallback(&flushes);
+
+    iap_fail_countdown = 1; // the next write of the flash fails, the following ones work
+    f.memoryWrite(PARAMETER, {0xA5});
+    const std::vector<uint32_t> times = mask07xx::loopUntil(f, flushes, millis() + ONE_SECOND);
+    CHECK(times.size() == 2); // the failed flush, then the one of Error
+    CHECK_FALSE(f.bcu->userEeprom->isModified());
+    CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
+    CHECK(readLoadState(f, OT_ADDR_TABLE) == LS_LOADED); // not loading: unchanged
+    f.bcu->setUsrCallback(nullptr);
+
+    f.restart();
+    CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
+    CHECK(readLoadState(f, OT_ADDR_TABLE) == LS_LOADED);
+}
+
+// KNX 03_05_01 4.23.2.3.2, 4.23.1. Table 94 (4.23.2.3.3) allows Loading after the restart.
+TEST_CASE("MASK0701: Error that can't be stored is kept in RAM until a restart",
+          "[userEeprom][backend][loadStateError]")
+{
+    const WriteFailureReset reset;
+    const char* const name = GENERATE("mirror", "spi");
+    mask07xx::BackendChoice backend(name);
+    mask07xx::FlushTimes flushes; // outlives the fixture
+    F f;
+    loadingApplication(f);
+    f.bcu->setUsrCallback(&flushes);
+
+    failWrites();
+    f.memoryWrite(PARAMETER, {0xA5});
+    const std::vector<uint32_t> times = mask07xx::loopUntil(f, flushes, millis() + ONE_SECOND);
+    if (F::spiBackend())
+    {
+        // A failed chip reads as zeros (userEepromBCU2.h, loadState), the loop finds no load state Loading.
+        // The next load event can't be written: an error during the load process.
+        REQUIRE(f.spiUserEeprom->failed());
+        CHECK(times.size() == 1);
+        CHECK(loadEventIo(f, OT_APPLICATION, LC_LOAD_COMPLETED) == LS_ERROR);
+    }
+    else
+    {
+        CHECK(times.size() == 2); // the flush of Error fails as well
+    }
+    CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
+    CHECK(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_ERROR);
+    CHECK_FALSE(f.bcu->applicationRunning());
+    CHECK(mask07xx::loopUntil(f, flushes, millis() + TEN_MINUTES).empty());
+    CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
+    f.bcu->setUsrCallback(nullptr);
+
+    iap_fail_all = false;
+    F::spiChip().ignoreWriteEnable = false;
+    f.restart();
+    CHECK(readLoadState(f, OT_APPLICATION) == LS_LOADING); // the stored load state
+    CHECK(readLoadState(f, OT_ADDR_TABLE) == LS_LOADED);
+}
+
+// KNX 03_05_01 4.23.2.3.1 Table 92: only in Loaded the data are valid; 4.23.2.3.2: Error at an error during the
+// load process.
+TEST_CASE("MASK0701: a Load Completed after a failed flush is answered with Error",
+          "[userEeprom][backend][loadStateError]")
+{
+    const WriteFailureReset reset;
+    const char* const name = GENERATE("mirror", "flash");
+    mask07xx::BackendChoice backend(name);
+    mask07xx::FlushTimes flushes; // outlives the fixture
+    F f;
+    loadingApplication(f);
+    f.bcu->setUsrCallback(&flushes);
+
+    if (F::flashBackend())
+    {
+        // The parameters in the extension of the user memory (the MemMapper range in the flash) can't be made
+        // persistent at the Load Completed; the user EEPROM can be written
+        REQUIRE(f.extension != nullptr);
+        f.memoryWrite(F::MAPPER_START, {0x11, 0x22});
+        iap_fail_countdown = 1;
+    }
+    else
+    {
+        // the RAM mirror flushes the parameters in the loop, before the Load Completed
+        iap_fail_countdown = 1;
+        f.memoryWrite(PARAMETER, {0xA5});
+        mask07xx::loopUntil(f, flushes, millis() + ONE_SECOND);
+    }
+    CHECK(loadEventIo(f, OT_APPLICATION, LC_LOAD_COMPLETED) == LS_ERROR);
+    CHECK(iap_fail_countdown == 0);
+    CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
+    CHECK_FALSE(f.bcu->applicationRunning());
+    f.bcu->setUsrCallback(nullptr);
+}
+
+// KNX 03_05_01 4.23.2.3.3 Table 94: from Error only Unload leads (over Unloading) to Unloaded; Start Loading,
+// Load Completed and Additional Load Controls leave Error.
+TEST_CASE("MASK0701: only Unload leaves the load state Error", "[userEeprom][backend][loadStateError]")
+{
+    const WriteFailureReset reset;
+    const char* const name = GENERATE("mirror", "spi");
+    mask07xx::BackendChoice backend(name);
+    mask07xx::FlushTimes flushes; // outlives the fixture
+    F f;
+    loadingApplication(f);
+    f.bcu->setUsrCallback(&flushes);
+
+    failWrites();
+    f.memoryWrite(PARAMETER, {0xA5});
+    mask07xx::loopUntil(f, flushes, millis() + ONE_SECOND);
+    if (F::spiBackend())
+    {
+        REQUIRE(loadEventIo(f, OT_APPLICATION, LC_LOAD_COMPLETED) == LS_ERROR); // see the test case above
+    }
+    else
+    {
+        iap_fail_all = false; // the flash works again, Error is stored with the next change
+    }
+    REQUIRE(readLoadState(f, OT_APPLICATION) == LS_ERROR);
+
+    CHECK(loadEventIo(f, OT_APPLICATION, LC_START_LOADING) == LS_ERROR);
+    std::vector<uint8_t> taskSegment = mask07xx::loadControlIo(LC_ADDITIONAL_LOAD_CONTROLS);
+    taskSegment[1] = ST_ALLOC_ABS_TASK_SEG;
+    taskSegment[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET] = HIGH_BYTE(F::COM_TABLE);
+    taskSegment[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 1] = lowByte(F::COM_TABLE);
+    const F::ReadResult additional = f.propertyWrite(OT_APPLICATION, PID_LOAD_STATE_CONTROL, taskSegment);
+    CHECK(additional.data == std::vector<uint8_t>{LS_ERROR});
+    CHECK(loadEventIo(f, OT_APPLICATION, LC_LOAD_COMPLETED) == LS_ERROR);
+    CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
+
+    if (F::spiBackend())
+    {
+        CHECK(loadEventIo(f, OT_APPLICATION, LC_UNLOAD) == LS_ERROR); // Unloaded can't be written to the failed chip
+        CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
+    }
+    else
+    {
+        CHECK(loadEventIo(f, OT_APPLICATION, LC_UNLOAD) == LS_UNLOADED);
+        CHECK(readLoadState(f, OT_APPLICATION) == LS_UNLOADED);
+        CHECK(loadEventIo(f, OT_APPLICATION, LC_START_LOADING) == LS_LOADING);
+    }
+    f.bcu->setUsrCallback(nullptr);
+}
+
+// The KNX specification knows no rejection of later writes after a failed one: KNX 03_03_07 3.5.4 (A_Memory_Write)
+// and 3.4.4.2 (A_PropertyValue_Write) answer a write by what it wrote.
+TEST_CASE("MASK0701: after a failed flush later writes of the user EEPROM aren't rejected",
+          "[userEeprom][backend][loadStateError]")
+{
+    const WriteFailureReset reset;
+    const char* const name = GENERATE("mirror", "flash");
+    mask07xx::BackendChoice backend(name);
+    mask07xx::FlushTimes flushes; // outlives the fixture
+    F f;
+    mask07xx::flush(f);
+    f.bcu->setUsrCallback(&flushes);
+
+    iap_fail_all = true;
+    f.memoryWrite(PARAMETER, {0xA5});
+    REQUIRE(mask07xx::loopUntil(f, flushes, millis() + ONE_SECOND).size() == 1);
+    REQUIRE(f.bcu->userEeprom->isModified());
+
+    CHECK(mask07xx::memoryWriteResponseCount(f, PARAMETER + 1, {0x5A}) == 1);
+    const F::ReadResult property = f.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x12, 0x34});
+    CHECK(property.count == 1);
+    CHECK(property.data == std::vector<uint8_t>{0x12, 0x34});
+
+    iap_fail_all = false;
+    CHECK(mask07xx::loopUntil(f, flushes, millis() + ONE_SECOND).size() == 1); // the writes were a change
+    CHECK_FALSE(f.bcu->userEeprom->isModified());
+    CHECK(F::flashByte(PARAMETER) == 0xA5);
+    CHECK(F::flashByte(PARAMETER + 1) == 0x5A);
+    f.bcu->setUsrCallback(nullptr);
+}
+
+// The KNX specification knows no repetition of a failed write; the next change of the user memory writes again.
+TEST_CASE("MASK0701: the loop doesn't repeat a failed flush without a change", "[userEeprom][backend][loadStateError]")
+{
+    const WriteFailureReset reset;
+    const char* const name = GENERATE("mirror", "spi");
+    mask07xx::BackendChoice backend(name);
+    mask07xx::FlushTimes flushes; // outlives the fixture
+    F f;
+    mask07xx::flush(f);
+    f.bcu->setUsrCallback(&flushes);
+
+    failWrites();
+    f.memoryWrite(PARAMETER, {0xA5});
+    REQUIRE(f.bcu->userEeprom->isModified()); // the SPI chip may have taken a part
+    CHECK(mask07xx::loopUntil(f, flushes, millis() + TEN_MINUTES).size() == 1);
+
+    static_cast<void>(f.bcu->userEeprom->setUInt8(PARAMETER, 0xA5)); // unchanged, like the application writes it
+    CHECK(mask07xx::loopUntil(f, flushes, millis() + TEN_MINUTES).empty());
+
+    f.memoryWrite(PARAMETER + 1, {0x5A});
+    if (F::spiBackend())
+    {
+        CHECK(mask07xx::loopUntil(f, flushes, millis() + TEN_MINUTES).empty()); // a failed chip takes no change
+    }
+    else
+    {
+        CHECK(mask07xx::loopUntil(f, flushes, millis() + TEN_MINUTES).size() == 1);
+    }
+    f.bcu->setUsrCallback(nullptr);
+}
+
+// KNX 03_03_07 3.5.4: A_Memory_Write in verify mode answers a failed write with number 0 and no data.
+TEST_CASE("MASK0701: a failed write to the extension of the user memory is answered with number 0",
+          "[userEeprom][backend][loadStateError]")
+{
+    const WriteFailureReset reset;
+    mask07xx::BackendChoice backend("spi");
+    F f;
+    REQUIRE(f.extension != nullptr); // the MemMapper range is an extension in the chip
+    CHECK(mask07xx::memoryWriteResponseCount(f, F::MAPPER_START, {0x11}) == 1);
+
+    F::spiChip().ignoreWriteEnable = true;
+    CHECK(mask07xx::memoryWriteResponseCount(f, F::MAPPER_START + 1, {0x22}) == 0);
+}
+
+// KNX 03_05_01 4.23.2.3.2: a write that fails during the load process is an error, the Load State Machine goes to
+// Error. KNX 03_03_07 3.5.4 and 3.4.4.2: the response tells the failure (number 0, no elements). A write rejected for
+// its address or its elements is no failed write.
+TEST_CASE("MASK0701: a failed write while loading sets the load state Error", "[userEeprom][backend][loadStateError]")
+{
+    const WriteFailureReset reset;
+    const std::string write = GENERATE("extension", "user EEPROM", "property");
+    const bool extension = (write == "extension");
+    const char* name = "store";
+    if (extension)
+    {
+        name = "spi"; // the extension is a backend of its own in the chip, the user EEPROM can still be read
+    }
+    mask07xx::BackendChoice backend(name);
+    F f;
+    loadingApplication(f);
+
+    constexpr uint32_t OUTSIDE_OF_EVERY_MEMORY = F::MAPPER_END + 0x100; // behind the last memory of the fixture
+    constexpr uint8_t MISSING_ELEMENT = 2; // the properties of the property tables have one element
+    CHECK(mask07xx::memoryWriteResponseCount(f, OUTSIDE_OF_EVERY_MEMORY, {0x01}) == 0);
+    CHECK(f.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x12, 0x34}, 1, MISSING_ELEMENT).count == 0);
+    REQUIRE(readLoadState(f, OT_APPLICATION) == LS_LOADING);
+
+    if (extension)
+    {
+        F::spiChip().ignoreWriteEnable = true; // the extension in the chip fails in this write
+        CHECK(mask07xx::memoryWriteResponseCount(f, F::MAPPER_START, {0x11}) == 0);
+        // Error can't be written to the same chip either: kept in RAM, the failed chip reads the other states as 0
+        CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
+    }
+    else
+    {
+        // the store fails at a flush outside of the loop, a later write fails at once (EepromPageStore::State::Fail)
+        REQUIRE(f.bcu->userEeprom->setUInt8(PARAMETER + 1, 0x77)); // a change by the application
+        iap_fail_all = true;
+        REQUIRE_FALSE(f.bcu->flushUserMemory(UsrCallbackType::flash));
+        iap_fail_all = false;
+        REQUIRE(readLoadState(f, OT_APPLICATION) == LS_LOADING);
+        if (write == "user EEPROM")
+        {
+            CHECK(mask07xx::memoryWriteResponseCount(f, PARAMETER, {0x5A}) == 0);
+        }
+        else
+        {
+            CHECK(f.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x12, 0x34}).count == 0);
+        }
+        CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
+        CHECK(readLoadState(f, OT_ADDR_TABLE) == LS_LOADED); // not loading: unchanged
     }
 }

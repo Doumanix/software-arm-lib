@@ -246,7 +246,6 @@ public:
      * @param len - the length of the
      *
      * @return The new load state.
-     * @note Not called after the flush of the user memory gave up, see @ref propertyValueWriteTelegram.
      */
     virtual int loadProperty(int objectIdx, const uint8_t* data, int len);
 
@@ -410,10 +409,6 @@ public:
     /**
      * Processes an A_PropertyValue_Write: writes the value and answers with the value stored now. A write of
      * PID_LOAD_STATE_CONTROL is a load event (@ref loadProperty), the response holds the new load state.
-     * @details After the flush of the user memory gave up (@ref BcuDefault::flushGivenUp) the user EEPROM stays
-     *          unchanged: a property in it isn't written, and a load event isn't evaluated but answered with the load
-     *          state Error. The stored load state stays and is read afterwards, because Error can't be stored
-     *          (KNX 03_05_01 4.23.1: the load state is kept in non-volatile memory).
      *
      * @return false if the property was not found, is not writable or was not written (response with 0 elements)
      */

@@ -90,14 +90,21 @@ public:
      *          EEPROM may persist the load state right away (@ref UserEepromSpi, a page of @ref UserEepromFlash), and
      *          a power loss must not leave a loaded state with missing parameters. With the RAM mirror,
      *          @ref flushUserMemory kept this order alone.
-     *          An extension of the user memory (@ref setUserMemoryExtension) is made persistent first as well; if that
-     *          fails, the load state isn't set.
-     * @return false if the load state could not be set (see @ref UserEepromBCU2::setLoadState)
+     *          An extension of the user memory (@ref setUserMemoryExtension) is made persistent first as well. If that
+     *          fails or the load state can't be written, it is an error during the load process: this and every load
+     *          state machine in Loading go to Error (KNX 03_05_01 4.23.2.3.2, @ref userMemoryWriteFailed).
+     * @return The load state set: @p state or LS_ERROR
      */
-    bool storeLoadState(uint8_t objectIdx, uint8_t state);
+    uint8_t storeLoadState(uint8_t objectIdx, uint8_t state);
 
-    // for the property services (PropertiesBCU2): after giving up they change no persistent memory
-    using BcuDefault::flushGivenUp;
+    /**
+     * A failed write of the user memory (a flush, or a write the backend of the user EEPROM or of the extension
+     * reported as failed) is an error during the load process: every load state machine in Loading goes to Error
+     * (KNX 03_05_01 4.23.2.3.2). Error is stored like every load state (4.23.1); if it can't be written, the user
+     * EEPROM keeps it in RAM (@ref UserEepromBCU2::setLoadState). Loaded and Unloaded stay. A write rejected for its
+     * address or length isn't a failed write.
+     */
+    void userMemoryWriteFailed() const override;
 
     /**
      * A further range of configuration memory beside the user EEPROM, e.g. instead of a @ref MemMapper range when the
@@ -105,7 +112,7 @@ public:
      * @ref flushUserMemory and @ref storeLoadState make it persistent before the user EEPROM. Calls the begin() of
      * its backend, so it can be set before or after @ref begin.
      * A change of the extension alone is flushed by @ref loop after the same delay as the user EEPROM
-     * (@ref UserMemoryExtension::writeDelayElapsed); after a failed flush it waits like the user EEPROM
+     * (@ref UserMemoryExtension::writeDelayElapsed); after a failed flush it waits for a change like the user EEPROM
      * (@ref flushUserMemoryFromLoop).
      * @note An extension that can't be read in an interrupt (e.g. @ref UserEepromSpi) also puts the group addresses
      *       into RAM (@ref AddrTablesBCU2::enableGroupAddressCache): the bus interrupt reads the address table, a
@@ -258,8 +265,7 @@ protected:
 
     /**
      * Reads or writes a memory telegram if there is an extension (@ref setUserMemoryExtension): in pieces, the part in
-     * the extension directly, the parts in front of and behind it through @ref BcuDefault. After the flush gave up
-     * (@ref flushGivenUp), a write to the extension fails like one to the user EEPROM.
+     * the extension directly, the parts in front of and behind it through @ref BcuDefault.
      *
      * @return true if all pieces were done, false at the first one that failed (the pieces before are done)
      */

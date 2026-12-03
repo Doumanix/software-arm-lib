@@ -158,7 +158,7 @@ void BcuDefault::loop()
         }
     }
 
-    // A failed flush leaves the user EEPROM modified, a later loop() tries again
+    // A failed flush leaves the user EEPROM modified, the next change of the user memory tries again
     if (userEeprom->isModified() && !directConnection() && userEeprom->writeDelayElapsed())
     {
         flushUserMemoryFromLoop(userEeprom->flushHeld());
@@ -167,26 +167,15 @@ void BcuDefault::loop()
 
 void BcuDefault::flushUserMemoryFromLoop(const bool held)
 {
-    if (flushGivenUp())
+    if (held)
     {
-        if (held)
-        {
-            return; // until a change or a restart, the changes are only in RAM
-        }
-        flushFailures = 0; // a change starts a new series of attempts
+        return; // until a change or a restart, the changes are only in RAM
     }
-    else if ((flushFailures != 0) && (elapsed(flushFailTime) < (FLUSH_RETRY_MS << (flushFailures - 1))))
+    if (!flushUserMemory(UsrCallbackType::flash))
     {
-        return; // don't pause the bus and wear the flash in every loop() while it fails
+        userEeprom->holdFlush(); // also if the extension failed and the user EEPROM wasn't written
+        userMemoryWriteFailed(); // a load state it changes is a change: the next loop() tries to store it
     }
-    if (flushUserMemory(UsrCallbackType::flash))
-    {
-        flushFailures = 0;
-        return;
-    }
-    userEeprom->holdFlush(); // also if the extension failed and the user EEPROM wasn't written
-    flushFailures++;
-    flushFailTime = millis();
 }
 
 void BcuDefault::end()
@@ -427,10 +416,9 @@ bool BcuDefault::processApciMemoryOperation(unsigned int addressStart, uint8_t* 
             }
             else
             {
-                // After the flush gave up, a write would only reach the RAM: it is rejected, changes nothing and
-                // doesn't start new attempts (flushUserMemoryFromLoop). Only a restart tries again.
-                if (flushGivenUp() || !userEeprom->write(addressStart, &payLoad[0], copyCount))
+                if (!userEeprom->write(addressStart, &payLoad[0], copyCount))
                 {
+                    userMemoryWriteFailed(); // in range: the backend failed
                     return (false);
                 }
                 userEeprom->modified(true);
@@ -451,8 +439,9 @@ bool BcuDefault::processApciMemoryOperation(unsigned int addressStart, uint8_t* 
             }
             else
             {
-                if (flushGivenUp() || !userEeprom->write(addressStart, &payLoad[0], copyCount)) // see above
+                if (!userEeprom->write(addressStart, &payLoad[0], copyCount))
                 {
+                    userMemoryWriteFailed(); // in range: the backend failed
                     return (false);
                 }
                 userEeprom->modified(true);

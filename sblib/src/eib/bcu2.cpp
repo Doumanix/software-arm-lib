@@ -16,6 +16,7 @@
 #include "sblib/bits.h"
 #include <cstring>
 
+static_assert(UserEepromBCU2::LOAD_STATE_ERROR == LS_ERROR, "the user EEPROM keeps LS_ERROR in RAM");
 
 void BCU2::setOwnAddress(const uint16_t addr)
 {
@@ -113,31 +114,44 @@ inline void BCU2::begin(const int manufacturer, const int deviceType, const int 
     static_cast<ComObjectsBCU2*>(this->comObjects)->printObjectConfigTable();
 }
 
-bool BCU2::storeLoadState(const uint8_t objectIdx, const uint8_t state)
+uint8_t BCU2::storeLoadState(const uint8_t objectIdx, uint8_t state)
 {
     if ((memMapper != nullptr) && memMapper->isModified())
     {
         flashGuard.pauseForFlash();
-        static_cast<void>(memMapper->doFlash());
+        static_cast<void>(memMapper->doFlash()); // a failed write ends in fatalError()
         flashGuard.resumeAfterFlash();
     }
+    bool flushed = true;
     if ((memoryExtension != nullptr) && memoryExtension->isModified())
     {
         flashGuard.pauseForFlash();
-        const bool flushed = memoryExtension->flush();
+        flushed = memoryExtension->flush();
         flashGuard.resumeAfterFlash();
-        if (!flushed)
-        {
-            return false; // the load state must not be persisted before the data of the extension
-        }
     }
-    // marks the user EEPROM as modified only on a change
-    const bool stored = userEeprom->setLoadState(objectIdx, state);
+    // marks the user EEPROM as modified only on a change; no state before the data of the extension
+    if (!flushed || !userEeprom->setLoadState(objectIdx, state))
+    {
+        userMemoryWriteFailed();
+        state = LS_ERROR;
+        static_cast<void>(userEeprom->setLoadState(objectIdx, state)); // in RAM if it can't be written
+    }
     if (objectIdx == OT_ADDR_TABLE)
     {
         static_cast<AddrTablesBCU2*>(addrTables)->refreshGroupAddresses();
     }
-    return stored;
+    return state;
+}
+
+void BCU2::userMemoryWriteFailed() const
+{
+    for (uint8_t objectIdx = 0; objectIdx < UserEepromBCU2::LOAD_STATE_COUNT; objectIdx++)
+    {
+        if (userEeprom->loadState(objectIdx) == LS_LOADING)
+        {
+            static_cast<void>(userEeprom->setLoadState(objectIdx, LS_ERROR)); // in RAM if it can't be written
+        }
+    }
 }
 
 void BCU2::begin(const int manufacturer, const int deviceType, const int version)
@@ -149,13 +163,13 @@ void BCU2::loop()
 {
     BcuDefault::loop();
 
-    // A changed extension without a change of the user EEPROM: BcuDefault::loop() didn't flush it. After it gave up,
-    // a change of the extension starts a new series of attempts, also with an unwritten user EEPROM.
+    // A changed extension that BcuDefault::loop() didn't flush: the user EEPROM is unchanged, or it waits for a change
+    // after a failed flush. A change of the extension tries again, also with an unwritten user EEPROM.
     if (enabled && (memoryExtension != nullptr) && memoryExtension->isModified() &&
-        (!userEeprom->isModified() || flushGivenUp()) && !directConnection() && !bus->sendingFrame() &&
+        (!userEeprom->isModified() || userEeprom->flushHeld()) && !directConnection() && !bus->sendingFrame() &&
         memoryExtension->writeDelayElapsed())
     {
-        flushUserMemoryFromLoop(memoryExtension->flushHeld()); // shares the count with the user EEPROM
+        flushUserMemoryFromLoop(memoryExtension->flushHeld());
     }
 
     UserEepromBackend* const backend = userEeprom->backend();
@@ -254,8 +268,11 @@ bool BCU2::extensionMemoryOperation(uint32_t addressStart, uint8_t* payLoad, con
             }
             else
             {
-                // like the user EEPROM (BcuDefault::processApciMemoryOperation): rejected after the flush gave up
-                done = !flushGivenUp() && memoryExtension->write(addressStart, payLoad, count);
+                done = memoryExtension->write(addressStart, payLoad, count);
+                if (!done)
+                {
+                    userMemoryWriteFailed(); // in range: the backend failed
+                }
             }
         }
         else

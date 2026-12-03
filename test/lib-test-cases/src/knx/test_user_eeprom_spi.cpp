@@ -443,7 +443,7 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: the extension of the 
         REQUIRE_FALSE(f.extension->isModified());
     }
 
-    SECTION("the load state isn't set while the extension can't be made persistent")
+    SECTION("the load state isn't Loaded while the extension can't be made persistent")
     {
         f.loadControlMem(OT_APPLICATION, LC_START_LOADING);
         REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_LOADING);
@@ -451,42 +451,10 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: the extension of the 
         chip.stuckInWriteCycle = true;
         f.loadControlMem(OT_APPLICATION, LC_LOAD_COMPLETED);
         chip.stuckInWriteCycle = false; // the user EEPROM in the same chip can be read again
-        REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_LOADING);
+        // an error during the load process (KNX 03_05_01 4.23.2.3.2)
+        REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_ERROR);
         REQUIRE(f.extension->isModified());
     }
-}
-
-TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: a failed chip isn't flushed in every loop()",
-          "[poc][spiBackend]")
-{
-    using F = Mask0701Fixture;
-    mask07xx::BackendChoice backend("spi");
-    mask07xx::FlushTimes flushes; // outlives the fixture
-    F f;
-    SpiEepromEmulator& chip = F::spiChip();
-    f.bcu->setUsrCallback(&flushes);
-    mask07xx::flush(f);
-
-    chip.ignoreWriteEnable = true; // the chip fails
-    f.memoryWrite(F::USER_EEPROM_FIRST + 0x20, {0xA5});
-    chip.ignoreWriteEnable = false;
-    REQUIRE(f.spiUserEeprom->failed());
-    REQUIRE(f.bcu->userEeprom->isModified()); // the chip may have taken a part, a flush reports the failure
-
-    // The failed chip isn't accessed any more, millis() can be set directly
-    const uint32_t start = millis();
-    const std::vector<uint32_t> times = mask07xx::loopUntil(f, flushes, start + 600000);
-    REQUIRE(times.size() == BcuDefault::FLUSH_ATTEMPTS);
-    CHECK(times[0] - start <= 60); // after the write delay
-    std::vector<uint32_t> waits;
-    for (size_t i = 1; i < times.size(); i++)
-    {
-        waits.push_back(times[i] - times[i - 1]);
-    }
-    CHECK(waits == std::vector<uint32_t> {1000, 2000, 4000, 8000, 16000, 32000, 64000});
-    CHECK(f.bcu->flushGivenUp());
-    CHECK(f.bcu->userEeprom->isModified());
-    f.bcu->setUsrCallback(nullptr);
 }
 
 TEST_CASE("A failure of the SPI backend reaches the writer of the user EEPROM", "[userEeprom][spiBackend]")
@@ -516,10 +484,8 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: a Memory_Write to a f
 {
     using F = Mask0701Fixture;
     mask07xx::BackendChoice backend("spi");
-    mask07xx::FlushTimes flushes; // outlives the fixture
     F f;
     SpiEepromEmulator& chip = F::spiChip();
-    f.bcu->setUsrCallback(&flushes);
     CHECK(mask07xx::memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x20, {0xA5}) == 1);
 
     chip.ignoreWriteEnable = true;
@@ -529,15 +495,4 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: a Memory_Write to a f
     CHECK(mask07xx::memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x22, {0x33}) == 0); // failed before
     const uint8_t value = 0x33;
     CHECK_FALSE(f.bcu->writeUserMemory(F::USER_EEPROM_FIRST + 0x22, &value, 1));
-
-    // The failed chip isn't accessed any more, millis() can be set directly. After giving up, writes don't
-    // start new flushes: they change nothing.
-    const uint32_t start = millis();
-    std::vector<uint32_t> times = mask07xx::loopUntil(f, flushes, start + 600000);
-    REQUIRE(times.size() == BcuDefault::FLUSH_ATTEMPTS);
-    REQUIRE(f.bcu->flushGivenUp());
-    CHECK_FALSE(f.memoryWrite(F::USER_EEPROM_FIRST + 0x23, {0x44}));
-    times = mask07xx::loopUntil(f, flushes, start + 700000);
-    CHECK(times.empty());
-    f.bcu->setUsrCallback(nullptr);
 }

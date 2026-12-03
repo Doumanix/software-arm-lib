@@ -52,7 +52,7 @@ const PropertyDef* PropertiesBCU2::propertyDef(const int objectIdx, const Proper
     return findProperty(propertyId, propertiesTab()[objectIdx]);
 }
 
-LoadState PropertiesBCU2::handleLoadStateMachine([[maybe_unused]] const int objectIdx, const uint8_t* data, const int len)
+LoadState PropertiesBCU2::handleLoadStateMachine(const int objectIdx, const uint8_t* data, const int len)
 {
     // FIXME at least these "interface objects" should support their load states.
     // userEeprom->loadState[OT_ADDR_TABLE]
@@ -64,6 +64,10 @@ LoadState PropertiesBCU2::handleLoadStateMachine([[maybe_unused]] const int obje
     LoadState newLoadState = LS_ERROR;
 
     auto loadcontrol = LoadControl(data[0] & 7);
+    if ((loadcontrol != LC_UNLOAD) && (bcu->userEeprom->loadState(objectIdx) == LS_ERROR))
+    {
+        return LS_ERROR; // only Unload leaves Error (KNX 03_05_01 4.23.2.3.3 Table 94)
+    }
     switch (loadcontrol) // the control state
     {
         case LC_START_LOADING: // Load
@@ -547,26 +551,13 @@ bool PropertiesBCU2::propertyValueWriteTelegram(const int objectIdx, const Prope
     int len;
     if (type == PDT_CONTROL)
     {
-        int state = LS_ERROR; // after the flush gave up only the response tells Error, nothing is stored
-        if (!bcu->flushGivenUp())
-        {
-            len = bcu->bus->telegramLen - (dataIndex + 1);
-            state = loadProperty(objectIdx, data, len);
-            if (!bcu->storeLoadState(objectIdx, state))
-            {
-                return false; // load state not set
-            }
-        }
+        len = bcu->bus->telegramLen - (dataIndex + 1);
+        const uint8_t state = bcu->storeLoadState(objectIdx, loadProperty(objectIdx, data, len));
         sendBuffer[telegramTpciIndex(sendBuffer) + 6] = state;
         len = 1;
     }
     else
     {
-        if (bcu->flushGivenUp() && (def->valueMemory(bcu) == bcu->userEeprom))
-        {
-            return false; // the flush gave up, the user EEPROM stays unchanged until a restart
-        }
-
         // all properties of the property tables have exactly one element
         const int numElements = 1;
         if (start == 0)
@@ -598,7 +589,15 @@ bool PropertiesBCU2::propertyValueWriteTelegram(const int objectIdx, const Prope
         {
             memcpy(value, data, len);
         }
-        if (!def->writeValue(bcu, start * size, value, len) || !def->readValue(bcu, start * size, value, len))
+        if (!def->writeValue(bcu, start * size, value, len))
+        {
+            if (def->valueMemory(bcu) == bcu->userEeprom)
+            {
+                bcu->userMemoryWriteFailed(); // the elements are checked above: the backend failed
+            }
+            return false;
+        }
+        if (!def->readValue(bcu, start * size, value, len))
         {
             return false;
         }
