@@ -55,9 +55,9 @@ bool MASK0701::processApciMemoryWritePDU(const int addressStart, uint8_t* payLoa
         if (objectIdx < INTERFACE_OBJECT_COUNT)
         {
             const int state = properties->loadProperty(objectIdx, &payLoad[0], lengthPayLoad);
-            const bool stored = storeLoadState(objectIdx, state);
+            static_cast<void>(storeLoadState(objectIdx, state)); // read at LOAD_STATE_ADDR, also Error
             DB_PROPERTIES(serial.println());
-            return stored;
+            return true;
         }
         else
         {

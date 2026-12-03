@@ -285,6 +285,12 @@ protected:
      */
     [[nodiscard]] virtual bool flushUserMemoryExtension() const { return true; }
 
+    /**
+     * Called by @ref flushUserMemoryFromLoop after a failed flush: a mask with load state machines sets those in
+     * Loading to Error (@ref BCU2::userMemoryFlushFailed).
+     */
+    virtual void userMemoryFlushFailed() {}
+
     uint8_t masterResetChannel = 0; //!< Channel Number of the A_Restart that calls masterResetErase()
 
     MemMapper* memMapper;

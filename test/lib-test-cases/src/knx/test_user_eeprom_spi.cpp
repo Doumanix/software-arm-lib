@@ -443,7 +443,7 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: the extension of the 
         REQUIRE_FALSE(f.extension->isModified());
     }
 
-    SECTION("the load state isn't set while the extension can't be made persistent")
+    SECTION("the load state isn't Loaded while the extension can't be made persistent")
     {
         f.loadControlMem(OT_APPLICATION, LC_START_LOADING);
         REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_LOADING);
@@ -451,7 +451,8 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: the extension of the 
         chip.stuckInWriteCycle = true;
         f.loadControlMem(OT_APPLICATION, LC_LOAD_COMPLETED);
         chip.stuckInWriteCycle = false; // the user EEPROM in the same chip can be read again
-        REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_LOADING);
+        // an error during the load process (KNX 03_05_01 4.23.2.3.2)
+        REQUIRE(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_ERROR);
         REQUIRE(f.extension->isModified());
     }
 }
