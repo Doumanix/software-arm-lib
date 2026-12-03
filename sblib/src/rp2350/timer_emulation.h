@@ -66,7 +66,6 @@ namespace timer_emulation
         bool pulseEndPending = false; // bus PWM: pulse ends at the counter reset after the MAT2 event
         uint32_t pulseEndUs = 0;
         uint32_t pulseStartUs = 0; // bus PWM: actual start of the pulse (TX HIGH)
-        uint32_t pulseWidthUs = 0; // bus PWM: nominal width MAT2 + 1 - MAT0
 
         uint32_t captureValue[CaptureChannels] = {};
         int captureModeValue[CaptureChannels] = {};

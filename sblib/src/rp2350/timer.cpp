@@ -416,7 +416,235 @@ namespace
         restore_interrupts(irqState);
     }
 
-    // Hardware alarm interrupt: process the due matches of the timer.
+    // Bus PWM in one alarm interrupt: the TX edge taken over from the state machine
+    struct TxEdgeTakenOver
+    {
+        bool pulseBefore = false; // a pulse was running when the interrupt started
+        bool riseDone = false;    // the state machine switched the pulse start at riseUs
+        uint32_t riseUs = 0;
+        uint32_t pulseEndedUs = 0; // end of a pulse that ended in this interrupt (a MAT0 event before it falls into it)
+    };
+
+    // Result of the match processing of one alarm interrupt
+    struct MatchEvents
+    {
+        bool hadReset = false; // a match with RESET was due
+        uint32_t resetEventUs = 0;
+        uint32_t resetHoldValue = 0;
+        bool firedPulseEnd = false; // MAT2 was due
+        uint32_t pulseEndUs = 0;    // end of the pulse by MAT2: the MAT2 event, with RESET one microsecond later
+    };
+
+    // Bus PWM: take over the TX edge switched by the state machine. The match processing then finds the match due
+    // and only does the bookkeeping.
+    void TIMER_RAM_FUNC(takeOverTxEdge)(const uint8_t timerNum, TxEdgeTakenOver& edge)
+    {
+        edge.pulseBefore = timers[timerNum].matchLevel[PwmStartChannel];
+        bool rising = false;
+        uint32_t edgeUs = 0;
+        if (!pioTxTakeOver(rising, edgeUs))
+        {
+            return;
+        }
+        if (rising)
+        {
+            edge.riseDone = true;
+            edge.riseUs = edgeUs;
+        }
+        else
+        {
+            edge.pulseEndedUs = edgeUs;
+            endPulse(timerNum);
+        }
+    }
+
+    // Bus PWM: the pulse ends with the counter reset one microsecond after the MAT2 event
+    // (not expected: the state machine ends it)
+    void TIMER_RAM_FUNC(endPendingPulse)(const uint8_t timerNum, const uint32_t now, TxEdgeTakenOver& edge)
+    {
+        const TimerState& st = timers[timerNum];
+        if (st.pulseEndPending && static_cast<int32_t>(now - st.pulseEndUs) >= 0)
+        {
+            edge.pulseEndedUs = st.pulseEndUs;
+            endPulse(timerNum);
+        }
+    }
+
+    /**
+     * Bus PWM, pulse start: MAT0 is due and the state machine switched its edge.
+     * @return true if the match processing takes the pulse start over now (startPulse())
+     */
+    bool TIMER_RAM_FUNC(pulseStartDue)(const uint8_t timerNum, const int64_t pos, const uint32_t now,
+                                       const TxEdgeTakenOver& edge)
+    {
+        TimerState& st = timers[timerNum];
+        bool pwmDue = st.pwmEnabled[PwmStartChannel] && matchActive(timerNum, PwmStartChannel) &&
+                      matchDue(timerNum, PwmStartChannel, pos, now);
+        // MAT0 re-armed during a running pulse (bus.cpp syncs to a foreign edge captured just before our
+        // pulse start): the output is HIGH already, so as on the LPC11xx the match changes nothing. It is
+        // consumed and must not start a second pulse at the pulse end.
+        if (pwmDue && !edge.riseDone &&
+            (st.matchLevel[PwmStartChannel] ||
+             (edge.pulseBefore &&
+              static_cast<int32_t>(matchEventUs(timerNum, PwmStartChannel, pos, now) - edge.pulseEndedUs) < 0)))
+        {
+            st.pwmEnabled[PwmStartChannel] = false;
+            if (st.deadlineState[PwmStartChannel] == DeadlineState::Pending)
+            {
+                st.deadlineState[PwmStartChannel] = DeadlineState::Fired;
+            }
+            pwmDue = false;
+        }
+        // The state machine switched the pulse start, then bus.cpp re-armed MAT0 within this pulse before this
+        // interrupt took the edge over (sync to a foreign edge captured just before our start): as on the
+        // LPC11xx the output is HIGH already, the switched edge is the start of this pulse and the match is
+        // consumed with it. A MAT0 after the planned pulse end is the next pulse.
+        if (!pwmDue && edge.riseDone && st.pwmEnabled[PwmStartChannel] && matchActive(timerNum, PwmStartChannel) &&
+            static_cast<int32_t>(st.pwmArmedUs - edge.riseUs) >= 0 && pioTxEndPlanned() &&
+            static_cast<int32_t>(matchEventUs(timerNum, PwmStartChannel, pos, now) - pioTxFirstPlannedUs()) < 0)
+        {
+            pwmDue = true;
+        }
+        if (pwmDue && !edge.riseDone)
+        {
+            // The state machine switches the pulse start at its planned time (PioTargetLeadUs later if MAT0 came
+            // late), the match processing follows when it takes over the edge
+            pwmDue = false;
+        }
+        return pwmDue;
+    }
+
+    // Match processing: flags, the time of each due match event, STOP at once; RESET is applied by applyReset()
+    void TIMER_RAM_FUNC(processMatches)(const uint8_t timerNum, const int64_t pos, const uint32_t now,
+                                        MatchEvents& events)
+    {
+        TimerState& st = timers[timerNum];
+        // The pulse ends with the cycle reset one microsecond after the MAT2 event (with RESET)
+        uint32_t endOffset = 1u;
+        if (!(st.matchModeValue[PwmEndChannel] & RESET))
+        {
+            endOffset = 0u;
+        }
+
+        for (int ch = 0; ch < MatchChannels; ++ch)
+        {
+            if (!(st.matchModeValue[ch] & MatchActions) || !matchActive(timerNum, ch))
+            {
+                continue;
+            }
+            if (!matchDue(timerNum, ch, pos, now))
+            {
+                continue;
+            }
+
+            // As on the LPC11xx only INTERRUPT sets the flag and calls the handler, RESET and STOP act without it
+            if (st.matchModeValue[ch] & INTERRUPT)
+            {
+                st.flags |= Timer::flagMask(static_cast<TimerMatch>(ch));
+            }
+            // Time of the match event: the deadline, or when the counter reached the match value
+            uint32_t eventUs;
+            if (st.deadlineState[ch] == DeadlineState::Pending)
+            {
+                st.deadlineState[ch] = DeadlineState::Fired;
+                eventUs = st.deadlineUs[ch];
+            }
+            else
+            {
+                eventUs = now - static_cast<uint32_t>(pos - static_cast<int64_t>(st.matchValue[ch]));
+                // No new event until the counter reaches the match value again
+                st.matchFired[ch] = true;
+                st.firedCycle[ch] = counterCycle(st, now);
+            }
+
+            if (ch == PwmEndChannel)
+            {
+                events.firedPulseEnd = true;
+                events.pulseEndUs = eventUs + endOffset;
+            }
+
+            if (st.matchModeValue[ch] & RESET)
+            {
+                if (!events.hadReset || static_cast<int32_t>(eventUs - events.resetEventUs) < 0)
+                {
+                    events.resetEventUs = eventUs;
+                    events.resetHoldValue = valueAt(timerNum, eventUs);
+                }
+                events.hadReset = true;
+            }
+
+            if (st.matchModeValue[ch] & STOP)
+            {
+                st.stoppedValue = valueAt(timerNum, eventUs);
+                st.stoppedCycle = counterCycle(st, now);
+                st.running = false;
+            }
+        }
+    }
+
+    // Bus PWM, pulse start: the state machine switched TX HIGH at riseUs
+    void TIMER_RAM_FUNC(startPulse)(TimerState& st, const uint32_t riseUs)
+    {
+        // MAT0 is a one-shot pulse start, re-armed by the next match(MAT0, value).
+        // The match value is kept as on the LPC11xx: bus.cpp compares the captured echo of
+        // our own pulse with timer.match(pwmChannel) to detect collisions. The bring-up set
+        // it to 0xffff here, so every own echo looked like a collision (finding K2).
+        st.pwmEnabled[PwmStartChannel] = false;
+        if (st.deadlineState[PwmStartChannel] == DeadlineState::Pending)
+        {
+            st.deadlineState[PwmStartChannel] = DeadlineState::Fired;
+        }
+        st.matchLevel[PwmStartChannel] = true;
+        st.pulseEndPending = false;
+        st.pulseStartUs = riseUs;
+    }
+
+    // Bus PWM, pulse end: the MAT2 event ends the running pulse at nominalEndUs (with RESET one microsecond later)
+    void TIMER_RAM_FUNC(endPulseAtMatch)(const uint8_t timerNum, const uint32_t now, const uint32_t nominalEndUs)
+    {
+        TimerState& st = timers[timerNum];
+        // The state machine started the pulse in time: it ends at the MAT2 event as on the LPC11xx
+        const uint32_t pulseEndUs = pioBusPulseEnd(st.pulseStartUs, nominalEndUs);
+        const int32_t remaining = static_cast<int32_t>(pulseEndUs - now);
+        // The state machine switches a planned pulse end, no busy wait for it
+        const bool pioPlannedEnd = pioTxEndPlanned();
+        if (remaining <= static_cast<int32_t>(PulseEndBusyWaitUs) && !pioPlannedEnd)
+        {
+            // Usually 1 us (the reset tick): wait here, another interrupt would add its latency.
+            // Not expected, the state machine ends the pulse.
+            while (static_cast<int32_t>(pulseEndUs - nowUs()) > 0)
+            {
+                // wait for the pulse end
+            }
+            endPulse(timerNum);
+        }
+        else
+        {
+            st.pulseEndPending = true;
+            st.pulseEndUs = pulseEndUs;
+        }
+    }
+
+    // RESET as on the LPC11xx: the timer holds the match value until the next microsecond,
+    // then it is 0. A RESET cycle has match value + 1 microseconds.
+    void TIMER_RAM_FUNC(applyReset)(TimerState& st, const MatchEvents& events)
+    {
+        if (st.running)
+        {
+            noteCycleChange(st, events.resetEventUs + 1);
+            st.startUs = events.resetEventUs + 1;
+            st.holdValue = events.resetHoldValue;
+            st.holdActive = true;
+        }
+        else
+        {
+            st.stoppedValue = 0; // RESET and STOP: stopped at 0
+        }
+        rearmMatches(st);
+    }
+
+    // Hardware alarm interrupt: process the due matches of the timer. The bus PWM (MAT0 starts the pulse, MAT2
+    // ends it) only on the bus timer.
     void TIMER_RAM_FUNC(alarmCallback)(const uint alarmNum)
     {
         const int8_t timerNumOfAlarm = timerOfAlarm[alarmNum];
@@ -427,241 +655,42 @@ namespace
 
         const uint8_t timerNum = static_cast<uint8_t>(timerNumOfAlarm);
         TimerState& st = timers[timerNum];
+        const bool busPwm = hasBusPins(timerNum);
 
-        // Bus PWM: take over the TX edge switched by the state machine. The match processing below then finds
-        // the match due and only does the bookkeeping.
-        bool txRiseDone = false;
-        uint32_t txRiseUs = 0;
-        // A pulse that ends in this interrupt: its end time (a MAT0 event before it falls into the pulse)
-        const bool pulseBefore = st.matchLevel[PwmStartChannel];
-        uint32_t pulseEndedUs = 0;
-        bool pioRising = false;
-        uint32_t pioEdgeUs = 0;
-        if (hasBusPins(timerNum) && pioTxTakeOver(pioRising, pioEdgeUs))
+        TxEdgeTakenOver edge;
+        if (busPwm)
         {
-            if (pioRising)
-            {
-                txRiseDone = true;
-                txRiseUs = pioEdgeUs;
-            }
-            else
-            {
-                pulseEndedUs = pioEdgeUs;
-                endPulse(timerNum);
-            }
+            takeOverTxEdge(timerNum, edge);
         }
-
         const uint32_t now = nowUs();
-
-        // Bus PWM: the pulse ends with the counter reset one microsecond after the MAT2 event
-        // (not expected for the bus timer: the state machine ends it)
-        if (st.pulseEndPending && static_cast<int32_t>(now - st.pulseEndUs) >= 0)
+        if (busPwm)
         {
-            pulseEndedUs = st.pulseEndUs;
-            endPulse(timerNum);
+            endPendingPulse(timerNum, now, edge);
         }
 
         if (st.running)
         {
             const int64_t pos = counterPos(timerNum, now);
-
-            bool hadReset = false;
-            uint32_t resetEventUs = 0;
-            uint32_t resetHoldValue = 0;
-            bool firedPulseEnd = false;
-            uint32_t pulseEndUs = 0;
-
-            bool pwmDue =st.pwmEnabled[PwmStartChannel] && matchActive(timerNum, PwmStartChannel) &&
-                          matchDue(timerNum, PwmStartChannel, pos, now);
-            // MAT0 re-armed during a running pulse (bus.cpp syncs to a foreign edge captured just before our
-            // pulse start): the output is HIGH already, so as on the LPC11xx the match changes nothing. It is
-            // consumed and must not start a second pulse at the pulse end.
-            if (pwmDue && !txRiseDone &&
-                (st.matchLevel[PwmStartChannel] ||
-                 (pulseBefore &&
-                  static_cast<int32_t>(matchEventUs(timerNum, PwmStartChannel, pos, now) - pulseEndedUs) < 0)))
+            bool pwmDue = false;
+            if (busPwm)
             {
-                st.pwmEnabled[PwmStartChannel] = false;
-                if (st.deadlineState[PwmStartChannel] == DeadlineState::Pending)
-                {
-                    st.deadlineState[PwmStartChannel] = DeadlineState::Fired;
-                }
-                pwmDue = false;
-            }
-            // The state machine switched the pulse start, then bus.cpp re-armed MAT0 within this pulse before this
-            // interrupt took the edge over (sync to a foreign edge captured just before our start): as on the
-            // LPC11xx the output is HIGH already, the switched edge is the start of this pulse and the match is
-            // consumed with it. A MAT0 after the planned pulse end is the next pulse.
-            if (!pwmDue && txRiseDone && st.pwmEnabled[PwmStartChannel] && matchActive(timerNum, PwmStartChannel) &&
-                static_cast<int32_t>(st.pwmArmedUs - txRiseUs) >= 0 && pioTxEndPlanned() &&
-                static_cast<int32_t>(matchEventUs(timerNum, PwmStartChannel, pos, now) - pioTxFirstPlannedUs()) < 0)
-            {
-                pwmDue = true;
-            }
-            if (pwmDue && !txRiseDone && hasBusPins(timerNum))
-            {
-                // The state machine switches the pulse start at its planned time (PioTargetLeadUs later if MAT0 came
-                // late), the match processing follows when it takes over the edge
-                pwmDue = false;
-            }
-            const bool pulseEndDue = (st.matchModeValue[PwmEndChannel] & MatchActions) &&
-                                     matchActive(timerNum, PwmEndChannel) &&
-                                     matchDue(timerNum, PwmEndChannel, pos, now);
-            const bool pulseEndWithReset = (st.matchModeValue[PwmEndChannel] & RESET) != 0;
-
-            // Nominal pulse width: MAT2 + 1 - MAT0 with RESET (the pulse ends with the cycle reset)
-            uint32_t endOffset = 1u;
-            if (!pulseEndWithReset)
-            {
-                endOffset = 0u;
-            }
-            uint32_t pulseWidth = 1;
-            if (st.matchValue[PwmEndChannel] + endOffset > st.matchValue[PwmStartChannel])
-            {
-                pulseWidth = st.matchValue[PwmEndChannel] + endOffset - st.matchValue[PwmStartChannel];
+                pwmDue = pulseStartDue(timerNum, pos, now, edge);
             }
 
-            // If pulse start and pulse end are both due in the same interrupt (late interrupt),
-            // don't collapse the pulse: the pulse starts now and the MAT2 event moves by the pulse
-            // width. The match value of MAT2 stays unchanged.
-            // The state machine started the pulse at its time (txRiseDone): the pulse end is due at its own time
-            const bool movePulseEnd = pwmDue && pulseEndDue && !txRiseDone;
-            if (movePulseEnd)
-            {
-                st.deadlineUs[PwmEndChannel] = now + pulseWidth - endOffset;
-                st.deadlineState[PwmEndChannel] = DeadlineState::Pending;
-            }
-
-            for (int ch = 0; ch < MatchChannels; ++ch)
-            {
-                if (!(st.matchModeValue[ch] & MatchActions) || !matchActive(timerNum, ch))
-                {
-                    continue;
-                }
-                if (ch == PwmEndChannel && movePulseEnd)
-                {
-                    continue;
-                }
-                if (!matchDue(timerNum, ch, pos, now))
-                {
-                    continue;
-                }
-
-                // As on the LPC11xx only INTERRUPT sets the flag and calls the handler, RESET and STOP act without it
-                if (st.matchModeValue[ch] & INTERRUPT)
-                {
-                    st.flags |= Timer::flagMask(static_cast<TimerMatch>(ch));
-                }
-                // Time of the match event: the deadline, or when the counter reached the match value
-                uint32_t eventUs;
-                if (st.deadlineState[ch] == DeadlineState::Pending)
-                {
-                    st.deadlineState[ch] = DeadlineState::Fired;
-                    eventUs = st.deadlineUs[ch];
-                }
-                else
-                {
-                    eventUs = now - static_cast<uint32_t>(pos - static_cast<int64_t>(st.matchValue[ch]));
-                    // No new event until the counter reaches the match value again
-                    st.matchFired[ch] = true;
-                    st.firedCycle[ch] = counterCycle(st, now);
-                }
-
-                if (ch == PwmEndChannel)
-                {
-                    firedPulseEnd = true;
-                    pulseEndUs = eventUs + endOffset;
-                }
-
-                if (st.matchModeValue[ch] & RESET)
-                {
-                    if (!hadReset || static_cast<int32_t>(eventUs - resetEventUs) < 0)
-                    {
-                        resetEventUs = eventUs;
-                        resetHoldValue = valueAt(timerNum, eventUs);
-                    }
-                    hadReset = true;
-                }
-
-                if (st.matchModeValue[ch] & STOP)
-                {
-                    st.stoppedValue = valueAt(timerNum, eventUs);
-                    st.stoppedCycle = counterCycle(st, now);
-                    st.running = false;
-                }
-            }
+            MatchEvents events;
+            processMatches(timerNum, pos, now, events);
 
             if (pwmDue)
             {
-                // MAT0 is a one-shot pulse start, re-armed by the next match(MAT0, value).
-                // The match value is kept as on the LPC11xx: bus.cpp compares the captured echo of
-                // our own pulse with timer.match(pwmChannel) to detect collisions. The bring-up set
-                // it to 0xffff here, so every own echo looked like a collision (finding K2).
-                st.pwmEnabled[PwmStartChannel] = false;
-                if (st.deadlineState[PwmStartChannel] == DeadlineState::Pending)
-                {
-                    st.deadlineState[PwmStartChannel] = DeadlineState::Fired;
-                }
-
-                // Actual start of the pulse: when the state machine switched TX HIGH, or now (other timers)
-                if (!txRiseDone)
-                {
-                    txRiseUs = nowUs();
-                }
-                st.matchLevel[PwmStartChannel] = true;
-                st.pulseEndPending = false;
-                st.pulseStartUs = txRiseUs;
-                st.pulseWidthUs = pulseWidth;
+                startPulse(st, edge.riseUs);
             }
-
-            if (firedPulseEnd && st.matchLevel[PwmStartChannel])
+            if (events.firedPulseEnd && st.matchLevel[PwmStartChannel])
             {
-                if (hasBusPins(timerNum))
-                {
-                    // The state machine started the pulse in time: it ends at the MAT2 event as on the LPC11xx
-                    pulseEndUs = pioBusPulseEnd(st.pulseStartUs, pulseEndUs);
-                }
-                else if (static_cast<int32_t>(st.pulseStartUs + st.pulseWidthUs - pulseEndUs) > 0)
-                {
-                    // A late start interrupt must not shorten the pulse: at least the nominal width
-                    pulseEndUs = st.pulseStartUs + st.pulseWidthUs;
-                }
-                const int32_t remaining = static_cast<int32_t>(pulseEndUs - now);
-                // The state machine switches a planned pulse end, no busy wait for it
-                const bool pioPlannedEnd = hasBusPins(timerNum) && pioTxEndPlanned();
-                if (remaining <= static_cast<int32_t>(PulseEndBusyWaitUs) && !pioPlannedEnd)
-                {
-                    // Usually 1 us (the reset tick): wait here, another interrupt would add its latency.
-                    // Not expected for the bus pins, the state machine ends the pulse.
-                    while (static_cast<int32_t>(pulseEndUs - nowUs()) > 0)
-                    {
-                        // wait for the pulse end
-                    }
-                    endPulse(timerNum);
-                }
-                else
-                {
-                    st.pulseEndPending = true;
-                    st.pulseEndUs = pulseEndUs;
-                }
+                endPulseAtMatch(timerNum, now, events.pulseEndUs);
             }
-
-            // RESET as on the LPC11xx: the timer holds the match value until the next microsecond,
-            // then it is 0. A RESET cycle has match value + 1 microseconds.
-            if (hadReset)
+            if (events.hadReset)
             {
-                if (st.running)
-                {
-                    noteCycleChange(st, resetEventUs + 1);
-                    st.startUs = resetEventUs + 1;
-                    st.holdValue = resetHoldValue;
-                    st.holdActive = true;
-                }
-                else
-                {
-                    st.stoppedValue = 0; // RESET and STOP: stopped at 0
-                }
-                rearmMatches(st);
+                applyReset(st, events);
             }
         }
 
@@ -954,11 +983,11 @@ void Timer::match(const int channel, const unsigned int value) const
     st.deadlineState[channel] = DeadlineState::Register;
     st.matchFired[channel] = false;
 
-    // MAT0 (pulse start) is one-shot after a fire; every new match(MAT0, value) re-arms it,
-    // on the bus timer 0xffff keeps it off.
-    if (channel == PwmStartChannel)
+    // Bus PWM: MAT0 (pulse start) is one-shot after a fire; every new match(MAT0, value) re-arms it,
+    // 0xffff keeps it off. The other timers have no PWM.
+    if (channel == PwmStartChannel && hasBusPins(timerNum))
     {
-        st.pwmEnabled[channel] = !hasBusPins(timerNum) || value < 0xffffu;
+        st.pwmEnabled[channel] = value < 0xffffu;
         st.pwmArmedUs = nowUs();
     }
 

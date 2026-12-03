@@ -437,6 +437,27 @@ TEST_CASE("RP2350 timer: 16 bit timer matches MAT2 at 0xffff", "[rp2350][timer]"
     CHECK(calls[0].flags == Timer::flagMask(TIMER_MATCH_MAT2));
 }
 
+TEST_CASE("RP2350 timer: MAT0 of a timer without bus pins leaves the match output LOW", "[rp2350][timer]")
+{
+    // LPC11xx: EM0 reflects the match output MAT0; without a pin action (EMR[5:4] = 0 after reset) a match does
+    // not change it (UM10398 Rev. 12.4, table 291). Only the bus timer has the emulated PWM output.
+    const auto t0 = fresh();
+    timer16_0.begin();
+    timer16_0.matchMode(TIMER_MATCH_MAT0, INTERRUPT);
+    timer16_0.match(TIMER_MATCH_MAT0, 100);
+    timer16_0.matchMode(TIMER_MATCH_MAT2, INTERRUPT);
+    timer16_0.match(TIMER_MATCH_MAT2, 110);
+    timer16_0.interrupts();
+    timer16_0.start();
+    sim::advance(105);
+    CHECK_FALSE(timer16_0.getMatchChannelLevel(TIMER_MATCH_MAT0));
+    sim::advance(100);
+    REQUIRE(calls.size() == 2);
+    CHECK(calls[0].timeUs == t0 + 100);
+    CHECK(calls[1].timeUs == t0 + 110);
+    CHECK(calls[1].flags == Timer::flagMask(TIMER_MATCH_MAT2));
+}
+
 TEST_CASE("RP2350 timer: match on a stopped timer does not fire", "[rp2350][timer]")
 {
     fresh();
