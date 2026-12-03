@@ -92,10 +92,19 @@ public:
      *          @ref flushUserMemory kept this order alone.
      *          An extension of the user memory (@ref setUserMemoryExtension) is made persistent first as well. If that
      *          fails or the load state can't be written, it is an error during the load process: this and every load
-     *          state machine in Loading go to Error (KNX 03_05_01 4.23.2.3.2, @ref userMemoryFlushFailed).
+     *          state machine in Loading go to Error (KNX 03_05_01 4.23.2.3.2, @ref userMemoryWriteFailed).
      * @return The load state set: @p state or LS_ERROR
      */
     uint8_t storeLoadState(uint8_t objectIdx, uint8_t state);
+
+    /**
+     * A failed write of the user memory (a flush, or a write the backend of the user EEPROM or of the extension
+     * reported as failed) is an error during the load process: every load state machine in Loading goes to Error
+     * (KNX 03_05_01 4.23.2.3.2). Error is stored like every load state (4.23.1); if it can't be written, the user
+     * EEPROM keeps it in RAM (@ref UserEepromBCU2::setLoadState). Loaded and Unloaded stay. A write rejected for its
+     * address or length isn't a failed write.
+     */
+    void userMemoryWriteFailed() const override;
 
     /**
      * A further range of configuration memory beside the user EEPROM, e.g. instead of a @ref MemMapper range when the
@@ -253,13 +262,6 @@ protected:
 
     /** Persists the extension before the user EEPROM, see @ref BcuDefault::flushUserMemoryExtension. */
     [[nodiscard]] bool flushUserMemoryExtension() const override;
-
-    /**
-     * A failed write of the user memory is an error during the load process: every load state machine in Loading
-     * goes to Error (KNX 03_05_01 4.23.2.3.2). Error is stored like every load state (4.23.1); if it can't be written,
-     * the user EEPROM keeps it in RAM (@ref UserEepromBCU2::setLoadState). Loaded and Unloaded stay.
-     */
-    void userMemoryFlushFailed() override;
 
     /**
      * Reads or writes a memory telegram if there is an extension (@ref setUserMemoryExtension): in pieces, the part in

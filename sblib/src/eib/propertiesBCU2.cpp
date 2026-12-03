@@ -589,7 +589,15 @@ bool PropertiesBCU2::propertyValueWriteTelegram(const int objectIdx, const Prope
         {
             memcpy(value, data, len);
         }
-        if (!def->writeValue(bcu, start * size, value, len) || !def->readValue(bcu, start * size, value, len))
+        if (!def->writeValue(bcu, start * size, value, len))
+        {
+            if (def->valueMemory(bcu) == bcu->userEeprom)
+            {
+                bcu->userMemoryWriteFailed(); // the elements are checked above: the backend failed
+            }
+            return false;
+        }
+        if (!def->readValue(bcu, start * size, value, len))
         {
             return false;
         }

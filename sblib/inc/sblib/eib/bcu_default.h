@@ -286,10 +286,11 @@ protected:
     [[nodiscard]] virtual bool flushUserMemoryExtension() const { return true; }
 
     /**
-     * Called by @ref flushUserMemoryFromLoop after a failed flush: a mask with load state machines sets those in
-     * Loading to Error (@ref BCU2::userMemoryFlushFailed).
+     * Called after a failed flush (@ref flushUserMemoryFromLoop) or a write of the user EEPROM that its backend
+     * reported as failed (@ref processApciMemoryOperation): a mask with load state machines sets those in Loading to
+     * Error (@ref BCU2::userMemoryWriteFailed).
      */
-    virtual void userMemoryFlushFailed() {}
+    virtual void userMemoryWriteFailed() const {}
 
     uint8_t masterResetChannel = 0; //!< Channel Number of the A_Restart that calls masterResetErase()
 

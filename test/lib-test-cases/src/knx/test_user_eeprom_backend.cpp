@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace
@@ -637,4 +638,55 @@ TEST_CASE("MASK0701: a failed write to the extension of the user memory is answe
 
     F::spiChip().ignoreWriteEnable = true;
     CHECK(mask07xx::memoryWriteResponseCount(f, F::MAPPER_START + 1, {0x22}) == 0);
+}
+
+// KNX 03_05_01 4.23.2.3.2: a write that fails during the load process is an error, the Load State Machine goes to
+// Error. KNX 03_03_07 3.5.4 and 3.4.4.2: the response tells the failure (number 0, no elements). A write rejected for
+// its address or its elements is no failed write.
+TEST_CASE("MASK0701: a failed write while loading sets the load state Error", "[userEeprom][backend][loadStateError]")
+{
+    const WriteFailureReset reset;
+    const std::string write = GENERATE("extension", "user EEPROM", "property");
+    const bool extension = (write == "extension");
+    const char* name = "store";
+    if (extension)
+    {
+        name = "spi"; // the extension is a backend of its own in the chip, the user EEPROM can still be read
+    }
+    mask07xx::BackendChoice backend(name);
+    F f;
+    loadingApplication(f);
+
+    constexpr uint32_t OUTSIDE_OF_EVERY_MEMORY = F::MAPPER_END + 0x100; // behind the last memory of the fixture
+    constexpr uint8_t MISSING_ELEMENT = 2; // the properties of the property tables have one element
+    CHECK(mask07xx::memoryWriteResponseCount(f, OUTSIDE_OF_EVERY_MEMORY, {0x01}) == 0);
+    CHECK(f.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x12, 0x34}, 1, MISSING_ELEMENT).count == 0);
+    REQUIRE(readLoadState(f, OT_APPLICATION) == LS_LOADING);
+
+    if (extension)
+    {
+        F::spiChip().ignoreWriteEnable = true; // the extension in the chip fails in this write
+        CHECK(mask07xx::memoryWriteResponseCount(f, F::MAPPER_START, {0x11}) == 0);
+        // Error can't be written to the same chip either: kept in RAM, the failed chip reads the other states as 0
+        CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
+    }
+    else
+    {
+        // the store fails at a flush outside of the loop, a later write fails at once (EepromPageStore::State::Fail)
+        REQUIRE(f.bcu->userEeprom->setUInt8(PARAMETER + 1, 0x77)); // a change by the application
+        iap_fail_all = true;
+        REQUIRE_FALSE(f.bcu->flushUserMemory(UsrCallbackType::flash));
+        iap_fail_all = false;
+        REQUIRE(readLoadState(f, OT_APPLICATION) == LS_LOADING);
+        if (write == "user EEPROM")
+        {
+            CHECK(mask07xx::memoryWriteResponseCount(f, PARAMETER, {0x5A}) == 0);
+        }
+        else
+        {
+            CHECK(f.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x12, 0x34}).count == 0);
+        }
+        CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
+        CHECK(readLoadState(f, OT_ADDR_TABLE) == LS_LOADED); // not loading: unchanged
+    }
 }
