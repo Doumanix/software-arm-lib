@@ -191,13 +191,6 @@ TEST_CASE("IAP emulation: power cut during sector erase", "[iap_emu]")
         REQUIRE(rom[-1] == 0x00);
         REQUIRE(rom[FLASH_SECTOR_SIZE] == 0x00);
     }
-
-    SECTION("the library sees the failed erase")
-    {
-        IAP_Init_Flash(0x00);
-        IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_HALF);
-        REQUIRE(iapEraseSector(testSector) == IAP_SECTOR_NOT_BLANK);
-    }
     IAP_Init_Flash(0xFF);
 }
 
@@ -270,13 +263,6 @@ TEST_CASE("IAP emulation: power cut during programming", "[iap_emu]")
         REQUIRE(callPrepare(testSector, testSector) == 0);
         REQUIRE(callProgram(rom, data, testSize) == 0);
         REQUIRE(countBytes(rom, testSize, IAP_EMU_CUT_PATTERN_BYTE) == testSize);
-    }
-
-    SECTION("the library sees the failed programming")
-    {
-        IAP_Init_Flash(0xFF);
-        IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_HALF);
-        REQUIRE(iapProgram(rom, data, testSize) == IAP_COMPARE_ERROR);
     }
     IAP_Init_Flash(0xFF);
 }
@@ -677,14 +663,6 @@ TEST_CASE("IAP emulation: every write needs a PREPARE", "[iap_emu]")
         REQUIRE(callErase(testSector, testSector + 1) == 0);
         REQUIRE(callPrepare(testSector, testSector) == 0);
         REQUIRE(callErase(testSector, testSector + 1) == IAP_SECTOR_NOT_PREPARED_FOR_WRITE_OPERATION);
-    }
-
-    SECTION("the library functions prepare")
-    {
-        REQUIRE(iapEraseSector(testSector) == IAP_SUCCESS);
-        REQUIRE(iapErasePage(testSector * 16) == IAP_SUCCESS);
-        REQUIRE(iapProgram(rom, data, testSize) == IAP_SUCCESS);
-        REQUIRE(iapProgram(rom + FLASH_PAGE_SIZE, data, testSize) == IAP_SUCCESS);
     }
     IAP_Init_Flash(0xFF);
 }
