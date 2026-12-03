@@ -47,7 +47,8 @@ by the `Timer` class.
 It also leaves out the user EEPROM backends `UserEepromSpi` (`spi_eeprom.cpp`, `userEepromSpi.cpp`:
 there is no RP2350 SPI driver) and `UserEepromFlash` (`userEepromFlash.cpp`: `iapErasePage()` in
 `rp2350/iap.cpp` erases the whole sector and programs the other pages back with interrupts enabled
-in between); an application choosing one of them fails to link.
+in between); an application choosing `UserEepromSpi` fails to link, one including
+`userEepromFlash.h` fails to compile (`#error`). See the user EEPROM section of [README.md](README.md).
 Applications must not use them there; application code that needs them is guarded by
 `SBLIB_PLATFORM_RP2350` or `SBLIB_PLATFORM_LPC11XX`.
 
