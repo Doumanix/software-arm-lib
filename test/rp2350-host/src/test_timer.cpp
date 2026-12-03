@@ -895,6 +895,56 @@ TEST_CASE("RP2350 timer PIO: a TX state machine that takes no edge times stops w
     }
 }
 
+TEST_CASE("RP2350 timer PIO: a lost synchronisation sets TX LOW, the bus timer goes on, the next pulse is exact",
+          "[rp2350][timer][bus][pio]")
+{
+    // pioTxTakeOver(): the state machine confirms each edge with its time. A missing or wrong confirmation (not
+    // expected) synchronises it again: TX LOW, no edge planned. The match processing goes on and the next pulse
+    // is switched at its time.
+    fresh();
+    const auto t0 = startBusPulse(104);
+    const uint sm = static_cast<uint>(pioTx.sm);
+    SECTION("confirmation missing: the state machine switches no edge")
+    {
+        sim::pioSmHalt(sm);
+        sim::advance(200);
+        CHECK(txEdges(true).empty());
+    }
+    SECTION("confirmation wrong: TX LOW at the take over, 1 us after the edge")
+    {
+        sim::pioSmWrongConfirmation(sm);
+        sim::advance(200);
+        const auto high = txEdges(true);
+        const auto low = txEdges(false);
+        REQUIRE(high.size() == 1);
+        REQUIRE(low.size() == 1);
+        CHECK(high[0] == t0 + 104);
+        CHECK(low[0] == t0 + 105);
+    }
+    CHECK_FALSE(sim::pinLevel(PIN_EIB_TX));
+    CHECK(sim::pioSmStarts(sm) == 2); // synchronised again once
+    // MAT2 (RESET, INTERRUPT) calls the handler, 1 us after the MAT2 event: no pulse end is planned in the state
+    // machine, the match processing waits for the reset tick (endPulseAtMatch())
+    const auto mat2 = std::find_if(calls.begin(), calls.end(),
+                                   [](const HandlerCall& c) { return c.flags & Timer::flagMask(TIMER_MATCH_MAT2); });
+    REQUIRE(mat2 != calls.end());
+    CHECK(mat2->timeUs == t0 + 104 + BitPulseTime);
+
+    // The next pulse
+    timer16_1.restart();
+    const auto t1 = sim::now();
+    timer16_1.match(TIMER_MATCH_MAT0, 104);
+    timer16_1.match(TIMER_MATCH_MAT2, 104 + BitPulseTime - 1);
+    sim::advance(200);
+    const auto high = txEdges(true);
+    const auto low = txEdges(false);
+    REQUIRE_FALSE(high.empty());
+    REQUIRE(low.size() == high.size());
+    CHECK(high.back() == t1 + 104);
+    CHECK(low.back() - high.back() == BitPulseTime);
+    CHECK(sim::pioSmStarts(sm) == 2);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Capture (timer16_1 CAP0 = PIN_EIB_RX)
 // ---------------------------------------------------------------------------------------------

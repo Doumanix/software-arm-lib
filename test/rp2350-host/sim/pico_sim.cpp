@@ -69,6 +69,7 @@ namespace
         uint64_t lastCommandUs = 0; // time the last pair of the TX FIFO became the edge times
         uint32_t pendingPairs = 0;  // pairs in the TX FIFO with a scheduled take over
         bool halted = false;        // fault injection: executes nothing until pio_sm_restart()
+        bool wrongConfirm = false;  // fault injection: the next confirmation is X + 1 instead of X
         uint64_t edgeToken = 0;     // changes with the edge time (a scheduled edge of an old one is void)
         uint64_t commandToken = 0;  // changes when the FIFO is cleared or the state machine stops
     };
@@ -1013,7 +1014,13 @@ namespace
                      driveLevel(t.config.outBase, !s.level[t.config.outBase]);
                      if (t.rxFifo.size() < FifoDepth)
                      {
-                         t.rxFifo.push_back(t.isr);
+                         uint32_t confirmation = t.isr;
+                         if (t.wrongConfirm)
+                         {
+                             confirmation = t.isr + 1;
+                             t.wrongConfirm = false;
+                         }
+                         t.rxFifo.push_back(confirmation);
                      }
                      t.isr = t.osr; // the edge after it, compared from the next microsecond on
                      t.osr = 0;
@@ -1710,6 +1717,11 @@ namespace sim
     void pioSmHalt(const uint sm)
     {
         s.sms[sm].halted = true;
+    }
+
+    void pioSmWrongConfirmation(const uint sm)
+    {
+        s.sms[sm].wrongConfirm = true;
     }
 
     void stallNextPioPut(const uint32_t us)
