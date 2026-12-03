@@ -23,8 +23,6 @@
  * PIN_RUN blinks slowly while the application runs (after an ETS download), fast otherwise.
  * PIN_PROG is the programming button and LED of the sblib.
  *
- * @author Doumanix <doumanix@gmx.de> Copyright (c) 2026
- *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.
