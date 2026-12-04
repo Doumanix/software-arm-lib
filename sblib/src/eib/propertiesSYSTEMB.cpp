@@ -21,6 +21,7 @@
 
 // PID_ERROR_CODE, DPT_ErrorClass_System (KNX 03_07_02 20.011)
 static constexpr uint8_t ERROR_CLASS_NO_FAULT = 0;
+static constexpr uint8_t ERROR_CLASS_GENERAL_DEVICE_FAULT = 1;
 static constexpr uint8_t ERROR_CLASS_CONFIGURATION_FAULT = 3;
 static constexpr uint8_t ERROR_CLASS_INSUFFICIENT_NON_VOLATILE_MEMORY = 6;
 static constexpr uint8_t ERROR_CLASS_UNDEFINED_LOAD_COMMAND = 14;
@@ -44,6 +45,18 @@ static constexpr uint32_t SEGMENT_CONTROL_APPLICATION_ID_LENGTH = 5;
 static void setObjectErrorCode(SYSTEMB* bcu, const int objectIdx, const uint8_t code)
 {
     static_cast<UserEepromSYSTEMB*>(bcu->userEeprom)->setErrorCode(objectIdx - 1, code);
+}
+
+void PropertiesSYSTEMB::setWriteFailedErrorCode(const int objectIdx) const
+{
+    const auto tableIdx = static_cast<uint32_t>(objectIdx - 1);
+    UserEepromSYSTEMB* const userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
+    if ((tableIdx >= UserEepromSYSTEMB::mcbCount) || (userEeprom->errorCode(tableIdx) != ERROR_CLASS_NO_FAULT))
+    {
+        return; // no error code, or the first cause stays
+    }
+    // interpretation: writing the non-volatile memory failed (03_05_01 4.2.28, 03_07_02 20.011)
+    setObjectErrorCode(bcu, objectIdx, ERROR_CLASS_GENERAL_DEVICE_FAULT);
 }
 
 /**
