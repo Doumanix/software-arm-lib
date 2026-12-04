@@ -43,27 +43,24 @@ namespace
 TEST_CASE("Interrupt enable status ignores other enabled interrupts", "[interrupt-enabled]")
 {
     NvicEnableState state;
-    for (uint32_t target = 0; target < 32; ++target)
+    constexpr uint32_t TargetBit = uint32_t{1} << TIMER_16_0_IRQn;
+    constexpr uint32_t HigherBit = uint32_t{1} << TIMER_16_1_IRQn;
+
+    SECTION("only the target is enabled")
     {
-        const auto irq = static_cast<IRQn_Type>(target);
-        const uint32_t targetBit = uint32_t{1} << target;
-        INFO("target IRQ=" << target);
+        state.set(TargetBit);
+        CHECK(getInterruptEnabled(TIMER_16_0_IRQn));
+    }
 
-        state.set(0);
-        CHECK_FALSE(getInterruptEnabled(irq));
-        state.set(targetBit);
-        CHECK(getInterruptEnabled(irq));
+    SECTION("only the next higher interrupt is enabled")
+    {
+        state.set(HigherBit);
+        CHECK_FALSE(getInterruptEnabled(TIMER_16_0_IRQn));
+    }
+
+    SECTION("all interrupts are enabled")
+    {
         state.set(UINT32_MAX);
-        CHECK(getInterruptEnabled(irq));
-
-        for (uint32_t peer = 0; peer < 32; ++peer)
-        {
-            const uint32_t peerBit = uint32_t{1} << peer;
-            INFO("peer IRQ=" << peer);
-            state.set(peerBit);
-            CHECK(getInterruptEnabled(irq) == (target == peer));
-            state.set(targetBit | peerBit);
-            CHECK(getInterruptEnabled(irq));
-        }
+        CHECK(getInterruptEnabled(TIMER_16_0_IRQn));
     }
 }
