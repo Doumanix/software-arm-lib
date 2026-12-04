@@ -456,40 +456,7 @@ namespace
         SendNoAcknowledge, // our telegram and its 3 repetitions without acknowledge
     };
 
-    // Another device acknowledges our frames of groupWrite() with replies in turn, 15 bit times after the stop bit
-    struct Acknowledger
-    {
-        std::vector<uint8_t> replies;
-        uint64_t lastPulseStartUs = 0;
-
-        void attach()
-        {
-            replies.clear();
-            lastPulseStartUs = 0;
-            sim::onPinChange(PIN_EIB_TX, [this](const bool level) { txChanged(level); });
-        }
-
-        void txChanged(const bool level)
-        {
-            if (!level)
-            {
-                return;
-            }
-            const uint64_t now = sim::now();
-            // within a frame the next pulse follows within a character time, frames are 50 bit times apart
-            const bool frameStart = lastPulseStartUs == 0 || now - lastPulseStartUs > CharTimeUs;
-            lastPulseStartUs = now;
-            if (!frameStart || replies.empty())
-            {
-                return;
-            }
-            const uint64_t lastCharStartUs = now + groupWrite().size() * CharTimeUs; // 9 characters with checksum
-            remoteSend(endOfStopBit(lastCharStartUs) + AckDelayUs, {replies.front()});
-            replies.erase(replies.begin());
-        }
-    };
-
-    void startActivity(const Activity activity, Acknowledger& peer)
+    void startActivity(const Activity activity, Peer& peer)
     {
         switch (activity)
         {
@@ -497,14 +464,14 @@ namespace
             bus->resume();
             break;
         case Activity::Receive:
-            remoteSend(sim::now() + 100,
-                       withChecksum({0xB0, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x60, 0x80}));
+            peer.send(sim::now() + 100,
+                      withChecksum({0xB0, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x60, 0x80}));
             break;
         case Activity::SendAcknowledged:
-            peer.replies = {SB_BUS_ACK};
             send(groupWrite());
             break;
         case Activity::SendNoAcknowledge:
+            peer.otherwise = Reply::None;
             send(groupWrite());
             break;
         }
@@ -531,7 +498,7 @@ TEST_CASE("bus pause: pause() returns in every phase of receiving and sending, t
             {"send, acknowledged", Activity::SendAcknowledged, 20000, 37},
             {"send, no acknowledge", Activity::SendNoAcknowledge, 120000, 499},
     };
-    static Acknowledger peer; // outlives the observer of the TX pin until the next simulation
+    static Peer peer; // outlives the observer of the TX pin until the next simulation
     for (const auto& phase: phases)
     {
         DYNAMIC_SECTION(phase.name)
@@ -540,6 +507,7 @@ TEST_CASE("bus pause: pause() returns in every phase of receiving and sending, t
             {
                 INFO("pause() " << pauseAtUs << " us after the start");
                 startBus();
+                peer = Peer{};
                 peer.attach();
                 startActivity(phase.activity, peer);
                 sim::advance(pauseAtUs);
@@ -565,7 +533,7 @@ TEST_CASE("bus pause: pause() returns in every phase of receiving and sending, t
                 }
                 // the bus still sends, and the acknowledge is taken
                 callback = TestCallback{};
-                peer.replies = {SB_BUS_ACK};
+                peer.otherwise = Reply::Ack;
                 send(groupWrite());
                 sim::advance(50000);
                 REQUIRE(callback.finished == 1);
