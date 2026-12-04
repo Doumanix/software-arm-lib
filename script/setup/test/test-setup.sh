@@ -283,7 +283,8 @@ make_mcuxpresso_fixture() {
     # -cleanBuild <project>/<config> writes <config>/<project>.axf into the project (SB_TEST_IDE_ERRORS: 2 errors;
     # SB_TEST_IDE_BUILD_FAILED: also "Build Failed", exit code 0; SB_TEST_IDE_CHANGES: changes the .project of the
     # project; SB_TEST_IDE_EXIT: this exit code instead). Like CDT it does not build referenced projects: out8-bcu1
-    # fails with "cannot find -l<project>" unless CMSIS_CORE_LPC11xx and sblib were built in Release before.
+    # fails with "cannot find -l<project>" unless CMSIS_CORE_LPC11xx and sblib were built in Release before. Whenever
+    # it ends, it rewrites the .cproject of each project of the workspace, as the IDE does.
     cat > "$dir/mcuxpressoide" <<'EOF'
 #!/bin/sh
 log="$(dirname "$0")/calls.log"
@@ -334,6 +335,12 @@ while [ $# -gt 0 ]; do
             shift ;;
     esac
     shift
+done
+# Like the IDE: whenever it ends, it rewrites the .cproject of each project of the workspace
+for location in "$ws"/.metadata/.plugins/org.eclipse.core.resources/.projects/*/location; do
+    if [ -n "$ws" ] && [ -f "$location" ]; then
+        echo '<!-- rewritten when the IDE ends -->' >> "$(cat "$location")/.cproject"
+    fi
 done
 exit "${SB_TEST_IDE_EXIT:-$status}"
 EOF
@@ -2216,6 +2223,9 @@ if [[ $RC == 0 && -d $MCUX_PROJECTS/sblib && -d $MCUX_PROJECTS/CMSIS_CORE_LPC11x
    grep -qxF -- "$expected" "$MCUX_DIR/ide/calls.log" &&
    [[ -z "$(git -C "$MCUX_LIB" status --porcelain)" ]] &&
    grep -qF "[5] reset the import change of vendor/CMSIS_CORE_LPC11xx/.cproject" "$OUT" &&
+   grep -qF "[5] reset the import change of logging/.cproject" "$OUT" &&
+   grep -qF "[5] reset the import change of actuators/outputs/out8-bcu1/.cproject" "$OUT" &&
+   [[ -z "$(git -C "$DIR/repos/software-arm-incubation" status --porcelain --ignore-submodules=all)" ]] &&
    grep -qF "[5] reset the import change of sblib/.cproject" "$OUT" &&
    grep -qF "[5] wrote $DIR/workspace/mcuxpresso.sh" "$OUT"; then
     pass
@@ -2311,13 +2321,33 @@ if [[ $RC == 5 ]] && grep -qF "7i  PASS" "$report" && grep -qF "7j  PASS" "$repo
    grep -qF "[7] (j) sblib/Release: sblib.axf " "$OUT" &&
    grep -qF "[7] (j) out8-bcu1/Release o8 4t: out8-bcu1.axf " "$OUT" &&
    grep -qF "[7] (j) git status of the library and the apps: no changes" "$OUT" &&
+   grep -qF "[7] reset the build change of sblib/.cproject" "$OUT" &&
+   grep -qF "[7] reset the build change of actuators/outputs/out8-bcu1/.cproject" "$OUT" &&
    [[ -f "$DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1/Release o8 4t/out8-bcu1.axf" ]] &&
-   [[ -z "$(git -C "$MCUX_LIB" status --porcelain)" ]]; then
+   [[ -z "$(git -C "$MCUX_LIB" status --porcelain)" ]] &&
+   [[ -z "$(git -C "$DIR/repos/software-arm-incubation" status --porcelain --ignore-submodules=all)" ]]; then
     pass
 else
     fail "rc $RC, builds $builds"
 fi
 MCUX_BUILT="$DIR"
+
+# A .cproject with changes of the developer before 7j is not reset: 7j fails and names it, the others are reset
+start "build check 7j keeps a changed cproject of the developer"
+DIR="$MCUX_BUILT"
+OUT="$DIR.own.out"
+printf '<!-- mine -->\n' >> "$DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1/.cproject"
+mcuxpresso_run ''
+if [[ $RC == 5 ]] && grep -qF "7j  FAIL" "$DIR/setup-report.txt" &&
+   grep -qF "WARNING: actuators/outputs/out8-bcu1/.cproject has changes of your own; the setup does not reset" "$OUT" &&
+   grep -qF "[7] (j)   apps:  M actuators/outputs/out8-bcu1/.cproject" "$OUT" &&
+   grep -qF "<!-- mine -->" "$DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1/.cproject" &&
+   [[ -z "$(git -C "$DIR/repos/software-arm-incubation/software-arm-lib" status --porcelain)" ]]; then
+    pass
+else
+    fail "rc $RC"
+fi
+"${GIT[@]}" -C "$DIR/repos/software-arm-incubation" checkout -q -- actuators/outputs/out8-bcu1/.cproject
 
 # Step 7 is not done after a FAIL, the next run repeats it
 start "build check 7j fails on build errors"
@@ -2386,6 +2416,8 @@ if [[ $RC == 5 ]] && grep -qxF "Not in the folder:" "$report" &&
    grep -qF "  Build:      7j builds CMSIS_CORE_LPC11xx/Release sblib/Release out8-bcu1/Release" "$report" &&
    grep -qxF "  libpython3.8: missing, the GDB of the IDE toolchain may not start" "$report" &&
    grep -qxF "  Debug:      not set up in the IDE (no LinkServer)" "$report" &&
+   grep -qF "the IDE rewrites their .cproject files whenever it ends, also when you close its" "$report" &&
+   grep -qF "window; do not commit that, reset it with git checkout -- '*.cproject'" "$report" &&
    grep -qF "  Restart the computer: NXP recommends it after the installation" "$report" &&
    grep -qF "  Start MCUXpresso: \"$DIR/workspace/mcuxpresso.sh\"" "$report"; then
     pass

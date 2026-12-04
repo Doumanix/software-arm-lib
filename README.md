@@ -99,9 +99,10 @@ VS Code, 9.5 GB with CLion. Step 0 asks for at least 4, 6 or 12 GB free; with MC
   NXP installs the IDE to `/usr/local/mcuxpressoide-25.6.136`, not into the folder; if that folder is there, nothing
   is installed. The report lists it under "Not in the folder" with its Debian package (`dpkg -S`); remove it with
   `sudo dpkg -r <package>`. NXP recommends a restart after the installation. `workspace/mcuxpresso-ws/` gets sblib,
-  `vendor/CMSIS_CORE_LPC11xx`, logging and out8-bcu1 imported from the clones without a copy; the import changes of
-  `vendor/CMSIS_CORE_LPC11xx/.cproject` and `sblib/.cproject` are reset with `git checkout` (only if these files had
-  no changes before), never commit them. Start the IDE with `workspace/mcuxpresso.sh` (`SWT_GTK3=0
+  `vendor/CMSIS_CORE_LPC11xx`, logging and out8-bcu1 imported from the clones without a copy. The IDE rewrites the
+  `.cproject` of these projects whenever it ends (import, headless build, and when you close its window; only
+  formatting): do not commit that, reset it with `git checkout -- '*.cproject'` in the library and the apps (if you
+  changed nothing else in them). The script does so after its own runs, for the files that had no changes before. Start the IDE with `workspace/mcuxpresso.sh` (`SWT_GTK3=0
   UBUNTU_MENUPROXY=0`). The build check (7j) builds sblib Release and out8-bcu1 "Release o8 4t" headless and fails if
   the repositories changed. Limits: no LinkServer, no debugging in the IDE; without `libpython3.8` (Ubuntu 24.04,
   Debian 12) the GDB of the IDE toolchain may not start; NXP supports Ubuntu 22.04 and 24.04 only, on other

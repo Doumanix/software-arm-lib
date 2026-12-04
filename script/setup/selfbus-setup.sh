@@ -95,9 +95,6 @@ declare -A SB_IDE_WITH=([none]="without an IDE" [vscode]="with VS Code" [clion]=
 SB_MCUXPRESSO_MIN_FREE_GB=4
 # Page of the MCUXpresso IDE at NXP, its downloads need an NXP account
 SB_MCUXPRESSO_PAGE="https://www.nxp.com/mcuxpresso/ide"
-# The IDE rewrites these files of the library when it imports the projects (CMSIS: projectStorage, sblib:
-# useByScannerDiscovery); the setup resets them, they are never committed
-SB_MCUXPRESSO_IMPORT_REWRITES=(vendor/CMSIS_CORE_LPC11xx/.cproject sblib/.cproject)
 # Time limits of a headless run of the IDE in seconds: the import, and one build in step 7j
 SB_MCUXPRESSO_IMPORT_TIMEOUT=900
 SB_MCUXPRESSO_BUILD_TIMEOUT=3600
@@ -1605,20 +1602,58 @@ mcuxpresso_headless() {
         org.eclipse.cdt.managedbuilder.core.headlessbuild -data "$SB_ROOT/workspace/mcuxpresso-ws" "$@"
 }
 
+# The .cproject of a project of the workspace, relative to its repository (the library or the apps), for messages
+mcuxpresso_rewrite_name() {
+    local lib
+    lib=$(lib_dir)
+    case $1 in
+        "$lib"/*) printf '%s\n' "${1#"$lib/"}" ;;
+        *) printf '%s\n' "${1#"$SB_APPS_DIR/"}" ;;
+    esac
+}
+
+# Before a headless run: SB_MCUXPRESSO_CLEAN gets the .cproject of each project of the workspace that has no changes
+# (git diff against HEAD). The IDE rewrites all of them whenever it ends (import, headless build, closing its window:
+# only formatting, &#13; in projectStorage and the line end); a file with changes of the developer is not reset.
+mcuxpresso_note_clean() {
+    local project file
+    mcuxpresso_projects
+    SB_MCUXPRESSO_CLEAN=()
+    for project in "${SB_MCUXPRESSO_PROJECTS[@]}"; do
+        file="$project/.cproject"
+        if git -C "$project" diff --quiet HEAD -- .cproject; then
+            SB_MCUXPRESSO_CLEAN+=("$file")
+        else
+            warn "$(mcuxpresso_rewrite_name "$file") has changes of your own; the setup does not reset it"
+        fi
+    done
+}
+
+# After a headless run: resets the files of SB_MCUXPRESSO_CLEAN that the IDE changed with git checkout; <what> names
+# the run in the messages (import, build)
+mcuxpresso_reset_rewrites() {
+    local what=$1 file
+    for file in "${SB_MCUXPRESSO_CLEAN[@]}"; do
+        if ! git -C "${file%/*}" diff --quiet HEAD -- .cproject; then
+            run_logged git -C "${file%/*}" checkout -- .cproject || die 2 "git checkout -- $file failed"
+            say "reset the $what change of $(mcuxpresso_rewrite_name "$file")"
+        fi
+    done
+}
+
 # Step 5 (MCUXpresso): workspace/mcuxpresso-ws/ with the projects of the clones, imported headless without a copy;
-# a project that is in the workspace already is not imported again. The files the import rewrites in the library are
-# reset with git checkout, but only if they had no changes before. workspace/mcuxpresso.sh starts the IDE with this
-# workspace (SWT_GTK3=0 and UBUNTU_MENUPROXY=0 as NXP advises for GNOME).
+# a project that is in the workspace already is not imported again. Afterwards the .cproject files that the IDE
+# rewrote are reset with git checkout, but only those that had no changes before. workspace/mcuxpresso.sh starts the
+# IDE with this workspace (SWT_GTK3=0 and UBUNTU_MENUPROXY=0 as NXP advises for GNOME).
 write_mcuxpresso_workspace() {
-    local ws="$SB_ROOT/workspace/mcuxpresso-ws" lib project name file status=0
-    local -a imports=() names=() reset=()
+    local ws="$SB_ROOT/workspace/mcuxpresso-ws" project name status=0
+    local -a imports=() names=()
     if [[ $SB_DRY_RUN == 1 ]]; then
         say "plan: workspace/mcuxpresso-ws/: import sblib, vendor/CMSIS_CORE_LPC11xx, logging and out8-bcu1" \
-            "headless without a copy, reset the import changes of ${SB_MCUXPRESSO_IMPORT_REWRITES[*]} with git" \
-            "checkout; write workspace/mcuxpresso.sh"
+            "headless without a copy, reset the changes of the IDE to their .cproject files with git checkout;" \
+            "write workspace/mcuxpresso.sh"
         return
     fi
-    lib=$(lib_dir)
     mkdir -p -- "$ws"
     write_starter mcuxpresso.sh "the MCUXpresso IDE" env SWT_GTK3=0 UBUNTU_MENUPROXY=0 \
         "${SB_STATE_VALUES[tool.mcuxpresso]}/ide/mcuxpressoide" -data "$ws"
@@ -1639,21 +1674,10 @@ write_mcuxpresso_workspace() {
     if ((${#imports[@]} == 0)); then
         return
     fi
-    for file in "${SB_MCUXPRESSO_IMPORT_REWRITES[@]}"; do
-        if git -C "$lib" diff --quiet HEAD -- "$file"; then
-            reset+=("$file")
-        else
-            warn "$file has changes of your own; the setup does not reset it after the import"
-        fi
-    done
+    mcuxpresso_note_clean
     say "importing ${names[*]} into $ws (without a copy)"
     mcuxpresso_headless "$SB_MCUXPRESSO_IMPORT_TIMEOUT" "${imports[@]}" || status=$?
-    for file in "${reset[@]}"; do
-        if ! git -C "$lib" diff --quiet HEAD -- "$file"; then
-            run_logged git -C "$lib" checkout -- "$file" || die 2 "git checkout -- $file in $lib failed"
-            say "reset the import change of $file"
-        fi
-    done
+    mcuxpresso_reset_rewrites import
     if ((status != 0)); then
         die 2 "the import into $ws $(headless_end "$status" "$SB_MCUXPRESSO_IMPORT_TIMEOUT"), see setup.log"
     fi
@@ -2295,14 +2319,14 @@ for name in sys.argv[1:]:
 
 # Step 7 (j): the MCUXpresso IDE builds headless in its workspace, each build of SB_MCUXPRESSO_BUILDS with -cleanBuild
 # and a time limit; PASS needs the exit code 0, "0 errors" in each result line of the IDE and no "Build Failed" (CDT
-# writes it when a build fails, also besides a count of errors). Then git status of the library and of the apps
-# (without their submodule, which is the library) must be empty, otherwise the changed files are listed. The size of
-# the outputs is only shown.
+# writes it when a build fails, also besides a count of errors). The .cproject files that the IDE rewrote are reset
+# (only those without changes before); then git status of the library and of the apps (without their submodule,
+# which is the library) must be empty, otherwise the changed files are listed. The size of the outputs is only shown.
 check_mcuxpresso_build() {
     local lib build project config dir file start status result failed=0 changes
     local -a results outputs
     lib=$(lib_dir)
-    mcuxpresso_projects
+    mcuxpresso_note_clean
     for build in "${SB_MCUXPRESSO_BUILDS[@]}"; do
         project=${build%%/*}
         config=${build#*/}
@@ -2335,6 +2359,7 @@ check_mcuxpresso_build() {
             fi
         done
     done
+    mcuxpresso_reset_rewrites build
     changes=$(git -C "$lib" status --porcelain | sed 's/^/lib:  /'
               git -C "$SB_APPS_DIR" status --porcelain --ignore-submodules=all | sed 's/^/apps: /')
     if [[ -n $changes ]]; then
@@ -2424,7 +2449,10 @@ report_ide() {
             printf '  Start:      %s (loads selfbus-env.sh; SWT_GTK3=0 UBUNTU_MENUPROXY=0)\n' "$ws/mcuxpresso.sh"
             printf '  Workspace:  %s: sblib, CMSIS_CORE_LPC11xx, logger and out8-bcu1 of the clones, not copied;\n' \
                 "$ws/mcuxpresso-ws"
-            printf '              never commit the import changes of the .cproject files, the setup resets them\n'
+            printf '              %s\n' \
+                "the IDE rewrites their .cproject files whenever it ends, also when you close its" \
+                "window; do not commit that, reset it with git checkout -- '*.cproject' (if you" \
+                "changed nothing else in them); the setup resets them after its own runs"
             printf '  Build:      7j builds %s headless\n' "${SB_MCUXPRESSO_BUILDS[*]}"
             if [[ ${SB_STATE_VALUES[mcuxpresso.libpython]:-} == missing ]]; then
                 printf '  libpython3.8: missing, the GDB of the IDE toolchain may not start\n'
