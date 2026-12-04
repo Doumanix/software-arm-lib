@@ -134,6 +134,10 @@ uint8_t BCU2::storeLoadState(const uint8_t objectIdx, uint8_t state)
     if (failed)
     {
         userMemoryWriteFailed();
+        if (state != LS_ERROR)
+        {
+            loadStateWriteFailed(objectIdx); // Error comes from the failed write, not from the load event
+        }
         state = LS_ERROR;
         static_cast<void>(userEeprom->setLoadState(objectIdx, state)); // in RAM if it can't be written
     }
