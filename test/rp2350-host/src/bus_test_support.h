@@ -69,8 +69,8 @@ namespace bustest
         bool lastSuccessful = false;
     };
 
-    // Knows GroupAddress. With a table (lengthByte is its first byte, as in BCU1/BCU2) it knows it only from 2
-    // entries on
+    // Knows GroupAddress. With a table (lengthByte is its first byte, as in BCU1/BCU2)
+    // it knows it only from 2 entries on
     class TestAddrTables : public AddrTables
     {
     public:
