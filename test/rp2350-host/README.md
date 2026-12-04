@@ -48,6 +48,8 @@ flash simulation it is tested only where the library tests build on it (cases "p
   TX FIFO in a microsecond with an edge, so an edge with the minimum lead has more reserve than on the chip.
 - A lost synchronisation and a full TX FIFO only come from the fault injection (`sim::pioSmHalt()`,
   `sim::pioSmWrongConfirmation()`).
+- `mov pins, ~pins` of the TX program inverts the output value of PIO0 here; on the chip it inverts the level read at
+  the pad, which differs if the pad does not follow PIO0 (other function, input direction, a driven line).
 - Interrupt latency only for the alarm interrupts, not for the DMA interrupt of the capture.
 - Code takes no time, so the 2 us `bus.cpp` adds for its processing at a start bit shift its view of the following
   edges by 2 us.

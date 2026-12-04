@@ -36,6 +36,8 @@
  *    check its TX FIFO in a microsecond with an edge, so an edge with the minimum lead has more reserve here.
  *  - A lost synchronisation and a full TX FIFO only come from the fault injection (sim::pioSmHalt(),
  *    sim::pioSmWrongConfirmation()); pio_sm_restart() only ends the halt.
+ *  - mov pins, ~pins of the TX program inverts the output value of PIO0 here; on the chip it inverts the level read
+ *    at the pad, which differs if the pad does not follow PIO0 (other function, input direction, a driven line).
  *  - Interrupt latency only for the alarm interrupts, not for the DMA interrupt of the capture.
  *  - Code takes no time; the phase between the code and the microsecond ticks is fixed.
  *  - The time has whole microseconds: a reserve for a phase or delay within a microsecond, such as the last
