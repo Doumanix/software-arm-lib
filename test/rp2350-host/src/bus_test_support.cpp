@@ -16,7 +16,11 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <functional>
+#include <iomanip>
 #include <memory>
+#include <sstream>
+#include <string>
 #include <vector>
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
@@ -258,5 +262,104 @@ namespace bustest
             }
         }
     }
+
+} // namespace bustest
+
+namespace bustest
+{
+
+    const BitOffset noOffset = [](size_t, uint32_t) { return 0; };
+
+    uint64_t endOfStop(const uint64_t charStartUs)
+    {
+        return charStartUs + StopEndUs;
+    }
+
+
+    // Positions (0 start bit .. 9 parity bit) of the 0 bits of a character
+    std::vector<uint32_t> zeroBits(const uint8_t value)
+    {
+        std::vector<uint32_t> zeros = {0};
+        int ones = 0;
+        for (uint32_t bit = 0; bit < 8; ++bit)
+        {
+            if (value & (1u << bit))
+            {
+                ++ones;
+            }
+            else
+            {
+                zeros.push_back(bit + 1);
+            }
+        }
+        if (ones % 2 == 0) // even parity: parity bit 0
+        {
+            zeros.push_back(9);
+        }
+        return zeros;
+    }
+
+    // Another device sends the bytes with shifted bit edges; character n nominally at startUs + n * 1352 us
+    void remoteSendTimed(const uint64_t startUs, const std::vector<uint8_t>& bytes, const BitOffset& offset,
+                         const uint32_t pulseUs)
+    {
+        for (size_t n = 0; n < bytes.size(); ++n)
+        {
+            const int64_t charStart = static_cast<int64_t>(startUs + n * RemoteCharUs);
+            for (const uint32_t k: zeroBits(bytes[n]))
+            {
+                const int o = offset(n, k);
+                if (o != OmitBit)
+                {
+                    sim::remoteLow(static_cast<uint64_t>(charStart + static_cast<int64_t>(k * BitTime) + o), pulseUs);
+                }
+            }
+        }
+    }
+
+    std::string hex(const std::vector<uint8_t>& bytes)
+    {
+        std::ostringstream s;
+        s << std::hex << std::uppercase << std::setfill('0');
+        for (size_t n = 0; n < bytes.size(); ++n)
+        {
+            if (n > 0)
+            {
+                s << ' ';
+            }
+            s << std::setw(2) << static_cast<int>(bytes[n]);
+        }
+        return s.str();
+    }
+
+    // The frame with the repeat flag cleared (repeated frame) and the checksum corrected
+    std::vector<uint8_t> repeated(std::vector<uint8_t> frame)
+    {
+        frame[0] &= ~SB_TEL_REPEAT_FLAG;
+        frame.pop_back();
+        return withChecksum(frame);
+    }
+
+    // Telegrams of another device (1.1.2), with checksum
+    std::vector<uint8_t> remoteGroupWrite(const uint8_t value)
+    {
+        return withChecksum({0xBC, 0x11, 0x02, 0x00, GroupAddress, 0xE1, 0x00, static_cast<uint8_t>(0x80 | value)});
+    }
+
+    std::vector<uint8_t> remoteConnect(const uint8_t control)
+    {
+        return withChecksum({control, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x60, 0x80});
+    }
+    // Main loop: run the simulation for us microseconds, the consumer polls every stepUs
+    void runMain(Consumer& consumer, const uint64_t us, const uint32_t stepUs)
+    {
+        const uint64_t end = sim::now() + us;
+        while (sim::now() < end)
+        {
+            sim::advance(std::min<uint64_t>(stepUs, end - sim::now()));
+            consumer.poll();
+        }
+    }
+
 
 } // namespace bustest
