@@ -20,18 +20,6 @@ public:
     ~AddrTablesBCU1() override = default;
 
     /**
-     * Get the index of a group address in the address table.
-     *
-     * @param addr - the address to find.
-     * @return The index of the address, -1 if not found.
-     *
-     * @brief The address table contains the configured group addresses and our
-     * own physical address. This function skips the own physical address and
-     * only scans the group addresses.
-     */
-    int indexOfAddr(int addr) override;
-
-    /**
      * Get the address table. The address table contains the configured group addresses
      * and our own physical address.
      *
@@ -55,6 +43,12 @@ public:
     uint8_t* assocTable() override;
 
     [[nodiscard]] bool readAssocTable(uint32_t offset, uint8_t* buffer, uint32_t length) override;
+
+    /**
+     * @brief Read a part of the address table, see @ref AddrTables::readAddrTable.
+     * @details The table ends in front of the checksum of the EEPROM (@ref UserEepromBCU1::addrTableSize), so it
+     *          holds at most 116 entries. Bytes behind the table are not read.
+     */
     [[nodiscard]] bool readAddrTable(uint32_t offset, uint8_t* buffer, uint32_t length) override;
 
     /**

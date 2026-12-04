@@ -37,7 +37,7 @@ namespace
     constexpr int OneAssociation = 1;
 
     /// The association is the first entry of the second and of the third chunk of the association table
-    constexpr int AssociationCounts[] = {TABLE_READ_CHUNK + 1, 2 * TABLE_READ_CHUNK + 1};
+    constexpr int AssociationCounts[] = {AddrTables::TableReadChunk + 1, 2 * AddrTables::TableReadChunk + 1};
 
     int associationCount = 0; //!< size of the association table of the next test run
 

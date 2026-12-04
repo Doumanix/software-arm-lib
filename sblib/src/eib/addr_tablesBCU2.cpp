@@ -26,44 +26,7 @@ int AddrTablesBCU2::indexOfAddr(const int addr)
         }
         return -1;
     }
-
-    uint8_t num = 0;
-    if (!readAddrTable(0, &num, 1))
-    {
-        return -1;
-    }
-    if (num >= 2)
-    {
-        // The last group address ends 2 * num bytes behind the table start, like AddrTablesBCU1::indexOfAddr().
-        // A table that runs over the end of the user memory finds nothing, also not in the chunks before the end.
-        uint8_t lastByte = 0;
-        if (!readAddrTable(2 * num, &lastByte, 1))
-        {
-            return -1;
-        }
-    }
-
-    const int addrHigh = addr >> 8;
-    const int addrLow = addr & 255;
-
-    // num includes the own physical address, see KNX Spec. 3/5/1 4.16.3.3
-    // Entry i starts at offset 1 + 2 * i, entry 0 is the own physical address.
-    uint8_t chunk[2 * TABLE_READ_CHUNK];
-    for (int first = 1; first < num; first += TABLE_READ_CHUNK)
-    {
-        const int entries = std::min(TABLE_READ_CHUNK, num - first);
-        if (!readAddrTable(1 + 2 * first, chunk, 2 * entries))
-        {
-            return -1;
-        }
-        for (int i = 0; i < entries; ++i)
-        {
-            if (chunk[2 * i] == addrHigh && chunk[2 * i + 1] == addrLow)
-                return first + i;
-        }
-    }
-
-    return -1;
+    return AddrTables::indexOfAddr(addr);
 }
 
 uint8_t* AddrTablesBCU2::addrTable()
@@ -140,10 +103,10 @@ void AddrTablesBCU2::refreshGroupAddresses()
     }
     auto* fresh = new uint16_t[1 + count];
     fresh[0] = 0;
-    uint8_t chunk[2 * TABLE_READ_CHUNK];
-    for (int first = 1; first < num; first += TABLE_READ_CHUNK)
+    uint8_t chunk[2 * TableReadChunk];
+    for (int first = 1; first < num; first += TableReadChunk)
     {
-        const int entries = std::min(TABLE_READ_CHUNK, num - first);
+        const int entries = std::min(TableReadChunk, num - first);
         if (!readAddrTable(1 + 2 * first, chunk, 2 * entries))
         {
             fresh[0] = 0; // no part of a table that can't be read completely

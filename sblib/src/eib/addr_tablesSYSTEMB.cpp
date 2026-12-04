@@ -11,23 +11,7 @@
 
 int AddrTablesSYSTEMB::indexOfAddr(const int addr)
 {
-    uint8_t* tab = addrTable();
-    int num = 0;
-
-    if (tab)
-        num = (tab[0] << 8) + tab[1];
-    tab += 2;
-
-    const int addrHigh = addr >> 8;
-    const int addrLow = addr & 255;
-
-    for (int i = 1; i <= num; ++i, tab += 2)
-    {
-        if (tab[0] == addrHigh && tab[1] == addrLow)
-            return i;
-    }
-
-    return -1;
+    return AddrTables::indexOfAddr(addr);
 }
 
 uint16_t AddrTablesSYSTEMB::addrCount()

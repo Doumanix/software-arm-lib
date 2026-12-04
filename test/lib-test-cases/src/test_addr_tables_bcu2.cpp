@@ -11,7 +11,6 @@
 #include <cstdint>
 #include <sblib/eib/addr_tablesBCU2.h>
 #include <sblib/eib/addr_tablesSYSTEMB.h>
-#include <vector>
 
 namespace
 {
@@ -38,17 +37,32 @@ namespace
         uint16_t addrCount() { return bcu.addrTables->addrCount(); }
     };
 
-    class TestAddrTablesSYSTEMB final : public AddrTablesSYSTEMB
+    /**
+     * SYSTEMB table format in the user EEPROM 0x3300..0x3eff of a SYSTEMB (userEepromSYSTEMB.h), AddrTablesSYSTEMB
+     * reads it through the Memory API.
+     */
+    struct TestAddrTablesSYSTEMB
     {
-    public:
-        TestAddrTablesSYSTEMB() : AddrTablesSYSTEMB(nullptr), bytes(2 + 2 * 65535 + 2, 0) {}
+        static constexpr uint16_t TableAddress = 0x3400;
 
-        uint8_t* addrTable() override
+        SYSTEMB bcu;
+        uint8_t* bytes = nullptr;
+
+        TestAddrTablesSYSTEMB()
         {
-            return bytes.data();
+            IAP_Init_Flash(0xff);
+            place(TableAddress);
         }
 
-        std::vector<uint8_t> bytes;
+        void place(const uint16_t address)
+        {
+            REQUIRE(bcu.userEeprom->setAddrTabAddr(address));
+            bytes = &bcu.userEeprom->userEepromData[address - bcu.userEeprom->startAddr()];
+        }
+
+        int indexOfAddr(const int addr) { return bcu.addrTables->indexOfAddr(addr); }
+
+        uint16_t addrCount() { return bcu.addrTables->addrCount(); }
     };
 
     void putAddress(uint8_t* ptr, const int index, const int value)
@@ -249,7 +263,7 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_
     {
         table.bytes[0] = 0;
         table.bytes[1] = 0;
-        putAddress(table.bytes.data() + 2, 0, 0x1401);
+        putAddress(table.bytes + 2, 0, 0x1401);
         CHECK(table.indexOfAddr(0x1401) == -1);
         CHECK(table.indexOfAddr(0x0064) == -1);
     }
@@ -258,24 +272,41 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_
     {
         table.bytes[0] = 0;
         table.bytes[1] = 1;
-        putAddress(table.bytes.data() + 2, 0, 0x0064);
-        putAddress(table.bytes.data() + 2, 1, 0x1401);
+        putAddress(table.bytes + 2, 0, 0x0064);
+        putAddress(table.bytes + 2, 1, 0x1401);
         CHECK(table.indexOfAddr(0x0064) == 1);
         CHECK(table.indexOfAddr(0x1401) == -1);
     }
 
-    SECTION("maximum count")
+    // The user EEPROM ends at 0x3eff (userEepromSYSTEMB.h): behind the 2 octets count at 0x3e00 there is room for
+    // 127 group addresses
+    constexpr uint16_t NearEnd = 0x3e00;
+    constexpr int MaxCount = 127;
+
+    SECTION("the largest table in the user memory finds its last entry")
     {
-        constexpr int n = 65535;
-        table.bytes[0] = n >> 8;
-        table.bytes[1] = n & 255;
-        for (int i = 0; i < n; ++i)
+        table.place(NearEnd);
+        table.bytes[0] = MaxCount >> 8;
+        table.bytes[1] = MaxCount & 255;
+        for (int i = 0; i < MaxCount; ++i)
         {
-            putAddress(table.bytes.data() + 2, i, 0x2000 + (i & 255));
+            putAddress(table.bytes + 2, i, 0x2000 + i);
         }
-        putAddress(table.bytes.data() + 2, n, 0xa55a);
-        CHECK(table.indexOfAddr(0x20ff) == 256);
-        CHECK(table.indexOfAddr(0xa55a) == -1);
+        CHECK(table.indexOfAddr(0x2000) == 1);
+        CHECK(table.indexOfAddr(0x2000 + MaxCount - 1) == MaxCount);
+    }
+
+    SECTION("a table over the end of the user memory finds nothing, also in the first chunk")
+    {
+        table.place(NearEnd);
+        table.bytes[0] = (MaxCount + 1) >> 8;
+        table.bytes[1] = (MaxCount + 1) & 255;
+        for (int i = 0; i < MaxCount; ++i)
+        {
+            putAddress(table.bytes + 2, i, 0x2000 + i);
+        }
+        CHECK(table.indexOfAddr(0x2000) == -1);
+        CHECK(table.indexOfAddr(0x2000 + MaxCount - 1) == -1);
     }
 
     SECTION("address count is the big endian 16 bit value")

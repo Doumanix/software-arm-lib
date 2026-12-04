@@ -14,20 +14,14 @@
 
 class BCU2;
 
-class AddrTablesBCU2 : public AddrTables ///\todo derive from AddrTablesBCU1, to get rid of indexOfAddr(int addr)
+class AddrTablesBCU2 : public AddrTables
 {
 public:
     explicit AddrTablesBCU2(BCU2* bcuInstance) : bcu(bcuInstance) {}
 
     /**
-     * Get the index of a group address in the address table.
-     *
-     * @param addr - the address to find.
-     * @return The index of the address, -1 if not found.
-     *
-     * @brief The address table contains the configured group addresses and our
-     * own physical address. This function skips the own physical address and
-     * only scans the group addresses.
+     * @brief Get the index of a group address in the address table, see @ref AddrTables::indexOfAddr.
+     * @details With the RAM copy of the group addresses (@ref enableGroupAddressCache) it searches the copy.
      */
     int indexOfAddr(int addr) override;
 
@@ -90,6 +84,13 @@ public:
 
     /** Reads the group addresses into the RAM copy again, if it is enabled. Not in an interrupt. */
     void refreshGroupAddresses();
+
+protected:
+    /** For a table with another layout, see @ref AddrTables::AddrTables(uint8_t, uint8_t). */
+    AddrTablesBCU2(BCU2* bcuInstance, const uint8_t lengthOctets, const uint8_t ownAddressEntries) :
+        AddrTables(lengthOctets, ownAddressEntries),
+        bcu(bcuInstance)
+    {}
 
 private:
     BCU2* bcu;

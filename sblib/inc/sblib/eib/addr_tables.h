@@ -13,27 +13,29 @@
 #include <cstdint>
 #include <sblib/types.h>
 
-/**
- * Number of table entries read at once when scanning the address or association table.
- * Bigger values need more stack, smaller ones more read calls (with an external EEPROM one transaction each).
- */
-constexpr int TABLE_READ_CHUNK = 16;
-
 class AddrTables
 {
 public:
+    /**
+     * Number of table entries read at once when searching the address or association table.
+     * Bigger values need more stack, smaller ones more read calls (with an external EEPROM one transaction each).
+     */
+    static constexpr int TableReadChunk = 16;
+
     virtual ~AddrTables() = default;
+
     /**
      * Get the index of a group address in the address table.
      *
      * @param addr - the address to find.
-     * @return The index of the address, -1 if not found.
+     * @return The index of the address, 1 for the first group address; -1 if not found.
      *
-     * @brief The address table contains the configured group addresses and our
-     * own physical address. This function skips the own physical address and
-     * only scans the group addresses.
+     * @brief The address table holds the configured group addresses, with BCU1 and BCU2 behind our own physical
+     * address. This function only scans the group addresses. It reads the table through @ref readAddrTable in
+     * chunks of @ref TableReadChunk entries. A table that runs over the end of the user memory finds nothing, also
+     * not in the chunks before the end.
      */
-    virtual int indexOfAddr(int addr) = 0;
+    virtual int indexOfAddr(int addr);
 
     /**
      * Get the address table. The address table contains the configured group addresses
@@ -83,6 +85,25 @@ public:
      * @return Total number of address entries including own address
      */
     virtual uint16_t addrCount();
+
+protected:
+    /** Table of BCU1 and BCU2: 1 octet length, the first entry is our own physical address. */
+    AddrTables() : AddrTables(1, 1) {}
+
+    /**
+     * @param aLengthOctets      Size of the length field at the start of the table: 1 octet (BCU1, BCU2), 2 octets
+     *                           (SYSTEM B, KNX 03_05_01 4.16.8.2.4).
+     * @param aOwnAddressEntries 1 if the first entry behind the length field is our own physical address (BCU1, BCU2,
+     *                           KNX 03_05_01 4.16.3.3.1), 0 if the table holds only group addresses (SYSTEM B).
+     */
+    AddrTables(const uint8_t aLengthOctets, const uint8_t aOwnAddressEntries) :
+        lengthOctets(aLengthOctets),
+        ownAddressEntries(aOwnAddressEntries)
+    {}
+
+private:
+    uint8_t lengthOctets;      //!< Size of the length field, the entries follow it
+    uint8_t ownAddressEntries; //!< Entries in front of the first group address (our own physical address)
 };
 
 #endif /* SBLIB_KNX_ADDR_TABLES_H_ */
