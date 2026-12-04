@@ -2392,7 +2392,7 @@ else
 fi
 "${GIT[@]}" -C "$DIR/repos/software-arm-incubation" checkout -q -- actuators/outputs/out8-bcu1/.cproject
 
-# Step 7 is not done after a FAIL, the next run repeats it
+# Step 7 is not done after a FAIL, the next run repeats it; the .cproject rewrites are reset after a FAIL as well
 start "build check 7j fails on build errors"
 DIR="$MCUX_BUILT"
 OUT="$DIR.errors.out"
@@ -2400,7 +2400,12 @@ SB_TEST_IDE_ERRORS=1 mcuxpresso_run ''
 if [[ $RC == 5 ]] && grep -qF "7j  FAIL" "$DIR/setup-report.txt" &&
    grep -qF "[7] (j) FAIL: CMSIS_CORE_LPC11xx/Release ended with the exit code 1, 1 build results" "$OUT" &&
    grep -qF "[7] (j) FAIL: CMSIS_CORE_LPC11xx/Release: 2 errors, see setup.log" "$OUT" &&
-   ! grep -qF "time limit" "$OUT"; then
+   ! grep -qF "time limit" "$OUT" &&
+   grep -qF "[7] reset the build change of sblib/.cproject" "$OUT" &&
+   grep -qF "[7] reset the build change of actuators/outputs/out8-bcu1/.cproject" "$OUT" &&
+   ! grep -qE '\(j\)   (lib|apps):' "$OUT" &&
+   [[ -z "$(git -C "$DIR/repos/software-arm-incubation/software-arm-lib" status --porcelain)" ]] &&
+   [[ -z "$(git -C "$DIR/repos/software-arm-incubation" status --porcelain --ignore-submodules=all)" ]]; then
     pass
 else
     fail "rc $RC"
