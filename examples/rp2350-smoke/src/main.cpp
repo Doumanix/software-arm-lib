@@ -63,8 +63,10 @@ static void flashTest()
     const unsigned int pageNum = iapPageOfAddress(sector);
     std::printf("flash test sector %u at %p\n", sectorNum, sector);
     std::printf("  erase sector      rc=%d (0 expected)\n", iapEraseSector(sectorNum));
-    std::printf("  program page 0+1  rc=%d %d (0 expected)\n", iapProgram(sector, page, sizeof(page)),
-                iapProgram(sector + FLASH_PAGE_SIZE, page, sizeof(page)));
+    // page 0 first, then page 1 (the order of evaluation of the printf arguments is not defined)
+    const IAP_Status programPage0 = iapProgram(sector, page, sizeof(page));
+    const IAP_Status programPage1 = iapProgram(sector + FLASH_PAGE_SIZE, page, sizeof(page));
+    std::printf("  program page 0+1  rc=%d %d (0 expected)\n", programPage0, programPage1);
     std::printf("  erase page 0      rc=%d (0 expected)\n", iapErasePage(pageNum));
     std::printf("  page 0 erased=%d, page 1 kept=%d (1 1 expected)\n",
                 sector[0] == 0xff && sector[FLASH_PAGE_SIZE - 1] == 0xff,
