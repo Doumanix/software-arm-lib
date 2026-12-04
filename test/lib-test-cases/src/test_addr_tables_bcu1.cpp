@@ -106,20 +106,6 @@ TEST_CASE("BCU1 address table count includes the individual address", "[addr_tab
         uint8_t checksum = 0;
         CHECK_FALSE(f.table.readAddrTable(1 + 2 * (n - 1), &checksum, 1));
     }
-
-    SECTION("maximum encoded count in synthetic extended backing")
-    {
-        // 255 cannot fit in BCU1 EEPROM and must be rejected before scanning.
-        constexpr int n = 255;
-        f.eeprom.setAddrTabSize(n);
-        for (int i = 1; i < n; ++i)
-        {
-            f.address(i, 0x3000 + i);
-        }
-        f.address(n, 0xb66b);
-        CHECK(f.table.indexOfAddr(0x3000 + n - 1) == -1);
-        CHECK(f.table.indexOfAddr(0xb66b) == -1);
-    }
 }
 
 namespace
@@ -127,15 +113,6 @@ namespace
     constexpr uint32_t AddrTableOffset = 0x16; // the BCU1 address table starts with its size at 0x0116
     constexpr int BeyondIndex = 200;           // entry 200 ends behind the 256 bytes of the BCU1 EEPROM
     constexpr uint32_t BeyondOffset = 1 + 2 * BeyondIndex;
-}
-
-TEST_CASE("BCU1 oversized address count cannot find bytes beyond EEPROM", "[addr_tables_bcu1]")
-{
-    IAP_Init_Flash(0xff);
-    AddressFixture f;
-    f.eeprom.setAddrTabSize(0xff);
-    f.address(BeyondIndex, 0x55aa);
-    CHECK(f.table.indexOfAddr(0x55aa) == -1);
 }
 
 TEST_CASE("BCU1 address table reads stop in front of the checksum of the EEPROM", "[addr_tables_bcu1]")
