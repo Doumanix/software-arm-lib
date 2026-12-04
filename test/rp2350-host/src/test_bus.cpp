@@ -149,8 +149,7 @@ TEST_CASE("bus: acknowledges a group telegram of the address table, ignores othe
 TEST_CASE("bus: a telegram with a wrong checksum is neither taken nor acknowledged", "[rp2350][bus]")
 {
     // Deviation of the library from KNX 03_02_02 2.4.2 p. 39: "If the received Frame is not correct (see above)
-    // then the remote Data Link Layer shall send NAK-acknowledge." Bus::handleTelegram() sends no NAK on purpose,
-    // as the address of a faulty frame is not reliable; the sender repeats after its acknowledge timeout.
+    // then the remote Data Link Layer shall send NAK-acknowledge." Bus::handleTelegram() sends no NAK.
     startBus();
     auto rx = withChecksum({0xB0, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x60, 0x80});
     rx.back() ^= 0x01;
