@@ -22,6 +22,9 @@
 #   ifndef PROG_PIN_SETTLE_TIME_US
 // Wait time in microseconds between switching the programming pin to input and reading it.
 // A board header may define its own value.
+// The pull-up charges the wiring of pin, LED and button from LOW: t = RPU * C * ln(IOVDD / (IOVDD - VIH)).
+// RP2350 datasheet, 14.9.4 Table 1683 (IOVDD 3.3 V): RPU at most 86 kOhm, VIH 2 V, so t is 80 us per nF and
+// 20 us cover up to 250 pF. Assumed for the wiring: at most 100 pF (8 us).
 #      define PROG_PIN_SETTLE_TIME_US 20
 #   endif
 #endif
