@@ -50,6 +50,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_sht4x.cpp
         src/test_soft_uart.cpp
         src/test_stream.cpp
+        src/test_system_time_simulator.cpp
         src/test_buffered_stream.cpp
         src/test_prot_apci.cpp
         src/test_prot_load_procedure_systemb.cpp
