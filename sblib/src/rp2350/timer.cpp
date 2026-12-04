@@ -1005,6 +1005,14 @@ unsigned int Timer::match(const int channel) const
 
 void Timer::captureMode(const int channel, const int mode) const
 {
+    // Capture is emulated only for the bus: falling edges on CAP0 of the bus timer (PIN_EIB_RX). DISABLE and INTERRUPT
+    // without an edge are accepted on every channel: without an edge the LPC11xx captures nothing and raises no
+    // interrupt either.
+    const bool busCapture = hasBusPins(timerNum) && channel == CAP0;
+    if ((mode & RISING_EDGE) || ((mode & FALLING_EDGE) && !busCapture))
+    {
+        fatalError();
+    }
     timers[timerNum].captureModeValue[channel] = mode;
     if (channel == CAP0)
     {

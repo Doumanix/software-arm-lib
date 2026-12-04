@@ -1221,6 +1221,27 @@ TEST_CASE("RP2350 timer: pwmEnable() only for MAT0 of the bus timer, else fatalE
     CHECK_THROWS_WITH(timer32_1.pwmEnable(TIMER_MATCH_MAT1), "fatalError() called");
 }
 
+TEST_CASE("RP2350 timer: captureMode() with an edge only for FALLING_EDGE on CAP0 of the bus timer, else fatalError()",
+          "[rp2350][timer][capture]")
+{
+    fresh();
+    timer16_1.begin();
+    timer16_0.begin();
+    // The bus captures falling edges on captureChannel, CAP0 of timer16_1 (BcuBase::BcuBase(), sblib/src/eib/bus.cpp)
+    CHECK_NOTHROW(timer16_1.captureMode(CAP0, FALLING_EDGE));
+    CHECK_NOTHROW(timer16_1.captureMode(CAP0, FALLING_EDGE | INTERRUPT));
+    // Without an edge the LPC11xx loads no capture register, and CAPnI interrupts only on such a load (UM10398
+    // Rev. 12.4, 18.7.8, table 289): accepted on every timer and channel
+    CHECK_NOTHROW(timer16_0.captureMode(CAP0, DISABLE));
+    CHECK_NOTHROW(timer16_0.captureMode(CAP1, INTERRUPT));
+    CHECK_NOTHROW(timer16_1.captureMode(CAP1, DISABLE));
+
+    CHECK_THROWS_WITH(timer16_1.captureMode(CAP0, RISING_EDGE), "fatalError() called");
+    CHECK_THROWS_WITH(timer16_1.captureMode(CAP0, RISING_EDGE | FALLING_EDGE), "fatalError() called");
+    CHECK_THROWS_WITH(timer16_1.captureMode(CAP1, FALLING_EDGE), "fatalError() called");
+    CHECK_THROWS_WITH(timer16_0.captureMode(CAP0, FALLING_EDGE | INTERRUPT), "fatalError() called");
+}
+
 // ---------------------------------------------------------------------------------------------
 // begin()/end(), priorities
 // ---------------------------------------------------------------------------------------------
