@@ -188,7 +188,8 @@ namespace
 TEST_CASE("bus jitter: bit edges within the KNX window -7..+33 us are received and acknowledged",
           "[rp2350][bus][jitter]")
 {
-    // Window n bit times -7/+33 us (KNX 03_02_02 1.2.2.8, Figure 22): BIT_OFFSET_MIN, BIT_OFFSET_MAX, RECV_BITS_OF_BYTE
+    // Window n bit times -7/+33 us (KNX 03_02_02 1.2.2.8, Figure 22, page 18): BIT_OFFSET_MIN, BIT_OFFSET_MAX,
+    // RECV_BITS_OF_BYTE
     SECTION("all bits 33 us late")
     {
         checkReceived(receiveWith(toUs, dataBits(33)));
@@ -201,10 +202,10 @@ TEST_CASE("bus jitter: bit edges within the KNX window -7..+33 us are received a
     {
         checkReceived(receiveWith(toUs, alternating(7, 33)));
     }
-    SECTION("pulses 25 and 50 us wide") // KNX: 0 bit 35 us +-, bus.cpp only uses falling edges
+    SECTION("pulses 25 and 70 us wide") // Figure 22: pulse duration 25 to 70 us; bus.cpp only uses falling edges
     {
         checkReceived(receiveWith(toUs, noOffset, {}, 25));
-        checkReceived(receiveWith(toUs, noOffset, {}, 50));
+        checkReceived(receiveWith(toUs, noOffset, {}, 70));
     }
 }
 
