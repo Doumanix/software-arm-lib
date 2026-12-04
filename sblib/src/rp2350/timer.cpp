@@ -93,8 +93,6 @@ namespace timer_emulation
 
 namespace
 {
-    constexpr uint32_t PulseEndBusyWaitUs = 4; // bus PWM: wait in the interrupt for a pulse end this close
-
     // Hardware alarms by register (TIMER0): no SDK functions in flash and no spin lock in the interrupt path
 
     // Program an alarm to targetUs. A time already reached raises its interrupt at once.
@@ -608,30 +606,14 @@ namespace
         st.pulseStartUs = riseUs;
     }
 
-    // Bus PWM, pulse end: the MAT2 event ends the running pulse at nominalEndUs (with RESET one microsecond later)
-    void TIMER_RAM_FUNC(endPulseAtMatch)(const uint8_t timerNum, const uint32_t now, const uint32_t nominalEndUs)
+    // Bus PWM, pulse end: the MAT2 event ends the running pulse at nominalEndUs (with RESET one microsecond later).
+    // The state machine switches the end, planned with the pulse start or after it (pioPlanTxEdge()).
+    void TIMER_RAM_FUNC(endPulseAtMatch)(const uint8_t timerNum, const uint32_t nominalEndUs)
     {
         TimerState& st = timers[timerNum];
         // The state machine started the pulse in time: it ends at the MAT2 event as on the LPC11xx
-        const uint32_t pulseEndUs = pioBusPulseEnd(st.pulseStartUs, nominalEndUs);
-        const int32_t remaining = static_cast<int32_t>(pulseEndUs - now);
-        // The state machine switches a planned pulse end, no busy wait for it
-        const bool pioPlannedEnd = pioTxEndPlanned();
-        if (remaining <= static_cast<int32_t>(PulseEndBusyWaitUs) && !pioPlannedEnd)
-        {
-            // Usually 1 us (the reset tick): wait here, another interrupt would add its latency.
-            // Not expected, the state machine ends the pulse.
-            while (static_cast<int32_t>(pulseEndUs - nowUs()) > 0)
-            {
-                // wait for the pulse end
-            }
-            endPulse(timerNum);
-        }
-        else
-        {
-            st.pulseEndPending = true;
-            st.pulseEndUs = pulseEndUs;
-        }
+        st.pulseEndPending = true;
+        st.pulseEndUs = pioBusPulseEnd(st.pulseStartUs, nominalEndUs);
     }
 
     // RESET as on the LPC11xx: the timer holds the match value until the next microsecond,
@@ -695,7 +677,7 @@ namespace
             }
             if (events.firedPulseEnd && st.matchLevel[PwmStartChannel])
             {
-                endPulseAtMatch(timerNum, now, events.pulseEndUs);
+                endPulseAtMatch(timerNum, events.pulseEndUs);
             }
             if (events.hadReset)
             {
