@@ -330,9 +330,12 @@ TEST_CASE("bus: without acknowledge the telegram is repeated 3 times, then repor
     {
         INFO("repetition " << k);
         checkFrame(chars, k * expected.size(), repeated);
-        // the repetition starts at least 50 bit times after the acknowledge window
-        CHECK(chars[k * expected.size()].startUs - endOfStopBit(chars[k * expected.size() - 1].startUs) >=
-              50 * BitTime);
+        // Without acknowledge the frame is repeated after 50 bit times (KNX 03_02_02 2.4.2 p. 40). The library
+        // counts them as line idle since the end of the preceding frame (2.3.1: "at least 50 bit times line idle
+        // since the last bit of the preceding Data Link Layer message cycle"), with the tolerance of Figure 39
+        // (tts, 50 bit times - 50 us); the acknowledge window (15 bit times + 30 us, A.7) lies within them.
+        const uint64_t frameEndUs = endOfStopBit(chars[k * expected.size() - 1].startUs);
+        CHECK(chars[k * expected.size()].startUs >= frameEndUs + bitTimesUs(50) - 50);
     }
     CHECK(callback.finished == 1);
     CHECK_FALSE(callback.lastSuccessful);
