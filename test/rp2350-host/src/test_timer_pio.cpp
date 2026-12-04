@@ -408,6 +408,63 @@ TEST_CASE("RP2350 timer PIO: MAT0 re-armed during a running pulse does not start
     CHECK(txEdges(false)[0] == t0 + 103 + BitPulseTime);
 }
 
+TEST_CASE("RP2350 timer PIO: an alarm interrupt within match() that finds MAT2 due ends the running pulse",
+          "[rp2350][timer][bus][pio]")
+{
+    // A timer call from the main context changes the state with interrupts enabled and plans the TX edges only
+    // then (scheduleNextAlarm()). An alarm interrupt in between finds MAT2 due while the state machine still has
+    // the old pulse end: the match processing notes the end, the state machine switches it PioTargetLeadUs later.
+    // Interrupts after the MAT2 event read the match output LOW, as on the LPC11xx after the reset.
+    fresh();
+    const auto t0 = startBusPulse(104); // pulse t0 + 104 to t0 + 139
+    timer16_1.match(TIMER_MATCH_MAT1, 120);
+    timer16_1.matchMode(TIMER_MATCH_MAT1, INTERRUPT);
+    timer16_1.match(TIMER_MATCH_MAT3, 8); // after the reset by MAT2 (t0 + 113): before the state machine ends the pulse
+    timer16_1.matchMode(TIMER_MATCH_MAT3, INTERRUPT);
+    uint64_t windowUs = 0;
+    uint64_t levelReadUs = 0;
+    bool levelAfterEnd = true;
+    handlerHook = [&](uint8_t)
+    {
+        if (timer16_1.flag(TIMER_MATCH_MAT1) && windowUs == 0)
+        {
+            windowUs = sim::now();
+        }
+        if (timer16_1.flag(TIMER_MATCH_MAT3) && windowUs != 0 && levelReadUs == 0)
+        {
+            levelReadUs = sim::now();
+            levelAfterEnd = timer16_1.getMatchChannelLevel(TIMER_MATCH_MAT0);
+        }
+        timer16_1.resetFlags();
+    };
+    sim::runUntil(t0 + 115);
+    REQUIRE(sim::pinLevel(PIN_EIB_TX));
+
+    bool injected = false;
+    sim::setInterruptBoundaryHook(
+            [&](const sim::InterruptBoundary boundary)
+            {
+                if (!injected && boundary == sim::InterruptBoundary::BeforeSaveAndDisable)
+                {
+                    injected = true;
+                    sim::runUntil(t0 + 120); // the MAT1 interrupt runs within match()
+                }
+            });
+    timer16_1.match(TIMER_MATCH_MAT2, 112); // passed: due at once
+    sim::setInterruptBoundaryHook({});
+    REQUIRE(injected);
+    REQUIRE(windowUs == t0 + 120);
+    sim::advance(300);
+
+    REQUIRE(txEdges(true).size() == 1);
+    REQUIRE(txEdges(false).size() == 1);
+    CHECK(txEdges(false)[0] == windowUs + timer_emulation::PioTargetLeadUs);
+    // read between the MAT2 event and the pulse end switched by the state machine
+    REQUIRE(levelReadUs > windowUs);
+    REQUIRE(levelReadUs < txEdges(false)[0]);
+    CHECK_FALSE(levelAfterEnd);
+}
+
 // ---------------------------------------------------------------------------------------------
 // The PIO programs themselves, cycle by cycle (pio_cycle_model.h, RP2350 datasheet chapter PIO)
 // ---------------------------------------------------------------------------------------------

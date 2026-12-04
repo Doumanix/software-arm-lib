@@ -345,13 +345,15 @@ namespace sim
     uint32_t pinIrqEvents(uint gpio);
     uint32_t gpioCalls();
 
-    // Test boundaries in the real Bus::pause() calls, not a replacement pause loop.
+    // Test boundaries in the real Bus::pause() calls, not a replacement pause loop, and in
+    // save_and_disable_interrupts() while interrupts are enabled (an interrupt into a call of the code under test).
     enum class InterruptBoundary : uint8_t
     {
         BeforeDisable,
         Disabled,
         BeforeEnable,
-        BeforeWait
+        BeforeWait,
+        BeforeSaveAndDisable
     };
     void setInterruptBoundaryHook(std::function<void(InterruptBoundary)> hook);
     // WFI is a hint: exercise a finite number of returns without any pending interrupt.

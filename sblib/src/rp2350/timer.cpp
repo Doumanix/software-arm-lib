@@ -467,7 +467,8 @@ namespace
     }
 
     // Bus PWM: the pulse ends with the counter reset one microsecond after the MAT2 event
-    // (not expected: the state machine ends it)
+    // (MAT2 found due before the edges were planned again, e.g. an alarm interrupt within match(): the state machine
+    // switches the end later)
     void TIMER_RAM_FUNC(endPendingPulse)(const uint8_t timerNum, const uint32_t now, TxEdgeTakenOver& edge)
     {
         const TimerState& st = timers[timerNum];

@@ -543,6 +543,7 @@ uint32_t save_and_disable_interrupts()
     uint32_t status = 1u; // PRIMASK
     if (s.globalEnabled)
     {
+        interruptBoundary(sim::InterruptBoundary::BeforeSaveAndDisable);
         status = 0u;
     }
     s.globalEnabled = false;
