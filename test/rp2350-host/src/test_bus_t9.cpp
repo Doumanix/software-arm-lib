@@ -1397,11 +1397,11 @@ namespace
 
 } // namespace
 
-TEST_CASE("bus acknowledge: a SYSTEMB address table of length 0 accepts all group addresses", "[rp2350][bus][ack]")
+TEST_CASE("bus acknowledge: a table with a 2 octet count of 0 accepts all group addresses", "[rp2350][bus][ack]")
 {
-    // KNX 03_05_01 4.16.3.3.1 as above. With SYSTEMB, indexOfAddr() finds no index for count 0 and the count has
-    // 2 octets: the bus takes it from addrCount() (Bus::handleTelegram()), so count 1 (first octet 0) accepts only the
-    // known group address
+    // KNX 03_05_01 4.16.3.3.1 as above, with a table that answers like the SYSTEMB table (SystemBAddrTables, not the
+    // class itself): indexOfAddr() finds no index for count 0 and the count has 2 octets. The bus takes it from
+    // addrCount() (Bus::handleTelegram()), so count 1 (first octet 0) accepts only the known group address
     constexpr uint8_t UnknownGroupAddress = GroupAddress + 1;
     const auto unknownGroupWrite = withChecksum({0xBC, 0x11, 0x02, 0x00, UnknownGroupAddress, 0xE1, 0x00, 0x81});
     struct Case
