@@ -1,8 +1,7 @@
 /*
- *  bus_test_support.h - Helpers of the KNX bus host tests (test_bus.cpp, test_bus_t9.cpp):
- *                       bus start on the simulated line, decoding of the TX pin, sending of
- *                       other devices. Implemented in test_bus.cpp (white box access to the
- *                       timer emulation state).
+ *  bus_test_support.h - Helpers of the KNX bus host tests (test_bus*.cpp): bus start on the
+ *                       simulated line, decoding of the TX pin, sending of other devices.
+ *                       Implemented in bus_test_support.cpp.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
@@ -127,6 +126,10 @@ namespace bustest
     std::vector<uint8_t> withChecksum(std::vector<uint8_t> tel);
     // Fresh simulation, bus started and idle
     void startBus(uint32_t echoDelayUs = 2);
+    // Duration of the timer interrupt handler of the bus before and after bus.cpp (busy wait), like
+    // bus.cpp running from the flash with cache misses (up to about 40 us on the test board)
+    extern uint32_t handlerBeforeUs;
+    extern uint32_t handlerAfterUs;
 
     // A group telegram (0/0/100, GroupValueWrite 1) without checksum; sender is set by the bus
     std::vector<uint8_t> groupWrite();

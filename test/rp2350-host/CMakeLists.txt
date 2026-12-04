@@ -57,6 +57,7 @@ add_executable(rp2350_bus_tests
     src/test_bus.cpp
     src/test_bus_repetition.cpp
     src/test_bus_lf.cpp
+    src/bus_test_support.cpp
     src/timer_test_support.cpp
     sim/pico_sim.cpp
     ${SBLIB_PATH}/src/rp2350/timer.cpp
