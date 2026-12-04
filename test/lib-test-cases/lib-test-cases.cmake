@@ -21,7 +21,8 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_com_objects_bcu1.cpp
         src/test_com_objects_group_priority.cpp
         src/test_com_objects_systemb.cpp
-        src/test_own_address_tables.cpp
+        src/test_bcu2.cpp
+        src/test_systemb.cpp
         src/test_bootloader_commands.cpp
         src/test_datapoint_types.cpp
         src/test_digital_pin.cpp
