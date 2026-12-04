@@ -278,9 +278,8 @@ TEST_CASE("bus: a reflection right after the end of our start bit is no collisio
     CHECK(callback.lastSuccessful);
 }
 
-TEST_CASE("Pause of an idle bus never waits for another IRQ", "[bus][pause]")
+TEST_CASE("bus pause: pause() of an idle bus never waits for another IRQ", "[rp2350][bus][pause]")
 {
-    using namespace bustest;
     startBus();
     uint32_t waits = 0;
     sim::setInterruptBoundaryHook(
@@ -302,9 +301,8 @@ TEST_CASE("Pause of an idle bus never waits for another IRQ", "[bus][pause]")
     REQUIRE(waits == 0);
 }
 
-TEST_CASE("Pause waits with PRIMASK until a real timer IRQ makes the bus pausable", "[bus][pause]")
+TEST_CASE("bus pause: pause() waits with PRIMASK until a real timer IRQ makes the bus pausable", "[rp2350][bus][pause]")
 {
-    using namespace bustest;
     using Boundary = sim::InterruptBoundary;
     const auto injection = GENERATE(Boundary::BeforeDisable, Boundary::Disabled, Boundary::BeforeWait);
     startBus();
@@ -345,9 +343,9 @@ TEST_CASE("Pause waits with PRIMASK until a real timer IRQ makes the bus pausabl
     REQUIRE(sim::interruptsEnabled());
 }
 
-TEST_CASE("Pause wakes for future and unrelated IRQs and rechecks the real bus condition", "[bus][pause]")
+TEST_CASE("bus pause: pause() wakes for future and unrelated IRQs and rechecks the real bus condition",
+          "[rp2350][bus][pause]")
 {
-    using namespace bustest;
     const bool unrelatedIrq = GENERATE(false, true);
     startBus();
     bus->resume();
@@ -383,9 +381,8 @@ TEST_CASE("Pause wakes for future and unrelated IRQs and rechecks the real bus c
     REQUIRE(sim::interruptsEnabled());
 }
 
-TEST_CASE("Pause preserves the enqueued telegram across pause and resume", "[bus][pause]")
+TEST_CASE("bus pause: pause() preserves the enqueued telegram across pause and resume", "[rp2350][bus][pause]")
 {
-    using namespace bustest;
     startBus();
     send(groupWrite());
     uint32_t waits = 0;
@@ -407,9 +404,8 @@ TEST_CASE("Pause preserves the enqueued telegram across pause and resume", "[bus
     REQUIRE(sim::interruptsEnabled());
 }
 
-TEST_CASE("Pause can wait for an enqueued telegram to finish", "[bus][pause]")
+TEST_CASE("bus pause: pause() can wait for an enqueued telegram to finish", "[rp2350][bus][pause]")
 {
-    using namespace bustest;
     startBus();
     send(groupWrite());
     uint32_t waits = 0;
@@ -428,9 +424,8 @@ TEST_CASE("Pause can wait for an enqueued telegram to finish", "[bus][pause]")
     REQUIRE(sim::interruptsEnabled());
 }
 
-TEST_CASE("Pause rechecks its condition when WFI returns without an IRQ", "[bus][pause]")
+TEST_CASE("bus pause: pause() rechecks its condition when WFI returns without an IRQ", "[rp2350][bus][pause]")
 {
-    using namespace bustest;
     startBus();
     bus->resume();
     sim::setWfiSpuriousReturns(2);
@@ -502,7 +497,8 @@ namespace
             bus->resume();
             break;
         case Activity::Receive:
-            remoteSend(sim::now() + 100, withChecksum({0xB0, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x60, 0x80}));
+            remoteSend(sim::now() + 100,
+                       withChecksum({0xB0, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x60, 0x80}));
             break;
         case Activity::SendAcknowledged:
             peer.replies = {SB_BUS_ACK};
@@ -516,7 +512,8 @@ namespace
 
 } // namespace
 
-TEST_CASE("Pause returns in every phase of receiving and sending, the bus continues after resume", "[bus][pause]")
+TEST_CASE("bus pause: pause() returns in every phase of receiving and sending, the bus continues after resume",
+          "[rp2350][bus][pause]")
 {
     // pause() waits with interrupts masked until the bus may pause; an interrupt of the bus timer must wake it in
     // every phase. The simulation ends a wait without a wake source after 10 ms with an exception; for this reason

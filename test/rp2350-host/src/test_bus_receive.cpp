@@ -366,8 +366,8 @@ TEST_CASE("bus acknowledge: with the transport layer off every frame is taken, o
     constexpr uint16_t ForeignAddress = 0x1201;
     const auto toIndividual = [](const uint16_t address)
     {
-        return withChecksum(
-                {0xB0, 0x11, 0x02, static_cast<uint8_t>(address >> 8), static_cast<uint8_t>(address & 0xff), 0x60, 0x80});
+        return withChecksum({0xB0, 0x11, 0x02, static_cast<uint8_t>(address >> 8), static_cast<uint8_t>(address & 0xff),
+                             0x60, 0x80});
     };
     struct Case
     {
