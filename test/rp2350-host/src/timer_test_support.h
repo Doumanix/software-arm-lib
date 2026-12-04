@@ -18,7 +18,7 @@
 namespace timertest
 {
 
-    constexpr uint32_t BitPulseTime = 35; // bus.cpp BIT_PULSE_TIME
+    constexpr uint32_t BitPulseTime = 35; // KNX 03_02_02 1.2.2.7, Figure 20, page 16: typically 35 us (34 to 36 us)
 
     // A call of a timer interrupt handler: timer, time, flags and timer value in the handler
     struct HandlerCall
