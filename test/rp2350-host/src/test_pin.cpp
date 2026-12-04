@@ -167,6 +167,36 @@ TEST_CASE_METHOD(PinFixture, "Pin digital IO and port masks preserve unrelated b
     REQUIRE_FALSE(sim::pinConfig(PortPinB).output);
 }
 
+TEST_CASE_METHOD(PinFixture, "Pin port 1 masks reach GPIO 32 to 47 and leave port 0 alone", "[pin]")
+{
+    // Port 1 is the second GPIO bank, GPIO32 ... GPIO47 of the QFN-80 packages (RP2350B, RP2354B; sblib/ioports.h);
+    // the simulation has 48 GPIOs. Bit n of a port 1 mask is GPIO32 + n.
+    constexpr uint8_t Port1 = 1;
+    constexpr uint32_t Port1First = GPIO32;
+    digitalWrite(GPIO33, true);
+    portWriteMask(Port1, (1u << (GPIO32 - Port1First)) | (1u << (GPIO47 - Port1First)), true);
+    REQUIRE(digitalRead(GPIO32));
+    REQUIRE(digitalRead(GPIO33));
+    REQUIRE(digitalRead(GPIO47));
+    REQUIRE_FALSE(digitalRead(GPIO46));
+    REQUIRE_FALSE(digitalRead(GPIO0));
+    REQUIRE_FALSE(digitalRead(GPIO15));
+    portWriteMask(Port1, 1u << (GPIO47 - Port1First), false);
+    REQUIRE_FALSE(digitalRead(GPIO47));
+    REQUIRE(digitalRead(GPIO32));
+    portMode(Port1, (1u << (GPIO32 - Port1First)) | (1u << (GPIO33 - Port1First)),
+             OUTPUT | PULL_UP | PinModeFunc(PF_TXD));
+    REQUIRE(sim::pinConfig(GPIO32).function == GPIO_FUNC_SIO);
+    REQUIRE(sim::pinConfig(GPIO33).output);
+    REQUIRE(sim::pinConfig(GPIO33).pullUp);
+    REQUIRE(sim::pinConfig(GPIO34).calls == 0);
+    portDirection(Port1, 1u << (GPIO32 - Port1First), INPUT);
+    REQUIRE_FALSE(sim::pinConfig(GPIO32).output);
+    REQUIRE(sim::pinConfig(GPIO33).output);
+    REQUIRE(sim::pinConfig(GPIO0).calls == 0);
+    REQUIRE(sim::pinConfig(GPIO1).calls == 0);
+}
+
 TEST_CASE_METHOD(PinFixture, "Pin interrupt modes select and retain SDK events", "[pin]")
 {
     const uint16_t modes[] = {INTERRUPT_LEVEL_LOW, INTERRUPT_LEVEL_HIGH, INTERRUPT_EDGE_FALLING, INTERRUPT_EDGE_RISING,

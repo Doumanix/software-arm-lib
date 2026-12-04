@@ -92,7 +92,8 @@ Each step of the commit is one `loop()`, so the longest blocked time at once is 
 `src/test_pin.cpp` (`rp2350_pin_tests`): the RP2350 digital pin source and public inline
 IO functions. GPIO configuration records SDK function, direction, pulls, input buffer and
 call counts. Tests cover peripheral functions, analog/bus keeper/unsupported modes, invalid
-pins, the port masks of port 0 (the RP2350A of the Pico 2 has GPIO 0 to 29) and interrupt
+pins, the port masks of port 0 and port 1 (GPIO 32 to 47 of the QFN-80 packages RP2350B and RP2354B; the QFN-60
+package RP2350A of the Pico 2 has GPIO 0 to 29 only, the simulation has 48 GPIOs) and interrupt
 configuration/registration/dispatch. IRQ mode
 mapping is checked as SDK event masks; the simulation's existing edge model is not extended
 to a full pad/electrical or level-interrupt model.
