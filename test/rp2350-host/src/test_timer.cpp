@@ -734,6 +734,32 @@ TEST_CASE("RP2350 timer: bus PWM - a long alarm interrupt handler does not delay
     CHECK(low[0] == t0 + 139);
 }
 
+TEST_CASE("RP2350 timer: bus PWM - MAT0 re-armed in a pulse and handled after its end starts no second pulse",
+          "[rp2350][timer][bus]")
+{
+    // bus.cpp syncs its start bit to a foreign edge captured just before its own pulse start: match(pwm, value + 1)
+    // while the own pulse runs already. As on the LPC11xx this MAT0 match does not change the HIGH output. Here the
+    // alarm interrupt comes only after the end of the pulse (interrupts locked): the match must still count as
+    // one within the pulse that has ended, not as the start of a new one.
+    fresh();
+    const auto t0 = startBusPulse(104);
+    sim::advance(104 + 3);
+    REQUIRE(sim::pinLevel(PIN_EIB_TX));
+    noInterrupts();
+    timer16_1.match(TIMER_MATCH_MAT0, timer16_1.value() + 1);
+    timer16_1.match(TIMER_MATCH_MAT2, 103 + BitPulseTime - 1);
+    sim::advance(BitPulseTime + 10); // the state machine ends the pulse at its time
+    interrupts();
+    sim::advance(300);
+
+    const auto high = txEdges(true);
+    const auto low = txEdges(false);
+    REQUIRE(high.size() == 1);
+    REQUIRE(low.size() == 1);
+    CHECK(high[0] == t0 + 104);
+    CHECK(low[0] == t0 + 103 + BitPulseTime);
+}
+
 // ---------------------------------------------------------------------------------------------
 // Capture (timer16_1 CAP0 = PIN_EIB_RX)
 // ---------------------------------------------------------------------------------------------
