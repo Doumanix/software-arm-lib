@@ -1,6 +1,7 @@
 /*
  *  test_user_ram_status.cpp - The system status of the user RAM at the absolute address 0060h
- *                             (KNX 3/5/1 4.26.3.2, 9/4/1 3.1.10.2.1.2 and 5.1.2.12.3, 6 4.4.1.1).
+ *                             (KNX 3/5/1 4.26.3.2, 9/4/1 3.1.10.2.1.2 and 5.1.2.12.3, 6 4.4.1.1) for BCU 1, BCU 2
+ *                             and mask 0701h; for mask 0705h and System B 0060h is our choice.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
@@ -22,8 +23,6 @@ namespace
     using Data = std::vector<uint8_t>;
 
     constexpr uint32_t StatusAddress = 0x60;
-    constexpr uint32_t Mask07xxRamStart = 0x5FC;
-    constexpr uint32_t HiddenAddress = Mask07xxRamStart + StatusAddress; //!< RAM byte at the offset of the status
     constexpr size_t BufferSize = 32;
 
     void (*scenario)() = nullptr; //!< test steps that run on the initialized BCU under test
@@ -117,7 +116,7 @@ namespace
                                   sendBuffer);
     }
 
-    // a single byte at 0060h is the status for every mask, also with fill()
+    // a single byte at 0060h is the status, also with fill()
     void statusSingleByte()
     {
         ram().status() = 0x5A;
@@ -200,131 +199,98 @@ namespace
     // MASK07xx and System B: the RAM byte at offset 60h is a normal byte, not a second status address
     void ramByteAtStatusOffset()
     {
-        ramByte(HiddenAddress) = 0x11;
+        const uint32_t hiddenAddress = ram().startAddr() + StatusAddress; // RAM byte at the offset of the status
+        ramByte(hiddenAddress) = 0x11;
         ram().status() = 0x5A;
 
-        CHECK(ram().read<uint8_t>(HiddenAddress, ByteOrder::littleEndian) == 0x11);
-        CHECK(memoryRead(HiddenAddress, 1) == Data {0x11});
-        CHECK(ram().write<uint8_t>(HiddenAddress, 0x22, ByteOrder::littleEndian));
-        CHECK(ramByte(HiddenAddress) == 0x22);
+        CHECK(ram().read<uint8_t>(hiddenAddress, ByteOrder::littleEndian) == 0x11);
+        CHECK(memoryRead(hiddenAddress, 1) == Data {0x11});
+        CHECK(ram().write<uint8_t>(hiddenAddress, 0x22, ByteOrder::littleEndian));
+        CHECK(ramByte(hiddenAddress) == 0x22);
         CHECK(ram().status() == 0x5A);
 
         // a block over the byte
         const Data written = {0x31, 0x32, 0x33, 0x34, 0x35};
-        CHECK(ram().write(HiddenAddress - 2, written.data(), 5));
-        CHECK(ramByte(HiddenAddress) == 0x33);
+        CHECK(ram().write(hiddenAddress - 2, written.data(), 5));
+        CHECK(ramByte(hiddenAddress) == 0x33);
         CHECK(ram().status() == 0x5A);
         Data buffer(5);
-        CHECK(ram().read(HiddenAddress - 2, buffer.data(), 5));
+        CHECK(ram().read(hiddenAddress - 2, buffer.data(), 5));
         CHECK(buffer == written);
-        CHECK(memoryRead(HiddenAddress - 2, 5) == written);
+        CHECK(memoryRead(hiddenAddress - 2, 5) == written);
 
-        memoryWrite(HiddenAddress, {0x44});
-        CHECK(ramByte(HiddenAddress) == 0x44);
-        memoryWrite(HiddenAddress - 1, {0x51, 0x52, 0x53});
-        CHECK(ramByte(HiddenAddress) == 0x52);
+        memoryWrite(hiddenAddress, {0x44});
+        CHECK(ramByte(hiddenAddress) == 0x44);
+        memoryWrite(hiddenAddress - 1, {0x51, 0x52, 0x53});
+        CHECK(ramByte(hiddenAddress) == 0x52);
         CHECK(ram().status() == 0x5A);
 
-        CHECK(ram().fill(HiddenAddress, 1, 0x66));
-        CHECK(ramByte(HiddenAddress) == 0x66);
+        CHECK(ram().fill(hiddenAddress, 1, 0x66));
+        CHECK(ramByte(hiddenAddress) == 0x66);
         CHECK(ram().status() == 0x5A);
 
         // the status written over 0060h does not show up at offset 60h
         memoryWrite(StatusAddress, {0x77});
         CHECK(ram().status() == 0x77);
-        CHECK(memoryRead(HiddenAddress, 1) == Data {0x66});
+        CHECK(memoryRead(hiddenAddress, 1) == Data {0x66});
     }
 
 } // namespace
 
+// KNX 3/5/1 4.26.3 places the status at 0060h for the realisation type 2 (masks 0012h, 0020h, 0021h, 0701h),
+// 9/4/1 3.1.10.2.1.2 (BCU 1) and 5.1.2.12.3 (BCU 2) agree. The specification says nothing about mask 0705h and
+// System B; that their status is at 0060h as well is our choice.
+
 TEST_CASE("User RAM status at 0060h as a single byte", "[memory_api][user_ram][no_eeprom_pointer]")
 {
-    SECTION("BCU 1")
+    SECTION("BCU 1, BCU 2 and mask 0701h (KNX 3/5/1 4.26.3)")
     {
-        run(BCU_1, statusSingleByte);
+        run(GENERATE(BCU_1, BCU_2, BCU_0701), statusSingleByte);
     }
-    SECTION("BCU 2")
+    SECTION("mask 0705h and System B (our choice)")
     {
-        run(BCU_2, statusSingleByte);
-    }
-    SECTION("BCU 0x0701")
-    {
-        run(BCU_0701, statusSingleByte);
-    }
-    SECTION("BCU 0x0705")
-    {
-        run(BCU_0705, statusSingleByte);
-    }
-    SECTION("SYSTEM B")
-    {
-        run(BCU_07B0, statusSingleByte);
+        run(GENERATE(BCU_0705, BCU_07B0), statusSingleByte);
     }
 }
 
 TEST_CASE("User RAM status at 0060h with A_Memory_Read/Write", "[protocol][APCI][user_ram]")
 {
-    SECTION("BCU 1")
+    SECTION("BCU 1, BCU 2 and mask 0701h (KNX 3/5/1 4.26.3)")
     {
-        run(BCU_1, statusMemoryService);
+        run(GENERATE(BCU_1, BCU_2, BCU_0701), statusMemoryService);
     }
-    SECTION("BCU 2")
+    SECTION("mask 0705h and System B (our choice)")
     {
-        run(BCU_2, statusMemoryService);
-    }
-    SECTION("BCU 0x0701")
-    {
-        run(BCU_0701, statusMemoryService);
-    }
-    SECTION("BCU 0x0705")
-    {
-        run(BCU_0705, statusMemoryService);
-    }
-    SECTION("SYSTEM B")
-    {
-        run(BCU_07B0, statusMemoryService);
+        run(GENERATE(BCU_0705, BCU_07B0), statusMemoryService);
     }
 }
 
 TEST_CASE("User RAM status inside of a block of the user RAM", "[memory_api][user_ram][no_eeprom_pointer]")
 {
-    SECTION("BCU 1")
-    {
-        run(BCU_1, statusInBlock);
-    }
-    SECTION("BCU 2")
-    {
-        run(BCU_2, statusInBlock);
-    }
+    // BCU 1 and BCU 2 (KNX 9/4/1 3.1.10.2.1.2, 5.1.2.12.3)
+    run(GENERATE(BCU_1, BCU_2), statusInBlock);
 }
 
 TEST_CASE("User RAM status in front of the user RAM", "[memory_api][user_ram][no_eeprom_pointer]")
 {
-    SECTION("BCU 0x0701")
+    SECTION("mask 0701h (KNX 3/5/1 4.26.3)")
     {
         run(BCU_0701, statusOutsideOfRam);
     }
-    SECTION("BCU 0x0705")
+    SECTION("mask 0705h and System B (our choice)")
     {
-        run(BCU_0705, statusOutsideOfRam);
-    }
-    SECTION("SYSTEM B")
-    {
-        run(BCU_07B0, statusOutsideOfRam);
+        run(GENERATE(BCU_0705, BCU_07B0), statusOutsideOfRam);
     }
 }
 
 TEST_CASE("User RAM byte at offset 60h is not the status", "[memory_api][user_ram][no_eeprom_pointer]")
 {
-    SECTION("BCU 0x0701")
+    SECTION("mask 0701h (KNX 3/5/1 4.26.3)")
     {
         run(BCU_0701, ramByteAtStatusOffset);
     }
-    SECTION("BCU 0x0705")
+    SECTION("mask 0705h and System B (our choice)")
     {
-        run(BCU_0705, ramByteAtStatusOffset);
-    }
-    SECTION("SYSTEM B")
-    {
-        run(BCU_07B0, ramByteAtStatusOffset);
+        run(GENERATE(BCU_0705, BCU_07B0), ramByteAtStatusOffset);
     }
 }
