@@ -13,16 +13,16 @@
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.
  */
-#include <rp2350/timer.cpp> // white box: fresh emulation state for every test
-#include <rp2350/timer_pio_rx.cpp>
-#include <rp2350/timer_pio_tx.cpp>
-
 #include "bus_test_support.h"
+#include "timer_test_support.h"
 
 #include "sblib/eib/addr_tables.h"
 #include "sblib/eib/bcu_const.h"
 #include "sblib/eib/bus.h"
 #include "sblib/interrupt.h"
+#include "sblib/io_pin_names.h"
+#include "rp2350/timer_emulation.h"
+#include "pico_sim.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -146,18 +146,12 @@ namespace bustest
         return tel;
     }
 
+    void busTimerInterrupt(uint8_t timerNum);
+
     void startBus(const uint32_t echoDelayUs)
     {
-        sim::reset(1000000);
-        for (auto& st: timers)
-        {
-            st = TimerState{};
-        }
-        for (auto& t: timerOfAlarm)
-        {
-            t = -1;
-        }
-        sim::setBusyWaitAdvance(true);
+        timertest::fresh();
+        timertest::handlerHook = busTimerInterrupt;
         sim::connectBus(PIN_EIB_TX, PIN_EIB_RX, echoDelayUs);
         callback = TestCallback{};
         bus = std::make_unique<Bus>(&addrTables, timer16_1, PIN_EIB_RX, PIN_EIB_TX, CAP0, TIMER_MATCH_MAT0, &callback);
@@ -210,10 +204,16 @@ namespace
 
 } // namespace
 
-extern "C" void TIMER16_1_IRQHandler()
+namespace bustest
 {
-    if (bus)
+
+    // Interrupt handler of the bus timer (timer16_1), the other timers are not used
+    void busTimerInterrupt(const uint8_t timerNum)
     {
+        if (timerNum != TIMER16_1 || !bus)
+        {
+            return;
+        }
         const bool capture = timer16_1.flag(CAP0);
         busyWaitUs(handlerBeforeUs);
         bus->timerInterruptHandler();
@@ -223,19 +223,12 @@ extern "C" void TIMER16_1_IRQHandler()
             busyWaitUs(captureHandlerAfterUs);
         }
     }
-}
-extern "C" void TIMER16_0_IRQHandler()
-{}
-extern "C" void TIMER32_0_IRQHandler()
-{}
-extern "C" void TIMER32_1_IRQHandler()
-{}
+
+} // namespace bustest
 
 // The pins are configured by the timer emulation (pinMode of the bus pins has no own function)
 void pinMode(uint32_t, uint32_t)
 {}
-
-uint32_t SystemCoreClock = SYS_CLK_HZ;
 
 // sblib/utils.h: TX pin that fatalError() switches off (fatalError() throws in the tests)
 void setKNX_TX_Pin(int)
@@ -765,7 +758,7 @@ TEST_CASE("Pause rechecks its condition when WFI returns without an IRQ", "[bus]
 
 TEST_CASE("Masked wait leaves a pending IRQ for the caller to dispatch", "[bus][pause]")
 {
-    sim::reset();
+    timertest::fresh();
     static uint32_t calls = 0;
     calls = 0;
     irq_set_exclusive_handler(TIMER1_IRQ_3, [] { ++calls; });
@@ -784,7 +777,7 @@ TEST_CASE("Masked wait leaves a pending IRQ for the caller to dispatch", "[bus][
 
 TEST_CASE("NVIC-disabled pending IRQ does not wake the masked wait model", "[bus][pause]")
 {
-    sim::reset();
+    timertest::fresh();
     noInterrupts();
     irq_set_pending(TIMER1_IRQ_3); // NVIC enable bit deliberately remains clear
     REQUIRE_THROWS_WITH(waitForInterruptMasked(), "pico_sim: WFI without wake IRQ within 10000 us");
@@ -818,7 +811,7 @@ namespace
                 return;
             }
 
-            const auto& st = timers[TIMER16_1];
+            const auto& st = timer_emulation::timers[TIMER16_1];
             REQUIRE(st.alarmNum >= 0);
             const uint32_t alarm = static_cast<uint32_t>(st.alarmNum);
             const uint32_t mask = 1u << alarm;
@@ -945,7 +938,7 @@ TEST_CASE("bus wake: match IRQ becomes pending with PRIMASK set in each observab
             const auto telegram = bus->sendCurTelegram;
             const bool repeat = bus->repeatTelegram;
             const uint32_t saved = save_and_disable_interrupts();
-            const uint32_t alarm = static_cast<uint32_t>(timers[TIMER16_1].alarmNum);
+            const uint32_t alarm = static_cast<uint32_t>(timer_emulation::timers[TIMER16_1].alarmNum);
             const uint32_t delta = static_cast<uint32_t>(timer_hw->alarm[alarm]) - static_cast<uint32_t>(sim::now());
             REQUIRE(delta > 0);
             REQUIRE(delta <= MaxBusWakeUs);
