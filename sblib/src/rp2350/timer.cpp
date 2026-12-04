@@ -741,7 +741,8 @@ namespace
         hardware_alarm_unclaim(static_cast<uint>(alarmNum));
     }
 
-    void updateRxEdgeInterrupt(const uint8_t timerNum)
+    // Capture CAP0 of the bus timer with FALLING_EDGE: the RX edges detected before are not captured
+    void discardEdgesBeforeCapture(const uint8_t timerNum)
     {
         if (!hasBusPins(timerNum))
         {
@@ -749,8 +750,8 @@ namespace
         }
 
         const TimerState& st = timers[timerNum];
-        const bool enable = st.initialized && (st.captureModeValue[CAP0] & FALLING_EDGE);
-        if (enable)
+        const bool captureOn = st.initialized && (st.captureModeValue[CAP0] & FALLING_EDGE);
+        if (captureOn)
         {
             pioRxDiscardEdges(); // a pending DMA interrupt of an old edge finds no new edge time
         }
@@ -1025,7 +1026,7 @@ void Timer::captureMode(const int channel, const int mode) const
     timers[timerNum].captureModeValue[channel] = mode;
     if (channel == CAP0)
     {
-        updateRxEdgeInterrupt(timerNum);
+        discardEdgesBeforeCapture(timerNum);
     }
 }
 
