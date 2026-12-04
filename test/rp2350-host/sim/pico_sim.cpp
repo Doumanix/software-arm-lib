@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <deque>
 #include <stdexcept>
+#include <string>
 
 sim_timer_hw_t sim_timer_hw = {};
 sim_pio_hw_t sim_pio0_hw = {};
@@ -29,6 +30,7 @@ namespace
     constexpr uint32_t GpioCount = NUM_BANK0_GPIOS;
     constexpr uint32_t MaxStepsWithoutTime = 100000; // more = interrupt storm
     constexpr uint32_t BusyWaitReads = 16;           // time reads without progress until +1 us
+    constexpr uint32_t PollsWithoutTime = 100000;    // gpio_get() or interrupts() without progress: endless loop
 
     struct Alarm
     {
@@ -123,6 +125,7 @@ namespace
         bool busyWaitAdvance = false;
         uint32_t pioPutStallUs = 0; // the next pio_sm_put() takes this long (sim::stallNextPioPut())
         uint32_t readsWithoutProgress = 0;
+        uint32_t pollsWithoutProgress = 0; // gpio_get(), enable_interrupts() at one time without an interrupt
         bool processingEvents = false;
         uint32_t processingIsrLevel = 0; // insideIsr when the busy wait processing started
 
@@ -168,6 +171,17 @@ namespace
         {
             s.nowUs = t;
             s.readsWithoutProgress = 0;
+            s.pollsWithoutProgress = 0;
+        }
+    }
+
+    // A polling loop that neither reads the time nor waits for an interrupt (WFI) would not end in the simulation,
+    // where time only advances on such calls: end it with an exception instead of hanging
+    void countPoll(const char* call)
+    {
+        if (++s.pollsWithoutProgress >= PollsWithoutTime)
+        {
+            throw std::runtime_error(std::string("pico_sim: ") + call + " 100000 times without the time advancing");
         }
     }
 
@@ -250,6 +264,7 @@ namespace
             {
                 ++s.alarmIrqs; // not the DMA interrupt (capture of the bus timer)
             }
+            s.pollsWithoutProgress = 0;
             s.vector[num]();
         }
         s.running.pop_back();
@@ -566,6 +581,7 @@ void disable_interrupts()
 void enable_interrupts()
 {
     interruptBoundary(sim::InterruptBoundary::BeforeEnable);
+    countPoll("interrupts()");
     s.globalEnabled = true;
     deliverPending();
 }
@@ -657,6 +673,7 @@ void gpio_put(const uint gpio, const bool value)
 bool gpio_get(const uint gpio)
 {
     ++s.gpioCalls;
+    countPoll("gpio_get()");
     if (s.inputModel[gpio])
     {
         return s.inputModel[gpio]();

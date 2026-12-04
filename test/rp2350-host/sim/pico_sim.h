@@ -43,6 +43,8 @@
  *  - The time has whole microseconds: a reserve for a phase or delay within a microsecond, such as the last
  *    microsecond of PioSyncLeadUs (timer_pio_tx.cpp), shows only on the chip.
  *  - __wfi() without a wake interrupt throws after 10 ms.
+ *  - A polling loop without a time read and without WFI does not advance the time: after 100000 calls of gpio_get()
+ *    or interrupts() at the same time without an interrupt the simulation throws.
  *  The timing on the chip is shown by logic analyser measurements on the test board.
  *
  *  This program is free software; you can redistribute it and/or modify

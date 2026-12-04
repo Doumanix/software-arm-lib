@@ -57,6 +57,8 @@ flash simulation it is tested only where the library tests build on it (cases "p
   simulated, so the last microsecond of `PioSyncLeadUs` can only be shown on the chip.
 - A wait of the CPU (WFI) without wake interrupt ends after 10 ms with an exception, so `pause()` is not called during
   the 150 bit times after a BUSY.
+- A polling loop without a time read and without WFI does not advance the time: after 100000 calls of `gpio_get()` or
+  `interrupts()` at the same time without an interrupt the simulation throws, so such a loop fails instead of hanging.
 
 The cycle model (`src/pio_cycle_model.h`) executes the PIO programs cycle by cycle without the 2 cycles of input
 synchronisation of the chip. The timing on the device is shown by logic analyser measurements on the test board,
