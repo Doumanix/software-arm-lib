@@ -530,7 +530,7 @@ namespace
         CHECK(std::llabs(static_cast<int64_t>(ack->startUs()) -
                          static_cast<int64_t>(remoteFrame.endOfStopUs() + AckDelayUs)) <= 5);
 
-        // 2nd attempt: same frame, repeat flag unchanged (SEND_BITS_OF_BYTE, KNX 3/2/2 2.3.1 and 2.4.1),
+        // 2nd attempt: same frame, repeat flag unchanged (SEND_BITS_OF_BYTE, KNX 03_02_02 2.3.1 and 2.4.2),
         // after at least 50 bit times line idle after our acknowledge
         const TxFrame& again = data[1];
         CHECK_FALSE(again.collided);
@@ -1215,7 +1215,7 @@ TEST_CASE("bus load: 50 telegrams at the shortest spacing are all received and a
 TEST_CASE("bus load: a slow application gets every telegram once through the repetitions", "[rp2350][bus][load]")
 {
     // While telegram[] is taken (telegramLen != 0) bus.cpp sends no acknowledge (Bus::handleTelegram(),
-    // KNX 3/2/2 2.4.1), the peer repeats; the repetition is taken when the buffer is free.
+    // KNX 03_02_02 2.4.2 p. 39), the peer repeats; the repetition is taken when the buffer is free.
     // 35 ms per telegram: longer than one telegram with acknowledge and pause (about 28 ms).
     DownloadResult r;
     runDownload(r, 20, 35000);
@@ -1242,7 +1242,7 @@ TEST_CASE("bus load: a repetition after a lost acknowledge is acknowledged but n
 TEST_CASE("bus load: the repetition of a telegram still in the buffer is acknowledged, another one is not",
           "[rp2350][bus][load]")
 {
-    // KNX 3/2/2 2.4.2: a received telegram is acknowledged. The application needs longer than the peer's
+    // KNX 03_02_02 2.4.2: a received telegram is acknowledged. The application needs longer than the peer's
     // repetitions and the first acknowledge is lost: the repetition of the telegram in telegram[] is
     // acknowledged and not taken again; a different telegram stays without acknowledge (no BUSY, bus.cpp)
     DownloadResult r;
@@ -1796,7 +1796,7 @@ TEST_CASE("bus series: foreign traffic during our telegrams loses no telegram of
           "[rp2350][bus][collision][series]")
 {
     // Like examples/example-txstresstest: own group telegrams with a pause, foreign telegrams in between.
-    // KNX 3/2/2 2.3.1/2.4.1: a collided frame is sent again (repeat flag unchanged), a frame without
+    // KNX 03_02_02 2.3.1 and 2.4.2: a collided frame is sent again (repeat flag unchanged), a frame without
     // acknowledge is repeated (repeat flag cleared), the waiting telegram of the application is not lost.
     constexpr uint32_t Target = 4;
     startBus();
