@@ -36,6 +36,8 @@
 #   SB_SETUP_FAKE_FREE_KB=<n>              free space in KiB
 #   SB_SETUP_FAKE_USR_LOCAL=<dir>          instead of /usr/local, the folder of the MCUXpresso IDE
 #   SB_SETUP_FAKE_USR_LOCAL_FREE_KB=<n>    free space in KiB there
+#   SB_SETUP_FAKE_UDEV_RULES_DIR=<dir>     instead of /etc/udev/rules.d
+#   SB_SETUP_FAKE_GROUPS="<list>"          groups of the user instead of id -nG
 #   SB_SETUP_FAKE_NET=ok|fail              result of the network check
 #   SB_SETUP_FAKE_CMAKE_VERSION=<v>|none   version of the system CMake
 #   SB_SETUP_FAKE_APT_CMAKE_VERSION=<v>    CMake version the package manager offers
@@ -1939,10 +1941,20 @@ udev_rule() {
     fi
 }
 
+# Groups of <user> (id -nG)
+user_groups() {
+    if [[ -n ${SB_SETUP_FAKE_GROUPS+set} ]]; then
+        printf '%s\n' "$SB_SETUP_FAKE_GROUPS"
+    else
+        id -nG "$1"
+    fi
+}
+
 # Step 6b: the udev rule for the probes in the folder. It goes to /etc/udev/rules.d/ and the user to the groups
 # plugdev and dialout (UART of the probe) only after a yes (--yes needs --allow-sudo); otherwise the commands are shown.
 setup_udev() {
-    local rules="$SB_ROOT/$SB_UDEV_RULES_NAME" installed="/etc/udev/rules.d/$SB_UDEV_RULES_NAME"
+    local rules="$SB_ROOT/$SB_UDEV_RULES_NAME"
+    local installed="${SB_SETUP_FAKE_UDEV_RULES_DIR:-/etc/udev/rules.d}/$SB_UDEV_RULES_NAME"
     local user group groups="" line
     local -a commands
     if [[ $SB_DRY_RUN == 1 ]]; then
@@ -1961,7 +1973,7 @@ setup_udev() {
     fi
     user=$(id -un)
     for group in plugdev dialout; do
-        if [[ " $(id -nG "$user") " != *" $group "* ]]; then
+        if [[ " $(user_groups "$user") " != *" $group "* ]]; then
             groups+="${groups:+,}$group"
         fi
     done

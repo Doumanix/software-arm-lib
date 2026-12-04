@@ -22,6 +22,10 @@ export SB_SETUP_ARCH=x86_64
 export SB_SETUP_FAKE_NET=ok
 export SB_SETUP_FAKE_FREE_KB=$((50 * 1024 * 1024))
 export SB_SETUP_FAKE_USR_LOCAL_FREE_KB=$((50 * 1024 * 1024))
+# The udev rule and the groups of the user come from hooks, not from the system: no rule installed, not in plugdev
+# and dialout
+export SB_SETUP_FAKE_UDEV_RULES_DIR="$WORK/udev rules.d"
+export SB_SETUP_FAKE_GROUPS="users"
 export SB_SETUP_FAKE_CMAKE_VERSION=3.28.3
 export SB_SETUP_FAKE_APT_CMAKE_VERSION=3.25.1
 export SB_SETUP_FAKE_INSTALLED_PKGS="git curl ca-certificates xz-utils unzip tar coreutils build-essential"
@@ -2552,12 +2556,32 @@ custom_args
 make_udev_stubs
 PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
     run --yes --allow-sudo --stop-after 6 "${CUSTOM[@]}"
-if [[ $RC == 0 ]] && grep -qF "install -m 0644 -- $DIR/60-selfbus-debug.rules /etc/udev/rules.d/60-selfbus-debug.rules" \
-       "$DIR/sudo-marker" && grep -qF "udevadm control --reload-rules" "$DIR/sudo-marker" &&
+if [[ $RC == 0 ]] && grep -qF "install -m 0644 -- $DIR/60-selfbus-debug.rules $(printf '%s' \
+       "$SB_SETUP_FAKE_UDEV_RULES_DIR/60-selfbus-debug.rules")" "$DIR/sudo-marker" &&
+   grep -qF "udevadm control --reload-rules" "$DIR/sudo-marker" &&
    grep -qx "udev=installed" "$DIR/setup-state.txt"; then
     pass
 else
     fail "rc $RC"
+fi
+
+# The same rule installed and the user in plugdev and dialout (hooks, not this system): nothing to do, no sudo
+start "udev rule already installed"
+custom_args
+SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" run --yes --stop-after 6 --ide none \
+    "${CUSTOM[@]}"
+mkdir -p -- "$DIR/rules.d"
+cp -- "$DIR/60-selfbus-debug.rules" "$DIR/rules.d/"
+sed -i '/^done=6$/d' "$DIR/setup-state.txt"
+make_udev_stubs
+OUT="$DIR.udev.out"
+SB_SETUP_FAKE_UDEV_RULES_DIR="$DIR/rules.d" SB_SETUP_FAKE_GROUPS="users plugdev dialout" PATH="$DIR/stub bin:$PATH" \
+    SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" run --stop-after 6
+if [[ $RC == 0 && ! -e $DIR/sudo-marker ]] && grep -qF "[6] udev rule already installed" "$OUT" &&
+   grep -qx "udev=installed" "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC or sudo was called"
 fi
 
 start "udev with yes without allow-sudo"
