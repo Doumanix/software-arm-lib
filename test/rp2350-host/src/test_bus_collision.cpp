@@ -115,11 +115,12 @@ namespace
                          static_cast<int64_t>(remoteFrame.endOfStopUs() + AckDelayUs)) <= 5);
 
         // 2nd attempt: same frame, repeat flag unchanged (SEND_BITS_OF_BYTE, KNX 03_02_02 2.3.1 and 2.4.2),
-        // after at least 50 bit times line idle after our acknowledge
+        // after at least 50 bit times line idle after our acknowledge, with the tolerance of Figure 39 (tts, 50 bit
+        // times - 50 us)
         const TxFrame& again = data[1];
         CHECK_FALSE(again.collided);
         CHECK(again.bytes() == expected);
-        CHECK(again.startUs() >= ack->endOfStopUs() + 50 * BitTime);
+        CHECK(again.startUs() >= ack->endOfStopUs() + bitTimesUs(50) - 50);
         CHECK(callback.finished == 1);
         CHECK(callback.lastSuccessful);
     }
