@@ -246,7 +246,8 @@ jobs:
         run: |
           cmake --workflow --preset host-test
           # every listed target is required and must pass; a missing one fails the job
-          for n in rp2350_host_tests rp2350_bus_tests rp2350_iap_tests rp2350_pin_tests; do
+          for n in rp2350_host_tests rp2350_bus_tests rp2350_iap_tests rp2350_pin_tests rp2350_store_tests \
+                   rp2350_bus_tests_lf254 rp2350_bus_tests_lf56; do
             t="cmake-build/host/$n"
             if [ ! -x "$t" ]; then
               echo "$n: MISSING" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1
