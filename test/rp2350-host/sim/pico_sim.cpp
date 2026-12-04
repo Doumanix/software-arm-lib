@@ -143,6 +143,8 @@ namespace
         uint8_t pioProgramLength[PIO_INSTRUCTION_COUNT] = {}; // length of the program loaded at an offset
         bool pioOwned[GpioCount] = {};                        // GPIO with a PIO function
         bool sioLatch[GpioCount] = {};                        // SIO output of such a GPIO
+        bool pioDir[GpioCount] = {};                          // PIO output direction (pindirs)
+        bool pioOut[GpioCount] = {};                          // PIO output value
         PioSm sms[NUM_PIO_STATE_MACHINES];
         DmaChannel dma[NUM_DMA_CHANNELS];
         uint32_t dmaInts0 = 0;
@@ -604,6 +606,22 @@ namespace
         }
     }
 
+    // PIO0 drives a GPIO only with the function PIO0 and its output direction (pindirs)
+    bool pioDrives(const uint gpio)
+    {
+        return s.pioOwned[gpio] && s.pioDir[gpio];
+    }
+
+    // Output of PIO0 to a GPIO: the pin follows only if PIO0 drives it
+    void pioWrite(const uint gpio, const bool value)
+    {
+        s.pioOut[gpio] = value;
+        if (pioDrives(gpio))
+        {
+            driveLevel(gpio, value);
+        }
+    }
+
 } // namespace
 
 void gpio_set_function(const uint gpio, const gpio_function_t fn)
@@ -613,6 +631,10 @@ void gpio_set_function(const uint gpio, const gpio_function_t fn)
     s.config[gpio].function = fn;
     s.config[gpio].inputEnabled = true;
     s.pioOwned[gpio] = (fn == GPIO_FUNC_PIO0);
+    if (pioDrives(gpio))
+    {
+        driveLevel(gpio, s.pioOut[gpio]);
+    }
 }
 
 void gpio_put(const uint gpio, const bool value)
@@ -1011,7 +1033,7 @@ namespace
                      {
                          return;
                      }
-                     driveLevel(t.config.outBase, !s.level[t.config.outBase]);
+                     pioWrite(t.config.outBase, !s.pioOut[t.config.outBase]); // mov pins, ~pins
                      if (t.rxFifo.size() < FifoDepth)
                      {
                          uint32_t confirmation = t.isr;
@@ -1285,9 +1307,18 @@ void pio_enable_sm_mask_in_sync(const PIO pio, const uint32_t mask)
     }
 }
 
-int pio_sm_set_consecutive_pindirs(const PIO pio, const uint sm, uint, uint, bool)
+int pio_sm_set_consecutive_pindirs(const PIO pio, const uint sm, const uint pins_base, const uint pin_count,
+                                   const bool is_out)
 {
     (void)smOf(pio, sm);
+    for (uint gpio = pins_base; gpio < pins_base + pin_count; ++gpio)
+    {
+        s.pioDir[gpio] = is_out;
+        if (pioDrives(gpio))
+        {
+            driveLevel(gpio, s.pioOut[gpio]);
+        }
+    }
     return 0;
 }
 
@@ -1316,7 +1347,7 @@ void pio_sm_exec(const PIO pio, const uint sm, const uint instr)
     }
     if ((instr & 0xffe0u) == 0xe000u) // set pins, v
     {
-        driveLevel(st.config.setBase, (instr & 1u) != 0);
+        pioWrite(st.config.setBase, (instr & 1u) != 0);
     }
     else if (instr == 0xa0c3u) // mov isr, null
     {
