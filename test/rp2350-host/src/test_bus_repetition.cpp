@@ -1,5 +1,5 @@
 /*
- *  test_bus_t9.cpp - More host tests of the KNX TP1 bus (sblib src/eib/bus.cpp) on the
+ *  test_bus_repetition.cpp - More host tests of the KNX TP1 bus (sblib src/eib/bus.cpp) on the
  *                    simulated bus line: collision and arbitration with a second
  *                    sender, reception with bit jitter and spikes, BUSY and NACK acknowledge, a
  *                    download-like load (also with an interrupt of the application),
