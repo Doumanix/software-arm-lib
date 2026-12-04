@@ -30,6 +30,12 @@ namespace bustest
     constexpr uint32_t CharTimeUs = 10 * BitTime + 313; // bus.cpp: stop bit + BIT_TIMES_DELAY(3) to next start bit
     constexpr uint32_t AckDelayUs = 1563;               // BIT_TIMES_DELAY(15) after the end of the stop bit
 
+    // n bit times of 1/9600 s (KNX 03_02_02 1.2.2.8, Figure 22) in us, rounded to the nearest us
+    constexpr int64_t bitTimesUs(const int64_t n)
+    {
+        return (n * 1000000 + 4800) / 9600;
+    }
+
     class TestCallback : public CallbackBus
     {
     public:

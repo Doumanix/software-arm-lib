@@ -1049,18 +1049,23 @@ namespace
     const auto ourFrame =
             withChecksum({0xBC, OwnAddress >> 8, OwnAddress & 0xff, 0x00, GroupAddress, 0xE1, 0x00, 0x81});
 
-    // Random extra delay of WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE (up to RANDOMIZE_MODULUS) plus the end of
-    // frame detection (MAX_INTER_CHAR_TIME) plus a few us
-    constexpr int64_t GapMarginUs = RANDOMIZE_MODULUS + MAX_INTER_CHAR_TIME + 10;
-    // bus.cpp measures from its own end of stop bit detection: the last repetition (no random delay)
-    // starts 2 us before the nominal 50 or 150 bit times after the peer's acknowledge
-    constexpr int64_t GapEarlyUs = 5;
+    // KNX 03_02_02 2.4.2 p. 40: after NACK (or no acknowledge) "repeat after 50 bit times", after BUSY "repeat after
+    // at least 150 bit times wait time" (A.8 p. 48: regardless of whether the bus is free)
+    constexpr int64_t NackRepeatGapUs = bitTimesUs(50);
+    constexpr int64_t BusyRepeatGapUs = bitTimesUs(150);
+    // The library counts the wait from its own detection of the end of the stop bit; it presets its timer at the
+    // start bit of the acknowledge with 2 us for its processing (RECV_WAIT_FOR_STARTBIT_OR_TELEND), which takes no
+    // time in the simulation. So the last repetition (no random delay) starts 2 us before the time above.
+    constexpr int64_t GapEarlyUs = 2;
+    // Upper limit of this test, KNX gives no maximum: random delay of the library before sending (up to 3 bit
+    // times) plus its detection of the end of the acknowledge (2 bit times + 30 us after the stop bit) plus 10 us
+    constexpr int64_t GapMarginUs = bitTimesUs(3) + bitTimesUs(2) + 30 + 10;
 
 } // namespace
 
 TEST_CASE("bus acknowledge: BUSY repeats after 150 bit times, then ACK finishes", "[rp2350][bus][busy]")
 {
-    // Bus::handleTelegram(): BUSY (also NACK+BUSY 0x00, SB_BUS_NACK_BUSY) -> wait BUSY_WAIT_150BIT,
+    // Bus::handleTelegram(): BUSY (also NACK+BUSY 0x00, SB_BUS_NACK_BUSY, KNX 03_02_02 2.2.7 footnote 13) -> wait,
     // repeat with cleared repeat flag (WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE)
     for (const Reply busy: {Reply::Busy, Reply::NackBusy})
     {
@@ -1072,8 +1077,8 @@ TEST_CASE("bus acknowledge: BUSY repeats after 150 bit times, then ACK finishes"
             CHECK(data[0].bytes() == ourFrame);
             CHECK(data[1].bytes() == repeated(ourFrame));
             const auto gaps = repetitionGaps(peer, data);
-            CHECK(gaps[0] >= BUSY_WAIT_150BIT - GapEarlyUs);
-            CHECK(gaps[0] <= BUSY_WAIT_150BIT + GapMarginUs);
+            CHECK(gaps[0] >= BusyRepeatGapUs - GapEarlyUs);
+            CHECK(gaps[0] <= BusyRepeatGapUs + GapMarginUs);
             CHECK(callback.finished == 1);
             CHECK(callback.lastSuccessful);
         }
@@ -1082,14 +1087,14 @@ TEST_CASE("bus acknowledge: BUSY repeats after 150 bit times, then ACK finishes"
 
 TEST_CASE("bus acknowledge: NACK repeats after 50 bit times, then ACK finishes", "[rp2350][bus][busy]")
 {
-    // Bus::handleTelegram(): NACK -> repeat after SEND_WAIT_TIME (50 bit times)
+    // Bus::handleTelegram(): NACK -> repeat after 50 bit times
     Peer peer;
     const auto data = runReplies(peer, {Reply::Nack, Reply::Ack});
     REQUIRE(data.size() == 2);
     CHECK(data[1].bytes() == repeated(ourFrame));
     const auto gaps = repetitionGaps(peer, data);
-    CHECK(gaps[0] >= SEND_WAIT_TIME - GapEarlyUs);
-    CHECK(gaps[0] <= SEND_WAIT_TIME + GapMarginUs);
+    CHECK(gaps[0] >= NackRepeatGapUs - GapEarlyUs);
+    CHECK(gaps[0] <= NackRepeatGapUs + GapMarginUs);
     CHECK(callback.lastSuccessful);
 }
 
@@ -1108,10 +1113,10 @@ TEST_CASE("bus acknowledge: 3 repetitions on BUSY or NACK, then reported as fail
             {
                 CHECK(data[i].bytes() == repeated(ourFrame));
             }
-            int64_t minGap = SEND_WAIT_TIME;
+            int64_t minGap = NackRepeatGapUs;
             if (r == Reply::Busy)
             {
-                minGap = BUSY_WAIT_150BIT;
+                minGap = BusyRepeatGapUs;
             }
             for (const auto gap: repetitionGaps(peer, data))
             {
