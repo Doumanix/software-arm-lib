@@ -1064,8 +1064,9 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
     if (type == PDT_CONTROL)
     {
         len = bcu->bus->telegramLen - (dataIndex + 1);
-        const int state = loadProperty(objectIdx, data, len);
-        bcu->userEeprom->setLoadState(objectIdx, state);
+        // stored like DMP_LoadStateMachineWrite_RCo_Mem (MASK0701::processApciMemoryWritePDU), the response holds the
+        // stored state, Error if the user memory can't be written
+        const uint8_t state = bcu->storeLoadState(objectIdx, loadProperty(objectIdx, data, len));
         sendBuffer[telegramTpciIndex(sendBuffer) + 6] = state;
         len = 1;
     }
