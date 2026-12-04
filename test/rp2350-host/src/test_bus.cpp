@@ -25,7 +25,6 @@
 #include "pico_sim.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <vector>
@@ -157,27 +156,6 @@ namespace bustest
         bus = std::make_unique<Bus>(&addrTables, timer16_1, PIN_EIB_RX, PIN_EIB_TX, CAP0, TIMER_MATCH_MAT0, &callback);
         bus->begin(OwnAddress);
         sim::advance(20000); // 42 bit times INIT + 50 bit times wait -> IDLE
-    }
-
-    void printChars(const char* title, const std::vector<SentChar>& chars)
-    {
-        std::printf("%s\n", title);
-        for (size_t n = 0; n < chars.size(); ++n)
-        {
-            long long deltaUs = 0;
-            if (n)
-            {
-                deltaUs = static_cast<long long>(chars[n].startUs - chars[n - 1].startUs);
-            }
-            std::printf("  #%zu t=%llu dt=%lld 0x%02x parity=%d maxOffset=%d widths:", n,
-                        static_cast<uint64_t>(chars[n].startUs), deltaUs, chars[n].value, chars[n].parityOk,
-                        chars[n].maxBitOffsetUs);
-            for (const auto w: chars[n].widths)
-            {
-                std::printf(" %u", w);
-            }
-            std::printf("\n");
-        }
     }
 
 } // namespace bustest

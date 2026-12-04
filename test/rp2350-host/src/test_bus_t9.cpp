@@ -26,9 +26,10 @@
 #include "sblib/io_pin_names.h"
 
 #include <algorithm>
-#include <cstdio>
 #include <functional>
+#include <iomanip>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -102,18 +103,17 @@ namespace
 
     std::string hex(const std::vector<uint8_t>& bytes)
     {
-        std::string s;
-        char buf[4];
-        for (const auto b: bytes)
+        std::ostringstream s;
+        s << std::hex << std::uppercase << std::setfill('0');
+        for (size_t n = 0; n < bytes.size(); ++n)
         {
-            if (!s.empty())
+            if (n > 0)
             {
-                s += ' ';
+                s << ' ';
             }
-            std::snprintf(buf, sizeof(buf), "%02X", b);
-            s += buf;
+            s << std::setw(2) << static_cast<int>(bytes[n]);
         }
-        return s;
+        return s.str();
     }
 
     // The frame with the repeat flag cleared (repeated frame) and the checksum corrected
@@ -446,54 +446,6 @@ namespace
             sim::advance(std::min<uint64_t>(stepUs, end - sim::now()));
             consumer.poll();
         }
-    }
-
-    void printFrames(const char* title, const Peer& peer)
-    {
-        std::printf("%s\n", title);
-        struct Line
-        {
-            uint64_t t;
-            std::string text;
-        };
-        std::vector<Line> lines;
-        char buf[256];
-        for (const auto& f: peer.ours)
-        {
-            int maxOffset = 0;
-            for (const auto& c: f.chars)
-            {
-                maxOffset = std::max(maxOffset, c.maxBitOffsetUs);
-            }
-            const char* lost = "";
-            if (f.collided)
-            {
-                lost = " lost";
-            }
-            std::snprintf(buf, sizeof(buf), "  ours%s  %s  (end of stop %llu, raster max %d us)", lost,
-                          hex(f.bytes()).c_str(), static_cast<uint64_t>(f.endOfStopUs()), maxOffset);
-            lines.push_back({f.startUs(), buf});
-        }
-        for (const auto& f: peer.sent)
-        {
-            std::snprintf(buf, sizeof(buf), "  peer  %s  (end of stop %llu)", hex(f.bytes).c_str(),
-                          static_cast<uint64_t>(f.endOfStopUs()));
-            lines.push_back({f.startUs, buf});
-        }
-        std::stable_sort(lines.begin(), lines.end(), [](const Line& a, const Line& b) { return a.t < b.t; });
-        uint64_t last = 0;
-        for (const auto& l: lines)
-        {
-            uint64_t deltaUs = 0;
-            if (last)
-            {
-                deltaUs = l.t - last;
-            }
-            std::printf("  t=%llu dt=%llu%s\n", static_cast<uint64_t>(l.t), static_cast<uint64_t>(deltaUs),
-                        l.text.c_str());
-            last = l.t;
-        }
-        std::printf("  finished=%d ok=%d\n", callback.finished, callback.lastSuccessful);
     }
 
     // Time of our first start bit when sending groupWrite() on a fresh bus (the simulation is deterministic)

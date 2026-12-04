@@ -118,7 +118,6 @@ namespace bustest
     std::vector<uint8_t> withChecksum(std::vector<uint8_t> tel);
     // Fresh simulation, bus started and idle
     void startBus(uint32_t echoDelayUs = 2);
-    void printChars(const char* title, const std::vector<SentChar>& chars);
 
     // A group telegram (0/0/100, GroupValueWrite 1) without checksum; sender is set by the bus
     std::vector<uint8_t> groupWrite();
