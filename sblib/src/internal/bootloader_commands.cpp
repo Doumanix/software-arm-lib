@@ -28,6 +28,43 @@ constexpr uint8_t BOOTLOADER_MAGIC_CHANNEL = 255;
  */
 constexpr uint32_t UID_BOOTLOADER_DESCRIPTOR = 0x5E1FB055;
 
+#if defined(SBLIB_PLATFORM_RP2350)
+
+// There is no Selfbus bootloader for the RP2350: the application hands nothing over to a bootloader, so there is no
+// descriptor and no magic word, and these functions change nothing.
+
+void initBootloaderDescriptor(BootState, uint16_t, uint32_t, uint32_t, uint32_t)
+{}
+
+const BootloaderDescriptor* getBootloaderDescriptor()
+{
+    return nullptr;
+}
+
+void disableInterruptsAndSetLegacyMagicWord()
+{
+    noInterrupts();
+}
+
+void clearDeprecatedMagicWord()
+{}
+
+void setBootloaderNewBootState(BootState)
+{}
+
+void setBootloaderNewPhysicalAddress(uint16_t)
+{}
+
+void setBootloaderNewProgrammingPin(uint32_t)
+{}
+
+BootloaderDescriptor* debugOnlyBootloaderDescriptor()
+{
+    return nullptr;
+}
+
+#else
+
 /**
  * Pointer to BootloaderDescriptor in RAM.
  * @warning The bootLoaderDescriptor is stored in RAM at 0x100000C0.
@@ -39,14 +76,6 @@ constexpr uint32_t UID_BOOTLOADER_DESCRIPTOR = 0x5E1FB055;
     uint32_t * magicWord = &data; // I'm here for the unit-tests
     BootloaderDescriptor testBootLoaderDescriptor;
     BootloaderDescriptor* bootLoaderDescriptor = &testBootLoaderDescriptor;
-#elif defined(SBLIB_PLATFORM_RP2350)
-    // There is no Selfbus bootloader for the RP2350 yet; 0x10000000 is the flash (XIP) here.
-    // Descriptor and legacy magic word are kept in RAM that is not initialized at startup,
-    // so a future bootloader could read them after a reset.
-    static uint32_t __uninitialized_ram(magicWordStorage);
-    static BootloaderDescriptor __uninitialized_ram(bootLoaderDescriptorStorage);
-    uint32_t* magicWord = &magicWordStorage;
-    BootloaderDescriptor* bootLoaderDescriptor = &bootLoaderDescriptorStorage;
 #else
     auto magicWord = reinterpret_cast<uint32_t*>(0x10000000UL);
     auto bootLoaderDescriptor = reinterpret_cast<BootloaderDescriptor*>(0x100000C0UL);
@@ -55,7 +84,7 @@ constexpr uint32_t UID_BOOTLOADER_DESCRIPTOR = 0x5E1FB055;
 
 bool isRAMReserved()
 {
-#if !defined(IAP_EMULATION) && !defined(SBLIB_PLATFORM_RP2350)
+#ifndef IAP_EMULATION
     const auto ramBaseAddress = reinterpret_cast<uintptr_t>(&__base_RAM);
     if (ramBaseAddress >= (reinterpret_cast<uintptr_t>(bootLoaderDescriptor) + BOOTLOADER_DESCRIPTOR_SIZE))
     {
@@ -146,6 +175,8 @@ BootloaderDescriptor* debugOnlyBootloaderDescriptor()
 {
     return bootLoaderDescriptor;
 }
+
+#endif
 
 bool checkApciForMagicWord(const uint8_t eraseCode, const uint8_t channelNumber)
 {
