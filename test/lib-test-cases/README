@@ -18,6 +18,11 @@ Run only a group of tests by tag, e.g. all user EEPROM tests:
 build-all.sh builds all presets (x86, x64, with and without logging).
 On Windows use build-all.ps1.
 
+With GCC the x64 presets build the tests and the sblib with -fsanitize=alignment (and
+float-cast-overflow) and -fsanitize-undefined-trap-on-error: an unaligned access, which the
+Cortex-M0 does not allow, ends the test program at once with the exception 0xC000001D (illegal
+instruction), without a file and line. Run the test program in the debugger to find the access.
+
 Building and running with MCUXpresso
 ------------------------------------
 The tests can also be started from within MCUXpresso/Eclipse.
