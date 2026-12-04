@@ -1186,6 +1186,26 @@ TEST_CASE("RP2350 timer: counterMode() and matchModePinConfig() accept only DISA
     CHECK_THROWS(timer16_0.matchModePinConfig(TIMER_MATCH_MAT0, SET));
 }
 
+TEST_CASE("RP2350 timer: matchMode() with a pin action CLEAR, SET or TOGGLE stops with fatalError()", "[rp2350][timer]")
+{
+    // LPC11xx: matchMode() passes the pin action to matchModePinConfig() (sblib/src/timer.cpp, Timer::matchMode())
+    fresh();
+    timer16_1.begin();
+    timer16_0.begin();
+    // Every matchMode() of sblib/src/eib/bus.cpp sets INTERRUPT, RESET or both on timeChannel, MAT2 of timer16_1
+    // (BcuBase::BcuBase(), Bus::Bus())
+    CHECK_NOTHROW(timer16_1.matchMode(TIMER_MATCH_MAT2, RESET));
+    CHECK_NOTHROW(timer16_1.matchMode(TIMER_MATCH_MAT2, INTERRUPT));
+    CHECK_NOTHROW(timer16_1.matchMode(TIMER_MATCH_MAT2, INTERRUPT | RESET));
+    CHECK_NOTHROW(timer16_0.matchMode(TIMER_MATCH_MAT3, RESET | STOP));
+    CHECK_NOTHROW(timer16_0.matchMode(TIMER_MATCH_MAT3, DISABLE));
+
+    CHECK_THROWS_WITH(timer16_0.matchMode(TIMER_MATCH_MAT2, SET), "fatalError() called");
+    CHECK_THROWS_WITH(timer16_0.matchMode(TIMER_MATCH_MAT2, CLEAR | INTERRUPT), "fatalError() called");
+    CHECK_THROWS_WITH(timer16_0.matchMode(TIMER_MATCH_MAT0, TOGGLE | RESET), "fatalError() called");
+    CHECK_THROWS_WITH(timer16_1.matchMode(TIMER_MATCH_MAT0, SET), "fatalError() called");
+}
+
 // ---------------------------------------------------------------------------------------------
 // begin()/end(), priorities
 // ---------------------------------------------------------------------------------------------

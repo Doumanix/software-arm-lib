@@ -967,6 +967,10 @@ bool Timer::flag(const TimerCapture capture) const
 
 void Timer::matchMode(const int channel, const int mode) const
 {
+    // As on the LPC11xx the pin action goes to matchModePinConfig(), which accepts none (fatalError())
+    constexpr int MatchPinActions = CLEAR | SET | TOGGLE;
+    matchModePinConfig(channel, mode & MatchPinActions);
+
     timers[timerNum].matchModeValue[channel] = mode;
     scheduleNextAlarm(timerNum);
 }
