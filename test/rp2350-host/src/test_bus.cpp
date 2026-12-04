@@ -442,7 +442,7 @@ TEST_CASE("bus: a slow timer interrupt handler (bus.cpp from flash) keeps the fr
 {
     // The state machine switches the TX edges independent of the handler, the match processing follows it.
     // Up to 40 us per handler call in total (test board: at most 30 us in the alarm interrupt, 38 us in the
-    // RX edge interrupt).
+    // capture interrupt).
     const std::vector<uint8_t> longTelegram = {0xBC, 0x00, 0x00, 0x00, 0x01, 0x64, 0x62, 0x41, 0x01, 0x0E, 0xE0};
     for (const uint32_t before: {0u, 10u, 30u})
     {

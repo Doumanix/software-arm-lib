@@ -2,7 +2,7 @@
  *  test_bus_t9.cpp - More host tests of the KNX TP1 bus (sblib src/eib/bus.cpp) on the
  *                    simulated bus line: collision and arbitration with a second
  *                    sender, reception with bit jitter and spikes, BUSY and NACK acknowledge, a
- *                    download-like load (also with GPIO interrupts of the application),
+ *                    download-like load (also with an interrupt of the application),
  *                    pause()/resume().
  *
  *  The other device on the bus is the Peer model. It watches our TX pin (sim::onPinChange), decodes
@@ -588,8 +588,8 @@ TEST_CASE("bus collision: the peer wins later in the frame (source address, last
     }
 }
 
-TEST_CASE("bus collision PIO: start bit synced to a foreign edge before ours ends 35 us after that edge",
-          "[rp2350][bus][collision][pio]")
+TEST_CASE("bus collision: start bit synced to a foreign edge before ours ends 35 us after that edge",
+          "[rp2350][bus][collision]")
 {
     // SEND_START_BIT: a foreign edge up to STARTBIT_OFFSET_MIN before our start bit -> MAT0 now,
     // MAT2 = capture + 34. As on the LPC11xx (PWM output LOW with the reset by MR2) our pulse ends at
@@ -1443,8 +1443,8 @@ TEST_CASE("bus acknowledge: a SYSTEMB address table of length 0 accepts all grou
 namespace
 {
 
-    // Input pin of the application with its own GPIO interrupt (e.g. a hand actuation button). All GPIOs share
-    // IO_IRQ_BANK0, also the RX edge interrupt of the bus without PIO (timer.cpp, gpio_add_raw_irq_handler).
+    // Input pin of the application with its own GPIO interrupt (e.g. a hand actuation button), IO_IRQ_BANK0 at the
+    // default priority of the SDK.
     constexpr uint AppPin = 6;
     uint32_t appIrqCount = 0;
     uint32_t appEdgeCount = 0;
@@ -1488,8 +1488,9 @@ TEST_CASE("bus load: GPIO interrupts of the application during a download distur
           "[rp2350][bus][load][pin]")
 {
     // An edge every 997 us (no multiple of the bit time, longer than any interrupt lock of the bus), the
-    // application's handler takes 0, 5 or 20 us. Without PIO an application edge just before an RX edge delays
-    // the capture of the RX edge by the handler time (same interrupt), the bit window of bus.cpp tolerates this.
+    // application's handler takes 0, 5 or 20 us. Bus::begin() gives the bus timer the highest interrupt priority:
+    // its alarm and capture interrupts preempt the handler of the application, so the download is received and
+    // acknowledged as without it, and the application gets every edge.
     for (const uint32_t handlerUs: {0u, 5u, 20u})
     {
         DYNAMIC_SECTION("application handler " << handlerUs << " us")
