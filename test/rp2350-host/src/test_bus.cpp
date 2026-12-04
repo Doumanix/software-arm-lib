@@ -469,6 +469,7 @@ TEST_CASE("bus: a slow timer interrupt handler (bus.cpp from flash) keeps the fr
                         expected = send(groupWrite());
                     }
                     const auto chars = runUntilSent(expected.size());
+                    REQUIRE_FALSE(chars.empty());
                     remoteSend(endOfStopBit(chars.back().startUs) + AckDelayUs, {0xCC});
                     sim::advance(50000);
                     handlerBeforeUs = 0;
