@@ -211,7 +211,7 @@ namespace timer_emulation
     void pioTxEnd();
     bool pioTxRunning();
     uint32_t pioPlanTxEdge(uint8_t timerNum, uint32_t now);
-    bool pioTxTakeOver(bool& rising, uint32_t& edgeUs);
+    bool pioTxTakeOver(bool& rising, uint32_t& edgeUs, bool& confirmed);
     bool pioTxEndPlanned();
     uint32_t pioTxFirstPlannedUs();
 

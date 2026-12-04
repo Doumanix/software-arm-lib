@@ -113,21 +113,25 @@ TEST_CASE("RP2350 timer PIO: a lost synchronisation sets TX LOW, the bus timer g
           "[rp2350][timer][bus][pio]")
 {
     // pioTxTakeOver(): the state machine confirms each edge with its time. A missing or wrong confirmation (not
-    // expected) synchronises it again: TX LOW, no edge planned. The match processing goes on and the next pulse
-    // is switched at its time.
+    // expected) synchronises it again: TX LOW, no edge planned. MAT0 is consumed without a pulse: the match output
+    // stays LOW. The match processing goes on and the next pulse is switched at its time.
     fresh();
     const auto t0 = startBusPulse(104);
     const uint sm = static_cast<uint>(timer_emulation::pioTx.sm);
     SECTION("confirmation missing: the state machine switches no edge")
     {
         sim::pioSmHalt(sm);
-        sim::advance(200);
+        sim::advance(110); // taken over at t0 + 105
+        CHECK_FALSE(timer16_1.getMatchChannelLevel(TIMER_MATCH_MAT0));
+        sim::advance(90);
         CHECK(txEdges(true).empty());
     }
     SECTION("confirmation wrong: TX LOW at the take over, 1 us after the edge")
     {
         sim::pioSmWrongConfirmation(sm);
-        sim::advance(200);
+        sim::advance(110); // taken over at t0 + 105
+        CHECK_FALSE(timer16_1.getMatchChannelLevel(TIMER_MATCH_MAT0));
+        sim::advance(90);
         const auto high = txEdges(true);
         const auto low = txEdges(false);
         REQUIRE(high.size() == 1);
@@ -137,12 +141,11 @@ TEST_CASE("RP2350 timer PIO: a lost synchronisation sets TX LOW, the bus timer g
     }
     CHECK_FALSE(sim::pinLevel(PIN_EIB_TX));
     CHECK(sim::pioSmStarts(sm) == 2); // synchronised again once
-    // MAT2 (RESET, INTERRUPT) calls the handler, 1 us after the MAT2 event: no pulse end is planned in the state
-    // machine, the match processing waits for the reset tick (endPulseAtMatch())
+    // MAT2 (RESET, INTERRUPT) calls the handler at the MAT2 event: no pulse runs that it would end
     const auto mat2 = std::find_if(calls.begin(), calls.end(),
                                    [](const HandlerCall& c) { return c.flags & Timer::flagMask(TIMER_MATCH_MAT2); });
     REQUIRE(mat2 != calls.end());
-    CHECK(mat2->timeUs == t0 + 104 + BitPulseTime);
+    CHECK(mat2->timeUs == t0 + 104 + BitPulseTime - 1);
 
     // The next pulse
     timer16_1.restart();

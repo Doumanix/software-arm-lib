@@ -426,6 +426,7 @@ namespace
     {
         bool pulseBefore = false; // a pulse was running when the interrupt started
         bool riseDone = false;    // the state machine switched the pulse start at riseUs
+        bool riseLost = false;    // the synchronisation was lost at the pulse start: TX is LOW, no pulse runs
         uint32_t riseUs = 0;
         uint32_t pulseEndedUs = 0; // end of a pulse that ended in this interrupt (a MAT0 event before it falls into it)
     };
@@ -447,13 +448,15 @@ namespace
         edge.pulseBefore = timers[timerNum].matchLevel[PwmStartChannel];
         bool rising = false;
         uint32_t edgeUs = 0;
-        if (!pioTxTakeOver(rising, edgeUs))
+        bool confirmed = false;
+        if (!pioTxTakeOver(rising, edgeUs, confirmed))
         {
             return;
         }
         if (rising)
         {
             edge.riseDone = true;
+            edge.riseLost = !confirmed;
             edge.riseUs = edgeUs;
         }
         else
@@ -587,8 +590,9 @@ namespace
         }
     }
 
-    // Bus PWM, pulse start: the state machine switched TX HIGH at riseUs
-    void TIMER_RAM_FUNC(startPulse)(TimerState& st, const uint32_t riseUs)
+    // Bus PWM, pulse start: the state machine switched TX HIGH at riseUs. With highNow false the synchronisation was
+    // lost at the pulse start (pioTxTakeOver()): TX is LOW, MAT0 is consumed, but no pulse runs.
+    void TIMER_RAM_FUNC(startPulse)(TimerState& st, const uint32_t riseUs, const bool highNow)
     {
         // MAT0 is a one-shot pulse start, re-armed by the next match(MAT0, value).
         // The match value is kept as on the LPC11xx: bus.cpp compares the captured echo of
@@ -599,7 +603,7 @@ namespace
         {
             st.deadlineState[PwmStartChannel] = DeadlineState::Fired;
         }
-        st.matchLevel[PwmStartChannel] = true;
+        st.matchLevel[PwmStartChannel] = highNow;
         st.pulseEndPending = false;
         st.pulseStartUs = riseUs;
     }
@@ -687,7 +691,7 @@ namespace
 
             if (pwmDue)
             {
-                startPulse(st, edge.riseUs);
+                startPulse(st, edge.riseUs, !edge.riseLost);
             }
             if (events.firedPulseEnd && st.matchLevel[PwmStartChannel])
             {

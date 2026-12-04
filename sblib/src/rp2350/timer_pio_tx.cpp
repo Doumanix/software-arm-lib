@@ -348,9 +348,10 @@ namespace timer_emulation
      * TX by PIO: take over the first planned edge once its time has come (the state machine switched it then)
      * and check the confirmation of the state machine. A missing or wrong confirmation (synchronisation lost,
      * not expected): TX LOW and the state machine is synchronised again. Called in the alarm interrupt.
-     * @return true if an edge was taken over (rising, edgeUs)
+     * @param confirmed false if the synchronisation was lost: TX is LOW now, also after a pulse start
+     * @return true if an edge was taken over (rising, edgeUs, confirmed)
      */
-    bool TIMER_RAM_FUNC(pioTxTakeOver)(bool& rising, uint32_t& edgeUs)
+    bool TIMER_RAM_FUNC(pioTxTakeOver)(bool& rising, uint32_t& edgeUs, bool& confirmed)
     {
         const uint32_t entryUs = nowUs();
         if (pioTx.plannedCount == 0 || static_cast<int32_t>(entryUs - pioTx.planned[0].edgeUs) < 0)
@@ -367,7 +368,7 @@ namespace timer_emulation
         {
             // wait for the confirmation of the edge
         }
-        bool confirmed = false;
+        confirmed = false;
         if (!pio_sm_is_rx_fifo_empty(BusPio, sm))
         {
             confirmed = (pio_sm_get(BusPio, sm) == 0u - edgeUs);
