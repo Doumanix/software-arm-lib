@@ -16,11 +16,13 @@
 #include <sblib/platform.h>
 
 /**
- * @brief Maps a 16-bit (0x0-0xffff) virtual address space onto pages of physical flash memory.
+ * @brief Maps a virtual address space onto pages of physical flash memory.
  *
  * @details
  * MemMapper provides a virtual memory abstraction over a region of on-chip flash memory.
- * The virtual address space is partitioned into 256 byte pages.
+ * The virtual address space is partitioned into 256 byte pages, one per entry of the allocation table
+ * (@ref allocTableSize). It spans 0x0-0xffff with the one byte entries of the LPC11xx and 0x0-0x7fff
+ * with the two byte entries of the RP2350.
  * Entries are stored XOR-inverted (raw = value ^ @ref AllocEntryXorMask) so that an erased
  * flash entry is interpreted as "unallocated" (logical value 0).
  * Write operations are buffered in a RAM write buffer (@ref ramBuffer) and only
@@ -377,7 +379,7 @@ private:
     /**
      * Pointer to the start of the managed flash region starting with the allocation table.
      * @note Allocation table is located at offset 0
-     * @note Usable data starts from offset @code allocationTablePtr + allocTableSize @endcode
+     * @note Usable data starts one flash page behind the table, at @code allocationTablePtr + FLASH_PAGE_SIZE @endcode
      * */
     const uint8_t* allocationTablePtr;
     /**
