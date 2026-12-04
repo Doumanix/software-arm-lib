@@ -100,6 +100,9 @@ want both). Set `PICO_SDK_PATH`, `ARM_TOOLCHAIN_PATH` (or `MCUXPRESSO_TOOLCHAIN_
   sblib `main()` are used; the sblib adds the storage region to the linker script.
 - **Flash and RAM:** flash layout is not hard coded. Persistent data goes through `UserEeprom` and
   `MemMapper` in the storage area at the end of the flash (`SBLIB_RP2350_STORAGE_SIZE`).
+  Unlike on the LPC11xx (up to `0xFFFF`), the virtual addresses of `MemMapper` end at `0x7FFF`
+  because its allocation table holds 128 two byte entries; `addRange()` behind it returns
+  `Error::InvalidAddress`.
 
 ## 6. Pitfalls
 

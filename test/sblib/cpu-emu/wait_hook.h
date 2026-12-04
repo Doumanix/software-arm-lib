@@ -30,8 +30,10 @@
 /**
  * @brief One hook, installed for the lifetime of the object.
  *
- * The function gets whether a hook before it in this wait acted (changed a register) and returns whether it acted
- * itself. A simulated time can so stand still while a model answers.
+ * The hooks run in the order they were installed. The function gets whether a hook that ran before it in this wait
+ * returned true, and returns whether it acted itself. Only the I2C bus model returns true (it changed a register,
+ * i2c_bus_model.cpp); only the simulated time of test_i2c_master.cpp (TestTime) reads the parameter and stands still
+ * while the model answers. SystemTimeSimulator ignores it.
  */
 class WaitHook
 {

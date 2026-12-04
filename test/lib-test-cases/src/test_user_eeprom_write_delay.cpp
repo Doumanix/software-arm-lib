@@ -9,7 +9,6 @@
 #include <sblib/timer.h>
 #include <iap_emu.h>
 #include <cstdint>
-#include <cstdio>
 #include <catch.hpp>
 
 namespace
@@ -17,14 +16,12 @@ namespace
     void observe(TestUserEeprom& eeprom, const char* scenario, const uint32_t now, const bool expected)
     {
         setMillis(now);
-        const bool actual = eeprom.writeDelayElapsed();
-        std::printf("ROW,%s,%u,%d,%d\n", scenario, now, actual, expected);
         INFO(scenario << " now=" << now);
-        CHECK(actual == expected);
+        CHECK(eeprom.writeDelayElapsed() == expected);
     }
 }
 
-TEST_CASE("EEPROM delay strict historical deadline", "[eeprom-delay]")
+TEST_CASE("EEPROM write delay elapses only after more than 50 ms", "[eeprom-delay]")
 {
     IAP_Init_Flash(0xff);
     TestUserEeprom eeprom(0x100, 256, 256);

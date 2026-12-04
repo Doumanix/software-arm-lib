@@ -11,10 +11,39 @@
  */
 
 #include <sblib/mem_mapper.h>
+#include <sblib/always_inline.h>
 #include <sblib/internal/iap.h>
 #include <sblib/utils.h>
 #include <sys/param.h>
 #include <cstring>
+
+namespace
+{
+    // The entries lie in a byte buffer: they are assembled from their bytes (little endian) instead of being accessed
+    // through a pointer of another type. Inlined, so that a one byte entry stays a single byte access in every build.
+    static_assert((MemMapper::AllocEntryBytes == 1) || (MemMapper::AllocEntryBytes == 2), "one or two byte entries");
+
+    FORCE_INLINE MemMapper::AllocEntryType loadAllocEntry(const uint8_t* entry)
+    {
+        if constexpr (MemMapper::AllocEntryBytes == 1)
+        {
+            return entry[0];
+        }
+        else
+        {
+            return static_cast<MemMapper::AllocEntryType>(entry[0] | (entry[1] << 8));
+        }
+    }
+
+    FORCE_INLINE void storeAllocEntry(uint8_t* entry, const uint32_t value)
+    {
+        entry[0] = static_cast<uint8_t>(value);
+        if constexpr (MemMapper::AllocEntryBytes == 2)
+        {
+            entry[1] = static_cast<uint8_t>(value >> 8);
+        }
+    }
+} // namespace
 
 MemMapper::MemMapper(const uint32_t flashBase, const uint32_t flashSize, const bool autoAddPage) :
     allocationTablePtr(FLASH_BASE_ADDRESS + flashBase),
@@ -39,7 +68,7 @@ void MemMapper::verifyAllocTable() const
     uint8_t zeroCounter = 0;
     for (uint32_t i = 0; i < allocTableSize; i++)
     {
-        if (reinterpret_cast<const AllocEntryType&>(allocationTablePtr[i * AllocEntryBytes]) != 0)
+        if (loadAllocEntry(&allocationTablePtr[i * AllocEntryBytes]) != 0)
         {
             continue;
         }
@@ -77,7 +106,7 @@ void MemMapper::writeAllocTableEntry(const uint8_t index, const AllocEntryType v
         writePage = allocationTablePageNumber;  // Set writePage to the alloc table page
         memcpy(ramBuffer, allocationTablePtr, ramBufferSize); // Copy alloc table from flash into ramBuffer
     }
-    reinterpret_cast<AllocEntryType&>(ramBuffer[index * AllocEntryBytes]) = value ^ AllocEntryXorMask;
+    storeAllocEntry(&ramBuffer[index * AllocEntryBytes], value ^ AllocEntryXorMask);
     allocTableModified = true;
 }
 
@@ -86,10 +115,10 @@ MemMapper::AllocEntryType MemMapper::readAllocTableEntry(const uint8_t index) co
     if (writePage == allocationTablePageNumber)
     {
         // Alloc table is currently staged in ramBuffer, read from there
-        return reinterpret_cast<const AllocEntryType&>(ramBuffer[index * AllocEntryBytes]) ^ AllocEntryXorMask;
+        return loadAllocEntry(&ramBuffer[index * AllocEntryBytes]) ^ AllocEntryXorMask;
     }
 
-    return reinterpret_cast<const AllocEntryType&>(allocationTablePtr[index * AllocEntryBytes]) ^ AllocEntryXorMask;
+    return loadAllocEntry(&allocationTablePtr[index * AllocEntryBytes]) ^ AllocEntryXorMask;
 }
 
 void MemMapper::writeToFlashPage(const uint8_t* buffer, const uint32_t pageNumber)
