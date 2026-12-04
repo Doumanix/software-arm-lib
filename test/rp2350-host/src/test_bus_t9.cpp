@@ -977,13 +977,16 @@ TEST_CASE("bus spikes: short pulses on the idle bus do not disturb the next tele
 
 TEST_CASE("bus spikes: inside a telegram", "[rp2350][bus][spike]")
 {
-    SECTION("2 us in the middle of a 1 bit: ignored")
+    // A falling edge counts only if the bus stays low for more than 3 us (ZERO_BIT_MIN_TIME,
+    // Bus::timerInterruptHandler()). This is a limit of the library: KNX 03_02_02 Figure 22 gives a pulse duration
+    // of at least 25 us for a 0 bit and no limit for a spike.
+    SECTION("3 us in the middle of a 1 bit: ignored")
     {
-        checkReceived(receiveWith(toUs, noOffset, spikes({{OneBitUs + 50, 2}})));
+        checkReceived(receiveWith(toUs, noOffset, spikes({{OneBitUs + 50, 3}})));
     }
-    SECTION("6 us in the middle of a 1 bit: a 0 bit, parity error, rejected")
+    SECTION("4 us in the middle of a 1 bit: a 0 bit, parity error, rejected")
     {
-        checkRejected(receiveWith(toUs, noOffset, spikes({{OneBitUs + 50, 6}})));
+        checkRejected(receiveWith(toUs, noOffset, spikes({{OneBitUs + 50, 4}})));
     }
     for (const int64_t at: {5, 10, 20})
     {
