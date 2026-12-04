@@ -637,8 +637,10 @@ TEST_CASE("bus collision: a peer that starts more than 30 us before us is no col
 
 TEST_CASE("bus collision: after 4 lost arbitrations the telegram is given up", "[rp2350][bus][collision]")
 {
-    // WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE: collisions > COLLISION_RETRY_MAX -> TX_RETRY_ERROR.
-    // The peer wins in byte 2.
+    // KNX 03_02_02 2.3.1 p. 35: after a lost arbitration the device tries again after 50 bit times line idle; it
+    // gives no limit. The library sets one: 3 more attempts (COLLISION_RETRY_MAX), then TX_RETRY_ERROR
+    // (WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE). The peer wins in byte 2.
+    constexpr size_t LibraryAttempts = 1 + 3;
     startBus();
     Peer peer;
     peer.attach();
@@ -658,7 +660,7 @@ TEST_CASE("bus collision: after 4 lost arbitrations the telegram is given up", "
         CHECK(f.chars[0].value == 0xBC); // repeat flag never cleared by a collision
         ++attempts;
     }
-    CHECK(attempts == COLLISION_RETRY_MAX + 1);
+    CHECK(attempts == LibraryAttempts);
     CHECK(consumer.received.size() == attempts); // every frame of the peer was received
     CHECK(callback.finished == 1);
     CHECK_FALSE(callback.lastSuccessful);
