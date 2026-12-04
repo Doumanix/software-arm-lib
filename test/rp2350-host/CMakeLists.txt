@@ -55,6 +55,8 @@ set_source_files_properties(src/test_bus_lf.cpp PROPERTIES COMPILE_OPTIONS -fno-
 add_executable(rp2350_bus_tests
     src/main.cpp
     src/test_bus.cpp
+    src/test_bus_collision.cpp
+    src/test_bus_receive.cpp
     src/test_bus_repetition.cpp
     src/test_bus_lf.cpp
     src/bus_test_support.cpp
@@ -90,7 +92,7 @@ foreach(length 254 56)
     get_target_property(_includes rp2350_bus_tests INCLUDE_DIRECTORIES)
     get_target_property(_definitions rp2350_bus_tests COMPILE_DEFINITIONS)
     if(length EQUAL 56)
-        list(REMOVE_ITEM _sources src/test_bus_repetition.cpp)
+        list(REMOVE_ITEM _sources src/test_bus_collision.cpp src/test_bus_receive.cpp src/test_bus_repetition.cpp)
     endif()
     add_executable(rp2350_bus_tests_lf${length} ${_sources})
     target_include_directories(rp2350_bus_tests_lf${length} PRIVATE ${_includes})

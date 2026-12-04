@@ -3,6 +3,12 @@
  *                       simulated line, decoding of the TX pin, sending of other devices.
  *                       Implemented in bus_test_support.cpp.
  *
+ *  The other device on the bus is the Peer model. It watches our TX pin (sim::onPinChange), decodes
+ *  our frames and acknowledges them (ACK, NACK, BUSY or nothing), can start its own frame together
+ *  with ours (collision), and can send a series of telegrams like a download with repetitions when
+ *  our acknowledge is missing. All its actions are hardware events of the simulation, so it keeps
+ *  working while the code under test busy waits (Bus::pause()).
+ *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.
