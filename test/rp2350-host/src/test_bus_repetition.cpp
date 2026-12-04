@@ -141,7 +141,8 @@ TEST_CASE("bus acknowledge: NACK repeats after 50 bit times, then ACK finishes",
 
 TEST_CASE("bus acknowledge: 3 repetitions on BUSY or NACK, then reported as failed", "[rp2350][bus][busy]")
 {
-    // NACK_RETRY_DEFAULT, BUSY_RETRY_DEFAULT = 3; counters sendRetries, sendBusyRetries (SEND_END_OF_TX),
+    // 3 NACK and 3 BUSY repetitions: default of KNX 03_05_01 4.3.3 (PID_MAX_RETRY_COUNT), in the library
+    // NACK_RETRY_DEFAULT and BUSY_RETRY_DEFAULT; counters sendRetries, sendBusyRetries (SEND_END_OF_TX),
     // finish in Bus::handleTelegram() when the next acknowledge comes after the last repetition
     for (const Reply r: {Reply::Busy, Reply::Nack})
     {
