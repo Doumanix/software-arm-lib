@@ -718,3 +718,128 @@ TEST_CASE("MASK0701: a failed write while loading sets the load state Error", "[
         CHECK(readLoadState(f, OT_ADDR_TABLE) == LS_LOADED); // not loading: unchanged
     }
 }
+
+namespace
+{
+    /** DPT_ErrorClass_System (KNX 03_07_02 20.011): no fault and general device fault (propertiesSYSTEMB.cpp) */
+    constexpr uint8_t ERROR_CODE_NO_FAULT = 0;
+    constexpr uint8_t ERROR_CODE_GENERAL_DEVICE_FAULT = 1;
+    constexpr uint16_t SYSTEMB_EXTENSION_START = 0x7000; //!< behind the user EEPROM of System B (0x3300-0x3EFF)
+    constexpr uint16_t SYSTEMB_EXTENSION_SIZE = 0x100;
+    /** A table in the allocation range of System B (UserEepromSYSTEMB::allocationStart, 0x3700) */
+    constexpr uint16_t SYSTEMB_TABLE = 0x3700;
+
+    /**
+     * PID_ERROR_CODE (KNX 03_05_01 4.2.28) of an interface object with A_PropertyValue_Read, like a management client;
+     * the telegram as in Mask0701Fixture::propertyRead()
+     */
+    uint8_t readErrorCode(BCU2& bcu, const uint8_t objectIdx)
+    {
+        uint8_t telegram[32] = {};
+        uint8_t sendBuffer[32] = {};
+        initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD);
+        initLpdu(sendBuffer, PRIORITY_LOW, false, FRAME_STANDARD);
+        telegram[8] = objectIdx;
+        telegram[9] = PID_ERROR_CODE;
+        telegram[10] = 1 << 4; // one element
+        telegram[11] = 1;      // start index
+        REQUIRE(bcu.processApci(APCI_PROPERTY_VALUE_READ_PDU, telegram, 12, sendBuffer));
+        REQUIRE((sendBuffer[5] & 0x0f) == 6); // the property header and one octet
+        return sendBuffer[12];
+    }
+
+    /** A System B with the user EEPROM in RAM and the flash (no backend, see the test case above) */
+    std::unique_ptr<SYSTEMB> startSystemB()
+    {
+        auto bcu = std::make_unique<SYSTEMB>();
+        bcu->begin(0x004c, 0x03f2, 0x10);
+        REQUIRE(bcu->userEeprom->backend() == nullptr);
+        return bcu;
+    }
+}
+
+// KNX 03_05_01 4.23.2.3.2: a failed write during the load process is an error, the load state machines in Loading go
+// to Error (BCU2::userMemoryWriteFailed()). 4.2.28: PID_ERROR_CODE tells the reason; System B sets 1, general device
+// fault (03_07_02 20.011, interpretation, propertiesSYSTEMB.cpp). It is stored like the load state (4.23.1).
+TEST_CASE("SYSTEM B: a failed flush while loading sets PID_ERROR_CODE 1", "[userEeprom][loadStateError][systemB]")
+{
+    const WriteFailureReset reset;
+    IAP_Init_Flash(0xff);
+    std::unique_ptr<SYSTEMB> bcu = startSystemB();
+    download(*bcu, OT_ADDR_TABLE, SYSTEMB_TABLE);
+    REQUIRE(loadEvent(*bcu, OT_ASSOC_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
+
+    iap_fail_all = true;
+    FAILS_HARD_IN_DEBUG(bcu->flushUserMemoryFromLoop(false));
+    iap_fail_all = false;
+    CHECK(bcu->userEeprom->loadState(OT_ASSOC_TABLE) == LS_ERROR);
+    CHECK(readErrorCode(*bcu, OT_ASSOC_TABLE) == ERROR_CODE_GENERAL_DEVICE_FAULT);
+    CHECK(bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED); // not loading: unchanged
+    CHECK(readErrorCode(*bcu, OT_ADDR_TABLE) == ERROR_CODE_NO_FAULT);
+
+    // the code was kept in RAM, the next flush stores it with the load state
+    REQUIRE(bcu->flushUserMemory(UsrCallbackType::flash));
+    bcu.reset();
+    bcu = startSystemB();
+    CHECK(bcu->userEeprom->loadState(OT_ASSOC_TABLE) == LS_ERROR);
+    CHECK(readErrorCode(*bcu, OT_ASSOC_TABLE) == ERROR_CODE_GENERAL_DEVICE_FAULT);
+    CHECK(readErrorCode(*bcu, OT_ADDR_TABLE) == ERROR_CODE_NO_FAULT);
+}
+
+namespace
+{
+    /**
+     * Load event of DMP_LoadStateMachineWrite_RCo_Mem (KNX 03_05_02 3.28.2): Memory_Write to
+     * MASK0701::LOAD_CONTROL_ADDR, the way to BCU2::storeLoadState() for System B (mask0701.cpp,
+     * processApciMemoryWritePDU)
+     *
+     * @return the load state afterwards
+     */
+    uint8_t loadEventMem(SYSTEMB& bcu, const uint8_t objectIdx, const uint8_t loadControl)
+    {
+        uint8_t data[DMP_LOADSTATE_MACHINE_WRITE_RCO_MEM_LENGTH] = {};
+        data[0] = static_cast<uint8_t>((objectIdx << 4) | loadControl);
+        REQUIRE(bcu.processApciMemoryWritePDU(MASK0701::LOAD_CONTROL_ADDR, data, sizeof(data)));
+        return bcu.userEeprom->loadState(objectIdx);
+    }
+}
+
+// BCU2::storeLoadState(): the user memory can't be written for a load event, the object goes to Error with the code 1;
+// only Unload leaves Error and clears the code (03_05_01 4.2.28, 4.23.2.3.3 Table 94). The extension of the user
+// memory is the part that fails (bcu2.cpp, storeLoadState), System B keeps the user EEPROM in RAM.
+TEST_CASE("SYSTEM B: a load event that can't be stored sets PID_ERROR_CODE 1, Unload clears it",
+          "[userEeprom][loadStateError][systemB]")
+{
+    IAP_Init_Flash(0xff);
+    ProbeBackend backend(SYSTEMB_EXTENSION_SIZE);
+    UserMemoryExtension extension(SYSTEMB_EXTENSION_START, SYSTEMB_EXTENSION_SIZE, &backend); // outlives the bcu
+    std::unique_ptr<SYSTEMB> bcu = startSystemB();
+    bcu->setUserMemoryExtension(&extension);
+    constexpr uint8_t EXTENSION_VALUE = 0x5A;
+
+    SECTION("Load Completed of an object in Loading")
+    {
+        REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
+        REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, taskSegmentIo(SYSTEMB_TABLE)) == LS_LOADING);
+        REQUIRE(memoryWrite(*bcu, SYSTEMB_TABLE, 0x01));
+        REQUIRE(extension.write(SYSTEMB_EXTENSION_START, &EXTENSION_VALUE, 1));
+        backend.failFlush = true;
+        CHECK(FAILS_HARD_IN_DEBUG(loadEventMem(*bcu, OT_ADDR_TABLE, LC_LOAD_COMPLETED)) == LS_ERROR);
+    }
+
+    SECTION("Start Loading of an object in Loaded")
+    {
+        // not in Loading: BCU2::userMemoryWriteFailed() doesn't touch it, SYSTEMB::loadStateWriteFailed() sets the code
+        download(*bcu, OT_ADDR_TABLE, SYSTEMB_TABLE);
+        REQUIRE(extension.write(SYSTEMB_EXTENSION_START, &EXTENSION_VALUE, 1));
+        backend.failFlush = true;
+        CHECK(FAILS_HARD_IN_DEBUG(loadEventMem(*bcu, OT_ADDR_TABLE, LC_START_LOADING)) == LS_ERROR);
+    }
+
+    CHECK(readErrorCode(*bcu, OT_ADDR_TABLE) == ERROR_CODE_GENERAL_DEVICE_FAULT);
+    CHECK(readErrorCode(*bcu, OT_ASSOC_TABLE) == ERROR_CODE_NO_FAULT);
+
+    backend.failFlush = false;
+    CHECK(loadEventMem(*bcu, OT_ADDR_TABLE, LC_UNLOAD) == LS_UNLOADED);
+    CHECK(readErrorCode(*bcu, OT_ADDR_TABLE) == ERROR_CODE_NO_FAULT);
+}
