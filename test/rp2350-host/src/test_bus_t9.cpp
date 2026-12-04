@@ -376,20 +376,23 @@ namespace
                 heard = false;
             }
 
-            // KNX: next frame or repetition after 50 bit times line idle after the acknowledge (slot)
+            // KNX 03_02_02 2.4.2 p. 40: next frame or repetition after 50 bit times line idle after the acknowledge
+            // (slot), up to 3 repetitions (default of nak_retry, KNX 03_05_01 4.3.3 PID_MAX_RETRY_COUNT)
+            constexpr int64_t IdleUs = bitTimesUs(50);
+            constexpr uint32_t Repetitions = 3;
             if (heard)
             {
                 download.acknowledged[download.current] = true;
-                next(ack->startUs() + StopEndUs + SEND_WAIT_TIME);
+                next(ack->startUs() + StopEndUs + IdleUs);
             }
-            else if (download.attempt < NACK_RETRY_DEFAULT)
+            else if (download.attempt < Repetitions)
             {
                 ++download.attempt;
-                transmit(f.endOfStopUs() + AckDelayUs + StopEndUs + SEND_WAIT_TIME);
+                transmit(f.endOfStopUs() + AckDelayUs + StopEndUs + IdleUs);
             }
             else
             {
-                next(f.endOfStopUs() + AckDelayUs + StopEndUs + SEND_WAIT_TIME);
+                next(f.endOfStopUs() + AckDelayUs + StopEndUs + IdleUs);
             }
         }
 
