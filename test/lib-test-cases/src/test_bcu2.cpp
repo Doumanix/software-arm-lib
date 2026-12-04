@@ -9,8 +9,14 @@
  */
 #include <protocol.h>
 
+#include <catch.hpp> // If possible, include catch.hpp as last header
+
 namespace
 {
+    constexpr int Manufacturer = 0x0004;
+    constexpr int DeviceType = 0x0001;
+    constexpr int Version = 0x01;
+
     constexpr uint16_t AddrTableAddressBCU2 = 0x0300;    // inside the BCU2 UserEeprom 0x0100..0x04ff
 
     template<class Bcu, uint16_t AddrTableAddress>
@@ -40,27 +46,27 @@ namespace
 TEST_CASE("BCU2 stores the individual address in the loading address table", "[bcu2]")
 {
     IAP_Init_Flash(0xff);
-    Fixture<BCU2, AddrTableAddressBCU2> f;
-    f.fillTable();
+    Fixture<BCU2, AddrTableAddressBCU2> fixture;
+    fixture.fillTable();
 
     SECTION("setOwnAddress writes behind the count")
     {
-        f.bcu.setOwnAddress(0x1101);
+        fixture.bcu.setOwnAddress(0x1101);
 
-        CHECK(f.table()[0] == 0x00);
-        CHECK(f.table()[1] == 0x11);
-        CHECK(f.table()[2] == 0x01);
-        CHECK(f.table()[3] == 0x01);
-        CHECK(f.bcu.ownAddress() == 0x1101);
+        CHECK(fixture.table()[0] == 0x00);
+        CHECK(fixture.table()[1] == 0x11);
+        CHECK(fixture.table()[2] == 0x01);
+        CHECK(fixture.table()[3] == 0x01);
+        CHECK(fixture.bcu.ownAddress() == 0x1101);
     }
 
     SECTION("begin keeps the individual address in the table")
     {
-        f.bcu.setOwnAddress(0x1101);
-        f.bcu.begin(0x0004, 0x0001, 0x01);
+        fixture.bcu.setOwnAddress(0x1101);
+        fixture.bcu.begin(Manufacturer, DeviceType, Version);
 
-        CHECK(f.bcu.ownAddress() == 0x1101);
-        CHECK(f.table()[1] == 0x11);
-        CHECK(f.table()[2] == 0x01);
+        CHECK(fixture.bcu.ownAddress() == 0x1101);
+        CHECK(fixture.table()[1] == 0x11);
+        CHECK(fixture.table()[2] == 0x01);
     }
 }

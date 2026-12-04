@@ -6,8 +6,14 @@
  */
 #include <protocol.h>
 
+#include <catch.hpp> // If possible, include catch.hpp as last header
+
 namespace
 {
+    constexpr int Manufacturer = 0x0004;
+    constexpr int DeviceType = 0x0001;
+    constexpr int Version = 0x01;
+
     constexpr uint16_t AddrTableAddressSYSTEMB = 0x3400; // inside the SYSTEMB UserEeprom
 
     template<class Bcu, uint16_t AddrTableAddress>
@@ -37,33 +43,33 @@ namespace
 TEST_CASE("SYSTEMB keeps the loading address table when the individual address is set", "[systemb]")
 {
     IAP_Init_Flash(0xff);
-    Fixture<SYSTEMB, AddrTableAddressSYSTEMB> f;
-    f.fillTable();
+    Fixture<SYSTEMB, AddrTableAddressSYSTEMB> fixture;
+    fixture.fillTable();
 
     SECTION("setOwnAddress leaves the table unchanged")
     {
-        f.bcu.setOwnAddress(0x1101);
+        fixture.bcu.setOwnAddress(0x1101);
 
         const uint8_t expected[] = {0x00, 0x02, 0x08, 0x01, 0x08, 0x02};
         for (unsigned int i = 0; i < sizeof(expected); ++i)
         {
-            CHECK(f.table()[i] == expected[i]);
+            CHECK(fixture.table()[i] == expected[i]);
         }
         uint16_t length = 0;
-        REQUIRE(f.bcu.addrTables->tableLength(length));
+        REQUIRE(fixture.bcu.addrTables->tableLength(length));
         CHECK(length == 2);
-        CHECK(f.bcu.ownAddress() == 0x1101);
+        CHECK(fixture.bcu.ownAddress() == 0x1101);
     }
 
     SECTION("begin does not take a group address as individual address")
     {
-        f.bcu.setOwnAddress(0x1101);
-        f.bcu.begin(0x0004, 0x0001, 0x01);
+        fixture.bcu.setOwnAddress(0x1101);
+        fixture.bcu.begin(Manufacturer, DeviceType, Version);
 
-        CHECK(f.bcu.ownAddress() == 0x1101);
+        CHECK(fixture.bcu.ownAddress() == 0x1101);
         uint16_t length = 0;
-        REQUIRE(f.bcu.addrTables->tableLength(length));
+        REQUIRE(fixture.bcu.addrTables->tableLength(length));
         CHECK(length == 2);
-        CHECK(f.table()[3] == 0x01);
+        CHECK(fixture.table()[3] == 0x01);
     }
 }

@@ -200,25 +200,48 @@ TEST_CASE("An object without Read Enable does not answer an A_GroupValue_Read", 
 
 namespace
 {
+    /// The object table of the fixture behind the address table, BCU1 adds 100h to the pointer (KNX 03_05_01 4.18.3.2)
+    constexpr uint8_t ObjectTablePointer = 0x20;
+
+    /// Group object table: number of objects, pointer to the RAM flags table, then per object the pointer to its
+    /// value, the config octet and the type octet (KNX 03_05_01 4.18.3.1, see comObjectsTables::writeObjectTable)
+    constexpr uint32_t ObjectCountOffset = ObjectTablePointer;
+    constexpr uint32_t FlagsTablePointerOffset = ObjectTablePointer + 1;
+    constexpr uint32_t ValuePointerOffset = ObjectTablePointer + 2;
+    constexpr uint32_t ConfigOctetOffset = ObjectTablePointer + 3;
+    constexpr uint32_t TypeOctetOffset = ObjectTablePointer + 4;
+
+    constexpr uint8_t FlagsTableAddress = 0xc0; //!< in the user RAM
+    constexpr uint8_t ValueAddress = 0xd0;      //!< in the user RAM
+
+    /// The address table of the fixture: the individual address and one group address (KNX 03_05_01 4.16.3.1)
+    constexpr uint8_t AddressTableSize = 2;
+    constexpr uint32_t GroupAddressOffset = UserEepromBCU1::addrTableOffset() + 3; //!< behind the size and entry 0
+    constexpr uint16_t TableGroupAddress = 100;
+
+    /// The byte in front of the checksum of the BCU1 EEPROM at 0x1ff (userEepromBCU1.h, checksumOffset)
+    constexpr uint8_t LastByteInFrontOfChecksum = 0xfe;
+
     struct TableFixture
     {
         BCU1 bcu;
+        UserEepromBCU1* userEeprom = static_cast<UserEepromBCU1*>(bcu.userEeprom);
 
         TableFixture()
         {
             // Padding exposes logical EEPROM overreads without crossing the host allocation.
-            delete[] bcu.userEeprom->userEepromData;
-            bcu.userEeprom->userEepromData = new uint8_t[1024]();
-            uint8_t* eeprom = bcu.userEeprom->userEepromData;
-            eeprom[0x16] = 2;
-            eeprom[0x19] = 0;
-            eeprom[0x1a] = 100;
-            static_cast<UserEepromBCU1*>(bcu.userEeprom)->setCommsTabPtr(0x20);
-            eeprom[0x20] = 1;
-            eeprom[0x21] = 0xc0;
-            eeprom[0x22] = 0xd0;
-            eeprom[0x23] = COMCONF_COMM | COMCONF_WRITE;
-            eeprom[0x24] = BIT_1;
+            delete[] userEeprom->userEepromData;
+            userEeprom->userEepromData = new uint8_t[1024]();
+            uint8_t* userEepromData = userEeprom->userEepromData;
+            REQUIRE(userEeprom->setAddrTabSize(AddressTableSize));
+            userEepromData[GroupAddressOffset] = HIGH_BYTE(TableGroupAddress);
+            userEepromData[GroupAddressOffset + 1] = lowByte(TableGroupAddress);
+            REQUIRE(userEeprom->setCommsTabPtr(ObjectTablePointer));
+            userEepromData[ObjectCountOffset] = 1;
+            userEepromData[FlagsTablePointerOffset] = FlagsTableAddress;
+            userEepromData[ValuePointerOffset] = ValueAddress;
+            userEepromData[ConfigOctetOffset] = COMCONF_COMM | COMCONF_WRITE;
+            userEepromData[TypeOctetOffset] = BIT_1;
         }
     };
 } // namespace
@@ -226,8 +249,8 @@ namespace
 TEST_CASE("BCU1 valid object table entries remain accessible", "[com_objects_bcu1]")
 {
     IAP_Init_Flash(0xff);
-    TableFixture f;
-    auto* objects = static_cast<ComObjectsBCU1*>(f.bcu.comObjects);
+    TableFixture fixture;
+    auto* objects = static_cast<ComObjectsBCU1*>(fixture.bcu.comObjects);
     REQUIRE(objects->objectConfigBCU1(0) != nullptr);
     CHECK(objects->objectConfig(0).config == (COMCONF_COMM | COMCONF_WRITE));
     CHECK(objects->objectValuePtr(0) != nullptr);
@@ -236,22 +259,22 @@ TEST_CASE("BCU1 valid object table entries remain accessible", "[com_objects_bcu
 TEST_CASE("BCU1 object indices stay within count and EEPROM", "[com_objects_bcu1]")
 {
     IAP_Init_Flash(0xff);
-    TableFixture f;
-    auto* objects = static_cast<ComObjectsBCU1*>(f.bcu.comObjects);
+    TableFixture fixture;
+    auto* objects = static_cast<ComObjectsBCU1*>(fixture.bcu.comObjects);
     CHECK(objects->objectConfigBCU1(-1) == nullptr);
     CHECK(objects->objectConfigBCU1(1) == nullptr);
     CHECK(objects->objectConfigBCU1(255) == nullptr);
-    static_cast<UserEepromBCU1*>(f.bcu.userEeprom)->setCommsTabPtr(0xfe);
-    f.bcu.userEeprom->userEepromData[0xfe] = 1;
+    REQUIRE(fixture.userEeprom->setCommsTabPtr(LastByteInFrontOfChecksum));
+    fixture.userEeprom->userEepromData[LastByteInFrontOfChecksum] = 1;
     CHECK(objects->objectConfigBCU1(0) == nullptr);
 }
 
 TEST_CASE("BCU1 absent object table returns disabled configuration", "[com_objects_bcu1]")
 {
     IAP_Init_Flash(0xff);
-    TableFixture f;
-    static_cast<UserEepromBCU1*>(f.bcu.userEeprom)->setCommsTabPtr(0);
-    auto* objects = static_cast<ComObjectsBCU1*>(f.bcu.comObjects);
+    TableFixture fixture;
+    REQUIRE(fixture.userEeprom->setCommsTabPtr(0));
+    auto* objects = static_cast<ComObjectsBCU1*>(fixture.bcu.comObjects);
     CHECK(objects->objectConfigBCU1(0) == nullptr);
     CHECK(objects->objectValuePtr(0) == nullptr);
     CHECK(objects->objectConfig(0).config == 0);

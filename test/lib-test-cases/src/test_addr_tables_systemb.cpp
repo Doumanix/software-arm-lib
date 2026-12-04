@@ -9,6 +9,8 @@
 #include <cstdint>
 #include <sblib/eib/addr_tablesSYSTEMB.h>
 
+#include <catch.hpp> // If possible, include catch.hpp as last header
+
 using addrTableEntries::putAddress;
 
 namespace
@@ -22,7 +24,7 @@ namespace
         static constexpr uint16_t TableAddress = 0x3400;
 
         SYSTEMB bcu;
-        uint8_t* bytes = nullptr;
+        uint8_t* rawAddressTableData = nullptr;
 
         TestAddrTablesSYSTEMB()
         {
@@ -33,7 +35,7 @@ namespace
         void place(const uint16_t address)
         {
             REQUIRE(bcu.userEeprom->setAddrTabAddr(address));
-            bytes = &bcu.userEeprom->userEepromData[address - bcu.userEeprom->startAddr()];
+            rawAddressTableData = &bcu.userEeprom->userEepromData[address - bcu.userEeprom->startAddr()];
         }
 
         int indexOfAddr(const int addr) { return bcu.addrTables->indexOfAddr(addr); }
@@ -55,19 +57,19 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_
     // The bus accepts them in Bus::handleTelegram()
     SECTION("count zero has no index")
     {
-        table.bytes[0] = 0;
-        table.bytes[1] = 0;
-        putAddress(table.bytes + 2, 0, 0x1401);
+        table.rawAddressTableData[0] = 0;
+        table.rawAddressTableData[1] = 0;
+        putAddress(table.rawAddressTableData + 2, 0, 0x1401);
         CHECK(table.indexOfAddr(0x1401) == -1);
         CHECK(table.indexOfAddr(0x0064) == -1);
     }
 
     SECTION("count one holds one group address")
     {
-        table.bytes[0] = 0;
-        table.bytes[1] = 1;
-        putAddress(table.bytes + 2, 0, 0x0064);
-        putAddress(table.bytes + 2, 1, 0x1401);
+        table.rawAddressTableData[0] = 0;
+        table.rawAddressTableData[1] = 1;
+        putAddress(table.rawAddressTableData + 2, 0, 0x0064);
+        putAddress(table.rawAddressTableData + 2, 1, 0x1401);
         CHECK(table.indexOfAddr(0x0064) == 1);
         CHECK(table.indexOfAddr(0x1401) == -1);
     }
@@ -80,11 +82,11 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_
     SECTION("the largest table in the user memory finds its last entry")
     {
         table.place(NearEnd);
-        table.bytes[0] = MaxCount >> 8;
-        table.bytes[1] = MaxCount & 255;
+        table.rawAddressTableData[0] = MaxCount >> 8;
+        table.rawAddressTableData[1] = MaxCount & 255;
         for (int i = 0; i < MaxCount; ++i)
         {
-            putAddress(table.bytes + 2, i, 0x2000 + i);
+            putAddress(table.rawAddressTableData + 2, i, 0x2000 + i);
         }
         CHECK(table.indexOfAddr(0x2000) == 1);
         CHECK(table.indexOfAddr(0x2000 + MaxCount - 1) == MaxCount);
@@ -93,11 +95,11 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_
     SECTION("a table over the end of the user memory finds nothing, also in the first chunk")
     {
         table.place(NearEnd);
-        table.bytes[0] = (MaxCount + 1) >> 8;
-        table.bytes[1] = (MaxCount + 1) & 255;
+        table.rawAddressTableData[0] = (MaxCount + 1) >> 8;
+        table.rawAddressTableData[1] = (MaxCount + 1) & 255;
         for (int i = 0; i < MaxCount; ++i)
         {
-            putAddress(table.bytes + 2, i, 0x2000 + i);
+            putAddress(table.rawAddressTableData + 2, i, 0x2000 + i);
         }
         CHECK(table.indexOfAddr(0x2000) == -1);
         CHECK(table.indexOfAddr(0x2000 + MaxCount - 1) == -1);
@@ -105,11 +107,11 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_
 
     SECTION("address count is the big endian 16 bit value")
     {
-        table.bytes[0] = 0x00;
-        table.bytes[1] = 0x03;
+        table.rawAddressTableData[0] = 0x00;
+        table.rawAddressTableData[1] = 0x03;
         CHECK(table.tableLength() == 3);
-        table.bytes[0] = 0x01;
-        table.bytes[1] = 0x02;
+        table.rawAddressTableData[0] = 0x01;
+        table.rawAddressTableData[1] = 0x02;
         CHECK(table.tableLength() == 0x0102);
     }
 }
