@@ -114,20 +114,23 @@ TEST_CASE("Hashing", "KNX")
     SECTION("MurmurHash3_x86_32(...) unaligned key and out")
     {
         // The Cortex-M0 faults on unaligned word accesses, so key and out may lie at any byte offset
-        alignas(4) uint8_t key[16 + 3];
-        alignas(4) uint8_t out[4 + 3];
+        constexpr uint8_t KeyLength = 16;
+        constexpr uint8_t HashLength = 4;
+        constexpr uint8_t MaxOffset = 3; // every byte offset inside a 32 bit word
+        alignas(4) uint8_t key[KeyLength + MaxOffset];
+        alignas(4) uint8_t out[HashLength + MaxOffset];
         for (auto& [id, uid, serial, murMurHash3_x86_32]: testCases)
         {
-            uint8_t alignedHash[4];
-            murmurHash3_x86_32(uid, 16, 0, alignedHash);
-            for (uint8_t keyOffset = 0; keyOffset < 4; keyOffset++)
+            uint8_t alignedHash[HashLength];
+            murmurHash3_x86_32(uid, KeyLength, 0, alignedHash);
+            for (uint8_t keyOffset = 0; keyOffset <= MaxOffset; keyOffset++)
             {
-                for (uint8_t outOffset = 0; outOffset < 4; outOffset++)
+                for (uint8_t outOffset = 0; outOffset <= MaxOffset; outOffset++)
                 {
-                    memcpy(key + keyOffset, uid, 16);
-                    murmurHash3_x86_32(key + keyOffset, 16, 0, out + outOffset);
-                    REQUIRE(std::vector<uint8_t>(out + outOffset, out + outOffset + 4) ==
-                            std::vector<uint8_t>(alignedHash, alignedHash + 4));
+                    memcpy(key + keyOffset, uid, KeyLength);
+                    murmurHash3_x86_32(key + keyOffset, KeyLength, 0, out + outOffset);
+                    REQUIRE(std::vector<uint8_t>(out + outOffset, out + outOffset + HashLength) ==
+                            std::vector<uint8_t>(alignedHash, alignedHash + HashLength));
                 }
             }
         }

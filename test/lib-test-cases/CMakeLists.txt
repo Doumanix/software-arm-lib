@@ -189,6 +189,7 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
         foreach(target ${TARGET_X64} sblib_x64)
             target_compile_options(${target} PRIVATE
                 -fsanitize=float-cast-overflow
+                -fsanitize=alignment # x64 allows unaligned accesses, the Cortex-M0 does not: trap them
                 -fsanitize-undefined-trap-on-error
             )
         endforeach()
