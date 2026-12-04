@@ -35,6 +35,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_hashing.cpp
         src/test_i2c_master.cpp
         src/test_i2c_scenarios.h
+        src/test_iap.cpp
         src/test_iap_emu.cpp
         src/test_interrupt_enabled.cpp
         src/test_ioports.cpp

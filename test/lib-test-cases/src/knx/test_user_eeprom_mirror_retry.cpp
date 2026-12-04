@@ -60,13 +60,12 @@ namespace
 
     /**
      * Starts a BCU with an empty flash and flushes from loop() until the valid copy of the user EEPROM is the page
-     * before @ref TargetPage, with @ref OldValue at @ref Address. The flash programs like real flash (strict mode).
+     * before @ref TargetPage, with @ref OldValue at @ref Address. The flash programs like real flash.
      */
     template<class Bcu>
     std::unique_ptr<Bcu> startBeforeTargetPage()
     {
         IAP_Init_Flash(0xff);
-        IAP_Emu_SetStrictProgram(true); // a byte that isn't erased keeps its 0 bits
         iap_program_log_count = 0;
         setMillis(1000);
         auto bcu = std::make_unique<Bcu>();

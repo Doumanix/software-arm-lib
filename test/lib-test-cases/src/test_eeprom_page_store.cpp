@@ -76,7 +76,6 @@ namespace
     void initFlash()
     {
         IAP_Init_Flash(0xFF);
-        IAP_Emu_SetStrictProgram(true);
     }
 
     // Every store test programs erased bytes only
