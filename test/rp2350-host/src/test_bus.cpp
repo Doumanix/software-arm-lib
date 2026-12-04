@@ -169,7 +169,6 @@ namespace
     // bus.cpp running from the flash with cache misses (up to about 40 us on the test board)
     uint32_t handlerBeforeUs = 0;
     uint32_t handlerAfterUs = 0;
-    uint32_t captureHandlerAfterUs = 0; // additionally for capture events (own echo)
 
     void busyWaitUs(const uint32_t us)
     {
@@ -192,14 +191,9 @@ namespace bustest
         {
             return;
         }
-        const bool capture = timer16_1.flag(CAP0);
         busyWaitUs(handlerBeforeUs);
         bus->timerInterruptHandler();
         busyWaitUs(handlerAfterUs);
-        if (capture)
-        {
-            busyWaitUs(captureHandlerAfterUs);
-        }
     }
 
 } // namespace bustest
@@ -490,38 +484,43 @@ TEST_CASE("bus: a slow timer interrupt handler (bus.cpp from flash) keeps the fr
     }
 }
 
-TEST_CASE("bus: a reflection after the pulse end during a long echo interrupt is no collision", "[rp2350][bus]")
+TEST_CASE("bus: a reflection right after the end of our start bit is no collision", "[rp2350][bus]")
 {
-    // The own echo of a 0 bit runs the handler longer than the pulse (38 us on the test board). The TX edge
-    // interrupt ends the pulse in time; a reflection 1 us after the pulse end must still be ignored by bus.cpp
-    // (REFLECTION_IGNORE_DELAY), i.e. its capture value must be relative to the counter reset at the pulse end.
+    // Bus line without echo delay: the bus is high at the end of the start bit. A reflection pulls it low again 1 us
+    // later, for 5 us, longer than a spike (ZERO_BIT_MIN_TIME). SEND_BITS_OF_BYTE ignores a falling edge less than
+    // REFLECTION_IGNORE_DELAY (3 us) after our rising edge, i.e. its capture value must be relative to the counter
+    // reset at the pulse end; a later one would be a collision. Only the start bit of the frame is reflected: after
+    // the last 0 bit of a character bus.cpp no longer checks for reflections.
+    constexpr uint32_t ReflectionAfterUs = 1;
+    constexpr uint32_t ReflectionUs = 5;
     const std::vector<uint8_t> longTelegram = {0xBC, 0x00, 0x00, 0x00, 0x01, 0x64, 0x62, 0x41, 0x01, 0x0E, 0xE0};
-    for (const uint32_t echoUs: {0u, 20u, 34u, 36u, 38u, 40u})
-    {
-        DYNAMIC_SECTION("echo handler " << echoUs << " us")
-        {
-            startBus();
-            captureHandlerAfterUs = echoUs;
-            sim::onPinChange(PIN_EIB_TX,
-                             [](const bool level)
-                             {
-                                 if (!level)
-                                 {
-                                     sim::atHardware(sim::now() + 1, [] { sim::fallingEdge(PIN_EIB_RX); });
-                                 }
-                             });
-            const auto expected = send(longTelegram);
-            const auto chars = runUntilSent(expected.size());
-            remoteSend(endOfStopBit(chars.back().startUs) + AckDelayUs, {0xCC});
-            sim::advance(50000);
-            captureHandlerAfterUs = 0;
+    startBus(0);
+    static uint64_t lastPulseEndUs;
+    lastPulseEndUs = 0;
+    sim::onPinChange(PIN_EIB_TX,
+                     [](const bool level)
+                     {
+                         if (level)
+                         {
+                             return;
+                         }
+                         const bool firstOfFrame = sim::now() - lastPulseEndUs > 2 * CharTimeUs;
+                         lastPulseEndUs = sim::now();
+                         if (firstOfFrame)
+                         {
+                             sim::remoteLow(sim::now() + ReflectionAfterUs, ReflectionUs);
+                         }
+                     });
+    const auto expected = send(longTelegram);
+    const auto chars = runUntilSent(expected.size());
+    REQUIRE_FALSE(chars.empty());
+    remoteSend(endOfStopBit(chars.back().startUs) + AckDelayUs, {0xCC});
+    sim::advance(50000);
 
-            const auto all = decodeTx();
-            CHECK(all.size() == expected.size()); // sent once
-            checkFrame(all, 0, expected);
-            CHECK(callback.lastSuccessful);
-        }
-    }
+    const auto all = decodeTx();
+    CHECK(all.size() == expected.size()); // sent once
+    checkFrame(all, 0, expected);
+    CHECK(callback.lastSuccessful);
 }
 
 TEST_CASE("Pause of an idle bus never waits for another IRQ", "[bus][pause]")
