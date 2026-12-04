@@ -58,6 +58,13 @@ TEST_CASE("Interrupt enable status ignores other enabled interrupts", "[interrup
         CHECK_FALSE(getInterruptEnabled(TIMER_16_0_IRQn));
     }
 
+    SECTION("only the next lower interrupt is enabled")
+    {
+        static_assert(TIMER_16_0_IRQn > 0, "the target needs a lower interrupt");
+        state.set(uint32_t{1} << (TIMER_16_0_IRQn - 1));
+        CHECK_FALSE(getInterruptEnabled(TIMER_16_0_IRQn));
+    }
+
     SECTION("all interrupts are enabled")
     {
         state.set(UINT32_MAX);
