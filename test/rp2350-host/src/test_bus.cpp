@@ -301,12 +301,12 @@ TEST_CASE("bus pause: pause() of an idle bus never waits for another IRQ", "[rp2
     REQUIRE(waits == 0);
 }
 
-TEST_CASE("bus pause: pause() waits with PRIMASK until a real timer IRQ makes the bus pausable", "[rp2350][bus][pause]")
+TEST_CASE("bus pause: pause() waits with PRIMASK until a timer IRQ makes the bus pausable", "[rp2350][bus][pause]")
 {
     using Boundary = sim::InterruptBoundary;
     const auto injection = GENERATE(Boundary::BeforeDisable, Boundary::Disabled, Boundary::BeforeWait);
     startBus();
-    bus->resume(); // INIT cannot pause; the real timer callback changes it after the timeout.
+    bus->resume(); // INIT cannot pause; the timer callback changes it after the timeout.
     bool injected = false;
     uint32_t waits = 0;
     uint32_t handlersBeforeWait = 0;
@@ -317,7 +317,7 @@ TEST_CASE("bus pause: pause() waits with PRIMASK until a real timer IRQ makes th
                 if (!injected && boundary == injection)
                 {
                     injected = true;
-                    sim::advance(5000); // real alarm source, pending until PRIMASK is cleared
+                    sim::advance(5000); // the alarm of the bus timer, pending until PRIMASK is cleared
                     handlersBeforeWait = sim::alarmIrqCount() - initialIrqs;
                 }
                 if (boundary == Boundary::BeforeWait)
@@ -343,7 +343,7 @@ TEST_CASE("bus pause: pause() waits with PRIMASK until a real timer IRQ makes th
     REQUIRE(sim::interruptsEnabled());
 }
 
-TEST_CASE("bus pause: pause() wakes for future and unrelated IRQs and rechecks the real bus condition",
+TEST_CASE("bus pause: pause() wakes for future and unrelated IRQs and rechecks the bus condition",
           "[rp2350][bus][pause]")
 {
     const bool unrelatedIrq = GENERATE(false, true);
