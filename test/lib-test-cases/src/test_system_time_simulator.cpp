@@ -7,9 +7,7 @@
  */
 
 #include "system_time_simulator.h"
-#include "wait_hook.h"
 #include <sblib/timer.h>
-#include <vector>
 
 #include <catch.hpp>
 
@@ -26,43 +24,15 @@ TEST_CASE("SystemTimeSimulator::", "[system_time_simulator]") {
     }
 }
 
-TEST_CASE("Wait hooks run in the order they were installed", "[system_time_simulator]")
+TEST_CASE("SystemTimeSimulator advances the time by its increment in each wait", "[system_time_simulator]")
 {
-    std::vector<int> calls;
-    bool secondSawFirstActed = false;
-    WaitHook first([&calls](bool)
-    {
-        calls.push_back(1);
-        return true;
-    });
-    WaitHook second([&calls, &secondSawFirstActed](const bool actedBefore)
-    {
-        calls.push_back(2);
-        secondSawFirstActed = actedBefore;
-        return false;
-    });
-
-    REQUIRE(runWaitHooks());
-    REQUIRE(calls == std::vector<int> {1, 2});
-    REQUIRE(secondSawFirstActed);
-}
-
-TEST_CASE("A removed wait hook no longer runs", "[system_time_simulator]")
-{
-    std::vector<int> calls;
-    WaitHook kept([&calls](bool)
-    {
-        calls.push_back(1);
-        return false;
-    });
-    {
-        WaitHook removed([&calls](bool)
-        {
-            calls.push_back(2);
-            return true;
-        });
-    }
-
-    REQUIRE_FALSE(runWaitHooks());
-    REQUIRE(calls == std::vector<int> {1});
+    constexpr uint32_t StartMs = 1000;
+    constexpr uint32_t IncrementMs = 7;
+    setMillis(StartMs);
+    SystemTimeSimulator sim;
+    sim.setIncrement(IncrementMs);
+    sim.start();
+    (void)elapsed(StartMs); // one wait
+    REQUIRE(millis() == StartMs + IncrementMs);
+    sim.stop();
 }

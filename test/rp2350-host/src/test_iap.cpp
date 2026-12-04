@@ -1,99 +1,144 @@
 /*
- * Host tests of the unchanged RP flash implementation.
+ * Host tests of the in-application programming of the flash on the RP2350 (sblib/src/rp2350/iap.cpp) against the
+ * flash simulation (sim/flash_sim.cpp).
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.
  */
+#include "sblib/internal/iap.h"
 #include "flash_sim.h"
-#include <rp2350/iap.cpp>
+#include "pico_sim.h"
+#include "hardware/flash.h"
+#include "pico/unique_id.h"
+
 #include <algorithm>
 #include <array>
+
 #include <catch.hpp>
 
 namespace
 {
+
+    constexpr uint32_t SectorSize = 4096; // FLASH_SECTOR_SIZE
+    constexpr uint32_t PageSize = 256;    // FLASH_PAGE_SIZE
+    constexpr uint32_t PagesPerSector = SectorSize / PageSize;
+    constexpr uint8_t ErasedByte = 0xff;
+
+    // Storage of the simulation (sim/flash_sim.cpp): sector 0 is firmware, the storage is sector 1 up to the end of
+    // the simulated flash of PICO_FLASH_SIZE_BYTES (36864 bytes, 9 sectors)
+    constexpr uint32_t FlashSize = PICO_FLASH_SIZE_BYTES;
+    constexpr unsigned int FirstStorageSector = 1;
+    constexpr unsigned int LastStorageSector = FlashSize / SectorSize - 1;
+    constexpr unsigned int FirstStoragePage = FirstStorageSector * PagesPerSector;
+    constexpr unsigned int LastStoragePage = FlashSize / PageSize - 1;
+    constexpr uint32_t StorageSize = FlashSize - FirstStorageSector * SectorSize;
+
+    // pico_get_unique_board_id() of the simulation (sim/pico/unique_id.h): the bytes 1, 2, ... 8
+    constexpr uint32_t BoardIdSize = PICO_UNIQUE_BOARD_ID_SIZE_BYTES;
+    // CHIP_ID of the simulation (sim/hardware/structs/sysinfo.h), not the value of a chip
+    constexpr uint32_t SimulatedChipId = 0x2350;
+
     struct FlashFixture
     {
-        alignas(4) std::array<uint8_t, 32768> data;
+        alignas(4) std::array<uint8_t, StorageSize> data;
+        uint8_t* const start = FLASH + FirstStorageSector * SectorSize;
+        uint8_t* const end = FLASH + FlashSize;
+
         FlashFixture()
         {
             sim::reset();
             sim::resetFlash();
             data.fill(0x5a);
         }
-        uint8_t* start = FLASH + 4096; // storage: sectors 1 ... 8, pages 16 ... 143
-        uint8_t* end = FLASH + 36864;
+
+        // The whole simulated flash is erased: nothing was programmed
+        [[nodiscard]] static bool flashErased()
+        {
+            return std::all_of(FLASH, FLASH + FlashSize, [](const uint8_t v) { return v == ErasedByte; });
+        }
     };
+
 } // namespace
+
 TEST_CASE_METHOD(FlashFixture, "IAP storage boundaries and whole range", "[iap]")
 {
-    REQUIRE(iapProgram(start, data.data(), 256) == IAP_SUCCESS);
-    REQUIRE(iapProgram(end - 256, data.data(), 256) == IAP_SUCCESS);
-    REQUIRE(iapProgram(start - 256, data.data(), 256) == IAP_DST_ADDR_NOT_MAPPED);
-    REQUIRE(iapProgram(end, data.data(), 256) == IAP_DST_ADDR_NOT_MAPPED);
-    REQUIRE(iapProgram(end - 256, data.data(), 512) == IAP_DST_ADDR_NOT_MAPPED);
-    REQUIRE(iapEraseSectorRange(1, 8) == IAP_SUCCESS);
+    REQUIRE(iapProgram(start - PageSize, data.data(), PageSize) == IAP_DST_ADDR_NOT_MAPPED);
+    REQUIRE(iapProgram(end, data.data(), PageSize) == IAP_DST_ADDR_NOT_MAPPED);
+    REQUIRE(iapProgram(end - PageSize, data.data(), 2 * PageSize) == IAP_DST_ADDR_NOT_MAPPED);
+    REQUIRE(flashErased());
+    REQUIRE(iapProgram(start, data.data(), PageSize) == IAP_SUCCESS);
+    REQUIRE(iapProgram(end - PageSize, data.data(), PageSize) == IAP_SUCCESS);
+    REQUIRE(std::equal(data.begin(), data.begin() + PageSize, start));
+    REQUIRE(std::equal(data.begin(), data.begin() + PageSize, end - PageSize));
+    REQUIRE(iapEraseSectorRange(FirstStorageSector, LastStorageSector) == IAP_SUCCESS);
+    REQUIRE(flashErased());
     REQUIRE(iapProgram(start, data.data(), data.size()) == IAP_SUCCESS);
     REQUIRE(std::equal(data.begin(), data.end(), start));
-    REQUIRE(sim::programCalls == 3);
 }
+
 TEST_CASE_METHOD(FlashFixture, "IAP rejects alignment count and flash source", "[iap]")
 {
-    REQUIRE(iapProgram(start + 1, data.data(), 256) == IAP_DST_ADDR_ERROR);
-    REQUIRE(iapProgram(start, data.data() + 1, 256) == IAP_SRC_ADDR_ERROR);
+    REQUIRE(iapProgram(start + 1, data.data(), PageSize) == IAP_DST_ADDR_ERROR);
+    REQUIRE(iapProgram(start, data.data() + 1, PageSize) == IAP_SRC_ADDR_ERROR);
     REQUIRE(iapProgram(start, data.data(), 0) == IAP_COUNT_ERROR);
-    REQUIRE(iapProgram(start, data.data(), 257) == IAP_COUNT_ERROR);
-    REQUIRE(iapProgram(start, FLASH, 256) == IAP_SRC_ADDR_ERROR);
-    REQUIRE(iapProgram(start, end - 256, 256) == IAP_SRC_ADDR_ERROR);
-    REQUIRE(sim::programCalls == 0);
+    REQUIRE(iapProgram(start, data.data(), PageSize + 1) == IAP_COUNT_ERROR);
+    REQUIRE(iapProgram(start, FLASH, PageSize) == IAP_SRC_ADDR_ERROR);
+    REQUIRE(iapProgram(start, end - PageSize, PageSize) == IAP_SRC_ADDR_ERROR);
+    REQUIRE(flashErased());
     REQUIRE(sim::interruptsEnabled());
 }
+
 TEST_CASE_METHOD(FlashFixture, "IAP erase boundaries reject firmware and reversed ranges", "[iap]")
 {
-    REQUIRE(iapEraseSector(0) == IAP_INVALID_SECTOR);
-    REQUIRE(iapEraseSector(9) == IAP_INVALID_SECTOR);
-    REQUIRE(iapEraseSectorRange(3, 2) == IAP_INVALID_SECTOR);
-    REQUIRE(iapEraseSectorRange(1, 9) == IAP_INVALID_SECTOR);
-    REQUIRE(iapErasePage(15) == IAP_INVALID_SECTOR);
-    REQUIRE(iapErasePage(144) == IAP_INVALID_SECTOR);
-    REQUIRE(iapErasePageRange(17, 16) == IAP_INVALID_SECTOR);
+    REQUIRE(iapEraseSector(FirstStorageSector - 1) == IAP_INVALID_SECTOR);
+    REQUIRE(iapEraseSector(LastStorageSector + 1) == IAP_INVALID_SECTOR);
+    REQUIRE(iapEraseSectorRange(FirstStorageSector + 2, FirstStorageSector + 1) == IAP_INVALID_SECTOR);
+    REQUIRE(iapEraseSectorRange(FirstStorageSector, LastStorageSector + 1) == IAP_INVALID_SECTOR);
+    REQUIRE(iapErasePage(FirstStoragePage - 1) == IAP_INVALID_SECTOR);
+    REQUIRE(iapErasePage(LastStoragePage + 1) == IAP_INVALID_SECTOR);
+    REQUIRE(iapErasePageRange(FirstStoragePage + 1, FirstStoragePage) == IAP_INVALID_SECTOR);
     REQUIRE(sim::eraseCalls == 0);
 }
+
 TEST_CASE_METHOD(FlashFixture, "IAP page RMW preserves every neighbour across two sectors", "[iap]")
 {
     for (size_t i = 0; i < data.size(); ++i)
     {
-        data[i] = static_cast<uint8_t>(i / 256);
+        data[i] = static_cast<uint8_t>(i / PageSize);
     }
     REQUIRE(iapProgram(start, data.data(), data.size()) == IAP_SUCCESS);
-    REQUIRE(iapErasePageRange(31, 32) == IAP_SUCCESS);
+    // The last page of the first storage sector and the first page of the next one
+    constexpr unsigned int LastPageOfSector = FirstStoragePage + PagesPerSector - 1;
+    REQUIRE(iapErasePageRange(LastPageOfSector, LastPageOfSector + 1) == IAP_SUCCESS);
     auto expected = data;
-    std::fill(expected.begin() + 15 * 256, expected.begin() + 17 * 256, 0xff);
+    const auto firstErased = expected.begin() + (PagesPerSector - 1) * PageSize;
+    std::fill(firstErased, firstErased + 2 * PageSize, ErasedByte);
     REQUIRE(std::equal(expected.begin(), expected.end(), start));
-    REQUIRE(sim::eraseCalls == 2);
-    REQUIRE(sim::programCalls == 31);
-    REQUIRE(iapErasePage(16) == IAP_SUCCESS);
-    std::fill(expected.begin(), expected.begin() + 256, 0xff);
+    REQUIRE(sim::eraseCalls == 2); // the flash erases whole sectors: both sectors
+    REQUIRE(iapErasePage(FirstStoragePage) == IAP_SUCCESS);
+    std::fill(expected.begin(), expected.begin() + PageSize, ErasedByte);
     REQUIRE(std::equal(expected.begin(), expected.end(), start));
-    REQUIRE(iapErasePage(143) == IAP_SUCCESS);
-    std::fill(expected.end() - 256, expected.end(), 0xff);
+    REQUIRE(iapErasePage(LastStoragePage) == IAP_SUCCESS);
+    std::fill(expected.end() - PageSize, expected.end(), ErasedByte);
     REQUIRE(std::equal(expected.begin(), expected.end(), start));
 }
+
 TEST_CASE_METHOD(FlashFixture, "IAP reports erase and program verification failures", "[iap]")
 {
     sim::failProgram = true;
-    REQUIRE(iapProgram(start, data.data(), 256) == IAP_COMPARE_ERROR);
+    REQUIRE(iapProgram(start, data.data(), PageSize) == IAP_COMPARE_ERROR);
     REQUIRE(sim::interruptsEnabled());
     sim::failErase = true;
-    REQUIRE(iapEraseSector(1) == IAP_SECTOR_NOT_BLANK);
-    REQUIRE(iapErasePage(16) == IAP_SECTOR_NOT_BLANK);
+    REQUIRE(iapEraseSector(FirstStorageSector) == IAP_SECTOR_NOT_BLANK);
+    REQUIRE(iapErasePage(FirstStoragePage) == IAP_SECTOR_NOT_BLANK);
     REQUIRE(sim::interruptsEnabled());
     sim::failErase = false;
-    REQUIRE(iapErasePage(16) == IAP_SUCCESS);
-    REQUIRE(iapProgram(start + 256, data.data(), 256) == IAP_COMPARE_ERROR);
-    REQUIRE(iapErasePage(16) == IAP_COMPARE_ERROR);
+    REQUIRE(iapErasePage(FirstStoragePage) == IAP_SUCCESS);
+    REQUIRE(iapProgram(start + PageSize, data.data(), PageSize) == IAP_COMPARE_ERROR);
+    REQUIRE(iapErasePage(FirstStoragePage) == IAP_COMPARE_ERROR);
 }
+
 TEST_CASE_METHOD(FlashFixture, "IAP preserves enabled and disabled IRQ state including failures", "[iap]")
 {
     for (const bool enabled: {true, false})
@@ -103,134 +148,64 @@ TEST_CASE_METHOD(FlashFixture, "IAP preserves enabled and disabled IRQ state inc
         {
             disable_interrupts();
         }
-        REQUIRE(iapEraseSector(1) == IAP_SUCCESS);
+        REQUIRE(iapEraseSector(FirstStorageSector) == IAP_SUCCESS);
         REQUIRE(sim::interruptsEnabled() == enabled);
-        REQUIRE(iapProgram(start, data.data(), 256) == IAP_SUCCESS);
+        REQUIRE(iapProgram(start, data.data(), PageSize) == IAP_SUCCESS);
         REQUIRE(sim::interruptsEnabled() == enabled);
-        REQUIRE(iapErasePage(17) == IAP_SUCCESS);
+        REQUIRE(iapErasePage(FirstStoragePage + 1) == IAP_SUCCESS);
         REQUIRE(sim::interruptsEnabled() == enabled);
         sim::failProgram = true;
-        REQUIRE(iapProgram(start, data.data(), 256) == IAP_COMPARE_ERROR);
+        REQUIRE(iapProgram(start, data.data(), PageSize) == IAP_COMPARE_ERROR);
         REQUIRE(sim::interruptsEnabled() == enabled);
         sim::failErase = true;
-        REQUIRE(iapEraseSector(1) == IAP_SECTOR_NOT_BLANK);
+        REQUIRE(iapEraseSector(FirstStorageSector) == IAP_SECTOR_NOT_BLANK);
         REQUIRE(sim::interruptsEnabled() == enabled);
     }
 }
+
 TEST_CASE_METHOD(FlashFixture, "IAP UserEeprom erase then program replaces old data", "[iap]")
 {
-    uint8_t* const sector = end - 4096; // UserEeprom::flashSectorAddress()
-    REQUIRE(iapEraseSector(8) == IAP_SUCCESS);
+    constexpr uint32_t WriteSize = 1024;
+    uint8_t* const sector = end - SectorSize; // UserEeprom::flashSectorAddress()
+    REQUIRE(iapEraseSector(LastStorageSector) == IAP_SUCCESS);
     data.fill(0);
-    for (uint32_t offset = 0; offset < 4096; offset += 1024)
+    for (uint32_t offset = 0; offset < SectorSize; offset += WriteSize)
     {
-        REQUIRE(iapProgram(sector + offset, data.data() + offset, 1024) == IAP_SUCCESS);
+        REQUIRE(iapProgram(sector + offset, data.data() + offset, WriteSize) == IAP_SUCCESS);
     }
     data.fill(0xa5);
-    REQUIRE(iapProgram(sector, data.data(), 4096) == IAP_COMPARE_ERROR);
+    REQUIRE(iapProgram(sector, data.data(), SectorSize) == IAP_COMPARE_ERROR);
     REQUIRE(sector[0] == 0); // the flash model cannot program zero bits back to one
-    REQUIRE(iapEraseSector(8) == IAP_SUCCESS);
-    for (uint32_t offset = 0; offset < 4096; offset += 1024)
+    REQUIRE(iapEraseSector(LastStorageSector) == IAP_SUCCESS);
+    for (uint32_t offset = 0; offset < SectorSize; offset += WriteSize)
     {
-        REQUIRE(iapProgram(sector + offset, data.data() + offset, 1024) == IAP_SUCCESS);
+        REQUIRE(iapProgram(sector + offset, data.data() + offset, WriteSize) == IAP_SUCCESS);
     }
-    REQUIRE(std::equal(data.begin(), data.begin() + 4096, sector));
-    REQUIRE(std::all_of(FLASH, sector, [](const uint8_t v) { return v == 0xff; }));
+    REQUIRE(std::equal(data.begin(), data.begin() + SectorSize, sector));
+    REQUIRE(std::all_of(FLASH, sector, [](const uint8_t v) { return v == ErasedByte; }));
 }
+
 TEST_CASE_METHOD(FlashFixture, "IAP address conversions and device identity", "[iap]")
 {
-    REQUIRE(iapFlashSize() == 36864);
-    REQUIRE(iapAddressOfSector(1) == start);
-    REQUIRE(iapAddressOfPage(143) == end - 256);
-    REQUIRE(iapSectorOfAddress(end - 1) == 8);
-    REQUIRE(iapPageOfAddress(end - 1) == 143);
+    REQUIRE(iapFlashSize() == FlashSize);
+    REQUIRE(iapAddressOfSector(FirstStorageSector) == start);
+    REQUIRE(iapAddressOfPage(LastStoragePage) == end - PageSize);
+    REQUIRE(iapSectorOfAddress(end - 1) == LastStorageSector);
+    REQUIRE(iapPageOfAddress(end - 1) == LastStoragePage);
+    // iapReadPartID() returns CHIP_ID of SYSINFO, here the value of the simulation
     uint32_t partId = 0;
     REQUIRE(iapReadPartID(&partId) == IAP_SUCCESS);
-    REQUIRE(partId == 0x2350);
+    REQUIRE(partId == SimulatedChipId);
+    // iapReadUID(): the unique board id, the remaining bytes 0
     uint8_t uid[IAP_UID_LENGTH];
     REQUIRE(iapReadUID(uid) == IAP_SUCCESS);
     for (uint32_t i = 0; i < IAP_UID_LENGTH; ++i)
     {
         uint8_t expected = 0;
-        if (i < 8)
+        if (i < BoardIdSize)
         {
             expected = i + 1;
         }
         REQUIRE(uid[i] == expected);
     }
-}
-TEST_CASE_METHOD(FlashFixture, "Flash simulation cut in a program, dead until restart", "[iap][cut]")
-{
-    // the erase of call 1 runs, the program of call 2 is cut
-    for (const sim::Cut mode: {sim::Cut::Drop, sim::Cut::Half, sim::Cut::Pattern})
-    {
-        sim::resetFlash();
-        std::fill(start, start + 4096, 0x11);
-        data.fill(0x3c);
-        sim::powerCutAfter(2, mode);
-        REQUIRE(iapEraseSector(1) == IAP_SUCCESS); // call 1 runs
-        REQUIRE_FALSE(sim::powerCutOccurred());
-        REQUIRE(iapProgram(start, data.data(), 256) == IAP_COMPARE_ERROR); // call 2 is cut
-        REQUIRE(sim::powerCutOccurred());
-        if (mode == sim::Cut::Drop)
-        {
-            REQUIRE(start[0] == 0xff);
-        }
-        else if (mode == sim::Cut::Half)
-        {
-            REQUIRE(start[0] == 0x3c);
-            REQUIRE(start[127] == 0x3c);
-            REQUIRE(start[128] == 0xff);
-        }
-        else
-        {
-            REQUIRE(start[0] == 0x5a);
-            REQUIRE(start[255] == 0x5a);
-            REQUIRE(start[256] == 0xff);
-        }
-        // dead: nothing has an effect, the calls are logged
-        std::fill(start + 4096, start + 8192, 0x22);
-        REQUIRE(iapEraseSector(2) == IAP_SECTOR_NOT_BLANK);
-        REQUIRE(start[4096] == 0x22);
-        REQUIRE(sim::log.size() == 3);
-        REQUIRE_FALSE(sim::log[2].effective);
-        sim::restart();
-        REQUIRE(iapEraseSector(2) == IAP_SUCCESS);
-        REQUIRE(start[4096] == 0xff);
-        REQUIRE(sim::sectorErases(1) == 1);
-        REQUIRE(sim::sectorErases(2) == 1);
-        REQUIRE(sim::interruptsEnabled());
-    }
-}
-TEST_CASE_METHOD(FlashFixture, "Flash simulation cut in an erase", "[iap][cut]")
-{
-    for (const sim::Cut mode: {sim::Cut::Drop, sim::Cut::Half, sim::Cut::Pattern})
-    {
-        sim::resetFlash();
-        std::fill(start, start + 4096, 0x11);
-        sim::powerCutAfter(1, mode);
-        REQUIRE(iapEraseSector(1) == IAP_SECTOR_NOT_BLANK);
-        uint32_t erased = 0;
-        for (uint32_t i = 0; i < 4096; ++i)
-        {
-            erased += start[i] == 0xff;
-        }
-        const uint32_t expected[] = {0, 2048, 0};
-        REQUIRE(erased == expected[static_cast<int>(mode)]);
-        const uint8_t first[] = {0x11, 0xff, 0x5a};
-        REQUIRE(start[0] == first[static_cast<int>(mode)]);
-    }
-}
-TEST_CASE_METHOD(FlashFixture, "Flash simulation fails selected calls", "[iap][cut]")
-{
-    sim::failCalls(0x5); // the 1st and the 3rd erase or program call
-    REQUIRE(iapEraseSector(1) == IAP_SECTOR_NOT_BLANK);
-    REQUIRE(iapEraseSector(1) == IAP_SUCCESS);
-    REQUIRE(iapProgram(start, data.data(), 256) == IAP_COMPARE_ERROR);
-    REQUIRE(iapEraseSector(1) == IAP_SUCCESS); // the 4th
-    REQUIRE(iapProgram(start, data.data(), 256) == IAP_SUCCESS);
-    REQUIRE(sim::log.size() == 5);
-    REQUIRE(sim::programOnDirty == 0);
-    sim::failCalls(0);
-    REQUIRE(iapEraseSector(1) == IAP_SUCCESS);
 }

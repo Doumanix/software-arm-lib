@@ -21,30 +21,14 @@
 
 using namespace timer_emulation;
 
+namespace timer_emulation
+{
+    PioRx pioRx;
+    uint16_t rxProgramInstructions[RxProgramLength];
+}
+
 namespace
 {
-    /**
-     * RX by PIO and DMA: the state machine pushes one word per falling edge of PIN_EIB_RX. DMA channel
-     * drainChannel takes it from the RX FIFO and triggers stampChannel, which copies TIMERAWL to edgeUs and
-     * triggers drainChannel again. The end of stampChannel raises RxDmaIrq.
-     */
-    struct PioRx
-    {
-        int sm = -1;
-        int programOffset = -1;
-        int drainChannel = -1;
-        int stampChannel = -1;
-        uint32_t drainSink = 0;       // the words of the RX FIFO (not used)
-        volatile uint32_t edgeUs = 0; // system time of the last falling edge, written by DMA
-        bool hasEdge = false;         // lastEdgeUs is valid
-        uint32_t lastEdgeUs = 0;      // the last edge time processed
-    };
-
-    PioRx pioRx;
-
-    // RX program: one word into the RX FIFO per falling edge of the input pin
-    constexpr uint RxProgramLength = 3;
-    uint16_t rxProgramInstructions[RxProgramLength];
     pio_program_t rxProgram = {};
 
     /**

@@ -20,7 +20,31 @@ confirmation).
 
 ## Tests
 
-`src/test_iap.cpp` (`rp2350_iap_tests`): the unchanged RP IAP source with a 36 KiB XIP array,
+Files and test programs (the test programs are a fixed list of the CI):
+
+| File | Test program | Unit |
+|---|---|---|
+| `src/test_timer.cpp` | `rp2350_host_tests` | timer emulation `rp2350/timer.cpp` |
+| `src/test_timer_pio.cpp` | `rp2350_host_tests` | KNX bus by PIO: `rp2350/timer_pio_tx.cpp`, `rp2350/timer_pio_rx.cpp`, the two PIO programs |
+| `src/timer_test_support.h/.cpp` | `rp2350_host_tests` | helpers of the two timer tests |
+| `src/pio_cycle_model.h` | `rp2350_host_tests` | cycle model of a PIO state machine for the program tests |
+| `src/test_iap.cpp` | `rp2350_iap_tests` | `rp2350/iap.cpp` |
+| `src/test_flash_sim.cpp` | `rp2350_iap_tests` | the flash simulation `sim/flash_sim.cpp` |
+| `src/test_pin.cpp`, `src/test_i2c_master.cpp` | `rp2350_pin_tests` | `rp2350/digital_pin.cpp`, I2C master |
+| `src/test_page_store.cpp` | `rp2350_store_tests` | `EepromPageStore` on `rp2350/iap.cpp` |
+| `src/test_bus.cpp`, `src/test_bus_t9.cpp`, `src/test_bus_lf.cpp` | `rp2350_bus_tests`, `_lf254`, `_lf56` | `eib/bus.cpp` on the timer emulation |
+
+The sources under test are linked as they are (`test_bus.cpp` and `test_i2c_master.cpp` still include them). The
+timer tests reach the state of the emulation through its internal header `rp2350/timer_emulation.h`.
+
+Limits: the tests show the behaviour of the code against the simulation and the cycle model, not against the chip.
+The simulation (`sim/`) is a model of the Pico SDK functions the code uses, written for these tests and not tested
+itself apart from the flash simulation; its time has whole microseconds, so a phase within a microsecond (e.g. of a
+state machine against TIMERAWL) is not simulated. The cycle model (`src/pio_cycle_model.h`) executes the PIO
+programs cycle by cycle without the 2 cycles of input synchronisation of the chip. The timing on the device is shown
+by logic analyser measurements on the test board, not by these tests.
+
+`src/test_iap.cpp` (`rp2350_iap_tests`): the RP2350 IAP source with a 36 KiB XIP array,
 whose final 32 KiB (sectors 1 ... 8) are storage; the storage ends with the array like in the product.
 `IAP_EMULATION` redirects the platform flash base to that array;
 linker symbols retain the production storage-boundary checks. The flash SDK model uses 4 KiB
@@ -31,6 +55,7 @@ injected erase/program verify failures, IRQ preservation and UserEeprom's erase/
 program sequence. Identity stubs are deterministic. The model omits timing,
 multicore access and real flash/XIP controller behaviour.
 
+`src/test_flash_sim.cpp` (`rp2350_iap_tests`): the power failure and the failing calls of the flash simulation.
 Power failure (`sim/flash_sim.*`): `sim::powerCutAfter(n, mode)` cuts the power in the n-th SDK call of
 `flash_range_erase` or `flash_range_program` (counted together). Modes as `IAP_Emu_CutMode` of the LPC emulator:
 `Drop` (no effect), `Half` (first half of the range erased or programmed), `Pattern` (range reads 0x5A).
@@ -64,23 +89,30 @@ an assumption, about 6.4 ms typ. and 48 ms max. at 3 ms per page):
 Each step of the commit is one `loop()`, so the longest blocked time at once is one erase. The migration runs inside
 `begin()`.
 
-`src/test_pin.cpp` (`rp2350_pin_tests`): the unchanged RP digital pin source and public inline
+`src/test_pin.cpp` (`rp2350_pin_tests`): the RP2350 digital pin source and public inline
 IO functions. GPIO configuration records SDK function, direction, pulls, input buffer and
 call counts. Tests cover peripheral functions, analog/bus keeper/unsupported modes, invalid
-pins, both 32-bit port masks and interrupt configuration/registration/dispatch. IRQ mode
+pins, the port masks of port 0 and port 1 (GPIO 32 to 47 of the QFN-80 packages RP2350B and RP2354B; the QFN-60
+package RP2350A of the Pico 2 has GPIO 0 to 29 only, the simulation has 48 GPIOs) and interrupt
+configuration/registration/dispatch. IRQ mode
 mapping is checked as SDK event masks; the simulation's existing edge model is not extended
 to a full pad/electrical or level-interrupt model.
 
 
 `src/test_timer.cpp` (`rp2350_host_tests`): emulation of the LPC11xx timers
-(`sblib/src/rp2350/timer.cpp`, `timer_pio_tx.cpp`, `timer_pio_rx.cpp`) as the KNX bus
-(`src/eib/bus.cpp`) uses it: counter, match with INTERRUPT/RESET/STOP, bus PWM (MAT0 pulse start,
+(`sblib/src/rp2350/timer.cpp`) as the KNX bus (`src/eib/bus.cpp`) uses it: counter, match with
+INTERRUPT/RESET/STOP, an alarm already passed when it is programmed, bus PWM (MAT0 pulse start,
 MAT2 pulse end) also with interrupt latency and with long interrupt handlers (the state machine
-switches the TX edges), the TX state machine (edge times, start in its microsecond, no room in
-the TX FIFO, lost synchronisation), capture CAP0 (every edge, no spike filter), interrupt enable
-and pending flags, begin()/end(), priorities.
+switches the TX edges), capture CAP0 (every edge, no spike filter, edges before the capture is
+switched on), interrupt enable and pending flags, begin()/end(), priorities, the calls that stop
+with fatalError().
 The expected values follow the LPC11xx (UM10398, CT16B), deliberate deviations of the emulation
 are marked "deviation" in the test name.
+
+`src/test_timer_pio.cpp` (`rp2350_host_tests`): the TX state machine (edge times, the lead of a
+pulse start, no room in the TX FIFO, lost synchronisation, start in its microsecond), the RX state
+machine with DMA (capture time of an edge, edges before a RESET), and the TX and RX programs cycle
+by cycle on `src/pio_cycle_model.h`.
 
 `src/test_bus.cpp` (`rp2350_bus_tests`): Darth's unchanged `src/eib/bus.cpp` on top of the timer
 emulation and the simulated bus line. Sending (bytes, parity, checksum, 104 us bit raster,
