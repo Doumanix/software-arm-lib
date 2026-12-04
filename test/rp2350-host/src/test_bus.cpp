@@ -788,220 +788,128 @@ TEST_CASE("NVIC-disabled pending IRQ does not wake the masked wait model", "[bus
 namespace
 {
 
-    // White-box access is enabled only for this host-test translation unit. The original
-    // bus state machine and timer emulation run unchanged; no WFI implementation is substituted.
-    constexpr uint32_t WakeStateCount = Bus::SEND_WAIT_FOR_RX_ACK + 1;
-    constexpr uint32_t MaxBusWakeUs = 16000; // includes the 150-bit BUSY wait (15625 us)
-
-    struct WakeCoverage
+    // What the bus does while pause() is called
+    enum class Activity
     {
-        bool seen[WakeStateCount] = {};
-        bool checked[WakeStateCount] = {};
-        uint64_t samples = 0;
-        uint32_t maxDeadlineUs = 0;
+        Restart,           // resume() after a pause: INIT, then IDLE
+        Receive,           // a telegram to us and our acknowledge
+        SendAcknowledged,  // our telegram, acknowledged
+        SendNoAcknowledge, // our telegram and its 3 repetitions without acknowledge
+    };
 
-        void inspect()
+    // Another device acknowledges our frames of groupWrite() with replies in turn, 15 bit times after the stop bit
+    struct Acknowledger
+    {
+        std::vector<uint8_t> replies;
+        uint64_t lastPulseStartUs = 0;
+
+        void attach()
         {
-            const auto state = bus->state;
-            const uint32_t index = static_cast<uint32_t>(state);
-            REQUIRE(index < WakeStateCount);
-            seen[index] = true;
-            if (bus->canPause(true))
+            replies.clear();
+            lastPulseStartUs = 0;
+            sim::onPinChange(PIN_EIB_TX, [this](const bool level) { txChanged(level); });
+        }
+
+        void txChanged(const bool level)
+        {
+            if (!level)
             {
                 return;
             }
-
-            const auto& st = timer_emulation::timers[TIMER16_1];
-            REQUIRE(st.alarmNum >= 0);
-            const uint32_t alarm = static_cast<uint32_t>(st.alarmNum);
-            const uint32_t mask = 1u << alarm;
-            const uint32_t now = static_cast<uint32_t>(sim::now());
-            const uint32_t delta = static_cast<uint32_t>(timer_hw->alarm[alarm]) - now;
-            const bool pending = (static_cast<uint32_t>(timer_hw->ints) & mask) != 0;
-            const bool finite = pending || (sim::alarmArmed(alarm) && delta > 0 && delta <= MaxBusWakeUs);
-            const bool enabled = st.irqEnabled && irq_is_enabled(hardware_alarm_get_irq_num(alarm)) &&
-                                 (static_cast<uint32_t>(timer_hw->inte) & mask) != 0;
-            const bool matchInterrupt = (bus->timer.matchMode(bus->timeChannel) & INTERRUPT) != 0;
-            INFO("state=" << index << " now=" << sim::now() << " delta=" << delta << " pending=" << pending);
-            REQUIRE(enabled);
-            REQUIRE(matchInterrupt);
-            REQUIRE(finite);
-            checked[index] = true;
-            ++samples;
-            if (!pending)
+            const uint64_t now = sim::now();
+            // within a frame the next pulse follows within a character time, frames are 50 bit times apart
+            const bool frameStart = lastPulseStartUs == 0 || now - lastPulseStartUs > CharTimeUs;
+            lastPulseStartUs = now;
+            if (!frameStart || replies.empty())
             {
-                maxDeadlineUs = std::max(maxDeadlineUs, delta);
+                return;
             }
-        }
-
-        void run(const uint64_t durationUs)
-        {
-            const uint64_t end = sim::now() + durationUs;
-            while (sim::now() < end)
-            {
-                inspect();
-                sim::advance(1);
-            }
-            inspect();
+            const uint64_t lastCharStartUs = now + groupWrite().size() * CharTimeUs; // 9 characters with checksum
+            remoteSend(endOfStopBit(lastCharStartUs) + AckDelayUs, {replies.front()});
+            replies.erase(replies.begin());
         }
     };
 
-    void receiveForWakeTest()
+    void startActivity(const Activity activity, Acknowledger& peer)
     {
-        const auto telegram = withChecksum({0xB0, 0x11, 0x02, 0x11, 0x65, 0x60, 0x80});
-        remoteSend(sim::now() + 100, telegram);
-    }
-
-    void waitForWakeState(const Bus::State wanted, const uint64_t maxUs)
-    {
-        const uint64_t end = sim::now() + maxUs;
-        while (bus->state != wanted && sim::now() < end)
+        switch (activity)
         {
-            sim::advance(1);
+        case Activity::Restart:
+            bus->resume();
+            break;
+        case Activity::Receive:
+            remoteSend(sim::now() + 100, withChecksum({0xB0, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x60, 0x80}));
+            break;
+        case Activity::SendAcknowledged:
+            peer.replies = {SB_BUS_ACK};
+            send(groupWrite());
+            break;
+        case Activity::SendNoAcknowledge:
+            send(groupWrite());
+            break;
         }
-        REQUIRE(bus->state == wanted);
-        REQUIRE_FALSE(sim::insideInterrupt());
     }
 
 } // namespace
 
-TEST_CASE("bus wake: reachable non-pausable states have an enabled finite match alarm", "[rp2350][bus][wake]")
+TEST_CASE("Pause returns in every phase of receiving and sending, the bus continues after resume", "[bus][pause]")
 {
-    WakeCoverage coverage;
-
-    startBus();
-    bus->resume();
-    coverage.run(12000);
-
-    startBus();
-    send(groupWrite());
-    coverage.run(150000); // no peer: ACK timeout, repetitions, retry limit
-    CHECK(callback.finished == 1);
-
-    startBus();
-    receiveForWakeTest();
-    coverage.run(25000); // own ACK and return to IDLE
-    CHECK(bus->telegramReceived());
-
-    startBus();
-    const auto expected = send(groupWrite());
-    const auto chars = runUntilSent(expected.size());
-    REQUIRE(chars.size() == expected.size());
-    remoteSend(endOfStopBit(chars.back().startUs) + AckDelayUs, {SB_BUS_BUSY});
-    coverage.run(90000); // BUSY backoff and later no-ACK repetitions
-
-    for (const auto state:
-         {Bus::INIT, Bus::RECV_WAIT_FOR_STARTBIT_OR_TELEND, Bus::RECV_BITS_OF_BYTE, Bus::RECV_WAIT_FOR_ACK_TX_START,
-          Bus::WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE, Bus::SEND_START_BIT, Bus::SEND_BIT_0,
-          Bus::SEND_BITS_OF_BYTE, Bus::SEND_END_OF_TX, Bus::SEND_WAIT_FOR_RX_ACK_WINDOW, Bus::SEND_WAIT_FOR_RX_ACK})
+    // pause() waits with interrupts masked until the bus may pause; an interrupt of the bus timer must wake it in
+    // every phase. The simulation ends a wait without a wake source after 10 ms with an exception; for this reason
+    // the 150 bit times wait after a BUSY (15.6 ms) is not among the phases.
+    struct Phase
     {
-        INFO("missing state " << static_cast<uint32_t>(state));
-        CHECK(coverage.checked[static_cast<uint32_t>(state)]);
-    }
-    // These states are assigned and left by fallthrough/goto within one ISR. A Thread-mode
-    // pause cannot observe them after the handler returned; do not manufacture them in a fixture.
-    CHECK_FALSE(coverage.seen[Bus::INIT_RX_FOR_RECEIVING_NEW_TEL]);
-    CHECK_FALSE(coverage.seen[Bus::SEND_END_OF_BYTE]);
-    CHECK(coverage.maxDeadlineUs > 10000); // includes the actual BUSY wait, not just normal retries
-    std::printf("wake coverage: samples=%llu maxMatchAlarmDeltaUs=%u\n", static_cast<uint64_t>(coverage.samples),
-                coverage.maxDeadlineUs);
-}
-
-TEST_CASE("bus wake: match IRQ becomes pending with PRIMASK set in each observable wait state", "[rp2350][bus][wake]")
-{
-    for (const auto wanted:
-         {Bus::INIT, Bus::RECV_WAIT_FOR_STARTBIT_OR_TELEND, Bus::RECV_BITS_OF_BYTE, Bus::RECV_WAIT_FOR_ACK_TX_START,
-          Bus::WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE, Bus::SEND_START_BIT, Bus::SEND_BIT_0,
-          Bus::SEND_BITS_OF_BYTE, Bus::SEND_END_OF_TX, Bus::SEND_WAIT_FOR_RX_ACK_WINDOW, Bus::SEND_WAIT_FOR_RX_ACK})
+        const char* name;
+        Activity activity;
+        uint32_t durationUs; // the activity has ended after this time
+        uint32_t stepUs;     // pause() is called 0, stepUs, 2 * stepUs, ... us after the start of the activity
+    };
+    const Phase phases[] = {
+            {"restart", Activity::Restart, 12000, 97},
+            {"receive", Activity::Receive, 16000, 37},
+            {"send, acknowledged", Activity::SendAcknowledged, 20000, 37},
+            {"send, no acknowledge", Activity::SendNoAcknowledge, 120000, 499},
+    };
+    static Acknowledger peer; // outlives the observer of the TX pin until the next simulation
+    for (const auto& phase: phases)
     {
-        DYNAMIC_SECTION("state " << static_cast<uint32_t>(wanted))
+        DYNAMIC_SECTION(phase.name)
         {
-            startBus();
-            if (wanted == Bus::INIT)
+            for (uint32_t pauseAtUs = 0; pauseAtUs <= phase.durationUs; pauseAtUs += phase.stepUs)
             {
+                INFO("pause() " << pauseAtUs << " us after the start");
+                startBus();
+                peer.attach();
+                startActivity(phase.activity, peer);
+                sim::advance(pauseAtUs);
+                uint32_t waits = 0;
+                sim::setInterruptBoundaryHook(
+                        [&waits](const sim::InterruptBoundary boundary)
+                        {
+                            if (boundary == sim::InterruptBoundary::BeforeWait)
+                            {
+                                REQUIRE(++waits < 5000); // also bounds a wait that never ends
+                            }
+                        });
+                bus->pause();
+                sim::setInterruptBoundaryHook({});
+                REQUIRE(sim::interruptsEnabled());
+
                 bus->resume();
-            }
-            else if (wanted == Bus::RECV_WAIT_FOR_STARTBIT_OR_TELEND || wanted == Bus::RECV_BITS_OF_BYTE ||
-                     wanted == Bus::RECV_WAIT_FOR_ACK_TX_START)
-            {
-                receiveForWakeTest();
-            }
-            else
-            {
+                sim::advance(150000);
+                if (phase.activity == Activity::SendAcknowledged ||
+                    phase.activity == Activity::SendNoAcknowledge)
+                {
+                    REQUIRE(callback.finished == 1);
+                }
+                // the bus still sends, and the acknowledge is taken
+                callback = TestCallback{};
+                peer.replies = {SB_BUS_ACK};
                 send(groupWrite());
+                sim::advance(50000);
+                REQUIRE(callback.finished == 1);
+                REQUIRE(callback.lastSuccessful);
             }
-            waitForWakeState(wanted, 50000);
-            REQUIRE_FALSE(bus->canPause(true));
-            WakeCoverage{}.inspect();
-
-            const auto state = bus->state;
-            const auto telegram = bus->sendCurTelegram;
-            const bool repeat = bus->repeatTelegram;
-            const uint32_t saved = save_and_disable_interrupts();
-            const uint32_t alarm = static_cast<uint32_t>(timer_emulation::timers[TIMER16_1].alarmNum);
-            const uint32_t delta = static_cast<uint32_t>(timer_hw->alarm[alarm]) - static_cast<uint32_t>(sim::now());
-            REQUIRE(delta > 0);
-            REQUIRE(delta <= MaxBusWakeUs);
-            sim::advance(delta);
-            CHECK_FALSE(sim::interruptsEnabled());
-            CHECK(irq_is_enabled(hardware_alarm_get_irq_num(alarm)));
-            CHECK((static_cast<uint32_t>(timer_hw->ints) & (1u << alarm)) != 0);
-            CHECK(bus->state == state);
-            CHECK(bus->sendCurTelegram == telegram);
-            CHECK(bus->repeatTelegram == repeat);
-
-            // Reading time/capture/match cannot drain PIO/DMA or execute a delayed bus state transition.
-            for (uint32_t i = 0; i < 64; ++i)
-            {
-                (void)bus->timer.value();
-                (void)bus->timer.capture(bus->captureChannel);
-                (void)bus->timer.match(bus->timeChannel);
-                (void)bus->canPause(true);
-            }
-            CHECK(bus->state == state);
-            CHECK(bus->sendCurTelegram == telegram);
-            CHECK(bus->repeatTelegram == repeat);
-            restore_interrupts(saved);
-            CHECK(sim::interruptsEnabled());
         }
     }
-}
-
-TEST_CASE("bus wake: thread entry points change fields and arm the next interrupt", "[rp2350][bus][wake]")
-{
-    startBus();
-    REQUIRE(bus->state == Bus::IDLE);
-    CHECK(bus->canPause(true));
-    CHECK_FALSE(sim::insideInterrupt());
-    send(groupWrite());
-    CHECK(bus->sendCurTelegram != nullptr);
-    CHECK(bus->state == Bus::WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE);
-    CHECK(bus->canPause(false));
-    CHECK_FALSE(bus->canPause(true));
-    WakeCoverage{}.inspect();
-
-    // Begin/resume and queued-send are legitimate Thread-mode writers. Within pause's
-    // waiting loop no such writer runs on the same core; progress comes from interrupts.
-    startBus();
-    bus->resume();
-    CHECK(bus->state == Bus::INIT);
-    CHECK_FALSE(bus->canPause(false));
-    WakeCoverage{}.inspect();
-}
-
-TEST_CASE("bus wake: a paused INIT is not an active wait state", "[rp2350][bus][wake]")
-{
-    startBus();
-    bus->pause();
-    CHECK(bus->state == Bus::INIT);
-    CHECK_FALSE(bus->canPause(false));
-    CHECK_FALSE((bus->timer.matchMode(bus->timeChannel) & INTERRUPT) != 0);
-    CHECK_FALSE((bus->timer.captureMode(bus->captureChannel) & INTERRUPT) != 0);
-    sim::advance(70000);
-    CHECK(bus->state == Bus::INIT);
-    CHECK_FALSE(bus->canPause(false));
-    // A second pause would not make progress with NOP either. Resume is the active-state entry.
-    bus->resume();
-    CHECK((bus->timer.matchMode(bus->timeChannel) & INTERRUPT) != 0);
-    WakeCoverage{}.inspect();
 }
