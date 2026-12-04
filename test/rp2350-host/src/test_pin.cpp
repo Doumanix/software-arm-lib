@@ -86,7 +86,7 @@ TEST_CASE_METHOD(PinFixture, "Pin peripheral function mappings", "[pin]")
     }
     REQUIRE_THROWS_AS(pinMode(7, PinModeFunc(static_cast<PinFunc>(31))), std::runtime_error);
 }
-TEST_CASE_METHOD(PinFixture, "Pin bus match function follows selected backend", "[pin]")
+TEST_CASE_METHOD(PinFixture, "Pin OUTPUT_MATCH gives PIN_EIB_TX to the TX state machine (PIO0)", "[pin]")
 {
     pinMode(PIN_EIB_TX, OUTPUT_MATCH);
     REQUIRE(sim::pinConfig(digitalPinToGpio(PIN_EIB_TX)).function == GPIO_FUNC_PIO0);

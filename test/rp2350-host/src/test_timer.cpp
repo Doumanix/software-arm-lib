@@ -662,7 +662,7 @@ TEST_CASE("RP2350 timer: bus PWM with alarm interrupt latency, the state machine
     CHECK(txStateMachineStarts() == 1);
 }
 
-TEST_CASE("RP2350 timer: bus PWM - a long RX edge interrupt does not delay the pulse end", "[rp2350][timer][bus]")
+TEST_CASE("RP2350 timer: bus PWM - a long capture interrupt does not delay the pulse end", "[rp2350][timer][bus]")
 {
     // LPC11xx: the PWM output is hardware, the pulse ends after 35 us whatever interrupt runs.
     // The state machine switches the TX edges independent of the interrupts.
@@ -689,7 +689,7 @@ TEST_CASE("RP2350 timer: bus PWM - a long RX edge interrupt does not delay the p
 TEST_CASE("RP2350 timer: bus PWM - the match processing after the pulse end keeps the RESET time",
           "[rp2350][timer][bus]")
 {
-    // The RX edge interrupt (40 us) delays the alarm interrupt of the pulse end (MAT2 with RESET and
+    // The capture interrupt (40 us) delays the alarm interrupt of the pulse end (MAT2 with RESET and
     // INTERRUPT) until t0 + 145. The counter was reset at the MAT2 event + 1 (t0 + 139), as on the LPC11xx,
     // so the handler reads 6.
     fresh();
@@ -793,7 +793,7 @@ TEST_CASE("RP2350 timer: capture without FALLING_EDGE ignores edges", "[rp2350][
     timer16_1.interrupts();
     timer16_1.start();
     sim::advance(100);
-    sim::fallingEdge(PIN_EIB_RX); // capture not enabled: latched in the GPIO block only
+    sim::fallingEdge(PIN_EIB_RX); // capture not enabled
     timer16_1.captureMode(CAP0, FALLING_EDGE | INTERRUPT);
     CHECK(calls.empty());
     CHECK(timer16_1.capture(CAP0) == 0);
@@ -1109,13 +1109,14 @@ TEST_CASE("RP2350 timer: begin() claims one alarm per timer, end() releases it",
     CHECK(calls.empty());
 }
 
-TEST_CASE("RP2350 timer: setIRQPriority() before begin() applies to alarm and GPIO interrupt", "[rp2350][timer]")
+TEST_CASE("RP2350 timer: setIRQPriority() before begin() applies to the alarm and capture interrupt",
+          "[rp2350][timer]")
 {
     fresh();
     timer16_1.setIRQPriority(InterruptPriority::highest);
     timer16_1.begin();
-    // Alarm and capture interrupt (DMA) with the set priority, the GPIO interrupt
-    // is not used
+    // Alarm and capture interrupt (DMA) with the set priority. The GPIO interrupt (IO_IRQ_BANK0) is left to the
+    // application, its priority stays.
     constexpr uint RxIrq = DMA_IRQ_0;
     constexpr uint8_t BusIrqPriority = 0x00;
     CHECK(sim::irqPriority(IO_IRQ_BANK0) == 0x80);
