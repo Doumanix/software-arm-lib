@@ -109,6 +109,29 @@ TEST_CASE("RP2350 timer PIO: a TX state machine that takes no edge times stops w
     }
 }
 
+TEST_CASE("RP2350 timer PIO: a pulse start due at once keeps its lead also after a wait for room in the TX FIFO",
+          "[rp2350][timer][bus][pio]")
+{
+    // With the pair of startBusPulse() and the one of match(MAT0, 150) the TX FIFO is full (two pairs). The next
+    // pulse start is due at once (match value passed): its pair waits for room. The state machine compares an edge
+    // time from the microsecond after it took the pair on, so the time must be at least 2 us after the write, not
+    // after the start of the wait (RP2350 PIO TX program: 2 us lead are enough, 1 us is not).
+    fresh();
+    const auto t0 = startBusPulse(104);
+    timer16_1.match(TIMER_MATCH_MAT0, 150);
+    const auto planUs = sim::now();
+    CHECK_NOTHROW(timer16_1.match(TIMER_MATCH_MAT0, 0));
+    sim::advance(300);
+
+    const auto high = txEdges(true);
+    const auto low = txEdges(false);
+    REQUIRE(high.size() == 1);
+    REQUIRE(low.size() == 1);
+    CHECK(high[0] > planUs);
+    CHECK(low[0] == t0 + 104 + BitPulseTime); // the reset by MAT2 (unchanged) ends the pulse
+    CHECK(txStateMachineStarts() == 1);
+}
+
 TEST_CASE("RP2350 timer PIO: a lost synchronisation sets TX LOW, the bus timer goes on, the next pulse is exact",
           "[rp2350][timer][bus][pio]")
 {

@@ -172,19 +172,26 @@ namespace
         fatalError(); // TIMERAWL and the state machine cannot be synchronised
     }
 
-    // Give the TX state machine a pair of edge times (encoded -t, 0 = none)
-    void TIMER_RAM_FUNC(pioTxSend)(const uint32_t first, const uint32_t second)
+    // Wait for room for a pair of edge times in the TX FIFO of the state machine
+    void TIMER_RAM_FUNC(pioTxWaitForRoom)()
     {
         const uint sm = static_cast<uint>(pioTx.sm);
         const uint32_t startUs = nowUs();
         while (pio_sm_get_tx_fifo_level(BusPio, sm) > 2 && static_cast<int32_t>(nowUs() - startUs) < PioSendWaitUs)
         {
-            // the state machine takes one pair per microsecond
+            // the state machine takes one pair per microsecond without an edge
         }
         if (pio_sm_get_tx_fifo_level(BusPio, sm) > 2)
         {
             fatalError(); // the state machine takes no edge times (not expected)
         }
+    }
+
+    // Give the TX state machine a pair of edge times (encoded -t, 0 = none)
+    void TIMER_RAM_FUNC(pioTxSend)(const uint32_t first, const uint32_t second)
+    {
+        pioTxWaitForRoom();
+        const uint sm = static_cast<uint>(pioTx.sm);
         pio_sm_put(BusPio, sm, first);
         pio_sm_put(BusPio, sm, second);
     }
@@ -291,6 +298,9 @@ namespace timer_emulation
         }
 
         uint32_t firstUs = wantedUs;
+        // The lead counts from the write of the pair: wait for room in the TX FIFO first (pioTxSend() then writes at
+        // once, interrupts are disabled)
+        pioTxWaitForRoom();
         const uint32_t sendUs = nowUs();
         // The planned edge became fixed meanwhile (the time advanced while computing): keep it
         if (pioTx.plannedCount > 0 && static_cast<int32_t>(pioTx.planned[0].edgeUs - sendUs) < PioTargetLeadUs)
