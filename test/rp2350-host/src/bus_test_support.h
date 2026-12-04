@@ -48,13 +48,13 @@ namespace bustest
         bool lastSuccessful = false;
     };
 
-    // Knows GroupAddress. With a table (tableLength is its first byte, as in BCU1/BCU2) it knows it only from 2 entries on
+    // Knows GroupAddress. With a table (lengthByte is its first byte, as in BCU1/BCU2) it knows it only from 2 entries on
     class TestAddrTables : public AddrTables
     {
     public:
         int indexOfAddr(const int addr) override
         {
-            if (addr == GroupAddress && (!hasTable || tableLength >= 2))
+            if (addr == GroupAddress && (!hasTable || lengthByte >= 2))
             {
                 return 1;
             }
@@ -70,13 +70,13 @@ namespace bustest
             }
             if (length == 1)
             {
-                buffer[0] = tableLength;
+                buffer[0] = lengthByte;
             }
             return true;
         }
 
         bool hasTable = false;
-        uint8_t tableLength = 0;
+        uint8_t lengthByte = 0;
     };
 
     extern TestAddrTables addrTables;

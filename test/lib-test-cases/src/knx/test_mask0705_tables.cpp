@@ -2,7 +2,7 @@
  * Characterization tests of the address and association table of a MASK0705
  *
  * Holds the current behavior of the tables after a download with A_Memory_Write: table pointers (little endian in the
- * mirror), indexOfAddr(), addrCount(), firstObjectAddr(), the com object table, the table end and the area of the
+ * mirror), indexOfAddr(), tableLength(), firstObjectAddr(), the com object table, the table end and the area of the
  * tables behind the load states at 0x3F70-0x3FD5. The tests document the current behavior, even where it looks wrong.
  *
  * This program is free software; you can redistribute it and/or modify
@@ -53,15 +53,19 @@ TEST_CASE("MASK0705 tables after a download", "[tables][mask0705]")
         REQUIRE(tables->indexOfAddr(F::PHANTOM_GROUP_ADDRESS) == -1);
     }
 
-    SECTION("addrCount() reads the count byte only")
+    SECTION("tableLength() reads the count byte only")
     {
-        REQUIRE(tables->addrCount() == 3);
+        uint16_t length = 0;
+        REQUIRE(tables->tableLength(length));
+        REQUIRE(length == 3);
     }
 
     SECTION("the table end is the count byte: a table with the count 1 has no group address")
     {
         f.memoryWrite(F::ADDR_TABLE, {1});
-        REQUIRE(tables->addrCount() == 1);
+        uint16_t length = 0;
+        REQUIRE(tables->tableLength(length));
+        REQUIRE(length == 1);
         REQUIRE(tables->indexOfAddr(F::GROUP_ADDRESS_1) == -1);
         REQUIRE(tables->indexOfAddr(F::OWN_ADDRESS) == -1);
     }

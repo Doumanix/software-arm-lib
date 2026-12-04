@@ -353,7 +353,8 @@ int ComObjects::firstObjectAddr(const int objno) const
             const uint8_t addressIndex = chunk[2 * entry];
             uint16_t addressTablePos = addressIndex + 1; // +1 because first address in addressTable is our own address
 
-            if (addressTablePos > bcu->addrTables->addrCount())
+            uint16_t addressCount = 0;
+            if (!bcu->addrTables->tableLength(addressCount) || (addressTablePos > addressCount))
             {
                 continue;
             }

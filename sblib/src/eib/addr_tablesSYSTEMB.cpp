@@ -14,16 +14,6 @@ int AddrTablesSYSTEMB::indexOfAddr(const int addr)
     return AddrTables::indexOfAddr(addr);
 }
 
-uint16_t AddrTablesSYSTEMB::addrCount()
-{
-    uint8_t count[2];
-    if (!readAddrTable(0, count, sizeof(count)))
-    {
-        return 0;
-    }
-    return makeWord(count[0], count[1]); // big endian, without the individual address
-}
-
 bool AddrTablesSYSTEMB::readAssocTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
     return readTable(bcu->userEeprom->assocTabAddr(), 4, offset, buffer, length);

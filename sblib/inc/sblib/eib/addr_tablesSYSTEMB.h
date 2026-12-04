@@ -31,14 +31,6 @@ public:
     int indexOfAddr(int addr) override;
 
     /**
-     * Get the number of group addresses
-     * @return The big endian 16 bit count from the first two bytes of the table, 0 if there is no table
-     *
-     * @brief The SYSTEMB address table does not contain the individual address.
-     */
-    uint16_t addrCount() override;
-
-    /**
      * Read a part of the association table, without a pointer into the memory.
      *
      * @param offset Offset of the first byte to read, 0 is the 2 octet count (big endian). Entry i (from 0) starts at

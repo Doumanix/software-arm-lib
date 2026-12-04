@@ -109,7 +109,9 @@ TEST_CASE("SYSTEMB keeps the loading address table when the individual address i
         {
             CHECK(f.table()[i] == expected[i]);
         }
-        CHECK(f.bcu.addrTables->addrCount() == 2);
+        uint16_t length = 0;
+        REQUIRE(f.bcu.addrTables->tableLength(length));
+        CHECK(length == 2);
         CHECK(f.bcu.ownAddress() == 0x1101);
     }
 
@@ -119,7 +121,9 @@ TEST_CASE("SYSTEMB keeps the loading address table when the individual address i
         f.bcu.begin(0x0004, 0x0001, 0x01);
 
         CHECK(f.bcu.ownAddress() == 0x1101);
-        CHECK(f.bcu.addrTables->addrCount() == 2);
+        uint16_t length = 0;
+        REQUIRE(f.bcu.addrTables->tableLength(length));
+        CHECK(length == 2);
         CHECK(f.table()[3] == 0x01);
     }
 }

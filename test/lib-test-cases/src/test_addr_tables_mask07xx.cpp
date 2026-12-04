@@ -94,7 +94,9 @@ TEMPLATE_TEST_CASE("MASK07xx address table count includes the individual address
         f.table()[0] = 2;
         f.putAddress(0, 0x1165);
         f.putAddress(1, 0x0064);
-        CHECK(f.bcu.addrTables->addrCount() == 2);
+        uint16_t length = 0;
+        REQUIRE(f.bcu.addrTables->tableLength(length));
+        CHECK(length == 2);
     }
 
     SECTION("table address outside of the user memory finds nothing")

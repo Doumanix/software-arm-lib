@@ -34,7 +34,12 @@ namespace
 
         int indexOfAddr(const int addr) { return bcu.addrTables->indexOfAddr(addr); }
 
-        uint16_t addrCount() { return bcu.addrTables->addrCount(); }
+        uint16_t tableLength()
+        {
+            uint16_t length = 0;
+            REQUIRE(bcu.addrTables->tableLength(length));
+            return length;
+        }
     };
 
     /**
@@ -62,7 +67,12 @@ namespace
 
         int indexOfAddr(const int addr) { return bcu.addrTables->indexOfAddr(addr); }
 
-        uint16_t addrCount() { return bcu.addrTables->addrCount(); }
+        uint16_t tableLength()
+        {
+            uint16_t length = 0;
+            REQUIRE(bcu.addrTables->tableLength(length));
+            return length;
+        }
     };
 
     void putAddress(uint8_t* ptr, const int index, const int value)
@@ -170,33 +180,33 @@ TEST_CASE("BCU2 RAM copy of the group addresses holds the length of the table", 
         tables->enableGroupAddressCache();
         REQUIRE(tables->readAddrTable(0, &length, 1));
         CHECK(length == 0);
-        CHECK(table.addrCount() == 0);
+        CHECK(table.tableLength() == 0);
         CHECK(table.indexOfAddr(0x0064) == -1);
 
         table.bytes[0] = 2;
-        CHECK(table.addrCount() == 0); // the copy changes only on a refresh
+        CHECK(table.tableLength() == 0); // the copy changes only on a refresh
         uint8_t twoBytes[2] = {};
         REQUIRE(tables->readAddrTable(0, twoBytes, 2)); // not the length alone: from the user EEPROM
         CHECK(twoBytes[0] == 2);
         tables->refreshGroupAddresses();
-        CHECK(table.addrCount() == 2);
+        CHECK(table.tableLength() == 2);
         CHECK(table.indexOfAddr(0x0064) == 1);
 
         table.bytes[0] = 1;
         tables->refreshGroupAddresses();
-        CHECK(table.addrCount() == 1);
+        CHECK(table.tableLength() == 1);
         CHECK(table.indexOfAddr(0x0064) == -1);
 
         table.bytes[0] = 255;
         tables->refreshGroupAddresses();
-        CHECK(table.addrCount() == 255);
+        CHECK(table.tableLength() == 255);
     }
 
     SECTION("a table whose length can't be read has no length, also after a table of length 0")
     {
         table.bytes[0] = 0;
         tables->enableGroupAddressCache();
-        REQUIRE(table.addrCount() == 0);
+        REQUIRE(table.tableLength() == 0);
         REQUIRE(tables->readAddrTable(0, &length, 1));
         REQUIRE(table.bcu.userEeprom->setAddrTabAddr(0xF000)); // neither in the user EEPROM nor in the user RAM
         tables->refreshGroupAddresses();
@@ -218,7 +228,7 @@ TEST_CASE("BCU2 RAM copy of the group addresses holds the length of the table", 
         putAddress(bytes + 1, 1, 0x0064);
         bytes[0] = 0;
         tables->enableGroupAddressCache();
-        REQUIRE(table.addrCount() == 0);
+        REQUIRE(table.tableLength() == 0);
         bytes[0] = 255;
         tables->refreshGroupAddresses();
         REQUIRE(tables->readAddrTable(0, &length, 1));
@@ -235,21 +245,21 @@ TEST_CASE("BCU2 address count is the first byte of the table", "[addr_tables_bcu
     {
         table.bytes[0] = 3;
         putAddress(table.bytes + 1, 0, 0x0065);
-        CHECK(table.addrCount() == 3);
+        CHECK(table.tableLength() == 3);
     }
 
     SECTION("individual address with high byte not zero")
     {
         table.bytes[0] = 3;
         putAddress(table.bytes + 1, 0, 0x1165);
-        CHECK(table.addrCount() == 3);
+        CHECK(table.tableLength() == 3);
     }
 
     SECTION("maximum count")
     {
         table.bytes[0] = 255;
         putAddress(table.bytes + 1, 0, 0xffff);
-        CHECK(table.addrCount() == 255);
+        CHECK(table.tableLength() == 255);
     }
 }
 
@@ -313,9 +323,9 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_
     {
         table.bytes[0] = 0x00;
         table.bytes[1] = 0x03;
-        CHECK(table.addrCount() == 3);
+        CHECK(table.tableLength() == 3);
         table.bytes[0] = 0x01;
         table.bytes[1] = 0x02;
-        CHECK(table.addrCount() == 0x0102);
+        CHECK(table.tableLength() == 0x0102);
     }
 }

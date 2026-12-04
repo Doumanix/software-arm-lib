@@ -18,12 +18,6 @@ bool AddrTablesBCU1::readAddrTable(const uint32_t offset, uint8_t* buffer, const
     return userEeprom->read(userEeprom->startAddr() + UserEepromBCU1::addrTableOffset() + offset, buffer, length);
 }
 
-uint16_t AddrTablesBCU1::addrCount()
-{
-    // The size field lies at a fixed place of the user EEPROM, it is the first byte of the table
-    return userEeprom->addrTabSize();
-}
-
 bool AddrTablesBCU1::readAssocTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
     return userEeprom->read(userEeprom->startAddr() + userEeprom->assocTabPtr() + offset, buffer, length);

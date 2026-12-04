@@ -492,14 +492,20 @@ void Bus::handleTelegram(const bool valid)
             processTel = (destAddr == 0);                                                          // broadcast
             if (addressTable != nullptr)
             {
-                processTel |= (addressTable->indexOfAddr(destAddr) >= 0); // known group address
-                // An address table of length 0 accepts all group addresses (KNX 03_05_01 4.16.3.3.1), the upper layers
-                // find no object for them. Length 1 holds only our own address and accepts none.
-                // Only a table inside the user memory has a length, read its first byte without a pointer to find out.
-                uint8_t firstByte;
-                if (addressTable->readAddrTable(0, &firstByte, 1))
+                if (addressTable->indexOfAddr(destAddr) >= 0)
                 {
-                    processTel |= (addressTable->addrCount() == 0);
+                    processTel = true; // known group address
+                }
+                else
+                {
+                    // An address table of length 0 accepts all group addresses (KNX 03_05_01 4.16.3.3.1), the upper
+                    // layers find no object for them. Length 1 holds only our own address and accepts none.
+                    // Only a table inside the user memory has a length.
+                    uint16_t length;
+                    if (addressTable->tableLength(length) && (length == 0))
+                    {
+                        processTel = true;
+                    }
                 }
             }
         }

@@ -1371,7 +1371,7 @@ TEST_CASE("bus acknowledge: an address table of length 0 accepts all group addre
         {
             startBus();
             addrTables.hasTable = true;
-            addrTables.tableLength = c.length;
+            addrTables.lengthByte = c.length;
             Peer peer;
             peer.attach();
             Consumer consumer;
@@ -1395,9 +1395,11 @@ namespace
     class SystemBAddrTables : public AddrTables
     {
     public:
+        SystemBAddrTables() : AddrTables(2, 0) {}
+
         int indexOfAddr(const int addr) override
         {
-            if (addr == GroupAddress && addrCount() >= 1)
+            if (addr == GroupAddress && ((countOctets[0] << 8) | countOctets[1]) >= 1)
             {
                 return 1;
             }
@@ -1414,7 +1416,6 @@ namespace
             std::copy_n(countOctets + offset, length, buffer);
             return true;
         }
-        uint16_t addrCount() override { return static_cast<uint16_t>((countOctets[0] << 8) | countOctets[1]); }
 
         uint8_t countOctets[2] = {};
     };
@@ -1424,7 +1425,7 @@ namespace
 TEST_CASE("bus acknowledge: a SYSTEMB address table of length 0 accepts all group addresses", "[rp2350][bus][ack]")
 {
     // KNX 03_05_01 4.16.3.3.1 as above. With SYSTEMB, indexOfAddr() finds no index for count 0 and the count has
-    // 2 octets: the bus takes it from addrCount() (bus.cpp:541-548), so count 1 (first octet 0) accepts only the
+    // 2 octets: the bus takes it from tableLength() (bus.cpp:495-509), so count 1 (first octet 0) accepts only the
     // known group address
     constexpr uint8_t UnknownGroupAddress = GroupAddress + 1;
     const auto unknownGroupWrite = withChecksum({0xBC, 0x11, 0x02, 0x00, UnknownGroupAddress, 0xE1, 0x00, 0x81});

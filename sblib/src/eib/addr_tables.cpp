@@ -15,15 +15,10 @@
 
 int AddrTables::indexOfAddr(const int addr)
 {
-    uint8_t lengthField[2] = {};
-    if (!readAddrTable(0, lengthField, lengthOctets))
+    uint16_t length = 0;
+    if (!tableLength(length))
     {
         return -1;
-    }
-    int length = lengthField[0];
-    if (lengthOctets == 2)
-    {
-        length = makeWord(lengthField[0], lengthField[1]);
     }
 
     // Index of the last group address, the first one has index 1
@@ -64,12 +59,20 @@ int AddrTables::indexOfAddr(const int addr)
     return -1;
 }
 
-uint16_t AddrTables::addrCount()
+bool AddrTables::tableLength(uint16_t& length)
 {
-    uint8_t count = 0;
-    if (!readAddrTable(0, &count, 1))
+    uint8_t lengthField[2];
+    if (!readAddrTable(0, lengthField, lengthOctets))
     {
-        return 0; // before, a missing table dereferenced a null pointer
+        return false;
     }
-    return count;
+    if (lengthOctets == 2)
+    {
+        length = makeWord(lengthField[0], lengthField[1]); // big endian
+    }
+    else
+    {
+        length = lengthField[0];
+    }
+    return true;
 }

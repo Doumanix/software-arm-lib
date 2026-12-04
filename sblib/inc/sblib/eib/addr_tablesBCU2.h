@@ -31,7 +31,7 @@ public:
      * @brief Read a part of the address table, see @ref AddrTables::readAddrTable.
      * @details With the RAM copy of the group addresses (@ref enableGroupAddressCache) the first byte, the length of
      *          the table, comes from the copy: the bus interrupt reads it for every group telegram, also through
-     *          @ref AddrTables::addrCount, to find a table of length 0.
+     *          @ref AddrTables::tableLength, to find a table of length 0.
      */
     [[nodiscard]] bool readAddrTable(uint32_t offset, uint8_t* buffer, uint32_t length) override;
 
@@ -54,7 +54,7 @@ public:
      *          the load state of the address table changes. A table changed without load control stays unseen until
      *          the next start.
      * @note Only @ref indexOfAddr and the length of the table (@ref readAddrTable at offset 0, so also
-     *       @ref AddrTables::addrCount) use the copy. The other bytes @ref readAddrTable reads from the user EEPROM;
+     *       @ref AddrTables::tableLength) use the copy. The other bytes @ref readAddrTable reads from the user EEPROM;
      *       after a change without load control both differ until the next start.
      */
     void enableGroupAddressCache();

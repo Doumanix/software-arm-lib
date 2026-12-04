@@ -28,13 +28,6 @@ public:
      */
     [[nodiscard]] bool readAddrTable(uint32_t offset, uint8_t* buffer, uint32_t length) override;
 
-    /**
-     * @brief Get total number of address entries.
-     * @details Reads the size field of the user EEPROM directly, without @ref readAddrTable. The bus interrupt calls it.
-     * @return Total number of address entries including own address.
-     */
-    uint16_t addrCount() override;
-
 private:
     UserEeprom* userEeprom;
 };

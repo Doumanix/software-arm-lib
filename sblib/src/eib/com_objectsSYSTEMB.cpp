@@ -149,7 +149,11 @@ int ComObjectsSYSTEMB::firstObjectAddr(const int objno) const
         return (0);
     }
     const int assocCount = makeWord(count[0], count[1]); // 2 octets length, 4 octets per entry
-    const int addrCount = bcu->addrTables->addrCount();
+    uint16_t addressCount = 0;
+    if (!bcu->addrTables->tableLength(addressCount))
+    {
+        return (0);
+    }
 
     // The association table is read in chunks, entry i starts at offset 2 + 4 * i
     uint8_t chunk[4 * AddrTables::TableReadChunk];
@@ -172,7 +176,7 @@ int ComObjectsSYSTEMB::firstObjectAddr(const int objno) const
             // The address table has a 2 octet length field and no individual address, index 1 is the first group
             // address
             const int addressTablePos = makeWord(assoc[0], assoc[1]);
-            if ((addressTablePos < 1) || (addressTablePos > addrCount))
+            if ((addressTablePos < 1) || (addressTablePos > addressCount))
             {
                 continue;
             }

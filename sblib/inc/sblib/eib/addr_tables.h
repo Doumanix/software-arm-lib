@@ -58,10 +58,13 @@ public:
     [[nodiscard]] virtual bool readAddrTable(uint32_t offset, uint8_t* buffer, uint32_t length) = 0;
 
     /**
-     * Get total number of address entries
-     * @return Total number of address entries including own address
+     * @brief Get the length of the address table.
+     * @param length Set to the number of entries: with BCU1 and BCU2 including our own address (KNX 03_05_01
+     *               4.16.3.3.1), with SYSTEM B the number of group addresses (KNX 03_05_01 4.16.8.2.4). Unchanged if
+     *               there is no table.
+     * @return true if the table lies in the user memory, false if there is no table.
      */
-    virtual uint16_t addrCount();
+    [[nodiscard]] virtual bool tableLength(uint16_t& length);
 
 protected:
     /** Table of BCU1 and BCU2: 1 octet length, the first entry is our own physical address. */

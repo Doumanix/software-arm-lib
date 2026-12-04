@@ -108,7 +108,9 @@ TEST_CASE("BCU1 address table reads stop in front of the checksum of the EEPROM"
     plantBeyond(eeprom);
     eeprom[0xfe] = 0x42; // last byte in front of the checksum at 0xff (userEepromBCU1.h)
 
-    CHECK(f.bcu.addrTables->addrCount() == 0xff);
+    uint16_t length = 0;
+    REQUIRE(f.bcu.addrTables->tableLength(length));
+    CHECK(length == 0xff);
 
     constexpr uint32_t LastOffset = 0xfe - AddrTableOffset;
     uint8_t buffer[2] = {0x11, 0x22};

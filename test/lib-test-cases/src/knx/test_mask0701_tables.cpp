@@ -55,9 +55,11 @@ TEST_CASE("MASK0701 tables after a download", "[mask0701][tables]")
         REQUIRE(tables->indexOfAddr(F::PHANTOM_GROUP_ADDRESS) == -1);
     }
 
-    SECTION("addrCount() of BCU2 reads the count byte only")
+    SECTION("tableLength() of BCU2 reads the count byte only")
     {
-        REQUIRE(tables->addrCount() == 3);
+        uint16_t length = 0;
+        REQUIRE(tables->tableLength(length));
+        REQUIRE(length == 3);
     }
 
     SECTION("firstObjectAddr() uses the association table")

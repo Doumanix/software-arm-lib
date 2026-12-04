@@ -199,7 +199,9 @@ TEST_CASE("SYSTEMB first group address of a com object", "[com_objects_systemb]"
         f.putAssoc(2, 3, 6);
         f.putAssoc(3, 4, 7); // association behind the address table
 
-        CHECK(f.bcu.addrTables->addrCount() == 3);
+        uint16_t length = 0;
+        REQUIRE(f.bcu.addrTables->tableLength(length));
+        CHECK(length == 3);
         CHECK(f.firstObjectAddr(4) == 0x0802);
         CHECK(f.firstObjectAddr(5) == 0x0803);
         CHECK(f.firstObjectAddr(6) == 0);
@@ -221,7 +223,9 @@ TEST_CASE("SYSTEMB first group address of a com object", "[com_objects_systemb]"
         f.putAssoc(2, n, 9);
         f.putAssoc(3, n + 1, 10); // association behind the address table
 
-        CHECK(f.bcu.addrTables->addrCount() == n);
+        uint16_t length = 0;
+        REQUIRE(f.bcu.addrTables->tableLength(length));
+        CHECK(length == n);
         CHECK(f.firstObjectAddr(1) == 0x2001);
         CHECK(f.firstObjectAddr(0x0102) == 0x2000 + 257);
         CHECK(f.firstObjectAddr(8) == 0x2000 + n);
