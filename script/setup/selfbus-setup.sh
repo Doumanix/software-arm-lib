@@ -1888,7 +1888,12 @@ step_5() {
     fi
     pins="$(lib_dir)/script/tool-pins.txt"
     if [[ ! -f $pins ]]; then
-        if [[ $SB_DRY_RUN == 1 ]]; then
+        if [[ $SB_DRY_RUN == 1 && ${SB_OPT[ide]} == mcuxpresso ]]; then
+            say "plan: MCUXpresso IDE: file name, size and SHA-256 come from script/tool-pins.txt of the library," \
+                "which is cloned in step 3 (not yet); then wait for the download in downloads/, check it, install it" \
+                "with sudo after a question and import the projects into workspace/mcuxpresso-ws/"
+            return
+        elif [[ $SB_DRY_RUN == 1 ]]; then
             say "plan: set up ${SB_OPT[ide]} as pinned in script/tool-pins.txt of the library"
             return
         fi
@@ -2799,6 +2804,20 @@ step_7() {
     fi
 }
 
+# Step 5 done in an earlier run: names the MCUXpresso IDE that run set up (folder, version), or that it is gone
+say_ide_of_earlier_run() {
+    local dir=${SB_STATE_VALUES[tool.mcuxpresso]:-}
+    if [[ ${SB_OPT[ide]:-} != mcuxpresso || -z $dir ]]; then
+        return
+    fi
+    if [[ -x $dir/ide/mcuxpressoide ]]; then
+        say "MCUXpresso IDE ${dir##*/mcuxpressoide-} in $dir (installed ${SB_STATE_VALUES[mcuxpresso.installed]:-?})," \
+            "workspace $SB_ROOT/workspace/mcuxpresso-ws"
+    else
+        warn "the MCUXpresso IDE of the earlier run is gone ($dir/ide/mcuxpressoide); --restart sets it up again"
+    fi
+}
+
 # Ctrl+C (INT) or kill (TERM): notes the step in setup.log and ends with 128 + signal number; the next start continues
 # at the first open step as after any other stop
 on_signal() {
@@ -2843,6 +2862,9 @@ main() {
         SB_STEP=$step
         if step_done "$step"; then
             say "done in an earlier run"
+            if [[ $step == 5 ]]; then
+                say_ide_of_earlier_run
+            fi
             # The probe check after a finished setup: only (h)
             if [[ $step == 7 && $SB_PROBE_CHECK == 1 && $SB_DRY_RUN == 0 ]] &&
                ! check_probe "${SB_STATE_VALUES[tool.openocd]:-}" "$(lib_dir)"; then

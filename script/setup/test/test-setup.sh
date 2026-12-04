@@ -568,6 +568,18 @@ else
     fail "rc $RC"
 fi
 
+# In an empty folder the library with the pins is not cloned yet: the plan says where file, size and SHA-256 come from
+start "mcuxpresso dry run in an empty folder names the pins"
+run --dry-run --ide mcuxpresso
+if [[ $RC == 0 && "$(files_in_dir)" == "setup.log " ]] &&
+   grep -qF "[5] plan: MCUXpresso IDE: file name, size and SHA-256 come from script/tool-pins.txt of the library," \
+       "$OUT" &&
+   grep -qF "which is cloned in step 3 (not yet); then wait for the download in downloads/" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
 start "mcuxpresso on ubuntu without the nxp warning"
 run --stop-after 0 --ide mcuxpresso
 if [[ $RC == 0 ]] && grep -qF "[0] free space: 50 GB, 6 GB needed with MCUXpresso" "$OUT" &&
@@ -2274,6 +2286,24 @@ if [[ $RC2 == 0 ]] &&
     pass
 else
     fail "starter $RC2"
+fi
+
+# A run after a finished step 5 names the IDE of the earlier run, or that it is gone
+start "mcuxpresso again names the ide of the earlier run"
+DIR="$MCUX_DONE"
+OUT="$DIR.named.out"
+mcuxpresso_run '' --stop-after 5
+rc_named=$RC
+named=$(grep -cF "[5] MCUXpresso IDE 25.6.136 in $MCUX_DIR (installed by this setup), workspace" "$OUT") || true
+mv -- "$MCUX_DIR" "$MCUX_DIR.away"
+OUT="$DIR.gone.out"
+mcuxpresso_run '' --stop-after 5
+mv -- "$MCUX_DIR.away" "$MCUX_DIR"
+if [[ $rc_named == 0 && $named == 1 && $RC == 0 ]] && grep -qF "[5] done in an earlier run" "$OUT" &&
+   grep -qF "[5] WARNING: the MCUXpresso IDE of the earlier run is gone ($MCUX_DIR/ide/mcuxpressoide)" "$OUT"; then
+    pass
+else
+    fail "rc $rc_named and $RC, named $named times"
 fi
 
 # Changes of the developer stay: sblib/.cproject had one before the import, so it is not reset; the other files too
