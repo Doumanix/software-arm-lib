@@ -88,11 +88,13 @@ Timer timer32_1(TIMER32_1);
 namespace timer_emulation
 {
     TimerState timers[TimerCount];
-    int8_t timerOfAlarm[NUM_GENERIC_TIMERS * NUM_ALARMS] = {-1, -1, -1, -1, -1, -1, -1, -1};
 }
 
 namespace
 {
+    // Timer of each hardware alarm (index: alarm number), -1 if none
+    int8_t timerOfAlarm[NUM_GENERIC_TIMERS * NUM_ALARMS] = {-1, -1, -1, -1, -1, -1, -1, -1};
+
     // Hardware alarms by register (TIMER0): no SDK functions in flash and no spin lock in the interrupt path
 
     // Program an alarm to targetUs. A time already reached raises its interrupt at once.
