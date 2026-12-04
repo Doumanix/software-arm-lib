@@ -197,3 +197,62 @@ TEST_CASE("An object without Read Enable does not answer an A_GroupValue_Read", 
         executeTest(BCU_2, &readWithoutResponseCase);
     }
 }
+
+namespace
+{
+    struct TableFixture
+    {
+        BCU1 bcu;
+
+        TableFixture()
+        {
+            // Padding exposes logical EEPROM overreads without crossing the host allocation.
+            delete[] bcu.userEeprom->userEepromData;
+            bcu.userEeprom->userEepromData = new uint8_t[1024]();
+            uint8_t* eeprom = bcu.userEeprom->userEepromData;
+            eeprom[0x16] = 2;
+            eeprom[0x19] = 0;
+            eeprom[0x1a] = 100;
+            static_cast<UserEepromBCU1*>(bcu.userEeprom)->setCommsTabPtr(0x20);
+            eeprom[0x20] = 1;
+            eeprom[0x21] = 0xc0;
+            eeprom[0x22] = 0xd0;
+            eeprom[0x23] = COMCONF_COMM | COMCONF_WRITE;
+            eeprom[0x24] = BIT_1;
+        }
+    };
+} // namespace
+
+TEST_CASE("BCU1 valid object table entries remain accessible", "[com_objects_bcu1]")
+{
+    IAP_Init_Flash(0xff);
+    TableFixture f;
+    auto* objects = static_cast<ComObjectsBCU1*>(f.bcu.comObjects);
+    REQUIRE(objects->objectConfigBCU1(0) != nullptr);
+    CHECK(objects->objectConfig(0).config == (COMCONF_COMM | COMCONF_WRITE));
+    CHECK(objects->objectValuePtr(0) != nullptr);
+}
+
+TEST_CASE("BCU1 object indices stay within count and EEPROM", "[com_objects_bcu1]")
+{
+    IAP_Init_Flash(0xff);
+    TableFixture f;
+    auto* objects = static_cast<ComObjectsBCU1*>(f.bcu.comObjects);
+    CHECK(objects->objectConfigBCU1(-1) == nullptr);
+    CHECK(objects->objectConfigBCU1(1) == nullptr);
+    CHECK(objects->objectConfigBCU1(255) == nullptr);
+    static_cast<UserEepromBCU1*>(f.bcu.userEeprom)->setCommsTabPtr(0xfe);
+    f.bcu.userEeprom->userEepromData[0xfe] = 1;
+    CHECK(objects->objectConfigBCU1(0) == nullptr);
+}
+
+TEST_CASE("BCU1 absent object table returns disabled configuration", "[com_objects_bcu1]")
+{
+    IAP_Init_Flash(0xff);
+    TableFixture f;
+    static_cast<UserEepromBCU1*>(f.bcu.userEeprom)->setCommsTabPtr(0);
+    auto* objects = static_cast<ComObjectsBCU1*>(f.bcu.comObjects);
+    CHECK(objects->objectConfigBCU1(0) == nullptr);
+    CHECK(objects->objectValuePtr(0) == nullptr);
+    CHECK(objects->objectConfig(0).config == 0);
+}

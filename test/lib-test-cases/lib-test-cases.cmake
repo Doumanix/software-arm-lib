@@ -11,7 +11,6 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/prot_parameter.cpp
         src/prot_physical_address.cpp
         src/test_addr_tables_bcu1.cpp
-        src/test_bcu1_table_bounds.cpp
         src/test_addr_tables_bcu2.cpp
         src/test_addr_tables_mask07xx.cpp
         src/test_ccs811.cpp
