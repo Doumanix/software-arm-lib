@@ -1084,13 +1084,24 @@ TEST_CASE("RP2350 timer: captureMode() with an edge only for FALLING_EDGE on CAP
 
 TEST_CASE("RP2350 timer: begin() claims one alarm per timer, end() releases it", "[rp2350][timer]")
 {
+    // The alarms come from the four of TIMER0 (hardware_alarm_claim_unused(), hardware_timer/timer.c); the default
+    // alarm pool of pico_time holds one of them (pico_time/time.c, runtime_init_default_alarm_pool()), so three
+    // timers run at the same time. The fourth begin() finds no alarm: hardware_alarm_claim_unused(true) panics.
     fresh();
     timer16_0.begin();
     timer16_1.begin();
     timer32_0.begin();
-    timer32_1.begin();
-    CHECK(timer_emulation::timers[TIMER16_0].alarmNum != timer_emulation::timers[TIMER16_1].alarmNum);
-    CHECK(timer_emulation::timers[TIMER32_0].alarmNum != timer_emulation::timers[TIMER32_1].alarmNum);
+    const int alarm16_0 = timer_emulation::timers[TIMER16_0].alarmNum;
+    const int alarm16_1 = timer_emulation::timers[TIMER16_1].alarmNum;
+    const int alarm32_0 = timer_emulation::timers[TIMER32_0].alarmNum;
+    CHECK(alarm16_0 >= 0);
+    CHECK(alarm16_1 >= 0);
+    CHECK(alarm32_0 >= 0);
+    CHECK(alarm16_0 != alarm16_1);
+    CHECK(alarm16_0 != alarm32_0);
+    CHECK(alarm16_1 != alarm32_0);
+    CHECK_THROWS_WITH(timer32_1.begin(), "pico_sim: No alarms available");
+    CHECK(timer_emulation::timers[TIMER32_1].alarmNum == -1);
 
     timer16_1.begin(); // second begin() is a no-op
     timer16_1.end();

@@ -24,7 +24,8 @@ sim_pio_hw_t sim_pio0_hw = {};
 namespace
 {
 
-    constexpr uint32_t AlarmCount = NUM_GENERIC_TIMERS * NUM_ALARMS;
+    constexpr uint32_t AlarmCount = NUM_ALARMS; // the alarms of TIMER0
+    constexpr uint32_t DefaultPoolAlarm = 3;    // PICO_TIME_DEFAULT_ALARM_POOL_HARDWARE_ALARM_NUM (pico/time.h)
     constexpr uint32_t GpioCount = NUM_BANK0_GPIOS;
     constexpr uint32_t MaxStepsWithoutTime = 100000; // more = interrupt storm
     constexpr uint32_t BusyWaitReads = 16;           // time reads without progress until +1 us
@@ -864,7 +865,7 @@ int hardware_alarm_claim_unused(const bool required)
     }
     if (required)
     {
-        throw std::runtime_error("pico_sim: no free hardware alarm");
+        throw std::runtime_error("pico_sim: No alarms available"); // panic of the SDK
     }
     return -1;
 }
@@ -1592,6 +1593,7 @@ namespace sim
     {
         s = State{};
         s.nowUs = startUs;
+        s.alarms[DefaultPoolAlarm].claimed = true; // runtime_init_default_alarm_pool() before main()
         for (auto& prio: s.irqPrio)
         {
             prio = 0x80; // PICO_DEFAULT_IRQ_PRIORITY

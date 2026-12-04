@@ -152,8 +152,10 @@ struct sim_timerawl_t
  * Alarm registers of TIMER0 (RP2350 datasheet, TIMER): writing ALARMx arms the alarm, it fires when
  * TIMERAWL reaches the value (a value already passed fires only after the 32 bit wrap), sets INTR and
  * disarms; ARMED reads the armed alarms, writing 1 disarms; INTR is cleared by writing 1; the alarm
- * interrupt is (INTR & INTE) | INTF. The simulation has NUM_GENERIC_TIMERS * NUM_ALARMS alarms in this
- * one block (the RP2350 has 4 per timer; timer.cpp claims its alarms from TIMER0).
+ * interrupt is (INTR & INTE) | INTF. The simulation has the NUM_ALARMS alarms of TIMER0, the timer
+ * hardware_alarm_claim_unused() takes them from (PICO_DEFAULT_TIMER 0). As on a build with pico_time, the
+ * default alarm pool holds alarm 3 (PICO_TIME_DEFAULT_ALARM_POOL_HARDWARE_ALARM_NUM) from reset on, so three
+ * alarms are free.
  */
 struct sim_timer_reg_t
 {
@@ -176,10 +178,8 @@ struct sim_timer_reg_t
 struct sim_timer_hw_t
 {
     sim_timerawl_t timerawl;
-    sim_timer_reg_t alarm[NUM_GENERIC_TIMERS * NUM_ALARMS] = {{sim_timer_reg_t::Alarm, 0}, {sim_timer_reg_t::Alarm, 1},
-                                                              {sim_timer_reg_t::Alarm, 2}, {sim_timer_reg_t::Alarm, 3},
-                                                              {sim_timer_reg_t::Alarm, 4}, {sim_timer_reg_t::Alarm, 5},
-                                                              {sim_timer_reg_t::Alarm, 6}, {sim_timer_reg_t::Alarm, 7}};
+    sim_timer_reg_t alarm[NUM_ALARMS] = {{sim_timer_reg_t::Alarm, 0}, {sim_timer_reg_t::Alarm, 1},
+                                         {sim_timer_reg_t::Alarm, 2}, {sim_timer_reg_t::Alarm, 3}};
     sim_timer_reg_t armed = {sim_timer_reg_t::Armed, 0};
     sim_timer_reg_t intr = {sim_timer_reg_t::Intr, 0};
     sim_timer_reg_t inte = {sim_timer_reg_t::Inte, 0};
@@ -359,7 +359,8 @@ namespace sim
         bool level;
     };
 
-    // Reset the simulation: time = startUs, no alarms claimed, all GPIOs LOW, no handlers.
+    // Reset the simulation: time = startUs, only the alarm of the default alarm pool claimed, all GPIOs LOW, no
+    // handlers.
     void reset(uint64_t startUs = 1000000);
     uint64_t now();
     // Run the simulated time forward by us microseconds, executing due interrupts.
