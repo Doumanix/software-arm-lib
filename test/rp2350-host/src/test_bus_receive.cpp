@@ -397,7 +397,7 @@ TEST_CASE("bus acknowledge: with the transport layer off every frame is taken, o
             Consumer consumer;
             peer.send(sim::now() + 1000, c.frame);
             runMain(consumer, 60000);
-            CHECK(consumer.received.size() == (c.taken ? 1u : 0u));
+            CHECK(consumer.received.size() == static_cast<size_t>(c.taken));
             REQUIRE(peer.sent.size() == 1);
             CHECK((peer.acknowledgeOf(peer.sent[0]) != nullptr) == c.acknowledged);
         }
@@ -433,7 +433,7 @@ TEST_CASE("bus acknowledge: an address table of length 0 accepts all group addre
             REQUIRE(peer.sent.size() == 2);
             CHECK((peer.acknowledgeOf(peer.sent[0]) != nullptr) == c.taken);
             CHECK((peer.acknowledgeOf(peer.sent[1]) != nullptr) == (c.length != 1));
-            CHECK(consumer.received.size() == (c.taken ? 1u : 0u) + (c.length != 1 ? 1u : 0u));
+            CHECK(consumer.received.size() == static_cast<size_t>(c.taken) + static_cast<size_t>(c.length != 1));
         }
     }
 }
