@@ -101,8 +101,11 @@ SB_MCUXPRESSO_IMPORT_REWRITES=(vendor/CMSIS_CORE_LPC11xx/.cproject sblib/.cproje
 # Time limits of a headless run of the IDE in seconds: the import, and one build in step 7j
 SB_MCUXPRESSO_IMPORT_TIMEOUT=900
 SB_MCUXPRESSO_BUILD_TIMEOUT=3600
-# Builds of step 7j, <project>/<configuration> of -cleanBuild: sblib first, out8-bcu1 links its libsblib.a
-SB_MCUXPRESSO_BUILDS=("sblib/Release" "out8-bcu1/Release o8 4t")
+# Builds of step 7j, <project>/<configuration> of -cleanBuild, one headless run each in this order. -cleanBuild does
+# not build the referenced projects: "Release o8 4t" of out8-bcu1 links -lCMSIS_CORE_LPC11xx -lsblib from
+# ${workspace_loc:/CMSIS_CORE_LPC11xx/Release} and ${workspace_loc:/sblib/Release} (its .cproject), so these two come
+# first; it needs no logger. One run per build names the build that fails.
+SB_MCUXPRESSO_BUILDS=("CMSIS_CORE_LPC11xx/Release" "sblib/Release" "out8-bcu1/Release o8 4t")
 SB_SUPPORTED_DISTROS=("ubuntu 24.04" "ubuntu 26.04" "debian 12")
 SB_PACKAGES=(git curl ca-certificates xz-utils unzip tar coreutils)
 # Without these picotool is built without USB
@@ -1580,6 +1583,15 @@ eclipse_project_name() {
     done < "$1/.project"
 }
 
+# How a headless run with the exit code <status> ended; timeout ends with 124 when the time limit of <seconds> is hit
+headless_end() {
+    if (($1 == 124)); then
+        printf 'hit the time limit of %s s\n' "$2"
+    else
+        printf 'ended with the exit code %s\n' "$1"
+    fi
+}
+
 # Runs the IDE headless with the workspace: mcuxpresso_headless <seconds> <argument> ...; the command line program
 # ide/mcuxpressoidec if there is one, otherwise ide/mcuxpressoide
 mcuxpresso_headless() {
@@ -1643,7 +1655,7 @@ write_mcuxpresso_workspace() {
         fi
     done
     if ((status != 0)); then
-        die 2 "the import into $ws failed with $status (124: time limit), see setup.log"
+        die 2 "the import into $ws $(headless_end "$status" "$SB_MCUXPRESSO_IMPORT_TIMEOUT"), see setup.log"
     fi
 }
 
@@ -2301,7 +2313,8 @@ check_mcuxpresso_build() {
         mapfile -t results < <(tail -n +"$((start + 1))" -- "$SB_LOG" |
                                    grep -oE 'Build Finished\. [0-9]* errors|Build Failed' || true)
         if ((status != 0 || ${#results[@]} == 0)); then
-            say "(j) FAIL: $build ended with $status (124: time limit) and ${#results[@]} build results, see setup.log"
+            say "(j) FAIL: $build $(headless_end "$status" "$SB_MCUXPRESSO_BUILD_TIMEOUT"), ${#results[@]} build" \
+                "results, see setup.log"
             failed=1
         fi
         for result in "${results[@]}"; do

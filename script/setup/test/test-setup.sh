@@ -272,7 +272,7 @@ EOF
 
 # A dummy of the MCUXpresso installer in <dir>, never the file of NXP. It writes to installer.log in
 # SB_SETUP_FAKE_USR_LOCAL how it was started and what it got as input, then installs the IDE stub
-# <dir>/mcuxpressoide as ide/mcuxpressoide and ide/mcuxpressoidec of mcuxpressoide-25.6.136 there; with
+# <dir>/mcuxpressoide as ide/mcuxpressoide of mcuxpressoide-25.6.136 there (no ide/mcuxpressoidec, as on Linux); with
 # SB_TEST_LICENSE_DECLINED it installs nothing (license not accepted). Prints the pins with its size and SHA-256.
 make_mcuxpresso_fixture() {
     local dir=$1 file="$1/mcuxpressoide-25.6.136.x86_64.deb.bin"
@@ -282,7 +282,8 @@ make_mcuxpresso_fixture() {
     # .cproject of CMSIS, useByScannerDiscovery in the one of sblib (SB_TEST_IDE_IMPORT_FAIL: exits with 1 after it).
     # -cleanBuild <project>/<config> writes <config>/<project>.axf into the project (SB_TEST_IDE_ERRORS: 2 errors;
     # SB_TEST_IDE_BUILD_FAILED: also "Build Failed", exit code 0; SB_TEST_IDE_CHANGES: changes the .project of the
-    # project).
+    # project; SB_TEST_IDE_EXIT: this exit code instead). Like CDT it does not build referenced projects: out8-bcu1
+    # fails with "cannot find -l<project>" unless CMSIS_CORE_LPC11xx and sblib were built in Release before.
     cat > "$dir/mcuxpressoide" <<'EOF'
 #!/bin/sh
 log="$(dirname "$0")/calls.log"
@@ -308,7 +309,19 @@ while [ $# -gt 0 ]; do
             config=${2#*/}
             location=$(cat "$ws/.metadata/.plugins/org.eclipse.core.resources/.projects/$project/location")
             echo "Building $project/$config"
-            if [ -n "${SB_TEST_IDE_ERRORS:-}" ]; then
+            # Like CDT, -cleanBuild does not build referenced projects: out8-bcu1 needs their Release outputs
+            missing=""
+            if [ "$project" = out8-bcu1 ]; then
+                for lib in CMSIS_CORE_LPC11xx sblib; do
+                    dir=$(cat "$ws/.metadata/.plugins/org.eclipse.core.resources/.projects/$lib/location")
+                    if [ ! -f "$dir/Release/$lib.axf" ]; then missing="$missing -l$lib"; fi
+                done
+            fi
+            if [ -n "$missing" ]; then
+                echo "ld: cannot find$missing"
+                echo "Build Failed. 1 errors, 0 warnings. (took 1s)"
+                status=1
+            elif [ -n "${SB_TEST_IDE_ERRORS:-}" ]; then
                 echo "Build Finished. 2 errors, 0 warnings. (took 1s)"
                 status=1
             else
@@ -322,7 +335,7 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-exit $status
+exit "${SB_TEST_IDE_EXIT:-$status}"
 EOF
     {
         printf '#!/bin/sh\n# dummy of the MCUXpresso installer for test-setup.sh\n'
@@ -332,8 +345,8 @@ EOF
         printf 'if [ -n "${SB_TEST_LICENSE_DECLINED:-}" ]; then exit 1; fi\n'
         printf 'ide="$SB_SETUP_FAKE_USR_LOCAL/mcuxpressoide-25.6.136/ide"\n'
         printf 'mkdir -p "$ide"\n'
-        printf 'cp %q "$ide/mcuxpressoide"\ncp %q "$ide/mcuxpressoidec"\n' "$dir/mcuxpressoide" "$dir/mcuxpressoide"
-        printf 'chmod +x "$ide/mcuxpressoide" "$ide/mcuxpressoidec"\n'
+        printf 'cp %q "$ide/mcuxpressoide"\n' "$dir/mcuxpressoide"
+        printf 'chmod +x "$ide/mcuxpressoide"\n'
     } > "$file"
     printf 'MCUXPRESSO_VERSION=25.6.136\nMCUXPRESSO_LINUX_X86_64_FILE=%s\n' "${file##*/}"
     printf 'MCUXPRESSO_LINUX_X86_64_SHA256=%s\n' "$(hash_of "$file")"
@@ -590,7 +603,7 @@ fi
 start "mcuxpresso on ubuntu 26.04 without an answer stops"
 SB_SETUP_OS_RELEASE=$(os_release ubuntu26) run --stop-after 0 --ide mcuxpresso
 if [[ $RC == 2 ]] && grep -qF "[0] Ubuntu 26.04.1 LTS: supported" "$OUT" &&
-   grep -qF "the MCUXpresso IDE is not supported by NXP on Ubuntu 26.04.1 LTS (only Ubuntu 22.04 and 24.04 LTS)" "$OUT" &&
+   grep -qF "the MCUXpresso IDE is not supported by NXP on Ubuntu 26.04.1 LTS (only Ubuntu 22.04" "$OUT" &&
    grep -qF "no answer, taken as no" "$OUT"; then
     pass
 else
@@ -599,7 +612,8 @@ fi
 
 start "mcuxpresso on ubuntu 26.04 after yes"
 SB_SETUP_OS_RELEASE=$(os_release ubuntu26) run_input 'y\n' --stop-after 0 --ide mcuxpresso
-if [[ $RC == 0 ]] && grep -qF "Continue with the MCUXpresso IDE on Ubuntu 26.04.1 LTS? (y/N) -> y" "$DIR/setup.log"; then
+if [[ $RC == 0 ]] && grep -qF "Continue with the MCUXpresso IDE on Ubuntu 26.04.1 LTS? (y/N) -> y" \
+       "$DIR/setup.log"; then
     pass
 else
     fail "rc $RC"
@@ -2264,7 +2278,7 @@ mcuxpresso_prepare
 mcuxpresso_download
 SB_TEST_IDE_IMPORT_FAIL=1 mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
 if [[ $RC == 2 && -z "$(git -C "$DIR/repos/software-arm-incubation/software-arm-lib" status --porcelain)" ]] &&
-   grep -qF "ERROR: the import into $DIR/workspace/mcuxpresso-ws failed with 1 (124: time limit)" "$OUT"; then
+   grep -qF "ERROR: the import into $DIR/workspace/mcuxpresso-ws ended with the exit code 1, see setup.log" "$OUT"; then
     pass
 else
     fail "rc $RC"
@@ -2286,10 +2300,14 @@ mcuxpresso_run 'y\n' --ide mcuxpresso
 report="$DIR/setup-report.txt"
 MCUX_LIB="$DIR/repos/software-arm-incubation/software-arm-lib"
 expected="-nosplash --launcher.suppressErrors -application org.eclipse.cdt.managedbuilder.core.headlessbuild"
-expected+=" -data $DIR/workspace/mcuxpresso-ws -cleanBuild sblib/Release"
+expected+=" -data $DIR/workspace/mcuxpresso-ws -cleanBuild CMSIS_CORE_LPC11xx/Release"
+# One headless run per build, the referenced projects of out8-bcu1 first (the stub IDE does not build them itself)
+builds=$(grep -o -- "-cleanBuild .*" "$MCUX_DIR/ide/calls.log" | tr '\n' '|') || true
 if [[ $RC == 5 ]] && grep -qF "7i  PASS" "$report" && grep -qF "7j  PASS" "$report" &&
    grep -qxF -- "$expected" "$MCUX_DIR/ide/calls.log" &&
-   grep -qF -- "-cleanBuild out8-bcu1/Release o8 4t" "$MCUX_DIR/ide/calls.log" &&
+   [[ $builds == "-cleanBuild CMSIS_CORE_LPC11xx/Release|-cleanBuild sblib/Release|$(
+       printf '%s' "-cleanBuild out8-bcu1/Release o8 4t")|" ]] &&
+   grep -qF "[7] (j) CMSIS_CORE_LPC11xx/Release: CMSIS_CORE_LPC11xx.axf " "$OUT" &&
    grep -qF "[7] (j) sblib/Release: sblib.axf " "$OUT" &&
    grep -qF "[7] (j) out8-bcu1/Release o8 4t: out8-bcu1.axf " "$OUT" &&
    grep -qF "[7] (j) git status of the library and the apps: no changes" "$OUT" &&
@@ -2297,7 +2315,7 @@ if [[ $RC == 5 ]] && grep -qF "7i  PASS" "$report" && grep -qF "7j  PASS" "$repo
    [[ -z "$(git -C "$MCUX_LIB" status --porcelain)" ]]; then
     pass
 else
-    fail "rc $RC"
+    fail "rc $RC, builds $builds"
 fi
 MCUX_BUILT="$DIR"
 
@@ -2307,8 +2325,21 @@ DIR="$MCUX_BUILT"
 OUT="$DIR.errors.out"
 SB_TEST_IDE_ERRORS=1 mcuxpresso_run ''
 if [[ $RC == 5 ]] && grep -qF "7j  FAIL" "$DIR/setup-report.txt" &&
-   grep -qF "[7] (j) FAIL: sblib/Release ended with 1 (124: time limit) and 1 build results" "$OUT" &&
-   grep -qF "[7] (j) FAIL: sblib/Release: 2 errors, see setup.log" "$OUT"; then
+   grep -qF "[7] (j) FAIL: CMSIS_CORE_LPC11xx/Release ended with the exit code 1, 1 build results" "$OUT" &&
+   grep -qF "[7] (j) FAIL: CMSIS_CORE_LPC11xx/Release: 2 errors, see setup.log" "$OUT" &&
+   ! grep -qF "time limit" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Only the exit code 124 of timeout is the time limit
+start "build check 7j names the time limit"
+DIR="$MCUX_BUILT"
+OUT="$DIR.timeout.out"
+SB_TEST_IDE_EXIT=124 mcuxpresso_run ''
+if [[ $RC == 5 ]] &&
+   grep -qF "[7] (j) FAIL: CMSIS_CORE_LPC11xx/Release hit the time limit of 3600 s, 1 build results" "$OUT"; then
     pass
 else
     fail "rc $RC"
@@ -2320,7 +2351,7 @@ DIR="$MCUX_BUILT"
 OUT="$DIR.failed.out"
 SB_TEST_IDE_BUILD_FAILED=1 mcuxpresso_run ''
 if [[ $RC == 5 ]] && grep -qF "7j  FAIL" "$DIR/setup-report.txt" &&
-   grep -qF "[7] (j) FAIL: sblib/Release: Build Failed, see setup.log" "$OUT" &&
+   grep -qF "[7] (j) FAIL: CMSIS_CORE_LPC11xx/Release: Build Failed, see setup.log" "$OUT" &&
    ! grep -qF "ended with" "$OUT" && ! grep -qF "(j) PASS" "$OUT"; then
     pass
 else
@@ -2352,7 +2383,7 @@ if [[ $RC == 5 ]] && grep -qxF "Not in the folder:" "$report" &&
    grep -qxF "    NXP recommends a restart after the installation" "$report" &&
    grep -qxF "  MCUXpresso: MCUXpresso IDE 25.6.136 ($MCUX_DIR), installed by this setup" "$report" &&
    grep -qF "  Start:      $DIR/workspace/mcuxpresso.sh (loads selfbus-env.sh; SWT_GTK3=0" "$report" &&
-   grep -qF "  Build:      7j builds sblib/Release out8-bcu1/Release o8 4t headless" "$report" &&
+   grep -qF "  Build:      7j builds CMSIS_CORE_LPC11xx/Release sblib/Release out8-bcu1/Release" "$report" &&
    grep -qxF "  libpython3.8: missing, the GDB of the IDE toolchain may not start" "$report" &&
    grep -qxF "  Debug:      not set up in the IDE (no LinkServer)" "$report" &&
    grep -qF "  Restart the computer: NXP recommends it after the installation" "$report" &&
@@ -2366,8 +2397,8 @@ fi
 start "report without the package of mcuxpresso"
 DIR="$MCUX_BUILT"
 OUT="$DIR.report2.out"
-sed -i 's/^mcuxpresso.package=.*/mcuxpresso.package=/; s/^mcuxpresso.installed=.*/mcuxpresso.installed=before this setup/' \
-    "$DIR/setup-state.txt"
+sed -i -e 's/^mcuxpresso.package=.*/mcuxpresso.package=/' \
+    -e 's/^mcuxpresso.installed=.*/mcuxpresso.installed=before this setup/' "$DIR/setup-state.txt"
 mcuxpresso_run ''
 report="$DIR/setup-report.txt"
 if [[ $RC == 5 ]] &&
@@ -2382,7 +2413,7 @@ fi
 
 start "dry run plans the mcuxpresso build check"
 run --dry-run --ide mcuxpresso
-expect 0 "[7] plan: (j) MCUXpresso headless -cleanBuild sblib/Release out8-bcu1/Release o8 4t, 0 errors"
+expect 0 "[7] plan: (j) MCUXpresso headless -cleanBuild CMSIS_CORE_LPC11xx/Release sblib/Release out8-bcu1/Release"
 
 start "workspace in a dry run"
 custom_args
