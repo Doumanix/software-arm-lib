@@ -103,7 +103,7 @@ namespace
         uint32_t wfiSpuriousReturns = 0;
         std::function<void(sim::InterruptBoundary)> interruptBoundaryHook;
         std::vector<uint> running; // IRQ numbers of the running handlers, innermost last
-        uint32_t alarmCallbacks = 0;
+        uint32_t alarmIrqs = 0;    // alarm interrupts run (TIMER0_IRQ_x)
         Alarm alarms[AlarmCount];
         bool irqEnabled[IRQ_COUNT] = {};
         bool nvicPending[IRQ_COUNT] = {}; // stays set when the source is cleared before the handler runs
@@ -245,7 +245,10 @@ namespace
             {
                 throw std::logic_error("pico_sim: interrupt without handler");
             }
-            ++s.alarmCallbacks;
+            if (num >= TIMER0_IRQ_0 && num < TIMER0_IRQ_0 + AlarmCount)
+            {
+                ++s.alarmIrqs; // not the DMA interrupt (capture of the bus timer)
+            }
             s.vector[num]();
         }
         s.running.pop_back();
@@ -1645,7 +1648,7 @@ namespace sim
 
     uint32_t alarmIrqCount()
     {
-        return s.alarmCallbacks;
+        return s.alarmIrqs;
     }
 
     bool alarmArmed(const uint alarm_num)

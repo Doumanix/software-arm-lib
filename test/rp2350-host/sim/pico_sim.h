@@ -375,7 +375,7 @@ namespace sim
     // Output level changes of a GPIO written with gpio_put()
     const std::vector<PinEvent>& pinLog(uint gpio);
     bool pinLevel(uint gpio);
-    // Number of alarm interrupt handler calls since reset()
+    // Number of alarm interrupt handler calls (TIMER0_IRQ_x) since reset(), without the DMA and GPIO interrupts
     uint32_t alarmIrqCount();
     // Alarm armed (ARMED)
     bool alarmArmed(uint alarm_num);
