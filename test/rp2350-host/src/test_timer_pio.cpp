@@ -715,3 +715,32 @@ TEST_CASE("RP2350 PIO RX program: one word per falling edge of the input pin", "
     CHECK(fallCycles.size() == 3);
     CHECK(pushes == 3);
 }
+
+TEST_CASE("pico_sim: PIO0 drives the TX pin only with the function PIO0 and the PIO output direction",
+          "[rp2350][timer][bus][pio][pico_sim]")
+{
+    // RP2350 datasheet, GPIO function select and PIO pin directions: the pad follows PIO0 only with FUNCSEL PIO0
+    // and the output enable of PIO0 (pindirs). The bus tests see TX pulses only through this pin.
+    fresh();
+    const auto t0 = startBusPulse(104);
+    const uint sm = static_cast<uint>(timer_emulation::pioTx.sm);
+    SECTION("function PIO0 and output direction (pioTxBegin()): the pulse is on the pin")
+    {
+        sim::advance(300);
+        CHECK(txEdges(true) == std::vector<uint64_t>{t0 + 104});
+    }
+    SECTION("PIO input direction: the pin is not driven")
+    {
+        pio_sm_set_consecutive_pindirs(pio0, sm, PIN_EIB_TX, 1, false);
+        sim::advance(300);
+        CHECK(sim::pinLog(PIN_EIB_TX).empty());
+    }
+    SECTION("function SIO: the pin follows gpio_put(), not PIO0")
+    {
+        gpio_set_function(PIN_EIB_TX, GPIO_FUNC_SIO);
+        sim::advance(300);
+        CHECK(sim::pinLog(PIN_EIB_TX).empty());
+        gpio_put(PIN_EIB_TX, true);
+        CHECK(txEdges(true) == std::vector<uint64_t>{sim::now()});
+    }
+}
