@@ -14,6 +14,7 @@
  *  published by the Free Software Foundation.
  */
 #include "bus_test_support.h"
+#include "timer_test_support.h"
 
 #include "sblib/eib/bus.h"
 #include "sblib/eib/bus_const.h"
@@ -398,7 +399,8 @@ TEST_CASE("bus load: GPIO interrupts of the application during a download distur
 TEST_CASE("bus pause: a telegram while paused is not taken nor acknowledged, its repetition after resume() is",
           "[rp2350][bus][pause]")
 {
-    // Bus::pause() in IDLE returns at once; paused, the capture has no interrupt.
+    // Bus::pause() in IDLE returns at once; paused, the bus timer raises no interrupt, also not for the edges of
+    // the telegram (the application may write the flash meanwhile).
     // Bus::resume() restarts in INIT (42 bit times silence, Bus::initState()).
     for (const uint64_t resumeAfterUs: {15000u, 6000u})
     {
@@ -413,9 +415,18 @@ TEST_CASE("bus pause: a telegram while paused is not taken nor acknowledged, its
             const uint64_t before = sim::now();
             bus->pause();
             CHECK(sim::now() - before <= 2);
+            uint32_t pausedInterrupts = 0;
+            const auto busInterrupt = timertest::handlerHook;
+            timertest::handlerHook = [&pausedInterrupts, busInterrupt](const uint8_t timerNum)
+            {
+                ++pausedInterrupts;
+                busInterrupt(timerNum);
+            };
             const uint64_t t0 = sim::now() + 1000;
             peer.startDownload(t0);
             runMain(consumer, t0 + resumeAfterUs - sim::now());
+            timertest::handlerHook = busInterrupt;
+            CHECK(pausedInterrupts == 0);
             CHECK(consumer.received.empty());
             CHECK(peer.ours.empty()); // nothing sent while paused
             bus->resume();
