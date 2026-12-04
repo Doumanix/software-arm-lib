@@ -103,7 +103,9 @@ foreach(module iap pin)
         SBLIB_BOARD_RP2350_PICO2_TESTBOARD)
     target_compile_options(rp2350_${module}_tests PRIVATE -Wall -Wextra -Wno-unused-parameter)
     if(module STREQUAL "iap")
-        target_sources(rp2350_${module}_tests PRIVATE sim/flash_sim.cpp ${SBLIB_PATH}/src/rp2350/iap.cpp)
+        # the flash simulation itself: src/test_flash_sim.cpp
+        target_sources(rp2350_${module}_tests PRIVATE src/test_flash_sim.cpp sim/flash_sim.cpp
+            ${SBLIB_PATH}/src/rp2350/iap.cpp)
         target_compile_definitions(rp2350_${module}_tests PRIVATE IAP_EMULATION)
     endif()
     add_test(NAME rp2350_${module}_tests COMMAND rp2350_${module}_tests)
