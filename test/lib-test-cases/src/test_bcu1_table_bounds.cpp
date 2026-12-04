@@ -43,17 +43,6 @@ TEST_CASE("BCU1 valid table entries remain accessible", "[table_bounds]")
     CHECK(objects->objectValuePtr(0) != nullptr);
 }
 
-TEST_CASE("BCU1 oversized address count cannot find bytes beyond EEPROM", "[table_bounds]")
-{
-    IAP_Init_Flash(0xff);
-    TableFixture f;
-    uint8_t* eeprom = f.bcu.userEeprom->userEepromData;
-    eeprom[0x16] = 0xff;
-    eeprom[0x17 + 2 * 200] = 0x55;
-    eeprom[0x18 + 2 * 200] = 0xaa;
-    CHECK(f.bcu.addrTables->indexOfAddr(0x55aa) == -1);
-}
-
 TEST_CASE("BCU1 object indices stay within count and EEPROM", "[table_bounds]")
 {
     IAP_Init_Flash(0xff);
@@ -97,32 +86,6 @@ namespace
         eeprom[AddrTableOffset + BeyondOffset] = 0x55;
         eeprom[AddrTableOffset + BeyondOffset + 1] = 0xaa;
     }
-}
-
-TEST_CASE("BCU1 address table reads stop in front of the checksum of the EEPROM", "[table_bounds]")
-{
-    IAP_Init_Flash(0xff);
-    TableFixture f;
-    uint8_t* eeprom = f.bcu.userEeprom->userEepromData;
-    eeprom[AddrTableOffset] = 0xff;
-    plantBeyond(eeprom);
-    eeprom[0xfe] = 0x42; // last byte in front of the checksum at 0xff (userEepromBCU1.h)
-
-    uint16_t length = 0;
-    REQUIRE(f.bcu.addrTables->tableLength(length));
-    CHECK(length == 0xff);
-
-    constexpr uint32_t LastOffset = 0xfe - AddrTableOffset;
-    uint8_t buffer[2] = {0x11, 0x22};
-    REQUIRE(f.bcu.addrTables->readAddrTable(LastOffset, buffer, 1));
-    CHECK(buffer[0] == 0x42);
-
-    buffer[0] = 0x11;
-    CHECK_FALSE(f.bcu.addrTables->readAddrTable(LastOffset, buffer, 2)); // the second byte is the checksum
-    CHECK_FALSE(f.bcu.addrTables->readAddrTable(LastOffset + 1, buffer, 1));
-    CHECK_FALSE(f.bcu.addrTables->readAddrTable(BeyondOffset, buffer, 2));
-    CHECK(buffer[0] == 0x11);
-    CHECK(buffer[1] == 0x22);
 }
 
 TEST_CASE("BCU1 group address of an object is not taken from behind the EEPROM", "[table_bounds]")

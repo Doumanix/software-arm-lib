@@ -121,3 +121,44 @@ TEST_CASE("BCU1 address table count includes the individual address", "[addr_tab
         CHECK(f.table.indexOfAddr(0xb66b) == -1);
     }
 }
+
+namespace
+{
+    constexpr uint32_t AddrTableOffset = 0x16; // the BCU1 address table starts with its size at 0x0116
+    constexpr int BeyondIndex = 200;           // entry 200 ends behind the 256 bytes of the BCU1 EEPROM
+    constexpr uint32_t BeyondOffset = 1 + 2 * BeyondIndex;
+}
+
+TEST_CASE("BCU1 oversized address count cannot find bytes beyond EEPROM", "[addr_tables_bcu1]")
+{
+    IAP_Init_Flash(0xff);
+    AddressFixture f;
+    f.eeprom.setAddrTabSize(0xff);
+    f.address(BeyondIndex, 0x55aa);
+    CHECK(f.table.indexOfAddr(0x55aa) == -1);
+}
+
+TEST_CASE("BCU1 address table reads stop in front of the checksum of the EEPROM", "[addr_tables_bcu1]")
+{
+    IAP_Init_Flash(0xff);
+    AddressFixture f;
+    f.eeprom.setAddrTabSize(0xff);
+    f.address(BeyondIndex, 0x55aa);
+    f.eeprom.userEepromData[0xfe] = 0x42; // last byte in front of the checksum at 0xff (userEepromBCU1.h)
+
+    uint16_t length = 0;
+    REQUIRE(f.table.tableLength(length));
+    CHECK(length == 0xff);
+
+    constexpr uint32_t LastOffset = 0xfe - AddrTableOffset;
+    uint8_t buffer[2] = {0x11, 0x22};
+    REQUIRE(f.table.readAddrTable(LastOffset, buffer, 1));
+    CHECK(buffer[0] == 0x42);
+
+    buffer[0] = 0x11;
+    CHECK_FALSE(f.table.readAddrTable(LastOffset, buffer, 2)); // the second byte is the checksum
+    CHECK_FALSE(f.table.readAddrTable(LastOffset + 1, buffer, 1));
+    CHECK_FALSE(f.table.readAddrTable(BeyondOffset, buffer, 2));
+    CHECK(buffer[0] == 0x11);
+    CHECK(buffer[1] == 0x22);
+}
