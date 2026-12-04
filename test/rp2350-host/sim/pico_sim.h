@@ -29,6 +29,20 @@
  *  sim::advance()/runUntil() and in busy waits (handlers take no time otherwise). An optional
  *  interrupt latency delays alarm interrupts; hardware events go on meanwhile.
  *
+ *  Limits of the model, so the tests show the behaviour against the model, not against the chip:
+ *  - The PIO programs are not executed: the simulation recognises them by their words and reproduces their
+ *    behaviour (the program words are checked cycle by cycle in test_timer_pio.cpp on pio_cycle_model.h).
+ *  - The TX model takes a pair of edge times always in the next microsecond. The program on the chip does not
+ *    check its TX FIFO in a microsecond with an edge, so an edge with the minimum lead has more reserve here.
+ *  - A lost synchronisation and a full TX FIFO only come from the fault injection (sim::pioSmHalt(),
+ *    sim::pioSmWrongConfirmation()); pio_sm_restart() only ends the halt.
+ *  - Interrupt latency only for the alarm interrupts, not for the DMA interrupt of the capture.
+ *  - Code takes no time; the phase between the code and the microsecond ticks is fixed.
+ *  - The time has whole microseconds: a reserve for a phase or delay within a microsecond, such as the last
+ *    microsecond of PioSyncLeadUs (timer_pio_tx.cpp), shows only on the chip.
+ *  - __wfi() without a wake interrupt throws after 10 ms.
+ *  The timing on the chip is shown by logic analyser measurements on the test board.
+ *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.
