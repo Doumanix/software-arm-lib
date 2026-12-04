@@ -25,6 +25,7 @@ add_executable(rp2350_host_tests
     src/main.cpp
     src/test_timer.cpp
     src/test_timer_pio.cpp
+    src/test_pico_sim.cpp
     src/timer_test_support.cpp
     sim/pico_sim.cpp
     ${SBLIB_PATH}/src/rp2350/timer.cpp

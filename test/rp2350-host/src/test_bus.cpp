@@ -444,40 +444,6 @@ TEST_CASE("bus pause: pause() rechecks its condition when WFI returns without an
     REQUIRE(sim::interruptsEnabled());
 }
 
-TEST_CASE("pico_sim: a masked WFI returns for an enabled pending interrupt and throws after 10 ms without one",
-          "[rp2350][bus][pause][pico_sim]")
-{
-    // Bus::pause() waits with waitForInterruptMasked() (PRIMASK set, WFI). The pause cases build on this model: an
-    // interrupt enabled in the NVIC and pending wakes the wait and runs after interrupts(); without one the
-    // simulation ends the wait with an exception after 10 ms, so a pause without wake source fails instead of hanging.
-    constexpr uint IrqWithoutLibraryHandler = TIMER1_IRQ_3; // the library takes its alarms from TIMER0
-    constexpr uint64_t WfiLimitUs = 10000;
-    static uint32_t handlerCalls;
-    handlerCalls = 0;
-    timertest::fresh();
-    irq_set_exclusive_handler(IrqWithoutLibraryHandler, [] { ++handlerCalls; });
-    noInterrupts();
-    const uint64_t startUs = sim::now();
-    SECTION("enabled and pending: the wait returns at once, the handler runs after interrupts()")
-    {
-        irq_set_enabled(IrqWithoutLibraryHandler, true);
-        irq_set_pending(IrqWithoutLibraryHandler);
-        waitForInterruptMasked();
-        CHECK(sim::now() == startUs);
-        CHECK(handlerCalls == 0);
-        interrupts();
-        CHECK(handlerCalls == 1);
-    }
-    SECTION("pending, but disabled in the NVIC: no wake, the exception after 10 ms")
-    {
-        irq_set_pending(IrqWithoutLibraryHandler);
-        CHECK_THROWS_WITH(waitForInterruptMasked(), "pico_sim: WFI without wake IRQ within 10000 us");
-        CHECK(sim::now() - startUs == WfiLimitUs);
-        interrupts();
-        CHECK(handlerCalls == 0);
-    }
-}
-
 namespace
 {
 
