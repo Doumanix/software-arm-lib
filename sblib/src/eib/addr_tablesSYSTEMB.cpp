@@ -39,12 +39,12 @@ uint16_t AddrTablesSYSTEMB::addrCount()
 
 bool AddrTablesSYSTEMB::readAssocTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
-    return readTable(tableAddress(bcu->userEeprom->assocTabAddr()), 4, offset, buffer, length);
+    return readTable(bcu->userEeprom->assocTabAddr(), 4, offset, buffer, length);
 }
 
 bool AddrTablesSYSTEMB::readAddrTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
-    return readTable(tableAddress(bcu->userEeprom->addrTabAddr()), 2, offset, buffer, length);
+    return readTable(bcu->userEeprom->addrTabAddr(), 2, offset, buffer, length);
 }
 
 bool AddrTablesSYSTEMB::readTable(const uint16_t tableStart, const uint32_t entrySize, const uint32_t offset,

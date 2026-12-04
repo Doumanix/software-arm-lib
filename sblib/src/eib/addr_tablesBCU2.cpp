@@ -66,20 +66,14 @@ int AddrTablesBCU2::indexOfAddr(const int addr)
     return -1;
 }
 
-uint16_t AddrTablesBCU2::tableAddress(const uint16_t& tablePointer)
-{
-    const uint8_t* addr = (const uint8_t*) &tablePointer;
-    return makeWord(*(addr + 1), *addr);
-}
-
 uint8_t* AddrTablesBCU2::addrTable()
 {
-    return bcu->userMemoryPtr(tableAddress(bcu->userEeprom->addrTabAddr()));
+    return bcu->userMemoryPtr(bcu->userEeprom->addrTabAddr());
 }
 
 uint8_t* AddrTablesBCU2::assocTable()
 {
-    return bcu->userMemoryPtr(tableAddress(bcu->userEeprom->assocTabAddr()));
+    return bcu->userMemoryPtr(bcu->userEeprom->assocTabAddr());
 }
 
 bool AddrTablesBCU2::readAddrTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
@@ -91,17 +85,17 @@ bool AddrTablesBCU2::readAddrTable(const uint32_t offset, uint8_t* buffer, const
         *buffer = lowByte(copiedLength);
         return (copiedLength >> 15) != 0;
     }
-    return bcu->readUserMemory(bcu->userEeprom->addrTabAddress() + offset, buffer, length);
+    return bcu->readUserMemory(bcu->userEeprom->addrTabAddr() + offset, buffer, length);
 }
 
 bool AddrTablesBCU2::writeAddrTable(const uint32_t offset, const uint8_t* buffer, const uint32_t length)
 {
-    return bcu->writeUserMemory(bcu->userEeprom->addrTabAddress() + offset, buffer, length);
+    return bcu->writeUserMemory(bcu->userEeprom->addrTabAddr() + offset, buffer, length);
 }
 
 bool AddrTablesBCU2::readAssocTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
-    return bcu->readUserMemory(bcu->userEeprom->assocTabAddress() + offset, buffer, length);
+    return bcu->readUserMemory(bcu->userEeprom->assocTabAddr() + offset, buffer, length);
 }
 
 void AddrTablesBCU2::enableGroupAddressCache()
@@ -119,7 +113,7 @@ void AddrTablesBCU2::refreshGroupAddresses()
 
     // Straight from the user memory, readAddrTable() reads the length from the copy
     uint8_t num = 0;
-    const bool lengthRead = bcu->readUserMemory(bcu->userEeprom->addrTabAddress(), &num, 1);
+    const bool lengthRead = bcu->readUserMemory(bcu->userEeprom->addrTabAddr(), &num, 1);
     if (!lengthRead)
     {
         num = 0;

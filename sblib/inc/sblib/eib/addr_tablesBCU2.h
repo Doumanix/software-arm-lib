@@ -91,10 +91,6 @@ public:
     /** Reads the group addresses into the RAM copy again, if it is enabled. Not in an interrupt. */
     void refreshGroupAddresses();
 
-protected:
-    /** @return The virtual address stored in a table pointer of the user EEPROM, low byte first. */
-    static uint16_t tableAddress(const uint16_t& tablePointer);
-
 private:
     BCU2* bcu;
     bool groupAddressCacheEnabled = false;
