@@ -760,8 +760,7 @@ TEST_CASE("RP2350 timer: capture latches the value; flag and handler only with I
     CHECK(calls[0].flags == Timer::flagMask(CAP0));
 }
 
-TEST_CASE("RP2350 timer: capture without FALLING_EDGE ignores edges, old edges are discarded",
-          "[rp2350][timer][capture]")
+TEST_CASE("RP2350 timer: capture without FALLING_EDGE ignores edges", "[rp2350][timer][capture]")
 {
     fresh();
     timer16_1.begin();
@@ -772,6 +771,30 @@ TEST_CASE("RP2350 timer: capture without FALLING_EDGE ignores edges, old edges a
     timer16_1.captureMode(CAP0, FALLING_EDGE | INTERRUPT);
     CHECK(calls.empty());
     CHECK(timer16_1.capture(CAP0) == 0);
+}
+
+TEST_CASE("RP2350 timer: an edge before captureMode() with FALLING_EDGE is discarded", "[rp2350][timer][capture]")
+{
+    // LPC11xx: the capture register loads only on an edge enabled in CCR (UM10398 Rev. 12.4, 18.7.8, table 289).
+    // An edge detected while the capture was off, with its interrupt still pending, is not captured when
+    // captureMode() enables the capture.
+    fresh();
+    timer16_1.begin();
+    timer16_1.interrupts();
+    timer16_1.start();
+    sim::advance(100);
+    noInterrupts();
+    sim::fallingEdge(PIN_EIB_RX); // capture off, the interrupt of the edge is pending
+    sim::advance(10);
+    timer16_1.captureMode(CAP0, FALLING_EDGE | INTERRUPT);
+    interrupts();
+    CHECK(calls.empty());
+    CHECK(timer16_1.capture(CAP0) == 0);
+
+    sim::advance(10);
+    sim::fallingEdge(PIN_EIB_RX); // the next edge is captured
+    CHECK(timer16_1.capture(CAP0) == 120);
+    CHECK(calls.size() == 1);
 }
 
 TEST_CASE("RP2350 timer: edges closer than 8 us are captured (no spike filter)", "[rp2350][timer][capture]")
