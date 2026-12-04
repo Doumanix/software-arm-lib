@@ -11,9 +11,11 @@
  *  our acknowledge is missing. All its actions are hardware events of the simulation, so it keeps
  *  working while the code under test busy waits (Bus::pause()).
  *
- *  Expectations cite the KNX specification as quoted in bus.cpp/bus_const.h, or bus.cpp itself
- *  (line numbers of sblib/src/eib/bus.cpp, inc/sblib/eib/bus_const.h at the time of writing).
- *  Observed deviations are tagged [!shouldfail] and described at the test case.
+ *  Expectations cite KNX 03_02_02 Communication Medium TP1 v01.03.03: bit decoding 1.2.2.8 (Figure 22),
+ *  character coding and decoding 2.3.1 (Figure 39, Figure 40), medium access and collision 2.3.1,
+ *  acknowledge and repetition 2.4.2, notes A.5 to A.8; and KNX 03_05_01 (retry counts 4.3.3, address table
+ *  4.16.3.3). Where the library sets a value of its own, the case says so. The code is named by function,
+ *  state and constant of sblib/src/eib/bus.cpp and sblib/inc/sblib/eib/bus_const.h.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
@@ -502,7 +504,7 @@ namespace
         const auto data = peer.dataFrames();
         REQUIRE(data.size() >= 2);
 
-        // 1st attempt: we stop sending at the collided bit (bus.cpp:1193-1199, KNX collision avoidance)
+        // 1st attempt: we stop sending at the collided bit (SEND_BITS_OF_BYTE, KNX 03_02_02 2.3.1)
         const TxFrame& lost = data[0];
         CHECK(lost.collided);
         const uint64_t point = collisionPointUs(expected, remote);
@@ -520,7 +522,7 @@ namespace
             }
         }
 
-        // We acknowledge the peer's frame 15 bit times after its end (bus.cpp:514-519)
+        // We acknowledge the peer's frame 15 bit times after its end (Bus::handleTelegram())
         const Peer::Frame remoteFrame{remoteStartUs, remote};
         const TxFrame* ack = peer.acknowledgeOf(remoteFrame);
         REQUIRE(ack != nullptr);
@@ -528,7 +530,7 @@ namespace
         CHECK(std::llabs(static_cast<int64_t>(ack->startUs()) -
                          static_cast<int64_t>(remoteFrame.endOfStopUs() + AckDelayUs)) <= 5);
 
-        // 2nd attempt: same frame, repeat flag unchanged (bus.cpp:1212-1223, KNX 3/2/2 2.3.1 and 2.4.1),
+        // 2nd attempt: same frame, repeat flag unchanged (SEND_BITS_OF_BYTE, KNX 3/2/2 2.3.1 and 2.4.1),
         // after at least 50 bit times line idle after our acknowledge
         const TxFrame& again = data[1];
         CHECK_FALSE(again.collided);
@@ -586,7 +588,7 @@ TEST_CASE("bus collision: the peer wins later in the frame (source address, last
 TEST_CASE("bus collision PIO: start bit synced to a foreign edge before ours ends 35 us after that edge",
           "[rp2350][bus][collision][pio]")
 {
-    // bus.cpp:1098-1103: a foreign edge up to STARTBIT_OFFSET_MIN before our start bit -> MAT0 now,
+    // SEND_START_BIT: a foreign edge up to STARTBIT_OFFSET_MIN before our start bit -> MAT0 now,
     // MAT2 = capture + 34. As on the LPC11xx (PWM output LOW with the reset by MR2) our pulse ends at
     // capture + 35, also if it is then shorter than 35 us (1, 5.5, 9.2 us).
     const auto remote = remoteConnect(0xB0);
@@ -618,7 +620,7 @@ TEST_CASE("bus collision PIO: start bit synced to a foreign edge before ours end
 TEST_CASE("bus collision: a peer that starts more than 30 us before us is no collision, we defer",
           "[rp2350][bus][collision]")
 {
-    // bus.cpp:1062-1088: start bit captured earlier than STARTBIT_OFFSET_MIN before ours -> receive
+    // SEND_START_BIT: start bit captured earlier than STARTBIT_OFFSET_MIN before ours -> receive
     Peer peer;
     const auto remote = remoteConnect(0xB0);
     runCollision(peer, remote, -40);
@@ -632,7 +634,7 @@ TEST_CASE("bus collision: a peer that starts more than 30 us before us is no col
 
 TEST_CASE("bus collision: after 4 lost arbitrations the telegram is given up", "[rp2350][bus][collision]")
 {
-    // bus.cpp:970-976 with COLLISION_RETRY_MAX = 3 (bus_const.h:94): collisions > 3 -> TX_RETRY_ERROR.
+    // WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE: collisions > COLLISION_RETRY_MAX -> TX_RETRY_ERROR.
     // The peer wins in byte 2.
     startBus();
     Peer peer;
@@ -662,7 +664,7 @@ TEST_CASE("bus collision: after 4 lost arbitrations the telegram is given up", "
 TEST_CASE("bus collision: an acknowledge collides with the NACK of another receiver", "[rp2350][bus][collision]")
 {
     // KNX: on the wire NACK (0x0C) wins over ACK (0xCC) at bit 6; ack_char is not repeated
-    // (bus.cpp:1064-1067, 1205-1209). Afterwards the bus must work normally.
+    // (Bus::encounteredCollision(), SEND_BITS_OF_BYTE). Afterwards the bus must work normally.
     startBus();
     Peer peer;
     peer.attach();
@@ -834,7 +836,7 @@ namespace
         uint16_t rxError = RX_OK;
         const auto sample = [&rxError](const uint64_t t0)
         {
-            // bus.cpp:501 clears rx_error when it takes the telegram: read it after the stop bit of the
+            // Bus::handleTelegram() clears rx_error when it takes the telegram: read it after the stop bit of the
             // last character, before the end of the telegram (2 bit times + 30 us)
             const uint64_t lastChar = t0 + (toUs.size() - 1) * RemoteCharUs;
             sim::atHardware(endOfStop(lastChar) + 50, [&rxError]() { rxError = bus.get()->*rxErrorMember(); });
@@ -848,7 +850,7 @@ namespace
 TEST_CASE("bus jitter: bit edges within the KNX window -7..+33 us are received and acknowledged",
           "[rp2350][bus][jitter]")
 {
-    // Window n*104 -7/+33 us: bus_const.h:37-38 (RX_TIMING_ERROR), 106-111, bus.cpp:831-833
+    // Window n*104 -7/+33 us: BIT_OFFSET_MIN, BIT_OFFSET_MAX, RECV_BITS_OF_BYTE
     SECTION("all bits 33 us late")
     {
         checkReceived(receiveWith(toUs, dataBits(33)));
@@ -870,15 +872,15 @@ TEST_CASE("bus jitter: bit edges within the KNX window -7..+33 us are received a
 
 TEST_CASE("bus jitter: bit edges up to 35 us early are still accepted (bus.cpp tolerance)", "[rp2350][bus][jitter]")
 {
-    // bus.cpp:836 "check window should be at least n*104-7us *** we use -35us to be more tolerant"
+    // RECV_BITS_OF_BYTE: "check window should be at least n*104-7us *** we use -35us to be more tolerant"
     checkReceived(receiveWith(toUs, dataBits(-20)));
     checkReceived(receiveWith(toUs, dataBits(-35)));
 }
 
 TEST_CASE("bus jitter: bit edges far outside the window are rejected, the bus recovers", "[rp2350][bus][jitter]")
 {
-    // >= 69 us late: the edge belongs to the next bit (bus.cpp:840), more than 35 us early: ignored
-    // (bus.cpp:857-862); both give a wrong character, parity or checksum fails
+    // >= 69 us late: the edge belongs to the next bit (BIT_WAIT_TIME), more than 35 us early: ignored
+    // (RECV_BITS_OF_BYTE); both give a wrong character, parity or checksum fails
     SECTION("all bits 70 us late")
     {
         checkRejected(receiveWith(toUs, dataBits(70)));
@@ -892,8 +894,8 @@ TEST_CASE("bus jitter: bit edges far outside the window are rejected, the bus re
 TEST_CASE("bus jitter: bit edges 34..68 us late are accepted and marked as a timing error", "[rp2350][bus][jitter]")
 {
     // The KNX window is
-    // n*104 -7/+33 us (bus_const.h:37, 111), bus.cpp:848-852 only sets RX_TIMING_ERROR_SPIKE for an
-    // edge later than BIT_OFFSET_MAX (33 us). rx_error is not part of `valid` (bus.cpp:783, 886), so
+    // n*104 -7/+33 us (BIT_OFFSET_MIN, BIT_OFFSET_MAX), RECV_BITS_OF_BYTE only sets RX_TIMING_ERROR_SPIKE for an
+    // edge later than BIT_OFFSET_MAX (33 us). rx_error is not part of `valid` (Bus::handleTelegram()), so
     // the telegram is taken and acknowledged; edges up to about +68 us still belong to their bit
     // (>= 69 us: see "far outside the window"). The LPC11xx build runs the same bus.cpp.
     SECTION("all bits 40 us late")
@@ -910,8 +912,8 @@ TEST_CASE("bus jitter: a longer pause between characters ends the telegram after
           "[rp2350][bus][jitter]")
 {
     // MAX_INTER_CHAR_TIME = 2 bit times + STARTBIT_OFFSET_MAX (30 us) after the stop bit
-    // (bus_const.h:108, 119-123); bus.cpp:896 sets the timeout to MAX_INTER_CHAR_TIME - 1, so a start
-    // bit 30 us late already comes after the end of the telegram (bus_const.h:109: "<=30 us ... ok").
+    // (STARTBIT_OFFSET_MAX); RECV_BITS_OF_BYTE sets the timeout to MAX_INTER_CHAR_TIME - 1, so a start
+    // bit 30 us late already comes after the end of the telegram (STARTBIT_OFFSET_MAX: "<=30 us ... ok").
     SECTION("20 us longer: one telegram")
     {
         checkReceived(receiveWith(toUs, secondCharacter(20)));
@@ -946,8 +948,8 @@ namespace
 
 TEST_CASE("bus spikes: short pulses on the idle bus do not disturb the next telegram", "[rp2350][bus][spike]")
 {
-    // bus.cpp:651-683 ignores a falling edge if the bus is high again within ZERO_BIT_MIN_TIME (3 us,
-    // bus_const.h:106); a longer pulse starts the reception of a (wrong) character
+    // Bus::timerInterruptHandler() ignores a falling edge if the bus is high again within ZERO_BIT_MIN_TIME
+    // (3 us); a longer pulse starts the reception of a (wrong) character
     for (const uint32_t width: {1u, 2u, 3u, 4u, 6u, 10u})
     {
         DYNAMIC_SECTION("spike " << width << " us, 3 ms before the telegram")
@@ -959,7 +961,7 @@ TEST_CASE("bus spikes: short pulses on the idle bus do not disturb the next tele
 
 TEST_CASE("bus spikes: inside a telegram", "[rp2350][bus][spike]")
 {
-    SECTION("2 us in the middle of a 1 bit: ignored (bus.cpp:665-669)")
+    SECTION("2 us in the middle of a 1 bit: ignored")
     {
         checkReceived(receiveWith(toUs, noOffset, spikes({{OneBitUs + 50, 2}})));
     }
@@ -971,8 +973,7 @@ TEST_CASE("bus spikes: inside a telegram", "[rp2350][bus][spike]")
     {
         DYNAMIC_SECTION("bus high for 1 us inside a 0 bit pulse at +" << at << " us: ignored")
         {
-            // 2nd falling edge: captured, but too early for the next bit, bus.cpp ignores it
-            // (bus.cpp:857-862)
+            // 2nd falling edge: captured, but too early for the next bit, RECV_BITS_OF_BYTE ignores it
             const BitOffset omit = [](const size_t n, const uint32_t k)
             {
                 if (n == 1 && k == 3)
@@ -1048,8 +1049,8 @@ namespace
     const auto ourFrame =
             withChecksum({0xBC, OwnAddress >> 8, OwnAddress & 0xff, 0x00, GroupAddress, 0xE1, 0x00, 0x81});
 
-    // Random extra delay of bus.cpp:1007-1010 (up to RANDOMIZE_MODULUS) plus the end of frame detection
-    // (MAX_INTER_CHAR_TIME) plus a few us
+    // Random extra delay of WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE (up to RANDOMIZE_MODULUS) plus the end of
+    // frame detection (MAX_INTER_CHAR_TIME) plus a few us
     constexpr int64_t GapMarginUs = RANDOMIZE_MODULUS + MAX_INTER_CHAR_TIME + 10;
     // bus.cpp measures from its own end of stop bit detection: the last repetition (no random delay)
     // starts 2 us before the nominal 50 or 150 bit times after the peer's acknowledge
@@ -1059,8 +1060,8 @@ namespace
 
 TEST_CASE("bus acknowledge: BUSY repeats after 150 bit times, then ACK finishes", "[rp2350][bus][busy]")
 {
-    // bus.cpp:540-546: BUSY (also NACK+BUSY 0x00, bus_const.h:27) -> wait BUSY_WAIT_150BIT
-    // (bus_const.h:140-141), repeat with cleared repeat flag (bus.cpp:987-994)
+    // Bus::handleTelegram(): BUSY (also NACK+BUSY 0x00, SB_BUS_NACK_BUSY) -> wait BUSY_WAIT_150BIT,
+    // repeat with cleared repeat flag (WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE)
     for (const Reply busy: {Reply::Busy, Reply::NackBusy})
     {
         DYNAMIC_SECTION("reply 0x" << std::hex << static_cast<int>(busy))
@@ -1081,7 +1082,7 @@ TEST_CASE("bus acknowledge: BUSY repeats after 150 bit times, then ACK finishes"
 
 TEST_CASE("bus acknowledge: NACK repeats after 50 bit times, then ACK finishes", "[rp2350][bus][busy]")
 {
-    // bus.cpp:547-553: NACK -> repeat after SEND_WAIT_TIME (50 bit times, bus_const.h:136, bus.cpp:435)
+    // Bus::handleTelegram(): NACK -> repeat after SEND_WAIT_TIME (50 bit times)
     Peer peer;
     const auto data = runReplies(peer, {Reply::Nack, Reply::Ack});
     REQUIRE(data.size() == 2);
@@ -1094,8 +1095,8 @@ TEST_CASE("bus acknowledge: NACK repeats after 50 bit times, then ACK finishes",
 
 TEST_CASE("bus acknowledge: 3 repetitions on BUSY or NACK, then reported as failed", "[rp2350][bus][busy]")
 {
-    // NACK_RETRY_DEFAULT, BUSY_RETRY_DEFAULT = 3 (bus_const.h:92-93); counters bus.cpp:1375-1381,
-    // finish at bus.cpp:532-539 when the next acknowledge comes after the last repetition
+    // NACK_RETRY_DEFAULT, BUSY_RETRY_DEFAULT = 3; counters sendRetries, sendBusyRetries (SEND_END_OF_TX),
+    // finish in Bus::handleTelegram() when the next acknowledge comes after the last repetition
     for (const Reply r: {Reply::Busy, Reply::Nack})
     {
         DYNAMIC_SECTION("always 0x" << std::hex << static_cast<int>(r))
@@ -1125,8 +1126,8 @@ TEST_CASE("bus acknowledge: 3 repetitions on BUSY or NACK, then reported as fail
 
 TEST_CASE("bus acknowledge: BUSY and NACK alternately use separate counters", "[rp2350][bus][busy]")
 {
-    // sendRetries and sendBusyRetries count separately (bus.cpp:1375-1381); the telegram is given up
-    // when one of them reached 3 and another negative acknowledge comes (bus.cpp:532)
+    // sendRetries and sendBusyRetries count separately (SEND_END_OF_TX); the telegram is given up
+    // when one of them reached 3 and another negative acknowledge comes (Bus::handleTelegram())
     Peer peer;
     const auto data = runReplies(peer, {Reply::Nack, Reply::Busy, Reply::Nack, Reply::Busy, Reply::Nack, Reply::Busy,
                                         Reply::Nack, Reply::Busy});
@@ -1213,7 +1214,7 @@ TEST_CASE("bus load: 50 telegrams at the shortest spacing are all received and a
 
 TEST_CASE("bus load: a slow application gets every telegram once through the repetitions", "[rp2350][bus][load]")
 {
-    // While telegram[] is taken (telegramLen != 0) bus.cpp sends no acknowledge (bus.cpp:485-492,
+    // While telegram[] is taken (telegramLen != 0) bus.cpp sends no acknowledge (Bus::handleTelegram(),
     // KNX 3/2/2 2.4.1), the peer repeats; the repetition is taken when the buffer is free.
     // 35 ms per telegram: longer than one telegram with acknowledge and pause (about 28 ms).
     DownloadResult r;
@@ -1230,7 +1231,7 @@ TEST_CASE("bus load: a slow application gets every telegram once through the rep
 
 TEST_CASE("bus load: a repetition after a lost acknowledge is acknowledged but not taken twice", "[rp2350][bus][load]")
 {
-    // bus.cpp:468-482: a repeated frame equal to the last taken one is acknowledged, not taken again
+    // Bus::handleTelegram(): a repeated frame equal to the last taken one is acknowledged, not taken again
     DownloadResult r;
     runDownload(r, 10, 0, {3, 7});
     checkDelivered(r, 10);
@@ -1374,7 +1375,7 @@ namespace
 TEST_CASE("bus acknowledge: a SYSTEMB address table of length 0 accepts all group addresses", "[rp2350][bus][ack]")
 {
     // KNX 03_05_01 4.16.3.3.1 as above. With SYSTEMB, indexOfAddr() finds no index for count 0 and the count has
-    // 2 octets: the bus takes it from addrCount() (bus.cpp:541-548), so count 1 (first octet 0) accepts only the
+    // 2 octets: the bus takes it from addrCount() (Bus::handleTelegram()), so count 1 (first octet 0) accepts only the
     // known group address
     constexpr uint8_t UnknownGroupAddress = GroupAddress + 1;
     const auto unknownGroupWrite = withChecksum({0xBC, 0x11, 0x02, 0x00, UnknownGroupAddress, 0xE1, 0x00, 0x81});
@@ -1505,8 +1506,8 @@ TEST_CASE("bus load: GPIO interrupts of the application during a download distur
 TEST_CASE("bus pause: a telegram while paused is not taken nor acknowledged, its repetition after resume() is",
           "[rp2350][bus][pause]")
 {
-    // bus.cpp:169-218: pause() in IDLE returns at once; paused, the capture has no interrupt.
-    // resume() restarts in INIT (42 bit times silence, bus.cpp:307-340).
+    // Bus::pause() in IDLE returns at once; paused, the capture has no interrupt.
+    // Bus::resume() restarts in INIT (42 bit times silence, Bus::initState()).
     for (const uint64_t resumeAfterUs: {15000u, 6000u})
     {
         DYNAMIC_SECTION("resume() " << resumeAfterUs << " us after the start of the telegram")
@@ -1545,7 +1546,7 @@ TEST_CASE("bus pause: pause() waits for the acknowledge of a received telegram, 
           "after resume()",
           "[rp2350][bus][pause]")
 {
-    // canPause() (bus.cpp:220-244): only IDLE or WAIT_50BT...; with waitForTelegramSent = false a
+    // Bus::canPause(): only IDLE or WAIT_50BT...; with waitForTelegramSent = false a
     // queued, not yet sent telegram stays queued
     startBus();
     Peer peer;
@@ -1572,8 +1573,9 @@ TEST_CASE("bus pause: pause() waits for the acknowledge of a received telegram, 
     sim::advance(60000);
     const auto data = peer.dataFrames();
     REQUIRE(data.size() == 1);
-    // INIT 42 bit times, then "9 bit times more" (bus.cpp:331, 702-707) and the start of sending
-    // (PRE_SEND_TIME, + 3 bit times for low priority, + random, bus.cpp:995-1010): KNX needs 50 bit times
+    // INIT 42 bit times, then "9 bit times more" (Bus::initState(), INIT) and the start of sending
+    // (PRE_SEND_TIME, + 3 bit times for low priority, + random, WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE):
+    // KNX needs 50 bit times
     constexpr uint64_t initAndWaitUs = BIT_TIMES_DELAY(2) + WAIT_50BIT_FOR_IDLE - PRE_SEND_TIME + 1;
     CHECK(data[0].startUs() >= resumed + SEND_WAIT_TIME);
     CHECK(data[0].startUs() <= resumed + initAndWaitUs + PRE_SEND_TIME + BIT_TIMES_DELAY(3) + RANDOMIZE_MODULUS + 5);
@@ -1591,14 +1593,14 @@ TEST_CASE("bus pause: pause(true) returns when the queued telegram is acknowledg
     REQUIRE(callback.finished == 1);
     CHECK(callback.lastSuccessful);
     REQUIRE(peer.sent.size() == 1); // the peer's ACK of our telegram
-    // the end of the acknowledge is detected MAX_INTER_CHAR_TIME after its stop bit (bus.cpp:772-785)
+    // the end of the acknowledge is detected MAX_INTER_CHAR_TIME after its stop bit (RECV_WAIT_FOR_STARTBIT_OR_TELEND)
     CHECK(after >= peer.sent[0].endOfStopUs() + MAX_INTER_CHAR_TIME - 5);
     CHECK(after <= peer.sent[0].endOfStopUs() + MAX_INTER_CHAR_TIME + 20);
 }
 
 TEST_CASE("bus pause: pause() during repetitions waits until the telegram is finished", "[rp2350][bus][pause]")
 {
-    // canPause(): no pause while repeatTelegram (bus.cpp:235-241, "we must retry within a certain time")
+    // Bus::canPause(): no pause while repeatTelegram ("we must retry within a certain time")
     startBus();
     Peer peer;
     peer.attach();
@@ -1611,7 +1613,8 @@ TEST_CASE("bus pause: pause() during repetitions waits until the telegram is fin
     CHECK(callback.finished == 1);
     CHECK_FALSE(callback.lastSuccessful);
     REQUIRE(peer.dataFrames().size() == 4);
-    // after the last repetition: acknowledge timeout, then 50 bit times (bus.cpp:1416-1433, 970-976)
+    // after the last repetition: acknowledge timeout (SEND_WAIT_FOR_RX_ACK), then 50 bit times
+    // (WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE)
     const uint64_t last = peer.dataFrames().back().endOfStopUs();
     INFO("pause() took " << after - before << " us, returned " << after - last << " us after the last frame");
     CHECK(after >= last + SEND_WAIT_TIME - PRE_SEND_TIME - 5);
