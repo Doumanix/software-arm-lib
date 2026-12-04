@@ -1984,14 +1984,19 @@ fi
 
 # IDE: MCUXpresso with the dummy installer (make_mcuxpresso_fixture), never the file of NXP. /usr/local is
 # "<test>/usr local"; the stub sudo notes each call in sudo-marker and runs only the installer (./<file>), the stub
-# dpkg names the package of an existing folder.
+# dpkg names the package of an existing folder, the stub dpkg-query the packages of NXP's installer as on Ubuntu 24.04
+# (lpcscrypt only removed, rc).
 make_mcuxpresso_stubs() {
     mkdir -p -- "$DIR/stub bin"
     printf '#!/bin/sh\necho "sudo $*" >> "%s/sudo-marker"\ncase $1 in ./*) exec "$@" ;; esac\n' "$DIR" \
         > "$DIR/stub bin/sudo"
     printf '#!/bin/sh\nif [ "$1" = -S ] && [ -d "$3" ]; then echo "mcuxpressoide-test: $3"; else exit 1; fi\n' \
         > "$DIR/stub bin/dpkg"
-    chmod +x "$DIR/stub bin/sudo" "$DIR/stub bin/dpkg"
+    cat > "$DIR/stub bin/dpkg-query" <<'EOF'
+#!/bin/sh
+printf '%s\n' "ii  linkserver_25.6.131" "ii  mcu-link_installer_3.160" "rc  lpcscrypt" "ii  jlink"
+EOF
+    chmod +x "$DIR/stub bin/sudo" "$DIR/stub bin/dpkg" "$DIR/stub bin/dpkg-query"
 }
 
 # Steps 0 to 4 with --yes, then the stubs; step 5 with --ide mcuxpresso runs without --yes (mcuxpresso_run)
@@ -2041,8 +2046,11 @@ if [[ $RC == 0 && -x $MCUX_DIR/ide/mcuxpressoide ]] &&
    grep -qF "[5] downloads/$MCUX_FILE: size and SHA-256 match the pins" "$OUT" &&
    grep -qF "[5]   cd $(printf '%q' "$DIR/downloads") && sudo ./$MCUX_FILE" "$OUT" &&
    grep -qF "read it and accept it yourself, the setup sends no input" "$OUT" &&
-   grep -qF "WARNING: libpython3.8 is missing" "$OUT" &&
+   grep -qF "[5] NXP's installer may also install with apt and dpkg: libpython3.8 (from a package source" "$OUT" &&
+   grep -A 1 -F "[5] MCUXpresso IDE 25.6.136 installed to" "$OUT" | grep -qF "WARNING: libpython3.8 is missing" &&
+   [[ $(grep -c "libpython3.8 is missing" "$OUT") == 1 ]] &&
    grep -qF "Run these commands now (sudo)? (y/N) -> y" "$DIR/setup.log" &&
+   grep -qxF "mcuxpresso.companions=linkserver_25.6.131 mcu-link_installer_3.160 jlink" "$DIR/setup-state.txt" &&
    grep -qxF "tool.mcuxpresso=$MCUX_DIR" "$DIR/setup-state.txt" &&
    grep -qxF "mcuxpresso.package=mcuxpressoide-test" "$DIR/setup-state.txt" &&
    grep -qxF "mcuxpresso.installed=by this setup" "$DIR/setup-state.txt" && grep -qx 'done=5' "$DIR/setup-state.txt"
@@ -2058,7 +2066,8 @@ mcuxpresso_prepare
 mcuxpresso_download
 SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS libncurses6 libncursesw6 libpython3.8" \
     mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
-if [[ $RC == 0 && "$(cat "$DIR/sudo-marker")" == "sudo ./$MCUX_FILE" ]] && ! grep -qF "libpython3.8" "$OUT"; then
+if [[ $RC == 0 && "$(cat "$DIR/sudo-marker")" == "sudo ./$MCUX_FILE" ]] && ! grep -qF "WARNING: libpython3.8" "$OUT" &&
+   ! grep -qx 'mcuxpresso.libpython=missing' "$DIR/setup-state.txt"; then
     pass
 else
     fail "rc $RC"
@@ -2405,9 +2414,14 @@ fi
 start "report names mcuxpresso and what is not in the folder"
 DIR="$MCUX_BUILT"
 OUT="$DIR.report.out"
-mcuxpresso_run ''
+mkdir -p -- "$DIR/home/mcuxpresso" "$DIR/home/.p2"
+HOME="$DIR/home" mcuxpresso_run ''
 report="$DIR/setup-report.txt"
 if [[ $RC == 5 ]] && grep -qxF "Not in the folder:" "$report" &&
+   grep -qxF "  Packages of NXP's installer: linkserver_25.6.131 mcu-link_installer_3.160 jlink" "$report" &&
+   grep -qxF "    remove each one you do not need with: sudo dpkg -r <package>" "$report" &&
+   grep -qxF "  The installer of NXP may also have installed libpython3.8 and dfu-util with apt" "$report" &&
+   grep -qxF "  Folders of the IDE in your home folder: $DIR/home/mcuxpresso $DIR/home/.p2" "$report" &&
    grep -qxF "  $MCUX_DIR: MCUXpresso IDE, installed by this setup" "$report" &&
    grep -qxF "    Debian package mcuxpressoide-test, remove it with: sudo dpkg -r mcuxpressoide-test" "$report" &&
    grep -qxF "    NXP recommends a restart after the installation" "$report" &&
@@ -2430,10 +2444,12 @@ start "report without the package of mcuxpresso"
 DIR="$MCUX_BUILT"
 OUT="$DIR.report2.out"
 sed -i -e 's/^mcuxpresso.package=.*/mcuxpresso.package=/' \
-    -e 's/^mcuxpresso.installed=.*/mcuxpresso.installed=before this setup/' "$DIR/setup-state.txt"
-mcuxpresso_run ''
+    -e 's/^mcuxpresso.installed=.*/mcuxpresso.installed=before this setup/' \
+    -e 's/^mcuxpresso.companions=.*/mcuxpresso.companions=/' "$DIR/setup-state.txt"
+HOME="$DIR/no home" mcuxpresso_run ''
 report="$DIR/setup-report.txt"
-if [[ $RC == 5 ]] &&
+if [[ $RC == 5 ]] && ! grep -qF "Packages of NXP's installer" "$report" &&
+   ! grep -qF "Folders of the IDE in your home folder" "$report" &&
    grep -qxF "    Debian package unknown (dpkg -S $MCUX_DIR found none); remove it with: sudo dpkg -r <package>" \
        "$report" &&
    grep -qxF "  $MCUX_DIR: MCUXpresso IDE, installed before this setup" "$report" &&

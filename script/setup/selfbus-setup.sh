@@ -1473,17 +1473,28 @@ mcuxpresso_package() {
     fi
 }
 
+# Packages that NXP's installer adds besides the IDE, installed now (dpkg-query), separated by spaces. The patterns
+# follow the names seen on Ubuntu 24.04 with 25.6.136: linkserver_25.6.131, mcu-link_installer_3.160, lpcscrypt, jlink
+mcuxpresso_companions() {
+    local status name list=""
+    if ! command -v dpkg-query > /dev/null 2>&1; then
+        return
+    fi
+    while read -r status name; do
+        if [[ $status == ii ]]; then
+            list+="${list:+ }$name"
+        fi
+    done < <(dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' 'linkserver*' 'mcu-link*' 'lpcscrypt*' 'jlink*' \
+                 2>/dev/null || true)
+    printf '%s\n' "$list"
+}
+
 # Step 5 (MCUXpresso): after one question with all commands, sudo installs the missing libncurses6 and libncursesw6
 # and runs the checked installer of NXP in the terminal. The developer accepts the license there, the setup sends no
 # input; the output of the installer is not logged, it needs the terminal.
 install_mcuxpresso() {
     local file=$1 dir=$2 pkg line status
     local -a packages=() commands=()
-    if ! package_installed libpython3.8; then
-        SB_STATE_VALUES[mcuxpresso.libpython]="missing"
-        warn "libpython3.8 is missing (Ubuntu 24.04 and Debian 12 have none): the IDE installs, but the GDB of its" \
-             "own toolchain may not start; the setup does not debug in the IDE"
-    fi
     for pkg in libncurses6 libncursesw6; do
         if ! package_installed "$pkg"; then
             packages+=("$pkg")
@@ -1499,6 +1510,8 @@ install_mcuxpresso() {
     done
     say "the installer of NXP then shows its license in this terminal: read it and accept it yourself, the setup" \
         "sends no input. NXP recommends a restart after the installation."
+    say "NXP's installer may also install with apt and dpkg: libpython3.8 (from a package source it adds for a" \
+        "while), dfu-util, LinkServer, the MCU-Link installer, LPCScrypt and SEGGER J-Link; see the README."
     if ! command -v sudo > /dev/null 2>&1; then
         die 2 "sudo not found: run the commands above yourself, then start the script again"
     fi
@@ -1558,6 +1571,15 @@ setup_mcuxpresso() {
     fi
     SB_STATE_VALUES[tool.mcuxpresso]=$dir
     SB_STATE_VALUES[mcuxpresso.package]=$(mcuxpresso_package "$dir")
+    SB_STATE_VALUES[mcuxpresso.companions]=$(mcuxpresso_companions)
+    # Checked after the installer: NXP's installer installs libpython3.8 itself where it can
+    if package_installed libpython3.8; then
+        SB_STATE_VALUES[mcuxpresso.libpython]=""
+    else
+        SB_STATE_VALUES[mcuxpresso.libpython]="missing"
+        warn "libpython3.8 is missing (Ubuntu 24.04 and Debian 12 have none, the installer of NXP did not add it):" \
+             "the GDB of the IDE toolchain may not start; the setup does not debug in the IDE"
+    fi
 }
 
 # The projects of the MCUXpresso workspace in SB_MCUXPRESSO_PROJECTS, folders in the clones: sblib, CMSIS and logging
@@ -2464,9 +2486,11 @@ report_ide() {
 }
 
 # The part "not in the folder" of setup-report.txt: what sudo installed outside of the setup folder and how to
-# remove it. The Debian package of the MCUXpresso IDE comes from dpkg -S of its folder (step 5).
+# remove it. The Debian package of the MCUXpresso IDE comes from dpkg -S of its folder, the packages that NXP's
+# installer adds from dpkg-query (step 5); the folders the IDE writes to the home folder are looked for now.
 report_not_in_folder() {
-    local dir=${SB_STATE_VALUES[tool.mcuxpresso]:-} package=${SB_STATE_VALUES[mcuxpresso.package]:-}
+    local dir=${SB_STATE_VALUES[tool.mcuxpresso]:-} package=${SB_STATE_VALUES[mcuxpresso.package]:-} name homes=""
+    local companions=${SB_STATE_VALUES[mcuxpresso.companions]:-}
     if [[ ${SB_OPT[ide]:-none} != mcuxpresso || -z $dir ]]; then
         return
     fi
@@ -2478,6 +2502,21 @@ report_not_in_folder() {
         printf '    Debian package unknown (dpkg -S %s found none); remove it with: sudo dpkg -r <package>\n' "$dir"
     fi
     printf '    NXP recommends a restart after the installation\n'
+    if [[ -n $companions ]]; then
+        printf '  Packages of NXP'"'"'s installer: %s\n' "$companions"
+        printf '    remove each one you do not need with: sudo dpkg -r <package>\n'
+    fi
+    printf '  The installer of NXP may also have installed libpython3.8 and dfu-util with apt\n'
+    printf '    (sudo apt-get remove <package> if nothing else needs them)\n'
+    for name in mcuxpresso .eclipse .p2 .nxp; do
+        if [[ -d $HOME/$name ]]; then
+            homes+="${homes:+ }$HOME/$name"
+        fi
+    done
+    if [[ -n $homes ]]; then
+        printf '  Folders of the IDE in your home folder: %s\n' "$homes"
+        printf '    remove them by hand after removing the IDE, .eclipse and .p2 only if no other Eclipse uses them\n'
+    fi
 }
 
 write_env() {
