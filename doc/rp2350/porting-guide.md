@@ -106,9 +106,9 @@ want both). Set `PICO_SDK_PATH`, `ARM_TOOLCHAIN_PATH` (or `MCUXPRESSO_TOOLCHAIN_
 
 ## 6. Pitfalls
 
-**Internal pull-downs (RP2350-E9).** The RP2350 has a silicon erratum (E9, see the Raspberry Pi
-RP2350 datasheet) that makes the internal pull-down unreliable on an input. Do not rely on a
-floating input or an internal pull-down to read a defined low level or to gather entropy: the
+**Internal pull-downs (RP2350-E9).** The RP2350 A2 has a silicon erratum (E9, RP2350 datasheet
+Appendix D.5.1, fixed in A3 according to Appendix C.2.1) that makes the internal pull-down unreliable on an
+input. Do not rely on a floating input or an internal pull-down to read a defined low level or to gather entropy: the
 out8-bcu1 comment in `inc/config.h` replaces the floating-ADC-pin trick with `hwRandom()` for
 this reason. Where an input needs a defined level, use an external resistor; see the datasheet
 for the values.
@@ -117,8 +117,12 @@ for the values.
 interrupts around each flash operation and the Pico SDK flash functions run from RAM. A
 program cycle therefore stops the bus ISR for its duration. `BcuDefault::flushUserMemory()` calls
 `Bus::pause()` before `UserEeprom::writeUserEeprom()` so that no telegram is cut in half. A pause
-longer than about 85 ms (three repetitions of the sender) can lose a telegram, as the host test
-documents (`test/rp2350-host`, `pause()`/`resume()` cases). Keep flash writes short and do not start your own long flash operations from the application.
+can lose a telegram if it cuts its first transmission and all repetitions: by default three
+(KNX 03_05_01 4.3.3), each at least 50 bit times after the end of the frame (03_02_02 2.3.1). A frame of
+n octets lasts 13 n - 2 bit times, and after `resume()` the library waits 42 bit times of line idle before it
+receives (`Bus::initState()`), so the loss starts at a pause of 2 (13 n - 2) + 3 x 50 - 42 bit times: 32.5 ms
+for the shortest frame (8 octets), 73.1 ms for the longest standard frame (23 octets). Keep flash writes short
+and do not start your own long flash operations from the application.
 
 **Interrupt code in RAM.** Code that runs in the bus-timing path must not be fetched from flash,
 otherwise a cache miss changes the pulse timing. The sblib timer emulation uses
@@ -139,6 +143,14 @@ function. Do not configure `PIN_EIB_TX` or `PIN_EIB_RX` in the application.
 
 **Open drain outputs** do not exist on the RP2350 (`fatalError()` in `digital_pin.cpp`). The LPC
 workaround for `PIO0_5` in the out8-bcu1 pin table is therefore not needed there.
+
+**No sleep in `waitForInterrupt()`.** On the RP2350 it is a NOP (`interrupt.h`): there is no periodic interrupt like
+the SysTick of the LPC11xx, so a WFI could sleep until the next bus edge. Wait loops of the library and of the
+application run at full load. `Bus::pause()` sleeps with `waitForInterruptMasked()`.
+
+**No bootloader.** There is no Selfbus bootloader for the RP2350. A restart into the bootloader (A_Restart Master
+Reset with Erase Code 07h and Channel Number FFh) is answered like any other Master Reset, with Error Code 02h or 03h,
+and does not restart the device (`checkApciForMagicWord()` in `src/internal/bootloader_commands.cpp`).
 
 **Bus power-fail detection** (`BUSFAIL`, ADC based) is not available.
 

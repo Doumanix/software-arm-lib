@@ -22,6 +22,18 @@ memory chips of the 25xx family (`spi_eeprom.cpp`) with the user EEPROM backend 
 they are listed in `SBLIB_RP2350_EXCLUDED_SRC` in `sblib/sblib.cmake`. The user EEPROM backend
 `UserEepromFlash` is left out on purpose, see [User EEPROM on the RP2350](#user-eeprom-on-the-rp2350).
 
+## Differences from the LPC11xx
+
+Details in [porting-guide.md](porting-guide.md), sections 5 and 6:
+
+- `waitForInterrupt()` does not sleep, it is a NOP (`interrupt.h`); wait loops run at full load.
+- The virtual addresses of `MemMapper` end at `0x7FFF` (LPC11xx: `0xFFFF`).
+- There is no bootloader: a restart into the bootloader is answered as an unsupported Master Reset and does not
+  restart the device.
+- The timers count microseconds: `prescaler()` accepts only the value for 1 MHz, else `fatalError()`.
+- A match value the counter has already passed fires at once, not after the wrap (`matchDelay()` in
+  `src/rp2350/timer.cpp`).
+
 ## Selecting the platform
 
 | CMake variable | Values | Meaning |
