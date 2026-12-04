@@ -94,7 +94,7 @@ foreach(length 254 56)
     add_test(NAME rp2350_bus_tests_lf${length} COMMAND rp2350_bus_tests_lf${length})
 endforeach()
 
-# Flash and pin modules compile unchanged against the SDK simulation.
+# Flash (rp2350/iap.cpp) and pin (rp2350/digital_pin.cpp) modules, linked against the SDK simulation
 foreach(module iap pin)
     add_executable(rp2350_${module}_tests src/main.cpp src/test_${module}.cpp sim/pico_sim.cpp)
     target_include_directories(rp2350_${module}_tests PRIVATE sim ${SBLIB_PATH}/inc ${SBLIB_PATH}/src ${CATCH_PATH}/inc
@@ -103,7 +103,7 @@ foreach(module iap pin)
         SBLIB_BOARD_RP2350_PICO2_TESTBOARD)
     target_compile_options(rp2350_${module}_tests PRIVATE -Wall -Wextra -Wno-unused-parameter)
     if(module STREQUAL "iap")
-        target_sources(rp2350_${module}_tests PRIVATE sim/flash_sim.cpp)
+        target_sources(rp2350_${module}_tests PRIVATE sim/flash_sim.cpp ${SBLIB_PATH}/src/rp2350/iap.cpp)
         target_compile_definitions(rp2350_${module}_tests PRIVATE IAP_EMULATION)
     endif()
     add_test(NAME rp2350_${module}_tests COMMAND rp2350_${module}_tests)

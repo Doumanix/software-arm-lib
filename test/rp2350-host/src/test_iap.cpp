@@ -5,8 +5,9 @@
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.
  */
+#include "sblib/internal/iap.h"
 #include "flash_sim.h"
-#include <rp2350/iap.cpp>
+#include "pico_sim.h"
 #include <algorithm>
 #include <array>
 #include <catch.hpp>
