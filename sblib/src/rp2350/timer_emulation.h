@@ -117,8 +117,8 @@ namespace timer_emulation
     // Wait this long for room for a pair in the TX FIFO (4 words). The state machine takes a pair in every
     // microsecond without an edge (wait: mov y, status) and none in a microsecond with an edge; a pulse start and
     // its end can follow in the next two microseconds, so a pair is taken at the latest in the third microsecond
-    // after the current one (about 0.5 us into it), before the 4th tick. The wait ends with the 5th tick: 1 us more
-    // as margin.
+    // of the state machine after the current one, in its 8th cycle. The microseconds of the state machine start a
+    // little after the ticks of TIMERAWL, so the CPU may read the 4th tick then. The wait ends with the 5th tick.
     constexpr int32_t PioSendWaitUs = 5;
 
     // TX program (buildTxProgram() in timer_pio_tx.cpp)

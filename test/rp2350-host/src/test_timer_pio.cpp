@@ -594,6 +594,46 @@ TEST_CASE("RP2350 PIO TX program: one word alone is no command, the pair is take
     CHECK(run.sm.outputChanges[0] == TxProgramRun::edgeCycle(w2 + 5));
 }
 
+TEST_CASE("RP2350 PIO TX program: a pulse start and end in the next two microseconds, the pair waits until the third",
+          "[rp2350][pio]")
+{
+    // The CPU writes two pairs in the microsecond u, the TX FIFO is full (4 words). The state machine takes a pair
+    // only in a microsecond without an edge (wait: mov y, status). Worst case: the pulse start planned before is in
+    // u + 1, its end in u + 2, so the first of the new pairs is taken in the microsecond u + 3 of the state machine.
+    uint32_t latestTakeUs = 0;    // microsecond of the state machine with the take, after u
+    uint32_t latestCpuReadUs = 0; // TIMERAWL as the CPU reads it at the take, after u
+    for (const uint32_t lag: {0u, 1u, 2u})
+    {
+        for (uint32_t offset = 0; offset < TxCyclesPerUs; ++offset)
+        {
+            INFO("lag " << lag << " cycles, written in cycle " << offset << " of the microsecond");
+            TxProgramRun run(lag);
+            run.runToCycle(20 * TxCyclesPerUs);
+            const uint32_t w = run.timerawl();
+            run.send(w + 4, w + 5);
+            run.runToCycle(23 * TxCyclesPerUs - lag + offset); // the CPU reads w + 3
+            const uint32_t u = run.timerawl();
+            REQUIRE(u == w + 3);
+            REQUIRE(run.sm.txFifo.empty()); // the pair of the pulse is planned in the state machine
+            run.send(u + 20, u + 20 + BitPulseTime);
+            run.send(u + 30, u + 30 + BitPulseTime);
+            while (run.sm.txFifo.size() > 2)
+            {
+                run.runToCycle(run.sm.cycle() + 1);
+            }
+            // taken in u: the new pair replaces the pulse; later: after the pulse start and its end
+            const uint32_t takeUs = CycleT0 + static_cast<uint32_t>((run.sm.cycle() - 1) / TxCyclesPerUs);
+            latestTakeUs = std::max(latestTakeUs, takeUs - u);
+            latestCpuReadUs = std::max(latestCpuReadUs, run.timerawl() - u);
+        }
+    }
+    CHECK(latestTakeUs == 3);
+    // The take comes late in the microsecond of the state machine, which starts lagCycles after the tick of TIMERAWL:
+    // the CPU may read the 4th tick after u then. pioTxSend() waits for room until PioSendWaitUs ticks after u.
+    CHECK(latestCpuReadUs <= latestTakeUs + 1);
+    CHECK(latestCpuReadUs < static_cast<uint32_t>(timer_emulation::PioSendWaitUs));
+}
+
 TEST_CASE("RP2350 PIO RX program: one word per falling edge of the input pin", "[rp2350][pio]")
 {
     loadPioPrograms();
