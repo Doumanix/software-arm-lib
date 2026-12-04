@@ -147,6 +147,7 @@ namespace
         bool pioDir[GpioCount] = {};                          // PIO output direction (pindirs)
         bool pioOut[GpioCount] = {};                          // PIO output value
         PioSm sms[NUM_PIO_STATE_MACHINES];
+        std::vector<sim::PioPut> pioPuts[NUM_PIO_STATE_MACHINES]; // sim::pioPutLog()
         DmaChannel dma[NUM_DMA_CHANNELS];
         uint32_t dmaInts0 = 0;
     };
@@ -1381,6 +1382,7 @@ void pio_sm_put(const PIO pio, const uint sm, const uint32_t data)
         throw std::logic_error("pico_sim: write to a full PIO TX FIFO (the word would be lost)");
     }
     st.txFifo.push_back(data);
+    s.pioPuts[sm].push_back({s.nowUs, data});
     if (st.model == SmModel::TxEdge && st.enabled)
     {
         txScheduleCommands(sm);
@@ -1747,6 +1749,11 @@ namespace sim
     void stallNextPioPut(const uint32_t us)
     {
         s.pioPutStallUs = us;
+    }
+
+    const std::vector<PioPut>& pioPutLog(const uint sm)
+    {
+        return s.pioPuts[sm];
     }
 
     uint32_t pioProgramWordsUsed()

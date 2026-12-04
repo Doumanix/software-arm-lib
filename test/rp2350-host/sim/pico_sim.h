@@ -437,6 +437,15 @@ namespace sim
     void pioSmWrongConfirmation(uint sm);
     // Delay of the code: the next pio_sm_put() returns us microseconds later (e.g. a slow memory access after it)
     void stallNextPioPut(uint32_t us);
+
+    // A word written to the TX FIFO of a state machine (pio_sm_put) and the time of the write
+    struct PioPut
+    {
+        uint64_t timeUs;
+        uint32_t word;
+    };
+    // The words written to the TX FIFO of a state machine since reset()
+    const std::vector<PioPut>& pioPutLog(uint sm);
     uint32_t pioProgramWordsUsed();
     bool dmaChannelClaimed(uint channel);
     // System clock returned by clock_get_hz(clk_sys)
