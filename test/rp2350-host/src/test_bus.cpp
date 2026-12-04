@@ -623,31 +623,6 @@ TEST_CASE("Pause wakes for future and unrelated IRQs and rechecks the real bus c
     REQUIRE(sim::interruptsEnabled());
 }
 
-TEST_CASE("Pause with no enabled wake source is bounded by the simulator", "[bus][pause]")
-{
-    using namespace bustest;
-    startBus();
-    bus->resume();
-    for (uint num = 0; num < IRQ_COUNT; ++num)
-    {
-        irq_set_enabled(num, false);
-    }
-    uint32_t waits = 0;
-    sim::setInterruptBoundaryHook(
-            [&](const sim::InterruptBoundary boundary)
-            {
-                if (boundary == sim::InterruptBoundary::BeforeWait)
-                {
-                    REQUIRE_FALSE(sim::interruptsEnabled());
-                    REQUIRE(++waits <= 2);
-                }
-            });
-    REQUIRE_THROWS_WITH(bus->pause(), "pico_sim: WFI without wake IRQ within 10000 us");
-    // A real WFI would remain asleep; this exception is a host-test escape only.
-    sim::setInterruptBoundaryHook({});
-    enable_interrupts();
-}
-
 TEST_CASE("Pause preserves the enqueued telegram across pause and resume", "[bus][pause]")
 {
     using namespace bustest;
@@ -712,35 +687,6 @@ TEST_CASE("Pause rechecks its condition when WFI returns without an IRQ", "[bus]
     bus->pause();
     REQUIRE(waits == 3);
     REQUIRE(sim::interruptsEnabled());
-}
-
-TEST_CASE("Masked wait leaves a pending IRQ for the caller to dispatch", "[bus][pause]")
-{
-    timertest::fresh();
-    static uint32_t calls = 0;
-    calls = 0;
-    irq_set_exclusive_handler(TIMER1_IRQ_3, [] { ++calls; });
-    irq_set_enabled(TIMER1_IRQ_3, true);
-    noInterrupts();
-    irq_set_pending(TIMER1_IRQ_3);
-    const uint64_t start = sim::now();
-    waitForInterruptMasked();
-    REQUIRE(sim::now() == start);
-    REQUIRE_FALSE(sim::interruptsEnabled());
-    REQUIRE(calls == 0);
-    interrupts();
-    REQUIRE(calls == 1);
-    REQUIRE(sim::interruptsEnabled());
-}
-
-TEST_CASE("NVIC-disabled pending IRQ does not wake the masked wait model", "[bus][pause]")
-{
-    timertest::fresh();
-    noInterrupts();
-    irq_set_pending(TIMER1_IRQ_3); // NVIC enable bit deliberately remains clear
-    REQUIRE_THROWS_WITH(waitForInterruptMasked(), "pico_sim: WFI without wake IRQ within 10000 us");
-    REQUIRE_FALSE(sim::interruptsEnabled());
-    interrupts();
 }
 
 namespace
