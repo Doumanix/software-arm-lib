@@ -92,8 +92,9 @@ namespace timer_emulation
 
 namespace
 {
-    // Timer of each hardware alarm (index: alarm number), -1 if none
-    int8_t timerOfAlarm[NUM_GENERIC_TIMERS * NUM_ALARMS] = {-1, -1, -1, -1, -1, -1, -1, -1};
+    // Timer of each hardware alarm (index: alarm number), -1 if none. Only TIMER0 gives alarms
+    // (hardware_alarm_claim_unused() with PICO_DEFAULT_TIMER 0).
+    int8_t timerOfAlarm[NUM_ALARMS] = {-1, -1, -1, -1};
 
     // Hardware alarms by register (TIMER0): no SDK functions in flash and no spin lock in the interrupt path
 
