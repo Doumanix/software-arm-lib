@@ -692,14 +692,20 @@ extern Timer timer32_1;
  * Same interface as the LPC11xx Timer class. The timer counts microseconds: prescaler()
  * accepts only the value for 1 MHz (SystemCoreClock / 1000000 - 1, as set by the KNX bus),
  * counterMode() and matchModePinConfig() only DISABLE; any other value calls fatalError().
+ * matchMode() takes INTERRUPT, RESET and STOP on every channel; a pin action (CLEAR, SET, TOGGLE)
+ * goes to matchModePinConfig() and calls fatalError(). captureMode() takes DISABLE and INTERRUPT
+ * on every channel and FALLING_EDGE only on CAP0 of timer16_1; RISING_EDGE or another edge calls
+ * fatalError(). pwmEnable() only for MAT0 of timer16_1, else fatalError().
+ * A match value the counter has already passed fires at once, not after the next wrap.
  * Matches are scheduled with a dedicated hardware alarm per timer, the interrupt handler
  * TIMERxx_y_IRQHandler() of the timer is called from the alarm interrupt.
  * At most three timers can be begun at the same time: the alarms come from TIMER0 and the
  * default alarm pool of pico_time holds one of its four, so a fourth begin() panics.
  *
  * Pins as with the LPC11xx 16 bit timer #1 (CT16B1): capture CAP0 is PIN_EIB_RX (falling
- * edge, GPIO interrupt), the PWM output of match MAT0 is PIN_EIB_TX (HIGH from the MAT0
- * match until the MAT2 match). The other timers have no pins.
+ * edge, taken by a PIO state machine and DMA), the PWM output of match MAT0 is PIN_EIB_TX
+ * (HIGH from the MAT0 match until the MAT2 match, switched by a PIO state machine). The other
+ * timers have no pins.
  */
 class Timer
 {
