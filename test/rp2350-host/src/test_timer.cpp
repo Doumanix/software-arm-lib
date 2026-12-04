@@ -26,6 +26,7 @@
 #include "rp2350/timer_emulation.h"
 #include "pico_sim.h"
 
+#include <algorithm>
 #include <vector>
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
@@ -157,6 +158,32 @@ TEST_CASE("RP2350 timer: deviation - a match value already passed fires at once"
     sim::advance(1);
     REQUIRE(calls.size() >= 1);
     CHECK(calls[0].timeUs == t0 + 301);
+}
+
+TEST_CASE("RP2350 timer: a match that becomes due while its alarm is programmed calls the handler at once",
+          "[rp2350][timer]")
+{
+    // MAT1 is due 10 us after match(MAT0, ...). Programming the alarm takes longer: the new pulse start goes to the
+    // TX state machine first, and that write is delayed by 20 us (e.g. a slow memory access). An alarm fires when
+    // ALARMx equals TIMELR (RP2350 datasheet, TIMER, register ALARM0): a time already passed when it is written
+    // fires only after the 32 bit wrap, so the emulation raises the interrupt itself.
+    const auto t0 = fresh();
+    timer16_1.begin();
+    timer16_1.pwmEnable(TIMER_MATCH_MAT0);
+    timer16_1.matchMode(TIMER_MATCH_MAT1, INTERRUPT);
+    timer16_1.match(TIMER_MATCH_MAT1, 50);
+    timer16_1.interrupts();
+    timer16_1.start();
+    const auto startUs = sim::now() - t0; // begin() takes some microseconds (start of the TX state machine)
+    sim::advance(40);
+
+    constexpr uint32_t PutDelayUs = 20;
+    sim::stallNextPioPut(PutDelayUs);
+    timer16_1.match(TIMER_MATCH_MAT0, 100);
+    const auto mat1 = std::find_if(calls.begin(), calls.end(),
+                                   [](const HandlerCall& c) { return c.flags & Timer::flagMask(TIMER_MATCH_MAT1); });
+    REQUIRE(mat1 != calls.end());
+    CHECK(mat1->timeUs == t0 + startUs + 40 + PutDelayUs);
 }
 
 // An earlier version of the emulation restarted at 0 when TC == MR (cycle MR instead of MR + 1).
