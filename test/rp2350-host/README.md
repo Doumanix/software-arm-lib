@@ -110,7 +110,8 @@ IO functions. GPIO configuration records SDK function, direction, pulls, input b
 call counts. Tests cover peripheral functions, analog/bus keeper/unsupported modes, invalid
 pins, the port masks of port 0 and port 1 (GPIO 32 to 47 of the QFN-80 packages RP2350B and RP2354B; the QFN-60
 package RP2350A of the Pico 2 has GPIO 0 to 29 only, the simulation has 48 GPIOs) and interrupt
-configuration/registration/dispatch. IRQ mode
+configuration/registration/dispatch, `pulseIn()` on a valid GPIO with a level over the simulated time (length within
+1 us, a running pulse skipped, 0 without a complete pulse within the timeout). IRQ mode
 mapping is checked as SDK event masks; the simulation's existing edge model is not extended
 to a full pad/electrical or level-interrupt model.
 
@@ -120,15 +121,23 @@ to a full pad/electrical or level-interrupt model.
 INTERRUPT/RESET/STOP, an alarm already passed when it is programmed, bus PWM (MAT0 pulse start,
 MAT2 pulse end) also with interrupt latency and with long interrupt handlers (the state machine
 switches the TX edges), capture CAP0 (every edge, no spike filter, edges before the capture is
-switched on), interrupt enable and pending flags, begin()/end(), priorities, the calls that stop
+switched on), interrupt enable and pending flags, begin()/end() (three timers at the same time, the fourth
+finds no alarm), priorities, the calls that stop
 with fatalError().
 The expected values follow the LPC11xx (UM10398, CT16B), deliberate deviations of the emulation
 are marked "deviation" in the test name.
 
 `src/test_timer_pio.cpp` (`rp2350_host_tests`): the TX state machine (edge times, the lead of a
-pulse start, no room in the TX FIFO, lost synchronisation, start in its microsecond), the RX state
+pulse start, also when written after a wait for room in the TX FIFO, no room in the TX FIFO, lost
+synchronisation, start in its microsecond), the RX state
 machine with DMA (capture time of an edge, edges before a RESET), and the TX and RX programs cycle
 by cycle on `src/pio_cycle_model.h`.
+
+Cases "pico_sim: ..." check the properties of the simulation the library tests build on: PIO0 drives the TX pin only
+with the function PIO0 and the PIO output direction (`test_timer_pio.cpp`); three of the four alarms of TIMER0 are
+free, the default alarm pool holds alarm 3, and `sim::alarmIrqCount()` counts only alarm interrupts
+(`test_timer.cpp`); a WFI with interrupts masked returns for an enabled pending interrupt and ends with an exception
+after 10 ms without one (`test_bus.cpp`).
 
 The bus tests (`rp2350_bus_tests`; `_lf254` with all of them, `_lf56` without the three files with a second device)
 run `src/eib/bus.cpp` on top of the timer emulation and the simulated bus line. Their helpers are in
