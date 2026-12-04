@@ -1,6 +1,6 @@
 /*
- *  test_bus.cpp - Host tests of the KNX TP1 bus (sblib src/eib/bus.cpp, unchanged) on top of the
- *                 RP2350 timer emulation (src/rp2350/timer.cpp) and the Pico SDK simulation.
+ *  test_bus.cpp - Host tests of the KNX TP1 bus (sblib src/eib/bus.cpp) on top of the RP2350 timer
+ *                 emulation (src/rp2350/timer*.cpp) and the Pico SDK simulation.
  *
  *  The simulated bus (sim::connectBus): PIN_EIB_TX HIGH pulls the bus low after an echo delay,
  *  PIN_EIB_RX reads the bus, another device sends with sim::remoteLow(). The tests check the

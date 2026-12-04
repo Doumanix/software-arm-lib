@@ -1,5 +1,5 @@
 /*
- *  test_bus_t9.cpp - More host tests of the KNX TP1 bus (sblib src/eib/bus.cpp, unchanged) on the
+ *  test_bus_t9.cpp - More host tests of the KNX TP1 bus (sblib src/eib/bus.cpp) on the
  *                    simulated bus line: collision and arbitration with a second
  *                    sender, reception with bit jitter and spikes, BUSY and NACK acknowledge, a
  *                    download-like load (also with GPIO interrupts of the application),
@@ -543,11 +543,9 @@ namespace
 TEST_CASE("bus collision: the peer wins in the control field, we receive, acknowledge and repeat",
           "[rp2350][bus][collision]")
 {
-    // Peer 0xB0 (system priority) vs. our 0xBC (low priority): bit 2 of the control field.
-    // The former spike filter of the emulation compared timer values; the peer's
-    // 0 bit right after our 0 bit had the same timer value (69 us) and was dropped, bus.cpp detected the
-    // collision one bit late and received 0xB4 instead of 0xB0. Fixed with the filter on system
-    // time and later removed.
+    // Peer 0xB0 (system priority) vs. our 0xBC (low priority): bit 2 of the control field. The 0 bit of the peer
+    // follows our 0 bit at once (69 us later in the same timer cycle); both edges must be captured, otherwise
+    // bus.cpp detects the collision one bit late and receives 0xB4 instead of 0xB0.
     const auto remote = remoteConnect(0xB0);
     for (const int offset: {-20, 0, 3})
     {
@@ -891,9 +889,9 @@ TEST_CASE("bus jitter: bit edges far outside the window are rejected, the bus re
     }
 }
 
-TEST_CASE("bus jitter: bit edges 34..68 us late are accepted (tolerated like Darth's bus.cpp)", "[rp2350][bus][jitter]")
+TEST_CASE("bus jitter: bit edges 34..68 us late are accepted and marked as a timing error", "[rp2350][bus][jitter]")
 {
-    // Accepted behaviour (deliberately tolerated): the KNX window is
+    // The KNX window is
     // n*104 -7/+33 us (bus_const.h:37, 111), bus.cpp:848-852 only sets RX_TIMING_ERROR_SPIKE for an
     // edge later than BIT_OFFSET_MAX (33 us). rx_error is not part of `valid` (bus.cpp:783, 886), so
     // the telegram is taken and acknowledged; edges up to about +68 us still belong to their bit
@@ -1002,10 +1000,8 @@ TEST_CASE("bus spikes: inside a telegram", "[rp2350][bus][spike]")
 
 TEST_CASE("bus spikes: a spike shortly before a 0 bit must not hide the 0 bit", "[rp2350][bus][spike]")
 {
-    // The former spike filter of the timer emulation dropped a falling edge
-    // less than 8 us after the last accepted one. bus.cpp has rejected the spike (bus high again,
-    // bus.cpp:665-669), but the real 0 bit edge was filtered out: the bit read as 1, parity error, the
-    // telegram was lost. Like the LPC11xx the emulation now captures both edges.
+    // bus.cpp rejects the spike (bus high again); the edge of the 0 bit 4 us after the end of the spike must still
+    // be captured, as the capture of the LPC11xx captures every falling edge.
     checkReceived(receiveWith(toUs, noOffset, spikes({{ZeroBitUs - 6, 2}})));
 }
 
@@ -1685,7 +1681,7 @@ TEST_CASE("bus pause: a pause longer than the peer's 3 repetitions loses the tel
 namespace
 {
 
-    // The application of example-txstresstest (group mode): one send buffer for all telegrams, the next
+    // The application of examples/example-txstresstest (group mode): one send buffer for all telegrams, the next
     // group telegram (0/0/100..108 in turn) pauseUs after the bus finished the previous one (sendingFrame()).
     struct StressApp
     {
@@ -1796,7 +1792,7 @@ namespace
 TEST_CASE("bus series: foreign traffic during our telegrams loses no telegram of the series",
           "[rp2350][bus][collision][series]")
 {
-    // example-txstresstest on the test board: own group telegrams with a pause, foreign telegrams in between.
+    // Like examples/example-txstresstest: own group telegrams with a pause, foreign telegrams in between.
     // KNX 3/2/2 2.3.1/2.4.1: a collided frame is sent again (repeat flag unchanged), a frame without
     // acknowledge is repeated (repeat flag cleared), the waiting telegram of the application is not lost.
     constexpr uint32_t Target = 4;
@@ -1845,8 +1841,8 @@ TEST_CASE("bus series: foreign traffic during our telegrams loses no telegram of
     SECTION("a foreign edge off the bit raster stops our frame, a foreign frame follows 48 bit times later")
     {
         // bus.cpp SEND_BITS_OF_BYTE: falling edge shortly after our rising edge -> encounteredCollision(),
-        // initState(). Our byte 6 (0x00) is cut after bit 4 as in the test board capture (run 0730 of
-        // example-txstresstest), the other device starts after the idle time. Nobody acknowledges the cut frame.
+        // initState(). Our byte 6 (0x00) is cut after bit 4, the other device starts after the idle time. Nobody
+        // acknowledges the cut frame.
         peer.replies.assign(Target + 1, Reply::Ack);
         peer.replies[Target] = Reply::None;
         uint32_t frames = 0;
