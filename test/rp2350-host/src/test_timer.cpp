@@ -1159,7 +1159,8 @@ TEST_CASE("RP2350 timer: capture during a global interrupt lock is handled after
 }
 
 // ---------------------------------------------------------------------------------------------
-// Not emulated: prescaler other than 1 MHz, counter mode, match pin actions (fatalError() throws)
+// Not emulated: prescaler other than 1 MHz, counter mode, match pin actions, PWM and capture except for the bus
+// (fatalError() throws)
 // ---------------------------------------------------------------------------------------------
 
 TEST_CASE("RP2350 timer: prescaler() accepts only 1 MHz, another value stops with fatalError()", "[rp2350][timer]")
