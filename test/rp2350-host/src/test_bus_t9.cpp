@@ -1136,12 +1136,15 @@ TEST_CASE("bus acknowledge: 3 repetitions on BUSY or NACK, then reported as fail
 
 TEST_CASE("bus acknowledge: BUSY and NACK alternately use separate counters", "[rp2350][bus][busy]")
 {
-    // sendRetries and sendBusyRetries count separately (SEND_END_OF_TX); the telegram is given up
-    // when one of them reached 3 and another negative acknowledge comes (Bus::handleTelegram())
+    // KNX 03_02_02 2.4.2 p. 40: "In the maximum, the same request LPDU is transmitted (nak_retry + busy_retry + 1)
+    // times", here up to 7. sendRetries and sendBusyRetries count separately (SEND_END_OF_TX); the library gives the
+    // telegram up as soon as one of them reached 3 and another negative acknowledge comes (Bus::handleTelegram()):
+    // with NACK and BUSY alternately that is after 6 transmissions, a behaviour of the library within the maximum.
+    constexpr size_t LibraryTransmissions = 6;
     Peer peer;
     const auto data = runReplies(peer, {Reply::Nack, Reply::Busy, Reply::Nack, Reply::Busy, Reply::Nack, Reply::Busy,
                                         Reply::Nack, Reply::Busy});
-    CHECK(data.size() == 6);
+    CHECK(data.size() == LibraryTransmissions);
     CHECK(callback.finished == 1);
     CHECK_FALSE(callback.lastSuccessful);
 }
