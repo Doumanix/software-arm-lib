@@ -835,8 +835,8 @@ namespace
 
     template struct RxErrorAccess<&Bus::rx_error>;
 
-    // All data and parity bits d us late, outside the KNX window: received, acknowledged, RX_TIMING_ERROR_SPIKE set
-    void checkAcceptedLate(const int d)
+    // All data and parity bits d us late: received and acknowledged; returns whether RX_TIMING_ERROR_SPIKE was set
+    bool receivedWithTimingError(const int d)
     {
         uint16_t rxError = RX_OK;
         const auto sample = [&rxError](const uint64_t t0)
@@ -847,7 +847,7 @@ namespace
             sim::atHardware(endOfStop(lastChar) + 50, [&rxError]() { rxError = bus.get()->*rxErrorMember(); });
         };
         checkReceived(receiveWith(toUs, dataBits(d), sample));
-        CHECK((rxError & RX_TIMING_ERROR_SPIKE) != 0);
+        return (rxError & RX_TIMING_ERROR_SPIKE) != 0;
     }
 
 } // namespace
@@ -855,7 +855,7 @@ namespace
 TEST_CASE("bus jitter: bit edges within the KNX window -7..+33 us are received and acknowledged",
           "[rp2350][bus][jitter]")
 {
-    // Window n*104 -7/+33 us: BIT_OFFSET_MIN, BIT_OFFSET_MAX, RECV_BITS_OF_BYTE
+    // Window n bit times -7/+33 us (KNX 03_02_02 1.2.2.8, Figure 22): BIT_OFFSET_MIN, BIT_OFFSET_MAX, RECV_BITS_OF_BYTE
     SECTION("all bits 33 us late")
     {
         checkReceived(receiveWith(toUs, dataBits(33)));
@@ -896,20 +896,31 @@ TEST_CASE("bus jitter: bit edges far outside the window are rejected, the bus re
     }
 }
 
-TEST_CASE("bus jitter: bit edges 34..68 us late are accepted and marked as a timing error", "[rp2350][bus][jitter]")
+TEST_CASE("bus jitter: a bit edge later than the KNX window is accepted and marked as a timing error",
+          "[rp2350][bus][jitter]")
 {
-    // The KNX window is
-    // n*104 -7/+33 us (BIT_OFFSET_MIN, BIT_OFFSET_MAX), RECV_BITS_OF_BYTE only sets RX_TIMING_ERROR_SPIKE for an
-    // edge later than BIT_OFFSET_MAX (33 us). rx_error is not part of `valid` (Bus::handleTelegram()), so
-    // the telegram is taken and acknowledged; edges up to about +68 us still belong to their bit
-    // (>= 69 us: see "far outside the window"). The LPC11xx build runs the same bus.cpp.
+    // KNX 03_02_02 1.2.2.8, Figure 22 p. 18: the edge of bit n is accepted from n bit times - 7 us to n bit times
+    // + 33 us. RECV_BITS_OF_BYTE marks a later edge with RX_TIMING_ERROR_SPIKE (BIT_OFFSET_MAX); rx_error is not part
+    // of `valid` (Bus::handleTelegram()), so the telegram is still taken and acknowledged, edges up to 66 us late
+    // belong to their bit. At the start bit bus.cpp presets its timer with 2 us for its processing
+    // (RECV_WAIT_FOR_STARTBIT_OR_TELEND), which takes no time in the simulation: here the mark starts 2 us early,
+    // at +32 us, so the last edge checked inside the window is +31 us. Early edges are taken down to 35 us early
+    // without a mark (see "up to 35 us early"): the lower limit of the window (-7 us) shows no behaviour.
+    SECTION("all bits 31 us late: inside the window, not marked")
+    {
+        CHECK_FALSE(receivedWithTimingError(31));
+    }
+    SECTION("all bits 34 us late: outside the window, marked")
+    {
+        CHECK(receivedWithTimingError(34));
+    }
     SECTION("all bits 40 us late")
     {
-        checkAcceptedLate(40);
+        CHECK(receivedWithTimingError(40));
     }
     SECTION("all bits 60 us late")
     {
-        checkAcceptedLate(60);
+        CHECK(receivedWithTimingError(60));
     }
 }
 
