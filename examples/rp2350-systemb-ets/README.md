@@ -77,12 +77,12 @@ arm-none-eabi toolchain. The build writes ELF, BIN and HEX to `cmake-build/rp235
 
 ## Memory
 
-`arm-none-eabi-size` (GCC 14.2.rel1, Pico SDK 2.2.0, default identity). The Pico SDK copies `.data` to RAM, it also
+`arm-none-eabi-size` (built with GNU 13.2.1, Pico SDK 2.2.0, default identity). The Pico SDK copies `.data` to RAM, it also
 holds the code that runs from RAM; the Berkeley format counts it under `text`.
 
 | Configuration | text | data | bss | BIN (flash) | RAM (`.ram_vector_table` + `.data` + `.bss`) |
 |---|---|---|---|---|---|
-| Debug | 132564 | 0 | 6708 | 128468 | 48936 |
-| Release | 150164 | 0 | 6712 | 146068 | 55732 |
+| Debug | 130552 | 0 | 6704 | 126456 | 49148 |
+| Release | 146008 | 0 | 6708 | 141912 | 55144 |
 
 Heap and stack (2048 bytes each) are not included in the RAM column.
