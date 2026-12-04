@@ -148,6 +148,12 @@ workaround for `PIO0_5` in the out8-bcu1 pin table is therefore not needed there
   (`SystemCoreClock / 1000000 - 1`, as the bus sets it); any other value, as well as
   `counterMode()` or `matchModePinConfig()` other than `DISABLE`, calls `fatalError()`.
   Convert the match values of the application to microseconds instead.
+- Match pins, PWM and capture exist only for the bus. `matchMode()` with `CLEAR`, `SET` or
+  `TOGGLE`, `pwmEnable()` on a channel other than `MAT0` of the bus timer and `captureMode()`
+  with `RISING_EDGE`, or with `FALLING_EDGE` on a channel other than `CAP0` of the bus timer,
+  call `fatalError()`. `captureMode()` with `DISABLE` or `INTERRUPT` alone is accepted on every
+  channel, as it captures nothing on the LPC11xx either. An application that drives a pin by a
+  timer (PWM of a dimmer, LED or relay) needs its own RP2350 implementation.
 - A match value that the counter has already passed fires at once. The LPC11xx fires it only
   after the counter wrapped and reached the value again.
 

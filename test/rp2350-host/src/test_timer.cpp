@@ -1159,7 +1159,8 @@ TEST_CASE("RP2350 timer: capture during a global interrupt lock is handled after
 }
 
 // ---------------------------------------------------------------------------------------------
-// Not emulated: prescaler other than 1 MHz, counter mode, match pin actions (fatalError() throws)
+// Not emulated: prescaler other than 1 MHz, counter mode, match pin actions, PWM and capture except for the bus
+// (fatalError() throws)
 // ---------------------------------------------------------------------------------------------
 
 TEST_CASE("RP2350 timer: prescaler() accepts only 1 MHz, another value stops with fatalError()", "[rp2350][timer]")
@@ -1184,6 +1185,62 @@ TEST_CASE("RP2350 timer: counterMode() and matchModePinConfig() accept only DISA
     CHECK_THROWS(timer16_0.counterMode(DISABLE, CAP0 | FALLING_EDGE));
     CHECK_NOTHROW(timer16_0.matchModePinConfig(TIMER_MATCH_MAT0, DISABLE));
     CHECK_THROWS(timer16_0.matchModePinConfig(TIMER_MATCH_MAT0, SET));
+}
+
+TEST_CASE("RP2350 timer: matchMode() with a pin action CLEAR, SET or TOGGLE stops with fatalError()", "[rp2350][timer]")
+{
+    // LPC11xx: matchMode() passes the pin action to matchModePinConfig() (sblib/src/timer.cpp, Timer::matchMode())
+    fresh();
+    timer16_1.begin();
+    timer16_0.begin();
+    // Every matchMode() of sblib/src/eib/bus.cpp sets INTERRUPT, RESET or both on timeChannel, MAT2 of timer16_1
+    // (BcuBase::BcuBase(), Bus::Bus())
+    CHECK_NOTHROW(timer16_1.matchMode(TIMER_MATCH_MAT2, RESET));
+    CHECK_NOTHROW(timer16_1.matchMode(TIMER_MATCH_MAT2, INTERRUPT));
+    CHECK_NOTHROW(timer16_1.matchMode(TIMER_MATCH_MAT2, INTERRUPT | RESET));
+    CHECK_NOTHROW(timer16_0.matchMode(TIMER_MATCH_MAT3, RESET | STOP));
+    CHECK_NOTHROW(timer16_0.matchMode(TIMER_MATCH_MAT3, DISABLE));
+
+    CHECK_THROWS_WITH(timer16_0.matchMode(TIMER_MATCH_MAT2, SET), "fatalError() called");
+    CHECK_THROWS_WITH(timer16_0.matchMode(TIMER_MATCH_MAT2, CLEAR | INTERRUPT), "fatalError() called");
+    CHECK_THROWS_WITH(timer16_0.matchMode(TIMER_MATCH_MAT0, TOGGLE | RESET), "fatalError() called");
+    CHECK_THROWS_WITH(timer16_1.matchMode(TIMER_MATCH_MAT0, SET), "fatalError() called");
+}
+
+TEST_CASE("RP2350 timer: pwmEnable() only for MAT0 of the bus timer, else fatalError()", "[rp2350][timer]")
+{
+    fresh();
+    timer16_1.begin();
+    timer16_0.begin();
+    timer32_1.begin();
+    // Bus::begin() enables PWM on pwmChannel, MAT0 of timer16_1 (BcuBase::BcuBase())
+    CHECK_NOTHROW(timer16_1.pwmEnable(TIMER_MATCH_MAT0));
+
+    CHECK_THROWS_WITH(timer16_1.pwmEnable(TIMER_MATCH_MAT2), "fatalError() called");
+    CHECK_THROWS_WITH(timer16_0.pwmEnable(TIMER_MATCH_MAT0), "fatalError() called");
+    CHECK_THROWS_WITH(timer16_0.pwmEnable(TIMER_MATCH_MAT2), "fatalError() called");
+    CHECK_THROWS_WITH(timer32_1.pwmEnable(TIMER_MATCH_MAT1), "fatalError() called");
+}
+
+TEST_CASE("RP2350 timer: captureMode() with an edge only for FALLING_EDGE on CAP0 of the bus timer, else fatalError()",
+          "[rp2350][timer][capture]")
+{
+    fresh();
+    timer16_1.begin();
+    timer16_0.begin();
+    // The bus captures falling edges on captureChannel, CAP0 of timer16_1 (BcuBase::BcuBase(), sblib/src/eib/bus.cpp)
+    CHECK_NOTHROW(timer16_1.captureMode(CAP0, FALLING_EDGE));
+    CHECK_NOTHROW(timer16_1.captureMode(CAP0, FALLING_EDGE | INTERRUPT));
+    // Without an edge the LPC11xx loads no capture register, and CAPnI interrupts only on such a load (UM10398
+    // Rev. 12.4, 18.7.8, table 289): accepted on every timer and channel
+    CHECK_NOTHROW(timer16_0.captureMode(CAP0, DISABLE));
+    CHECK_NOTHROW(timer16_0.captureMode(CAP1, INTERRUPT));
+    CHECK_NOTHROW(timer16_1.captureMode(CAP1, DISABLE));
+
+    CHECK_THROWS_WITH(timer16_1.captureMode(CAP0, RISING_EDGE), "fatalError() called");
+    CHECK_THROWS_WITH(timer16_1.captureMode(CAP0, RISING_EDGE | FALLING_EDGE), "fatalError() called");
+    CHECK_THROWS_WITH(timer16_1.captureMode(CAP1, FALLING_EDGE), "fatalError() called");
+    CHECK_THROWS_WITH(timer16_0.captureMode(CAP0, FALLING_EDGE | INTERRUPT), "fatalError() called");
 }
 
 // ---------------------------------------------------------------------------------------------

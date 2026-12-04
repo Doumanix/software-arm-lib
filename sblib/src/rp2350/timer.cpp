@@ -42,9 +42,16 @@
  *  Timer logic taken over from the RP2354 bring-up (theport), the scheduling with the SDK
  *  alarm pool replaced by a dedicated hardware alarm.
  *
- *  Not emulated: prescaler (always 1 MHz), counterMode(), match pin actions CLEAR/SET/TOGGLE
- *  except the bus PWM, capture on other pins and timers. A prescaler other than 1 MHz and
- *  counterMode() or matchModePinConfig() other than DISABLE call fatalError().
+ *  Not emulated: prescaler (always 1 MHz), counterMode(), match pin actions CLEAR/SET/TOGGLE,
+ *  PWM except the bus PWM, capture except falling edges on CAP0 of the bus timer. These calls
+ *  stop with fatalError():
+ *  - prescaler() with a value other than 1 MHz,
+ *  - counterMode() and matchModePinConfig() with a value other than DISABLE,
+ *  - matchMode() with CLEAR, SET or TOGGLE (passed to matchModePinConfig() as on the LPC11xx),
+ *  - pwmEnable() on a channel other than MAT0 of the bus timer,
+ *  - captureMode() with RISING_EDGE, or with FALLING_EDGE on a channel other than CAP0 of the
+ *    bus timer. DISABLE and INTERRUPT without an edge are accepted on every channel; without an
+ *    edge the LPC11xx captures nothing and raises no capture interrupt either.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
@@ -967,6 +974,10 @@ bool Timer::flag(const TimerCapture capture) const
 
 void Timer::matchMode(const int channel, const int mode) const
 {
+    // As on the LPC11xx the pin action goes to matchModePinConfig(), which accepts none (fatalError())
+    constexpr int MatchPinActions = CLEAR | SET | TOGGLE;
+    matchModePinConfig(channel, mode & MatchPinActions);
+
     timers[timerNum].matchModeValue[channel] = mode;
     scheduleNextAlarm(timerNum);
 }
@@ -1001,6 +1012,14 @@ unsigned int Timer::match(const int channel) const
 
 void Timer::captureMode(const int channel, const int mode) const
 {
+    // Capture is emulated only for the bus: falling edges on CAP0 of the bus timer (PIN_EIB_RX). DISABLE and INTERRUPT
+    // without an edge are accepted on every channel: without an edge the LPC11xx captures nothing and raises no
+    // interrupt either.
+    const bool busCapture = hasBusPins(timerNum) && channel == CAP0;
+    if ((mode & RISING_EDGE) || ((mode & FALLING_EDGE) && !busCapture))
+    {
+        fatalError();
+    }
     timers[timerNum].captureModeValue[channel] = mode;
     if (channel == CAP0)
     {
@@ -1020,6 +1039,11 @@ unsigned int Timer::capture(const int channel) const
 
 void Timer::pwmEnable(const int channel) const
 {
+    // PWM is emulated only for the bus: MAT0 of the bus timer starts the pulse on PIN_EIB_TX
+    if (!hasBusPins(timerNum) || channel != PwmStartChannel)
+    {
+        fatalError();
+    }
     timers[timerNum].pwmEnabled[channel] = true;
     scheduleNextAlarm(timerNum);
 }
