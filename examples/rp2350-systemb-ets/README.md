@@ -14,8 +14,8 @@ The identity passed to `bcu.begin()` must match the ETS product. It is set with 
 | `SYSTEMB_ETS_DEVICE_TYPE` | `0xF7B0` | Device type (application number) |
 | `SYSTEMB_ETS_APP_VERSION` | `1` | Application version |
 
-The defaults match the test product `M-004C_A-F7B0-01-70BC` (test bus project "SB Testbus SystemB 07B0", device
-1.1.101, objects 0 to 3 linked to the group addresses 3/0/1 to 3/0/4). Another identity:
+The defaults match the test product `M-004C_A-F7B0-05-604E` (ETS objects `Number` 1 to 4 linked to the group
+addresses 3/0/1 to 3/0/4; the firmware counts the objects from 0, so ETS object 1 is object 0 in the code). Another identity:
 
 ```
 cmake --preset rp2350-pico2 -DSYSTEMB_ETS_MANUFACTURER=0x00FA -DSYSTEMB_ETS_DEVICE_TYPE=0x1234 \
