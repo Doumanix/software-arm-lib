@@ -414,13 +414,12 @@ TEST_CASE("RP2350 timer PIO: an alarm interrupt within match() that finds MAT2 d
     // A timer call from the main context changes the state with interrupts enabled and plans the TX edges only
     // then (scheduleNextAlarm()). An alarm interrupt in between finds MAT2 due while the state machine still has
     // the old pulse end: the match processing notes the end, the state machine switches it PioTargetLeadUs later.
-    // Interrupts after the MAT2 event read the match output LOW, as on the LPC11xx after the reset.
+    // An interrupt after the MAT2 event and before that switch ends the pulse of the emulation (endPendingPulse()).
     fresh();
     const auto t0 = startBusPulse(104); // pulse t0 + 104 to t0 + 139
     timer16_1.match(TIMER_MATCH_MAT1, 120);
     timer16_1.matchMode(TIMER_MATCH_MAT1, INTERRUPT);
-    timer16_1.match(TIMER_MATCH_MAT3, 8); // after the reset by MAT2 (t0 + 113): before the state machine ends the pulse
-    timer16_1.matchMode(TIMER_MATCH_MAT3, INTERRUPT);
+    bool rearmMat0 = false;
     uint64_t windowUs = 0;
     uint64_t levelReadUs = 0;
     bool levelAfterEnd = true;
@@ -429,6 +428,10 @@ TEST_CASE("RP2350 timer PIO: an alarm interrupt within match() that finds MAT2 d
         if (timer16_1.flag(TIMER_MATCH_MAT1) && windowUs == 0)
         {
             windowUs = sim::now();
+            if (rearmMat0)
+            {
+                timer16_1.match(TIMER_MATCH_MAT0, 111); // before the MAT2 event (112): passed, due at once
+            }
         }
         if (timer16_1.flag(TIMER_MATCH_MAT3) && windowUs != 0 && levelReadUs == 0)
         {
@@ -437,6 +440,20 @@ TEST_CASE("RP2350 timer PIO: an alarm interrupt within match() that finds MAT2 d
         }
         timer16_1.resetFlags();
     };
+    SECTION("MAT2 with RESET: interrupts after the MAT2 event read the match output LOW, as on the LPC11xx")
+    {
+        timer16_1.match(TIMER_MATCH_MAT3, 8); // after the reset by MAT2 (t0 + 113): before the end is switched
+        timer16_1.matchMode(TIMER_MATCH_MAT3, INTERRUPT);
+    }
+    SECTION("MAT2 without RESET, MAT0 re-armed in that interrupt before the MAT2 event: no second pulse")
+    {
+        // The MAT3 interrupt ends the pulse before the state machine switches it; MAT0 lies within the ended pulse
+        // and is consumed
+        timer16_1.matchMode(TIMER_MATCH_MAT2, INTERRUPT);
+        timer16_1.match(TIMER_MATCH_MAT3, 121);
+        timer16_1.matchMode(TIMER_MATCH_MAT3, INTERRUPT);
+        rearmMat0 = true;
+    }
     sim::runUntil(t0 + 115);
     REQUIRE(sim::pinLevel(PIN_EIB_TX));
 
@@ -459,10 +476,13 @@ TEST_CASE("RP2350 timer PIO: an alarm interrupt within match() that finds MAT2 d
     REQUIRE(txEdges(true).size() == 1);
     REQUIRE(txEdges(false).size() == 1);
     CHECK(txEdges(false)[0] == windowUs + timer_emulation::PioTargetLeadUs);
-    // read between the MAT2 event and the pulse end switched by the state machine
-    REQUIRE(levelReadUs > windowUs);
-    REQUIRE(levelReadUs < txEdges(false)[0]);
-    CHECK_FALSE(levelAfterEnd);
+    if (!rearmMat0)
+    {
+        // read between the MAT2 event and the pulse end switched by the state machine
+        REQUIRE(levelReadUs > windowUs);
+        REQUIRE(levelReadUs < txEdges(false)[0]);
+        CHECK_FALSE(levelAfterEnd);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
