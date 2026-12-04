@@ -114,4 +114,4 @@ extern "C" void TIMER32_1_IRQHandler()
     onTimerIrq(TIMER32_1);
 }
 
-uint32_t SystemCoreClock = SYS_CLK_HZ; // sblib/platform.h, as in src/rp2350/platform.cpp:17
+uint32_t SystemCoreClock = SYS_CLK_HZ; // sblib/platform.h, defined like in the RP2350 platform (rp2350/platform.cpp)

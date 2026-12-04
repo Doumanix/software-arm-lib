@@ -122,7 +122,6 @@ TEST_CASE("RP2350 timer: match with INTERRUPT calls the handler at the match tim
     CHECK(timer16_0.match(TIMER_MATCH_MAT1) == 500);
 }
 
-// An earlier version of the emulation re-fired every microsecond until the match value changed.
 TEST_CASE("RP2350 timer: match without RESET fires once per counter cycle (TC == MR)", "[rp2350][timer]")
 {
     // LPC11xx: the next match event is when the 16 bit counter reaches MR again (65536 us later).
@@ -186,7 +185,6 @@ TEST_CASE("RP2350 timer: a match that becomes due while its alarm is programmed 
     CHECK(mat1->timeUs == t0 + startUs + 40 + PutDelayUs);
 }
 
-// An earlier version of the emulation restarted at 0 when TC == MR (cycle MR instead of MR + 1).
 // Also covered by the bus PWM tests below.
 TEST_CASE("RP2350 timer: RESET cycle has MR + 1 microseconds", "[rp2350][timer]")
 {
@@ -216,7 +214,8 @@ TEST_CASE("RP2350 timer: RESET cycle has MR + 1 microseconds", "[rp2350][timer]"
 
 TEST_CASE("RP2350 timer: RESET without INTERRUPT resets the counter, sets no flag, calls no handler", "[rp2350][timer]")
 {
-    // The flags hold only the sources of an interrupt (sblib/inc/sblib/timer.h:259)
+    // The interrupt register IR flags a match only if it generates an interrupt (UM10398 Rev. 12.4, 18.7.1,
+    // table 287)
     fresh();
     timer16_0.begin();
     timer16_0.matchMode(TIMER_MATCH_MAT1, RESET);
@@ -850,9 +849,8 @@ TEST_CASE("RP2350 timer: edges closer than 8 us are captured (no spike filter)",
 
 TEST_CASE("RP2350 timer: an edge one RESET cycle later at a close timer value is captured", "[rp2350][timer][capture]")
 {
-    // The former spike filter compared timer values. With a match RESET every bit
-    // time (bus.cpp while sending), an edge 104 us after the last accepted one has the same timer value
-    // and was dropped, one at +106 us (value +2) too. There is no filter at all now.
+    // With a match RESET every bit time (bus.cpp while sending), an edge 104 us after the previous one has the
+    // same timer value, one at +106 us the value + 2. As on the LPC11xx every edge is captured.
     fresh();
     timer16_1.begin();
     timer16_1.captureMode(CAP0, FALLING_EDGE | INTERRUPT);
@@ -1002,7 +1000,7 @@ TEST_CASE("RP2350 timer: capture during a global interrupt lock is handled after
 
 TEST_CASE("RP2350 timer: prescaler() accepts only 1 MHz, another value stops with fatalError()", "[rp2350][timer]")
 {
-    constexpr unsigned int Prescaler1MHz = SYS_CLK_HZ / 1000000 - 1;   // TIMER_PRESCALER, sblib/eib/bus_const.h:106
+    constexpr unsigned int Prescaler1MHz = SYS_CLK_HZ / 1000000 - 1;   // TIMER_PRESCALER of sblib/eib/bus_const.h
     constexpr unsigned int Prescaler100kHz = SYS_CLK_HZ / 100000 - 1; // 10 us per tick
     fresh();
     timer32_0.begin();

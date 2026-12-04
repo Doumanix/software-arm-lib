@@ -11,6 +11,11 @@
  *  can be the output pin itself, without the 2 cycles of input synchronisation).
  *  Other instructions throw: the programs must not use them.
  *
+ *  Limits: the model is not the chip. It has no input synchronisation (2 cycles on the chip, so an input edge is
+ *  seen 2 cycles later than here); the tests show the cycle counts of the programs, not the behaviour of the chip. On the device (Pico 2 test board on a KNX bus) a logic analyser with
+ *  2 MHz sampling measured TX bit pulses of 35.0 to 35.5 us, a bit grid within 0.5 us and the echo of a TX edge on
+ *  RX after 1.1 us.
+ *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.
