@@ -299,7 +299,8 @@ namespace timer_emulation
 
         uint32_t firstUs = wantedUs;
         // The lead counts from the write of the pair: wait for room in the TX FIFO first (pioTxSend() then writes at
-        // once, interrupts are disabled)
+        // once, interrupts are disabled). Also if no pair follows: the decisions below need the time after the wait,
+        // and a FIFO still full after PioSendWaitUs means a state machine that takes nothing (not expected).
         pioTxWaitForRoom();
         const uint32_t sendUs = nowUs();
         // The planned edge became fixed meanwhile (the time advanced while computing): keep it
