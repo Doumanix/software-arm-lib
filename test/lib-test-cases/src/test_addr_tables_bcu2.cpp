@@ -174,7 +174,7 @@ TEST_CASE("BCU2 RAM copy of the group addresses holds the length of the table", 
     putAddress(table.bytes + 1, 1, 0x0064);
     uint8_t length = 0xff;
 
-    SECTION("the length of the last refresh, the other bytes from the user EEPROM")
+    SECTION("tableLength() gives the length of the last refresh, readAddrTable() the user EEPROM")
     {
         table.bytes[0] = 0;
         tables->enableGroupAddressCache();
@@ -185,9 +185,8 @@ TEST_CASE("BCU2 RAM copy of the group addresses holds the length of the table", 
 
         table.bytes[0] = 2;
         CHECK(table.tableLength() == 0); // the copy changes only on a refresh
-        uint8_t twoBytes[2] = {};
-        REQUIRE(tables->readAddrTable(0, twoBytes, 2)); // not the length alone: from the user EEPROM
-        CHECK(twoBytes[0] == 2);
+        REQUIRE(tables->readAddrTable(0, &length, 1)); // the user EEPROM, also for the length alone
+        CHECK(length == 2);
         tables->refreshGroupAddresses();
         CHECK(table.tableLength() == 2);
         CHECK(table.indexOfAddr(0x0064) == 1);
@@ -207,15 +206,14 @@ TEST_CASE("BCU2 RAM copy of the group addresses holds the length of the table", 
         table.bytes[0] = 0;
         tables->enableGroupAddressCache();
         REQUIRE(table.tableLength() == 0);
-        REQUIRE(tables->readAddrTable(0, &length, 1));
         REQUIRE(table.bcu.userEeprom->setAddrTabAddr(0xF000)); // neither in the user EEPROM nor in the user RAM
         tables->refreshGroupAddresses();
-        CHECK_FALSE(tables->readAddrTable(0, &length, 1));
+        uint16_t copied = 0;
+        CHECK_FALSE(tables->tableLength(copied));
         CHECK(table.indexOfAddr(0x0064) == -1);
         REQUIRE(table.bcu.userEeprom->setAddrTabAddr(TestAddrTablesBCU2::TableAddress));
         tables->refreshGroupAddresses();
-        REQUIRE(tables->readAddrTable(0, &length, 1));
-        CHECK(length == 0);
+        CHECK(table.tableLength() == 0);
     }
 
     SECTION("a table read only in part keeps its length, it is no table of length 0")
@@ -231,8 +229,7 @@ TEST_CASE("BCU2 RAM copy of the group addresses holds the length of the table", 
         REQUIRE(table.tableLength() == 0);
         bytes[0] = 255;
         tables->refreshGroupAddresses();
-        REQUIRE(tables->readAddrTable(0, &length, 1));
-        CHECK(length == 255);
+        CHECK(table.tableLength() == 255);
         CHECK(table.indexOfAddr(0x0064) == -1);
     }
 }

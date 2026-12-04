@@ -31,6 +31,13 @@ public:
     int indexOfAddr(int addr) override;
 
     /**
+     * @brief Get the number of group addresses, see @ref AddrTables::tableLength.
+     * @details The 2 octets count of the table, without the individual address. Without the RAM copy of
+     *          @ref AddrTablesBCU2, like @ref indexOfAddr.
+     */
+    [[nodiscard]] bool tableLength(uint16_t& length) override;
+
+    /**
      * Read a part of the association table, without a pointer into the memory.
      *
      * @param offset Offset of the first byte to read, 0 is the 2 octet count (big endian). Entry i (from 0) starts at

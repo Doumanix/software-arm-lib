@@ -14,6 +14,11 @@ int AddrTablesSYSTEMB::indexOfAddr(const int addr)
     return AddrTables::indexOfAddr(addr);
 }
 
+bool AddrTablesSYSTEMB::tableLength(uint16_t& length)
+{
+    return AddrTables::tableLength(length);
+}
+
 bool AddrTablesSYSTEMB::readAssocTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
     return readTable(bcu->userEeprom->assocTabAddr(), 4, offset, buffer, length);
