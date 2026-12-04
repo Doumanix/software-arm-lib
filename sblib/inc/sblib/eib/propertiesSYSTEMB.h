@@ -34,6 +34,20 @@ public:
     bool propertyValueReadTelegram(int objectIdx, PropertyID propertyId, int count, int start, uint8_t* sendBuffer) override;
     bool propertyValueWriteTelegram(int objectIdx, PropertyID propertyId, int count, int start, uint8_t* sendBuffer) override;
 
+    /**
+     * Sets PID_ERROR_CODE of the interface object @p objectIdx (1 to 5) when a failed write of the user memory takes
+     * its load state to Error: SYSTEMB::userMemoryWriteFailed() for the objects in Loading,
+     * SYSTEMB::loadStateWriteFailed() for the object BCU2::storeLoadState() couldn't store.
+     *
+     * @details The code is 1, "general device fault (e.g. RAM, EEPROM, UI, watchdog, ...)" of DPT_ErrorClass_System
+     *          (KNX 03_07_02 20.011): writing the non-volatile memory failed, not its size (that is 6). KNX 03_05_01
+     *          4.2.28 assigns no code to a cause, so this is an interpretation. A code set before (e.g. 6 by the load
+     *          event of the same telegram) stays, the first cause is kept. The code is in the user EEPROM like the load
+     *          state: if the flush fails, it stays in the RAM mirror until the next flush. Unload sets it to 0.
+     *          The device object and other indexes have no error code and are ignored.
+     */
+    void setWriteFailedErrorCode(int objectIdx) const;
+
 protected:
     const PropertyDef* const* propertiesTab() const override { return propertiesTabSystemB; }
 
