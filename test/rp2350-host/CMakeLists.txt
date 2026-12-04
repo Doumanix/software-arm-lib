@@ -25,11 +25,14 @@ add_executable(rp2350_host_tests
     src/main.cpp
     src/test_timer.cpp
     sim/pico_sim.cpp
+    ${SBLIB_PATH}/src/rp2350/timer.cpp
+    ${SBLIB_PATH}/src/rp2350/timer_pio_rx.cpp
+    ${SBLIB_PATH}/src/rp2350/timer_pio_tx.cpp
 )
 target_include_directories(rp2350_host_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/sim  # hardware/*.h of the Pico SDK (simulation)
     ${SBLIB_PATH}/inc
-    ${SBLIB_PATH}/src                # rp2350/timer.cpp is included by the test
+    ${SBLIB_PATH}/src                # rp2350/timer_emulation.h, the internal header of the timer emulation
     ${PICO_SDK_PIO_INCLUDE}
     ${CATCH_PATH}/inc
 )

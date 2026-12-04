@@ -80,9 +80,75 @@ namespace timer_emulation
     // The timers, index TIMER16_0 ... TIMER32_1
     extern TimerState timers[TimerCount];
 
+    // Timer of each hardware alarm (index: alarm number), -1 if none (timer.cpp)
+    extern int8_t timerOfAlarm[NUM_GENERIC_TIMERS * NUM_ALARMS];
+
     // KNX bus by PIO: PIO0, because digital_pin.cpp gives PIN_EIB_TX the function of PIO0
     PIO const BusPio = pio0;
     constexpr uint RxDmaIrq = DMA_IRQ_0;
+
+    /**
+     * TX by a state machine with its own copy of the system time (timer_pio_tx.cpp): X = -TIMERAWL, decremented once
+     * per microsecond (TxCyclesPerUs cycles at clk_sys / divider). ISR holds the time of the next edge, OSR the one
+     * after it (encoded -t, 0 = none): a pulse start with its end. When X reaches ISR, the state machine toggles
+     * PIN_EIB_TX, pushes -t as confirmation and continues with OSR. The emulation gives it pairs of edge times.
+     */
+    struct PioTxEdge
+    {
+        uint32_t edgeUs = 0;   // time of the edge
+        uint32_t wantedUs = 0; // time the emulation wanted (edgeUs is later for a late target)
+        bool rising = false;
+    };
+
+    struct PioTx
+    {
+        int sm = -1;
+        int programOffset = -1;
+        PioTxEdge planned[2]; // edges given to the state machine, in time order
+        uint8_t plannedCount = 0;
+        bool high = false; // TX level of the state machine after the last edge taken over
+    };
+
+    extern PioTx pioTx;
+
+    constexpr uint32_t TxCyclesPerUs = 10;
+    // An edge time must be this far ahead: the state machine reads its TX FIFO once per microsecond
+    constexpr int32_t PioTargetLeadUs = 3;
+    // Wait this long for room for a pair in the TX FIFO (4 words). The state machine takes a pair in every
+    // microsecond without an edge (wait: mov y, status) and none in a microsecond with an edge; a pulse start and
+    // its end can follow in the next two microseconds, so a pair is taken at the latest in the third microsecond
+    // after the current one (about 0.5 us into it), before the 4th tick. The wait ends with the 5th tick: 1 us more
+    // as margin.
+    constexpr int32_t PioSendWaitUs = 5;
+
+    // TX program (buildTxProgram() in timer_pio_tx.cpp)
+    constexpr uint TxProgramLength = 17;
+    constexpr uint TxProgramStart = 4; // loop, the wrap target
+    constexpr uint TxProgramWrap = 12; // tick, the end of the loop
+    extern uint16_t txProgramInstructions[TxProgramLength];
+
+    /**
+     * RX by PIO and DMA (timer_pio_rx.cpp): the state machine pushes one word per falling edge of PIN_EIB_RX. DMA
+     * channel drainChannel takes it from the RX FIFO and triggers stampChannel, which copies TIMERAWL to edgeUs and
+     * triggers drainChannel again. The end of stampChannel raises RxDmaIrq.
+     */
+    struct PioRx
+    {
+        int sm = -1;
+        int programOffset = -1;
+        int drainChannel = -1;
+        int stampChannel = -1;
+        uint32_t drainSink = 0;       // the words of the RX FIFO (not used)
+        volatile uint32_t edgeUs = 0; // system time of the last falling edge, written by DMA
+        bool hasEdge = false;         // lastEdgeUs is valid
+        uint32_t lastEdgeUs = 0;      // the last edge time processed
+    };
+
+    extern PioRx pioRx;
+
+    // RX program: one word into the RX FIFO per falling edge of the input pin (buildRxProgram() in timer_pio_rx.cpp)
+    constexpr uint RxProgramLength = 3;
+    extern uint16_t rxProgramInstructions[RxProgramLength];
 
     inline uint32_t nowUs()
     {

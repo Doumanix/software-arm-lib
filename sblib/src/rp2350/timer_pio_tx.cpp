@@ -22,44 +22,17 @@
 
 using namespace timer_emulation;
 
+namespace timer_emulation
+{
+    PioTx pioTx;
+    uint16_t txProgramInstructions[TxProgramLength];
+}
+
 namespace
 {
-    /**
-     * TX by a state machine with its own copy of the system time: X = -TIMERAWL, decremented once per
-     * microsecond (TxCyclesPerUs cycles at clk_sys / divider). ISR holds the time of the next edge, OSR the one
-     * after it (encoded -t, 0 = none): a pulse start with its end. When X reaches ISR, the state machine toggles
-     * PIN_EIB_TX, pushes -t as confirmation and continues with OSR. The emulation gives it pairs of edge times.
-     */
-    struct PioTxEdge
-    {
-        uint32_t edgeUs = 0;   // time of the edge
-        uint32_t wantedUs = 0; // time the emulation wanted (edgeUs is later for a late target)
-        bool rising = false;
-    };
-
-    struct PioTx
-    {
-        int sm = -1;
-        int programOffset = -1;
-        PioTxEdge planned[2]; // edges given to the state machine, in time order
-        uint8_t plannedCount = 0;
-        bool high = false; // TX level of the state machine after the last edge taken over
-    };
-
-    PioTx pioTx;
-
-    constexpr uint32_t TxCyclesPerUs = 10;
     constexpr uint32_t TxSmHz = 1000000 * TxCyclesPerUs;
-    // An edge time must be this far ahead: the state machine reads its TX FIFO once per microsecond
-    constexpr int32_t PioTargetLeadUs = 3;
     // The state machine switches an edge about 0.5 us into its microsecond: wait this long for the confirmation
     constexpr int32_t PioConfirmWaitUs = 3;
-    // Wait this long for room for a pair in the TX FIFO (4 words). The state machine takes a pair in every
-    // microsecond without an edge (wait: mov y, status) and none in a microsecond with an edge; a pulse start and
-    // its end can follow in the next two microseconds, so a pair is taken at the latest in the third microsecond
-    // after the current one (about 0.5 us into it), before the 4th tick. The wait ends with the 5th tick: 1 us more
-    // as margin.
-    constexpr int32_t PioSendWaitUs = 5;
     constexpr int PioSyncAttempts = 5;
     // pioTxExec(): the instruction takes one cycle of the state machine (0.1 us at TxSmHz); waitTicks(2) returns
     // right after the second tick of TIMERAWL, 1 to 2 us later
@@ -72,10 +45,6 @@ namespace
     // A pulse end planned with its start: at most this long after it (longer: planned after the start)
     constexpr uint32_t PioMaxPlannedPulseUs = 200;
 
-    constexpr uint TxProgramLength = 17;
-    constexpr uint TxProgramStart = 4; // loop, the wrap target
-    constexpr uint TxProgramWrap = 12; // tick, the end of the loop
-    uint16_t txProgramInstructions[TxProgramLength];
     pio_program_t txProgram = {};
 
     /**

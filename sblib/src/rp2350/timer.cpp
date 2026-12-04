@@ -89,13 +89,12 @@ Timer timer32_1(TIMER32_1);
 namespace timer_emulation
 {
     TimerState timers[TimerCount];
+    int8_t timerOfAlarm[NUM_GENERIC_TIMERS * NUM_ALARMS] = {-1, -1, -1, -1, -1, -1, -1, -1};
 }
 
 namespace
 {
     constexpr uint32_t PulseEndBusyWaitUs = 4; // bus PWM: wait in the interrupt for a pulse end this close
-
-    int8_t timerOfAlarm[NUM_GENERIC_TIMERS * NUM_ALARMS] = {-1, -1, -1, -1, -1, -1, -1, -1};
 
     // Hardware alarms by register (TIMER0): no SDK functions in flash and no spin lock in the interrupt path
 
