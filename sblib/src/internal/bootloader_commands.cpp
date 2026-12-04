@@ -178,9 +178,17 @@ BootloaderDescriptor* debugOnlyBootloaderDescriptor()
 
 #endif
 
-bool checkApciForMagicWord(const uint8_t eraseCode, const uint8_t channelNumber)
+bool checkApciForMagicWord([[maybe_unused]] const uint8_t eraseCode, [[maybe_unused]] const uint8_t channelNumber)
 {
+#if defined(SBLIB_PLATFORM_RP2350)
+    // No Selfbus bootloader on the RP2350: this A_Restart is a Master Reset with Erase Code 07h and Channel Number FFh
+    // like any other. KNX 03_05_02 v02.01.02 3.7.1.2.3.1 (Table 4, page 82; Table 5, page 83) and the exception
+    // handling of 3.7.2 (3) and (4), page 88: Error Code 02h "Unsupported Erase Code" from a mask without Erase Code
+    // 07h, else 03h "Invalid Channel Number"; no restart.
+    return false;
+#else
     // The special version of APCI_MASTER_RESET_PDU used by Selfbus bootloader
     // restart with parameters, special meaning of erase=7 and channel=255 for bootloader mode
     return eraseCode == BOOTLOADER_MAGIC_ERASE && channelNumber == BOOTLOADER_MAGIC_CHANNEL;
+#endif
 }

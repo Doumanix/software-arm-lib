@@ -113,6 +113,9 @@ foreach(module iap pin)
         # the flash simulation itself: src/test_flash_sim.cpp
         target_sources(rp2350_${module}_tests PRIVATE src/test_flash_sim.cpp sim/flash_sim.cpp
             ${SBLIB_PATH}/src/rp2350/iap.cpp)
+        # the bootloader commands, without a Selfbus bootloader on the RP2350: src/test_bootloader_commands.cpp
+        target_sources(rp2350_${module}_tests PRIVATE src/test_bootloader_commands.cpp
+            ${SBLIB_PATH}/src/internal/bootloader_commands.cpp)
         target_compile_definitions(rp2350_${module}_tests PRIVATE IAP_EMULATION)
     endif()
     add_test(NAME rp2350_${module}_tests COMMAND rp2350_${module}_tests)
