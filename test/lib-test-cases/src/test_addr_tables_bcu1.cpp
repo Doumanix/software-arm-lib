@@ -92,6 +92,21 @@ TEST_CASE("BCU1 address table count includes the individual address", "[addr_tab
         CHECK(f.table.indexOfAddr(0x3333) == -1);
     }
 
+    SECTION("117 entries run into the checksum and find nothing")
+    {
+        // Entry 116 would cover the checksum at 0xff (userEepromBCU1.h, checksumOffset)
+        constexpr int n = 117;
+        f.eeprom.setAddrTabSize(n);
+        for (int i = 1; i < n; ++i)
+        {
+            f.address(i, 0x2000 + i);
+        }
+        CHECK(f.table.indexOfAddr(0x2001) == -1);
+        CHECK(f.table.indexOfAddr(0x2000 + n - 2) == -1);
+        uint8_t checksum = 0;
+        CHECK_FALSE(f.table.readAddrTable(1 + 2 * (n - 1), &checksum, 1));
+    }
+
     SECTION("maximum encoded count in synthetic extended backing")
     {
         // 255 cannot fit in BCU1 EEPROM and must be rejected before scanning.

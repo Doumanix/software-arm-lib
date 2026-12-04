@@ -48,7 +48,8 @@ namespace bustest
         bool lastSuccessful = false;
     };
 
-    // Knows GroupAddress. With a table (lengthByte is its first byte, as in BCU1/BCU2) it knows it only from 2 entries on
+    // Knows GroupAddress. With a table (lengthByte is its first byte, as in BCU1/BCU2) it knows it only from 2
+    // entries on
     class TestAddrTables : public AddrTables
     {
     public:
@@ -63,7 +64,11 @@ namespace bustest
         bool readAssocTable(uint32_t, uint8_t*, uint32_t) override { return false; }
         bool readAddrTable(const uint32_t offset, uint8_t* buffer, const uint32_t length) override
         {
-            // the table holds only its length byte
+            // the table holds only its length byte; the bus reads it at offset 0
+            if (offset == 0)
+            {
+                ++lengthReads;
+            }
             if (!hasTable || (offset + length > 1))
             {
                 return false;
@@ -77,6 +82,7 @@ namespace bustest
 
         bool hasTable = false;
         uint8_t lengthByte = 0;
+        int lengthReads = 0; //!< reads at offset 0, the length of the table
     };
 
     extern TestAddrTables addrTables;

@@ -166,6 +166,38 @@ TEST_CASE("BCU2 address table count includes the individual address", "[addr_tab
     }
 }
 
+TEST_CASE("BCU2 address table search finds every entry of the largest table", "[addr_tables_bcu2][no_eeprom_pointer]")
+{
+    // Length 255 is the largest of the 1 octet length field. The search and the RAM copy read chunks of
+    // AddrTables::TableReadChunk entries, every position checks also the chunk borders (16/17, 32/33, ...).
+    TestAddrTablesBCU2 table;
+    auto* tables = static_cast<AddrTablesBCU2*>(table.bcu.addrTables);
+    constexpr int n = 255;
+    table.bytes[0] = n;
+    putAddress(table.bytes + 1, 0, 0x1165);
+    for (int i = 1; i < n; ++i)
+    {
+        putAddress(table.bytes + 1, i, 0x2000 + i);
+    }
+
+    SECTION("without the RAM copy")
+    {
+        for (int i = 1; i < n; ++i)
+        {
+            CHECK(table.indexOfAddr(0x2000 + i) == i);
+        }
+    }
+
+    SECTION("with the RAM copy")
+    {
+        tables->enableGroupAddressCache();
+        for (int i = 1; i < n; ++i)
+        {
+            CHECK(table.indexOfAddr(0x2000 + i) == i);
+        }
+    }
+}
+
 TEST_CASE("BCU2 RAM copy of the group addresses holds the length of the table", "[addr_tables_bcu2][no_eeprom_pointer]")
 {
     TestAddrTablesBCU2 table;
