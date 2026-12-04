@@ -20,20 +20,24 @@ struct TestSize
     uint32_t start;
     uint32_t size;
     uint32_t flashSize;
+    uint32_t resultFlashStart;
 };
 
 static std::vector<TestSize> testSizes = {
-    { 0, 1, 1 },            // lower limit
-    { 0x100, 256,  256 },   // BCU 1
-    { 0x100, 1024, 1024 },  // BCU 2
-    { 0x3f00, 3072, 4096 }, // Mask 0x0701, 0x0705
-    { 0x3300, 3072, 4096 }  // System B
+    { 0, 1, 1, 0xffff },            // lower limit
+    { 0x100, 256,  256, 0xff00 },   // BCU 1
+    { 0x100, 1024, 1024, 0xfc00 },  // BCU 2
+    { 0x3f00, 3072, 4096, 0xf000 }, // Mask 0x0701, 0x0705
+    { 0x3300, 3072, 4096, 0xf000 }  // System B
 };
+
+// resultFlashStart is the start in a flash of 64 KiB, the preset x64_rp simulates a larger flash
+constexpr uint32_t ResultFlashSize = 0x10000;
 
 TEST_CASE("User EEPROM test", "[userEeprom]")
 {
     // Test declared ranges
-    for (const auto& [start, size, flashSize] : testSizes)
+    for (const auto& [start, size, flashSize, resultFlashStart] : testSizes)
     {
         // Test a new mcu with erased flash
         IAP_Init_Flash(0xff);
@@ -54,9 +58,7 @@ TEST_CASE("User EEPROM test", "[userEeprom]")
         //     i--;
         // }
         // printf("i: %x\n", i);
-        REQUIRE(validPage == (FLASH + iapFlashSize() - flashSize));
-        // The user EEPROM starts at the end of the simulated flash, whose size depends on the build
-        REQUIRE(validPage == (&FLASH[FLASH_SIZE - flashSize]));
+        REQUIRE(validPage == (&FLASH[(FLASH_SIZE - ResultFlashSize) + resultFlashStart]));
         delete testUserEeprom;
     }
 }

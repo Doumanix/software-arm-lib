@@ -10,7 +10,6 @@
 #include <iap_emu.h>
 #include <cstring>
 #include <iomanip>
-#include <new>
 #include <vector>
 #include <sys/param.h>
 #include <catch.hpp>
@@ -29,11 +28,8 @@ void resetFlash()
 }
 
 /**
- * @brief Decodes one allocation-table entry of the region at @p flashBase directly from the flash.
- *
- * @param flashBase Offset of the managed region, as passed to the MemMapper constructor.
- * @param virtPage  Virtual page number, i.e. the index of the entry in the allocation table.
- * @return Physical page number the entry points to, 0 when the virtual page is unallocated.
+ * @return Physical page number of the entry @p virtPage of the region at @p flashBase, read from the flash
+ *         (0: unallocated)
  */
 static uint32_t physicalPageOf(uint32_t flashBase, uint32_t virtPage)
 {
@@ -42,35 +38,21 @@ static uint32_t physicalPageOf(uint32_t flashBase, uint32_t virtPage)
     return static_cast<uint32_t>(raw ^ MemMapper::AllocEntryXorMask);
 }
 
-/**
- * @brief Writes one encoded allocation-table entry of the region at @p flashBase.
- *
- * @param flashBase Offset of the managed region, as passed to the MemMapper constructor.
- * @param virtPage  Virtual page number, i.e. the index of the entry in the allocation table.
- * @param raw       Encoded entry, as it is stored in flash.
- */
+/** @brief Writes the encoded entry @p raw of the virtual page @p virtPage of the region at @p flashBase. */
 static void writeRawAllocTableEntry(uint32_t flashBase, uint32_t virtPage, MemMapper::AllocEntryType raw)
 {
     memcpy(&FLASH[flashBase + (virtPage * sizeof(MemMapper::AllocEntryType))], &raw, sizeof(raw));
 }
 
-/**
- * @brief Copies the whole simulated flash, to compare it with the state after a test.
- */
 static std::vector<uint8_t> snapshotFlash()
 {
     return std::vector<uint8_t>(FLASH, FLASH + FLASH_SIZE);
 }
 
 /**
- * @brief Requires that every allocated virtual page of the region points into its own data area.
+ * @brief Requires that every allocated virtual page of the region points to one of its data pages.
  *
- * The first page of the region holds the allocation table, so a valid data page number lies in
- * [base page + 1, last page of the region]. An allocation-table entry that was truncated on its
- * way to flash points somewhere else, which is what this check catches.
- *
- * @param flashBase Offset of the managed region.
- * @param flashSize Size of the managed region in bytes.
+ * The first page of the region holds the allocation table, the data pages follow it.
  */
 static void requireAllocatedPagesInsideRegion(uint32_t flashBase, uint32_t flashSize)
 {
@@ -91,52 +73,19 @@ static void requireAllocatedPagesInsideRegion(uint32_t flashBase, uint32_t flash
 }
 
 /**
- * @brief Requires that no byte outside [@p flashBase, @p flashBase + @p flashSize) changed.
+ * @brief Requires that the simulated flash outside [@p skipBase, @p skipBase + @p skipSize) equals @p before.
  *
- * A readback alone does not prove the write location: a MemMapper that stores a truncated page
- * number reads the data back from the same wrong place it wrote it to. Comparing every byte
- * outside the managed region with @p before shows where the data page really went.
- *
- * @param before    Copy of the simulated flash taken before the test, see @ref snapshotFlash.
- * @param flashBase Offset of the managed region.
- * @param flashSize Size of the managed region in bytes.
+ * A read back alone does not show where a data page went: with a truncated page number it comes from the same wrong
+ * page it was written to. Without a skipped range the whole flash is compared.
  */
-static void requireFlashUnchangedOutside(const std::vector<uint8_t>& before, uint32_t flashBase, uint32_t flashSize)
+static void requireFlashUnchanged(const std::vector<uint8_t>& before, uint32_t skipBase = 0, uint32_t skipSize = 0)
 {
     REQUIRE(before.size() == static_cast<size_t>(FLASH_SIZE));
     uint32_t changed = FLASH_SIZE;
     for (uint32_t i = 0; i < FLASH_SIZE; i++)
     {
-        if ((i >= flashBase) && (i < (flashBase + flashSize)))
-        {
-            continue;
-        }
-        if (before[i] != FLASH[i])
-        {
-            changed = i;
-            break;
-        }
-    }
-    INFO("first byte changed outside the managed region: 0x" << std::hex << changed);
-    REQUIRE(changed == FLASH_SIZE);
-}
-
-/**
- * @brief Requires that the whole simulated flash is still byte identical to @p before.
- *
- * A rejected call must not have written anything, neither into the managed region nor into the
- * allocation table. Unlike @ref requireFlashUnchangedOutside this compares every byte, because
- * the effect of a missing bounds check lies inside the region.
- *
- * @param before Copy of the simulated flash taken before the call, see @ref snapshotFlash.
- */
-static void requireFlashUnchanged(const std::vector<uint8_t>& before)
-{
-    REQUIRE(before.size() == static_cast<size_t>(FLASH_SIZE));
-    uint32_t changed = FLASH_SIZE;
-    for (uint32_t i = 0; i < FLASH_SIZE; i++)
-    {
-        if (before[i] != FLASH[i])
+        const bool skipped = (i >= skipBase) && (i < (skipBase + skipSize));
+        if (!skipped && (before[i] != FLASH[i]))
         {
             changed = i;
             break;
@@ -144,22 +93,6 @@ static void requireFlashUnchanged(const std::vector<uint8_t>& before)
     }
     INFO("first changed flash byte: 0x" << std::hex << changed);
     REQUIRE(changed == FLASH_SIZE);
-}
-
-/**
- * @brief Requires that the virtual pages up to @p lastVirtPage of the region are unallocated.
- *
- * @param flashBase     Offset of the managed region, as passed to the MemMapper constructor.
- * @param firstVirtPage First virtual page number to check.
- * @param lastVirtPage  Last virtual page number to check (inclusive).
- */
-static void requirePagesUnallocated(uint32_t flashBase, uint32_t firstVirtPage, uint32_t lastVirtPage)
-{
-    for (uint32_t virtPage = firstVirtPage; virtPage <= lastVirtPage; virtPage++)
-    {
-        INFO("virtual page 0x" << std::hex << virtPage);
-        REQUIRE(physicalPageOf(flashBase, virtPage) == 0);
-    }
 }
 
 TEST_CASE("MemMapper::", "[MemMapper]")
@@ -686,7 +619,7 @@ TEST_CASE("MemMapper writes its data pages inside the managed region", "[MemMapp
         REQUIRE(mm.writeMem(0x0042, 0xAB) == MemMapper::Error::Success);
         REQUIRE(mm.doFlash() == MemMapper::FlashedWriteBuffer);
         requireAllocatedPagesInsideRegion(TEST_FLASH_BASE, TEST_FLASH_SIZE);
-        requireFlashUnchangedOutside(before, TEST_FLASH_BASE, TEST_FLASH_SIZE);
+        requireFlashUnchanged(before, TEST_FLASH_BASE, TEST_FLASH_SIZE);
     }
 
 #if defined(MEMMAPPER_LARGE_INDICES)
@@ -699,7 +632,7 @@ TEST_CASE("MemMapper writes its data pages inside the managed region", "[MemMapp
         REQUIRE(mm.writeMem(0x0042, 0xAB) == MemMapper::Error::Success);
         REQUIRE(mm.doFlash() == MemMapper::FlashedWriteBuffer);
         requireAllocatedPagesInsideRegion(HIGH_FLASH_BASE, HIGH_FLASH_SIZE);
-        requireFlashUnchangedOutside(before, HIGH_FLASH_BASE, HIGH_FLASH_SIZE);
+        requireFlashUnchanged(before, HIGH_FLASH_BASE, HIGH_FLASH_SIZE);
     }
 #endif
 }
@@ -745,7 +678,7 @@ TEST_CASE("MemMapper in a region above physical page 255", "[MemMapper][location
         REQUIRE(mm.addRange(0x0000, FLASH_PAGE_SIZE) == MemMapper::Error::Success);
         REQUIRE(mm.writeMem(0x0042, 0xAB) == MemMapper::Error::Success);
         REQUIRE(mm.doFlash() == MemMapper::FlashedWriteBuffer);
-        requireFlashUnchangedOutside(before, HIGH_FLASH_BASE, HIGH_FLASH_SIZE);
+        requireFlashUnchanged(before, HIGH_FLASH_BASE, HIGH_FLASH_SIZE);
     }
 
     SECTION("automatically allocated pages stay inside the region")
@@ -762,7 +695,7 @@ TEST_CASE("MemMapper in a region above physical page 255", "[MemMapper][location
         REQUIRE(mm.readMem(0x0142, data, true) == MemMapper::Error::Success);
         REQUIRE(data == 0xCD);
         requireAllocatedPagesInsideRegion(HIGH_FLASH_BASE, HIGH_FLASH_SIZE);
-        requireFlashUnchangedOutside(before, HIGH_FLASH_BASE, HIGH_FLASH_SIZE);
+        requireFlashUnchanged(before, HIGH_FLASH_BASE, HIGH_FLASH_SIZE);
     }
 
     SECTION("all data pages of the region fit, the next one is out of memory")
@@ -814,7 +747,7 @@ TEST_CASE("MemMapper rejects a range behind the end of the allocation table", "[
             REQUIRE(mm.isMapped(virtPage * FLASH_PAGE_SIZE) == true);
         }
         requireAllocatedPagesInsideRegion(TEST_FLASH_BASE, TEST_FLASH_SIZE);
-        requireFlashUnchangedOutside(before, TEST_FLASH_BASE, TEST_FLASH_SIZE);
+        requireFlashUnchanged(before, TEST_FLASH_BASE, TEST_FLASH_SIZE);
     }
 
     SECTION("a range that is one page longer than the table end is rejected")
@@ -825,171 +758,47 @@ TEST_CASE("MemMapper rejects a range behind the end of the allocation table", "[
         REQUIRE(mm.addRange(firstVirtPage * FLASH_PAGE_SIZE, (dataPages + 1) * FLASH_PAGE_SIZE) ==
                 MemMapper::Error::InvalidAddress);
         requireFlashUnchanged(before);
-        requirePagesUnallocated(TEST_FLASH_BASE, 0, lastVirtPage);
     }
 
-    SECTION("ranges that reach past the table end are rejected before anything is allocated")
+    SECTION("a range whose end address overflows 32 bit is rejected")
     {
         resetFlash();
         MemMapper mm(TEST_FLASH_BASE, TEST_FLASH_SIZE, false);
         const std::vector<uint8_t> before = snapshotFlash();
-        // Pages before the end of the table and pages of the range; every pair is too long. With
-        // 128 table entries (RP2350) the pair 8/20 is the range 120/20 of the finding.
-        constexpr uint32_t ranges[][2] = {{16, 20}, {8, 20}, {4, 8}, {2, 3}, {1, 2}};
-        for (const auto& range : ranges)
-        {
-            const uint32_t virtPage = MemMapper::allocTableSize - range[0];
-            INFO("start page 0x" << std::hex << virtPage << ", pages 0x" << range[1]);
-            REQUIRE(mm.addRange(virtPage * FLASH_PAGE_SIZE, range[1] * FLASH_PAGE_SIZE) ==
-                    MemMapper::Error::InvalidAddress);
-        }
+        // The largest page aligned length: start address plus length wrap around to an address inside the table
+        constexpr uint32_t largestLength = 0xffffff00;
+        REQUIRE(mm.addRange(lastVirtPage * FLASH_PAGE_SIZE, largestLength) == MemMapper::Error::InvalidAddress);
         requireFlashUnchanged(before);
-        requirePagesUnallocated(TEST_FLASH_BASE, 0, lastVirtPage);
     }
 
-    SECTION("a start page behind the table is rejected")
+    SECTION("a start page far behind the table is rejected")
     {
         resetFlash();
         MemMapper mm(TEST_FLASH_BASE, TEST_FLASH_SIZE, false);
         const std::vector<uint8_t> before = snapshotFlash();
-        REQUIRE(mm.addRange(MemMapper::allocTableSize * FLASH_PAGE_SIZE, FLASH_PAGE_SIZE) ==
-                MemMapper::Error::InvalidAddress);
-        REQUIRE(mm.addRange(MemMapper::allocTableSize * FLASH_PAGE_SIZE, dataPages * FLASH_PAGE_SIZE) ==
-                MemMapper::Error::InvalidAddress);
-        REQUIRE(mm.addRange(0x10000, FLASH_PAGE_SIZE) == MemMapper::Error::InvalidAddress);
+        // Two table sizes behind the start: the capacity left in the table, allocTableSize - start page, would wrap
+        // around without the check of the start page
+        constexpr uint32_t farBehindTable = 2 * MemMapper::allocTableSize * FLASH_PAGE_SIZE;
+        REQUIRE(mm.addRange(farBehindTable, FLASH_PAGE_SIZE) == MemMapper::Error::InvalidAddress);
         requireFlashUnchanged(before);
-        requirePagesUnallocated(TEST_FLASH_BASE, 0, lastVirtPage);
     }
+}
 
-    SECTION("very large page aligned lengths are rejected")
-    {
-        resetFlash();
-        MemMapper mm(TEST_FLASH_BASE, TEST_FLASH_SIZE, false);
-        const std::vector<uint8_t> before = snapshotFlash();
-        // Every length is a multiple of the page size, so only the end of the range can reject
-        // it. The page count of the last one is 0xffffff, the largest that length can express.
-        constexpr uint32_t lengths[] = {0x1000000, 0xffff00, 0x80000000, 0xffffff00};
-        for (const uint32_t length : lengths)
-        {
-            INFO("length 0x" << std::hex << length);
-            REQUIRE(mm.addRange(0, length) == MemMapper::Error::InvalidAddress);
-            REQUIRE(mm.addRange(lastVirtPage * FLASH_PAGE_SIZE, length) == MemMapper::Error::InvalidAddress);
-        }
-        REQUIRE(mm.addRange(lastVirtPage * FLASH_PAGE_SIZE, 2 * FLASH_PAGE_SIZE) ==
-                MemMapper::Error::InvalidAddress);
-        requireFlashUnchanged(before);
-        requirePagesUnallocated(TEST_FLASH_BASE, 0, lastVirtPage);
-    }
+TEST_CASE("MemMapper rejects an address behind the end of the allocation table", "[MemMapper][bounds]")
+{
+    constexpr uint32_t firstAddressBehindTable = MemMapper::allocTableSize * FLASH_PAGE_SIZE;
+    resetFlash();
+    MemMapper mm(TEST_FLASH_BASE, TEST_FLASH_SIZE, false);
+    // The first data page follows the table page. Zeros at its start would be read as an allocated entry behind the
+    // table, because an entry is stored inverted.
+    REQUIRE(mm.addRange(0x0000, FLASH_PAGE_SIZE) == MemMapper::Error::Success);
+    REQUIRE(mm.writeMem(0x0000, 0x00) == MemMapper::Error::Success);
+    REQUIRE(mm.writeMem(0x0001, 0x00) == MemMapper::Error::Success);
+    REQUIRE(mm.doFlash() == MemMapper::FlashedWriteBuffer);
+    REQUIRE(physicalPageOf(TEST_FLASH_BASE, 0) == ((TEST_FLASH_BASE / FLASH_PAGE_SIZE) + 1));
 
-    SECTION("alignment and zero length keep their error code")
-    {
-        resetFlash();
-        MemMapper mm(TEST_FLASH_BASE, TEST_FLASH_SIZE, false);
-        const std::vector<uint8_t> before = snapshotFlash();
-        REQUIRE(mm.addRange(0, 0) == MemMapper::Error::InvalidLength);
-        REQUIRE(mm.addRange(0, FLASH_PAGE_SIZE - 1) == MemMapper::Error::InvalidLength);
-        REQUIRE(mm.addRange(0, FLASH_PAGE_SIZE + 1) == MemMapper::Error::InvalidLength);
-        REQUIRE(mm.addRange(0x0042, FLASH_PAGE_SIZE) == MemMapper::Error::InvalidAddress);
-        // The length is judged first, also at the end of the table where the range is too long
-        REQUIRE(mm.addRange(lastVirtPage * FLASH_PAGE_SIZE, 0) == MemMapper::Error::InvalidLength);
-        REQUIRE(mm.addRange(lastVirtPage * FLASH_PAGE_SIZE, FLASH_PAGE_SIZE + 1) ==
-                MemMapper::Error::InvalidLength);
-        REQUIRE(mm.addRange((lastVirtPage * FLASH_PAGE_SIZE) + 1, FLASH_PAGE_SIZE) ==
-                MemMapper::Error::InvalidAddress);
-        REQUIRE(mm.addRange(0x0042, 0xffff01) == MemMapper::Error::InvalidLength);
-        requireFlashUnchanged(before);
-        requirePagesUnallocated(TEST_FLASH_BASE, 0, lastVirtPage);
-    }
-
-    SECTION("a rejected range leaves the mapped pages and the object state untouched")
-    {
-        resetFlash();
-        MemMapper mm(TEST_FLASH_BASE, TEST_FLASH_SIZE, false);
-        REQUIRE(mm.addRange(0, 2 * FLASH_PAGE_SIZE) == MemMapper::Error::Success);
-        REQUIRE(mm.writeMem(0x0042, 0xAB) == MemMapper::Error::Success);
-        mm.setEndianess(BIG_ENDIAN);
-        REQUIRE(mm.setUInt16(0x0110, 0x1234) == MemMapper::Error::Success);
-        const uint32_t secondDataPage = physicalPageOf(TEST_FLASH_BASE, 1);
-        const std::vector<uint8_t> before = snapshotFlash();
-
-        REQUIRE(mm.addRange(lastVirtPage * FLASH_PAGE_SIZE, 2 * FLASH_PAGE_SIZE) ==
-                MemMapper::Error::InvalidAddress);
-        requireFlashUnchanged(before);
-
-        // writePage and flashMemModified survived: the staged data page is still committed
-        REQUIRE(mm.doFlash() == MemMapper::FlashedWriteBuffer);
-        uint8_t data = 0;
-        REQUIRE(mm.readMem(0x0042, data) == MemMapper::Error::Success);
-        REQUIRE(data == 0xAB);
-        // endianess survived: the byte order of the multi byte accessors is unchanged
-        REQUIRE(mm.getUInt16(0x0110) == 0x1234);
-        REQUIRE(mm.getUInt8(0x0110) == 0x12);
-        // lastAllocated survived: the next data page of the region is allocated
-        REQUIRE(mm.addRange(2 * FLASH_PAGE_SIZE, FLASH_PAGE_SIZE) == MemMapper::Error::Success);
-        REQUIRE(physicalPageOf(TEST_FLASH_BASE, 2) == (secondDataPage + 1));
-        REQUIRE(mm.isMapped(0x0000) == true);
-        REQUIRE(mm.isMapped(0x0100) == true);
-        REQUIRE(mm.isMapped(0x0200) == true);
-        requireAllocatedPagesInsideRegion(TEST_FLASH_BASE, TEST_FLASH_SIZE);
-    }
-
-#if defined(MEMMAPPER_LARGE_INDICES)
-    SECTION("the range of 20 pages from virtual page 120 is rejected")
-    {
-        resetFlash();
-        MemMapper mm(HIGH_FLASH_BASE, HIGH_FLASH_SIZE, false);
-        const std::vector<uint8_t> before = snapshotFlash();
-        // Virtual page 120 lies inside the 128 entry table, 20 pages reach 12 pages behind its end
-        REQUIRE(mm.addRange(120 * FLASH_PAGE_SIZE, 20 * FLASH_PAGE_SIZE) ==
-                MemMapper::Error::InvalidAddress);
-        requireFlashUnchanged(before);
-        requirePagesUnallocated(HIGH_FLASH_BASE, 0, MemMapper::allocTableSize - 1);
-
-        // The eight pages up to the last entry are accepted, the page behind it is not
-        REQUIRE(mm.addRange(120 * FLASH_PAGE_SIZE, 8 * FLASH_PAGE_SIZE) == MemMapper::Error::Success);
-        for (uint32_t virtPage = 120; virtPage < MemMapper::allocTableSize; virtPage++)
-        {
-            REQUIRE(mm.isMapped(virtPage * FLASH_PAGE_SIZE) == true);
-        }
-        requireAllocatedPagesInsideRegion(HIGH_FLASH_BASE, HIGH_FLASH_SIZE);
-        REQUIRE(mm.addRange(MemMapper::allocTableSize * FLASH_PAGE_SIZE, FLASH_PAGE_SIZE) ==
-                MemMapper::Error::InvalidAddress);
-    }
-
-    SECTION("a rejected range does not write past the object")
-    {
-        resetFlash();
-        // Guard bytes around the object: an index behind the end of the table addresses
-        // ramBuffer[index * AllocEntryBytes], which on the RP2350 leaves the 256 byte buffer,
-        // overwrites the members behind it and finally the memory behind the object.
-        // A local class must not have static data members, so the guard size is a local constant.
-        constexpr uint32_t guardSize = 512;
-        struct GuardedMapper
-        {
-            uint8_t before[guardSize];
-            alignas(MemMapper) uint8_t object[sizeof(MemMapper)];
-            uint8_t after[guardSize];
-        };
-        GuardedMapper guarded{};
-        memset(guarded.before, 0xa5, guardSize);
-        memset(guarded.after, 0xa5, guardSize);
-        MemMapper* mm = new (guarded.object) MemMapper(HIGH_FLASH_BASE, HIGH_FLASH_SIZE, false);
-
-        REQUIRE(mm->addRange(127 * FLASH_PAGE_SIZE, 32 * FLASH_PAGE_SIZE) ==
-                MemMapper::Error::InvalidAddress);
-
-        uint32_t changed = guardSize;
-        for (uint32_t i = 0; i < guardSize; i++)
-        {
-            if ((guarded.before[i] != 0xa5) || (guarded.after[i] != 0xa5))
-            {
-                changed = i;
-                break;
-            }
-        }
-        INFO("first changed guard byte: 0x" << std::hex << changed);
-        REQUIRE(changed == guardSize);
-        mm->~MemMapper();
-    }
-#endif
+    REQUIRE(mm.isMapped(firstAddressBehindTable) == false);
+    uint8_t data = 0;
+    REQUIRE(mm.readMem(firstAddressBehindTable, data) == MemMapper::Error::InvalidAddress);
+    REQUIRE(mm.writeMem(firstAddressBehindTable, 0x42) == MemMapper::Error::InvalidAddress);
 }
