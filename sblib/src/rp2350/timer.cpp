@@ -62,7 +62,6 @@
  * published by the Free Software Foundation.
  */
 #include "sblib/timer.h"
-#include "sblib/timer.h"
 #include "sblib/interrupt.h"
 #include "sblib/io_pin_names.h"
 #include "sblib/utils.h"
