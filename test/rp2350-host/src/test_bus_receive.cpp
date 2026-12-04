@@ -422,7 +422,7 @@ TEST_CASE("bus acknowledge: an address table of length 0 accepts all group addre
         {
             startBus();
             addrTables.hasTable = true;
-            addrTables.tableLength = c.length;
+            addrTables.lengthByte = c.length;
             Peer peer;
             peer.attach();
             Consumer consumer;
@@ -438,6 +438,46 @@ TEST_CASE("bus acknowledge: an address table of length 0 accepts all group addre
     }
 }
 
+TEST_CASE("bus acknowledge: the length of the address table is read only for an unknown group address",
+          "[rp2350][bus][ack]")
+{
+    // Bus::handleTelegram(): a known group address needs no length, an unknown one reads it once (a table of length
+    // 0 accepts it)
+    constexpr uint8_t UnknownGroupAddress = GroupAddress + 1;
+    const auto unknownGroupWrite = withChecksum({0xBC, 0x11, 0x02, 0x00, UnknownGroupAddress, 0xE1, 0x00, 0x81});
+    struct Case
+    {
+        bool known;
+        int lengthReads;
+    };
+    for (const auto& c: {Case{true, 0}, Case{false, 1}})
+    {
+        DYNAMIC_SECTION("known group address " << c.known)
+        {
+            startBus();
+            addrTables.hasTable = true;
+            addrTables.lengthByte = 2;
+            Peer peer;
+            peer.attach();
+            Consumer consumer;
+            if (c.known)
+            {
+                peer.send(sim::now() + 1000, remoteGroupWrite());
+            }
+            else
+            {
+                peer.send(sim::now() + 1000, unknownGroupWrite);
+            }
+            runMain(consumer, 60000);
+            const int lengthReads = addrTables.lengthReads;
+            addrTables = TestAddrTables{};
+            REQUIRE(peer.sent.size() == 1);
+            CHECK((peer.acknowledgeOf(peer.sent[0]) != nullptr) == c.known);
+            CHECK(lengthReads == c.lengthReads);
+        }
+    }
+}
+
 namespace
 {
 
@@ -446,16 +486,16 @@ namespace
     class SystemBAddrTables : public AddrTables
     {
     public:
+        SystemBAddrTables() : AddrTables(2, 0) {}
+
         int indexOfAddr(const int addr) override
         {
-            if (addr == GroupAddress && addrCount() >= 1)
+            if (addr == GroupAddress && ((countOctets[0] << 8) | countOctets[1]) >= 1)
             {
                 return 1;
             }
             return -1;
         }
-        uint8_t* addrTable() override { return countOctets; }
-        uint8_t* assocTable() override { return nullptr; }
         bool readAssocTable(uint32_t, uint8_t*, uint32_t) override { return false; }
         bool readAddrTable(const uint32_t offset, uint8_t* buffer, const uint32_t length) override
         {
@@ -467,7 +507,6 @@ namespace
             std::copy_n(countOctets + offset, length, buffer);
             return true;
         }
-        uint16_t addrCount() override { return static_cast<uint16_t>((countOctets[0] << 8) | countOctets[1]); }
 
         uint8_t countOctets[2] = {};
     };
@@ -478,7 +517,7 @@ TEST_CASE("bus acknowledge: a table with a 2 octet count of 0 accepts all group 
 {
     // KNX 03_05_01 4.16.3.3.1 as above, with a table that answers like the SYSTEMB table (SystemBAddrTables, not the
     // class itself): indexOfAddr() finds no index for count 0 and the count has 2 octets. The bus takes it from
-    // addrCount() (Bus::handleTelegram()), so count 1 (first octet 0) accepts only the known group address
+    // tableLength() (Bus::handleTelegram()), so count 1 (first octet 0) accepts only the known group address
     constexpr uint8_t UnknownGroupAddress = GroupAddress + 1;
     const auto unknownGroupWrite = withChecksum({0xBC, 0x11, 0x02, 0x00, UnknownGroupAddress, 0xE1, 0x00, 0x81});
     struct Case

@@ -99,10 +99,10 @@ void ComObjectsBCU1::processGroupTelegram(const uint16_t addr, const int apci, u
 
     // Loop over all entries in the association table, as one group address
     // could be assigned to multiple com-objects. The table is read in chunks, entry i starts at offset 1 + 2 * i.
-    uint8_t chunk[2 * TABLE_READ_CHUNK];
-    for (int first = 0; first < assocCount; first += TABLE_READ_CHUNK)
+    uint8_t chunk[2 * AddrTables::TableReadChunk];
+    for (int first = 0; first < assocCount; first += AddrTables::TableReadChunk)
     {
-        const int entries = std::min(TABLE_READ_CHUNK, assocCount - first);
+        const int entries = std::min(AddrTables::TableReadChunk, assocCount - first);
         if (!bcu->addrTables->readAssocTable(1 + 2 * first, chunk, 2 * entries))
         {
             return;

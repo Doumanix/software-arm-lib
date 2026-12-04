@@ -42,7 +42,7 @@ TEST_CASE("MASK0701 load state machine", "[mask0701][loadstate][no_eeprom_pointe
         REQUIRE(loadState(OT_ADDR_TABLE) == LS_LOADING);
         f.allocTaskSegmentMem(OT_ADDR_TABLE, F::ADDR_TABLE);
         REQUIRE(loadState(OT_ADDR_TABLE) == LS_LOADING);
-        REQUIRE(f.bcu->userEeprom->addrTabAddress() == F::ADDR_TABLE);
+        REQUIRE(f.bcu->userEeprom->addrTabAddr() == F::ADDR_TABLE);
         f.loadControlMem(OT_ADDR_TABLE, LC_LOAD_COMPLETED);
         REQUIRE(loadState(OT_ADDR_TABLE) == LS_LOADED);
         f.loadControlMem(OT_ADDR_TABLE, LC_UNLOAD);

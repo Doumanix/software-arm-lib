@@ -133,12 +133,12 @@ LoadState PropertiesBCU2::handleAllocAbsTaskSegment(const int objectIdx, const u
     {
         case OT_ADDR_TABLE:
             bcu->userEeprom->setAddrTabAddr(addr);
-            DB_PROPERTIES(serial.println("  ----> userEeprom->addrTabAddr=0x", bcu->userEeprom->addrTabAddress(), HEX, 4); serial.println(););
+            DB_PROPERTIES(serial.println("  ----> userEeprom->addrTabAddr=0x", bcu->userEeprom->addrTabAddr(), HEX, 4); serial.println(););
             break;
 
         case OT_ASSOC_TABLE:
             bcu->userEeprom->setAssocTabAddr(addr);
-            DB_PROPERTIES(serial.println("  ----> userEeprom->assocTabAddr=0x", bcu->userEeprom->assocTabAddress(), HEX, 4); serial.println(););
+            DB_PROPERTIES(serial.println("  ----> userEeprom->assocTabAddr=0x", bcu->userEeprom->assocTabAddr(), HEX, 4); serial.println(););
             break;
 
         case OT_APPLICATION:

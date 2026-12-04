@@ -27,7 +27,7 @@ namespace comObjectsTables
     constexpr uint8_t UnusedTsap = 0xFE;
 
     /// Largest association table of the tests: the first entry of the third chunk is its last entry
-    constexpr int MaxAssociations = 2 * TABLE_READ_CHUNK + 1;
+    constexpr int MaxAssociations = 2 * AddrTables::TableReadChunk + 1;
 
     /// Behind an address table with up to two group addresses (one octet length, two octets per address).
     /// BCU1 adds 100h to the pointer, which must be between 19h and FEh (KNX 03_05_01 4.17.3.2).

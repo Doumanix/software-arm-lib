@@ -99,24 +99,27 @@ namespace
     }
 }
 
-TEST_CASE("BCU1 address table reads stop at the end of the EEPROM", "[table_bounds]")
+TEST_CASE("BCU1 address table reads stop in front of the checksum of the EEPROM", "[table_bounds]")
 {
     IAP_Init_Flash(0xff);
     TableFixture f;
     uint8_t* eeprom = f.bcu.userEeprom->userEepromData;
     eeprom[AddrTableOffset] = 0xff;
     plantBeyond(eeprom);
-    eeprom[0xff] = 0x42; // last byte of the EEPROM
+    eeprom[0xfe] = 0x42; // last byte in front of the checksum at 0xff (userEepromBCU1.h)
 
-    CHECK(f.bcu.addrTables->addrCount() == 0xff);
+    uint16_t length = 0;
+    REQUIRE(f.bcu.addrTables->tableLength(length));
+    CHECK(length == 0xff);
 
-    constexpr uint32_t LastOffset = 0xff - AddrTableOffset;
+    constexpr uint32_t LastOffset = 0xfe - AddrTableOffset;
     uint8_t buffer[2] = {0x11, 0x22};
     REQUIRE(f.bcu.addrTables->readAddrTable(LastOffset, buffer, 1));
     CHECK(buffer[0] == 0x42);
 
     buffer[0] = 0x11;
-    CHECK_FALSE(f.bcu.addrTables->readAddrTable(LastOffset, buffer, 2));
+    CHECK_FALSE(f.bcu.addrTables->readAddrTable(LastOffset, buffer, 2)); // the second byte is the checksum
+    CHECK_FALSE(f.bcu.addrTables->readAddrTable(LastOffset + 1, buffer, 1));
     CHECK_FALSE(f.bcu.addrTables->readAddrTable(BeyondOffset, buffer, 2));
     CHECK(buffer[0] == 0x11);
     CHECK(buffer[1] == 0x22);

@@ -14,54 +14,28 @@
 
 class BCU2;
 
-class AddrTablesBCU2 : public AddrTables ///\todo derive from AddrTablesBCU1, to get rid of indexOfAddr(int addr)
+class AddrTablesBCU2 : public AddrTables
 {
 public:
     explicit AddrTablesBCU2(BCU2* bcuInstance) : bcu(bcuInstance) {}
 
+    /** Frees the RAM copy of the group addresses. */
+    ~AddrTablesBCU2() override;
+
     /**
-     * Get the index of a group address in the address table.
-     *
-     * @param addr - the address to find.
-     * @return The index of the address, -1 if not found.
-     *
-     * @brief The address table contains the configured group addresses and our
-     * own physical address. This function skips the own physical address and
-     * only scans the group addresses.
+     * @brief Get the index of a group address in the address table, see @ref AddrTables::indexOfAddr.
+     * @details With the RAM copy of the group addresses (@ref enableGroupAddressCache) it searches the copy.
      */
     int indexOfAddr(int addr) override;
 
     /**
-     * Get the address table. The address table contains the configured group addresses
-     * and our own physical address.
-     *
-     * @return The pointer to the address table.
-     *
-     * @brief The first byte of the table contains the number of entries. The rest of
-     * the table consists of the addresses: 2 bytes per address.
+     * @brief Get the length of the address table, see @ref AddrTables::tableLength.
+     * @details With the RAM copy of the group addresses (@ref enableGroupAddressCache) the length of the last
+     *          refresh: the bus interrupt reads it for group telegrams with an unknown address.
      */
-    uint8_t* addrTable() override;
-
-    /**
-     * Get the association table. The association table connects group addresses
-     * with communication objects.
-     *
-     * @return The pointer to the association table.
-     *
-     * @brief The first byte of the table contains the number of entries. The rest of
-     * the table consists of the associations - 2 bytes per association:
-     * 1 byte addr-table index, 1 byte com-object number.
-     */
-    uint8_t* assocTable() override;
+    [[nodiscard]] bool tableLength(uint16_t& length) override;
 
     [[nodiscard]] bool readAssocTable(uint32_t offset, uint8_t* buffer, uint32_t length) override;
-
-    /**
-     * @brief Read a part of the address table, see @ref AddrTables::readAddrTable.
-     * @details With the RAM copy of the group addresses (@ref enableGroupAddressCache) the first byte, the length of
-     *          the table, comes from the copy: the bus interrupt reads it for every group telegram, also through
-     *          @ref AddrTables::addrCount, to find a table of length 0.
-     */
     [[nodiscard]] bool readAddrTable(uint32_t offset, uint8_t* buffer, uint32_t length) override;
 
     /**
@@ -82,28 +56,53 @@ public:
      *          copy. It is read again by @ref refreshGroupAddresses, which @ref BCU2::storeLoadState calls whenever
      *          the load state of the address table changes. A table changed without load control stays unseen until
      *          the next start.
-     * @note Only @ref indexOfAddr and the length of the table (@ref readAddrTable at offset 0, so also
-     *       @ref AddrTables::addrCount) use the copy. The other bytes @ref readAddrTable reads from the user EEPROM;
-     *       after a change without load control both differ until the next start.
+     * @note Only @ref indexOfAddr and @ref tableLength use the copy, @ref readAddrTable reads the user EEPROM; after a
+     *       change without load control both differ until the next start.
      */
     void enableGroupAddressCache();
 
-    /** Reads the group addresses into the RAM copy again, if it is enabled. Not in an interrupt. */
+    /**
+     * @brief Reads the group addresses into the RAM copy again, if it is enabled. Not in an interrupt.
+     * @details The new copy is complete before it replaces the old one, then the old one is freed. If the new copy
+     *          can't be allocated, an empty copy without a table replaces the old one: until the next refresh that
+     *          succeeds, the bus accepts only broadcasts and telegrams to our own address.
+     */
     void refreshGroupAddresses();
 
 protected:
-    /** @return The virtual address stored in a table pointer of the user EEPROM, low byte first. */
-    static uint16_t tableAddress(const uint16_t& tablePointer);
+    /** For a table with another layout, see @ref AddrTables::AddrTables(uint8_t, uint8_t). */
+    AddrTablesBCU2(BCU2* bcuInstance, const uint8_t lengthOctets, const uint8_t ownAddressEntries) :
+        AddrTables(lengthOctets, ownAddressEntries),
+        bcu(bcuInstance)
+    {}
 
 private:
+    /**
+     * RAM copy of the address table, replaced as a whole: the bus interrupt reads the pointer once.
+     * The largest copy (table length 255) has 12 bytes for the structure and 508 bytes for the 254 addresses on the
+     * LPC1115 and the RP2350, in two blocks of the heap. During @ref refreshGroupAddresses the old and the new copy
+     * exist at the same time.
+     */
+    struct GroupAddressCopy
+    {
+        uint16_t tableLength; //!< Length of the table (its first byte), including our own address
+        uint16_t count;       //!< Number of group addresses in @ref addresses, 0 if they couldn't be read
+        bool tableRead;       //!< false if the length couldn't be read: there is no table in the user memory
+        uint16_t* addresses;  //!< The group addresses from index 1 on
+    };
+
+    /** Copy without a table, used if a copy can't be allocated. Static, it is never freed. */
+    static const GroupAddressCopy NoTable;
+
+    /** @return A new copy of the address table, @ref NoTable if it can't be allocated. */
+    const GroupAddressCopy* readGroupAddresses();
+
+    /** Frees @p copy, unless it is @ref NoTable or nullptr. */
+    static void release(const GroupAddressCopy* copy);
+
     BCU2* bcu;
     bool groupAddressCacheEnabled = false;
-    /** Length of the table for the copy: its first byte in the low byte, bit 15 set if it could be read.
-     *  One store, before @ref groupAddresses (see @ref refreshGroupAddresses); in the padding behind the flag. */
-    uint16_t groupAddressLength = 0;
-    /** RAM copy of the group addresses: [0] number of addresses, then the addresses (high byte first in the table).
-     *  Replaced as a whole, the bus interrupt reads the pointer once. */
-    uint16_t* volatile groupAddresses = nullptr;
+    const GroupAddressCopy* volatile groupAddresses = nullptr; //!< RAM copy, nullptr if it is not enabled
 };
 
 #endif /* SBLIB_KNX_ADDR_TABLES_BCU2_H_ */

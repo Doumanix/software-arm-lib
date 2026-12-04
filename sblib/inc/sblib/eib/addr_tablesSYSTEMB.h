@@ -17,26 +17,25 @@ class SYSTEMB;
 class AddrTablesSYSTEMB : public AddrTablesMASK0701
 {
 public:
-    explicit AddrTablesSYSTEMB(SYSTEMB* bcuInstance) : AddrTablesMASK0701((MASK0701*)bcuInstance), bcu(bcuInstance) {}
+    /** The address table has a length field of 2 octets and no individual address (KNX 03_05_01 4.16.8.2.4). */
+    explicit AddrTablesSYSTEMB(SYSTEMB* bcuInstance) :
+        AddrTablesMASK0701((MASK0701*)bcuInstance, 2, 0),
+        bcu(bcuInstance)
+    {}
 
     /**
-     * Get the index of a group address in the address table.
-     *
-     * @param addr - the address to find.
-     * @return The index of the address, -1 if not found.
-     *
-     * @brief The address table starts with a 16 bit count followed by the
-     * configured group addresses. The index of the first group address is 1.
+     * @brief Get the index of a group address in the address table, see @ref AddrTables::indexOfAddr.
+     * @details The index of the first group address is 1. Searches without the RAM copy of @ref AddrTablesBCU2, the
+     *          copy holds the layout of BCU2.
      */
     int indexOfAddr(int addr) override;
 
     /**
-     * Get the number of group addresses
-     * @return The big endian 16 bit count from the first two bytes of the table
-     *
-     * @brief The SYSTEMB address table does not contain the individual address.
+     * @brief Get the number of group addresses, see @ref AddrTables::tableLength.
+     * @details The 2 octets count of the table, without the individual address. Without the RAM copy of
+     *          @ref AddrTablesBCU2, like @ref indexOfAddr.
      */
-    uint16_t addrCount() override;
+    [[nodiscard]] bool tableLength(uint16_t& length) override;
 
     /**
      * Read a part of the association table, without a pointer into the memory.

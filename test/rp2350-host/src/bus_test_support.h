@@ -69,45 +69,41 @@ namespace bustest
         bool lastSuccessful = false;
     };
 
-    // Knows GroupAddress. With a table (tableLength is its first byte, as in BCU1/BCU2) it knows it only from 2
+    // Knows GroupAddress. With a table (lengthByte is its first byte, as in BCU1/BCU2) it knows it only from 2
     // entries on
     class TestAddrTables : public AddrTables
     {
     public:
         int indexOfAddr(const int addr) override
         {
-            if (addr == GroupAddress && (!hasTable || tableLength >= 2))
+            if (addr == GroupAddress && (!hasTable || lengthByte >= 2))
             {
                 return 1;
             }
             return -1;
         }
-        uint8_t* addrTable() override
-        {
-            if (hasTable)
-            {
-                return &tableLength;
-            }
-            return nullptr;
-        }
-        uint8_t* assocTable() override { return nullptr; }
         bool readAssocTable(uint32_t, uint8_t*, uint32_t) override { return false; }
         bool readAddrTable(const uint32_t offset, uint8_t* buffer, const uint32_t length) override
         {
-            // the table holds only its length byte
+            // the table holds only its length byte; the bus reads it at offset 0
+            if (offset == 0)
+            {
+                ++lengthReads;
+            }
             if (!hasTable || (offset + length > 1))
             {
                 return false;
             }
             if (length == 1)
             {
-                buffer[0] = tableLength;
+                buffer[0] = lengthByte;
             }
             return true;
         }
 
         bool hasTable = false;
-        uint8_t tableLength = 0;
+        uint8_t lengthByte = 0;
+        int lengthReads = 0; //!< reads at offset 0, the length of the table
     };
 
     extern TestAddrTables addrTables;

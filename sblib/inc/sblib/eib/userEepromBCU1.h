@@ -54,6 +54,12 @@ public:
     }
     [[nodiscard]] virtual uint8_t checksum() const { return field8(checksumOffset); }
 
+    /** @return Offset of the address table in the EEPROM: its size, then the own address and the group addresses. */
+    static constexpr uint32_t addrTableOffset() { return addrTabSizeOffset; }
+
+    /** @return Room for the address table in bytes: it ends in front of the checksum, 116 entries fit. */
+    static constexpr uint32_t addrTableSize() { return checksumOffset - addrTabSizeOffset; }
+
     /// Setters for the 8 bit system fields and the own address, they write through the Memory API.
     bool setAppPeiType(const uint8_t value) override { return setUInt8(startAddr() + appPeiTypeOffset, value); }
     bool setManufacturerH(const uint8_t value) override { return setUInt8(startAddr() + manufacturerHOffset, value); }

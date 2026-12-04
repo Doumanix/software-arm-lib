@@ -68,8 +68,6 @@ TEST_CASE("SYSTEM B reads the table addresses at the odd offsets", "[systemb-tab
     {
         CHECK(f.eeprom->addrTabAddr() == AddrTableAddress);
         CHECK(f.eeprom->assocTabAddr() == AssocTableAddress);
-        CHECK(f.eeprom->addrTabAddress() == AddrTableAddress);
-        CHECK(f.eeprom->assocTabAddress() == AssocTableAddress);
         CHECK(f.eeprom->tableAddr(0) == AddrTableAddress);
         CHECK(f.eeprom->tableAddr(1) == AssocTableAddress);
     }

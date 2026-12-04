@@ -25,15 +25,18 @@ TEST_CASE("MASK0701 tables after a download", "[mask0701][tables]")
         REQUIRE(f.memoryRead(F::ADDR_TAB_ADDR, 2).data == Data {lowByte(F::ADDR_TABLE), HIGH_BYTE(F::ADDR_TABLE)});
         REQUIRE(f.memoryRead(F::ASSOC_TAB_ADDR, 2).data == Data {lowByte(F::ASSOC_TABLE), HIGH_BYTE(F::ASSOC_TABLE)});
         REQUIRE(f.memoryRead(F::COMMS_TAB_ADDR, 2).data == Data {lowByte(F::COM_TABLE), HIGH_BYTE(F::COM_TABLE)});
-        REQUIRE(f.bcu->userEeprom->addrTabAddress() == F::ADDR_TABLE); // host and LPC are both little endian
+        REQUIRE(f.bcu->userEeprom->addrTabAddr() == F::ADDR_TABLE); // host and LPC are both little endian
     }
 
-    SECTION("tables point into the mirror")
+    SECTION("tables are read at their addresses")
     {
+        uint8_t first = 0;
+        REQUIRE(tables->readAddrTable(0, &first, 1));
+        REQUIRE(first == f.mirrorByte(F::ADDR_TABLE));
+        REQUIRE(tables->readAssocTable(0, &first, 1));
+        REQUIRE(first == f.mirrorByte(F::ASSOC_TABLE));
         if (f.bcu->userEeprom->userEepromData != nullptr) // without a mirror the pointer interface calls fatalError()
         {
-            REQUIRE(tables->addrTable() == &f.bcu->userEeprom->userEepromData[F::ADDR_TABLE - F::USER_EEPROM_FIRST]);
-            REQUIRE(tables->assocTable() == &f.bcu->userEeprom->userEepromData[F::ASSOC_TABLE - F::USER_EEPROM_FIRST]);
             REQUIRE(com->objectConfigTable()
                     == &f.bcu->userEeprom->userEepromData[F::COM_TABLE - F::USER_EEPROM_FIRST]);
         }
@@ -52,9 +55,11 @@ TEST_CASE("MASK0701 tables after a download", "[mask0701][tables]")
         REQUIRE(tables->indexOfAddr(F::PHANTOM_GROUP_ADDRESS) == -1);
     }
 
-    SECTION("addrCount() of BCU2 reads the count byte only")
+    SECTION("tableLength() of BCU2 reads the count byte only")
     {
-        REQUIRE(tables->addrCount() == 3);
+        uint16_t length = 0;
+        REQUIRE(tables->tableLength(length));
+        REQUIRE(length == 3);
     }
 
     SECTION("firstObjectAddr() uses the association table")
@@ -131,11 +136,9 @@ TEST_CASE("MASK0701 load states below the table area (issue #112)", "[mask0701][
         f.memoryWriteChunked(0x41E3, table);
 
         REQUIRE(f.bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED);
-        REQUIRE(f.bcu->userEeprom->addrTabAddress() == F::ADDR_TABLE);
-        if (f.bcu->userEeprom->userEepromData != nullptr) // without a mirror the pointer interface calls fatalError()
-        {
-            REQUIRE(f.bcu->addrTables->addrTable() != nullptr);
-        }
+        REQUIRE(f.bcu->userEeprom->addrTabAddr() == F::ADDR_TABLE);
+        uint8_t length = 0;
+        REQUIRE(f.bcu->addrTables->readAddrTable(0, &length, 1));
         REQUIRE(f.bcu->applicationRunning());
     }
 }

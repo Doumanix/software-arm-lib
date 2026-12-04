@@ -11,40 +11,22 @@
 
 int AddrTablesSYSTEMB::indexOfAddr(const int addr)
 {
-    uint8_t* tab = addrTable();
-    int num = 0;
-
-    if (tab)
-        num = (tab[0] << 8) + tab[1];
-    tab += 2;
-
-    const int addrHigh = addr >> 8;
-    const int addrLow = addr & 255;
-
-    for (int i = 1; i <= num; ++i, tab += 2)
-    {
-        if (tab[0] == addrHigh && tab[1] == addrLow)
-            return i;
-    }
-
-    return -1;
+    return AddrTables::indexOfAddr(addr);
 }
 
-uint16_t AddrTablesSYSTEMB::addrCount()
+bool AddrTablesSYSTEMB::tableLength(uint16_t& length)
 {
-    const uint8_t* ptrAddrTable = addrTable();
-    const uint16_t count = makeWord(*ptrAddrTable, *(ptrAddrTable + 1)); // big endian, without the individual address
-    return (count);
+    return AddrTables::tableLength(length);
 }
 
 bool AddrTablesSYSTEMB::readAssocTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
-    return readTable(tableAddress(bcu->userEeprom->assocTabAddr()), 4, offset, buffer, length);
+    return readTable(bcu->userEeprom->assocTabAddr(), 4, offset, buffer, length);
 }
 
 bool AddrTablesSYSTEMB::readAddrTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
-    return readTable(tableAddress(bcu->userEeprom->addrTabAddr()), 2, offset, buffer, length);
+    return readTable(bcu->userEeprom->addrTabAddr(), 2, offset, buffer, length);
 }
 
 bool AddrTablesSYSTEMB::readTable(const uint16_t tableStart, const uint32_t entrySize, const uint32_t offset,

@@ -48,7 +48,7 @@ namespace
         f.memoryWriteChunked(address, table);
         f.loadControlMem(OT_ADDR_TABLE, LC_LOAD_COMPLETED);
         REQUIRE(f.bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED);
-        REQUIRE(f.bcu->userEeprom->addrTabAddress() == address);
+        REQUIRE(f.bcu->userEeprom->addrTabAddr() == address);
     }
 
     /** Download of the three tables, written to the backend, ready to receive group telegrams */

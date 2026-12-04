@@ -336,10 +336,10 @@ int ComObjects::firstObjectAddr(const int objno) const
     }
 
     // The association table is read in chunks, entry i starts at offset 1 + 2 * i
-    uint8_t chunk[2 * TABLE_READ_CHUNK];
-    for (int first = 0; first < assocCount; first += TABLE_READ_CHUNK)
+    uint8_t chunk[2 * AddrTables::TableReadChunk];
+    for (int first = 0; first < assocCount; first += AddrTables::TableReadChunk)
     {
-        const int entries = std::min(TABLE_READ_CHUNK, assocCount - first);
+        const int entries = std::min(AddrTables::TableReadChunk, assocCount - first);
         if (!bcu->addrTables->readAssocTable(1 + 2 * first, chunk, 2 * entries))
         {
             return 0;
@@ -353,7 +353,8 @@ int ComObjects::firstObjectAddr(const int objno) const
             const uint8_t addressIndex = chunk[2 * entry];
             uint16_t addressTablePos = addressIndex + 1; // +1 because first address in addressTable is our own address
 
-            if (addressTablePos > bcu->addrTables->addrCount())
+            uint16_t addressCount = 0;
+            if (!bcu->addrTables->tableLength(addressCount) || (addressTablePos > addressCount))
             {
                 continue;
             }

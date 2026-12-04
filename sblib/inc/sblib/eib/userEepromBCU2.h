@@ -95,30 +95,6 @@ public:
     [[nodiscard]] virtual uint16_t assocTabAddr() const { return field16(fieldOffset(assocTabAddrOffset)); }
 
     /**
-     * @return Address of the address table, low byte first in the user EEPROM. With the mirror through
-     *         @ref addrTabAddr (System B has its own offset); a backend instead of the mirror only BCU2 and MASK0701
-     *         can have, they read the field.
-     */
-    [[nodiscard]] uint16_t addrTabAddress() const
-    {
-        if (userEepromData != nullptr)
-        {
-            return addrTabAddr();
-        }
-        return field16(fieldOffset(addrTabAddrOffset));
-    }
-
-    /** @return Address of the association table, like @ref addrTabAddress. */
-    [[nodiscard]] uint16_t assocTabAddress() const
-    {
-        if (userEepromData != nullptr)
-        {
-            return assocTabAddr();
-        }
-        return field16(fieldOffset(assocTabAddrOffset));
-    }
-
-    /**
      * @brief Read the serial number.
      * @param dst  Destination buffer of at least @ref serialSize bytes.
      * @return True if the bytes were read, otherwise false.

@@ -11,7 +11,6 @@
 #include <cstdint>
 #include <sblib/eib/addr_tablesBCU2.h>
 #include <sblib/eib/addr_tablesSYSTEMB.h>
-#include <vector>
 
 namespace
 {
@@ -35,20 +34,45 @@ namespace
 
         int indexOfAddr(const int addr) { return bcu.addrTables->indexOfAddr(addr); }
 
-        uint16_t addrCount() { return bcu.addrTables->addrCount(); }
+        uint16_t tableLength()
+        {
+            uint16_t length = 0;
+            REQUIRE(bcu.addrTables->tableLength(length));
+            return length;
+        }
     };
 
-    class TestAddrTablesSYSTEMB final : public AddrTablesSYSTEMB
+    /**
+     * SYSTEMB table format in the user EEPROM 0x3300..0x3eff of a SYSTEMB (userEepromSYSTEMB.h), AddrTablesSYSTEMB
+     * reads it through the Memory API.
+     */
+    struct TestAddrTablesSYSTEMB
     {
-    public:
-        TestAddrTablesSYSTEMB() : AddrTablesSYSTEMB(nullptr), bytes(2 + 2 * 65535 + 2, 0) {}
+        static constexpr uint16_t TableAddress = 0x3400;
 
-        uint8_t* addrTable() override
+        SYSTEMB bcu;
+        uint8_t* bytes = nullptr;
+
+        TestAddrTablesSYSTEMB()
         {
-            return bytes.data();
+            IAP_Init_Flash(0xff);
+            place(TableAddress);
         }
 
-        std::vector<uint8_t> bytes;
+        void place(const uint16_t address)
+        {
+            REQUIRE(bcu.userEeprom->setAddrTabAddr(address));
+            bytes = &bcu.userEeprom->userEepromData[address - bcu.userEeprom->startAddr()];
+        }
+
+        int indexOfAddr(const int addr) { return bcu.addrTables->indexOfAddr(addr); }
+
+        uint16_t tableLength()
+        {
+            uint16_t length = 0;
+            REQUIRE(bcu.addrTables->tableLength(length));
+            return length;
+        }
     };
 
     void putAddress(uint8_t* ptr, const int index, const int value)
@@ -142,6 +166,38 @@ TEST_CASE("BCU2 address table count includes the individual address", "[addr_tab
     }
 }
 
+TEST_CASE("BCU2 address table search finds every entry of the largest table", "[addr_tables_bcu2][no_eeprom_pointer]")
+{
+    // Length 255 is the largest of the 1 octet length field. The search and the RAM copy read chunks of
+    // AddrTables::TableReadChunk entries, every position checks also the chunk borders (16/17, 32/33, ...).
+    TestAddrTablesBCU2 table;
+    auto* tables = static_cast<AddrTablesBCU2*>(table.bcu.addrTables);
+    constexpr int n = 255;
+    table.bytes[0] = n;
+    putAddress(table.bytes + 1, 0, 0x1165);
+    for (int i = 1; i < n; ++i)
+    {
+        putAddress(table.bytes + 1, i, 0x2000 + i);
+    }
+
+    SECTION("without the RAM copy")
+    {
+        for (int i = 1; i < n; ++i)
+        {
+            CHECK(table.indexOfAddr(0x2000 + i) == i);
+        }
+    }
+
+    SECTION("with the RAM copy")
+    {
+        tables->enableGroupAddressCache();
+        for (int i = 1; i < n; ++i)
+        {
+            CHECK(table.indexOfAddr(0x2000 + i) == i);
+        }
+    }
+}
+
 TEST_CASE("BCU2 RAM copy of the group addresses holds the length of the table", "[addr_tables_bcu2][no_eeprom_pointer]")
 {
     TestAddrTablesBCU2 table;
@@ -150,48 +206,46 @@ TEST_CASE("BCU2 RAM copy of the group addresses holds the length of the table", 
     putAddress(table.bytes + 1, 1, 0x0064);
     uint8_t length = 0xff;
 
-    SECTION("the length of the last refresh, the other bytes from the user EEPROM")
+    SECTION("tableLength() gives the length of the last refresh, readAddrTable() the user EEPROM")
     {
         table.bytes[0] = 0;
         tables->enableGroupAddressCache();
         REQUIRE(tables->readAddrTable(0, &length, 1));
         CHECK(length == 0);
-        CHECK(table.addrCount() == 0);
+        CHECK(table.tableLength() == 0);
         CHECK(table.indexOfAddr(0x0064) == -1);
 
         table.bytes[0] = 2;
-        CHECK(table.addrCount() == 0); // the copy changes only on a refresh
-        uint8_t twoBytes[2] = {};
-        REQUIRE(tables->readAddrTable(0, twoBytes, 2)); // not the length alone: from the user EEPROM
-        CHECK(twoBytes[0] == 2);
+        CHECK(table.tableLength() == 0); // the copy changes only on a refresh
+        REQUIRE(tables->readAddrTable(0, &length, 1)); // the user EEPROM, also for the length alone
+        CHECK(length == 2);
         tables->refreshGroupAddresses();
-        CHECK(table.addrCount() == 2);
+        CHECK(table.tableLength() == 2);
         CHECK(table.indexOfAddr(0x0064) == 1);
 
         table.bytes[0] = 1;
         tables->refreshGroupAddresses();
-        CHECK(table.addrCount() == 1);
+        CHECK(table.tableLength() == 1);
         CHECK(table.indexOfAddr(0x0064) == -1);
 
         table.bytes[0] = 255;
         tables->refreshGroupAddresses();
-        CHECK(table.addrCount() == 255);
+        CHECK(table.tableLength() == 255);
     }
 
     SECTION("a table whose length can't be read has no length, also after a table of length 0")
     {
         table.bytes[0] = 0;
         tables->enableGroupAddressCache();
-        REQUIRE(table.addrCount() == 0);
-        REQUIRE(tables->readAddrTable(0, &length, 1));
+        REQUIRE(table.tableLength() == 0);
         REQUIRE(table.bcu.userEeprom->setAddrTabAddr(0xF000)); // neither in the user EEPROM nor in the user RAM
         tables->refreshGroupAddresses();
-        CHECK_FALSE(tables->readAddrTable(0, &length, 1));
+        uint16_t copied = 0;
+        CHECK_FALSE(tables->tableLength(copied));
         CHECK(table.indexOfAddr(0x0064) == -1);
         REQUIRE(table.bcu.userEeprom->setAddrTabAddr(TestAddrTablesBCU2::TableAddress));
         tables->refreshGroupAddresses();
-        REQUIRE(tables->readAddrTable(0, &length, 1));
-        CHECK(length == 0);
+        CHECK(table.tableLength() == 0);
     }
 
     SECTION("a table read only in part keeps its length, it is no table of length 0")
@@ -204,11 +258,10 @@ TEST_CASE("BCU2 RAM copy of the group addresses holds the length of the table", 
         putAddress(bytes + 1, 1, 0x0064);
         bytes[0] = 0;
         tables->enableGroupAddressCache();
-        REQUIRE(table.addrCount() == 0);
+        REQUIRE(table.tableLength() == 0);
         bytes[0] = 255;
         tables->refreshGroupAddresses();
-        REQUIRE(tables->readAddrTable(0, &length, 1));
-        CHECK(length == 255);
+        CHECK(table.tableLength() == 255);
         CHECK(table.indexOfAddr(0x0064) == -1);
     }
 }
@@ -221,21 +274,21 @@ TEST_CASE("BCU2 address count is the first byte of the table", "[addr_tables_bcu
     {
         table.bytes[0] = 3;
         putAddress(table.bytes + 1, 0, 0x0065);
-        CHECK(table.addrCount() == 3);
+        CHECK(table.tableLength() == 3);
     }
 
     SECTION("individual address with high byte not zero")
     {
         table.bytes[0] = 3;
         putAddress(table.bytes + 1, 0, 0x1165);
-        CHECK(table.addrCount() == 3);
+        CHECK(table.tableLength() == 3);
     }
 
     SECTION("maximum count")
     {
         table.bytes[0] = 255;
         putAddress(table.bytes + 1, 0, 0xffff);
-        CHECK(table.addrCount() == 255);
+        CHECK(table.tableLength() == 255);
     }
 }
 
@@ -249,7 +302,7 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_
     {
         table.bytes[0] = 0;
         table.bytes[1] = 0;
-        putAddress(table.bytes.data() + 2, 0, 0x1401);
+        putAddress(table.bytes + 2, 0, 0x1401);
         CHECK(table.indexOfAddr(0x1401) == -1);
         CHECK(table.indexOfAddr(0x0064) == -1);
     }
@@ -258,33 +311,50 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_
     {
         table.bytes[0] = 0;
         table.bytes[1] = 1;
-        putAddress(table.bytes.data() + 2, 0, 0x0064);
-        putAddress(table.bytes.data() + 2, 1, 0x1401);
+        putAddress(table.bytes + 2, 0, 0x0064);
+        putAddress(table.bytes + 2, 1, 0x1401);
         CHECK(table.indexOfAddr(0x0064) == 1);
         CHECK(table.indexOfAddr(0x1401) == -1);
     }
 
-    SECTION("maximum count")
+    // The user EEPROM ends at 0x3eff (userEepromSYSTEMB.h): behind the 2 octets count at 0x3e00 there is room for
+    // 127 group addresses
+    constexpr uint16_t NearEnd = 0x3e00;
+    constexpr int MaxCount = 127;
+
+    SECTION("the largest table in the user memory finds its last entry")
     {
-        constexpr int n = 65535;
-        table.bytes[0] = n >> 8;
-        table.bytes[1] = n & 255;
-        for (int i = 0; i < n; ++i)
+        table.place(NearEnd);
+        table.bytes[0] = MaxCount >> 8;
+        table.bytes[1] = MaxCount & 255;
+        for (int i = 0; i < MaxCount; ++i)
         {
-            putAddress(table.bytes.data() + 2, i, 0x2000 + (i & 255));
+            putAddress(table.bytes + 2, i, 0x2000 + i);
         }
-        putAddress(table.bytes.data() + 2, n, 0xa55a);
-        CHECK(table.indexOfAddr(0x20ff) == 256);
-        CHECK(table.indexOfAddr(0xa55a) == -1);
+        CHECK(table.indexOfAddr(0x2000) == 1);
+        CHECK(table.indexOfAddr(0x2000 + MaxCount - 1) == MaxCount);
+    }
+
+    SECTION("a table over the end of the user memory finds nothing, also in the first chunk")
+    {
+        table.place(NearEnd);
+        table.bytes[0] = (MaxCount + 1) >> 8;
+        table.bytes[1] = (MaxCount + 1) & 255;
+        for (int i = 0; i < MaxCount; ++i)
+        {
+            putAddress(table.bytes + 2, i, 0x2000 + i);
+        }
+        CHECK(table.indexOfAddr(0x2000) == -1);
+        CHECK(table.indexOfAddr(0x2000 + MaxCount - 1) == -1);
     }
 
     SECTION("address count is the big endian 16 bit value")
     {
         table.bytes[0] = 0x00;
         table.bytes[1] = 0x03;
-        CHECK(table.addrCount() == 3);
+        CHECK(table.tableLength() == 3);
         table.bytes[0] = 0x01;
         table.bytes[1] = 0x02;
-        CHECK(table.addrCount() == 0x0102);
+        CHECK(table.tableLength() == 0x0102);
     }
 }
