@@ -80,9 +80,6 @@ namespace timer_emulation
     // The timers, index TIMER16_0 ... TIMER32_1
     extern TimerState timers[TimerCount];
 
-    // Timer of each hardware alarm (index: alarm number), -1 if none (timer.cpp)
-    extern int8_t timerOfAlarm[NUM_GENERIC_TIMERS * NUM_ALARMS];
-
     // KNX bus by PIO: PIO0, because digital_pin.cpp gives PIN_EIB_TX the function of PIO0
     PIO const BusPio = pio0;
     constexpr uint RxDmaIrq = DMA_IRQ_0;

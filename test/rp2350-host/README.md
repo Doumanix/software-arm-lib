@@ -39,11 +39,26 @@ The sources under test are linked as they are (`test_i2c_master.cpp` still inclu
 timer tests reach the state of the emulation through its internal header `rp2350/timer_emulation.h`.
 
 Limits: the tests show the behaviour of the code against the simulation and the cycle model, not against the chip.
-The simulation (`sim/`) is a model of the Pico SDK functions the code uses, written for these tests and not tested
-itself apart from the flash simulation; its time has whole microseconds, so a phase within a microsecond (e.g. of a
-state machine against TIMERAWL) is not simulated. The cycle model (`src/pio_cycle_model.h`) executes the PIO
-programs cycle by cycle without the 2 cycles of input synchronisation of the chip. The timing on the device is shown
-by logic analyser measurements on the test board, not by these tests.
+The simulation (`sim/`) is a model of the Pico SDK functions the code uses, written for these tests; apart from the
+flash simulation it is tested only where the library tests build on it (cases "pico_sim: ..."). Its limits (head of
+`sim/pico_sim.h`):
+
+- The PIO programs are not executed: the simulation recognises them by their words and reproduces their behaviour.
+- The TX model takes a pair of edge times always in the next microsecond; the program on the chip does not check its
+  TX FIFO in a microsecond with an edge, so an edge with the minimum lead has more reserve than on the chip.
+- A lost synchronisation and a full TX FIFO only come from the fault injection (`sim::pioSmHalt()`,
+  `sim::pioSmWrongConfirmation()`).
+- Interrupt latency only for the alarm interrupts, not for the DMA interrupt of the capture.
+- Code takes no time, so the 2 us `bus.cpp` adds for its processing at a start bit shift its view of the following
+  edges by 2 us.
+- The time has whole microseconds: a phase within a microsecond (e.g. of a state machine against TIMERAWL) is not
+  simulated, so the last microsecond of `PioSyncLeadUs` can only be shown on the chip.
+- A wait of the CPU (WFI) without wake interrupt ends after 10 ms with an exception, so `pause()` is not called during
+  the 150 bit times after a BUSY.
+
+The cycle model (`src/pio_cycle_model.h`) executes the PIO programs cycle by cycle without the 2 cycles of input
+synchronisation of the chip. The timing on the device is shown by logic analyser measurements on the test board,
+not by these tests.
 
 `src/test_iap.cpp` (`rp2350_iap_tests`): the RP2350 IAP source with a 36 KiB XIP array,
 whose final 32 KiB (sectors 1 ... 8) are storage; the storage ends with the array like in the product.
@@ -95,7 +110,8 @@ IO functions. GPIO configuration records SDK function, direction, pulls, input b
 call counts. Tests cover peripheral functions, analog/bus keeper/unsupported modes, invalid
 pins, the port masks of port 0 and port 1 (GPIO 32 to 47 of the QFN-80 packages RP2350B and RP2354B; the QFN-60
 package RP2350A of the Pico 2 has GPIO 0 to 29 only, the simulation has 48 GPIOs) and interrupt
-configuration/registration/dispatch. IRQ mode
+configuration/registration/dispatch, `pulseIn()` on a valid GPIO with a level over the simulated time (length within
+1 us, a running pulse skipped, 0 without a complete pulse within the timeout). IRQ mode
 mapping is checked as SDK event masks; the simulation's existing edge model is not extended
 to a full pad/electrical or level-interrupt model.
 
@@ -105,15 +121,23 @@ to a full pad/electrical or level-interrupt model.
 INTERRUPT/RESET/STOP, an alarm already passed when it is programmed, bus PWM (MAT0 pulse start,
 MAT2 pulse end) also with interrupt latency and with long interrupt handlers (the state machine
 switches the TX edges), capture CAP0 (every edge, no spike filter, edges before the capture is
-switched on), interrupt enable and pending flags, begin()/end(), priorities, the calls that stop
+switched on), interrupt enable and pending flags, begin()/end() (three timers at the same time, the fourth
+finds no alarm), priorities, the calls that stop
 with fatalError().
 The expected values follow the LPC11xx (UM10398, CT16B), deliberate deviations of the emulation
 are marked "deviation" in the test name.
 
 `src/test_timer_pio.cpp` (`rp2350_host_tests`): the TX state machine (edge times, the lead of a
-pulse start, no room in the TX FIFO, lost synchronisation, start in its microsecond), the RX state
+pulse start, also when written after a wait for room in the TX FIFO, no room in the TX FIFO, lost
+synchronisation, start in its microsecond), the RX state
 machine with DMA (capture time of an edge, edges before a RESET), and the TX and RX programs cycle
 by cycle on `src/pio_cycle_model.h`.
+
+Cases "pico_sim: ..." check the properties of the simulation the library tests build on: PIO0 drives the TX pin only
+with the function PIO0 and the PIO output direction (`test_timer_pio.cpp`); three of the four alarms of TIMER0 are
+free, the default alarm pool holds alarm 3, and `sim::alarmIrqCount()` counts only alarm interrupts
+(`test_timer.cpp`); a WFI with interrupts masked returns for an enabled pending interrupt and ends with an exception
+after 10 ms without one (`test_bus.cpp`).
 
 The bus tests (`rp2350_bus_tests`; `_lf254` with all of them, `_lf56` without the three files with a second device)
 run `src/eib/bus.cpp` on top of the timer emulation and the simulated bus line. Their helpers are in
@@ -149,10 +173,6 @@ spacing, a slow application, lost acknowledges), with an interrupt of the applic
 85 ms (3 repetitions of the sender).
 
 `src/test_bus_lf.cpp`: L_Data_Extended frames (Long Frames).
-
-Limits of the simulation for the bus: code takes no time, so the 2 us bus.cpp adds for its processing at a start bit
-shift its view of the following edges by 2 us; a wait of the CPU without wake source ends after 10 ms with an
-exception, so `pause()` is not called during the 150 bit times after a BUSY.
 
 Fixed so far:
 

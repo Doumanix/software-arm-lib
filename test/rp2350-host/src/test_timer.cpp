@@ -1084,13 +1084,24 @@ TEST_CASE("RP2350 timer: captureMode() with an edge only for FALLING_EDGE on CAP
 
 TEST_CASE("RP2350 timer: begin() claims one alarm per timer, end() releases it", "[rp2350][timer]")
 {
+    // The alarms come from the four of TIMER0 (hardware_alarm_claim_unused(), hardware_timer/timer.c); the default
+    // alarm pool of pico_time holds one of them (pico_time/time.c, runtime_init_default_alarm_pool()), so three
+    // timers run at the same time. The fourth begin() finds no alarm: hardware_alarm_claim_unused(true) panics.
     fresh();
     timer16_0.begin();
     timer16_1.begin();
     timer32_0.begin();
-    timer32_1.begin();
-    CHECK(timer_emulation::timers[TIMER16_0].alarmNum != timer_emulation::timers[TIMER16_1].alarmNum);
-    CHECK(timer_emulation::timers[TIMER32_0].alarmNum != timer_emulation::timers[TIMER32_1].alarmNum);
+    const int alarm16_0 = timer_emulation::timers[TIMER16_0].alarmNum;
+    const int alarm16_1 = timer_emulation::timers[TIMER16_1].alarmNum;
+    const int alarm32_0 = timer_emulation::timers[TIMER32_0].alarmNum;
+    CHECK(alarm16_0 >= 0);
+    CHECK(alarm16_1 >= 0);
+    CHECK(alarm32_0 >= 0);
+    CHECK(alarm16_0 != alarm16_1);
+    CHECK(alarm16_0 != alarm32_0);
+    CHECK(alarm16_1 != alarm32_0);
+    CHECK_THROWS_WITH(timer32_1.begin(), "pico_sim: No alarms available");
+    CHECK(timer_emulation::timers[TIMER32_1].alarmNum == -1);
 
     timer16_1.begin(); // second begin() is a no-op
     timer16_1.end();
@@ -1125,4 +1136,46 @@ TEST_CASE("RP2350 timer: setIRQPriority() before begin() applies to the alarm an
     timer16_0.begin();
     CHECK(sim::irqPriority(hardware_alarm_get_irq_num(timer_emulation::timers[TIMER16_0].alarmNum)) == 0xc0);
     CHECK(sim::irqPriority(RxIrq) == BusIrqPriority); // timer16_0 has no pins
+}
+
+// ---------------------------------------------------------------------------------------------
+// Properties of the simulation the timer tests build on
+// ---------------------------------------------------------------------------------------------
+
+TEST_CASE("pico_sim: three of the four alarms of TIMER0 are free, the default alarm pool holds alarm 3",
+          "[rp2350][timer][pico_sim]")
+{
+    // hardware_alarm_claim_unused() takes the alarms 0 ... 3 of TIMER0 (hardware_timer/timer.c); the default alarm
+    // pool claims PICO_TIME_DEFAULT_ALARM_POOL_HARDWARE_ALARM_NUM = 3 before main() (pico/time.h, pico_time/time.c)
+    constexpr int PoolAlarm = 3;
+    fresh();
+    std::vector<int> claimed;
+    for (int i = 0; i < PoolAlarm; ++i)
+    {
+        claimed.push_back(hardware_alarm_claim_unused(false));
+    }
+    CHECK(claimed == std::vector<int>{0, 1, 2});
+    CHECK(hardware_alarm_claim_unused(false) == -1);
+    CHECK_THROWS_WITH(hardware_alarm_claim_unused(true), "pico_sim: No alarms available");
+}
+
+TEST_CASE("pico_sim: alarmIrqCount() counts the alarm interrupts, not the DMA interrupt of the capture",
+          "[rp2350][timer][pico_sim]")
+{
+    constexpr uint32_t EdgeUs = 10;
+    constexpr uint32_t MatchUs = 100;
+    fresh();
+    timer16_1.begin();
+    timer16_1.captureMode(CAP0, FALLING_EDGE | INTERRUPT);
+    timer16_1.matchMode(TIMER_MATCH_MAT1, INTERRUPT);
+    timer16_1.match(TIMER_MATCH_MAT1, MatchUs);
+    timer16_1.interrupts();
+    timer16_1.restart();
+    sim::advance(EdgeUs);
+    sim::fallingEdge(PIN_EIB_RX);
+    REQUIRE(calls.size() == 1); // the capture, from the DMA interrupt
+    CHECK(sim::alarmIrqCount() == 0);
+    sim::advance(MatchUs);
+    REQUIRE(calls.size() == 2); // the match, from the alarm interrupt
+    CHECK(sim::alarmIrqCount() == 1);
 }

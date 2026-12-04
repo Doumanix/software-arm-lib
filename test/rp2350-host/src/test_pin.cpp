@@ -12,6 +12,7 @@
 
 #include <iterator>
 #include <stdexcept>
+#include <vector>
 #include <catch.hpp>
 
 namespace
@@ -31,6 +32,42 @@ namespace
 
     constexpr PinFunc UnknownPinFunction = static_cast<PinFunc>(31); // the largest value of the PinModeFunc() field
     constexpr uint32_t PulseTimeoutUs = 10;
+
+    // pulseIn() on a valid GPIO: the pulse starts PulseDelayUs after the call; timeout PulseWaitUs
+    constexpr uint32_t PulseDelayUs = 20;
+    constexpr uint32_t PulseLengthUs = 150;
+    constexpr uint32_t PulseWaitUs = 1000;
+    // The simulated time has whole microseconds and advances while pulseIn() polls it (busy wait model)
+    constexpr uint32_t PulseResolutionUs = 1;
+
+    // Input level of gpio over the simulated time: initialLevel, toggled at each of toggleUs (ascending)
+    void inputLevels(const uint32_t gpio, const bool initialLevel, const std::vector<uint64_t> toggleUs)
+    {
+        sim::setInputModel(gpio,
+                           [initialLevel, toggleUs]()
+                           {
+                               bool level = initialLevel;
+                               for (const uint64_t t: toggleUs)
+                               {
+                                   if (sim::now() >= t)
+                                   {
+                                       level = !level;
+                                   }
+                               }
+                               return level;
+                           });
+    }
+
+    void checkLength(const uint32_t measuredUs, const uint32_t expectedUs)
+    {
+        CHECK(measuredUs + PulseResolutionUs >= expectedUs);
+        CHECK(measuredUs <= expectedUs + PulseResolutionUs);
+    }
+
+    void checkPulseLength(const uint32_t measuredUs)
+    {
+        checkLength(measuredUs, PulseLengthUs);
+    }
 
     // The simulated GPIOs as after reset. The events of a pin interrupt are set by pinInterruptMode() in each test
     // before pinEnableInterrupt() uses them.
@@ -238,4 +275,57 @@ TEST_CASE_METHOD(PinFixture, "Pin IRQ registration dispatch disable and reenable
     pinDisableInterrupt(TestPin);
     sim::fallingEdge(TestPin);
     REQUIRE(irqCalls == 2);
+}
+
+TEST_CASE_METHOD(PinFixture, "Pin pulseIn() measures a pulse from its start to its end", "[pin]")
+{
+    sim::setBusyWaitAdvance(true);
+    pinMode(TestPin, INPUT);
+    const uint64_t callUs = sim::now();
+    SECTION("HIGH pulse")
+    {
+        inputLevels(TestPin, false, {callUs + PulseDelayUs, callUs + PulseDelayUs + PulseLengthUs});
+        checkPulseLength(pulseIn(TestPin, true, PulseWaitUs));
+    }
+    SECTION("LOW pulse")
+    {
+        inputLevels(TestPin, true, {callUs + PulseDelayUs, callUs + PulseDelayUs + PulseLengthUs});
+        checkPulseLength(pulseIn(TestPin, false, PulseWaitUs));
+    }
+}
+
+TEST_CASE_METHOD(PinFixture, "Pin pulseIn() skips a pulse already running and measures the next one", "[pin]")
+{
+    sim::setBusyWaitAdvance(true);
+    pinMode(TestPin, INPUT);
+    const uint64_t callUs = sim::now();
+    // HIGH at the call until callUs + PulseDelayUs, then the pulse to measure
+    const uint64_t startUs = callUs + 2 * PulseDelayUs;
+    inputLevels(TestPin, true, {callUs + PulseDelayUs, startUs, startUs + PulseLengthUs});
+    checkPulseLength(pulseIn(TestPin, true, PulseWaitUs));
+}
+
+TEST_CASE_METHOD(PinFixture, "Pin pulseIn() returns 0 if no complete pulse comes within the timeout", "[pin]")
+{
+    sim::setBusyWaitAdvance(true);
+    pinMode(TestPin, INPUT);
+    const uint64_t callUs = sim::now();
+    const uint64_t startUs = callUs + PulseDelayUs;
+    SECTION("no pulse: returns after the timeout")
+    {
+        inputLevels(TestPin, false, {});
+        CHECK(pulseIn(TestPin, true, PulseWaitUs) == 0);
+        CHECK(sim::now() - callUs >= PulseWaitUs);
+        CHECK(sim::now() - callUs <= PulseWaitUs + 1);
+    }
+    SECTION("the pulse ends 1 us before the timeout: measured")
+    {
+        inputLevels(TestPin, false, {startUs, callUs + PulseWaitUs - 1});
+        checkLength(pulseIn(TestPin, true, PulseWaitUs), PulseWaitUs - 1 - PulseDelayUs);
+    }
+    SECTION("the pulse ends at the timeout: 0")
+    {
+        inputLevels(TestPin, false, {startUs, callUs + PulseWaitUs});
+        CHECK(pulseIn(TestPin, true, PulseWaitUs) == 0);
+    }
 }

@@ -1,11 +1,11 @@
 /*
- *  pico_sim.h - Minimal simulation of the Pico SDK functions used by the RP2350 timer
- *               emulation (sblib/src/rp2350/timer.cpp), for host unit tests.
+ *  pico_sim.h - Simulation of the Pico SDK functions used by the RP2350 sources of the sblib
+ *               (timer emulation with PIO and DMA, digital pins), for host unit tests.
  *
  *  Simulated: 64 bit microsecond time (TIMER0, timerawl = low 32 bits), the alarm registers of
  *  TIMER0 (ALARMx, ARMED, INTR, INTE, INTF), exclusive interrupt handlers in the vector table,
- *  GPIO output levels, GPIO edge events with raw IRQ handlers, the global interrupt enable
- *  (save_and_disable_interrupts...).
+ *  GPIO output levels, the GPIO interrupt of the application pins (digital_pin.cpp, raw IRQ
+ *  handlers), the global interrupt enable (save_and_disable_interrupts...).
  *
  *  PIO0 with behaviour models of the state machines of the
  *  timer emulation (recognised by their program), and the DMA channels as far as the emulation uses
@@ -14,9 +14,9 @@
  *  microsecond while enabled. Its TX FIFO takes pairs of edge times (ISR, OSR); a pair written in the
  *  microsecond w is compared from w + 2 on (worst case of the real program), at most one pair per microsecond.
  *  When X reaches ISR, the pin toggles, X is pushed as confirmation and OSR becomes the next edge time. An edge
- *  time that X already passed would wait for the 32 bit wrap of X (71 minutes): the simulation throws. A GPIO with
- *  a PIO function (pio_gpio_init, gpio_set_function) is driven by the state machine only, gpio_put() then changes
- *  just the SIO output latch.
+ *  time that X already passed would wait for the 32 bit wrap of X (71 minutes): the simulation throws. PIO0 drives
+ *  a GPIO only with the function PIO0 (pio_gpio_init, gpio_set_function) and the output direction of PIO0
+ *  (pio_sm_set_consecutive_pindirs); with the function PIO0 gpio_put() changes just the SIO output latch.
  *
  *  Interrupt model as the NVIC of the Cortex-M33: an interrupt runs if interrupts are enabled
  *  and its priority is higher (lower value) than the one of the running handler, so a higher
@@ -29,13 +29,23 @@
  *  sim::advance()/runUntil() and in busy waits (handlers take no time otherwise). An optional
  *  interrupt latency delays alarm interrupts; hardware events go on meanwhile.
  *
+ *  Limits of the model, so the tests show the behaviour against the model, not against the chip:
+ *  - The PIO programs are not executed: the simulation recognises them by their words and reproduces their
+ *    behaviour (the program words are checked cycle by cycle in test_timer_pio.cpp on pio_cycle_model.h).
+ *  - The TX model takes a pair of edge times always in the next microsecond. The program on the chip does not
+ *    check its TX FIFO in a microsecond with an edge, so an edge with the minimum lead has more reserve here.
+ *  - A lost synchronisation and a full TX FIFO only come from the fault injection (sim::pioSmHalt(),
+ *    sim::pioSmWrongConfirmation()); pio_sm_restart() only ends the halt.
+ *  - Interrupt latency only for the alarm interrupts, not for the DMA interrupt of the capture.
+ *  - Code takes no time; the phase between the code and the microsecond ticks is fixed.
+ *  - The time has whole microseconds: a reserve for a phase or delay within a microsecond, such as the last
+ *    microsecond of PioSyncLeadUs (timer_pio_tx.cpp), shows only on the chip.
+ *  - __wfi() without a wake interrupt throws after 10 ms.
+ *  The timing on the chip is shown by logic analyser measurements on the test board.
+ *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 3 as
- * published by the Free Software Foundation.
  */
 #ifndef SBLIB_TEST_RP2350_PICO_SIM_H_
 #define SBLIB_TEST_RP2350_PICO_SIM_H_
@@ -126,7 +136,6 @@ void gpio_set_pulls(uint gpio, bool up, bool down);
 void gpio_disable_pulls(uint gpio);
 void gpio_set_input_enabled(uint gpio, bool enabled);
 uint32_t time_us_32();
-uint32_t gpio_get_all();
 void gpio_set_function(uint gpio, gpio_function_t fn);
 void gpio_put(uint gpio, bool value);
 bool gpio_get(uint gpio);
@@ -152,8 +161,10 @@ struct sim_timerawl_t
  * Alarm registers of TIMER0 (RP2350 datasheet, TIMER): writing ALARMx arms the alarm, it fires when
  * TIMERAWL reaches the value (a value already passed fires only after the 32 bit wrap), sets INTR and
  * disarms; ARMED reads the armed alarms, writing 1 disarms; INTR is cleared by writing 1; the alarm
- * interrupt is (INTR & INTE) | INTF. The simulation has NUM_GENERIC_TIMERS * NUM_ALARMS alarms in this
- * one block (the RP2350 has 4 per timer; timer.cpp claims its alarms from TIMER0).
+ * interrupt is (INTR & INTE) | INTF. The simulation has the NUM_ALARMS alarms of TIMER0, the timer
+ * hardware_alarm_claim_unused() takes them from (PICO_DEFAULT_TIMER 0). As on a build with pico_time, the
+ * default alarm pool holds alarm 3 (PICO_TIME_DEFAULT_ALARM_POOL_HARDWARE_ALARM_NUM) from reset on, so three
+ * alarms are free.
  */
 struct sim_timer_reg_t
 {
@@ -176,10 +187,8 @@ struct sim_timer_reg_t
 struct sim_timer_hw_t
 {
     sim_timerawl_t timerawl;
-    sim_timer_reg_t alarm[NUM_GENERIC_TIMERS * NUM_ALARMS] = {{sim_timer_reg_t::Alarm, 0}, {sim_timer_reg_t::Alarm, 1},
-                                                              {sim_timer_reg_t::Alarm, 2}, {sim_timer_reg_t::Alarm, 3},
-                                                              {sim_timer_reg_t::Alarm, 4}, {sim_timer_reg_t::Alarm, 5},
-                                                              {sim_timer_reg_t::Alarm, 6}, {sim_timer_reg_t::Alarm, 7}};
+    sim_timer_reg_t alarm[NUM_ALARMS] = {{sim_timer_reg_t::Alarm, 0}, {sim_timer_reg_t::Alarm, 1},
+                                         {sim_timer_reg_t::Alarm, 2}, {sim_timer_reg_t::Alarm, 3}};
     sim_timer_reg_t armed = {sim_timer_reg_t::Armed, 0};
     sim_timer_reg_t intr = {sim_timer_reg_t::Intr, 0};
     sim_timer_reg_t inte = {sim_timer_reg_t::Inte, 0};
@@ -243,12 +252,10 @@ typedef struct
     uint wrapTarget;
     uint wrap;
     uint inBase;
-    uint inCount;
     uint outBase;
     uint outCount;
     uint setBase;
     uint setCount;
-    uint jmpPin;
     uint16_t clkdivInt;
     uint8_t clkdivFrac;
     enum pio_mov_status_type statusSel;
@@ -262,10 +269,8 @@ void pio_remove_program(PIO pio, const pio_program_t* program, uint loaded_offse
 pio_sm_config pio_get_default_sm_config();
 void sm_config_set_wrap(pio_sm_config* c, uint wrap_target, uint wrap);
 void sm_config_set_in_pins(pio_sm_config* c, uint in_base);
-void sm_config_set_in_pin_count(pio_sm_config* c, uint in_count);
 void sm_config_set_out_pins(pio_sm_config* c, uint out_base, uint out_count);
 void sm_config_set_set_pins(pio_sm_config* c, uint set_base, uint set_count);
-void sm_config_set_jmp_pin(pio_sm_config* c, uint pin);
 void sm_config_set_clkdiv_int_frac(pio_sm_config* c, uint16_t div_int, uint8_t div_frac8);
 void sm_config_set_mov_status(pio_sm_config* c, enum pio_mov_status_type status_sel, uint status_n);
 int pio_sm_init(PIO pio, uint sm, uint initial_pc, const pio_sm_config* config);
@@ -279,7 +284,6 @@ void pio_sm_put(PIO pio, uint sm, uint32_t data);
 uint32_t pio_sm_get(PIO pio, uint sm);
 void pio_sm_restart(PIO pio, uint sm);
 bool pio_sm_is_rx_fifo_empty(PIO pio, uint sm);
-bool pio_sm_is_tx_fifo_full(PIO pio, uint sm);
 uint pio_sm_get_tx_fifo_level(PIO pio, uint sm);
 void pio_sm_clear_fifos(PIO pio, uint sm);
 
@@ -359,7 +363,8 @@ namespace sim
         bool level;
     };
 
-    // Reset the simulation: time = startUs, no alarms claimed, all GPIOs LOW, no handlers.
+    // Reset the simulation: time = startUs, only the alarm of the default alarm pool claimed, all GPIOs LOW, no
+    // handlers.
     void reset(uint64_t startUs = 1000000);
     uint64_t now();
     // Run the simulated time forward by us microseconds, executing due interrupts.
@@ -374,7 +379,7 @@ namespace sim
     // Output level changes of a GPIO written with gpio_put()
     const std::vector<PinEvent>& pinLog(uint gpio);
     bool pinLevel(uint gpio);
-    // Number of alarm interrupt handler calls since reset()
+    // Number of alarm interrupt handler calls (TIMER0_IRQ_x) since reset(), without the DMA and GPIO interrupts
     uint32_t alarmIrqCount();
     // Alarm armed (ARMED)
     bool alarmArmed(uint alarm_num);
@@ -432,6 +437,15 @@ namespace sim
     void pioSmWrongConfirmation(uint sm);
     // Delay of the code: the next pio_sm_put() returns us microseconds later (e.g. a slow memory access after it)
     void stallNextPioPut(uint32_t us);
+
+    // A word written to the TX FIFO of a state machine (pio_sm_put) and the time of the write
+    struct PioPut
+    {
+        uint64_t timeUs;
+        uint32_t word;
+    };
+    // The words written to the TX FIFO of a state machine since reset()
+    const std::vector<PioPut>& pioPutLog(uint sm);
     uint32_t pioProgramWordsUsed();
     bool dmaChannelClaimed(uint channel);
     // System clock returned by clock_get_hz(clk_sys)

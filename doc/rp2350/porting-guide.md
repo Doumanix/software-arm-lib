@@ -154,6 +154,9 @@ workaround for `PIO0_5` in the out8-bcu1 pin table is therefore not needed there
   call `fatalError()`. `captureMode()` with `DISABLE` or `INTERRUPT` alone is accepted on every
   channel, as it captures nothing on the LPC11xx either. An application that drives a pin by a
   timer (PWM of a dimmer, LED or relay) needs its own RP2350 implementation.
+- At most three timers can be begun at the same time: each takes one of the four alarms of TIMER0,
+  and the default alarm pool of `pico_time` holds the fourth (a fourth `begin()` panics with
+  "No alarms available").
 - A match value that the counter has already passed fires at once. The LPC11xx fires it only
   after the counter wrapped and reached the value again.
 
