@@ -48,7 +48,7 @@ TEST_CASE("BCU1 address table count includes the individual address", "[addr_tab
     AddressFixture f;
 
     // Count 0 accepts all group telegrams (KNX 03_05_01 4.16.3.3.1), none of them has an index. The bus accepts
-    // them, see test/rp2350-host/src/test_bus_t9.cpp:1359
+    // them in Bus::handleTelegram()
     SECTION("count zero has no index")
     {
         f.eeprom.setAddrTabSize(0);

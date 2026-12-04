@@ -52,7 +52,7 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_
     TestAddrTablesSYSTEMB table;
 
     // Count 0 accepts all group telegrams (KNX 03_05_01 4.16.3.3.1), none of them has an index, as for BCU1 and BCU2.
-    // The bus accepts them, see test/rp2350-host/src/test_bus_t9.cpp:1359
+    // The bus accepts them in Bus::handleTelegram()
     SECTION("count zero has no index")
     {
         table.bytes[0] = 0;
