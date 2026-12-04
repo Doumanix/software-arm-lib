@@ -29,16 +29,6 @@ int AddrTablesBCU2::indexOfAddr(const int addr)
     return AddrTables::indexOfAddr(addr);
 }
 
-uint8_t* AddrTablesBCU2::addrTable()
-{
-    return bcu->userMemoryPtr(bcu->userEeprom->addrTabAddr());
-}
-
-uint8_t* AddrTablesBCU2::assocTable()
-{
-    return bcu->userMemoryPtr(bcu->userEeprom->assocTabAddr());
-}
-
 bool AddrTablesBCU2::readAddrTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
     if ((groupAddresses != nullptr) && (offset == 0) && (length == 1))

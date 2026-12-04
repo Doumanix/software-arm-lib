@@ -36,7 +36,6 @@ public:
      * @warning Without the RAM mirror there is no pointer into the user EEPROM. These calls end in @ref fatalError()
      *          (or give an invalid pointer) and must not be used by the application then:
      *          - @ref UserEeprom::operator[], @ref UserEeprom::userEepromData (@c nullptr)
-     *          - @ref AddrTablesBCU2::addrTable and @ref AddrTablesBCU2::assocTable
      *          - @ref ComObjectsBCU2::objectValuePtr and @ref ComObjectsBCU2::objectFlagsTable if the values or flags
      *            lie in the user EEPROM, @ref ComObjectsBCU2::objectConfigTable
      *          - @ref BcuDefault::userMemoryPtr for addresses of the user EEPROM

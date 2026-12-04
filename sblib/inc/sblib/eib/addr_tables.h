@@ -38,29 +38,6 @@ public:
     virtual int indexOfAddr(int addr);
 
     /**
-     * Get the address table. The address table contains the configured group addresses
-     * and our own physical address.
-     *
-     * @return The pointer to the address table.
-     *
-     * @brief The first byte of the table contains the number of entries. The rest of
-     * the table consists of the addresses: 2 bytes per address.
-     */
-    virtual uint8_t* addrTable() = 0;
-
-    /**
-     * Get the association table. The association table connects group addresses
-     * with communication objects.
-     *
-     * @return The pointer to the association table.
-     *
-     * @brief The first byte of the table contains the number of entries. The rest of
-     * the table consists of the associations - 2 bytes per association:
-     * 1 byte addr-table index, 1 byte com-object number.
-     */
-    virtual uint8_t* assocTable() = 0;
-
-    /**
      * Read a part of the association table, without a pointer into the memory.
      *
      * @param offset Offset of the first byte to read, 0 is the number of entries.

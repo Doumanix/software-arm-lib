@@ -19,29 +19,6 @@ public:
     explicit AddrTablesBCU1(UserEeprom* aUserEeprom) : userEeprom(aUserEeprom) {}
     ~AddrTablesBCU1() override = default;
 
-    /**
-     * Get the address table. The address table contains the configured group addresses
-     * and our own physical address.
-     *
-     * @return The pointer to the address table.
-     *
-     * @brief The first byte of the table contains the number of entries. The rest of
-     * the table consists of the addresses: 2 bytes per address.
-     */
-    uint8_t* addrTable() override;
-
-    /**
-     * Get the association table. The association table connects group addresses
-     * with communication objects.
-     *
-     * @return The pointer to the association table.
-     *
-     * @brief The first byte of the table contains the number of entries. The rest of
-     * the table consists of the associations - 2 bytes per association:
-     * 1 byte addr-table index, 1 byte com-object number.
-     */
-    uint8_t* assocTable() override;
-
     [[nodiscard]] bool readAssocTable(uint32_t offset, uint8_t* buffer, uint32_t length) override;
 
     /**

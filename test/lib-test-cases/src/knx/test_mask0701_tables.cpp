@@ -28,12 +28,15 @@ TEST_CASE("MASK0701 tables after a download", "[mask0701][tables]")
         REQUIRE(f.bcu->userEeprom->addrTabAddr() == F::ADDR_TABLE); // host and LPC are both little endian
     }
 
-    SECTION("tables point into the mirror")
+    SECTION("tables are read at their addresses")
     {
+        uint8_t first = 0;
+        REQUIRE(tables->readAddrTable(0, &first, 1));
+        REQUIRE(first == f.mirrorByte(F::ADDR_TABLE));
+        REQUIRE(tables->readAssocTable(0, &first, 1));
+        REQUIRE(first == f.mirrorByte(F::ASSOC_TABLE));
         if (f.bcu->userEeprom->userEepromData != nullptr) // without a mirror the pointer interface calls fatalError()
         {
-            REQUIRE(tables->addrTable() == &f.bcu->userEeprom->userEepromData[F::ADDR_TABLE - F::USER_EEPROM_FIRST]);
-            REQUIRE(tables->assocTable() == &f.bcu->userEeprom->userEepromData[F::ASSOC_TABLE - F::USER_EEPROM_FIRST]);
             REQUIRE(com->objectConfigTable()
                     == &f.bcu->userEeprom->userEepromData[F::COM_TABLE - F::USER_EEPROM_FIRST]);
         }
@@ -132,10 +135,8 @@ TEST_CASE("MASK0701 load states below the table area (issue #112)", "[mask0701][
 
         REQUIRE(f.bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED);
         REQUIRE(f.bcu->userEeprom->addrTabAddr() == F::ADDR_TABLE);
-        if (f.bcu->userEeprom->userEepromData != nullptr) // without a mirror the pointer interface calls fatalError()
-        {
-            REQUIRE(f.bcu->addrTables->addrTable() != nullptr);
-        }
+        uint8_t length = 0;
+        REQUIRE(f.bcu->addrTables->readAddrTable(0, &length, 1));
         REQUIRE(f.bcu->applicationRunning());
     }
 }

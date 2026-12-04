@@ -11,6 +11,8 @@
 #include <sblib/bits.h>
 #include <sblib/eib/typesSYSTEMB.h>
 
+#include <algorithm>
+
 int ComObjectsSYSTEMB::objectCount()
 {
     // Spec: Resources 4.18.6 Group Object Table - Realization Type 7, the number of group objects has 2 octets
@@ -76,24 +78,41 @@ void ComObjectsSYSTEMB::processGroupTelegram(const uint16_t addr, const int apci
     // Spec: Resources 4.11.4 Group Object Association Table - Realization Type 6
     //
     const int numObjs = objectCount();
-    const uint8_t* assocTab = bcu->addrTables->assocTable();
-    const int endAssoc = 2 + makeWord(assocTab[0], assocTab[1]) * 4; // length field has 2 octets and each entry has 4 octets on SYSTEM B
 
     // Convert the group address into the index into the group address table
     const int gapos = bcu->addrTables->indexOfAddr(addr);
     if (gapos < 0)
         return;
 
-    // Loop over all entries in the association table, as one group address
-    // could be assigned to multiple com-objects.
-    for (int idx = 2; idx < endAssoc; idx += 4)
+    // length field has 2 octets and each entry has 4 octets on SYSTEM B
+    uint8_t count[2];
+    if (!bcu->addrTables->readAssocTable(0, count, sizeof(count)))
     {
-        // Check if grp-address index in assoc table matches the dest grp address index
-        int gadest = makeWord(assocTab[idx], assocTab[idx + 1]); // get destination group address index
-        if (gapos == gadest) // We found an association for our addr
+        return;
+    }
+    const int assocCount = makeWord(count[0], count[1]);
+
+    // Loop over all entries in the association table, as one group address
+    // could be assigned to multiple com-objects. The table is read in chunks, entry i starts at offset 2 + 4 * i.
+    uint8_t chunk[4 * AddrTables::TableReadChunk];
+    for (int first = 0; first < assocCount; first += AddrTables::TableReadChunk)
+    {
+        const int entries = std::min(AddrTables::TableReadChunk, assocCount - first);
+        if (!bcu->addrTables->readAssocTable(2 + 4 * first, chunk, 4 * entries))
         {
+            return;
+        }
+        for (int entry = 0; entry < entries; ++entry)
+        {
+            const uint8_t* assoc = chunk + 4 * entry;
+            // Check if grp-address index in assoc table matches the dest grp address index
+            if (gapos != makeWord(assoc[0], assoc[1]))
+            {
+                continue;
+            }
+            // We found an association for our addr.
             // The association table holds the ASAP, which starts at 1, the object number of the application at 0
-            const int objno = makeWord(assocTab[idx + 2], assocTab[idx + 3]) - 1;
+            const int objno = makeWord(assoc[2], assoc[3]) - 1;
             if ((objno < 0) || (objno >= numObjs))
             {
                 continue; // ASAP not in the group object table
@@ -124,33 +143,47 @@ void ComObjectsSYSTEMB::processGroupTelegram(const uint16_t addr, const int apci
 int ComObjectsSYSTEMB::firstObjectAddr(const int objno) const
 {
     // Spec: Resources 4.11.4 Group Object Association Table - Realization Type 6
-    const uint8_t* assocTab = bcu->addrTables->assocTable();
-    const uint8_t* addrTab = bcu->addrTables->addrTable();
-    if ((assocTab == nullptr) || (addrTab == nullptr))
+    uint8_t count[2];
+    if (!bcu->addrTables->readAssocTable(0, count, sizeof(count)))
     {
         return (0);
     }
-
+    const int assocCount = makeWord(count[0], count[1]); // 2 octets length, 4 octets per entry
     const int addrCount = bcu->addrTables->addrCount();
-    const int endAssoc = 2 + makeWord(assocTab[0], assocTab[1]) * 4; // 2 octets length, 4 octets per entry
 
-    for (int idx = 2; idx < endAssoc; idx += 4)
+    // The association table is read in chunks, entry i starts at offset 2 + 4 * i
+    uint8_t chunk[4 * AddrTables::TableReadChunk];
+    for (int first = 0; first < assocCount; first += AddrTables::TableReadChunk)
     {
-        // The association table holds the ASAP, which starts at 1, the object number of the application at 0
-        if (makeWord(assocTab[idx + 2], assocTab[idx + 3]) != objno + 1)
+        const int entries = std::min(AddrTables::TableReadChunk, assocCount - first);
+        if (!bcu->addrTables->readAssocTable(2 + 4 * first, chunk, 4 * entries))
         {
-            continue;
+            return (0);
         }
-
-        // The address table has a 2 octet length field and no individual address, index 1 is the first group address
-        const int addressTablePos = makeWord(assocTab[idx], assocTab[idx + 1]);
-        if ((addressTablePos < 1) || (addressTablePos > addrCount))
+        for (int entry = 0; entry < entries; ++entry)
         {
-            continue;
-        }
+            const uint8_t* assoc = chunk + 4 * entry;
+            // The association table holds the ASAP, which starts at 1, the object number of the application at 0
+            if (makeWord(assoc[2], assoc[3]) != objno + 1)
+            {
+                continue;
+            }
 
-        const uint8_t* addr = addrTab + (addressTablePos << 1);
-        return (makeWord(addr[0], addr[1]));
+            // The address table has a 2 octet length field and no individual address, index 1 is the first group
+            // address
+            const int addressTablePos = makeWord(assoc[0], assoc[1]);
+            if ((addressTablePos < 1) || (addressTablePos > addrCount))
+            {
+                continue;
+            }
+
+            uint8_t addr[2];
+            if (!bcu->addrTables->readAddrTable(2 * addressTablePos, addr, sizeof(addr)))
+            {
+                return (0);
+            }
+            return (makeWord(addr[0], addr[1]));
+        }
     }
     return (0);
 }

@@ -30,10 +30,13 @@ TEST_CASE("MASK0705 tables after a download", "[tables][mask0705]")
         REQUIRE(f.bcu->userEeprom->addrTabAddr() == F::ADDR_TABLE);
     }
 
-    SECTION("tables point into the mirror")
+    SECTION("tables are read at their addresses")
     {
-        REQUIRE(tables->addrTable() == &f.bcu->userEeprom->userEepromData[F::ADDR_TABLE - F::USER_EEPROM_FIRST]);
-        REQUIRE(tables->assocTable() == &f.bcu->userEeprom->userEepromData[F::ASSOC_TABLE - F::USER_EEPROM_FIRST]);
+        uint8_t first = 0;
+        REQUIRE(tables->readAddrTable(0, &first, 1));
+        REQUIRE(first == f.mirrorByte(F::ADDR_TABLE));
+        REQUIRE(tables->readAssocTable(0, &first, 1));
+        REQUIRE(first == f.mirrorByte(F::ASSOC_TABLE));
         REQUIRE(com->objectConfigTable() == &f.bcu->userEeprom->userEepromData[F::COM_TABLE - F::USER_EEPROM_FIRST]);
     }
 
@@ -124,7 +127,10 @@ TEST_CASE("MASK0705 tables are written to the user EEPROM only", "[tables][mask0
     {
         f.memoryWrite(F::ADDR_TAB_ADDR, {0x30, 0x40});
         REQUIRE(f.bcu->userEeprom->addrTabAddr() == 0x4030);
-        REQUIRE(f.bcu->addrTables->addrTable() == &f.bcu->userEeprom->userEepromData[0x4030 - F::USER_EEPROM_FIRST]);
+        f.memoryWrite(0x4030, {0x5A});
+        uint8_t first = 0;
+        REQUIRE(f.bcu->addrTables->readAddrTable(0, &first, 1));
+        REQUIRE(first == 0x5A);
     }
 }
 
@@ -149,7 +155,8 @@ TEST_CASE("MASK0705 load states below the table area (issue #112)", "[tables][ma
 
         REQUIRE(f.bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED);
         REQUIRE(f.bcu->userEeprom->addrTabAddr() == F::ADDR_TABLE);
-        REQUIRE(f.bcu->addrTables->addrTable() != nullptr);
+        uint8_t length = 0;
+        REQUIRE(f.bcu->addrTables->readAddrTable(0, &length, 1));
         REQUIRE(f.bcu->applicationRunning());
     }
 }

@@ -175,8 +175,15 @@ TEST_CASE("SYSTEMB first group address of a com object", "[com_objects_systemb]"
 
     SECTION("tables are mapped into the UserEeprom")
     {
-        CHECK(f.bcu.addrTables->addrTable() == f.memory(AddrTableAddress));
-        CHECK(f.bcu.addrTables->assocTable() == f.memory(AssocTableAddress));
+        f.setAddressCount(0x0102);
+        f.setAssocCount(0x0304);
+        uint8_t count[2] = {};
+        REQUIRE(f.bcu.addrTables->readAddrTable(0, count, 2));
+        CHECK(count[0] == 0x01);
+        CHECK(count[1] == 0x02);
+        REQUIRE(f.bcu.addrTables->readAssocTable(0, count, 2));
+        CHECK(count[0] == 0x03);
+        CHECK(count[1] == 0x04);
     }
 
     SECTION("less than 256 group addresses")

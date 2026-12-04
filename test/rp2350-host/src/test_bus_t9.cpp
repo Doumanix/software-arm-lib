@@ -1403,8 +1403,6 @@ namespace
             }
             return -1;
         }
-        uint8_t* addrTable() override { return countOctets; }
-        uint8_t* assocTable() override { return nullptr; }
         bool readAssocTable(uint32_t, uint8_t*, uint32_t) override { return false; }
         bool readAddrTable(const uint32_t offset, uint8_t* buffer, const uint32_t length) override
         {

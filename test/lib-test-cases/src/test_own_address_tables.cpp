@@ -26,7 +26,7 @@ namespace
             REQUIRE(bcu.userEeprom->setLoadState(OT_ADDR_TABLE, LS_LOADING));
         }
 
-        uint8_t* table() { return bcu.addrTables->addrTable(); }
+        uint8_t* table() { return &bcu.userEeprom->userEepromData[AddrTableAddress - bcu.userEeprom->startAddr()]; }
 
         void fillTable()
         {
@@ -45,8 +45,7 @@ TEST_CASE("BCU2 address table count beyond the user memory finds nothing", "[own
     BCU2 bcu;
     constexpr uint16_t LastAddress = 0x04f0; // 16 bytes before the end of the UserEeprom 0x0100..0x04ff
     REQUIRE(bcu.userEeprom->setAddrTabAddr(LastAddress));
-    uint8_t* table = bcu.addrTables->addrTable();
-    REQUIRE(table != nullptr);
+    uint8_t* table = &bcu.userEeprom->userEepromData[LastAddress - bcu.userEeprom->startAddr()];
     const uint8_t content[] = {0x03, 0x11, 0x65, 0x00, 0x64, 0x00, 0x65};
     for (unsigned int i = 0; i < sizeof(content); ++i)
     {

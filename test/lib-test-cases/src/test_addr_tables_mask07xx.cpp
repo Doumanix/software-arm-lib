@@ -42,7 +42,10 @@ TEMPLATE_TEST_CASE("MASK07xx address table count includes the individual address
     SECTION("table is mapped into the UserEeprom")
     {
         CHECK(f.bcu.userEeprom->startAddr() == 0x3f00);
-        CHECK(f.bcu.addrTables->addrTable() == f.table());
+        f.table()[0] = 0x5A;
+        uint8_t first = 0;
+        REQUIRE(f.bcu.addrTables->readAddrTable(0, &first, 1));
+        CHECK(first == 0x5A);
     }
 
     // Count 0 accepts all group telegrams (KNX 03_05_01 4.16.3.3.1), none of them has an index. The bus accepts
@@ -97,7 +100,8 @@ TEMPLATE_TEST_CASE("MASK07xx address table count includes the individual address
     SECTION("table address outside of the user memory finds nothing")
     {
         REQUIRE(f.bcu.userEeprom->setAddrTabAddr(0x0100)); // BCU2 EEPROM, not mapped by the mask
-        CHECK(f.bcu.addrTables->addrTable() == nullptr);
+        uint8_t length = 0;
+        CHECK_FALSE(f.bcu.addrTables->readAddrTable(0, &length, 1));
         CHECK(f.bcu.addrTables->indexOfAddr(0x1401) == -1);
     }
 }

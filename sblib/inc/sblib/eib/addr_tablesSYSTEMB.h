@@ -32,7 +32,7 @@ public:
 
     /**
      * Get the number of group addresses
-     * @return The big endian 16 bit count from the first two bytes of the table
+     * @return The big endian 16 bit count from the first two bytes of the table, 0 if there is no table
      *
      * @brief The SYSTEMB address table does not contain the individual address.
      */
