@@ -1,11 +1,11 @@
 /*
- *  pico_sim.h - Minimal simulation of the Pico SDK functions used by the RP2350 timer
- *               emulation (sblib/src/rp2350/timer.cpp), for host unit tests.
+ *  pico_sim.h - Simulation of the Pico SDK functions used by the RP2350 sources of the sblib
+ *               (timer emulation with PIO and DMA, digital pins), for host unit tests.
  *
  *  Simulated: 64 bit microsecond time (TIMER0, timerawl = low 32 bits), the alarm registers of
  *  TIMER0 (ALARMx, ARMED, INTR, INTE, INTF), exclusive interrupt handlers in the vector table,
- *  GPIO output levels, GPIO edge events with raw IRQ handlers, the global interrupt enable
- *  (save_and_disable_interrupts...).
+ *  GPIO output levels, the GPIO interrupt of the application pins (digital_pin.cpp, raw IRQ
+ *  handlers), the global interrupt enable (save_and_disable_interrupts...).
  *
  *  PIO0 with behaviour models of the state machines of the
  *  timer emulation (recognised by their program), and the DMA channels as far as the emulation uses
@@ -32,10 +32,6 @@
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 3 as
- * published by the Free Software Foundation.
  */
 #ifndef SBLIB_TEST_RP2350_PICO_SIM_H_
 #define SBLIB_TEST_RP2350_PICO_SIM_H_
@@ -126,7 +122,6 @@ void gpio_set_pulls(uint gpio, bool up, bool down);
 void gpio_disable_pulls(uint gpio);
 void gpio_set_input_enabled(uint gpio, bool enabled);
 uint32_t time_us_32();
-uint32_t gpio_get_all();
 void gpio_set_function(uint gpio, gpio_function_t fn);
 void gpio_put(uint gpio, bool value);
 bool gpio_get(uint gpio);
@@ -243,12 +238,10 @@ typedef struct
     uint wrapTarget;
     uint wrap;
     uint inBase;
-    uint inCount;
     uint outBase;
     uint outCount;
     uint setBase;
     uint setCount;
-    uint jmpPin;
     uint16_t clkdivInt;
     uint8_t clkdivFrac;
     enum pio_mov_status_type statusSel;
@@ -262,10 +255,8 @@ void pio_remove_program(PIO pio, const pio_program_t* program, uint loaded_offse
 pio_sm_config pio_get_default_sm_config();
 void sm_config_set_wrap(pio_sm_config* c, uint wrap_target, uint wrap);
 void sm_config_set_in_pins(pio_sm_config* c, uint in_base);
-void sm_config_set_in_pin_count(pio_sm_config* c, uint in_count);
 void sm_config_set_out_pins(pio_sm_config* c, uint out_base, uint out_count);
 void sm_config_set_set_pins(pio_sm_config* c, uint set_base, uint set_count);
-void sm_config_set_jmp_pin(pio_sm_config* c, uint pin);
 void sm_config_set_clkdiv_int_frac(pio_sm_config* c, uint16_t div_int, uint8_t div_frac8);
 void sm_config_set_mov_status(pio_sm_config* c, enum pio_mov_status_type status_sel, uint status_n);
 int pio_sm_init(PIO pio, uint sm, uint initial_pc, const pio_sm_config* config);
@@ -279,7 +270,6 @@ void pio_sm_put(PIO pio, uint sm, uint32_t data);
 uint32_t pio_sm_get(PIO pio, uint sm);
 void pio_sm_restart(PIO pio, uint sm);
 bool pio_sm_is_rx_fifo_empty(PIO pio, uint sm);
-bool pio_sm_is_tx_fifo_full(PIO pio, uint sm);
 uint pio_sm_get_tx_fifo_level(PIO pio, uint sm);
 void pio_sm_clear_fifos(PIO pio, uint sm);
 

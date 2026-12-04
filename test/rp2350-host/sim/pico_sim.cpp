@@ -1200,7 +1200,6 @@ pio_sm_config pio_get_default_sm_config()
 {
     pio_sm_config c = {};
     c.wrap = PIO_INSTRUCTION_COUNT - 1;
-    c.inCount = 32;
     c.outCount = 32;
     c.clkdivInt = 1;
     return c;
@@ -1217,11 +1216,6 @@ void sm_config_set_in_pins(pio_sm_config* c, const uint in_base)
     c->inBase = in_base;
 }
 
-void sm_config_set_in_pin_count(pio_sm_config* c, const uint in_count)
-{
-    c->inCount = in_count;
-}
-
 void sm_config_set_out_pins(pio_sm_config* c, const uint out_base, const uint out_count)
 {
     c->outBase = out_base;
@@ -1232,11 +1226,6 @@ void sm_config_set_set_pins(pio_sm_config* c, const uint set_base, const uint se
 {
     c->setBase = set_base;
     c->setCount = set_count;
-}
-
-void sm_config_set_jmp_pin(pio_sm_config* c, const uint pin)
-{
-    c->jmpPin = pin;
 }
 
 void sm_config_set_clkdiv_int_frac(pio_sm_config* c, const uint16_t div_int, const uint8_t div_frac8)
@@ -1415,11 +1404,6 @@ void pio_sm_put(const PIO pio, const uint sm, const uint32_t data)
 void pio_sm_restart(const PIO pio, const uint sm)
 {
     smOf(pio, sm).halted = false;
-}
-
-bool pio_sm_is_tx_fifo_full(const PIO pio, const uint sm)
-{
-    return smOf(pio, sm).txFifo.size() >= FifoDepth;
 }
 
 uint32_t pio_sm_get(const PIO pio, const uint sm)
@@ -1827,18 +1811,6 @@ void gpio_set_input_enabled(const uint gpio, const bool enabled)
 uint32_t time_us_32()
 {
     return static_cast<uint32_t>(time_us_64());
-}
-uint32_t gpio_get_all()
-{
-    uint32_t value = 0;
-    for (uint gpio = 0; gpio < 32; ++gpio)
-    {
-        if (gpio_get(gpio))
-        {
-            value |= 1u << gpio;
-        }
-    }
-    return value;
 }
 namespace sim
 {
