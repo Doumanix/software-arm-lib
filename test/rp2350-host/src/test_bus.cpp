@@ -540,26 +540,6 @@ TEST_CASE("bus: a reflection after the pulse end during a long echo interrupt is
     }
 }
 
-TEST_CASE("bus explore: send and receive timing", "[.explore]")
-{
-    startBus();
-    uint8_t tel[16] = {0xBC, 0x00, 0x00, 0x00, GroupAddress, 0xE1, 0x00, 0x81};
-    bus->sendTelegram(tel, 8);
-    sim::advance(200000);
-    printChars("send without ACK:", decodeTx());
-    std::printf("finished=%d ok=%d\n", callback.finished, callback.lastSuccessful);
-
-    startBus();
-    const auto rx = withChecksum({0xB0, 0x11, 0x02, 0x11, 0x65, 0x60, 0x80});
-    const uint64_t t0 = sim::now() + 1000;
-    remoteSend(t0, rx);
-    sim::advance(50000);
-    const uint64_t endOfStop = t0 + (rx.size() - 1) * CharBits * BitTime + 11 * BitTime;
-    printChars("receive, our ACK:", decodeTx());
-    std::printf("end of last stop bit t=%llu, telegramReceived=%d len=%d\n", static_cast<uint64_t>(endOfStop),
-                bus->telegramReceived(), bus->telegramLen);
-}
-
 TEST_CASE("Pause of an idle bus never waits for another IRQ", "[bus][pause]")
 {
     using namespace bustest;
