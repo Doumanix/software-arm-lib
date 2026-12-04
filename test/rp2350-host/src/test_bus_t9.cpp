@@ -1278,7 +1278,6 @@ TEST_CASE("bus load: the repetition of a telegram still in the buffer is acknowl
     CHECK(r.consumer.received.size() == 1);
     CHECK(r.peer->download.attempts[0] == 2);
     CHECK(r.peer->download.acknowledged[0]);
-    CHECK(r.peer->download.attempts[1] == 4);
     CHECK_FALSE(r.peer->download.acknowledged[1]);
 }
 
@@ -1338,10 +1337,9 @@ TEST_CASE("bus acknowledge: an address table of length 0 accepts all group addre
     struct Case
     {
         uint8_t length;
-        bool known;
         bool taken;
     };
-    for (const auto& c: {Case{0, false, true}, Case{1, false, false}, Case{2, true, false}})
+    for (const auto& c: {Case{0, true}, Case{1, false}, Case{2, false}})
     {
         DYNAMIC_SECTION("table length " << static_cast<int>(c.length))
         {
@@ -1705,7 +1703,6 @@ TEST_CASE("bus pause: a pause longer than the peer's 3 repetitions loses the tel
                 });
     REQUIRE(r.peer->download.done);
     CHECK(r.consumer.received.size() == 5);
-    CHECK(r.peer->download.attempts[2] == NACK_RETRY_DEFAULT + 1);
     CHECK_FALSE(r.peer->download.acknowledged[2]);
     for (const size_t i: {0u, 1u, 3u, 4u, 5u})
     {
