@@ -1,8 +1,13 @@
 /*
- *  bus_test_support.h - Helpers of the KNX bus host tests (test_bus.cpp, test_bus_t9.cpp):
- *                       bus start on the simulated line, decoding of the TX pin, sending of
- *                       other devices. Implemented in test_bus.cpp (white box access to the
- *                       timer emulation state).
+ *  bus_test_support.h - Helpers of the KNX bus host tests (test_bus*.cpp): bus start on the
+ *                       simulated line, decoding of the TX pin, sending of other devices.
+ *                       Implemented in bus_test_support.cpp.
+ *
+ *  The other device on the bus is the Peer model. It watches our TX pin (sim::onPinChange), decodes
+ *  our frames and acknowledges them (ACK, NACK, BUSY or nothing), can start its own frame together
+ *  with ours (collision), and can send a series of telegrams like a download with repetitions when
+ *  our acknowledge is missing. All its actions are hardware events of the simulation, so it keeps
+ *  working while the code under test busy waits (Bus::pause()).
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
@@ -13,9 +18,16 @@
 
 #include <sblib/eib/bus.h>
 #include <sblib/eib/bcu_const.h>
+#include <sblib/eib/bus_const.h>
+#include <sblib/io_pin_names.h>
 
+#include "pico_sim.h"
+
+#include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace bustest
@@ -27,8 +39,17 @@ namespace bustest
     constexpr uint16_t OwnAddress = 0x1165; // 1.1.101
     constexpr uint16_t GroupAddress = 100;  // 0/0/100
 
-    constexpr uint32_t CharTimeUs = 10 * BitTime + 313; // bus.cpp: stop bit + BIT_TIMES_DELAY(3) to next start bit
+    // Start bit to start bit of our characters: KNX 03_02_02 2.3.1, Figure 39 (tcp) allows 13 bit times - 2 us to
+    // 13 bit times + 5 us (1352.2 to 1359.2 us). The library sends on its raster of BIT_TIME = 104 us: 10 bit times
+    // up to the stop bit and 313 us (3 bit times of 1/9600 s, rounded) to the next start bit, always 1353 us.
+    constexpr uint32_t CharTimeUs = 10 * BitTime + 313;
     constexpr uint32_t AckDelayUs = 1563;               // BIT_TIMES_DELAY(15) after the end of the stop bit
+
+    // n bit times of 1/9600 s (KNX 03_02_02 1.2.2.8, Figure 22) in us, rounded to the nearest us
+    constexpr int64_t bitTimesUs(const int64_t n)
+    {
+        return (n * 1000000 + 4800) / 9600;
+    }
 
     class TestCallback : public CallbackBus
     {
@@ -115,7 +136,10 @@ namespace bustest
     std::vector<uint8_t> withChecksum(std::vector<uint8_t> tel);
     // Fresh simulation, bus started and idle
     void startBus(uint32_t echoDelayUs = 2);
-    void printChars(const char* title, const std::vector<SentChar>& chars);
+    // Duration of the timer interrupt handler of the bus before and after bus.cpp (busy wait), like
+    // bus.cpp running from the flash with cache misses (up to about 40 us on the test board)
+    extern uint32_t handlerBeforeUs;
+    extern uint32_t handlerAfterUs;
 
     // A group telegram (0/0/100, GroupValueWrite 1) without checksum; sender is set by the bus
     std::vector<uint8_t> groupWrite();
@@ -125,6 +149,329 @@ namespace bustest
     std::vector<SentChar> runUntilSent(size_t count, uint64_t maxUs = 100000);
     uint64_t endOfStopBit(uint64_t charStartUs);
     void checkFrame(const std::vector<SentChar>& chars, size_t first, const std::vector<uint8_t>& expected);
+
+    constexpr uint64_t RemoteCharUs = CharBits * BitTime; // 1352 us per character of a remote sender
+    constexpr uint64_t StopEndUs = 11 * BitTime;          // start bit to end of stop bit
+    constexpr uint64_t FrameGapUs = CharTimeUs + 120;     // no TX pulse for this long: our frame has ended
+    constexpr int64_t AckSlotToleranceUs = 150;           // our acknowledge must start within AckDelayUs +- this
+
+    // Offset in us of bit k (0 start bit, 1..8 data bits, 9 parity bit) of remote character n
+    using BitOffset = std::function<int(size_t n, uint32_t k)>;
+    extern const BitOffset noOffset;
+    // BitOffset result: do not send this 0 bit (the test sends its own pulses instead)
+    constexpr int OmitBit = -100000;
+
+    uint64_t endOfStop(uint64_t charStartUs);
+    // Positions (0 start bit .. 9 parity bit) of the 0 bits of a character
+    std::vector<uint32_t> zeroBits(uint8_t value);
+    // Another device sends the bytes with shifted bit edges; character n nominally at startUs + n * 1352 us
+    void remoteSendTimed(uint64_t startUs, const std::vector<uint8_t>& bytes, const BitOffset& offset,
+                         uint32_t pulseUs = PulseTime);
+    std::string hex(const std::vector<uint8_t>& bytes);
+    // The frame with the repeat flag cleared (repeated frame) and the checksum corrected
+    std::vector<uint8_t> repeated(std::vector<uint8_t> frame);
+    // Telegrams of another device (1.1.2), with checksum
+    std::vector<uint8_t> remoteGroupWrite(uint8_t value = 0);
+    std::vector<uint8_t> remoteConnect(uint8_t control = 0xB0);
+
+    // One of our frames as seen on the TX pin
+    struct TxFrame
+    {
+        std::vector<SentChar> chars;
+        bool collided = false;    // overlaps a frame of the peer: we lost the arbitration or both sent
+        bool acknowledge = false; // one character in the acknowledge slot after a frame of the peer
+
+        [[nodiscard]] uint64_t startUs() const { return chars.front().startUs; }
+        [[nodiscard]] uint64_t endOfStopUs() const { return endOfStop(chars.back().startUs); }
+        [[nodiscard]] bool isAcknowledge() const { return acknowledge; }
+        [[nodiscard]] std::vector<uint8_t> bytes() const
+        {
+            std::vector<uint8_t> b;
+            for (const auto& c: chars)
+            {
+                b.push_back(c.value);
+            }
+            return b;
+        }
+    };
+
+    enum class Reply : int
+    {
+        Ack = SB_BUS_ACK,
+        Nack = SB_BUS_NACK,
+        Busy = SB_BUS_BUSY,
+        NackBusy = SB_BUS_NACK_BUSY,
+        None = -1,
+    };
+
+    // Model of another bus device, see the file comment
+    class Peer
+    {
+    public:
+        struct Frame
+        {
+            uint64_t startUs;
+            std::vector<uint8_t> bytes;
+
+            [[nodiscard]] uint64_t endOfStopUs() const
+            {
+                return endOfStop(startUs + (bytes.size() - 1) * RemoteCharUs);
+            }
+        };
+
+        // Acknowledges of our data frames in order, afterwards always `otherwise`
+        std::vector<Reply> replies;
+        Reply otherwise = Reply::Ack;
+        // Start these frames together with our next data frames (offset after our start bit)
+        std::vector<std::vector<uint8_t>> collideWith;
+        uint32_t collideOffsetUs = 0;
+        // Called at the first pulse of each of our frames that is no acknowledge
+        std::function<void(uint64_t startUs)> onFrameStart;
+
+        std::vector<TxFrame> ours; // our complete frames: data frames and acknowledges
+        std::vector<Frame> sent;   // frames of the peer
+
+        // Download: telegrams sent one after the other, each repeated up to 3 times without our ACK
+        struct Download
+        {
+            std::vector<std::vector<uint8_t>> telegrams; // with checksum, repeat flag set
+            std::vector<size_t> missFirstAck;            // indices: the peer does not hear our first ACK
+            size_t current = 0;
+            uint32_t attempt = 0;
+            std::vector<uint32_t> attempts; // transmissions per telegram
+            std::vector<bool> acknowledged;
+            bool done = false;
+            uint64_t doneUs = 0;
+        } download;
+
+        void attach()
+        {
+            sim::onPinChange(PIN_EIB_TX, [this](const bool level) { txChanged(level); });
+        }
+
+        void send(const uint64_t startUs, const std::vector<uint8_t>& bytes, const BitOffset& offset = noOffset)
+        {
+            remoteSendTimed(startUs, bytes, offset);
+            sent.push_back({startUs, bytes});
+        }
+
+        void startDownload(const uint64_t startUs)
+        {
+            download.attempts.assign(download.telegrams.size(), 0);
+            download.acknowledged.assign(download.telegrams.size(), false);
+            transmit(startUs);
+        }
+
+        [[nodiscard]] std::vector<TxFrame> dataFrames() const
+        {
+            std::vector<TxFrame> result;
+            for (const auto& f: ours)
+            {
+                if (!f.isAcknowledge())
+                {
+                    result.push_back(f);
+                }
+            }
+            return result;
+        }
+
+        // Our acknowledge in the acknowledge slot after frame f of the peer, or nullptr
+        [[nodiscard]] const TxFrame* acknowledgeOf(const Frame& f) const
+        {
+            for (const auto& o: ours)
+            {
+                const int64_t d = static_cast<int64_t>(o.startUs()) - static_cast<int64_t>(f.endOfStopUs());
+                if (o.isAcknowledge() && d >= static_cast<int64_t>(AckDelayUs) - AckSlotToleranceUs &&
+                    d <= static_cast<int64_t>(AckDelayUs) + AckSlotToleranceUs)
+                {
+                    return &o;
+                }
+            }
+            return nullptr;
+        }
+
+    private:
+        bool pulseOpen = false;
+        uint64_t pulseStartUs = 0;
+        std::vector<Pulse> pending; // pulses of our current frame
+        size_t replyIndex = 0;
+
+        [[nodiscard]] bool inAckSlot(const uint64_t t) const
+        {
+            for (const auto& f: sent)
+            {
+                const uint64_t slot = f.endOfStopUs() + AckDelayUs;
+                if (t + 300 >= slot && t <= slot + 300)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        [[nodiscard]] bool overlapsPeer(const uint64_t from, const uint64_t to) const
+        {
+            for (const auto& f: sent)
+            {
+                if (from <= f.endOfStopUs() && f.startUs <= to)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        void txChanged(const bool level)
+        {
+            const uint64_t now = sim::now();
+            if (level)
+            {
+                if (pending.empty() && onFrameStart && !inAckSlot(now))
+                {
+                    onFrameStart(now);
+                }
+                if (pending.empty() && !collideWith.empty() && !inAckSlot(now))
+                {
+                    send(now + collideOffsetUs, collideWith.front());
+                    collideWith.erase(collideWith.begin());
+                }
+                pulseOpen = true;
+                pulseStartUs = now;
+                return;
+            }
+            if (!pulseOpen)
+            {
+                return;
+            }
+            pulseOpen = false;
+            pending.push_back({pulseStartUs, static_cast<uint32_t>(now - pulseStartUs)});
+            const size_t count = pending.size();
+            sim::atHardware(std::max(pulseStartUs + FrameGapUs, now),
+                            [this, count]()
+                            {
+                                if (pending.size() == count)
+                                {
+                                    frameEnded();
+                                }
+                            });
+        }
+
+        void frameEnded()
+        {
+            TxFrame f{decodePulses(pending)};
+            pending.clear();
+            f.collided = overlapsPeer(f.startUs(), f.endOfStopUs());
+            f.acknowledge = f.chars.size() == 1 && inAckSlot(f.startUs());
+            ours.push_back(f);
+            if (f.collided || f.isAcknowledge())
+            {
+                return;
+            }
+
+            Reply r = otherwise;
+            if (replyIndex < replies.size())
+            {
+                r = replies[replyIndex];
+            }
+            ++replyIndex;
+            if (r != Reply::None)
+            {
+                send(f.endOfStopUs() + AckDelayUs, {static_cast<uint8_t>(r)});
+            }
+        }
+
+        void transmit(const uint64_t startUs)
+        {
+            auto bytes = download.telegrams[download.current];
+            if (download.attempt > 0)
+            {
+                bytes = repeated(bytes);
+            }
+            ++download.attempts[download.current];
+            send(startUs, bytes);
+            const size_t index = sent.size() - 1;
+            sim::atHardware(sent.back().endOfStopUs() + AckDelayUs + 3000, [this, index]() { checkAck(index); });
+        }
+
+        void checkAck(const size_t index)
+        {
+            const Frame f = sent[index];
+            const TxFrame* ack = acknowledgeOf(f);
+            bool heard = ack != nullptr && ack->chars[0].value == SB_BUS_ACK;
+            const auto& miss = download.missFirstAck;
+            if (heard && download.attempt == 0 && std::find(miss.begin(), miss.end(), download.current) != miss.end())
+            {
+                heard = false;
+            }
+
+            // KNX 03_02_02 2.4.2 p. 40: next frame or repetition after 50 bit times line idle after the acknowledge
+            // (slot), up to 3 repetitions (default of nak_retry, KNX 03_05_01 4.3.3 PID_MAX_RETRY_COUNT)
+            constexpr int64_t IdleUs = bitTimesUs(50);
+            constexpr uint32_t Repetitions = 3;
+            if (heard)
+            {
+                download.acknowledged[download.current] = true;
+                next(ack->startUs() + StopEndUs + IdleUs);
+            }
+            else if (download.attempt < Repetitions)
+            {
+                ++download.attempt;
+                transmit(f.endOfStopUs() + AckDelayUs + StopEndUs + IdleUs);
+            }
+            else
+            {
+                next(f.endOfStopUs() + AckDelayUs + StopEndUs + IdleUs);
+            }
+        }
+
+        void next(const uint64_t startUs)
+        {
+            download.attempt = 0;
+            if (++download.current < download.telegrams.size())
+            {
+                transmit(startUs);
+            }
+            else
+            {
+                download.done = true;
+                download.doneUs = startUs;
+            }
+        }
+    };
+
+    // The application: takes received telegrams in its main loop, needs processUs per telegram
+    struct Consumer
+    {
+        uint32_t processUs = 0;
+        std::function<void()> onTelegram; // e.g. a flash write with bus pause, runs in the main loop
+        std::vector<std::vector<uint8_t>> received;
+        std::vector<uint64_t> receivedUs;
+        bool holding = false;
+        uint64_t busyUntilUs = 0;
+
+        void poll()
+        {
+            if (holding && sim::now() >= busyUntilUs)
+            {
+                bus->discardReceivedTelegram();
+                holding = false;
+            }
+            if (!holding && bus->telegramReceived())
+            {
+                received.emplace_back(bus->telegram, bus->telegram + bus->telegramLen);
+                receivedUs.push_back(sim::now());
+                if (onTelegram)
+                {
+                    onTelegram();
+                }
+                holding = true;
+                busyUntilUs = sim::now() + processUs;
+            }
+        }
+    };
+
+    // Main loop: run the simulation for us microseconds, the consumer polls every stepUs
+    void runMain(Consumer& consumer, uint64_t us, uint32_t stepUs = 50);
 
 } // namespace bustest
 

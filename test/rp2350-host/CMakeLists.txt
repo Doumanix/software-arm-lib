@@ -24,12 +24,17 @@ enable_testing()
 add_executable(rp2350_host_tests
     src/main.cpp
     src/test_timer.cpp
+    src/test_timer_pio.cpp
+    src/timer_test_support.cpp
     sim/pico_sim.cpp
+    ${SBLIB_PATH}/src/rp2350/timer.cpp
+    ${SBLIB_PATH}/src/rp2350/timer_pio_rx.cpp
+    ${SBLIB_PATH}/src/rp2350/timer_pio_tx.cpp
 )
 target_include_directories(rp2350_host_tests PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/sim  # hardware/*.h of the Pico SDK (simulation)
     ${SBLIB_PATH}/inc
-    ${SBLIB_PATH}/src                # rp2350/timer.cpp is included by the test
+    ${SBLIB_PATH}/src                # rp2350/timer_emulation.h, the internal header of the timer emulation
     ${PICO_SDK_PIO_INCLUDE}
     ${CATCH_PATH}/inc
 )
@@ -44,15 +49,22 @@ target_compile_options(rp2350_host_tests PRIVATE -Wall -Wextra -Wno-unused-param
 add_test(NAME rp2350_host_tests COMMAND rp2350_host_tests)
 
 # White-box bus invariants without changing the production class definition.
-set_source_files_properties(src/test_bus.cpp src/test_bus_lf.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
+set_source_files_properties(src/test_bus_lf.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
 
 # KNX bus (src/eib/bus.cpp, unchanged) on top of the timer emulation and a simulated bus line
 add_executable(rp2350_bus_tests
     src/main.cpp
     src/test_bus.cpp
-    src/test_bus_t9.cpp
+    src/test_bus_collision.cpp
+    src/test_bus_receive.cpp
+    src/test_bus_repetition.cpp
     src/test_bus_lf.cpp
+    src/bus_test_support.cpp
+    src/timer_test_support.cpp
     sim/pico_sim.cpp
+    ${SBLIB_PATH}/src/rp2350/timer.cpp
+    ${SBLIB_PATH}/src/rp2350/timer_pio_rx.cpp
+    ${SBLIB_PATH}/src/rp2350/timer_pio_tx.cpp
     ${SBLIB_PATH}/src/eib/bus.cpp
     ${SBLIB_PATH}/src/eib/knx_lpdu.cpp
     ${SBLIB_PATH}/src/eib/addr_tables.cpp
@@ -80,7 +92,7 @@ foreach(length 254 56)
     get_target_property(_includes rp2350_bus_tests INCLUDE_DIRECTORIES)
     get_target_property(_definitions rp2350_bus_tests COMPILE_DEFINITIONS)
     if(length EQUAL 56)
-        list(REMOVE_ITEM _sources src/test_bus_t9.cpp)
+        list(REMOVE_ITEM _sources src/test_bus_collision.cpp src/test_bus_receive.cpp src/test_bus_repetition.cpp)
     endif()
     add_executable(rp2350_bus_tests_lf${length} ${_sources})
     target_include_directories(rp2350_bus_tests_lf${length} PRIVATE ${_includes})
@@ -89,7 +101,7 @@ foreach(length 254 56)
     add_test(NAME rp2350_bus_tests_lf${length} COMMAND rp2350_bus_tests_lf${length})
 endforeach()
 
-# Flash and pin modules compile unchanged against the SDK simulation.
+# Flash (rp2350/iap.cpp) and pin (rp2350/digital_pin.cpp) modules, linked against the SDK simulation
 foreach(module iap pin)
     add_executable(rp2350_${module}_tests src/main.cpp src/test_${module}.cpp sim/pico_sim.cpp)
     target_include_directories(rp2350_${module}_tests PRIVATE sim ${SBLIB_PATH}/inc ${SBLIB_PATH}/src ${CATCH_PATH}/inc
@@ -98,11 +110,14 @@ foreach(module iap pin)
         SBLIB_BOARD_RP2350_PICO2_TESTBOARD)
     target_compile_options(rp2350_${module}_tests PRIVATE -Wall -Wextra -Wno-unused-parameter)
     if(module STREQUAL "iap")
-        target_sources(rp2350_${module}_tests PRIVATE sim/flash_sim.cpp)
+        # the flash simulation itself: src/test_flash_sim.cpp
+        target_sources(rp2350_${module}_tests PRIVATE src/test_flash_sim.cpp sim/flash_sim.cpp
+            ${SBLIB_PATH}/src/rp2350/iap.cpp)
         target_compile_definitions(rp2350_${module}_tests PRIVATE IAP_EMULATION)
     endif()
     add_test(NAME rp2350_${module}_tests COMMAND rp2350_${module}_tests)
 endforeach()
+target_sources(rp2350_pin_tests PRIVATE ${SBLIB_PATH}/src/rp2350/digital_pin.cpp)
 
 # I2C master on the I2C pins of the board (sblib/src/i2c_master.cpp with rp2350/i2c_master.cpp) against a model of
 # hardware_i2c of the Pico SDK (sim/hardware/i2c.h)

@@ -86,7 +86,21 @@ public:
     /** Needed by PropertiesSYSTEMB to set the programming mode with PID_PROGMODE (KNX Spec 03_05_01 4.3.5) */
     using BcuBase::setProgrammingMode;
 
+    /**
+     * BCU2::userMemoryWriteFailed(): every load state machine in Loading goes to Error. Before, each of the objects 1
+     * to 5 in Loading gets the error code 1 (PID_ERROR_CODE, KNX 03_05_01 4.2.28, see
+     * PropertiesSYSTEMB::setWriteFailedErrorCode()). The objects in Loaded, Unloaded or Error keep their code.
+     */
+    void userMemoryWriteFailed() const override;
+
 protected:
+    /**
+     * The load state of @p objectIdx went to Error in BCU2::storeLoadState() because the user memory couldn't be
+     * written: the object gets the error code 1 (PID_ERROR_CODE, KNX 03_05_01 4.2.28, see
+     * PropertiesSYSTEMB::setWriteFailedErrorCode()).
+     */
+    void loadStateWriteFailed(uint8_t objectIdx) const override;
+
     /**
      * Processes @ref APCI_KEY_WRITE_PDU, all other telegrams are processed by BCU2::processApci().
      *

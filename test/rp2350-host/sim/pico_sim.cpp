@@ -24,7 +24,8 @@ sim_pio_hw_t sim_pio0_hw = {};
 namespace
 {
 
-    constexpr uint32_t AlarmCount = NUM_GENERIC_TIMERS * NUM_ALARMS;
+    constexpr uint32_t AlarmCount = NUM_ALARMS; // the alarms of TIMER0
+    constexpr uint32_t DefaultPoolAlarm = 3;    // PICO_TIME_DEFAULT_ALARM_POOL_HARDWARE_ALARM_NUM (pico/time.h)
     constexpr uint32_t GpioCount = NUM_BANK0_GPIOS;
     constexpr uint32_t MaxStepsWithoutTime = 100000; // more = interrupt storm
     constexpr uint32_t BusyWaitReads = 16;           // time reads without progress until +1 us
@@ -102,7 +103,7 @@ namespace
         uint32_t wfiSpuriousReturns = 0;
         std::function<void(sim::InterruptBoundary)> interruptBoundaryHook;
         std::vector<uint> running; // IRQ numbers of the running handlers, innermost last
-        uint32_t alarmCallbacks = 0;
+        uint32_t alarmIrqs = 0;    // alarm interrupts run (TIMER0_IRQ_x)
         Alarm alarms[AlarmCount];
         bool irqEnabled[IRQ_COUNT] = {};
         bool nvicPending[IRQ_COUNT] = {}; // stays set when the source is cleared before the handler runs
@@ -143,7 +144,10 @@ namespace
         uint8_t pioProgramLength[PIO_INSTRUCTION_COUNT] = {}; // length of the program loaded at an offset
         bool pioOwned[GpioCount] = {};                        // GPIO with a PIO function
         bool sioLatch[GpioCount] = {};                        // SIO output of such a GPIO
+        bool pioDir[GpioCount] = {};                          // PIO output direction (pindirs)
+        bool pioOut[GpioCount] = {};                          // PIO output value
         PioSm sms[NUM_PIO_STATE_MACHINES];
+        std::vector<sim::PioPut> pioPuts[NUM_PIO_STATE_MACHINES]; // sim::pioPutLog()
         DmaChannel dma[NUM_DMA_CHANNELS];
         uint32_t dmaInts0 = 0;
     };
@@ -242,7 +246,10 @@ namespace
             {
                 throw std::logic_error("pico_sim: interrupt without handler");
             }
-            ++s.alarmCallbacks;
+            if (num >= TIMER0_IRQ_0 && num < TIMER0_IRQ_0 + AlarmCount)
+            {
+                ++s.alarmIrqs; // not the DMA interrupt (capture of the bus timer)
+            }
             s.vector[num]();
         }
         s.running.pop_back();
@@ -604,6 +611,22 @@ namespace
         }
     }
 
+    // PIO0 drives a GPIO only with the function PIO0 and its output direction (pindirs)
+    bool pioDrives(const uint gpio)
+    {
+        return s.pioOwned[gpio] && s.pioDir[gpio];
+    }
+
+    // Output of PIO0 to a GPIO: the pin follows only if PIO0 drives it
+    void pioWrite(const uint gpio, const bool value)
+    {
+        s.pioOut[gpio] = value;
+        if (pioDrives(gpio))
+        {
+            driveLevel(gpio, value);
+        }
+    }
+
 } // namespace
 
 void gpio_set_function(const uint gpio, const gpio_function_t fn)
@@ -613,6 +636,10 @@ void gpio_set_function(const uint gpio, const gpio_function_t fn)
     s.config[gpio].function = fn;
     s.config[gpio].inputEnabled = true;
     s.pioOwned[gpio] = (fn == GPIO_FUNC_PIO0);
+    if (pioDrives(gpio))
+    {
+        driveLevel(gpio, s.pioOut[gpio]);
+    }
 }
 
 void gpio_put(const uint gpio, const bool value)
@@ -842,7 +869,7 @@ int hardware_alarm_claim_unused(const bool required)
     }
     if (required)
     {
-        throw std::runtime_error("pico_sim: no free hardware alarm");
+        throw std::runtime_error("pico_sim: No alarms available"); // panic of the SDK
     }
     return -1;
 }
@@ -1011,7 +1038,7 @@ namespace
                      {
                          return;
                      }
-                     driveLevel(t.config.outBase, !s.level[t.config.outBase]);
+                     pioWrite(t.config.outBase, !s.pioOut[t.config.outBase]); // mov pins, ~pins
                      if (t.rxFifo.size() < FifoDepth)
                      {
                          uint32_t confirmation = t.isr;
@@ -1174,7 +1201,6 @@ pio_sm_config pio_get_default_sm_config()
 {
     pio_sm_config c = {};
     c.wrap = PIO_INSTRUCTION_COUNT - 1;
-    c.inCount = 32;
     c.outCount = 32;
     c.clkdivInt = 1;
     return c;
@@ -1191,11 +1217,6 @@ void sm_config_set_in_pins(pio_sm_config* c, const uint in_base)
     c->inBase = in_base;
 }
 
-void sm_config_set_in_pin_count(pio_sm_config* c, const uint in_count)
-{
-    c->inCount = in_count;
-}
-
 void sm_config_set_out_pins(pio_sm_config* c, const uint out_base, const uint out_count)
 {
     c->outBase = out_base;
@@ -1206,11 +1227,6 @@ void sm_config_set_set_pins(pio_sm_config* c, const uint set_base, const uint se
 {
     c->setBase = set_base;
     c->setCount = set_count;
-}
-
-void sm_config_set_jmp_pin(pio_sm_config* c, const uint pin)
-{
-    c->jmpPin = pin;
 }
 
 void sm_config_set_clkdiv_int_frac(pio_sm_config* c, const uint16_t div_int, const uint8_t div_frac8)
@@ -1285,9 +1301,18 @@ void pio_enable_sm_mask_in_sync(const PIO pio, const uint32_t mask)
     }
 }
 
-int pio_sm_set_consecutive_pindirs(const PIO pio, const uint sm, uint, uint, bool)
+int pio_sm_set_consecutive_pindirs(const PIO pio, const uint sm, const uint pins_base, const uint pin_count,
+                                   const bool is_out)
 {
     (void)smOf(pio, sm);
+    for (uint gpio = pins_base; gpio < pins_base + pin_count; ++gpio)
+    {
+        s.pioDir[gpio] = is_out;
+        if (pioDrives(gpio))
+        {
+            driveLevel(gpio, s.pioOut[gpio]);
+        }
+    }
     return 0;
 }
 
@@ -1316,7 +1341,7 @@ void pio_sm_exec(const PIO pio, const uint sm, const uint instr)
     }
     if ((instr & 0xffe0u) == 0xe000u) // set pins, v
     {
-        driveLevel(st.config.setBase, (instr & 1u) != 0);
+        pioWrite(st.config.setBase, (instr & 1u) != 0);
     }
     else if (instr == 0xa0c3u) // mov isr, null
     {
@@ -1357,6 +1382,7 @@ void pio_sm_put(const PIO pio, const uint sm, const uint32_t data)
         throw std::logic_error("pico_sim: write to a full PIO TX FIFO (the word would be lost)");
     }
     st.txFifo.push_back(data);
+    s.pioPuts[sm].push_back({s.nowUs, data});
     if (st.model == SmModel::TxEdge && st.enabled)
     {
         txScheduleCommands(sm);
@@ -1380,11 +1406,6 @@ void pio_sm_put(const PIO pio, const uint sm, const uint32_t data)
 void pio_sm_restart(const PIO pio, const uint sm)
 {
     smOf(pio, sm).halted = false;
-}
-
-bool pio_sm_is_tx_fifo_full(const PIO pio, const uint sm)
-{
-    return smOf(pio, sm).txFifo.size() >= FifoDepth;
 }
 
 uint32_t pio_sm_get(const PIO pio, const uint sm)
@@ -1561,6 +1582,7 @@ namespace sim
     {
         s = State{};
         s.nowUs = startUs;
+        s.alarms[DefaultPoolAlarm].claimed = true; // runtime_init_default_alarm_pool() before main()
         for (auto& prio: s.irqPrio)
         {
             prio = 0x80; // PICO_DEFAULT_IRQ_PRIORITY
@@ -1612,7 +1634,7 @@ namespace sim
 
     uint32_t alarmIrqCount()
     {
-        return s.alarmCallbacks;
+        return s.alarmIrqs;
     }
 
     bool alarmArmed(const uint alarm_num)
@@ -1729,6 +1751,11 @@ namespace sim
         s.pioPutStallUs = us;
     }
 
+    const std::vector<PioPut>& pioPutLog(const uint sm)
+    {
+        return s.pioPuts[sm];
+    }
+
     uint32_t pioProgramWordsUsed()
     {
         uint32_t count = 0;
@@ -1791,18 +1818,6 @@ void gpio_set_input_enabled(const uint gpio, const bool enabled)
 uint32_t time_us_32()
 {
     return static_cast<uint32_t>(time_us_64());
-}
-uint32_t gpio_get_all()
-{
-    uint32_t value = 0;
-    for (uint gpio = 0; gpio < 32; ++gpio)
-    {
-        if (gpio_get(gpio))
-        {
-            value |= 1u << gpio;
-        }
-    }
-    return value;
 }
 namespace sim
 {

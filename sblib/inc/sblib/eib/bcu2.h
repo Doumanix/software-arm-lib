@@ -92,7 +92,8 @@ public:
      *          @ref flushUserMemory kept this order alone.
      *          An extension of the user memory (@ref setUserMemoryExtension) is made persistent first as well. If that
      *          fails or the load state can't be written, it is an error during the load process: this and every load
-     *          state machine in Loading go to Error (KNX 03_05_01 4.23.2.3.2, @ref userMemoryWriteFailed).
+     *          state machine in Loading go to Error (KNX 03_05_01 4.23.2.3.2, @ref userMemoryWriteFailed), then
+     *          @ref loadStateWriteFailed for this object.
      * @return The load state set: @p state or LS_ERROR
      */
     uint8_t storeLoadState(uint8_t objectIdx, uint8_t state);
@@ -214,6 +215,16 @@ protected:
      * @return true if the individual address is part of the address table
      */
     virtual bool ownAddressInAddrTable() const { return true; }
+
+    /**
+     * Called by @ref storeLoadState when it sets the load state of @p objectIdx to Error because the user memory
+     * couldn't be written (an error during the load process, KNX 03_05_01 4.23.2.3.2), not if the load event itself
+     * resulted in Error. It follows @ref userMemoryWriteFailed, which only handles the load state machines in Loading.
+     * BCU2 and MASK0701 do nothing, System B sets PID_ERROR_CODE of the object (@ref SYSTEMB::loadStateWriteFailed).
+     *
+     * @param objectIdx The index of the interface object whose load state is Error now
+     */
+    virtual void loadStateWriteFailed([[maybe_unused]] uint8_t objectIdx) const {}
 
     /**
      * Processes @ref APCI_PROPERTY_VALUE_READ_PDU,

@@ -22,44 +22,17 @@
 
 using namespace timer_emulation;
 
+namespace timer_emulation
+{
+    PioTx pioTx;
+    uint16_t txProgramInstructions[TxProgramLength];
+}
+
 namespace
 {
-    /**
-     * TX by a state machine with its own copy of the system time: X = -TIMERAWL, decremented once per
-     * microsecond (TxCyclesPerUs cycles at clk_sys / divider). ISR holds the time of the next edge, OSR the one
-     * after it (encoded -t, 0 = none): a pulse start with its end. When X reaches ISR, the state machine toggles
-     * PIN_EIB_TX, pushes -t as confirmation and continues with OSR. The emulation gives it pairs of edge times.
-     */
-    struct PioTxEdge
-    {
-        uint32_t edgeUs = 0;   // time of the edge
-        uint32_t wantedUs = 0; // time the emulation wanted (edgeUs is later for a late target)
-        bool rising = false;
-    };
-
-    struct PioTx
-    {
-        int sm = -1;
-        int programOffset = -1;
-        PioTxEdge planned[2]; // edges given to the state machine, in time order
-        uint8_t plannedCount = 0;
-        bool high = false; // TX level of the state machine after the last edge taken over
-    };
-
-    PioTx pioTx;
-
-    constexpr uint32_t TxCyclesPerUs = 10;
     constexpr uint32_t TxSmHz = 1000000 * TxCyclesPerUs;
-    // An edge time must be this far ahead: the state machine reads its TX FIFO once per microsecond
-    constexpr int32_t PioTargetLeadUs = 3;
     // The state machine switches an edge about 0.5 us into its microsecond: wait this long for the confirmation
     constexpr int32_t PioConfirmWaitUs = 3;
-    // Wait this long for room for a pair in the TX FIFO (4 words). The state machine takes a pair in every
-    // microsecond without an edge (wait: mov y, status) and none in a microsecond with an edge; a pulse start and
-    // its end can follow in the next two microseconds, so a pair is taken at the latest in the third microsecond
-    // after the current one (about 0.5 us into it), before the 4th tick. The wait ends with the 5th tick: 1 us more
-    // as margin.
-    constexpr int32_t PioSendWaitUs = 5;
     constexpr int PioSyncAttempts = 5;
     // pioTxExec(): the instruction takes one cycle of the state machine (0.1 us at TxSmHz); waitTicks(2) returns
     // right after the second tick of TIMERAWL, 1 to 2 us later
@@ -72,10 +45,6 @@ namespace
     // A pulse end planned with its start: at most this long after it (longer: planned after the start)
     constexpr uint32_t PioMaxPlannedPulseUs = 200;
 
-    constexpr uint TxProgramLength = 17;
-    constexpr uint TxProgramStart = 4; // loop, the wrap target
-    constexpr uint TxProgramWrap = 12; // tick, the end of the loop
-    uint16_t txProgramInstructions[TxProgramLength];
     pio_program_t txProgram = {};
 
     /**
@@ -203,19 +172,26 @@ namespace
         fatalError(); // TIMERAWL and the state machine cannot be synchronised
     }
 
-    // Give the TX state machine a pair of edge times (encoded -t, 0 = none)
-    void TIMER_RAM_FUNC(pioTxSend)(const uint32_t first, const uint32_t second)
+    // Wait for room for a pair of edge times in the TX FIFO of the state machine
+    void TIMER_RAM_FUNC(pioTxWaitForRoom)()
     {
         const uint sm = static_cast<uint>(pioTx.sm);
         const uint32_t startUs = nowUs();
         while (pio_sm_get_tx_fifo_level(BusPio, sm) > 2 && static_cast<int32_t>(nowUs() - startUs) < PioSendWaitUs)
         {
-            // the state machine takes one pair per microsecond
+            // the state machine takes one pair per microsecond without an edge
         }
         if (pio_sm_get_tx_fifo_level(BusPio, sm) > 2)
         {
             fatalError(); // the state machine takes no edge times (not expected)
         }
+    }
+
+    // Give the TX state machine a pair of edge times (encoded -t, 0 = none)
+    void TIMER_RAM_FUNC(pioTxSend)(const uint32_t first, const uint32_t second)
+    {
+        pioTxWaitForRoom();
+        const uint sm = static_cast<uint>(pioTx.sm);
         pio_sm_put(BusPio, sm, first);
         pio_sm_put(BusPio, sm, second);
     }
@@ -322,6 +298,10 @@ namespace timer_emulation
         }
 
         uint32_t firstUs = wantedUs;
+        // The lead counts from the write of the pair: wait for room in the TX FIFO first (pioTxSend() then writes at
+        // once, interrupts are disabled). Also if no pair follows: the decisions below need the time after the wait,
+        // and a FIFO still full after PioSendWaitUs means a state machine that takes nothing (not expected).
+        pioTxWaitForRoom();
         const uint32_t sendUs = nowUs();
         // The planned edge became fixed meanwhile (the time advanced while computing): keep it
         if (pioTx.plannedCount > 0 && static_cast<int32_t>(pioTx.planned[0].edgeUs - sendUs) < PioTargetLeadUs)
@@ -379,9 +359,10 @@ namespace timer_emulation
      * TX by PIO: take over the first planned edge once its time has come (the state machine switched it then)
      * and check the confirmation of the state machine. A missing or wrong confirmation (synchronisation lost,
      * not expected): TX LOW and the state machine is synchronised again. Called in the alarm interrupt.
-     * @return true if an edge was taken over (rising, edgeUs)
+     * @param confirmed false if the synchronisation was lost: TX is LOW now, also after a pulse start
+     * @return true if an edge was taken over (rising, edgeUs, confirmed)
      */
-    bool TIMER_RAM_FUNC(pioTxTakeOver)(bool& rising, uint32_t& edgeUs)
+    bool TIMER_RAM_FUNC(pioTxTakeOver)(bool& rising, uint32_t& edgeUs, bool& confirmed)
     {
         const uint32_t entryUs = nowUs();
         if (pioTx.plannedCount == 0 || static_cast<int32_t>(entryUs - pioTx.planned[0].edgeUs) < 0)
@@ -398,7 +379,7 @@ namespace timer_emulation
         {
             // wait for the confirmation of the edge
         }
-        bool confirmed = false;
+        confirmed = false;
         if (!pio_sm_is_rx_fifo_empty(BusPio, sm))
         {
             confirmed = (pio_sm_get(BusPio, sm) == 0u - edgeUs);

@@ -20,7 +20,47 @@ confirmation).
 
 ## Tests
 
-`src/test_iap.cpp` (`rp2350_iap_tests`): the unchanged RP IAP source with a 36 KiB XIP array,
+Files and test programs (the test programs are a fixed list of the CI):
+
+| File | Test program | Unit |
+|---|---|---|
+| `src/test_timer.cpp` | `rp2350_host_tests` | timer emulation `rp2350/timer.cpp` |
+| `src/test_timer_pio.cpp` | `rp2350_host_tests` | KNX bus by PIO: `rp2350/timer_pio_tx.cpp`, `rp2350/timer_pio_rx.cpp`, the two PIO programs |
+| `src/timer_test_support.h/.cpp` | `rp2350_host_tests` | helpers of the two timer tests |
+| `src/pio_cycle_model.h` | `rp2350_host_tests` | cycle model of a PIO state machine for the program tests |
+| `src/test_iap.cpp` | `rp2350_iap_tests` | `rp2350/iap.cpp` |
+| `src/test_flash_sim.cpp` | `rp2350_iap_tests` | the flash simulation `sim/flash_sim.cpp` |
+| `src/test_pin.cpp`, `src/test_i2c_master.cpp` | `rp2350_pin_tests` | `rp2350/digital_pin.cpp`, I2C master |
+| `src/test_page_store.cpp` | `rp2350_store_tests` | `EepromPageStore` on `rp2350/iap.cpp` |
+| `src/test_bus.cpp`, `src/test_bus_collision.cpp`, `src/test_bus_receive.cpp`, `src/test_bus_repetition.cpp`, `src/test_bus_lf.cpp` | `rp2350_bus_tests`, `_lf254`, `_lf56` | `eib/bus.cpp` on the timer emulation |
+| `src/bus_test_support.h/.cpp` | `rp2350_bus_tests`, `_lf254`, `_lf56` | helpers of the bus tests, model `Peer` of a second device |
+
+The sources under test are linked as they are (`test_i2c_master.cpp` still includes them). The
+timer tests reach the state of the emulation through its internal header `rp2350/timer_emulation.h`.
+
+Limits: the tests show the behaviour of the code against the simulation and the cycle model, not against the chip.
+The simulation (`sim/`) is a model of the Pico SDK functions the code uses, written for these tests; apart from the
+flash simulation it is tested only where the library tests build on it (cases "pico_sim: ..."). Its limits (head of
+`sim/pico_sim.h`):
+
+- The PIO programs are not executed: the simulation recognises them by their words and reproduces their behaviour.
+- The TX model takes a pair of edge times always in the next microsecond; the program on the chip does not check its
+  TX FIFO in a microsecond with an edge, so an edge with the minimum lead has more reserve than on the chip.
+- A lost synchronisation and a full TX FIFO only come from the fault injection (`sim::pioSmHalt()`,
+  `sim::pioSmWrongConfirmation()`).
+- Interrupt latency only for the alarm interrupts, not for the DMA interrupt of the capture.
+- Code takes no time, so the 2 us `bus.cpp` adds for its processing at a start bit shift its view of the following
+  edges by 2 us.
+- The time has whole microseconds: a phase within a microsecond (e.g. of a state machine against TIMERAWL) is not
+  simulated, so the last microsecond of `PioSyncLeadUs` can only be shown on the chip.
+- A wait of the CPU (WFI) without wake interrupt ends after 10 ms with an exception, so `pause()` is not called during
+  the 150 bit times after a BUSY.
+
+The cycle model (`src/pio_cycle_model.h`) executes the PIO programs cycle by cycle without the 2 cycles of input
+synchronisation of the chip. The timing on the device is shown by logic analyser measurements on the test board,
+not by these tests.
+
+`src/test_iap.cpp` (`rp2350_iap_tests`): the RP2350 IAP source with a 36 KiB XIP array,
 whose final 32 KiB (sectors 1 ... 8) are storage; the storage ends with the array like in the product.
 `IAP_EMULATION` redirects the platform flash base to that array;
 linker symbols retain the production storage-boundary checks. The flash SDK model uses 4 KiB
@@ -31,6 +71,7 @@ injected erase/program verify failures, IRQ preservation and UserEeprom's erase/
 program sequence. Identity stubs are deterministic. The model omits timing,
 multicore access and real flash/XIP controller behaviour.
 
+`src/test_flash_sim.cpp` (`rp2350_iap_tests`): the power failure and the failing calls of the flash simulation.
 Power failure (`sim/flash_sim.*`): `sim::powerCutAfter(n, mode)` cuts the power in the n-th SDK call of
 `flash_range_erase` or `flash_range_program` (counted together). Modes as `IAP_Emu_CutMode` of the LPC emulator:
 `Drop` (no effect), `Half` (first half of the range erased or programmed), `Pattern` (range reads 0x5A).
@@ -64,69 +105,74 @@ an assumption, about 6.4 ms typ. and 48 ms max. at 3 ms per page):
 Each step of the commit is one `loop()`, so the longest blocked time at once is one erase. The migration runs inside
 `begin()`.
 
-`src/test_pin.cpp` (`rp2350_pin_tests`): the unchanged RP digital pin source and public inline
+`src/test_pin.cpp` (`rp2350_pin_tests`): the RP2350 digital pin source and public inline
 IO functions. GPIO configuration records SDK function, direction, pulls, input buffer and
 call counts. Tests cover peripheral functions, analog/bus keeper/unsupported modes, invalid
-pins, both 32-bit port masks and interrupt configuration/registration/dispatch. IRQ mode
+pins, the port masks of port 0 and port 1 (GPIO 32 to 47 of the QFN-80 packages RP2350B and RP2354B; the QFN-60
+package RP2350A of the Pico 2 has GPIO 0 to 29 only, the simulation has 48 GPIOs) and interrupt
+configuration/registration/dispatch, `pulseIn()` on a valid GPIO with a level over the simulated time (length within
+1 us, a running pulse skipped, 0 without a complete pulse within the timeout). IRQ mode
 mapping is checked as SDK event masks; the simulation's existing edge model is not extended
 to a full pad/electrical or level-interrupt model.
 
 
 `src/test_timer.cpp` (`rp2350_host_tests`): emulation of the LPC11xx timers
-(`sblib/src/rp2350/timer.cpp`, `timer_pio_tx.cpp`, `timer_pio_rx.cpp`) as the KNX bus
-(`src/eib/bus.cpp`) uses it: counter, match with INTERRUPT/RESET/STOP, bus PWM (MAT0 pulse start,
+(`sblib/src/rp2350/timer.cpp`) as the KNX bus (`src/eib/bus.cpp`) uses it: counter, match with
+INTERRUPT/RESET/STOP, an alarm already passed when it is programmed, bus PWM (MAT0 pulse start,
 MAT2 pulse end) also with interrupt latency and with long interrupt handlers (the state machine
-switches the TX edges), the TX state machine (edge times, start in its microsecond, no room in
-the TX FIFO, lost synchronisation), capture CAP0 (every edge, no spike filter), interrupt enable
-and pending flags, begin()/end(), priorities.
+switches the TX edges), capture CAP0 (every edge, no spike filter, edges before the capture is
+switched on), interrupt enable and pending flags, begin()/end() (three timers at the same time, the fourth
+finds no alarm), priorities, the calls that stop
+with fatalError().
 The expected values follow the LPC11xx (UM10398, CT16B), deliberate deviations of the emulation
 are marked "deviation" in the test name.
 
-`src/test_bus.cpp` (`rp2350_bus_tests`): Darth's unchanged `src/eib/bus.cpp` on top of the timer
-emulation and the simulated bus line. Sending (bytes, parity, checksum, 104 us bit raster,
-35 us pulses, 1353 us per character as bus.cpp times it), acknowledged sending with own echo
-after 0/2/5 us, 3 repetitions without acknowledge, receiving with acknowledge 15 bit times after
-the stop bit, address filter (own address, group address table, others), wrong checksum,
-alarm interrupt latency, a slow timer interrupt handler (bus.cpp from flash, up to 40 us per call),
-a reflection after the pulse end during a long echo interrupt. The hidden test case `[.explore]`
-prints the observed timing.
+`src/test_timer_pio.cpp` (`rp2350_host_tests`): the TX state machine (edge times, the lead of a
+pulse start, also when written after a wait for room in the TX FIFO, no room in the TX FIFO, lost
+synchronisation, start in its microsecond), the RX state
+machine with DMA (capture time of an edge, edges before a RESET), and the TX and RX programs cycle
+by cycle on `src/pio_cycle_model.h`.
 
-`src/test_bus_t9.cpp` (`rp2350_bus_tests`): a second device on the bus (`Peer`)
-decodes our frames, acknowledges them with ACK, NACK, BUSY or nothing, starts its own frame
-together with ours, or sends a series of telegrams with repetitions like a download. Cases:
+Cases "pico_sim: ..." check the properties of the simulation the library tests build on: PIO0 drives the TX pin only
+with the function PIO0 and the PIO output direction (`test_timer_pio.cpp`); three of the four alarms of TIMER0 are
+free, the default alarm pool holds alarm 3, and `sim::alarmIrqCount()` counts only alarm interrupts
+(`test_timer.cpp`); a WFI with interrupts masked returns for an enabled pending interrupt and ends with an exception
+after 10 ms without one (`test_bus.cpp`).
 
-- Collision and arbitration: the peer wins in the control field, in the source address or
-  in the last data byte; we stop at the collided bit, receive and acknowledge the peer's
-  telegram and repeat ours with the repeat flag unchanged after 50 bit times; a peer more than
-  30 us earlier is no collision (we defer); 4 lost arbitrations give the telegram up
-  (COLLISION_RETRY_MAX); our ACK against the NACK of another receiver. A peer 1..20 us before our
-  start bit: our start bit synced to it ends 35 us after the
-  peer's edge as on the LPC11xx.
-- Own telegram series like `example-txstresstest` (one send buffer, the next telegram a pause
-  after the previous one) with foreign traffic: a collision, a foreign frame instead of the
-  acknowledge (repetition), a foreign edge off the bit raster that stops our frame followed by a
-  foreign frame, a foreign frame while our telegram is handed over. Every telegram of the series
-  is sent completely in order, the pause starts after its last transmission.
-- Reception with bit jitter (data bits -40..+70 us, pulse width 25/50 us, longer pause between
-  characters) and spikes (idle bus 1..10 us, inside a 1 bit, a dropout inside a 0 bit, a spike
-  just before a 0 bit); afterwards a clean telegram must be received (no stuck state).
-- BUSY and NACK acknowledge: repetition after 150 or 50 bit times with the repeat flag cleared,
-  3 repetitions each, separate counters for BUSY and NACK.
-- Download-like load: 50 MemoryWrite telegrams at the shortest spacing, a slow application
-  (no acknowledge while the receive buffer is taken), lost acknowledges (no duplicate).
-- GPIO interrupt of the application during a download: an input pin with its own raw GPIO
-  handler (0, 5, 20 us) on IO_IRQ_BANK0, an edge every 997 us; all telegrams are received and
-  acknowledged once and every edge reaches the handler.
-- `pause()`/`resume()`: telegram while paused, `resume()` in the middle of a telegram,
-  `pause()` waiting for the acknowledge, `pause(true)`, `pause()` during repetitions, flash
-  writes (pauses) of 2..50 ms during a download, and the limit of about 85 ms
-  (3 repetitions of the sender).
+The bus tests (`rp2350_bus_tests`; `_lf254` with all of them, `_lf56` without the three files with a second device)
+run `src/eib/bus.cpp` on top of the timer emulation and the simulated bus line. Their helpers are in
+`src/bus_test_support.h/.cpp`: start of the bus, decoding of the TX pin, sending of another device, and `Peer`, a
+second device on the bus that decodes our frames, acknowledges them with ACK, NACK, BUSY or nothing, starts its own
+frame together with ours, or sends a series of telegrams with repetitions like a download. The expectations cite
+KNX 03_02_02 (TP1) and 03_05_01; values the library sets itself are named as such.
 
-`[.explore]` prints the observed frames and times of all these cases.
+`src/test_bus.cpp`: sending (bytes, parity, checksum, 104 us bit raster, 35 us pulses, 1353 us per character),
+acknowledged sending with own echo after 0/2/5 us, 3 repetitions without acknowledge, receiving with acknowledge 15
+bit times after the stop bit, address filter (own address, group address table, others), wrong checksum (no NAK,
+a deviation from 03_02_02 2.4.2), alarm interrupt latency, a slow timer interrupt handler (bus.cpp from flash, up to
+40 us per call), a reflection right after our start bit; `pause()` in every phase of receiving and sending, with
+interrupts masked until a timer interrupt wakes it.
 
-Known deviations that are not fixed yet are tagged `[!shouldfail]`: the test run stays green,
-and a test that suddenly passes is reported, so the tag is removed together with the fix.
-There is no such test case at the moment.
+`src/test_bus_collision.cpp`: the peer wins in the control field, in the source address or in the last data byte;
+we stop at the collided bit, receive and acknowledge the peer's telegram and repeat ours with the repeat flag
+unchanged after 50 bit times; a peer more than 30 us earlier is no collision (we defer); after 1 + 3 attempts the
+library gives the telegram up; our ACK against the NACK of another receiver; our start bit synced to a foreign edge
+1..20 us before it ends 35 us after that edge. Own telegram series like `example-txstresstest` with foreign traffic:
+every telegram of the series is sent completely in order.
+
+`src/test_bus_receive.cpp`: bit edges inside and outside the window of Figure 22 (no mark of a late edge at +31 us,
+the mark at +34 us), longer pauses between characters, spikes on the idle bus and inside a telegram (3 us ignored,
+4 us a 0 bit);
+afterwards a clean telegram must be received (no stuck state). Acknowledge depending on the addressing: transport
+layer off, address table of length 0 and 1, a table with a count of 2 octets.
+
+`src/test_bus_repetition.cpp`: BUSY and NACK acknowledge with repetition after 150 or 50 bit times and the repeat
+flag cleared, 3 repetitions each, separate counters; a download-like load (50 MemoryWrite telegrams at the shortest
+spacing, a slow application, lost acknowledges), with an interrupt of the application at the default priority;
+`pause()`/`resume()` while the peer sends, flash writes (pauses) of 2..50 ms during a download and the limit of about
+85 ms (3 repetitions of the sender).
+
+`src/test_bus_lf.cpp`: L_Data_Extended frames (Long Frames).
 
 Fixed so far:
 
@@ -142,4 +188,4 @@ Accepted behaviour (deliberately tolerated, the test case checks it as it is):
 
 | Test case | Behaviour |
 |---|---|
-| bus jitter: bit edges 34..68 us late are accepted (tolerated like Darth's bus.cpp) | The KNX window is n*104 -7/+33 us, bus.cpp only sets RX_TIMING_ERROR_SPIKE for an edge later than 33 us and still takes and acknowledges the telegram (edges up to about +68 us belong to their bit). The LPC11xx build behaves the same. Kept tolerant on purpose. The test reads `rx_error` before bus.cpp clears it when taking the telegram. |
+| bus jitter: a bit edge later than the KNX window is accepted and marked as a timing error | The window of KNX 03_02_02 Figure 22 is n bit times -7/+33 us; bus.cpp marks a later edge with RX_TIMING_ERROR_SPIKE and still takes and acknowledges the telegram (edges up to +66 us belong to their bit). The LPC11xx build behaves the same. The test reads the private `rx_error` through an explicit template instantiation, before bus.cpp clears it when taking the telegram. |

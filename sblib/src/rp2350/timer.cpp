@@ -62,7 +62,6 @@
  * published by the Free Software Foundation.
  */
 #include "sblib/timer.h"
-#include "sblib/timer.h"
 #include "sblib/interrupt.h"
 #include "sblib/io_pin_names.h"
 #include "sblib/utils.h"
@@ -93,8 +92,7 @@ namespace timer_emulation
 
 namespace
 {
-    constexpr uint32_t PulseEndBusyWaitUs = 4; // bus PWM: wait in the interrupt for a pulse end this close
-
+    // Timer of each hardware alarm (index: alarm number), -1 if none
     int8_t timerOfAlarm[NUM_GENERIC_TIMERS * NUM_ALARMS] = {-1, -1, -1, -1, -1, -1, -1, -1};
 
     // Hardware alarms by register (TIMER0): no SDK functions in flash and no spin lock in the interrupt path
@@ -428,6 +426,7 @@ namespace
     {
         bool pulseBefore = false; // a pulse was running when the interrupt started
         bool riseDone = false;    // the state machine switched the pulse start at riseUs
+        bool riseLost = false;    // the synchronisation was lost at the pulse start: TX is LOW, no pulse runs
         uint32_t riseUs = 0;
         uint32_t pulseEndedUs = 0; // end of a pulse that ended in this interrupt (a MAT0 event before it falls into it)
     };
@@ -449,13 +448,15 @@ namespace
         edge.pulseBefore = timers[timerNum].matchLevel[PwmStartChannel];
         bool rising = false;
         uint32_t edgeUs = 0;
-        if (!pioTxTakeOver(rising, edgeUs))
+        bool confirmed = false;
+        if (!pioTxTakeOver(rising, edgeUs, confirmed))
         {
             return;
         }
         if (rising)
         {
             edge.riseDone = true;
+            edge.riseLost = !confirmed;
             edge.riseUs = edgeUs;
         }
         else
@@ -589,8 +590,9 @@ namespace
         }
     }
 
-    // Bus PWM, pulse start: the state machine switched TX HIGH at riseUs
-    void TIMER_RAM_FUNC(startPulse)(TimerState& st, const uint32_t riseUs)
+    // Bus PWM, pulse start: the state machine switched TX HIGH at riseUs. With highNow false the synchronisation was
+    // lost at the pulse start (pioTxTakeOver()): TX is LOW, MAT0 is consumed, but no pulse runs.
+    void TIMER_RAM_FUNC(startPulse)(TimerState& st, const uint32_t riseUs, const bool highNow)
     {
         // MAT0 is a one-shot pulse start, re-armed by the next match(MAT0, value).
         // The match value is kept as on the LPC11xx: bus.cpp compares the captured echo of
@@ -601,35 +603,19 @@ namespace
         {
             st.deadlineState[PwmStartChannel] = DeadlineState::Fired;
         }
-        st.matchLevel[PwmStartChannel] = true;
+        st.matchLevel[PwmStartChannel] = highNow;
         st.pulseEndPending = false;
         st.pulseStartUs = riseUs;
     }
 
-    // Bus PWM, pulse end: the MAT2 event ends the running pulse at nominalEndUs (with RESET one microsecond later)
-    void TIMER_RAM_FUNC(endPulseAtMatch)(const uint8_t timerNum, const uint32_t now, const uint32_t nominalEndUs)
+    // Bus PWM, pulse end: the MAT2 event ends the running pulse at nominalEndUs (with RESET one microsecond later).
+    // The state machine switches the end, planned with the pulse start or after it (pioPlanTxEdge()).
+    void TIMER_RAM_FUNC(endPulseAtMatch)(const uint8_t timerNum, const uint32_t nominalEndUs)
     {
         TimerState& st = timers[timerNum];
         // The state machine started the pulse in time: it ends at the MAT2 event as on the LPC11xx
-        const uint32_t pulseEndUs = pioBusPulseEnd(st.pulseStartUs, nominalEndUs);
-        const int32_t remaining = static_cast<int32_t>(pulseEndUs - now);
-        // The state machine switches a planned pulse end, no busy wait for it
-        const bool pioPlannedEnd = pioTxEndPlanned();
-        if (remaining <= static_cast<int32_t>(PulseEndBusyWaitUs) && !pioPlannedEnd)
-        {
-            // Usually 1 us (the reset tick): wait here, another interrupt would add its latency.
-            // Not expected, the state machine ends the pulse.
-            while (static_cast<int32_t>(pulseEndUs - nowUs()) > 0)
-            {
-                // wait for the pulse end
-            }
-            endPulse(timerNum);
-        }
-        else
-        {
-            st.pulseEndPending = true;
-            st.pulseEndUs = pulseEndUs;
-        }
+        st.pulseEndPending = true;
+        st.pulseEndUs = pioBusPulseEnd(st.pulseStartUs, nominalEndUs);
     }
 
     // RESET as on the LPC11xx: the timer holds the match value until the next microsecond,
@@ -689,11 +675,11 @@ namespace
 
             if (pwmDue)
             {
-                startPulse(st, edge.riseUs);
+                startPulse(st, edge.riseUs, !edge.riseLost);
             }
             if (events.firedPulseEnd && st.matchLevel[PwmStartChannel])
             {
-                endPulseAtMatch(timerNum, now, events.pulseEndUs);
+                endPulseAtMatch(timerNum, events.pulseEndUs);
             }
             if (events.hadReset)
             {
@@ -739,7 +725,8 @@ namespace
         hardware_alarm_unclaim(static_cast<uint>(alarmNum));
     }
 
-    void updateRxEdgeInterrupt(const uint8_t timerNum)
+    // Capture CAP0 of the bus timer with FALLING_EDGE: the RX edges detected before are not captured
+    void discardEdgesBeforeCapture(const uint8_t timerNum)
     {
         if (!hasBusPins(timerNum))
         {
@@ -747,8 +734,8 @@ namespace
         }
 
         const TimerState& st = timers[timerNum];
-        const bool enable = st.initialized && (st.captureModeValue[CAP0] & FALLING_EDGE);
-        if (enable)
+        const bool captureOn = st.initialized && (st.captureModeValue[CAP0] & FALLING_EDGE);
+        if (captureOn)
         {
             pioRxDiscardEdges(); // a pending DMA interrupt of an old edge finds no new edge time
         }
@@ -1023,7 +1010,7 @@ void Timer::captureMode(const int channel, const int mode) const
     timers[timerNum].captureModeValue[channel] = mode;
     if (channel == CAP0)
     {
-        updateRxEdgeInterrupt(timerNum);
+        discardEdgesBeforeCapture(timerNum);
     }
 }
 
