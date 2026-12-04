@@ -1581,12 +1581,14 @@ TEST_CASE("bus pause: pause() waits for the acknowledge of a received telegram, 
     sim::advance(60000);
     const auto data = peer.dataFrames();
     REQUIRE(data.size() == 1);
-    // INIT 42 bit times, then "9 bit times more" (Bus::initState(), INIT) and the start of sending
-    // (PRE_SEND_TIME, + 3 bit times for low priority, + random, WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE):
-    // KNX needs 50 bit times
-    constexpr uint64_t initAndWaitUs = BIT_TIMES_DELAY(2) + WAIT_50BIT_FOR_IDLE - PRE_SEND_TIME + 1;
-    CHECK(data[0].startUs() >= resumed + SEND_WAIT_TIME);
-    CHECK(data[0].startUs() <= resumed + initAndWaitUs + PRE_SEND_TIME + BIT_TIMES_DELAY(3) + RANDOMIZE_MODULUS + 5);
+    // A frame needs at least 50 bit times line idle before it (KNX 03_02_02 2.3.1); after resume() the library does
+    // not know how long the bus was idle and waits for it. Upper limit of this test, what the library waits at most:
+    // INIT 42 bit times, then "9 bit times more" (Bus::initState(), INIT), + 1 us, 3 bit times more for low priority
+    // and up to 3 bit times random delay (WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE), + 5 us
+    constexpr uint64_t MinIdleUs = bitTimesUs(50);
+    constexpr uint64_t MaxWaitUs = bitTimesUs(2) + bitTimesUs(50) + 1 + bitTimesUs(3) + bitTimesUs(3) + 5;
+    CHECK(data[0].startUs() >= resumed + MinIdleUs);
+    CHECK(data[0].startUs() <= resumed + MaxWaitUs);
     CHECK(callback.lastSuccessful);
 }
 
@@ -1601,9 +1603,12 @@ TEST_CASE("bus pause: pause(true) returns when the queued telegram is acknowledg
     REQUIRE(callback.finished == 1);
     CHECK(callback.lastSuccessful);
     REQUIRE(peer.sent.size() == 1); // the peer's ACK of our telegram
-    // the end of the acknowledge is detected MAX_INTER_CHAR_TIME after its stop bit (RECV_WAIT_FOR_STARTBIT_OR_TELEND)
-    CHECK(after >= peer.sent[0].endOfStopUs() + MAX_INTER_CHAR_TIME - 5);
-    CHECK(after <= peer.sent[0].endOfStopUs() + MAX_INTER_CHAR_TIME + 20);
+    // A frame has ended when no start bit follows within 13 bit times + 30 us of the start of its last character
+    // (KNX 03_02_02 2.3.1, Figure 40, tcp), i.e. 2 bit times + 30 us after the stop bit. The library detects the end
+    // of the acknowledge then (RECV_WAIT_FOR_STARTBIT_OR_TELEND).
+    constexpr uint64_t EndOfFrameUs = bitTimesUs(2) + 30;
+    CHECK(after >= peer.sent[0].endOfStopUs() + EndOfFrameUs - 5);
+    CHECK(after <= peer.sent[0].endOfStopUs() + EndOfFrameUs + 20);
 }
 
 TEST_CASE("bus pause: pause() during repetitions waits until the telegram is finished", "[rp2350][bus][pause]")
@@ -1621,12 +1626,14 @@ TEST_CASE("bus pause: pause() during repetitions waits until the telegram is fin
     CHECK(callback.finished == 1);
     CHECK_FALSE(callback.lastSuccessful);
     REQUIRE(peer.dataFrames().size() == 4);
-    // after the last repetition: acknowledge timeout (SEND_WAIT_FOR_RX_ACK), then 50 bit times
-    // (WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE)
+    // after the last repetition: acknowledge timeout (SEND_WAIT_FOR_RX_ACK), then the library waits for 50 bit times
+    // line idle (KNX 03_02_02 2.3.1) and returns 1 bit time before their end, when it would start to listen before
+    // sending (WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE)
+    constexpr uint64_t IdleUs = bitTimesUs(50);
     const uint64_t last = peer.dataFrames().back().endOfStopUs();
     INFO("pause() took " << after - before << " us, returned " << after - last << " us after the last frame");
-    CHECK(after >= last + SEND_WAIT_TIME - PRE_SEND_TIME - 5);
-    CHECK(after <= last + SEND_WAIT_TIME + 5);
+    CHECK(after >= last + IdleUs - bitTimesUs(1) - 5);
+    CHECK(after <= last + IdleUs + 5);
 }
 
 TEST_CASE("bus pause: download with a flash write (pause) after some telegrams loses nothing", "[rp2350][bus][pause]")
