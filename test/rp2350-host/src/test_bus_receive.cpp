@@ -124,6 +124,20 @@ namespace
         };
     }
 
+    // Only the 0 bits that follow a 0 bit (the start bit or a data bit) shifted by d us, the others on time
+    BitOffset afterZeroBit(const std::vector<uint8_t>& tel, const int d)
+    {
+        return [tel, d](const size_t n, const uint32_t k)
+        {
+            const auto zeros = zeroBits(tel[n]);
+            if (k == 0 || std::find(zeros.begin(), zeros.end(), k - 1) == zeros.end())
+            {
+                return 0;
+            }
+            return d;
+        };
+    }
+
     // Character 1 (start bit and all bits) shifted by d: the pause after character 0 is longer by d
     BitOffset secondCharacter(const int d)
     {
@@ -221,9 +235,9 @@ TEST_CASE("bus jitter: bit edges up to 35 us early are still accepted (bus.cpp t
 TEST_CASE("bus jitter: bit edges outside the window are rejected, the bus recovers", "[rp2350][bus][jitter]")
 {
     // >= 69 us late: the edge belongs to the next bit (BIT_WAIT_TIME). More than 35 us early (38 us with the timer
-    // 2 us ahead, see "up to 35 us early"): after a 0 bit RECV_BITS_OF_BYTE ignores the edge (BIT_TIME - 35), after
-    // 1 bits it lies before BIT_WAIT_TIME of the bit before and belongs to that one. Both give a wrong character,
-    // parity or checksum fails.
+    // 2 us ahead, see "up to 35 us early") there are two limits: after a 0 bit RECV_BITS_OF_BYTE ignores the edge
+    // (BIT_TIME - 35, section "only after 0 bits"), after 1 bits it lies before BIT_WAIT_TIME of the bit before and
+    // belongs to that one (also in "all bits"). Each gives a wrong character, parity or checksum fails.
     SECTION("all bits 70 us late")
     {
         checkRejected(receiveWith(toUs, dataBits(70)));
@@ -231,6 +245,10 @@ TEST_CASE("bus jitter: bit edges outside the window are rejected, the bus recove
     SECTION("all bits 38 us early")
     {
         checkRejected(receiveWith(toUs, dataBits(-38)));
+    }
+    SECTION("38 us early only after 0 bits, the edges after 1 bits on time")
+    {
+        checkRejected(receiveWith(toUs, afterZeroBit(toUs, -38)));
     }
 }
 
