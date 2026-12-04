@@ -27,7 +27,8 @@ Compiled for both platforms:
 Platform branches in this code (`SBLIB_PLATFORM_RP2350`): the public interfaces declare the RP2350 implementation
 next to the LPC11xx one; `bcu_base.cpp` waits for the programming pin to settle, `internal/bootloader_commands.cpp`
 hands nothing over to a bootloader (there is none for the RP2350), `mem_mapper.h` uses wide allocation-table entries,
-`userEepromStore.h` sectors instead of pages, `main.cpp` sets up the library, `utils.cpp` blinks a fatal error.
+`userEepromStore.h` sectors instead of pages, `userEepromFlash.h` stops the build with `#error` (use
+`UserEepromStore`), `main.cpp` sets up the library, `utils.cpp` blinks a fatal error.
 `bus.cpp` has no platform branch.
 
 ## Interfaces with one implementation per platform
