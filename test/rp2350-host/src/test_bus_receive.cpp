@@ -210,22 +210,26 @@ TEST_CASE("bus jitter: bit edges within the KNX window -7..+33 us are received a
 
 TEST_CASE("bus jitter: bit edges up to 35 us early are still accepted (bus.cpp tolerance)", "[rp2350][bus][jitter]")
 {
-    // RECV_BITS_OF_BYTE: "check window should be at least n*104-7us *** we use -35us to be more tolerant"
+    // RECV_BITS_OF_BYTE: "check window should be at least n*104-7us *** we use -35us to be more tolerant". The timer
+    // runs 2 us ahead here (preset at the start bit, see "later than the KNX window"): 37 us early is the last edge
+    // inside the tolerance.
     checkReceived(receiveWith(toUs, dataBits(-20)));
-    checkReceived(receiveWith(toUs, dataBits(-35)));
+    checkReceived(receiveWith(toUs, dataBits(-37)));
 }
 
-TEST_CASE("bus jitter: bit edges far outside the window are rejected, the bus recovers", "[rp2350][bus][jitter]")
+TEST_CASE("bus jitter: bit edges outside the window are rejected, the bus recovers", "[rp2350][bus][jitter]")
 {
-    // >= 69 us late: the edge belongs to the next bit (BIT_WAIT_TIME), more than 35 us early: ignored
-    // (RECV_BITS_OF_BYTE); both give a wrong character, parity or checksum fails
+    // >= 69 us late: the edge belongs to the next bit (BIT_WAIT_TIME). More than 35 us early (38 us with the timer
+    // 2 us ahead, see "up to 35 us early"): after a 0 bit RECV_BITS_OF_BYTE ignores the edge (BIT_TIME - 35), after
+    // 1 bits it lies before BIT_WAIT_TIME of the bit before and belongs to that one. Both give a wrong character,
+    // parity or checksum fails.
     SECTION("all bits 70 us late")
     {
         checkRejected(receiveWith(toUs, dataBits(70)));
     }
-    SECTION("all bits 40 us early")
+    SECTION("all bits 38 us early")
     {
-        checkRejected(receiveWith(toUs, dataBits(-40)));
+        checkRejected(receiveWith(toUs, dataBits(-38)));
     }
 }
 
