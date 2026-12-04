@@ -5,21 +5,22 @@
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.
  */
-#include <rp2350/digital_pin.cpp>
-
+#include "sblib/digital_pin.h"
 #include "sblib/io_pin_names.h"
+#include "pico_sim.h"
 
 #include <stdexcept>
 #include <catch.hpp>
 
 namespace
 {
+    // The simulated GPIOs as after reset. The events of a pin interrupt are set by pinInterruptMode() in each test
+    // before pinEnableInterrupt() uses them.
     struct PinFixture
     {
         PinFixture()
         {
             sim::reset();
-            std::fill(std::begin(interruptEvents), std::end(interruptEvents), 0);
         }
     };
     uint32_t irqCalls = 0;

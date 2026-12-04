@@ -108,6 +108,7 @@ foreach(module iap pin)
     endif()
     add_test(NAME rp2350_${module}_tests COMMAND rp2350_${module}_tests)
 endforeach()
+target_sources(rp2350_pin_tests PRIVATE ${SBLIB_PATH}/src/rp2350/digital_pin.cpp)
 
 # I2C master on the I2C pins of the board (sblib/src/i2c_master.cpp with rp2350/i2c_master.cpp) against a model of
 # hardware_i2c of the Pico SDK (sim/hardware/i2c.h)
