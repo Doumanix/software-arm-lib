@@ -1206,6 +1206,21 @@ TEST_CASE("RP2350 timer: matchMode() with a pin action CLEAR, SET or TOGGLE stop
     CHECK_THROWS_WITH(timer16_1.matchMode(TIMER_MATCH_MAT0, SET), "fatalError() called");
 }
 
+TEST_CASE("RP2350 timer: pwmEnable() only for MAT0 of the bus timer, else fatalError()", "[rp2350][timer]")
+{
+    fresh();
+    timer16_1.begin();
+    timer16_0.begin();
+    timer32_1.begin();
+    // Bus::begin() enables PWM on pwmChannel, MAT0 of timer16_1 (BcuBase::BcuBase())
+    CHECK_NOTHROW(timer16_1.pwmEnable(TIMER_MATCH_MAT0));
+
+    CHECK_THROWS_WITH(timer16_1.pwmEnable(TIMER_MATCH_MAT2), "fatalError() called");
+    CHECK_THROWS_WITH(timer16_0.pwmEnable(TIMER_MATCH_MAT0), "fatalError() called");
+    CHECK_THROWS_WITH(timer16_0.pwmEnable(TIMER_MATCH_MAT2), "fatalError() called");
+    CHECK_THROWS_WITH(timer32_1.pwmEnable(TIMER_MATCH_MAT1), "fatalError() called");
+}
+
 // ---------------------------------------------------------------------------------------------
 // begin()/end(), priorities
 // ---------------------------------------------------------------------------------------------

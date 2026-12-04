@@ -1024,6 +1024,11 @@ unsigned int Timer::capture(const int channel) const
 
 void Timer::pwmEnable(const int channel) const
 {
+    // PWM is emulated only for the bus: MAT0 of the bus timer starts the pulse on PIN_EIB_TX
+    if (!hasBusPins(timerNum) || channel != PwmStartChannel)
+    {
+        fatalError();
+    }
     timers[timerNum].pwmEnabled[channel] = true;
     scheduleNextAlarm(timerNum);
 }
