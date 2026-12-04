@@ -27,7 +27,10 @@ namespace bustest
     constexpr uint16_t OwnAddress = 0x1165; // 1.1.101
     constexpr uint16_t GroupAddress = 100;  // 0/0/100
 
-    constexpr uint32_t CharTimeUs = 10 * BitTime + 313; // bus.cpp: stop bit + BIT_TIMES_DELAY(3) to next start bit
+    // Start bit to start bit of our characters: KNX 03_02_02 2.3.1, Figure 39 (tcp) allows 13 bit times - 2 us to
+    // 13 bit times + 5 us (1352.2 to 1359.2 us). The library sends on its raster of BIT_TIME = 104 us: 10 bit times
+    // up to the stop bit and 313 us (3 bit times of 1/9600 s, rounded) to the next start bit, always 1353 us.
+    constexpr uint32_t CharTimeUs = 10 * BitTime + 313;
     constexpr uint32_t AckDelayUs = 1563;               // BIT_TIMES_DELAY(15) after the end of the stop bit
 
     // n bit times of 1/9600 s (KNX 03_02_02 1.2.2.8, Figure 22) in us, rounded to the nearest us
