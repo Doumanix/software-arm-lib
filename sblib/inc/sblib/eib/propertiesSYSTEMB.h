@@ -32,6 +32,18 @@ public:
     int loadProperty(int objectIdx, const uint8_t* data, int len) override;
     bool propertyDescReadTelegram(int objectIdx, PropertyID propertyId, int index, uint8_t* sendBuffer) override;
     bool propertyValueReadTelegram(int objectIdx, PropertyID propertyId, int count, int start, uint8_t* sendBuffer) override;
+
+    /**
+     * Processes an A_PropertyValue_Write like PropertiesBCU2::propertyValueWriteTelegram().
+     *
+     * @details A write of PID_LOAD_STATE_CONTROL is a load event of DMP_LoadStateMachineWrite_RCo_IO (KNX 03_05_02
+     *          3.28.3). Like a load event of DMP_LoadStateMachineWrite_RCo_Mem (3.28.2,
+     *          MASK0701::processApciMemoryWritePDU()) it is stored by BCU2::storeLoadState(): MemMapper and extension
+     *          of the user memory first, Error and PID_ERROR_CODE 1 (KNX 03_05_01 4.2.28,
+     *          SYSTEMB::loadStateWriteFailed()) if the user memory can't be written. The response holds the stored load
+     *          state. SYSTEMB keeps no RAM copy of the group addresses, AddrTablesSYSTEMB::indexOfAddr() reads the user
+     *          memory.
+     */
     bool propertyValueWriteTelegram(int objectIdx, PropertyID propertyId, int count, int start, uint8_t* sendBuffer) override;
 
     /**

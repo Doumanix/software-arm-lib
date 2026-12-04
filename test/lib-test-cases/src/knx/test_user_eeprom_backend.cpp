@@ -843,3 +843,78 @@ TEST_CASE("SYSTEM B: a load event that can't be stored sets PID_ERROR_CODE 1, Un
     CHECK(loadEventMem(*bcu, OT_ADDR_TABLE, LC_UNLOAD) == LS_UNLOADED);
     CHECK(readErrorCode(*bcu, OT_ADDR_TABLE) == ERROR_CODE_NO_FAULT);
 }
+
+// DMP_LoadStateMachineWrite_RCo_IO (KNX 03_05_02 3.28.3) is stored by BCU2::storeLoadState() like RCo_Mem above
+// (propertiesSYSTEMB.cpp, propertyValueWriteTelegram); the response holds the stored state (03_03_07 3.4.4.2).
+TEST_CASE("SYSTEM B: a load event over PID_LOAD_STATE_CONTROL that can't be stored is answered with Error",
+          "[userEeprom][loadStateError][systemB]")
+{
+    IAP_Init_Flash(0xff);
+    ProbeBackend backend(SYSTEMB_EXTENSION_SIZE);
+    UserMemoryExtension extension(SYSTEMB_EXTENSION_START, SYSTEMB_EXTENSION_SIZE, &backend); // outlives the bcu
+    std::unique_ptr<SYSTEMB> bcu = startSystemB();
+    bcu->setUserMemoryExtension(&extension);
+    constexpr uint8_t EXTENSION_VALUE = 0x5A;
+    const uint8_t assocTableState = bcu->userEeprom->loadState(OT_ASSOC_TABLE);
+
+    SECTION("Load Completed of an object in Loading")
+    {
+        REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
+        REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, taskSegmentIo(SYSTEMB_TABLE)) == LS_LOADING);
+        REQUIRE(memoryWrite(*bcu, SYSTEMB_TABLE, 0x01));
+        REQUIRE(extension.write(SYSTEMB_EXTENSION_START, &EXTENSION_VALUE, 1));
+        backend.failFlush = true;
+        CHECK(FAILS_HARD_IN_DEBUG(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_LOAD_COMPLETED)))
+              == LS_ERROR);
+    }
+
+    SECTION("Start Loading of an object in Loaded")
+    {
+        download(*bcu, OT_ADDR_TABLE, SYSTEMB_TABLE);
+        REQUIRE(extension.write(SYSTEMB_EXTENSION_START, &EXTENSION_VALUE, 1));
+        backend.failFlush = true;
+        CHECK(FAILS_HARD_IN_DEBUG(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_START_LOADING)))
+              == LS_ERROR);
+    }
+
+    CHECK(bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_ERROR);
+    CHECK(readErrorCode(*bcu, OT_ADDR_TABLE) == ERROR_CODE_GENERAL_DEVICE_FAULT);
+    CHECK(bcu->userEeprom->loadState(OT_ASSOC_TABLE) == assocTableState);
+    CHECK(readErrorCode(*bcu, OT_ASSOC_TABLE) == ERROR_CODE_NO_FAULT);
+
+    backend.failFlush = false;
+    CHECK(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_UNLOAD)) == LS_UNLOADED);
+    CHECK(readErrorCode(*bcu, OT_ADDR_TABLE) == ERROR_CODE_NO_FAULT);
+}
+
+// BCU2::storeLoadState() makes the extension of the user memory persistent before the load state (bcu2.cpp), also for
+// DMP_LoadStateMachineWrite_RCo_IO.
+TEST_CASE("SYSTEM B: Load Completed over PID_LOAD_STATE_CONTROL stores the extension before the load state",
+          "[userEeprom][systemB]")
+{
+    IAP_Init_Flash(0xff);
+    ProbeBackend backend(SYSTEMB_EXTENSION_SIZE);
+    UserMemoryExtension extension(SYSTEMB_EXTENSION_START, SYSTEMB_EXTENSION_SIZE, &backend); // outlives the bcu
+    std::unique_ptr<SYSTEMB> bcu = startSystemB();
+    bcu->setUserMemoryExtension(&extension);
+    constexpr uint8_t EXTENSION_VALUE = 0x5A;
+    constexpr uint16_t GROUP_ADDRESS = 0x0901;
+    // address table of System B: 2 octets count, then the group addresses, no individual address
+    // (addr_tablesSYSTEMB.h, KNX 03_05_01 4.16.8.2.4)
+    const std::vector<uint8_t> addressTable = {0x00, 0x01, HIGH_BYTE(GROUP_ADDRESS), lowByte(GROUP_ADDRESS)};
+
+    REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
+    REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, taskSegmentIo(SYSTEMB_TABLE)) == LS_LOADING);
+    for (size_t i = 0; i < addressTable.size(); i++)
+    {
+        REQUIRE(memoryWrite(*bcu, static_cast<int>(SYSTEMB_TABLE + i), addressTable[i]));
+    }
+    REQUIRE(extension.write(SYSTEMB_EXTENSION_START, &EXTENSION_VALUE, 1));
+    REQUIRE(extension.isModified());
+
+    CHECK(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_LOAD_COMPLETED)) == LS_LOADED);
+    CHECK_FALSE(extension.isModified());
+    CHECK(backend.flushes == 1);
+    // secures the behaviour, not the fix: AddrTablesSYSTEMB::indexOfAddr() reads the user memory, there is no RAM copy
+    CHECK(bcu->addrTables->indexOfAddr(GROUP_ADDRESS) == 1);
+}
