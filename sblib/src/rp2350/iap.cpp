@@ -252,6 +252,6 @@ uint8_t* iapAddressOfSector(const unsigned int sector)
 
 unsigned int iapFlashSize()
 {
-    // Flash size of the board (Pico SDK board header), same value as LENGTH(FLASH) in the linker script
+    // Flash size of the board (Pico SDK board header)
     return PICO_FLASH_SIZE_BYTES;
 }
