@@ -1,7 +1,7 @@
 # RP2350 port: host unit tests
 
 Unit tests of the RP2350 sources of the sblib that run on the development host (Windows/MinGW
-or Linux GCC), without a Pico. The RP2350 code is compiled unchanged against a small simulation
+or Linux GCC), without a Pico. The library code of the RP2350 is compiled against a small simulation
 of the Pico SDK functions it uses (`sim/pico_sim.*`: microsecond time, the alarm registers of
 TIMER0, interrupt handlers in the vector table, NVIC priorities (a higher priority interrupts a
 running handler) and pending state, GPIO edge interrupts, global interrupt lock, alarm interrupt
@@ -84,7 +84,7 @@ verification, `sim::badSector` makes every call on one sector fail (a permanentl
 `sim::log` records every call (offset, count, effective), `sim::sectorErases()` counts erases per sector,
 `sim::programOnDirty` counts programmed bytes that were not 0xFF.
 
-`src/test_page_store.cpp` (`rp2350_store_tests`): `EepromPageStore` (`eib/eepromPageStore.cpp`) on the unchanged
+`src/test_page_store.cpp` (`rp2350_store_tests`): `EepromPageStore` (`eib/eepromPageStore.cpp`) on the library code of
 `rp2350/iap.cpp` and `rp2350/eepromStoreRegion.cpp`. The region is the last five sectors of the storage, the last one
 is the sector of `UserEeprom` (`flashSectorAddress()`). Tests: region; migration of legacy images written like
 `UserEeprom` (BCU2 4 x 1024, each copy as the valid one; MASK0701 and SYSTEMB 1 x 3072) with read, commit, restart and
@@ -94,7 +94,8 @@ checks the SDK calls: each erase is one sector and each program is one sector of
 erase is that sector, so the read-erase-write path of `iapErasePage` is never reached (E = 4096), and no byte is
 programmed that was not erased.
 
-SDK calls (counted by the tests; sector erase typ. 45 ms, max. 400 ms according to `rp2350/iap.cpp`, interrupts are
+SDK calls (counted by the tests; sector erase typ. 45 ms, max. 400 ms assumed, no data sheet value; measured on the
+test board 37.9 to 39.4 ms per sector; interrupts are
 disabled for the whole call; program of a sector, 16 pages, typ. 0.4 ms per page according to the W25Q data sheet,
 an assumption, about 6.4 ms typ. and 48 ms max. at 3 ms per page):
 
@@ -178,15 +179,15 @@ spacing, a slow application, lost acknowledges), with an interrupt of the applic
 
 `src/test_bus_lf.cpp`: L_Data_Extended frames (Long Frames).
 
-Fixed so far:
+Timer behaviour of the LPC11xx that the bus depends on, and the cases that check it:
 
-| Topic | Former deviation |
+| Behaviour | Test cases |
 |---|---|
-| RESET cycle length | A RESET cycle had MR microseconds instead of MR + 1 (TX pulse 34 instead of 35 us, bit timing 1 us short per cycle; on the bus up to 9 us off the bit raster within a byte) |
-| Match without RESET | A match without RESET fired again every microsecond until the match value changed (LPC11xx: once per counter cycle) |
-| Spike filter on timer values | The capture spike filter compared timer values, not times: with a match RESET every bit time an edge 104 us after the last one had the same timer value and was dropped; a peer winning the arbitration in the control field was received as 0xB4 instead of 0xB0 and not acknowledged (fixed: filter on system time) |
-| Spike filter after a spike | The capture spike filter (8 us) dropped the real edge of a 0 bit after a 2 us spike 3..7 us before it, the telegram was lost; the LPC11xx captures both edges and bus.cpp rejects the spike itself (fixed: filter removed; on the test board no edges closer than 8 us in 1.17 million edges) |
-| TX pulse width with long interrupts | The alarm of a TX edge had the priority of the RX edge interrupt and came through the SDK alarm handler in flash: a long RX edge interrupt (own echo, bus.cpp) or a slow interrupt entry made TX pulses wider (on the test board up to 43 us, first pulse of a telegram 37.2 us; fixed: TX edges switched by a PIO state machine, alarm interrupts from the vector table in RAM) |
+| A RESET cycle lasts MR + 1 microseconds, a TX pulse 35 us | "RP2350 timer: RESET cycle has MR + 1 microseconds", "RP2350 timer: bus PWM pulse lasts MR2 + 1 - MR0 (35 us)" |
+| A match without RESET fires once per counter cycle | "RP2350 timer: match without RESET fires once per counter cycle (TC == MR)" |
+| Every falling edge is captured, also edges closer than 8 us and an edge one RESET cycle later at a close timer value; a peer that wins in the control field is received and acknowledged | "RP2350 timer: edges closer than 8 us are captured (no spike filter)", "RP2350 timer: an edge one RESET cycle later at a close timer value is captured", "bus collision: the peer wins in the control field, we receive, acknowledge and repeat" |
+| A spike shortly before a 0 bit does not hide the 0 bit | "bus spikes: a spike shortly before a 0 bit must not hide the 0 bit" |
+| Long interrupt handlers do not change the width of a TX pulse | "RP2350 timer: bus PWM - a long capture interrupt does not delay the pulse end", "RP2350 timer: bus PWM - a long alarm interrupt handler does not delay the pulse end", "bus: a slow timer interrupt handler (bus.cpp from flash) keeps the frame and the pulse width" |
 
 Accepted behaviour (deliberately tolerated, the test case checks it as it is):
 
