@@ -31,7 +31,9 @@ constexpr uint32_t UID_BOOTLOADER_DESCRIPTOR = 0x5E1FB055;
 #if defined(SBLIB_PLATFORM_RP2350)
 
 // There is no Selfbus bootloader for the RP2350: the application hands nothing over to a bootloader, so there is no
-// descriptor and no magic word, and these functions change nothing.
+// descriptor and no magic word. These functions change nothing, except disableInterruptsAndSetLegacyMagicWord(), which
+// disables the interrupts. BcuBase calls it only for RestartType::MasterIntoBootloader, which needs
+// checkApciForMagicWord() to be true, and that is never the case on the RP2350.
 
 void initBootloaderDescriptor(BootState, uint16_t, uint32_t, uint32_t, uint32_t)
 {}
