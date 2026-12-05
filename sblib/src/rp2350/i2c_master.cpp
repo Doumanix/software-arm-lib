@@ -31,7 +31,8 @@
  * IO_BANK0_GPIOx_CTRL_FUNCSEL_VALUE_I2Cy_SDA/SCL). The internal pulls are off, the bus needs external pull-ups.
  *
  * recoverBus() drives the pins as open-drain GPIOs (output latch low, direction switches between low and released),
- * sends up to 9 clock pulses until the slave releases SDA and then a STOP (SDA rises while SCL is high).
+ * sends up to 9 clock pulses until the slave releases SDA and then a STOP (SDA rises while SCL is high). The result
+ * is Ok only if SDA is still high after the STOP; a slave that pulls it low again gives BusError.
  *
  * The time base is the 64 bit microsecond counter of the timer (time_us_64()), no interrupt is needed.
  *
@@ -259,6 +260,11 @@ I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
         busy_wait_us_32(RecoveryHalfPeriodUs);
         pullLow(SdaPin, false);
         busy_wait_us_32(RecoveryHalfPeriodUs);
+        // Ok only with SDA high after the STOP: a slave that took the clock of the STOP as one more bit can hold it
+        if ((result == I2cMasterResult::Ok) && !gpio_get(SdaPin))
+        {
+            result = I2cMasterResult::BusError;
+        }
     }
 
     pullLow(SdaPin, false);

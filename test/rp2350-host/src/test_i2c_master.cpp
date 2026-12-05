@@ -272,6 +272,19 @@ TEST_CASE_METHOD(I2cFixture, "I2C bus recovery: controller reset with the pins a
     }
 }
 
+TEST_CASE_METHOD(I2cFixture, "I2C bus recovery: SDA low again after the STOP is no free bus", "[i2c]")
+{
+    // i2c_master.h, recoverBus(): Ok if SDA is high. RP2350 datasheet 12.2.13.1 ends with the STOP (step 2) and
+    // does not say what follows it; a slave that pulls SDA low again still blocks the bus.
+    master.init();
+    sim::i2c::holdSda(ReleasePulses);
+    sim::i2c::holdSdaAfterRecoveryStop();
+
+    REQUIRE(master.recoverBus() == I2cMasterResult::BusError);
+    REQUIRE(sim::i2c::sclPulses() == ReleasePulses);
+    REQUIRE(sim::i2c::stops() == 1);
+}
+
 namespace
 {
     namespace cases = i2c_master_cases;

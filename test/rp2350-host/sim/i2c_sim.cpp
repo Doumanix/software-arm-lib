@@ -59,6 +59,8 @@ namespace
         // Reply::AbortSdaHeld: the slave holds SDA once the STOP of the abort has ended
         bool holdAfterStop = false;
         uint32_t releaseAfterStop = 0;
+        // holdSdaAfterRecoveryStop(): the slave holds SDA again after the STOP of the recovery
+        bool holdAfterRecoveryStop = false;
         bool sclHeld = false;
         uint32_t pulses = 0;
         uint32_t stops = 0;
@@ -475,6 +477,11 @@ namespace sim
                                         !sim::pinLevel(model.sda) && sclLevel() && !model.sdaHeld)
                                     {
                                         ++model.stops;
+                                        if (model.holdAfterRecoveryStop)
+                                        {
+                                            model.holdAfterRecoveryStop = false;
+                                            holdSda(UINT32_MAX);
+                                        }
                                     }
                                 });
         }
@@ -483,6 +490,11 @@ namespace sim
         {
             model.sdaHeld = true;
             model.releaseAfterPulses = releaseAfterPulses;
+        }
+
+        void holdSdaAfterRecoveryStop()
+        {
+            model.holdAfterRecoveryStop = true;
         }
 
         void holdScl(const bool held)

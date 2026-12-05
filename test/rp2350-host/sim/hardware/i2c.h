@@ -111,6 +111,8 @@ namespace sim
          */
         void connectLines(uint sda, uint scl);
         void holdSda(uint32_t releaseAfterPulses);
+        // After the next STOP of the recovery the slave pulls SDA low again and never releases it
+        void holdSdaAfterRecoveryStop();
         void holdScl(bool held);
         bool sdaLevel();
         bool sclLevel();
