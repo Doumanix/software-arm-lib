@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <sblib/eib/addr_tablesSYSTEMB.h>
+#include <sblib/bits.h>
 #include <sblib/eib/userEepromSpi.h>
 #include <sblib/eib/userMemoryExtension.h>
 #include <spi_eeprom_emulator.h>
@@ -181,6 +182,80 @@ TEST_CASE("SYSTEMB with an extension the bus interrupt can't read keeps no RAM c
         REQUIRE(f.extension.flush());
         const auto busBytes = f.chip.busBytes;
         CHECK(table.bcu.storeLoadState(OT_ADDR_TABLE, LS_LOADED) == LS_LOADED);
+        CHECK(f.chip.busBytes == busBytes);
+    }
+}
+
+TEST_CASE("SYSTEMB with an extension the bus interrupt can't read searches only the user EEPROM", "[addr_tables_systemb]")
+{
+    SystemBWithSpiExtension f;
+    TestAddrTablesSYSTEMB& table = f.table;
+    constexpr uint16_t FirstAddress = 0x2000;
+
+    SECTION("a table completely in the user EEPROM is found")
+    {
+        // The largest table: behind the count at 0x3e00 there is room for 127 group addresses
+        constexpr int MaxCount = 127;
+        table.place(0x3e00);
+        table.rawAddressTableData[0] = 0;
+        table.rawAddressTableData[1] = MaxCount;
+        for (int i = 0; i < MaxCount; ++i)
+        {
+            putAddress(table.rawAddressTableData + 2, i, FirstAddress + i);
+        }
+        const auto busBytes = f.chip.busBytes;
+        CHECK(table.indexOfAddr(FirstAddress) == 1);
+        CHECK(table.indexOfAddr(FirstAddress + MaxCount - 1) == MaxCount);
+        CHECK(table.indexOfAddr(FirstAddress + MaxCount) == -1);
+        CHECK(table.tableLength() == MaxCount);
+        CHECK(f.chip.busBytes == busBytes);
+    }
+
+    SECTION("a table that runs into the extension finds nothing and reads nothing from the chip")
+    {
+        // The first chunk of 16 group addresses ends with the user EEPROM, the second one is in the extension
+        constexpr int Count = 2 * AddrTables::TableReadChunk;
+        constexpr int InUserEeprom = AddrTables::TableReadChunk;
+        constexpr uint16_t TableAddress = SystemBWithSpiExtension::ExtensionStart - 2 - 2 * InUserEeprom;
+        table.place(TableAddress);
+        table.rawAddressTableData[0] = 0;
+        table.rawAddressTableData[1] = Count;
+        for (int i = 0; i < InUserEeprom; ++i)
+        {
+            putAddress(table.rawAddressTableData + 2, i, FirstAddress + i);
+        }
+        for (int index = InUserEeprom + 1; index <= Count; ++index)
+        {
+            f.putAddressInExtension(TableAddress, index, FirstAddress + index - 1);
+        }
+        REQUIRE(f.extension.flush());
+
+        const auto busBytes = f.chip.busBytes;
+        CHECK(table.indexOfAddr(FirstAddress) == -1);
+        CHECK(table.indexOfAddr(FirstAddress + InUserEeprom) == -1);
+        CHECK(table.tableLength() == Count); // the count is in the user EEPROM
+        CHECK(f.chip.busBytes == busBytes);
+
+        // Reading the table outside of the search still reaches the extension
+        uint8_t entry[2] = {};
+        CHECK(table.bcu.addrTables->readAddrTable(2 * (InUserEeprom + 1), entry, sizeof(entry)));
+        CHECK(makeWord(entry[0], entry[1]) == FirstAddress + InUserEeprom);
+        CHECK(f.chip.busBytes > busBytes);
+    }
+
+    SECTION("a count in the extension is no table")
+    {
+        constexpr uint16_t TableAddress = SystemBWithSpiExtension::ExtensionStart;
+        REQUIRE(table.bcu.userEeprom->setAddrTabAddr(TableAddress));
+        const uint8_t count[2] = {0, 1};
+        REQUIRE(f.extension.write(TableAddress, count, sizeof(count)));
+        f.putAddressInExtension(TableAddress, 1, FirstAddress);
+        REQUIRE(f.extension.flush());
+
+        const auto busBytes = f.chip.busBytes;
+        uint16_t length = 0;
+        CHECK_FALSE(table.bcu.addrTables->tableLength(length));
+        CHECK(table.indexOfAddr(FirstAddress) == -1);
         CHECK(f.chip.busBytes == busBytes);
     }
 }

@@ -65,7 +65,8 @@ public:
      * @brief The user memory has an extension the bus interrupt can't read (@ref BCU2::setUserMemoryExtension).
      * @details A defective address table could run into the extension, then the search in the bus interrupt would
      *          read it. BCU2 and MASK0701 enable the RAM copy of the group addresses (@ref enableGroupAddressCache).
-     *          A table class that doesn't search the copy overrides this.
+     *          A table class that doesn't search the copy overrides this, @ref AddrTablesSYSTEMB searches only the
+     *          user EEPROM then.
      */
     virtual void extensionUnreadableInInterrupt();
 

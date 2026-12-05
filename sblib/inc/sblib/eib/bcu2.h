@@ -118,7 +118,7 @@ public:
      * @note The bus interrupt reads the address table, a defective one could run into the extension. For an extension
      *       that can't be read in an interrupt (e.g. @ref UserEepromSpi) the address table decides
      *       (@ref AddrTablesBCU2::extensionUnreadableInInterrupt): BCU2 and MASK0701 put the group addresses into RAM,
-     *       System B keeps no copy.
+     *       System B keeps no copy and searches only the user EEPROM then.
      *
      * @param extension The range, @c nullptr for none; it has to live as long as the bcu
      */
