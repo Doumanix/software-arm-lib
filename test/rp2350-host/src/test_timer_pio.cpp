@@ -476,13 +476,10 @@ TEST_CASE("RP2350 timer PIO: an alarm interrupt within match() that finds MAT2 d
     REQUIRE(txEdges(true).size() == 1);
     REQUIRE(txEdges(false).size() == 1);
     CHECK(txEdges(false)[0] == windowUs + timer_emulation::PioTargetLeadUs);
-    if (!rearmMat0)
-    {
-        // read between the MAT2 event and the pulse end switched by the state machine
-        REQUIRE(levelReadUs > windowUs);
-        REQUIRE(levelReadUs < txEdges(false)[0]);
-        CHECK_FALSE(levelAfterEnd);
-    }
+    // MAT3 read between the MAT2 event and the pulse end switched by the state machine
+    REQUIRE(levelReadUs > windowUs);
+    REQUIRE(levelReadUs < txEdges(false)[0]);
+    CHECK_FALSE(levelAfterEnd);
 }
 
 // ---------------------------------------------------------------------------------------------
