@@ -58,6 +58,11 @@ bool AddrTablesSYSTEMB::readAddrTable(const uint32_t offset, uint8_t* buffer, co
 bool AddrTablesSYSTEMB::readTable(const uint16_t tableStart, const uint32_t entrySize, const uint32_t offset,
                                   uint8_t* buffer, const uint32_t length)
 {
+    if (tableStart == 0)
+    {
+        return false; // no table
+    }
+
     uint8_t count[2];
     if (!bcu->readUserMemory(tableStart, count, 2))
     {
