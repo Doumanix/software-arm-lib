@@ -30,12 +30,13 @@ Files and test programs (the test programs are a fixed list of the CI):
 | `src/pio_cycle_model.h` | `rp2350_host_tests` | cycle model of a PIO state machine for the program tests |
 | `src/test_iap.cpp` | `rp2350_iap_tests` | `rp2350/iap.cpp` |
 | `src/test_flash_sim.cpp` | `rp2350_iap_tests` | the flash simulation `sim/flash_sim.cpp` |
-| `src/test_pin.cpp`, `src/test_i2c_master.cpp` | `rp2350_pin_tests` | `rp2350/digital_pin.cpp`, I2C master |
+| `src/test_pin.cpp` | `rp2350_pin_tests` | `rp2350/digital_pin.cpp` |
+| `src/test_i2c_master.cpp` | `rp2350_i2c_tests` | I2C master: `i2c_master.cpp` with `rp2350/i2c_master.cpp`, on the model `sim/i2c_sim.cpp` |
 | `src/test_page_store.cpp` | `rp2350_store_tests` | `EepromPageStore` on `rp2350/iap.cpp` |
 | `src/test_bus.cpp`, `src/test_bus_collision.cpp`, `src/test_bus_receive.cpp`, `src/test_bus_repetition.cpp`, `src/test_bus_lf.cpp` | `rp2350_bus_tests`, `_lf254`, `_lf56` | `eib/bus.cpp` on the timer emulation |
 | `src/bus_test_support.h/.cpp` | `rp2350_bus_tests`, `_lf254`, `_lf56` | helpers of the bus tests, model `Peer` of a second device |
 
-The sources under test are linked as they are (`test_i2c_master.cpp` still includes them). The
+The sources under test are linked as they are. The
 timer tests reach the state of the emulation through its internal header `rp2350/timer_emulation.h`.
 
 Limits: the tests show the behaviour of the code against the simulation and the cycle model, not against the chip.

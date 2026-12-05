@@ -10,8 +10,10 @@
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.
  */
-#include <i2c_master.cpp>
-#include <rp2350/i2c_master.cpp>
+#include "sblib/i2c_master.h"
+#include "sblib/io_pin_names.h"
+#include "hardware/gpio.h"
+#include "hardware/i2c.h"
 
 #include "../../common/i2c_master_cases.h"
 #include <cstdint>
