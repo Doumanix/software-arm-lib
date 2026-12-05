@@ -38,17 +38,18 @@
  *          @endcode
  *          The header has a write page of its own (128 bytes on the M95512-R): a power loss in a write cycle destroys
  *          the whole page, but data writes never touch the header page.
- *          The CRC only covers the header. It tells a used chip from an empty or foreign one, which reads as zeros
- *          like an empty flash. @ref begin formats such a chip before the bus starts: zeros first, the header last
- *          (about 150 ms for 3 KB on a M95512-R). Formatting on the first write would block the processing of a
- *          telegram during an ETS download so long that ETS loses the next one. A CRC over the data would
- *          have to follow every write, and a power loss in between would invalidate the whole configuration.
+ *          The CRC only covers the header. It tells a used chip from an empty or foreign one. Only @ref begin formats
+ *          such a chip, before the bus starts: zeros first, the header last (about 150 ms for 3 KB on a M95512-R).
+ *          Formatting on the first write would block the processing of a telegram during an ETS download so long
+ *          that ETS loses the next one. If @ref reload finds no valid header later on, the chip counts as failed.
+ *          A CRC over the data would have to follow every write, and a power loss in between would invalidate the
+ *          whole configuration.
  *
  * @note The chip is accessed only after @ref begin (called by @ref BcuDefault::begin before the bus starts).
  *       Reads before read zeros and are counted in @ref earlyReads.
- * @note If the chip doesn't answer or a write fails, @ref failed is set until a restart: from then on reads return
- *       zeros, writes are dropped and @ref flush returns false. A write of the @ref UserEeprom reports the failure
- *       to its caller, e.g. a Memory_Write.
+ * @note If the chip doesn't answer, a write fails or the header is lost, @ref failed is set until a restart: from
+ *       then on reads return zeros, writes are dropped and @ref flush returns false. A write of the @ref UserEeprom
+ *       reports the failure to its caller, e.g. a Memory_Write.
  * @note A write waits for the write cycle of the previous one, @ref flush for the last one. @ref busy tells
  *       without waiting whether the chip is still in a write cycle, so @ref UserEeprom::writeDelayElapsed
  *       doesn't let @ref BcuDefault::loop block in @ref flush.
@@ -66,13 +67,12 @@ public:
      */
     UserEepromSpi(SpiEeprom& eeprom, uint32_t size, uint32_t chipAddress = 0);
 
-    /** Starts the chip, checks the header and formats an empty or foreign chip. */
+    /** Starts the chip, checks the header and formats an empty or foreign chip, the only place that formats. */
     void begin() override;
     void read(uint32_t offset, uint8_t* buffer, uint32_t length) const override;
 
     /**
-     * Writes the bytes that differ from the chip right away. The first write of bytes that aren't zero formats an
-     * empty chip.
+     * Writes the bytes that differ from the chip right away.
      *
      * @return true if at least one byte was written to the chip. false if nothing changed, @ref begin wasn't
      *         called yet or the chip had failed before (@ref failed). If the chip fails during the write,
@@ -95,7 +95,10 @@ public:
      */
     [[nodiscard]] bool busy() const override;
 
-    /** Checks the header again. There is nothing cached, so there is nothing to discard. */
+    /**
+     * Checks the header again. There is nothing cached, so there is nothing to discard. Without a valid header the
+     * chip counts as failed (@ref failed): it isn't formatted, only @ref begin formats.
+     */
     void reload() override;
 
     /** @return true if the chip holds a user EEPROM with a valid header */
@@ -108,6 +111,9 @@ public:
     static constexpr uint8_t LAYOUT_VERSION = 2; //!< layout version in the chip, a chip with another one is formatted
 
 private:
+    /** Reads the header, @ref formatted tells the result. If the chip doesn't answer, the backend fails. */
+    void readHeader();
+
     /** The 8 bytes of the header with its CRC, 10 bytes in total */
     void makeHeader(uint8_t* header) const;
 
