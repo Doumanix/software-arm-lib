@@ -89,14 +89,8 @@ namespace
     class FlushPause
     {
     public:
-        FlushPause()
-        {
-            testFlushPauseEnabled = true;
-        }
-        ~FlushPause()
-        {
-            testFlushPauseEnabled = false;
-        }
+        FlushPause() { testFlushPauseEnabled = true; }
+        ~FlushPause() { testFlushPauseEnabled = false; }
         FlushPause(const FlushPause&) = delete;
         FlushPause& operator=(const FlushPause&) = delete;
     };
@@ -110,16 +104,17 @@ namespace
     {
     public:
         TelegramDuringFlash(Bus& bus, std::function<bool()> written) :
-            hook([this, &bus, written](bool)
-            {
-                waits++;
-                if (waits == 1)
-                {
-                    writtenBeforeEnd = written();
-                }
-                bus.state = Bus::IDLE;
-                return false;
-            })
+            hook(
+                    [this, &bus, written](bool)
+                    {
+                        waits++;
+                        if (waits == 1)
+                        {
+                            writtenBeforeEnd = written();
+                        }
+                        bus.state = Bus::IDLE;
+                        return false;
+                    })
         {
             bus.state = Bus::RECV_WAIT_FOR_STARTBIT_OR_TELEND;
         }
@@ -159,8 +154,8 @@ TEST_CASE("BCU2 pauses the bus while the backend of the user EEPROM writes a pag
     TelegramDuringFlash telegram(bus, [] { return F::flashByte(FIRST_PAGE_BYTE) == 0x5A; });
     f.memoryWrite(SECOND_PAGE_BYTE, {0xA5}); // the next page of the download
 
-    CHECK(telegram.waits == 1);              // the bus paused after the telegram
-    CHECK_FALSE(telegram.writtenBeforeEnd);  // and before the write back
+    CHECK(telegram.waits == 1);             // the bus paused after the telegram
+    CHECK_FALSE(telegram.writtenBeforeEnd); // and before the write back
     CHECK(F::flashByte(FIRST_PAGE_BYTE) == 0x5A);
     CHECK(bus.state == Bus::INIT); // resumed: the bus starts again
     CHECK(busInterruptSource(bus));

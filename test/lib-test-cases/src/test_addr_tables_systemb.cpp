@@ -62,10 +62,10 @@ namespace
         static constexpr uint32_t ExtensionSize = 256;
         static constexpr uint32_t WriteTimeUs = 50; //!< short write cycles keep the tests fast
 
-        SpiEepromEmulator chip {SPI_EEPROM_M95512R, WriteTimeUs};
-        SpiEeprom eeprom {chip, SPI_EEPROM_M95512R};
-        UserEepromSpi backend {eeprom, ExtensionSize};
-        UserMemoryExtension extension {ExtensionStart, ExtensionSize, &backend};
+        SpiEepromEmulator chip{SPI_EEPROM_M95512R, WriteTimeUs};
+        SpiEeprom eeprom{chip, SPI_EEPROM_M95512R};
+        UserEepromSpi backend{eeprom, ExtensionSize};
+        UserMemoryExtension extension{ExtensionStart, ExtensionSize, &backend};
         TestAddrTablesSYSTEMB table; //!< destroyed first, the extension has to live as long as the bcu
 
         SystemBWithSpiExtension()
@@ -186,7 +186,8 @@ TEST_CASE("SYSTEMB with an extension the bus interrupt can't read keeps no RAM c
     }
 }
 
-TEST_CASE("SYSTEMB with an extension the bus interrupt can't read searches only the user EEPROM", "[addr_tables_systemb]")
+TEST_CASE("SYSTEMB with an extension the bus interrupt can't read searches only the user EEPROM",
+          "[addr_tables_systemb]")
 {
     SystemBWithSpiExtension f;
     TestAddrTablesSYSTEMB& table = f.table;
