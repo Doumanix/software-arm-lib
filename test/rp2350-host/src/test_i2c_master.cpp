@@ -207,13 +207,19 @@ TEST_CASE_METHOD(I2cFixture, "I2C address NAK right after a successful read", "[
 
 TEST_CASE_METHOD(I2cFixture, "I2C time limit per call", "[i2c]")
 {
-    master.init();
     uint8_t received[ValueLength] = {};
 
-    // The reset of the controller after the time limit keeps the bit rate of init()
+    // The reset of the controller after the time limit keeps the bit rate of init(), here Fast400kHz, which differs
+    // from the default bit rate
+    master.init(I2cMasterSpeed::Fast400kHz);
+    const uint32_t inits = sim::i2c::initCount();
     sim::i2c::queue(Reply::Stall);
     REQUIRE(master.write(SlaveAddress, WriteBytes, RegisterLength) == I2cMasterResult::Timeout);
-    REQUIRE(sim::i2c::baudrate(BoardI2c) == StandardModeHz);
+    REQUIRE(sim::i2c::initCount() != inits);
+    REQUIRE(sim::i2c::baudrate(BoardI2c) == FastModeHz);
+
+    // The lengths of the following sections are for the default bit rate
+    master.init();
 
     // One deadline for both parts of writeRead: the write takes more than half the limit, the read stalls
     const uint8_t longWrite[LongerThanHalfLimitLength] = {};
