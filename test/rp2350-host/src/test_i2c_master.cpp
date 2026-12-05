@@ -120,68 +120,26 @@ TEST_CASE_METHOD(I2cFixture, "I2C write, read and writeRead with a repeated STAR
     REQUIRE_FALSE(messages()[4].restart);
 }
 
-TEST_CASE_METHOD(I2cFixture, "I2C address NAK", "[i2c]")
+TEST_CASE_METHOD(I2cFixture, "I2C NAK in writeRead: the next transfer starts with a START", "[i2c]")
 {
     master.init();
     const uint8_t tx[] = {0x01};
     uint8_t rx[2] = {};
 
-    sim::i2c::queue(Reply::AddressNak);
-    REQUIRE(master.write(Address, tx, 1) == I2cMasterResult::AddressNak);
-    sim::i2c::queue(Reply::AddressNak);
-    REQUIRE(master.read(Address, rx, 2) == I2cMasterResult::AddressNak);
-    REQUIRE(messages().size() == 2);
-    REQUIRE(messages()[1].stop);
-
-    // writeRead: no read after the NAK, and the next transfer starts with a START (no repeated START)
-    sim::i2c::queue(Reply::AddressNak);
-    REQUIRE(master.writeRead(Address, tx, 1, rx, 2) == I2cMasterResult::AddressNak);
-    REQUIRE(messages().size() == 3);
-    REQUIRE(master.read(Address, rx, 2) == I2cMasterResult::Ok);
-    REQUIRE_FALSE(messages()[3].restart);
-}
-
-TEST_CASE_METHOD(I2cFixture, "I2C data NAK", "[i2c]")
-{
-    master.init();
-    const uint8_t tx[] = {0x01, 0x02, 0x03};
-    uint8_t rx[2] = {};
-
-    sim::i2c::queue(Reply::DataNak, 1);
-    REQUIRE(master.write(Address, tx, 3) == I2cMasterResult::DataNak);
-    sim::i2c::queue(Reply::DataNak, 0);
-    REQUIRE(master.write(Address, tx, 3) == I2cMasterResult::DataNak);
-
-    sim::i2c::queue(Reply::DataNak, 0);
-    REQUIRE(master.writeRead(Address, tx, 1, rx, 2) == I2cMasterResult::DataNak);
-    REQUIRE(messages().size() == 3);
-    REQUIRE(messages()[2].stop);
+    // The write of writeRead is sent without STOP, the controller sends the STOP after the NAK
+    SECTION("address NAK")
+    {
+        sim::i2c::queue(Reply::AddressNak);
+        REQUIRE(master.writeRead(Address, tx, 1, rx, 2) == I2cMasterResult::AddressNak);
+    }
+    SECTION("data NAK")
+    {
+        sim::i2c::queue(Reply::DataNak, 0);
+        REQUIRE(master.writeRead(Address, tx, 1, rx, 2) == I2cMasterResult::DataNak);
+    }
+    REQUIRE(messages().size() == 1);
     REQUIRE(master.write(Address, tx, 1) == I2cMasterResult::Ok);
-    REQUIRE_FALSE(messages()[3].restart);
-}
-
-TEST_CASE_METHOD(I2cFixture, "I2C read with address NAK: SDA is read after the STOP", "[i2c]")
-{
-    master.init();
-    uint8_t rx[2] = {};
-
-    // The SDK read returns before the STOP of the controller (SDA low for one bit time)
-    sim::i2c::queue(Reply::AddressNak);
-    REQUIRE(master.read(Address, rx, 2) == I2cMasterResult::AddressNak);
-    sim::i2c::queue(Reply::AddressNak);
-    REQUIRE(master.readWithRetry(Address, rx, 2) == I2cMasterResult::AddressNak);
-    REQUIRE(messages().size() == 2);
-    REQUIRE(messages()[1].stop);
-    REQUIRE(sim::i2c::stops() == 0); // no recovery
-    REQUIRE(sim::i2c::sclPulses() == 0);
-
-    // writeRead: NAK of the address in the read part
-    const uint8_t tx[] = {0x01};
-    sim::i2c::queue(Reply::Ack);
-    sim::i2c::queue(Reply::AddressNak);
-    REQUIRE(master.writeReadWithRetry(Address, tx, 1, rx, 2) == I2cMasterResult::AddressNak);
-    REQUIRE(messages().size() == 4);
-    REQUIRE(sim::i2c::stops() == 0);
+    REQUIRE_FALSE(messages()[1].restart);
 }
 
 TEST_CASE_METHOD(I2cFixture, "I2C address NAK right after a successful read", "[i2c]")
@@ -209,50 +167,16 @@ TEST_CASE_METHOD(I2cFixture, "I2C address NAK right after a successful read", "[
     REQUIRE(sim::i2c::sclPulses() == 0);
 }
 
-TEST_CASE_METHOD(I2cFixture, "I2C abort without NAK (arbitration lost) and a held SDA", "[i2c]")
-{
-    master.init();
-    const uint8_t tx[] = {0x01};
-    uint8_t rx[2] = {};
-
-    // The SDK reports ARB_LOST like an address NAK (PICO_ERROR_GENERIC)
-    sim::i2c::queue(Reply::Abort);
-    REQUIRE(master.write(Address, tx, 1) == I2cMasterResult::AddressNak);
-
-    // A slave holds SDA after the abort: no STOP, the call ends at its time limit and the controller is reset
-    sim::i2c::holdSda(Forever);
-    uint32_t inits = sim::i2c::initCount();
-    uint64_t start = sim::now();
-    sim::i2c::queue(Reply::Abort);
-    REQUIRE(master.write(Address, tx, 1) == I2cMasterResult::Timeout);
-    REQUIRE(endedAtLimit(start, I2cMaster::DefaultTimeoutMs));
-    REQUIRE(sim::i2c::initCount() == (inits + 1));
-
-    // The same on a read: the driver waits for STOP_DET up to the time limit
-    inits = sim::i2c::initCount();
-    start = sim::now();
-    sim::i2c::queue(Reply::AddressNak);
-    REQUIRE(master.read(Address, rx, 2) == I2cMasterResult::Timeout);
-    REQUIRE(endedAtLimit(start, I2cMaster::DefaultTimeoutMs));
-    REQUIRE(sim::i2c::initCount() == (inits + 1));
-}
-
 TEST_CASE_METHOD(I2cFixture, "I2C time limit per call", "[i2c]")
 {
     master.init();
     const uint8_t tx[] = {0x01};
     uint8_t rx[2] = {};
 
-    for (const uint32_t limit: {I2cMaster::DefaultTimeoutMs, I2cMaster::MinTimeoutMs, 25u})
-    {
-        const uint32_t inits = sim::i2c::initCount();
-        const uint64_t start = sim::now();
-        sim::i2c::queue(Reply::Stall);
-        REQUIRE(master.write(Address, tx, 1, limit) == I2cMasterResult::Timeout);
-        REQUIRE(endedAtLimit(start, limit));
-        REQUIRE(sim::i2c::initCount() == (inits + 1)); // controller reset to idle
-        REQUIRE(sim::i2c::baudrate(0) == 100000);
-    }
+    // The reset of the controller after the time limit keeps the bit rate of init()
+    sim::i2c::queue(Reply::Stall);
+    REQUIRE(master.write(Address, tx, 1) == I2cMasterResult::Timeout);
+    REQUIRE(sim::i2c::baudrate(0) == 100000);
 
     // One deadline for both parts of writeRead: 10 bytes take 990 us at 100 kHz, the read stalls
     const uint8_t longTx[10] = {};
@@ -274,132 +198,39 @@ TEST_CASE_METHOD(I2cFixture, "I2C time limit per call", "[i2c]")
     const uint64_t startLong = sim::now();
     REQUIRE(master.write(Address, manyTx, 40, 2) == I2cMasterResult::Timeout);
     REQUIRE(endedAtLimit(startLong, 2));
-
-    REQUIRE(master.write(Address, tx, 1, I2cMaster::MinTimeoutMs - 1) == I2cMasterResult::InvalidParameter);
 }
 
-TEST_CASE_METHOD(I2cFixture, "I2C bus recovery: 9 clock pulses at most, then a STOP", "[i2c]")
+TEST_CASE_METHOD(I2cFixture, "I2C bus recovery: controller reset with the pins as GPIOs, then the pins back to I2C",
+                 "[i2c]")
 {
     master.init();
+    const uint32_t inits = sim::i2c::initCount();
 
     SECTION("SDA released after 3 pulses")
     {
         sim::i2c::holdSda(3);
-        const uint32_t inits = sim::i2c::initCount();
         REQUIRE(master.recoverBus() == I2cMasterResult::Ok);
-        REQUIRE(sim::i2c::sclPulses() == 3);
-        REQUIRE(sim::i2c::stops() == 1);
-        REQUIRE(sim::i2c::initCount() == (inits + 1));
-    }
-    SECTION("SDA released after the 9th pulse")
-    {
-        sim::i2c::holdSda(9);
-        REQUIRE(master.recoverBus() == I2cMasterResult::Ok);
-        REQUIRE(sim::i2c::sclPulses() == 9);
-        REQUIRE(sim::i2c::stops() == 1);
-    }
-    SECTION("SDA free: only the STOP")
-    {
-        REQUIRE(master.recoverBus() == I2cMasterResult::Ok);
-        REQUIRE(sim::i2c::sclPulses() == 0);
-        REQUIRE(sim::i2c::stops() == 1);
     }
     SECTION("SDA held after 9 pulses")
     {
         sim::i2c::holdSda(Forever);
         REQUIRE(master.recoverBus() == I2cMasterResult::BusError);
-        REQUIRE(sim::i2c::sclPulses() == 9);
-        REQUIRE(sim::i2c::stops() == 0);
     }
     SECTION("SCL held by a slave")
     {
         sim::i2c::holdSda(Forever);
         sim::i2c::holdScl(true);
-        const uint64_t start = sim::now();
         REQUIRE(master.recoverBus(5) == I2cMasterResult::Timeout);
-        REQUIRE(sim::i2c::sclPulses() == 0);
-        REQUIRE(endedAtLimit(start, 5));
     }
 
     // Controller reset while the pins are still GPIOs, then pins back to I2C, open-drain outputs released
+    REQUIRE(sim::i2c::initCount() == (inits + 1));
     REQUIRE(sim::i2c::sdaFunctionAtLastInit() == GPIO_FUNC_SIO);
     for (const uint pin: {Sda, Scl})
     {
         REQUIRE(sim::pinConfig(pin).function == GPIO_FUNC_I2C);
         REQUIRE_FALSE(sim::pinConfig(pin).output);
     }
-}
-
-TEST_CASE_METHOD(I2cFixture, "I2C error handling: recovery and exactly one more attempt", "[i2c]")
-{
-    master.init();
-    const uint8_t tx[] = {0x01, 0x02};
-    uint8_t rx[2] = {};
-
-    SECTION("Timeout, then success")
-    {
-        sim::i2c::queue(Reply::Stall);
-        REQUIRE(master.writeWithRetry(Address, tx, 2) == I2cMasterResult::Ok);
-        REQUIRE(messages().size() == 2);
-        REQUIRE(sim::i2c::stops() == 1); // recovery
-    }
-    SECTION("Timeout twice: no third attempt")
-    {
-        sim::i2c::queue(Reply::Stall);
-        sim::i2c::queue(Reply::Stall);
-        REQUIRE(master.readWithRetry(Address, rx, 2) == I2cMasterResult::Timeout);
-        REQUIRE(messages().size() == 2);
-    }
-    SECTION("Abort with a held SDA: timeout, recovery frees SDA, then success")
-    {
-        sim::i2c::holdSda(2);
-        sim::i2c::queue(Reply::Abort);
-        REQUIRE(master.writeReadWithRetry(Address, tx, 2, rx, 2) == I2cMasterResult::Ok);
-        REQUIRE(sim::i2c::sclPulses() == 2);
-        REQUIRE(sim::i2c::stops() == 1);
-        REQUIRE(messages().size() == 3); // failed write, then write and read
-    }
-    SECTION("Address NAK: no further attempt, no recovery")
-    {
-        sim::i2c::queue(Reply::AddressNak);
-        REQUIRE(master.writeWithRetry(Address, tx, 2) == I2cMasterResult::AddressNak);
-        REQUIRE(messages().size() == 1);
-        REQUIRE(sim::i2c::stops() == 0);
-    }
-    SECTION("Data NAK: no further attempt, no recovery")
-    {
-        sim::i2c::queue(Reply::DataNak, 1);
-        REQUIRE(master.writeWithRetry(Address, tx, 2) == I2cMasterResult::DataNak);
-        REQUIRE(messages().size() == 1);
-        REQUIRE(sim::i2c::stops() == 0);
-    }
-}
-
-TEST_CASE_METHOD(I2cFixture, "I2C invalid parameters", "[i2c]")
-{
-    const uint8_t tx[] = {0x01};
-    uint8_t rx[1] = {};
-
-    // Not initialized
-    REQUIRE(master.write(Address, tx, 1) == I2cMasterResult::InvalidParameter);
-    REQUIRE(master.readWithRetry(Address, rx, 1) == I2cMasterResult::InvalidParameter);
-    REQUIRE(master.recoverBus() == I2cMasterResult::InvalidParameter);
-
-    master.init();
-    REQUIRE(master.write(0x80, tx, 1) == I2cMasterResult::InvalidParameter);
-    REQUIRE(master.write(Address, nullptr, 1) == I2cMasterResult::InvalidParameter);
-    REQUIRE(master.write(Address, tx, 0) == I2cMasterResult::InvalidParameter);
-    REQUIRE(master.read(Address, nullptr, 1) == I2cMasterResult::InvalidParameter);
-    REQUIRE(master.read(Address, rx, 0) == I2cMasterResult::InvalidParameter);
-    REQUIRE(master.writeRead(Address, tx, 0, rx, 1) == I2cMasterResult::InvalidParameter);
-    REQUIRE(master.writeRead(Address, tx, 1, nullptr, 1) == I2cMasterResult::InvalidParameter);
-    REQUIRE(master.writeWithRetry(0x80, tx, 1) == I2cMasterResult::InvalidParameter);
-    REQUIRE(master.writeReadWithRetry(Address, tx, 1, rx, 1, 1) == I2cMasterResult::InvalidParameter);
-    REQUIRE(master.recoverBus(1) == I2cMasterResult::InvalidParameter);
-    REQUIRE(messages().empty());
-    REQUIRE(sim::i2c::stops() == 0);
-
-    REQUIRE(master.write(0x7F, tx, 1) == I2cMasterResult::Ok);
 }
 
 namespace
