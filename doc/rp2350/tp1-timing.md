@@ -30,7 +30,7 @@ Minimum / mean / maximum in us; limits of the sender from KNX 03_02_02 v01.03.03
   the nominal one: against 1/9600 s tas is 1559.3 to 1561.3 us.
 - tts is measured from the end of the stop bit of the previous frame on the bus (start + 11 x 104 us) to the start
   bit of the echo of our frame; against 1/9600 s it is 1.8 us shorter. Our frames in the load have system or low
-  priority only (none normal or high); one repeated system frame after a NACK came
-  5328.9 us after the NACK. The low priority maximum is the idle bus between the load steps.
+  priority only (none normal or high); one repeated system frame after a NACK came 5328.9 us after the NACK. The low
+  priority maximum is the idle bus between the load steps.
 - Gaps in the buffer of the analyser cut frames; only complete frames of the three captures are counted. Arbitration,
   collisions and flash writes during reception are not part of this table.

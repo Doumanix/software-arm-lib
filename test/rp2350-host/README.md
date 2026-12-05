@@ -94,10 +94,10 @@ checks the SDK calls: each erase is one sector and each program is one sector of
 erase is that sector, so the read-erase-write path of `iapErasePage` is never reached (E = 4096), and no byte is
 programmed that was not erased.
 
-SDK calls (counted by the tests; sector erase typ. 45 ms, max. 400 ms assumed, no data sheet value; measured on the
-test board 37.9 to 39.4 ms per sector; interrupts are
-disabled for the whole call; program of a sector, 16 pages, typ. 0.4 ms per page according to the W25Q data sheet,
-an assumption, about 6.4 ms typ. and 48 ms max. at 3 ms per page):
+SDK calls (counted by the tests; sector erase typ. 45 ms, max. 400 ms according to the W25Q data sheet, an assumption
+(the flash of the board is not checked), measured on the test board 37.9 to 39.4 ms; interrupts are disabled for the
+whole call; program of a sector, 16 pages, typ. 0.4 ms per page according to the W25Q data sheet, an assumption, about
+6.4 ms typ. and 48 ms max. at 3 ms per page):
 
 | Step | Erase | Program | Blocked, typ. | Blocked, max. |
 |---|---|---|---|---|
