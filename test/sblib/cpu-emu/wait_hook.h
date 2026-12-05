@@ -3,8 +3,8 @@
  *
  * The code under test waits in loops that end when a peripheral changes its registers or when millis() reaches a
  * time limit, for example the I2C driver (elapsed() in each loop), Stream::timedRead() (elapsed()) and delay()
- * (__WFI()). On the host the peripheral models and the simulated time used to run in threads of their own; then the
- * waiting thread spins and the result and the duration of a test depend on how often these threads get the CPU.
+ * (__WFI()). If the peripheral models and the simulated time ran in threads of their own on the host, the waiting
+ * thread would spin and the result and the duration of a test would depend on how often these threads get the CPU.
  *
  * Instead, each wait calls runWaitHooks(): elapsed() through the linker option --wrap=_Z7elapsedj (see
  * test/lib-test-cases/CMakeLists.txt) and __WFI() through _test_wfi(). The hooks run in the order they were
