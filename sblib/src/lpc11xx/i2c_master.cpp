@@ -412,6 +412,11 @@ I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
             }
             delayMicroseconds(RecoveryHalfPeriodUs);
             pullLow(PinSdaMask, false);
+            // Ok only with SDA high after the STOP: a slave that took the clock of the STOP as one more bit can hold it
+            if ((result == I2cMasterResult::Ok) && ((LPC_GPIO0->DATA & PinSdaMask) == 0))
+            {
+                result = I2cMasterResult::BusError;
+            }
         }
     }
 
