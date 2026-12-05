@@ -212,6 +212,31 @@ TEST_CASE("SYSTEMB with an extension the bus interrupt can't read searches only 
         CHECK(f.chip.busBytes == busBytes);
     }
 
+    SECTION("a table whose last byte is the first byte of the extension finds nothing")
+    {
+        // Count at 0x3e01, the last group address takes 0x3eff and 0x3f00
+        constexpr int Count = 127;
+        constexpr uint16_t TableAddress = 0x3e01;
+        constexpr uint16_t LastAddress = FirstAddress + Count - 1;
+        table.place(TableAddress);
+        table.rawAddressTableData[0] = 0;
+        table.rawAddressTableData[1] = Count;
+        for (int i = 0; i < Count - 1; ++i)
+        {
+            putAddress(table.rawAddressTableData + 2, i, FirstAddress + i);
+        }
+        table.rawAddressTableData[2 * Count] = static_cast<uint8_t>(LastAddress >> 8);
+        const uint8_t lowByte = static_cast<uint8_t>(LastAddress);
+        REQUIRE(f.extension.write(SystemBWithSpiExtension::ExtensionStart, &lowByte, 1));
+        REQUIRE(f.extension.flush());
+
+        const auto busBytes = f.chip.busBytes;
+        CHECK(table.indexOfAddr(FirstAddress) == -1);
+        CHECK(table.indexOfAddr(LastAddress) == -1);
+        CHECK(table.tableLength() == Count);
+        CHECK(f.chip.busBytes == busBytes);
+    }
+
     SECTION("a table that runs into the extension finds nothing and reads nothing from the chip")
     {
         // The first chunk of 16 group addresses ends with the user EEPROM, the second one is in the extension
