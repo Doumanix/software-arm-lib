@@ -261,7 +261,13 @@ TEST_CASE_METHOD(I2cFixture, "I2C time limit per call", "[i2c]")
     sim::i2c::queue(Reply::Stall);
     REQUIRE(master.writeRead(Address, longTx, 10, rx, 2, 2) == I2cMasterResult::Timeout);
     REQUIRE(endedAtLimit(start, 2));
-    REQUIRE_FALSE(i2c0->restart_on_next);
+
+    // The time limit in the write of writeRead (sent without STOP): after the reset the next transfer starts with a
+    // START, not with a repeated START
+    sim::i2c::queue(Reply::Stall);
+    REQUIRE(master.writeRead(Address, tx, 1, rx, 2, 2) == I2cMasterResult::Timeout);
+    REQUIRE(master.write(Address, tx, 1) == I2cMasterResult::Ok);
+    REQUIRE_FALSE(messages().back().restart);
 
     // A transfer longer than the limit ends at the limit
     const uint8_t manyTx[40] = {};
