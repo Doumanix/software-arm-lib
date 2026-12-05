@@ -7,11 +7,11 @@
 # The repository that triggered the run is checked out at the pushed commit, the other one at
 # the branch RP235x-compatibility of the same owner.
 #
-# Linux, official Arm GNU Toolchain 14.2.rel1 (reference toolchain since order 345, before 13.2.rel1 as in MCUXpresso 24.9.25): host tests
+# Linux, official Arm GNU Toolchain 14.2.rel1 (reference toolchain, before 13.2.rel1 as in MCUXpresso 24.9.25): host tests
 # (lib-test-cases x64, test/rp2350-host), RP2350 examples, out8-bcu1 RP2350 variants.
-# Order 564: host tests of lib-test-cases also with the preset x64_rp (MemMapper large indices, SBLIB_MEMMAPPER_LARGE_INDICES=ON as on the
+# Host tests of lib-test-cases also with the preset x64_rp (MemMapper large indices, SBLIB_MEMMAPPER_LARGE_INDICES=ON as on the
 # RP2350); a lib ref without that preset fails the step.
-# Order 583: host tests of lib-test-cases x64 once more in an own build folder with -fsanitize=alignment -fsanitize-undefined-trap-on-error
+# Host tests of lib-test-cases x64 once more in an own build folder with -fsanitize=alignment -fsanitize-undefined-trap-on-error
 # (misaligned access = abort, as the HardFault on the Cortex-M0), right after x64; same step in both files.
 # Toolchain download: curl with retries, SHA-256 against ARM_GNU_SHA256 (from Arm's .sha256asc), only then unpacked; optional
 # second source: release asset from ARM_GNU_MIRROR_REPO/ARM_GNU_MIRROR_TAG (empty = off, same hash, gh with github.token).
@@ -116,12 +116,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Download to RUNNER_TEMP, check the SHA-256, only then unpack (order 354): a maintenance page is never unpacked or cached.
+          # Download to RUNNER_TEMP, check the SHA-256, only then unpack: a maintenance page is never unpacked or cached.
           file="arm-gnu-toolchain-${ARM_GNU_VERSION}-x86_64-arm-none-eabi.tar.xz"
           url="${ARM_GNU_BASE_URL:-https://developer.arm.com/-/media/Files/downloads/gnu}/${ARM_GNU_VERSION}/binrel/${file}"
           archive="$RUNNER_TEMP/$file"
           if ! [[ "$ARM_GNU_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "::error::ARM_GNU_SHA256 is '${ARM_GNU_SHA256}', not a SHA-256; enter the value from Arm's ${file}.sha256asc (werkzeuge/ci/README.md)"
+            echo "::error::ARM_GNU_SHA256 is '${ARM_GNU_SHA256}', not a SHA-256; enter the value from Arm's ${file}.sha256asc"
             exit 1
           fi
           failures=""
@@ -197,7 +197,7 @@ jobs:
         shell: bash
         run: |
           # Whole suite of preset x64 in its own build folder (the normal x64 run above stays untouched), with an alignment trap:
-          # a misaligned access aborts the test program (as the HardFault on the Cortex-M0 of the LPC1115), no libubsan needed (order 583).
+          # a misaligned access aborts the test program (as the HardFault on the Cortex-M0 of the LPC1115), no libubsan needed.
           # -D sets the cache entries; the preset sets none of them, so nothing of the preset is displaced.
           flags="-fsanitize=alignment -fsanitize-undefined-trap-on-error"
           cmake --preset x64 -B cmake-build/x64_align -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags" -DCMAKE_EXE_LINKER_FLAGS="$flags"
@@ -219,7 +219,7 @@ jobs:
         shell: bash
         run: |
           # x64_rp = x64 with SBLIB_MEMMAPPER_LARGE_INDICES=ON (16-bit MemMapper entries as on the RP2350). The preset is mandatory:
-          # a lib ref without it fails here instead of passing silently (order 564).
+          # a lib ref without it fails here instead of passing silently.
           presets=$(cmake --list-presets 2>&1) || true
           if ! grep -q '"x64_rp"' <<< "$presets"; then
             echo "::error::Preset x64_rp is missing in test/lib-test-cases/CMakePresets.json of the lib ref ${LIB_REF}; the RP2350 variant (MemMapper large indices) is not tested"
