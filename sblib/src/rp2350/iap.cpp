@@ -11,8 +11,7 @@
  *    the flash operation; the SDK flash functions run from RAM. Only core 0 is used.
  *    A sector erase took 37.9 to 39.4 ms (measured on the test board), in which no interrupt
  *    is served: a bus telegram arriving in this time is lost and not acknowledged, the sender
- *    has to repeat it. The callers decide when a sector is erased (EepromPageStore,
- *    UserEeprom::writeUserEeprom(), MemMapper).
+ *    has to repeat it. The callers decide when a sector is erased.
  *  - The flash can only erase whole sectors. iapErasePage() therefore reads the sector, erases
  *    it and writes back the pages that are not erased. If the power fails in between, the other
  *    pages of the sector are lost (the LPC11xx erases single pages).
