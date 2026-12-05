@@ -143,8 +143,8 @@ public:
      *          enabled again; the START of the next transfer synchronizes the slaves.
      *
      * @param timeoutMs Time limit in milliseconds for SCL to go high (a slave can hold SCL), at least MinTimeoutMs.
-     * @return Ok if SDA is high, BusError if SDA is still low after 9 pulses, Timeout if SCL stays low,
-     *         InvalidParameter if not initialized or the time limit is below MinTimeoutMs.
+     * @return Ok if SDA is high, BusError if SDA is still low after 9 pulses or if SDA is still low after the STOP,
+     *         Timeout if SCL stays low, InvalidParameter if not initialized or the time limit is below MinTimeoutMs.
      */
     I2cMasterResult recoverBus(uint32_t timeoutMs = DefaultTimeoutMs);
 
