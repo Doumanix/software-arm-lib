@@ -120,6 +120,17 @@ configuration/registration/dispatch, `pulseIn()` on a valid GPIO with a level ov
 mapping is checked as SDK event masks; the simulation's existing edge model is not extended
 to a full pad/electrical or level-interrupt model.
 
+`src/test_i2c_master.cpp` (`rp2350_i2c_tests`): the I2C master (`i2c_master.cpp` with the transport
+`rp2350/i2c_master.cpp`) on the model `sim/i2c_sim.cpp`. The shared cases of both transports
+(`test/common/i2c_master_cases.h`) check results, transfer attempts, recovery and STOP; the cases of this file check
+what the shared cases do not see: pins, bit rate and pulls of `init()`, address and bytes of the messages, the START
+after a NAK or a time limit in `writeRead()`, the old STOP_DET after a read, one deadline for both parts of
+`writeRead()`, the pins after the recovery and SDA after its STOP. Limits: the model replaces
+`i2c_write_blocking_until()` and `i2c_read_blocking_until()` of the SDK completely. The tests check how the transport
+maps the results, resets the controller and frees the bus, not how it works together with the SDK code and the
+controller. The behaviour with a slave that holds SDA (the STOP does not end, Timeout; master idle with SDA low,
+BusError) is an assumption from the SDK code, not shown on the device and not described in RP2350 datasheet 12.2.
+
 
 `src/test_timer.cpp` (`rp2350_host_tests`): emulation of the LPC11xx timers
 (`sblib/src/rp2350/timer.cpp`) as the KNX bus (`src/eib/bus.cpp`) uses it: counter, match with

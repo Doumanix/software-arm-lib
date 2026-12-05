@@ -1,18 +1,27 @@
 /*
  * i2c_sim.cpp - Model of the Pico SDK hardware_i2c for host tests, see hardware/i2c.h
  *
+ * Limits: the model replaces i2c_write_blocking_until() and i2c_read_blocking_until() completely, neither the SDK
+ * code nor the I2C controller runs. The tests of sblib/src/rp2350/i2c_master.cpp on it check how the transport maps
+ * the results, resets the controller and frees the bus over the GPIOs, not how it works together with the SDK code
+ * and the controller.
+ *
  * A transfer takes 9 bit times per byte (address and data) at the bit rate of i2c_init() and ends at the deadline
  * at the latest. Return values, restart_on_next and the STOP follow i2c_write_blocking_internal() and
  * i2c_read_blocking_internal() of the SDK 2.2.0 (src/rp2_common/hardware_i2c/i2c.c):
  * - The controller ends a message with a STOP (one bit time, SDA low) after an abort and with the STOP flag.
- * - The write waits for STOP_DET and clears it (lines 189-207). A slave that holds SDA prevents the STOP: the write
- *   ends with PICO_ERROR_TIMEOUT at the deadline.
- * - The read returns at an abort (lines 299-312) and with the last byte (lines 309-315) before the STOP: SDA stays
- *   low and IC_STATUS.MST_ACTIVITY set for the STOP (over sim::now()), then STOP_DET is set; the read does not clear
- *   it. A write that finds this old STOP_DET returns at once, before its own STOP.
+ * - The write waits for STOP_DET and clears it (in its loop over the bytes, after an abort or the last byte). A slave
+ *   that holds SDA prevents the STOP: the write ends with PICO_ERROR_TIMEOUT at the deadline.
+ * - The read returns at an abort and with the last byte before the STOP (its loop over the bytes waits for TX_ABRT
+ *   or a received byte, not for STOP_DET): SDA stays low and IC_STATUS.MST_ACTIVITY set for the STOP (over
+ *   sim::now()), then STOP_DET is set; the read does not clear it. A write that finds this old STOP_DET returns at
+ *   once, before its own STOP.
  * - A new transfer starts after a STOP that is still running; a slave that holds SDA blocks it until the deadline.
  * - Reply::AbortSdaHeld: the STOP of the abort ends normally, then a slave pulls SDA low and keeps it there
  *   (master idle, SDA low: the case of BusError in sblib/src/rp2350/i2c_master.cpp).
+ * Assumption from the SDK, not shown on the device: a held SDA keeps the STOP from ending and MST_ACTIVITY set
+ * (Timeout), master idle with SDA low gives BusError. RP2350 datasheet 12.2 does not describe the controller with a
+ * held SDA (12.2.13 describes only the bus clear feature); the transport makes the same assumption.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -200,7 +209,8 @@ namespace
     }
 
     /**
-     * @brief The write after the bytes: the STOP and the wait for STOP_DET, which the SDK clears (i2c.c lines 196-207).
+     * @brief The write after the bytes: the STOP and the wait for STOP_DET, which the SDK clears
+     *        (i2c_write_blocking_internal()).
      */
     bool writeStop(const i2c_inst_t* i2c, const absolute_time_t until)
     {
@@ -314,7 +324,8 @@ namespace
             }
             else if (!timeout && !nostop)
             {
-                // The read returns with the last byte before its STOP (i2c.c lines 309-315); STOP_DET stays set
+                // The read returns with the last byte before its STOP (i2c_read_blocking_internal()), STOP_DET
+                // stays set
                 startStop(i2c);
                 stop = !model.sdaHeld;
             }
@@ -328,7 +339,7 @@ namespace
         message.result = result;
         message.endUs = sim::now();
         model.messages.push_back(message);
-        i2c->restart_on_next = nostop; // i2c.c line 241, also after an abort
+        i2c->restart_on_next = nostop; // end of both SDK functions, also after an abort
         return result;
     }
 } // namespace
