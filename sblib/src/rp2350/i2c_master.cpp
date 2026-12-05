@@ -21,7 +21,7 @@
  *                                apart and maps to AddressNak, the most common cause. If SDA is still low after
  *                                the STOP, a slave holds the bus: BusError instead, so that the error handling
  *                                frees the bus.
- * The controller sends a STOP itself after an abort (comment after the loop over the bytes in
+ * The controller sends a STOP itself after an abort (comment at the end of the loop over the bytes in
  * i2c_write_blocking_internal()), as the LPC111x transport does on a NAK. The loop over the bytes in
  * i2c_read_blocking_internal() waits for TX_ABRT or a received byte, not for STOP_DET: the read returns at an abort
  * before the STOP, and a successful read returns with the last byte before its STOP. The loop in
