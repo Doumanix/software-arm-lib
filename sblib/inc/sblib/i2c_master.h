@@ -62,6 +62,7 @@ enum class I2cMasterSpeed : uint32_t
 /**
  * @brief I2C-bus master on the pins PIO0_4 (SCL) and PIO0_5 (SDA) of the LPC111x, on the RP2350 on PIO_SCL and
  *        PIO_SDA of the board header.
+ *        The bus needs external pull-ups; the RP2350 transport switches the internal pulls of its pins off.
  */
 class I2cMaster
 {
@@ -201,6 +202,8 @@ private:
 /**
  * @brief The I2C master of the LPC111x (the chip has one I2C-bus controller), on the RP2350 the I2C instance of
  *        the board header pins.
+ *        There is only this object: on the RP2350 the transport keeps the instance and the bit rate file-wide, a
+ *        second I2cMaster object would share the controller with it.
  */
 extern I2cMaster i2cMaster;
 

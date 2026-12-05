@@ -125,7 +125,19 @@ target_sources(rp2350_pin_tests PRIVATE ${SBLIB_PATH}/src/rp2350/digital_pin.cpp
 
 # I2C master on the I2C pins of the board (sblib/src/i2c_master.cpp with rp2350/i2c_master.cpp) against a model of
 # hardware_i2c of the Pico SDK (sim/hardware/i2c.h)
-target_sources(rp2350_pin_tests PRIVATE src/test_i2c_master.cpp sim/i2c_sim.cpp)
+add_executable(rp2350_i2c_tests
+    src/main.cpp
+    src/test_i2c_master.cpp
+    sim/pico_sim.cpp
+    sim/i2c_sim.cpp
+    ${SBLIB_PATH}/src/i2c_master.cpp
+    ${SBLIB_PATH}/src/rp2350/i2c_master.cpp
+)
+target_include_directories(rp2350_i2c_tests PRIVATE sim ${SBLIB_PATH}/inc ${CATCH_PATH}/inc ${PICO_SDK_PIO_INCLUDE})
+target_compile_definitions(rp2350_i2c_tests PRIVATE SBLIB_PLATFORM_DETECT_H_ SBLIB_PLATFORM_RP2350=1
+    SBLIB_BOARD_RP2350_PICO2_TESTBOARD)
+target_compile_options(rp2350_i2c_tests PRIVATE -Wall -Wextra -Wno-unused-parameter)
+add_test(NAME rp2350_i2c_tests COMMAND rp2350_i2c_tests)
 
 # EepromPageStore on the unchanged RP2350 flash code (iap.cpp, eepromStoreRegion.cpp) and the flash simulation
 add_executable(rp2350_store_tests

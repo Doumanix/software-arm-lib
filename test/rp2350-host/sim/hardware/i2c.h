@@ -2,6 +2,11 @@
  * Pico SDK hardware/i2c.h for host tests: the functions of the I2C master (sblib/src/rp2350/i2c_master.cpp) on a
  * model of the bus with scripted slave replies, see ../i2c_sim.cpp
  *
+ * The model replaces i2c_write_blocking_until() and i2c_read_blocking_until() completely: the tests check how the
+ * transport maps the results, resets the controller and frees the bus, not how it works with the SDK code and the
+ * controller. A held SDA keeps the STOP from ending (MST_ACTIVITY stays set, Timeout), master idle with SDA low gives
+ * BusError: an assumption from the SDK, not shown on the device and not described in RP2350 datasheet 12.2.
+ *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.
@@ -111,6 +116,8 @@ namespace sim
          */
         void connectLines(uint sda, uint scl);
         void holdSda(uint32_t releaseAfterPulses);
+        // After the next STOP of the recovery the slave pulls SDA low again and never releases it
+        void holdSdaAfterRecoveryStop();
         void holdScl(bool held);
         bool sdaLevel();
         bool sclLevel();

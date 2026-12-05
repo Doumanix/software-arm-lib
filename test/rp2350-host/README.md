@@ -30,13 +30,14 @@ Files and test programs (the test programs are a fixed list of the CI):
 | `src/pio_cycle_model.h` | `rp2350_host_tests` | cycle model of a PIO state machine for the program tests |
 | `src/test_iap.cpp` | `rp2350_iap_tests` | `rp2350/iap.cpp` |
 | `src/test_flash_sim.cpp` | `rp2350_iap_tests` | the flash simulation `sim/flash_sim.cpp` |
-| `src/test_pin.cpp`, `src/test_i2c_master.cpp` | `rp2350_pin_tests` | `rp2350/digital_pin.cpp`, I2C master |
+| `src/test_pin.cpp` | `rp2350_pin_tests` | `rp2350/digital_pin.cpp` |
+| `src/test_i2c_master.cpp` | `rp2350_i2c_tests` | I2C master: `i2c_master.cpp` with `rp2350/i2c_master.cpp`, on the model `sim/i2c_sim.cpp` |
 | `src/test_page_store.cpp` | `rp2350_store_tests` | `EepromPageStore` on `rp2350/iap.cpp` |
 | `src/test_bus.cpp`, `src/test_bus_collision.cpp`, `src/test_bus_receive.cpp`, `src/test_bus_repetition.cpp`, `src/test_bus_lf.cpp` | `rp2350_bus_tests`, `_lf254`, `_lf56` | `eib/bus.cpp` on the timer emulation |
 | `src/bus_test_support.h/.cpp` | `rp2350_bus_tests`, `_lf254`, `_lf56` | helpers of the bus tests, model `Peer` of a second device |
 
-The sources under test are linked as they are (`test_i2c_master.cpp` still includes them). The
-timer tests reach the state of the emulation through its internal header `rp2350/timer_emulation.h`.
+The sources under test are linked as they are. The timer tests reach the state of the emulation through its
+internal header `rp2350/timer_emulation.h`.
 
 Limits: the tests show the behaviour of the code against the simulation and the cycle model, not against the chip.
 The simulation (`sim/`) is a model of the Pico SDK functions the code uses, written for these tests; apart from the
@@ -118,6 +119,17 @@ configuration/registration/dispatch, `pulseIn()` on a valid GPIO with a level ov
 1 us, a running pulse skipped, 0 without a complete pulse within the timeout). IRQ mode
 mapping is checked as SDK event masks; the simulation's existing edge model is not extended
 to a full pad/electrical or level-interrupt model.
+
+`src/test_i2c_master.cpp` (`rp2350_i2c_tests`): the I2C master (`i2c_master.cpp` with the transport
+`rp2350/i2c_master.cpp`) on the model `sim/i2c_sim.cpp`. The shared cases of both transports
+(`test/common/i2c_master_cases.h`) check results, transfer attempts, recovery and STOP; the cases of this file check
+what the shared cases do not see: pins, bit rate and pulls of `init()`, address and bytes of the messages, the START
+after a NAK or a time limit in `writeRead()`, the old STOP_DET after a read, one deadline for both parts of
+`writeRead()`, the pins after the recovery and SDA after its STOP. Limits: the model replaces
+`i2c_write_blocking_until()` and `i2c_read_blocking_until()` of the SDK completely. The tests check how the transport
+maps the results, resets the controller and frees the bus, not how it works together with the SDK code and the
+controller. The behaviour with a slave that holds SDA (the STOP does not end, Timeout; master idle with SDA low,
+BusError) is an assumption from the SDK code, not shown on the device and not described in RP2350 datasheet 12.2.
 
 
 `src/test_timer.cpp` (`rp2350_host_tests`): emulation of the LPC11xx timers
