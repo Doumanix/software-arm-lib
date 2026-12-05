@@ -63,37 +63,37 @@ namespace
         uint32_t pulses = 0;
         uint32_t stops = 0;
     };
-    Model m;
+    Model model;
 
     bool pulledLowByPin(const uint gpio)
     {
-        const sim::PinConfig& c = sim::pinConfig(gpio);
-        return (c.function == GPIO_FUNC_SIO) && c.output && !sim::pinLevel(gpio);
+        const sim::PinConfig& config = sim::pinConfig(gpio);
+        return (config.function == GPIO_FUNC_SIO) && config.output && !sim::pinLevel(gpio);
     }
 
     // The controller drives SDA low for the STOP after an aborted read
     bool stopping()
     {
-        return m.stopPending && (sim::now() < m.stopEndUs);
+        return model.stopPending && (sim::now() < model.stopEndUs);
     }
 
     // Reply::AbortSdaHeld: the STOP has ended, from now on the slave holds SDA low
     void stopEnded()
     {
-        if (m.holdAfterStop)
+        if (model.holdAfterStop)
         {
-            m.holdAfterStop = false;
-            m.sdaHeld = true;
-            m.releaseAfterPulses = m.releaseAfterStop;
+            model.holdAfterStop = false;
+            model.sdaHeld = true;
+            model.releaseAfterPulses = model.releaseAfterStop;
         }
     }
 
     void updateStop()
     {
-        if (m.stopPending && !m.sdaHeld && (sim::now() >= m.stopEndUs))
+        if (model.stopPending && !model.sdaHeld && (sim::now() >= model.stopEndUs))
         {
-            m.stopPending = false;
-            m.stopDetected = true;
+            model.stopPending = false;
+            model.stopDetected = true;
             stopEnded();
         }
     }
@@ -101,7 +101,7 @@ namespace
     uint32_t readRawIntrStat(const uint index)
     {
         updateStop();
-        if (m.stopDetected)
+        if (model.stopDetected)
         {
             return I2C_IC_RAW_INTR_STAT_STOP_DET_BITS;
         }
@@ -111,14 +111,14 @@ namespace
     uint32_t readClrStopDet(const uint index)
     {
         updateStop();
-        m.stopDetected = false;
+        model.stopDetected = false;
         return 0;
     }
 
     uint32_t readStatus(const uint index)
     {
         updateStop();
-        if (m.stopPending)
+        if (model.stopPending)
         {
             return I2C_IC_STATUS_MST_ACTIVITY_BITS;
         }
@@ -132,18 +132,18 @@ namespace
 
     QueuedReply nextReply()
     {
-        if (m.replies.empty())
+        if (model.replies.empty())
         {
             return {sim::i2c::Reply::Ack, 0};
         }
-        const QueuedReply reply = m.replies.front();
-        m.replies.pop_front();
+        const QueuedReply reply = model.replies.front();
+        model.replies.pop_front();
         return reply;
     }
 
     uint64_t bitTimeUs(const i2c_inst_t* i2c)
     {
-        const uint baudrate = m.baudrate[i2c->index];
+        const uint baudrate = model.baudrate[i2c->index];
         if (baudrate == 0)
         {
             throw std::logic_error("i2c_sim: transfer before i2c_init()");
@@ -170,8 +170,8 @@ namespace
     // The controller sends its STOP after the return of the SDK function
     void startStop(const i2c_inst_t* i2c)
     {
-        m.stopPending = true;
-        m.stopEndUs = sim::now() + bitTimeUs(i2c);
+        model.stopPending = true;
+        model.stopEndUs = sim::now() + bitTimeUs(i2c);
     }
 
     /**
@@ -180,18 +180,18 @@ namespace
      */
     bool waitForPendingStop(const absolute_time_t until)
     {
-        if (!m.stopPending)
+        if (!model.stopPending)
         {
             return true;
         }
-        if (m.sdaHeld)
+        if (model.sdaHeld)
         {
             sim::runUntil(until);
             return false;
         }
-        if (sim::now() < m.stopEndUs)
+        if (sim::now() < model.stopEndUs)
         {
-            sim::runUntil(m.stopEndUs);
+            sim::runUntil(model.stopEndUs);
         }
         updateStop();
         return true;
@@ -202,20 +202,20 @@ namespace
      */
     bool writeStop(const i2c_inst_t* i2c, const absolute_time_t until)
     {
-        if (m.stopDetected)
+        if (model.stopDetected)
         {
             // STOP_DET of an earlier STOP: the SDK returns at once and clears it, the own STOP follows
-            m.stopDetected = false;
+            model.stopDetected = false;
             startStop(i2c);
             return true;
         }
-        if (m.sdaHeld)
+        if (model.sdaHeld)
         {
             sim::runUntil(until);
             return false;
         }
         const bool inTime = spend(i2c, 0, 1, until);
-        m.stopDetected = false;
+        model.stopDetected = false;
         if (inTime)
         {
             stopEnded();
@@ -253,15 +253,15 @@ namespace
             result = PICO_ERROR_GENERIC;
             if (reply.reply == sim::i2c::Reply::AbortSdaHeld)
             {
-                m.holdAfterStop = true;
-                m.releaseAfterStop = reply.nakAt;
+                model.holdAfterStop = true;
+                model.releaseAfterStop = reply.nakAt;
             }
             timeout = !spend(i2c, 1, 0, until);
             if (!timeout && read)
             {
                 // Return at TX_ABRT, the STOP follows
                 startStop(i2c);
-                stop = !m.sdaHeld;
+                stop = !model.sdaHeld;
             }
             else if (!timeout)
             {
@@ -296,10 +296,10 @@ namespace
                 for (size_t i = 0; i < len; ++i)
                 {
                     uint8_t value = 0;
-                    if (!m.readData.empty())
+                    if (!model.readData.empty())
                     {
-                        value = m.readData[m.readIndex % m.readData.size()];
-                        ++m.readIndex;
+                        value = model.readData[model.readIndex % model.readData.size()];
+                        ++model.readIndex;
                     }
                     dst[i] = value;
                     message.data.push_back(value);
@@ -314,7 +314,7 @@ namespace
             {
                 // The read returns with the last byte before its STOP (i2c.c lines 309-315); STOP_DET stays set
                 startStop(i2c);
-                stop = !m.sdaHeld;
+                stop = !model.sdaHeld;
             }
         }
 
@@ -325,7 +325,7 @@ namespace
         message.stop = stop;
         message.result = result;
         message.endUs = sim::now();
-        m.messages.push_back(message);
+        model.messages.push_back(message);
         i2c->restart_on_next = nostop; // i2c.c line 241, also after an abort
         return result;
     }
@@ -355,17 +355,17 @@ i2c_hw_t* i2c_get_hw(i2c_inst_t* i2c)
 
 uint i2c_init(i2c_inst_t* i2c, const uint baudrate)
 {
-    ++m.initCount;
-    m.messagesAtInit = m.messages.size();
-    m.baudrate[i2c->index] = baudrate;
-    m.stopPending = false;
-    m.stopDetected = false;
-    if (m.connected)
+    ++model.initCount;
+    model.messagesAtInit = model.messages.size();
+    model.baudrate[i2c->index] = baudrate;
+    model.stopPending = false;
+    model.stopDetected = false;
+    if (model.connected)
     {
-        m.sdaFunctionAtInit = sim::pinConfig(m.sda).function;
-        if (m.sdaFunctionAtInit == GPIO_FUNC_SIO)
+        model.sdaFunctionAtInit = sim::pinConfig(model.sda).function;
+        if (model.sdaFunctionAtInit == GPIO_FUNC_SIO)
         {
-            ++m.initsWithGpioPins;
+            ++model.initsWithGpioPins;
         }
     }
     i2c->restart_on_next = false;
@@ -390,114 +390,114 @@ namespace sim
     {
         void reset()
         {
-            m = Model{};
+            model = Model{};
             i2c0_inst.restart_on_next = false;
             i2c1_inst.restart_on_next = false;
         }
 
         void queue(const Reply reply, const uint32_t nakAt)
         {
-            m.replies.push_back({reply, nakAt});
+            model.replies.push_back({reply, nakAt});
         }
 
         void setReadData(std::vector<uint8_t> data)
         {
-            m.readData = std::move(data);
-            m.readIndex = 0;
+            model.readData = std::move(data);
+            model.readIndex = 0;
         }
 
         const std::vector<Message>& messages()
         {
-            return m.messages;
+            return model.messages;
         }
 
         uint32_t initCount()
         {
-            return m.initCount;
+            return model.initCount;
         }
 
         uint baudrate(const uint instance)
         {
-            return m.baudrate[instance];
+            return model.baudrate[instance];
         }
 
         gpio_function_t sdaFunctionAtLastInit()
         {
-            return m.sdaFunctionAtInit;
+            return model.sdaFunctionAtInit;
         }
 
         uint32_t initsWithGpioPins()
         {
-            return m.initsWithGpioPins;
+            return model.initsWithGpioPins;
         }
 
         size_t messagesAtLastInit()
         {
-            return m.messagesAtInit;
+            return model.messagesAtInit;
         }
 
         bool sdaLevel()
         {
-            return !m.sdaHeld && !pulledLowByPin(m.sda) && !stopping();
+            return !model.sdaHeld && !pulledLowByPin(model.sda) && !stopping();
         }
 
         bool sclLevel()
         {
-            return !m.sclHeld && !pulledLowByPin(m.scl);
+            return !model.sclHeld && !pulledLowByPin(model.scl);
         }
 
         void connectLines(const uint sda, const uint scl)
         {
-            m.connected = true;
-            m.sda = sda;
-            m.scl = scl;
+            model.connected = true;
+            model.sda = sda;
+            model.scl = scl;
             sim::setInputModel(sda, sdaLevel);
             sim::setInputModel(scl, sclLevel);
             sim::onPinDirection(scl,
                                 [](const bool output)
                                 {
                                     // The clock of a STOP (SDA pulled low by the master) is no recovery pulse
-                                    if (output || (sim::pinConfig(m.scl).function != GPIO_FUNC_SIO) ||
-                                        sim::pinLevel(m.scl) || pulledLowByPin(m.sda))
+                                    if (output || (sim::pinConfig(model.scl).function != GPIO_FUNC_SIO) ||
+                                        sim::pinLevel(model.scl) || pulledLowByPin(model.sda))
                                     {
                                         return;
                                     }
-                                    ++m.pulses;
-                                    if (m.sdaHeld && (m.pulses >= m.releaseAfterPulses))
+                                    ++model.pulses;
+                                    if (model.sdaHeld && (model.pulses >= model.releaseAfterPulses))
                                     {
-                                        m.sdaHeld = false;
+                                        model.sdaHeld = false;
                                     }
                                 });
             sim::onPinDirection(sda,
                                 [](const bool output)
                                 {
-                                    if (!output && (sim::pinConfig(m.sda).function == GPIO_FUNC_SIO) &&
-                                        !sim::pinLevel(m.sda) && sclLevel() && !m.sdaHeld)
+                                    if (!output && (sim::pinConfig(model.sda).function == GPIO_FUNC_SIO) &&
+                                        !sim::pinLevel(model.sda) && sclLevel() && !model.sdaHeld)
                                     {
-                                        ++m.stops;
+                                        ++model.stops;
                                     }
                                 });
         }
 
         void holdSda(const uint32_t releaseAfterPulses)
         {
-            m.sdaHeld = true;
-            m.releaseAfterPulses = releaseAfterPulses;
+            model.sdaHeld = true;
+            model.releaseAfterPulses = releaseAfterPulses;
         }
 
         void holdScl(const bool held)
         {
-            m.sclHeld = held;
+            model.sclHeld = held;
         }
 
         uint32_t sclPulses()
         {
-            return m.pulses;
+            return model.pulses;
         }
 
         uint32_t stops()
         {
-            return m.stops;
+            return model.stops;
         }
     } // namespace i2c
 } // namespace sim
