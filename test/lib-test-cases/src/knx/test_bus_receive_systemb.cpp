@@ -1,7 +1,7 @@
 /*
  * Group telegram reception in the bus interrupt of a SYSTEMB
  *
- * Bus::handleTelegram() accepts every group telegram if the address table has length 0 (KNX 03_05_01 4.16.3.3.1).
+ * Bus::handleTelegram() accepts every group telegram if the address table has length 0 (KNX 03_05_01 4.16.8.2.4).
  * The SYSTEMB address table has a count of 2 octets without the individual address (addr_tablesSYSTEMB.h).
  */
 
