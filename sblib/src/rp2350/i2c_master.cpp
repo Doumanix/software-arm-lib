@@ -6,9 +6,11 @@
  * The transfers use the Pico SDK hardware_i2c (SDK 2.2.0, src/rp2_common/hardware_i2c/i2c.c) in its polling
  * functions i2c_write_blocking_until() and i2c_read_blocking_until(), no interrupt, no DMA. One deadline covers the
  * whole call, for writeRead() both parts. writeRead() sends the bytes with nostop = true, so that the read starts
- * with a repeated START (i2c_inst_t::restart_on_next, i2c.c lines 161-163, 241).
+ * with a repeated START (i2c_inst_t::restart_on_next: set from nostop at the end of i2c_write_blocking_internal(),
+ * sent as the RESTART bit of the first byte by i2c_read_blocking_internal()).
  *
- * Results of the SDK and the I2cMasterResult they give (i2c.c lines 218-238 write, 317-331 read):
+ * Results of the SDK and the I2cMasterResult they give (the end of i2c_write_blocking_internal() and of
+ * i2c_read_blocking_internal(), after the loop over the bytes):
  *   number of bytes = length     Ok
  *   0 .. length - 1 (write only) DataNak: address acknowledged, data byte not acknowledged
  *                                (ABRT_TXDATA_NOACK, the return value is the number of bytes sent before it)
@@ -19,16 +21,29 @@
  *                                apart and maps to AddressNak, the most common cause. If SDA is still low after
  *                                the STOP, a slave holds the bus: BusError instead, so that the error handling
  *                                frees the bus.
- * The controller sends a STOP itself after an abort (i2c.c line 211), as the LPC111x transport does on a NAK. The
- * read returns at TX_ABRT before the STOP (i2c.c lines 299-312), also a successful read returns with the last byte
- * before its STOP (lines 309-315). The write waits for the flag STOP_DET (lines 189-207), which an earlier STOP can
- * have set. So after an abort the transport waits up to the deadline until the master is idle (IC_STATUS bit
- * MST_ACTIVITY = 0, SDK hardware/regs/i2c.h I2C_IC_STATUS_MST_ACTIVITY_BITS), a state and not a flag, and only then
- * reads SDA. Without idle master at the deadline (a slave holds SDA, the STOP cannot end) the result is Timeout.
+ * The controller sends a STOP itself after an abort (comment after the loop over the bytes in
+ * i2c_write_blocking_internal()), as the LPC111x transport does on a NAK. The loop over the bytes in
+ * i2c_read_blocking_internal() waits for TX_ABRT or a received byte, not for STOP_DET: the read returns at an abort
+ * before the STOP, and a successful read returns with the last byte before its STOP. The loop in
+ * i2c_write_blocking_internal() waits after an abort or after the last byte for the flag STOP_DET, which an earlier
+ * STOP can have set. So after an abort the transport waits up to the deadline until the master is idle (IC_STATUS
+ * bit MST_ACTIVITY = 0, SDK hardware/regs/i2c.h I2C_IC_STATUS_MST_ACTIVITY_BITS), a state and not a flag, and only
+ * then reads SDA. Without idle master at the deadline (a slave holds SDA, the STOP cannot end) the result is Timeout.
+ * DataNak does not wait for the idle master: the write has waited for STOP_DET, but right after a successful read
+ * that is the flag of the STOP of the read, the write returns before its own STOP, and the next transfer can start
+ * while that STOP still runs, as after every successful read. Waiting there as well would change the result (Timeout
+ * instead of DataNak while a slave holds SDA), so this path stays as the SDK leaves it.
+ *
+ * Assumption from the SDK, not shown on the device: a slave that holds SDA low keeps the STOP of the controller from
+ * ending, MST_ACTIVITY stays set and the transfer ends with Timeout; with the master idle and SDA low the result is
+ * BusError. RP2350 datasheet 12.2 does not describe the controller with a held SDA (12.2.13 describes only the bus
+ * clear feature). The host model test/rp2350-host/sim/i2c_sim.cpp makes the same assumption.
  *
  * Instance and pins come from the board header (PIO_SDA, PIO_SCL). The instance follows from the pins: function
  * F3 of GPIO 4n is I2C0 SDA, 4n+1 I2C0 SCL, 4n+2 I2C1 SDA, 4n+3 I2C1 SCL (SDK hardware/regs/io_bank0.h,
  * IO_BANK0_GPIOx_CTRL_FUNCSEL_VALUE_I2Cy_SDA/SCL). The internal pulls are off, the bus needs external pull-ups.
+ * The instance and the bit rate are file-wide, not members of I2cMaster: there is only the object i2cMaster, a
+ * second I2cMaster object would share the controller with it.
  *
  * recoverBus() drives the pins as open-drain GPIOs (output latch low, direction switches between low and released),
  * sends up to 9 clock pulses until the slave releases SDA and then a STOP (SDA rises while SCL is high). The result
