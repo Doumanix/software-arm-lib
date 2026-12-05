@@ -10,8 +10,8 @@
 #include <hardware/watchdog.h>
 #include <pico/rand.h>
 
-// System clock in Hz, as the CMSIS variable of the LPC11xx. Set by the sblib main() from
-// the clock configuration of the Pico SDK runtime.
+// System clock in Hz, as the CMSIS variable of the LPC11xx. The sblib main() sets it to
+// clock_get_hz(clk_sys) in lib_setup(), before setup() of the application.
 uint32_t SystemCoreClock = SYS_CLK_HZ;
 
 void NVIC_SystemReset()
