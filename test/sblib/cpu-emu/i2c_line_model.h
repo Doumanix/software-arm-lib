@@ -14,7 +14,9 @@
  * drives it) or if the slave holds it, else high. The slave
  *  - holds SDA low until the master has sent sdaReleasedAfter clock pulses and releases it while SCL is low in the
  *    last of them (a slave that is out of synchronization and finishes its byte), 0: SDA is free from the start,
- *  - holds SCL low all the time if sclHeld is set (no clock pulse can end).
+ *  - holds SCL low all the time if sclHeld is set (no clock pulse can end),
+ *  - pulls SDA low again right after the first STOP if holdSdaAfterStop() was called (a slave that took the clock of
+ *    the STOP as one more bit) and does not release it any more.
  * The model counts the events on the lines:
  *  - a clock pulse: the master releases SCL after it drove it low, while it does not drive SDA,
  *  - a STOP: SDA rises while SCL is high (UM10204 3.1.4),
@@ -60,6 +62,9 @@ public:
     [[nodiscard]] uint32_t lineMask() const override;
     [[nodiscard]] uint32_t lineLevels() const override;
 
+    /// The slave pulls SDA low again right after the first STOP and holds it.
+    void holdSdaAfterStop();
+
     /// @return Clock pulses of the master.
     [[nodiscard]] uint32_t pulses() const;
 
@@ -85,6 +90,7 @@ private:
     uint32_t releaseAfter;
     bool slaveHoldsScl;
     bool slaveHoldsSda;
+    bool holdAfterStop = false; //!< the slave pulls SDA low again after the first STOP
     bool sclOutput = false; //!< the SCL pin is a GPIO output
     bool sdaOutput = false; //!< the SDA pin is a GPIO output
     bool sclLatch = true;   //!< output latch of the SCL pin (true: high)

@@ -116,6 +116,13 @@ void I2cLineModel::update(const uint32_t direction, const uint32_t mask, const u
         if (!sdaWasHigh && sdaHigh())
         {
             ++stopCount;
+            if (holdAfterStop)
+            {
+                // The slave takes the clock of the STOP as one more bit and pulls SDA low again
+                holdAfterStop = false;
+                slaveHoldsSda = true;
+                releaseAfter = Never;
+            }
         }
         if (sdaWasHigh && !sdaHigh())
         {
@@ -152,6 +159,11 @@ uint32_t I2cLineModel::lineLevels() const
         levels |= PinSda;
     }
     return levels;
+}
+
+void I2cLineModel::holdSdaAfterStop()
+{
+    holdAfterStop = true;
 }
 
 uint32_t I2cLineModel::pulses() const

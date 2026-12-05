@@ -333,8 +333,9 @@ TEST_CASE("I2C master forced access to a busy bus", "[i2c][i2c_master]")
 
 TEST_CASE("I2C master bus recovery", "[i2c][i2c_master]")
 {
-    // Pulses are counted only while the pins have the GPIO function (cpu-emu/i2c_line_model.h). A STOP ends every
-    // recovery with Ok (RP2350 datasheet 12.2.13.1 step 2, i2c_master.h), none ends one with BusError or Timeout.
+    // Pulses are counted only while the pins have the GPIO function (cpu-emu/i2c_line_model.h). A STOP with SDA high
+    // after it ends a recovery with Ok (RP2350 datasheet 12.2.13.1 step 2, i2c_master.h), SDA low after the STOP with
+    // BusError; no STOP ends one with BusError or Timeout.
     SECTION("SDA high: no pulse, STOP, pins back to I2C")
     {
         initMaster();
@@ -343,6 +344,21 @@ TEST_CASE("I2C master bus recovery", "[i2c][i2c_master]")
         REQUIRE(lines.pulses() == 0);
         REQUIRE(lines.stops() == 1);
         REQUIRE(lines.starts() == 0);
+        REQUIRE((LPC_IOCON->PIO0_4 & 0x7) == 0x01);
+        REQUIRE((LPC_IOCON->PIO0_5 & 0x7) == 0x01);
+        REQUIRE((LPC_GPIO0->DIR & (PinScl | PinSda)) == 0);
+        REQUIRE(LPC_I2C->CONSET == ConI2en);
+    }
+
+    SECTION("SDA low again after the STOP: BusError after a STOP, pins back to I2C")
+    {
+        // A slave that takes the clock of the STOP as one more bit still blocks the bus
+        initMaster();
+        I2cLineModel lines(1);
+        lines.holdSdaAfterStop();
+        REQUIRE(i2cMaster.recoverBus() == I2cMasterResult::BusError);
+        REQUIRE(lines.pulses() == 1);
+        REQUIRE(lines.stops() == 1);
         REQUIRE((LPC_IOCON->PIO0_4 & 0x7) == 0x01);
         REQUIRE((LPC_IOCON->PIO0_5 & 0x7) == 0x01);
         REQUIRE((LPC_GPIO0->DIR & (PinScl | PinSda)) == 0);
