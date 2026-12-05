@@ -225,14 +225,14 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
     # Preset x64_nomirror: operator[] and userMemoryPtr() on the user EEPROM fail the test case.
     # Only the suites of the pointer free path run: MASK0701 and BCU2 tables, properties, memory services and reception.
     # Not selected: BCU1 and System B (they keep the mirror) and test cases which check their result through a pointer.
-    # The selected test cases carry the tag [no_eeprom_pointer].
+    # The selected test cases carry the tag [no_eeprom_pointer], and the MASK07xx address tables [addr_tables_mask07xx].
     set(TEST_CASES_SELECTION "")
     if(SBLIB_TEST_NO_EEPROM_POINTER)
         target_sources(${TARGET_X64} PRIVATE src/knx/no_eeprom_pointer.cpp)
         target_link_options(${TARGET_X64} PRIVATE
             -Wl,--wrap=_ZNK10UserEepromixEj,--wrap=_ZN10UserEepromixEj,--wrap=_ZNK10BcuDefault13userMemoryPtrEj
         )
-        set(TEST_CASES_SELECTION "[no_eeprom_pointer]")
+        set(TEST_CASES_SELECTION "[no_eeprom_pointer],[addr_tables_mask07xx]")
     endif()
 
     # Register test to run with JUnit XML output

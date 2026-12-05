@@ -11,8 +11,9 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/prot_parameter.cpp
         src/prot_physical_address.cpp
         src/test_addr_tables_bcu1.cpp
-        src/test_bcu1_table_bounds.cpp
+        src/addr_table_entries.h
         src/test_addr_tables_bcu2.cpp
+        src/test_addr_tables_systemb.cpp
         src/test_addr_tables_mask07xx.cpp
         src/test_ccs811.cpp
         src/com_objects_tables.h
@@ -20,7 +21,8 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_com_objects_bcu1.cpp
         src/test_com_objects_group_priority.cpp
         src/test_com_objects_systemb.cpp
-        src/test_own_address_tables.cpp
+        src/test_bcu2.cpp
+        src/test_systemb.cpp
         src/test_bootloader_commands.cpp
         src/test_datapoint_types.cpp
         src/test_digital_pin.cpp
@@ -96,6 +98,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_mask0701_layout.cpp
         src/knx/test_bus_receive_no_pointer.cpp
         src/knx/test_bus_receive_group_copy.cpp
+        src/knx/test_bus_receive_systemb.cpp
         src/knx/test_bus_irq_ram_only.cpp
         src/knx/test_bus_pause_shutdown.cpp
         src/knx/test_user_eeprom_flash.cpp
