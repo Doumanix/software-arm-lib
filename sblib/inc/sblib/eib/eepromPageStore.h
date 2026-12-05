@@ -47,7 +47,7 @@ public:
     static constexpr uint32_t DirHeaderSize = 12;  //!< Bytes in front of the map
     static constexpr uint32_t MaxDirSize = DirHeaderSize + MaxLogicalPages + 2; //!< Largest directory with CRC
 
-    /** States of the store, see the architecture of P0 step 4, section 5. */
+    /** States of the store: a commit runs through the four flash steps in this order, one per @ref loop(). */
     enum class State : uint8_t
     {
         Idle,      //!< RAM page and flash are equal

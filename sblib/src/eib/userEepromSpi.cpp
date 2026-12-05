@@ -70,8 +70,8 @@ void UserEepromSpi::begin()
     reload();
     if (!valid && !backendFailed)
     {
-        // Now, before the bus starts: during a connection the formatting (about 30 write cycles) blocked the
-        // processing so long that ETS lost a telegram
+        // Now, before the bus starts: during a connection the formatting (one write cycle per page) would block
+        // the processing of telegrams so long that ETS loses one
         static_cast<void>(format()); // a failure sets backendFailed, flush() reports it
     }
 }

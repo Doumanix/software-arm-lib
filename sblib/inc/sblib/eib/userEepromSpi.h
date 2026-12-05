@@ -40,8 +40,8 @@
  *          the whole page, but data writes never touch the header page.
  *          The CRC only covers the header. It tells a used chip from an empty or foreign one, which reads as zeros
  *          like an empty flash. @ref begin formats such a chip before the bus starts: zeros first, the header last
- *          (about 150 ms for 3 KB on a M95512-R). Formatting on the first write instead blocked the processing of a
- *          telegram during an ETS download so long that ETS lost the next one (06.11.2026). A CRC over the data would
+ *          (about 150 ms for 3 KB on a M95512-R). Formatting on the first write would block the processing of a
+ *          telegram during an ETS download so long that ETS loses the next one. A CRC over the data would
  *          have to follow every write, and a power loss in between would invalidate the whole configuration.
  *
  * @note The chip is accessed only after @ref begin (called by @ref BcuDefault::begin before the bus starts).
@@ -105,7 +105,7 @@ public:
     [[nodiscard]] uint32_t earlyReads() const { return earlyReadCount; }
 
     static constexpr uint32_t HEADER_SIZE = 128; //!< bytes reserved for the header in front of the data, one write page
-    static constexpr uint8_t LAYOUT_VERSION = 2; //!< version of the layout in the chip (1: data at 16, never released)
+    static constexpr uint8_t LAYOUT_VERSION = 2; //!< layout version in the chip, a chip with another one is formatted
 
 private:
     /** The 8 bytes of the header with its CRC, 10 bytes in total */
