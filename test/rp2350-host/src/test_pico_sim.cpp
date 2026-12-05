@@ -136,15 +136,17 @@ TEST_CASE("pico_sim: a polling loop on gpio_get() without the time advancing thr
     timertest::fresh();
     const uint64_t startUs = sim::now();
     uint32_t calls = 0;
-    const auto pollForever = [&calls, PolledGpio]
+    // The loop of the test ends one call after the limit, so the case fails with a message if the simulation does not
+    // throw, instead of hanging.
+    const auto poll = [&calls, PolledGpio]
     {
-        while (true)
+        while (calls <= PollLimit)
         {
             ++calls;
             static_cast<void>(gpio_get(PolledGpio));
         }
     };
-    CHECK_THROWS_WITH(pollForever(), "pico_sim: gpio_get() 100000 times without the time advancing");
+    CHECK_THROWS_WITH(poll(), "pico_sim: gpio_get() 100000 times without the time advancing");
     CHECK(calls == PollLimit);
     CHECK(sim::now() == startUs);
 }
