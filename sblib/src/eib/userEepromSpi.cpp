@@ -67,11 +67,11 @@ void UserEepromSpi::begin()
         backendFailed = true;
         return;
     }
-    reload();
+    readHeader();
     if (!valid && !backendFailed)
     {
-        // Now, before the bus starts: during a connection the formatting (about 30 write cycles) blocked the
-        // processing so long that ETS lost a telegram
+        // Now, before the bus starts: during a connection the formatting (one write cycle per page) would block
+        // the processing of telegrams so long that ETS loses one
         static_cast<void>(format()); // a failure sets backendFailed, flush() reports it
     }
 }
@@ -82,6 +82,15 @@ void UserEepromSpi::reload()
     {
         return;
     }
+    readHeader();
+    if (!valid)
+    {
+        backendFailed = true; // only begin() formats, see there
+    }
+}
+
+void UserEepromSpi::readHeader()
+{
     uint8_t expected[HEADER_BYTES];
     uint8_t header[HEADER_BYTES];
     makeHeader(expected);
@@ -99,7 +108,7 @@ void UserEepromSpi::read(const uint32_t offset, uint8_t* buffer, const uint32_t 
     {
         earlyReadCount++;
     }
-    if (!started || backendFailed || !valid)
+    if (!started || backendFailed)
     {
         memset(buffer, 0, length);
         return;
@@ -116,22 +125,6 @@ bool UserEepromSpi::write(const uint32_t offset, const uint8_t* buffer, const ui
     if (!started || backendFailed)
     {
         return false;
-    }
-    if (!valid)
-    {
-        bool allZero = true;
-        for (uint32_t i = 0; i < length; i++)
-        {
-            allZero = allZero && (buffer[i] == 0);
-        }
-        if (allZero)
-        {
-            return false; // reads as zeros already
-        }
-        if (!format())
-        {
-            return false;
-        }
     }
     return writeChanged(offset, buffer, length);
 }

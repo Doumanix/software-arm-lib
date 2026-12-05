@@ -111,7 +111,8 @@ bool EepromPageStore::begin(const uint32_t legacyCopySize, const uint32_t legacy
         }
     }
 
-    // L data units, the directory and at least two free units (architecture P0-4, section 4)
+    // L data units, the directory and at least two free units: a commit programs a new data unit and a new
+    // directory while the current ones stay valid
     bool valid = pageCount > 0 && unitCount != NoUnit && pageCount + 3u <= unitCount && buffer != nullptr &&
                  (reinterpret_cast<uintptr_t>(buffer) % FLASH_RAM_BUFFER_ALIGNMENT) == 0 &&
                  region >= FLASH_BASE_ADDRESS && ((region - FLASH_BASE_ADDRESS) % unitSize) == 0;

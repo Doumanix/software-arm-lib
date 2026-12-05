@@ -197,6 +197,12 @@ void BCU2::BusFlashGuard::pauseForFlash()
 ///\todo workaround for lib test cases running into an infinitive loop, like in flushUserMemory()
 #ifndef IAP_EMULATION
     bcu->bus->pause();
+#else
+    extern bool testFlushPauseEnabled; // false by default, a host test sets it to get the real pause
+    if (testFlushPauseEnabled)
+    {
+        bcu->bus->pause();
+    }
 #endif
 }
 
@@ -205,6 +211,12 @@ void BCU2::BusFlashGuard::resumeAfterFlash()
 // Same condition as pauseForFlash(): resume() restarts the bus state machine, also while a frame is sent
 #ifndef IAP_EMULATION
     bcu->bus->resume();
+#else
+    extern bool testFlushPauseEnabled;
+    if (testFlushPauseEnabled)
+    {
+        bcu->bus->resume();
+    }
 #endif
 }
 
@@ -218,7 +230,7 @@ void BCU2::setUserMemoryExtension(UserMemoryExtension* extension)
         if (!extension->backend()->readableInInterrupt())
         {
             // A defective address table could run into the extension, the bus interrupt mustn't read it then
-            static_cast<AddrTablesBCU2*>(addrTables)->enableGroupAddressCache();
+            static_cast<AddrTablesBCU2*>(addrTables)->extensionUnreadableInInterrupt();
         }
     }
 }
