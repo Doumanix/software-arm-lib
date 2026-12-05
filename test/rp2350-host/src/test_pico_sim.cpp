@@ -11,6 +11,7 @@
 #include "sblib/timer.h"
 #include "sblib/interrupt.h"
 #include "sblib/io_pin_names.h"
+#include "sblib/digital_pin.h"
 #include "rp2350/timer_emulation.h"
 #include "pico_sim.h"
 
@@ -123,4 +124,29 @@ TEST_CASE("pico_sim: a masked WFI returns for an enabled pending interrupt and t
         interrupts();
         CHECK(handlerCalls == 0);
     }
+}
+
+TEST_CASE("pico_sim: a polling loop on gpio_get() without the time advancing throws after 100000 calls",
+          "[rp2350][pico_sim]")
+{
+    // The time of the simulation advances only when the code reads it or waits for an interrupt. A loop that does
+    // neither would hang; the simulation ends it with an exception instead, so the case fails with a message.
+    constexpr uint32_t PollLimit = 100000;
+    const uint PolledGpio = digitalPinToGpio(PIN_EIB_RX);
+    timertest::fresh();
+    const uint64_t startUs = sim::now();
+    uint32_t calls = 0;
+    // The loop of the test ends one call after the limit, so the case fails with a message if the simulation does not
+    // throw, instead of hanging.
+    const auto poll = [&calls, PolledGpio]
+    {
+        while (calls <= PollLimit)
+        {
+            ++calls;
+            static_cast<void>(gpio_get(PolledGpio));
+        }
+    };
+    CHECK_THROWS_WITH(poll(), "pico_sim: gpio_get() 100000 times without the time advancing");
+    CHECK(calls == PollLimit);
+    CHECK(sim::now() == startUs);
 }

@@ -52,7 +52,7 @@ add_test(NAME rp2350_host_tests COMMAND rp2350_host_tests)
 # White-box bus invariants without changing the production class definition.
 set_source_files_properties(src/test_bus_lf.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
 
-# KNX bus (src/eib/bus.cpp, unchanged) on top of the timer emulation and a simulated bus line
+# KNX bus: the library code of src/eib/bus.cpp on top of the timer emulation and a simulated bus line
 add_executable(rp2350_bus_tests
     src/main.cpp
     src/test_bus.cpp
@@ -139,7 +139,7 @@ target_compile_definitions(rp2350_i2c_tests PRIVATE SBLIB_PLATFORM_DETECT_H_ SBL
 target_compile_options(rp2350_i2c_tests PRIVATE -Wall -Wextra -Wno-unused-parameter)
 add_test(NAME rp2350_i2c_tests COMMAND rp2350_i2c_tests)
 
-# EepromPageStore on the unchanged RP2350 flash code (iap.cpp, eepromStoreRegion.cpp) and the flash simulation
+# EepromPageStore on the library code of the RP2350 flash (iap.cpp, eepromStoreRegion.cpp) and the flash simulation
 add_executable(rp2350_store_tests
     src/main.cpp
     src/test_page_store.cpp

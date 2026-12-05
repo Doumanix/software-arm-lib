@@ -39,9 +39,6 @@
  *  - A flag set while the timer interrupt is disabled calls the handler as soon as
  *    interrupts() enables it again, like a pending NVIC interrupt.
  *
- *  Timer logic taken over from the RP2354 bring-up (theport), the scheduling with the SDK
- *  alarm pool replaced by a dedicated hardware alarm.
- *
  *  Not emulated: prescaler (always 1 MHz), counterMode(), match pin actions CLEAR/SET/TOGGLE,
  *  PWM except the bus PWM, capture except falling edges on CAP0 of the bus timer. These calls
  *  stop with fatalError():
@@ -56,10 +53,6 @@
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License version 3 as
- * published by the Free Software Foundation.
  */
 #include "sblib/timer.h"
 #include "sblib/interrupt.h"
@@ -598,8 +591,8 @@ namespace
     {
         // MAT0 is a one-shot pulse start, re-armed by the next match(MAT0, value).
         // The match value is kept as on the LPC11xx: bus.cpp compares the captured echo of
-        // our own pulse with timer.match(pwmChannel) to detect collisions. The bring-up set
-        // it to 0xffff here, so every own echo looked like a collision (finding K2).
+        // our own pulse with timer.match(pwmChannel) to detect collisions. Setting it to 0xffff
+        // here would make every own echo look like a collision.
         st.pwmEnabled[PwmStartChannel] = false;
         if (st.deadlineState[PwmStartChannel] == DeadlineState::Pending)
         {

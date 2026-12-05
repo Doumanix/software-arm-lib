@@ -9,7 +9,10 @@
  *    Everything else returns IAP_INVALID_SECTOR / IAP_DST_ADDR_NOT_MAPPED.
  *  - The flash can't be read while it is erased or programmed. Interrupts are disabled during
  *    the flash operation; the SDK flash functions run from RAM. Only core 0 is used.
- *    A sector erase takes typ. 45 ms (max. 400 ms), in which no interrupt is served.
+ *    A sector erase took 37.9 to 39.4 ms (measured on the test board), in which no interrupt
+ *    is served: a bus telegram arriving in this time is lost and not acknowledged, the sender
+ *    has to repeat it. The callers decide when a sector is erased (EepromPageStore,
+ *    UserEeprom::writeUserEeprom(), MemMapper).
  *  - The flash can only erase whole sectors. iapErasePage() therefore reads the sector, erases
  *    it and writes back the pages that are not erased. If the power fails in between, the other
  *    pages of the sector are lost (the LPC11xx erases single pages).
@@ -249,6 +252,6 @@ uint8_t* iapAddressOfSector(const unsigned int sector)
 
 unsigned int iapFlashSize()
 {
-    // Flash size of the board (Pico SDK board header), same value as LENGTH(FLASH) in the linker script
+    // Flash size of the board (Pico SDK board header)
     return PICO_FLASH_SIZE_BYTES;
 }

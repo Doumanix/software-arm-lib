@@ -127,7 +127,7 @@ MASK0701 bcu = MASK0701(&userEepromStore);
 ## Tests and CI
 
 - `test/rp2350-host`: unit tests of the RP2350 sources on the development host against a small
-  simulation of the Pico SDK (IAP, pins, timer emulation, the unchanged `bus.cpp` on a simulated
+  simulation of the Pico SDK (IAP, pins, timer emulation, the library code of `src/eib/bus.cpp` on a simulated
   bus line). Run with `cmake --workflow --preset host-test`. Details: `test/rp2350-host/README.md`.
 - `test/lib-test-cases`: the library test cases (x64 host build).
 - `.github/workflows/rp235x-ci.yml`: builds and runs the host tests, builds the RP2350 examples
