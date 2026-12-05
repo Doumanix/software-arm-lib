@@ -41,17 +41,25 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
 // program 1 the octets 40h..5Fh. The CRC16 of the segments (start value 1D0Fh, see test_prot_apci.cpp): octets
 // 10h..17h 9A1Dh, 20h..27h 7CA4h, 30h..3Fh DB65h, 40h..5Fh D487h, 60h..7Fh 8367h.
 
-// The three PID_MCB_TABLE writes of the merge part 2 of the application program (Verify="false"): the elements 1 to 3
-// with 10 octets each. KNX 03_05_01 4.2.27 Table 12 describes 8 octets per element, so the data of a write with
-// count 1 are not exactly one element (03_03_07 3.4.4.2). All three writes are rejected with count 0 and the MCB of
-// the object 4 keeps the size of its segment.
+// The three PID_MCB_TABLE writes of the merge part 2 of the application program, as the ETS sends them on the bus:
+// the elements 1 to 3 with count 1 and 8 octets each (KNX 03_05_01 4.2.27 Table 12: size 4 octets, CRC control byte,
+// access, CRC). The device answers with the written element. The element 1 divides the segment of 0x20 octets into a
+// subsegment of 0x0A octets, the subsegments of the elements 2 (0x200) and 3 (0x100) lie behind the segment. The
+// allocation size of the object 4 stays 0x20, so the next table is allocated behind it.
 #define TEL_APP_MCB_WRITES(s) \
-    TEL_VALUE_WRITE_10_AT((s) + 0, 4, 0x1B, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x32, 0x00, 0x00, 0x00, 0x00), \
-    TEL_VALUE_RESPONSE_NEG((s) + 0, 4, 0x1B, 0x01), \
-    TEL_VALUE_WRITE_10_AT((s) + 1, 4, 0x1B, 0x02, 0x00, 0x00, 0x04, 0xDB, 0x00, 0x32, 0x00, 0x00, 0x00, 0x00), \
-    TEL_VALUE_RESPONSE_NEG((s) + 1, 4, 0x1B, 0x02), \
-    TEL_VALUE_WRITE_10_AT((s) + 2, 4, 0x1B, 0x03, 0x00, 0x00, 0x01, 0x24, 0x01, 0x32, 0x00, 0x00, 0x00, 0x00), \
-    TEL_VALUE_RESPONSE_NEG((s) + 2, 4, 0x1B, 0x03)
+    TEL_MCB_WRITE_ECHO((s) + 0, 4, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x32, 0x00, 0x00), \
+    TEL_MCB_WRITE_ECHO((s) + 1, 4, 0x02, 0x00, 0x00, 0x02, 0x00, 0x00, 0x32, 0x00, 0x00), \
+    TEL_MCB_WRITE_ECHO((s) + 2, 4, 0x03, 0x00, 0x00, 0x01, 0x00, 0x01, 0x32, 0x00, 0x00)
+
+// The ETS reads the three elements of PID_MCB_TABLE of the object 4 one by one with count 1 (merge 7). In Loaded the
+// element 1 has the CRC16 of its subsegment (03_05_01 4.2.27.1.2, start value 1D0Fh, see test_prot_apci.cpp), the
+// elements 2 and 3 the CRC 0 (their subsegments are not in the segment, see test_prot_mcb_table_systemb.cpp). The
+// CRC of the octets 40h..49h is EC3Fh, of the octets 60h..69h C9E0h.
+#define TEL_APP_MCB_READS_N 3
+#define TEL_APP_MCB_READS(s, c0, c1) \
+    TEL_MCB_READ((s) + 0, 4, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x32, c0, c1), \
+    TEL_MCB_READ((s) + 1, 4, 0x02, 0x00, 0x00, 0x02, 0x00, 0x00, 0x32, 0x00, 0x00), \
+    TEL_MCB_READ((s) + 2, 4, 0x03, 0x00, 0x00, 0x01, 0x00, 0x01, 0x32, 0x00, 0x00)
 
 // Load ap1 for the part "full" without the PID_MCB_TABLE writes of the application program, uses 26 sequence numbers.
 // Procedure "ap1": unload the objects 5 to 1, load the object 4 (merge 2: allocation with mode 1 and fill FFh),
@@ -103,16 +111,22 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
     TEL_LOAD_COMPLETED((s) + 25, 4), TEL_LOAD_COMPLETED((s) + 26, 3), TEL_LOAD_COMPLETED((s) + 27, 2), \
     TEL_LOAD_COMPLETED((s) + 28, 1)
 
-// State after Load ap1 for "full", uses 13 sequence numbers
-#define TEL_LOADED_AP1_FULL_N 13
-#define TEL_CHECK_LOADED_AP1_FULL(s) \
+// State of the tables after Load ap1 for "full", uses 12 sequence numbers
+#define TEL_LOADED_AP1_TABLES_N 12
+#define TEL_CHECK_LOADED_AP1_TABLES(s) \
     TEL_LOAD_STATE((s) + 0, 1, 0x01), TEL_LOAD_STATE((s) + 1, 2, 0x01), TEL_LOAD_STATE((s) + 2, 3, 0x01), \
     TEL_LOAD_STATE((s) + 3, 4, 0x01), TEL_LOAD_STATE((s) + 4, 5, 0x00), \
     TEL_TABLE_REFERENCE((s) + 5, 4, 0x37, 0x00), TEL_TABLE_REFERENCE((s) + 6, 3, 0x37, 0x20), \
     TEL_TABLE_REFERENCE((s) + 7, 1, 0x37, 0x30), TEL_TABLE_REFERENCE((s) + 8, 2, 0x37, 0x38), \
     TEL_TABLE_MCB_SIZE_CRC((s) + 9, 1, 0x00, 0x08, 0x9A, 0x1D), \
     TEL_TABLE_MCB_SIZE_CRC((s) + 10, 2, 0x00, 0x08, 0x7C, 0xA4), \
-    TEL_TABLE_MCB_SIZE_CRC((s) + 11, 3, 0x00, 0x10, 0xDB, 0x65), \
+    TEL_TABLE_MCB_SIZE_CRC((s) + 11, 3, 0x00, 0x10, 0xDB, 0x65)
+
+// State after Load ap1 for "full" without the PID_MCB_TABLE writes, uses 13 sequence numbers: the element 1 of the
+// object 4 holds the segment of 0x20 octets
+#define TEL_LOADED_AP1_FULL_N 13
+#define TEL_CHECK_LOADED_AP1_FULL(s) \
+    TEL_CHECK_LOADED_AP1_TABLES(s), \
     TEL_MCB_SIZE_CRC((s) + 12, 4, 0x00, 0x20, 0xD4, 0x87), \
     TEL_CHECK_APPLICATION_RUNNING(1)
 
@@ -127,22 +141,12 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
 // "the same memory range with unchanged data") read the old octets 40h..5Fh at the base pointer,
 // merge 5 (empty), merge 4 (write the application program 1, here with the octets 60h..7Fh), write the versions of the
 // objects 5 and 4, load completed 5 and 4, merge 6 (empty), merge 7 (read PID_MCB_TABLE of the objects 1 to 3 and the
-// three elements of the object 4 with count 3).
-// The three elements of PID_MCB_TABLE of the object 4 (24 octets) do not fit into a standard frame (03_03_07
-// 3.4.4.1): count 0. With long APDUs they are read in one extended frame (test_prot_memory_lf.cpp), here the
-// element 1 only.
-#if SBLIB_MAX_APDU_LENGTH == 15
-#define TEL_APP_MCB_READ(s) TEL_VALUE_READ_AT(s, 4, 0x1B, 3, 0x01), TEL_VALUE_RESPONSE_NEG(s, 4, 0x1B, 0x01)
-#define TEL_APP_MCB_READ_LOADED(s) TEL_APP_MCB_READ(s)
-#else
-#define TEL_APP_MCB_READ(s) TEL_MCB_SIZE_CRC(s, 4, 0x00, 0x20, 0x83, 0x67)
-#define TEL_APP_MCB_READ_LOADED(s) TEL_MCB_SIZE_CRC(s, 4, 0x00, 0x20, 0xD4, 0x87)
-#endif
+// three elements of the object 4, see TEL_APP_MCB_READS).
 // The compare steps expect the value read before (03_05_03 3.9.3.6: "InlineData = *: data read in step 02/03", the ETS
 // replaces the placeholder 00000000 of knx_master.xml). Page 81 of 03_05_03 requires for the partial download: after
 // unloading and allocating again the same memory with mode "do not fill" the same base pointers are returned.
 // The application program has no interface program, the segment of the object 5 is not allocated (base pointer 0).
-#define TEL_PAR_N 28
+#define TEL_PAR_N 30
 #define TEL_PAR(s) \
     TEL_TABLE_REFERENCE((s) + 0, 4, 0x37, 0x00), TEL_TABLE_REFERENCE((s) + 1, 5, 0x00, 0x00), \
     TEL_UNLOAD((s) + 2, 5), TEL_UNLOAD((s) + 3, 4), \
@@ -167,14 +171,14 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
     TEL_TABLE_MCB_SIZE_CRC((s) + 24, 1, 0x00, 0x08, 0x9A, 0x1D), \
     TEL_TABLE_MCB_SIZE_CRC((s) + 25, 2, 0x00, 0x08, 0x7C, 0xA4), \
     TEL_TABLE_MCB_SIZE_CRC((s) + 26, 3, 0x00, 0x10, 0xDB, 0x65), \
-    TEL_APP_MCB_READ((s) + 27)
+    TEL_APP_MCB_READS((s) + 27, 0xC9, 0xE0)
 
-// State after "par", uses 23 sequence numbers.
+// State after "par", uses 25 sequence numbers.
 // The segments of the tables 1 to 3 are unchanged, the application program
 // 1 holds the octets 60h..7Fh at the same base pointer, the object 5 is loaded without a segment.
-// The rejected PID_MCB_TABLE writes (see TEL_APP_MCB_WRITES) leave the MCB of the object 4 with the segment of 0x20
-// octets, its new content has the CRC 8367h (03_05_01 4.2.27.1.2).
-#define TEL_PARTIAL_N 23
+// The MCB of the object 4 holds the three elements of TEL_APP_MCB_WRITES, the element 1 with the CRC of the new
+// subsegment 60h..69h.
+#define TEL_PARTIAL_N 25
 #define TEL_CHECK_PARTIAL(s) \
     TEL_LOAD_STATE((s) + 0, 1, 0x01), TEL_LOAD_STATE((s) + 1, 2, 0x01), TEL_LOAD_STATE((s) + 2, 3, 0x01), \
     TEL_LOAD_STATE((s) + 3, 4, 0x01), TEL_LOAD_STATE((s) + 4, 5, 0x01), \
@@ -184,32 +188,33 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
     TEL_TABLE_MCB_SIZE_CRC((s) + 10, 1, 0x00, 0x08, 0x9A, 0x1D), \
     TEL_TABLE_MCB_SIZE_CRC((s) + 11, 2, 0x00, 0x08, 0x7C, 0xA4), \
     TEL_TABLE_MCB_SIZE_CRC((s) + 12, 3, 0x00, 0x10, 0xDB, 0x65), \
-    TEL_MCB_SIZE_CRC((s) + 13, 4, 0x00, 0x20, 0x83, 0x67), \
-    TEL_MCB_SIZE_CRC((s) + 14, 5, 0x00, 0x00, 0x00, 0x00), \
-    TEL_MEMORY_READ_8((s) + 15, 0x05, 0x20, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37), \
-    TEL_MEMORY_READ_8((s) + 16, 0x05, 0x28, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F), \
-    TEL_MEMORY_READ_8((s) + 17, 0x05, 0x38, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27), \
-    TEL_MEMORY_READ_8((s) + 18, 0x05, 0x30, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17), \
-    TEL_MEMORY_READ_8((s) + 19, 0x05, 0x00, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67), \
-    TEL_MEMORY_READ_8((s) + 20, 0x05, 0x08, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F), \
-    TEL_MEMORY_READ_8((s) + 21, 0x05, 0x10, 0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77), \
-    TEL_MEMORY_READ_8((s) + 22, 0x05, 0x18, 0x78, 0x79, 0x7A, 0x7B, 0x7C, 0x7D, 0x7E, 0x7F), \
+    TEL_APP_MCB_READS((s) + 13, 0xC9, 0xE0), \
+    TEL_MCB_SIZE_CRC((s) + 16, 5, 0x00, 0x00, 0x00, 0x00), \
+    TEL_MEMORY_READ_8((s) + 17, 0x05, 0x20, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37), \
+    TEL_MEMORY_READ_8((s) + 18, 0x05, 0x28, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F), \
+    TEL_MEMORY_READ_8((s) + 19, 0x05, 0x38, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27), \
+    TEL_MEMORY_READ_8((s) + 20, 0x05, 0x30, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17), \
+    TEL_MEMORY_READ_8((s) + 21, 0x05, 0x00, 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67), \
+    TEL_MEMORY_READ_8((s) + 22, 0x05, 0x08, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F), \
+    TEL_MEMORY_READ_8((s) + 23, 0x05, 0x10, 0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77), \
+    TEL_MEMORY_READ_8((s) + 24, 0x05, 0x18, 0x78, 0x79, 0x7A, 0x7B, 0x7C, 0x7D, 0x7E, 0x7F), \
     TEL_CHECK_APPLICATION_RUNNING(1)
 
 // The ETS gives up at a failed allocation (03_05_03 3.9.3.6 page 81: it expects the load state Error after an
 // unsuccessful allocation). The complete ap1 of the application: after the allocation of the object 4 the three
-// PID_MCB_TABLE writes follow. They are rejected (see TEL_APP_MCB_WRITES) and the size of the object 4 stays, so the
-// segments of the objects 3, 1 and 2 are allocated behind it and all tables reach Loaded with their CRC. Merge 7
-// reads PID_MCB_TABLE of the objects 1 to 3 and the three elements of the object 4 (TEL_APP_MCB_READ).
+// PID_MCB_TABLE writes follow (TEL_APP_MCB_WRITES). The allocation size of the object 4 stays, so the segments of the
+// objects 3, 1 and 2 are allocated behind it and all tables reach Loaded with their CRC. Merge 7 reads PID_MCB_TABLE
+// of the objects 1 to 3 and the three elements of the object 4 (TEL_APP_MCB_READS).
 static Telegram loadAp1McbWritesTelegrams[] =
 {
     TEL_CONNECT,
     TEL_LOAD_AP1_FULL_MCB(0),
-    TEL_CHECK_LOADED_AP1_FULL(TEL_LOAD_AP1_FULL_MCB_N),
-    TEL_TABLE_MCB_SIZE_CRC(TEL_LOAD_AP1_FULL_MCB_N + TEL_LOADED_AP1_FULL_N + 0, 1, 0x00, 0x08, 0x9A, 0x1D),
-    TEL_TABLE_MCB_SIZE_CRC(TEL_LOAD_AP1_FULL_MCB_N + TEL_LOADED_AP1_FULL_N + 1, 2, 0x00, 0x08, 0x7C, 0xA4),
-    TEL_TABLE_MCB_SIZE_CRC(TEL_LOAD_AP1_FULL_MCB_N + TEL_LOADED_AP1_FULL_N + 2, 3, 0x00, 0x10, 0xDB, 0x65),
-    TEL_APP_MCB_READ_LOADED(TEL_LOAD_AP1_FULL_MCB_N + TEL_LOADED_AP1_FULL_N + 3),
+    TEL_CHECK_LOADED_AP1_TABLES(TEL_LOAD_AP1_FULL_MCB_N),
+    TEL_CHECK_APPLICATION_RUNNING(1),
+    TEL_TABLE_MCB_SIZE_CRC(TEL_LOAD_AP1_FULL_MCB_N + TEL_LOADED_AP1_TABLES_N + 0, 1, 0x00, 0x08, 0x9A, 0x1D),
+    TEL_TABLE_MCB_SIZE_CRC(TEL_LOAD_AP1_FULL_MCB_N + TEL_LOADED_AP1_TABLES_N + 1, 2, 0x00, 0x08, 0x7C, 0xA4),
+    TEL_TABLE_MCB_SIZE_CRC(TEL_LOAD_AP1_FULL_MCB_N + TEL_LOADED_AP1_TABLES_N + 2, 3, 0x00, 0x10, 0xDB, 0x65),
+    TEL_APP_MCB_READS(TEL_LOAD_AP1_FULL_MCB_N + TEL_LOADED_AP1_TABLES_N + 3, 0xEC, 0x3F),
     {END, 0, 0, 0, nullptr, {0}}
 };
 
