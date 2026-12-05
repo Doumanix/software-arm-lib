@@ -71,10 +71,14 @@ the error handling of the `...WithRetry()` functions are shared (`src/i2c_master
 transport of the RP2350 is `src/rp2350/i2c_master.cpp` with `hardware_i2c` of the Pico SDK
 (polling, no interrupt, no DMA). Instance and pins come from `PIO_SDA` and `PIO_SCL` of the board
 header (GPIO 4n/4n+1: I2C0, 4n+2/4n+3: I2C1); the internal pulls are off, the bus needs external
-pull-ups. Differences to the LPC11xx: no forced access, `ArbitrationLost` is reported as
-`AddressNak` (the SDK cannot tell them apart), `recoverBus()` ends with a STOP. The comment at the
-top of `src/rp2350/i2c_master.cpp` lists the results of the SDK and the result each one gives.
-An application that does not use the I2C master does not get it linked.
+pull-ups. The instance and the bit rate are file-wide in the transport: there is only the object
+`i2cMaster`, a second `I2cMaster` object would share the controller with it. Differences to the
+LPC11xx: no forced access, `ArbitrationLost` is reported as `AddressNak` (the SDK cannot tell them
+apart), `recoverBus()` returns Ok only if SDA is high after its STOP (the LPC11xx transport reads
+SDA before the STOP only). The comment at the top of `src/rp2350/i2c_master.cpp` lists the results
+of the SDK and the result each one gives, and the behaviour with a held SDA that is taken from the
+SDK and not shown on the device. An application that does not use the I2C master does not get it
+linked.
 
 ## Application side
 
