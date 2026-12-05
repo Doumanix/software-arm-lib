@@ -799,7 +799,7 @@ TEST_CASE("EepromPageStore: wear over 1000 commits of one page", "[EEPROM][PageS
             REQUIRE(store->flush());
         }
         const uint32_t pages = (config->size + config->unitSize - 1) / config->unitSize;
-        // architecture P0-4, section 5: two erases per commit over the N - L units that are not static
+        // a commit erases a data unit and a directory unit, spread over the N - L units that are not static
         const unsigned int bound = 2 * commits / (config->units - pages);
         const unsigned int measured = maxEraseCount(*config);
         printf("EepromPageStore wear N=%u L=%u: %u commits, max %u erases per unit, bound %u\n", config->units, pages,
@@ -1339,7 +1339,7 @@ TEST_CASE("EepromPageStore: RP2350 layout, migration of the legacy format", "[EE
 
 TEST_CASE("EepromPageStore: RP2350 layout, BCU1 copies of 256 bytes at E = 4096", "[EEPROM][PageStore][RP2350]")
 {
-    // Report only (decision 9.1: BCU1 keeps the legacy method, UserEeprom does not call the store for it). The
+    // Report only: BCU1 keeps the legacy method, UserEeprom does not call the store for it. The
     // store accepts the legacy format of BCU1 in a sector unit, the copies lie inside one unit like those of BCU2.
     const Config bcu1 = {rpRegion(), RpUnits, FLASH_SECTOR_SIZE, 256, 256, RpLegacyOffset};
     initFlash();
@@ -1845,7 +1845,7 @@ TEST_CASE("EepromPageStore: RP2350 layout, wear over 1000 commits of one page", 
             REQUIRE(store->flush());
         }
         const uint32_t pages = (config->size + config->unitSize - 1) / config->unitSize;
-        // two erases per commit over all N units (architecture P0-4, section 5, QC 264 Q3):
+        // a commit erases a data unit and a directory unit, spread over all N units:
         // 2 * 1000 / 5 = 400, plus 5 % tolerance for the start
         const unsigned int bound = 2 * commits / config->units;
         const unsigned int measured = maxEraseCount(*config);

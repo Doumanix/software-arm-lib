@@ -836,7 +836,7 @@ TEST_CASE("page store rp2350: wear over 1000 commits is spread over the five sec
         {
             total += sim::sectorErases(sector);
             // 2000 erases in the region, the legacy sector takes part from the first directory on: 2 * 1000 / N = 400
-            // per sector, plus or minus 5 % (QC 264 Q3): every sector is used
+            // per sector, plus or minus 5 %: every sector is used
             REQUIRE(sim::sectorErases(sector) <= 2 * 1000 / Units + 2 * 1000 / Units / 20);
             REQUIRE(sim::sectorErases(sector) >= 2 * 1000 / Units - 2 * 1000 / Units / 20);
         }

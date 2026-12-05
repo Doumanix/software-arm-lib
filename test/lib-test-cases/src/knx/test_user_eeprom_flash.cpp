@@ -46,7 +46,7 @@ void write(UserEepromBackend& backend, const uint32_t offset, const std::vector<
 /**
  * The RAM mirror of @ref UserEeprom with the interface of a backend, the reference of the tests.
  *
- * @details Like the former backend UserEepromMirror: flush() always writes a page, also without a change.
+ * @details flush() always writes a page, also without a change.
  */
 class MirrorReference final : public UserEepromBackend
 {
