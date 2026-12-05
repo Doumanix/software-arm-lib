@@ -432,7 +432,8 @@ constexpr uint32_t digitalPinToGpio(const uint32_t pin)
 
 /**
  * @brief Maps a GPIO port number to its corresponding IRQn.
- * @details All GPIOs of the RP2350 share one interrupt (IO_IRQ_BANK0, secure core).
+ * @details All GPIOs of the RP2350 share one interrupt: IO_IRQ_BANK0, the one of the Secure state
+ *          (not IO_IRQ_BANK0_NS).
  *
  * @param port GPIO bank number
  * @return IO_IRQ_BANK0
@@ -444,7 +445,8 @@ constexpr IRQn_Type digitalPortToIRQn([[maybe_unused]] const Port port)
 
 /**
  * @brief Maps a GPIO pin to its corresponding IRQn.
- * @details All GPIOs of the RP2350 share one interrupt (IO_IRQ_BANK0, secure core).
+ * @details All GPIOs of the RP2350 share one interrupt: IO_IRQ_BANK0, the one of the Secure state
+ *          (not IO_IRQ_BANK0_NS).
  *
  * @param pinNumber GPIO pin e.g., GPIO27
  * @return IO_IRQ_BANK0

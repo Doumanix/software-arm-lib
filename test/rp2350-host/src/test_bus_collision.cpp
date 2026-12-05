@@ -115,11 +115,12 @@ namespace
                          static_cast<int64_t>(remoteFrame.endOfStopUs() + AckDelayUs)) <= 5);
 
         // 2nd attempt: same frame, repeat flag unchanged (SEND_BITS_OF_BYTE, KNX 03_02_02 2.3.1 and 2.4.2),
-        // after at least 50 bit times line idle after our acknowledge
+        // after at least 50 bit times line idle after our acknowledge, with the tolerance of Figure 39 (tts, 50 bit
+        // times - 50 us)
         const TxFrame& again = data[1];
         CHECK_FALSE(again.collided);
         CHECK(again.bytes() == expected);
-        CHECK(again.startUs() >= ack->endOfStopUs() + 50 * BitTime);
+        CHECK(again.startUs() >= ack->endOfStopUs() + bitTimesUs(50) - 50);
         CHECK(callback.finished == 1);
         CHECK(callback.lastSuccessful);
     }
@@ -172,11 +173,12 @@ TEST_CASE("bus collision: the peer wins later in the frame (source address, last
 TEST_CASE("bus collision: start bit synced to a foreign edge before ours ends 35 us after that edge",
           "[rp2350][bus][collision]")
 {
-    // SEND_START_BIT: a foreign edge up to STARTBIT_OFFSET_MIN before our start bit -> MAT0 now,
-    // MAT2 = capture + 34. As on the LPC11xx (PWM output LOW with the reset by MR2) our pulse ends at
-    // capture + 35, also if it is then shorter than 35 us (1, 5.5, 9.2 us).
+    // SEND_START_BIT: a foreign edge up to 30 us before our start bit -> MAT0 now, MAT2 = capture + 34. As on the
+    // LPC11xx (PWM output LOW with the reset by MR2) our pulse ends at capture + 35, also if it is then shorter than
+    // 35 us (1, 5.5, 9.2 us). The 30 us are the tolerance of a receiver for the start bit of a character (KNX 03_02_02
+    // 2.3.1, Figure 40, page 35: tcp at least 13 bit times - 30 us).
     const auto remote = remoteConnect(0xB0);
-    for (const int offset: {-1, -5, -6, -9, -10, -20})
+    for (const int offset: {-1, -5, -6, -9, -10, -20, -30})
     {
         DYNAMIC_SECTION("peer starts " << -offset << " us before our start bit")
         {
@@ -204,10 +206,10 @@ TEST_CASE("bus collision: start bit synced to a foreign edge before ours ends 35
 TEST_CASE("bus collision: a peer that starts more than 30 us before us is no collision, we defer",
           "[rp2350][bus][collision]")
 {
-    // SEND_START_BIT: start bit captured earlier than STARTBIT_OFFSET_MIN before ours -> receive
+    // SEND_START_BIT: start bit captured more than 30 us before ours (Figure 40, see above) -> receive
     Peer peer;
     const auto remote = remoteConnect(0xB0);
-    runCollision(peer, remote, -40);
+    runCollision(peer, remote, -31);
     REQUIRE(bus->telegramReceived());
     const auto data = peer.dataFrames();
     REQUIRE(data.size() == 1);

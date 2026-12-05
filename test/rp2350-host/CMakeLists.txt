@@ -25,6 +25,7 @@ add_executable(rp2350_host_tests
     src/main.cpp
     src/test_timer.cpp
     src/test_timer_pio.cpp
+    src/test_pico_sim.cpp
     src/timer_test_support.cpp
     sim/pico_sim.cpp
     ${SBLIB_PATH}/src/rp2350/timer.cpp
@@ -113,6 +114,9 @@ foreach(module iap pin)
         # the flash simulation itself: src/test_flash_sim.cpp
         target_sources(rp2350_${module}_tests PRIVATE src/test_flash_sim.cpp sim/flash_sim.cpp
             ${SBLIB_PATH}/src/rp2350/iap.cpp)
+        # the bootloader commands, without a Selfbus bootloader on the RP2350: src/test_bootloader_commands.cpp
+        target_sources(rp2350_${module}_tests PRIVATE src/test_bootloader_commands.cpp
+            ${SBLIB_PATH}/src/internal/bootloader_commands.cpp)
         target_compile_definitions(rp2350_${module}_tests PRIVATE IAP_EMULATION)
     endif()
     add_test(NAME rp2350_${module}_tests COMMAND rp2350_${module}_tests)

@@ -16,13 +16,20 @@ does not describe a planned restructuring.
 
 ## Shared code
 
-Compiled unchanged for both platforms:
+Compiled for both platforms:
 
 - the KNX stack in `sblib/inc/sblib/eib/` and `sblib/src/eib/` (BCU types, telegram layers, address
   and communication object tables, properties, `bus.cpp`, `UserEeprom`, hardware descriptor),
 - `mem_mapper.cpp` and the platform independent helpers of `SBLIB_CORE_SRC` (`debounce`,
   `ring_buffer`, `print`, `stream`, `utils`, ...),
 - the public interfaces `digital_pin.h`, `timer.h`, `interrupt.h`, `internal/iap.h`, `platform.h`.
+
+Platform branches in this code (`SBLIB_PLATFORM_RP2350`): the public interfaces declare the RP2350 implementation
+next to the LPC11xx one; `bcu_base.cpp` waits for the programming pin to settle, `internal/bootloader_commands.cpp`
+hands nothing over to a bootloader (there is none for the RP2350), `mem_mapper.h` uses wide allocation-table entries,
+`userEepromStore.h` sectors instead of pages, `userEepromFlash.h` stops the build with `#error` (use
+`UserEepromStore`), `main.cpp` sets up the library, `utils.cpp` blinks a fatal error.
+`bus.cpp` has no platform branch.
 
 ## Interfaces with one implementation per platform
 
@@ -32,13 +39,14 @@ Compiled unchanged for both platforms:
 | Timers (`timer.h`, class `Timer`) | `src/timer.cpp` (hardware timers) | `src/rp2350/timer.cpp` (emulation on the 1 MHz system timer), `timer_pio_tx.cpp` and `timer_pio_rx.cpp` (PIO and DMA for the bus) |
 | Time (`millis()`, `delay()`, `delayMicroseconds()`) | `src/timer.cpp` (SysTick) | `src/rp2350/time.cpp` (64 bit counter of TIMER0, no interrupt) |
 | Flash programming (`internal/iap.h`) | `src/iap.cpp` (IAP ROM calls) | `src/rp2350/iap.cpp` (Pico SDK flash functions, storage boundary checks) |
-| Platform services (`platform.h`: `NVIC_SystemReset()`, `SystemCoreClock`, `hwRandom()`) | `src/lpc11xx/platform.cpp` | `src/rp2350/platform.cpp` (watchdog reboot, `get_rand_32()`) |
+| Platform services (`platform.h`: `NVIC_SystemReset()`, `SystemCoreClock`; RP2350 only: `hwRandom()`) | CMSIS (`vendor/CMSIS_CORE_LPC11xx`) | `src/rp2350/platform.cpp` (watchdog reboot, `hwRandom()` with `get_rand_32()`) |
 | Startup and linker script | own start-up code and linker script parts in `lpc11xx/` (see `lpc11xx/README.md`), used by the application | Pico SDK runtime plus `linker/rp2350_storage.ld` |
 
 On the RP2350 the pin modes of the LPC11xx (`PULL_UP`, `PULL_DOWN`, `REPEATER_MODE`,
 `OUTPUT_MATCH`, ...) are mapped to the RP2350 pad configuration. `HYSTERESIS` is ignored and
 open drain outputs are not supported (`src/rp2350/digital_pin.cpp`). `OUTPUT_MATCH` is emulated
-by the `Timer` class.
+by the `Timer` class, only on `PIN_EIB_TX`, and `INPUT_CAPTURE` only on the bus input `PIN_EIB_RX`; on other pins
+they give a normal output or input (the timer calls of the application stop with `fatalError()`, see `timer.h`).
 
 ## Not available on the RP2350 yet
 

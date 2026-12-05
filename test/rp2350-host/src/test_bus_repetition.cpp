@@ -21,6 +21,7 @@
 #include "sblib/io_pin_names.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <functional>
 #include <memory>
 #include <string>
@@ -450,8 +451,10 @@ TEST_CASE("bus pause: pause() waits for the acknowledge of a received telegram, 
           "[rp2350][bus][pause]")
 {
     // Bus::canPause(): only IDLE or WAIT_50BT...; with waitForTelegramSent = false a
-    // queued, not yet sent telegram stays queued
+    // queued, not yet sent telegram stays queued. Without repetitions the library adds no random delay before sending
+    // (WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE), so the time of the queued telegram is exact.
     startBus();
+    bus->maxSendRetries(0);
     Peer peer;
     peer.attach();
     Consumer consumer;
@@ -477,13 +480,12 @@ TEST_CASE("bus pause: pause() waits for the acknowledge of a received telegram, 
     const auto data = peer.dataFrames();
     REQUIRE(data.size() == 1);
     // A frame needs at least 50 bit times line idle before it (KNX 03_02_02 2.3.1); after resume() the library does
-    // not know how long the bus was idle and waits for it. Upper limit of this test, what the library waits at most:
-    // INIT 42 bit times, then "9 bit times more" (Bus::initState(), INIT), + 1 us, 3 bit times more for low priority
-    // and up to 3 bit times random delay (WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE), + 5 us
-    constexpr uint64_t MinIdleUs = bitTimesUs(50);
-    constexpr uint64_t MaxWaitUs = bitTimesUs(2) + bitTimesUs(50) + 1 + bitTimesUs(3) + bitTimesUs(3) + 5;
-    CHECK(data[0].startUs() >= resumed + MinIdleUs);
-    CHECK(data[0].startUs() <= resumed + MaxWaitUs);
+    // not know how long the bus was idle and waits for it. What the library waits: INIT 42 bit times, then "9 bit times
+    // more" (Bus::initState(), INIT with WAIT_50BIT_FOR_IDLE), + 1 us, 3 bit times more for low priority
+    // (WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE)
+    constexpr uint64_t WaitUs = bitTimesUs(2) + bitTimesUs(50) + 1 + bitTimesUs(3);
+    static_assert(WaitUs - 5 >= bitTimesUs(50), "at least 50 bit times line idle");
+    CHECK(std::llabs(static_cast<int64_t>(data[0].startUs() - resumed) - static_cast<int64_t>(WaitUs)) <= 5);
     CHECK(callback.lastSuccessful);
 }
 

@@ -149,8 +149,7 @@ TEST_CASE("bus: acknowledges a group telegram of the address table, ignores othe
 TEST_CASE("bus: a telegram with a wrong checksum is neither taken nor acknowledged", "[rp2350][bus]")
 {
     // Deviation of the library from KNX 03_02_02 2.4.2 p. 39: "If the received Frame is not correct (see above)
-    // then the remote Data Link Layer shall send NAK-acknowledge." Bus::handleTelegram() sends no NAK on purpose,
-    // as the address of a faulty frame is not reliable; the sender repeats after its acknowledge timeout.
+    // then the remote Data Link Layer shall send NAK-acknowledge." Bus::handleTelegram() sends no NAK.
     startBus();
     auto rx = withChecksum({0xB0, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x60, 0x80});
     rx.back() ^= 0x01;
@@ -302,12 +301,12 @@ TEST_CASE("bus pause: pause() of an idle bus never waits for another IRQ", "[rp2
     REQUIRE(waits == 0);
 }
 
-TEST_CASE("bus pause: pause() waits with PRIMASK until a real timer IRQ makes the bus pausable", "[rp2350][bus][pause]")
+TEST_CASE("bus pause: pause() waits with PRIMASK until a timer IRQ makes the bus pausable", "[rp2350][bus][pause]")
 {
     using Boundary = sim::InterruptBoundary;
     const auto injection = GENERATE(Boundary::BeforeDisable, Boundary::Disabled, Boundary::BeforeWait);
     startBus();
-    bus->resume(); // INIT cannot pause; the real timer callback changes it after the timeout.
+    bus->resume(); // INIT cannot pause; the timer callback changes it after the timeout.
     bool injected = false;
     uint32_t waits = 0;
     uint32_t handlersBeforeWait = 0;
@@ -318,7 +317,7 @@ TEST_CASE("bus pause: pause() waits with PRIMASK until a real timer IRQ makes th
                 if (!injected && boundary == injection)
                 {
                     injected = true;
-                    sim::advance(5000); // real alarm source, pending until PRIMASK is cleared
+                    sim::advance(5000); // the alarm of the bus timer, pending until PRIMASK is cleared
                     handlersBeforeWait = sim::alarmIrqCount() - initialIrqs;
                 }
                 if (boundary == Boundary::BeforeWait)
@@ -344,7 +343,7 @@ TEST_CASE("bus pause: pause() waits with PRIMASK until a real timer IRQ makes th
     REQUIRE(sim::interruptsEnabled());
 }
 
-TEST_CASE("bus pause: pause() wakes for future and unrelated IRQs and rechecks the real bus condition",
+TEST_CASE("bus pause: pause() wakes for future and unrelated IRQs and rechecks the bus condition",
           "[rp2350][bus][pause]")
 {
     const bool unrelatedIrq = GENERATE(false, true);
@@ -443,40 +442,6 @@ TEST_CASE("bus pause: pause() rechecks its condition when WFI returns without an
     bus->pause();
     REQUIRE(waits == 3);
     REQUIRE(sim::interruptsEnabled());
-}
-
-TEST_CASE("pico_sim: a masked WFI returns for an enabled pending interrupt and throws after 10 ms without one",
-          "[rp2350][bus][pause][pico_sim]")
-{
-    // Bus::pause() waits with waitForInterruptMasked() (PRIMASK set, WFI). The pause cases build on this model: an
-    // interrupt enabled in the NVIC and pending wakes the wait and runs after interrupts(); without one the
-    // simulation ends the wait with an exception after 10 ms, so a pause without wake source fails instead of hanging.
-    constexpr uint IrqWithoutLibraryHandler = TIMER1_IRQ_3; // the library takes its alarms from TIMER0
-    constexpr uint64_t WfiLimitUs = 10000;
-    static uint32_t handlerCalls;
-    handlerCalls = 0;
-    timertest::fresh();
-    irq_set_exclusive_handler(IrqWithoutLibraryHandler, [] { ++handlerCalls; });
-    noInterrupts();
-    const uint64_t startUs = sim::now();
-    SECTION("enabled and pending: the wait returns at once, the handler runs after interrupts()")
-    {
-        irq_set_enabled(IrqWithoutLibraryHandler, true);
-        irq_set_pending(IrqWithoutLibraryHandler);
-        waitForInterruptMasked();
-        CHECK(sim::now() == startUs);
-        CHECK(handlerCalls == 0);
-        interrupts();
-        CHECK(handlerCalls == 1);
-    }
-    SECTION("pending, but disabled in the NVIC: no wake, the exception after 10 ms")
-    {
-        irq_set_pending(IrqWithoutLibraryHandler);
-        CHECK_THROWS_WITH(waitForInterruptMasked(), "pico_sim: WFI without wake IRQ within 10000 us");
-        CHECK(sim::now() - startUs == WfiLimitUs);
-        interrupts();
-        CHECK(handlerCalls == 0);
-    }
 }
 
 namespace

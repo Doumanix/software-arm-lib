@@ -408,6 +408,80 @@ TEST_CASE("RP2350 timer PIO: MAT0 re-armed during a running pulse does not start
     CHECK(txEdges(false)[0] == t0 + 103 + BitPulseTime);
 }
 
+TEST_CASE("RP2350 timer PIO: an alarm interrupt within match() that finds MAT2 due ends the running pulse",
+          "[rp2350][timer][bus][pio]")
+{
+    // A timer call from the main context changes the state with interrupts enabled and plans the TX edges only
+    // then (scheduleNextAlarm()). An alarm interrupt in between finds MAT2 due while the state machine still has
+    // the old pulse end: the match processing notes the end, the state machine switches it PioTargetLeadUs later.
+    // An interrupt after the MAT2 event and before that switch ends the pulse of the emulation (endPendingPulse()).
+    fresh();
+    const auto t0 = startBusPulse(104); // pulse t0 + 104 to t0 + 139
+    timer16_1.match(TIMER_MATCH_MAT1, 120);
+    timer16_1.matchMode(TIMER_MATCH_MAT1, INTERRUPT);
+    bool rearmMat0 = false;
+    uint64_t windowUs = 0;
+    uint64_t levelReadUs = 0;
+    bool levelAfterEnd = true;
+    handlerHook = [&](uint8_t)
+    {
+        if (timer16_1.flag(TIMER_MATCH_MAT1) && windowUs == 0)
+        {
+            windowUs = sim::now();
+            if (rearmMat0)
+            {
+                timer16_1.match(TIMER_MATCH_MAT0, 111); // before the MAT2 event (112): passed, due at once
+            }
+        }
+        if (timer16_1.flag(TIMER_MATCH_MAT3) && windowUs != 0 && levelReadUs == 0)
+        {
+            levelReadUs = sim::now();
+            levelAfterEnd = timer16_1.getMatchChannelLevel(TIMER_MATCH_MAT0);
+        }
+        timer16_1.resetFlags();
+    };
+    SECTION("MAT2 with RESET: interrupts after the MAT2 event read the match output LOW, as on the LPC11xx")
+    {
+        timer16_1.match(TIMER_MATCH_MAT3, 8); // after the reset by MAT2 (t0 + 113): before the end is switched
+        timer16_1.matchMode(TIMER_MATCH_MAT3, INTERRUPT);
+    }
+    SECTION("MAT2 without RESET, MAT0 re-armed in that interrupt before the MAT2 event: no second pulse")
+    {
+        // The MAT3 interrupt ends the pulse before the state machine switches it; MAT0 lies within the ended pulse
+        // and is consumed
+        timer16_1.matchMode(TIMER_MATCH_MAT2, INTERRUPT);
+        timer16_1.match(TIMER_MATCH_MAT3, 121);
+        timer16_1.matchMode(TIMER_MATCH_MAT3, INTERRUPT);
+        rearmMat0 = true;
+    }
+    sim::runUntil(t0 + 115);
+    REQUIRE(sim::pinLevel(PIN_EIB_TX));
+
+    bool injected = false;
+    sim::setInterruptBoundaryHook(
+            [&](const sim::InterruptBoundary boundary)
+            {
+                if (!injected && boundary == sim::InterruptBoundary::BeforeSaveAndDisable)
+                {
+                    injected = true;
+                    sim::runUntil(t0 + 120); // the MAT1 interrupt runs within match()
+                }
+            });
+    timer16_1.match(TIMER_MATCH_MAT2, 112); // passed: due at once
+    sim::setInterruptBoundaryHook({});
+    REQUIRE(injected);
+    REQUIRE(windowUs == t0 + 120);
+    sim::advance(300);
+
+    REQUIRE(txEdges(true).size() == 1);
+    REQUIRE(txEdges(false).size() == 1);
+    CHECK(txEdges(false)[0] == windowUs + timer_emulation::PioTargetLeadUs);
+    // MAT3 read between the MAT2 event and the pulse end switched by the state machine
+    REQUIRE(levelReadUs > windowUs);
+    REQUIRE(levelReadUs < txEdges(false)[0]);
+    CHECK_FALSE(levelAfterEnd);
+}
+
 // ---------------------------------------------------------------------------------------------
 // The PIO programs themselves, cycle by cycle (pio_cycle_model.h, RP2350 datasheet chapter PIO)
 // ---------------------------------------------------------------------------------------------
@@ -714,33 +788,4 @@ TEST_CASE("RP2350 PIO RX program: one word per falling edge of the input pin", "
     }
     CHECK(fallCycles.size() == 3);
     CHECK(pushes == 3);
-}
-
-TEST_CASE("pico_sim: PIO0 drives the TX pin only with the function PIO0 and the PIO output direction",
-          "[rp2350][timer][bus][pio][pico_sim]")
-{
-    // RP2350 datasheet, GPIO function select and PIO pin directions: the pad follows PIO0 only with FUNCSEL PIO0
-    // and the output enable of PIO0 (pindirs). The bus tests see TX pulses only through this pin.
-    fresh();
-    const auto t0 = startBusPulse(104);
-    const uint sm = static_cast<uint>(timer_emulation::pioTx.sm);
-    SECTION("function PIO0 and output direction (pioTxBegin()): the pulse is on the pin")
-    {
-        sim::advance(300);
-        CHECK(txEdges(true) == std::vector<uint64_t>{t0 + 104});
-    }
-    SECTION("PIO input direction: the pin is not driven")
-    {
-        pio_sm_set_consecutive_pindirs(pio0, sm, PIN_EIB_TX, 1, false);
-        sim::advance(300);
-        CHECK(sim::pinLog(PIN_EIB_TX).empty());
-    }
-    SECTION("function SIO: the pin follows gpio_put(), not PIO0")
-    {
-        gpio_set_function(PIN_EIB_TX, GPIO_FUNC_SIO);
-        sim::advance(300);
-        CHECK(sim::pinLog(PIN_EIB_TX).empty());
-        gpio_put(PIN_EIB_TX, true);
-        CHECK(txEdges(true) == std::vector<uint64_t>{sim::now()});
-    }
 }

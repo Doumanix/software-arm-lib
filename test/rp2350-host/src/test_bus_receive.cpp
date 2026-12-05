@@ -124,6 +124,20 @@ namespace
         };
     }
 
+    // Only the 0 bits that follow a 0 bit (the start bit or a data bit) shifted by d us, the others on time
+    BitOffset afterZeroBit(const std::vector<uint8_t>& tel, const int d)
+    {
+        return [tel, d](const size_t n, const uint32_t k)
+        {
+            const auto zeros = zeroBits(tel[n]);
+            if (k == 0 || std::find(zeros.begin(), zeros.end(), k - 1) == zeros.end())
+            {
+                return 0;
+            }
+            return d;
+        };
+    }
+
     // Character 1 (start bit and all bits) shifted by d: the pause after character 0 is longer by d
     BitOffset secondCharacter(const int d)
     {
@@ -188,7 +202,8 @@ namespace
 TEST_CASE("bus jitter: bit edges within the KNX window -7..+33 us are received and acknowledged",
           "[rp2350][bus][jitter]")
 {
-    // Window n bit times -7/+33 us (KNX 03_02_02 1.2.2.8, Figure 22): BIT_OFFSET_MIN, BIT_OFFSET_MAX, RECV_BITS_OF_BYTE
+    // Window n bit times -7/+33 us (KNX 03_02_02 1.2.2.8, Figure 22, page 18): BIT_OFFSET_MIN, BIT_OFFSET_MAX,
+    // RECV_BITS_OF_BYTE
     SECTION("all bits 33 us late")
     {
         checkReceived(receiveWith(toUs, dataBits(33)));
@@ -201,31 +216,39 @@ TEST_CASE("bus jitter: bit edges within the KNX window -7..+33 us are received a
     {
         checkReceived(receiveWith(toUs, alternating(7, 33)));
     }
-    SECTION("pulses 25 and 50 us wide") // KNX: 0 bit 35 us +-, bus.cpp only uses falling edges
+    SECTION("pulses 25 and 70 us wide") // Figure 22: pulse duration 25 to 70 us; bus.cpp only uses falling edges
     {
         checkReceived(receiveWith(toUs, noOffset, {}, 25));
-        checkReceived(receiveWith(toUs, noOffset, {}, 50));
+        checkReceived(receiveWith(toUs, noOffset, {}, 70));
     }
 }
 
 TEST_CASE("bus jitter: bit edges up to 35 us early are still accepted (bus.cpp tolerance)", "[rp2350][bus][jitter]")
 {
-    // RECV_BITS_OF_BYTE: "check window should be at least n*104-7us *** we use -35us to be more tolerant"
+    // RECV_BITS_OF_BYTE: "check window should be at least n*104-7us *** we use -35us to be more tolerant". The timer
+    // runs 2 us ahead here (preset at the start bit, see "later than the KNX window"): 37 us early is the last edge
+    // inside the tolerance.
     checkReceived(receiveWith(toUs, dataBits(-20)));
-    checkReceived(receiveWith(toUs, dataBits(-35)));
+    checkReceived(receiveWith(toUs, dataBits(-37)));
 }
 
-TEST_CASE("bus jitter: bit edges far outside the window are rejected, the bus recovers", "[rp2350][bus][jitter]")
+TEST_CASE("bus jitter: bit edges outside the window are rejected, the bus recovers", "[rp2350][bus][jitter]")
 {
-    // >= 69 us late: the edge belongs to the next bit (BIT_WAIT_TIME), more than 35 us early: ignored
-    // (RECV_BITS_OF_BYTE); both give a wrong character, parity or checksum fails
+    // >= 69 us late: the edge belongs to the next bit (BIT_WAIT_TIME). More than 35 us early (38 us with the timer
+    // 2 us ahead, see "up to 35 us early") there are two limits: after a 0 bit RECV_BITS_OF_BYTE ignores the edge
+    // (BIT_TIME - 35, section "only after 0 bits"), after 1 bits it lies before BIT_WAIT_TIME of the bit before and
+    // belongs to that one (also in "all bits"). Each gives a wrong character, parity or checksum fails.
     SECTION("all bits 70 us late")
     {
         checkRejected(receiveWith(toUs, dataBits(70)));
     }
-    SECTION("all bits 40 us early")
+    SECTION("all bits 38 us early")
     {
-        checkRejected(receiveWith(toUs, dataBits(-40)));
+        checkRejected(receiveWith(toUs, dataBits(-38)));
+    }
+    SECTION("38 us early only after 0 bits, the edges after 1 bits on time")
+    {
+        checkRejected(receiveWith(toUs, afterZeroBit(toUs, -38)));
     }
 }
 
