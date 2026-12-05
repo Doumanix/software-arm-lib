@@ -115,7 +115,9 @@ for the values.
 
 **Flash pauses.** The flash cannot be read while it is erased or programmed. `iap.cpp` disables
 interrupts around each flash operation and the Pico SDK flash functions run from RAM. A
-program cycle therefore stops the bus ISR for its duration. `BcuDefault::flushUserMemory()` calls
+program cycle therefore stops the bus ISR for its duration. A sector erase took 37.9 to 39.4 ms on the test board;
+a telegram arriving during an erase is lost and not acknowledged, so the sender repeats it. Sectors are erased only when
+persistent data is written, for example by the commit of `EepromPageStore`. `BcuDefault::flushUserMemory()` calls
 `Bus::pause()` before `UserEeprom::writeUserEeprom()` so that no telegram is cut in half. A pause
 can lose a telegram if it cuts its first transmission and all repetitions: by default three
 (KNX 03_05_01 4.3.3), each at least 50 bit times after the end of the frame (03_02_02 2.3.1). A frame of
@@ -159,7 +161,9 @@ and does not restart the device (`checkApciForMagicWord()` in `src/internal/boot
 - The timers count microseconds only. `prescaler()` accepts only the value for 1 MHz
   (`SystemCoreClock / 1000000 - 1`, as the bus sets it); any other value, as well as
   `counterMode()` or `matchModePinConfig()` other than `DISABLE`, calls `fatalError()`.
-  Convert the match values of the application to microseconds instead.
+  Convert the match values of the application to microseconds instead. Without a call of
+  `prescaler()` an LPC11xx timer counts at the system clock (prescale register 0 after reset), the
+  emulated timer in microseconds.
 - Match pins, PWM and capture exist only for the bus. `matchMode()` with `CLEAR`, `SET` or
   `TOGGLE`, `pwmEnable()` on a channel other than `MAT0` of the bus timer and `captureMode()`
   with `RISING_EDGE`, or with `FALLING_EDGE` on a channel other than `CAP0` of the bus timer,
