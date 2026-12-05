@@ -25,17 +25,20 @@ public:
 
     /**
      * @brief Get the index of a group address in the address table, see @ref AddrTables::indexOfAddr.
-     * @details The index of the first group address is 1. Searches without the RAM copy of @ref AddrTablesBCU2, the
-     *          copy holds the layout of BCU2.
+     * @details The index of the first group address is 1. Searches the user memory, SYSTEM B has no RAM copy of the
+     *          group addresses (the copy of @ref AddrTablesBCU2 holds the layout of BCU2).
      */
     int indexOfAddr(int addr) override;
 
     /**
      * @brief Get the number of group addresses, see @ref AddrTables::tableLength.
-     * @details The 2 octets count of the table, without the individual address. Without the RAM copy of
-     *          @ref AddrTablesBCU2, like @ref indexOfAddr.
+     * @details The 2 octets count of the table, without the individual address. Read from the user memory like
+     *          @ref indexOfAddr.
      */
     [[nodiscard]] bool tableLength(uint16_t& length) override;
+
+    /** @brief SYSTEM B keeps no RAM copy of the group addresses, see @ref indexOfAddr. */
+    void extensionUnreadableInInterrupt() override;
 
     /**
      * Read a part of the association table, without a pointer into the memory.

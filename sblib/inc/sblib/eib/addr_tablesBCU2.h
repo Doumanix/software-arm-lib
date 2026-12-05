@@ -62,6 +62,14 @@ public:
     void enableGroupAddressCache();
 
     /**
+     * @brief The user memory has an extension the bus interrupt can't read (@ref BCU2::setUserMemoryExtension).
+     * @details A defective address table could run into the extension, then the search in the bus interrupt would
+     *          read it. BCU2 and MASK0701 enable the RAM copy of the group addresses (@ref enableGroupAddressCache).
+     *          A table class that doesn't search the copy overrides this.
+     */
+    virtual void extensionUnreadableInInterrupt();
+
+    /**
      * @brief Reads the group addresses into the RAM copy again, if it is enabled. Not in an interrupt.
      * @details The new copy is complete before it replaces the old one, then the old one is freed. If the new copy
      *          can't be allocated, an empty copy without a table replaces the old one: until the next refresh that

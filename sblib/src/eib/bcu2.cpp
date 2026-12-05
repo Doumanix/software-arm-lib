@@ -218,7 +218,7 @@ void BCU2::setUserMemoryExtension(UserMemoryExtension* extension)
         if (!extension->backend()->readableInInterrupt())
         {
             // A defective address table could run into the extension, the bus interrupt mustn't read it then
-            static_cast<AddrTablesBCU2*>(addrTables)->enableGroupAddressCache();
+            static_cast<AddrTablesBCU2*>(addrTables)->extensionUnreadableInInterrupt();
         }
     }
 }

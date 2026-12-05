@@ -73,6 +73,11 @@ void AddrTablesBCU2::enableGroupAddressCache()
     refreshGroupAddresses();
 }
 
+void AddrTablesBCU2::extensionUnreadableInInterrupt()
+{
+    enableGroupAddressCache();
+}
+
 void AddrTablesBCU2::refreshGroupAddresses()
 {
     if (!groupAddressCacheEnabled)

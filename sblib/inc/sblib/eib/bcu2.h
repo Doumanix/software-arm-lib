@@ -115,10 +115,10 @@ public:
      * A change of the extension alone is flushed by @ref loop after the same delay as the user EEPROM
      * (@ref UserMemoryExtension::writeDelayElapsed); after a failed flush it waits for a change like the user EEPROM
      * (@ref flushUserMemoryFromLoop).
-     * @note An extension that can't be read in an interrupt (e.g. @ref UserEepromSpi) also puts the group addresses
-     *       into RAM (@ref AddrTablesBCU2::enableGroupAddressCache): the bus interrupt reads the address table, a
-     *       defective one could run into the extension. System B ignores that copy (@ref AddrTablesSYSTEMB), it
-     *       mustn't get such an extension.
+     * @note The bus interrupt reads the address table, a defective one could run into the extension. For an extension
+     *       that can't be read in an interrupt (e.g. @ref UserEepromSpi) the address table decides
+     *       (@ref AddrTablesBCU2::extensionUnreadableInInterrupt): BCU2 and MASK0701 put the group addresses into RAM,
+     *       System B keeps no copy.
      *
      * @param extension The range, @c nullptr for none; it has to live as long as the bcu
      */
