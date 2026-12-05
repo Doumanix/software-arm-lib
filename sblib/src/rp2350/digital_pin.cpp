@@ -4,8 +4,9 @@
  *  The PinMode values of the LPC11xx (see digital_pin.h) are mapped to the RP2350 GPIO:
  *    INPUT, OUTPUT          SIO input / output
  *    PULL_UP, PULL_DOWN     pull-up / pull-down resistor
- *    REPEATER_MODE          pull-up and pull-down = bus keeper
- *    HYSTERESIS             ignored, the Schmitt trigger of the RP2350 is always enabled
+ *    REPEATER_MODE          pull-up and pull-down = bus keeper (RP2350 datasheet 9.6.1)
+ *    HYSTERESIS             ignored: the Schmitt trigger (pad register bit SCHMITT, RP2350 datasheet 9.6
+ *                           and 9.11.3) is enabled after reset and never disabled here
  *    INPUT_ANALOG           digital input buffer disabled, no pulls (ADC input)
  *    PinModeFunc(PF_RXD...) UART, SPI, I2C function of the pin
  *    INPUT_CAPTURE,         SIO input / output. Capture and match of the LPC11xx timers are
@@ -130,7 +131,7 @@ void pinMode(const uint32_t pin, const uint32_t mode)
         return;
     }
 
-    // Pull resistors: PULL_UP and PULL_DOWN together (REPEATER_MODE) is the bus keeper
+    // Pull resistors: PULL_UP and PULL_DOWN together (REPEATER_MODE) is the bus keeper (RP2350 datasheet 9.6.1)
     gpio_set_pulls(gpio, (mode & PULL_UP) == PULL_UP, (mode & PULL_DOWN) == PULL_DOWN);
 
     // Function. gpio_set_function() also enables the input buffer and removes the pad isolation.
