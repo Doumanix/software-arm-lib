@@ -102,6 +102,24 @@ foreach(length 254 56)
     add_test(NAME rp2350_bus_tests_lf${length} COMMAND rp2350_bus_tests_lf${length})
 endforeach()
 
+# Bus::sendStatus() and Bus::idle() (CMake option SBLIB_BUS_SEND_RESULT of the sblib): the bus tests above, built with
+# the option, plus the cases of src/test_bus_sendresult.cpp. The existing targets stay without the option (the library
+# as it is by default), the existing cases are not changed. The variant with 56 adds the frame above the buffer size.
+foreach(length 15 56)
+    get_target_property(_sources rp2350_bus_tests SOURCES)
+    get_target_property(_includes rp2350_bus_tests INCLUDE_DIRECTORIES)
+    get_target_property(_definitions rp2350_bus_tests COMPILE_DEFINITIONS)
+    if(length EQUAL 56)
+        list(REMOVE_ITEM _sources src/test_bus_collision.cpp src/test_bus_receive.cpp src/test_bus_repetition.cpp)
+    endif()
+    add_executable(rp2350_bus_tests_sendresult${length} ${_sources} src/test_bus_sendresult.cpp)
+    target_include_directories(rp2350_bus_tests_sendresult${length} PRIVATE ${_includes})
+    target_compile_definitions(rp2350_bus_tests_sendresult${length} PRIVATE ${_definitions} SBLIB_BUS_SEND_RESULT
+        SBLIB_MAX_APDU_LENGTH=${length})
+    target_compile_options(rp2350_bus_tests_sendresult${length} PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    add_test(NAME rp2350_bus_tests_sendresult${length} COMMAND rp2350_bus_tests_sendresult${length})
+endforeach()
+
 # Flash (rp2350/iap.cpp) and pin (rp2350/digital_pin.cpp) modules, linked against the SDK simulation
 foreach(module iap pin)
     add_executable(rp2350_${module}_tests src/main.cpp src/test_${module}.cpp sim/pico_sim.cpp)
