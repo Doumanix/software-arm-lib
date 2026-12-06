@@ -314,6 +314,60 @@ TEST_CASE("bus send result: a collision, then acknowledged counts once", "[rp235
     CHECK(callback.lastSuccessful);
 }
 
+TEST_CASE("bus send result: sent once, then lost arbitrations in the repetitions is NotAcknowledged",
+          "[rp2350][bus][result]")
+{
+    // The first transmission is complete but gets no acknowledge; every repetition collides until the collision limit.
+    // The frame was sent, so it is NotAcknowledged (not NotSent, see test above)
+    startBus();
+    Peer peer;
+    peer.attach();
+    peer.replies = {Reply::None};
+    int frames = 0;
+    peer.onFrameStart = [&peer, &frames](uint64_t)
+    {
+        if (++frames == 2)
+        {
+            for (int i = 0; i < 6; ++i)
+            {
+                peer.collideWith.push_back(remoteGroupWrite(0));
+            }
+        }
+    };
+    Consumer consumer;
+    send(groupWrite());
+    runMain(consumer, 15000);
+    checkStatus(0, Result::None); // the first frame is out, nothing ended
+    runMain(consumer, 600000);
+    checkStatus(1, Result::NotAcknowledged);
+    CHECK(callback.finished == 1);
+    CHECK_FALSE(callback.lastSuccessful);
+    CHECK(peer.dataFrames().size() >= 4);
+}
+
+TEST_CASE("bus send result: a foreign frame instead of the acknowledge, then acknowledged counts once",
+          "[rp2350][bus][result]")
+{
+    // Another device sends a telegram in the acknowledge slot: the frame is repeated, a late ACK of the foreign
+    // telegram must not end it
+    startBus();
+    Peer peer;
+    peer.attach();
+    peer.replies = {Reply::None};
+    peer.otherwise = Reply::Ack;
+    send(groupWrite());
+    const auto chars = runUntilSent(8);
+    REQUIRE(chars.size() == 8);
+    peer.send(endOfStopBit(chars.back().startUs) + AckDelayUs, remoteGroupWrite(1));
+    sim::advance(15000);
+    checkStatus(0, Result::None); // the foreign telegram ends nothing
+    sim::advance(400000);
+    checkStatus(1, Result::Acknowledged);
+    CHECK(callback.finished == 1);
+    CHECK(callback.lastSuccessful);
+    CHECK(peer.dataFrames().size() == 2);
+}
+
 #if SBLIB_MAX_APDU_LENGTH > 15
 TEST_CASE("bus send result: a frame above the buffer size is Rejected", "[rp2350][bus][result]")
 {
