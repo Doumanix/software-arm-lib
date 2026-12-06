@@ -191,61 +191,56 @@ LoadState PropertiesSYSTEMB::handleAllocAbsDataSegment(const int objectIdx, cons
  *    reference, the PEI type is PID_PEI_TYPE and application ID and version (MM MM TT TT VV) are PID_PROGRAM_VERSION
  *    of the object. The fields of the device object (PID_MANUFACTURER_ID) are not touched.
  *  - 3 group object table and any other index: 03_05_02 3.31.1 defines no state machine with this event for it, so
- *    the result is Error (interpretation, loadProperty() sets the code).
+ *    the result is Error with the code 14 (interpretation), like for a record that is too short.
  * The MCB is not changed. The record has no size, so the allocation size of the table is set to 0 and taken from
- * the MCB on the transition to Loaded, see adoptMcbSegmentSize().
+ * the MCB on the transition to Loaded, see adoptMcbSegmentSize(). All fields are written before the result is
+ * checked; if a write fails, the load state is Error (KNX 03_05_01 4.23.2.3.2, see downloadWriteFailed()).
  *
- * @return LS_LOADING if the record is accepted, LS_ERROR if not
+ * @return LS_LOADING if the record is accepted and written, LS_ERROR if not
  */
 LoadState PropertiesSYSTEMB::handleAllocAbsTaskSegment(const int objectIdx, const uint8_t* payLoad, const int len)
 {
     // payLoad[0..1] : start address        (SSSS)
     // payLoad[2]    : PEI type
     // payLoad[3..7] : application ID / table ID and version (MM MM TT TT VV)
-    if (len < SEGMENT_CONTROL_RECORD_LENGTH)
-    {
-        return LS_ERROR;
-    }
-
-    UserEepromSYSTEMB* userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
-    const uint16_t address = makeWord(payLoad[0], payLoad[1]);
-    const uint8_t* applicationId = payLoad + SEGMENT_CONTROL_APPLICATION_ID;
-    bool written = false;
-    switch (objectIdx)
-    {
-        case ObjectIdxAddressTable:
-        case ObjectIdxAssociationTable:
-            written = userEeprom->setTableAddr(objectIdx - 1, address);
-            break;
-
-        case ObjectIdxApplicationProgram1:
-            written = userEeprom->setTableAddr(objectIdx - 1, address) &&
-                      userEeprom->setAppPeiType(payLoad[SEGMENT_CONTROL_PEI_TYPE]) &&
-                      userEeprom->write(userEeprom->startAddr() + UserEepromSYSTEMB::eibObjVerOffset, applicationId,
-                                        SEGMENT_CONTROL_APPLICATION_ID_LENGTH);
-            break;
-
-        case ObjectIdxApplicationProgram2:
-            written = userEeprom->setTableAddr(objectIdx - 1, address) &&
-                      userEeprom->setUInt8(userEeprom->startAddr() + UserEepromSYSTEMB::commsSeg0PeiTypeOffset,
-                                           payLoad[SEGMENT_CONTROL_PEI_TYPE]) &&
-                      userEeprom->write(userEeprom->startAddr() + UserEepromSYSTEMB::commsSeg0VerOffset,
-                                        applicationId, SEGMENT_CONTROL_APPLICATION_ID_LENGTH);
-            break;
-
-        default:
-            break;
-    }
-
-    if (!written)
+    const bool tableObject = (objectIdx == ObjectIdxAddressTable) || (objectIdx == ObjectIdxAssociationTable);
+    const bool applicationObject =
+            (objectIdx == ObjectIdxApplicationProgram1) || (objectIdx == ObjectIdxApplicationProgram2);
+    if ((len < SEGMENT_CONTROL_RECORD_LENGTH) || (!tableObject && !applicationObject))
     {
         DB_PROPERTIES(serial.print("handleAllocAbsTaskSegment rejected "); printObjectIdx(objectIdx);
                       serial.println(););
+        // Interpretation: the record is not defined for this object (03_05_02 3.31.1), so the code is 14 (undefined
+        // load command), like for an unknown segment type.
+        setObjectErrorCode(bcu, objectIdx, ERROR_CLASS_UNDEFINED_LOAD_COMMAND);
         return LS_ERROR;
     }
 
+    // all fields are written before the result is checked, a failed write leaves no half written record without Error
+    UserEepromSYSTEMB* userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
+    const uint32_t tableIdx = objectIdx - 1;
+    const uint8_t* applicationId = payLoad + SEGMENT_CONTROL_APPLICATION_ID;
+    bool written = userEeprom->setTableAddr(tableIdx, makeWord(payLoad[0], payLoad[1]));
+    if (objectIdx == ObjectIdxApplicationProgram1)
+    {
+        written = userEeprom->setAppPeiType(payLoad[SEGMENT_CONTROL_PEI_TYPE]) && written;
+        written = userEeprom->write(userEeprom->startAddr() + UserEepromSYSTEMB::eibObjVerOffset, applicationId,
+                                    SEGMENT_CONTROL_APPLICATION_ID_LENGTH) && written;
+    }
+    else if (objectIdx == ObjectIdxApplicationProgram2)
+    {
+        written = userEeprom->setUInt8(userEeprom->startAddr() + UserEepromSYSTEMB::commsSeg0PeiTypeOffset,
+                                       payLoad[SEGMENT_CONTROL_PEI_TYPE]) && written;
+        written = userEeprom->write(userEeprom->startAddr() + UserEepromSYSTEMB::commsSeg0VerOffset, applicationId,
+                                    SEGMENT_CONTROL_APPLICATION_ID_LENGTH) && written;
+    }
     // the size of an earlier allocation does not belong to the segment at the new start address
-    userEeprom->setAllocationSize(objectIdx - 1, 0);
+    written = userEeprom->setAllocationSize(tableIdx, 0) && written;
+
+    if (!written)
+    {
+        return downloadWriteFailed();
+    }
     return LS_LOADING;
 }
 
@@ -657,17 +652,7 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
             return handleAllocAbsStackSeg(objectIdx, payload, len);
 
         case ST_ALLOC_ABS_TASK_SEG: // Segment control record (LdCtrlTaskSegment)
-        {
-            const LoadState taskSegmentState = handleAllocAbsTaskSegment(objectIdx, payload, len);
-            if (taskSegmentState == LS_ERROR)
-            {
-                // Interpretation: the record is not defined for this object (03_05_02 3.31.1, see
-                // handleAllocAbsTaskSegment()), so the code is 14 (undefined load command), like for an unknown
-                // segment type.
-                setObjectErrorCode(bcu, objectIdx, ERROR_CLASS_UNDEFINED_LOAD_COMMAND);
-            }
-            return taskSegmentState;
-        }
+            return handleAllocAbsTaskSegment(objectIdx, payload, len);
 
         case ST_TASK_PTR: // Task pointer (ignored)
             return handleTaskPtr(objectIdx, payload, len);

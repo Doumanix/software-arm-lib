@@ -1120,3 +1120,56 @@ TEST_CASE("SYSTEM B: a failed write of a property while loading sets the load st
     CHECK(response.data.empty());
     f.checkLoadingObjectsInError(OT_ASSOC_TABLE);
 }
+
+// KNX 03_05_02 3.31.2: the segment control record sets start address, PEI type and application ID of the application
+// program. A write of it that fails is an error during the load process (03_05_01 4.23.2.3.2): the response holds
+// Error. The other fields are written all the same, no part of the record is skipped.
+TEST_CASE("SYSTEM B: a failed write of the segment control record sets the load state Error",
+          "[userEeprom][loadStateError][systemB]")
+{
+    RejectingFixture f;
+    constexpr uint8_t OBJECT = ObjectIdxApplicationProgram1;
+    constexpr uint8_t PEI_TYPE = 0x02;
+    const std::vector<uint8_t> applicationId = {0x00, 0x4C, 0x12, 0x34, 0x56}; // MM MM TT TT VV
+    std::vector<uint8_t> record = taskSegmentIo(SYSTEMB_TABLE);
+    record[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 2] = PEI_TYPE;
+    std::copy(applicationId.begin(), applicationId.end(),
+              record.begin() + DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 3);
+    REQUIRE(loadEvent(f.bcu, OBJECT, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
+    const uint32_t versionAddress = f.propertyAddress(OBJECT, PID_PROGRAM_VERSION);
+    const uint32_t peiTypeAddress = f.propertyAddress(OBJECT, PID_PEI_TYPE);
+    auto* const eeprom = static_cast<UserEepromSYSTEMB*>(f.bcu.userEeprom);
+    bool versionRejected = false;
+
+    SECTION("table reference")
+    {
+        f.eeprom->rejectWrites(f.propertyAddress(OBJECT, PID_TABLE_REFERENCE), 2);
+    }
+
+    SECTION("PEI type")
+    {
+        f.eeprom->rejectWrites(peiTypeAddress, 1);
+    }
+
+    SECTION("application ID")
+    {
+        f.eeprom->rejectWrites(versionAddress, static_cast<uint32_t>(applicationId.size()));
+        versionRejected = true;
+    }
+
+    SECTION("allocation size")
+    {
+        f.eeprom->rejectWrites(UserEepromSYSTEMB::allocationSizeFieldStart +
+                               (OBJECT - 1) * UserEepromSYSTEMB::allocationSizeLength,
+                               UserEepromSYSTEMB::allocationSizeLength);
+    }
+
+    CHECK(FAILS_HARD_IN_DEBUG(loadEvent(f.bcu, OBJECT, record)) == LS_ERROR);
+    f.checkLoadingObjectsInError(OBJECT);
+    if (!versionRejected)
+    {
+        std::vector<uint8_t> version(applicationId.size());
+        REQUIRE(eeprom->read(versionAddress, version.data(), static_cast<uint32_t>(version.size())));
+        CHECK(version == applicationId);
+    }
+}
