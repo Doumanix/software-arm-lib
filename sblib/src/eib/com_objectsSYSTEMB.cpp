@@ -84,26 +84,27 @@ void ComObjectsSYSTEMB::processGroupTelegram(const uint16_t addr, const int apci
     if (gapos < 0)
         return;
 
-    // length field has 2 octets and each entry has 4 octets on SYSTEM B
+    // the association table of SYSTEM B, see TableLengthFieldSize and AssociationTableEntrySize
     int assocCount = 0;
-    if (!readAssocCount(2, 4, assocCount))
+    if (!readAssocCount(TableLengthFieldSize, AssociationTableEntrySize, assocCount))
     {
         return;
     }
 
     // Loop over all entries in the association table, as one group address
-    // could be assigned to multiple com-objects. The table is read in chunks, entry i starts at offset 2 + 4 * i.
-    uint8_t chunk[4 * AddrTables::TableReadChunk];
+    // could be assigned to multiple com-objects. The table is read in chunks, entry i starts behind the length field.
+    uint8_t chunk[AssociationTableEntrySize * AddrTables::TableReadChunk];
     for (int first = 0; first < assocCount; first += AddrTables::TableReadChunk)
     {
         const int entries = std::min(AddrTables::TableReadChunk, assocCount - first);
-        if (!bcu->addrTables->readAssocTable(2 + 4 * first, chunk, 4 * entries))
+        if (!bcu->addrTables->readAssocTable(TableLengthFieldSize + AssociationTableEntrySize * first, chunk,
+                                             AssociationTableEntrySize * entries))
         {
             return;
         }
         for (int entry = 0; entry < entries; ++entry)
         {
-            const uint8_t* assoc = chunk + 4 * entry;
+            const uint8_t* assoc = chunk + AssociationTableEntrySize * entry;
             // Check if grp-address index in assoc table matches the dest grp address index
             if (gapos != makeWord(assoc[0], assoc[1]))
             {
@@ -142,37 +143,38 @@ void ComObjectsSYSTEMB::processGroupTelegram(const uint16_t addr, const int apci
 int ComObjectsSYSTEMB::firstObjectAddr(const int objno) const
 {
     // Spec: Resources 4.11.4 Group Object Association Table - Realization Type 6
-    uint8_t count[2];
+    uint8_t count[TableLengthFieldSize];
     if (!bcu->addrTables->readAssocTable(0, count, sizeof(count)))
     {
         return (0);
     }
-    const int assocCount = makeWord(count[0], count[1]); // 2 octets length, 4 octets per entry
+    const int assocCount = makeWord(count[0], count[1]); // the length field, big endian
     uint16_t addressCount = 0;
     if (!bcu->addrTables->tableLength(addressCount))
     {
         return (0);
     }
 
-    // The association table is read in chunks, entry i starts at offset 2 + 4 * i
-    uint8_t chunk[4 * AddrTables::TableReadChunk];
+    // The association table is read in chunks, entry i starts behind the length field
+    uint8_t chunk[AssociationTableEntrySize * AddrTables::TableReadChunk];
     for (int first = 0; first < assocCount; first += AddrTables::TableReadChunk)
     {
         const int entries = std::min(AddrTables::TableReadChunk, assocCount - first);
-        if (!bcu->addrTables->readAssocTable(2 + 4 * first, chunk, 4 * entries))
+        if (!bcu->addrTables->readAssocTable(TableLengthFieldSize + AssociationTableEntrySize * first, chunk,
+                                             AssociationTableEntrySize * entries))
         {
             return (0);
         }
         for (int entry = 0; entry < entries; ++entry)
         {
-            const uint8_t* assoc = chunk + 4 * entry;
+            const uint8_t* assoc = chunk + AssociationTableEntrySize * entry;
             // The association table holds the ASAP, which starts at 1, the object number of the application at 0
             if (makeWord(assoc[2], assoc[3]) != objno + 1)
             {
                 continue;
             }
 
-            // The address table has a 2 octet length field and no individual address, index 1 is the first group
+            // The address table has no individual address behind the length field, index 1 is the first group
             // address
             const int addressTablePos = makeWord(assoc[0], assoc[1]);
             if ((addressTablePos < 1) || (addressTablePos > addressCount))
@@ -180,8 +182,9 @@ int ComObjectsSYSTEMB::firstObjectAddr(const int objno) const
                 continue;
             }
 
-            uint8_t addr[2];
-            if (!bcu->addrTables->readAddrTable(2 * addressTablePos, addr, sizeof(addr)))
+            uint8_t addr[AddressTableEntrySize];
+            const uint32_t addrOffset = TableLengthFieldSize + AddressTableEntrySize * (addressTablePos - 1);
+            if (!bcu->addrTables->readAddrTable(addrOffset, addr, sizeof(addr)))
             {
                 return (0);
             }

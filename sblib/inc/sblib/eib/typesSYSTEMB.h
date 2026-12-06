@@ -11,6 +11,23 @@
 #define SBLIB_KNX_TYPES_SYSTEMB_H_
 
 #include <sblib/eib/types.h>
+#include <cstdint>
+
+// Fixed interface object indexes of SYSTEM B (KNX 03_05_03 3.9.3.3). The index of the table in UserEepromSYSTEMB
+// (MCB, table address, error code) is one less.
+constexpr int ObjectIdxAddressTable = 1;
+constexpr int ObjectIdxAssociationTable = 2;
+constexpr int ObjectIdxGroupObjectTable = 3;
+constexpr int ObjectIdxApplicationProgram1 = 4;
+constexpr int ObjectIdxApplicationProgram2 = 5;
+
+// Layout of the address table (GrAT, KNX 03_05_01 4.16.1) and the association table (GrOAT, 4.17.1, format 1 in
+// 4.17.5.2.5 Table 82) of SYSTEM B: a length field with the number of entries (2 octets, big endian), then the
+// entries. An entry of the address table is a group address, an entry of the association table the TSAP and the
+// ASAP with 2 octets each.
+constexpr uint32_t TableLengthFieldSize = 2;
+constexpr uint32_t AddressTableEntrySize = 2;
+constexpr uint32_t AssociationTableEntrySize = 4;
 
 /**
  * A communication object configuration.

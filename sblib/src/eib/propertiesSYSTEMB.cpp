@@ -18,6 +18,7 @@
 #include <sblib/eib/systemb.h>
 #include <sblib/eib/bus.h>
 #include <sblib/eib/knx_npdu.h>
+#include <sblib/eib/typesSYSTEMB.h>
 
 // PID_ERROR_CODE, DPT_ErrorClass_System (KNX 03_07_02 20.011)
 static constexpr uint8_t ERROR_CLASS_NO_FAULT = 0;
@@ -26,12 +27,6 @@ static constexpr uint8_t ERROR_CLASS_CONFIGURATION_FAULT = 3;
 static constexpr uint8_t ERROR_CLASS_INSUFFICIENT_NON_VOLATILE_MEMORY = 6;
 static constexpr uint8_t ERROR_CLASS_MEMORY_ALLOCATION_SIZE_ZERO = 8;
 static constexpr uint8_t ERROR_CLASS_UNDEFINED_LOAD_COMMAND = 14;
-
-// fixed object indexes of SYSTEM B, KNX 03_05_03 3.9.3.3
-static constexpr int OIDX_ADDRESS_TABLE = 1;
-static constexpr int OIDX_ASSOCIATION_TABLE = 2;
-static constexpr int OIDX_APPLICATION_PROGRAM_1 = 4;
-static constexpr int OIDX_APPLICATION_PROGRAM_2 = 5;
 
 // segment control record (AllocAbsTaskSeg): start address, PEI type, application ID / table ID and version
 static constexpr int SEGMENT_CONTROL_RECORD_LENGTH = 8;
@@ -209,19 +204,19 @@ LoadState PropertiesSYSTEMB::handleAllocAbsTaskSegment(const int objectIdx, cons
     bool written = false;
     switch (objectIdx)
     {
-        case OIDX_ADDRESS_TABLE:
-        case OIDX_ASSOCIATION_TABLE:
+        case ObjectIdxAddressTable:
+        case ObjectIdxAssociationTable:
             written = userEeprom->setTableAddr(objectIdx - 1, address);
             break;
 
-        case OIDX_APPLICATION_PROGRAM_1:
+        case ObjectIdxApplicationProgram1:
             written = userEeprom->setTableAddr(objectIdx - 1, address) &&
                       userEeprom->setAppPeiType(payLoad[SEGMENT_CONTROL_PEI_TYPE]) &&
                       userEeprom->write(userEeprom->startAddr() + UserEepromSYSTEMB::eibObjVerOffset, applicationId,
                                         SEGMENT_CONTROL_APPLICATION_ID_LENGTH);
             break;
 
-        case OIDX_APPLICATION_PROGRAM_2:
+        case ObjectIdxApplicationProgram2:
             written = userEeprom->setTableAddr(objectIdx - 1, address) &&
                       userEeprom->setUInt8(userEeprom->startAddr() + UserEepromSYSTEMB::commsSeg0PeiTypeOffset,
                                            payLoad[SEGMENT_CONTROL_PEI_TYPE]) &&
@@ -750,19 +745,16 @@ static constexpr uint8_t ACCESS_READ_LEVEL_3 = 0x30;
 static constexpr uint8_t ACCESS_WRITE_LEVEL_3 = 0x03;
 static constexpr uint8_t ACCESS_WRITE_LEVEL_1 = 0x01;
 static constexpr uint8_t PD_TYPE_WRITE_ENABLE = 0x80; // bit 7 of the type octet of the property description
-static constexpr int FIRST_APPLICATION_OBJECT_IDX = 4; // application program 1, 2 is the object index 5
 static constexpr uint8_t MAX_NR_OF_ELEM_HIGH_MASK = 0x0F; // max_nr_of_elem has 12 bit, octet 6 holds the upper 4
 static constexpr int NR_OF_ELEM_SHIFT = 4; // nr_of_elem is the upper nibble of the octet in front of the start index
 
-// PID_TABLE of the association table object in format 1 (KNX 03_05_01 4.17.5.2.5, Table 82): the table starts with
-// the number of associations (2 octets), each association has the TSAP and the ASAP with 2 octets each
-static constexpr uint32_t ASSOCIATION_LENGTH_SIZE = 2;
-static constexpr uint32_t ASSOCIATION_ENTRY_SIZE = 4;
-// the maximum length of PID_TABLE is fixed in the device (KNX 03_05_01 4.17.5.2.5): the associations that fit into
-// the whole range of the data relative allocation, independent of the segment allocated at the moment
+// PID_TABLE of the association table object in format 1 (KNX 03_05_01 4.17.5.2.5, Table 82), layout see
+// TableLengthFieldSize and AssociationTableEntrySize. The maximum length of PID_TABLE is fixed in the device
+// (KNX 03_05_01 4.17.5.2.5): the associations that fit into the whole range of the data relative allocation,
+// independent of the segment allocated at the moment
 static constexpr uint32_t ASSOCIATION_MAX_ELEMENTS =
-    (UserEepromSYSTEMB::allocationEnd - UserEepromSYSTEMB::allocationStart - ASSOCIATION_LENGTH_SIZE) /
-    ASSOCIATION_ENTRY_SIZE;
+    (UserEepromSYSTEMB::allocationEnd - UserEepromSYSTEMB::allocationStart - TableLengthFieldSize) /
+    AssociationTableEntrySize;
 static_assert(ASSOCIATION_MAX_ELEMENTS <= 0xFFF, "max_nr_of_elem of PID_TABLE has 12 bit");
 
 /**
@@ -818,7 +810,7 @@ static void correctTableObjectDescription(const int objectIdx, uint8_t* sendBuff
 
     const PropertyAccessLevel* levels = ACCESS_TABLE_OBJECTS;
     size_t count = sizeof(ACCESS_TABLE_OBJECTS) / sizeof(ACCESS_TABLE_OBJECTS[0]);
-    if (objectIdx >= FIRST_APPLICATION_OBJECT_IDX)
+    if (objectIdx >= ObjectIdxApplicationProgram1)
     {
         levels = ACCESS_APPLICATION_OBJECTS;
         count = sizeof(ACCESS_APPLICATION_OBJECTS) / sizeof(ACCESS_APPLICATION_OBJECTS[0]);
@@ -850,7 +842,7 @@ int PropertiesSYSTEMB::propertyElements(const int objectIdx, const PropertyID pr
         return static_cast<int>(UserEepromSYSTEMB::mcbElements(objectIdx - 1));
     }
 
-    if ((propertyId == PID_TABLE) && (objectIdx == OIDX_ASSOCIATION_TABLE))
+    if ((propertyId == PID_TABLE) && (objectIdx == ObjectIdxAssociationTable))
     {
         // also without an allocated segment, the management client reads it before the unload (KNX 03_05_01
         // 4.17.5.3.1) and 0 indicates a problem (KNX 03_03_07 3.4.3.1)
@@ -861,20 +853,21 @@ int PropertiesSYSTEMB::propertyElements(const int objectIdx, const PropertyID pr
 
 uint32_t PropertiesSYSTEMB::allocatedAssociations() const
 {
-    const uint32_t size = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom)->allocationSize(OIDX_ASSOCIATION_TABLE - 1);
-    if (size < ASSOCIATION_LENGTH_SIZE)
+    const UserEepromSYSTEMB* const userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
+    const uint32_t size = userEeprom->allocationSize(ObjectIdxAssociationTable - 1);
+    if (size < TableLengthFieldSize)
     {
         return 0;
     }
-    return (size - ASSOCIATION_LENGTH_SIZE) / ASSOCIATION_ENTRY_SIZE;
+    return (size - TableLengthFieldSize) / AssociationTableEntrySize;
 }
 
 uint32_t PropertiesSYSTEMB::associationCount() const
 {
-    uint8_t length[ASSOCIATION_LENGTH_SIZE];
-    if ((bcu->userEeprom->loadState(OIDX_ASSOCIATION_TABLE) != LS_LOADED) ||
-        (static_cast<UserEepromSYSTEMB*>(bcu->userEeprom)->tableAddr(OIDX_ASSOCIATION_TABLE - 1) == 0) ||
-        !bcu->addrTables->readAssocTable(0, length, ASSOCIATION_LENGTH_SIZE))
+    uint8_t length[TableLengthFieldSize];
+    if ((bcu->userEeprom->loadState(ObjectIdxAssociationTable) != LS_LOADED) ||
+        (static_cast<UserEepromSYSTEMB*>(bcu->userEeprom)->tableAddr(ObjectIdxAssociationTable - 1) == 0) ||
+        !bcu->addrTables->readAssocTable(0, length, TableLengthFieldSize))
     {
         return 0;
     }
@@ -901,13 +894,13 @@ bool PropertiesSYSTEMB::associationTableReadTelegram(const int count, const int 
         return true;
     }
 
-    const int len = count * static_cast<int>(ASSOCIATION_ENTRY_SIZE);
+    const int len = count * static_cast<int>(AssociationTableEntrySize);
     if ((count < 1) || (static_cast<uint32_t>(start + count - 1) > associations) || (len > PROPERTY_MAX_VALUE_LENGTH))
     {
         return false; // elements out of range or length error
     }
 
-    const uint32_t offset = ASSOCIATION_LENGTH_SIZE + (start - 1) * ASSOCIATION_ENTRY_SIZE;
+    const uint32_t offset = TableLengthFieldSize + (start - 1) * AssociationTableEntrySize;
     if (!bcu->addrTables->readAssocTable(offset, sendBuffer + (tpciIndex + 6), len))
     {
         return false;
@@ -992,7 +985,7 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
     if (!def)
         return false; // not found
 
-    if ((objectIdx == OIDX_ASSOCIATION_TABLE) && (propertyId == PID_TABLE))
+    if ((objectIdx == ObjectIdxAssociationTable) && (propertyId == PID_TABLE))
     {
         return associationTableReadTelegram(count, start, sendBuffer); // read from the table, not from the def
     }
