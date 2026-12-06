@@ -243,18 +243,45 @@ jobs:
           echo "lib-test-cases x64_rp (MemMapper large indices): ${total} CTest cases, all passed" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Host tests (RP2350 port, test/rp2350-host)
         working-directory: apps/software-arm-lib/test/rp2350-host
+        shell: bash
         run: |
-          cmake --workflow --preset host-test
-          # every listed target is required and must pass; a missing one fails the job
-          for n in rp2350_host_tests rp2350_bus_tests rp2350_iap_tests rp2350_pin_tests rp2350_store_tests \
-                   rp2350_bus_tests_lf254 rp2350_bus_tests_lf56; do
-            t="cmake-build/host/$n"
-            if [ ! -x "$t" ]; then
-              echo "$n: MISSING" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1
-            fi
-            out=$("$t") || { echo "$n: FAILED" | tee -a "$GITHUB_STEP_SUMMARY"; echo "$out" | tail -20; exit 1; }
-            echo "$n: $(echo "$out" | grep 'All tests passed')" | tee -a "$GITHUB_STEP_SUMMARY"
-          done
+          # The programs are what CTest knows (add_test in test/rp2350-host/CMakeLists.txt), no name list here. Rules: every registered
+          # program runs and must pass (a registered but not built one is "Not Run", a skipped one counts as red); no test at all is red
+          # (--no-tests=error); a program with 0 test cases is red (Catch 2.13 ends with exit 0 and "No tests ran").
+          set -o pipefail
+          cmake --preset host
+          cmake --build --preset host
+          log="$RUNNER_TEMP/rp2350-host-ctest.log"
+          rc=0
+          ctest --preset host --output-on-failure --no-tests=error -V 2>&1 | tr -d '\r' | tee "$log" || rc=$?
+          # Per program from the CTest log: result line "N/M Test #N: name ... <status>" (any status but Passed is red), the LAST Catch line
+          # of test N ("All tests passed (… in K test cases)" or "No tests ran" = 0), and the program count against "… out of M".
+          report=$(awk '
+            /^ *[0-9]+: All tests passed \(.* in [0-9]+ test cases?\)/ { s = $0; sub(/^ */, "", s); i = s; sub(/:.*/, "", i); sub(/.* in /, "", s); sub(/ test case.*/, "", s); cases[i] = s }
+            /^ *[0-9]+: No tests ran/ { i = $0; sub(/^ */, "", i); sub(/:.*/, "", i); cases[i] = 0 }
+            /^ *[0-9]+\/[0-9]+ +Test +#[0-9]+: / {
+              i = $0; sub(/.*Test +#/, "", i); sub(/:.*/, "", i); n = $0; sub(/.*Test +#[0-9]+: /, "", n); rest = n
+              sub(/ \.\..*$/, "", n); sub(/^.*[^.]  *\.\.+/, "", rest)
+              st = "Failed"; if (rest ~ /Passed/) st = "Passed"; else if (rest ~ /Not Run/) st = "Not Run"; else if (rest ~ /Skipped/) st = "Skipped"
+              names[++k] = n; idx[k] = i; stat[k] = st
+            }
+            /tests passed, [0-9]+ tests failed out of [0-9]+/ { m = $0; sub(/.*out of /, "", m); total = m + 0 }
+            END {
+              for (j = 1; j <= k; j++) {
+                c = cases[idx[j]]; msg = names[j] ": " stat[j]
+                if (stat[j] == "Passed" && c + 0 > 0) msg = msg ", " c " test cases"
+                else if (stat[j] == "Passed") { msg = msg ", 0 test cases = FAILED"; bad = 1 } else bad = 1
+                print msg
+              }
+              if (k != total) { print "program count " k " <> CTest total " total; bad = 1 }
+              print "PROGRAMS " k; print "BAD " bad + 0
+            }' "$log")
+          { echo "$report" | grep -v -e '^PROGRAMS ' -e '^BAD ' || true; } | sed 's/^/rp2350-host: /' | tee -a "$GITHUB_STEP_SUMMARY"
+          progs=$(echo "$report" | sed -n 's/^PROGRAMS //p'); bad=$(echo "$report" | sed -n 's/^BAD //p')
+          if [ "$rc" -ne 0 ] || [ "${progs:-0}" -lt 1 ] || [ "${bad:-1}" -ne 0 ]; then
+            echo "rp2350-host: FAILED (ctest exit $rc, ${progs:-0} programs)" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1
+          fi
+          echo "rp2350-host: ${progs} programs, all passed" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: RP2350 examples
         run: |

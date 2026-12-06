@@ -26,6 +26,9 @@
         {
             "name": "host",
             "configurePreset": "host",
+            "execution": {
+                "noTestsAction": "error"
+            },
             "output": {
                 "outputOnFailure": true
             }
