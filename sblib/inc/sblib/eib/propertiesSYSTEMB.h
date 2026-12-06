@@ -70,6 +70,16 @@ private:
     SYSTEMB* bcu;
 
     /**
+     * A write of the user memory failed during the load process: like the failed write of a property in
+     * PropertiesBCU2::propertyValueWriteTelegram(), every load state machine in Loading goes to Error with
+     * PID_ERROR_CODE 1 (KNX 03_05_01 4.23.2.3.2, SYSTEMB::userMemoryWriteFailed()). A debug build stops then
+     * (failHardInDebug()).
+     *
+     * @return LS_ERROR, the result of the load event
+     */
+    LoadState downloadWriteFailed() const;
+
+    /**
      * Maximum number of elements of a property of the property tables: the elements of the MCB for PID_MCB_TABLE of
      * the interface objects 1 to 5 (UserEepromSYSTEMB::mcbElements()), the associations that fit into the whole
      * range of the data relative allocation [UserEepromSYSTEMB::allocationStart, UserEepromSYSTEMB::allocationEnd)

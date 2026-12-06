@@ -57,6 +57,13 @@ void PropertiesSYSTEMB::setWriteFailedErrorCode(const int objectIdx) const
     setObjectErrorCode(bcu, objectIdx, ERROR_CLASS_GENERAL_DEVICE_FAULT);
 }
 
+LoadState PropertiesSYSTEMB::downloadWriteFailed() const
+{
+    bcu->userMemoryWriteFailed(); // in Loading: Error and PID_ERROR_CODE 1
+    failHardInDebug();
+    return LS_ERROR;
+}
+
 /**
  * NOT IMPLEMENTED!
  * should handle Additional Load Control: LoadEvent: AllocAbsDataSeg (segment type 0) <LdCtrlAbsSegment>
@@ -243,6 +250,22 @@ LoadState PropertiesSYSTEMB::handleAllocAbsTaskSegment(const int objectIdx, cons
 }
 
 /**
+ * Sets the allocation of a table: table address, allocation size and the size of the MCB element 1, the MCB access
+ * gets the lowest level for the tables 0 to 2. All fields are written, also if one of the writes fails.
+ *
+ * @return true if all fields are written, false if a write failed
+ */
+static bool setAllocation(UserEepromSYSTEMB* userEeprom, const uint32_t tableIdx, const uint16_t address,
+                          const uint32_t size)
+{
+    bool written = userEeprom->setTableAddr(tableIdx, address);
+    written = userEeprom->setAllocationSize(tableIdx, size) && written;
+    written = userEeprom->setMcbSize(tableIdx, size) && written;
+    written = userEeprom->setDefaultMcbAccess(tableIdx) && written;
+    return written;
+}
+
+/**
  * Additional Load Control: LoadEvent: DataRelativeAllocation (segment type 0x0B), KNX 03_05_03 3.5.1.2
  *
  * The segment is allocated ascending in [UserEepromSYSTEMB::allocationStart, UserEepromSYSTEMB::allocationEnd),
@@ -258,6 +281,9 @@ LoadState PropertiesSYSTEMB::handleAllocAbsTaskSegment(const int objectIdx, cons
  * received" (KNX 03_07_02 20.011 p. 55, set on the transition to Error, 03_05_01 4.2.28 p. 40). No memory is allocated,
  * so the table address is 0 ("In any other case the reference pointer shall be set to zero", 03_05_03 3.5.1.2 p. 39),
  * the allocation size and the MCB size are 0 as well.
+ *
+ * If a write of the allocation or of the fill byte fails, the load state is Error: an error during the load process
+ * (KNX 03_05_01 4.23.2.3.2), see downloadWriteFailed(). The code 8 or 6 is set before, it stays.
  *
  * DMP_LoadStateMachineWrite_RCo_Mem (APCI_MEMORY_WRITE_PDU) See KNX Spec. 3/5/2 3.28.2 p.109  (deprecated) or
  * DMP_LoadStateMachineWrite_RCo_IO (ApciPropertyValueWrite) See KNX Spec. 3/5/2 3.28.3.4 p.116
@@ -300,13 +326,13 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
 
     if (reqMemSize == 0)
     {
-        // no memory is allocated, the table has no address
-        userEeprom->setTableAddr(tableIdx, 0);
-        userEeprom->setAllocationSize(tableIdx, 0);
-        userEeprom->setMcbSize(tableIdx, 0);
-        userEeprom->setDefaultMcbAccess(tableIdx); // the lowest access level for the tables 0 to 2
         // error code 8: memory allocation command with size 0 received (DPT_ErrorClass_System), KNX 03_07_02 20.011
         userEeprom->setErrorCode(tableIdx, ERROR_CLASS_MEMORY_ALLOCATION_SIZE_ZERO);
+        // no memory is allocated, the table has no address
+        if (!setAllocation(userEeprom, tableIdx, 0, 0))
+        {
+            return downloadWriteFailed();
+        }
         return LS_ERROR;
     }
 
@@ -334,30 +360,31 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
 
     if ((newAddress > UserEepromSYSTEMB::allocationEnd) || (reqMemSize > UserEepromSYSTEMB::allocationEnd - newAddress))
     {
-        // no room left, the table is not allocated
-        userEeprom->setTableAddr(tableIdx, 0);
-        userEeprom->setAllocationSize(tableIdx, 0);
-        userEeprom->setMcbSize(tableIdx, 0);
-        userEeprom->setDefaultMcbAccess(tableIdx);
         // error code 6: insufficient non volatile memory (DPT_ErrorClass_System), see KNX 03_05_01 4.2.28
         userEeprom->setErrorCode(tableIdx, ERROR_CLASS_INSUFFICIENT_NON_VOLATILE_MEMORY);
+        // no room left, the table is not allocated
+        if (!setAllocation(userEeprom, tableIdx, 0, 0))
+        {
+            return downloadWriteFailed();
+        }
         return LS_ERROR;
     }
 
     // the allocation size is the segment of the table, the MCB element 1 starts with it (the Management Client may
     // overwrite the element with the size of a subsegment in Loading)
-    userEeprom->setTableAddr(tableIdx, newAddress);
-    userEeprom->setAllocationSize(tableIdx, reqMemSize);
-    userEeprom->setMcbSize(tableIdx, reqMemSize);
-    userEeprom->setDefaultMcbAccess(tableIdx); // the lowest access level for the tables 0 to 2
+    bool written = setAllocation(userEeprom, tableIdx, newAddress, reqMemSize);
 
     // Mode = 0x01 => fill allocated memory
     if (payLoad[4] > 0)
     {
         const uint8_t fillByte = payLoad[5];
-        bcu->userEeprom->fill(newAddress, reqMemSize, fillByte);
+        written = userEeprom->fill(newAddress, reqMemSize, fillByte) && written;
     }
 
+    if (!written)
+    {
+        return downloadWriteFailed();
+    }
     return LS_LOADING;
 }
 

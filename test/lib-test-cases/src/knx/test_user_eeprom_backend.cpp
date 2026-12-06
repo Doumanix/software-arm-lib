@@ -17,6 +17,7 @@
 #include <sblib/eib/bcu1.h>
 #include <sblib/eib/mask0701.h>
 #include <sblib/eib/systemb.h>
+#include <sblib/eib/typesSYSTEMB.h>
 #include <sblib/eib/userEepromSYSTEMB.h>
 #include <sblib/eib/userEepromBackend.h>
 #include <sblib/timer.h>
@@ -917,4 +918,160 @@ TEST_CASE("SYSTEM B: Load Completed over PID_LOAD_STATE_CONTROL stores the exten
     CHECK(backend.flushes == 1);
     // secures the behaviour, not the fix: AddrTablesSYSTEMB::indexOfAddr() reads the user memory, there is no RAM copy
     CHECK(bcu->addrTables->indexOfAddr(GROUP_ADDRESS) == 1);
+}
+
+namespace
+{
+    /**
+     * User EEPROM of System B that rejects the writes to [rejectStart, rejectEnd), like a backend that can't write
+     * (UserEeprom::writeBlock() returns false). System B takes no UserEepromBackend (see the test case "System B keeps
+     * the RAM mirror of the user EEPROM"), so the rejection sits below the Memory API.
+     */
+    class RejectingUserEeprom final : public UserEepromSYSTEMB
+    {
+    public:
+        /** Rejects every write that touches one of the @p length octets from @p start */
+        void rejectWrites(const uint32_t start, const uint32_t length)
+        {
+            rejectStart = start;
+            rejectEnd = start + length;
+        }
+
+        int rejectedWrites = 0; //!< writes rejected so far
+
+    protected:
+        [[nodiscard]] bool writeBlock(const uint32_t address, const uint8_t* src, const uint32_t count) override
+        {
+            if ((address < rejectEnd) && (address + count > rejectStart))
+            {
+                rejectedWrites++;
+                return false;
+            }
+            return UserEepromSYSTEMB::writeBlock(address, src, count);
+        }
+
+    private:
+        uint32_t rejectStart = 0;
+        uint32_t rejectEnd = 0;
+    };
+
+    class RejectingSystemB final : public SYSTEMB
+    {
+    public:
+        explicit RejectingSystemB(RejectingUserEeprom* eeprom) :
+            SYSTEMB(new UserRamSYSTEMB(), eeprom, new ComObjectsSYSTEMB(this), new AddrTablesSYSTEMB(this),
+                    new PropertiesSYSTEMB(this))
+        {}
+    };
+
+    /** System B with a @ref RejectingUserEeprom; the address table is in Loading, the group object table Unloaded */
+    struct RejectingFixture
+    {
+        RejectingUserEeprom* const eeprom = new RejectingUserEeprom(); // the bcu deletes it
+        RejectingSystemB bcu{eeprom};
+
+        RejectingFixture()
+        {
+            IAP_Init_Flash(0xff);
+            bcu.begin(0x004c, 0x03f2, 0x10);
+            REQUIRE(bcu.userEeprom->backend() == nullptr);
+            REQUIRE(loadEvent(bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
+            REQUIRE(bcu.userEeprom->loadState(ObjectIdxGroupObjectTable) == LS_UNLOADED);
+        }
+
+        /** Address of the value of a property in the user EEPROM */
+        uint32_t propertyAddress(const uint8_t objectIdx, const PropertyID propertyId)
+        {
+            const PropertyDef* def = bcu.properties->propertyDef(objectIdx, propertyId);
+            REQUIRE(def != nullptr);
+            REQUIRE(def->valueMemory(&bcu) == bcu.userEeprom);
+            return def->valueAddress(&bcu);
+        }
+
+        /**
+         * KNX 03_05_01 4.23.2.3.2: the failed write is an error during the load process, the load state machines in
+         * Loading go to Error; 4.2.28 and 03_07_02 20.011: their PID_ERROR_CODE is 1 (general device fault, see
+         * propertiesSYSTEMB.cpp). An object that is not in Loading keeps its state and code.
+         *
+         * @param code PID_ERROR_CODE of @p objectIdx: 1, or the cause its load event set before the write failed
+         */
+        void checkLoadingObjectsInError(const uint8_t objectIdx, const uint8_t code = ERROR_CODE_GENERAL_DEVICE_FAULT)
+        {
+            CHECK(eeprom->rejectedWrites > 0);
+            CHECK(bcu.userEeprom->loadState(objectIdx) == LS_ERROR);
+            CHECK(readErrorCode(bcu, objectIdx) == code);
+            CHECK(bcu.userEeprom->loadState(OT_ADDR_TABLE) == LS_ERROR);
+            CHECK(readErrorCode(bcu, OT_ADDR_TABLE) == ERROR_CODE_GENERAL_DEVICE_FAULT);
+            CHECK(bcu.userEeprom->loadState(ObjectIdxGroupObjectTable) == LS_UNLOADED);
+            CHECK(readErrorCode(bcu, ObjectIdxGroupObjectTable) == ERROR_CODE_NO_FAULT);
+        }
+    };
+
+    /** Additional Load Control with the data relative allocation (KNX 03_05_03 3.5.1.2) of @p size octets */
+    std::vector<uint8_t> dataRelativeAllocationIo(const uint32_t size, const uint8_t mode, const uint8_t fill)
+    {
+        std::vector<uint8_t> data = mask07xx::loadControlIo(LC_ADDITIONAL_LOAD_CONTROLS);
+        data[1] = ST_DATA_RELATIVE_ALLOCATION;
+        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 0] = static_cast<uint8_t>(size >> 24);
+        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 1] = static_cast<uint8_t>(size >> 16);
+        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 2] = static_cast<uint8_t>(size >> 8);
+        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 3] = static_cast<uint8_t>(size);
+        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 4] = mode;
+        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 5] = fill;
+        return data;
+    }
+}
+
+// KNX 03_05_03 3.5.1.2: the data relative allocation sets the table reference and the size of the segment, the mode 01h
+// fills it. A write of it that fails is an error during the load process (03_05_01 4.23.2.3.2): the response holds
+// Error.
+TEST_CASE("SYSTEM B: a failed write of the data relative allocation sets the load state Error",
+          "[userEeprom][loadStateError][systemB]")
+{
+    RejectingFixture f;
+    constexpr uint8_t FILL_MODE = 0x01;
+    constexpr uint8_t FILL_BYTE = 0xA5;
+    // DPT_ErrorClass_System (KNX 03_07_02 20.011)
+    constexpr uint8_t ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY = 6;
+    constexpr uint8_t ERROR_CODE_MEMORY_ALLOCATION_SIZE_ZERO = 8;
+    uint32_t size = 0x10;
+    uint8_t code = ERROR_CODE_GENERAL_DEVICE_FAULT;
+    REQUIRE(loadEvent(f.bcu, OT_ASSOC_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
+
+    SECTION("table reference")
+    {
+        f.eeprom->rejectWrites(f.propertyAddress(OT_ASSOC_TABLE, PID_TABLE_REFERENCE), 2);
+    }
+
+    SECTION("MCB")
+    {
+        f.eeprom->rejectWrites(f.propertyAddress(OT_ASSOC_TABLE, PID_MCB_TABLE), UserEepromSYSTEMB::mcbElementSize);
+    }
+
+    SECTION("fill byte")
+    {
+        // the first segment starts at the begin of the allocation range
+        f.eeprom->rejectWrites(UserEepromSYSTEMB::allocationStart, 1);
+    }
+
+    // The size 0 and a segment that doesn't fit end in Error with their own code (03_05_01 4.2.28), the table
+    // reference is set to 0 (03_05_03 3.5.1.2). That write fails afterwards, while the load event cleans up: the code
+    // of the load event stays.
+    SECTION("table reference set to 0 after the size 0")
+    {
+        size = 0;
+        code = ERROR_CODE_MEMORY_ALLOCATION_SIZE_ZERO;
+        f.eeprom->rejectWrites(f.propertyAddress(OT_ASSOC_TABLE, PID_TABLE_REFERENCE), 2);
+    }
+
+    SECTION("table reference set to 0 after a segment that doesn't fit")
+    {
+        size = UserEepromSYSTEMB::allocationEnd - UserEepromSYSTEMB::allocationStart + 1;
+        code = ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY;
+        f.eeprom->rejectWrites(f.propertyAddress(OT_ASSOC_TABLE, PID_TABLE_REFERENCE), 2);
+    }
+
+    CHECK(FAILS_HARD_IN_DEBUG(loadEvent(f.bcu, OT_ASSOC_TABLE, dataRelativeAllocationIo(size, FILL_MODE, FILL_BYTE)))
+          == LS_ERROR);
+    f.checkLoadingObjectsInError(OT_ASSOC_TABLE, code);
 }
