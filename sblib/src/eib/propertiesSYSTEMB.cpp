@@ -746,7 +746,11 @@ static bool propertyWriteFailed(SYSTEMB* bcu, const Memory* memory)
  */
 static bool writeConvertedDeviceValue(SYSTEMB* bcu, const PropertyDef* def, const uint8_t value)
 {
-    uint8_t stored = *def->valuePointer(bcu);
+    uint8_t stored;
+    if (!def->readValue(bcu, 0, &stored, 1))
+    {
+        return false;
+    }
     switch (def->id)
     {
         case PID_ROUTING_COUNT:
@@ -1013,6 +1017,44 @@ bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const Prop
     return true;
 }
 
+/**
+ * Copies @p len octets of the value of @p def from @p offset into the response at @p dst, read through
+ * PropertyDef::readValue(): numbers reversed, byte arrays in the stored order (the order of the telegram).
+ *
+ * @return false if the value can't be read
+ */
+static bool copyValueToResponse(BcuBase* bcu, const PropertyDef* def, const PropertyDataType type, const int offset,
+                                const int len, uint8_t* dst)
+{
+    uint8_t value[PROPERTY_MAX_VALUE_LENGTH];
+    if (!def->readValue(bcu, offset, value, len))
+    {
+        return false;
+    }
+
+    if (type < PDT_CHAR_BLOCK)
+    {
+        reverseCopy(dst, value, len);
+    }
+    else
+    {
+        memcpy(dst, value, len);
+    }
+    return true;
+}
+
+/** Gets the value of a converted property of the device object (isConvertedDeviceProperty()) through the read API */
+static bool readConvertedDeviceValue(BcuBase* bcu, const PropertyDef* def, uint8_t& value)
+{
+    uint8_t stored;
+    if (!def->readValue(bcu, 0, &stored, 1))
+    {
+        return false;
+    }
+    value = convertedDeviceValue(bcu, PropertyID(def->id), stored);
+    return true;
+}
+
 bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const PropertyID propertyId, const int count, int start, uint8_t* sendBuffer)
 {
     // DB_PROPERTIES(serial.print("propertyValueReadTelegram: "); printObjectIdx(objectIdx); serial.print(" "); printPropertyID(propertyId);serial.println(););
@@ -1026,7 +1068,6 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
     }
 
     const auto type = (PropertyDataType)(def->control & PC_TYPE_MASK);
-    const uint8_t* valuePtr = def->valuePointer(bcu);
 
     const int numElements = propertyElements(objectIdx, propertyId);
     if (start == 0)
@@ -1056,7 +1097,10 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
 
     if (isConvertedDeviceProperty(objectIdx, propertyId))
     {
-        sendBuffer[telegramTpciIndex(sendBuffer) + 6] = convertedDeviceValue(bcu, propertyId, *valuePtr);
+        if (!readConvertedDeviceValue(bcu, def, sendBuffer[telegramTpciIndex(sendBuffer) + 6]))
+        {
+            return false;
+        }
     }
     else if (propertyId == PID_MCB_TABLE)
     {
@@ -1074,12 +1118,16 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
 
         sendBuffer[telegramTpciIndex(sendBuffer) + 6] = 0;
         sendBuffer[telegramTpciIndex(sendBuffer) + 7] = 0;
-        reverseCopy(sendBuffer + (telegramTpciIndex(sendBuffer) + 8), valuePtr, 2);
+        // the 16 bit address is reversed like a number
+        if (!copyValueToResponse(bcu, def, PDT_UNSIGNED_INT, 0, 2, sendBuffer + (telegramTpciIndex(sendBuffer) + 8)))
+        {
+            return false;
+        }
     }
-    else if (type < PDT_CHAR_BLOCK)
-        reverseCopy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), valuePtr + start * size, len);
-    else
-        memcpy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), valuePtr + start * size, len);
+    else if (!copyValueToResponse(bcu, def, type, start * size, len, sendBuffer + (telegramTpciIndex(sendBuffer) + 6)))
+    {
+        return false;
+    }
 
     telegramAddApduLength(sendBuffer, len);
 
@@ -1099,7 +1147,6 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
     }
 
     const PropertyDataType type = def->type();
-    uint8_t* valuePtr = def->valuePointer(bcu);
     Memory* memory = def->valueMemory(bcu);
 
     // A_PropertyValue_Write has the TPCI in octet 6 of a standard and in octet 7 of an extended frame
@@ -1149,7 +1196,10 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
             {
                 return false; // no programming pin, the programming mode can not be set, or the write failed
             }
-            sendBuffer[telegramTpciIndex(sendBuffer) + 6] = convertedDeviceValue(bcu, propertyId, *valuePtr);
+            if (!readConvertedDeviceValue(bcu, def, sendBuffer[telegramTpciIndex(sendBuffer) + 6]))
+            {
+                return false;
+            }
         }
         else if (propertyId == PID_MCB_TABLE)
         {
@@ -1190,13 +1240,11 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
                 return propertyWriteFailed(bcu, memory);
             }
 
-            if (type < PDT_CHAR_BLOCK)
+            // the response holds the value read back (03_03_07 3.4.4.2)
+            uint8_t* const response = sendBuffer + (telegramTpciIndex(sendBuffer) + 6);
+            if (!copyValueToResponse(bcu, def, type, start * size, len, response))
             {
-                reverseCopy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), valuePtr + start * size, len);
-            }
-            else
-            {
-                memcpy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), valuePtr + start * size, len);
+                return false;
             }
         }
         if (def->isEepromPointer())
