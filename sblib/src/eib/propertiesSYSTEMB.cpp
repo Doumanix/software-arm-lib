@@ -803,7 +803,8 @@ static constexpr PropertyAccessLevel ACCESS_APPLICATION_OBJECTS[] =
 
 /**
  * Corrects access and type in the property description of the interface objects 1 to 5. The base class sends the
- * access byte 50h (K5.8) and the type as far as it fits into PropertyDef::control. A property that is not in the table
+ * access byte F1h or 50h for all properties instead of the levels of Vol 6 Profiles A.2 and the type as far as it fits
+ * into PropertyDef::control. A property that is not in the table
  * keeps the values of the base class. The write enable flag is kept, a property that is not write enabled gets the
  * write level 0.
  */
@@ -928,7 +929,7 @@ bool PropertiesSYSTEMB::readMcbElements(const int objectIdx, const int first, co
 bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const PropertyID propertyId, const int index, uint8_t* sendBuffer)
 {
     // the base class sends PDT_VERSION and PDT_BITSET8 as PDT_GENERIC_02 and PDT_GENERIC_01, because PropertyDef::control
-    // has no room for them, and the access byte F1h/50h for all properties (K5.8)
+    // has no room for them, and the access byte F1h/50h for all properties instead of the levels of Vol 6 Profiles A.2
     const bool found = PropertiesMASK0701::propertyDescReadTelegram(objectIdx, propertyId, index, sendBuffer);
     if (!found)
     {
