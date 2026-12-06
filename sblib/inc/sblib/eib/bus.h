@@ -187,6 +187,8 @@ public:
      *          Only reads, safe to call from the main program and from interrupts.
      *          To find the ending of an own frame: ask @ref sendingFrame (false) and read the count before
      *          @ref sendTelegram; the next count is the ending of that frame.
+     *          Compare with (count - before) & 0xffffff: 1 is the ending of that frame, more than 1 means the result
+     *          belongs to a later frame, the result of that frame is not known.
      * @return The count and the result
      */
     [[nodiscard]] SendStatus sendStatus() const;
