@@ -57,6 +57,8 @@ public:
     static constexpr uint32_t DeviceControlShadowIndex = 1; //!< Shadow byte of the device control
     static constexpr uint32_t PeiTypeShadowIndex = 2;       //!< Shadow byte of the PEI type
     static constexpr uint32_t ShadowSize = 3;               //!< Shadow bytes that every mask needs behind the user RAM
+    static_assert((RunStateShadowIndex < ShadowSize) && (DeviceControlShadowIndex < ShadowSize) &&
+                  (PeiTypeShadowIndex < ShadowSize), "every shadow byte must be inside of ShadowSize");
 
     /**
      * @brief Run state of the application program
