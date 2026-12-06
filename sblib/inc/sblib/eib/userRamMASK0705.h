@@ -17,11 +17,11 @@
 class UserRamMASK0705 : public UserRamMASK0701
 {
 public:
-    explicit UserRamMASK0705() : UserRamMASK0705(0x5FC, 0x304, 3) {}
+    explicit UserRamMASK0705() : UserRamMASK0705(0x5FC, 0x304) {}
 
 protected:
-    UserRamMASK0705(const uint32_t start, const uint32_t size, const uint32_t shadowSize)
-        : UserRamMASK0701(start, size, shadowSize) {}
+    UserRamMASK0705(const uint32_t start, const uint32_t size)
+        : UserRamMASK0701(start, size) {}
 };
 
 #endif /* SBLIB_KNX_USERRAM_MASK0705_H_ */

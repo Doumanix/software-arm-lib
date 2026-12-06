@@ -41,7 +41,8 @@ public:
     UserRam& operator=(const UserRam&) = delete;
     UserRam& operator=(UserRam&&) = delete;
 
-    explicit UserRam(uint32_t start, uint32_t size, uint32_t shadowSize);
+    /** User RAM of @p size bytes from @p start, followed by @ref ShadowSize shadow bytes outside of its range. */
+    explicit UserRam(uint32_t start, uint32_t size);
 
     /**
      * System status. See enum @ref BcuStatus
@@ -133,8 +134,6 @@ protected:
 private:
     /** @return True if a block is accessible, inside of the user RAM range or just the status address */
     [[nodiscard]] bool blockAccessible(uint32_t address, uint32_t count) const;
-
-    uint32_t shadowSize;
 };
 
 

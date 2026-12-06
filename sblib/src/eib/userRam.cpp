@@ -22,14 +22,11 @@
 #include <sblib/bits.h>
 #include <cstring>
 
-UserRam::UserRam(const uint32_t start, const uint32_t size, const uint32_t shadowSize) :
-    Memory(start, size + shadowSize),
-    userRamData(new uint8_t[size + shadowSize]()),
-    _status(0),
-    shadowSize(shadowSize)
+UserRam::UserRam(const uint32_t start, const uint32_t size) :
+    Memory(start, size),
+    userRamData(new uint8_t[size + ShadowSize]()),
+    _status(0)
 {
-    endAddress -= shadowSize;
-    sizeTotal -= shadowSize;
 }
 
 uint8_t& UserRam::status()

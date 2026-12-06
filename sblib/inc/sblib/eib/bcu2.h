@@ -181,10 +181,6 @@ public:
 
     /** The size of the user RAM in bytes. */
     const int userRamSize = 0x100;
-    /** How many bytes have to be allocated at the end of the RAM
-        for shadowed values
-    */
-    const int userRamShadowSize = 0;
 
     /** The start of the HighRam, will be ignored by us, its only needed for device programming */
     const int highRamStart = 0x0900;
