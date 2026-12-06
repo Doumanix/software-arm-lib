@@ -135,9 +135,6 @@ public:
         return setUInt8(startAddr() + fieldOffset(orderInfoOffset) + index, value);
     }
     bool setEibObjCount(const uint8_t value) { return setUInt8(startAddr() + fieldOffset(eibObjCountOffset), value); }
-    bool setPadding1(const uint8_t value) { return setUInt8(startAddr() + fieldOffset(padding1Offset), value); }
-    bool setServiceControl(const uint8_t value) { return setUInt8(startAddr() + fieldOffset(serviceControlOffset), value); }
-    bool setPadding2(const uint8_t value) { return setUInt8(startAddr() + fieldOffset(padding2Offset), value); }
     virtual bool setAddrTabAddr(const uint16_t value) { return setShadow16(fieldOffset(addrTabAddrOffset), value); }
     virtual bool setAssocTabAddr(const uint16_t value) { return setShadow16(fieldOffset(assocTabAddrOffset), value); }
     /**

@@ -222,7 +222,8 @@ namespace
 
         auto* userEeprom = dynamic_cast<UserEepromBCU1*>(bcu.userEeprom);
         REQUIRE(userEeprom != nullptr);
-        REQUIRE(userEeprom->setAssocTabPtr(associationTableAddress - comObjectsTables::Bcu1PointerOffset));
+        REQUIRE(userEeprom->setUInt8(userEeprom->startAddr() + UserEepromBCU1::assocTabPtrOffset,
+                                     associationTableAddress - comObjectsTables::Bcu1PointerOffset));
         std::vector<uint8_t> table{AssociationsToTheEnd, comObjectsTables::FirstConnection, ReceivingObject};
         for (int association = 1; association < AssociationsToTheEnd; ++association)
         {
@@ -339,10 +340,12 @@ namespace
             delete[] userEeprom->userEepromData;
             userEeprom->userEepromData = new uint8_t[1024]();
             uint8_t* userEepromData = userEeprom->userEepromData;
-            REQUIRE(userEeprom->setAddrTabSize(AddressTableSize));
+            REQUIRE(userEeprom->setUInt8(userEeprom->startAddr() + UserEepromBCU1::addrTabSizeOffset,
+                                         AddressTableSize));
             userEepromData[GroupAddressOffset] = HIGH_BYTE(TableGroupAddress);
             userEepromData[GroupAddressOffset + 1] = lowByte(TableGroupAddress);
-            REQUIRE(userEeprom->setCommsTabPtr(ObjectTablePointer));
+            REQUIRE(userEeprom->setUInt8(userEeprom->startAddr() + UserEepromBCU1::commsTabPtrOffset,
+                                         ObjectTablePointer));
             userEepromData[ObjectCountOffset] = 1;
             userEepromData[FlagsTablePointerOffset] = FlagsTableAddress;
             userEepromData[ValuePointerOffset] = ValueAddress;
@@ -370,7 +373,8 @@ TEST_CASE("BCU1 object indices stay within count and EEPROM", "[com_objects_bcu1
     CHECK(objects->objectConfigBCU1(-1) == nullptr);
     CHECK(objects->objectConfigBCU1(1) == nullptr);
     CHECK(objects->objectConfigBCU1(255) == nullptr);
-    REQUIRE(fixture.userEeprom->setCommsTabPtr(LastByteInFrontOfChecksum));
+    REQUIRE(fixture.userEeprom->setUInt8(fixture.userEeprom->startAddr() + UserEepromBCU1::commsTabPtrOffset,
+                                         LastByteInFrontOfChecksum));
     fixture.userEeprom->userEepromData[LastByteInFrontOfChecksum] = 1;
     CHECK(objects->objectConfigBCU1(0) == nullptr);
 }
@@ -379,7 +383,7 @@ TEST_CASE("BCU1 absent object table returns disabled configuration", "[com_objec
 {
     IAP_Init_Flash(0xff);
     TableFixture fixture;
-    REQUIRE(fixture.userEeprom->setCommsTabPtr(0));
+    REQUIRE(fixture.userEeprom->setUInt8(fixture.userEeprom->startAddr() + UserEepromBCU1::commsTabPtrOffset, 0));
     auto* objects = static_cast<ComObjectsBCU1*>(fixture.bcu.comObjects);
     CHECK(objects->objectConfigBCU1(0) == nullptr);
     CHECK(objects->objectValuePtr(0) == nullptr);
