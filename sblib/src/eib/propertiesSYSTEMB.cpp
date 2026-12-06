@@ -795,10 +795,9 @@ static constexpr PropertyAccessLevel ACCESS_APPLICATION_OBJECTS[] =
 
 /**
  * Corrects access and type in the property description of the interface objects 1 to 5. The base class sends the
- * access byte F1h or 50h for all properties instead of the levels of Vol 6 Profiles A.2 and the type as far as it fits
- * into PropertyDef::control. A property that is not in the table
- * keeps the values of the base class. The write enable flag is kept, a property that is not write enabled gets the
- * write level 0.
+ * access byte F1h or 50h for all properties instead of the levels of Vol 6 Profiles A.2, and the type only as far as
+ * it fits into PropertyDef::control. A property that is not in the table keeps the values of the base class. The write
+ * enable flag is kept, a property that is not write enabled gets the write level 0.
  */
 static void correctTableObjectDescription(const int objectIdx, uint8_t* sendBuffer)
 {
