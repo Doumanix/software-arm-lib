@@ -77,6 +77,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_memory.cpp
         src/knx/test_memory_api.cpp
         src/knx/test_memory_api_mask0701.cpp
+        src/knx/test_user_ram.cpp
         src/knx/test_user_ram_status.cpp
         src/knx/test_user_ram_run_state.cpp
         src/knx/test_user_eeprom.h
