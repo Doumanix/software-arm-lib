@@ -106,8 +106,7 @@ public:
      * Checks the Erase Code of a Master Reset, see KNX Spec. 3/5/2 3.7.1.2.3.1 Table 4.
      *
      * Called by @ref processApciMasterResetPDU for the Erase Codes 01h to 07h, before the response is created. The
-     * bootloader magic word and a Channel Number other than 00h for the Erase Code 01h do not call it. The Channel
-     * Number of the request is in @ref masterResetChannel.
+     * bootloader magic word and a Channel Number other than 00h for the Erase Code 01h do not call it.
      *
      * The function returns whether the Erase Code is supported and will be executed with the restart. It must not
      * reset any Resource, because the Master Reset is executed only after the response was sent (3.7.1.2.2). A mask
@@ -117,12 +116,13 @@ public:
      * The base class supports only the Erase Code 01h (Confirmed Restart), which resets no Resource.
      *
      * @param eraseCode     eraseCode of the @ref APCI_MASTER_RESET_PDU telegram
+     * @param channelNumber channelNumber of the @ref APCI_MASTER_RESET_PDU telegram
      *
      * @return @ref T_RESTART_NO_ERROR if the Erase Code is supported and will be executed with the restart,
      *         otherwise the Error Code of the response, e.g. @ref T_RESTART_UNSUPPORTED_ERASE_CODE or
      *         @ref T_RESTART_INVALID_CHANNEL_NUMBER
      */
-    virtual RestartPDUErrorcode masterResetErase(uint8_t eraseCode);
+    virtual RestartPDUErrorcode masterResetErase(uint8_t eraseCode, uint8_t channelNumber);
 
     /**
      * Processes @ref APCI_ADC_READ_PDU,
@@ -291,8 +291,6 @@ protected:
      * Error (@ref BCU2::userMemoryWriteFailed).
      */
     virtual void userMemoryWriteFailed() const {}
-
-    uint8_t masterResetChannel = 0; //!< Channel Number of the A_Restart that calls masterResetErase()
 
     MemMapper* memMapper;
     UsrCallback* usrCallback;

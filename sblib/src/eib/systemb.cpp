@@ -9,6 +9,14 @@
  */
 
 #include <sblib/eib/systemb.h>
+#include <sblib/eib/typesSYSTEMB.h>
+
+// Run State "running" of PID_RUN_STATE_CONTROL (KNX 03_05_01 4.24.2.3 Table 95)
+static constexpr uint8_t RunStateRunning = 1;
+// A_Key_Write-PDU: level (1 octet) and key (4 octets) behind the APCI (A_Key_Write service, KNX 03_03_07 3.5.8)
+static constexpr int KeyWritePayloadLength = 5;
+// level FFh of the A_Key_Response-PDU: the key is not written (KNX 03_03_07 3.5.8)
+static constexpr uint8_t KeyResponseLevelFailed = 0xFF;
 
 SYSTEMB::SYSTEMB() : SYSTEMB(new UserRamSYSTEMB(), new UserEepromSYSTEMB(), new ComObjectsSYSTEMB(this), new AddrTablesSYSTEMB(this), new PropertiesSYSTEMB(this))
 {}
@@ -26,16 +34,16 @@ bool SYSTEMB::applicationRunning() const
 
     // the load states are indexed by the interface object index, the application program 2 (object 5) is not part of
     // the load procedure "Load ap1"
-    return ((userRam->runState() == 1) &&
-            (userEeprom->loadState(1) == LS_LOADED) &&  // address table object
-            (userEeprom->loadState(2) == LS_LOADED) &&  // association table object
-            (userEeprom->loadState(3) == LS_LOADED) &&  // group object table object
-            (userEeprom->loadState(4) == LS_LOADED));   // application program 1 object
+    return (userRam->runState() == RunStateRunning) &&
+           (userEeprom->loadState(ObjectIdxAddressTable) == LS_LOADED) &&
+           (userEeprom->loadState(ObjectIdxAssociationTable) == LS_LOADED) &&
+           (userEeprom->loadState(ObjectIdxGroupObjectTable) == LS_LOADED) &&
+           (userEeprom->loadState(ObjectIdxApplicationProgram1) == LS_LOADED);
 }
 
 bool SYSTEMB::applicationLoaded() const
 {
-    return (userEeprom->loadState(4) == LS_LOADED); // application program 1 object
+    return userEeprom->loadState(ObjectIdxApplicationProgram1) == LS_LOADED;
 }
 
 void SYSTEMB::begin(const int manufacturer, const int deviceType, const int version,
@@ -65,14 +73,14 @@ bool SYSTEMB::processApci(const ApciCommand apciCmd, unsigned char* telegram, co
 {
     if (apciCmd != APCI_KEY_WRITE_PDU)
     {
-        return (MASK0701::processApci(apciCmd, telegram, telLength, sendBuffer));
+        return MASK0701::processApci(apciCmd, telegram, telLength, sendBuffer);
     }
 
-    // level (1 octet) and key (4 octets) follow the APCI, telLength includes the checksum
+    // telLength includes the checksum
     const int payloadLength = telLength - (telegramTpciIndex(telegram) + 2) - 1;
-    if (payloadLength != 5)
+    if (payloadLength != KeyWritePayloadLength)
     {
-        return (false);
+        return false;
     }
 
     const uint8_t level = telegram[telegramTpciIndex(telegram) + 2];
@@ -84,32 +92,32 @@ bool SYSTEMB::processApci(const ApciCommand apciCmd, unsigned char* telegram, co
     }
     else
     {
-        sendBuffer[telegramTpciIndex(sendBuffer) + 2] = 0xFF;
+        sendBuffer[telegramTpciIndex(sendBuffer) + 2] = KeyResponseLevelFailed;
     }
-    return (true);
+    return true;
 }
 
-RestartPDUErrorcode SYSTEMB::masterResetErase(const uint8_t eraseCode)
+RestartPDUErrorcode SYSTEMB::masterResetErase(const uint8_t eraseCode, const uint8_t channelNumber)
 {
     switch (eraseCode)
     {
         case T_MASTERRESET_CONFIRMED_RESTART:
             pendingEraseCode = 0; // the last request counts
-            return (T_RESTART_NO_ERROR);
+            return T_RESTART_NO_ERROR;
 
         case T_MASTERRESET_FACTORY_RESET:
         case T_MASTERRESET_FACTORY_WO_IA:
-            if (masterResetChannel != 0)
+            if (channelNumber != 0)
             {
-                return (T_RESTART_INVALID_CHANNEL_NUMBER); // no application channels
+                return T_RESTART_INVALID_CHANNEL_NUMBER; // no application channels
             }
             pendingEraseCode = eraseCode;
-            return (T_RESTART_NO_ERROR);
+            return T_RESTART_NO_ERROR;
 
         default:
             break;
     }
-    return (T_RESTART_UNSUPPORTED_ERASE_CODE);
+    return T_RESTART_UNSUPPORTED_ERASE_CODE;
 }
 
 void SYSTEMB::resetToDefaultState()
@@ -117,10 +125,10 @@ void SYSTEMB::resetToDefaultState()
     UserEepromSYSTEMB* eeprom = static_cast<UserEepromSYSTEMB*>(userEeprom);
 
     // the tables are cleared with the size of their allocated segment, so do this before the size is cleared
-    for (uint32_t tableIdx = 0; tableIdx < 2; tableIdx++) // address table and association table
+    for (uint32_t objectIdx = ObjectIdxAddressTable; objectIdx <= ObjectIdxAssociationTable; objectIdx++)
     {
-        const uint32_t addr = eeprom->tableAddr(tableIdx);
-        const uint32_t size = eeprom->allocationSize(tableIdx);
+        const uint32_t addr = eeprom->tableAddr(objectIdx - 1);
+        const uint32_t size = eeprom->allocationSize(objectIdx - 1);
         if ((addr != 0) && (size != 0))
         {
             eeprom->fill(addr, size, 0);
@@ -128,7 +136,7 @@ void SYSTEMB::resetToDefaultState()
     }
 
     // the load states are indexed by the interface object index, the table index is one less
-    for (uint32_t objectIdx = 1; objectIdx <= 5; objectIdx++)
+    for (uint32_t objectIdx = ObjectIdxAddressTable; objectIdx <= ObjectIdxApplicationProgram2; objectIdx++)
     {
         eeprom->setTableAddr(objectIdx - 1, 0); // like an Unload, no memory is allocated
         eeprom->setAllocationSize(objectIdx - 1, 0);

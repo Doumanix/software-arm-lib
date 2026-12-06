@@ -60,7 +60,20 @@ public:
 
 protected:
     int objectCount() override;
+
+    /**
+     * @brief Address of the value of a group object in the user RAM.
+     * @details The group object table of SYSTEM B has no value pointers, the values of the group objects follow each
+     *          other in the user RAM behind its first two octets, each with objectSize() octets. The RAM flags lie
+     *          behind the value of the last object (objectFlagsTable()).
+     *
+     * @param objno Number of the group object, the first object is 0; the number of objects gives the address
+     *              behind the last value
+     * @return the address of the first octet of the value
+     */
     uint32_t objectValueAddr(int objno);
+
+
     int objectSize(int objno) override;
     uint8_t* objectValuePtr(int objno) override;
     void processGroupTelegram(uint16_t addr, int apci, uint8_t* tel, int trg_objno) override;
