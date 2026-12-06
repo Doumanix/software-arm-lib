@@ -39,6 +39,15 @@ APDU length of the library:
 The buffers are allocated once per bus object, the RAM use grows with the value of the switch. The frame
 layout and the limits are in KNX 3/2/2 2.2.5, they are not repeated here.
 
+## Send result and bus at rest (option `SBLIB_BUS_SEND_RESULT`)
+
+The CMake option `SBLIB_BUS_SEND_RESULT` (default OFF) adds two read-only queries to `Bus`: `sendStatus()` returns the
+result of the last ended sending process of a data frame (acknowledged, not acknowledged, not sent, aborted, rejected)
+together with the number of ended sending processes, `idle()` tells whether the bus is at rest. Count and result are
+read with one access, nothing is called back from the interrupt. Without the option the library is built as before and
+the images do not change. The option changes the layout of `Bus`: the library and the application must be built with the
+same setting (the CMake targets of the sblib pass it on to the application). See `bus.h` for the details.
+
 ## Interface to upper layers
 See `bus.h` for details.
 
