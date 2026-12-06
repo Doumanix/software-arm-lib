@@ -200,6 +200,112 @@ TEST_CASE("An object without Read Enable does not answer an A_GroupValue_Read", 
 
 namespace
 {
+    /// Last byte of the user EEPROM of the BCU1 (0x100-0x1ff, userEepromBCU1.h)
+    constexpr uint16_t LastEepromByte = 0x1ff;
+
+    /// The association table reaches into the third chunk: one octet size, two octets per association
+    constexpr int AssociationsToTheEnd = 2 * AddrTables::TableReadChunk + 1;
+    constexpr uint16_t AssociationTableToTheEnd = LastEepromByte + 1 - (1 + 2 * AssociationsToTheEnd);
+
+    uint16_t associationTableAddress = 0; //!< address of the association table of the next test run
+
+    /**
+     * Association table at @ref associationTableAddress: the first association connects the group address with the
+     * receiving object, the others are unused. Bytes behind the user EEPROM are not written.
+     */
+    void tablesWithAssociationTableAtTheEnd()
+    {
+        BcuDefault& bcu = *bcuUnderTest;
+        comObjectsTables::locateTables(bcu);
+        comObjectsTables::writeAddressTable(bcu, OwnAddress, {GroupAddress});
+        comObjectsTables::writeObjectTable(bcu, {WritableConfig, WritableConfig, WritableConfig});
+
+        auto* userEeprom = dynamic_cast<UserEepromBCU1*>(bcu.userEeprom);
+        REQUIRE(userEeprom != nullptr);
+        REQUIRE(userEeprom->setAssocTabPtr(associationTableAddress - comObjectsTables::Bcu1PointerOffset));
+        std::vector<uint8_t> table{AssociationsToTheEnd, comObjectsTables::FirstConnection, ReceivingObject};
+        for (int association = 1; association < AssociationsToTheEnd; ++association)
+        {
+            table.push_back(comObjectsTables::UnusedTsap);
+            table.push_back(static_cast<uint8_t>(association));
+        }
+        if (associationTableAddress + table.size() > LastEepromByte + 1u)
+        {
+            table.resize(LastEepromByte + 1 - associationTableAddress);
+        }
+        comObjectsTables::writeTable(bcu, associationTableAddress, table);
+    }
+
+    void receivingObjectWritten([[maybe_unused]] void* state, [[maybe_unused]] unsigned int param)
+    {
+        CHECK(bcuUnderTest->comObjects->objectRead(ReceivingObject) == WrittenValue);
+    }
+
+    void noObjectWritten([[maybe_unused]] void* state, [[maybe_unused]] unsigned int param)
+    {
+        CHECK(bcuUnderTest->comObjects->objectRead(ReceivingObject) == InitialValue);
+    }
+
+    Telegram writeToTheEndTelegrams[] =
+    {
+        // 1. A_GroupValue_Write of one octet from 1.1.1 to 1/0/1, low priority
+        {TEL_RX, 9, 0, 0, receivingObjectWritten,
+            {0xBC, 0x11, 0x01, HIGH_BYTE(GroupAddress), lowByte(GroupAddress), 0xE2, 0x00, 0x80, WrittenValue}},
+        {END, 0, 0, 0, nullptr, {0}}
+    };
+
+    Telegram writeOverTheEndTelegrams[] =
+    {
+        // 1. the same A_GroupValue_Write
+        {TEL_RX, 9, 0, 0, noObjectWritten,
+            {0xBC, 0x11, 0x01, HIGH_BYTE(GroupAddress), lowByte(GroupAddress), 0xE2, 0x00, 0x80, WrittenValue}},
+        {END, 0, 0, 0, nullptr, {0}}
+    };
+
+    Test_Case writeToTheEndCase =
+    {
+        "A_GroupValue_Write with an association table up to the end of the EEPROM",
+        Manufacturer, DeviceType, Version,
+        0,
+        tablesWithAssociationTableAtTheEnd,
+        tc_setup,
+        nullptr,
+        nullptr,
+        nullptr,
+        writeToTheEndTelegrams
+    };
+
+    Test_Case writeOverTheEndCase =
+    {
+        "A_GroupValue_Write with an association table over the end of the EEPROM",
+        Manufacturer, DeviceType, Version,
+        0,
+        tablesWithAssociationTableAtTheEnd,
+        tc_setup,
+        nullptr,
+        nullptr,
+        nullptr,
+        writeOverTheEndTelegrams
+    };
+} // namespace
+
+TEST_CASE("BCU1 association table over the end of the EEPROM updates no object", "[com_objects_bcu1]")
+{
+    SECTION("the table ends at the last byte of the EEPROM")
+    {
+        associationTableAddress = AssociationTableToTheEnd;
+        executeTest(BCU_1, &writeToTheEndCase);
+    }
+
+    SECTION("the table ends one byte behind the EEPROM, the first chunk is not processed either")
+    {
+        associationTableAddress = AssociationTableToTheEnd + 1;
+        executeTest(BCU_1, &writeOverTheEndCase);
+    }
+}
+
+namespace
+{
     /// The object table of the fixture behind the address table, BCU1 adds 100h to the pointer (KNX 03_05_01 4.18.3.2)
     constexpr uint8_t ObjectTablePointer = 0x20;
 
