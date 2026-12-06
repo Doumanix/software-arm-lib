@@ -159,6 +159,49 @@ public:
 
     void setAddressTable(AddrTables* newAddressTable);
 
+#ifdef SBLIB_BUS_SEND_RESULT
+    /** How the last ended sending process of a data frame ended */
+    enum class SendResult : uint8_t
+    {
+        None,            //!< No sending process has ended yet
+        Acknowledged,    //!< The frame was sent and acknowledged (ACK)
+        NotAcknowledged, //!< The frame was sent, but no ACK after all repetitions (NACK, BUSY or no acknowledge)
+        NotSent,         //!< The frame never was sent completely: too many collisions
+        Aborted,         //!< The frame was discarded by @ref stopImmediately or @ref begin
+        Rejected         //!< The frame was not accepted by @ref sendTelegram (too long)
+    };
+
+    /** Result and number of the ended sending processes, read together by @ref sendStatus */
+    struct SendStatus
+    {
+        uint32_t count;    //!< Number of ended sending processes, modulo 2^24, 0 before the first one
+        SendResult result; //!< Result of the sending process that made @ref count
+    };
+
+    /**
+     * @brief Result of the last ended sending process of a data frame.
+     *
+     * @details Every data frame given to @ref sendTelegram ends exactly once, and every ending counts once. Frames of
+     *          the library itself (acknowledge frames) are not counted. The count and the result are read with one
+     *          access, so they always belong together, also when an interrupt ends the next sending process meanwhile.
+     *          Only reads, safe to call from the main program and from interrupts.
+     *          To find the ending of an own frame: ask @ref sendingFrame (false) and read the count before
+     *          @ref sendTelegram; the next count is the ending of that frame.
+     * @return The count and the result
+     */
+    [[nodiscard]] SendStatus sendStatus() const;
+
+    /**
+     * @brief Test if the bus is at rest.
+     *
+     * @details True if the bus is not stopped (@ref stopImmediately), no frame is queued or sent, nothing is received
+     *          or waited for (acknowledge, repetition, wait time after a frame) and the bus was quiet for at least
+     *          50 bit times (state IDLE). A received telegram in @ref telegram does not matter. Only reads.
+     * @return True if the bus is at rest
+     */
+    [[nodiscard]] bool idle() const;
+#endif
+
     /**
      * The received telegram.
      * The higher layer process should not change the telegram data in the buffer!
@@ -293,6 +336,17 @@ private:
     bool repeatTelegram = false;            //!< need to repeat last telegram sent
     uint8_t collisions = 0;                 //!< Number of collisions when sending @ref sendCurTelegram
     bool stopped = false;                   //!< Stopped by @ref stopImmediately until @ref begin
+#ifdef SBLIB_BUS_SEND_RESULT
+    /**
+     * Count of the ended sending processes (bits 8..31) and their last result (bits 0..7), one word so a read is
+     * atomic. Written only in the bus interrupt or with interrupts disabled.
+     */
+    volatile uint32_t sendStatusWord = 0;
+    bool frameSentOnce = false; //!< The current frame was sent completely at least once
+
+    /** Count one ended sending process with the given result */
+    void recordSendResult(SendResult result);
+#endif
 };
 
 

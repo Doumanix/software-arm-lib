@@ -24,6 +24,10 @@ if(NOT SBLIB_MAX_APDU_LENGTH MATCHES "^[0-9]+$" OR SBLIB_MAX_APDU_LENGTH LESS 15
     message(FATAL_ERROR "SBLIB_MAX_APDU_LENGTH (${SBLIB_MAX_APDU_LENGTH}) must be a number from 15 to 254")
 endif()
 
+# Result of the last sending process and "bus at rest" for the application (Bus::sendStatus(), Bus::idle()).
+# OFF is the default: the library is built as before.
+option(SBLIB_BUS_SEND_RESULT "Enable Bus::sendStatus() and Bus::idle() for the application." OFF)
+
 if(SBLIB_MCU STREQUAL "RP2350")
     enable_language(C ASM)
     if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -54,6 +58,7 @@ if(SBLIB_MCU STREQUAL "RP2350")
         $<$<CONFIG:Release>:NDEBUG>
         $<$<CONFIG:Debug>:DEBUG>
         SBLIB_MAX_APDU_LENGTH=${SBLIB_MAX_APDU_LENGTH}
+        $<$<BOOL:${SBLIB_BUS_SEND_RESULT}>:SBLIB_BUS_SEND_RESULT>
     )
     target_link_libraries(sblib_rp2350 PUBLIC
         hardware_clocks
@@ -167,6 +172,7 @@ foreach(target ${TARGET_ARM} ${TARGET_X86} ${TARGET_X64})
     target_include_directories(${target} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/inc)
     # The telegram buffer size depends on it, so the application needs the same value
     target_compile_definitions(${target} PUBLIC SBLIB_MAX_APDU_LENGTH=${SBLIB_MAX_APDU_LENGTH})
+    target_compile_definitions(${target} PUBLIC $<$<BOOL:${SBLIB_BUS_SEND_RESULT}>:SBLIB_BUS_SEND_RESULT>)
 endforeach()
 
 # ARM includes

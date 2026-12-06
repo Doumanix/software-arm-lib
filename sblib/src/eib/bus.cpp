@@ -98,6 +98,12 @@ void Bus::begin(const uint16_t physicalAddress)
     telegramLen = 0;
     rx_error = RX_OK;
     tx_error = TX_OK;
+#ifdef SBLIB_BUS_SEND_RESULT
+    if (sendCurTelegram != nullptr)
+    {
+        recordSendResult(SendResult::Aborted);
+    }
+#endif
     sendCurTelegram = nullptr;
     stopped = false;
     prepareForSending();
@@ -214,6 +220,12 @@ void Bus::stopImmediately()
     timer.clearPendingInterrupt();
     state = INIT;
     sendAck = 0;
+#ifdef SBLIB_BUS_SEND_RESULT
+    if (sendCurTelegram != nullptr)
+    {
+        recordSendResult(SendResult::Aborted);
+    }
+#endif
     sendCurTelegram = nullptr; // begin() prepares the next sending
     stopped = true;
     interrupts();
@@ -288,6 +300,11 @@ void Bus::sendTelegram(uint8_t* telegram, const uint16_t length)
     // The frame and its checksum must fit into the telegram buffers (KNX 3/2/2 2.2.5)
     if (length + 1 > TelegramBufferSize)
     {
+#ifdef SBLIB_BUS_SEND_RESULT
+        noInterrupts();
+        recordSendResult(SendResult::Rejected);
+        interrupts();
+#endif
         IF_DEBUG(fatalError());
         callBack->finishedSendingTelegram(false);
         return;
@@ -388,6 +405,9 @@ void Bus::prepareForSending()
     tx_error = TX_OK;
     collisions = 0;
     sendRetries = 0;
+#ifdef SBLIB_BUS_SEND_RESULT
+    frameSentOnce = false;
+#endif
     sendBusyRetries = 0;
     sendTelegramLen = 0;
     wait_for_ack_from_remote = false;
@@ -681,6 +701,20 @@ void Bus::finishSendingTelegram()
 {
     if (sendCurTelegram != nullptr)
     {
+#ifdef SBLIB_BUS_SEND_RESULT
+        if (!(tx_error & TX_RETRY_ERROR))
+        {
+            recordSendResult(SendResult::Acknowledged);
+        }
+        else if (frameSentOnce)
+        {
+            recordSendResult(SendResult::NotAcknowledged);
+        }
+        else
+        {
+            recordSendResult(SendResult::NotSent);
+        }
+#endif
         sendCurTelegram = nullptr;
         callBack->finishedSendingTelegram(!(tx_error & TX_RETRY_ERROR));
     }
@@ -1439,6 +1473,9 @@ STATE_SWITCH:
 
                 // normal data frame,  L2 need to wait for ACK from remote for our telegram
                 wait_for_ack_from_remote = true; // default for data layer: acknowledge each telegram
+#ifdef SBLIB_BUS_SEND_RESULT
+                frameSentOnce = true;
+#endif
                 time = ACK_WAIT_TIME_MIN;        // we wait 15BT-margin for ack rx window, capture interrupt disabled
                 state = Bus::SEND_WAIT_FOR_RX_ACK_WINDOW;
                 timer.matchMode(timeChannel, INTERRUPT); // no timer reset after timeout
@@ -1566,3 +1603,33 @@ void Bus::setAddressTable(AddrTables* newAddressTable)
 {
     addressTable = newAddressTable;
 }
+
+#ifdef SBLIB_BUS_SEND_RESULT
+void Bus::recordSendResult(const SendResult result)
+{
+    const uint32_t count = ((sendStatusWord >> 8) + 1) & 0xffffff;
+    sendStatusWord = (count << 8) | static_cast<uint32_t>(result);
+}
+
+Bus::SendStatus Bus::sendStatus() const
+{
+    const uint32_t word = sendStatusWord; // one read, so count and result belong together
+    return {word >> 8, static_cast<SendResult>(word & 0xff)};
+}
+
+bool Bus::idle() const
+{
+    // The state and the queue are changed by the bus interrupt, so read them from memory
+    if (static_cast<const volatile bool&>(stopped))
+    {
+        return false;
+    }
+    if (static_cast<const volatile State&>(state) != IDLE)
+    {
+        return false;
+    }
+    // A frame queued by sendTelegram() is in sendCurTelegram before the state leaves IDLE
+    return static_cast<uint8_t* const volatile&>(sendCurTelegram) == nullptr &&
+           static_cast<const volatile uint8_t&>(sendAck) == 0;
+}
+#endif
