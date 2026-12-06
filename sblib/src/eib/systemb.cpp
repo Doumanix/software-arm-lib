@@ -34,16 +34,16 @@ bool SYSTEMB::applicationRunning() const
 
     // the load states are indexed by the interface object index, the application program 2 (object 5) is not part of
     // the load procedure "Load ap1"
-    return ((userRam->runState() == RunStateRunning) &&
-            (userEeprom->loadState(ObjectIdxAddressTable) == LS_LOADED) &&
-            (userEeprom->loadState(ObjectIdxAssociationTable) == LS_LOADED) &&
-            (userEeprom->loadState(ObjectIdxGroupObjectTable) == LS_LOADED) &&
-            (userEeprom->loadState(ObjectIdxApplicationProgram1) == LS_LOADED));
+    return (userRam->runState() == RunStateRunning) &&
+           (userEeprom->loadState(ObjectIdxAddressTable) == LS_LOADED) &&
+           (userEeprom->loadState(ObjectIdxAssociationTable) == LS_LOADED) &&
+           (userEeprom->loadState(ObjectIdxGroupObjectTable) == LS_LOADED) &&
+           (userEeprom->loadState(ObjectIdxApplicationProgram1) == LS_LOADED);
 }
 
 bool SYSTEMB::applicationLoaded() const
 {
-    return (userEeprom->loadState(ObjectIdxApplicationProgram1) == LS_LOADED);
+    return userEeprom->loadState(ObjectIdxApplicationProgram1) == LS_LOADED;
 }
 
 void SYSTEMB::begin(const int manufacturer, const int deviceType, const int version,
@@ -73,14 +73,14 @@ bool SYSTEMB::processApci(const ApciCommand apciCmd, unsigned char* telegram, co
 {
     if (apciCmd != APCI_KEY_WRITE_PDU)
     {
-        return (MASK0701::processApci(apciCmd, telegram, telLength, sendBuffer));
+        return MASK0701::processApci(apciCmd, telegram, telLength, sendBuffer);
     }
 
     // telLength includes the checksum
     const int payloadLength = telLength - (telegramTpciIndex(telegram) + 2) - 1;
     if (payloadLength != KeyWritePayloadLength)
     {
-        return (false);
+        return false;
     }
 
     const uint8_t level = telegram[telegramTpciIndex(telegram) + 2];
@@ -94,7 +94,7 @@ bool SYSTEMB::processApci(const ApciCommand apciCmd, unsigned char* telegram, co
     {
         sendBuffer[telegramTpciIndex(sendBuffer) + 2] = KeyResponseLevelFailed;
     }
-    return (true);
+    return true;
 }
 
 RestartPDUErrorcode SYSTEMB::masterResetErase(const uint8_t eraseCode, const uint8_t channelNumber)
@@ -103,21 +103,21 @@ RestartPDUErrorcode SYSTEMB::masterResetErase(const uint8_t eraseCode, const uin
     {
         case T_MASTERRESET_CONFIRMED_RESTART:
             pendingEraseCode = 0; // the last request counts
-            return (T_RESTART_NO_ERROR);
+            return T_RESTART_NO_ERROR;
 
         case T_MASTERRESET_FACTORY_RESET:
         case T_MASTERRESET_FACTORY_WO_IA:
             if (channelNumber != 0)
             {
-                return (T_RESTART_INVALID_CHANNEL_NUMBER); // no application channels
+                return T_RESTART_INVALID_CHANNEL_NUMBER; // no application channels
             }
             pendingEraseCode = eraseCode;
-            return (T_RESTART_NO_ERROR);
+            return T_RESTART_NO_ERROR;
 
         default:
             break;
     }
-    return (T_RESTART_UNSUPPORTED_ERASE_CODE);
+    return T_RESTART_UNSUPPORTED_ERASE_CODE;
 }
 
 void SYSTEMB::resetToDefaultState()

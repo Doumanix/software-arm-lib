@@ -19,9 +19,9 @@ int ComObjectsSYSTEMB::objectCount()
     const uint8_t* table = objectConfigTable();
     if (table == nullptr)
     {
-        return (0);
+        return 0;
     }
-    return (makeWord(table[0], table[1]));
+    return makeWord(table[0], table[1]);
 }
 
 int ComObjectsSYSTEMB::objectSize(const int objno)
@@ -48,7 +48,7 @@ uint32_t ComObjectsSYSTEMB::objectValueAddr(const int objno)
     {
         ramAddr += objectSize(i);
     }
-    return (ramAddr);
+    return ramAddr;
 }
 
 uint8_t* ComObjectsSYSTEMB::objectValuePtr(const int objno)
@@ -146,13 +146,13 @@ int ComObjectsSYSTEMB::firstObjectAddr(const int objno) const
     uint8_t count[TableLengthFieldSize];
     if (!bcu->addrTables->readAssocTable(0, count, sizeof(count)))
     {
-        return (0);
+        return 0;
     }
     const int assocCount = makeWord(count[0], count[1]); // the length field, big endian
     uint16_t addressCount = 0;
     if (!bcu->addrTables->tableLength(addressCount))
     {
-        return (0);
+        return 0;
     }
 
     // The association table is read in chunks, entry i starts behind the length field
@@ -163,7 +163,7 @@ int ComObjectsSYSTEMB::firstObjectAddr(const int objno) const
         if (!bcu->addrTables->readAssocTable(TableLengthFieldSize + AssociationTableEntrySize * first, chunk,
                                              AssociationTableEntrySize * entries))
         {
-            return (0);
+            return 0;
         }
         for (int entry = 0; entry < entries; ++entry)
         {
@@ -186,12 +186,12 @@ int ComObjectsSYSTEMB::firstObjectAddr(const int objno) const
             const uint32_t addrOffset = TableLengthFieldSize + AddressTableEntrySize * (addressTablePos - 1);
             if (!bcu->addrTables->readAddrTable(addrOffset, addr, sizeof(addr)))
             {
-                return (0);
+                return 0;
             }
-            return (makeWord(addr[0], addr[1]));
+            return makeWord(addr[0], addr[1]);
         }
     }
-    return (0);
+    return 0;
 }
 
 uint8_t* ComObjectsSYSTEMB::objectConfigTable()
@@ -206,14 +206,14 @@ uint8_t* ComObjectsSYSTEMB::objectFlagsTable()
     const int numObjs = objectCount();
     if (numObjs == 0)
     {
-        return (nullptr);
+        return nullptr;
     }
 
     const uint32_t flagsAddr = objectValueAddr(numObjs);
     const uint32_t flagsEnd = flagsAddr + (numObjs + 1) / 2 - 1;
     if (flagsEnd > bcu->userRam->endAddr())
     {
-        return (nullptr);
+        return nullptr;
     }
     return ((BcuDefault*)bcu)->userMemoryPtr(flagsAddr);
 }
@@ -227,9 +227,9 @@ bool ComObjectsSYSTEMB::valueReadOnInitialisation(const int objno)
 {
     if ((objno < 0) || (objno >= objectCount()))
     {
-        return (false);
+        return false;
     }
-    return ((objectConfig(objno).config & COMCONF_SYSTEMB_VALUE_READ_INIT) != 0);
+    return (objectConfig(objno).config & COMCONF_SYSTEMB_VALUE_READ_INIT) != 0;
 }
 
 void ComObjectsSYSTEMB::requestValueReadOnInit()
