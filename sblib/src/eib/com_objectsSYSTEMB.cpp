@@ -16,12 +16,12 @@
 int ComObjectsSYSTEMB::objectCount()
 {
     // Spec: Resources 4.18.6 Group Object Table - Realization Type 7, the number of group objects has 2 octets
-    const uint8_t* table = objectConfigTable();
-    if (table == nullptr)
+    uint8_t count[TableLengthFieldSize];
+    if (!readObjectConfigTable(0, count, sizeof(count)))
     {
         return 0;
     }
-    return makeWord(table[0], table[1]);
+    return makeWord(count[0], count[1]);
 }
 
 int ComObjectsSYSTEMB::objectSize(const int objno)
@@ -220,7 +220,15 @@ uint8_t* ComObjectsSYSTEMB::objectFlagsTable()
 
 ComConfig ComObjectsSYSTEMB::objectConfig(const int objno)
 {
-    return (*(const ComConfigSYSTEMB*) (objectConfigTable() + 2 + objno * sizeof(ComConfigSYSTEMB))).baseConfig;
+    // the descriptors follow the number of group objects, 2 octets each: the flags, then the type
+    ComConfig config {0, 0};
+    uint8_t bytes[sizeof(ComConfigSYSTEMB)];
+    if (readObjectConfigTable(TableLengthFieldSize + objno * sizeof(ComConfigSYSTEMB), bytes, sizeof(bytes)))
+    {
+        config.config = bytes[0];
+        config.type = bytes[1];
+    }
+    return config;
 }
 
 bool ComObjectsSYSTEMB::valueReadOnInitialisation(const int objno)
