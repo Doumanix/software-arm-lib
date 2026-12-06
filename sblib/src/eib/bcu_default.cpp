@@ -651,8 +651,7 @@ bool BcuDefault::processApciMasterResetPDU(uint8_t* sendBuffer, const uint8_t er
         }
         else
         {
-            masterResetChannel = channelNumber;
-            errorCode = masterResetErase(eraseCode);
+            errorCode = masterResetErase(eraseCode, channelNumber);
         }
 
         if (errorCode == T_RESTART_NO_ERROR)
@@ -687,7 +686,7 @@ bool BcuDefault::processApciMasterResetPDU(uint8_t* sendBuffer, const uint8_t er
     return (true);
 }
 
-RestartPDUErrorcode BcuDefault::masterResetErase(const uint8_t eraseCode)
+RestartPDUErrorcode BcuDefault::masterResetErase(const uint8_t eraseCode, [[maybe_unused]] const uint8_t channelNumber)
 {
     // the other Erase Codes reset Resources that the masks keep differently, see the overrides of the masks
     if (eraseCode == T_MASTERRESET_CONFIRMED_RESTART)

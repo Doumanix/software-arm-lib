@@ -69,13 +69,14 @@ public:
      *  - 02h Factory Reset: like 07h, in addition the IA is reset to the default IA 15.15.255 (Table 6).
      * The function only checks the request and remembers the Erase Code. The Resources are reset in
      * softSystemReset(), when the restart is executed after the response was sent (3.7.1.2.2).
-     * 02h and 07h allow a Channel Number (Table 4), SYSTEM B has no application channels, so a Channel Number other
-     * than 00h is answered with the Error Code 03h (Table 5, exception handling (4)) and nothing is reset.
+     * 02h and 07h allow a Channel Number (@p channelNumber, Table 4), SYSTEM B has no application channels, so a
+     * Channel Number other than 00h is answered with the Error Code 03h (Table 5, exception handling (4)) and nothing
+     * is reset.
      * The Erase Codes 03h (ResetIA), 04h (ResetAP), 05h (ResetParam, there are no default values of the parameters),
      * 06h (ResetLinks), 08h and the reserved ones are answered with the Error Code 02h. Vol 6 9.1.2.5.1 (the table of
      * the KNX Secure profile) lists 01h, 02h, 07h as mandatory and serves only as orientation.
      */
-    RestartPDUErrorcode masterResetErase(uint8_t eraseCode) override;
+    RestartPDUErrorcode masterResetErase(uint8_t eraseCode, uint8_t channelNumber) override;
 
     /**
      * Executes the Master Reset that masterResetErase() remembered (resets the Resources, with 02h also the IA) and

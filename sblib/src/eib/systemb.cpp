@@ -89,7 +89,7 @@ bool SYSTEMB::processApci(const ApciCommand apciCmd, unsigned char* telegram, co
     return (true);
 }
 
-RestartPDUErrorcode SYSTEMB::masterResetErase(const uint8_t eraseCode)
+RestartPDUErrorcode SYSTEMB::masterResetErase(const uint8_t eraseCode, const uint8_t channelNumber)
 {
     switch (eraseCode)
     {
@@ -99,7 +99,7 @@ RestartPDUErrorcode SYSTEMB::masterResetErase(const uint8_t eraseCode)
 
         case T_MASTERRESET_FACTORY_RESET:
         case T_MASTERRESET_FACTORY_WO_IA:
-            if (masterResetChannel != 0)
+            if (channelNumber != 0)
             {
                 return (T_RESTART_INVALID_CHANNEL_NUMBER); // no application channels
             }
