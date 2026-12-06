@@ -380,6 +380,16 @@ protected:
     virtual int firstObjectAddr(int objno) const;
 
     /**
+     * Read the number of entries of the association table and check that the whole table can be read.
+     *
+     * @param lengthOctets Size of the length field: 1 octet (BCU1, BCU2), 2 octets (SYSTEM B).
+     * @param entryOctets  Size of one entry: 2 octets (BCU1, BCU2), 4 octets (SYSTEM B).
+     * @param count        Set to the number of entries.
+     * @return false if there is no table or the table runs over the end of the user memory.
+     */
+    [[nodiscard]] bool readAssocCount(int lengthOctets, int entryOctets, int& count) const;
+
+    /**
      * Create and send a group read request telegram.
      *
      * In order to avoid overwriting a telegram in the send buffer while the bus is still sending the last telegram

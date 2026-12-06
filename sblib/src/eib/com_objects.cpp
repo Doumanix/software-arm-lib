@@ -187,6 +187,7 @@
 #include <sblib/eib/property_types.h>
 #include <sblib/eib/bcu_base.h>
 #include <sblib/eib/bus.h>
+#include <sblib/bits.h>
 
 #include <algorithm>
 
@@ -368,6 +369,26 @@ int ComObjects::firstObjectAddr(const int objno) const
         }
     }
     return (0);
+}
+
+bool ComObjects::readAssocCount(const int lengthOctets, const int entryOctets, int& count) const
+{
+    uint8_t lengthField[2];
+    if (!bcu->addrTables->readAssocTable(0, lengthField, lengthOctets))
+    {
+        return false;
+    }
+    if (lengthOctets == 2)
+    {
+        count = makeWord(lengthField[0], lengthField[1]); // big endian
+    }
+    else
+    {
+        count = lengthField[0];
+    }
+    // A table that runs over the end of the user memory processes nothing, also not the entries before the end
+    uint8_t lastByte = 0;
+    return bcu->addrTables->readAssocTable(lengthOctets + entryOctets * count - 1, &lastByte, 1);
 }
 
 static KNXPriority objectPriority(ComObjects& comObjects, const int objno)

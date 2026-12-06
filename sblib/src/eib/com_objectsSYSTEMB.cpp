@@ -85,12 +85,11 @@ void ComObjectsSYSTEMB::processGroupTelegram(const uint16_t addr, const int apci
         return;
 
     // length field has 2 octets and each entry has 4 octets on SYSTEM B
-    uint8_t count[2];
-    if (!bcu->addrTables->readAssocTable(0, count, sizeof(count)))
+    int assocCount = 0;
+    if (!readAssocCount(2, 4, assocCount))
     {
         return;
     }
-    const int assocCount = makeWord(count[0], count[1]);
 
     // Loop over all entries in the association table, as one group address
     // could be assigned to multiple com-objects. The table is read in chunks, entry i starts at offset 2 + 4 * i.
