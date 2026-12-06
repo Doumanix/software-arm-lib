@@ -74,12 +74,15 @@ private:
     /**
      * Read a part of a table with a 2 octet count (big endian) followed by entries of @p entrySize octets.
      *
-     * @param tableStart   Virtual address of the table.
+     * @param tableStart   Virtual address of the table, 0 is no table: no memory is allocated (KNX 03_05_03 3.5.1.2,
+     *                     03_05_01 4.20.3.3.6), also if a MemMapper or an extension of the user memory covers the
+     *                     address 0.
      * @param entrySize    Size of one entry in octets.
      * @param offset       Offset of the first byte to read, 0 is the count.
      * @param buffer       Buffer of at least @p length bytes, provided by the caller.
      * @param length       Number of bytes to read.
-     * @return true if the bytes were read, false if they are outside of the user memory or behind the last entry.
+     * @return true if the bytes were read, false if there is no table or they are outside of the user memory or
+     *         behind the last entry.
      */
     bool readTable(uint16_t tableStart, uint32_t entrySize, uint32_t offset, uint8_t* buffer, uint32_t length);
 

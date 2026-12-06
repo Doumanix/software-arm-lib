@@ -134,7 +134,6 @@ static void checkResetImage([[maybe_unused]] void* state, unsigned int expectedA
     CHECK(snap.iaInEeprom[0] == (expectedAddress >> 8));
     CHECK(snap.iaInEeprom[1] == (expectedAddress & 0xFF));
     CHECK(snap.modified); // the flush writes the changes to the flash
-    const uint32_t startTableAddr[5] = {0x3710, 0x3718, 0x3700, 0, 0};
     const uint8_t resetMcbAccess[5] = {0x33, 0x33, 0x33, 0, 0};
     for (int i = 0; i < 5; i++)
     {
@@ -143,7 +142,7 @@ static void checkResetImage([[maybe_unused]] void* state, unsigned int expectedA
         CHECK(snap.mcbSize[i] == 0);
         CHECK(snap.allocationSize[i] == 0);
         CHECK(snap.mcbAccess[i] == resetMcbAccess[i]); // the lowest access level for the objects 1 to 3
-        CHECK(snap.tableAddr[i] == startTableAddr[i]); // unchanged
+        CHECK(snap.tableAddr[i] == 0); // no memory allocated, like after an Unload (03_05_03 3.5.1.2 p. 40)
     }
     const uint8_t zero[8] = {0};
     CHECK(memcmp(snap.table1, zero, sizeof(zero)) == 0);
@@ -462,7 +461,7 @@ MASTER_RESET_TEST_CASE(testCaseMcb, "SYSTEM B Master Reset 07h MCB of the applic
                        masterResetMcbTelegrams);
 MASTER_RESET_TEST_CASE(testCaseKeyWrite, "SYSTEM B A_Key_Write", keyWriteTelegrams);
 
-TEST_CASE("SYSTEM B Master Reset", "[protocol][master-reset]")
+TEST_CASE("SYSTEM B Master Reset", "[protocol][master-reset][systemB]")
 {
     executeTest(BCU_07B0, &testCaseConfirmedRestart);
     executeTest(BCU_07B0, &testCaseFactoryResetWithoutIa);

@@ -11,6 +11,7 @@
 #include <sblib/bits.h>
 #include <sblib/eib/userEepromSpi.h>
 #include <sblib/eib/userMemoryExtension.h>
+#include <sblib/mem_mapper.h>
 #include <spi_eeprom_emulator.h>
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
@@ -87,7 +88,7 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_
 {
     TestAddrTablesSYSTEMB table;
 
-    // Count 0 accepts all group telegrams (KNX 03_05_01 4.16.3.3.1), none of them has an index, as for BCU1 and BCU2.
+    // Count 0 accepts all group telegrams (KNX 03_05_01 4.16.8.2.4), none of them has an index, as for BCU1 and BCU2.
     // The bus accepts them in Bus::handleTelegram()
     SECTION("count zero has no index")
     {
@@ -284,4 +285,29 @@ TEST_CASE("SYSTEMB with an extension the bus interrupt can't read searches only 
         CHECK(table.indexOfAddr(FirstAddress) == -1);
         CHECK(f.chip.busBytes == busBytes);
     }
+}
+
+TEST_CASE("SYSTEMB address table with the table address 0 has no table", "[addr_tables_systemb][systemB]")
+{
+    // The table address 0 means that no memory is allocated (KNX 03_05_03 3.5.1.2 p. 40, 03_05_01 4.20.3.3.6), it is
+    // set by the Unload and by an allocation of 0 octets. Here the MemMapper holds a valid table at the address 0
+    // (flash offset and size like in mask0701_fixture.cpp), the address table must not read it.
+    constexpr uint32_t MapperFlashBase = 0xe000;
+    constexpr uint32_t MapperFlashSize = 0x1000;
+    constexpr uint16_t NoTable = 0;
+    constexpr uint16_t GroupAddress = 0x1401;
+    // count 1 and one group address (KNX 03_05_01 4.16.8.2.4 Table 78)
+    uint8_t tableAtZero[4] = {0x00, 0x01, GroupAddress >> 8, GroupAddress & 255};
+
+    TestAddrTablesSYSTEMB table;
+    MemMapper mapper(MapperFlashBase, MapperFlashSize, false);
+    REQUIRE(mapper.addRange(NoTable, FLASH_PAGE_SIZE) == MemMapper::Error::Success);
+    REQUIRE(mapper.writeMemPtr(NoTable, tableAtZero, sizeof(tableAtZero)) == MemMapper::Error::Success);
+    table.bcu.setMemMapper(&mapper);
+    REQUIRE(table.bcu.userEeprom->setAddrTabAddr(NoTable));
+
+    uint16_t length = 0;
+    CHECK_FALSE(table.bcu.addrTables->tableLength(length));
+    CHECK(table.indexOfAddr(GroupAddress) == -1);
+    table.bcu.setMemMapper(nullptr);
 }

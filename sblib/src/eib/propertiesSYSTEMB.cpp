@@ -24,6 +24,7 @@ static constexpr uint8_t ERROR_CLASS_NO_FAULT = 0;
 static constexpr uint8_t ERROR_CLASS_GENERAL_DEVICE_FAULT = 1;
 static constexpr uint8_t ERROR_CLASS_CONFIGURATION_FAULT = 3;
 static constexpr uint8_t ERROR_CLASS_INSUFFICIENT_NON_VOLATILE_MEMORY = 6;
+static constexpr uint8_t ERROR_CLASS_MEMORY_ALLOCATION_SIZE_ZERO = 8;
 static constexpr uint8_t ERROR_CLASS_UNDEFINED_LOAD_COMMAND = 14;
 
 // fixed object indexes of SYSTEM B, KNX 03_05_03 3.9.3.3
@@ -253,8 +254,13 @@ LoadState PropertiesSYSTEMB::handleAllocAbsTaskSegment(const int objectIdx, cons
  * segment, otherwise behind all segments. A table without a segment (never loaded or unloaded) gets the lowest gap
  * between the segments of the other tables that is large enough (see UserEepromSYSTEMB::lowestFreeAddress()), so
  * that the segment of a partial download returns to its base. If the segment does not fit, the table address, the
- * allocation size and the MCB size are set to 0 and the load state is Error. A size of 0 is allowed. The mode 01h
- * fills the new segment with the fill byte.
+ * allocation size and the MCB size are set to 0 and the load state is Error. The mode 01h fills the new segment with
+ * the fill byte.
+ *
+ * A size of 0 is an error: the load state is Error with the error code 8 "memory allocation command with size 0
+ * received" (KNX 03_07_02 20.011 p. 55, set on the transition to Error, 03_05_01 4.2.28 p. 40). No memory is allocated,
+ * so the table address is 0 ("In any other case the reference pointer shall be set to zero", 03_05_03 3.5.1.2 p. 39),
+ * the allocation size and the MCB size are 0 as well.
  *
  * DMP_LoadStateMachineWrite_RCo_Mem (APCI_MEMORY_WRITE_PDU) See KNX Spec. 3/5/2 3.28.2 p.109  (deprecated) or
  * DMP_LoadStateMachineWrite_RCo_IO (ApciPropertyValueWrite) See KNX Spec. 3/5/2 3.28.3.4 p.116
@@ -295,11 +301,22 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
         return LS_ERROR;
     }
 
+    if (reqMemSize == 0)
+    {
+        // no memory is allocated, the table has no address
+        userEeprom->setTableAddr(tableIdx, 0);
+        userEeprom->setAllocationSize(tableIdx, 0);
+        userEeprom->setMcbSize(tableIdx, 0);
+        userEeprom->setDefaultMcbAccess(tableIdx); // the lowest access level for the tables 0 to 2
+        // error code 8: memory allocation command with size 0 received (DPT_ErrorClass_System), KNX 03_07_02 20.011
+        userEeprom->setErrorCode(tableIdx, ERROR_CLASS_MEMORY_ALLOCATION_SIZE_ZERO);
+        return LS_ERROR;
+    }
+
     // the segment of the table is free for the new allocation, the base is the end of the other segments
     uint32_t newAddress = userEeprom->allocatedEnd(tableIdx);
     const uint32_t oldAddress = userEeprom->tableAddr(tableIdx);
-    if ((reqMemSize != 0) && (oldAddress >= UserEepromSYSTEMB::allocationStart) &&
-        (oldAddress < UserEepromSYSTEMB::allocationEnd))
+    if ((oldAddress >= UserEepromSYSTEMB::allocationStart) && (oldAddress < UserEepromSYSTEMB::allocationEnd))
     {
         // reallocation keeps the old base if the segment is the topmost one or the new size fits below the next one
         const uint32_t nextSegment = userEeprom->nextSegmentStart(oldAddress, tableIdx);
@@ -308,7 +325,7 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
             newAddress = oldAddress;
         }
     }
-    else if (reqMemSize != 0)
+    else
     {
         // An Unload sets the table reference to 0 (03_05_03 3.5.1.2), the old base is not known any more. The partial
         // download unloads and allocates only the application program and the ETS requires the same base pointer

@@ -121,8 +121,10 @@ private:
      * Reset to default state: all five interface objects get the load state Unloaded (the application is reset to the
      * default application, which is none) and the error code 0. The size and the CRC in the MCB are cleared. The
      * address table and the association table (GrAT and GrOAT, 03_05_01 4.16.1 and 4.17.1) are set to the empty
-     * default state, that is Unloaded, length 0 and the memory of the segment 00h (03_05_02 3.7.1.2.3.2.2). The table
-     * addresses stay as they are.
+     * default state, that is Unloaded, length 0 and the memory of the segment 00h (03_05_02 3.7.1.2.3.2.2), before
+     * their sizes are cleared. The table addresses of all five objects are set to 0 like after an Unload, no memory is
+     * allocated (03_05_03 3.5.1.2 p. 40, 03_05_01 4.20.3.3.6). The Erase Codes 02h and 07h reset the device to its
+     * ex-factory state, which Resources are reset is implementation dependent (03_05_02 3.7.1.2.3.1 Table 4 p. 82).
      */
     void resetToDefaultState();
 
