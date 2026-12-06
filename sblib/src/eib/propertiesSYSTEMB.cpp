@@ -49,7 +49,9 @@ void PropertiesSYSTEMB::setWriteFailedErrorCode(const int objectIdx) const
     UserEepromSYSTEMB* const userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
     if ((tableIdx >= UserEepromSYSTEMB::mcbCount) || (userEeprom->errorCode(tableIdx) != ERROR_CLASS_NO_FAULT))
     {
-        return; // no error code, or the first cause stays
+        // no error code, or the cause of the load event that set Error: neither a write failure while that event
+        // cleans up nor a later error in Error replaces it
+        return;
     }
     // interpretation: writing the non-volatile memory failed (03_05_01 4.2.28, 03_07_02 20.011)
     setObjectErrorCode(bcu, objectIdx, ERROR_CLASS_GENERAL_DEVICE_FAULT);
