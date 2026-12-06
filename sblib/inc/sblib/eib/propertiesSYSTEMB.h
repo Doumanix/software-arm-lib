@@ -53,10 +53,13 @@ public:
      *
      * @details The code is 1, "general device fault (e.g. RAM, EEPROM, UI, watchdog, ...)" of DPT_ErrorClass_System
      *          (KNX 03_07_02 20.011): writing the non-volatile memory failed, not its size (that is 6). KNX 03_05_01
-     *          4.2.28 assigns no code to a cause, so this is an interpretation. A code set before (e.g. 6 by the load
-     *          event of the same telegram) stays, the first cause is kept. The code is in the user EEPROM like the load
-     *          state: if the flush fails, it stays in the RAM mirror until the next flush. Unload sets it to 0.
-     *          The device object and other indexes have no error code and are ignored.
+     *          4.2.28 assigns no code to a cause, so this is an interpretation. The code is the cause of the load
+     *          event that set Error; a write failure while that event cleans up (e.g. after the code 6 or 8 of the
+     *          data relative allocation) or stores its Error doesn't replace it, and later errors in Error don't change
+     *          it (4.2.28). Between load events outside of Error the code is 0, so a code that is not 0 is kept. The
+     *          code is in the user EEPROM like the load state: if the flush fails, it stays in the RAM mirror until the
+     *          next flush. Unload sets it to 0. The device object and other indexes have no error code and are
+     *          ignored.
      */
     void setWriteFailedErrorCode(int objectIdx) const;
 
@@ -65,6 +68,16 @@ protected:
 
 private:
     SYSTEMB* bcu;
+
+    /**
+     * A write of the user memory failed during the load process: like the failed write of a property in
+     * PropertiesBCU2::propertyValueWriteTelegram(), every load state machine in Loading goes to Error with
+     * PID_ERROR_CODE 1 (KNX 03_05_01 4.23.2.3.2, SYSTEMB::userMemoryWriteFailed()). A debug build stops then
+     * (failHardInDebug()).
+     *
+     * @return LS_ERROR, the result of the load event
+     */
+    LoadState downloadWriteFailed() const;
 
     /**
      * Maximum number of elements of a property of the property tables: the elements of the MCB for PID_MCB_TABLE of

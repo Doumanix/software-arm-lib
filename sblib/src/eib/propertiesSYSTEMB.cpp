@@ -49,10 +49,19 @@ void PropertiesSYSTEMB::setWriteFailedErrorCode(const int objectIdx) const
     UserEepromSYSTEMB* const userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
     if ((tableIdx >= UserEepromSYSTEMB::mcbCount) || (userEeprom->errorCode(tableIdx) != ERROR_CLASS_NO_FAULT))
     {
-        return; // no error code, or the first cause stays
+        // no error code, or the cause of the load event that set Error: neither a write failure while that event
+        // cleans up nor a later error in Error replaces it
+        return;
     }
     // interpretation: writing the non-volatile memory failed (03_05_01 4.2.28, 03_07_02 20.011)
     setObjectErrorCode(bcu, objectIdx, ERROR_CLASS_GENERAL_DEVICE_FAULT);
+}
+
+LoadState PropertiesSYSTEMB::downloadWriteFailed() const
+{
+    bcu->userMemoryWriteFailed(); // in Loading: Error and PID_ERROR_CODE 1
+    failHardInDebug();
+    return LS_ERROR;
 }
 
 /**
@@ -182,62 +191,73 @@ LoadState PropertiesSYSTEMB::handleAllocAbsDataSegment(const int objectIdx, cons
  *    reference, the PEI type is PID_PEI_TYPE and application ID and version (MM MM TT TT VV) are PID_PROGRAM_VERSION
  *    of the object. The fields of the device object (PID_MANUFACTURER_ID) are not touched.
  *  - 3 group object table and any other index: 03_05_02 3.31.1 defines no state machine with this event for it, so
- *    the result is Error (interpretation, loadProperty() sets the code).
+ *    the result is Error with the code 14 (interpretation), like for a record that is too short.
  * The MCB is not changed. The record has no size, so the allocation size of the table is set to 0 and taken from
- * the MCB on the transition to Loaded, see adoptMcbSegmentSize().
+ * the MCB on the transition to Loaded, see adoptMcbSegmentSize(). All fields are written before the result is
+ * checked; if a write fails, the load state is Error (KNX 03_05_01 4.23.2.3.2, see downloadWriteFailed()).
  *
- * @return LS_LOADING if the record is accepted, LS_ERROR if not
+ * @return LS_LOADING if the record is accepted and written, LS_ERROR if not
  */
 LoadState PropertiesSYSTEMB::handleAllocAbsTaskSegment(const int objectIdx, const uint8_t* payLoad, const int len)
 {
     // payLoad[0..1] : start address        (SSSS)
     // payLoad[2]    : PEI type
     // payLoad[3..7] : application ID / table ID and version (MM MM TT TT VV)
-    if (len < SEGMENT_CONTROL_RECORD_LENGTH)
-    {
-        return LS_ERROR;
-    }
-
-    UserEepromSYSTEMB* userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
-    const uint16_t address = makeWord(payLoad[0], payLoad[1]);
-    const uint8_t* applicationId = payLoad + SEGMENT_CONTROL_APPLICATION_ID;
-    bool written = false;
-    switch (objectIdx)
-    {
-        case ObjectIdxAddressTable:
-        case ObjectIdxAssociationTable:
-            written = userEeprom->setTableAddr(objectIdx - 1, address);
-            break;
-
-        case ObjectIdxApplicationProgram1:
-            written = userEeprom->setTableAddr(objectIdx - 1, address) &&
-                      userEeprom->setAppPeiType(payLoad[SEGMENT_CONTROL_PEI_TYPE]) &&
-                      userEeprom->write(userEeprom->startAddr() + UserEepromSYSTEMB::eibObjVerOffset, applicationId,
-                                        SEGMENT_CONTROL_APPLICATION_ID_LENGTH);
-            break;
-
-        case ObjectIdxApplicationProgram2:
-            written = userEeprom->setTableAddr(objectIdx - 1, address) &&
-                      userEeprom->setUInt8(userEeprom->startAddr() + UserEepromSYSTEMB::commsSeg0PeiTypeOffset,
-                                           payLoad[SEGMENT_CONTROL_PEI_TYPE]) &&
-                      userEeprom->write(userEeprom->startAddr() + UserEepromSYSTEMB::commsSeg0VerOffset,
-                                        applicationId, SEGMENT_CONTROL_APPLICATION_ID_LENGTH);
-            break;
-
-        default:
-            break;
-    }
-
-    if (!written)
+    const bool tableObject = (objectIdx == ObjectIdxAddressTable) || (objectIdx == ObjectIdxAssociationTable);
+    const bool applicationObject =
+            (objectIdx == ObjectIdxApplicationProgram1) || (objectIdx == ObjectIdxApplicationProgram2);
+    if ((len < SEGMENT_CONTROL_RECORD_LENGTH) || (!tableObject && !applicationObject))
     {
         DB_PROPERTIES(serial.print("handleAllocAbsTaskSegment rejected "); printObjectIdx(objectIdx);
                       serial.println(););
+        // Interpretation: the record is not defined for this object (03_05_02 3.31.1), so the code is 14 (undefined
+        // load command), like for an unknown segment type.
+        setObjectErrorCode(bcu, objectIdx, ERROR_CLASS_UNDEFINED_LOAD_COMMAND);
         return LS_ERROR;
     }
 
+    // all fields are written before the result is checked, a failed write leaves no half written record without Error
+    UserEepromSYSTEMB* userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
+    const uint32_t tableIdx = objectIdx - 1;
+    const uint8_t* applicationId = payLoad + SEGMENT_CONTROL_APPLICATION_ID;
+    bool written = userEeprom->setTableAddr(tableIdx, makeWord(payLoad[0], payLoad[1]));
+    if (objectIdx == ObjectIdxApplicationProgram1)
+    {
+        written = userEeprom->setAppPeiType(payLoad[SEGMENT_CONTROL_PEI_TYPE]) && written;
+        written = userEeprom->write(userEeprom->startAddr() + UserEepromSYSTEMB::eibObjVerOffset, applicationId,
+                                    SEGMENT_CONTROL_APPLICATION_ID_LENGTH) && written;
+    }
+    else if (objectIdx == ObjectIdxApplicationProgram2)
+    {
+        written = userEeprom->setUInt8(userEeprom->startAddr() + UserEepromSYSTEMB::commsSeg0PeiTypeOffset,
+                                       payLoad[SEGMENT_CONTROL_PEI_TYPE]) && written;
+        written = userEeprom->write(userEeprom->startAddr() + UserEepromSYSTEMB::commsSeg0VerOffset, applicationId,
+                                    SEGMENT_CONTROL_APPLICATION_ID_LENGTH) && written;
+    }
     // the size of an earlier allocation does not belong to the segment at the new start address
-    userEeprom->setAllocationSize(objectIdx - 1, 0);
+    written = userEeprom->setAllocationSize(tableIdx, 0) && written;
+
+    if (!written)
+    {
+        return downloadWriteFailed();
+    }
     return LS_LOADING;
+}
+
+/**
+ * Sets the allocation of a table: table address, allocation size and the size of the MCB element 1, the MCB access
+ * gets the lowest level for the tables 0 to 2. All fields are written, also if one of the writes fails.
+ *
+ * @return true if all fields are written, false if a write failed
+ */
+static bool setAllocation(UserEepromSYSTEMB* userEeprom, const uint32_t tableIdx, const uint16_t address,
+                          const uint32_t size)
+{
+    bool written = userEeprom->setTableAddr(tableIdx, address);
+    written = userEeprom->setAllocationSize(tableIdx, size) && written;
+    written = userEeprom->setMcbSize(tableIdx, size) && written;
+    written = userEeprom->setDefaultMcbAccess(tableIdx) && written;
+    return written;
 }
 
 /**
@@ -256,6 +276,9 @@ LoadState PropertiesSYSTEMB::handleAllocAbsTaskSegment(const int objectIdx, cons
  * received" (KNX 03_07_02 20.011 p. 55, set on the transition to Error, 03_05_01 4.2.28 p. 40). No memory is allocated,
  * so the table address is 0 ("In any other case the reference pointer shall be set to zero", 03_05_03 3.5.1.2 p. 39),
  * the allocation size and the MCB size are 0 as well.
+ *
+ * If a write of the allocation or of the fill byte fails, the load state is Error: an error during the load process
+ * (KNX 03_05_01 4.23.2.3.2), see downloadWriteFailed(). The code 8 or 6 is set before, it stays.
  *
  * DMP_LoadStateMachineWrite_RCo_Mem (APCI_MEMORY_WRITE_PDU) See KNX Spec. 3/5/2 3.28.2 p.109  (deprecated) or
  * DMP_LoadStateMachineWrite_RCo_IO (ApciPropertyValueWrite) See KNX Spec. 3/5/2 3.28.3.4 p.116
@@ -298,13 +321,13 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
 
     if (reqMemSize == 0)
     {
-        // no memory is allocated, the table has no address
-        userEeprom->setTableAddr(tableIdx, 0);
-        userEeprom->setAllocationSize(tableIdx, 0);
-        userEeprom->setMcbSize(tableIdx, 0);
-        userEeprom->setDefaultMcbAccess(tableIdx); // the lowest access level for the tables 0 to 2
         // error code 8: memory allocation command with size 0 received (DPT_ErrorClass_System), KNX 03_07_02 20.011
         userEeprom->setErrorCode(tableIdx, ERROR_CLASS_MEMORY_ALLOCATION_SIZE_ZERO);
+        // no memory is allocated, the table has no address
+        if (!setAllocation(userEeprom, tableIdx, 0, 0))
+        {
+            return downloadWriteFailed();
+        }
         return LS_ERROR;
     }
 
@@ -332,30 +355,31 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
 
     if ((newAddress > UserEepromSYSTEMB::allocationEnd) || (reqMemSize > UserEepromSYSTEMB::allocationEnd - newAddress))
     {
-        // no room left, the table is not allocated
-        userEeprom->setTableAddr(tableIdx, 0);
-        userEeprom->setAllocationSize(tableIdx, 0);
-        userEeprom->setMcbSize(tableIdx, 0);
-        userEeprom->setDefaultMcbAccess(tableIdx);
         // error code 6: insufficient non volatile memory (DPT_ErrorClass_System), see KNX 03_05_01 4.2.28
         userEeprom->setErrorCode(tableIdx, ERROR_CLASS_INSUFFICIENT_NON_VOLATILE_MEMORY);
+        // no room left, the table is not allocated
+        if (!setAllocation(userEeprom, tableIdx, 0, 0))
+        {
+            return downloadWriteFailed();
+        }
         return LS_ERROR;
     }
 
     // the allocation size is the segment of the table, the MCB element 1 starts with it (the Management Client may
     // overwrite the element with the size of a subsegment in Loading)
-    userEeprom->setTableAddr(tableIdx, newAddress);
-    userEeprom->setAllocationSize(tableIdx, reqMemSize);
-    userEeprom->setMcbSize(tableIdx, reqMemSize);
-    userEeprom->setDefaultMcbAccess(tableIdx); // the lowest access level for the tables 0 to 2
+    bool written = setAllocation(userEeprom, tableIdx, newAddress, reqMemSize);
 
     // Mode = 0x01 => fill allocated memory
     if (payLoad[4] > 0)
     {
         const uint8_t fillByte = payLoad[5];
-        bcu->userEeprom->fill(newAddress, reqMemSize, fillByte);
+        written = userEeprom->fill(newAddress, reqMemSize, fillByte) && written;
     }
 
+    if (!written)
+    {
+        return downloadWriteFailed();
+    }
     return LS_LOADING;
 }
 
@@ -628,17 +652,7 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
             return handleAllocAbsStackSeg(objectIdx, payload, len);
 
         case ST_ALLOC_ABS_TASK_SEG: // Segment control record (LdCtrlTaskSegment)
-        {
-            const LoadState taskSegmentState = handleAllocAbsTaskSegment(objectIdx, payload, len);
-            if (taskSegmentState == LS_ERROR)
-            {
-                // Interpretation: the record is not defined for this object (03_05_02 3.31.1, see
-                // handleAllocAbsTaskSegment()), so the code is 14 (undefined load command), like for an unknown
-                // segment type.
-                setObjectErrorCode(bcu, objectIdx, ERROR_CLASS_UNDEFINED_LOAD_COMMAND);
-            }
-            return taskSegmentState;
-        }
+            return handleAllocAbsTaskSegment(objectIdx, payload, len);
 
         case ST_TASK_PTR: // Task pointer (ignored)
             return handleTaskPtr(objectIdx, payload, len);
@@ -707,14 +721,36 @@ static uint8_t convertedDeviceValue(BcuBase* bcu, const PropertyID propertyId, c
 }
 
 /**
+ * Writing a property value to @p memory failed. The elements are checked before, so in the user EEPROM the memory
+ * failed: like PropertiesBCU2::propertyValueWriteTelegram() every load state machine in Loading goes to Error with
+ * PID_ERROR_CODE 1 (KNX 03_05_01 4.23.2.3.2, SYSTEMB::userMemoryWriteFailed()).
+ *
+ * @return false, the response has no elements (nr_of_elem 0, KNX 03_03_07 3.4.4.2)
+ */
+static bool propertyWriteFailed(SYSTEMB* bcu, const Memory* memory)
+{
+    if (memory == bcu->userEeprom)
+    {
+        bcu->userMemoryWriteFailed();
+        failHardInDebug();
+    }
+    return false;
+}
+
+/**
  * Write a converted property of the device object, reserved bits of the value are ignored and the reserved bits of
  * the stored byte are kept.
  *
- * @return true if written, false if not (PID_PROGMODE without a programming pin)
+ * @return true if written, false if not (PID_PROGMODE without a programming pin, or the write failed, see
+ *         propertyWriteFailed())
  */
 static bool writeConvertedDeviceValue(SYSTEMB* bcu, const PropertyDef* def, const uint8_t value)
 {
-    uint8_t stored = *def->valuePointer(bcu);
+    uint8_t stored;
+    if (!def->readValue(bcu, 0, &stored, 1))
+    {
+        return false;
+    }
     switch (def->id)
     {
         case PID_ROUTING_COUNT:
@@ -733,7 +769,11 @@ static bool writeConvertedDeviceValue(SYSTEMB* bcu, const PropertyDef* def, cons
             return false;
     }
 
-    def->valueMemory(bcu)->setUInt8(def->valueAddress(bcu), stored);
+    Memory* memory = def->valueMemory(bcu);
+    if (!memory->setUInt8(def->valueAddress(bcu), stored))
+    {
+        return propertyWriteFailed(bcu, memory);
+    }
     return true;
 }
 
@@ -795,10 +835,9 @@ static constexpr PropertyAccessLevel ACCESS_APPLICATION_OBJECTS[] =
 
 /**
  * Corrects access and type in the property description of the interface objects 1 to 5. The base class sends the
- * access byte F1h or 50h for all properties instead of the levels of Vol 6 Profiles A.2 and the type as far as it fits
- * into PropertyDef::control. A property that is not in the table
- * keeps the values of the base class. The write enable flag is kept, a property that is not write enabled gets the
- * write level 0.
+ * access byte F1h or 50h for all properties instead of the levels of Vol 6 Profiles A.2, and the type only as far as
+ * it fits into PropertyDef::control. A property that is not in the table keeps the values of the base class. The write
+ * enable flag is kept, a property that is not write enabled gets the write level 0.
  */
 static void correctTableObjectDescription(const int objectIdx, uint8_t* sendBuffer)
 {
@@ -978,6 +1017,44 @@ bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const Prop
     return true;
 }
 
+/**
+ * Copies @p len octets of the value of @p def from @p offset into the response at @p dst, read through
+ * PropertyDef::readValue(): numbers reversed, byte arrays in the stored order (the order of the telegram).
+ *
+ * @return false if the value can't be read
+ */
+static bool copyValueToResponse(BcuBase* bcu, const PropertyDef* def, const PropertyDataType type, const int offset,
+                                const int len, uint8_t* dst)
+{
+    uint8_t value[PROPERTY_MAX_VALUE_LENGTH];
+    if (!def->readValue(bcu, offset, value, len))
+    {
+        return false;
+    }
+
+    if (type < PDT_CHAR_BLOCK)
+    {
+        reverseCopy(dst, value, len);
+    }
+    else
+    {
+        memcpy(dst, value, len);
+    }
+    return true;
+}
+
+/** Gets the value of a converted property of the device object (isConvertedDeviceProperty()) through the read API */
+static bool readConvertedDeviceValue(BcuBase* bcu, const PropertyDef* def, uint8_t& value)
+{
+    uint8_t stored;
+    if (!def->readValue(bcu, 0, &stored, 1))
+    {
+        return false;
+    }
+    value = convertedDeviceValue(bcu, PropertyID(def->id), stored);
+    return true;
+}
+
 bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const PropertyID propertyId, const int count, int start, uint8_t* sendBuffer)
 {
     // DB_PROPERTIES(serial.print("propertyValueReadTelegram: "); printObjectIdx(objectIdx); serial.print(" "); printPropertyID(propertyId);serial.println(););
@@ -991,7 +1068,6 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
     }
 
     const auto type = (PropertyDataType)(def->control & PC_TYPE_MASK);
-    const uint8_t* valuePtr = def->valuePointer(bcu);
 
     const int numElements = propertyElements(objectIdx, propertyId);
     if (start == 0)
@@ -1021,7 +1097,10 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
 
     if (isConvertedDeviceProperty(objectIdx, propertyId))
     {
-        sendBuffer[telegramTpciIndex(sendBuffer) + 6] = convertedDeviceValue(bcu, propertyId, *valuePtr);
+        if (!readConvertedDeviceValue(bcu, def, sendBuffer[telegramTpciIndex(sendBuffer) + 6]))
+        {
+            return false;
+        }
     }
     else if (propertyId == PID_MCB_TABLE)
     {
@@ -1039,12 +1118,16 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
 
         sendBuffer[telegramTpciIndex(sendBuffer) + 6] = 0;
         sendBuffer[telegramTpciIndex(sendBuffer) + 7] = 0;
-        reverseCopy(sendBuffer + (telegramTpciIndex(sendBuffer) + 8), valuePtr, 2);
+        // the 16 bit address is reversed like a number
+        if (!copyValueToResponse(bcu, def, PDT_UNSIGNED_INT, 0, 2, sendBuffer + (telegramTpciIndex(sendBuffer) + 8)))
+        {
+            return false;
+        }
     }
-    else if (type < PDT_CHAR_BLOCK)
-        reverseCopy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), valuePtr + start * size, len);
-    else
-        memcpy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), valuePtr + start * size, len);
+    else if (!copyValueToResponse(bcu, def, type, start * size, len, sendBuffer + (telegramTpciIndex(sendBuffer) + 6)))
+    {
+        return false;
+    }
 
     telegramAddApduLength(sendBuffer, len);
 
@@ -1064,7 +1147,6 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
     }
 
     const PropertyDataType type = def->type();
-    uint8_t* valuePtr = def->valuePointer(bcu);
     Memory* memory = def->valueMemory(bcu);
 
     // A_PropertyValue_Write has the TPCI in octet 6 of a standard and in octet 7 of an extended frame
@@ -1112,9 +1194,12 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
 
             if (!writeConvertedDeviceValue(bcu, def, data[0]))
             {
-                return false; // no programming pin, the programming mode can not be set
+                return false; // no programming pin, the programming mode can not be set, or the write failed
             }
-            sendBuffer[telegramTpciIndex(sendBuffer) + 6] = convertedDeviceValue(bcu, propertyId, *valuePtr);
+            if (!readConvertedDeviceValue(bcu, def, sendBuffer[telegramTpciIndex(sendBuffer) + 6]))
+            {
+                return false;
+            }
         }
         else if (propertyId == PID_MCB_TABLE)
         {
@@ -1129,7 +1214,7 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
             const uint32_t address = UserEepromSYSTEMB::mcbElementAddress(objectIdx - 1, start + 1);
             if (!bcu->userEeprom->write(address, data, len))
             {
-                return false;
+                return propertyWriteFailed(bcu, bcu->userEeprom);
             }
 
             // the response holds the value read back (03_03_07 3.4.4.2)
@@ -1138,33 +1223,29 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
                 return false;
             }
         }
-        else if (type >= PDT_CHAR_BLOCK) // byte arrays are stored in telegram order, like in propertyValueReadTelegram()
-        {
-            if (memory)
-            {
-                memory->write(def->valueAddress(bcu) + start * size, data, len);
-            }
-            else
-            {
-                memcpy(valuePtr + start * size, data, len);
-            }
-            memcpy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), valuePtr + start * size, len);
-        }
         else
         {
-            if (memory)
+            // numbers are stored reversed, byte arrays in telegram order, like in propertyValueReadTelegram()
+            uint8_t value[PROPERTY_MAX_VALUE_LENGTH];
+            if (type < PDT_CHAR_BLOCK)
             {
-                const uint32_t address = def->valueAddress(bcu) + start * size;
-                for (int i = 0; i < len; ++i)
-                {
-                    memory->setUInt8(address + i, data[len - 1 - i]);
-                }
+                reverseCopy(value, data, len);
             }
             else
             {
-                reverseCopy(valuePtr + start * size, data, len);
+                memcpy(value, data, len);
             }
-            reverseCopy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), valuePtr + start * size, len);
+            if (!def->writeValue(bcu, start * size, value, len))
+            {
+                return propertyWriteFailed(bcu, memory);
+            }
+
+            // the response holds the value read back (03_03_07 3.4.4.2)
+            uint8_t* const response = sendBuffer + (telegramTpciIndex(sendBuffer) + 6);
+            if (!copyValueToResponse(bcu, def, type, start * size, len, response))
+            {
+                return false;
+            }
         }
         if (def->isEepromPointer())
             bcu->userEeprom->modified(true);
