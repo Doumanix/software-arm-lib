@@ -91,8 +91,9 @@ void ComObjectsBCU1::processGroupTelegram(const uint16_t addr, const int apci, u
         DB_COM_OBJ(serial.println(gapos););
     }
 
-    uint8_t assocCount = 0;
-    if (!bcu->addrTables->readAssocTable(0, &assocCount, 1))
+    // 1 octet length, 2 octets per entry
+    int assocCount = 0;
+    if (!readAssocCount(1, 2, assocCount))
     {
         return;
     }

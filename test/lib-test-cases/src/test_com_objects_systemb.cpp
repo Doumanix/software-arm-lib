@@ -601,3 +601,63 @@ TEST_CASE("SYSTEMB group object value one octet too long in a standard frame", "
         CHECK(f.bcu.comObjects->nextUpdatedObject() == 0);
     }
 }
+
+namespace
+{
+    /// The association table reaches into the third chunk: two octets count, four octets per entry
+    constexpr int AssociationsToTheEnd = 2 * AddrTables::TableReadChunk + 1;
+    constexpr int AssociationTableSize = 2 + 4 * AssociationsToTheEnd;
+    constexpr uint16_t LastEepromByte = UserEepromSYSTEMB::allocationEnd - 1;
+    constexpr uint16_t AssociationTableToTheEnd = LastEepromByte + 1 - AssociationTableSize;
+
+    /**
+     * Association table at @p tableAddress: entry 0 connects group address 1 with object 0, the others no group
+     * address. Entries behind the user EEPROM are not written.
+     */
+    void putAssociationTableAt(Fixture& f, const uint16_t tableAddress)
+    {
+        REQUIRE(f.bcu.userEeprom->setAssocTabAddr(tableAddress));
+        uint8_t* table = f.memory(tableAddress);
+        f.putWord(table, AssociationsToTheEnd);
+        for (int entry = 0; entry < AssociationsToTheEnd; ++entry)
+        {
+            if (tableAddress + 2 + 4 * (entry + 1) > LastEepromByte + 1)
+            {
+                break;
+            }
+            uint8_t* assoc = table + 2 + 4 * entry;
+            if (entry == 0)
+            {
+                f.putWord(assoc, 1);
+            }
+            else
+            {
+                f.putWord(assoc, 0);
+            }
+            f.putWord(assoc + 2, entry + 1);
+        }
+    }
+} // namespace
+
+TEST_CASE("SYSTEMB association table over the end of the EEPROM updates no object", "[com_objects_systemb]")
+{
+    IAP_Init_Flash(0xff);
+    Fixture f;
+    f.setAddressCount(1);
+    f.putAddress(1, 0x0801);
+    f.setObjects(1);
+
+    SECTION("the table ends at the last byte of the EEPROM")
+    {
+        putAssociationTableAt(f, AssociationTableToTheEnd);
+        f.receiveWrite(0x0801, 0x11);
+        CHECK(f.bcu.comObjects->objectRead(0) == 0x11);
+    }
+
+    SECTION("the table ends one byte behind the EEPROM, the first chunk is not processed either")
+    {
+        putAssociationTableAt(f, AssociationTableToTheEnd + 1);
+        f.receiveWrite(0x0801, 0x11);
+        CHECK(f.bcu.comObjects->objectRead(0) == 0);
+    }
+}

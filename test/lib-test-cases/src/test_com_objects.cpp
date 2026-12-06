@@ -1,5 +1,6 @@
 /*
- * Tests of ComObjects (com_objects.cpp) with the BCU1 and the BCU2, which inherit firstObjectAddr()
+ * Tests of ComObjects (com_objects.cpp) with the BCU1 and the BCU2, which inherit firstObjectAddr() and
+ * readAssocCount()
  */
 
 #include "com_objects_tables.h"
@@ -119,5 +120,70 @@ TEST_CASE("BCU1 group address of an object is not taken from behind the EEPROM",
         plantBeyond(userEepromData);
         userEepromData[TsapOffset] = BeyondIndex;
         CHECK(objects->firstObjectAddr(0) == NoGroupAddress);
+    }
+}
+
+namespace
+{
+    /// Last byte of the user EEPROM of the BCU2 (0x100-0x4ff, userEepromBCU2.h)
+    constexpr uint16_t LastBcu2EepromByte = 0x4ff;
+
+    /// The association table reaches into the third chunk: one octet size, two octets per association
+    constexpr int AssociationsToTheEnd = 2 * AddrTables::TableReadChunk + 1;
+    constexpr uint16_t AssociationTableToTheEnd = LastBcu2EepromByte + 1 - (1 + 2 * AssociationsToTheEnd);
+
+    constexpr uint8_t ReceivingObject = 0;
+    constexpr uint8_t WrittenValue = 0x5a;
+
+    /// Config octet: update, communication and write enabled, low priority (KNX 03_05_01 4.18.4.1)
+    constexpr uint8_t WritableConfig = COMCONF_UPDATE | COMCONF_WRITE | COMCONF_COMM | COMCONF_PRIO_LOW;
+
+    /**
+     * Receives an A_GroupValue_Write with the association table at @p tableAddress: the first association connects
+     * the group address with the receiving object, the others are unused. Bytes behind the user EEPROM are not
+     * written.
+     * @return The value of the receiving object afterwards.
+     */
+    unsigned int receiveWithAssociationTableAt(const uint16_t tableAddress)
+    {
+        IAP_Init_Flash(0xff);
+        BCU2 bcu;
+        comObjectsTables::locateTables(bcu);
+        comObjectsTables::writeAddressTable(bcu, IndividualAddress, {GroupAddress});
+        comObjectsTables::writeObjectTable(bcu, {WritableConfig});
+
+        auto* userEeprom = dynamic_cast<UserEepromBCU2*>(bcu.userEeprom);
+        REQUIRE(userEeprom != nullptr);
+        REQUIRE(userEeprom->setAssocTabAddr(tableAddress));
+        std::vector<uint8_t> table{AssociationsToTheEnd, comObjectsTables::FirstConnection, ReceivingObject};
+        for (int association = 1; association < AssociationsToTheEnd; ++association)
+        {
+            table.push_back(comObjectsTables::UnusedTsap);
+            table.push_back(static_cast<uint8_t>(association));
+        }
+        if (tableAddress + table.size() > LastBcu2EepromByte + 1u)
+        {
+            table.resize(LastBcu2EepromByte + 1 - tableAddress);
+        }
+        comObjectsTables::writeTable(bcu, tableAddress, table);
+
+        // A_GroupValue_Write of one octet from 1.1.1 to 1/0/1, low priority
+        uint8_t telegram[] = {0xBC, 0x11, 0x01, HIGH_BYTE(GroupAddress), lowByte(GroupAddress), 0xE2, 0x00, 0x80,
+                              WrittenValue};
+        bcu.comObjects->processGroupTelegram(GroupAddress, APCI_GROUP_VALUE_WRITE_PDU, telegram);
+        return bcu.comObjects->objectRead(ReceivingObject);
+    }
+} // namespace
+
+TEST_CASE("BCU2 association table over the end of the EEPROM updates no object", "[com_objects]")
+{
+    SECTION("the table ends at the last byte of the EEPROM")
+    {
+        CHECK(receiveWithAssociationTableAt(AssociationTableToTheEnd) == WrittenValue);
+    }
+
+    SECTION("the table ends one byte behind the EEPROM, the first chunk is not processed either")
+    {
+        CHECK(receiveWithAssociationTableAt(AssociationTableToTheEnd + 1) == 0);
     }
 }
