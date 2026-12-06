@@ -736,10 +736,28 @@ static uint8_t convertedDeviceValue(BcuBase* bcu, const PropertyID propertyId, c
 }
 
 /**
+ * Writing a property value to @p memory failed. The elements are checked before, so in the user EEPROM the memory
+ * failed: like PropertiesBCU2::propertyValueWriteTelegram() every load state machine in Loading goes to Error with
+ * PID_ERROR_CODE 1 (KNX 03_05_01 4.23.2.3.2, SYSTEMB::userMemoryWriteFailed()).
+ *
+ * @return false, the response has no elements (nr_of_elem 0, KNX 03_03_07 3.4.4.2)
+ */
+static bool propertyWriteFailed(SYSTEMB* bcu, const Memory* memory)
+{
+    if (memory == bcu->userEeprom)
+    {
+        bcu->userMemoryWriteFailed();
+        failHardInDebug();
+    }
+    return false;
+}
+
+/**
  * Write a converted property of the device object, reserved bits of the value are ignored and the reserved bits of
  * the stored byte are kept.
  *
- * @return true if written, false if not (PID_PROGMODE without a programming pin)
+ * @return true if written, false if not (PID_PROGMODE without a programming pin, or the write failed, see
+ *         propertyWriteFailed())
  */
 static bool writeConvertedDeviceValue(SYSTEMB* bcu, const PropertyDef* def, const uint8_t value)
 {
@@ -762,7 +780,11 @@ static bool writeConvertedDeviceValue(SYSTEMB* bcu, const PropertyDef* def, cons
             return false;
     }
 
-    def->valueMemory(bcu)->setUInt8(def->valueAddress(bcu), stored);
+    Memory* memory = def->valueMemory(bcu);
+    if (!memory->setUInt8(def->valueAddress(bcu), stored))
+    {
+        return propertyWriteFailed(bcu, memory);
+    }
     return true;
 }
 
@@ -1140,7 +1162,7 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
 
             if (!writeConvertedDeviceValue(bcu, def, data[0]))
             {
-                return false; // no programming pin, the programming mode can not be set
+                return false; // no programming pin, the programming mode can not be set, or the write failed
             }
             sendBuffer[telegramTpciIndex(sendBuffer) + 6] = convertedDeviceValue(bcu, propertyId, *valuePtr);
         }
@@ -1157,7 +1179,7 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
             const uint32_t address = UserEepromSYSTEMB::mcbElementAddress(objectIdx - 1, start + 1);
             if (!bcu->userEeprom->write(address, data, len))
             {
-                return false;
+                return propertyWriteFailed(bcu, bcu->userEeprom);
             }
 
             // the response holds the value read back (03_03_07 3.4.4.2)
@@ -1166,33 +1188,31 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
                 return false;
             }
         }
-        else if (type >= PDT_CHAR_BLOCK) // byte arrays are stored in telegram order, like in propertyValueReadTelegram()
-        {
-            if (memory)
-            {
-                memory->write(def->valueAddress(bcu) + start * size, data, len);
-            }
-            else
-            {
-                memcpy(valuePtr + start * size, data, len);
-            }
-            memcpy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), valuePtr + start * size, len);
-        }
         else
         {
-            if (memory)
+            // numbers are stored reversed, byte arrays in telegram order, like in propertyValueReadTelegram()
+            uint8_t value[PROPERTY_MAX_VALUE_LENGTH];
+            if (type < PDT_CHAR_BLOCK)
             {
-                const uint32_t address = def->valueAddress(bcu) + start * size;
-                for (int i = 0; i < len; ++i)
-                {
-                    memory->setUInt8(address + i, data[len - 1 - i]);
-                }
+                reverseCopy(value, data, len);
             }
             else
             {
-                reverseCopy(valuePtr + start * size, data, len);
+                memcpy(value, data, len);
             }
-            reverseCopy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), valuePtr + start * size, len);
+            if (!def->writeValue(bcu, start * size, value, len))
+            {
+                return propertyWriteFailed(bcu, memory);
+            }
+
+            if (type < PDT_CHAR_BLOCK)
+            {
+                reverseCopy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), valuePtr + start * size, len);
+            }
+            else
+            {
+                memcpy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), valuePtr + start * size, len);
+            }
         }
         if (def->isEepromPointer())
             bcu->userEeprom->modified(true);

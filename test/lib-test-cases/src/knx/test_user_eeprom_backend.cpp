@@ -1075,3 +1075,48 @@ TEST_CASE("SYSTEM B: a failed write of the data relative allocation sets the loa
           == LS_ERROR);
     f.checkLoadingObjectsInError(OT_ASSOC_TABLE, code);
 }
+
+// KNX 03_03_07 3.4.4.2: A_PropertyValue_Write answers a write that fails with no elements (nr_of_elem 0). In the user
+// EEPROM a failed write during the load process is an error (03_05_01 4.23.2.3.2), like for MASK0701 above.
+TEST_CASE("SYSTEM B: a failed write of a property while loading sets the load state Error",
+          "[userEeprom][loadStateError][systemB]")
+{
+    RejectingFixture f;
+    REQUIRE(loadEvent(f.bcu, OT_ASSOC_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
+    uint8_t objectIdx = OT_DEVICE;
+    PropertyID propertyId = PID_ROUTING_COUNT;
+    std::vector<uint8_t> value;
+
+    SECTION("PID_MCB_TABLE, writable in Loading (4.2.27)")
+    {
+        objectIdx = OT_ASSOC_TABLE;
+        propertyId = PID_MCB_TABLE;
+        value = {0x00, 0x00, 0x00, 0x10, 0x00, 0x30, 0x00, 0x00}; // size 16, CRC control 0, access 30h, CRC 0
+    }
+
+    SECTION("PID_PROGRAM_VERSION, an array")
+    {
+        objectIdx = ObjectIdxApplicationProgram1;
+        propertyId = PID_PROGRAM_VERSION;
+        value = {0x00, 0x4C, 0x12, 0x34, 0x56};
+    }
+
+    SECTION("PID_PEI_TYPE, a number")
+    {
+        objectIdx = ObjectIdxApplicationProgram1;
+        propertyId = PID_PEI_TYPE;
+        value = {0x02};
+    }
+
+    SECTION("PID_ROUTING_COUNT of the device object, stored converted (4.3.2)")
+    {
+        value = {0x50};
+    }
+
+    f.eeprom->rejectWrites(f.propertyAddress(objectIdx, propertyId), static_cast<uint32_t>(value.size()));
+    const Mask0701Fixture::ReadResult response =
+            FAILS_HARD_IN_DEBUG(propertyWrite(f.bcu, objectIdx, propertyId, value));
+    CHECK(response.count == 0);
+    CHECK(response.data.empty());
+    f.checkLoadingObjectsInError(OT_ASSOC_TABLE);
+}
