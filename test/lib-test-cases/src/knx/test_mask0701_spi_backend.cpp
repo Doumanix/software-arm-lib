@@ -21,11 +21,7 @@ using Data = std::vector<uint8_t>;
 
 TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: power loss during a download", "[mask0701][spiBackend][no_eeprom_pointer]")
 {
-    // Only with the SPI backend; the fixture keeps the chip over restarts
-    if (!Mask0701Fixture::spiBackend())
-    {
-        return;
-    }
+    const mask07xx::BackendChoice backend("spi"); // the fixture keeps the chip over restarts
     using F = Mask0701Fixture;
     SpiEepromEmulator& chip = F::spiChip();
 
@@ -79,10 +75,7 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: group addresses witho
 {
     // The bus interrupt calls indexOfAddr() for every group telegram; an SPI transfer there would break one of the
     // main program. With the SPI backend the group addresses are kept in RAM.
-    if (!Mask0701Fixture::spiBackend())
-    {
-        return;
-    }
+    const mask07xx::BackendChoice backend("spi");
     using F = Mask0701Fixture;
     SpiEepromEmulator& chip = F::spiChip();
     F f;
@@ -106,10 +99,7 @@ TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: group addresses witho
 TEST_CASE("MASK0701 with the user EEPROM in an SPI EEPROM: the extension of the user memory", "[mask0701][spiBackend][no_eeprom_pointer]")
 {
     // The fixture puts the MemMapper range into the chip, as an extension of the user memory
-    if (!Mask0701Fixture::spiBackend())
-    {
-        return;
-    }
+    const mask07xx::BackendChoice backend("spi");
     using F = Mask0701Fixture;
     SpiEepromEmulator& chip = F::spiChip();
     F f;
