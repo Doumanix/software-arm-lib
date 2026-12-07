@@ -180,11 +180,6 @@ bool EepromPageStore::begin(const uint32_t legacyCopySize, const uint32_t legacy
     return true;
 }
 
-bool EepromPageStore::reload()
-{
-    return begin(legacySize, legacyBase);
-}
-
 bool EepromPageStore::migrate(const uint32_t legacyCopySize)
 {
     // The valid legacy copy is the last one whose last byte is not 0xFF, like UserEeprom::findValidPage()
