@@ -367,6 +367,19 @@ static Telegram invalidChannelTelegrams[] =
 static const uint8_t mcbElement2[8] = {0x00, 0x00, 0x04, 0xDB, 0x00, 0x32, 0x11, 0x22};
 static const uint8_t mcbElement3[8] = {0x00, 0x00, 0x01, 0x24, 0x01, 0x32, 0x33, 0x44};
 
+// step function to check that the elements 2 and 3 of the MCB of the application program 1 hold what the ETS wrote,
+// before the Factory Reset
+static void checkMcbWritten([[maybe_unused]] void* state, [[maybe_unused]] unsigned int var)
+{
+    auto* eeprom = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom);
+    uint8_t element[8] = {};
+    REQUIRE(eeprom->read(UserEepromSYSTEMB::mcbElementAddress(3, 2), element, sizeof(element)));
+    CHECK(memcmp(element, mcbElement2, sizeof(element)) == 0);
+    REQUIRE(eeprom->read(UserEepromSYSTEMB::mcbElementAddress(3, 3), element, sizeof(element)));
+    CHECK(memcmp(element, mcbElement3, sizeof(element)) == 0);
+}
+#define TEL_CHECK_MCB_WRITTEN {LOOP, 0, 0, 0, checkMcbWritten, {0}}
+
 // step function to check the MCB of the application program 1 after the Factory Reset
 static void checkMcbAfterReset([[maybe_unused]] void* state, [[maybe_unused]] unsigned int var)
 {
@@ -390,10 +403,8 @@ static void checkMcbAfterReset([[maybe_unused]] void* state, [[maybe_unused]] un
     uint8_t element[8] = {};
     REQUIRE(eeprom->read(UserEepromSYSTEMB::mcbElementAddress(3, 2), element, sizeof(element)));
     CHECK(memcmp(element, zero, sizeof(element)) == 0);
-    CHECK(memcmp(element, mcbElement2, sizeof(element)) != 0);
     REQUIRE(eeprom->read(UserEepromSYSTEMB::mcbElementAddress(3, 3), element, sizeof(element)));
     CHECK(memcmp(element, zero, sizeof(element)) == 0);
-    CHECK(memcmp(element, mcbElement3, sizeof(element)) != 0);
 }
 #define TEL_CHECK_MCB_AFTER_RESET {LOOP, 0, 0, 0, checkMcbAfterReset, {0}}
 
@@ -404,6 +415,7 @@ static Telegram masterResetMcbTelegrams[] =
     TEL_START_LOADING(0, 4), TEL_ALLOC(1, 4, 0x00, 0x20, 0x00, 0x00, 0x02),
     TEL_MCB_WRITE_ECHO(2, 4, 0x02, 0x00, 0x00, 0x04, 0xDB, 0x00, 0x32, 0x11, 0x22),
     TEL_MCB_WRITE_ECHO(3, 4, 0x03, 0x00, 0x00, 0x01, 0x24, 0x01, 0x32, 0x33, 0x44),
+    TEL_CHECK_MCB_WRITTEN,
     TEL_MASTER_RESET(4, 0x07, 0x00), TEL_MASTER_RESET_RESPONSE(4, 0x00, 0x00, 0x01),
     TEL_CHECK_RESTART(RestartType::Master),
     TEL_DEVICE_DISCONNECT,
