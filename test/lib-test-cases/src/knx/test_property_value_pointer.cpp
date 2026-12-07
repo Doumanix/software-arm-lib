@@ -9,7 +9,6 @@
 #include "probe_backend.h"
 #include "../fatal_error_throws.h"
 #include <iap_emu.h>
-#include <protocol.h> // grants access to private and protected members of the bcu classes
 #include <sblib/eib/mask0701.h>
 
 #include <catch.hpp> // If possible, include catch.hpp as last header

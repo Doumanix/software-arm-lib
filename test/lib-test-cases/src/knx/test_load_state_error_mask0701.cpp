@@ -366,7 +366,7 @@ TEST_CASE("MASK0701: a failed write while loading sets the load state Error", "[
         // the store fails at a flush outside of the loop, a later write fails at once (EepromPageStore::State::Fail)
         REQUIRE(f.bcu->userEeprom->setUInt8(PARAMETER + 1, 0x77)); // a change by the application
         iap_fail_all = true;
-        REQUIRE_FALSE(f.bcu->flushUserMemory(UsrCallbackType::flash));
+        REQUIRE_FALSE(f.bcu->userEeprom->writeUserEeprom());
         iap_fail_all = false;
         REQUIRE(readLoadState(f, OT_APPLICATION) == LS_LOADING);
         if (write == "user EEPROM")

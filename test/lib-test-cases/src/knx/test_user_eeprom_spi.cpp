@@ -6,18 +6,20 @@
  * published by the Free Software Foundation.
  */
 
-#include "mask0701_fixture.h"
-#include "mask07xx_test_helpers.h"
 #include "test_user_eeprom.h"
-#include "../fatal_error_throws.h"
+#include <spi_eeprom_emulator.h>
 
+#include <sblib/bits.h>
 #include <sblib/eib/userEepromSpi.h>
+#include <sblib/spi_eeprom.h>
 #include <sblib/timer.h>
 
-#include <catch.hpp> // If possible, include catch.hpp as last header
-
-#include <numeric>
+#include <algorithm>
+#include <memory>
 #include <random>
+#include <vector>
+
+#include <catch.hpp> // If possible, include catch.hpp as last header
 
 using Data = std::vector<uint8_t>;
 

@@ -6,28 +6,13 @@
  * published by the Free Software Foundation.
  */
 
-#include <catch.hpp> // If possible, include catch.hpp as last header
-
-#include "mask0701_fixture.h"
-#include "mask07xx_test_helpers.h"
 #include "test_user_eeprom.h"
 #include "probe_backend.h"
-#include "write_failure_reset.h"
-#include "../fatal_error_throws.h"
 #include <iap_emu.h>
-#include <protocol.h> // grants access to private and protected members of the bcu classes
-#include <sblib/eib/bcu1.h>
-#include <sblib/eib/mask0701.h>
-#include <sblib/eib/systemb.h>
-#include <sblib/eib/typesSYSTEMB.h>
-#include <sblib/eib/userEepromSYSTEMB.h>
 #include <sblib/eib/userEepromBackend.h>
 #include <sblib/timer.h>
-#include <algorithm>
-#include <cstring>
-#include <memory>
-#include <string>
-#include <vector>
+
+#include <catch.hpp> // If possible, include catch.hpp as last header
 
 TEST_CASE("A failed flush of the backend keeps the user EEPROM modified", "[userEeprom][backend]")
 {
