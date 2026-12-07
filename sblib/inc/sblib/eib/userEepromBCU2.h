@@ -231,9 +231,7 @@ private:
 
     const uint16_t fieldsShift; //!< Moves the fields of the system interface objects, 0 is the BCU2 layout
 
-    /// 0 while the copy is outdated. 16 bits right behind fieldsShift: Thumb stores it with an immediate offset,
-    /// so @ref writeBlock needs no further register (smallest stack frame)
-    mutable uint16_t loadStatesCopied = 0;
+    mutable uint16_t loadStatesCopied = 0; //!< 0 while the copy is outdated, 16 bits for the code of @ref writeBlock
     mutable uint8_t loadStates[LOAD_STATE_COUNT]; //!< copy of the load states, valid if loadStatesCopied isn't 0
     uint8_t errorsInRam = 0; //!< bit n: the load state of interface object n is Error, kept in RAM (@ref setLoadState)
 
