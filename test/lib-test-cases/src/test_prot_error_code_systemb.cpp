@@ -109,26 +109,53 @@ static_assert(UserEepromSYSTEMB::allocationEnd <= 0xFFFF, "addresses of the test
 // PID_MCB_TABLE with the size in the octets 2..5 and the CRC 0, as long as the table was never loaded completely
 #define TEL_MCB_SIZE_AT(seq, obj, size) TEL_TABLE_MCB_SIZE_CRC(seq, obj, SIZE_H(size), SIZE_L(size), 0x00, 0x00)
 
-// Reallocation of an existing segment that does not fit any more. An empty range gives the layout without a doubt:
-// the first allocation of the object 1 is the lowest gap (allocation start), the one of the object 3 follows behind
-// it (lowestFreeAddress() finds no gap below). The object 1 is not the topmost segment any more, so the new segment
-// of a larger size does not stay at its base but goes behind all segments (allocatedEnd() of the other tables). One
-// octet more than the range behind the two segments has: no room, reference 0, MCB size 0, code 6 only in the
-// object 1. The segment of the object 3 stays untouched.
-static constexpr uint32_t REALLOC_SIZE_TOO_LARGE = ALLOC_RANGE - 2 * SEGMENT_FIRST + 1;
+// Reallocation of an existing segment (KNX 03_05_03 3.5.1.2): the device allocates the new size again at the original
+// base; if it exceeds the room there, the base is set to 0 to indicate the failure. The segment is never moved. An
+// empty range gives the layout without a doubt: the object 1 at the allocation start, the object 3 directly behind it.
+// (b) One octet more than the segment of the object 1 does not fit below the segment of the object 3: no room,
+// reference 0, MCB size 0, Error and code 6 only in the object 1. The segment of the object 3 stays untouched.
 static Telegram reallocationOverflowTelegrams[] =
 {
     TEL_CONNECT,
     TEL_START_LOADING(0, 1), TEL_ALLOC_SIZE(1, 1, SEGMENT_FIRST, 0x02),
     TEL_START_LOADING(2, 3), TEL_ALLOC_SIZE(3, 3, SEGMENT_FIRST, 0x02),
     TEL_TABLE_REFERENCE_AT(4, 1, ALLOC_START), TEL_TABLE_REFERENCE_AT(5, 3, ALLOC_START + SEGMENT_FIRST),
-    TEL_START_LOADING(6, 1), TEL_ALLOC_SIZE(7, 1, REALLOC_SIZE_TOO_LARGE, LOAD_STATE_ERROR),
+    TEL_START_LOADING(6, 1), TEL_ALLOC_SIZE(7, 1, SEGMENT_FIRST + 1, LOAD_STATE_ERROR),
     TEL_LOAD_STATE(8, 1, LOAD_STATE_ERROR),
     TEL_TABLE_REFERENCE_AT(9, 1, 0), TEL_MCB_SIZE_AT(10, 1, 0),
     TEL_ERROR_CODE(11, 1, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY),
     TEL_ERROR_CODE(12, 3, 0x00),
     TEL_TABLE_REFERENCE_AT(13, 3, ALLOC_START + SEGMENT_FIRST), TEL_MCB_SIZE_AT(14, 3, SEGMENT_FIRST),
     TEL_LOAD_STATE(15, 3, 0x02),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// (a) A larger size of the topmost segment fits at its base up to allocationEnd: the object 3 keeps its base, no code.
+static constexpr uint32_t REALLOC_SIZE_UP_TO_END = ALLOC_RANGE - SEGMENT_FIRST;
+static Telegram reallocationTopmostLargerTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_START_LOADING(0, 1), TEL_ALLOC_SIZE(1, 1, SEGMENT_FIRST, 0x02),
+    TEL_START_LOADING(2, 3), TEL_ALLOC_SIZE(3, 3, SEGMENT_FIRST, 0x02),
+    TEL_ALLOC_SIZE(4, 3, REALLOC_SIZE_UP_TO_END, 0x02),
+    TEL_LOAD_STATE(5, 3, 0x02), TEL_TABLE_REFERENCE_AT(6, 3, ALLOC_START + SEGMENT_FIRST),
+    TEL_MCB_SIZE_AT(7, 3, REALLOC_SIZE_UP_TO_END), TEL_ERROR_CODE(8, 3, 0x00),
+    TEL_TABLE_REFERENCE_AT(9, 1, ALLOC_START), TEL_MCB_SIZE_AT(10, 1, SEGMENT_FIRST),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// (c) The same and a smaller size fit at the base below the segment of the object 3: the object 1 keeps its base.
+static Telegram reallocationSameOrSmallerTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_START_LOADING(0, 1), TEL_ALLOC_SIZE(1, 1, SEGMENT_FIRST, 0x02),
+    TEL_START_LOADING(2, 3), TEL_ALLOC_SIZE(3, 3, SEGMENT_FIRST, 0x02),
+    TEL_ALLOC_SIZE(4, 1, SEGMENT_FIRST, 0x02),
+    TEL_TABLE_REFERENCE_AT(5, 1, ALLOC_START), TEL_MCB_SIZE_AT(6, 1, SEGMENT_FIRST),
+    TEL_ALLOC_SIZE(7, 1, SEGMENT_FIRST / 2, 0x02),
+    TEL_LOAD_STATE(8, 1, 0x02), TEL_TABLE_REFERENCE_AT(9, 1, ALLOC_START), TEL_MCB_SIZE_AT(10, 1, SEGMENT_FIRST / 2),
+    TEL_ERROR_CODE(11, 1, 0x00),
+    TEL_TABLE_REFERENCE_AT(12, 3, ALLOC_START + SEGMENT_FIRST), TEL_MCB_SIZE_AT(13, 3, SEGMENT_FIRST),
     {END, 0, 0, 0, nullptr, {0}}
 };
 
@@ -263,8 +290,13 @@ ERROR_CODE_TEST_CASE(testCaseDescription, "SYSTEM B PID_ERROR_CODE description a
 ERROR_CODE_TEST_CASE(testCaseOverflow, "SYSTEM B PID_ERROR_CODE allocation overflow and reset", overflowTelegrams);
 ERROR_CODE_TEST_CASE(testCaseOverflowOtherObjects, "SYSTEM B PID_ERROR_CODE per object",
                      overflowOtherObjectsTelegrams);
-ERROR_CODE_TEST_CASE(testCaseReallocationOverflow, "SYSTEM B PID_ERROR_CODE reallocation does not fit",
+ERROR_CODE_TEST_CASE(testCaseReallocationOverflow,
+                     "SYSTEM B PID_ERROR_CODE reallocation does not fit at the base, Error instead of moving",
                      reallocationOverflowTelegrams);
+ERROR_CODE_TEST_CASE(testCaseReallocationTopmostLarger, "SYSTEM B reallocation larger, fits at the base of the topmost",
+                     reallocationTopmostLargerTelegrams);
+ERROR_CODE_TEST_CASE(testCaseReallocationSameOrSmaller, "SYSTEM B reallocation same or smaller size keeps the base",
+                     reallocationSameOrSmallerTelegrams);
 ERROR_CODE_TEST_CASE(testCaseBoundaryFits, "SYSTEM B PID_ERROR_CODE allocation fits exactly", boundaryFitsTelegrams);
 ERROR_CODE_TEST_CASE(testCaseBoundaryOneTooMuch, "SYSTEM B PID_ERROR_CODE allocation one octet too much",
                      boundaryOneTooMuchTelegrams);
@@ -286,11 +318,18 @@ TEST_CASE("SYSTEM B PID_ERROR_CODE", "[protocol][error-code]")
     executeTest(BCU_07B0, &testCaseAdditionalInLoaded);
     executeTest(BCU_07B0, &testCaseSegmentControlRecord);
     executeTest(BCU_07B0, &testCaseDeviceObjectNoCode);
-    executeTest(BCU_07B0, &testCaseReallocationOverflow);
     executeTest(BCU_07B0, &testCaseBoundaryFits);
     executeTest(BCU_07B0, &testCaseBoundaryOneTooMuch);
     executeTest(BCU_07B0, &testCaseBoundaryWholeRange);
     executeTest(BCU_07B0, &testCaseDescription);
     executeTest(BCU_07B0, &testCaseOverflow);
     executeTest(BCU_07B0, &testCaseOverflowOtherObjects);
+}
+
+// KNX 03_05_03 3.5.1.2: a segment with a base is allocated again at the original base or the base is set to 0
+TEST_CASE("SYSTEM B reallocation at the original base", "[protocol][error-code][systemB]")
+{
+    executeTest(BCU_07B0, &testCaseReallocationTopmostLarger);
+    executeTest(BCU_07B0, &testCaseReallocationOverflow);
+    executeTest(BCU_07B0, &testCaseReallocationSameOrSmaller);
 }
