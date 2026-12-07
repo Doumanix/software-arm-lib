@@ -83,6 +83,12 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_user_eeprom.h
         src/knx/test_user_eeprom.cpp
         src/knx/test_user_eeprom_backend.cpp
+        src/knx/probe_backend.h
+        src/knx/write_failure_reset.h
+        src/knx/test_load_state_error_systemb.cpp
+        src/knx/test_load_state_error_mask0701.cpp
+        src/knx/test_bcu_default_flush.cpp
+        src/knx/test_property_value_pointer.cpp
         src/knx/test_user_eeprom_mirror_retry.cpp
         src/knx/mask0701_fixture.h
         src/knx/mask0701_fixture.cpp
@@ -103,6 +109,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_bus_pause_shutdown.cpp
         src/knx/test_user_eeprom_flash.cpp
         src/knx/test_user_eeprom_spi.cpp
+        src/knx/test_mask0701_spi_backend.cpp
         src/knx/test_user_eeprom_store.cpp
         src/knx/test_user_eeprom_load_states.cpp
         src/knx/test_user_memory_extension.cpp
