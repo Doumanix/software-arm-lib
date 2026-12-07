@@ -143,6 +143,8 @@ TEST_CASE("SYSTEM B load procedures", "[protocol][load-procedure]")
 // PID_RUN_STATE_CONTROL (06h) of the application program 1 (KNX 03_05_01 4.24.2.3): the run states Halted 00h,
 // Running 01h and Terminated 03h (Table 95), the events No Operation 00h, Restart 01h and Stop 02h (Table 96). A
 // write is answered with the run state read back.
+// The property has the type PDT_CONTROL (4.24.2.1, note 94): one element, read as the run state of one octet, a
+// write holds the event in its first octet, also in the 10 octets of a PDT_CONTROL write (03_07_03 PDT_CONTROL).
 #define TEL_RUN_STATE(seq, state) TEL_VALUE_READ(seq, 4, 0x06), TEL_VALUE_RESPONSE_1(seq, 4, 0x06, state)
 #define TEL_RUN_EVENT(seq, event, state) \
     TEL_VALUE_WRITE_1(seq, 4, 0x06, event), TEL_VALUE_RESPONSE_1(seq, 4, 0x06, state)
@@ -152,6 +154,20 @@ TEST_CASE("SYSTEM B load procedures", "[protocol][load-procedure]")
                               event}}, \
     TEL_ACK_TX(seq), \
     TEL_VALUE_RESPONSE_NEG(seq, 4, 0x06, start)
+
+// element 0 of the property: the number of elements is 1
+#define TEL_RUN_ELEMENTS(seq) \
+    {TEL_RX, 12, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x65, TPCI_DATA(seq), 0xD5, 4, 0x06, 0x10, 0x00}}, \
+    TEL_ACK_TX(seq), \
+    {TEL_TX, 14, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, TPCI_DATA(seq), 0xD6, 4, 0x06, 0x10, 0x00, \
+                              0x00, 0x01}}, \
+    TEL_ACK_RX(seq)
+// a write of 10 octets, the event in the first octet
+#define TEL_RUN_EVENT_10(seq, event, state) \
+    {TEL_RX, 22, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x6F, TPCI_DATA(seq), 0xD7, 4, 0x06, 0x10, 0x01, event, \
+                              0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}}, \
+    TEL_ACK_TX(seq), \
+    TEL_VALUE_RESPONSE_1(seq, 4, 0x06, state)
 
 // step function to check the restart scheduled by the event Restart (variable = expected RestartType)
 static void checkScheduledRestart([[maybe_unused]] void* state, unsigned int expectedType)
@@ -233,6 +249,21 @@ static Telegram runStopReloadTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
+// Format of PDT_CONTROL: one element of one octet, a write of 10 octets is the event of its first octet
+static Telegram runFormatTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_LOAD_AP1(0),
+    TEL_RUN_ELEMENTS(TEL_SEQ_LOADED_AP1),
+    TEL_RUN_STATE(TEL_SEQ_LOADED_AP1 + 1, 0x01),
+    TEL_RUN_EVENT_10(TEL_SEQ_LOADED_AP1 + 2, 0x02, 0x03),
+    TEL_CHECK_APPLICATION_RUNNING(0),
+    TEL_RUN_EVENT_10(TEL_SEQ_LOADED_AP1 + 3, 0x00, 0x03),
+    TEL_RUN_EVENT(TEL_SEQ_LOADED_AP1 + 4, 0x01, 0x01),
+    TEL_CHECK_RESTART(RestartType::Basic),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 // One element at the start index 1 only: count 0, count 2, start index 0 and 2 are rejected, the state is unchanged
 static Telegram runRejectedTelegrams[] =
 {
@@ -254,6 +285,7 @@ PROCEDURE_TEST_CASE(testCaseRunNoOperation, "SYSTEM B run state events No Operat
 PROCEDURE_TEST_CASE(testCaseRunNotLoaded, "SYSTEM B run state events while not loaded", runNotLoadedTelegrams);
 PROCEDURE_TEST_CASE(testCaseRunStopReload, "SYSTEM B run state after Stop and Load ap1", runStopReloadTelegrams);
 PROCEDURE_TEST_CASE(testCaseRunRejected, "SYSTEM B run state write rejected", runRejectedTelegrams);
+PROCEDURE_TEST_CASE(testCaseRunFormat, "SYSTEM B run state format PDT_CONTROL", runFormatTelegrams);
 
 TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: Stop", "[protocol][run-state][systemB]")
 {
@@ -279,4 +311,9 @@ TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: application program 1 not loade
 TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: rejected requests", "[protocol][run-state][systemB]")
 {
     executeTest(BCU_07B0, &testCaseRunRejected);
+}
+
+TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL format PDT_CONTROL", "[protocol][run-state][systemB]")
+{
+    executeTest(BCU_07B0, &testCaseRunFormat);
 }

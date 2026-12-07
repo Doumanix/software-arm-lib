@@ -44,7 +44,8 @@ public:
      *          state. SYSTEMB keeps no RAM copy of the group addresses, AddrTablesSYSTEMB::indexOfAddr() reads the user
      *          memory.
      *          A write of PID_RUN_STATE_CONTROL of the application program 1 is a run state event (KNX 03_05_01
-     *          4.24.2.3.2 Table 96, transitions Table 97), one element of one octet:
+     *          4.24.2.3.2 Table 96, transitions Table 97). The property has the type PDT_CONTROL (4.24.2.1), it
+     *          is read as the run state of one octet (Table 95), a write holds the event in its first octet:
      *          - 00h No Operation and unknown events (4.24.2.3.3): no change.
      *          - 01h Restart: if the object is loaded, the device restarts after the response like with A_Restart
      *            (BcuBase::scheduleRestart()), so the application starts again over Halted and Ready to Running.
@@ -238,12 +239,13 @@ private:
      *
      * PID_RUN_STATE_CONTROL is "(3/3)" (06 Profiles A.2.6, column 07B0h): optional, if implemented it must be
      * writable. A write is a run state event (KNX 03_05_01 4.24.2.3.2), see propertyValueWriteTelegram().
+     * The type is PDT_CONTROL, PDT_UNSIGNED_CHAR is for the masks 0020h and 0701h only (KNX 03_05_01 note 94).
      */
     const PropertyDef appProgram1Props[9] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_APPLICATION},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 4)},
-        {PID_RUN_STATE_CONTROL, PDT_UNSIGNED_CHAR | PC_WRITABLE | PC_POINTER,
+        {PID_RUN_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
          PPT_USER_RAM_SHADOW + UserRam::RunStateShadowIndex},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(eibObjAddrOffset)},
         {PID_PROGRAM_VERSION, PDT_GENERIC_05 | PC_WRITABLE | PC_POINTER,
