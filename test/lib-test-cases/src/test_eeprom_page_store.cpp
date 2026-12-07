@@ -559,7 +559,7 @@ TEST_CASE("EepromPageStore: write, read and commit", "[EEPROM][PageStore]")
     finish();
 }
 
-TEST_CASE("EepromPageStore: reload() starts again like begin()", "[EEPROM][PageStore]")
+TEST_CASE("EepromPageStore: a restart starts again like the first begin()", "[EEPROM][PageStore]")
 {
     const Config& config = Mask0701;
     initFlash();
@@ -577,7 +577,7 @@ TEST_CASE("EepromPageStore: reload() starts again like begin()", "[EEPROM][PageS
         REQUIRE(store->write(700, &value, 1));
         REQUIRE(store->isDirty());
         const unsigned int calls = writeCalls();
-        REQUIRE(store->reload());
+        store = restart(config);
         REQUIRE(writeCalls() == calls); // no flash step with a directory
         REQUIRE_FALSE(store->isDirty());
         REQUIRE(store->startKind() == EepromPageStore::StartKind::Directory);
@@ -599,7 +599,7 @@ TEST_CASE("EepromPageStore: reload() starts again like begin()", "[EEPROM][PageS
                 store->loop();
             }
             REQUIRE(store->isBusy());
-            REQUIRE(store->reload());
+            store = restart(config);
             REQUIRE_FALSE(store->isBusy());
             REQUIRE(store->sequence() == sequence);
             REQUIRE(readAll(*store, config.size) == saved);
@@ -621,7 +621,7 @@ TEST_CASE("EepromPageStore: reload() starts again like begin()", "[EEPROM][PageS
         REQUIRE_FALSE(store->flush());
         REQUIRE(store->isFailed());
         iap_fail_all = false;
-        REQUIRE(store->reload());
+        store = restart(config);
         REQUIRE(store->state() == EepromPageStore::State::Idle);
         REQUIRE(readAll(*store, config.size) == saved);
         REQUIRE(store->write(5, &value, 1));
@@ -629,16 +629,15 @@ TEST_CASE("EepromPageStore: reload() starts again like begin()", "[EEPROM][PageS
         REQUIRE(store->readByte(5) == value);
     }
 
-    SECTION("same state as a new store after begin()")
+    SECTION("the new store takes over the directory of the old one")
     {
-        REQUIRE(store->reload());
         auto other = restart(config);
-        REQUIRE(store->startKind() == other->startKind());
-        REQUIRE(store->sequence() == other->sequence());
-        REQUIRE(store->directoryUnit() == other->directoryUnit());
+        REQUIRE(other->startKind() == EepromPageStore::StartKind::Directory);
+        REQUIRE(other->sequence() == store->sequence());
+        REQUIRE(other->directoryUnit() == store->directoryUnit());
         for (uint8_t page = 0; page < store->logicalPages(); page++)
         {
-            REQUIRE(store->unitOfPage(page) == other->unitOfPage(page));
+            REQUIRE(other->unitOfPage(page) == store->unitOfPage(page));
         }
     }
     iap_fail_all = false;
