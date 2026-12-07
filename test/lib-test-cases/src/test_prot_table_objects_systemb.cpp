@@ -23,10 +23,15 @@
 // bit 7 of the type octet: the property can be written
 #define WRITE_ENABLE (0x80)
 // access byte: read level in the high nibble, write level in the low nibble. All properties have the read level 3.
-// Read only "3/x" has the write level 0 here, "3/3" and "3/(3)" of a writable property the write level 3. A property
-// that is not writable keeps the write level 0, also if the profile lists it as "(3/3)" (PID_RUN_STATE_CONTROL).
+// Read only "3/x" and "(3/x)" have the write level 0 here, "3/3", "(3/3)" and "3/(3)" of a writable property the
+// write level 3 (Vol 6 Profiles v02.01.01 A.1.2.1 Table 3, p. 134).
 #define ACCESS_RO (0x30)
 #define ACCESS_RW (0x33)
+// PID_RUN_STATE_CONTROL of the application programs is "(3/3)" in column 07B0h (A.2.6, p. 146): optional, and if
+// implemented, writable with the write level 3; Table 3 does not allow "read only" for "(m/n)". The library implements
+// the property read only (no write enable), so the description holds the write level 0. Current behaviour, not the
+// level of the profile.
+#define ACCESS_RUN_STATE_CURRENT (0x30)
 
 static void tc_setup(Telegram* tel, uint16_t telCount)
 {
@@ -113,7 +118,7 @@ static Telegram descriptionObject4Telegrams[] =
     TEL_CONNECT,
     TEL_DESC_BY_ID(0, 4, 0x01, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
     TEL_DESC_BY_ID(1, 4, 0x05, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
-    TEL_DESC_BY_ID(2, 4, 0x06, PDT_UNSIGNED_CHAR, ACCESS_RO), // PID_RUN_STATE_CONTROL
+    TEL_DESC_BY_ID(2, 4, 0x06, PDT_UNSIGNED_CHAR, ACCESS_RUN_STATE_CURRENT), // PID_RUN_STATE_CONTROL
     TEL_DESC_BY_ID(3, 4, 0x07, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
     TEL_DESC_BY_ID(4, 4, 0x0D, PDT_GENERIC_05 | WRITE_ENABLE, ACCESS_RW), // PID_PROGRAM_VERSION
     TEL_DESC_BY_ID(5, 4, 0x10, PDT_UNSIGNED_CHAR | WRITE_ENABLE, ACCESS_RW), // PID_PEI_TYPE
@@ -121,7 +126,7 @@ static Telegram descriptionObject4Telegrams[] =
     TEL_DESC_BY_ID(7, 4, 0x1C, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
     TEL_DESC_BY_INDEX(8, 4, 0x01, 0, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
     TEL_DESC_BY_INDEX(9, 4, 0x05, 1, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
-    TEL_DESC_BY_INDEX(10, 4, 0x06, 2, PDT_UNSIGNED_CHAR, ACCESS_RO), // PID_RUN_STATE_CONTROL
+    TEL_DESC_BY_INDEX(10, 4, 0x06, 2, PDT_UNSIGNED_CHAR, ACCESS_RUN_STATE_CURRENT), // PID_RUN_STATE_CONTROL
     TEL_DESC_BY_INDEX(11, 4, 0x07, 3, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
     TEL_DESC_BY_INDEX(12, 4, 0x0D, 4, PDT_GENERIC_05 | WRITE_ENABLE, ACCESS_RW), // PID_PROGRAM_VERSION
     TEL_DESC_BY_INDEX(13, 4, 0x10, 5, PDT_UNSIGNED_CHAR | WRITE_ENABLE, ACCESS_RW), // PID_PEI_TYPE
