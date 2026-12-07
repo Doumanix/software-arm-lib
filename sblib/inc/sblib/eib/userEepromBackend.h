@@ -90,13 +90,6 @@ public:
     virtual bool flush() = 0;
 
     /**
-     * Reads the persistent content again, changes that weren't written yet are lost.
-     * @note A backend with a cache may have written some changes before @ref flush already
-     *       (@ref UserEepromFlash on a change of the page), they stay.
-     */
-    virtual void reload() = 0;
-
-    /**
      * @return true while the backend can't write, e.g. an external EEPROM in its write cycle.
      *         @ref UserEeprom::writeDelayElapsed waits for it. The backends of the internal flash write
      *         synchronously and are never busy.
@@ -124,8 +117,8 @@ public:
     [[nodiscard]] uint32_t size() const { return backendSize; }
 
     /**
-     * @return true if the backend failed and writes nothing any more until a restart (@ref UserEepromStore: also
-     *         until @ref reload): @ref UserEepromSpi if the chip didn't answer or a write failed,
+     * @return true if the backend failed and writes nothing any more until a restart: @ref UserEepromSpi if the
+     *         chip didn't answer or a write failed,
      *         @ref UserEepromStore in @ref EepromPageStore::State::Fail. A flush can't succeed then, a write of the
      *         @ref UserEeprom or @ref UserMemoryExtension reports the failure to its caller.
      * @note Not virtual: the backend keeps the state in @ref backendFailed.

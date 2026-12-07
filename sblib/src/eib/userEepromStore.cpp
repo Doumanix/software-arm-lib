@@ -94,11 +94,6 @@ bool UserEepromStore::flush()
     return flushed;
 }
 
-void UserEepromStore::reload()
-{
-    backendFailed = !store.reload(); // false leaves the store in State::Fail, flush() reports it
-}
-
 bool UserEepromStore::busy() const
 {
     return store.isBusy();

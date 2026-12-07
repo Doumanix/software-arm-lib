@@ -56,8 +56,6 @@ namespace
             return !failFlush;
         }
 
-        void reload() override {}
-
         [[nodiscard]] bool busy() const override { return isBusy; }
 
         void loop() override { loops++; }

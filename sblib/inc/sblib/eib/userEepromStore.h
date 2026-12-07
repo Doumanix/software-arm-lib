@@ -50,9 +50,8 @@
  *
  * @warning If committing the RAM page fails on a change of the page, @ref fatalError() is called: the RAM page is
  *          needed for the new page and the error can't be reported.
- * @note After a failed commit the store stays in @ref EepromPageStore::State::Fail until @ref reload or a restart:
- *       @ref failed is true, writes change nothing and @ref flush reports false. @ref BcuDefault doesn't call
- *       @ref reload (it would lose the changes in RAM), its @ref BcuDefault::loop doesn't repeat a failed flush.
+ * @note After a failed commit the store stays in @ref EepromPageStore::State::Fail until a restart: @ref failed is
+ *       true, writes change nothing and @ref flush reports false. @ref BcuDefault::loop doesn't repeat a failed flush.
  */
 class UserEepromStore : public UserEepromBackend
 {
@@ -79,9 +78,6 @@ public:
 
     /** @copydoc UserEepromBackend::flush */
     bool flush() override;
-
-    /** Discards the RAM page and starts the store again, like @ref begin. */
-    void reload() override;
 
     /** @return true while a commit runs, never in @ref EepromPageStore::State::Fail */
     [[nodiscard]] bool busy() const override;
