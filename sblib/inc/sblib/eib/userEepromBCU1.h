@@ -114,10 +114,6 @@ protected:
     UserEepromBCU1(const uint32_t start, const uint32_t size, UserEepromBackend* backend)
        :
         UserEeprom(start, size, backend) {}
-
-private:
-    ///\todo remove this friend declaration together with the one in UserEepromBCU2
-    friend class PropertiesSYSTEMB;
 };
 
 #endif /* SBLIB_KNX_USEREEPROM_BCU1_H_ */
