@@ -145,14 +145,16 @@ TEST_CASE("User EEPROM in the power fail safe page store", "[userEeprom][storeBa
         REQUIRE(store->pageStore().sequence() == 1);
     }
 
+#ifdef SBLIB_TEST_FATAL_ERROR_THROWS
     SECTION("a failed commit on a change of the page calls fatalError()")
     {
         REQUIRE(write(*store, 0, {0x11}));
         iap_fail_all = true;
-        REQUIRE_THROWS_AS(write(*store, Page, {0x22}), std::logic_error);
+        REQUIRE_THROWS_AS(write(*store, Page, {0x22}), std::logic_error); // fatal_error_throws.cpp
         iap_fail_all = false;
         REQUIRE_FALSE(guard.paused); // resumed before fatalError()
     }
+#endif
 
     SECTION("State::Fail: failed(), flush reports false, writes change nothing, a restart starts again")
     {
