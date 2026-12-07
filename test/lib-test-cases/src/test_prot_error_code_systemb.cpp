@@ -218,8 +218,9 @@ static Telegram boundaryWholeRangeTelegrams[] =
 
 // Allocate absolute data segment, invalid: the start (object 1, 0xF000 is neither RAM nor EEPROM), the end (object 4,
 // starts in the EEPROM and ends behind it) and the memory type (object 2, the memory itself is valid). The object 3
-// with a valid segment is the control: it loads and has no code. The code is 3 (configuration fault, interpretation),
-// the codes of the other objects are not touched and Unload resets it.
+// with a valid segment is the control: it loads and has no code. The code is 3 (configuration fault, current
+// behaviour, see the test case "codes the spec does not assign"), the codes of the other objects are not touched and
+// Unload resets it.
 #define ABS_DATA_INVALID_START (0xF000)
 static Telegram absDataSegmentTelegrams[] =
 {
@@ -238,9 +239,8 @@ static Telegram absDataSegmentTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
-// Additional Load Controls in the load state Loaded end in Error (Table 94): code 14 (undefined load command,
-// interpretation),
-// Start Loading in Error keeps it, Unload resets it. Another object is not touched.
+// Additional Load Controls in the load state Loaded end in Error (Table 94): code 14 (undefined load command, current
+// behaviour). Start Loading in Error keeps it, Unload resets it. Another object is not touched.
 static Telegram additionalInLoadedTelegrams[] =
 {
     TEL_CONNECT,
@@ -258,7 +258,7 @@ static Telegram additionalInLoadedTelegrams[] =
 // The segment control record is defined for the address table, the association table and the application programs
 // (03_05_02 3.31.1), SYSTEM B has them at the fixed indexes 1, 2, 4 and 5 (03_05_03 3.9.3.3). The object 4 and the
 // object 1 accept it and stay without code. The group object table (object 3) has no such state machine, it ends in
-// Error with code 14 (undefined load command, interpretation), Unload resets the code.
+// Error with code 14 (undefined load command, current behaviour), Unload resets the code.
 static Telegram segmentControlRecordTelegrams[] =
 {
     TEL_CONNECT,
@@ -314,9 +314,6 @@ ERROR_CODE_TEST_CASE(testCaseDeviceObjectNoCode, "SYSTEM B PID_ERROR_CODE device
 
 TEST_CASE("SYSTEM B PID_ERROR_CODE", "[protocol][error-code]")
 {
-    executeTest(BCU_07B0, &testCaseAbsDataSegment);
-    executeTest(BCU_07B0, &testCaseAdditionalInLoaded);
-    executeTest(BCU_07B0, &testCaseSegmentControlRecord);
     executeTest(BCU_07B0, &testCaseDeviceObjectNoCode);
     executeTest(BCU_07B0, &testCaseBoundaryFits);
     executeTest(BCU_07B0, &testCaseBoundaryOneTooMuch);
@@ -324,6 +321,17 @@ TEST_CASE("SYSTEM B PID_ERROR_CODE", "[protocol][error-code]")
     executeTest(BCU_07B0, &testCaseDescription);
     executeTest(BCU_07B0, &testCaseOverflow);
     executeTest(BCU_07B0, &testCaseOverflowOtherObjects);
+}
+
+// Current behaviour, the spec leaves it open: KNX 03_05_01 4.2.28 (p. 40) refers to the list of DPT_ErrorClass_System
+// and assigns no code to an invalid absolute data segment, to an Additional Load Control in Loaded or to a segment
+// control record of the group object table. The library sets the codes 3 and 14 here.
+TEST_CASE("SYSTEM B PID_ERROR_CODE current behaviour: codes the spec does not assign",
+          "[protocol][error-code][systemB][interpretation]")
+{
+    executeTest(BCU_07B0, &testCaseAbsDataSegment);
+    executeTest(BCU_07B0, &testCaseAdditionalInLoaded);
+    executeTest(BCU_07B0, &testCaseSegmentControlRecord);
 }
 
 // KNX 03_05_03 3.5.1.2: a segment with a base is allocated again at the original base or the base is set to 0

@@ -101,7 +101,8 @@ static Telegram outsideLoadingTelegrams[] =
     TEL_START_LOADING(2, 4), TEL_ALLOC(3, 4, 0x00, 0x08, 0x00, 0x00, 0x02),
     TEL_MCB_WRITE_ECHO(4, 4, 0x02, 0x00, 0x00, 0x00, 0x04, 0x00, 0x33, 0x00, 0x00),
     // Loaded: the CRC of each element is calculated, the subsegment of the element 2 lies behind the segment of 8
-    // octets and gets the CRC 0, the other octets stay as written
+    // octets and gets the CRC 0 (current behaviour, see the test case "subsegments outside of the segment"), the
+    // other octets stay as written
     TEL_LOAD_EVENT(5, 4, 0x02, LOAD_STATE_LOADED),
     TEL_MCB_WRITE_REJECTED(6, 4, 0x02, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08),
     TEL_MCB_READ(7, 4, 0x02, 0x00, 0x00, 0x00, 0x04, 0x00, 0x33, 0x00, 0x00),
@@ -205,8 +206,8 @@ static Telegram subsegmentCrcTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
-// A subsegment that does not end within the allocated segment gets the CRC 0: the element 1 covers 0x10 of the 0x20
-// octets (CRC16 45D5h over 16 x AAh), the element 2 with 0x20 octets would end at 0x3730
+// A subsegment that does not end within the allocated segment gets the CRC 0 (current behaviour): the element 1
+// covers 0x10 of the 0x20 octets (CRC16 45D5h over 16 x AAh), the element 2 with 0x20 octets would end at 0x3730
 static Telegram subsegmentBeyondTelegrams[] =
 {
     TEL_CONNECT,
@@ -245,7 +246,7 @@ static Telegram accessTelegrams[] =
 // The segment control record sets the start address 0x3700 of the application program 1 without a size. The size
 // 0x40 of the allocation before (filled with AAh) does not count any more: on Loaded the segment is the sum 0x20 of the
 // MCB element sizes the ETS wrote in Loading, the CRCs are those of the subsegments (0E76h, 28D1h) and the next table
-// is allocated behind this segment at 0x3720
+// is allocated behind this segment at 0x3720 (current behaviour, the record holds no size)
 static Telegram segmentControlRecordTelegrams[] =
 {
     TEL_CONNECT,
@@ -283,7 +284,6 @@ MCB_TEST_CASE(testCaseSegmentControlRecord, "SYSTEM B PID_MCB_TABLE segment of a
 
 TEST_CASE("SYSTEM B PID_MCB_TABLE", "[protocol][mcb-table]")
 {
-    executeTest(BCU_07B0, &testCaseSingleElement);
     executeTest(BCU_07B0, &testCaseOneElement);
     executeTest(BCU_07B0, &testCaseOutsideLoading);
     executeTest(BCU_07B0, &testCaseLength);
@@ -291,7 +291,17 @@ TEST_CASE("SYSTEM B PID_MCB_TABLE", "[protocol][mcb-table]")
     executeTest(BCU_07B0, &testCaseSubsegmentSize);
     executeTest(BCU_07B0, &testCaseUnload);
     executeTest(BCU_07B0, &testCaseSubsegmentCrc);
-    executeTest(BCU_07B0, &testCaseSubsegmentBeyond);
     executeTest(BCU_07B0, &testCaseAccess);
+}
+
+// Current behaviour, the spec leaves it open: KNX 03_05_01 4.2.27.1.2 (p. 39) calculates the CRC over the memory
+// content of the segment and says nothing about a subsegment that lies outside of it; the segment control record
+// (03_05_02 3.31, AllocAbsTaskSeg, segment type 2) holds a start address and no length. The library gives such a
+// subsegment the CRC 0 and takes the sum of the element sizes as the segment of a record.
+TEST_CASE("SYSTEM B PID_MCB_TABLE current behaviour: subsegments outside of the segment",
+          "[protocol][mcb-table][systemB][interpretation]")
+{
+    executeTest(BCU_07B0, &testCaseSingleElement);
+    executeTest(BCU_07B0, &testCaseSubsegmentBeyond);
     executeTest(BCU_07B0, &testCaseSegmentControlRecord);
 }
