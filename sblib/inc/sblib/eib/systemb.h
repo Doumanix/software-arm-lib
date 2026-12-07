@@ -84,6 +84,9 @@ public:
     /** Needed by PropertiesSYSTEMB to set the programming mode with PID_PROGMODE (KNX Spec 03_05_01 4.3.5) */
     using BcuBase::setProgrammingMode;
 
+    /** Needed by PropertiesSYSTEMB to restart the device with the event Restart of PID_RUN_STATE_CONTROL */
+    using BcuBase::scheduleRestart;
+
     /**
      * BCU2::userMemoryWriteFailed(): every load state machine in Loading goes to Error. Before, each of the objects 1
      * to 5 in Loading gets the error code 1 (PID_ERROR_CODE, KNX 03_05_01 4.2.28, see

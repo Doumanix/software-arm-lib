@@ -1,6 +1,8 @@
 /*
  * Protocol tests of the ETS load procedures "Load ap1" and "Unload all" of SYSTEM B (mask version 07B0h).
  * The telegram sequence follows the procedures of the mask version in the knx_master.xml of the product database.
+ * With the loaded application program 1, the run state events written to PID_RUN_STATE_CONTROL (KNX 03_05_01
+ * 4.24.2.3).
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -136,4 +138,145 @@ TEST_CASE("SYSTEM B load procedures", "[protocol][load-procedure]")
     executeTest(BCU_07B0, &testCaseLoadAp1);
     executeTest(BCU_07B0, &testCaseUnloadAll);
     executeTest(BCU_07B0, &testCaseLoadAp1Twice);
+}
+
+// PID_RUN_STATE_CONTROL (06h) of the application program 1 (KNX 03_05_01 4.24.2.3): the run states Halted 00h,
+// Running 01h and Terminated 03h (Table 95), the events No Operation 00h, Restart 01h and Stop 02h (Table 96). A
+// write is answered with the run state read back.
+#define TEL_RUN_STATE(seq, state) TEL_VALUE_READ(seq, 4, 0x06), TEL_VALUE_RESPONSE_1(seq, 4, 0x06, state)
+#define TEL_RUN_EVENT(seq, event, state) \
+    TEL_VALUE_WRITE_1(seq, 4, 0x06, event), TEL_VALUE_RESPONSE_1(seq, 4, 0x06, state)
+// a write with count and start index that is rejected: the response has no elements
+#define TEL_RUN_EVENT_REJECTED(seq, count, start, event) \
+    {TEL_RX, 13, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, 4, 0x06, (count) << 4, start, \
+                              event}}, \
+    TEL_ACK_TX(seq), \
+    TEL_VALUE_RESPONSE_NEG(seq, 4, 0x06, start)
+
+// step function to check the restart scheduled by the event Restart (variable = expected RestartType)
+static void checkScheduledRestart([[maybe_unused]] void* state, unsigned int expectedType)
+{
+    CHECK(static_cast<unsigned int>(bcuUnderTest->restartType) == expectedType);
+}
+#define TEL_CHECK_RESTART(type) {LOOP, 0, 0, static_cast<unsigned int>(type), checkScheduledRestart, {0}}
+// the device disconnects before the restart like with A_Restart (03_05_02 3.7.1.1)
+#define TEL_DEVICE_DISCONNECT {TEL_TX, 7, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0x81}}
+
+// Stop takes the loaded application to Terminated, it does not run; Stop and No Operation keep Terminated
+static Telegram runStopTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_LOAD_AP1(0),
+    TEL_RUN_STATE(TEL_SEQ_LOADED_AP1, 0x01),
+    TEL_RUN_EVENT(TEL_SEQ_LOADED_AP1 + 1, 0x02, 0x03),
+    TEL_CHECK_APPLICATION_RUNNING(0),
+    TEL_RUN_STATE(TEL_SEQ_LOADED_AP1 + 2, 0x03),
+    TEL_RUN_EVENT(TEL_SEQ_LOADED_AP1 + 3, 0x02, 0x03),
+    TEL_RUN_EVENT(TEL_SEQ_LOADED_AP1 + 4, 0x00, 0x03),
+    TEL_CHECK_APPLICATION_RUNNING(0),
+    TEL_CHECK_RESTART(RestartType::None),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// Restart of the stopped application: Running, the device restarts after the response
+static Telegram runRestartTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_LOAD_AP1(0),
+    TEL_RUN_EVENT(TEL_SEQ_LOADED_AP1, 0x02, 0x03),
+    TEL_RUN_EVENT(TEL_SEQ_LOADED_AP1 + 1, 0x01, 0x01),
+    TEL_CHECK_APPLICATION_RUNNING(1),
+    TEL_CHECK_RESTART(RestartType::Basic),
+    {LOOP, 0, 1, 0, nullptr, {0}},
+    TEL_DEVICE_DISCONNECT,
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// No Operation and the unknown events 03h and FFh (4.24.2.3.3: ignored) leave the running application unchanged
+static Telegram runNoOperationTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_LOAD_AP1(0),
+    TEL_RUN_EVENT(TEL_SEQ_LOADED_AP1, 0x00, 0x01),
+    TEL_RUN_EVENT(TEL_SEQ_LOADED_AP1 + 1, 0x03, 0x01),
+    TEL_RUN_EVENT(TEL_SEQ_LOADED_AP1 + 2, 0xFF, 0x01),
+    TEL_CHECK_APPLICATION_RUNNING(1),
+    TEL_CHECK_RESTART(RestartType::None),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// The application program 1 is not loaded: Halted, Stop and Restart do not change it and the device does not restart.
+// Load ap1 then starts the application.
+static Telegram runNotLoadedTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_RUN_STATE(0, 0x00),
+    TEL_RUN_EVENT(1, 0x02, 0x00),
+    TEL_RUN_EVENT(2, 0x01, 0x00),
+    TEL_RUN_EVENT(3, 0x00, 0x00),
+    TEL_CHECK_RESTART(RestartType::None),
+    TEL_LOAD_AP1(4),
+    TEL_RUN_STATE(4 + TEL_LOAD_AP1_N, 0x01),
+    TEL_CHECK_APPLICATION_RUNNING(1),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// Unload takes the stopped application to Halted, Load ap1 starts it again (Table 97, Figure 65)
+static Telegram runStopReloadTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_LOAD_AP1(0),
+    TEL_RUN_EVENT(TEL_SEQ_LOADED_AP1, 0x02, 0x03),
+    TEL_LOAD_AP1(TEL_SEQ_LOADED_AP1 + 1),
+    TEL_RUN_STATE(TEL_SEQ_LOADED_AP1 + 1 + TEL_LOAD_AP1_N, 0x01),
+    TEL_CHECK_APPLICATION_RUNNING(1),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// One element at the start index 1 only: count 0, count 2, start index 0 and 2 are rejected, the state is unchanged
+static Telegram runRejectedTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_LOAD_AP1(0),
+    TEL_RUN_EVENT_REJECTED(TEL_SEQ_LOADED_AP1, 0, 1, 0x02),
+    TEL_RUN_EVENT_REJECTED(TEL_SEQ_LOADED_AP1 + 1, 2, 1, 0x02),
+    TEL_RUN_EVENT_REJECTED(TEL_SEQ_LOADED_AP1 + 2, 1, 0, 0x02),
+    TEL_RUN_EVENT_REJECTED(TEL_SEQ_LOADED_AP1 + 3, 1, 2, 0x02),
+    TEL_RUN_STATE(TEL_SEQ_LOADED_AP1 + 4, 0x01),
+    TEL_CHECK_APPLICATION_RUNNING(1),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+PROCEDURE_TEST_CASE(testCaseRunStop, "SYSTEM B run state event Stop", runStopTelegrams);
+PROCEDURE_TEST_CASE(testCaseRunRestart, "SYSTEM B run state event Restart", runRestartTelegrams);
+PROCEDURE_TEST_CASE(testCaseRunNoOperation, "SYSTEM B run state events No Operation and unknown",
+                    runNoOperationTelegrams);
+PROCEDURE_TEST_CASE(testCaseRunNotLoaded, "SYSTEM B run state events while not loaded", runNotLoadedTelegrams);
+PROCEDURE_TEST_CASE(testCaseRunStopReload, "SYSTEM B run state after Stop and Load ap1", runStopReloadTelegrams);
+PROCEDURE_TEST_CASE(testCaseRunRejected, "SYSTEM B run state write rejected", runRejectedTelegrams);
+
+TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: Stop", "[protocol][run-state][systemB]")
+{
+    executeTest(BCU_07B0, &testCaseRunStop);
+}
+
+TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: Restart", "[protocol][run-state][systemB]")
+{
+    executeTest(BCU_07B0, &testCaseRunRestart);
+}
+
+TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: No Operation and unknown events", "[protocol][run-state][systemB]")
+{
+    executeTest(BCU_07B0, &testCaseRunNoOperation);
+}
+
+TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: application program 1 not loaded", "[protocol][run-state][systemB]")
+{
+    executeTest(BCU_07B0, &testCaseRunNotLoaded);
+    executeTest(BCU_07B0, &testCaseRunStopReload);
+}
+
+TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: rejected requests", "[protocol][run-state][systemB]")
+{
+    executeTest(BCU_07B0, &testCaseRunRejected);
 }

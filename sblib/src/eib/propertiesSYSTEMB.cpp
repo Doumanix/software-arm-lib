@@ -28,6 +28,12 @@ static constexpr uint8_t ERROR_CLASS_INSUFFICIENT_NON_VOLATILE_MEMORY = 6;
 static constexpr uint8_t ERROR_CLASS_MEMORY_ALLOCATION_SIZE_ZERO = 8;
 static constexpr uint8_t ERROR_CLASS_UNDEFINED_LOAD_COMMAND = 14;
 
+// PID_RUN_STATE_CONTROL: run states (KNX 03_05_01 4.24.2.3.1 Table 95) and run state events (4.24.2.3.2 Table 96)
+static constexpr uint8_t RUN_STATE_RUNNING = 1;
+static constexpr uint8_t RUN_STATE_TERMINATED = 3;
+static constexpr uint8_t RUN_EVENT_RESTART = 1;
+static constexpr uint8_t RUN_EVENT_STOP = 2;
+
 // segment control record (AllocAbsTaskSeg): start address, PEI type, application ID / table ID and version
 static constexpr int SEGMENT_CONTROL_RECORD_LENGTH = 8;
 static constexpr int SEGMENT_CONTROL_PEI_TYPE = 2;
@@ -620,6 +626,12 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
         // the error code is set to 0 (no error) when the load state changes from Error to a different state, the
         // only way out of Error is Unload (KNX 03_05_01 4.2.28 and Table 94)
         userEeprom->setErrorCode(objectIdx - 1, ERROR_CLASS_NO_FAULT);
+        if (objectIdx == ObjectIdxApplicationProgram1)
+        {
+            // Unload takes a Terminated application to Halted, so it runs again when it is loaded (KNX 03_05_01
+            // Table 97, Figure 65). Halted is read from the load state, see PropertyDef::valuePointer().
+            bcu->userRam->runState() = RUN_STATE_RUNNING;
+        }
         return newLoadState;
     }
 
@@ -1137,6 +1149,52 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
     return true;
 }
 
+/**
+ * A_PropertyValue_Write of PID_RUN_STATE_CONTROL (@p def) of the application program 1: the run state event, see
+ * PropertiesSYSTEMB::propertyValueWriteTelegram().
+ *
+ * @return false if the request is rejected: not exactly one element at the start index 1 or no data (standard error
+ *         handling, KNX 03_05_01 4.24.2.4 and 03_03_07 3.4.4.2)
+ */
+static bool runStateWriteTelegram(SYSTEMB* bcu, const PropertyDef* def, const int count, const int start,
+                                  uint8_t* sendBuffer)
+{
+    const int dataIndex = telegramTpciIndex(bcu->bus->telegram) + 6;
+    if ((count != 1) || (start != 1) || (bcu->bus->telegramLen - (dataIndex + 1) < 1))
+    {
+        return false;
+    }
+
+    const bool loaded = bcu->applicationLoaded();
+    switch (bcu->bus->telegram[dataIndex])
+    {
+        case RUN_EVENT_RESTART:
+            bcu->userRam->runState() = RUN_STATE_RUNNING;
+            if (loaded)
+            {
+                bcu->scheduleRestart(RestartType::Basic);
+            }
+            break;
+
+        case RUN_EVENT_STOP:
+            if (loaded)
+            {
+                bcu->userRam->runState() = RUN_STATE_TERMINATED;
+            }
+            break;
+
+        default: // No Operation, unknown events are ignored (4.24.2.3.3)
+            break;
+    }
+
+    if (!copyValueToResponse(bcu, def, PDT_UNSIGNED_CHAR, 0, 1, sendBuffer + (telegramTpciIndex(sendBuffer) + 6)))
+    {
+        return false;
+    }
+    telegramAddApduLength(sendBuffer, 1);
+    return true;
+}
+
 bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const PropertyID propertyId, const int count, int start, uint8_t* sendBuffer)
 {
     const PropertyDef* def = propertyDef(objectIdx, propertyId);
@@ -1147,6 +1205,11 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
     {
         DB_PROPERTIES(printObjectIdx(objectIdx); serial.println(" "); printPropertyID(propertyId); serial.println(" not writable!"););
         return false; // not writable
+    }
+
+    if (propertyId == PID_RUN_STATE_CONTROL)
+    {
+        return runStateWriteTelegram(bcu, def, count, start, sendBuffer);
     }
 
     const PropertyDataType type = def->type();

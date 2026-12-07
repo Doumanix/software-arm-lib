@@ -43,6 +43,15 @@ public:
      *          SYSTEMB::loadStateWriteFailed()) if the user memory can't be written. The response holds the stored load
      *          state. SYSTEMB keeps no RAM copy of the group addresses, AddrTablesSYSTEMB::indexOfAddr() reads the user
      *          memory.
+     *          A write of PID_RUN_STATE_CONTROL of the application program 1 is a run state event (KNX 03_05_01
+     *          4.24.2.3.2 Table 96, transitions Table 97), one element of one octet:
+     *          - 00h No Operation and unknown events (4.24.2.3.3): no change.
+     *          - 01h Restart: if the object is loaded, the device restarts after the response like with A_Restart
+     *            (BcuBase::scheduleRestart()), so the application starts again over Halted and Ready to Running.
+     *            Not loaded, it stays Halted and starts when it is loaded.
+     *          - 02h Stop: Terminated if the object is loaded (Figure 65 note c), SYSTEMB::applicationRunning() is
+     *            false until a Restart, an Unload or a reset. Not loaded, it stays Halted.
+     *          The response holds the run state read back, Halted while the object is not loaded.
      */
     bool propertyValueWriteTelegram(int objectIdx, PropertyID propertyId, int count, int start, uint8_t* sendBuffer) override;
 
@@ -224,12 +233,18 @@ private:
         PROPERTY_DEF_TABLE_END
     };
 
-    /** The properties of the application program 1 object (index 4) */
+    /**
+     * The properties of the application program 1 object (index 4)
+     *
+     * PID_RUN_STATE_CONTROL is "(3/3)" (06 Profiles A.2.6, column 07B0h): optional, if implemented it must be
+     * writable. A write is a run state event (KNX 03_05_01 4.24.2.3.2), see propertyValueWriteTelegram().
+     */
     const PropertyDef appProgram1Props[9] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_APPLICATION},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 4)},
-        {PID_RUN_STATE_CONTROL, PDT_UNSIGNED_CHAR | PC_POINTER, PPT_USER_RAM_SHADOW + UserRam::RunStateShadowIndex},
+        {PID_RUN_STATE_CONTROL, PDT_UNSIGNED_CHAR | PC_WRITABLE | PC_POINTER,
+         PPT_USER_RAM_SHADOW + UserRam::RunStateShadowIndex},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(eibObjAddrOffset)},
         {PID_PROGRAM_VERSION, PDT_GENERIC_05 | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_SYSTEMB_OFFSET(eibObjVerOffset)},
