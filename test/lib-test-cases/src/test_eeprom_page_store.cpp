@@ -56,7 +56,7 @@ namespace
 
     // The RP2350 layout (EepromStoreRegion): the five last sectors of the flash, the last one is the sector of
     // the legacy user EEPROM. BCU2 has four copies of 1024 bytes in that sector, MASK0701/SYSTEMB one of 4096.
-    constexpr uint8_t RpUnits = 5;
+    constexpr uint8_t RpUnits = EepromStoreRegion::Rp2350Units;
     constexpr uint32_t RpLegacyOffset = (RpUnits - 1) * FLASH_SECTOR_SIZE;
 
     uint8_t* rpRegion()
@@ -66,6 +66,8 @@ namespace
 
     const Config RpBcu2 = {rpRegion(), RpUnits, FLASH_SECTOR_SIZE, 1024, 1024, RpLegacyOffset};
     const Config RpMask0701 = {rpRegion(), RpUnits, FLASH_SECTOR_SIZE, 3072, 4096, RpLegacyOffset};
+    // Two logical pages, the most that N = 5 holds (L + 1 + 2 units), for the change of the page
+    const Config RpTwoPages = {rpRegion(), RpUnits, FLASH_SECTOR_SIZE, 2 * FLASH_SECTOR_SIZE, 0, RpLegacyOffset};
 
     std::unique_ptr<EepromPageStore> makeStore(const Config& config)
     {
@@ -163,33 +165,32 @@ TEST_CASE("EepromPageStore: configuration", "[EEPROM][PageStore]")
 
     SECTION("valid sizes")
     {
-        REQUIRE(makeStore(Bcu1)->begin(0));
-        REQUIRE(makeStore(Bcu2)->begin(1024));
-        REQUIRE(makeStore(Mask0701)->begin(4096));
-        REQUIRE(makeStore(Sector4k)->begin(0));
-        auto store = makeStore(Mask0701);
+        REQUIRE(makeStore(RpBcu2)->begin(1024, RpLegacyOffset));
+        REQUIRE(makeStore(RpMask0701)->begin(4096, RpLegacyOffset));
+        REQUIRE(makeStore(RpMask0701)->begin(0));
+        auto store = makeStore(RpTwoPages);
         REQUIRE(store->begin(0));
-        REQUIRE(store->logicalPages() == 12);
+        REQUIRE(store->logicalPages() == 2);
     }
 
     SECTION("invalid configurations fail")
     {
-        // L + 1 + 2 units needed: 3072 bytes in 15 units of 256 is too small
-        EepromPageStore tooSmall(lastSector(), 14, FLASH_PAGE_SIZE, 3072, pageBuffer);
+        // L + 1 + 2 units needed: two logical pages in four units is too small
+        EepromPageStore tooSmall(rpRegion(), RpUnits - 1, FLASH_SECTOR_SIZE, 2 * FLASH_SECTOR_SIZE, pageBuffer);
         REQUIRE_FALSE(tooSmall.begin(0));
         REQUIRE(tooSmall.isFailed());
-        EepromPageStore badUnit(lastSector(), 16, 512, 1024, pageBuffer);
+        EepromPageStore badUnit(rpRegion(), RpUnits, 512, 1024, pageBuffer);
         REQUIRE_FALSE(badUnit.begin(0));
-        EepromPageStore misaligned(lastSector() + 128, 15, FLASH_PAGE_SIZE, 1024, pageBuffer);
+        EepromPageStore misaligned(rpRegion() + FLASH_PAGE_SIZE, RpUnits - 1, FLASH_SECTOR_SIZE, 1024, pageBuffer);
         REQUIRE_FALSE(misaligned.begin(0));
-        EepromPageStore oddBuffer(lastSector(), 16, FLASH_PAGE_SIZE, 1024, pageBuffer + 1);
+        EepromPageStore oddBuffer(rpRegion(), RpUnits, FLASH_SECTOR_SIZE, 1024, pageBuffer + 1);
         REQUIRE_FALSE(oddBuffer.begin(0));
-        EepromPageStore tooLarge(lastSector() - 16 * FLASH_SECTOR_SIZE, 32, FLASH_PAGE_SIZE, 17 * 256, pageBuffer);
+        EepromPageStore tooLarge(FLASH_BASE_ADDRESS, 20, FLASH_SECTOR_SIZE, 17 * FLASH_SECTOR_SIZE, pageBuffer);
         REQUIRE_FALSE(tooLarge.begin(0));
         // a legacy copy smaller than the logical size, or not a divisor of the sector
-        REQUIRE_FALSE(makeStore(Bcu2)->begin(256));
-        REQUIRE_FALSE(makeStore(Bcu2)->begin(768));
-        REQUIRE_FALSE(makeStore(Bcu2)->begin(1000));
+        REQUIRE_FALSE(makeStore(RpBcu2)->begin(256, RpLegacyOffset));
+        REQUIRE_FALSE(makeStore(RpBcu2)->begin(768, RpLegacyOffset));
+        REQUIRE_FALSE(makeStore(RpBcu2)->begin(1000, RpLegacyOffset));
         // BCU1 with the legacy format: every unit of 256 bytes holds the last byte of a legacy copy
         auto bcu1 = makeStore(Bcu1);
         REQUIRE_FALSE(bcu1->begin(256));
@@ -198,14 +199,30 @@ TEST_CASE("EepromPageStore: configuration", "[EEPROM][PageStore]")
         uint8_t value = 1;
         REQUIRE_FALSE(tooSmall.write(0, &value, 1));
     }
+
+    SECTION("the legacy sector has to lie in the region")
+    {
+        REQUIRE_FALSE(makeStore(RpBcu2)->begin(1024, RpUnits * FLASH_SECTOR_SIZE));
+        REQUIRE_FALSE(makeStore(RpBcu2)->begin(1024, RpLegacyOffset + 256));
+        REQUIRE_FALSE(makeStore(RpBcu2)->begin(1024, 100));
+    }
+
+    SECTION("L + 1 + 2 units: four sectors are the least")
+    {
+        EepromPageStore three(rpRegion() + FLASH_SECTOR_SIZE, 3, FLASH_SECTOR_SIZE, 3072, pageBuffer);
+        REQUIRE_FALSE(three.begin(0));
+        EepromPageStore four(rpRegion(), 4, FLASH_SECTOR_SIZE, 3072, pageBuffer);
+        REQUIRE(four.begin(0));
+    }
     finish();
 }
 
 TEST_CASE("EepromPageStore: scan of the directories", "[EEPROM][PageStore]")
 {
-    const Config& config = Bcu2;
-    const Content data3 = pattern(3, config.unitSize);
-    const Content data9 = pattern(9, config.unitSize);
+    const Config& config = RpTwoPages;
+    const uint32_t unit = config.unitSize;
+    const Content data3 = pattern(3, unit);
+    const Content data4 = pattern(4, unit);
     initFlash();
     const unsigned int calls = writeCalls();
 
@@ -217,12 +234,12 @@ TEST_CASE("EepromPageStore: scan of the directories", "[EEPROM][PageStore]")
         REQUIRE(store->sequence() == 0);
         REQUIRE(store->directoryUnit() == EepromPageStore::NoUnit);
         REQUIRE(readAll(*store, config.size) == Content(config.size, 0));
-        REQUIRE(store->readByte(1023) == 0);
+        REQUIRE(store->readByte(config.size - 1) == 0);
         REQUIRE(*store->bytePointer(0) == 0);
-        REQUIRE(store->bytePointer(1024) == nullptr);
-        REQUIRE(store->readByte(1024) == 0);
+        REQUIRE(store->bytePointer(config.size) == nullptr);
+        REQUIRE(store->readByte(config.size) == 0);
         uint8_t byte = 0xAA;
-        REQUIRE_FALSE(store->read(1020, &byte, 5));
+        REQUIRE_FALSE(store->read(config.size - 4, &byte, 5));
         REQUIRE(byte == 0xAA);
         REQUIRE_FALSE(store->isDirty());
         REQUIRE(writeCalls() == calls);
@@ -230,23 +247,22 @@ TEST_CASE("EepromPageStore: scan of the directories", "[EEPROM][PageStore]")
 
     SECTION("valid directory")
     {
+        putUnit(config, 1, data4);
         putUnit(config, 3, data3);
-        putUnit(config, 9, data9);
-        putDirectory(config, 7, 5, 4, {3, 0xFF, 9, 0xFF});
+        putDirectory(config, 2, 5, 2, {0xFF, 3});
         auto store = makeStore(config);
         REQUIRE(store->begin(config.legacyCopySize, config.legacyOffset));
         REQUIRE(store->startKind() == EepromPageStore::StartKind::Directory);
         REQUIRE(store->sequence() == 5);
-        REQUIRE(store->directoryUnit() == 7);
-        REQUIRE(store->unitOfPage(0) == 3);
-        REQUIRE(store->unitOfPage(1) == EepromPageStore::NoUnit);
-        REQUIRE(store->unitOfPage(4) == EepromPageStore::NoUnit);
+        REQUIRE(store->directoryUnit() == 2);
+        REQUIRE(store->unitOfPage(0) == EepromPageStore::NoUnit);
+        REQUIRE(store->unitOfPage(1) == 3);
+        REQUIRE(store->unitOfPage(2) == EepromPageStore::NoUnit);
         Content expected(config.size, 0);
-        memcpy(expected.data(), data3.data(), 256);
-        memcpy(expected.data() + 512, data9.data(), 256);
+        memcpy(expected.data() + unit, data3.data(), unit);
         REQUIRE(readAll(*store, config.size) == expected);
-        REQUIRE(store->bytePointer(10) == config.region + 3 * 256 + 10);
-        REQUIRE(store->readByte(512 + 255) == data9[255]);
+        REQUIRE(store->bytePointer(unit + 10) == config.region + 3 * unit + 10);
+        REQUIRE(store->readByte(2 * unit - 1) == data3[unit - 1]);
         REQUIRE(writeCalls() == calls);
     }
 
@@ -255,35 +271,35 @@ TEST_CASE("EepromPageStore: scan of the directories", "[EEPROM][PageStore]")
         putUnit(config, 3, data3);
         SECTION("wrong CRC")
         {
-            putDirectory(config, 7, 5, 4, {3, 0xFF, 0xFF, 0xFF}, false);
+            putDirectory(config, 2, 5, 2, {3, 0xFF}, false);
         }
         SECTION("wrong number of logical pages")
         {
-            putDirectory(config, 7, 5, 3, {3, 0xFF, 0xFF});
+            putDirectory(config, 2, 5, 1, {3});
         }
         SECTION("wrong magic")
         {
-            putDirectory(config, 7, 5, 4, {3, 0xFF, 0xFF, 0xFF}, true, 0x45454254);
+            putDirectory(config, 2, 5, 2, {3, 0xFF}, true, 0x45454254);
         }
         SECTION("wrong version")
         {
-            putDirectory(config, 7, 5, 4, {3, 0xFF, 0xFF, 0xFF}, true, EepromPageStore::Magic, 2);
+            putDirectory(config, 2, 5, 2, {3, 0xFF}, true, EepromPageStore::Magic, 2);
         }
         SECTION("invalid sequence number")
         {
-            putDirectory(config, 7, 0xFFFFFFFF, 4, {3, 0xFF, 0xFF, 0xFF});
+            putDirectory(config, 2, 0xFFFFFFFF, 2, {3, 0xFF});
         }
         SECTION("double map entry")
         {
-            putDirectory(config, 7, 5, 4, {3, 0xFF, 3, 0xFF});
+            putDirectory(config, 2, 5, 2, {3, 3});
         }
         SECTION("map entry behind the region")
         {
-            putDirectory(config, 7, 5, 4, {3, 16, 0xFF, 0xFF});
+            putDirectory(config, 2, 5, 2, {3, config.units});
         }
         SECTION("map entry on the directory itself")
         {
-            putDirectory(config, 7, 5, 4, {3, 7, 0xFF, 0xFF});
+            putDirectory(config, 2, 5, 2, {3, 2});
         }
         auto store = makeStore(config);
         REQUIRE(store->begin(0));
@@ -294,12 +310,12 @@ TEST_CASE("EepromPageStore: scan of the directories", "[EEPROM][PageStore]")
     SECTION("the valid directory with the higher sequence number is current")
     {
         putUnit(config, 3, data3);
-        putUnit(config, 9, data9);
+        putUnit(config, 4, data4);
         SECTION("higher one in the lower unit")
         {
-            putDirectory(config, 2, 8, 4, {3, 0xFF, 0xFF, 0xFF});
-            putDirectory(config, 12, 7, 4, {9, 0xFF, 0xFF, 0xFF});
-            putDirectory(config, 13, 9, 4, {9, 0xFF, 0xFF, 0xFF}, false); // higher, but invalid
+            putDirectory(config, 0, 8, 2, {3, 0xFF});
+            putDirectory(config, 1, 7, 2, {4, 0xFF});
+            putDirectory(config, 2, 9, 2, {4, 0xFF}, false); // higher, but invalid
             auto store = makeStore(config);
             REQUIRE(store->begin(0));
             REQUIRE(store->sequence() == 8);
@@ -307,13 +323,13 @@ TEST_CASE("EepromPageStore: scan of the directories", "[EEPROM][PageStore]")
         }
         SECTION("higher one in the higher unit")
         {
-            putDirectory(config, 2, 7, 4, {3, 0xFF, 0xFF, 0xFF});
-            putDirectory(config, 12, 8, 4, {9, 0xFF, 0xFF, 0xFF});
+            putDirectory(config, 0, 7, 2, {3, 0xFF});
+            putDirectory(config, 1, 8, 2, {4, 0xFF});
             auto store = makeStore(config);
             REQUIRE(store->begin(0));
             REQUIRE(store->sequence() == 8);
-            REQUIRE(store->directoryUnit() == 12);
-            REQUIRE(store->readByte(0) == data9[0]);
+            REQUIRE(store->directoryUnit() == 1);
+            REQUIRE(store->readByte(0) == data4[0]);
         }
     }
     finish();
@@ -389,7 +405,8 @@ namespace
 
 TEST_CASE("EepromPageStore: write, read and commit", "[EEPROM][PageStore]")
 {
-    const Config& config = Bcu2;
+    const Config& config = RpTwoPages;
+    const uint32_t unit = config.unitSize;
     initFlash();
     auto store = makeStore(config);
     REQUIRE(store->begin(config.legacyCopySize, config.legacyOffset));
@@ -397,11 +414,11 @@ TEST_CASE("EepromPageStore: write, read and commit", "[EEPROM][PageStore]")
     SECTION("write over a page border, commit and restart")
     {
         const Content data = pattern(1, 10);
-        REQUIRE(store->write(250, data.data(), 10));
+        REQUIRE(store->write(unit - 6, data.data(), 10));
         REQUIRE(store->isDirty());
         REQUIRE(store->sequence() == 1); // page 0 was committed when page 1 was loaded
         Content read(10);
-        REQUIRE(store->read(250, read.data(), 10));
+        REQUIRE(store->read(unit - 6, read.data(), 10));
         REQUIRE(read == data);
         REQUIRE(store->flush());
         REQUIRE_FALSE(store->isDirty());
@@ -409,24 +426,24 @@ TEST_CASE("EepromPageStore: write, read and commit", "[EEPROM][PageStore]")
 
         store = restart(config);
         REQUIRE(store->startKind() == EepromPageStore::StartKind::Directory);
-        REQUIRE(store->read(250, read.data(), 10));
+        REQUIRE(store->read(unit - 6, read.data(), 10));
         REQUIRE(read == data);
-        REQUIRE(store->readByte(249) == 0);
-        REQUIRE(store->readByte(260) == 0);
+        REQUIRE(store->readByte(unit - 7) == 0);
+        REQUIRE(store->readByte(unit + 4) == 0);
     }
 
     SECTION("whole memory, fill and change of the page")
     {
         Content expected = pattern(2, config.size);
         REQUIRE(store->write(0, expected.data(), config.size));
-        REQUIRE(store->fill(300, 0xA5, 600)); // pages 1..3
-        memset(expected.data() + 300, 0xA5, 600);
+        REQUIRE(store->fill(unit - 300, 0xA5, 600)); // pages 0 and 1
+        memset(expected.data() + unit - 300, 0xA5, 600);
         REQUIRE(readAll(*store, config.size) == expected);
         REQUIRE(store->flush());
         store = restart(config);
         REQUIRE(readAll(*store, config.size) == expected);
-        REQUIRE_FALSE(store->write(1020, expected.data(), 5));
-        REQUIRE_FALSE(store->fill(1024, 0, 1));
+        REQUIRE_FALSE(store->write(config.size - 4, expected.data(), 5));
+        REQUIRE_FALSE(store->fill(config.size, 0, 1));
     }
 
     SECTION("a write to another page commits the RAM page first")
@@ -436,30 +453,31 @@ TEST_CASE("EepromPageStore: write, read and commit", "[EEPROM][PageStore]")
         REQUIRE(store->state() == EepromPageStore::State::Dirty);
         REQUIRE(store->sequence() == 0);
         value = 0x22;
-        REQUIRE(store->write(700, &value, 1));
+        REQUIRE(store->write(unit + 188, &value, 1));
         REQUIRE(store->sequence() == 1);
         REQUIRE(store->unitOfPage(0) != EepromPageStore::NoUnit);
-        REQUIRE(store->unitOfPage(2) == EepromPageStore::NoUnit);
+        REQUIRE(store->unitOfPage(1) == EepromPageStore::NoUnit);
         REQUIRE(store->readByte(10) == 0x11);
-        REQUIRE(store->bytePointer(10) == config.region + store->unitOfPage(0) * 256 + 10);
-        REQUIRE(store->bytePointer(700) == pageBuffer + 700 - 512);
-        REQUIRE(store->readByte(700) == 0x22);
+        REQUIRE(store->bytePointer(10) == config.region + store->unitOfPage(0) * unit + 10);
+        REQUIRE(store->bytePointer(unit + 188) == pageBuffer + 188);
+        REQUIRE(store->readByte(unit + 188) == 0x22);
     }
 
     SECTION("write and fill report a change, unchanged bytes start no commit")
     {
-        const Content data = pattern(3, 300); // pages 0 and 1
+        const uint32_t length = unit + 44; // pages 0 and 1
+        const Content data = pattern(3, length);
         bool changed = false;
-        REQUIRE(store->write(0, data.data(), 300, &changed));
+        REQUIRE(store->write(0, data.data(), length, &changed));
         REQUIRE(changed);
         REQUIRE(store->flush());
         const uint32_t sequence = store->sequence();
         const unsigned int calls = writeCalls();
 
-        REQUIRE(store->write(256, data.data() + 256, 44, &changed)); // the page in RAM, same bytes
+        REQUIRE(store->write(unit, data.data() + unit, 44, &changed)); // the page in RAM, same bytes
         REQUIRE_FALSE(changed);
         REQUIRE_FALSE(store->isDirty());
-        REQUIRE(store->write(0, data.data(), 300, &changed)); // also when it loads the other page
+        REQUIRE(store->write(0, data.data(), length, &changed)); // also when it loads the other page
         REQUIRE_FALSE(changed);
         REQUIRE_FALSE(store->isDirty());
         REQUIRE(store->fill(5, data[5], 1, &changed));
@@ -472,11 +490,11 @@ TEST_CASE("EepromPageStore: write, read and commit", "[EEPROM][PageStore]")
         REQUIRE(changed);
         REQUIRE(store->state() == EepromPageStore::State::Dirty);
         uint8_t value = 0x5A;
-        REQUIRE(store->write(700, &value, 1, &changed)); // a new page, commits page 0 first
+        REQUIRE(store->write(unit + 188, &value, 1, &changed)); // a new page, commits page 0 first
         REQUIRE(changed);
         REQUIRE(store->sequence() == sequence + 1);
         changed = true;
-        REQUIRE_FALSE(store->write(1024, &value, 1, &changed)); // outside of the logical memory
+        REQUIRE_FALSE(store->write(config.size, &value, 1, &changed)); // outside of the logical memory
         REQUIRE_FALSE(changed);
     }
 
@@ -548,9 +566,9 @@ TEST_CASE("EepromPageStore: write, read and commit", "[EEPROM][PageStore]")
             value++;
             REQUIRE(store->write(0, &value, 1));
             REQUIRE(store->flush());
-            // two units per commit, ring over all 16 units (only page 0 is used)
-            REQUIRE(store->unitOfPage(0) == (2 * commit) % 16);
-            REQUIRE(store->directoryUnit() == (2 * commit + 1) % 16);
+            // two units per commit, ring over all units (only page 0 is used)
+            REQUIRE(store->unitOfPage(0) == (2 * commit) % config.units);
+            REQUIRE(store->directoryUnit() == (2 * commit + 1) % config.units);
         }
         store = restart(config);
         REQUIRE(store->readByte(0) == 20);
@@ -561,7 +579,7 @@ TEST_CASE("EepromPageStore: write, read and commit", "[EEPROM][PageStore]")
 
 TEST_CASE("EepromPageStore: a restart starts again like the first begin()", "[EEPROM][PageStore]")
 {
-    const Config& config = Mask0701;
+    const Config& config = RpMask0701;
     initFlash();
     auto store = makeStore(config);
     REQUIRE(store->begin(config.legacyCopySize, config.legacyOffset));
@@ -838,9 +856,9 @@ TEST_CASE("EepromPageStore: sector erase with E = 4096", "[EEPROM][PageStore]")
     finish();
 }
 
-TEST_CASE("EepromPageStore: part without page erase (CMD 59)", "[EEPROM][PageStore]")
+TEST_CASE("EepromPageStore: the erase fails in both tries", "[EEPROM][PageStore]")
 {
-    const Config& config = Bcu2;
+    const Config& config = RpTwoPages;
     initFlash();
     auto store = makeStore(config);
     REQUIRE(store->begin(0));
@@ -848,16 +866,17 @@ TEST_CASE("EepromPageStore: part without page erase (CMD 59)", "[EEPROM][PageSto
 
     SECTION("first commit")
     {
-        IAP_Emu_SetPageEraseSupported(false);
-        const int erases = iap_calls[I_ERASE_PAGE];
+        iap_fail_all = true;
+        const int erases = iap_calls[I_ERASE];
         const int programs = iap_calls[I_RAM2FLASH];
         REQUIRE(store->write(0, content.data(), 10));
         REQUIRE_FALSE(store->flush());
         REQUIRE(store->isFailed());
-        REQUIRE(iap_calls[I_ERASE_PAGE] == erases + 2); // one retry with the next free unit
+        REQUIRE(iap_calls[I_ERASE] == erases + 2); // one retry with the next free unit
         REQUIRE(iap_calls[I_RAM2FLASH] == programs);
         REQUIRE_FALSE(store->startCommit());
         REQUIRE_FALSE(store->write(0, content.data(), 1));
+        iap_fail_all = false;
         store = restart(config);
         REQUIRE(store->startKind() == EepromPageStore::StartKind::Empty);
         REQUIRE(readAll(*store, config.size) == Content(config.size, 0));
@@ -867,14 +886,16 @@ TEST_CASE("EepromPageStore: part without page erase (CMD 59)", "[EEPROM][PageSto
     {
         REQUIRE(store->write(0, content.data(), config.size));
         REQUIRE(store->flush());
-        IAP_Emu_SetPageEraseSupported(false);
+        iap_fail_all = true;
         const uint8_t value = 0;
         REQUIRE(store->write(3, &value, 1));
         REQUIRE_FALSE(store->flush());
-        REQUIRE_FALSE(store->write(700, &value, 1)); // a needed flush fails
+        REQUIRE_FALSE(store->write(config.unitSize + 188, &value, 1)); // a needed flush fails
+        iap_fail_all = false;
         store = restart(config);
         REQUIRE(readAll(*store, config.size) == content);
     }
+    iap_fail_all = false;
     finish();
 }
 
@@ -1277,29 +1298,6 @@ namespace
     };
 } // namespace
 
-TEST_CASE("EepromPageStore: RP2350 layout, configuration", "[EEPROM][PageStore][RP2350]")
-{
-    initFlash();
-    REQUIRE(makeStore(RpBcu2)->begin(1024, RpLegacyOffset));
-    REQUIRE(makeStore(RpMask0701)->begin(4096, RpLegacyOffset));
-    REQUIRE(makeStore(RpMask0701)->begin(0));
-
-    SECTION("the legacy sector has to lie in the region")
-    {
-        REQUIRE_FALSE(makeStore(RpBcu2)->begin(1024, RpUnits * FLASH_SECTOR_SIZE));
-        REQUIRE_FALSE(makeStore(RpBcu2)->begin(1024, RpLegacyOffset + 256));
-        REQUIRE_FALSE(makeStore(RpBcu2)->begin(1024, 100));
-    }
-    SECTION("L + 1 + 2 units: four sectors are the least")
-    {
-        EepromPageStore three(rpRegion() + FLASH_SECTOR_SIZE, 3, FLASH_SECTOR_SIZE, 3072, pageBuffer);
-        REQUIRE_FALSE(three.begin(0));
-        EepromPageStore four(rpRegion(), 4, FLASH_SECTOR_SIZE, 3072, pageBuffer);
-        REQUIRE(four.begin(0));
-    }
-    finish();
-}
-
 TEST_CASE("EepromPageStore: RP2350 layout, migration of the legacy format", "[EEPROM][PageStore][Migration][RP2350]")
 {
     for (const bool dirty: {false, true})
@@ -1494,6 +1492,10 @@ TEST_CASE("EepromPageStore: RP2350 layout, power cut in every step of a commit",
     SECTION("MASK0701/SYSTEMB, 3072 bytes in 4096")
     {
         cutMatrix(RpMask0701, 6);
+    }
+    SECTION("two logical pages, the other page keeps its content")
+    {
+        cutMatrix(RpTwoPages, 6);
     }
     CHECK(iap_calls[I_ERASE_PAGE] == pageErases);
     finish();
