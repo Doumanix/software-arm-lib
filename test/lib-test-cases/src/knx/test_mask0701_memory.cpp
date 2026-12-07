@@ -344,7 +344,6 @@ public:
         return true;
     }
 
-    void reload() override {}
     void loop() override { loops++; }
 
     std::vector<uint8_t> bytes;

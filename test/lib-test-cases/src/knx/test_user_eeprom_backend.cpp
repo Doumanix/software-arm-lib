@@ -56,8 +56,6 @@ namespace
             return !failFlush;
         }
 
-        void reload() override {}
-
         [[nodiscard]] bool busy() const override { return isBusy; }
 
         void loop() override { loops++; }
@@ -208,9 +206,8 @@ namespace
     {
         CHECK(iap_fail_countdown == 0);
         CHECK_FALSE(bcu.userEeprom->isModified());
-        REQUIRE(bcu.userEeprom->setUInt8(0x1f0, 0x00));
-        bcu.userEeprom->readUserEeprom();
-        CHECK(bcu.userEeprom->getUInt8(0x1f0) == 0x5a);
+        const UserEepromBCU1 restarted; // reads the flash like a restart
+        CHECK(restarted.getUInt8(0x1f0) == 0x5a);
     }
 }
 

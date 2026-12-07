@@ -139,7 +139,7 @@ TEST_CASE("Load state copy: load events over LOAD_CONTROL_ADDR and PID_LOAD_STAT
     CHECK(loadStates(f) == storedLoadStates(f));
 }
 
-TEST_CASE("Load state copy: reload() and a restart", "[userEeprom][loadStateCopy]")
+TEST_CASE("Load state copy: a restart", "[userEeprom][loadStateCopy]")
 {
     const char* const name = GENERATE("mirror", "flash", "spi", "store");
     BackendChoice backend(name);
@@ -149,7 +149,7 @@ TEST_CASE("Load state copy: reload() and a restart", "[userEeprom][loadStateCopy
 
     REQUIRE(f.bcu->userEeprom->setLoadState(OT_APPLICATION, LS_UNLOADED)); // not flushed
     CHECK_FALSE(f.bcu->applicationRunning());
-    f.bcu->userEeprom->readUserEeprom();
+    f.restart();
     CHECK(loadStates(f) == storedLoadStates(f));
     if (F::spiBackend())
     {
@@ -168,7 +168,7 @@ TEST_CASE("Load state copy: reload() and a restart", "[userEeprom][loadStateCopy
     CHECK_FALSE(f.bcu->applicationRunning());
 }
 
-TEST_CASE("Load state copy: a failed backend is read directly", "[userEeprom][loadStateCopy]")
+TEST_CASE("Load state copy: a failed backend is read directly until a restart", "[userEeprom][loadStateCopy]")
 {
     const FailureReset reset;
     const char* const name = GENERATE("spi", "store");
@@ -197,10 +197,12 @@ TEST_CASE("Load state copy: a failed backend is read directly", "[userEeprom][lo
         iap_fail_all = false;
         REQUIRE(f.bcu->userEeprom->backend()->failed());
         CHECK(f.bcu->applicationRunning());
-        f.bcu->userEeprom->readUserEeprom(); // the way back
-        REQUIRE_FALSE(f.bcu->userEeprom->backend()->failed());
-        CHECK(f.bcu->applicationRunning());
     }
+    CHECK(loadStates(f) == storedLoadStates(f));
+
+    f.restart(); // begin() starts the backend again
+    REQUIRE_FALSE(f.bcu->userEeprom->backend()->failed());
+    CHECK(f.bcu->applicationRunning());
     CHECK(loadStates(f) == storedLoadStates(f));
 }
 

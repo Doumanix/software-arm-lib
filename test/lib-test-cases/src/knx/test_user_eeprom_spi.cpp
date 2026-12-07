@@ -142,23 +142,6 @@ TEST_CASE("User EEPROM in an SPI EEPROM", "[userEeprom][spiBackend]")
         REQUIRE(readAll(rebooted.backend) == Data(SIZE, 0));
     }
 
-    SECTION("a header lost during operation: reload counts the chip as failed, nothing formats it")
-    {
-        Board board(chip);
-        board.backend.begin();
-        write(board.backend, 0x10, {0x42});
-        REQUIRE(board.backend.flush());
-        chip.memory[8] ^= 0x01; // CRC
-        const auto cycles = chip.writeCycles;
-        board.backend.reload();
-        REQUIRE(board.backend.failed());
-        REQUIRE_FALSE(board.backend.formatted());
-        REQUIRE(readAll(board.backend) == Data(SIZE, 0));
-        REQUIRE_FALSE(board.backend.write(0x11, Data {0x43}.data(), 1));
-        REQUIRE(chip.writeCycles == cycles);
-        REQUIRE(chip.memory[DATA + 0x10] == 0x42); // not formatted with zeros
-    }
-
     SECTION("a write like ETS does takes one write cycle, unchanged bytes none")
     {
         Board board(chip);

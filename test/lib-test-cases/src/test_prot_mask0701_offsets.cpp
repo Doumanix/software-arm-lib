@@ -51,6 +51,12 @@ namespace
         return static_cast<UserEepromBCU2*>(bcuUnderTest->userEeprom);
     }
 
+    /** Address of the service control in the user EEPROM of the BCU under test */
+    uint32_t serviceControlAddress()
+    {
+        return eeprom()->startAddr() + eeprom()->fieldOffset(UserEepromBCU2::serviceControlOffset);
+    }
+
     uint32_t addressOf(const void* pointer)
     {
         const auto offset = static_cast<const uint8_t*>(pointer) - eeprom()->userEepromData;
@@ -95,7 +101,7 @@ namespace
         {
             REQUIRE(e->setOrderInfo(idx, orderInfos[set][idx]));
         }
-        REQUIRE(e->setUInt8(fieldsBase + 0x16, serviceControls[set])); // service control
+        REQUIRE(e->setUInt8(serviceControlAddress(), serviceControls[set]));
     }
 
     void prepareFields([[maybe_unused]] void* state, [[maybe_unused]] unsigned int var)
@@ -172,7 +178,7 @@ namespace
         CHECK(e->eibObjAddr() == 0x5A12);
         putByteAt(fieldsBase + 0x14, 0xA4);
         putByteAt(fieldsBase + 0x15, 0xA5);
-        putByteAt(fieldsBase + 0x16, 0xA6);
+        putByteAt(serviceControlAddress(), 0xA6);
         putByteAt(fieldsBase + 0x18, 0xA8);
         CHECK(e->eibObjCount() == 0xA4);
         CHECK(e->padding1() == 0xA5);

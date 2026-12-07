@@ -76,19 +76,6 @@ void UserEepromSpi::begin()
     }
 }
 
-void UserEepromSpi::reload()
-{
-    if (!started || backendFailed)
-    {
-        return;
-    }
-    readHeader();
-    if (!valid)
-    {
-        backendFailed = true; // only begin() formats, see there
-    }
-}
-
 void UserEepromSpi::readHeader()
 {
     uint8_t expected[HEADER_BYTES];

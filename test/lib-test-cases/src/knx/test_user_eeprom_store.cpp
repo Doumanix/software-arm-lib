@@ -152,7 +152,7 @@ TEST_CASE("User EEPROM in the power fail safe page store", "[userEeprom][storeBa
         REQUIRE_FALSE(guard.paused); // resumed before fatalError()
     }
 
-    SECTION("State::Fail: failed(), flush reports false, writes change nothing, reload starts again")
+    SECTION("State::Fail: failed(), flush reports false, writes change nothing, a restart starts again")
     {
         REQUIRE(write(*store, 0, {0x11}));
         REQUIRE(store->flush());
@@ -169,26 +169,27 @@ TEST_CASE("User EEPROM in the power fail safe page store", "[userEeprom][storeBa
         REQUIRE_FALSE(store->flush());
         iap_fail_all = false;
 
-        store->reload();
-        REQUIRE_FALSE(store->pageStore().isFailed());
-        REQUIRE_FALSE(store->failed());
+        UserEepromStore restarted(Size, CopySize);
+        restarted.begin();
+        REQUIRE_FALSE(restarted.pageStore().isFailed());
+        REQUIRE_FALSE(restarted.failed());
         uint8_t value = 0;
-        store->read(0, &value, 1);
+        restarted.read(0, &value, 1);
         REQUIRE(value == 0x11); // the change before the failure is lost
-        REQUIRE(write(*store, 0, {0x13}));
-        REQUIRE(store->flush());
+        REQUIRE(write(restarted, 0, {0x13}));
+        REQUIRE(restarted.flush());
     }
 
-    SECTION("reload discards the RAM page")
+    SECTION("a restart loses the RAM page")
     {
         REQUIRE(write(*store, 0, {0x11}));
         REQUIRE(store->flush());
         REQUIRE(write(*store, 0, {0x12}));
-        store->reload();
+        UserEepromStore restarted(Size, CopySize);
+        restarted.begin();
         uint8_t value = 0;
-        store->read(0, &value, 1);
+        restarted.read(0, &value, 1);
         REQUIRE(value == 0x11);
-        REQUIRE_FALSE(store->pageStore().isDirty());
     }
 
     SECTION("loop() writes nothing, flush() commits synchronously")
