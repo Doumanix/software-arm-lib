@@ -88,6 +88,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_load_state_error_systemb.cpp
         src/knx/test_load_state_error_mask0701.cpp
         src/knx/test_bcu_default_flush.cpp
+        src/knx/test_property_value_pointer.cpp
         src/knx/test_user_eeprom_mirror_retry.cpp
         src/knx/mask0701_fixture.h
         src/knx/mask0701_fixture.cpp
