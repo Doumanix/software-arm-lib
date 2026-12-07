@@ -1187,7 +1187,7 @@ static bool runStateWriteTelegram(SYSTEMB* bcu, const PropertyDef* def, const in
             break;
     }
 
-    if (!copyValueToResponse(bcu, def, PDT_UNSIGNED_CHAR, 0, 1, sendBuffer + (telegramTpciIndex(sendBuffer) + 6)))
+    if (!copyValueToResponse(bcu, def, def->type(), 0, 1, sendBuffer + (telegramTpciIndex(sendBuffer) + 6)))
     {
         return false;
     }
@@ -1207,6 +1207,7 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
         return false; // not writable
     }
 
+    // PID_RUN_STATE_CONTROL is PDT_CONTROL too, its write is a run state event and not a load event
     if (propertyId == PID_RUN_STATE_CONTROL)
     {
         return runStateWriteTelegram(bcu, def, count, start, sendBuffer);
