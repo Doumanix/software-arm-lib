@@ -661,3 +661,87 @@ TEST_CASE("SYSTEMB association table over the end of the EEPROM updates no objec
         CHECK(f.bcu.comObjects->objectRead(0) == 0);
     }
 }
+
+namespace
+{
+    /**
+     * SYSTEM B object types with the size of their value in octets, as ComObjectsSYSTEMB::objectSize()
+     * (com_objectsSYSTEMB.cpp, KNX spec v2.1 3/5/1 section 4.12.5.2.4.1.4). Three sizes, so the order of the sizes
+     * differs from chunk to chunk of the descriptors.
+     */
+    struct SizedObject
+    {
+        uint8_t type; // SYSTEM B object type
+        int size;     // value size in octets
+    };
+
+    constexpr SizedObject MixedObjects[] = {{BIT_1, 1}, {BYTE_2, 2}, {BYTE_4, 4}};
+    constexpr int MixedObjectKinds = sizeof(MixedObjects) / sizeof(MixedObjects[0]);
+
+    /// The group objects reach into the third chunk of descriptors
+    constexpr int ObjectsOverChunks = 2 * ComObjectsSYSTEMB::DescriptorReadChunk + 3;
+
+    /// A descriptor that can't be read has the type 0, its value has one octet (ComObjectsSYSTEMB::objectConfig())
+    constexpr int UnreadableDescriptorSize = 1;
+
+    /// Group object table at the end of the user EEPROM, with room for the descriptors of the first two chunks
+    constexpr int DescriptorsInEeprom = ComObjectsSYSTEMB::DescriptorReadChunk + 4;
+    constexpr uint16_t ObjectTableToTheEnd = UserEepromSYSTEMB::allocationEnd - 2 - 2 * DescriptorsInEeprom;
+
+    /// Group object table at @p tableAddress with @p count objects of the MixedObjects, descriptors behind the user
+    /// EEPROM are not written
+    void putMixedObjectsAt(Fixture& f, const uint16_t tableAddress, const int count)
+    {
+        f.bcu.userEeprom->setCommsTabAddr(tableAddress);
+        f.putWord(f.memory(tableAddress), count);
+        for (int objno = 0; objno < count; ++objno)
+        {
+            if (tableAddress + 2 + 2 * (objno + 1) > static_cast<int>(UserEepromSYSTEMB::allocationEnd))
+            {
+                break;
+            }
+            f.memory(tableAddress)[2 + objno * 2] = COMCONF_TRANS | COMCONF_WRITE_COMM;
+            f.memory(tableAddress)[3 + objno * 2] = MixedObjects[objno % MixedObjectKinds].type;
+        }
+    }
+
+    /// The values follow each other behind the first two octets of the user RAM (ComObjectsSYSTEMB::objectValueAddr())
+    void checkValueAddresses(Fixture& f, const int count, const int readableDescriptors)
+    {
+        uint32_t address = f.bcu.userRam->startAddr() + 2;
+        for (int objno = 0; objno < count; ++objno)
+        {
+            INFO("group object " << objno);
+            CHECK(f.bcu.comObjects->objectValuePtr(objno) == &(*f.bcu.userRam)[address]);
+            if (objno < readableDescriptors)
+            {
+                address += MixedObjects[objno % MixedObjectKinds].size;
+            }
+            else
+            {
+                address += UnreadableDescriptorSize;
+            }
+        }
+        // the RAM flags follow the value of the last object
+        CHECK(f.bcu.comObjects->objectFlagsTable() == &(*f.bcu.userRam)[address]);
+    }
+} // namespace
+
+TEST_CASE("SYSTEMB values of group objects of different sizes over the chunks of descriptors",
+          "[com_objects_systemb][systemB]")
+{
+    IAP_Init_Flash(0xff);
+    Fixture f;
+
+    SECTION("all descriptors in the user EEPROM")
+    {
+        putMixedObjectsAt(f, ObjectTableAddress, ObjectsOverChunks);
+        checkValueAddresses(f, ObjectsOverChunks, ObjectsOverChunks);
+    }
+
+    SECTION("the second chunk of descriptors reaches behind the user EEPROM")
+    {
+        putMixedObjectsAt(f, ObjectTableToTheEnd, DescriptorsInEeprom + 3);
+        checkValueAddresses(f, DescriptorsInEeprom + 3, DescriptorsInEeprom);
+    }
+}

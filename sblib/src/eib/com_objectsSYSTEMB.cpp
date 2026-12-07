@@ -24,29 +24,64 @@ int ComObjectsSYSTEMB::objectCount()
     return makeWord(count[0], count[1]);
 }
 
+namespace
+{
+    /// The second octet of a group object descriptor is the type, see ComObjectsSYSTEMB::objectConfig()
+    constexpr uint32_t DescriptorTypeOctet = 1;
+
+    /**
+     * @param type SYSTEM B object type from the group object descriptor
+     * @return the size of the value of a group object of this type in octets
+     */
+    int typeSize(const int type)
+    {
+        // KNX spec v2.1 3/5/1 p. 178 (section 4.12.5.2.4.1.4)
+        // The size of the object types 6...20 in bytes
+        const uint8_t objectTypeSizes[15] = {1, 1, 2, 3, 4, 6, 8, 10, 14, 5, 7, 9, 11, 12, 13};
+
+        if (type < BIT_7)
+        {
+            return 1;
+        }
+        if (type < 21)
+        {
+            return objectTypeSizes[type - BIT_7];
+        }
+        if (type < 255)
+        {
+            return type - 6;
+        }
+        return 252;
+    }
+} // namespace
+
 int ComObjectsSYSTEMB::objectSize(const int objno)
 {
-    // KNX spec v2.1 3/5/1 p. 178 (section 4.12.5.2.4.1.4)
-    // The size of the object types 6...20 in bytes
-    const uint8_t objectTypeSizes[15] = {1, 1, 2, 3, 4, 6, 8, 10, 14, 5, 7, 9, 11, 12, 13};
-
-    const int type = objectType(objno);
-    if (type < BIT_7)
-        return 1;
-    if (type < 21)
-        return objectTypeSizes[type - BIT_7];
-    if (type < 255)
-        return (type - 6);
-    return 252;
+    return typeSize(objectType(objno));
 }
 
 uint32_t ComObjectsSYSTEMB::objectValueAddr(const int objno)
 {
     // The values of the group objects follow each other in the user RAM, there are no value pointers in the table
     uint32_t ramAddr = bcu->userRam->startAddr() + 2;
-    for (int i = 0; i < objno; i++)
+    uint8_t chunk[sizeof(ComConfigSYSTEMB) * DescriptorReadChunk];
+    for (int first = 0; first < objno; first += DescriptorReadChunk)
     {
-        ramAddr += objectSize(i);
+        const int count = std::min(DescriptorReadChunk, objno - first);
+        if (!readObjectConfigTable(TableLengthFieldSize + first * sizeof(ComConfigSYSTEMB), chunk,
+                                   count * sizeof(ComConfigSYSTEMB)))
+        {
+            // e.g. the chunk reaches behind the user EEPROM: the descriptors in it are read one by one
+            for (int i = first; i < first + count; ++i)
+            {
+                ramAddr += objectSize(i);
+            }
+            continue;
+        }
+        for (int i = 0; i < count; ++i)
+        {
+            ramAddr += typeSize(chunk[sizeof(ComConfigSYSTEMB) * i + DescriptorTypeOctet]);
+        }
     }
     return ramAddr;
 }
