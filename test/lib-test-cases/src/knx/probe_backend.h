@@ -16,20 +16,20 @@
 class ProbeBackend final : public UserEepromBackend
 {
 public:
-    explicit ProbeBackend(const uint32_t size) : UserEepromBackend(size), bytes(new uint8_t[size]()) {}
+    explicit ProbeBackend(const uint32_t size) : UserEepromBackend(size), content(new uint8_t[size]()) {}
 
     void read(const uint32_t offset, uint8_t* buffer, const uint32_t length) const override
     {
-        memcpy(buffer, bytes + offset, length);
+        memcpy(buffer, content + offset, length);
     }
 
     bool write(const uint32_t offset, const uint8_t* buffer, const uint32_t length) override
     {
-        if (memcmp(bytes + offset, buffer, length) == 0)
+        if (memcmp(content + offset, buffer, length) == 0)
         {
             return false;
         }
-        memcpy(bytes + offset, buffer, length);
+        memcpy(content + offset, buffer, length);
         return true;
     }
 
@@ -45,11 +45,11 @@ public:
 
     bool failFlush = false; //!< flush() fails
     bool isBusy = false;    //!< returned by busy()
-    int flushes = 0;        //!< calls of flush()
-    int loops = 0;          //!< calls of loop()
+    uint32_t flushes = 0;   //!< calls of flush()
+    uint32_t loops = 0;     //!< calls of loop()
 
 private:
-    uint8_t* const bytes;
+    uint8_t* const content; //!< the bytes of the user EEPROM
 };
 
 #endif /* TEST_SBLIB_KNX_PROBE_BACKEND_H_ */

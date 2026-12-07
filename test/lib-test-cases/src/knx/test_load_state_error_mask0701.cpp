@@ -21,25 +21,23 @@
 
 namespace
 {
-    using F = Mask0701Fixture;
+    using Fixture = Mask0701Fixture;
 
     /**
      * A byte of the application in the user EEPROM. On the page of the load states (offset 0x370 - 0x300,
      * userEepromBCU2.h loadStateOffset, userEepromMASK0701.h fieldsShiftMask0701; pages of FLASH_PAGE_SIZE,
      * platform.h): UserEepromFlash keeps one page in its cache and can't change the page while a flush fails.
      */
-    constexpr uint32_t PARAMETER = F::USER_EEPROM_FIRST + 0x20;
-    /** DMP_LoadStateMachineRead_RCo_Mem reads the load states here (mask0701.h LOAD_STATE_ADDR) */
-    constexpr uint32_t LOAD_STATE_ADDRESS = 0xB6E9;
+    constexpr uint32_t PARAMETER = Fixture::USER_EEPROM_FIRST + 0x20;
     constexpr uint32_t ONE_SECOND = 1000;    //!< in ms, long enough for the write delays of a few flushes
     constexpr uint32_t TEN_MINUTES = 600000; //!< in ms, long enough for any repetition
 
     /** Writing the user EEPROM fails from now on: the flash, or the SPI chip with the SPI backend */
     void failWrites()
     {
-        if (F::spiBackend())
+        if (Fixture::spiBackend())
         {
-            F::spiChip().ignoreWriteEnable = true;
+            Fixture::spiChip().ignoreWriteEnable = true;
         }
         else
         {
@@ -48,50 +46,50 @@ namespace
     }
 
     /** Memory_Write after @ref failWrites: the SPI chip fails in this write (failHardInDebug()), the mirror takes it */
-    void memoryWriteWhileFailing(F& f, const uint32_t address, const std::vector<uint8_t>& data)
+    void memoryWriteWhileFailing(Fixture& fixture, const uint32_t address, const std::vector<uint8_t>& data)
     {
         int failedWrites = 0;
-        if (F::spiBackend())
+        if (Fixture::spiBackend())
         {
             failedWrites = 1;
         }
-        static_cast<void>(FAILS_HARD_IN_DEBUG_TIMES(failedWrites, f.memoryWrite(address, data)));
+        static_cast<void>(FAILS_HARD_IN_DEBUG_TIMES(failedWrites, fixture.memoryWrite(address, data)));
     }
 
     /** mask07xx::loopUntil() while every flush fails: the handling of each one ends in failHardInDebug() */
-    std::vector<uint32_t> loopUntilFlushesFail(F& f, mask07xx::FlushTimes& flushes, const uint32_t end)
+    std::vector<uint32_t> loopUntilFlushesFail(Fixture& fixture, mask07xx::FlushTimes& flushes, const uint32_t end)
     {
         ExpectFailHardInDebug failedFlushes; // not const: fatalError() counts in it
-        const std::vector<uint32_t> times = mask07xx::loopUntil(f, flushes, end);
+        const std::vector<uint32_t> times = mask07xx::loopUntil(fixture, flushes, end);
         CHECK(failedFlushes.calls == failHardCallsInDebug(static_cast<int>(times.size())));
         return times;
     }
 
     /** Load state in the response to a load event over PID_LOAD_STATE_CONTROL (DMP_LoadStateMachineWrite_RCo_IO) */
-    uint8_t loadEventIo(F& f, const uint8_t objectIdx, const uint8_t loadControl)
+    uint8_t loadEventIo(Fixture& fixture, const uint8_t objectIdx, const uint8_t loadControl)
     {
-        const F::ReadResult response =
-                f.propertyWrite(objectIdx, PID_LOAD_STATE_CONTROL, mask07xx::loadControlIo(loadControl));
+        const Fixture::ReadResult response =
+                fixture.propertyWrite(objectIdx, PID_LOAD_STATE_CONTROL, mask07xx::loadControlIo(loadControl));
         REQUIRE(response.count == 1);
         REQUIRE(response.data.size() == 1);
         return response.data[0];
     }
 
     /** Load state as a management client reads it, with A_PropertyValue_Read and with A_Memory_Read; both agree */
-    uint8_t readLoadState(F& f, const uint8_t objectIdx)
+    uint8_t readLoadState(Fixture& fixture, const uint8_t objectIdx)
     {
-        const F::ReadResult property = f.propertyRead(objectIdx, PID_LOAD_STATE_CONTROL);
+        const Fixture::ReadResult property = fixture.propertyRead(objectIdx, PID_LOAD_STATE_CONTROL);
         REQUIRE(property.data.size() == 1);
-        CHECK(f.memoryRead(LOAD_STATE_ADDRESS + objectIdx, 1).data == property.data);
+        CHECK(fixture.memoryRead(MASK0701::LOAD_STATE_ADDR + objectIdx, 1).data == property.data);
         return property.data[0];
     }
 
     /** The tables are loaded, the application is loading again; all of it is stored */
-    void loadingApplication(F& f)
+    void loadingApplication(Fixture& fixture)
     {
-        f.downloadTables();
-        REQUIRE(loadEventIo(f, OT_APPLICATION, LC_START_LOADING) == LS_LOADING);
-        mask07xx::flush(f);
+        fixture.downloadTables();
+        REQUIRE(loadEventIo(fixture, OT_APPLICATION, LC_START_LOADING) == LS_LOADING);
+        mask07xx::flush(fixture);
     }
 }
 
@@ -105,22 +103,23 @@ TEST_CASE("MASK0701: a failed flush while loading sets the load state Error and 
     const char* const name = GENERATE("mirror", "flash");
     mask07xx::BackendChoice backend(name);
     mask07xx::FlushTimes flushes; // outlives the fixture
-    F f;
-    loadingApplication(f);
-    f.bcu->setUsrCallback(&flushes);
+    Fixture fixture;
+    loadingApplication(fixture);
+    fixture.bcu->setUsrCallback(&flushes);
 
     iap_fail_countdown = 1; // the next write of the flash fails, the following ones work
-    f.memoryWrite(PARAMETER, {0xA5});
-    const std::vector<uint32_t> times = FAILS_HARD_IN_DEBUG(mask07xx::loopUntil(f, flushes, millis() + ONE_SECOND));
+    fixture.memoryWrite(PARAMETER, {0xA5});
+    const std::vector<uint32_t> times =
+            FAILS_HARD_IN_DEBUG(mask07xx::loopUntil(fixture, flushes, millis() + ONE_SECOND));
     CHECK(times.size() == 2); // the failed flush, then the one of Error
-    CHECK_FALSE(f.bcu->userEeprom->isModified());
-    CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
-    CHECK(readLoadState(f, OT_ADDR_TABLE) == LS_LOADED); // not loading: unchanged
-    f.bcu->setUsrCallback(nullptr);
+    CHECK_FALSE(fixture.bcu->userEeprom->isModified());
+    CHECK(readLoadState(fixture, OT_APPLICATION) == LS_ERROR);
+    CHECK(readLoadState(fixture, OT_ADDR_TABLE) == LS_LOADED); // not loading: unchanged
+    fixture.bcu->setUsrCallback(nullptr);
 
-    f.restart();
-    CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
-    CHECK(readLoadState(f, OT_ADDR_TABLE) == LS_LOADED);
+    fixture.restart();
+    CHECK(readLoadState(fixture, OT_APPLICATION) == LS_ERROR);
+    CHECK(readLoadState(fixture, OT_ADDR_TABLE) == LS_LOADED);
 }
 
 // KNX 03_05_01 4.23.2.3.2, 4.23.1. Table 94 (4.23.2.3.3) allows Loading after the restart.
@@ -131,37 +130,37 @@ TEST_CASE("MASK0701: Error that can't be stored is kept in RAM until a restart",
     const char* const name = GENERATE("mirror", "spi");
     mask07xx::BackendChoice backend(name);
     mask07xx::FlushTimes flushes; // outlives the fixture
-    F f;
-    loadingApplication(f);
-    f.bcu->setUsrCallback(&flushes);
+    Fixture fixture;
+    loadingApplication(fixture);
+    fixture.bcu->setUsrCallback(&flushes);
 
     failWrites();
-    memoryWriteWhileFailing(f, PARAMETER, {0xA5});
-    const std::vector<uint32_t> times = loopUntilFlushesFail(f, flushes, millis() + ONE_SECOND);
-    if (F::spiBackend())
+    memoryWriteWhileFailing(fixture, PARAMETER, {0xA5});
+    const std::vector<uint32_t> times = loopUntilFlushesFail(fixture, flushes, millis() + ONE_SECOND);
+    if (Fixture::spiBackend())
     {
         // A failed chip reads as zeros (userEepromBCU2.h, loadState), the loop finds no load state Loading.
         // The next load event can't be written: an error during the load process.
-        REQUIRE(f.spiUserEeprom->failed());
+        REQUIRE(fixture.spiUserEeprom->failed());
         CHECK(times.size() == 1);
-        CHECK(FAILS_HARD_IN_DEBUG(loadEventIo(f, OT_APPLICATION, LC_LOAD_COMPLETED)) == LS_ERROR);
+        CHECK(FAILS_HARD_IN_DEBUG(loadEventIo(fixture, OT_APPLICATION, LC_LOAD_COMPLETED)) == LS_ERROR);
     }
     else
     {
         CHECK(times.size() == 2); // the flush of Error fails as well
     }
-    CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
-    CHECK(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_ERROR);
-    CHECK_FALSE(f.bcu->applicationRunning());
-    CHECK(mask07xx::loopUntil(f, flushes, millis() + TEN_MINUTES).empty());
-    CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
-    f.bcu->setUsrCallback(nullptr);
+    CHECK(readLoadState(fixture, OT_APPLICATION) == LS_ERROR);
+    CHECK(fixture.bcu->userEeprom->loadState(OT_APPLICATION) == LS_ERROR);
+    CHECK_FALSE(fixture.bcu->applicationRunning());
+    CHECK(mask07xx::loopUntil(fixture, flushes, millis() + TEN_MINUTES).empty());
+    CHECK(readLoadState(fixture, OT_APPLICATION) == LS_ERROR);
+    fixture.bcu->setUsrCallback(nullptr);
 
     iap_fail_all = false;
-    F::spiChip().ignoreWriteEnable = false;
-    f.restart();
-    CHECK(readLoadState(f, OT_APPLICATION) == LS_LOADING); // the stored load state
-    CHECK(readLoadState(f, OT_ADDR_TABLE) == LS_LOADED);
+    Fixture::spiChip().ignoreWriteEnable = false;
+    fixture.restart();
+    CHECK(readLoadState(fixture, OT_APPLICATION) == LS_LOADING); // the stored load state
+    CHECK(readLoadState(fixture, OT_ADDR_TABLE) == LS_LOADED);
 }
 
 // KNX 03_05_01 4.23.2.3.1 Table 92: only in Loaded the data are valid; 4.23.2.3.2: Error at an error during the
@@ -173,35 +172,35 @@ TEST_CASE("MASK0701: a Load Completed after a failed flush is answered with Erro
     const char* const name = GENERATE("mirror", "flash");
     mask07xx::BackendChoice backend(name);
     mask07xx::FlushTimes flushes; // outlives the fixture
-    F f;
-    loadingApplication(f);
-    f.bcu->setUsrCallback(&flushes);
+    Fixture fixture;
+    loadingApplication(fixture);
+    fixture.bcu->setUsrCallback(&flushes);
 
-    if (F::flashBackend())
+    if (Fixture::flashBackend())
     {
         // The parameters in the extension of the user memory (the MemMapper range in the flash) can't be made
         // persistent at the Load Completed; the user EEPROM can be written
-        REQUIRE(f.extension != nullptr);
-        f.memoryWrite(F::MAPPER_START, {0x11, 0x22});
+        REQUIRE(fixture.extension != nullptr);
+        fixture.memoryWrite(Fixture::MAPPER_START, {0x11, 0x22});
         iap_fail_countdown = 1;
     }
     else
     {
         // the RAM mirror flushes the parameters in the loop, before the Load Completed
         iap_fail_countdown = 1;
-        f.memoryWrite(PARAMETER, {0xA5});
-        static_cast<void>(FAILS_HARD_IN_DEBUG(mask07xx::loopUntil(f, flushes, millis() + ONE_SECOND)));
+        fixture.memoryWrite(PARAMETER, {0xA5});
+        static_cast<void>(FAILS_HARD_IN_DEBUG(mask07xx::loopUntil(fixture, flushes, millis() + ONE_SECOND)));
     }
     int failedWrites = 0; // the mirror failed before, the extension can't be made persistent now
-    if (F::flashBackend())
+    if (Fixture::flashBackend())
     {
         failedWrites = 1;
     }
-    CHECK(FAILS_HARD_IN_DEBUG_TIMES(failedWrites, loadEventIo(f, OT_APPLICATION, LC_LOAD_COMPLETED)) == LS_ERROR);
+    CHECK(FAILS_HARD_IN_DEBUG_TIMES(failedWrites, loadEventIo(fixture, OT_APPLICATION, LC_LOAD_COMPLETED)) == LS_ERROR);
     CHECK(iap_fail_countdown == 0);
-    CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
-    CHECK_FALSE(f.bcu->applicationRunning());
-    f.bcu->setUsrCallback(nullptr);
+    CHECK(readLoadState(fixture, OT_APPLICATION) == LS_ERROR);
+    CHECK_FALSE(fixture.bcu->applicationRunning());
+    fixture.bcu->setUsrCallback(nullptr);
 }
 
 // KNX 03_05_01 4.23.2.3.3 Table 94: from Error only Unload leads (over Unloading) to Unloaded; Start Loading,
@@ -212,47 +211,47 @@ TEST_CASE("MASK0701: only Unload leaves the load state Error", "[userEeprom][bac
     const char* const name = GENERATE("mirror", "spi");
     mask07xx::BackendChoice backend(name);
     mask07xx::FlushTimes flushes; // outlives the fixture
-    F f;
-    loadingApplication(f);
-    f.bcu->setUsrCallback(&flushes);
+    Fixture fixture;
+    loadingApplication(fixture);
+    fixture.bcu->setUsrCallback(&flushes);
 
     failWrites();
-    memoryWriteWhileFailing(f, PARAMETER, {0xA5});
-    loopUntilFlushesFail(f, flushes, millis() + ONE_SECOND);
-    if (F::spiBackend())
+    memoryWriteWhileFailing(fixture, PARAMETER, {0xA5});
+    loopUntilFlushesFail(fixture, flushes, millis() + ONE_SECOND);
+    if (Fixture::spiBackend())
     {
         // see the test case above
-        REQUIRE(FAILS_HARD_IN_DEBUG(loadEventIo(f, OT_APPLICATION, LC_LOAD_COMPLETED)) == LS_ERROR);
+        REQUIRE(FAILS_HARD_IN_DEBUG(loadEventIo(fixture, OT_APPLICATION, LC_LOAD_COMPLETED)) == LS_ERROR);
     }
     else
     {
         iap_fail_all = false; // the flash works again, Error is stored with the next change
     }
-    REQUIRE(readLoadState(f, OT_APPLICATION) == LS_ERROR);
+    REQUIRE(readLoadState(fixture, OT_APPLICATION) == LS_ERROR);
 
-    CHECK(loadEventIo(f, OT_APPLICATION, LC_START_LOADING) == LS_ERROR);
+    CHECK(loadEventIo(fixture, OT_APPLICATION, LC_START_LOADING) == LS_ERROR);
     std::vector<uint8_t> taskSegment = mask07xx::loadControlIo(LC_ADDITIONAL_LOAD_CONTROLS);
     taskSegment[1] = ST_ALLOC_ABS_TASK_SEG;
-    taskSegment[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET] = HIGH_BYTE(F::COM_TABLE);
-    taskSegment[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 1] = lowByte(F::COM_TABLE);
-    const F::ReadResult additional = f.propertyWrite(OT_APPLICATION, PID_LOAD_STATE_CONTROL, taskSegment);
+    taskSegment[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET] = HIGH_BYTE(Fixture::COM_TABLE);
+    taskSegment[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 1] = lowByte(Fixture::COM_TABLE);
+    const Fixture::ReadResult additional = fixture.propertyWrite(OT_APPLICATION, PID_LOAD_STATE_CONTROL, taskSegment);
     CHECK(additional.data == std::vector<uint8_t>{LS_ERROR});
-    CHECK(loadEventIo(f, OT_APPLICATION, LC_LOAD_COMPLETED) == LS_ERROR);
-    CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
+    CHECK(loadEventIo(fixture, OT_APPLICATION, LC_LOAD_COMPLETED) == LS_ERROR);
+    CHECK(readLoadState(fixture, OT_APPLICATION) == LS_ERROR);
 
-    if (F::spiBackend())
+    if (Fixture::spiBackend())
     {
         // Unloaded can't be written to the failed chip
-        CHECK(FAILS_HARD_IN_DEBUG(loadEventIo(f, OT_APPLICATION, LC_UNLOAD)) == LS_ERROR);
-        CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
+        CHECK(FAILS_HARD_IN_DEBUG(loadEventIo(fixture, OT_APPLICATION, LC_UNLOAD)) == LS_ERROR);
+        CHECK(readLoadState(fixture, OT_APPLICATION) == LS_ERROR);
     }
     else
     {
-        CHECK(loadEventIo(f, OT_APPLICATION, LC_UNLOAD) == LS_UNLOADED);
-        CHECK(readLoadState(f, OT_APPLICATION) == LS_UNLOADED);
-        CHECK(loadEventIo(f, OT_APPLICATION, LC_START_LOADING) == LS_LOADING);
+        CHECK(loadEventIo(fixture, OT_APPLICATION, LC_UNLOAD) == LS_UNLOADED);
+        CHECK(readLoadState(fixture, OT_APPLICATION) == LS_UNLOADED);
+        CHECK(loadEventIo(fixture, OT_APPLICATION, LC_START_LOADING) == LS_LOADING);
     }
-    f.bcu->setUsrCallback(nullptr);
+    fixture.bcu->setUsrCallback(nullptr);
 }
 
 // The KNX specification knows no rejection of later writes after a failed one: KNX 03_03_07 3.5.4 (A_Memory_Write)
@@ -264,26 +263,26 @@ TEST_CASE("MASK0701: after a failed flush later writes of the user EEPROM aren't
     const char* const name = GENERATE("mirror", "flash");
     mask07xx::BackendChoice backend(name);
     mask07xx::FlushTimes flushes; // outlives the fixture
-    F f;
-    mask07xx::flush(f);
-    f.bcu->setUsrCallback(&flushes);
+    Fixture fixture;
+    mask07xx::flush(fixture);
+    fixture.bcu->setUsrCallback(&flushes);
 
     iap_fail_all = true;
-    f.memoryWrite(PARAMETER, {0xA5});
-    REQUIRE(FAILS_HARD_IN_DEBUG(mask07xx::loopUntil(f, flushes, millis() + ONE_SECOND)).size() == 1);
-    REQUIRE(f.bcu->userEeprom->isModified());
+    fixture.memoryWrite(PARAMETER, {0xA5});
+    REQUIRE(FAILS_HARD_IN_DEBUG(mask07xx::loopUntil(fixture, flushes, millis() + ONE_SECOND)).size() == 1);
+    REQUIRE(fixture.bcu->userEeprom->isModified());
 
-    CHECK(mask07xx::memoryWriteResponseCount(f, PARAMETER + 1, {0x5A}) == 1);
-    const F::ReadResult property = f.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x12, 0x34});
+    CHECK(mask07xx::memoryWriteResponseCount(fixture, PARAMETER + 1, {0x5A}) == 1);
+    const Fixture::ReadResult property = fixture.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x12, 0x34});
     CHECK(property.count == 1);
     CHECK(property.data == std::vector<uint8_t>{0x12, 0x34});
 
     iap_fail_all = false;
-    CHECK(mask07xx::loopUntil(f, flushes, millis() + ONE_SECOND).size() == 1); // the writes were a change
-    CHECK_FALSE(f.bcu->userEeprom->isModified());
-    CHECK(F::flashByte(PARAMETER) == 0xA5);
-    CHECK(F::flashByte(PARAMETER + 1) == 0x5A);
-    f.bcu->setUsrCallback(nullptr);
+    CHECK(mask07xx::loopUntil(fixture, flushes, millis() + ONE_SECOND).size() == 1); // the writes were a change
+    CHECK_FALSE(fixture.bcu->userEeprom->isModified());
+    CHECK(Fixture::flashByte(PARAMETER) == 0xA5);
+    CHECK(Fixture::flashByte(PARAMETER + 1) == 0x5A);
+    fixture.bcu->setUsrCallback(nullptr);
 }
 
 // The KNX specification knows no repetition of a failed write; the next change of the user memory writes again.
@@ -293,28 +292,28 @@ TEST_CASE("MASK0701: the loop doesn't repeat a failed flush without a change", "
     const char* const name = GENERATE("mirror", "spi");
     mask07xx::BackendChoice backend(name);
     mask07xx::FlushTimes flushes; // outlives the fixture
-    F f;
-    mask07xx::flush(f);
-    f.bcu->setUsrCallback(&flushes);
+    Fixture fixture;
+    mask07xx::flush(fixture);
+    fixture.bcu->setUsrCallback(&flushes);
 
     failWrites();
-    memoryWriteWhileFailing(f, PARAMETER, {0xA5});
-    REQUIRE(f.bcu->userEeprom->isModified()); // the SPI chip may have taken a part
-    CHECK(loopUntilFlushesFail(f, flushes, millis() + TEN_MINUTES).size() == 1);
+    memoryWriteWhileFailing(fixture, PARAMETER, {0xA5});
+    REQUIRE(fixture.bcu->userEeprom->isModified()); // the SPI chip may have taken a part
+    CHECK(loopUntilFlushesFail(fixture, flushes, millis() + TEN_MINUTES).size() == 1);
 
-    static_cast<void>(f.bcu->userEeprom->setUInt8(PARAMETER, 0xA5)); // unchanged, like the application writes it
-    CHECK(mask07xx::loopUntil(f, flushes, millis() + TEN_MINUTES).empty());
+    static_cast<void>(fixture.bcu->userEeprom->setUInt8(PARAMETER, 0xA5)); // unchanged, like the application writes it
+    CHECK(mask07xx::loopUntil(fixture, flushes, millis() + TEN_MINUTES).empty());
 
-    memoryWriteWhileFailing(f, PARAMETER + 1, {0x5A});
-    if (F::spiBackend())
+    memoryWriteWhileFailing(fixture, PARAMETER + 1, {0x5A});
+    if (Fixture::spiBackend())
     {
-        CHECK(mask07xx::loopUntil(f, flushes, millis() + TEN_MINUTES).empty()); // a failed chip takes no change
+        CHECK(mask07xx::loopUntil(fixture, flushes, millis() + TEN_MINUTES).empty()); // a failed chip takes no change
     }
     else
     {
-        CHECK(loopUntilFlushesFail(f, flushes, millis() + TEN_MINUTES).size() == 1);
+        CHECK(loopUntilFlushesFail(fixture, flushes, millis() + TEN_MINUTES).size() == 1);
     }
-    f.bcu->setUsrCallback(nullptr);
+    fixture.bcu->setUsrCallback(nullptr);
 }
 
 // KNX 03_03_07 3.5.4: A_Memory_Write in verify mode answers a failed write with number 0 and no data.
@@ -323,12 +322,12 @@ TEST_CASE("MASK0701: a failed write to the extension of the user memory is answe
 {
     const WriteFailureReset reset;
     mask07xx::BackendChoice backend("spi");
-    F f;
-    REQUIRE(f.extension != nullptr); // the MemMapper range is an extension in the chip
-    CHECK(mask07xx::memoryWriteResponseCount(f, F::MAPPER_START, {0x11}) == 1);
+    Fixture fixture;
+    REQUIRE(fixture.extension != nullptr); // the MemMapper range is an extension in the chip
+    CHECK(mask07xx::memoryWriteResponseCount(fixture, Fixture::MAPPER_START, {0x11}) == 1);
 
-    F::spiChip().ignoreWriteEnable = true;
-    CHECK(FAILS_HARD_IN_DEBUG(mask07xx::memoryWriteResponseCount(f, F::MAPPER_START + 1, {0x22})) == 0);
+    Fixture::spiChip().ignoreWriteEnable = true;
+    CHECK(FAILS_HARD_IN_DEBUG(mask07xx::memoryWriteResponseCount(fixture, Fixture::MAPPER_START + 1, {0x22})) == 0);
 }
 
 // KNX 03_05_01 4.23.2.3.2: a write that fails during the load process is an error, the Load State Machine goes to
@@ -345,39 +344,39 @@ TEST_CASE("MASK0701: a failed write while loading sets the load state Error", "[
         name = "spi"; // the extension is a backend of its own in the chip, the user EEPROM can still be read
     }
     mask07xx::BackendChoice backend(name);
-    F f;
-    loadingApplication(f);
+    Fixture fixture;
+    loadingApplication(fixture);
 
-    constexpr uint32_t OUTSIDE_OF_EVERY_MEMORY = F::MAPPER_END + 0x100; // behind the last memory of the fixture
+    constexpr uint32_t OUTSIDE_OF_EVERY_MEMORY = Fixture::MAPPER_END + 0x100; // behind the last memory of the fixture
     constexpr uint8_t MISSING_ELEMENT = 2; // the properties of the property tables have one element
-    CHECK(mask07xx::memoryWriteResponseCount(f, OUTSIDE_OF_EVERY_MEMORY, {0x01}) == 0);
-    CHECK(f.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x12, 0x34}, 1, MISSING_ELEMENT).count == 0);
-    REQUIRE(readLoadState(f, OT_APPLICATION) == LS_LOADING);
+    CHECK(mask07xx::memoryWriteResponseCount(fixture, OUTSIDE_OF_EVERY_MEMORY, {0x01}) == 0);
+    CHECK(fixture.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x12, 0x34}, 1, MISSING_ELEMENT).count == 0);
+    REQUIRE(readLoadState(fixture, OT_APPLICATION) == LS_LOADING);
 
     if (extension)
     {
-        F::spiChip().ignoreWriteEnable = true; // the extension in the chip fails in this write
-        CHECK(FAILS_HARD_IN_DEBUG(mask07xx::memoryWriteResponseCount(f, F::MAPPER_START, {0x11})) == 0);
+        Fixture::spiChip().ignoreWriteEnable = true; // the extension in the chip fails in this write
+        CHECK(FAILS_HARD_IN_DEBUG(mask07xx::memoryWriteResponseCount(fixture, Fixture::MAPPER_START, {0x11})) == 0);
         // Error can't be written to the same chip either: kept in RAM, the failed chip reads the other states as 0
-        CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
+        CHECK(readLoadState(fixture, OT_APPLICATION) == LS_ERROR);
     }
     else
     {
         // the store fails at a flush outside of the loop, a later write fails at once (EepromPageStore::State::Fail)
-        REQUIRE(f.bcu->userEeprom->setUInt8(PARAMETER + 1, 0x77)); // a change by the application
+        REQUIRE(fixture.bcu->userEeprom->setUInt8(PARAMETER + 1, 0x77)); // a change by the application
         iap_fail_all = true;
-        REQUIRE_FALSE(f.bcu->userEeprom->writeUserEeprom());
+        REQUIRE_FALSE(fixture.bcu->userEeprom->writeUserEeprom());
         iap_fail_all = false;
-        REQUIRE(readLoadState(f, OT_APPLICATION) == LS_LOADING);
+        REQUIRE(readLoadState(fixture, OT_APPLICATION) == LS_LOADING);
         if (write == "user EEPROM")
         {
-            CHECK(FAILS_HARD_IN_DEBUG(mask07xx::memoryWriteResponseCount(f, PARAMETER, {0x5A})) == 0);
+            CHECK(FAILS_HARD_IN_DEBUG(mask07xx::memoryWriteResponseCount(fixture, PARAMETER, {0x5A})) == 0);
         }
         else
         {
-            CHECK(FAILS_HARD_IN_DEBUG(f.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x12, 0x34})).count == 0);
+            CHECK(FAILS_HARD_IN_DEBUG(fixture.propertyWrite(OT_DEVICE, PID_SERVICE_CONTROL, {0x12, 0x34})).count == 0);
         }
-        CHECK(readLoadState(f, OT_APPLICATION) == LS_ERROR);
-        CHECK(readLoadState(f, OT_ADDR_TABLE) == LS_LOADED); // not loading: unchanged
+        CHECK(readLoadState(fixture, OT_APPLICATION) == LS_ERROR);
+        CHECK(readLoadState(fixture, OT_ADDR_TABLE) == LS_LOADED); // not loading: unchanged
     }
 }

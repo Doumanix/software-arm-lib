@@ -10,6 +10,7 @@
 #include <spi_eeprom_emulator.h>
 
 #include <sblib/bits.h>
+#include <sblib/eib/userEepromMASK0701.h>
 #include <sblib/eib/userEepromSpi.h>
 #include <sblib/spi_eeprom.h>
 #include <sblib/timer.h>
@@ -25,7 +26,7 @@ using Data = std::vector<uint8_t>;
 
 namespace
 {
-constexpr uint32_t SIZE = 3072;
+constexpr uint32_t SIZE = UserEepromMASK0701::SIZE; //!< a user EEPROM of MASK0701
 constexpr uint32_t DATA = UserEepromSpi::HEADER_SIZE; //!< chip address of the first data byte
 constexpr uint32_t WRITE_TIME_US = 50;               //!< short write cycles keep the tests fast
 
@@ -71,8 +72,8 @@ TEST_CASE("User EEPROM in an SPI EEPROM", "[userEeprom][spiBackend]")
         board.backend.begin();
         REQUIRE_FALSE(board.backend.failed());
         REQUIRE(board.backend.formatted());
-        // 24 pages of data (the header has a page of its own), then the header
-        REQUIRE(chip.writeCycles == 25);
+        // the pages of data (the header has a page of its own), then the header
+        REQUIRE(chip.writeCycles == SIZE / SPI_EEPROM_M95512R.pageSize + 1);
         REQUIRE(Data(&chip.memory[0], &chip.memory[4]) == Data {'S', 'B', 'U', 'E'});
         REQUIRE(chip.memory[4] == UserEepromSpi::LAYOUT_VERSION);
         REQUIRE(chip.memory[6] == lowByte(SIZE));
@@ -175,17 +176,17 @@ TEST_CASE("User EEPROM in an SPI EEPROM", "[userEeprom][spiBackend]")
         std::mt19937 random(0x25);
         auto board = std::make_unique<Board>(chip);
         board->backend.begin();
-        for (int step = 0; step < 200; step++)
+        for (uint32_t step = 0; step < 200; step++)
         {
             const uint32_t offset = random() % SIZE;
             const uint32_t length = 1 + random() % std::min<uint32_t>(16, SIZE - offset);
             Data bytes(length);
-            for (auto& b : bytes)
+            for (auto& byteValue : bytes)
             {
-                b = 0;
+                byteValue = 0;
                 if (random() % 3 != 0)
                 {
-                    b = static_cast<uint8_t>(random());
+                    byteValue = static_cast<uint8_t>(random());
                 }
             }
             write(board->backend, offset, bytes);

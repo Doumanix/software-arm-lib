@@ -14,15 +14,33 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
+namespace
+{
+    // Manufacturer, device type and version of the application, any values for the tests
+    constexpr int TestManufacturer = 0x004c;
+    constexpr int TestDeviceType = 0x03f2;
+    constexpr int TestVersion = 0x10;
+
+    /** Starts @p bcu with the application above, like an application does in its setup() */
+    template<class Bcu>
+    void beginTestDevice(Bcu& bcu)
+    {
+        bcu.begin(TestManufacturer, TestDeviceType, TestVersion);
+    }
+
+    constexpr uint32_t TestAddress = 0x1f0; //!< a byte of the user EEPROM of a BCU1 (0x100 - 0x1ff, userEepromBCU1.h)
+    constexpr uint8_t TestValue = 0x5a;
+}
+
 TEST_CASE("BCU2::loop() gives the backend of the user EEPROM a step", "[userEeprom][backend]")
 {
     IAP_Init_Flash(0xff);
     auto* backend = new ProbeBackend(UserEepromMASK0701::SIZE);
     MASK0701 bcu(backend);
     REQUIRE(bcu.userEeprom->backend() == backend);
-    bcu.begin(0x004c, 0x03f2, 0x10);
+    beginTestDevice(bcu);
 
-    const int loops = backend->loops;
+    const uint32_t loops = backend->loops;
     bcu.loop();
     bcu.loop();
     CHECK(backend->loops == loops + 2);
@@ -37,9 +55,9 @@ namespace
      */
     void prepareStop(BCU1& bcu)
     {
-        bcu.begin(0x004c, 0x03f2, 0x10);
+        beginTestDevice(bcu);
         bcu.userEeprom->writeUserEeprom();
-        REQUIRE(bcu.userEeprom->setUInt8(0x1f0, 0x5a));
+        REQUIRE(bcu.userEeprom->setUInt8(TestAddress, TestValue));
         REQUIRE(bcu.userEeprom->isModified());
         bcu.stopImmediately();
         REQUIRE(bcu.userEeprom->isModified()); // stopImmediately() doesn't flush
@@ -51,7 +69,7 @@ namespace
         CHECK(iap_fail_countdown == 0);
         CHECK_FALSE(bcu.userEeprom->isModified());
         const UserEepromBCU1 restarted; // reads the flash like a restart
-        CHECK(restarted.getUInt8(0x1f0) == 0x5a);
+        CHECK(restarted.getUInt8(TestAddress) == TestValue);
     }
 }
 

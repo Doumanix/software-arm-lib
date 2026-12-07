@@ -14,15 +14,30 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
+namespace
+{
+    // The user EEPROM of a BCU1 (userEepromBCU1.h): 0x100 - 0x1ff, its RAM mirror takes 256 bytes of the flash
+    constexpr uint32_t EepromStart = 0x100;
+    constexpr uint32_t EepromSize = 256;
+    constexpr uint32_t MirrorFlashSize = 256;
+
+    constexpr uint32_t TestOffset = 0x10;                       //!< a byte of the user EEPROM, as an offset
+    constexpr uint32_t TestAddress = EepromStart + TestOffset; //!< the same byte, as an address
+    constexpr uint8_t TestValue = 0x5a;
+
+    constexpr uint32_t ModifiedAt = 100;  //!< millis() of the change
+    constexpr uint32_t WriteDelayMs = 50; //!< UserEeprom::modified() delays the write by it (userEeprom.cpp)
+}
+
 TEST_CASE("A failed flush of the backend keeps the user EEPROM modified", "[userEeprom][backend]")
 {
     IAP_Init_Flash(0xff);
-    auto* backend = new ProbeBackend(256);
-    TestUserEeprom eeprom(0x100, 256, backend);
+    auto* backend = new ProbeBackend(EepromSize);
+    TestUserEeprom eeprom(EepromStart, EepromSize, backend);
     CHECK(eeprom.userEepromData == nullptr);
-    CHECK(eeprom.setUInt8(0x110, 0x5a));
+    CHECK(eeprom.setUInt8(TestAddress, TestValue));
     CHECK(eeprom.isModified());
-    CHECK(eeprom.getUInt8(0x110) == 0x5a);
+    CHECK(eeprom.getUInt8(TestAddress) == TestValue);
 
     backend->failFlush = true;
     CHECK_FALSE(eeprom.writeUserEeprom());
@@ -36,18 +51,18 @@ TEST_CASE("A failed flush of the backend keeps the user EEPROM modified", "[user
     CHECK(eeprom.writeUserEeprom()); // nothing to write
     CHECK(backend->flushes == 2);
 
-    CHECK(eeprom.setUInt8(0x110, 0x5a)); // unchanged
+    CHECK(eeprom.setUInt8(TestAddress, TestValue)); // unchanged
     CHECK_FALSE(eeprom.isModified());
 }
 
 TEST_CASE("A busy backend delays the write of the user EEPROM", "[userEeprom][backend]")
 {
     IAP_Init_Flash(0xff);
-    auto* backend = new ProbeBackend(256);
-    TestUserEeprom eeprom(0x100, 256, backend);
-    setMillis(100);
+    auto* backend = new ProbeBackend(EepromSize);
+    TestUserEeprom eeprom(EepromStart, EepromSize, backend);
+    setMillis(ModifiedAt);
     eeprom.modified(true);
-    setMillis(151);
+    setMillis(ModifiedAt + WriteDelayMs + 1);
 
     backend->isBusy = true;
     CHECK_FALSE(eeprom.writeDelayElapsed());
@@ -58,9 +73,9 @@ TEST_CASE("A busy backend delays the write of the user EEPROM", "[userEeprom][ba
 TEST_CASE("A failed flash write of the RAM mirror keeps the user EEPROM modified", "[userEeprom][backend]")
 {
     IAP_Init_Flash(0xff);
-    TestUserEeprom eeprom(0x100, 256, 256);
+    TestUserEeprom eeprom(EepromStart, EepromSize, MirrorFlashSize);
     CHECK(eeprom.backend() == nullptr);
-    REQUIRE(eeprom.setUInt8(0x110, 0x5a));
+    REQUIRE(eeprom.setUInt8(TestAddress, TestValue));
 
     SECTION("erasing the sector fails")
     {
@@ -81,5 +96,5 @@ TEST_CASE("A failed flash write of the RAM mirror keeps the user EEPROM modified
     CHECK_FALSE(eeprom.isModified());
     uint8_t* page = eeprom.findValidPage();
     REQUIRE(page != nullptr);
-    CHECK(page[0x10] == 0x5a);
+    CHECK(page[TestOffset] == TestValue);
 }
