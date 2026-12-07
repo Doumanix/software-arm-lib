@@ -109,6 +109,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_bus_pause_shutdown.cpp
         src/knx/test_user_eeprom_flash.cpp
         src/knx/test_user_eeprom_spi.cpp
+        src/knx/test_mask0701_spi_backend.cpp
         src/knx/test_user_eeprom_store.cpp
         src/knx/test_user_eeprom_load_states.cpp
         src/knx/test_user_memory_extension.cpp
