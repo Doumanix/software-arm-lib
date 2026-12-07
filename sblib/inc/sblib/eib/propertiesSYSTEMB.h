@@ -148,7 +148,7 @@ private:
      * The properties of the device object (index 0)
      * See KNX Spec 06 Profiles/Annex A.2 (07B0h)
      */
-    const PropertyDef deviceObjectProps[17] =
+    static constexpr PropertyDef deviceObjectProps[17] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_DEVICE},
         {PID_DEVICE_CONTROL, PDT_GENERIC_01 | PC_WRITABLE | PC_POINTER, PPT_USER_RAM_SHADOW + UserRam::DeviceControlShadowIndex},
@@ -192,7 +192,7 @@ private:
      * PID_TABLE_REFERENCE is a PDT_UNSIGNED_LONG (20 bit address, upper bits 0, KNX 03_05_01 4.2.7), but the EEPROM
      * only holds the 16 bit address, see propertyValueReadTelegram().
      */
-    const PropertyDef addrTabProps[6] =
+    static constexpr PropertyDef addrTabProps[6] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_ADDR_TABLE},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
@@ -211,7 +211,7 @@ private:
      * the table reference, see associationTableReadTelegram(). The maximum number of elements is fixed, see
      * propertyElements().
      */
-    const PropertyDef assocTabProps[7] =
+    static constexpr PropertyDef assocTabProps[7] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_ASSOC_TABLE},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
@@ -224,7 +224,7 @@ private:
     };
 
     /** The properties of the group object table object (index 3) */
-    const PropertyDef groupObjectTabProps[6] =
+    static constexpr PropertyDef groupObjectTabProps[6] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_GROUP_OBJECT_TABLE},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 3)},
@@ -241,7 +241,7 @@ private:
      * writable. A write is a run state event (KNX 03_05_01 4.24.2.3.2), see propertyValueWriteTelegram().
      * The type is PDT_CONTROL, PDT_UNSIGNED_CHAR is for the masks 0020h and 0701h only (KNX 03_05_01 note 94).
      */
-    const PropertyDef appProgram1Props[9] =
+    static constexpr PropertyDef appProgram1Props[9] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_APPLICATION},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 4)},
@@ -257,7 +257,7 @@ private:
     };
 
     /** The properties of the application program 2 (interface program) object (index 5) */
-    const PropertyDef appProgram2Props[8] =
+    static constexpr PropertyDef appProgram2Props[8] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_INTERFACE_PROGRAM},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 5)},
@@ -275,7 +275,7 @@ private:
      * The interface objects of SYSTEM B (mask 07B0h). ETS addresses them by fixed index without checking the
      * object type, see KNX Spec 03_05_03 3.9.3.3.
      */
-    const PropertyDef* const propertiesTabSystemB[NUM_PROP_OBJECTS] =
+    static constexpr const PropertyDef* propertiesTabSystemB[NUM_PROP_OBJECTS] =
     {
         deviceObjectProps,    //!> Interface Object 0, device (own table, hides the one of PropertiesBCU2)
         addrTabProps,         //!> Interface Object 1, address table
