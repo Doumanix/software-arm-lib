@@ -92,8 +92,9 @@ namespace
     const auto ourFrame =
             withChecksum({0xBC, OwnAddress >> 8, OwnAddress & 0xff, 0x00, GroupAddress, 0xE1, 0x00, 0x81});
 
-    // KNX 03_02_02 2.4.2 p. 40: after NACK (or no acknowledge) "repeat after 50 bit times", after BUSY "repeat after
-    // at least 150 bit times wait time" (A.8 p. 48: regardless of whether the bus is free)
+    // KNX 03_02_02 2.4.2 p. 40: after NACK "repeat after 50 bit times" (from the end of the acknowledge; without
+    // acknowledge see NoAckRepeatGapUs), after BUSY "repeat after at least 150 bit times wait time" (A.8 p. 48:
+    // regardless of whether the bus is free)
     constexpr int64_t NackRepeatGapUs = bitTimesUs(50);
     constexpr int64_t BusyRepeatGapUs = bitTimesUs(150);
     // The library counts the wait from its own detection of the end of the stop bit; it presets its timer at the
@@ -139,6 +140,29 @@ TEST_CASE("bus acknowledge: NACK repeats after 50 bit times, then ACK finishes",
     CHECK(gaps[0] >= NackRepeatGapUs - GapEarlyUs);
     CHECK(gaps[0] <= NackRepeatGapUs + GapMarginUs);
     CHECK(callback.lastSuccessful);
+}
+
+TEST_CASE("bus acknowledge: without acknowledge repeats 50 bit times after the acknowledge time-out",
+          "[rp2350][bus][busy]")
+{
+    // SEND_WAIT_FOR_RX_ACK: time-out -> WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE -> repetition. KNX 03_02_02
+    // 2.4.2 p. 40: repeat after 50 bit times following the acknowledge time-out of 15 bit times + 30 us (A.7 p. 47),
+    // the 50 bit times line idle of 2.3.1 p. 32 count from the end of the message cycle, Figure 38 p. 33: "> 50".
+    // Upper limit: the random delay for access fairness, 2.3.4 p. 37, Figure 41 "tolerance < 3 bit times".
+    Peer peer;
+    const auto data = runReplies(peer, {});
+    REQUIRE(data.size() == 4);
+    CHECK(peer.ours.size() == data.size()); // no other start bit of ours in between
+    const auto gaps = repetitionGaps(peer, data);
+    for (size_t i = 0; i < gaps.size(); ++i)
+    {
+        INFO("repetition " << i + 1 << " starts " << gaps[i] << " us after the end of the preceding frame");
+        CHECK(data[i + 1].bytes() == repeated(ourFrame));
+        CHECK(gaps[i] >= NoAckRepeatGapUs);
+        CHECK(gaps[i] < NoAckRepeatGapUs + bitTimesUs(3));
+    }
+    CHECK(callback.finished == 1);
+    CHECK_FALSE(callback.lastSuccessful);
 }
 
 TEST_CASE("bus acknowledge: 3 repetitions on BUSY or NACK, then reported as failed", "[rp2350][bus][busy]")
@@ -523,10 +547,10 @@ TEST_CASE("bus pause: pause() during repetitions waits until the telegram is fin
     CHECK(callback.finished == 1);
     CHECK_FALSE(callback.lastSuccessful);
     REQUIRE(peer.dataFrames().size() == 4);
-    // after the last repetition: acknowledge timeout (SEND_WAIT_FOR_RX_ACK), then the library waits for 50 bit times
-    // line idle (KNX 03_02_02 2.3.1) and returns 1 bit time before their end, when it would start to listen before
-    // sending (WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE)
-    constexpr uint64_t IdleUs = bitTimesUs(50);
+    // after the last repetition: acknowledge timeout (SEND_WAIT_FOR_RX_ACK), then the library waits until a
+    // repetition could start (50 bit times after the acknowledge time-out, KNX 03_02_02 2.4.2 p. 40) and returns
+    // 1 bit time before, when it would start to listen before sending (WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE)
+    constexpr uint64_t IdleUs = NoAckRepeatGapUs;
     const uint64_t last = peer.dataFrames().back().endOfStopUs();
     INFO("pause() took " << after - before << " us, returned " << after - last << " us after the last frame");
     CHECK(after >= last + IdleUs - bitTimesUs(1) - 5);

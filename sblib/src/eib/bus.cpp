@@ -1023,7 +1023,9 @@ STATE_SWITCH:
          * of a pending telegram. It is always entered after receiving or sending is done, and we waited the respective time for next action. If no tel
          * is pending, we enter idle state. Any new sending or receiving process will be started there. If there is a tel pending, we check for prio
          * and start sending after pre-send-time of 104us or if we have a normal Telegram after pre-send-time + 3*BitTime,
-         * resulting in 50/53BT between telegrams
+         * resulting in 50/53BT between telegrams. After our frame without ack the repetition starts 50BT after
+         * the ack time-out of 15BT + 30us (KNX 03_02_02 v01.03.03 2.4.2 p. 40, A.7 p. 47), i.e. 65BT + 30us
+         * after the frame (SEND_WAIT_FOR_RX_ACK)
          *
          * State should be entered with timer reset by match to have valid ref point for tx cap event with timer still running
          */
@@ -1498,8 +1500,9 @@ STATE_SWITCH:
             tx_error |= TX_ACK_TIMEOUT_ERROR; // todo  ack timeout - inform upper layer on error state and repeat tx if needed
             state = Bus::WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE;
 
-            // timer is counting since last stop bit so we need to wait 50BT till idle for repeated frames (see KNX spec v2.1 3/2/2 2.3.1 Figure 38)
-            timer.match(timeChannel, SEND_WAIT_TIME - PRE_SEND_TIME - 1);
+            // timer is counting since last stop bit: repeat 50BT after the ack time-out of 15BT + 30us
+            // (KNX 03_02_02 v01.03.03 2.4.2 p. 40, A.7 p. 47)
+            timer.match(timeChannel, NO_ACK_REPEAT_WAIT_TIME - PRE_SEND_TIME - 1);
             timer.matchMode(timeChannel, INTERRUPT | RESET); // timer reset after timeout to have ref point in next RX/TX state
             break;
 

@@ -48,6 +48,10 @@ namespace bustest
     // End of the stop bit to the start bit of the acknowledge: Figure 39 (tas), page 34: 15 bit times (1562.5 us),
     // at least 15 bit times - 5 us, at most 15 bit times + 20 us
     constexpr uint32_t AckDelayUs = 1563;
+    // End of the stop bit of our frame to the start bit of its repetition without acknowledge: KNX 03_02_02 2.4.2
+    // p. 40, "after an acknowledgement time-out of 15 bit times + 30 us" (A.7 p. 47) "repeat after 50 bit times",
+    // so at least 65 bit times + 30 us (6800.8 us), in whole us rounded up
+    constexpr int64_t NoAckRepeatGapUs = (65 * 1000000 + 30 * 9600 + 9599) / 9600;
 
     // n bit times of 1/9600 s (KNX 03_02_02 1.2.2.8, Figure 22) in us, rounded to the nearest us
     constexpr int64_t bitTimesUs(const int64_t n)
