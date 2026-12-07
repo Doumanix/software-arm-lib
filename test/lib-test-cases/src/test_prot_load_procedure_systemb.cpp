@@ -155,6 +155,11 @@ TEST_CASE("SYSTEM B load procedures", "[protocol][load-procedure]")
     TEL_ACK_TX(seq), \
     TEL_VALUE_RESPONSE_NEG(seq, 4, 0x06, start)
 
+// a write of one element without the data octet, it is rejected: the response has no elements
+#define TEL_RUN_EVENT_NO_DATA(seq) \
+    {TEL_RX, 12, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x65, TPCI_DATA(seq), 0xD7, 4, 0x06, 0x10, 0x01}}, \
+    TEL_ACK_TX(seq), \
+    TEL_VALUE_RESPONSE_NEG(seq, 4, 0x06, 1)
 // element 0 of the property: the number of elements is 1
 #define TEL_RUN_ELEMENTS(seq) \
     {TEL_RX, 12, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x65, TPCI_DATA(seq), 0xD5, 4, 0x06, 0x10, 0x00}}, \
@@ -249,6 +254,18 @@ static Telegram runStopReloadTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
+// A write without the data octet is rejected, the state is unchanged
+static Telegram runNoDataTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_LOAD_AP1(0),
+    TEL_RUN_EVENT_NO_DATA(TEL_SEQ_LOADED_AP1),
+    TEL_RUN_STATE(TEL_SEQ_LOADED_AP1 + 1, 0x01),
+    TEL_CHECK_APPLICATION_RUNNING(1),
+    TEL_CHECK_RESTART(RestartType::None),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 // Format of PDT_CONTROL: one element of one octet, a write of 10 octets is the event of its first octet
 static Telegram runFormatTelegrams[] =
 {
@@ -285,6 +302,7 @@ PROCEDURE_TEST_CASE(testCaseRunNoOperation, "SYSTEM B run state events No Operat
 PROCEDURE_TEST_CASE(testCaseRunNotLoaded, "SYSTEM B run state events while not loaded", runNotLoadedTelegrams);
 PROCEDURE_TEST_CASE(testCaseRunStopReload, "SYSTEM B run state after Stop and Load ap1", runStopReloadTelegrams);
 PROCEDURE_TEST_CASE(testCaseRunRejected, "SYSTEM B run state write rejected", runRejectedTelegrams);
+PROCEDURE_TEST_CASE(testCaseRunNoData, "SYSTEM B run state write without data", runNoDataTelegrams);
 PROCEDURE_TEST_CASE(testCaseRunFormat, "SYSTEM B run state format PDT_CONTROL", runFormatTelegrams);
 
 TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: Stop", "[protocol][run-state][systemB]")
@@ -311,6 +329,11 @@ TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: application program 1 not loade
 TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: rejected requests", "[protocol][run-state][systemB]")
 {
     executeTest(BCU_07B0, &testCaseRunRejected);
+}
+
+TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write without data octet", "[protocol][run-state][systemB]")
+{
+    executeTest(BCU_07B0, &testCaseRunNoData);
 }
 
 TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL format PDT_CONTROL", "[protocol][run-state][systemB]")
