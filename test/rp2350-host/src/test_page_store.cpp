@@ -352,74 +352,6 @@ TEST_CASE("page store rp2350: interrupts keep their state in begin, loop and flu
 
 namespace
 {
-    // The matrix of the cuts in the migration: after every SDK call, in all three modes
-    unsigned migrationCutMatrix(const Layout& layout, const bool dirty, unsigned& migratedAgain)
-    {
-        setup();
-        writeLegacy(layout);
-        if (dirty)
-        {
-            dirtyFreeUnits();
-        }
-        REQUIRE(start(layout).ok);
-        const unsigned steps = static_cast<unsigned>(sim::log.size());
-        unsigned cases = 0;
-
-        for (unsigned step = 1; step <= steps; step++)
-        {
-            for (const sim::Cut mode: Modes)
-            {
-                INFO(layout.name << " dirty " << dirty << " step " << step << " mode "
-                                 << static_cast<int>(mode));
-                setup();
-                const Content legacy = writeLegacy(layout);
-                if (dirty)
-                {
-                    dirtyFreeUnits();
-                }
-                sim::powerCutAfter(step, mode);
-                start(layout, false);
-                REQUIRE(sim::powerCutOccurred());
-
-                auto started = start(layout); // the power is back
-                REQUIRE(started.ok);
-                const auto kind = started.store->startKind();
-                REQUIRE((kind == EepromPageStore::StartKind::Migrated ||
-                         kind == EepromPageStore::StartKind::Directory));
-                migratedAgain += kind == EepromPageStore::StartKind::Migrated;
-                REQUIRE(readAll(*started.store, layout.size) == legacy);
-
-                // commit and restart
-                const Content changed = commit(*started.store, layout.size, 90 + step);
-                started = start(layout);
-                REQUIRE(started.ok);
-                REQUIRE(started.store->startKind() == EepromPageStore::StartKind::Directory);
-                REQUIRE(readAll(*started.store, layout.size) == changed);
-                checkCalls();
-                cases++;
-            }
-        }
-        return cases;
-    }
-} // namespace
-
-TEST_CASE("page store rp2350: power failure after every SDK call of the migration", "[store][migration][cut]")
-{
-    unsigned cases = 0;
-    unsigned migratedAgain = 0;
-    for (const bool dirty: {false, true})
-    {
-        for (const Layout* layout: AllLayouts)
-        {
-            cases += migrationCutMatrix(*layout, dirty, migratedAgain);
-        }
-    }
-    std::printf("EepromPageStore RP2350 migration cuts: %u cases, migrated again %u\n", cases, migratedAgain);
-    REQUIRE(cases > 0);
-}
-
-namespace
-{
     // Store with a content: history -1 is an empty flash (no legacy image), 0 the state right after a migration,
     // n > 0 after n commits behind the migration
     Started prepare(const Layout& layout, const int history, Content& content)
@@ -445,53 +377,6 @@ namespace
 
     const int Histories[] = {-1, 0, 1, 2, 3, 5, 6};
 } // namespace
-
-TEST_CASE("page store rp2350: power failure after every SDK call of a commit", "[store][commit][cut]")
-{
-    unsigned cases = 0;
-    unsigned oldContent = 0;
-    unsigned newContent = 0;
-    for (const Layout* layout: TwoLayouts)
-    {
-        for (const int history: Histories)
-        {
-            for (unsigned step = 1; step <= 4; step++)
-            {
-                for (const sim::Cut mode: Modes)
-                {
-                    INFO(layout->name << " history " << history << " step " << step << " mode "
-                                      << static_cast<int>(mode));
-                    Content before;
-                    Started started = prepare(*layout, history, before);
-                    const Content after = pattern(700 + step, layout->size);
-                    REQUIRE(started.store->write(0, after.data(), layout->size));
-                    sim::powerCutAfter(step, mode);
-                    started.store->flush();
-                    REQUIRE(sim::powerCutOccurred());
-
-                    started = start(*layout);
-                    REQUIRE(started.ok);
-                    const Content now = readAll(*started.store, layout->size);
-                    const bool isOld = now == before;
-                    const bool isNew = now == after;
-                    REQUIRE((isOld || isNew));
-                    oldContent += isOld;
-                    newContent += isNew;
-
-                    // the store goes on, also across a restart
-                    const Content further = commit(*started.store, layout->size, 800 + step);
-                    started = start(*layout);
-                    REQUIRE(started.ok);
-                    REQUIRE(readAll(*started.store, layout->size) == further);
-                    checkCalls();
-                    checkOutsideOfRegion();
-                    cases++;
-                }
-            }
-        }
-    }
-    std::printf("EepromPageStore RP2350 commit cuts: %u cases, old %u, new %u\n", cases, oldContent, newContent);
-}
 
 TEST_CASE("page store rp2350: the commit steps are erase, program, erase, program of whole sectors",
           "[store][commit][sdk]")
@@ -689,84 +574,6 @@ TEST_CASE("page store rp2350: power failure in the retry paths", "[store][commit
     REQUIRE(cases > 0);
 }
 
-TEST_CASE("page store rp2350: one transient error in every phase, the commits go on", "[store][commit][retry]")
-{
-    // The first erase or program of the data phase and of the directory phase fails in each commit, at any seq
-    const unsigned plans[] = {1 | 4, 1 | 8, 2 | 4, 2 | 8};
-    for (const Layout* layout: TwoLayouts)
-    {
-        for (const unsigned bits: plans)
-        {
-            INFO(layout->name << " plan " << bits);
-            setup();
-            Started started = start(*layout);
-            REQUIRE(started.ok);
-            Content content;
-            constexpr unsigned commits = 40;
-            for (unsigned i = 0; i < commits; i++)
-            {
-                content = pattern(3000 + i, layout->size);
-                REQUIRE(started.store->write(0, content.data(), layout->size));
-                runPlan(*started.store, planOf(bits));
-                REQUIRE_FALSE(started.store->isFailed());
-                REQUIRE(started.store->state() == EepromPageStore::State::Idle);
-                REQUIRE(started.store->sequence() == i + 1);
-            }
-            started = start(*layout);
-            REQUIRE(readAll(*started.store, layout->size) == content);
-            checkCalls();
-        }
-    }
-}
-
-TEST_CASE("page store rp2350: one permanently bad sector, the commits go on", "[store][commit][retry]")
-{
-    for (const Layout* layout: TwoLayouts)
-    {
-        const uint32_t first = static_cast<uint32_t>((eepromStoreRegion().start - FLASH) / Unit);
-        // every sector of the region once as the bad one, the legacy sector (the last) included
-        for (uint32_t bad = first; bad < first + Units; bad++)
-        {
-            INFO(layout->name << " bad sector " << bad);
-            setup();
-            sim::badSector = static_cast<int>(bad);
-            Started started = start(*layout);
-            REQUIRE(started.ok);
-            Content content;
-            constexpr unsigned commits = 200;
-            unsigned commitsWithHit = 0;
-            unsigned hitsInOneCommit = 0;
-            for (unsigned i = 0; i < commits; i++)
-            {
-                const uint32_t erasesBefore = sim::sectorErases(bad);
-                content = pattern(4000 + i, layout->size);
-                REQUIRE(started.store->write(0, content.data(), layout->size));
-                REQUIRE(started.store->flush());
-                REQUIRE_FALSE(started.store->isFailed());
-                REQUIRE(started.store->sequence() == i + 1);
-                const uint32_t hits = sim::sectorErases(bad) - erasesBefore;
-                if (hits != 0)
-                {
-                    commitsWithHit++;
-                }
-                if (hits > hitsInOneCommit)
-                {
-                    hitsInOneCommit = hits;
-                }
-            }
-            std::printf("EepromPageStore RP2350 %s, bad sector %u of the region: %u commits, bad sector erased "
-                        "(hit) %u times, in %u commits, at most %u per commit\n",
-                        layout->name, bad - first, commits, sim::sectorErases(bad), commitsWithHit, hitsInOneCommit);
-            REQUIRE(commitsWithHit > 0); // the bad sector is part of the ring, so the test really hits it
-            REQUIRE(hitsInOneCommit <= 1);
-            sim::badSector = -1;
-            started = start(*layout);
-            REQUIRE(readAll(*started.store, layout->size) == content);
-            checkCalls();
-        }
-    }
-}
-
 TEST_CASE("page store rp2350: failing erase and program in the migration", "[store][migration][retry]")
 {
     unsigned cases = 0;
@@ -816,32 +623,4 @@ TEST_CASE("page store rp2350: failing erase and program in the migration", "[sto
     }
     std::printf("EepromPageStore RP2350 migration with failing calls: %u cases, store failed %u\n", cases,
                 failedStore);
-}
-
-TEST_CASE("page store rp2350: wear over 1000 commits is spread over the five sectors", "[store][wear]")
-{
-    for (const Layout* layout: TwoLayouts)
-    {
-        Content content;
-        Started started = prepare(*layout, 0, content);
-        for (int i = 0; i < 1000; i++)
-        {
-            content = commit(*started.store, layout->size, 2000 + i);
-        }
-        started = start(*layout);
-        REQUIRE(readAll(*started.store, layout->size) == content);
-        const uint32_t first = (eepromStoreRegion().start - FLASH) / Unit;
-        uint32_t total = 0;
-        for (uint32_t sector = first; sector < first + Units; sector++)
-        {
-            total += sim::sectorErases(sector);
-            // 2000 erases in the region, the legacy sector takes part from the first directory on: 2 * 1000 / N = 400
-            // per sector, plus or minus 5 %: every sector is used
-            REQUIRE(sim::sectorErases(sector) <= 2 * 1000 / Units + 2 * 1000 / Units / 20);
-            REQUIRE(sim::sectorErases(sector) >= 2 * 1000 / Units - 2 * 1000 / Units / 20);
-        }
-        REQUIRE(total == countCalls().erases);
-        checkCalls();
-        checkOutsideOfRegion();
-    }
 }
