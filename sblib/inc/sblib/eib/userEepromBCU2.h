@@ -160,6 +160,8 @@ public:
     static constexpr uint32_t LOAD_STATE_COUNT = 8;
     /// The load state Error (LS_ERROR, KNX 03_05_01 4.23.2.3.1 Table 92)
     static constexpr uint8_t LOAD_STATE_ERROR = 3;
+    /// Offset of the service control (PID_SERVICE_CONTROL) in the BCU2 layout, see @ref fieldOffset
+    static constexpr uint32_t serviceControlOffset = 0x386; //!< 0x0486: Service control
 
     /**
      * Offset of a field of the system interface objects (load states, table addresses, service control, serial
@@ -255,7 +257,6 @@ private:
     static constexpr uint32_t eibObjAddrOffset = 0x382;     //!< 0x0482: Address of the application program EIB objects, 0 if unused. // TODO needs implementation, see handleTaskCtrl1(...) in properties.cpp
     static constexpr uint32_t eibObjCountOffset = 0x384;    //!< 0x0484: Number of application program EIB objects. // TODO needs implementation, see handleTaskCtrl1(...) in properties.cpp
     static constexpr uint32_t padding1Offset = 0x385;       //!< 0x0485: Padding 1
-    static constexpr uint32_t serviceControlOffset = 0x386; //!< 0x0486: Service control
     static constexpr uint32_t padding2Offset = 0x388;       //!< 0x0488: Padding 2
     static constexpr uint32_t serialOffset = 0x38A;         //!< 0x048A-0x48f: Hardware serial number (4 byte aligned)
 
