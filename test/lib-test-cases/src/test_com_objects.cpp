@@ -70,7 +70,8 @@ namespace
             // Padding exposes logical EEPROM overreads without crossing the host allocation.
             delete[] userEeprom->userEepromData;
             userEeprom->userEepromData = new uint8_t[1024]();
-            REQUIRE(userEeprom->setAddrTabSize(AddressTableSize));
+            REQUIRE(userEeprom->setUInt8(userEeprom->startAddr() + UserEepromBCU1::addrTabSizeOffset,
+                                         AddressTableSize));
             userEeprom->userEepromData[GroupAddressOffset] = HIGH_BYTE(TableGroupAddress);
             userEeprom->userEepromData[GroupAddressOffset + 1] = lowByte(TableGroupAddress);
         }
@@ -103,7 +104,8 @@ TEST_CASE("BCU1 group address of an object is not taken from behind the EEPROM",
     IAP_Init_Flash(0xff);
     Bcu1TableFixture fixture;
     uint8_t* userEepromData = fixture.userEeprom->userEepromData;
-    REQUIRE(fixture.userEeprom->setAssocTabPtr(AssociationTablePointer));
+    REQUIRE(fixture.userEeprom->setUInt8(fixture.userEeprom->startAddr() + UserEepromBCU1::assocTabPtrOffset,
+                                         AssociationTablePointer));
     userEepromData[AssociationCountOffset] = 1;
     userEepromData[AsapOffset] = 0;
     ComObjects* objects = fixture.bcu.comObjects;
@@ -116,7 +118,8 @@ TEST_CASE("BCU1 group address of an object is not taken from behind the EEPROM",
 
     SECTION("an entry behind the EEPROM gives no address")
     {
-        REQUIRE(fixture.userEeprom->setAddrTabSize(LargestAddressTableSize));
+        REQUIRE(fixture.userEeprom->setUInt8(fixture.userEeprom->startAddr() + UserEepromBCU1::addrTabSizeOffset,
+                                             LargestAddressTableSize));
         plantBeyond(userEepromData);
         userEepromData[TsapOffset] = BeyondIndex;
         CHECK(objects->firstObjectAddr(0) == NoGroupAddress);

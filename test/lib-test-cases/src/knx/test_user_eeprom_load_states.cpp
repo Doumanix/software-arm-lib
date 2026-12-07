@@ -184,13 +184,13 @@ TEST_CASE("Load state copy: a failed backend is read directly", "[userEeprom][lo
         F::spiChip().ignoreWriteEnable = false;
         REQUIRE(f.bcu->userEeprom->backend()->failed());
         const uint64_t transactions = F::spiChip().transactions;
-        CHECK(loadStates(f) == Data(LOAD_STATES, 0)); // a failed chip reads 0 without a transfer, like before
+        CHECK(loadStates(f) == Data(LOAD_STATES, 0)); // a failed chip reads 0 without a transfer
         CHECK_FALSE(f.bcu->applicationRunning());
         CHECK(F::spiChip().transactions == transactions);
     }
     else
     {
-        // In State::Fail the store reads its content further, the application keeps running like before
+        // In State::Fail the store reads its content further, the application keeps running
         CHECK(memoryWritten(f, F::USER_EEPROM_FIRST + 0x30, {0x5A}));
         iap_fail_all = true;
         CHECK_FALSE(f.bcu->flushUserMemory(UsrCallbackType::flash));
@@ -269,7 +269,7 @@ TEST_CASE("Load state copy: before begin() an SPI chip reads 0, after begin() th
     SpiEeprom eeprom(F::spiChip(), SPI_EEPROM_M95512R);
     UserEepromSpi spi(eeprom, UserEepromMASK0701::SIZE);
     MASK0701 bcu(&spi);
-    CHECK(bcu.userEeprom->loadState(OT_APPLICATION) == 0); // the chip isn't started yet, like before
+    CHECK(bcu.userEeprom->loadState(OT_APPLICATION) == 0); // the chip isn't started yet
     bcu.begin(F::MANUFACTURER, F::DEVICE_TYPE, F::VERSION);
     CHECK(bcu.userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED);
     CHECK(bcu.userEeprom->loadState(OT_ASSOC_TABLE) == LS_LOADED);

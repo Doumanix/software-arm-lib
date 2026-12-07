@@ -41,7 +41,8 @@ public:
     UserRam& operator=(const UserRam&) = delete;
     UserRam& operator=(UserRam&&) = delete;
 
-    explicit UserRam(uint32_t start, uint32_t size, uint32_t shadowSize);
+    /** User RAM of @p size bytes from @p start, followed by @ref ShadowSize shadow bytes outside of its range. */
+    explicit UserRam(uint32_t start, uint32_t size);
 
     /**
      * System status. See enum @ref BcuStatus
@@ -56,6 +57,8 @@ public:
     static constexpr uint32_t DeviceControlShadowIndex = 1; //!< Shadow byte of the device control
     static constexpr uint32_t PeiTypeShadowIndex = 2;       //!< Shadow byte of the PEI type
     static constexpr uint32_t ShadowSize = 3;               //!< Shadow bytes that every mask needs behind the user RAM
+    static_assert((RunStateShadowIndex < ShadowSize) && (DeviceControlShadowIndex < ShadowSize) &&
+                  (PeiTypeShadowIndex < ShadowSize), "every shadow byte must be inside of ShadowSize");
 
     /**
      * @brief Run state of the application program
@@ -133,8 +136,6 @@ protected:
 private:
     /** @return True if a block is accessible, inside of the user RAM range or just the status address */
     [[nodiscard]] bool blockAccessible(uint32_t address, uint32_t count) const;
-
-    uint32_t shadowSize;
 };
 
 

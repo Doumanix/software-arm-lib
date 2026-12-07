@@ -158,7 +158,7 @@ TEST_CASE("Memory access methods on the user EEPROM", "[memory_api][no_eeprom_po
         REQUIRE_FALSE(eeprom.isModified());
     }
 
-    SECTION("a block written over the new method survives a restart")
+    SECTION("a block written with write() survives a restart")
     {
         REQUIRE(eeprom.write(EepromAddress, Bytes.data(), 4));
         REQUIRE(f.bcu->flushUserMemory(UsrCallbackType::flash));
@@ -195,7 +195,7 @@ TEST_CASE("Memory access methods on the user RAM", "[memory_api][no_eeprom_point
     }
 }
 
-TEST_CASE("Memory access methods agree with the existing access paths", "[memory_api][no_eeprom_pointer]")
+TEST_CASE("Memory access methods agree with the named getters", "[memory_api][no_eeprom_pointer]")
 {
     F f;
     f.downloadTables();

@@ -95,7 +95,7 @@ namespace
         {
             REQUIRE(e->setOrderInfo(idx, orderInfos[set][idx]));
         }
-        REQUIRE(e->setServiceControl(serviceControls[set]));
+        REQUIRE(e->setUInt8(fieldsBase + 0x16, serviceControls[set])); // service control
     }
 
     void prepareFields([[maybe_unused]] void* state, [[maybe_unused]] unsigned int var)

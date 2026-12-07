@@ -69,37 +69,6 @@ public:
     bool setVersion(const uint8_t value) override { return setUInt8(startAddr() + versionOffset, value); }
     bool setPortADDR(const uint8_t value) override { return setUInt8(startAddr() + portADDROffset, value); }
     bool setRunError(const uint8_t value) override { return setUInt8(startAddr() + runErrorOffset, value); }
-    /// Not virtual: no firmware code calls the following setters, as virtual functions they would stay in every image
-    bool setOptionReg(const uint8_t value) { return setUInt8(startAddr() + optionRegOffset, value); }
-    bool setManuDataH(const uint8_t value) { return setUInt8(startAddr() + manuDataHOffset, value); }
-    bool setManuDataL(const uint8_t value) { return setUInt8(startAddr() + manuDataLOffset, value); }
-    bool setCheckLimit(const uint8_t value) { return setUInt8(startAddr() + checkLimitOffset, value); }
-    bool setSyncRate(const uint8_t value) { return setUInt8(startAddr() + syncRateOffset, value); }
-    bool setPortCDDR(const uint8_t value) { return setUInt8(startAddr() + portCDDROffset, value); }
-    bool setRouteCnt(const uint8_t value) { return setUInt8(startAddr() + routeCntOffset, value); }
-    bool setMaxRetransmit(const uint8_t value) { return setUInt8(startAddr() + maxRetransmitOffset, value); }
-    bool setConfDesc(const uint8_t value) { return setUInt8(startAddr() + confDescOffset, value); }
-    bool setAssocTabPtr(const uint8_t value) { return setUInt8(startAddr() + assocTabPtrOffset, value); }
-    bool setCommsTabPtr(const uint8_t value) { return setUInt8(startAddr() + commsTabPtrOffset, value); }
-    bool setUsrInitPtr(const uint8_t value) { return setUInt8(startAddr() + usrInitPtrOffset, value); }
-    bool setUsrProgPtr(const uint8_t value) { return setUInt8(startAddr() + usrProgPtrOffset, value); }
-    bool setAddrTabSize(const uint8_t value) { return setUInt8(startAddr() + addrTabSizeOffset, value); }
-
-    /**
-     * @brief Set the pointer to the user save function (BCU1 only).
-     * @details On BCU2 and MASK07xx the same byte is the application type, see @ref UserEepromBCU2::setAppType.
-     * @param value  The new pointer.
-     * @return True if the byte was set, otherwise false.
-     */
-    bool setUsrSavePtr(const uint8_t value) { return setUInt8(startAddr() + usrSavePtrOffset, value); }
-
-    /**
-     * @brief Set the EEPROM checksum (BCU1 only).
-     * @details On BCU2 and MASK07xx the same byte belongs to the user data.
-     * @param value  The new checksum.
-     * @return True if the byte was set, otherwise false.
-     */
-    bool setChecksum(const uint8_t value) { return setUInt8(startAddr() + checksumOffset, value); }
 
     /// Sets the own individual address, which is stored in the first two bytes of the address table (high byte first).
     bool setOwnAddressInAddrTable(const uint16_t value) override
@@ -108,20 +77,7 @@ public:
         return write(startAddr() + addrTabOffset, bytes, 2);
     }
 
-protected:
-    // BCU1 has no variable EEPROM start or size, so make this constructor protected
-    UserEepromBCU1(const uint32_t start, const uint32_t size, const uint32_t flashSize)
-       :
-        UserEeprom(start, size, flashSize) {}
-
-    UserEepromBCU1(const uint32_t start, const uint32_t size, UserEepromBackend* backend)
-       :
-        UserEeprom(start, size, backend) {}
-
-private:
-    ///\todo remove this friend declaration together with the one in UserEepromBCU2
-    friend class PropertiesSYSTEMB;
-
+    /// Offsets of the system fields from the start of the EEPROM, e.g. to write a field with @ref setUInt8
     static constexpr uint32_t optionRegOffset = 0x00;         //!< 0x0100: EEPROM option register
     static constexpr uint32_t manuDataHOffset = 0x01;         //!< 0x0101: Manufacturing data high byte
     static constexpr uint32_t manuDataLOffset = 0x02;         //!< 0x0102: Manufacturing data low byte
@@ -148,6 +104,20 @@ private:
     static constexpr uint32_t addrTabOffset = 0x17;           //!< 0x0117+: Address table, 2 bytes per entry. Real array size is addrTabSize*2
     static constexpr uint32_t user230bytesStartOffset = 0x19; //!< 0x0119: User EEPROM: 230 bytes (BCU1)
     static constexpr uint32_t checksumOffset = 0xff;          //!< 0x01ff: EEPROM checksum (BCU1 only)
+
+protected:
+    // BCU1 has no variable EEPROM start or size, so make this constructor protected
+    UserEepromBCU1(const uint32_t start, const uint32_t size, const uint32_t flashSize)
+       :
+        UserEeprom(start, size, flashSize) {}
+
+    UserEepromBCU1(const uint32_t start, const uint32_t size, UserEepromBackend* backend)
+       :
+        UserEeprom(start, size, backend) {}
+
+private:
+    ///\todo remove this friend declaration together with the one in UserEepromBCU2
+    friend class PropertiesSYSTEMB;
 };
 
 #endif /* SBLIB_KNX_USEREEPROM_BCU1_H_ */

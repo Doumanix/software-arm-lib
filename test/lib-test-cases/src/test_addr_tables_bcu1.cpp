@@ -60,7 +60,7 @@ TEST_CASE("BCU1 address table count includes the individual address", "[addr_tab
     // them in Bus::handleTelegram()
     SECTION("count zero has no index")
     {
-        fixture.userEeprom.setAddrTabSize(0);
+        fixture.userEeprom.setUInt8(fixture.userEeprom.startAddr() + UserEepromBCU1::addrTabSizeOffset, 0);
         fixture.address(1, 0x1401);
         CHECK(fixture.table.indexOfAddr(0x1165) == -1);
         CHECK(fixture.table.indexOfAddr(0x1401) == -1);
@@ -68,7 +68,7 @@ TEST_CASE("BCU1 address table count includes the individual address", "[addr_tab
 
     SECTION("count one holds only the individual address")
     {
-        fixture.userEeprom.setAddrTabSize(1);
+        fixture.userEeprom.setUInt8(fixture.userEeprom.startAddr() + UserEepromBCU1::addrTabSizeOffset, 1);
         fixture.address(1, 0x1401);
         CHECK(fixture.table.indexOfAddr(0x1165) == -1);
         CHECK(fixture.table.indexOfAddr(0x1401) == -1);
@@ -76,7 +76,7 @@ TEST_CASE("BCU1 address table count includes the individual address", "[addr_tab
 
     SECTION("entry behind the counted table is not found")
     {
-        fixture.userEeprom.setAddrTabSize(2);
+        fixture.userEeprom.setUInt8(fixture.userEeprom.startAddr() + UserEepromBCU1::addrTabSizeOffset, 2);
         fixture.address(1, 0x0064);
         fixture.address(2, 0x1401);
         CHECK(fixture.table.indexOfAddr(0x0064) == 1);
@@ -89,7 +89,7 @@ TEST_CASE("BCU1 address table count includes the individual address", "[addr_tab
     {
         // The count is at offset 0x16, the addresses start at 0x17. 116 entries end at 0xfe, 0xff is the checksum.
         constexpr int entryCount = 116;
-        fixture.userEeprom.setAddrTabSize(entryCount);
+        fixture.userEeprom.setUInt8(fixture.userEeprom.startAddr() + UserEepromBCU1::addrTabSizeOffset, entryCount);
         for (int i = 1; i < entryCount; ++i)
         {
             fixture.address(i, 0x2000 + i);
@@ -105,7 +105,7 @@ TEST_CASE("BCU1 address table count includes the individual address", "[addr_tab
     {
         // Entry 116 would cover the checksum at 0xff (userEepromBCU1.h, checksumOffset)
         constexpr int entryCount = 117;
-        fixture.userEeprom.setAddrTabSize(entryCount);
+        fixture.userEeprom.setUInt8(fixture.userEeprom.startAddr() + UserEepromBCU1::addrTabSizeOffset, entryCount);
         for (int i = 1; i < entryCount; ++i)
         {
             fixture.address(i, 0x2000 + i);
@@ -127,7 +127,7 @@ TEST_CASE("BCU1 address table reads stop in front of the checksum of the EEPROM"
 {
     IAP_Init_Flash(0xff);
     AddressFixture fixture;
-    fixture.userEeprom.setAddrTabSize(LargestCount);
+    fixture.userEeprom.setUInt8(fixture.userEeprom.startAddr() + UserEepromBCU1::addrTabSizeOffset, LargestCount);
     fixture.address(BeyondIndex, 0x55aa);
     fixture.userEeprom.userEepromData[LastByteInFrontOfChecksum] = 0x42;
 

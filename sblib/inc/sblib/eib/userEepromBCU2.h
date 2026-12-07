@@ -37,7 +37,7 @@ public:
      *          copy is read from the backend at the first call and again after it was marked as outdated: by every
      *          write (@ref writeBlock, also those of @ref BCU2::begin after @ref UserEepromBackend::begin) and by
      *          @ref readUserEeprom. So it holds what the backend reads. A failed backend
-     *          (@ref UserEepromBackend::failed) is read directly, like before the copy: a @ref UserEepromSpi reads 0
+     *          (@ref UserEepromBackend::failed) is read directly: a @ref UserEepromSpi reads 0
      *          then, without a transfer. Without a backend the RAM mirror is read. Error that couldn't be written is
      *          read from RAM, see @ref setLoadState.
      * @param objectIdx  The index of the interface object.
@@ -75,8 +75,8 @@ public:
 
     /**
      * @brief Read the load states from the one of an interface object on.
-     * @details More bytes than there are load states read on into the table addresses behind them, like
-     *          DMP_LoadStateMachineRead_RCo_Mem did through the pointer. The length comes from the telegram.
+     * @details More bytes than there are load states read on into the table addresses behind them. The length
+     *          comes from the telegram.
      * @param objectIdx  The index of the first interface object.
      * @param dst        Destination buffer of at least @p count bytes.
      * @param count      Number of bytes to read.
@@ -135,9 +135,6 @@ public:
         return setUInt8(startAddr() + fieldOffset(orderInfoOffset) + index, value);
     }
     bool setEibObjCount(const uint8_t value) { return setUInt8(startAddr() + fieldOffset(eibObjCountOffset), value); }
-    bool setPadding1(const uint8_t value) { return setUInt8(startAddr() + fieldOffset(padding1Offset), value); }
-    bool setServiceControl(const uint8_t value) { return setUInt8(startAddr() + fieldOffset(serviceControlOffset), value); }
-    bool setPadding2(const uint8_t value) { return setUInt8(startAddr() + fieldOffset(padding2Offset), value); }
     virtual bool setAddrTabAddr(const uint16_t value) { return setShadow16(fieldOffset(addrTabAddrOffset), value); }
     virtual bool setAssocTabAddr(const uint16_t value) { return setShadow16(fieldOffset(assocTabAddrOffset), value); }
     /**
