@@ -155,8 +155,8 @@ public:
         return true;
     }
 
-    /// Load states of the field 0x470-0x477: BCU2 and System B use 0-5, MASK0701 and MASK0705
-    /// @ref INTERFACE_OBJECT_COUNT (8)
+    /// Load states of the field 0x470-0x477: BCU2 and System B use 0-5, MASK0701 and MASK0705 all of them
+    /// (@ref INTERFACE_OBJECT_COUNT)
     static constexpr uint32_t LOAD_STATE_COUNT = 8;
     /// The load state Error (LS_ERROR, KNX 03_05_01 4.23.2.3.1 Table 92)
     static constexpr uint8_t LOAD_STATE_ERROR = 3;
