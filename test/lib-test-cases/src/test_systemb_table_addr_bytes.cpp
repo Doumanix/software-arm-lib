@@ -39,13 +39,11 @@ namespace
     };
 }
 
-TEST_CASE("SYSTEM B table address getters return the value", "[systemb-tabaddr]")
-{
-    CHECK(std::is_same<decltype(std::declval<UserEepromSYSTEMB&>().addrTabAddr()), uint16_t>::value);
-    CHECK(std::is_same<decltype(std::declval<UserEepromSYSTEMB&>().assocTabAddr()), uint16_t>::value);
-    CHECK(std::is_same<decltype(std::declval<UserEepromBCU2&>().addrTabAddr()), uint16_t>::value);
-    CHECK(std::is_same<decltype(std::declval<UserEepromBCU2&>().assocTabAddr()), uint16_t>::value);
-}
+// the getters return the value and no uint16_t reference, checked by the compiler
+static_assert(std::is_same<decltype(std::declval<UserEepromSYSTEMB&>().addrTabAddr()), uint16_t>::value);
+static_assert(std::is_same<decltype(std::declval<UserEepromSYSTEMB&>().assocTabAddr()), uint16_t>::value);
+static_assert(std::is_same<decltype(std::declval<UserEepromBCU2&>().addrTabAddr()), uint16_t>::value);
+static_assert(std::is_same<decltype(std::declval<UserEepromBCU2&>().assocTabAddr()), uint16_t>::value);
 
 TEST_CASE("SYSTEM B reads the table addresses at the odd offsets", "[systemb-tabaddr]")
 {
