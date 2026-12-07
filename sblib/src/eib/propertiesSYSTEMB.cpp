@@ -264,11 +264,12 @@ static bool setAllocation(UserEepromSYSTEMB* userEeprom, const uint32_t tableIdx
  * Additional Load Control: LoadEvent: DataRelativeAllocation (segment type 0x0B), KNX 03_05_03 3.5.1.2
  *
  * The segment is allocated ascending in [UserEepromSYSTEMB::allocationStart, UserEepromSYSTEMB::allocationEnd),
- * the first one at the start, the following ones behind the segments in use. The old segment of the table counts
- * as free: it is allocated again at its base if it is the topmost one or if the new size fits below the next
- * segment, otherwise behind all segments. A table without a segment (never loaded or unloaded) gets the lowest gap
- * between the segments of the other tables that is large enough (see UserEepromSYSTEMB::lowestFreeAddress()), so
- * that the segment of a partial download returns to its base. If the segment does not fit, the table address, the
+ * the first one at the start, the following ones behind the segments in use. A table with a segment is allocated
+ * again at its base (03_05_03 3.5.1.2) if the new size fits up to the next segment or up to allocationEnd; otherwise
+ * the allocation fails, the segment is never moved. A table without a segment (never loaded or unloaded) gets the
+ * lowest gap between the segments of the other tables that is large enough (see
+ * UserEepromSYSTEMB::lowestFreeAddress()), so that the segment of a partial download returns to its base. If the
+ * segment does not fit (in both cases error code 6), the table address, the
  * allocation size and the MCB size are set to 0 and the load state is Error. The mode 01h fills the new segment with
  * the fill byte.
  *
@@ -331,17 +332,17 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
         return LS_ERROR;
     }
 
-    // the segment of the table is free for the new allocation, the base is the end of the other segments
-    uint32_t newAddress = userEeprom->allocatedEnd(tableIdx);
+    uint32_t newAddress;
+    bool fits;
     const uint32_t oldAddress = userEeprom->tableAddr(tableIdx);
     if ((oldAddress >= UserEepromSYSTEMB::allocationStart) && (oldAddress < UserEepromSYSTEMB::allocationEnd))
     {
-        // reallocation keeps the old base if the segment is the topmost one or the new size fits below the next one
-        const uint32_t nextSegment = userEeprom->nextSegmentStart(oldAddress, tableIdx);
-        if ((newAddress <= oldAddress) || (reqMemSize <= nextSegment - oldAddress))
-        {
-            newAddress = oldAddress;
-        }
+        // KNX 03_05_03 3.5.1.2: a segment that has a base is allocated again at the original base. The new size fits
+        // up to the next segment of another table or up to allocationEnd, otherwise the allocation fails and the base
+        // is set to 0. The segment is not moved: the load procedures of the ETS for 07B0h unload the object before
+        // they allocate it, so only a client that allocates again without an Unload gets here.
+        newAddress = oldAddress;
+        fits = (reqMemSize <= userEeprom->nextSegmentStart(oldAddress, tableIdx) - oldAddress);
     }
     else
     {
@@ -351,9 +352,11 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
         // enough is the place the segment had, as long as the segments of the other tables did not move. Without
         // other segments or gaps the result is the end of the topmost segment, like before.
         newAddress = userEeprom->lowestFreeAddress(tableIdx, reqMemSize);
+        fits = (newAddress <= UserEepromSYSTEMB::allocationEnd) &&
+               (reqMemSize <= UserEepromSYSTEMB::allocationEnd - newAddress);
     }
 
-    if ((newAddress > UserEepromSYSTEMB::allocationEnd) || (reqMemSize > UserEepromSYSTEMB::allocationEnd - newAddress))
+    if (!fits)
     {
         // error code 6: insufficient non volatile memory (DPT_ErrorClass_System), see KNX 03_05_01 4.2.28
         userEeprom->setErrorCode(tableIdx, ERROR_CLASS_INSUFFICIENT_NON_VOLATILE_MEMORY);

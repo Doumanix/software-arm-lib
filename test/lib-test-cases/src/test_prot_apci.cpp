@@ -834,15 +834,17 @@ static Telegram apciSystemBAllocationTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
-// reallocation: a segment that no longer fits moves behind all segments, the topmost one keeps its base
+// Reallocation of a segment that no longer fits at its base: KNX 03_05_03 3.5.1.2 allocates again at the original
+// base or sets the base to 0, the segment is not moved behind the other segments. Object 4 (0x3700, 0x40 octets) is
+// followed by object 3 (0x3740), so 0x50 octets fail: Error, reference 0, MCB size 0. Object 3 stays untouched.
 static Telegram apciSystemBReallocationTelegrams[] =
 {
     TEL_CONNECT,
     TEL_START_LOADING(0, 4), TEL_ALLOC(1, 4, 0x00, 0x40, 0x00, 0x00, 0x02),
     TEL_START_LOADING(2, 3), TEL_ALLOC(3, 3, 0x00, 0x20, 0x00, 0x00, 0x02),
-    TEL_ALLOC(4, 4, 0x00, 0x50, 0x00, 0x00, 0x02), TEL_TABLE_REFERENCE(5, 4, 0x37, 0x60),
-    TEL_ALLOC(6, 4, 0x00, 0x20, 0x00, 0x00, 0x02), TEL_TABLE_REFERENCE(7, 4, 0x37, 0x60),
-    TEL_MCB_SIZE(8, 4, 0x00, 0x20), TEL_TABLE_REFERENCE(9, 3, 0x37, 0x40),
+    TEL_ALLOC(4, 4, 0x00, 0x50, 0x00, 0x00, 0x03), TEL_TABLE_REFERENCE(5, 4, 0x00, 0x00),
+    TEL_LOAD_STATE(6, 4, 0x03), TEL_MCB_SIZE(7, 4, 0x00, 0x00),
+    TEL_TABLE_REFERENCE(8, 3, 0x37, 0x40), TEL_TABLE_MCB_SIZE(9, 3, 0x00, 0x20), TEL_LOAD_STATE(10, 3, 0x02),
     {END, 0, 0, 0, nullptr, {0}}
 };
 
@@ -902,7 +904,8 @@ static Telegram apciSystemBApplicationRunningTelegrams[] =
     static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, NULL, tc_setup, NULL, NULL, NULL, TELEGRAMS}
 SYSTEMB_ALLOCATION_TEST_CASE(testCaseApciSystemBAllocation, "APCI_PROPERTY SYSTEM B allocation",
                              apciSystemBAllocationTelegrams);
-SYSTEMB_ALLOCATION_TEST_CASE(testCaseApciSystemBReallocation, "APCI_PROPERTY SYSTEM B reallocation",
+SYSTEMB_ALLOCATION_TEST_CASE(testCaseApciSystemBReallocation,
+                             "APCI_PROPERTY SYSTEM B reallocation does not move the segment",
                              apciSystemBReallocationTelegrams);
 SYSTEMB_ALLOCATION_TEST_CASE(testCaseApciSystemBAllocationFill, "APCI_PROPERTY SYSTEM B allocation fill",
                              apciSystemBAllocationFillTelegrams);
