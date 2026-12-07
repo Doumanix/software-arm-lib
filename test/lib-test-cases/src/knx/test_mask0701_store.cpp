@@ -129,6 +129,7 @@ TEST_CASE("MASK0701 store: a Memory_Write in State::Fail is answered as failed",
     const uint8_t value = 0x5A;
     CHECK_FALSE(f.bcu->writeUserMemory(F::USER_EEPROM_FIRST + 0x21, &value, 1));
 
-    f.bcu->userEeprom->readUserEeprom(); // the way back: reload()
+    f.restart(); // begin() starts the store again
+    REQUIRE_FALSE(pageStore(f).isFailed());
     CHECK(memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x21, {0x5A}) == 1);
 }
