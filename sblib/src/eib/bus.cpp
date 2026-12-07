@@ -498,9 +498,10 @@ void Bus::handleTelegram(const bool valid)
                 }
                 else
                 {
-                    // An address table of length 0 accepts all group addresses (KNX 03_05_01 4.16.3.3.1), the upper
-                    // layers find no object for them. Length 1 holds only our own address and accepts none.
-                    // Only a table inside the user memory has a length.
+                    // An address table of length 0 accepts all group addresses (KNX 03_05_01 4.16.3.3.1, SYSTEM B
+                    // 4.16.8.2.4), the upper layers find no object for them. Length 1 holds only our own address and
+                    // accepts none; the table of SYSTEM B has no own address, there length 1 is one group address
+                    // (4.16.8.2.4), found by indexOfAddr(). Only a table inside the user memory has a length.
                     uint16_t length;
                     if (addressTable->tableLength(length) && (length == 0))
                     {

@@ -430,7 +430,8 @@ TEST_CASE("bus acknowledge: an address table of length 0 accepts all group addre
           "[rp2350][bus][ack]")
 {
     // KNX 03_05_01 4.16.3.3.1: length 0 accepts and acknowledges every group telegram (the upper layers find no
-    // object), length 1 (only our individual address) none
+    // object), length 1 (only our individual address) none. The table of SYSTEM B counts only group addresses
+    // (4.16.8.2.4), there length 1 is one group address, see test_bus_receive_systemb.cpp of the lib tests
     constexpr uint8_t UnknownGroupAddress = GroupAddress + 1;
     const auto unknownGroupWrite = withChecksum({0xBC, 0x11, 0x02, 0x00, UnknownGroupAddress, 0xE1, 0x00, 0x81});
     struct Case
