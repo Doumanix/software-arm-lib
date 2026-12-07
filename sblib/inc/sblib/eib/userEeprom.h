@@ -228,10 +228,10 @@ public:
      */
     bool writeUserEeprom();
 
-    /** Reads the user EEPROM from its persistent copy again, unsaved changes are lost. */
+protected:
+    /** Reads the RAM mirror from the flash, unsaved changes are lost. Only for the RAM mirror (no backend). */
     void readUserEeprom();
 
-protected:
     /**
      * Finds the last valid page in the flash sector.
      *

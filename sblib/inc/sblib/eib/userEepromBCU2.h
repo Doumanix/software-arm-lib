@@ -34,9 +34,9 @@ public:
     /**
      * @brief Load state of an interface object.
      * @details With a backend from a copy of all load states in RAM, so the loop doesn't access the backend. The
-     *          copy is read from the backend at the first call and again after it was marked as outdated: by every
-     *          write (@ref writeBlock, also those of @ref BCU2::begin after @ref UserEepromBackend::begin) and by
-     *          @ref readUserEeprom. So it holds what the backend reads. A failed backend
+     *          copy is read from the backend at the first call and again after every write marked it as outdated
+     *          (@ref writeBlock, also those of @ref BCU2::begin after @ref UserEepromBackend::begin). So it holds
+     *          what the backend reads. A failed backend
      *          (@ref UserEepromBackend::failed) is read directly: a @ref UserEepromSpi reads 0
      *          then, without a transfer. Without a backend the RAM mirror is read. Error that couldn't be written is
      *          read from RAM, see @ref setLoadState.
@@ -61,16 +61,6 @@ public:
             loadStatesCopied = 1;
         }
         return loadStates[objectIdx];
-    }
-
-    /**
-     * @brief Read the user EEPROM from its persistent copy again, like @ref UserEeprom::readUserEeprom; the copy of
-     *        the load states is read again at the next @ref loadState.
-     */
-    void readUserEeprom()
-    {
-        UserEeprom::readUserEeprom();
-        loadStatesCopied = 0;
     }
 
     /**
