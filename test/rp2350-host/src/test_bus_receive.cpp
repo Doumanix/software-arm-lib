@@ -282,7 +282,7 @@ TEST_CASE("bus jitter: a bit edge later than the KNX window is accepted and mark
 TEST_CASE("bus jitter: a longer pause between characters ends the telegram after 13 bit times + 30 us",
           "[rp2350][bus][jitter]")
 {
-    // KNX 03_02_02 2.3.1, Figure 40 p. 34 (inner_frame_char): from start bit to start bit of two characters of a
+    // KNX 03_02_02 2.3.1, Figure 40 p. 35 (inner_frame_char): from start bit to start bit of two characters of a
     // frame at most 13 bit times + 30 us = 13 / 9600 s + 30 us = 1354.2 + 30 = 1384.2 us. In whole us the last
     // start bit inside is 1384 us after the previous one, the first one outside 1385 us.
     constexpr int64_t LastInsideUs = 13 * 1000000 / 9600 + 30; // 1384 us
