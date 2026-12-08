@@ -53,8 +53,8 @@ flash simulation it is tested only where the library tests build on it (cases "p
 - `mov pins, ~pins` of the TX program inverts the output value of PIO0 here; on the chip it inverts the level read at
   the pad, which differs if the pad does not follow PIO0 (other function, input direction, a driven line).
 - Interrupt latency only for the alarm interrupts, not for the DMA interrupt of the capture.
-- Code takes no time, so the 2 us `bus.cpp` adds for its processing at a start bit shift its view of the following
-  edges by 2 us.
+- Code takes no time, so the `StartBitProcessingTime` (`timer.h`) that `bus.cpp` adds for its processing at a start
+  bit shifts its view of the following edges by this time.
 - The time has whole microseconds: a phase within a microsecond (e.g. of a state machine against TIMERAWL) is not
   simulated, so the last microsecond of `PioSyncLeadUs` can only be shown on the chip.
 - A wait of the CPU (WFI) without wake interrupt ends after 10 ms with an exception, so `pause()` is not called during
