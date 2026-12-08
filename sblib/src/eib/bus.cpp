@@ -885,7 +885,7 @@ STATE_SWITCH:
                 dt = tv - cv; // check for timer overflow since cap event
             else
                 dt = (time + 1 - cv) + tv;
-            timer.value(dt + 2); // restart timer and preload with processing time of 2us
+            timer.value(dt + StartBitProcessingTime); // restart timer and preload with the processing time
             timer.match(timeChannel, BYTE_TIME_INCL_STOP - 1);
             timer.captureMode(captureChannel, FALLING_EDGE | INTERRUPT); // next state interrupt at first low bit  - falling edge, no reset
             //timer.counterMode(DISABLE,  DISABLE); // disabled the timer reset by the falling edge of cap event
