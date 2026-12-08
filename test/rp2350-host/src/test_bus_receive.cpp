@@ -279,19 +279,26 @@ TEST_CASE("bus jitter: a bit edge later than the KNX window is accepted and mark
     }
 }
 
-TEST_CASE("bus jitter: a longer pause between characters ends the telegram after 2 bit times + 30 us",
+TEST_CASE("bus jitter: a longer pause between characters ends the telegram after 13 bit times + 30 us",
           "[rp2350][bus][jitter]")
 {
-    // MAX_INTER_CHAR_TIME = 2 bit times + STARTBIT_OFFSET_MAX (30 us) after the stop bit
-    // (STARTBIT_OFFSET_MAX); RECV_BITS_OF_BYTE sets the timeout to MAX_INTER_CHAR_TIME - 1, so a start
-    // bit 30 us late already comes after the end of the telegram (STARTBIT_OFFSET_MAX: "<=30 us ... ok").
-    SECTION("20 us longer: one telegram")
+    // KNX 03_02_02 2.3.1, Figure 40 p. 34 (inner_frame_char): from start bit to start bit of two characters of a
+    // frame at most 13 bit times + 30 us = 13 / 9600 s + 30 us = 1354.2 + 30 = 1384.2 us. In whole us the last
+    // start bit inside is 1384 us after the previous one, the first one outside 1385 us.
+    constexpr int64_t LastInsideUs = 13 * 1000000 / 9600 + 30; // 1384 us
+    constexpr int64_t FirstOutsideUs = LastInsideUs + 1;      // 1385 us
+    // At the start bit bus.cpp presets its timer with 2 us for its processing (RECV_WAIT_FOR_STARTBIT_OR_TELEND),
+    // which takes no time in the simulation: the end of the frame comes 2 us early, so both cases are 2 us earlier
+    // here (1382 and 1383 us). The remote sender places its characters RemoteCharUs (1352 us) apart.
+    constexpr int64_t SimulationPresetUs = 2;
+    constexpr auto Base = static_cast<int64_t>(RemoteCharUs) + SimulationPresetUs;
+    SECTION("1384 us start bit to start bit: one telegram")
     {
-        checkReceived(receiveWith(toUs, secondCharacter(20)));
+        checkReceived(receiveWith(toUs, secondCharacter(static_cast<int>(LastInsideUs - Base))));
     }
-    SECTION("40 us longer: the telegram is split and rejected")
+    SECTION("1385 us start bit to start bit: the telegram is split and rejected")
     {
-        checkRejected(receiveWith(toUs, secondCharacter(40)));
+        checkRejected(receiveWith(toUs, secondCharacter(static_cast<int>(FirstOutsideUs - Base))));
     }
 }
 

@@ -825,7 +825,8 @@ STATE_SWITCH:
             [[fallthrough]];
 
         // A start bit (by cap event) is expected to arrive here. If we have a timeout instead, the
-        // transmission of a frame is over.  (after 11 bit plus 2 fill bits :13*104us  + margin (1452us) after start of last char)
+        // transmission of a frame is over (13 bit times + 30 us, 1384 us, after the start bit of the last char:
+        // MAX_CHAR_START_TO_START_TIME)
         // we expect that the timer was restarted by the end of the last frame (end of stop bit) and not restarted by a cap event
         // timer will be pre-set with for the capture timing (few us), mode reset, interrupt, match of frame time (11bits), capture interrupt
         case Bus::RECV_WAIT_FOR_STARTBIT_OR_TELEND:
@@ -958,13 +959,15 @@ STATE_SWITCH:
                 tb_h(RECV_BITS_OF_BYTE + 300, currentByte, tb_in);
 
                 // wait for the next byte's start bit or end of telegram and set timer to inter byte time + margin
-                // timeout was at 11 bit times (1144us), timeout for end of telegram - no more bytes after 2bit times after
-                // last stop bit, with up to 30us extra time
+                // timeout was at 11 bit times (1144us), timeout for end of telegram - no more bytes after
+                // MAX_INTER_CHAR_TIME (240us) after the last stop bit, i.e. 13 bit times + 30us (1384us) from start bit
+                // to start bit.
+                // A start bit captured in the tick of the match is still taken, so the match value is the time itself
                 // we disable reset of timer by match to have fixed ref point at end of last RX-byte,
                 // timer was restarted by timeout event at end of stop bit, we just set new match value
                 // next state interrupt at start bit falling edge
                 state = Bus::RECV_WAIT_FOR_STARTBIT_OR_TELEND;
-                timer.match(timeChannel, MAX_INTER_CHAR_TIME - 1);
+                timer.match(timeChannel, MAX_INTER_CHAR_TIME);
                 timer.matchMode(timeChannel, INTERRUPT);
                 timer.captureMode(captureChannel, FALLING_EDGE | INTERRUPT);
             } // cap event during stop bit: error, we should have received byte-timeout later
