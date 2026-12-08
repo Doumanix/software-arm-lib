@@ -16,7 +16,7 @@ namespace sim
     enum class Cut
     {
         Drop,   //!< the call has no effect
-        Half,   //!< the first half of the range is erased or programmed
+        Half,   //!< the first half of the range is erased or programmed, see powerCutAfter() for a program
         Pattern //!< the range reads 0x5A afterwards
     };
 
@@ -40,14 +40,20 @@ namespace sim
     /** Erases that took effect (also half or pattern) per 4 KiB sector of the array. */
     uint32_t sectorErases(uint32_t sector);
 
-    /** Every erase or program call that touches this sector of the array fails its verification (-1: none). */
+    /**
+     * Every erase or program call that touches this sector of the array fails its verification (-1: none). A failed
+     * program leaves the first byte it would change as it is, it never sets a bit to 1.
+     */
     extern int badSector;
 
     /** Bit n-1 of @p mask: the n-th erase or program call from now on fails its verification (like failErase). */
     void failCalls(uint32_t mask);
 
-    /** The n-th erase or program call from now on (n >= 1) hits a power failure. Later calls have no effect. */
-    void powerCutAfter(uint32_t n, Cut mode);
+    /**
+     * The n-th erase or program call from now on (n >= 1) hits a power failure. Later calls have no effect.
+     * @param bytes  with Cut::Half a program call ends after this many bytes, 0: after half of the range
+     */
+    void powerCutAfter(uint32_t n, Cut mode, uint32_t bytes = 0);
     bool powerCutOccurred();
     /** The power returns: flash calls take effect again, a pending cut is dropped. The flash keeps its content. */
     void restart();

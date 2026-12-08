@@ -574,6 +574,43 @@ TEST_CASE("page store rp2350: power failure in the retry paths", "[store][commit
     REQUIRE(cases > 0);
 }
 
+TEST_CASE("page store rp2350: a torn directory leaves the old page valid at the start", "[store][commit][cut]")
+{
+    // MASK0701: one logical page, the directory has the header, one map entry and the CRC
+    constexpr uint32_t DirectorySize = 12 + 1 + 2;
+    for (uint32_t bytes = 1; bytes < DirectorySize; bytes++)
+    {
+        INFO("directory programmed up to byte " << bytes);
+        setup();
+        writeLegacy(Mask0701);
+        Started started = start(Mask0701);
+        REQUIRE(started.ok);
+        const Content before = commit(*started.store, Mask0701.size, 300);
+        REQUIRE(started.store->sequence() == 2);
+
+        // the commit erases and programs the data unit, erases the directory unit and programs the directory
+        const Content after = pattern(400 + bytes, Mask0701.size);
+        REQUIRE(started.store->write(0, after.data(), Mask0701.size));
+        const size_t calls = sim::log.size();
+        sim::powerCutAfter(4, sim::Cut::Half, bytes);
+        static_cast<void>(started.store->flush());
+        REQUIRE(sim::powerCutOccurred());
+        REQUIRE(sim::log.size() >= calls + 4);
+        REQUIRE_FALSE(sim::log[calls + 3].erase);
+
+        started = start(Mask0701);
+        REQUIRE(started.ok);
+        REQUIRE(started.store->startKind() == EepromPageStore::StartKind::Directory);
+        REQUIRE(started.store->sequence() == 2);
+        REQUIRE(readAll(*started.store, Mask0701.size) == before);
+
+        const Content further = commit(*started.store, Mask0701.size, 500 + bytes);
+        started = start(Mask0701);
+        REQUIRE(readAll(*started.store, Mask0701.size) == further);
+        checkCalls();
+    }
+}
+
 TEST_CASE("page store rp2350: failing erase and program in the migration", "[store][migration][retry]")
 {
     unsigned cases = 0;
