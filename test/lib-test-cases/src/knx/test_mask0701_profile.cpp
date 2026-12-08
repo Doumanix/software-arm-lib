@@ -186,7 +186,8 @@ void profile(const uint16_t objects)
     measure("nextUpdatedObject, nothing", objects, watch, 100, [com] { com->nextUpdatedObject(); });
     measure("objectRead", objects, watch, 100, [com, last] { com->objectRead(last); });
 
-    uint8_t telegram[] = {0xBC, 0x11, 0x01, 0x08, 0x02, 0xE2, 0x00, 0x80, 0x42};
+    // the length includes the checksum octet like a received telegram, its value is not checked here
+    uint8_t telegram[] = {0xBC, 0x11, 0x01, 0x08, 0x02, 0xE2, 0x00, 0x80, 0x42, 0x00};
     measure("group write, first GA", objects, watch, 1, [bcu, &telegram] {
         bcu->processGroupAddressTelegram(APCI_GROUP_VALUE_WRITE_PDU, groupAddress(1), telegram, sizeof(telegram));
     });

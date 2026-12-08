@@ -168,22 +168,52 @@ TEST_CASE("bus extended frame: invalid frames are discarded without any acknowle
     {
         receive(extendedFrame(OwnAddress, false, 20, 0x01));
     }
-    SECTION("length 255 (escape)")
-    {
-        auto frame = extendedFrame(OwnAddress, false, 20);
-        frame[6] = 0xff;
-        frame.pop_back();
-        receive(withChecksum(frame));
-    }
-    SECTION("length field does not match the received octets")
-    {
-        auto frame = extendedFrame(OwnAddress, false, 20);
-        frame[6] = 21;
-        frame.pop_back();
-        receive(withChecksum(frame));
-    }
     CHECK_FALSE(bus->telegramReceived());
     CHECK(decodeTx().empty());
+}
+
+TEST_CASE("bus extended frame: a length field that does not match is acknowledged, the received length is passed",
+          "[rp2350][bus][lf]")
+{
+    // KNX 03_02_02 2.4.2 p. 38: no further checks of the frame length, example 1: the length field is not compared
+    // with the number of characters. A correct frame addressed to us gets an ACK (1100 1100, 2.2.7 Figure 37 p. 32)
+    // and is passed to the layer above with the 29 received characters (8 header, TPCI, 19 APDU octets, checksum).
+    constexpr uint8_t Pattern = 0xA5;
+    uint8_t lengthField = 0;
+    SECTION("length field above the received octets")
+    {
+        lengthField = 21;
+    }
+    SECTION("length field below the received octets")
+    {
+        lengthField = 19;
+    }
+    SECTION("length 255 (escape)")
+    {
+        lengthField = 0xff;
+    }
+    INFO("length field " << static_cast<int>(lengthField));
+    startBus();
+    for (uint16_t i = 0; i < TelegramBufferSize; ++i)
+    {
+        bus->telegram[i] = Pattern;
+    }
+    auto frame = extendedFrame(OwnAddress, false, 20);
+    frame[6] = lengthField;
+    frame.pop_back();
+    frame = withChecksum(frame);
+    receive(frame);
+    const auto chars = decodeTx();
+    REQUIRE(chars.size() == 1);
+    CHECK(chars[0].value == 0xCC);
+    REQUIRE(bus->telegramReceived());
+    CHECK(bus->telegramLen == 29);
+    CHECK(received() == frame);
+    for (uint16_t i = bus->telegramLen; i < TelegramBufferSize; ++i)
+    {
+        INFO("octet " << i);
+        CHECK(bus->telegram[i] == Pattern); // nothing behind the received characters
+    }
 }
 
 TEST_CASE("bus extended frame: a standard frame is received as before", "[rp2350][bus][lf]")
