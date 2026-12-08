@@ -147,6 +147,8 @@ declare -A SB_STATE_VALUES=()
 declare -A SB_RESULT=()
 declare -A SB_PIN=()
 SB_DONE=" "
+# Steps that this run skipped because an earlier run had done them; they are not checked again
+SB_SKIPPED=()
 SB_STEP="-"
 # Groups added in this run (step 6b), they apply after logging in again
 SB_GROUPS_ADDED=""
@@ -2804,6 +2806,41 @@ step_7() {
     fi
 }
 
+# The numbers of steps as ranges, e.g. 0 1 2 5 -> 0-2, 5
+step_ranges() {
+    local out="" first="" last="" step
+    for step in "$@" end; do
+        if [[ -n $last && $step != end && $step == $((last + 1)) ]]; then
+            last=$step
+            continue
+        fi
+        if [[ -n $first ]]; then
+            out+="${out:+, }$first"
+            if [[ $last != "$first" ]]; then
+                out+="-$last"
+            fi
+        fi
+        first=$step
+        last=$step
+    done
+    printf '%s\n' "$out"
+}
+
+# The last line of a run that passed; it names the steps of SB_SKIPPED, which an earlier run had done and this run
+# did not check again
+finish_line() {
+    local count=${#SB_SKIPPED[@]}
+    if ((count == 0)); then
+        printf 'setup finished: all checks PASS\n'
+    elif ((count == 1)); then
+        printf 'setup finished: all checks PASS (step %s from an earlier run, not checked again; %s)\n' \
+            "${SB_SKIPPED[0]}" "run with --restart to check it again"
+    else
+        printf 'setup finished: all checks PASS (steps %s from an earlier run, not checked again; %s)\n' \
+            "$(step_ranges "${SB_SKIPPED[@]}")" "run with --restart to check them again"
+    fi
+}
+
 # Step 5 done in an earlier run: names the MCUXpresso IDE that run set up (folder, version), or that it is gone
 say_ide_of_earlier_run() {
     local dir=${SB_STATE_VALUES[tool.mcuxpresso]:-}
@@ -2862,6 +2899,7 @@ main() {
         SB_STEP=$step
         if step_done "$step"; then
             say "done in an earlier run"
+            SB_SKIPPED+=("$step")
             if [[ $step == 5 ]]; then
                 say_ide_of_earlier_run
             fi
@@ -2886,7 +2924,7 @@ main() {
     if [[ $SB_DRY_RUN == 1 ]]; then
         say "dry run finished"
     else
-        say "setup finished: all checks PASS"
+        say "$(finish_line)"
         while IFS= read -r line; do
             say "$line"
         done < <(final_hints)

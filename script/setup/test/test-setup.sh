@@ -1827,6 +1827,25 @@ else
     fail "json_string or json_valid wrong"
 fi
 
+# The last line of a run that passed: without skipped steps (a first complete run) as before, otherwise the steps of
+# the earlier run; a full run that passes needs real tools, so the line is checked here alone
+CASE="finish line names the skipped steps"
+# shellcheck disable=SC2016
+finish_none=$(bash -c 'source "$1"; finish_line' _ "$SETUP")
+# shellcheck disable=SC2016
+finish_one=$(bash -c 'source "$1"; SB_SKIPPED=(7); finish_line' _ "$SETUP")
+# shellcheck disable=SC2016
+finish_some=$(bash -c 'source "$1"; SB_SKIPPED=(0 1 2 4 6 7); finish_line' _ "$SETUP")
+if [[ $finish_none == "setup finished: all checks PASS" ]] &&
+   [[ $finish_one == "setup finished: all checks PASS (step 7 from an earlier run, not checked again; run with"* ]] &&
+   [[ $finish_one == *"--restart to check it again)" ]] &&
+   [[ $finish_some == "setup finished: all checks PASS (steps 0-2, 4, 6-7 from an earlier run, not checked again;"* ]]
+then
+    pass
+else
+    fail "'$finish_none' '$finish_one' '$finish_some'"
+fi
+
 start "vscode workspace"
 custom_args
 SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
@@ -2761,9 +2780,14 @@ if [[ $RC == 5 ]] && grep -qF "usermod -aG plugdev,dialout tester" "$DIR/sudo-ma
    [[ "$(tail -n 1 "$DIR/setup-report.txt")" == "  Log in again"* ]] &&
    grep -B 1 -x "Next:" "$DIR/setup-report.txt" | grep -qF "fix the FAIL items first"; then
     printf 'done=7\n' >> "$DIR/setup-state.txt"
+    cp -- "$DIR/setup-report.txt" "$DIR/setup-report.before"
     OUT="$DIR.finished.out"
     HOME="$DIR/home" run --yes
-    if [[ $RC == 0 ]] && grep -qF "setup finished: all checks PASS" "$OUT" &&
+    # A run again after PASS skips all steps: the last line says so, setup-report.txt stays the one of the earlier run
+    finished="setup finished: all checks PASS (steps 0-7 from an earlier run, not checked again; run with --restart"
+    finished+=" to check them again)"
+    if [[ $RC == 0 ]] && grep -qxF "$finished" "$OUT" &&
+       cmp -s -- "$DIR/setup-report.txt" "$DIR/setup-report.before" &&
        [[ "$(tail -n 1 "$OUT")" == "$bashrc" ]] && ! grep -qF "Log in again" "$OUT" &&
        [[ ! -e $DIR/home/.bashrc ]]; then
         pass
@@ -2783,8 +2807,11 @@ printf '#!/bin/sh\ncase $1 in -un) echo tester ;; -nG) echo users ;; esac\n' > "
 chmod +x "$DIR/stub bin/id"
 printf 'done=7\n' >> "$DIR/setup-state.txt"
 PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" run --yes --allow-sudo
+# A run that continues: only the steps of the earlier run are named in the last line (step 6 ran now)
+finished="setup finished: all checks PASS (steps 0-5, 7 from an earlier run, not checked again; run with --restart"
+finished+=" to check them again)"
 if [[ $RC == 0 ]] && grep -qF "usermod -aG plugdev,dialout tester" "$DIR/sudo-marker" &&
-   grep -qF "setup finished: all checks PASS" "$OUT" &&
+   grep -qxF "$finished" "$OUT" &&
    [[ "$(tail -n 1 "$OUT")" == "Log in again: the groups plugdev,dialout were added in this run" ]]; then
     pass
 else
