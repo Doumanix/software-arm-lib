@@ -90,10 +90,11 @@ public:
      *          EEPROM may persist the load state right away (@ref UserEepromSpi, a page of @ref UserEepromFlash), and
      *          a power loss must not leave a loaded state with missing parameters. With the RAM mirror,
      *          @ref flushUserMemory kept this order alone.
-     *          An extension of the user memory (@ref setUserMemoryExtension) is made persistent first as well. If that
-     *          fails or the load state can't be written, it is an error during the load process: this and every load
-     *          state machine in Loading go to Error (KNX 03_05_01 4.23.2.3.2, @ref userMemoryWriteFailed), then
-     *          @ref loadStateWriteFailed for this object.
+     *          An extension of the user memory (@ref setUserMemoryExtension) is made persistent first as well. A load
+     *          state that left Loaded goes to the flash with the user EEPROM before both (@ref UserEeprom::leftLoaded).
+     *          If that fails or the load state can't be written, it is an error during the load process: this and
+     *          every load state machine in Loading go to Error (KNX 03_05_01 4.23.2.3.2, @ref userMemoryWriteFailed),
+     *          then @ref loadStateWriteFailed for this object.
      * @return The load state set: @p state or LS_ERROR
      */
     uint8_t storeLoadState(uint8_t objectIdx, uint8_t state);

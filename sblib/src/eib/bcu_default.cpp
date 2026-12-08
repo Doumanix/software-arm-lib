@@ -728,8 +728,14 @@ bool BcuDefault::flushUserMemory(const UsrCallbackType reason) const
         usrCallback->Notify(reason);
     }
 
-    // The user EEPROM holds the load states, they have to be persisted last.
-    // A power loss in between must not leave a loaded state with missing parameters.
+    // The user EEPROM holds the load states. A load state that left Loaded goes first, Loaded last: a power loss in
+    // between must not leave a loaded state with missing or new parameters.
+    // KNX 03_05_01 4.23.2.4.1 (Figure 64): the load procedure starts loading before it writes the loadable data.
+    if (userEeprom->leftLoaded() && !userEeprom->writeUserEeprom())
+    {
+        bus->resume();
+        return false;
+    }
     if (memMapper)
     {
         memMapper->doFlash();

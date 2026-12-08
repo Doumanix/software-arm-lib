@@ -116,14 +116,22 @@ inline void BCU2::begin(const int manufacturer, const int deviceType, const int 
 
 uint8_t BCU2::storeLoadState(const uint8_t objectIdx, uint8_t state)
 {
-    if ((memMapper != nullptr) && memMapper->isModified())
+    bool flushed = true;
+    const bool dataModified = ((memMapper != nullptr) && memMapper->isModified()) ||
+                              ((memoryExtension != nullptr) && memoryExtension->isModified());
+    if (dataModified && userEeprom->leftLoaded())
+    {
+        flashGuard.pauseForFlash();
+        flushed = userEeprom->writeUserEeprom(); // Loading before the data, like in flushUserMemory()
+        flashGuard.resumeAfterFlash();
+    }
+    if (flushed && (memMapper != nullptr) && memMapper->isModified())
     {
         flashGuard.pauseForFlash();
         static_cast<void>(memMapper->doFlash()); // a failed write ends in fatalError()
         flashGuard.resumeAfterFlash();
     }
-    bool flushed = true;
-    if ((memoryExtension != nullptr) && memoryExtension->isModified())
+    if (flushed && (memoryExtension != nullptr) && memoryExtension->isModified())
     {
         flashGuard.pauseForFlash();
         flushed = memoryExtension->flush();

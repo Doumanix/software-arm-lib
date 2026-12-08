@@ -284,12 +284,14 @@ namespace
         const BackendChoice choice(backend);
         const uint32_t changed = F::COM_TABLE + static_cast<uint32_t>(F::comTableBytes().size());
         const Data newParameters = {0x33, 0x44};
-        const auto load = [&](F& f) {
+        const auto load = [&](F& f)
+        {
             f.loadControlMem(OT_APPLICATION, LC_START_LOADING);
             f.memoryWrite(changed, {0x5A});
             f.memoryWrite(Parameter, newParameters);
         };
-        const auto complete = [&](F& f) {
+        const auto complete = [&](F& f)
+        {
             if (flushWhileLoading)
             {
                 static_cast<void>(f.bcu->flushUserMemory(UsrCallbackType::flash));
@@ -371,7 +373,7 @@ TEST_CASE("MASK0701 store: a power cut in every flash step of a download leaves 
 }
 
 TEST_CASE("MASK0701 mirror: a power cut after the parameters while loading leaves the application unloaded",
-          "[mask0701][loadstate][PowerCut][.]")
+          "[mask0701][loadstate][PowerCut]")
 {
     SECTION("the load event writes the parameters")
     {
@@ -384,7 +386,7 @@ TEST_CASE("MASK0701 mirror: a power cut after the parameters while loading leave
 }
 
 TEST_CASE("MASK0701 store: a power cut after the parameters while loading leaves the application unloaded",
-          "[mask0701][loadstate][PowerCut][no_eeprom_pointer][.]")
+          "[mask0701][loadstate][PowerCut][no_eeprom_pointer]")
 {
     SECTION("the load event writes the parameters")
     {
