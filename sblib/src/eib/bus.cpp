@@ -53,29 +53,6 @@ namespace
 
         return length >= 9 && lpduExtendedFrameFormat(telegram) == 0;
     }
-
-    /**
-     * @brief Check the length field of a correct frame (isKnownDataFrame(), parity and checksum are correct).
-     * @details Standard frames as before. L_Data_Extended frames only with a length field below 255 that matches
-     *          the received bytes.
-     * @param telegram The received bytes
-     * @param length   Number of received bytes including the checksum
-     * @return True if the frame is a data frame we may process
-     */
-    bool hasValidLengthField(const uint8_t* telegram, const uint16_t length)
-    {
-        if (!isExtendedFrame(telegram))
-        {
-            return true;
-        }
-
-        if (extendedFrameApduLength(telegram) == 0xff)
-        {
-            return false;
-        }
-
-        return length == extendedFrameLength(telegram) + 1;
-    }
 } // namespace
 #endif
 
@@ -489,9 +466,9 @@ void Bus::handleTelegram(const bool valid)
     const bool correct = valid && !(rx_error & RX_STOPBIT_ERROR);
 
 #if SBLIB_MAX_APDU_LENGTH > 15
-    // Standard or extended frame; a correct frame only if the length matches the length field
-    if (nextByteIndex >= 8 && isKnownDataFrame(rx_telegram, nextByteIndex, rx_error) &&
-        (!correct || hasValidLengthField(rx_telegram, nextByteIndex)))
+    // Standard or extended frame. The length field is not checked (KNX 03_02_02 2.4.2 p. 38, example 1): a correct
+    // frame is passed with the number of received bytes in telegramLen, the upper layers must not read behind it.
+    if (nextByteIndex >= 8 && isKnownDataFrame(rx_telegram, nextByteIndex, rx_error))
     {
         const int destAddr = lpduDestinationAddress(rx_telegram);
         bool processTel = false;

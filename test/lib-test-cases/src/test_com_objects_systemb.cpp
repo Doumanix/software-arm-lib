@@ -602,6 +602,97 @@ TEST_CASE("SYSTEMB group object value one octet too long in a standard frame", "
     }
 }
 
+TEST_CASE("SYSTEMB group object value is not read behind the received octets", "[com_objects_systemb]")
+{
+    // The data link layer passes a correct frame whatever its length field says (KNX 03_02_02 2.4.2 p. 38,
+    // example 1), the telegram length is the number of received octets including the checksum. A pattern lies
+    // behind them in the buffer; the length field matches the object, the value octets are 0x5a.
+    const auto receive = [](const uint8_t type, const int receivedValueOctets, const bool updated)
+    {
+        constexpr uint8_t Pattern = 0xa5;
+        IAP_Init_Flash(0xff);
+        Fixture f;
+        setLongObjects(f);
+        f.setObjectType(0, type);
+        const int size = f.bcu.comObjects->objectSize(0);
+        const auto apduLength = static_cast<uint8_t>(size + 1);
+        INFO("object of " << size << " octets, " << receivedValueOctets << " value octets received");
+        std::vector<uint8_t> frame;
+        if (apduLength > 15)
+        {
+            frame = {0x3C, 0xE0, 0x11, 0x02, 0x08, 0x01, apduLength};
+        }
+        else
+        {
+            frame = {0xBC, 0x11, 0x02, 0x08, 0x01, static_cast<uint8_t>(0xE0 | apduLength)};
+        }
+        frame.push_back(0x00); // TPCI T_Data_Group
+        frame.push_back(0x80); // APCI A_GroupValue_Write
+        frame.insert(frame.end(), receivedValueOctets, 0x5a);
+        uint8_t checksum = 0xff;
+        for (const uint8_t octet : frame)
+        {
+            checksum ^= octet;
+        }
+        frame.push_back(checksum);
+
+        Bus* bus = f.bcu.bus;
+        REQUIRE(frame.size() <= TelegramBufferSize);
+        memset(bus->telegram, Pattern, TelegramBufferSize);
+        memcpy(bus->telegram, frame.data(), frame.size());
+        bus->telegramLen = static_cast<TelegramLength>(frame.size());
+        f.bcu.processTelegram(bus->telegram, bus->telegramLen);
+        CHECK(bus->telegramLen == 0);
+
+        const uint8_t* objectValue = f.bcu.comObjects->objectValuePtr(0);
+        for (int i = 0; i < size; ++i)
+        {
+            INFO("octet " << i);
+            if (updated)
+            {
+                CHECK(objectValue[i] == 0x5a);
+            }
+            else
+            {
+                CHECK(objectValue[i] == 0);
+            }
+        }
+        if (updated)
+        {
+            CHECK(f.bcu.comObjects->nextUpdatedObject() == 0);
+        }
+        CHECK(f.bcu.comObjects->nextUpdatedObject() == INVALID_OBJECT_NUMBER);
+    };
+
+    // type 20: 13 octets in a standard frame, type 30: 24 octets in an extended frame
+    SECTION("standard frame, only the APCI octet received")
+    {
+        receive(20, 0, false);
+    }
+    SECTION("standard frame, value one octet short")
+    {
+        receive(20, 12, false);
+    }
+    SECTION("standard frame, whole value")
+    {
+        receive(20, 13, true);
+    }
+#if SBLIB_MAX_APDU_LENGTH > 15
+    SECTION("extended frame, only the APCI octet received")
+    {
+        receive(30, 0, false);
+    }
+    SECTION("extended frame, value one octet short")
+    {
+        receive(30, 23, false);
+    }
+    SECTION("extended frame, whole value")
+    {
+        receive(30, 24, true);
+    }
+#endif
+}
+
 namespace
 {
     /// The association table reaches into the third chunk: two octets count, four octets per entry

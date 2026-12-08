@@ -191,7 +191,8 @@ spacing, a slow application, lost acknowledges), with an interrupt of the applic
 `pause()`/`resume()` while the peer sends, flash writes (pauses) of 2..50 ms during a download and the limit of about
 85 ms (3 repetitions of the sender).
 
-`src/test_bus_lf.cpp`: L_Data_Extended frames (Long Frames).
+`src/test_bus_lf.cpp`: L_Data_Extended frames (Long Frames). A length field that does not match the received
+characters (above, below, 255) is not checked: ACK, passed with the received length (KNX 03_02_02 2.4.2, example 1).
 
 Timer behaviour of the LPC11xx that the bus depends on, and the cases that check it:
 
