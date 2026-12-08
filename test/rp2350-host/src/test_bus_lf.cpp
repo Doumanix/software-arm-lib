@@ -177,7 +177,8 @@ TEST_CASE("bus extended frame: a length field that does not match is acknowledge
 {
     // KNX 03_02_02 2.4.2 p. 38: no further checks of the frame length, example 1: the length field is not compared
     // with the number of characters. A correct frame addressed to us gets an ACK (1100 1100, 2.2.7 Figure 37 p. 32)
-    // and is passed to the layer above with the 29 received characters (8 header, TPCI, 19 APDU octets, checksum).
+    // and is passed to the layer above with the 29 received characters (7 header octets, TPCI, 20 APDU octets,
+    // checksum).
     constexpr uint8_t Pattern = 0xA5;
     uint8_t lengthField = 0;
     SECTION("length field above the received octets")

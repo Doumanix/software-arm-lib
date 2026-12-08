@@ -252,13 +252,13 @@ TEST_CASE("bus jitter: a bit edge later than the KNX window is accepted and mark
     // without a mark (see "up to 35 us early"): the lower limit of the window (-7 us) shows no behaviour.
     constexpr int64_t LastInsideUs = 33; // Figure 22
     constexpr int64_t FirstOutsideUs = LastInsideUs + 1;
-    DYNAMIC_SECTION("all bits " << LastInsideUs << " us late (" << LastInsideUs - TimerLeadUs
-                    << " us on the bus): inside the window, not marked")
+    DYNAMIC_SECTION("all bits " << LastInsideUs << " us late on the timer of the library ("
+                    << LastInsideUs - TimerLeadUs << " us on the bus): inside the window, not marked")
     {
         CHECK_FALSE(receivedWithTimingError(static_cast<int>(LastInsideUs - TimerLeadUs)));
     }
-    DYNAMIC_SECTION("all bits " << FirstOutsideUs << " us late (" << FirstOutsideUs - TimerLeadUs
-                    << " us on the bus): outside the window, marked")
+    DYNAMIC_SECTION("all bits " << FirstOutsideUs << " us late on the timer of the library ("
+                    << FirstOutsideUs - TimerLeadUs << " us on the bus): outside the window, marked")
     {
         CHECK(receivedWithTimingError(static_cast<int>(FirstOutsideUs - TimerLeadUs)));
     }
