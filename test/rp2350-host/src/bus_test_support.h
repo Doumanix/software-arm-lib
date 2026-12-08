@@ -22,6 +22,7 @@
 #include <sblib/io_pin_names.h>
 
 #include "pico_sim.h"
+#include "test_bus.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -123,7 +124,7 @@ namespace bustest
 
     extern TestAddrTables addrTables;
     extern TestCallback callback;
-    extern std::unique_ptr<Bus> bus;
+    extern std::unique_ptr<TestBus> bus;
 
     // A decoded character sent by us (from the TX pin)
     struct SentChar

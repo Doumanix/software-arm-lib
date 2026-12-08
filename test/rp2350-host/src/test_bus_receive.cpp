@@ -166,21 +166,6 @@ namespace
         CHECK(r.recovered);
     }
 
-    /**
-     * Read access to the private member Bus::rx_error: an explicit template instantiation may name a
-     * private member, so the test reads the error flags without a change of bus.h.
-     */
-    using RxErrorMember = uint16_t Bus::*;
-    RxErrorMember rxErrorMember();
-
-    template<RxErrorMember Member>
-    struct RxErrorAccess
-    {
-        friend RxErrorMember rxErrorMember() { return Member; }
-    };
-
-    template struct RxErrorAccess<&Bus::rx_error>;
-
     // All data and parity bits d us late: received and acknowledged; returns whether RX_TIMING_ERROR_SPIKE was set
     bool receivedWithTimingError(const int d)
     {
@@ -190,7 +175,7 @@ namespace
             // Bus::handleTelegram() clears rx_error when it takes the telegram: read it after the stop bit of the
             // last character, before the end of the telegram (2 bit times + 30 us)
             const uint64_t lastChar = t0 + (toUs.size() - 1) * RemoteCharUs;
-            sim::atHardware(endOfStop(lastChar) + 50, [&rxError]() { rxError = bus.get()->*rxErrorMember(); });
+            sim::atHardware(endOfStop(lastChar) + 50, [&rxError]() { rxError = bus->rx_error; });
         };
         checkReceived(receiveWith(toUs, dataBits(d), sample));
         return (rxError & RX_TIMING_ERROR_SPIKE) != 0;
