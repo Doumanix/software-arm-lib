@@ -253,13 +253,21 @@ void BcuDefault::setGroupTelRateLimit(const unsigned int limit)
 }
 
 bool BcuDefault::processGroupAddressTelegram(const ApciCommand apciCmd, const uint16_t groupAddress,
-                                             unsigned char* telegram, [[maybe_unused]] TelegramLength telLength)
+                                             unsigned char* telegram, const TelegramLength telLength)
 {
     DB_COM_OBJ(
         serial.println();
         serial.print("BCU grp addr: 0x", groupAddress, HEX, 4);
         serial.print(" ");
     );
+
+    // The data link layer does not check the length field (KNX 03_02_02 2.4.2 p. 38, example 1), telLength is the
+    // number of received octets including the checksum. The group objects take the value by the length field: an
+    // APDU longer than the received octets would read behind the frame, so the frame is discarded.
+    if (telegramSize(telegram) + 1 > telLength)
+    {
+        return true;
+    }
 
     ///\todo check for RX status and inform upper layer if needed
     comObjects->processGroupTelegram(groupAddress, apciCmd & APCI_GROUP_MASK, telegram);
