@@ -271,6 +271,82 @@ namespace
         return result;
     }
 
+    /**
+     * The application of download A is loaded again: its com object table gets a new byte and the parameters
+     * new values while it loads. With @p flushWhileLoading a flush writes them before the load completes, else the
+     * load event Load Completed does. The power is cut in every flash step from there on.
+     *
+     * @return the cuts after which a restart finds the new parameters with the application not running; a restart
+     *         that finds them with the old content of the user EEPROM and the application running fails the test
+     */
+    unsigned int cutAfterParameters(const char* backend, const bool flushWhileLoading)
+    {
+        const BackendChoice choice(backend);
+        const uint32_t changed = F::COM_TABLE + static_cast<uint32_t>(F::comTableBytes().size());
+        const Data newParameters = {0x33, 0x44};
+        const auto load = [&](F& f) {
+            f.loadControlMem(OT_APPLICATION, LC_START_LOADING);
+            f.memoryWrite(changed, {0x5A});
+            f.memoryWrite(Parameter, newParameters);
+        };
+        const auto complete = [&](F& f) {
+            if (flushWhileLoading)
+            {
+                static_cast<void>(f.bcu->flushUserMemory(UsrCallbackType::flash));
+            }
+            f.loadControlMem(OT_APPLICATION, LC_LOAD_COMPLETED);
+            static_cast<void>(f.bcu->flushUserMemory(UsrCallbackType::flash));
+        };
+
+        unsigned int steps;
+        Snapshot before;
+        {
+            F f;
+            prepare(f);
+            before = snapshot(f);
+            load(f);
+            const unsigned int start = flashSteps();
+            complete(f);
+            steps = flashSteps() - start;
+        }
+        REQUIRE(before.running);
+        REQUIRE(steps > 0);
+
+        unsigned int unloaded = 0;
+        for (unsigned int step = 1; step <= steps; step++)
+        {
+            F f;
+            prepare(f);
+            load(f);
+            IAP_Emu_PowerCutAfter(step, IAP_EMU_CUT_DROP);
+            try
+            {
+                complete(f);
+            }
+            catch (const std::logic_error&)
+            {
+                // fatalError() of the host tests, the device stops like after the cut
+            }
+            REQUIRE(IAP_Emu_PowerCutOccurred());
+            IAP_Emu_PowerOn();
+            f.restart();
+
+            const Snapshot now = snapshot(f);
+            if (now.parameters != newParameters)
+            {
+                continue;
+            }
+            INFO("cut after flash step " << step << " of " << steps);
+            CHECK_FALSE((now.running && (now.userEeprom == before.userEeprom)));
+            if (!now.running)
+            {
+                unloaded++;
+            }
+        }
+        IAP_Init_Flash(0xff);
+        return unloaded;
+    }
+
     void print(const char* backend, const CutResult& r)
     {
         printf("MASK0701 power cut %s: %u flash steps, %u cases, old %u, new %u, unloaded %u (lost %u), "
@@ -292,6 +368,32 @@ TEST_CASE("MASK0701 store: a power cut in every flash step of a download leaves 
     CHECK(result.inconsistent == 0);
     CHECK(result.lost == 0);
     IAP_Init_Flash(0xff);
+}
+
+TEST_CASE("MASK0701 mirror: a power cut after the parameters while loading leaves the application unloaded",
+          "[mask0701][loadstate][PowerCut][.]")
+{
+    SECTION("the load event writes the parameters")
+    {
+        CHECK(cutAfterParameters("mirror", false) > 0);
+    }
+    SECTION("a flush writes the parameters")
+    {
+        CHECK(cutAfterParameters("mirror", true) > 0);
+    }
+}
+
+TEST_CASE("MASK0701 store: a power cut after the parameters while loading leaves the application unloaded",
+          "[mask0701][loadstate][PowerCut][no_eeprom_pointer][.]")
+{
+    SECTION("the load event writes the parameters")
+    {
+        CHECK(cutAfterParameters("store", false) > 0);
+    }
+    SECTION("a flush writes the parameters")
+    {
+        CHECK(cutAfterParameters("store", true) > 0);
+    }
 }
 
 TEST_CASE("MASK0701 measurement: power cuts and flash writes of a download, store against UserEepromFlash",
