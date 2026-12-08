@@ -122,10 +122,19 @@ enum TxErrorCode : uint16_t
 #define BYTE_TIME_EXCL_STOP BIT_TIMES(10) //!< Maximum time from start bit to start of stop bit: BIT_TIME*10
 
 /**
- * Maximum time from end of stop bit to start bit of next byte = timeout for end of telegram,
- * KNX Spec. 2.1 3/2/2 p. 35 figure 40, inner_frame_char
+ * Maximum time from the start bit of a character to the start bit of the next character of the same frame,
+ * KNX 03_02_02 2.3.1 p. 34 figure 40, inner_frame_char: tcp <= 13 bit times + 30 us = 1354.2 + 30 = 1384.2 us.
+ * The timer counts whole us: 1384 us is the last tick inside the limit, 1385 us the first one outside.
+ * BIT_TIMES_DELAY(13) = 1354 us (13/9600 s, rounded), plus 30 us gives these 1384 us.
  */
-#define MAX_INTER_CHAR_TIME (BIT_TIMES(2) + STARTBIT_OFFSET_MAX)
+#define MAX_CHAR_START_TO_START_TIME (BIT_TIMES_DELAY(13) + STARTBIT_OFFSET_MAX)
+
+/**
+ * Maximum time from end of stop bit to start bit of next byte = timeout for end of telegram (240 us).
+ * The receiver counts it from the end of the stop bit on its 104 us raster (BYTE_TIME_INCL_STOP = 1144 us after the
+ * start bit), so start bit to start bit it is MAX_CHAR_START_TO_START_TIME.
+ */
+#define MAX_INTER_CHAR_TIME (MAX_CHAR_START_TO_START_TIME - BYTE_TIME_INCL_STOP)
 
 #define SEND_ACK_WAIT_TIME  BIT_TIMES_DELAY(15) //!< Time to wait before sending an ACK after valid rx telegram: 15* BIT Time
 
