@@ -283,7 +283,7 @@ TEST_CASE("page store rp2350: migration of legacy images, read, commit, restart,
             REQUIRE(migration.erases == expectedErases);
             // the legacy sector is neither erased nor programmed
             REQUIRE(Content(legacySector(), legacySector() + Unit) == legacySectorBefore);
-            REQUIRE(sim::sectorErases(7) == 0);
+            REQUIRE(sim::sectorErases(iapSectorOfAddress(legacySector())) == 0);
 
             // one commit: erase data unit, program it, erase directory unit, program the directory
             const size_t before = sim::log.size();
