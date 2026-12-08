@@ -22,6 +22,7 @@
 #include <sblib/io_pin_names.h>
 
 #include "pico_sim.h"
+#include "test_bus.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -64,6 +65,8 @@ namespace bustest
     // the timer. The simulation does not model the run time of the code, so from the start bit on the timer of the
     // library runs TimerLeadUs ahead of the bus: every limit it checks within a character, up to the end of the
     // frame, comes TimerLeadUs earlier on the simulated bus. The cases place their edges TimerLeadUs earlier.
+    // Because they follow the constant, the host tests do not detect a wrong value of StartBitProcessingTime: with 0
+    // and with 3 us all of them pass. The value of the RP2350 is not measured.
     constexpr int64_t TimerLeadUs = StartBitProcessingTime;
 
     class TestCallback : public CallbackBus
@@ -123,7 +126,7 @@ namespace bustest
 
     extern TestAddrTables addrTables;
     extern TestCallback callback;
-    extern std::unique_ptr<Bus> bus;
+    extern std::unique_ptr<TestBus> bus;
 
     // A decoded character sent by us (from the TX pin)
     struct SentChar

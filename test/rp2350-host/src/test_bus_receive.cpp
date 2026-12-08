@@ -166,21 +166,6 @@ namespace
         CHECK(r.recovered);
     }
 
-    /**
-     * Read access to the private member Bus::rx_error: an explicit template instantiation may name a
-     * private member, so the test reads the error flags without a change of bus.h.
-     */
-    using RxErrorMember = uint16_t Bus::*;
-    RxErrorMember rxErrorMember();
-
-    template<RxErrorMember Member>
-    struct RxErrorAccess
-    {
-        friend RxErrorMember rxErrorMember() { return Member; }
-    };
-
-    template struct RxErrorAccess<&Bus::rx_error>;
-
     // All data and parity bits d us late: received and acknowledged; returns whether RX_TIMING_ERROR_SPIKE was set
     bool receivedWithTimingError(const int d)
     {
@@ -190,7 +175,7 @@ namespace
             // Bus::handleTelegram() clears rx_error when it takes the telegram: read it after the stop bit of the
             // last character, before the end of the telegram (2 bit times + 30 us)
             const uint64_t lastChar = t0 + (toUs.size() - 1) * RemoteCharUs;
-            sim::atHardware(endOfStop(lastChar) + 50, [&rxError]() { rxError = bus.get()->*rxErrorMember(); });
+            sim::atHardware(endOfStop(lastChar) + 50, [&rxError]() { rxError = bus->rx_error; });
         };
         checkReceived(receiveWith(toUs, dataBits(d), sample));
         return (rxError & RX_TIMING_ERROR_SPIKE) != 0;
@@ -267,13 +252,13 @@ TEST_CASE("bus jitter: a bit edge later than the KNX window is accepted and mark
     // without a mark (see "up to 35 us early"): the lower limit of the window (-7 us) shows no behaviour.
     constexpr int64_t LastInsideUs = 33; // Figure 22
     constexpr int64_t FirstOutsideUs = LastInsideUs + 1;
-    DYNAMIC_SECTION("all bits " << LastInsideUs << " us late (" << LastInsideUs - TimerLeadUs
-                    << " us on the bus): inside the window, not marked")
+    DYNAMIC_SECTION("all bits " << LastInsideUs << " us late on the timer of the library ("
+                    << LastInsideUs - TimerLeadUs << " us on the bus): inside the window, not marked")
     {
         CHECK_FALSE(receivedWithTimingError(static_cast<int>(LastInsideUs - TimerLeadUs)));
     }
-    DYNAMIC_SECTION("all bits " << FirstOutsideUs << " us late (" << FirstOutsideUs - TimerLeadUs
-                    << " us on the bus): outside the window, marked")
+    DYNAMIC_SECTION("all bits " << FirstOutsideUs << " us late on the timer of the library ("
+                    << FirstOutsideUs - TimerLeadUs << " us on the bus): outside the window, marked")
     {
         CHECK(receivedWithTimingError(static_cast<int>(FirstOutsideUs - TimerLeadUs)));
     }
@@ -559,6 +544,13 @@ namespace
         return withChecksum(tel);
     }
 
+    // L_Data_Extended frame of 8 characters to our individual address: header up to the length field and the check
+    // octet, no TPCI. KNX 03_02_02 2.4.2 p. 38: an extended frame needs at least 9 characters.
+    std::vector<uint8_t> extendedOf8Characters()
+    {
+        return withChecksum({0x3C, 0x60, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x00});
+    }
+
     // Faults (KNX 03_02_02 2.5.3)
     std::vector<uint8_t> checksumError(std::vector<uint8_t> frame)
     {
@@ -771,7 +763,12 @@ TEST_CASE("bus acknowledge: the NAK comes at the time of the ACK", "[rp2350][bus
 TEST_CASE("bus acknowledge: faulty frames without NAK", "[rp2350][bus][ack][nak]")
 {
     // KNX 03_02_02 2.4.2 p. 39: a frame that does not address us gets no acknowledge. 2.4.1 p. 37: an unknown frame
-    // format gets none (recommended). 2.4.2 p. 38: a frame needs 8 to 23 characters (standard) to be correct.
+    // format gets none (recommended). 2.4.2 p. 38: a frame needs 8 to 23 characters (standard) or 9 to 263
+    // (extended) to be correct; a frame outside these lengths is not correct and would get a NAK. The library
+    // answers it with none, an own reading narrower than 2.4.2: below 8 characters (from 6 on the address field
+    // would be complete), the extended frame of 8 characters and the standard frame above 23 characters: they do
+    // not match the recognised frame format, and with APDU length 15 the long one is above the buffer and not
+    // stored completely, so like a frame above the buffer size.
     SECTION("check octet, foreign individual address")
     {
         check(answerTo(checksumError(toIndividual(ForeignAddress))), Answer::None, 0);
@@ -790,6 +787,10 @@ TEST_CASE("bus acknowledge: faulty frames without NAK", "[rp2350][bus][ack][nak]
     {
         check(answerTo(checksumError(withChecksum({0xB0, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x60}))),
               Answer::None, 0);
+    }
+    SECTION("check octet, extended frame of 8 characters (no TPCI) to our individual address")
+    {
+        check(answerTo(checksumError(extendedOf8Characters())), Answer::None, 0);
     }
     SECTION("check octet, 24 characters (standard frame above 23) to our individual address")
     {
@@ -847,6 +848,10 @@ TEST_CASE("bus acknowledge: correct frames as before", "[rp2350][bus][ack][nak]"
     SECTION("7 characters: none")
     {
         check(answerTo(withChecksum({0xB0, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x60})), Answer::None, 0);
+    }
+    SECTION("extended frame of 8 characters (no TPCI): none")
+    {
+        check(answerTo(extendedOf8Characters()), Answer::None, 0);
     }
     SECTION("repetition of the frame still in the buffer: ACK, not taken again; another frame: none")
     {

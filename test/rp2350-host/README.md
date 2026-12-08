@@ -35,6 +35,7 @@ Files and test programs (the test programs are a fixed list of the CI):
 | `src/test_page_store.cpp` | `rp2350_store_tests` | `EepromPageStore` on `rp2350/iap.cpp` |
 | `src/test_bus.cpp`, `src/test_bus_collision.cpp`, `src/test_bus_receive.cpp`, `src/test_bus_repetition.cpp`, `src/test_bus_lf.cpp` | `rp2350_bus_tests`, `_lf254`, `_lf56` | `eib/bus.cpp` on the timer emulation |
 | `src/bus_test_support.h/.cpp` | `rp2350_bus_tests`, `_lf254`, `_lf56` | helpers of the bus tests, model `Peer` of a second device |
+| `src/test_bus.h` | `rp2350_bus_tests`, `_lf254`, `_lf56` | test class `TestBus`, lifts `rx_error` |
 
 The sources under test are linked as they are. The timer tests reach the state of the emulation through its
 internal header `rp2350/timer_emulation.h`.
@@ -52,8 +53,8 @@ flash simulation it is tested only where the library tests build on it (cases "p
 - `mov pins, ~pins` of the TX program inverts the output value of PIO0 here; on the chip it inverts the level read at
   the pad, which differs if the pad does not follow PIO0 (other function, input direction, a driven line).
 - Interrupt latency only for the alarm interrupts, not for the DMA interrupt of the capture.
-- Code takes no time, so the 2 us `bus.cpp` adds for its processing at a start bit shift its view of the following
-  edges by 2 us.
+- Code takes no time, so the `StartBitProcessingTime` (`timer.h`) that `bus.cpp` adds for its processing at a start
+  bit shifts its view of the following edges by this time.
 - The time has whole microseconds: a phase within a microsecond (e.g. of a state machine against TIMERAWL) is not
   simulated, so the last microsecond of `PioSyncLeadUs` can only be shown on the chip.
 - A wait of the CPU (WFI) without wake interrupt ends after 10 ms with an exception, so `pause()` is not called during
@@ -208,4 +209,4 @@ Accepted behaviour (deliberately tolerated, the test case checks it as it is):
 
 | Test case | Behaviour |
 |---|---|
-| bus jitter: a bit edge later than the KNX window is accepted and marked as a timing error | The window of KNX 03_02_02 Figure 22 is n bit times -7/+33 us; bus.cpp marks a later edge with RX_TIMING_ERROR_SPIKE and still takes and acknowledges the telegram (edges up to +66 us belong to their bit). The LPC11xx build behaves the same. The test reads the private `rx_error` through an explicit template instantiation, before bus.cpp clears it when taking the telegram. |
+| bus jitter: a bit edge later than the KNX window is accepted and marked as a timing error | The window of KNX 03_02_02 Figure 22 is n bit times -7/+33 us; bus.cpp marks a later edge with RX_TIMING_ERROR_SPIKE and still takes and acknowledges the telegram (edges up to +66 us belong to their bit). The LPC11xx build behaves the same. The test reads the protected `rx_error` through the test class `TestBus` (`src/test_bus.h`), before bus.cpp clears it when taking the telegram. |
