@@ -544,6 +544,13 @@ namespace
         return withChecksum(tel);
     }
 
+    // L_Data_Extended frame of 8 characters to our individual address: header up to the length field and the check
+    // octet, no TPCI. KNX 03_02_02 2.4.2 p. 38: an extended frame needs at least 9 characters.
+    std::vector<uint8_t> extendedOf8Characters()
+    {
+        return withChecksum({0x3C, 0x60, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x00});
+    }
+
     // Faults (KNX 03_02_02 2.5.3)
     std::vector<uint8_t> checksumError(std::vector<uint8_t> frame)
     {
@@ -756,7 +763,12 @@ TEST_CASE("bus acknowledge: the NAK comes at the time of the ACK", "[rp2350][bus
 TEST_CASE("bus acknowledge: faulty frames without NAK", "[rp2350][bus][ack][nak]")
 {
     // KNX 03_02_02 2.4.2 p. 39: a frame that does not address us gets no acknowledge. 2.4.1 p. 37: an unknown frame
-    // format gets none (recommended). 2.4.2 p. 38: a frame needs 8 to 23 characters (standard) to be correct.
+    // format gets none (recommended). 2.4.2 p. 38: a frame needs 8 to 23 characters (standard) or 9 to 263
+    // (extended) to be correct; a frame outside these lengths is not correct and would get a NAK. The library
+    // answers it with none, an own reading narrower than 2.4.2: below 8 characters (from 6 on the address field
+    // would be complete), the extended frame of 8 characters and the standard frame above 23 characters: they do
+    // not match the recognised frame format, and with APDU length 15 the long one is above the buffer and not
+    // stored completely, so like a frame above the buffer size.
     SECTION("check octet, foreign individual address")
     {
         check(answerTo(checksumError(toIndividual(ForeignAddress))), Answer::None, 0);
@@ -775,6 +787,10 @@ TEST_CASE("bus acknowledge: faulty frames without NAK", "[rp2350][bus][ack][nak]
     {
         check(answerTo(checksumError(withChecksum({0xB0, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x60}))),
               Answer::None, 0);
+    }
+    SECTION("check octet, extended frame of 8 characters (no TPCI) to our individual address")
+    {
+        check(answerTo(checksumError(extendedOf8Characters())), Answer::None, 0);
     }
     SECTION("check octet, 24 characters (standard frame above 23) to our individual address")
     {
@@ -832,6 +848,10 @@ TEST_CASE("bus acknowledge: correct frames as before", "[rp2350][bus][ack][nak]"
     SECTION("7 characters: none")
     {
         check(answerTo(withChecksum({0xB0, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x60})), Answer::None, 0);
+    }
+    SECTION("extended frame of 8 characters (no TPCI): none")
+    {
+        check(answerTo(extendedOf8Characters()), Answer::None, 0);
     }
     SECTION("repetition of the frame still in the buffer: ACK, not taken again; another frame: none")
     {
