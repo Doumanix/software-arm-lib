@@ -286,7 +286,11 @@ private:
     bool parity = false;             //!< Parity bit of the current byte
     bool valid = false;              //!< True if parity is valid for all bits of the telegram
     uint8_t checksum = 0xff;         //!< Checksum of the telegram: 0 if valid at end of telegram
+
+protected:
     uint16_t rx_error = RX_OK;       //!< hold the rx error flags of the rx process of the state machine
+
+private:
     uint16_t tx_error = TX_OK;       //!< hold the tx error flags of the tx process of the state machine
     bool wait_for_ack_from_remote = false;  //!< sending process is requesting an ack from remote side
     bool busy_wait_from_remote = false;     //!< remote side is busy, re-send telegram after 150bit time wait
