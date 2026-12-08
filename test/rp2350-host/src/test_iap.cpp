@@ -154,8 +154,8 @@ TEST_CASE_METHOD(FlashFixture, "IAP preserves enabled and disabled IRQ state inc
         REQUIRE(sim::interruptsEnabled() == enabled);
         REQUIRE(iapErasePage(FirstStoragePage + 1) == IAP_SUCCESS);
         REQUIRE(sim::interruptsEnabled() == enabled);
-        sim::failProgram = true;
-        REQUIRE(iapProgram(start, data.data(), PageSize) == IAP_COMPARE_ERROR);
+        sim::failProgram = true; // into the erased page: a program that changes nothing can't fail its compare
+        REQUIRE(iapProgram(start + PageSize, data.data(), PageSize) == IAP_COMPARE_ERROR);
         REQUIRE(sim::interruptsEnabled() == enabled);
         sim::failErase = true;
         REQUIRE(iapEraseSector(FirstStorageSector) == IAP_SECTOR_NOT_BLANK);

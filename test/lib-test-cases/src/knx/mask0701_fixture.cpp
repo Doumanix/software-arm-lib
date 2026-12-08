@@ -71,7 +71,7 @@ void Mask0701Fixture::boot()
     // MASK0705 keeps the mirror
     if (!mapperRanges.empty() && (bootMask0705 || (!spiBackend() && !flashBackend() && !storeBackend())))
     {
-        memMapper = new MemMapper(0xe000, 0x1000, false);
+        memMapper = new MemMapper(MAPPER_FLASH, 0x1000, false);
         for (const auto& [start, length] : mapperRanges)
         {
             REQUIRE(memMapper->addRange(start, length) == MemMapper::Error::Success);

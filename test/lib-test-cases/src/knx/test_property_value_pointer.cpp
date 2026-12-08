@@ -23,7 +23,8 @@ TEST_CASE("Property values have no pointer into a user EEPROM without the RAM mi
     constexpr uint16_t LOAD_STATE_FIELD = 0x370;      //!< the field of the load states (userEepromBCU2.h)
     constexpr uint16_t CONSTANT_VALUE = 0x1234;
     const PropertyDef eepromValue = {TEST_PROPERTY, PDT_GENERIC_02 | PC_POINTER, PPT_USER_EEPROM + EEPROM_OFFSET};
-    const PropertyDef eepromField = {TEST_PROPERTY, PDT_GENERIC_02 | PC_POINTER, PPT_USER_EEPROM_FIELD + LOAD_STATE_FIELD};
+    const PropertyDef eepromField = {TEST_PROPERTY, PDT_GENERIC_02 | PC_POINTER,
+                                     PPT_USER_EEPROM_FIELD + LOAD_STATE_FIELD};
     const PropertyDef constantValue = {TEST_PROPERTY, PDT_GENERIC_02, CONSTANT_VALUE};
 
     CHECK_THROWS(eepromValue.valuePointer(&bcu));

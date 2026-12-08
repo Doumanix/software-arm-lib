@@ -102,7 +102,7 @@ bool EepromPageStore::begin(const uint32_t legacyCopySize, const uint32_t legacy
     legacyBase = legacyOffset;
 
     pageCount = 0;
-    if (unitSize == FLASH_PAGE_SIZE || unitSize == FLASH_SECTOR_SIZE)
+    if (unitSize == FLASH_SECTOR_SIZE) // the unit that the RP2350 erases
     {
         const uint32_t pages = (size + unitSize - 1) / unitSize;
         if (pages <= MaxLogicalPages)
@@ -123,20 +123,6 @@ bool EepromPageStore::begin(const uint32_t legacyCopySize, const uint32_t legacy
                 ((legacyCopySize % unitSize) == 0 || (unitSize % legacyCopySize) == 0) &&
                 (legacyOffset % FLASH_SECTOR_SIZE) == 0 && (legacyOffset % unitSize) == 0 &&
                 legacyOffset + FLASH_SECTOR_SIZE <= unitCount * unitSize;
-    }
-    if (valid && legacyCopySize != 0)
-    {
-        // Without a directory, units with a legacy marker byte are not used. The first commit needs F, G and
-        // one unit for the retry. BCU1 (E = 256, copy 256): every unit holds a marker, so this fails.
-        uint32_t usable = 0;
-        for (uint8_t unit = 0; unit < unitCount; unit++)
-        {
-            if (!isMarkerUnit(unit))
-            {
-                usable++;
-            }
-        }
-        valid = usable >= 3;
     }
     if (!valid)
     {
@@ -236,8 +222,8 @@ bool EepromPageStore::migrate(const uint32_t legacyCopySize)
         memset(buffer, 0xFF, unitSize); // keeps every legacy marker byte behind the directory erased
     }
 
-    // D(1) goes to an erased unit that the copy does not map (MASK0701: 0-11 of 0-15), else a unit of an
-    // outdated copy is erased first. Units with a legacy marker byte are never used: a cut there
+    // D(1) goes to an erased unit that the copy does not map, else such a unit is erased first (the leftovers of an
+    // old firmware). Units with a legacy marker byte are never used: a cut there
     // could make another copy look valid. Until D(1) is programmed, the next start finds the same copy again.
     uint8_t tried = NoUnit;
     for (uint8_t attempt = 0; attempt < 2; attempt++)
@@ -765,17 +751,8 @@ uint32_t EepromPageStore::buildDirectory(uint8_t* image, const uint32_t newSeq, 
 
 bool EepromPageStore::eraseUnit(const uint8_t unit)
 {
-    uint8_t* address = unitAddress(unit);
-    IAP_Status status;
-
-    if (unitSize == FLASH_PAGE_SIZE)
-    {
-        status = iapErasePage(iapPageOfAddress(address));
-    }
-    else
-    {
-        status = iapEraseSector(iapSectorOfAddress(address));
-    }
+    // a unit is a sector, so never iapErasePage(): on the RP2350 it erases the sector and programs the other pages back
+    const IAP_Status status = iapEraseSector(iapSectorOfAddress(unitAddress(unit)));
     // a unit that is not blank afterwards must not be programmed
     return status == IAP_SUCCESS && isBlank(unit);
 }

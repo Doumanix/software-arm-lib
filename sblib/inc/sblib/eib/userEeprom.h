@@ -209,6 +209,13 @@ public:
     [[nodiscard]] bool flushHeld() const { return flushIsHeld; }
 
     /**
+     * @return true if a load state left Loaded (@ref UserEepromBCU2::setLoadState) and the user EEPROM wasn't
+     *         written since: it goes to the flash before the data of the load procedure
+     *         (@ref BcuDefault::flushUserMemory, @ref BCU2::storeLoadState)
+     */
+    [[nodiscard]] bool leftLoaded() const { return loadedLeft; }
+
+    /**
      * @return true if the user EEPROM is modified, the write delay after the last modification elapsed and the
      *         backend (if any) isn't busy (@ref UserEepromBackend::busy).
      */
@@ -308,6 +315,7 @@ protected:
 
     bool userEepromModified = false;
     bool flushIsHeld = false; //!< see @ref flushHeld
+    bool loadedLeft = false;  //!< see @ref leftLoaded
     uint32_t writeUserEepromTime = 0;
 
     const uint32_t userEepromFlashSize;

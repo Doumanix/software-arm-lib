@@ -28,6 +28,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_digital_pin.cpp
         src/test_ds2482.cpp
         src/test_eeprom.cpp
+        src/eeprom_store_region.cpp
         src/test_eeprom_page_store.cpp
         src/test_user_eeprom_write_delay.cpp
         src/test_user_eeprom_systemb_setters.cpp

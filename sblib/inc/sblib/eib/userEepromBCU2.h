@@ -132,10 +132,16 @@ public:
      * @details The load state is kept in non-volatile memory (KNX 03_05_01 4.23.1), also Error. Error that can't be
      *          written (@ref UserEepromBackend::failed) is kept in RAM until a restart, @ref loadState and every read
      *          of the user EEPROM return it; a load state written later ends it.
+     *          A load state that leaves Loaded marks the user EEPROM to go to the flash before the data of the load
+     *          procedure (@ref leftLoaded).
      * @return true if the load state was written or Error is kept in RAM
      */
     bool setLoadState(const uint32_t objectIdx, const uint8_t value)
     {
+        if ((value != LOAD_STATE_LOADED) && (loadState(objectIdx) == LOAD_STATE_LOADED))
+        {
+            loadedLeft = true;
+        }
         const bool written = setUInt8(startAddr() + fieldOffset(loadStateOffset) + objectIdx, value);
         if (objectIdx >= LOAD_STATE_COUNT)
         {
@@ -158,6 +164,8 @@ public:
     /// Load states of the field 0x470-0x477: BCU2 and System B use 0-5, MASK0701 and MASK0705 all of them
     /// (@ref INTERFACE_OBJECT_COUNT)
     static constexpr uint32_t LOAD_STATE_COUNT = 8;
+    /// The load state Loaded (LS_LOADED, KNX 03_05_01 4.23.2.3.1 Table 92)
+    static constexpr uint8_t LOAD_STATE_LOADED = 1;
     /// The load state Error (LS_ERROR, KNX 03_05_01 4.23.2.3.1 Table 92)
     static constexpr uint8_t LOAD_STATE_ERROR = 3;
     /// Offset of the service control (PID_SERVICE_CONTROL) in the BCU2 layout, see @ref fieldOffset

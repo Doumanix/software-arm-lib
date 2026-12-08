@@ -82,6 +82,7 @@ bool UserEeprom::writeUserEeprom()
         return false; // stays modified, BcuDefault::loop() tries again
     }
     modified(false);
+    loadedLeft = false;
     return true;
 }
 
