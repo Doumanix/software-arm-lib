@@ -49,9 +49,6 @@ target_compile_options(rp2350_host_tests PRIVATE -Wall -Wextra -Wno-unused-param
 
 add_test(NAME rp2350_host_tests COMMAND rp2350_host_tests)
 
-# White-box bus invariants without changing the production class definition.
-set_source_files_properties(src/test_bus_lf.cpp PROPERTIES COMPILE_OPTIONS -fno-access-control)
-
 # KNX bus: the library code of src/eib/bus.cpp on top of the timer emulation and a simulated bus line
 add_executable(rp2350_bus_tests
     src/main.cpp
