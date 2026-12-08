@@ -62,12 +62,13 @@ sets `PICO_SDK_PATH`, `PICOTOOL_DIR` and `openocd` in `PATH`. `--no-rp` and `--n
 Without `--probe-check` no hardware is touched; with it OpenOCD only connects to a plugged in probe and reads.
 
 ### IDE
-Step 5 sets up an IDE in the folder: `--ide vscode` (default, also with `--yes`), `--ide clion` or `--ide none` (no IDE,
-as before). Without the option the script asks. MCUXpresso is not part of this version, `--ide mcuxpresso` stops.
+Step 5 sets up an IDE: `--ide vscode` (default, also with `--yes`), `--ide clion`, `--ide mcuxpresso` (not with
+`--yes`) or `--ide none` (no IDE, as before). Without the option the script asks.
 Versions, files and SHA-256 are pinned in `script/tool-pins.txt`; each download is checked before it is extracted,
 the archive of the IDE is removed after that. Space (Ubuntu 24.04): VS Code with its extensions takes about 1.5 GB,
 CLion about 5.8 GB extracted (2 GB archive while it is extracted); a whole setup about 2.5 GB without an IDE, 4 GB with
-VS Code, 9.5 GB with CLion. Step 0 asks for at least 4, 6 or 12 GB free.
+VS Code, 9.5 GB with CLion. Step 0 asks for at least 4, 6 or 12 GB free; with MCUXpresso for 6 GB in the folder and
+4 GB in `/usr/local` (both to be measured).
 - **VS Code** goes to `tools/vscode-<version>/` in portable mode (settings and extensions in its `data/`, updates and
   telemetry off)
   with the extensions CMake Tools, C/C++ and Cortex-Debug with its dependencies (debug-tracker-vscode, memory-view,
@@ -86,10 +87,36 @@ VS Code, 9.5 GB with CLion. Step 0 asks for at least 4, 6 or 12 GB free.
   so it finds the tools of `selfbus-env.sh`, open a project folder with `CMakePresets.json` (e.g.
   `actuators/outputs/out8-bcu1` of the apps) and enable its presets; confirm "Trust Project" at the first start.
   Nothing is written to `.idea/` in the repositories.
+- **MCUXpresso** (the IDE of NXP, version 25.6.136) is set up half-automatically, because it needs you three times:
+  - Download: NXP offers the installer only with an NXP account. Download `mcuxpressoide-25.6.136.x86_64.deb.bin`
+    from [nxp.com/mcuxpresso/ide](https://www.nxp.com/mcuxpresso/ide) and put it into `downloads/` of the setup
+    folder. The script waits for it (Enter looks again, `q` stops, `bash selfbus-setup.sh --resume` continues) and
+    checks its size and SHA-256 against `script/tool-pins.txt` before anything runs.
+  - sudo: one question shows the commands, `sudo apt-get install -y libncurses6 libncursesw6` (only missing ones),
+    `chmod +x` of the checked file and `sudo ./mcuxpressoide-25.6.136.x86_64.deb.bin`; only `y` runs them. The
+    file is checked once more right before it runs; a symbolic link is refused.
+  - License: the installer of NXP shows it in the terminal, you accept it yourself; the script sends no input.
+
+  NXP's installer also installs more with apt and dpkg: `libpython3.8` (through a package source it adds for a while),
+  `dfu-util`, LinkServer, the MCU-Link installer, LPCScrypt and SEGGER J-Link (seen on Ubuntu 24.04). NXP installs
+  the IDE to `/usr/local/mcuxpressoide-25.6.136`, not into the folder; if that folder is there, nothing is installed.
+  The report lists under "Not in the folder" the IDE with its Debian package (`dpkg -S`, remove it with
+  `sudo dpkg -r <package>`), the other packages of NXP's installer that are installed and the folders the IDE writes to
+  your home folder (`~/mcuxpresso`, `~/.eclipse`, `~/.p2`, `~/.nxp`). NXP recommends a restart after the installation.
+  `workspace/mcuxpresso-ws/` gets sblib, `vendor/CMSIS_CORE_LPC11xx`, logging and out8-bcu1 imported from the clones
+  without a copy. The IDE rewrites the `.cproject` of these projects whenever it ends (import, headless build, and
+  when you close its window; only formatting): do not commit that, reset it with `git checkout -- '*.cproject'` in
+  the library and the apps (if you changed nothing else in them). The script does so after its own runs, for the
+  files that had no changes before. Start the IDE with `workspace/mcuxpresso.sh` (`SWT_GTK3=0 UBUNTU_MENUPROXY=0`).
+  The build check (7j) builds CMSIS_CORE_LPC11xx and sblib in Release and then out8-bcu1 "Release o8 4t" headless
+  and fails if the repositories changed. Limits: no LinkServer setup, no debugging in the IDE; if `libpython3.8` is
+  still missing after the installer, the GDB of the IDE toolchain may not start; NXP supports Ubuntu 22.04 and 24.04
+  only, on other distributions (Debian 12, Ubuntu 26.04) the IDE is not tested and the script continues only after
+  a yes.
 
 The IDE files are in `workspace/` of the setup folder, not in the repositories. The build check (7i) starts the IDE with
-`--version`, compares VS Code and its extensions with the pins and checks the workspace files; debugging on the board
-stays a manual step. Debugging the LPC11xx is not available yet.
+`--version` (MCUXpresso is not started, 7j builds with it), compares VS Code and its extensions with the pins and checks
+the workspace files; debugging on the board stays a manual step. Debugging the LPC11xx is not available yet.
 
 ## Unit tests of the sblib
 For unit testing of the sblib, the following projects must be imported into the workspace and opened:  

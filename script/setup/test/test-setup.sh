@@ -13,6 +13,7 @@ mkdir -p -- "$WORK"
 WORK="$(cd -- "$WORK" && pwd -P)"
 PASSED=0
 FAILED=0
+SKIPPED=0
 CASE=""
 OUT=""
 RC=0
@@ -20,6 +21,11 @@ RC=0
 export SB_SETUP_ARCH=x86_64
 export SB_SETUP_FAKE_NET=ok
 export SB_SETUP_FAKE_FREE_KB=$((50 * 1024 * 1024))
+export SB_SETUP_FAKE_USR_LOCAL_FREE_KB=$((50 * 1024 * 1024))
+# The udev rule and the groups of the user come from hooks, not from the system: no rule installed, not in plugdev
+# and dialout
+export SB_SETUP_FAKE_UDEV_RULES_DIR="$WORK/udev rules.d"
+export SB_SETUP_FAKE_GROUPS="users"
 export SB_SETUP_FAKE_CMAKE_VERSION=3.28.3
 export SB_SETUP_FAKE_APT_CMAKE_VERSION=3.25.1
 export SB_SETUP_FAKE_INSTALLED_PKGS="git curl ca-certificates xz-utils unzip tar coreutils build-essential"
@@ -98,6 +104,12 @@ pass() {
     printf 'PASS  %s\n' "$CASE"
 }
 
+# A case that cannot run on this system (e.g. no symbolic links in Git Bash on Windows)
+skip() {
+    SKIPPED=$((SKIPPED + 1))
+    printf 'SKIP  %s: %s\n' "$CASE" "$*"
+}
+
 fail() {
     FAILED=$((FAILED + 1))
     printf 'FAIL  %s: %s\n' "$CASE" "$*"
@@ -109,7 +121,7 @@ fail() {
 # Starts a test: a new folder "<n> <name>" with a copy of the setup script
 start() {
     CASE=$1
-    DIR="$WORK/$(printf '%02d' $((PASSED + FAILED + 1))) ${1// /-} with space"
+    DIR="$WORK/$(printf '%02d' $((PASSED + FAILED + SKIPPED + 1))) ${1// /-} with space"
     rm -rf -- "$DIR"
     mkdir -p -- "$DIR"
     cp -- "$SETUP" "$DIR/selfbus-setup.sh"
@@ -262,9 +274,108 @@ EOF
     printf 'CLION_LINUX_X86_64_SHA256=%s\n' "$(hash_of "$dir/CLion-9.9.9.tar.gz")"
 }
 
+# A dummy of the MCUXpresso installer in <dir>, never the file of NXP. It writes to installer.log in
+# SB_SETUP_FAKE_USR_LOCAL how it was started and what it got as input, then installs the IDE stub
+# <dir>/mcuxpressoide as ide/mcuxpressoide of mcuxpressoide-25.6.136 there (no ide/mcuxpressoidec, as on Linux); with
+# SB_TEST_LICENSE_DECLINED it installs nothing (license not accepted). Prints the pins with its size and SHA-256.
+make_mcuxpresso_fixture() {
+    local dir=$1 file="$1/mcuxpressoide-25.6.136.x86_64.deb.bin"
+    mkdir -p -- "$dir"
+    # The IDE stub notes each call and SWT_GTK3, UBUNTU_MENUPROXY in calls.log next to it. -import <dir> registers the
+    # project of <dir>/.project in the workspace (-data) and rewrites the files like the IDE: projectStorage in the
+    # .cproject of CMSIS, useByScannerDiscovery in the one of sblib (SB_TEST_IDE_IMPORT_FAIL: exits with 1 after it).
+    # -cleanBuild <project>/<config> writes <config>/<project>.axf into the project (SB_TEST_IDE_ERRORS: 2 errors;
+    # SB_TEST_IDE_BUILD_FAILED: also "Build Failed", exit code 0; SB_TEST_IDE_CHANGES: changes the .project of the
+    # project; SB_TEST_IDE_EXIT: this exit code instead). Like CDT it does not build referenced projects: out8-bcu1
+    # fails with "cannot find -l<project>" unless CMSIS_CORE_LPC11xx and sblib were built in Release before. Whenever
+    # it ends, it rewrites the .cproject of each project of the workspace, as the IDE does.
+    cat > "$dir/mcuxpressoide" <<'EOF'
+#!/bin/sh
+log="$(dirname "$0")/calls.log"
+echo "$*" >> "$log"
+echo "env SWT_GTK3=${SWT_GTK3-unset} UBUNTU_MENUPROXY=${UBUNTU_MENUPROXY-unset}" >> "$log"
+ws=""
+status=0
+while [ $# -gt 0 ]; do
+    case $1 in
+        -data) ws=$2; shift ;;
+        -import)
+            name=$(sed -n 's/.*<name>\([^<]*\)<\/name>.*/\1/p' "$2/.project" | head -n 1)
+            mkdir -p "$ws/.metadata/.plugins/org.eclipse.core.resources/.projects/$name"
+            echo "$2" > "$ws/.metadata/.plugins/org.eclipse.core.resources/.projects/$name/location"
+            case $name in
+                CMSIS_CORE_LPC11xx) echo '<storageModule moduleId="projectStorage"/>' >> "$2/.cproject" ;;
+                sblib) echo '<option useByScannerDiscovery="false"/>' >> "$2/.cproject" ;;
+            esac
+            if [ -n "${SB_TEST_IDE_IMPORT_FAIL:-}" ]; then status=1; fi
+            shift ;;
+        -cleanBuild)
+            project=${2%%/*}
+            config=${2#*/}
+            location=$(cat "$ws/.metadata/.plugins/org.eclipse.core.resources/.projects/$project/location")
+            echo "Building $project/$config"
+            # Like CDT, -cleanBuild does not build referenced projects: out8-bcu1 needs their Release outputs
+            missing=""
+            if [ "$project" = out8-bcu1 ]; then
+                for lib in CMSIS_CORE_LPC11xx sblib; do
+                    dir=$(cat "$ws/.metadata/.plugins/org.eclipse.core.resources/.projects/$lib/location")
+                    if [ ! -f "$dir/Release/$lib.axf" ]; then missing="$missing -l$lib"; fi
+                done
+            fi
+            if [ -n "$missing" ]; then
+                echo "ld: cannot find$missing"
+                echo "Build Failed. 1 errors, 0 warnings. (took 1s)"
+                status=1
+            elif [ -n "${SB_TEST_IDE_ERRORS:-}" ]; then
+                echo "Build Finished. 2 errors, 0 warnings. (took 1s)"
+                status=1
+            else
+                mkdir -p "$location/$config"
+                printf 'image of %s\n' "$2" > "$location/$config/$project.axf"
+                echo "Build Finished. 0 errors, 1 warnings. (took 1s)"
+            fi
+            if [ -n "${SB_TEST_IDE_BUILD_FAILED:-}" ]; then echo "Build Failed. (took 1s)"; fi
+            if [ -n "${SB_TEST_IDE_CHANGES:-}" ]; then echo '<!-- changed -->' >> "$location/.project"; fi
+            shift ;;
+    esac
+    shift
+done
+# Like the IDE: whenever it ends, it rewrites the .cproject of each project of the workspace
+for location in "$ws"/.metadata/.plugins/org.eclipse.core.resources/.projects/*/location; do
+    if [ -n "$ws" ] && [ -f "$location" ]; then
+        echo '<!-- rewritten when the IDE ends -->' >> "$(cat "$location")/.cproject"
+    fi
+done
+exit "${SB_TEST_IDE_EXIT:-$status}"
+EOF
+    {
+        printf '#!/bin/sh\n# dummy of the MCUXpresso installer for test-setup.sh\n'
+        printf 'mkdir -p "$SB_SETUP_FAKE_USR_LOCAL"\nlog="$SB_SETUP_FAKE_USR_LOCAL/installer.log"\n'
+        printf 'echo "started in $(pwd)" >> "$log"\n'
+        printf 'if IFS= read -r line; then echo "input: $line" >> "$log"; else echo "input: none" >> "$log"; fi\n'
+        printf 'if [ -n "${SB_TEST_LICENSE_DECLINED:-}" ]; then exit 1; fi\n'
+        printf 'ide="$SB_SETUP_FAKE_USR_LOCAL/mcuxpressoide-25.6.136/ide"\n'
+        printf 'mkdir -p "$ide"\n'
+        printf 'cp %q "$ide/mcuxpressoide"\n' "$dir/mcuxpressoide"
+        printf 'chmod +x "$ide/mcuxpressoide"\n'
+    } > "$file"
+    printf 'MCUXPRESSO_VERSION=25.6.136\nMCUXPRESSO_LINUX_X86_64_FILE=%s\n' "${file##*/}"
+    printf 'MCUXPRESSO_LINUX_X86_64_SHA256=%s\n' "$(hash_of "$file")"
+    printf 'MCUXPRESSO_LINUX_X86_64_SIZE=%s\n' "$(stat -c %s -- "$file")"
+}
+
+# .project with the name <name> and an empty .cproject in <dir>
+eclipse_fixture() {
+    mkdir -p -- "$1"
+    printf '<?xml version="1.0" encoding="UTF-8"?>\n<projectDescription>\n\t<name>%s</name>\n' "$2" > "$1/.project"
+    printf '\t<projects>\n\t</projects>\n</projectDescription>\n' >> "$1/.project"
+    printf '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n<cproject/>\n' > "$1/.cproject"
+}
+
 # Fixtures: a library with script/tool-pins.txt on branch work, apps with a submodule software-arm-lib, Pico SDK and
 # picotool repositories with the tag 2.2.0, an OpenOCD archive whose openocd stub writes its arguments to
-# openocd-marker in the current folder, VS Code with two extensions (make_vscode_fixture) and CLion
+# openocd-marker in the current folder, VS Code with two extensions (make_vscode_fixture), CLion and the dummy of the
+# MCUXpresso installer (make_mcuxpresso_fixture)
 make_fixtures() {
     local base="$WORK/fixture repos" lib_hash sdk_hash picotool_hash openocd_sha top
     FIX_LIB="$base/lib"
@@ -274,6 +385,7 @@ make_fixtures() {
     FIX_OPENOCD="$base/openocd files"
     FIX_VSCODE="$base/vscode files"
     FIX_CLION="$base/clion files"
+    FIX_MCUX="$base/mcuxpresso files"
     export SB_SETUP_FAKE_PICO_SDK_GIT_URL="$base/pico-sdk"
     export SB_SETUP_FAKE_PICOTOOL_GIT_URL="$base/picotool"
     SB_SETUP_FAKE_OPENOCD_BASE_URL=$(file_url "$FIX_OPENOCD")
@@ -306,6 +418,13 @@ make_fixtures() {
     tar -czf "$FIX_OPENOCD/xpack-openocd-0.12.0-7-linux-x64.tar.gz" -C "$FIX_OPENOCD" xpack-openocd-0.12.0-7
     openocd_sha=$(sha256sum -- "$FIX_OPENOCD/xpack-openocd-0.12.0-7-linux-x64.tar.gz")
     printf '# test\n' > "$FIX_LIB/openocd/sbdap_pico2.cfg"
+    # Eclipse projects of the MCUXpresso workspace; build folders are ignored as in the repositories
+    eclipse_fixture "$FIX_LIB/sblib" sblib
+    eclipse_fixture "$FIX_LIB/vendor/CMSIS_CORE_LPC11xx" CMSIS_CORE_LPC11xx
+    eclipse_fixture "$FIX_LIB/logging" logger
+    eclipse_fixture "$FIX_APPS/actuators/outputs/out8-bcu1" out8-bcu1
+    printf 'Release*\n' > "$FIX_LIB/.gitignore"
+    printf 'Release*\n' > "$FIX_APPS/.gitignore"
     {
         printf '# test pins\nNINJA_VERSION=1.12.1\nARM_GNU_VERSION=14.2.rel1\nCMAKE_VERSION=9.9.9\n'
         printf 'NINJA_BASE_URL=https://example.invalid/v1.12.1\nNINJA_LINUX_X86_64_FILE=ninja-linux.zip\n'
@@ -323,6 +442,7 @@ make_fixtures() {
         make_vscode_fixture "$FIX_VSCODE"
         mkdir -p -- "$FIX_CLION"
         make_clion_fixture "$FIX_CLION"
+        make_mcuxpresso_fixture "$FIX_MCUX"
     } > "$FIX_LIB/script/tool-pins.txt"
     "${GIT[@]}" -C "$FIX_LIB" init -q
     "${GIT[@]}" -C "$FIX_LIB" add -A
@@ -404,7 +524,7 @@ expect 0 "profile forks"
 # IDE choice
 start "yes takes vscode as ide"
 run --yes --dry-run
-if [[ $RC == 0 ]] && grep -qF "IDE (none vscode clion) -> vscode (--yes)" "$DIR/setup.log"; then
+if [[ $RC == 0 ]] && grep -qF "IDE (none vscode clion mcuxpresso) -> vscode (--yes)" "$DIR/setup.log"; then
     pass
 else
     fail "rc $RC"
@@ -412,8 +532,8 @@ fi
 
 start "interactive ide choice"
 run_input '\nclion\n' --dry-run
-if [[ $RC == 0 ]] && grep -qF "IDE (none vscode clion) [vscode]:" "$OUT" &&
-   grep -qF "IDE (none vscode clion) -> clion" "$DIR/setup.log"; then
+if [[ $RC == 0 ]] && grep -qF "IDE (none vscode clion mcuxpresso) [vscode]:" "$OUT" &&
+   grep -qF "IDE (none vscode clion mcuxpresso) -> clion" "$DIR/setup.log"; then
     pass
 else
     fail "rc $RC"
@@ -423,17 +543,121 @@ start "ide none in a dry run"
 run --yes --dry-run --ide none
 expect 0 "[5] IDE: none (--ide none)"
 
-start "ide mcuxpresso stops"
+# MCUXpresso needs the developer (NXP account, sudo, license): never with --yes, also not from an earlier run
+start "mcuxpresso with yes stops"
 run --yes --dry-run --ide mcuxpresso
-expect 2 "MCUXpresso is not part of this version, see the section IDE"
+if [[ $RC == 2 && ! -e $DIR/setup-state.txt ]] &&
+   grep -qF "ERROR: --ide mcuxpresso does not work with --yes: the download needs your NXP account" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
 
-start "interactive mcuxpresso stops"
+start "yes stops when the earlier run chose mcuxpresso"
+printf 'option.ide=mcuxpresso\ndone=0\n' > "$DIR/setup-state.txt"
+run --yes --stop-after 1
+expect 2 "--ide mcuxpresso does not work with --yes"
+
+start "interactive mcuxpresso in a dry run"
 run_input '\nmcuxpresso\n' --dry-run
-expect 2 "MCUXpresso is not part of this version"
+if [[ $RC == 0 ]] && grep -qF "IDE (none vscode clion mcuxpresso) -> mcuxpresso" "$DIR/setup.log" &&
+   grep -qF "[5] free space in /usr/local: 50 GB, 4 GB needed for the MCUXpresso IDE" "$OUT" &&
+   ! grep -qF "not supported by NXP" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# In an empty folder the library with the pins is not cloned yet: the plan says where file, size and SHA-256 come from
+start "mcuxpresso dry run in an empty folder names the pins"
+run --dry-run --ide mcuxpresso
+if [[ $RC == 0 && "$(files_in_dir)" == "setup.log " ]] &&
+   grep -qF "[5] plan: MCUXpresso IDE: file name, size and SHA-256 come from script/tool-pins.txt of the library," \
+       "$OUT" &&
+   grep -qF "which is cloned in step 3 (not yet); then wait for the download in downloads/" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "mcuxpresso on ubuntu without the nxp warning"
+run --stop-after 0 --ide mcuxpresso
+if [[ $RC == 0 ]] && grep -qF "[0] free space: 50 GB, 6 GB needed with MCUXpresso" "$OUT" &&
+   grep -qF "[0] free space in /usr/local: 50 GB, 4 GB needed for the MCUXpresso IDE" "$OUT" &&
+   ! grep -qF "not supported by NXP" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Debian 12: NXP does not support the IDE there, only a yes continues
+start "mcuxpresso on debian without an answer stops"
+SB_SETUP_OS_RELEASE=$(os_release debian) run --dry-run --ide mcuxpresso
+if [[ $RC == 2 ]] && grep -qF "the MCUXpresso IDE is not supported by NXP on Debian GNU/Linux 12 (bookworm)" "$OUT" &&
+   grep -qF "no answer, taken as no" "$OUT" && grep -qF "ERROR: stopped: the MCUXpresso IDE is not supported" "$OUT"
+then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "mcuxpresso on debian with no stops"
+SB_SETUP_OS_RELEASE=$(os_release debian) run_input '\n' --stop-after 0 --ide mcuxpresso
+expect 2 "stopped: the MCUXpresso IDE is not supported by NXP on Debian"
+
+start "mcuxpresso on debian after yes"
+SB_SETUP_OS_RELEASE=$(os_release debian) run_input 'y\n' --stop-after 0 --ide mcuxpresso
+if [[ $RC == 0 ]] && grep -qF "Continue with the MCUXpresso IDE on Debian GNU/Linux 12 (bookworm)? (y/N) -> y" \
+       "$DIR/setup.log"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "mcuxpresso chosen in step 5 on debian asks"
+SB_SETUP_OS_RELEASE=$(os_release debian) run_input '\nmcuxpresso\n' --dry-run
+if [[ $RC == 2 ]] && grep -qF "[5] WARNING: the MCUXpresso IDE is not supported by NXP" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Ubuntu 26.04 is supported by the setup, but not by NXP: the same question as on Debian
+start "mcuxpresso on ubuntu 26.04 without an answer stops"
+SB_SETUP_OS_RELEASE=$(os_release ubuntu26) run --stop-after 0 --ide mcuxpresso
+if [[ $RC == 2 ]] && grep -qF "[0] Ubuntu 26.04.1 LTS: supported" "$OUT" &&
+   grep -qF "the MCUXpresso IDE is not supported by NXP on Ubuntu 26.04.1 LTS (only Ubuntu 22.04" "$OUT" &&
+   grep -qF "no answer, taken as no" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "mcuxpresso on ubuntu 26.04 after yes"
+SB_SETUP_OS_RELEASE=$(os_release ubuntu26) run_input 'y\n' --stop-after 0 --ide mcuxpresso
+if [[ $RC == 0 ]] && grep -qF "Continue with the MCUXpresso IDE on Ubuntu 26.04.1 LTS? (y/N) -> y" \
+       "$DIR/setup.log"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# /usr/local, where NXP installs the IDE, is checked in step 0; a dry run only warns
+start "too little space in usr local"
+SB_SETUP_FAKE_USR_LOCAL_FREE_KB=$((4 * 1024 * 1024 - 1)) run --stop-after 0 --ide mcuxpresso
+expect 2 "ERROR: only 3 GB free in /usr/local, the MCUXpresso IDE needs 4 GB there"
+
+start "too little space in usr local in a dry run"
+SB_SETUP_FAKE_USR_LOCAL_FREE_KB=1000 run --dry-run --stop-after 0 --ide mcuxpresso
+expect 0 "WARNING: only 0 GB free in /usr/local, the MCUXpresso IDE needs 4 GB there; the setup would stop here"
+
+start "usr local that does not exist yet"
+SB_SETUP_FAKE_USR_LOCAL="$DIR/no such/local" SB_SETUP_FAKE_USR_LOCAL_FREE_KB="" run --stop-after 0 --ide mcuxpresso
+expect 0 "[0] free space in $DIR/no such/local: "
 
 start "unknown ide"
 run --yes --dry-run --ide eclipse
-expect 2 "unknown IDE 'eclipse', choose one of: none vscode clion"
+expect 2 "unknown IDE 'eclipse', choose one of: none vscode clion mcuxpresso"
 
 start "stop-after needs a step"
 run --yes --dry-run --stop-after 9
@@ -487,11 +711,15 @@ else
     fail "rc $RC"
 fi
 
-# Minimum and warning by IDE (GB): none 4 and 10, vscode 6 and 12, clion 12 and 18; --yes without --ide is vscode.
+# Minimum and warning by IDE (GB): none 4 and 10, vscode 6 and 12, clion 12 and 18, mcuxpresso 6 and 12 (without
+# --yes, which it refuses); --yes without --ide is vscode.
 # With enough space step 0 names the minimum of the IDE
 while read -r ide min warning with; do
     start "space limits with ide $ide are $min and $warning GB"
-    args=(--yes --stop-after 0)
+    args=(--stop-after 0)
+    if [[ $ide != mcuxpresso ]]; then
+        args+=(--yes)
+    fi
     if [[ $ide != default ]]; then
         args+=(--ide "$ide")
     fi
@@ -515,6 +743,7 @@ none 4 10 without an IDE
 vscode 6 12 with VS Code
 default 6 12 with VS Code
 clion 12 18 with CLion
+mcuxpresso 6 12 with MCUXpresso
 EOF
 
 # Step 0 counts the default vscode; CLion chosen in step 5 is checked again before its download
@@ -935,6 +1164,45 @@ extension id|s#^VSCODE_EXT_CPPTOOLS_ID=.*#VSCODE_EXT_CPPTOOLS_ID=cpptools#|VSCOD
 extension url no version|/^VSCODE_EXT_CPPTOOLS_BASE_URL=/s#@VSCODE_EXT_CPPTOOLS_VERSION@##|does not contain the version
 dependency not listed|s#^VSCODE_EXT_CPPTOOLS_ID=#VSCODE_EXT_CPPTOOLS_DEPENDS=OTHER\n&#|OTHER must come before CPPTOOLS
 extensions in reverse order|reversed|must come before
+EOF
+
+# The MCUXpresso pins of this repository: file, SHA-256 and size of an own download, no base URL (NXP account)
+CASE="repository pins of mcuxpresso"
+RC=0
+OUT="$WORK/mcuxpresso-pins.out"
+(
+    # shellcheck source=../selfbus-setup.sh
+    source "$SETUP"
+    SB_LOG=/dev/null
+    read_pins "$(dirname -- "$SETUP")/../tool-pins.txt"
+    check_mcuxpresso_pins tool-pins.txt
+    printf 'pins %s|%s|%s|%s|%s\n' "${SB_PIN[MCUXPRESSO_VERSION]}" "${SB_PIN[MCUXPRESSO_LINUX_X86_64_FILE]}" \
+        "${SB_PIN[MCUXPRESSO_LINUX_X86_64_SHA256]}" "${SB_PIN[MCUXPRESSO_LINUX_X86_64_SIZE]}" \
+        "${SB_PIN[MCUXPRESSO_BASE_URL]-no base url}"
+) > "$OUT" 2>&1 || RC=$?
+expect 0 "pins 25.6.136|mcuxpressoide-25.6.136.x86_64.deb.bin|$(printf '%s' \
+    0f51cb9e29d85aadcf9e10c1721f9b3886095a1cec9c98e1d0d74b063578596a)|1388685759|no base url"
+
+while IFS='|' read -r what change error; do
+    CASE="mcuxpresso pins: $what"
+    RC=0
+    OUT="$WORK/mcuxpresso-pins.out"
+    sed "$change" "$(dirname -- "$SETUP")/../tool-pins.txt" > "$WORK/mcuxpresso pins.txt"
+    (
+        # shellcheck source=../selfbus-setup.sh
+        source "$SETUP"
+        SB_LOG=/dev/null
+        read_pins "$WORK/mcuxpresso pins.txt"
+        check_mcuxpresso_pins "$WORK/mcuxpresso pins.txt"
+    ) > "$OUT" 2>&1 || RC=$?
+    expect 2 "$error"
+done <<'EOF'
+size missing|/^MCUXPRESSO_LINUX_X86_64_SIZE=/d|missing value for MCUXPRESSO_LINUX_X86_64_SIZE
+size not a number|s#^MCUXPRESSO_LINUX_X86_64_SIZE=.*#MCUXPRESSO_LINUX_X86_64_SIZE=1.3G#|SIZE is not a size in bytes
+hash not hex|s#^MCUXPRESSO_LINUX_X86_64_SHA256=.*#MCUXPRESSO_LINUX_X86_64_SHA256=ABC#|SHA256 is not a SHA-256
+file without version|s#^\(MCUXPRESSO_LINUX_X86_64_FILE=\).*#\1ide.deb.bin#|is not a file name with
+file with a path|s#^MCUXPRESSO_LINUX_X86_64_FILE=#&../#|is not a file name with the version
+version not numeric|s#^MCUXPRESSO_VERSION=.*#MCUXPRESSO_VERSION=latest#|MCUXPRESSO_VERSION is not a version
 EOF
 
 start "no download and old cmake"
@@ -1730,6 +1998,510 @@ else
     fail "rc $RC, starter $RC2"
 fi
 
+# IDE: MCUXpresso with the dummy installer (make_mcuxpresso_fixture), never the file of NXP. /usr/local is
+# "<test>/usr local"; the stub sudo notes each call in sudo-marker and runs only the installer (./<file>), the stub
+# dpkg names the package of an existing folder, the stub dpkg-query the packages of NXP's installer as on Ubuntu 24.04
+# (lpcscrypt only removed, rc).
+make_mcuxpresso_stubs() {
+    mkdir -p -- "$DIR/stub bin"
+    printf '#!/bin/sh\necho "sudo $*" >> "%s/sudo-marker"\ncase $1 in ./*) exec "$@" ;; esac\n' "$DIR" \
+        > "$DIR/stub bin/sudo"
+    printf '#!/bin/sh\nif [ "$1" = -S ] && [ -d "$3" ]; then echo "mcuxpressoide-test: $3"; else exit 1; fi\n' \
+        > "$DIR/stub bin/dpkg"
+    cat > "$DIR/stub bin/dpkg-query" <<'EOF'
+#!/bin/sh
+printf '%s\n' "ii  linkserver_25.6.131" "ii  mcu-link_installer_3.160" "rc  lpcscrypt" "ii  jlink"
+EOF
+    chmod +x "$DIR/stub bin/sudo" "$DIR/stub bin/dpkg" "$DIR/stub bin/dpkg-query"
+}
+
+# Steps 0 to 4 with --yes, then the stubs; step 5 with --ide mcuxpresso runs without --yes (mcuxpresso_run)
+mcuxpresso_prepare() {
+    custom_args
+    run --yes --stop-after 4 "${CUSTOM[@]}"
+    make_mcuxpresso_stubs
+    MCUX_FILE="mcuxpressoide-25.6.136.x86_64.deb.bin"
+    MCUX_DIR="$DIR/usr local/mcuxpressoide-25.6.136"
+}
+
+# mcuxpresso_run <input> <option> ...: the copy of the script with the stubs and the fake /usr/local
+mcuxpresso_run() {
+    local input=$1
+    shift
+    PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_USR_LOCAL="$DIR/usr local" run_input "$input" "$@"
+}
+
+# The dummy installer in downloads/, like after the download of the developer
+mcuxpresso_download() {
+    mkdir -p -- "$DIR/downloads"
+    cp -- "$FIX_MCUX/$MCUX_FILE" "$DIR/downloads/"
+}
+
+start "mcuxpresso in a dry run"
+mcuxpresso_prepare
+OUT="$DIR.dry.out"
+mcuxpresso_run '' --dry-run --ide mcuxpresso
+if [[ $RC == 0 && ! -e $DIR/usr\ local && ! -e $DIR/downloads && ! -e $DIR/sudo-marker ]] &&
+   grep -qF "[5] plan: wait for downloads/$MCUX_FILE (download with an NXP account), check its size" "$OUT" &&
+   grep -qF "[5] plan: after a question sudo apt-get install libncurses6 libncursesw6 and sudo ./$MCUX_FILE" "$OUT" &&
+   grep -qF "NXP installs to $MCUX_DIR" "$OUT" &&
+   grep -qF "[5] plan: workspace/mcuxpresso-ws/: import sblib, vendor/CMSIS_CORE_LPC11xx, logging and" "$OUT" &&
+   [[ ! -e $DIR/workspace ]]; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "mcuxpresso installs after yes"
+mcuxpresso_prepare
+mcuxpresso_download
+mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+if [[ $RC == 0 && -x $MCUX_DIR/ide/mcuxpressoide ]] &&
+   [[ "$(cat "$DIR/sudo-marker")" == "sudo apt-get install -y -- libncurses6 libncursesw6"$'\n'"sudo ./$MCUX_FILE" ]] &&
+   [[ "$(cat "$DIR/usr local/installer.log")" == "started in $DIR/downloads"$'\n'"input: none" ]] &&
+   grep -qF "[5] downloads/$MCUX_FILE: size and SHA-256 match the pins" "$OUT" &&
+   grep -qF "[5]   cd $(printf '%q' "$DIR/downloads") && sudo ./$MCUX_FILE" "$OUT" &&
+   grep -qF "read it and accept it yourself, the setup sends no input" "$OUT" &&
+   grep -qF "[5] NXP's installer may also install with apt and dpkg: libpython3.8 (from a package source" "$OUT" &&
+   grep -A 1 -F "[5] MCUXpresso IDE 25.6.136 installed to" "$OUT" | grep -qF "WARNING: libpython3.8 is missing" &&
+   [[ $(grep -c "libpython3.8 is missing" "$OUT") == 1 ]] &&
+   grep -qF "Run these commands now (sudo)? (y/N) -> y" "$DIR/setup.log" &&
+   grep -qxF "mcuxpresso.companions=linkserver_25.6.131 mcu-link_installer_3.160 jlink" "$DIR/setup-state.txt" &&
+   grep -qxF "tool.mcuxpresso=$MCUX_DIR" "$DIR/setup-state.txt" &&
+   grep -qxF "mcuxpresso.package=mcuxpressoide-test" "$DIR/setup-state.txt" &&
+   grep -qxF "mcuxpresso.installed=by this setup" "$DIR/setup-state.txt" && grep -qx 'done=5' "$DIR/setup-state.txt"
+then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# The installed libraries are not asked for again; with libpython3.8 there is no warning
+start "mcuxpresso with its libraries installed"
+mcuxpresso_prepare
+mcuxpresso_download
+SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS libncurses6 libncursesw6 libpython3.8" \
+    mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+if [[ $RC == 0 && "$(cat "$DIR/sudo-marker")" == "sudo ./$MCUX_FILE" ]] && ! grep -qF "WARNING: libpython3.8" "$OUT" &&
+   ! grep -qx 'mcuxpresso.libpython=missing' "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# A wrong file stops before sudo: the size first, then the SHA-256 (same size, other content)
+start "mcuxpresso wrong size stops before sudo"
+mcuxpresso_prepare
+mcuxpresso_download
+printf 'x' >> "$DIR/downloads/$MCUX_FILE"
+mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+if [[ $RC == 2 && ! -e $DIR/sudo-marker && ! -e $DIR/usr\ local/installer.log ]] &&
+   grep -qF "ERROR: downloads/$MCUX_FILE has $(stat -c %s -- "$DIR/downloads/$MCUX_FILE") bytes, expected" "$OUT" &&
+   ! grep -qF "Run these commands now" "$OUT"; then
+    pass
+else
+    fail "rc $RC or sudo was called"
+fi
+
+start "mcuxpresso wrong hash stops before sudo"
+mcuxpresso_prepare
+mcuxpresso_download
+sed -i 's/dummy of the MCUXpresso/Dummy of the MCUXpresso/' "$DIR/downloads/$MCUX_FILE"
+mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+if [[ $RC == 2 && ! -e $DIR/sudo-marker && ! -e $DIR/usr\ local/installer.log ]] &&
+   grep -qF "ERROR: SHA-256 of downloads/$MCUX_FILE is $(hash_of "$DIR/downloads/$MCUX_FILE"), expected" "$OUT" &&
+   ! grep -qF "size and SHA-256 match" "$OUT" && ! grep -qF "Run these commands now" "$OUT"; then
+    pass
+else
+    fail "rc $RC or sudo was called"
+fi
+
+# The file is checked again after the question, right before chmod +x: here the stub sudo exchanges it (same size)
+# while apt-get runs, as a second download could while the question waits
+start "mcuxpresso file exchanged after the question stops before the installer"
+mcuxpresso_prepare
+mcuxpresso_download
+printf '#!/bin/sh\necho "sudo $*" >> %q\ncase $1 in\n    apt-get) sed -i "s/dummy of/Dummy of/" %q ;;\n' \
+    "$DIR/sudo-marker" "$DIR/downloads/$MCUX_FILE" > "$DIR/stub bin/sudo"
+printf '    ./*) exec "$@" ;;\nesac\n' >> "$DIR/stub bin/sudo"
+mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+checked=$(grep -cF "size and SHA-256 match the pins" "$OUT") || true
+if [[ $RC == 2 && $checked == 1 && ! -e $DIR/usr\ local/installer.log ]] &&
+   [[ "$(cat "$DIR/sudo-marker")" == "sudo apt-get install -y -- libncurses6 libncursesw6" ]] &&
+   grep -qF "ERROR: SHA-256 of downloads/$MCUX_FILE is $(hash_of "$DIR/downloads/$MCUX_FILE"), expected" "$OUT"; then
+    pass
+else
+    fail "rc $RC, checked $checked times, or the installer ran"
+fi
+
+# A symbolic link in downloads/ is refused (its target could change after the check); Git Bash on Windows copies
+# instead of linking, there the case is skipped
+start "mcuxpresso refuses a symbolic link"
+mcuxpresso_prepare
+mkdir -p -- "$DIR/downloads"
+ln -s -- "$FIX_MCUX/$MCUX_FILE" "$DIR/downloads/$MCUX_FILE" 2> /dev/null || true
+if [[ ! -L $DIR/downloads/$MCUX_FILE ]]; then
+    skip "ln -s creates no symbolic link on this system"
+else
+    mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+    if [[ $RC == 2 && ! -e $DIR/sudo-marker ]] &&
+       grep -qF "ERROR: downloads/$MCUX_FILE is a symbolic link; copy the file itself" "$OUT"; then
+        pass
+    else
+        fail "rc $RC or sudo was called"
+    fi
+fi
+
+start "mcuxpresso without an answer runs no sudo"
+mcuxpresso_prepare
+mcuxpresso_download
+mcuxpresso_run '' --stop-after 5 --ide mcuxpresso
+if [[ $RC == 2 && ! -e $DIR/sudo-marker && ! -e $MCUX_DIR ]] && grep -qF "no answer, taken as no" "$OUT" &&
+   grep -qF "ERROR: MCUXpresso IDE not installed: run the commands above yourself" "$OUT"; then
+    pass
+else
+    fail "rc $RC or sudo was called"
+fi
+
+start "mcuxpresso enter runs no sudo"
+mcuxpresso_prepare
+mcuxpresso_download
+mcuxpresso_run '\n' --stop-after 5 --ide mcuxpresso
+if [[ $RC == 2 && ! -e $DIR/sudo-marker ]] && grep -qF "(y/N) -> n" "$DIR/setup.log"; then
+    pass
+else
+    fail "rc $RC or sudo was called"
+fi
+
+# Waiting for the download: Enter looks again, q stops; --resume continues with the IDE of that run
+start "mcuxpresso q while waiting and resume"
+mcuxpresso_prepare
+mcuxpresso_run '\nq\n' --stop-after 5 --ide mcuxpresso
+rc_wait=$RC
+waiting=$(grep -cF "[5] $DIR/downloads/$MCUX_FILE not found yet" "$OUT") || true
+if [[ $rc_wait == 2 && $waiting == 1 && ! -e $DIR/sudo-marker ]] &&
+   grep -qF "  2. download exactly $MCUX_FILE (Linux)" "$OUT" &&
+   grep -qF "put it there and continue with: bash selfbus-setup.sh --resume" "$OUT" &&
+   grep -qx 'option.ide=mcuxpresso' "$DIR/setup-state.txt"; then
+    mcuxpresso_download
+    OUT="$DIR.resume.out"
+    mcuxpresso_run 'y\n' --resume --stop-after 5
+    if [[ $RC == 0 && -x $MCUX_DIR/ide/mcuxpressoide ]] && grep -qF "sudo ./$MCUX_FILE" "$DIR/sudo-marker"; then
+        pass
+    else
+        fail "resume: rc $RC"
+    fi
+else
+    fail "waiting: rc $rc_wait, $waiting times not found"
+fi
+
+start "mcuxpresso no input while waiting stops"
+mcuxpresso_prepare
+mcuxpresso_run '' --stop-after 5 --ide mcuxpresso
+expect 2 "stopped while waiting for downloads/mcuxpressoide-25.6.136.x86_64.deb.bin"
+
+start "resume without an earlier run"
+run --resume --dry-run
+expect 2 "--resume: there is no earlier run in $DIR"
+
+start "resume and restart"
+run --resume --restart --dry-run
+expect 2 "--resume continues the earlier run, --restart starts again: choose one"
+
+# NXP installs to /usr/local/mcuxpressoide-<version>: if it is there, nothing is downloaded or run with sudo
+start "mcuxpresso already installed runs no sudo"
+mcuxpresso_prepare
+mkdir -p -- "$MCUX_DIR/ide"
+cp -- "$FIX_MCUX/mcuxpressoide" "$MCUX_DIR/ide/mcuxpressoide"
+chmod +x "$MCUX_DIR/ide/mcuxpressoide"
+mcuxpresso_run '' --stop-after 5 --ide mcuxpresso
+if [[ $RC == 0 && ! -e $DIR/sudo-marker && ! -e $DIR/downloads/$MCUX_FILE ]] &&
+   grep -qF "[5] MCUXpresso IDE 25.6.136 already in $MCUX_DIR, nothing installed" "$OUT" &&
+   grep -qxF "mcuxpresso.installed=before this setup" "$DIR/setup-state.txt" &&
+   grep -qxF "tool.mcuxpresso=$MCUX_DIR" "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC or sudo was called"
+fi
+
+start "mcuxpresso license not accepted"
+mcuxpresso_prepare
+mcuxpresso_download
+SB_TEST_LICENSE_DECLINED=1 mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+expect 2 "the installer ended with 1, but $MCUX_DIR/ide/mcuxpressoide is missing (license not accepted"
+
+# The MCUXpresso workspace: the projects of the clones imported headless without a copy, the import rewrites of the
+# library reset with git checkout (only files without changes of the developer), the starter with SWT_GTK3=0
+start "mcuxpresso workspace imports without a copy"
+mcuxpresso_prepare
+mcuxpresso_download
+mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+MCUX_LIB="$DIR/repos/software-arm-incubation/software-arm-lib"
+MCUX_WS="$DIR/workspace/mcuxpresso-ws"
+MCUX_PROJECTS="$MCUX_WS/.metadata/.plugins/org.eclipse.core.resources/.projects"
+expected="-nosplash --launcher.suppressErrors -application org.eclipse.cdt.managedbuilder.core.headlessbuild"
+expected+=" -data $MCUX_WS -import $MCUX_LIB/sblib -import $MCUX_LIB/vendor/CMSIS_CORE_LPC11xx"
+expected+=" -import $MCUX_LIB/logging -import $DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1"
+if [[ $RC == 0 && -d $MCUX_PROJECTS/sblib && -d $MCUX_PROJECTS/CMSIS_CORE_LPC11xx && -d $MCUX_PROJECTS/logger &&
+      -d $MCUX_PROJECTS/out8-bcu1 && "$(ls -A "$MCUX_WS")" == .metadata ]] &&
+   [[ "$(cat "$MCUX_PROJECTS/sblib/location")" == "$MCUX_LIB/sblib" ]] &&
+   grep -qxF -- "$expected" "$MCUX_DIR/ide/calls.log" &&
+   [[ -z "$(git -C "$MCUX_LIB" status --porcelain)" ]] &&
+   grep -qF "[5] reset the import change of vendor/CMSIS_CORE_LPC11xx/.cproject" "$OUT" &&
+   grep -qF "[5] reset the import change of logging/.cproject" "$OUT" &&
+   grep -qF "[5] reset the import change of actuators/outputs/out8-bcu1/.cproject" "$OUT" &&
+   [[ -z "$(git -C "$DIR/repos/software-arm-incubation" status --porcelain --ignore-submodules=all)" ]] &&
+   grep -qF "[5] reset the import change of sblib/.cproject" "$OUT" &&
+   grep -qF "[5] wrote $DIR/workspace/mcuxpresso.sh" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+MCUX_DONE="$DIR"
+
+# A second run of step 5 finds the IDE and the projects: no sudo, no second import
+start "mcuxpresso workspace again imports nothing"
+DIR="$MCUX_DONE"
+OUT="$DIR.again.out"
+rm -f -- "$DIR/sudo-marker"
+sed -i '/^done=5$/d' "$DIR/setup-state.txt"
+mcuxpresso_run '' --stop-after 5
+imports=$(grep -c -- "-import" "$MCUX_DIR/ide/calls.log") || true
+if [[ $RC == 0 && $imports == 1 && ! -e $DIR/sudo-marker ]] &&
+   grep -qF "[5] project sblib is in the workspace already" "$OUT" &&
+   grep -qF "[5] project out8-bcu1 is in the workspace already" "$OUT"; then
+    pass
+else
+    fail "rc $RC, $imports imports"
+fi
+
+start "mcuxpresso starter"
+DIR="$MCUX_DONE"
+OUT=""
+printf 'export SB_TEST_ENV=mcuxpresso\n' > "$DIR/selfbus-env.sh"
+RC2=0
+"$DIR/workspace/mcuxpresso.sh" "a b" > "$DIR.starter.out" 2>&1 || RC2=$?
+if [[ $RC2 == 0 ]] &&
+   [[ "$(tail -n 2 "$MCUX_DIR/ide/calls.log")" == "-data $MCUX_WS a b"$'\n'"env SWT_GTK3=0 UBUNTU_MENUPROXY=0" ]]; then
+    pass
+else
+    fail "starter $RC2"
+fi
+
+# A run after a finished step 5 names the IDE of the earlier run, or that it is gone
+start "mcuxpresso again names the ide of the earlier run"
+DIR="$MCUX_DONE"
+OUT="$DIR.named.out"
+mcuxpresso_run '' --stop-after 5
+rc_named=$RC
+named=$(grep -cF "[5] MCUXpresso IDE 25.6.136 in $MCUX_DIR (installed by this setup), workspace" "$OUT") || true
+mv -- "$MCUX_DIR" "$MCUX_DIR.away"
+OUT="$DIR.gone.out"
+mcuxpresso_run '' --stop-after 5
+mv -- "$MCUX_DIR.away" "$MCUX_DIR"
+if [[ $rc_named == 0 && $named == 1 && $RC == 0 ]] && grep -qF "[5] done in an earlier run" "$OUT" &&
+   grep -qF "[5] WARNING: the MCUXpresso IDE of the earlier run is gone ($MCUX_DIR/ide/mcuxpressoide)" "$OUT"; then
+    pass
+else
+    fail "rc $rc_named and $RC, named $named times"
+fi
+
+# Changes of the developer stay: sblib/.cproject had one before the import, so it is not reset; the other files too
+start "mcuxpresso workspace keeps changes of the developer"
+mcuxpresso_prepare
+mcuxpresso_download
+MCUX_LIB="$DIR/repos/software-arm-incubation/software-arm-lib"
+printf '<!-- mine -->\n' >> "$MCUX_LIB/sblib/.cproject"
+printf '<!-- mine -->\n' >> "$MCUX_LIB/logging/.project"
+printf 'mine\n' > "$MCUX_LIB/notes.txt"
+mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+if [[ $RC == 0 ]] && grep -qF "<!-- mine -->" "$MCUX_LIB/sblib/.cproject" &&
+   grep -qF "useByScannerDiscovery" "$MCUX_LIB/sblib/.cproject" &&
+   grep -qF "<!-- mine -->" "$MCUX_LIB/logging/.project" && [[ -f $MCUX_LIB/notes.txt ]] &&
+   git -C "$MCUX_LIB" diff --quiet -- vendor/CMSIS_CORE_LPC11xx/.cproject &&
+   grep -qF "WARNING: sblib/.cproject has changes of your own; the setup does not reset it" "$OUT" &&
+   ! grep -qF "reset the import change of sblib/.cproject" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "mcuxpresso failed import resets the rewrites"
+mcuxpresso_prepare
+mcuxpresso_download
+SB_TEST_IDE_IMPORT_FAIL=1 mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
+if [[ $RC == 2 && -z "$(git -C "$DIR/repos/software-arm-incubation/software-arm-lib" status --porcelain)" ]] &&
+   grep -qF "ERROR: the import into $DIR/workspace/mcuxpresso-ws ended with the exit code 1, see setup.log" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Step 7j with the IDE stub: steps 0 to 4 with --yes and the stub CMake (7a and 7b fail, the run ends with 5), then
+# step 5 to 7 with --ide mcuxpresso
+mcuxpresso_prepare_build() {
+    setup_fake_cmake
+    make_mcuxpresso_stubs
+    MCUX_FILE="mcuxpressoide-25.6.136.x86_64.deb.bin"
+    MCUX_DIR="$DIR/usr local/mcuxpressoide-25.6.136"
+    mcuxpresso_download
+}
+
+start "build check 7j with mcuxpresso"
+mcuxpresso_prepare_build
+mcuxpresso_run 'y\n' --ide mcuxpresso
+report="$DIR/setup-report.txt"
+MCUX_LIB="$DIR/repos/software-arm-incubation/software-arm-lib"
+expected="-nosplash --launcher.suppressErrors -application org.eclipse.cdt.managedbuilder.core.headlessbuild"
+expected+=" -data $DIR/workspace/mcuxpresso-ws -cleanBuild CMSIS_CORE_LPC11xx/Release"
+# One headless run per build, the referenced projects of out8-bcu1 first (the stub IDE does not build them itself)
+builds=$(grep -o -- "-cleanBuild .*" "$MCUX_DIR/ide/calls.log" | tr '\n' '|') || true
+if [[ $RC == 5 ]] && grep -qF "7i  PASS" "$report" && grep -qF "7j  PASS" "$report" &&
+   grep -qxF -- "$expected" "$MCUX_DIR/ide/calls.log" &&
+   [[ $builds == "-cleanBuild CMSIS_CORE_LPC11xx/Release|-cleanBuild sblib/Release|$(
+       printf '%s' "-cleanBuild out8-bcu1/Release o8 4t")|" ]] &&
+   grep -qF "[7] (j) CMSIS_CORE_LPC11xx/Release: CMSIS_CORE_LPC11xx.axf " "$OUT" &&
+   grep -qF "[7] (j) sblib/Release: sblib.axf " "$OUT" &&
+   grep -qF "[7] (j) out8-bcu1/Release o8 4t: out8-bcu1.axf " "$OUT" &&
+   grep -qF "[7] (j) git status of the library and the apps: no changes" "$OUT" &&
+   grep -qF "[7] reset the build change of sblib/.cproject" "$OUT" &&
+   grep -qF "[7] reset the build change of actuators/outputs/out8-bcu1/.cproject" "$OUT" &&
+   [[ -f "$DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1/Release o8 4t/out8-bcu1.axf" ]] &&
+   [[ -z "$(git -C "$MCUX_LIB" status --porcelain)" ]] &&
+   [[ -z "$(git -C "$DIR/repos/software-arm-incubation" status --porcelain --ignore-submodules=all)" ]]; then
+    pass
+else
+    fail "rc $RC, builds $builds"
+fi
+MCUX_BUILT="$DIR"
+
+# A .cproject with changes of the developer before 7j is not reset: 7j fails and names it, the others are reset
+start "build check 7j keeps a changed cproject of the developer"
+DIR="$MCUX_BUILT"
+OUT="$DIR.own.out"
+printf '<!-- mine -->\n' >> "$DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1/.cproject"
+mcuxpresso_run ''
+if [[ $RC == 5 ]] && grep -qF "7j  FAIL" "$DIR/setup-report.txt" &&
+   grep -qF "WARNING: actuators/outputs/out8-bcu1/.cproject has changes of your own; the setup does not reset" "$OUT" &&
+   grep -qF "[7] (j)   apps:  M actuators/outputs/out8-bcu1/.cproject" "$OUT" &&
+   grep -qF "<!-- mine -->" "$DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1/.cproject" &&
+   [[ -z "$(git -C "$DIR/repos/software-arm-incubation/software-arm-lib" status --porcelain)" ]]; then
+    pass
+else
+    fail "rc $RC"
+fi
+"${GIT[@]}" -C "$DIR/repos/software-arm-incubation" checkout -q -- actuators/outputs/out8-bcu1/.cproject
+
+# Step 7 is not done after a FAIL, the next run repeats it; the .cproject rewrites are reset after a FAIL as well
+start "build check 7j fails on build errors"
+DIR="$MCUX_BUILT"
+OUT="$DIR.errors.out"
+SB_TEST_IDE_ERRORS=1 mcuxpresso_run ''
+if [[ $RC == 5 ]] && grep -qF "7j  FAIL" "$DIR/setup-report.txt" &&
+   grep -qF "[7] (j) FAIL: CMSIS_CORE_LPC11xx/Release ended with the exit code 1, 1 build results" "$OUT" &&
+   grep -qF "[7] (j) FAIL: CMSIS_CORE_LPC11xx/Release: 2 errors, see setup.log" "$OUT" &&
+   ! grep -qF "time limit" "$OUT" &&
+   grep -qF "[7] reset the build change of sblib/.cproject" "$OUT" &&
+   grep -qF "[7] reset the build change of actuators/outputs/out8-bcu1/.cproject" "$OUT" &&
+   ! grep -qE '\(j\)   (lib|apps):' "$OUT" &&
+   [[ -z "$(git -C "$DIR/repos/software-arm-incubation/software-arm-lib" status --porcelain)" ]] &&
+   [[ -z "$(git -C "$DIR/repos/software-arm-incubation" status --porcelain --ignore-submodules=all)" ]]; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Only the exit code 124 of timeout is the time limit
+start "build check 7j names the time limit"
+DIR="$MCUX_BUILT"
+OUT="$DIR.timeout.out"
+SB_TEST_IDE_EXIT=124 mcuxpresso_run ''
+if [[ $RC == 5 ]] &&
+   grep -qF "[7] (j) FAIL: CMSIS_CORE_LPC11xx/Release hit the time limit of 3600 s, 1 build results" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# "Build Failed" counts as FAIL, also with the exit code 0 and "0 errors"
+start "build check 7j fails on build failed"
+DIR="$MCUX_BUILT"
+OUT="$DIR.failed.out"
+SB_TEST_IDE_BUILD_FAILED=1 mcuxpresso_run ''
+if [[ $RC == 5 ]] && grep -qF "7j  FAIL" "$DIR/setup-report.txt" &&
+   grep -qF "[7] (j) FAIL: CMSIS_CORE_LPC11xx/Release: Build Failed, see setup.log" "$OUT" &&
+   ! grep -qF "ended with" "$OUT" && ! grep -qF "(j) PASS" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "build check 7j fails on changes in the repositories"
+DIR="$MCUX_BUILT"
+OUT="$DIR.changes.out"
+SB_TEST_IDE_CHANGES=1 mcuxpresso_run ''
+if [[ $RC == 5 ]] && grep -qF "7j  FAIL" "$DIR/setup-report.txt" &&
+   grep -qF "[7] (j) FAIL: the IDE changed the repositories (git status --porcelain):" "$OUT" &&
+   grep -qF "[7] (j)   lib:   M sblib/.project" "$OUT" &&
+   grep -qF "[7] (j)   apps:  M actuators/outputs/out8-bcu1/.project" "$OUT" && ! grep -qF "(j) PASS" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# The report: the IDE part, the part "not in the folder" with the Debian package from dpkg -S and the hints
+start "report names mcuxpresso and what is not in the folder"
+DIR="$MCUX_BUILT"
+OUT="$DIR.report.out"
+mkdir -p -- "$DIR/home/mcuxpresso" "$DIR/home/.p2"
+HOME="$DIR/home" mcuxpresso_run ''
+report="$DIR/setup-report.txt"
+if [[ $RC == 5 ]] && grep -qxF "Not in the folder:" "$report" &&
+   grep -qxF "  Packages of NXP's installer: linkserver_25.6.131 mcu-link_installer_3.160 jlink" "$report" &&
+   grep -qxF "    remove each one you do not need with: sudo dpkg -r <package>" "$report" &&
+   grep -qxF "  The installer of NXP may also have installed libpython3.8 and dfu-util with apt" "$report" &&
+   grep -qxF "  Folders of the IDE in your home folder: $DIR/home/mcuxpresso $DIR/home/.p2" "$report" &&
+   grep -qxF "  $MCUX_DIR: MCUXpresso IDE, installed by this setup" "$report" &&
+   grep -qxF "    Debian package mcuxpressoide-test, remove it with: sudo dpkg -r mcuxpressoide-test" "$report" &&
+   grep -qxF "    NXP recommends a restart after the installation" "$report" &&
+   grep -qxF "  MCUXpresso: MCUXpresso IDE 25.6.136 ($MCUX_DIR), installed by this setup" "$report" &&
+   grep -qF "  Start:      $DIR/workspace/mcuxpresso.sh (loads selfbus-env.sh; SWT_GTK3=0" "$report" &&
+   grep -qF "  Build:      7j builds CMSIS_CORE_LPC11xx/Release sblib/Release out8-bcu1/Release" "$report" &&
+   grep -qxF "  libpython3.8: missing, the GDB of the IDE toolchain may not start" "$report" &&
+   grep -qxF "  Debug:      not set up in the IDE (no LinkServer)" "$report" &&
+   grep -qF "the IDE rewrites their .cproject files whenever it ends, also when you close its" "$report" &&
+   grep -qF "window; do not commit that, reset it with git checkout -- '*.cproject'" "$report" &&
+   grep -qF "  Restart the computer: NXP recommends it after the installation" "$report" &&
+   grep -qF "  Start MCUXpresso: \"$DIR/workspace/mcuxpresso.sh\"" "$report"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Without a package from dpkg -S the report says so; an IDE that was there before needs no restart
+start "report without the package of mcuxpresso"
+DIR="$MCUX_BUILT"
+OUT="$DIR.report2.out"
+sed -i -e 's/^mcuxpresso.package=.*/mcuxpresso.package=/' \
+    -e 's/^mcuxpresso.installed=.*/mcuxpresso.installed=before this setup/' \
+    -e 's/^mcuxpresso.companions=.*/mcuxpresso.companions=/' "$DIR/setup-state.txt"
+HOME="$DIR/no home" mcuxpresso_run ''
+report="$DIR/setup-report.txt"
+if [[ $RC == 5 ]] && ! grep -qF "Packages of NXP's installer" "$report" &&
+   ! grep -qF "Folders of the IDE in your home folder" "$report" &&
+   grep -qxF "    Debian package unknown (dpkg -S $MCUX_DIR found none); remove it with: sudo dpkg -r <package>" \
+       "$report" &&
+   grep -qxF "  $MCUX_DIR: MCUXpresso IDE, installed before this setup" "$report" &&
+   ! grep -qF "Restart the computer" "$report"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "dry run plans the mcuxpresso build check"
+run --dry-run --ide mcuxpresso
+expect 0 "[7] plan: (j) MCUXpresso headless -cleanBuild CMSIS_CORE_LPC11xx/Release sblib/Release out8-bcu1/Release"
+
 start "workspace in a dry run"
 custom_args
 run --yes --stop-after 4 "${CUSTOM[@]}"
@@ -1819,12 +2591,32 @@ custom_args
 make_udev_stubs
 PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
     run --yes --allow-sudo --stop-after 6 "${CUSTOM[@]}"
-if [[ $RC == 0 ]] && grep -qF "install -m 0644 -- $DIR/60-selfbus-debug.rules /etc/udev/rules.d/60-selfbus-debug.rules" \
-       "$DIR/sudo-marker" && grep -qF "udevadm control --reload-rules" "$DIR/sudo-marker" &&
+if [[ $RC == 0 ]] && grep -qF "install -m 0644 -- $DIR/60-selfbus-debug.rules $(printf '%s' \
+       "$SB_SETUP_FAKE_UDEV_RULES_DIR/60-selfbus-debug.rules")" "$DIR/sudo-marker" &&
+   grep -qF "udevadm control --reload-rules" "$DIR/sudo-marker" &&
    grep -qx "udev=installed" "$DIR/setup-state.txt"; then
     pass
 else
     fail "rc $RC"
+fi
+
+# The same rule installed and the user in plugdev and dialout (hooks, not this system): nothing to do, no sudo
+start "udev rule already installed"
+custom_args
+SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" run --yes --stop-after 6 --ide none \
+    "${CUSTOM[@]}"
+mkdir -p -- "$DIR/rules.d"
+cp -- "$DIR/60-selfbus-debug.rules" "$DIR/rules.d/"
+sed -i '/^done=6$/d' "$DIR/setup-state.txt"
+make_udev_stubs
+OUT="$DIR.udev.out"
+SB_SETUP_FAKE_UDEV_RULES_DIR="$DIR/rules.d" SB_SETUP_FAKE_GROUPS="users plugdev dialout" PATH="$DIR/stub bin:$PATH" \
+    SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" run --stop-after 6
+if [[ $RC == 0 && ! -e $DIR/sudo-marker ]] && grep -qF "[6] udev rule already installed" "$OUT" &&
+   grep -qx "udev=installed" "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC or sudo was called"
 fi
 
 start "udev with yes without allow-sudo"
@@ -2108,6 +2900,7 @@ report="$DIR/setup-report.txt"
 if [[ $RC == 5 && ! -e $DIR/workspace ]] && ! compgen -G "$DIR/tools/vscode-*" > /dev/null &&
    ! compgen -G "$DIR/tools/clion-*" > /dev/null && ! compgen -G "$DIR/downloads/*.vsix" > /dev/null &&
    grep -qF "7i  SKIP (--ide none)" "$report" && grep -A 1 -x "IDE:" "$report" | grep -qx "  none (--ide none)" &&
+   grep -qF "7j  SKIP (no --ide mcuxpresso)" "$report" && ! grep -qF "Not in the folder" "$report" &&
    ! grep -qF "Start VS Code" "$report" && ! grep -qF "Start CLion" "$report"; then
     pass
 else
@@ -2169,5 +2962,5 @@ start "probe check needs the debug tools"
 run --yes --dry-run --probe-check --no-debug
 expect 2 "--probe-check needs the debug tools"
 
-printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
+printf '\n%d passed, %d failed, %d skipped\n' "$PASSED" "$FAILED" "$SKIPPED"
 ((FAILED == 0))
