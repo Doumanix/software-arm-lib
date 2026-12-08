@@ -11,6 +11,7 @@
 #include "mask0701_fixture.h"
 #include "mask07xx_test_helpers.h"
 
+#include <sblib/eib/eepromStoreRegion.h>
 #include <sblib/eib/knx_lpdu.h>
 #include <sblib/timer.h>
 #include <system_time_simulator.h>
@@ -126,14 +127,14 @@ TEST_CASE("MASK0701 persistence", "[mask0701][loadstate][no_eeprom_pointer]")
             return;
         }
         REQUIRE_FALSE(f.bcu->applicationRunning());
-        if (F::flashBackend() || F::storeBackend())
+        if (F::flashBackend())
         {
-            // Pages written back (committed) on a change of the page stay, only the page in RAM with the load states
-            // is lost
+            // Pages written back on a change of the page stay, only the page in RAM with the load states is lost
             REQUIRE(f.memoryRead(F::ADDR_TABLE, 1).data == Data {F::addressTableBytes()[0]});
         }
         else
         {
+            // The RAM mirror, and the store: it keeps the whole user EEPROM in one page in RAM, no change of page
             REQUIRE(f.memoryRead(F::ADDR_TABLE, 1).data == Data {0});
         }
     }
@@ -208,11 +209,12 @@ TEST_CASE("MASK0701 persistence", "[mask0701][loadstate][no_eeprom_pointer]")
         if (F::storeBackend())
         {
             // The extension in the flash has a cache of its own and goes first. The store commits the page in RAM with
-            // the load states afterwards: data unit and directory, both in the last sector.
+            // the load states afterwards: data unit and directory, both in the region of the store.
+            const unsigned int region = static_cast<unsigned int>(eepromStoreRegion().start - FLASH_BASE_ADDRESS);
             REQUIRE(iap_program_log_count == 3);
             REQUIRE(iap_program_log[0] == F::FLASH_EXTENSION);
-            REQUIRE(iap_program_log[1] >= USER_EEPROM_FLASH);
-            REQUIRE(iap_program_log[2] >= USER_EEPROM_FLASH);
+            REQUIRE(iap_program_log[1] >= region);
+            REQUIRE(iap_program_log[2] >= region);
             return;
         }
         // the mirror writes 3 chunks of 1024 bytes
@@ -268,8 +270,9 @@ TEST_CASE("MASK0701 persistence", "[mask0701][loadstate][no_eeprom_pointer]")
         }
         else if (F::storeBackend())
         {
-            REQUIRE(iap_calls[I_ERASE] == erases); // a commit erases and programs a data unit and the directory unit
-            REQUIRE(iap_calls[I_ERASE_PAGE] == pageErases + 2);
+            // a commit erases and programs a data unit and the directory unit, sectors of the store
+            REQUIRE(iap_calls[I_ERASE] == erases + 2);
+            REQUIRE(iap_calls[I_ERASE_PAGE] == pageErases);
             REQUIRE(iap_calls[I_RAM2FLASH] == programs + 2);
         }
         else

@@ -33,7 +33,7 @@
  *
  * @details Saves the RAM mirror like @ref UserEepromFlash, but a power loss never loses written data: every logical
  *          page reads either its old or its new content (@ref EepromPageStore). One unit of the region is kept in RAM
- *          (LPC11xx: a flash page of 256 bytes, RP2350: a sector of 4096 bytes).
+ *          (a sector of 4096 bytes, @ref EepromStoreRegion::UnitSize).
  *          - Start: @ref begin looks for the directory of the store. Without one it takes over the RAM mirror of
  *            @ref UserEeprom (copies of @p legacyCopySize bytes in the sector of the user EEPROM), so an update keeps
  *            the ETS programming. The format of @ref UserEepromFlash with a page size below the copy size is not
@@ -45,8 +45,8 @@
  *            user EEPROM goes through @ref BcuDefault::flushUserMemory.
  *          - Reading: not in an interrupt (@ref readableInInterrupt is false), the group addresses are kept in RAM.
  *
- *          The store replaces @ref UserEepromFlash, both use the last flash sector on the LPC11xx. An extension of the
- *          user memory (@ref UserMemoryExtension) stays with @ref UserEepromFlash.
+ *          The store is the backend of the user EEPROM in the flash of the RP2350, the LPC11xx keeps
+ *          @ref UserEepromFlash (eepromPageStore.h stops the compilation there).
  *
  * @warning If committing the RAM page fails on a change of the page, @ref fatalError() is called: the RAM page is
  *          needed for the new page and the error can't be reported.
@@ -88,11 +88,7 @@ public:
     /** @return The store, for diagnosis and tests. */
     [[nodiscard]] const EepromPageStore& pageStore() const { return store; }
 
-#if defined(SBLIB_PLATFORM_RP2350)
-    static constexpr uint32_t PageSize = FLASH_SECTOR_SIZE; //!< unit of the region, RP2350: sector erase only
-#else
-    static constexpr uint32_t PageSize = FLASH_PAGE_SIZE; //!< unit of the region, LPC11xx: page erase
-#endif
+    static constexpr uint32_t PageSize = EepromStoreRegion::UnitSize; //!< unit of the region
 
 private:
     UserEepromStore(uint32_t size, uint32_t legacyCopySize, const EepromStoreRegion& region);

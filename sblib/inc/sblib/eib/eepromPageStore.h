@@ -11,6 +11,14 @@
 
 #include <cstdint>
 
+#include "sblib/platform_detect.h"
+
+#if defined(SBLIB_PLATFORM_LPC11XX) && !defined(IAP_EMULATION)
+// The LPC11xx keeps the user EEPROM in UserEepromFlash. The host tests (IAP_EMULATION) check the store with the
+// region of the RP2350 on the emulated flash.
+#   error "EepromPageStore is not offered on the LPC11xx, use UserEepromFlash"
+#endif
+
 /**
  * @brief Physical storage of a logical memory of @p logicalSize bytes in a flash region of N erase units of E bytes.
  *
@@ -77,8 +85,8 @@ public:
     /**
      * @brief Set up the store, the flash is not accessed before @ref begin().
      * @param regionStart   start of the flash region, aligned to @p unitSize
-     * @param unitCount     number of erase units N in the region (at most 255)
-     * @param unitSize      size E of an erase unit: FLASH_PAGE_SIZE (page erase) or FLASH_SECTOR_SIZE (sector erase)
+     * @param unitCount     number of erase units N in the region (at most 254)
+     * @param unitSize      size E of an erase unit: FLASH_SECTOR_SIZE (sector erase, @ref EepromStoreRegion::UnitSize)
      * @param logicalSize   size of the logical memory in bytes, at most @ref MaxLogicalPages * E
      * @param pageBuffer    RAM page of E bytes, aligned to FLASH_RAM_BUFFER_ALIGNMENT, owned by the caller
      */
@@ -90,14 +98,12 @@ public:
      *        else start empty.
      * @param legacyCopySize size of one copy in the legacy format (UserEeprom::flashSize(): 256, 1024 or 4096),
      *                       0 if there is no legacy format. The copies lie in one FLASH_SECTOR_SIZE sector of the
-     *                       region. A copy covers whole units, or lies inside one unit (BCU2 with E = 4096: four
-     *                       copies of 1024 bytes in one unit), then a migration moves the content into a data unit.
-     *                       As long as there is no directory, no unit with the last byte of a legacy copy is used;
-     *                       fewer than 3 other units are a configuration error (BCU1 with E = 256: every unit holds
-     *                       such a byte).
-     * @param legacyOffset   offset of the legacy sector from the region start, a multiple of FLASH_SECTOR_SIZE:
-     *                       0 on the LPC1115 (the region is the legacy sector), on the RP2350 the legacy sector is
-     *                       the last unit of the region
+     *                       region. A copy covers whole units (MASK0701, SYSTEMB), or lies inside one unit (BCU2:
+     *                       four copies of 1024 bytes in one unit), then a migration moves the content into a data
+     *                       unit. As long as there is no directory, no unit with the last byte of a legacy copy is
+     *                       used.
+     * @param legacyOffset   offset of the legacy sector from the region start, a multiple of FLASH_SECTOR_SIZE; on
+     *                       the RP2350 the legacy sector is the last unit of the region
      * @return true if the store is ready, false on an invalid configuration or a failed migration (@ref State::Fail)
      * @note A migration programs the flash synchronously (at most one erase and one program per step, with one
      *       retry; a copy inside one unit needs a data unit and the directory, so two steps).

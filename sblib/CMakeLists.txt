@@ -157,7 +157,9 @@ include(sblib.cmake) # list of all sblib source code files (*.h, *.cpp, ...)
 set(TARGET_ARM ${PROJECT_NAME}_arm)
 set(TARGET_X86 ${PROJECT_NAME}_x86)
 set(TARGET_X64 ${PROJECT_NAME}_x64)
-add_library(${TARGET_ARM} STATIC ${SBLIB_SRC}) # ARM sblib
+set(SBLIB_ARM_SRC ${SBLIB_SRC})
+list(REMOVE_ITEM SBLIB_ARM_SRC ${SBLIB_LPC11XX_EXCLUDED_SRC})
+add_library(${TARGET_ARM} STATIC ${SBLIB_ARM_SRC}) # ARM sblib
 add_library(${TARGET_X86} STATIC ${SBLIB_SRC}) # 32bit sblib
 add_library(${TARGET_X64} STATIC ${SBLIB_SRC}) # 64bit sblib
 

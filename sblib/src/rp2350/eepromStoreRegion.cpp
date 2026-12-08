@@ -27,11 +27,11 @@ static_assert(EepromStoreRegion::Rp2350Units >= 5, "N = 5: survives one bad unit
 
 EepromStoreRegion eepromStoreRegion()
 {
-    const uint32_t regionSize = EepromStoreRegion::Rp2350Units * FLASH_SECTOR_SIZE;
+    const uint32_t regionSize = EepromStoreRegion::Rp2350Units * EepromStoreRegion::UnitSize;
     const uint32_t storageSize = static_cast<uint32_t>(__sblib_storage_end - __sblib_storage_start);
 
     EepromStoreRegion region;
-    region.unitSize = FLASH_SECTOR_SIZE;
+    region.unitSize = EepromStoreRegion::UnitSize;
     region.legacyOffset = regionSize - FLASH_SECTOR_SIZE;
     if (storageSize < regionSize)
     {

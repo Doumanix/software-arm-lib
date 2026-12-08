@@ -21,11 +21,12 @@ namespace
     constexpr uint32_t Size = UserEepromMASK0701::SIZE; //!< user EEPROM of MASK0701
     constexpr uint32_t CopySize = FLASH_SECTOR_SIZE;    //!< size of a copy of the RAM mirror of MASK0701
     constexpr uint32_t Page = UserEepromStore::PageSize;
+    constexpr uint32_t TwoPages = 2 * Page; //!< MASK0701 fills one page of the store, a change of the page needs two
 
-    std::vector<uint8_t> readAll(const UserEepromBackend& backend)
+    std::vector<uint8_t> readAll(const UserEepromBackend& backend, const uint32_t size = Size)
     {
-        std::vector<uint8_t> bytes(Size);
-        backend.read(0, bytes.data(), Size);
+        std::vector<uint8_t> bytes(size);
+        backend.read(0, bytes.data(), size);
         return bytes;
     }
 
@@ -110,36 +111,43 @@ TEST_CASE("User EEPROM in the power fail safe page store", "[userEeprom][storeBa
 
     SECTION("a change of the page commits the RAM page with the bus paused")
     {
+        UserEepromStore twoPages(TwoPages, 0);
+        store = &twoPages;
+        store->setFlashGuard(&guard);
+        store->begin();
         REQUIRE(write(*store, 0, {0x11}));
         REQUIRE(write(*store, 1, {0x22})); // same page
         REQUIRE(guard.pauses == 0);
-        REQUIRE(write(*store, Page, {0x33})); // next page
+
+        // across a page border: the first part goes to the page in RAM, the second part needs a commit
+        REQUIRE(write(*store, Page - 1, {0x44, 0x55}));
         REQUIRE(guard.pauses == 1);
         REQUIRE(guard.stepsInPauses == 4);
         REQUIRE_FALSE(guard.paused);
         REQUIRE(store->pageStore().sequence() == 1);
+        REQUIRE(store->pageStore().bufferedPage() == 1);
 
-        // across a page border: the first part goes to the page in RAM, the second part needs a commit
-        REQUIRE(write(*store, 2 * Page - 1, {0x44, 0x55}));
+        REQUIRE(write(*store, 0, {0x33})); // other page
         REQUIRE(guard.pauses == 2);
         REQUIRE(guard.stepsInPauses == 8);
         REQUIRE(store->pageStore().sequence() == 2);
-        REQUIRE(store->pageStore().bufferedPage() == 2);
 
         // a page without changes needs no commit when the next one is loaded
         REQUIRE(store->flush());
-        REQUIRE_FALSE(write(*store, 0, {0x11}));
+        REQUIRE_FALSE(write(*store, Page, {0x55}));
         REQUIRE(guard.pauses == 2);
 
-        UserEepromStore restartedBackend(Size, CopySize);
+        UserEepromStore restartedBackend(TwoPages, 0);
         UserEepromStore* restarted = &restartedBackend;
         restarted->begin();
-        REQUIRE(readAll(*restarted) == readAll(*store));
+        REQUIRE(readAll(*restarted, TwoPages) == readAll(*store, TwoPages));
     }
 
     SECTION("without a guard the change of the page still commits")
     {
-        store->setFlashGuard(nullptr);
+        UserEepromStore twoPages(TwoPages, 0);
+        store = &twoPages;
+        store->begin();
         REQUIRE(write(*store, 0, {0x11}));
         REQUIRE(write(*store, Page, {0x22}));
         REQUIRE(store->pageStore().sequence() == 1);
@@ -148,6 +156,10 @@ TEST_CASE("User EEPROM in the power fail safe page store", "[userEeprom][storeBa
 #ifdef SBLIB_TEST_FATAL_ERROR_THROWS
     SECTION("a failed commit on a change of the page calls fatalError()")
     {
+        UserEepromStore twoPages(TwoPages, 0);
+        store = &twoPages;
+        store->setFlashGuard(&guard);
+        store->begin();
         REQUIRE(write(*store, 0, {0x11}));
         iap_fail_all = true;
         REQUIRE_THROWS_AS(write(*store, Page, {0x22}), std::logic_error); // fatal_error_throws.cpp
@@ -158,6 +170,9 @@ TEST_CASE("User EEPROM in the power fail safe page store", "[userEeprom][storeBa
 
     SECTION("State::Fail: failed(), flush reports false, writes change nothing, a restart starts again")
     {
+        UserEepromStore twoPages(TwoPages, 0);
+        store = &twoPages;
+        store->begin();
         REQUIRE(write(*store, 0, {0x11}));
         REQUIRE(store->flush());
         REQUIRE(write(*store, 0, {0x12}));
@@ -173,7 +188,7 @@ TEST_CASE("User EEPROM in the power fail safe page store", "[userEeprom][storeBa
         REQUIRE_FALSE(store->flush());
         iap_fail_all = false;
 
-        UserEepromStore restarted(Size, CopySize);
+        UserEepromStore restarted(TwoPages, 0);
         restarted.begin();
         REQUIRE_FALSE(restarted.pageStore().isFailed());
         REQUIRE_FALSE(restarted.failed());

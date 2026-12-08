@@ -169,6 +169,8 @@ TEST_CASE("EepromPageStore: configuration", "[EEPROM][PageStore]")
         REQUIRE(tooSmall.isFailed());
         EepromPageStore badUnit(rpRegion(), RpUnits, 512, 1024, pageBuffer);
         REQUIRE_FALSE(badUnit.begin(0));
+        EepromPageStore flashPageUnit(rpRegion(), 16, FLASH_PAGE_SIZE, 1024, pageBuffer); // the sector erases only
+        REQUIRE_FALSE(flashPageUnit.begin(0));
         EepromPageStore misaligned(rpRegion() + FLASH_PAGE_SIZE, RpUnits - 1, FLASH_SECTOR_SIZE, 1024, pageBuffer);
         REQUIRE_FALSE(misaligned.begin(0));
         EepromPageStore oddBuffer(rpRegion(), RpUnits, FLASH_SECTOR_SIZE, 1024, pageBuffer + 1);
