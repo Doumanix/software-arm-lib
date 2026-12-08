@@ -507,3 +507,380 @@ TEST_CASE("bus acknowledge: the length of the address table is read only for an 
         }
     }
 }
+
+// ------------------------------------------------------------------ acknowledge of faulty and foreign frames
+
+namespace
+{
+
+    // Short acknowledge characters: KNX 03_02_02 2.2.7, Figure 37 p. 32
+    constexpr uint8_t AckChar = 0xCC; // 1100 1100
+    constexpr uint8_t NakChar = 0x0C; // 0000 1100
+
+    // KNX 03_02_02 2.3.1, Figure 39 p. 34 (tas): end of the stop bit to the start bit of the acknowledge 15 bit times
+    // (1562.5 us) - 5 us to + 20 us, in whole us outwards
+    constexpr int64_t AckSlotMinUs = 1557;
+    constexpr int64_t AckSlotMaxUs = 1583;
+
+    constexpr uint16_t ForeignAddress = 0x1201; // 1.2.1
+    constexpr uint8_t UnknownGroupAddress = GroupAddress + 1;
+
+    // Frames of 1.1.2 (8 characters with the check octet): individual, group, broadcast
+    std::vector<uint8_t> toIndividual(const uint16_t address)
+    {
+        return withChecksum({0xB0, 0x11, 0x02, static_cast<uint8_t>(address >> 8), static_cast<uint8_t>(address & 0xff),
+                             0x60, 0x80});
+    }
+
+    std::vector<uint8_t> toGroup(const uint16_t address)
+    {
+        return withChecksum({0xBC, 0x11, 0x02, static_cast<uint8_t>(address >> 8), static_cast<uint8_t>(address & 0xff),
+                             0xE1, 0x00, 0x81});
+    }
+
+    // L_Data_Extended frame (KNX 03_02_02 2.2.5, Figure 32) of 1.1.2 to our individual address, apduLength octets
+    // after the TPCI octet
+    std::vector<uint8_t> extendedToUs(const uint8_t apduLength)
+    {
+        std::vector<uint8_t> tel = {0x3C, 0x60, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, apduLength, 0x00};
+        for (uint8_t i = 0; i < apduLength; ++i)
+        {
+            tel.push_back(static_cast<uint8_t>(0x80 + i));
+        }
+        return withChecksum(tel);
+    }
+
+    // Faults (KNX 03_02_02 2.5.3)
+    std::vector<uint8_t> checksumError(std::vector<uint8_t> frame)
+    {
+        frame.back() ^= 0x01;
+        return frame;
+    }
+
+    // Parity bit of character n inverted, the data bits as sent: a 0 parity bit is left out, a 1 parity bit
+    // becomes a 0 bit (extra pulse)
+    struct Fault
+    {
+        BitOffset offset = noOffset;
+        std::function<void(uint64_t t0)> extra;
+    };
+
+    Fault parityError(const std::vector<uint8_t>& frame, const size_t n)
+    {
+        const auto zeros = zeroBits(frame[n]);
+        if (std::find(zeros.begin(), zeros.end(), 9u) != zeros.end())
+        {
+            return {[n](const size_t c, const uint32_t k)
+                    {
+                        if (c == n && k == 9)
+                        {
+                            return OmitBit;
+                        }
+                        return 0;
+                    },
+                    {}};
+        }
+        return {noOffset, [n](const uint64_t t0) { sim::remoteLow(t0 + n * RemoteCharUs + 9 * BitTime, PulseTime); }};
+    }
+
+    // A 0 bit inside the stop bit of character n (framing error)
+    Fault stopBitError(const size_t n)
+    {
+        return {noOffset,
+                [n](const uint64_t t0) { sim::remoteLow(t0 + n * RemoteCharUs + 10 * BitTime + 20, PulseTime); }};
+    }
+
+    enum class Answer
+    {
+        None,
+        Ack,
+        Nak,
+        Other,
+    };
+
+    const char* name(const Answer a)
+    {
+        switch (a)
+        {
+            case Answer::None:
+                return "none";
+            case Answer::Ack:
+                return "ACK";
+            case Answer::Nak:
+                return "NAK";
+            default:
+                return "other";
+        }
+    }
+
+    struct Reaction
+    {
+        Answer answer = Answer::None;
+        int64_t delayUs = 0; // end of the stop bit of the frame to the start bit of our answer
+        size_t taken = 0;    // frames passed to the layer above
+    };
+
+    // Our only transmission after the frame f of the peer
+    Reaction reactionTo(const Peer& peer, const Peer::Frame& f, const Consumer& consumer)
+    {
+        Reaction r;
+        r.taken = consumer.received.size();
+        for (const auto& o: peer.ours)
+        {
+            if (o.startUs() < f.startUs)
+            {
+                continue;
+            }
+            if (r.answer != Answer::None || o.chars.size() != 1 || !o.chars[0].parityOk)
+            {
+                r.answer = Answer::Other;
+                continue;
+            }
+            r.delayUs = static_cast<int64_t>(o.startUs()) - static_cast<int64_t>(f.endOfStopUs());
+            if (o.chars[0].value == AckChar)
+            {
+                r.answer = Answer::Ack;
+            }
+            else if (o.chars[0].value == NakChar)
+            {
+                r.answer = Answer::Nak;
+            }
+            else
+            {
+                r.answer = Answer::Other;
+            }
+        }
+        return r;
+    }
+
+    struct Setup
+    {
+        uint8_t layerStatus = BCU_STATUS_LINK_LAYER | BCU_STATUS_TRANSPORT_LAYER;
+        bool tableLength0 = false; // address table of length 0: all group addresses
+    };
+
+    // The peer sends frame (with the fault) to a fresh bus, the application takes every frame at once
+    Reaction answerTo(const std::vector<uint8_t>& frame, const Fault& fault = {}, const Setup& setup = {})
+    {
+        startBus();
+        callback.layerStatus = setup.layerStatus;
+        if (setup.tableLength0)
+        {
+            addrTables.hasTable = true;
+            addrTables.lengthByte = 0;
+        }
+        Peer peer;
+        peer.attach();
+        Consumer consumer;
+        const uint64_t t0 = sim::now() + 1000;
+        peer.send(t0, frame, fault.offset);
+        if (fault.extra)
+        {
+            fault.extra(t0);
+        }
+        runMain(consumer, 60000);
+        addrTables = TestAddrTables{};
+        return reactionTo(peer, peer.sent[0], consumer);
+    }
+
+    void check(const Reaction& r, const Answer answer, const size_t taken)
+    {
+        INFO("answer " << name(r.answer) << ", expected " << name(answer));
+        CHECK(r.answer == answer);
+        CHECK(r.taken == taken);
+        if (answer != Answer::None)
+        {
+            CHECK(r.delayUs >= AckSlotMinUs);
+            CHECK(r.delayUs <= AckSlotMaxUs);
+        }
+    }
+
+} // namespace
+
+TEST_CASE("bus acknowledge: a faulty frame addressed to us gets a NAK and is not taken", "[rp2350][bus][ack][nak]")
+{
+    // KNX 03_02_02 2.4.2 p. 39: "If the received Frame is not correct (...) then the remote Data Link Layer shall
+    // send NAK-acknowledge", and it "shall not be passed to the Data Link Layer user". Not correct (2.5.3): parity,
+    // start/stop bit (framing) or check octet wrong. Addressed by the received content (2.4.2 p. 38): own individual
+    // address, group address of the table, broadcast, every group address with an address table of length 0
+    // (KNX 03_05_01 4.16.3.3.1).
+    const auto individual = toIndividual(OwnAddress);
+    const auto group = toGroup(GroupAddress);
+    SECTION("check octet, own individual address")
+    {
+        check(answerTo(checksumError(individual)), Answer::Nak, 0);
+    }
+    SECTION("check octet, group address of the table")
+    {
+        check(answerTo(checksumError(group)), Answer::Nak, 0);
+    }
+    SECTION("check octet, broadcast")
+    {
+        check(answerTo(checksumError(toGroup(0))), Answer::Nak, 0);
+    }
+    SECTION("check octet, unknown group address with an address table of length 0")
+    {
+        Setup setup;
+        setup.tableLength0 = true;
+        check(answerTo(checksumError(toGroup(UnknownGroupAddress)), {}, setup), Answer::Nak, 0);
+    }
+    SECTION("parity of character 1, own individual address")
+    {
+        check(answerTo(individual, parityError(individual, 1)), Answer::Nak, 0);
+    }
+    SECTION("parity of character 6, group address of the table")
+    {
+        check(answerTo(group, parityError(group, 6)), Answer::Nak, 0);
+    }
+    SECTION("parity of the check octet, own individual address")
+    {
+        check(answerTo(individual, parityError(individual, individual.size() - 1)), Answer::Nak, 0);
+    }
+    SECTION("stop bit of character 2, own individual address")
+    {
+        check(answerTo(individual, stopBitError(2)), Answer::Nak, 0);
+    }
+    SECTION("stop bit of character 7, group address of the table")
+    {
+        check(answerTo(group, stopBitError(7)), Answer::Nak, 0);
+    }
+}
+
+TEST_CASE("bus acknowledge: the NAK comes at the time of the ACK", "[rp2350][bus][ack][nak]")
+{
+    // KNX 03_02_02 2.2.7 p. 32: every short acknowledge follows 15 bit times of idle time; Figure 39 p. 34 (tas)
+    const auto frame = toIndividual(OwnAddress);
+    const Reaction ack = answerTo(frame);
+    const Reaction nak = answerTo(checksumError(frame));
+    REQUIRE(ack.answer == Answer::Ack);
+    REQUIRE(nak.answer == Answer::Nak);
+    CHECK(nak.delayUs == ack.delayUs);
+    CHECK(nak.delayUs >= AckSlotMinUs);
+    CHECK(nak.delayUs <= AckSlotMaxUs);
+}
+
+TEST_CASE("bus acknowledge: faulty frames without NAK", "[rp2350][bus][ack][nak]")
+{
+    // KNX 03_02_02 2.4.2 p. 39: a frame that does not address us gets no acknowledge. 2.4.1 p. 37: an unknown frame
+    // format gets none (recommended). 2.4.2 p. 38: a frame needs 8 to 23 characters (standard) to be correct.
+    SECTION("check octet, foreign individual address")
+    {
+        check(answerTo(checksumError(toIndividual(ForeignAddress))), Answer::None, 0);
+    }
+    SECTION("parity, group address not in the table")
+    {
+        const auto frame = toGroup(UnknownGroupAddress);
+        check(answerTo(frame, parityError(frame, 6)), Answer::None, 0);
+    }
+    SECTION("check octet, unknown frame format (control field 0xB1)")
+    {
+        check(answerTo(checksumError(withChecksum({0xB1, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x60, 0x80}))),
+              Answer::None, 0);
+    }
+    SECTION("check octet, 7 characters to our individual address")
+    {
+        check(answerTo(checksumError(withChecksum({0xB0, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x60}))),
+              Answer::None, 0);
+    }
+    SECTION("check octet, 24 characters (standard frame above 23) to our individual address")
+    {
+        std::vector<uint8_t> frame = {0xB0, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x6F, 0x00};
+        while (frame.size() < 23)
+        {
+            frame.push_back(0x55);
+        }
+        check(answerTo(checksumError(withChecksum(frame))), Answer::None, 0);
+    }
+}
+
+TEST_CASE("bus acknowledge: the same locks for NAK as for ACK", "[rp2350][bus][ack][nak]")
+{
+    // Bus::handleTelegram(): no acknowledge if the link layer is not in normal mode, and none for a frame that is
+    // only taken because the transport layer is off (KNX 03_02_02 2.4.2: only an addressed frame is acknowledged)
+    SECTION("link layer off: no NAK")
+    {
+        Setup setup;
+        setup.layerStatus = BCU_STATUS_TRANSPORT_LAYER;
+        check(answerTo(checksumError(toIndividual(OwnAddress)), {}, setup), Answer::None, 0);
+    }
+    SECTION("transport layer off, foreign individual address: no NAK, not taken")
+    {
+        Setup setup;
+        setup.layerStatus = BCU_STATUS_LINK_LAYER;
+        check(answerTo(checksumError(toIndividual(ForeignAddress)), {}, setup), Answer::None, 0);
+    }
+    SECTION("transport layer off, own individual address: NAK, not taken")
+    {
+        Setup setup;
+        setup.layerStatus = BCU_STATUS_LINK_LAYER;
+        check(answerTo(checksumError(toIndividual(OwnAddress)), {}, setup), Answer::Nak, 0);
+    }
+}
+
+TEST_CASE("bus acknowledge: correct frames as before", "[rp2350][bus][ack][nak]")
+{
+    // KNX 03_02_02 2.4.2 p. 39: a correct addressed frame gets an ACK; without resources no ACK (BUSY only if the
+    // frame can be taken within 100 ms, the library sends none); 2.4.2 p. 39 recommends no acknowledge for a frame
+    // above the own reception capabilities
+    SECTION("addressed, buffer free: ACK, taken")
+    {
+        check(answerTo(toIndividual(OwnAddress)), Answer::Ack, 1);
+    }
+    SECTION("not addressed: none")
+    {
+        check(answerTo(toIndividual(ForeignAddress)), Answer::None, 0);
+    }
+    SECTION("unknown frame format (control field 0xB1): none")
+    {
+        check(answerTo(withChecksum({0xB1, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x60, 0x80})), Answer::None,
+              0);
+    }
+    SECTION("7 characters: none")
+    {
+        check(answerTo(withChecksum({0xB0, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x60})), Answer::None, 0);
+    }
+    SECTION("repetition of the frame still in the buffer: ACK, not taken again; another frame: none")
+    {
+        startBus();
+        Peer peer;
+        peer.attach();
+        const auto frame = toIndividual(OwnAddress);
+        const auto other = toGroup(GroupAddress);
+        peer.send(sim::now() + 1000, frame);
+        sim::advance(30000); // nobody takes the frame from the buffer
+        REQUIRE(bus->telegramReceived());
+        peer.send(sim::now() + 1000, repeated(frame));
+        sim::advance(30000);
+        peer.send(sim::now() + 1000, other);
+        sim::advance(30000);
+        REQUIRE(peer.sent.size() == 3);
+        const TxFrame* repetition = peer.acknowledgeOf(peer.sent[1]);
+        REQUIRE(repetition != nullptr);
+        CHECK(repetition->chars[0].value == AckChar);
+        CHECK(peer.acknowledgeOf(peer.sent[2]) == nullptr);
+        CHECK(std::vector<uint8_t>(bus->telegram, bus->telegram + bus->telegramLen) == frame);
+    }
+}
+
+TEST_CASE("bus acknowledge: an extended frame with a fault", "[rp2350][bus][ack][nak][lf]")
+{
+    // KNX 03_02_02 2.4.2 p. 38: an L_Data_Extended frame of 9 to 263 characters is checked like a standard frame
+    const auto frame = extendedToUs(20);
+#if SBLIB_MAX_APDU_LENGTH > 15
+    SECTION("check octet: NAK")
+    {
+        check(answerTo(checksumError(frame)), Answer::Nak, 0);
+    }
+    SECTION("parity of character 10: NAK")
+    {
+        check(answerTo(frame, parityError(frame, 10)), Answer::Nak, 0);
+    }
+    SECTION("correct: ACK, taken")
+    {
+        check(answerTo(frame), Answer::Ack, 1);
+    }
+#else
+    // With the maximum APDU length 15 the library ignores extended frames (above its reception capabilities)
+    check(answerTo(checksumError(frame)), Answer::None, 0);
+#endif
+}

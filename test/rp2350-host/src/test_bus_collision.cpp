@@ -249,6 +249,26 @@ TEST_CASE("bus collision: after 4 lost arbitrations the telegram is given up", "
     CHECK_FALSE(callback.lastSuccessful);
 }
 
+TEST_CASE("bus collision: a faulty frame that won the arbitration gets no NAK", "[rp2350][bus][collision][nak]")
+{
+    // The frame of the peer to our group address has a wrong check octet (KNX 03_02_02 2.5.3) and would get a NAK
+    // (2.4.2 p. 39). After a collision of our own frame Bus::handleTelegram() sends none: the bytes up to the
+    // collision are a copy of what we sent. The frame is not taken, ours is sent again.
+    Peer peer;
+    auto remote = remoteGroupWrite(0);
+    remote.back() ^= 0x01;
+    runCollision(peer, remote, 0);
+    CHECK_FALSE(bus->telegramReceived());
+    REQUIRE_FALSE(peer.sent.empty());
+    CHECK(peer.sent[0].bytes == remote);
+    CHECK(peer.acknowledgeOf(peer.sent[0]) == nullptr);
+    const auto data = peer.dataFrames();
+    REQUIRE(data.size() >= 2);
+    CHECK(data[0].collided);
+    CHECK(data[1].bytes() ==
+          withChecksum({0xBC, OwnAddress >> 8, OwnAddress & 0xff, 0x00, GroupAddress, 0xE1, 0x00, 0x81}));
+}
+
 TEST_CASE("bus collision: an acknowledge collides with the NACK of another receiver", "[rp2350][bus][collision]")
 {
     // KNX: on the wire NACK (0x0C) wins over ACK (0xCC) at bit 6; ack_char is not repeated
