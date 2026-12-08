@@ -145,17 +145,19 @@ TEST_CASE("bus: acknowledges a group telegram of the address table, ignores othe
     }
 }
 
-TEST_CASE("bus: a telegram with a wrong checksum is neither taken nor acknowledged", "[rp2350][bus]")
+TEST_CASE("bus: a telegram with a wrong checksum is not taken and gets a NAK", "[rp2350][bus]")
 {
-    // Deviation of the library from KNX 03_02_02 2.4.2 p. 39: "If the received Frame is not correct (see above)
-    // then the remote Data Link Layer shall send NAK-acknowledge." Bus::handleTelegram() sends no NAK.
+    // KNX 03_02_02 2.4.2 p. 39: "If the received Frame is not correct (see above) then the remote Data Link Layer
+    // shall send NAK-acknowledge." NAK is 0000 1100 (2.2.7, Figure 37 p. 32). More cases: test_bus_receive.cpp.
     startBus();
     auto rx = withChecksum({0xB0, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x60, 0x80});
     rx.back() ^= 0x01;
     remoteSend(sim::now() + 1000, rx);
     sim::advance(50000);
     CHECK_FALSE(bus->telegramReceived());
-    CHECK(decodeTx().empty());
+    const auto chars = decodeTx();
+    REQUIRE(chars.size() == 1);
+    CHECK(chars[0].value == 0x0C);
 }
 
 TEST_CASE("bus: late timer interrupts keep the frame and the pulse width", "[rp2350][bus]")

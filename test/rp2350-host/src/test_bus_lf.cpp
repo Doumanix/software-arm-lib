@@ -148,15 +148,22 @@ TEST_CASE("bus extended frame: a frame above the buffer size is discarded withou
 }
 #   endif
 
+TEST_CASE("bus extended frame: a wrong checksum gets a NAK like a standard frame", "[rp2350][bus][lf]")
+{
+    // KNX 03_02_02 2.4.2 p. 39: a frame that is not correct gets a NAK (0000 1100, 2.2.7 Figure 37 p. 32)
+    startBus();
+    auto frame = extendedFrame(OwnAddress, false, 20);
+    frame.back() ^= 0x01;
+    receive(frame);
+    CHECK_FALSE(bus->telegramReceived());
+    const auto chars = decodeTx();
+    REQUIRE(chars.size() == 1);
+    CHECK(chars[0].value == 0x0C);
+}
+
 TEST_CASE("bus extended frame: invalid frames are discarded without any acknowledge", "[rp2350][bus][lf]")
 {
     startBus();
-    SECTION("wrong checksum (like a standard frame)")
-    {
-        auto frame = extendedFrame(OwnAddress, false, 20);
-        frame.back() ^= 0x01;
-        receive(frame);
-    }
     SECTION("extended frame format not 0000b")
     {
         receive(extendedFrame(OwnAddress, false, 20, 0x01));
