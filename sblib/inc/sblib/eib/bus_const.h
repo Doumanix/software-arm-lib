@@ -123,7 +123,7 @@ enum TxErrorCode : uint16_t
 
 /**
  * Maximum time from the start bit of a character to the start bit of the next character of the same frame,
- * KNX 03_02_02 2.3.1 p. 34 figure 40, inner_frame_char: tcp <= 13 bit times + 30 us = 1354.2 + 30 = 1384.2 us.
+ * KNX 03_02_02 2.3.1 p. 35 figure 40, inner_frame_char: tcp <= 13 bit times + 30 us = 1354.2 + 30 = 1384.2 us.
  * The timer counts whole us: 1384 us is the last tick inside the limit, 1385 us the first one outside.
  * BIT_TIMES_DELAY(13) = 1354 us (13/9600 s, rounded), plus 30 us gives these 1384 us.
  */

@@ -59,6 +59,13 @@ namespace bustest
         return (n * 1000000 + 4800) / 9600;
     }
 
+    // At a captured start bit bus.cpp presets its timer with the time since the edge plus StartBitProcessingTime of
+    // the platform (timer.h, RECV_WAIT_FOR_STARTBIT_OR_TELEND), the run time of its code between reading and setting
+    // the timer. The simulation does not model the run time of the code, so from the start bit on the timer of the
+    // library runs TimerLeadUs ahead of the bus: every limit it checks within a character, up to the end of the
+    // frame, comes TimerLeadUs earlier on the simulated bus. The cases place their edges TimerLeadUs earlier.
+    constexpr int64_t TimerLeadUs = StartBitProcessingTime;
+
     class TestCallback : public CallbackBus
     {
     public:

@@ -225,29 +225,34 @@ TEST_CASE("bus jitter: bit edges within the KNX window -7..+33 us are received a
 TEST_CASE("bus jitter: bit edges up to 35 us early are still accepted (bus.cpp tolerance)", "[rp2350][bus][jitter]")
 {
     // RECV_BITS_OF_BYTE: "check window should be at least n*104-7us *** we use -35us to be more tolerant". The timer
-    // runs 2 us ahead here (preset at the start bit, see "later than the KNX window"): 37 us early is the last edge
-    // inside the tolerance.
+    // of the library runs TimerLeadUs ahead (bus_test_support.h): 35 us early on its timer is the last edge inside
+    // the tolerance.
     checkReceived(receiveWith(toUs, dataBits(-20)));
-    checkReceived(receiveWith(toUs, dataBits(-37)));
+    DYNAMIC_SECTION("35 us early on the timer of the library (" << 35 + TimerLeadUs << " us on the bus)")
+    {
+        checkReceived(receiveWith(toUs, dataBits(static_cast<int>(-35 - TimerLeadUs))));
+    }
 }
 
 TEST_CASE("bus jitter: bit edges outside the window are rejected, the bus recovers", "[rp2350][bus][jitter]")
 {
-    // >= 69 us late: the edge belongs to the next bit (BIT_WAIT_TIME). More than 35 us early (38 us with the timer
-    // 2 us ahead, see "up to 35 us early") there are two limits: after a 0 bit RECV_BITS_OF_BYTE ignores the edge
+    // >= 69 us late: the edge belongs to the next bit (BIT_WAIT_TIME). More than 35 us early on the timer of the
+    // library (see "up to 35 us early") there are two limits: after a 0 bit RECV_BITS_OF_BYTE ignores the edge
     // (BIT_TIME - 35, section "only after 0 bits"), after 1 bits it lies before BIT_WAIT_TIME of the bit before and
     // belongs to that one (also in "all bits"). Each gives a wrong character, parity or checksum fails.
+    constexpr auto TooEarlyUs = static_cast<int>(-36 - TimerLeadUs);
     SECTION("all bits 70 us late")
     {
         checkRejected(receiveWith(toUs, dataBits(70)));
     }
-    SECTION("all bits 38 us early")
+    DYNAMIC_SECTION("all bits 36 us early on the timer of the library (" << -TooEarlyUs << " us on the bus)")
     {
-        checkRejected(receiveWith(toUs, dataBits(-38)));
+        checkRejected(receiveWith(toUs, dataBits(TooEarlyUs)));
     }
-    SECTION("38 us early only after 0 bits, the edges after 1 bits on time")
+    DYNAMIC_SECTION("36 us early on the timer of the library (" << -TooEarlyUs
+                    << " us on the bus) only after 0 bits, the edges after 1 bits on time")
     {
-        checkRejected(receiveWith(toUs, afterZeroBit(toUs, -38)));
+        checkRejected(receiveWith(toUs, afterZeroBit(toUs, TooEarlyUs)));
     }
 }
 
@@ -257,17 +262,20 @@ TEST_CASE("bus jitter: a bit edge later than the KNX window is accepted and mark
     // KNX 03_02_02 1.2.2.8, Figure 22 p. 18: the edge of bit n is accepted from n bit times - 7 us to n bit times
     // + 33 us. RECV_BITS_OF_BYTE marks a later edge with RX_TIMING_ERROR_SPIKE (BIT_OFFSET_MAX); rx_error is not part
     // of `valid` (Bus::handleTelegram()), so the telegram is still taken and acknowledged, edges up to 66 us late
-    // belong to their bit. At the start bit bus.cpp presets its timer with 2 us for its processing
-    // (RECV_WAIT_FOR_STARTBIT_OR_TELEND), which takes no time in the simulation: here the mark starts 2 us early,
-    // at +32 us, so the last edge checked inside the window is +31 us. Early edges are taken down to 35 us early
+    // belong to their bit. The limit is checked on the timer of the library, which runs TimerLeadUs ahead
+    // (bus_test_support.h): the edges on the bus come TimerLeadUs earlier. Early edges are taken down to 35 us early
     // without a mark (see "up to 35 us early"): the lower limit of the window (-7 us) shows no behaviour.
-    SECTION("all bits 31 us late: inside the window, not marked")
+    constexpr int64_t LastInsideUs = 33; // Figure 22
+    constexpr int64_t FirstOutsideUs = LastInsideUs + 1;
+    DYNAMIC_SECTION("all bits " << LastInsideUs << " us late (" << LastInsideUs - TimerLeadUs
+                    << " us on the bus): inside the window, not marked")
     {
-        CHECK_FALSE(receivedWithTimingError(31));
+        CHECK_FALSE(receivedWithTimingError(static_cast<int>(LastInsideUs - TimerLeadUs)));
     }
-    SECTION("all bits 34 us late: outside the window, marked")
+    DYNAMIC_SECTION("all bits " << FirstOutsideUs << " us late (" << FirstOutsideUs - TimerLeadUs
+                    << " us on the bus): outside the window, marked")
     {
-        CHECK(receivedWithTimingError(34));
+        CHECK(receivedWithTimingError(static_cast<int>(FirstOutsideUs - TimerLeadUs)));
     }
     SECTION("all bits 40 us late")
     {
@@ -282,21 +290,22 @@ TEST_CASE("bus jitter: a bit edge later than the KNX window is accepted and mark
 TEST_CASE("bus jitter: a longer pause between characters ends the telegram after 13 bit times + 30 us",
           "[rp2350][bus][jitter]")
 {
-    // KNX 03_02_02 2.3.1, Figure 40 p. 34 (inner_frame_char): from start bit to start bit of two characters of a
+    // KNX 03_02_02 2.3.1, Figure 40 p. 35 (inner_frame_char): from start bit to start bit of two characters of a
     // frame at most 13 bit times + 30 us = 13 / 9600 s + 30 us = 1354.2 + 30 = 1384.2 us. In whole us the last
-    // start bit inside is 1384 us after the previous one, the first one outside 1385 us.
+    // start bit inside is 1384 us after the previous one. The specification only requires to accept it; that the
+    // next us ends the frame (MAX_CHAR_START_TO_START_TIME) is the limit of the library.
     constexpr int64_t LastInsideUs = 13 * 1000000 / 9600 + 30; // 1384 us
-    constexpr int64_t FirstOutsideUs = LastInsideUs + 1;      // 1385 us
-    // At the start bit bus.cpp presets its timer with 2 us for its processing (RECV_WAIT_FOR_STARTBIT_OR_TELEND),
-    // which takes no time in the simulation: the end of the frame comes 2 us early, so both cases are 2 us earlier
-    // here (1382 and 1383 us). The remote sender places its characters RemoteCharUs (1352 us) apart.
-    constexpr int64_t SimulationPresetUs = 2;
-    constexpr auto Base = static_cast<int64_t>(RemoteCharUs) + SimulationPresetUs;
-    SECTION("1384 us start bit to start bit: one telegram")
+    constexpr int64_t FirstOutsideUs = LastInsideUs + 1;      // 1385 us, limit of the library
+    // The end of the frame is checked on the timer of the library, which runs TimerLeadUs ahead (bus_test_support.h):
+    // on the bus both cases come TimerLeadUs earlier. The remote sender places its characters RemoteCharUs apart.
+    constexpr auto Base = static_cast<int64_t>(RemoteCharUs) + TimerLeadUs;
+    DYNAMIC_SECTION(LastInsideUs << " us start bit to start bit (" << LastInsideUs - TimerLeadUs
+                    << " us on the bus): one telegram")
     {
         checkReceived(receiveWith(toUs, secondCharacter(static_cast<int>(LastInsideUs - Base))));
     }
-    SECTION("1385 us start bit to start bit: the telegram is split and rejected")
+    DYNAMIC_SECTION(FirstOutsideUs << " us start bit to start bit (" << FirstOutsideUs - TimerLeadUs
+                    << " us on the bus): limit of the library, the telegram is split and rejected")
     {
         checkRejected(receiveWith(toUs, secondCharacter(static_cast<int>(FirstOutsideUs - Base))));
     }

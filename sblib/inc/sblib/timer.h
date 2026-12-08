@@ -118,6 +118,21 @@ unsigned int elapsed(unsigned int ref);
 #   endif
 #endif
 
+/**
+ * Processing time in microseconds between reading a timer with Timer::value() and setting it with
+ * Timer::value(unsigned int). The bus presets its timer at a captured start bit with the time since the edge plus
+ * this time, so that the timer runs in step with the bus (Bus::timerInterruptHandler(),
+ * RECV_WAIT_FOR_STARTBIT_OR_TELEND).
+ */
+#if defined(SBLIB_PLATFORM_RP2350)
+// Not measured, the value of the LPC11xx. By the disassembly of the release build the code between the two reads of
+// the system timer takes about 55 to 110 cycles at 150 MHz (0.4 to 0.7 us), so the whole us is not certain.
+constexpr unsigned int StartBitProcessingTime = 2;
+#else
+// LPC11xx at 48 MHz: about 2 us, the value of the original code
+constexpr unsigned int StartBitProcessingTime = 2;
+#endif
+
 #if defined(SBLIB_PLATFORM_LPC11XX)
 /**
  * @def DELAY_USEC_HIGH_PRECISION macro for higher precision microsecond delay

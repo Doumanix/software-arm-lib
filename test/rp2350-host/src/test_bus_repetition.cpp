@@ -97,10 +97,9 @@ namespace
     // regardless of whether the bus is free)
     constexpr int64_t NackRepeatGapUs = bitTimesUs(50);
     constexpr int64_t BusyRepeatGapUs = bitTimesUs(150);
-    // The library counts the wait from its own detection of the end of the stop bit; it presets its timer at the
-    // start bit of the acknowledge with 2 us for its processing (RECV_WAIT_FOR_STARTBIT_OR_TELEND), which takes no
-    // time in the simulation. So the last repetition (no random delay) starts 2 us before the time above.
-    constexpr int64_t GapEarlyUs = 2;
+    // The library counts the wait from its own detection of the end of the stop bit; from the start bit of the
+    // acknowledge its timer runs TimerLeadUs ahead (bus_test_support.h). So the last repetition (no random delay)
+    // starts TimerLeadUs before the time above.
     // Upper limit of this test, KNX gives no maximum: random delay of the library before sending (up to 3 bit
     // times) plus its detection of the end of the acknowledge (2 bit times + 30 us after the stop bit) plus 10 us
     constexpr int64_t GapMarginUs = bitTimesUs(3) + bitTimesUs(2) + 30 + 10;
@@ -121,7 +120,7 @@ TEST_CASE("bus acknowledge: BUSY repeats after 150 bit times, then ACK finishes"
             CHECK(data[0].bytes() == ourFrame);
             CHECK(data[1].bytes() == repeated(ourFrame));
             const auto gaps = repetitionGaps(peer, data);
-            CHECK(gaps[0] >= BusyRepeatGapUs - GapEarlyUs);
+            CHECK(gaps[0] >= BusyRepeatGapUs - TimerLeadUs);
             CHECK(gaps[0] <= BusyRepeatGapUs + GapMarginUs);
             CHECK(callback.finished == 1);
             CHECK(callback.lastSuccessful);
@@ -137,7 +136,7 @@ TEST_CASE("bus acknowledge: NACK repeats after 50 bit times, then ACK finishes",
     REQUIRE(data.size() == 2);
     CHECK(data[1].bytes() == repeated(ourFrame));
     const auto gaps = repetitionGaps(peer, data);
-    CHECK(gaps[0] >= NackRepeatGapUs - GapEarlyUs);
+    CHECK(gaps[0] >= NackRepeatGapUs - TimerLeadUs);
     CHECK(gaps[0] <= NackRepeatGapUs + GapMarginUs);
     CHECK(callback.lastSuccessful);
 }
@@ -188,7 +187,7 @@ TEST_CASE("bus acknowledge: 3 repetitions on BUSY or NACK, then reported as fail
             }
             for (const auto gap: repetitionGaps(peer, data))
             {
-                CHECK(gap >= minGap - GapEarlyUs);
+                CHECK(gap >= minGap - TimerLeadUs);
                 CHECK(gap <= minGap + GapMarginUs);
             }
             CHECK(callback.finished == 1);
