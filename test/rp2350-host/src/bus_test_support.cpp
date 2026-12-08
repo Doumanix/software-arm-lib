@@ -147,7 +147,8 @@ namespace bustest
         timertest::handlerHook = busTimerInterrupt;
         sim::connectBus(PIN_EIB_TX, PIN_EIB_RX, echoDelayUs);
         callback = TestCallback{};
-        bus = std::make_unique<TestBus>(&addrTables, timer16_1, PIN_EIB_RX, PIN_EIB_TX, CAP0, TIMER_MATCH_MAT0, &callback);
+        bus = std::make_unique<TestBus>(&addrTables, timer16_1, PIN_EIB_RX, PIN_EIB_TX, CAP0, TIMER_MATCH_MAT0,
+                                        &callback);
         bus->begin(OwnAddress);
         sim::advance(20000); // 42 bit times INIT + 50 bit times wait -> IDLE
     }
