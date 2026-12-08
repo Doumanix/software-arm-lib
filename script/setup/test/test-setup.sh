@@ -1827,6 +1827,25 @@ else
     fail "json_string or json_valid wrong"
 fi
 
+# The last line of a run that passed: without skipped steps (a first complete run) as before, otherwise the steps of
+# the earlier run; a full run that passes needs real tools, so the line is checked here alone
+CASE="finish line names the skipped steps"
+# shellcheck disable=SC2016
+finish_none=$(bash -c 'source "$1"; finish_line' _ "$SETUP")
+# shellcheck disable=SC2016
+finish_one=$(bash -c 'source "$1"; SB_SKIPPED=(7); finish_line' _ "$SETUP")
+# shellcheck disable=SC2016
+finish_some=$(bash -c 'source "$1"; SB_SKIPPED=(0 1 2 4 6 7); finish_line' _ "$SETUP")
+if [[ $finish_none == "setup finished: all checks PASS" ]] &&
+   [[ $finish_one == "setup finished: all checks PASS (step 7 from an earlier run, not checked again; run with"* ]] &&
+   [[ $finish_one == *"--restart to check it again)" ]] &&
+   [[ $finish_some == "setup finished: all checks PASS (steps 0-2, 4, 6-7 from an earlier run, not checked again;"* ]]
+then
+    pass
+else
+    fail "'$finish_none' '$finish_one' '$finish_some'"
+fi
+
 start "vscode workspace"
 custom_args
 SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
@@ -2375,22 +2394,29 @@ else
 fi
 MCUX_BUILT="$DIR"
 
-# A .cproject with changes of the developer before 7j is not reset: 7j fails and names it, the others are reset
+# A .cproject with changes of the developer before 7j is not reset: 7j fails and names it with the note that the IDE
+# may have rewritten it too, the others are reset; another changed file of the developer (sblib/.project) gets no note
 start "build check 7j keeps a changed cproject of the developer"
 DIR="$MCUX_BUILT"
 OUT="$DIR.own.out"
 printf '<!-- mine -->\n' >> "$DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1/.cproject"
+printf '<!-- mine -->\n' >> "$DIR/repos/software-arm-incubation/software-arm-lib/sblib/.project"
 mcuxpresso_run ''
+note="(changed before the build; the IDE may have rewritten it too, check before you commit)"
 if [[ $RC == 5 ]] && grep -qF "7j  FAIL" "$DIR/setup-report.txt" &&
    grep -qF "WARNING: actuators/outputs/out8-bcu1/.cproject has changes of your own; the setup does not reset" "$OUT" &&
-   grep -qF "[7] (j)   apps:  M actuators/outputs/out8-bcu1/.cproject" "$OUT" &&
+   grep -qxF "[7] (j) FAIL: the repositories have changes after the build (git status --porcelain):" "$OUT" &&
+   grep -qxF "[7] (j)   apps:  M actuators/outputs/out8-bcu1/.cproject $note" "$OUT" &&
+   grep -qxF "[7] (j)   lib:   M sblib/.project" "$OUT" && [[ "$(grep -cF "$note" "$OUT")" == 1 ]] &&
    grep -qF "<!-- mine -->" "$DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1/.cproject" &&
-   [[ -z "$(git -C "$DIR/repos/software-arm-incubation/software-arm-lib" status --porcelain)" ]]; then
+   [[ "$(git -C "$DIR/repos/software-arm-incubation/software-arm-lib" status --porcelain)" == " M sblib/.project" ]]
+then
     pass
 else
     fail "rc $RC"
 fi
 "${GIT[@]}" -C "$DIR/repos/software-arm-incubation" checkout -q -- actuators/outputs/out8-bcu1/.cproject
+"${GIT[@]}" -C "$DIR/repos/software-arm-incubation/software-arm-lib" checkout -q -- sblib/.project
 
 # Step 7 is not done after a FAIL, the next run repeats it; the .cproject rewrites are reset after a FAIL as well
 start "build check 7j fails on build errors"
@@ -2436,14 +2462,16 @@ else
     fail "rc $RC"
 fi
 
+# Only the IDE changed files: they are listed without the note on changes before the build
 start "build check 7j fails on changes in the repositories"
 DIR="$MCUX_BUILT"
 OUT="$DIR.changes.out"
 SB_TEST_IDE_CHANGES=1 mcuxpresso_run ''
 if [[ $RC == 5 ]] && grep -qF "7j  FAIL" "$DIR/setup-report.txt" &&
-   grep -qF "[7] (j) FAIL: the IDE changed the repositories (git status --porcelain):" "$OUT" &&
-   grep -qF "[7] (j)   lib:   M sblib/.project" "$OUT" &&
-   grep -qF "[7] (j)   apps:  M actuators/outputs/out8-bcu1/.project" "$OUT" && ! grep -qF "(j) PASS" "$OUT"; then
+   grep -qxF "[7] (j) FAIL: the repositories have changes after the build (git status --porcelain):" "$OUT" &&
+   grep -qxF "[7] (j)   lib:   M sblib/.project" "$OUT" &&
+   grep -qxF "[7] (j)   apps:  M actuators/outputs/out8-bcu1/.project" "$OUT" &&
+   ! grep -qF "changed before the build" "$OUT" && ! grep -qF "(j) PASS" "$OUT"; then
     pass
 else
     fail "rc $RC"
@@ -2761,9 +2789,14 @@ if [[ $RC == 5 ]] && grep -qF "usermod -aG plugdev,dialout tester" "$DIR/sudo-ma
    [[ "$(tail -n 1 "$DIR/setup-report.txt")" == "  Log in again"* ]] &&
    grep -B 1 -x "Next:" "$DIR/setup-report.txt" | grep -qF "fix the FAIL items first"; then
     printf 'done=7\n' >> "$DIR/setup-state.txt"
+    cp -- "$DIR/setup-report.txt" "$DIR/setup-report.before"
     OUT="$DIR.finished.out"
     HOME="$DIR/home" run --yes
-    if [[ $RC == 0 ]] && grep -qF "setup finished: all checks PASS" "$OUT" &&
+    # A run again after PASS skips all steps: the last line says so, setup-report.txt stays the one of the earlier run
+    finished="setup finished: all checks PASS (steps 0-7 from an earlier run, not checked again; run with --restart"
+    finished+=" to check them again)"
+    if [[ $RC == 0 ]] && grep -qxF "$finished" "$OUT" &&
+       cmp -s -- "$DIR/setup-report.txt" "$DIR/setup-report.before" &&
        [[ "$(tail -n 1 "$OUT")" == "$bashrc" ]] && ! grep -qF "Log in again" "$OUT" &&
        [[ ! -e $DIR/home/.bashrc ]]; then
         pass
@@ -2783,8 +2816,11 @@ printf '#!/bin/sh\ncase $1 in -un) echo tester ;; -nG) echo users ;; esac\n' > "
 chmod +x "$DIR/stub bin/id"
 printf 'done=7\n' >> "$DIR/setup-state.txt"
 PATH="$DIR/stub bin:$PATH" SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" run --yes --allow-sudo
+# A run that continues: only the steps of the earlier run are named in the last line (step 6 ran now)
+finished="setup finished: all checks PASS (steps 0-5, 7 from an earlier run, not checked again; run with --restart"
+finished+=" to check them again)"
 if [[ $RC == 0 ]] && grep -qF "usermod -aG plugdev,dialout tester" "$DIR/sudo-marker" &&
-   grep -qF "setup finished: all checks PASS" "$OUT" &&
+   grep -qxF "$finished" "$OUT" &&
    [[ "$(tail -n 1 "$OUT")" == "Log in again: the groups plugdev,dialout were added in this run" ]]; then
     pass
 else

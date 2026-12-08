@@ -48,10 +48,11 @@ It checks the system, offers missing packages (`sudo apt-get`, only after asking
 older than 3.28, and runs a build check: `build-lpc.cmake` (Arm GNU Toolchain and Ninja go to `.toolchain/`) and
 out8-bcu1, optionally the host tests (`--with-host-tests`). The check uses `SOURCE_DATE_EPOCH=1735689600`, so the
 image hashes in `setup-report.txt` can be compared. Everything stays in the folder; `source selfbus-env.sh` sets
-`ARM_TOOLCHAIN_PATH` and `PATH`. A stopped run continues where it ended, `--restart` starts again. `--help` lists all
-options. Offline tests: `bash script/setup/test/test-setup.sh`. The submodule pointer of the apps is not changed, so
-`git submodule update` in the apps would set the library back to that older commit; switch the branch in
-`software-arm-lib` instead.
+`ARM_TOOLCHAIN_PATH` and `PATH`. A stopped run continues where it ended, `--restart` starts again. A run again in the
+same folder does not check the steps that are done already (its last line names them); `--restart` checks them again.
+`--help` lists all options. Offline tests: `bash script/setup/test/test-setup.sh`. The submodule pointer of the apps
+is not changed, so `git submodule update` in the apps would set the library back to that older commit; switch the
+branch in `software-arm-lib` instead.
 
 For the RP2350 it clones the Pico SDK 2.2.0 to `tools/` (commit checked, no submodules) and builds picotool there,
 with USB if `libusb-1.0-0-dev` and `pkg-config` are installed. For debugging it extracts the pinned xPack OpenOCD

@@ -147,6 +147,8 @@ declare -A SB_STATE_VALUES=()
 declare -A SB_RESULT=()
 declare -A SB_PIN=()
 SB_DONE=" "
+# Steps that this run skipped because an earlier run had done them; they are not checked again
+SB_SKIPPED=()
 SB_STEP="-"
 # Groups added in this run (step 6b), they apply after logging in again
 SB_GROUPS_ADDED=""
@@ -1639,16 +1641,23 @@ mcuxpresso_rewrite_name() {
 # Before a headless run: SB_MCUXPRESSO_CLEAN gets the .cproject of each project of the workspace that has no changes
 # (git diff against HEAD). The IDE rewrites all of them whenever it ends (import, headless build, closing its window:
 # only formatting, &#13; in projectStorage and the line end); a file with changes of the developer is not reset.
+# SB_MCUXPRESSO_OWN gets those files as <repository>:<path>, the repository is lib or apps (for the list of 7j).
 mcuxpresso_note_clean() {
-    local project file
+    local project file lib
+    lib=$(lib_dir)
     mcuxpresso_projects
     SB_MCUXPRESSO_CLEAN=()
+    SB_MCUXPRESSO_OWN=()
     for project in "${SB_MCUXPRESSO_PROJECTS[@]}"; do
         file="$project/.cproject"
         if git -C "$project" diff --quiet HEAD -- .cproject; then
             SB_MCUXPRESSO_CLEAN+=("$file")
         else
             warn "$(mcuxpresso_rewrite_name "$file") has changes of your own; the setup does not reset it"
+            case $file in
+                "$lib"/*) SB_MCUXPRESSO_OWN+=("lib:${file#"$lib/"}") ;;
+                *) SB_MCUXPRESSO_OWN+=("apps:${file#"$SB_APPS_DIR/"}") ;;
+            esac
         fi
     done
 }
@@ -2360,9 +2369,11 @@ for name in sys.argv[1:]:
 # and a time limit; PASS needs the exit code 0, "0 errors" in each result line of the IDE and no "Build Failed" (CDT
 # writes it when a build fails, also besides a count of errors). The .cproject files that the IDE rewrote are reset
 # (only those without changes before); then git status of the library and of the apps (without their submodule,
-# which is the library) must be empty, otherwise the changed files are listed. The size of the outputs is only shown.
+# which is the library) must be empty, otherwise the changed files are listed; a .cproject that had changes of the
+# developer before (SB_MCUXPRESSO_OWN) is marked, it may hold the rewrite of the IDE as well. The size of the outputs
+# is only shown.
 check_mcuxpresso_build() {
-    local lib build project config dir file start status result failed=0 changes
+    local lib build project config dir file start status result failed=0 changes own path entry
     local -a results outputs
     lib=$(lib_dir)
     mcuxpresso_note_clean
@@ -2402,9 +2413,23 @@ check_mcuxpresso_build() {
     changes=$(git -C "$lib" status --porcelain | sed 's/^/lib:  /'
               git -C "$SB_APPS_DIR" status --porcelain --ignore-submodules=all | sed 's/^/apps: /')
     if [[ -n $changes ]]; then
-        say "(j) FAIL: the IDE changed the repositories (git status --porcelain):"
+        say "(j) FAIL: the repositories have changes after the build (git status --porcelain):"
         while IFS= read -r file; do
-            say "(j)   $file"
+            # "lib:  " or "apps: ", the status XY and a space, then the path (in quotes if it has a space)
+            path=${file:9}
+            path=${path#\"}
+            path=${path%\"}
+            own=0
+            for entry in "${SB_MCUXPRESSO_OWN[@]}"; do
+                if [[ $entry == "${file%%:*}:$path" ]]; then
+                    own=1
+                fi
+            done
+            if [[ $own == 1 ]]; then
+                say "(j)   $file (changed before the build; the IDE may have rewritten it too, check before you commit)"
+            else
+                say "(j)   $file"
+            fi
         done <<< "$changes"
         failed=1
     else
@@ -2804,6 +2829,41 @@ step_7() {
     fi
 }
 
+# The numbers of steps as ranges, e.g. 0 1 2 5 -> 0-2, 5
+step_ranges() {
+    local out="" first="" last="" step
+    for step in "$@" end; do
+        if [[ -n $last && $step != end && $step == $((last + 1)) ]]; then
+            last=$step
+            continue
+        fi
+        if [[ -n $first ]]; then
+            out+="${out:+, }$first"
+            if [[ $last != "$first" ]]; then
+                out+="-$last"
+            fi
+        fi
+        first=$step
+        last=$step
+    done
+    printf '%s\n' "$out"
+}
+
+# The last line of a run that passed; it names the steps of SB_SKIPPED, which an earlier run had done and this run
+# did not check again
+finish_line() {
+    local count=${#SB_SKIPPED[@]}
+    if ((count == 0)); then
+        printf 'setup finished: all checks PASS\n'
+    elif ((count == 1)); then
+        printf 'setup finished: all checks PASS (step %s from an earlier run, not checked again; %s)\n' \
+            "${SB_SKIPPED[0]}" "run with --restart to check it again"
+    else
+        printf 'setup finished: all checks PASS (steps %s from an earlier run, not checked again; %s)\n' \
+            "$(step_ranges "${SB_SKIPPED[@]}")" "run with --restart to check them again"
+    fi
+}
+
 # Step 5 done in an earlier run: names the MCUXpresso IDE that run set up (folder, version), or that it is gone
 say_ide_of_earlier_run() {
     local dir=${SB_STATE_VALUES[tool.mcuxpresso]:-}
@@ -2862,6 +2922,7 @@ main() {
         SB_STEP=$step
         if step_done "$step"; then
             say "done in an earlier run"
+            SB_SKIPPED+=("$step")
             if [[ $step == 5 ]]; then
                 say_ide_of_earlier_run
             fi
@@ -2886,7 +2947,7 @@ main() {
     if [[ $SB_DRY_RUN == 1 ]]; then
         say "dry run finished"
     else
-        say "setup finished: all checks PASS"
+        say "$(finish_line)"
         while IFS= read -r line; do
             say "$line"
         done < <(final_hints)
