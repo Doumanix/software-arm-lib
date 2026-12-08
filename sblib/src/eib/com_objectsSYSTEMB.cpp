@@ -37,7 +37,7 @@ namespace
     {
         // KNX spec v2.1 3/5/1 p. 178 (section 4.12.5.2.4.1.4)
         // The size of the object types 6...20 in bytes
-        const uint8_t objectTypeSizes[15] = {1, 1, 2, 3, 4, 6, 8, 10, 14, 5, 7, 9, 11, 12, 13};
+        static constexpr uint8_t objectTypeSizes[15] = {1, 1, 2, 3, 4, 6, 8, 10, 14, 5, 7, 9, 11, 12, 13};
 
         if (type < BIT_7)
         {
