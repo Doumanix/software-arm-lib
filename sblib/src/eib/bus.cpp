@@ -964,7 +964,7 @@ STATE_SWITCH:
                 // timer was restarted by timeout event at end of stop bit, we just set new match value
                 // next state interrupt at start bit falling edge
                 state = Bus::RECV_WAIT_FOR_STARTBIT_OR_TELEND;
-                timer.match(timeChannel, MAX_INTER_CHAR_TIME - 1);
+                timer.match(timeChannel, MAX_INTER_CHAR_TIME);
                 timer.matchMode(timeChannel, INTERRUPT);
                 timer.captureMode(captureChannel, FALLING_EDGE | INTERRUPT);
             } // cap event during stop bit: error, we should have received byte-timeout later
