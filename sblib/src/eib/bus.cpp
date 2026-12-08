@@ -480,11 +480,10 @@ void Bus::handleTelegram(const bool valid)
 
 #ifndef BUSMONITOR // no processing if we are in monitor mode
 
-    // Received a valid telegram with correct checksum and valid control byte (normal data frame with preamble bits)?
-    // A faulty frame (parity or checksum error, invalid control byte or length) is deliberately not answered with a NAK
-    // although KNX 03_02_02 2.4.2 says "shall send NAK": its address fields are not reliable, so the NAK could come from
-    // a device that is not addressed. The sender gets no acknowledge within the timeout and repeats with the same
-    // repetition count as after a NAK.
+    // Received a data frame with a valid control byte and length (normal data frame with preamble bits)?
+    // A faulty frame addressed to us gets a NAK (KNX 03_02_02 2.4.2 p. 39: "If the received Frame is not correct
+    // (see above) then the remote Data Link Layer shall send NAK-acknowledge"). Addressed means by the received
+    // content: the specification accepts that the address field of a faulty frame may itself be wrong.
     // Correct: parity, stop bits and checksum (KNX 03_02_02 2.5.3). The bit timing is not part of it: RECV_BITS_OF_BYTE
     // marks only some timing errors (RX_TIMING_ERROR_SPIKE) and takes early edges down to 35 us without a mark.
     const bool correct = valid && !(rx_error & RX_STOPBIT_ERROR);
