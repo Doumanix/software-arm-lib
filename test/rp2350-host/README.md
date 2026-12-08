@@ -165,8 +165,8 @@ KNX 03_02_02 (TP1) and 03_05_01; values the library sets itself are named as suc
 
 `src/test_bus.cpp`: sending (bytes, parity, checksum, 104 us bit raster, 35 us pulses, 1353 us per character),
 acknowledged sending with own echo after 0/2/5 us, 3 repetitions without acknowledge, receiving with acknowledge 15
-bit times after the stop bit, address filter (own address, group address table, others), wrong checksum (no NAK,
-a deviation from 03_02_02 2.4.2), alarm interrupt latency, a slow timer interrupt handler (bus.cpp from flash, up to
+bit times after the stop bit, address filter (own address, group address table, others), wrong checksum (NAK,
+03_02_02 2.4.2), alarm interrupt latency, a slow timer interrupt handler (bus.cpp from flash, up to
 40 us per call), a reflection right after our start bit; `pause()` in every phase of receiving and sending, with
 interrupts masked until a timer interrupt wakes it.
 
@@ -174,14 +174,16 @@ interrupts masked until a timer interrupt wakes it.
 we stop at the collided bit, receive and acknowledge the peer's telegram and repeat ours with the repeat flag
 unchanged after 50 bit times; a peer more than 30 us earlier is no collision (we defer); after 1 + 3 attempts the
 library gives the telegram up; our ACK against the NACK of another receiver; our start bit synced to a foreign edge
-1..20 us before it ends 35 us after that edge. Own telegram series like `example-txstresstest` with foreign traffic:
-every telegram of the series is sent completely in order.
+1..20 us before it ends 35 us after that edge; no NAK after a lost arbitration. Own telegram series like
+`example-txstresstest` with foreign traffic: every telegram of the series is sent completely in order.
 
 `src/test_bus_receive.cpp`: bit edges inside and outside the window of Figure 22 (no mark of a late edge at +31 us,
 the mark at +34 us), longer pauses between characters, spikes on the idle bus and inside a telegram (3 us ignored,
 4 us a 0 bit);
 afterwards a clean telegram must be received (no stuck state). Acknowledge depending on the addressing: transport
-layer off, address table of length 0 and 1, a table with a count of 2 octets.
+layer off, address table of length 0 and 1, a table with a count of 2 octets. Faulty frames (03_02_02 2.4.2,
+2.5.3): check octet, parity or stop bit error addressed to us -> NAK, not taken; foreign address, 7 and 24
+characters, control field 0xB1 -> none; locks and time (15 bit times) as for the ACK.
 
 `src/test_bus_repetition.cpp`: BUSY and NACK acknowledge with repetition after 150 or 50 bit times and the repeat
 flag cleared, 3 repetitions each, separate counters; a download-like load (50 MemoryWrite telegrams at the shortest
