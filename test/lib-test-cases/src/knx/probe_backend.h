@@ -11,25 +11,29 @@
 
 #include <sblib/eib/userEepromBackend.h>
 #include <cstring>
+#include <vector>
 
 /** RAM only backend, its flush can fail, busy() and loop() are observable. */
 class ProbeBackend final : public UserEepromBackend
 {
 public:
-    explicit ProbeBackend(const uint32_t size) : UserEepromBackend(size), content(new uint8_t[size]()) {}
+    explicit ProbeBackend(const uint32_t size) :
+        UserEepromBackend(size),
+        content(size, 0)
+    {}
 
     void read(const uint32_t offset, uint8_t* buffer, const uint32_t length) const override
     {
-        memcpy(buffer, content + offset, length);
+        memcpy(buffer, content.data() + offset, length);
     }
 
     bool write(const uint32_t offset, const uint8_t* buffer, const uint32_t length) override
     {
-        if (memcmp(content + offset, buffer, length) == 0)
+        if (memcmp(content.data() + offset, buffer, length) == 0)
         {
             return false;
         }
-        memcpy(content + offset, buffer, length);
+        memcpy(content.data() + offset, buffer, length);
         return true;
     }
 
@@ -49,7 +53,7 @@ public:
     uint32_t loops = 0;     //!< calls of loop()
 
 private:
-    uint8_t* const content; //!< the bytes of the user EEPROM
+    std::vector<uint8_t> content; //!< the bytes of the user EEPROM
 };
 
 #endif /* TEST_SBLIB_KNX_PROBE_BACKEND_H_ */
