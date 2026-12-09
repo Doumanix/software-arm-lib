@@ -275,14 +275,14 @@ bool BcuDefault::processGroupAddressTelegram(const ApciCommand apciCmd, const ui
 }
 
 bool BcuDefault::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* telegram,
-                                          [[maybe_unused]] TelegramLength telLength)
+                                          const TelegramLength telLength)
 {
     if (!programmingMode())
     {
         return true;
     }
     // we are in programming mode
-    return handleIndividualAddressBroadcast(apciCmd, telegram);
+    return handleIndividualAddressBroadcast(apciCmd, telegram, telLength);
 }
 
 bool BcuDefault::processApciMemoryWritePDU(const int addressStart, uint8_t* payLoad, const int lengthPayLoad)

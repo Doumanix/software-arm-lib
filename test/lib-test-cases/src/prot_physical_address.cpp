@@ -182,6 +182,19 @@ static void expectAddress(void * state, unsigned int param)
     VaS(state)->ownAddress = static_cast<unsigned short>(param);
 }
 
+static Telegram apciIndividualAddressWriteTooShortTelegrams[] =
+{
+    // 1. APCI_INDIVIDUAL_ADDRESS_WRITE_PDU with the minimum length (KNX 03_03_07 3.2.2 Figure 9 p. 18), 1.1.12
+    {TEL_RX, 10, 0, 0, phy_addr_changed, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE3, 0x00, 0xC0, 0x11, 0x12}},
+    // 2. no response, the own address is set back to 1.1.102
+    {CHECK_TX_BUFFER, 0, 0, 0, restoreAddress, {}},
+    // 3. the frame ends after the APCI, octet 9 is left over from step 1: ignored, the address stays 1.1.102
+    {TEL_RX,  8, 0, 0, NULL, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE1, 0x00, 0xC0}},
+    // 4. Check for empty TX-Response
+    {CHECK_TX_BUFFER, 0, 0, 0, NULL, {}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 static Telegram apciIndividualAddressSerialNumberWriteTooShortTelegrams[] =
 {
     // 1. APCI_INDIVIDUALADDRESS_SERIALNUMBER_WRITE_PDU with all 14 octets (KNX 03_03_07 3.2.5 Figure 14 p. 23),
@@ -269,6 +282,19 @@ static Test_Case testCaseApciIndividualAddressForeignSerialNumberWritePdu =
     (TestCaseState *) &protoState[0],
     (TestCaseState *) &protoState[1],
     apciIndividualAddressForeignSerialNumberWriteTelegrams
+};
+
+static Test_Case testCaseApciIndividualAddressWriteTooShortPdu =
+{
+    "APCI_INDIVIDUAL_ADDRESS_WRITE_PDU too short",
+    MANUFACTURER, DEVICE, VERSION,
+    0,    //powerOnDelay
+    NULL, // eePromSetup
+    tc_setup,
+    (StateFunction *) gatherProtocolState,
+    (TestCaseState *) &protoState[0],
+    (TestCaseState *) &protoState[1],
+    apciIndividualAddressWriteTooShortTelegrams
 };
 
 static Test_Case testCaseApciIndividualAddressSerialNumberWriteTooShortPdu =
@@ -403,5 +429,29 @@ TEST_CASE("A too short serial number address write is ignored", "[protocol][addr
 
     SECTION("BCU 0x07B0") {
         executeTest(BCU_07B0, &testCaseApciIndividualAddressSerialNumberWriteTooShortPdu);
+    }
+}
+
+TEST_CASE("A too short physical address write is ignored", "[protocol][address]")
+{
+    // The address is checked in each step (gatherProtocolState)
+    SECTION("BCU 1") {
+        executeTest(BCU_1, &testCaseApciIndividualAddressWriteTooShortPdu);
+    }
+
+    SECTION("BCU 2") {
+        executeTest(BCU_2, &testCaseApciIndividualAddressWriteTooShortPdu);
+    }
+
+    SECTION("BCU 0x0701 (BIM112)") {
+        executeTest(BCU_0701, &testCaseApciIndividualAddressWriteTooShortPdu);
+    }
+
+    SECTION("BCU 0x0705 (BIM112)") {
+        executeTest(BCU_0705, &testCaseApciIndividualAddressWriteTooShortPdu);
+    }
+
+    SECTION("BCU 0x07B0") {
+        executeTest(BCU_07B0, &testCaseApciIndividualAddressWriteTooShortPdu);
     }
 }
