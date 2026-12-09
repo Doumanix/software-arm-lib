@@ -109,6 +109,7 @@ $BaseEnv.SB_SETUP_FAKE_OPENOCD_BASE_URL = $Nowhere
 $BaseEnv.SB_SETUP_FAKE_VSCODE_BASE_URL = $Nowhere
 $BaseEnv.SB_SETUP_FAKE_VSCODE_EXT_BASE_URL = $Nowhere
 $BaseEnv.SB_TEST_VSCODE_COMMIT = $null
+$BaseEnv.SB_SETUP_FAKE_CLION_BASE_URL = $Nowhere
 $BaseEnv.SB_TEST_OPENOCD_RC = $null
 $BaseEnv.SB_TEST_GDB_RC = $null
 $BaseEnv.SB_TEST_PROBE_RC = $null
@@ -325,6 +326,10 @@ function New-Fixtures {
     New-Zip "$src\vscode" "$FixZips\VSCode-win32-x64-1.99.0.zip"
     New-TextFile "$FixVsix\test.dep-1.0.0.vsix" "test.dep@1.0.0`r`n"
     New-TextFile "$FixVsix\test.main-2.0.0.vsix" "test.main@2.0.0`r`n"
+    # CLion 9.9.9 as in its ZIP (bin\clion64.exe at the top)
+    New-TextFile "$src\clion\bin\clion64.exe" 'test clion'
+    New-TextFile "$src\clion\product-info.json" "{`"name`": `"CLion`", `"version`": `"9.9.9`"}`n"
+    New-Zip "$src\clion" "$FixZips\CLion-9.9.9.win.zip"
     # Pico SDK: a repository with the tag 2.2.0
     New-TextFile "$FixSdk\pico_sdk_init.cmake" "# test`n"
     & git -C $FixSdk @Git init -q
@@ -374,6 +379,10 @@ function New-Fixtures {
         'VSCODE_EXT_MAIN_WINDOWS_X86_64_FILE=test.main-2.0.0.vsix'
         "VSCODE_EXT_MAIN_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixVsix\test.main-2.0.0.vsix")"
         'VSCODE_EXT_MAIN_DEPENDS=DEP'
+        'CLION_VERSION=9.9.9'
+        'CLION_BASE_URL=https://example.invalid/cpp'
+        'CLION_WINDOWS_X86_64_FILE=CLion-9.9.9.win.zip'
+        "CLION_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixZips\CLion-9.9.9.win.zip")"
     )
     New-TextFile "$FixLib\script\tool-pins.txt" (($pins -join "`n") + "`n")
     New-TextFile "$FixLib\script\build-lpc.cmake" "# test`n"
@@ -419,6 +428,7 @@ $ZipEnv = @{
     SB_SETUP_FAKE_OPENOCD_BASE_URL = $FixZipsUrl
     SB_SETUP_FAKE_VSCODE_BASE_URL = $FixZipsUrl
     SB_SETUP_FAKE_VSCODE_EXT_BASE_URL = (Get-FileUrl $FixVsix)
+    SB_SETUP_FAKE_CLION_BASE_URL = $FixZipsUrl
 }
 # The same for the build check: the CMake in PATH is the stub cmake.cmd, the CMake of the ZIP does not run
 $BuildEnv = $ZipEnv.Clone()
@@ -1888,6 +1898,59 @@ if (Start-Case 'vsix pins of windows equal linux except cpptools') {
     } else {
         Write-Fail "wrong: $($wrong -join ' ')"
     }
+}
+
+# IDE: CLion from the fixture
+if (Start-Case 'clion in a dry run') {
+    $custom = Get-CustomArgs 'clion'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Invoke-Setup @('--yes', '--dry-run') $ZipEnv
+    if ($Rc -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\clion-9.9.9')) -and
+        (Test-Output "[5] plan: download $FixZipsUrl/CLion-9.9.9.win.zip (SHA-256 ") -and
+        (Test-Output "and extract it to $Dir\tools\clion-9.9.9")) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'clion with stubs') {
+    $custom = Get-CustomArgs 'clion'
+    Invoke-Setup (@('--yes', '--stop-after', '5') + $custom) $ZipEnv
+    $idea = @(Get-ChildItem -LiteralPath (Join-Path $Dir 'repos') -Recurse -Force -Directory -Filter '.idea')
+    if ($Rc -eq 0 -and (Test-Path -LiteralPath (Join-Path $Dir 'tools\clion-9.9.9\bin\clion64.exe')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\vscode-1.99.0')) -and $idea.Count -eq 0 -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') "tool.clion=$Dir\tools\clion-9.9.9") -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\CLion-9.9.9.win.zip')) -and
+        (Test-Output "[5] CLion 9.9.9 extracted to $Dir\tools\clion-9.9.9, downloads\CLion-9.9.9.win.zip removed")) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'clion wrong hash stops before extracting') {
+    $custom = Get-CustomArgs 'clion'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Set-LibPin 'CLION_WINDOWS_X86_64_SHA256' $Zeros
+    Invoke-Setup @('--yes', '--stop-after', '5') $ZipEnv
+    if ($Rc -eq 2 -and -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\clion-9.9.9')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\CLion-9.9.9.win.zip')) -and
+        (Test-Output 'Nothing extracted') -and -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=5')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'clion pins of this repository pass the checks') {
+    $custom = Get-CustomArgs 'clion'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Copy-Item -LiteralPath $PinsFile -Destination (Join-Path (Get-LibDir) 'script\tool-pins.txt') -Force
+    Invoke-Setup @('--yes', '--dry-run')
+    Assert-Expect 0 ('/CLion-2026.3.0.2.win.zip (SHA-256 ' +
+                     'aff9b24d4876ac77820a960ecb6d7620faeb6484b4f84113a5d6601847f6e6f0) ' +
+                     "and extract it to $Dir\tools\clion-2026.3.0.2")
 }
 
 # Build check with the stub cmake.cmd: report, environment files, state

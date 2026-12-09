@@ -14,6 +14,7 @@
 #   tools\picotool-<version>\picotool\ picotool, the Windows build of raspberrypi/pico-sdk-tools (not with --no-rp)
 #   tools\openocd-<version>\           xPack OpenOCD for CMSIS-DAP probes, RP2350 and LPC11xx (not with --no-debug)
 #   tools\vscode-<version>\            VS Code in portable mode with the pinned extensions in data\ (--ide vscode)
+#   tools\clion-<version>\             CLion, the license is up to the developer (--ide clion)
 #   downloads\                         downloads, each checked with its SHA-256 before it is extracted
 #   selfbus-env.ps1, selfbus-env.cmd   set ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR and PATH, for PowerShell
 #                                      (dot-source it) and cmd.exe
@@ -48,6 +49,7 @@
 #   SB_SETUP_FAKE_OPENOCD_BASE_URL=<url>    download OpenOCD from here (file:// works), the SHA-256 is checked anyway
 #   SB_SETUP_FAKE_VSCODE_BASE_URL=<url>     the same for VS Code
 #   SB_SETUP_FAKE_VSCODE_EXT_BASE_URL=<url> the same for all VSIX files of the VS Code extensions
+#   SB_SETUP_FAKE_CLION_BASE_URL=<url>      the same for CLion
 #   SB_SETUP_FAKE_USB_DEVICES=<file>|none   USB devices instead of those of Windows, one per line: <instance ID>
 #                                           <service>
 #   SB_SETUP_FAKE_OPENOCD_PROGRAM=<file>    run this stub instead of bin\openocd.exe in tools\openocd-<version>\
@@ -1429,6 +1431,32 @@ function Install-SbVscode([string]$Pins) {
     $script:SbStateValues['tool.vscode'] = $target
 }
 
+# Step 5 (CLion): the pinned ZIP in tools\clion-<version>\. The license is up to the developer; nothing is written to
+# .idea\ in the repositories, CLion takes the CMake presets of a project.
+function Install-SbClion([string]$Pins) {
+    Test-SbDownloadPins $Pins 'CLION'
+    $version = $script:SbPin['CLION_VERSION']
+    $target = Join-Path $SbToolsDir "clion-$version"
+    $file = $script:SbPin['CLION_WINDOWS_X86_64_FILE']
+    $sha256 = $script:SbPin['CLION_WINDOWS_X86_64_SHA256']
+    $url = "$(Get-SbBaseUrl 'CLION')/$file"
+    if ($script:SbDryRun) {
+        Write-SbSay "plan: download $url (SHA-256 $sha256) and extract it to $target"
+        return
+    }
+    if (Test-Path -LiteralPath (Join-Path $target 'bin\clion64.exe') -PathType Leaf) {
+        Write-SbSay "CLion $version already in $target"
+    } elseif ($script:SbOpt.no_download -eq '1') {
+        Stop-SbSetup 2 "CLion $version is not in $target and --no-download is set"
+    } else {
+        Save-SbDownload $url $file $sha256 ([bool]$env:SB_SETUP_FAKE_CLION_BASE_URL)
+        Expand-SbTool $file 'bin\clion64.exe' $target
+        Remove-Item -LiteralPath (Join-Path $SbDownloads $file) -Force
+        Write-SbSay "CLion $version extracted to $target, downloads\$file removed"
+    }
+    $script:SbStateValues['tool.clion'] = $target
+}
+
 # Step 5: IDE, from --ide or asked; Enter and --yes take vscode
 function Invoke-SbStep5 {
     if ($script:SbOpt.ide -eq '') {
@@ -1460,7 +1488,7 @@ function Invoke-SbStep5 {
     if ($ide -eq 'vscode') {
         Install-SbVscode $pins
     } else {
-        Stop-SbSetup 2 "--ide ${ide}: the IDE is $SbNotYet, use --ide none"
+        Install-SbClion $pins
     }
 }
 
