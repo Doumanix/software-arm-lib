@@ -154,7 +154,7 @@ namespace
         telegram[9] = PID_ERROR_CODE;
         telegram[10] = 1 << 4; // one element
         telegram[11] = 1;      // start index
-        REQUIRE(bcu.processApci(APCI_PROPERTY_VALUE_READ_PDU, telegram, 12, sendBuffer));
+        REQUIRE(bcu.processApci(APCI_PROPERTY_VALUE_READ_PDU, telegram, 12 + 1, sendBuffer));
         REQUIRE((sendBuffer[5] & 0x0f) == 6); // the property header and one octet
         return sendBuffer[12];
     }

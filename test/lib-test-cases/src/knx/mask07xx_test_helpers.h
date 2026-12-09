@@ -202,7 +202,7 @@ inline ResetResponse masterReset(const Mask0701Fixture& f, const uint8_t eraseCo
     initLpdu(sendBuffer, PRIORITY_LOW, false, FRAME_STANDARD);
     telegram[8] = eraseCode;
     telegram[9] = channel;
-    REQUIRE(f.bcu->processApci(APCI_MASTER_RESET_PDU, telegram, 10, sendBuffer));
+    REQUIRE(f.bcu->processApci(APCI_MASTER_RESET_PDU, telegram, 10 + 1, sendBuffer));
     REQUIRE(sendBuffer[9] == 0);
     return {sendBuffer[8], sendBuffer[10]};
 }
