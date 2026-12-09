@@ -698,6 +698,23 @@ if (Start-Case 'mingit without cmd\git.exe stops') {
     }
 }
 
+if (Start-Case 'mingit replaces a folder without cmd\git.exe') {
+    $custom = Get-CustomArgs
+    $url = New-MinGitFixture 'fixture mingit' 'cmd\git.exe'
+    New-TextFile (Join-Path $Dir 'tools\git-2.56.1.windows.2\left.txt') 'left from an earlier run'
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom) @{
+        SB_SETUP_FAKE_GIT_IN_PATH = 'none'; SB_SETUP_FAKE_GIT_BASE_URL = $url
+    }
+    $git = Join-Path $Dir 'tools\git-2.56.1.windows.2\cmd\git.exe'
+    if ((Test-Output 'git: MinGit 2.56.1.windows.2 extracted to') -and [System.IO.File]::Exists($git) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\git-2.56.1.windows.2\left.txt')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\git-2.56.1.windows.2\.git-2.56.1.windows.2.part'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
 # Tools of step 4 (file://) and pins
 if (Start-Case 'tools download with hash') {
     $custom = Get-CustomArgs
@@ -1037,6 +1054,23 @@ if (Start-Case 'starter downloads pwsh with its hash') {
         Write-Pass
     } else {
         Write-Fail "rc $first, then $Rc"
+    }
+}
+
+if (Start-Case 'starter replaces a folder without pwsh.exe') {
+    New-PwshFixture
+    Set-StarterHash (Get-Sha256 "$FixPwsh\PowerShell-7.6.11-win-x64.zip")
+    New-TextFile (Join-Path $Dir 'tools\pwsh-7.6.11\left.txt') 'left from an earlier run'
+    Invoke-Starter '--help' @{
+        SB_SETUP_FAKE_PWSH_IN_PATH = 'none'; SB_SETUP_FAKE_PWSH_BASE_URL = (Get-FileUrl $FixPwsh)
+    }
+    if ($Rc -eq 0 -and (Test-Output 'Usage: selfbus-setup.cmd') -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'tools\pwsh-7.6.11\pwsh.exe')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\pwsh-7.6.11\left.txt')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\pwsh-7.6.11\.pwsh-7.6.11.part'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
     }
 }
 

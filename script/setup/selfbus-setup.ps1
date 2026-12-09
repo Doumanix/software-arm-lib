@@ -871,7 +871,14 @@ function Find-SbGit {
         if ($code -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $part 'cmd\git.exe') -PathType Leaf)) {
             Stop-SbSetup 2 "extracting $($SbGitPin.FILE) failed or it contains no cmd\git.exe"
         }
+        # A folder left there without cmd\git.exe (an earlier run, a virus scanner) would take the .part folder in it
+        if (Test-Path -LiteralPath $dir) {
+            Remove-Item -LiteralPath $dir -Recurse -Force
+        }
         Move-Item -LiteralPath $part -Destination $dir
+        if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            Stop-SbSetup 2 "$exe is missing after extracting $($SbGitPin.FILE)"
+        }
         $script:SbGit = $exe
         Write-SbSay "git: MinGit $($SbGitPin.VERSION) extracted to $dir"
     }

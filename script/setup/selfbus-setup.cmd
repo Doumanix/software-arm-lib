@@ -100,7 +100,10 @@ echo extracting %SB_PWSH_FILE% to tools\pwsh-%SB_PWSH_VERSION%
 "%SB_SYS%\tar.exe" -xf "%SB_ZIP%" -C "%SB_PWSH_PART%"
 if errorlevel 1 goto bad_zip
 if not exist "%SB_PWSH_PART%\pwsh.exe" goto bad_zip
+rem A folder left there without pwsh.exe (an earlier run, a virus scanner) would take the .part folder in it
+if exist "%SB_PWSH_DIR%" rmdir /s /q "%SB_PWSH_DIR%"
 move "%SB_PWSH_PART%" "%SB_PWSH_DIR%" >nul || exit /b 2
+if not exist "%SB_PWSH_DIR%\pwsh.exe" goto lost_pwsh
 set "SB_PWSH=%SB_PWSH_DIR%\pwsh.exe"
 
 :run
@@ -109,6 +112,10 @@ exit /b %ERRORLEVEL%
 
 :bad_zip
 echo ERROR: extracting %SB_PWSH_FILE% failed or it contains no pwsh.exe
+exit /b 2
+
+:lost_pwsh
+echo ERROR: tools\pwsh-%SB_PWSH_VERSION%\pwsh.exe is missing after extracting %SB_PWSH_FILE%
 exit /b 2
 
 rem SHA-256 of the file %1 in SB_ACTUAL (lower case by certutil, blanks of older versions removed)
