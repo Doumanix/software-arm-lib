@@ -192,8 +192,8 @@ SECTIONS
     __StackTop = __top_RamLoc8;
 
     /* Stack reserve, _sbrk() keeps the heap below __StackLimit.
-     * 5.5 KB: main() keeps a 4 KB buffer on the stack (frame 4176 bytes), estimated stack use about
-     * 4.3 KB Release, 4.9 KB Debug. The heap (Debug serial buffers, about 0.3 KB) keeps >= 1.7 KB.
+     * 5.5 KB: main() keeps a 4 KB buffer on the stack, the rest is for its call chain and the interrupt
+     * handlers; the heap gets the rest of the RAM.
      */
     __StackSize = 0x1600;
     __StackLimit = __StackTop - __StackSize;
