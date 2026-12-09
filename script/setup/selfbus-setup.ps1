@@ -6,7 +6,7 @@
 # Everything is written below that folder:
 #   repos\software-arm-incubation\     apps, submodule software-arm-lib = the library on the branch of the profile
 #   tools\pwsh-<version>\              PowerShell 7, only if there is no pwsh 7.6 or newer (by selfbus-setup.cmd)
-#   tools\git-<version>\               PortableGit, only if there is no git in PATH
+#   tools\git-<version>\               MinGit, only if there is no git in PATH
 #   tools\cmake-<version>\             only if the CMake in PATH is older than 3.28
 #   tools\arm-gnu-toolchain-<version>\ Arm GNU Toolchain (with GDB)
 #   tools\ninja-<version>\             Ninja
@@ -15,7 +15,7 @@
 #   setup-state.txt, setup.log, setup-report.txt
 # Nothing is installed into the system: no administrator rights, no registry, no user environment variables.
 # Versions, URLs and SHA-256 of the Arm GNU Toolchain, Ninja and CMake are pinned in script/tool-pins.txt of the
-# library; the PortableGit pin below is a copy of PORTABLE_GIT_* there (step 3 runs before the library is cloned).
+# library; the MinGit pin below is a copy of MINGIT_* there (step 3 runs before the library is cloned).
 #
 # Steps: 0 checks, 1 profile, 2 system packages (not needed on Windows), 3 repositories, 4 tools (CMake, Arm GNU
 # Toolchain, Ninja), 5 IDE and 6 debug tools (not available on Windows yet), 7 build check and report (LPC11xx). An
@@ -30,7 +30,7 @@
 #   SB_SETUP_FAKE_CMAKE_VERSION=<v>|none    version of the CMake in PATH
 #   SB_SETUP_FAKE_GIT_IN_PATH=none          take no git from PATH
 #   SB_SETUP_FAKE_HOST_COMPILER=none        no host compiler in PATH
-#   SB_SETUP_FAKE_GIT_BASE_URL=<url>        download PortableGit from here (file:// works), the SHA-256 is checked
+#   SB_SETUP_FAKE_GIT_BASE_URL=<url>        download MinGit from here (file:// works), the SHA-256 is checked
 #                                           anyway
 #   SB_SETUP_FAKE_CMAKE_BASE_URL=<url>      the same for CMake
 #   SB_SETUP_FAKE_ARM_GNU_BASE_URL=<url>    the same for the Arm GNU Toolchain
@@ -66,12 +66,12 @@ $SbProfileText = [ordered]@{
     custom    = 'own URLs and branches (--lib-url, --lib-branch, --apps-url, --apps-branch)'
 }
 
-# PortableGit for step 3, a copy of PORTABLE_GIT_* in script/tool-pins.txt; change both together
+# MinGit for step 3, a copy of MINGIT_* in script/tool-pins.txt; change both together
 $SbGitPin = @{
     VERSION  = '2.56.1.windows.2'
     BASE_URL = 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2'
-    FILE     = 'PortableGit-2.56.1.2-64-bit.7z.exe'
-    SHA256   = '61c3b2828a05e801c8b0f70abfd6df3d8af8c25dfd117d96aadb28f6f326f391'
+    FILE     = 'MinGit-2.56.1.2-64-bit.zip'
+    SHA256   = 'e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28'
 }
 
 # Fixed time stamp for the build check, so that the image hashes can be compared (2025-01-01 00:00:00 UTC)
@@ -709,7 +709,7 @@ function Invoke-SbStep0 {
     if ($git -ne '') {
         Write-SbSay "git: $git"
     } else {
-        Write-SbSay 'git: none in PATH, step 3 takes PortableGit'
+        Write-SbSay 'git: none in PATH, step 3 takes MinGit'
     }
 }
 
@@ -835,15 +835,15 @@ function Expand-SbTool([string]$File, [string]$Probe, [string]$Target) {
     }
 }
 
-# git for step 3 in SbGit: PortableGit of an earlier run in tools\, then git in PATH, otherwise the pinned
-# PortableGit is downloaded to tools\git-<version>\
+# git for step 3 in SbGit: MinGit of an earlier run in tools\, then git in PATH, otherwise the pinned
+# MinGit is downloaded to tools\git-<version>\
 function Find-SbGit {
     $dir = Join-Path $SbToolsDir "git-$($SbGitPin.VERSION)"
     $exe = Join-Path $dir 'cmd\git.exe'
     $script:SbGit = ''
     if (Test-Path -LiteralPath $exe -PathType Leaf) {
         $script:SbGit = $exe
-        Write-SbSay "git: PortableGit $($SbGitPin.VERSION) in $dir"
+        Write-SbSay "git: MinGit $($SbGitPin.VERSION) in $dir"
     } elseif ((Get-SbPathGit) -ne '') {
         $script:SbGit = Get-SbPathGit
         $version = Get-SbFirstLine $script:SbGit @('--version')
@@ -854,24 +854,26 @@ function Find-SbGit {
             $url = "$env:SB_SETUP_FAKE_GIT_BASE_URL/$($SbGitPin.FILE)"
         }
         if ($script:SbDryRun) {
-            Write-SbSay "plan: download $url (SHA-256 $($SbGitPin.SHA256)) and extract PortableGit to $dir"
+            Write-SbSay "plan: download $url (SHA-256 $($SbGitPin.SHA256)) and extract MinGit to $dir"
             return
         }
         Save-SbDownload $url $SbGitPin.FILE $SbGitPin.SHA256 ([bool]$env:SB_SETUP_FAKE_GIT_BASE_URL)
-        # The self-extracting archive of Git for Windows; extracted to a .part folder first, so that an interrupted
+        # The ZIP has cmd\git.exe at its top; extracted with tar.exe to a .part folder first, so that an interrupted
         # run is not taken for Git
         $part = Join-Path $SbToolsDir ".git-$($SbGitPin.VERSION).part"
         if (Test-Path -LiteralPath $part) {
             Remove-Item -LiteralPath $part -Recurse -Force
         }
+        $null = New-Item -ItemType Directory -Force -Path $part
         Write-SbSay "extracting $($SbGitPin.FILE) to $dir (Microsoft Defender may slow this down)"
-        $code = Invoke-SbLogged (Join-Path $SbDownloads $SbGitPin.FILE) @('-y', "-o$part")
+        $code = Invoke-SbLogged (Join-Path $SbSystem32 'tar.exe') @('-xf', (Join-Path $SbDownloads $SbGitPin.FILE),
+                                                                     '-C', $part)
         if ($code -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $part 'cmd\git.exe') -PathType Leaf)) {
             Stop-SbSetup 2 "extracting $($SbGitPin.FILE) failed or it contains no cmd\git.exe"
         }
         Move-Item -LiteralPath $part -Destination $dir
         $script:SbGit = $exe
-        Write-SbSay "git: PortableGit $($SbGitPin.VERSION) extracted to $dir"
+        Write-SbSay "git: MinGit $($SbGitPin.VERSION) extracted to $dir"
     }
     $script:SbStateValues['tool.git'] = $script:SbGit
 }
@@ -1212,7 +1214,7 @@ function ConvertTo-SbPsString([string]$Text) {
 }
 
 # The folders of the tools for PATH: Ninja, CMake (only from tools\, a CMake in PATH is there anyway), the Arm GNU
-# Toolchain and PortableGit (only from tools\); relative to the setup folder
+# Toolchain and MinGit (only from tools\); relative to the setup folder
 function Get-SbEnvDirs([string]$Cmake, [string]$Arm, [string]$Ninja) {
     $dirs = @($Ninja)
     if ($Cmake.StartsWith("$SbRoot\", [StringComparison]::OrdinalIgnoreCase)) {

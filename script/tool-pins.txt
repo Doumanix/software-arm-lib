@@ -56,13 +56,13 @@ PWSH_BASE_URL=https://github.com/PowerShell/PowerShell/releases/download/v7.6.11
 PWSH_WINDOWS_X86_64_FILE=PowerShell-7.6.11-win-x64.zip
 PWSH_WINDOWS_X86_64_SHA256=6be9b24d7675e053209e4c7a388f01524d95c8eb083523b45ee40523d91a463a
 
-# PortableGit (self-extracting 7-Zip archive) for step 3 of script/setup/selfbus-setup.ps1, only used when there is no
-# git in PATH. Step 3 runs before the library is cloned, so the script has a copy of these values; the tests check
-# that both are equal. The version is the one of git --version; the file name has it as <major>.<minor>.<patch>.<n>.
-PORTABLE_GIT_VERSION=2.56.1.windows.2
-PORTABLE_GIT_BASE_URL=https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2
-PORTABLE_GIT_WINDOWS_X86_64_FILE=PortableGit-2.56.1.2-64-bit.7z.exe
-PORTABLE_GIT_WINDOWS_X86_64_SHA256=61c3b2828a05e801c8b0f70abfd6df3d8af8c25dfd117d96aadb28f6f326f391
+# MinGit (ZIP of Git for Windows) for step 3 of script/setup/selfbus-setup.ps1, only used when there is no git in PATH.
+# Step 3 runs before the library is cloned, so the script has a copy of these values; the tests check that both are
+# equal. The version is the one of git --version; the file name has it as <major>.<minor>.<patch>.<n>.
+MINGIT_VERSION=2.56.1.windows.2
+MINGIT_BASE_URL=https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2
+MINGIT_WINDOWS_X86_64_FILE=MinGit-2.56.1.2-64-bit.zip
+MINGIT_WINDOWS_X86_64_SHA256=e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28
 
 # Pico SDK and picotool for the RP2350 part of the setup script (script/setup/selfbus-setup.sh)
 PICO_SDK_VERSION=2.2.0

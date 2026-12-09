@@ -219,7 +219,7 @@ function New-Fixtures {
     New-Zip "$src\cmake" "$FixZips\cmake-9.9.9-windows-x86_64.zip"
     New-Zip "$src\arm" "$FixZips\arm-test-14.2.rel1.zip"
     New-Zip "$src\ninja" "$FixZips\ninja-win.zip"
-    New-TextFile "$FixZips\PortableGit-2.56.1.2-64-bit.7z.exe" 'not the PortableGit of the pin'
+    New-TextFile "$FixZips\MinGit-2.56.1.2-64-bit.zip" 'not the MinGit of the pin'
     $pins = @(
         '# test pins'
         'ARM_GNU_VERSION=14.2.rel1'
@@ -614,12 +614,12 @@ if (Start-Case 'resume and restart') {
     Assert-Expect 2 'choose one'
 }
 
-# git: from PATH, otherwise PortableGit with its SHA-256
-if (Start-Case 'portable git planned without git in PATH') {
+# git: from PATH, otherwise MinGit with its SHA-256
+if (Start-Case 'mingit planned without git in PATH') {
     $custom = Get-CustomArgs
     Invoke-Setup (@('--yes', '--dry-run') + $custom) @{ SB_SETUP_FAKE_GIT_IN_PATH = 'none' }
-    if ($Rc -eq 0 -and (Test-Output '[0] git: none in PATH, step 3 takes PortableGit') -and
-        (Test-Output '[3] plan: download file:///nonexistent-sb-setup-test/PortableGit-2.56.1.2-64-bit.7z.exe') -and
+    if ($Rc -eq 0 -and (Test-Output '[0] git: none in PATH, step 3 takes MinGit') -and
+        (Test-Output '[3] plan: download file:///nonexistent-sb-setup-test/MinGit-2.56.1.2-64-bit.zip') -and
         (Get-FilesInDir) -eq 'setup.log') {
         Write-Pass
     } else {
@@ -627,12 +627,12 @@ if (Start-Case 'portable git planned without git in PATH') {
     }
 }
 
-if (Start-Case 'portable git wrong hash stops before extracting') {
+if (Start-Case 'mingit wrong hash stops before extracting') {
     $custom = Get-CustomArgs
     Invoke-Setup (@('--yes', '--stop-after', '3') + $custom) @{
         SB_SETUP_FAKE_GIT_IN_PATH = 'none'; SB_SETUP_FAKE_GIT_BASE_URL = $FixZipsUrl
     }
-    $file = 'PortableGit-2.56.1.2-64-bit.7z.exe'
+    $file = 'MinGit-2.56.1.2-64-bit.zip'
     if ($Rc -eq 2 -and (Test-Output "SHA-256 of $file is $(Get-Sha256 "$FixZips\$file")") -and
         (Test-Output 'Nothing extracted.') -and -not (Test-Path -LiteralPath (Join-Path $Dir "downloads\$file")) -and
         -not (Test-Path -LiteralPath (Join-Path $Dir "downloads\$file.part")) -and
@@ -643,10 +643,59 @@ if (Start-Case 'portable git wrong hash stops before extracting') {
     }
 }
 
-if (Start-Case 'portable git download failure stops') {
+if (Start-Case 'mingit download failure stops') {
     $custom = Get-CustomArgs
     Invoke-Setup (@('--yes', '--stop-after', '3') + $custom) @{ SB_SETUP_FAKE_GIT_IN_PATH = 'none' }
-    Assert-Expect 2 'download of file:///nonexistent-sb-setup-test/PortableGit-2.56.1.2-64-bit.7z.exe failed'
+    Assert-Expect 2 'download of file:///nonexistent-sb-setup-test/MinGit-2.56.1.2-64-bit.zip failed'
+}
+
+# A MinGit ZIP in Work\<name> with the file <inner> (a text file, not a working git) and its SHA-256 in the MinGit
+# pin of the copy of the setup script in Dir; returns the URL of the folder
+function New-MinGitFixture([string]$Name, [string]$Inner) {
+    $src = Join-Path $Work "$Name src"
+    $zips = Join-Path $Work $Name
+    if (-not (Test-Path -LiteralPath $zips)) {
+        New-TextFile (Join-Path $src $Inner) 'test git'
+        $null = New-Item -ItemType Directory -Force -Path $zips
+        New-Zip $src "$zips\MinGit-2.56.1.2-64-bit.zip"
+    }
+    $file = Join-Path $script:Dir 'selfbus-setup.ps1'
+    $text = [System.IO.File]::ReadAllText($file) -replace "(?m)^(\s+SHA256\s+= ')$($SbGitPinSha256)'",
+                                                          "`${1}$(Get-Sha256 "$zips\MinGit-2.56.1.2-64-bit.zip")'"
+    [System.IO.File]::WriteAllText($file, $text)
+    return Get-FileUrl $zips
+}
+$SbGitPinSha256 = 'e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28'
+
+if (Start-Case 'mingit extracted with tar') {
+    $custom = Get-CustomArgs
+    $url = New-MinGitFixture 'fixture mingit' 'cmd\git.exe'
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom) @{
+        SB_SETUP_FAKE_GIT_IN_PATH = 'none'; SB_SETUP_FAKE_GIT_BASE_URL = $url
+    }
+    $git = Join-Path $Dir 'tools\git-2.56.1.windows.2\cmd\git.exe'
+    if ((Test-Output "git: MinGit 2.56.1.windows.2 extracted to $Dir\tools\git-2.56.1.windows.2") -and
+        (Test-Log "> $env:SystemRoot\System32\tar.exe -xf") -and
+        [System.IO.File]::Exists($git) -and [System.IO.File]::ReadAllText($git) -eq 'test git' -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\.git-2.56.1.windows.2.part'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'mingit without cmd\git.exe stops') {
+    $custom = Get-CustomArgs
+    $url = New-MinGitFixture 'fixture mingit without git' 'bin\git.exe'
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom) @{
+        SB_SETUP_FAKE_GIT_IN_PATH = 'none'; SB_SETUP_FAKE_GIT_BASE_URL = $url
+    }
+    if ($Rc -eq 2 -and (Test-Output 'extracting MinGit-2.56.1.2-64-bit.zip failed or it contains no cmd\git.exe') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\git-2.56.1.windows.2'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
 }
 
 # Tools of step 4 (file://) and pins
@@ -806,8 +855,8 @@ if (Start-Case 'copied pins equal tool-pins.txt') {
         if (-not $starterText.Contains("set `"SB_PWSH_$name=$($pins["PWSH_$key"])`"")) {
             $missing += "PWSH_$key"
         }
-        if ($setupText -notmatch "(?m)^\s+$name\s+= '$([regex]::Escape($pins["PORTABLE_GIT_$key"]))'\r?$") {
-            $missing += "PORTABLE_GIT_$key"
+        if ($setupText -notmatch "(?m)^\s+$name\s+= '$([regex]::Escape($pins["MINGIT_$key"]))'\r?$") {
+            $missing += "MINGIT_$key"
         }
     }
     if ($missing.Count -eq 0) {
