@@ -125,9 +125,11 @@ unsigned int elapsed(unsigned int ref);
  * RECV_WAIT_FOR_STARTBIT_OR_TELEND).
  */
 #if defined(SBLIB_PLATFORM_RP2350)
-// Not measured, the value of the LPC11xx. By the disassembly of the release build the code between the two reads of
-// the system timer takes about 55 to 110 cycles at 150 MHz (0.4 to 0.7 us), so the whole us is not certain.
-constexpr unsigned int StartBitProcessingTime = 2;
+// Measured on a test bus by the limit of the pause between characters: with 2 us the next character was accepted
+// only up to about 1383 us from start bit to start bit, so the code between the two reads of the system timer takes
+// about 0.4 to 0.8 us (the disassembly gives 55 to 110 cycles at 150 MHz). 0 instead of 1, so that the timer rather
+// lags than leads and a start bit 1384.2 us after the previous one is accepted (KNX 03_02_02, Figure 40 p. 35).
+constexpr unsigned int StartBitProcessingTime = 0;
 #else
 // LPC11xx at 48 MHz: about 2 us, the value of the original code
 constexpr unsigned int StartBitProcessingTime = 2;

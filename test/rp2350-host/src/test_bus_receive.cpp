@@ -247,15 +247,15 @@ TEST_CASE("bus jitter: a bit edge later than the KNX window is accepted and mark
     // KNX 03_02_02 1.2.2.8, Figure 22 p. 18: the edge of bit n is accepted from n bit times - 7 us to n bit times
     // + 33 us. RECV_BITS_OF_BYTE marks a later edge with RX_TIMING_ERROR_SPIKE (BIT_OFFSET_MAX); rx_error is not part
     // of `valid` (Bus::handleTelegram()), so the telegram is still taken and acknowledged, edges up to 66 us late
-    // belong to their bit. The limit is checked on the timer of the library, which runs TimerLeadUs ahead
-    // (bus_test_support.h): the edges on the bus come TimerLeadUs earlier. Early edges are taken down to 35 us early
-    // without a mark (see "up to 35 us early"): the lower limit of the window (-7 us) shows no behaviour.
+    // belong to their bit. Figure 22 requires the window on the bus, so the last edge inside is placed on the bus. The
+    // mark is a limit of the library, checked on its timer, which runs TimerLeadUs ahead (bus_test_support.h): the
+    // first edge outside comes TimerLeadUs earlier on the bus. Early edges are taken down to 35 us early without a
+    // mark (see "up to 35 us early"): the lower limit of the window (-7 us) shows no behaviour.
     constexpr int64_t LastInsideUs = 33; // Figure 22
     constexpr int64_t FirstOutsideUs = LastInsideUs + 1;
-    DYNAMIC_SECTION("all bits " << LastInsideUs << " us late on the timer of the library ("
-                    << LastInsideUs - TimerLeadUs << " us on the bus): inside the window, not marked")
+    DYNAMIC_SECTION("all bits " << LastInsideUs << " us late on the bus: inside the window, not marked")
     {
-        CHECK_FALSE(receivedWithTimingError(static_cast<int>(LastInsideUs - TimerLeadUs)));
+        CHECK_FALSE(receivedWithTimingError(static_cast<int>(LastInsideUs)));
     }
     DYNAMIC_SECTION("all bits " << FirstOutsideUs << " us late on the timer of the library ("
                     << FirstOutsideUs - TimerLeadUs << " us on the bus): outside the window, marked")
@@ -281,18 +281,19 @@ TEST_CASE("bus jitter: a longer pause between characters ends the telegram after
     // next us ends the frame (MAX_CHAR_START_TO_START_TIME) is the limit of the library.
     constexpr int64_t LastInsideUs = 13 * 1000000 / 9600 + 30; // 1384 us
     constexpr int64_t FirstOutsideUs = LastInsideUs + 1;      // 1385 us, limit of the library
-    // The end of the frame is checked on the timer of the library, which runs TimerLeadUs ahead (bus_test_support.h):
-    // on the bus both cases come TimerLeadUs earlier. The remote sender places its characters RemoteCharUs apart.
-    constexpr auto Base = static_cast<int64_t>(RemoteCharUs) + TimerLeadUs;
-    DYNAMIC_SECTION(LastInsideUs << " us start bit to start bit (" << LastInsideUs - TimerLeadUs
-                    << " us on the bus): one telegram")
+    // Figure 40 requires the acceptance on the bus, so the last start bit inside is placed on the bus. The end of the
+    // frame is checked on the timer of the library, which runs TimerLeadUs ahead (bus_test_support.h): on the bus the
+    // first start bit outside comes TimerLeadUs earlier. The remote sender places its characters RemoteCharUs apart.
+    constexpr auto Base = static_cast<int64_t>(RemoteCharUs);
+    DYNAMIC_SECTION(LastInsideUs << " us start bit to start bit on the bus: one telegram")
     {
         checkReceived(receiveWith(toUs, secondCharacter(static_cast<int>(LastInsideUs - Base))));
     }
-    DYNAMIC_SECTION(FirstOutsideUs << " us start bit to start bit (" << FirstOutsideUs - TimerLeadUs
+    DYNAMIC_SECTION(FirstOutsideUs << " us start bit to start bit on the timer of the library ("
+                    << FirstOutsideUs - TimerLeadUs
                     << " us on the bus): limit of the library, the telegram is split and rejected")
     {
-        checkRejected(receiveWith(toUs, secondCharacter(static_cast<int>(FirstOutsideUs - Base))));
+        checkRejected(receiveWith(toUs, secondCharacter(static_cast<int>(FirstOutsideUs - TimerLeadUs - Base))));
     }
 }
 

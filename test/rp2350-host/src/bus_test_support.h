@@ -63,10 +63,10 @@ namespace bustest
     // At a captured start bit bus.cpp presets its timer with the time since the edge plus StartBitProcessingTime of
     // the platform (timer.h, RECV_WAIT_FOR_STARTBIT_OR_TELEND), the run time of its code between reading and setting
     // the timer. The simulation does not model the run time of the code, so from the start bit on the timer of the
-    // library runs TimerLeadUs ahead of the bus: every limit it checks within a character, up to the end of the
-    // frame, comes TimerLeadUs earlier on the simulated bus. The cases place their edges TimerLeadUs earlier.
-    // Because they follow the constant, the host tests do not detect a wrong value of StartBitProcessingTime: with 0
-    // and with 3 us all of them pass. The value of the RP2350 is not measured.
+    // library runs TimerLeadUs ahead of the bus (0 us with the value of the RP2350, which the simulation uses). The
+    // cases for a limit of the library place their edges TimerLeadUs earlier and follow the constant. The cases for
+    // what the specification requires on the bus (bit window of Figure 22, pause between characters of Figure 40,
+    // repetition after 50 or 150 bit times) do not use TimerLeadUs: they fail if the timer leads the bus.
     constexpr int64_t TimerLeadUs = StartBitProcessingTime;
 
     class TestCallback : public CallbackBus
