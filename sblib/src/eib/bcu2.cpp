@@ -503,6 +503,13 @@ bool BCU2::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* te
             break;
 
         case APCI_INDIVIDUALADDRESS_SERIALNUMBER_READ_PDU:
+            // The PDU has 8 octets (KNX 03_03_07 3.2.4 Figure 12 p. 21), telLength includes the checksum. The octets
+            // behind a shorter frame are left over from an earlier telegram, so the frame is ignored.
+            if (telLength < telegramTpciIndex(telegram) + 8 + 1)
+            {
+                return (false);
+            }
+
             // octets 2-7 after the TPCI contain the serial number to check
             if (!serialNumberMatches(&telegram[telegramTpciIndex(telegram) + 2]))
             {
