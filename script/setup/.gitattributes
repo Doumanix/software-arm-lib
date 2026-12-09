@@ -1,0 +1,2 @@
+# The starter runs under cmd.exe, which needs CRLF line endings for its labels
+*.cmd text eol=crlf
