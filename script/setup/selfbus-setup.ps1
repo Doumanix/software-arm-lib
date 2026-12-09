@@ -129,6 +129,11 @@ $SbUtf8 = [System.Text.UTF8Encoding]::new($false)
 $SbYes = $false
 $SbDryRun = $false
 $SbProbeCheck = $false
+# Target of the probe check (--probe-target); empty: the target of the earlier check in the state, else rp2350
+$SbProbeTarget = ''
+$SbProbeTargets = @('rp2350', 'lpc1115')
+# OpenOCD configuration of the library in openocd/ for each target of the probe check
+$SbProbeCfg = @{ rp2350 = 'sbdap_pico2.cfg'; lpc1115 = 'sbdap_lpc1115.cfg' }
 $SbRestart = $false
 $SbResume = $false
 $SbStopAfter = ''
@@ -171,7 +176,10 @@ Sets up the Selfbus build environment for the LPC11xx in the folder of this scri
   --no-rp                only the LPC11xx: no Pico SDK, no picotool
   --no-debug             no debug tools: no OpenOCD, no USB check, no GDB check
   --ide <name>           IDE of step 5: only none on Windows yet
-  --probe-check          not available on Windows yet
+  --probe-check          with a plugged in probe and target: OpenOCD only connects and reads (init, targets,
+                         shutdown); no flash, no reset. Without this option the setup touches no hardware.
+  --probe-target <name>  target of --probe-check: rp2350 (default, openocd/sbdap_pico2.cfg) or lpc1115
+                         (openocd/sbdap_lpc1115.cfg); without it the target of the earlier check in this folder
   --dry-run              only show the plan, write nothing but setup.log
   --restart              start again at step 0 (keeps repositories and tools, the old state goes to setup-state.txt.old)
   --resume               continue the earlier run in this folder (as without the option); stops if there is none
@@ -589,12 +597,14 @@ function Read-SbArguments([string[]]$Arguments) {
     while ($i -lt $Arguments.Count) {
         $arg = $Arguments[$i]
         if ($arg -cin @('--profile', '--lib-url', '--lib-branch', '--apps-url', '--apps-branch', '--ide',
-                        '--stop-after')) {
+                        '--stop-after', '--probe-target')) {
             if ($i + 1 -ge $Arguments.Count) {
                 Stop-SbSetup 2 "$arg needs a value"
             }
             if ($arg -ceq '--stop-after') {
                 $script:SbStopAfter = $Arguments[$i + 1]
+            } elseif ($arg -ceq '--probe-target') {
+                $script:SbProbeTarget = $Arguments[$i + 1]
             } else {
                 $key = $arg.Substring(2).Replace('-', '_')
                 $script:SbOpt[$key] = $Arguments[$i + 1]
@@ -654,12 +664,37 @@ function Read-SbArguments([string[]]$Arguments) {
             Stop-SbSetup 2 "--ide $($script:SbOpt.ide): the IDE is $SbNotYet, use --ide none"
         }
     }
-    if ($script:SbProbeCheck) {
-        Stop-SbSetup 2 "--probe-check: the debug tools are $SbNotYet"
-    }
     if ($script:SbStopAfter -ne '' -and $script:SbStopAfter -cnotmatch '^[0-7]$') {
         Stop-SbSetup 2 '--stop-after needs a step 0 to 7'
     }
+    if ($script:SbProbeTarget -ne '') {
+        if (-not $script:SbProbeCheck) {
+            Stop-SbSetup 2 '--probe-target is only used with --probe-check'
+        }
+        if ($script:SbProbeTarget -cnotin $SbProbeTargets) {
+            Stop-SbSetup 2 ("unknown probe target '$($script:SbProbeTarget)', choose one of: " +
+                            "$($SbProbeTargets -join ' ')")
+        }
+    }
+}
+
+# The target of the probe check: --probe-target, else the one of the earlier check in the state, else rp2350. It goes
+# to the state, so that a run again checks the same target.
+function Select-SbProbeTarget {
+    if (-not $script:SbProbeCheck) {
+        return
+    }
+    if ($script:SbProbeTarget -eq '') {
+        $script:SbProbeTarget = Get-SbStateValue 'probe.target'
+        if ($script:SbProbeTarget -eq '') {
+            $script:SbProbeTarget = 'rp2350'
+        }
+        if ($script:SbProbeTarget -cnotin $SbProbeTargets) {
+            Stop-SbSetup 2 "unknown probe target '$($script:SbProbeTarget)' in $SbState; use --probe-target"
+        }
+    }
+    $script:SbStateValues['probe.target'] = $script:SbProbeTarget
+    Write-SbSay "probe check target: $($script:SbProbeTarget) (openocd/$($SbProbeCfg[$script:SbProbeTarget]))"
 }
 
 # Stops if there is less free space than the setup needs, warns if little is left for more builds. A dry run writes
@@ -1520,6 +1555,28 @@ function Test-SbOpenOcd([string]$OpenOcd) {
     return $true
 }
 
+# Step 7 (h), only with --probe-check: OpenOCD with the configuration of <target> in openocd/ of the library
+# (SbProbeCfg) connects to the probe and the target and only reads: init, targets, shutdown (no flash, no reset)
+function Test-SbProbe([string]$OpenOcd, [string]$Lib, [string]$Target) {
+    $cfg = "openocd/$($SbProbeCfg[$Target])"
+    $exe = Join-Path $OpenOcd 'bin\openocd.exe'
+    if ($OpenOcd -eq '' -or -not (Test-Path -LiteralPath $exe -PathType Leaf) -or
+        -not (Test-Path -LiteralPath (Join-Path $Lib $cfg) -PathType Leaf)) {
+        Write-SbSay "(h) FAIL ($Target): no OpenOCD in $OpenOcd or no $cfg in the library"
+        return $false
+    }
+    Write-SbSay "(h) probe check of the ${Target}: openocd -f $cfg -c init -c targets -c shutdown"
+    $code = Invoke-SbLogged (Get-SbProgram $exe 'SB_SETUP_FAKE_OPENOCD_PROGRAM') @(
+        '-s', (Join-Path $OpenOcd 'openocd\scripts'), '-f', $cfg, '-c', 'init', '-c', 'targets', '-c', 'shutdown'
+    ) -Dir $Lib
+    if ($code -ne 0) {
+        Write-SbSay "(h) FAIL ($Target): OpenOCD found no probe or no target, see setup.log"
+        return $false
+    }
+    Write-SbSay "(h) PASS ($Target)"
+    return $true
+}
+
 # The first line of <exe> --version, or why there is none
 function Get-SbToolVersion([string]$Exe) {
     if ($Exe -eq '' -or -not (Test-Path -LiteralPath $Exe -PathType Leaf)) {
@@ -1712,6 +1769,10 @@ function Invoke-SbStep7 {
         if ($script:SbOpt.no_debug -eq '0') {
             Write-SbSay ('plan: (f) openocd --version, target/rp2350.cfg and target/lpc11xx.cfg; (g) ' +
                          'arm-none-eabi-gdb --version')
+            if ($script:SbProbeCheck) {
+                Write-SbSay ("plan: (h) probe check of the $($script:SbProbeTarget), openocd -f " +
+                             "openocd/$($SbProbeCfg[$script:SbProbeTarget]) -c init -c targets -c shutdown")
+            }
         }
         Write-SbSay "plan: write $SbEnvPs1, $SbEnvCmd and $SbReport"
         return
@@ -1775,7 +1836,14 @@ function Invoke-SbStep7 {
         if (-not (Test-SbGdb (Join-Path $arm 'bin\arm-none-eabi-gdb.exe'))) {
             $script:SbResult['7g'] = "WARN ($(Get-SbStateValue 'gdb'))"
         }
-        $script:SbResult['7h'] = 'SKIP (no --probe-check)'
+        if (-not $script:SbProbeCheck) {
+            $script:SbResult['7h'] = 'SKIP (no --probe-check)'
+        } elseif (Test-SbProbe (Get-SbStateValue 'tool.openocd') $lib $script:SbProbeTarget) {
+            $script:SbResult['7h'] = "PASS ($($script:SbProbeTarget))"
+        } else {
+            $script:SbResult['7h'] = "FAIL ($($script:SbProbeTarget))"
+            $ok = $false
+        }
     }
     $script:SbResult['7i'] = "SKIP ($SbNotYet)"
     $script:SbResult['7j'] = "SKIP ($SbNotYet)"
@@ -1857,11 +1925,22 @@ function Invoke-SbMain([string[]]$Arguments) {
             Write-SbSay "continuing an earlier run, done steps: $($script:SbDone -join ' ')"
         }
     }
+    if ($script:SbProbeCheck -and $script:SbOpt.no_debug -eq '1') {
+        Stop-SbSetup 2 '--probe-check needs the debug tools, it does not work with --no-debug'
+    }
+    Select-SbProbeTarget
     foreach ($step in $SbSteps) {
         $script:SbStep = $step
         if (Test-SbStepDone $step) {
             Write-SbSay 'done in an earlier run'
             $script:SbSkipped.Add($step)
+            # The probe check after a finished setup: only (h)
+            if ($step -eq '7' -and $script:SbProbeCheck -and -not $script:SbDryRun) {
+                Save-SbState
+                if (-not (Test-SbProbe (Get-SbStateValue 'tool.openocd') (Get-SbLibDir) $script:SbProbeTarget)) {
+                    Stop-SbSetup 5 "probe check failed, see $SbLog"
+                }
+            }
         } else {
             & "Invoke-SbStep$step"
             $script:SbResult[$step] = 'PASS'

@@ -81,13 +81,16 @@ $null = New-Item -ItemType Directory -Force -Path $Stubs
 $BaseEnv.PATH = "$Stubs;$env:PATH"
 # Stubs for the programs of the debug tools (the ZIPs of the fixtures hold text files as openocd.exe and
 # arm-none-eabi-gdb.exe): openocd.cmd writes its arguments to SB_TEST_LOG and its version to the error output as
-# OpenOCD does, SB_TEST_OPENOCD_RC is its exit code; gdb.cmd fails with SB_TEST_GDB_RC
+# OpenOCD does, SB_TEST_OPENOCD_RC is its exit code, SB_TEST_PROBE_RC the one of a probe check (no probe found);
+# gdb.cmd fails with SB_TEST_GDB_RC
 [System.IO.File]::WriteAllLines((Join-Path $Stubs 'openocd.cmd'), [string[]]@(
     '@echo off'
     '>>"%SB_TEST_LOG%" echo openocd %*'
     'if defined SB_TEST_OPENOCD_RC (echo Error: no device found 1>&2& exit /b %SB_TEST_OPENOCD_RC%)'
     'if "%~1"=="--version" (echo xPack Open On-Chip Debugger 0.12.0+dev-test 1>&2& exit /b 0)'
-    'exit /b 0'
+    'if not defined SB_TEST_PROBE_RC exit /b 0'
+    'echo Error: unable to find a matching CMSIS-DAP device 1>&2'
+    'exit /b %SB_TEST_PROBE_RC%'
 ), [System.Text.Encoding]::ASCII)
 [System.IO.File]::WriteAllLines((Join-Path $Stubs 'gdb.cmd'), [string[]]@(
     '@echo off'
@@ -101,6 +104,7 @@ $BaseEnv.SB_SETUP_FAKE_USB_DEVICES = 'none'
 $BaseEnv.SB_SETUP_FAKE_OPENOCD_BASE_URL = $Nowhere
 $BaseEnv.SB_TEST_OPENOCD_RC = $null
 $BaseEnv.SB_TEST_GDB_RC = $null
+$BaseEnv.SB_TEST_PROBE_RC = $null
 
 function Write-Pass {
     $script:Passed++
@@ -305,6 +309,8 @@ function New-Fixtures {
     )
     New-TextFile "$FixLib\script\tool-pins.txt" (($pins -join "`n") + "`n")
     New-TextFile "$FixLib\script\build-lpc.cmake" "# test`n"
+    New-TextFile "$FixLib\openocd\sbdap_pico2.cfg" "# test`n"
+    New-TextFile "$FixLib\openocd\sbdap_lpc1115.cfg" "# test`n"
     & git -C $FixLib @Git init -q
     & git -C $FixLib @Git add -A
     & git -C $FixLib @Git commit -q -m lib
@@ -450,9 +456,30 @@ if (Start-Case 'unknown ide') {
     Assert-Expect 2 "unknown IDE 'emacs'"
 }
 
-if (Start-Case 'probe check is not available yet') {
-    Invoke-Setup @('--yes', '--dry-run', '--probe-check')
-    Assert-Expect 2 '--probe-check: the debug tools are not available on Windows yet'
+if (Start-Case 'probe check needs the debug tools') {
+    Invoke-Setup @('--yes', '--dry-run', '--probe-check', '--no-debug')
+    Assert-Expect 2 '--probe-check needs the debug tools, it does not work with --no-debug'
+}
+
+if (Start-Case 'probe target needs the probe check') {
+    Invoke-Setup @('--yes', '--dry-run', '--probe-target', 'lpc1115')
+    Assert-Expect 2 '--probe-target is only used with --probe-check'
+}
+
+if (Start-Case 'unknown probe target') {
+    Invoke-Setup @('--yes', '--dry-run', '--probe-check', '--probe-target', 'lpc1768')
+    Assert-Expect 2 "unknown probe target 'lpc1768', choose one of: rp2350 lpc1115"
+}
+
+if (Start-Case 'dry run plans the probe check of the target') {
+    Invoke-Setup @('--yes', '--dry-run', '--probe-check', '--probe-target', 'lpc1115')
+    if ($Rc -eq 0 -and (Test-Output 'probe check target: lpc1115 (openocd/sbdap_lpc1115.cfg)') -and
+        (Test-Output ('[7] plan: (h) probe check of the lpc1115, openocd -f openocd/sbdap_lpc1115.cfg -c init -c ' +
+                      'targets -c shutdown')) -and (Get-FilesInDir) -eq 'setup.log') {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, files: $(Get-FilesInDir)"
+    }
 }
 
 if (Start-Case 'ide and debug tools named in a dry run') {
@@ -1235,6 +1262,82 @@ if (Start-Case 'openocd without a target configuration fails 7f') {
     if ($Rc -eq 5 -and (Test-Output '[7] (f) target/rp2350.cfg found') -and
         (Test-Output "(f) FAIL: $Dir\tools\openocd-0.12.0-7\openocd\scripts\target\lpc11xx.cfg missing") -and
         (Test-FileLine $report '  7f  FAIL')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# Probe check (7h) with the stub openocd.cmd: no hardware. The calls of the stub are in the log of the case.
+function Get-StubCalls {
+    $file = "$script:Dir.cmake.log"
+    if (-not (Test-Path -LiteralPath $file)) {
+        return @()
+    }
+    return @([System.IO.File]::ReadAllLines($file) | Where-Object { $_.StartsWith('openocd -s ') })
+}
+
+if (Start-Case 'probe check of the rp2350 with a stub') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--probe-check') + $custom) $BuildEnv
+    $calls = @(Get-StubCalls)
+    if ($Rc -eq 0 -and (Test-FileLine (Join-Path $Dir 'setup-report.txt') '  7h  PASS (rp2350)') -and
+        (Test-Output '[7] (h) probe check of the rp2350: openocd -f openocd/sbdap_pico2.cfg -c init -c targets') -and
+        $calls.Count -eq 1 -and
+        $calls[0].Contains('openocd\scripts" -f openocd/sbdap_pico2.cfg -c init -c targets -c shutdown') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'probe.target=rp2350')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, calls: $($calls -join ' | ')"
+    }
+}
+
+if (Start-Case 'probe check of the lpc1115 with a stub') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--probe-check', '--probe-target', 'lpc1115') + $custom) $BuildEnv
+    $calls = @(Get-StubCalls)
+    if ($Rc -eq 0 -and (Test-FileLine (Join-Path $Dir 'setup-report.txt') '  7h  PASS (lpc1115)') -and
+        $calls.Count -eq 1 -and $calls[0].Contains('-f openocd/sbdap_lpc1115.cfg -c init -c targets -c shutdown') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'probe.target=lpc1115')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, calls: $($calls -join ' | ')"
+    }
+}
+
+# After a finished setup --probe-check runs only (h); without --probe-target it checks the target of the earlier check
+if (Start-Case 'probe check after a finished setup takes the earlier target') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--probe-check', '--probe-target', 'lpc1115') + $custom) $BuildEnv
+    Invoke-Setup @('--yes', '--probe-check') $BuildEnv
+    $calls = @(Get-StubCalls)
+    if ($Rc -eq 0 -and (Test-Output '[7] done in an earlier run') -and (Test-Output '[7] (h) PASS (lpc1115)') -and
+        $calls.Count -eq 2 -and $calls[1].Contains('-f openocd/sbdap_lpc1115.cfg') -and
+        -not ($calls -join ' ').Contains('sbdap_pico2.cfg')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, calls: $($calls -join ' | ')"
+    }
+}
+
+if (Start-Case 'probe check without a probe fails') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes') + $custom) $BuildEnv
+    Invoke-Setup @('--yes', '--probe-check') ($BuildEnv + @{ SB_TEST_PROBE_RC = '1' })
+    if ($Rc -eq 5 -and (Test-Output '(h) FAIL (rp2350): OpenOCD found no probe or no target, see setup.log') -and
+        (Test-Output 'probe check failed') -and (Test-Log 'Error: unable to find a matching CMSIS-DAP device')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'probe check fails in the build check') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--probe-check') + $custom) ($BuildEnv + @{ SB_TEST_PROBE_RC = '1' })
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 5 -and (Test-FileLine $report '  7h  FAIL (rp2350)') -and (Test-FileLine $report '  7f  PASS') -and
+        -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=7')) {
         Write-Pass
     } else {
         Write-Fail "rc $Rc"
