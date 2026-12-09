@@ -164,6 +164,11 @@ function Test-Output([string]$Text) {
     return $script:Output.Contains($Text)
 }
 
+# True if where.exe in the starter wrote a message (English or German Windows): it may only give paths
+function Test-WhereOutput {
+    return $script:Output -match 'pattern|Muster|INFO:|INFORMATION:|ERROR:|FEHLER:'
+}
+
 function Test-Log([string]$Text) {
     $log = Join-Path $script:Dir 'setup.log'
     return ((Test-Path -LiteralPath $log) -and [System.IO.File]::ReadAllText($log).Contains($Text))
@@ -1024,7 +1029,7 @@ if (Start-Case 'starter takes pwsh from PATH') {
     } else {
         Invoke-Starter '--help'
         if ($Rc -eq 0 -and (Test-Output 'PowerShell 7 from PATH') -and (Test-Output 'Usage: selfbus-setup.cmd') -and
-            -not (Test-Path -LiteralPath (Join-Path $Dir 'tools'))) {
+            -not (Test-WhereOutput) -and -not (Test-Path -LiteralPath (Join-Path $Dir 'tools'))) {
             Write-Pass
         } else {
             Write-Fail "rc $Rc"
@@ -1079,6 +1084,37 @@ if (Start-Case 'starter downloads pwsh with its hash') {
         Write-Pass
     } else {
         Write-Fail "rc $first, then $Rc"
+    }
+}
+
+if (Start-Case 'starter downloads pwsh in a folder with ( ) &') {
+    New-PwshFixture
+    Set-StarterHash (Get-Sha256 "$FixPwsh\PowerShell-7.6.11-win-x64.zip")
+    Invoke-Starter '--help' @{
+        SB_SETUP_FAKE_PWSH_IN_PATH = 'none'; SB_SETUP_FAKE_PWSH_BASE_URL = (Get-FileUrl $FixPwsh)
+    }
+    if ($Rc -eq 0 -and (Test-Output 'Usage: selfbus-setup.cmd') -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'tools\pwsh-7.6.11\pwsh.exe'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'starter without pwsh in PATH and without hooks') {
+    New-PwshFixture
+    Set-StarterHash (Get-Sha256 "$FixPwsh\PowerShell-7.6.11-win-x64.zip")
+    # Only the download comes from the fixture; PATH has no folder with a pwsh
+    $path = @($BaseEnv.PATH -split ';' | Where-Object {
+        $_ -ne '' -and -not (Test-Path -LiteralPath (Join-Path $_ 'pwsh.exe')) -and
+        -not (Test-Path -LiteralPath (Join-Path $_ 'pwsh.cmd'))
+    }) -join ';'
+    Invoke-Starter '--help' @{ PATH = $path; SB_SETUP_FAKE_PWSH_BASE_URL = (Get-FileUrl $FixPwsh) }
+    if ($Rc -eq 0 -and (Test-Output 'downloading file:///') -and (Test-Output 'Usage: selfbus-setup.cmd') -and
+        -not (Test-WhereOutput)) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
     }
 }
 
