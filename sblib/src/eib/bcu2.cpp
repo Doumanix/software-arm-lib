@@ -462,6 +462,15 @@ bool BCU2::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* te
     switch (apciCmd)
     {
         case APCI_INDIVIDUALADDRESS_SERIALNUMBER_WRITE_PDU:
+            // The PDU has 14 octets (KNX 03_03_07 3.2.5 Figure 14 p. 23), the new address is in octets 14 and 15, the
+            // 4 reserved octets after it are not read, so the reserved octets are not required. telLength includes
+            // the checksum. The length field is not checked, the octets behind a shorter frame are left over from an
+            // earlier telegram, so the frame is ignored.
+            if (telLength < telegramTpciIndex(telegram) + 10 + 1)
+            {
+                return (false);
+            }
+
             // octets 2-7 after the TPCI contain the serial number to check, octets 8-9 the new physical address
             if (!serialNumberMatches(&telegram[telegramTpciIndex(telegram) + 2]))
             {
