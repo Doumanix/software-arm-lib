@@ -20,7 +20,7 @@
 # Nothing is installed into the system: no administrator rights, no registry, no user environment variables.
 # Versions, URLs and SHA-256 of the Arm GNU Toolchain, Ninja, CMake, picotool and OpenOCD and the commit of the Pico
 # SDK are pinned in script/tool-pins.txt of the library; the MinGit pin below is a copy of MINGIT_* there (step 3 runs
-# before the library is cloned). The debug probe is only looked for (WinUSB), no driver is installed.
+# before the library is cloned). The debug probe is only looked for (WinUSB or HID), no driver is installed.
 #
 # Steps: 0 checks, 1 profile, 2 system packages (not needed on Windows), 3 repositories, 4 tools (CMake, Arm GNU
 # Toolchain, Ninja, Pico SDK, picotool), 5 IDE (not available on Windows yet), 6 debug tools (6a OpenOCD, 6b USB
@@ -104,8 +104,8 @@ $SbMinWindowsBuild = 22000
 # limit of 260 characters when long paths are off.
 $SbLongFolderPath = 20
 $SbSteps = @('0', '1', '2', '3', '4', '5', '6', '7')
-# CMSIS-DAP v2 probes of step 6 (vendor:product as the probe reports it): SBDAP (VID 0x1209 of pid.codes, PID 0xda42)
-# and the Raspberry Pi Debug Probe (raspberrypi/debugprobe, src/usb_descriptors.c)
+# CMSIS-DAP probes of step 6 (v2 over WinUSB or v1 over HID; vendor:product as the probe reports it): SBDAP
+# (VID 0x1209 of pid.codes, PID 0xda42) and the Raspberry Pi Debug Probe (raspberrypi/debugprobe, src/usb_descriptors.c)
 $SbProbes = @(
     [pscustomobject]@{ Name = 'SBDAP'; Id = '1209:da42' }
     [pscustomobject]@{ Name = 'Raspberry Pi Debug Probe'; Id = '2e8a:000c' }
