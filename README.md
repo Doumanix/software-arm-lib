@@ -60,7 +60,10 @@ with USB if `libusb-1.0-0-dev` and `pkg-config` are installed. For debugging it 
 `60-selfbus-debug.rules`; copying it to `/etc/udev/rules.d/` and adding you to `plugdev`/`dialout` needs a yes. The
 build check then also builds the RP2350 examples and out8-bcu1 (`build-rp2350-pico2-all`), and `selfbus-env.sh`
 sets `PICO_SDK_PATH`, `PICOTOOL_DIR` and `openocd` in `PATH`. `--no-rp` and `--no-debug` leave these parts out.
-Without `--probe-check` no hardware is touched; with it OpenOCD only connects to a plugged in probe and reads.
+Without `--probe-check` no hardware is touched; with it OpenOCD only connects to a plugged in probe and reads
+(`init`, `targets`, `shutdown`). `--probe-target rp2350|lpc1115` chooses the target and with it
+`openocd/sbdap_pico2.cfg` (default) or `openocd/sbdap_lpc1115.cfg`; a check again without it takes the target of the
+earlier check in the folder.
 
 ### IDE
 Step 5 sets up an IDE: `--ide vscode` (default, also with `--yes`), `--ide clion`, `--ide mcuxpresso` (not with

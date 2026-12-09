@@ -117,8 +117,8 @@ SB_USB_ID_DEBUG_PROBE="2e8a:000c"
 # RP2350 in BOOTSEL mode, used by picotool (RP2350 Datasheet RP-008373-DS-3, 5.6 p. 369: idProduct 0x000f; 5.7.1
 # p. 376)
 SB_USB_ID_RP2350_BOOT="2e8a:000f"
-# SBDAP, CMSIS-DAP: not known yet. With the probe plugged in, lsusb shows it as "ID <vendor>:<product>".
-SB_USB_ID_SBDAP="unknown"
+# SBDAP, CMSIS-DAP: VID 0x1209 (pid.codes), PID 0xda42, as the probe reports it (USB device descriptor)
+SB_USB_ID_SBDAP="1209:da42"
 SB_TOOLS=(git curl tar unzip xz sha256sum)
 SB_STEPS=(0 1 2 3 4 5 6 7)
 
@@ -136,6 +136,11 @@ SB_DOWNLOADS="$SB_ROOT/downloads"
 SB_YES=0
 SB_DRY_RUN=0
 SB_PROBE_CHECK=0
+# Target of the probe check (--probe-target); empty: the target of the earlier check in the state, else rp2350
+SB_PROBE_TARGET=""
+SB_PROBE_TARGETS=(rp2350 lpc1115)
+# OpenOCD configuration of the library in openocd/ for each target of the probe check
+declare -A SB_PROBE_CFG=([rp2350]="sbdap_pico2.cfg" [lpc1115]="sbdap_lpc1115.cfg")
 SB_RESTART=0
 SB_RESUME=0
 SB_ALLOW_SUDO=0
@@ -172,8 +177,10 @@ Sets up the Selfbus build environment for the LPC11xx and the RP2350 in the fold
   --no-rp                only the LPC11xx: no Pico SDK, no picotool, no RP2350 build check
   --no-debug             no debug tools: no OpenOCD, no udev rule, no GDB check
   --ide <name>           IDE of step 5: vscode (default), clion, mcuxpresso (not with --yes) or none
-  --probe-check          with a plugged in probe and RP2350: OpenOCD only connects and reads (init, targets,
+  --probe-check          with a plugged in probe and target: OpenOCD only connects and reads (init, targets,
                          shutdown); no flash, no reset. Without this option the setup touches no hardware.
+  --probe-target <name>  target of --probe-check: rp2350 (default, openocd/sbdap_pico2.cfg) or lpc1115
+                         (openocd/sbdap_lpc1115.cfg); without it the target of the earlier check in this folder
   --dry-run              only show the plan, write nothing but setup.log
   --restart              start again at step 0 (keeps repositories and tools, the old state goes to setup-state.txt.old)
   --resume               continue the earlier run in this folder (as without the option); stops if there is none
@@ -693,12 +700,14 @@ parse_args() {
     local key
     while (($# > 0)); do
         case $1 in
-            --profile | --lib-url | --lib-branch | --apps-url | --apps-branch | --ide | --stop-after)
+            --profile | --lib-url | --lib-branch | --apps-url | --apps-branch | --ide | --stop-after | --probe-target)
                 if (($# < 2)); then
                     die 2 "$1 needs a value"
                 fi
                 if [[ $1 == --stop-after ]]; then
                     SB_STOP_AFTER=$2
+                elif [[ $1 == --probe-target ]]; then
+                    SB_PROBE_TARGET=$2
                 else
                     key=${1#--}
                     key=${key//-/_}
@@ -754,6 +763,30 @@ parse_args() {
     if [[ -n $SB_STOP_AFTER && ! $SB_STOP_AFTER =~ ^([0-7]|4b)$ ]]; then
         die 2 "--stop-after needs a step 0 to 7 or 4b"
     fi
+    if [[ -n $SB_PROBE_TARGET ]]; then
+        if [[ $SB_PROBE_CHECK == 0 ]]; then
+            die 2 "--probe-target is only used with --probe-check"
+        fi
+        if [[ -z ${SB_PROBE_CFG[$SB_PROBE_TARGET]+set} ]]; then
+            die 2 "unknown probe target '$SB_PROBE_TARGET', choose one of: ${SB_PROBE_TARGETS[*]}"
+        fi
+    fi
+}
+
+# The target of the probe check: --probe-target, else the one of the earlier check in the state, else rp2350. It goes
+# to the state, so that a run again checks the same target.
+choose_probe_target() {
+    if [[ $SB_PROBE_CHECK == 0 ]]; then
+        return
+    fi
+    if [[ -z $SB_PROBE_TARGET ]]; then
+        SB_PROBE_TARGET=${SB_STATE_VALUES[probe.target]:-rp2350}
+        if [[ -z ${SB_PROBE_CFG[$SB_PROBE_TARGET]+set} ]]; then
+            die 2 "unknown probe target '$SB_PROBE_TARGET' in $SB_STATE; use --probe-target"
+        fi
+    fi
+    SB_STATE_VALUES[probe.target]=$SB_PROBE_TARGET
+    say "probe check target: $SB_PROBE_TARGET (openocd/${SB_PROBE_CFG[$SB_PROBE_TARGET]})"
 }
 
 # Stops if there is less free space than the setup with <ide> needs, warns if little is left for more builds. A dry
@@ -1943,16 +1976,11 @@ setup_openocd() {
     SB_STATE_VALUES[hash.openocd]=${SB_PIN[OPENOCD_LINUX_X86_64_SHA256]}
 }
 
-# One line of the udev rule for <vendor:product>, or a comment if the ID is not known
+# One line of the udev rule for <vendor:product>
 udev_rule() {
     local text=$1 id=$2
-    if [[ $id =~ ^([0-9a-f]{4}):([0-9a-f]{4})$ ]]; then
-        printf '# %s\nATTRS{idVendor}=="%s", ATTRS{idProduct}=="%s", MODE="660", GROUP="plugdev", TAG+="uaccess"\n' \
-            "$text" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
-    else
-        printf '# %s: USB ID not known yet; add a line like the ones above (lsusb shows "ID <vendor>:<product>")\n' \
-            "$text"
-    fi
+    printf '# %s\nATTRS{idVendor}=="%s", ATTRS{idProduct}=="%s", MODE="660", GROUP="plugdev", TAG+="uaccess"\n' \
+        "$text" "${id%%:*}" "${id##*:}"
 }
 
 # Groups of <user> (id -nG)
@@ -1982,9 +2010,6 @@ setup_udev() {
         udev_rule "SBDAP (CMSIS-DAP)" "$SB_USB_ID_SBDAP"
     } > "$rules"
     say "wrote $rules"
-    if [[ ! $SB_USB_ID_SBDAP =~ ^[0-9a-f]{4}:[0-9a-f]{4}$ ]]; then
-        warn "the USB ID of the SBDAP is not known yet, the rule has no line for it (open)"
-    fi
     user=$(id -un)
     for group in plugdev dialout; do
         if [[ " $(user_groups "$user") " != *" $group "* ]]; then
@@ -2245,21 +2270,22 @@ check_openocd() {
     return "$failed"
 }
 
-# Step 7 (h), only with --probe-check: OpenOCD with openocd/sbdap_pico2.cfg of the library connects to the probe and
-# the RP2350 and only reads: init, targets, shutdown (no flash, no reset)
+# Step 7 (h), only with --probe-check: OpenOCD with the configuration of <target> in openocd/ of the library
+# (SB_PROBE_CFG) connects to the probe and the target and only reads: init, targets, shutdown (no flash, no reset)
 check_probe() {
-    local openocd=$1 lib=$2
-    if [[ ! -x $openocd/bin/openocd || ! -f $lib/openocd/sbdap_pico2.cfg ]]; then
-        say "(h) FAIL: no OpenOCD in $openocd or no openocd/sbdap_pico2.cfg in the library"
+    local openocd=$1 lib=$2 target=$3
+    local cfg="openocd/${SB_PROBE_CFG[$target]}"
+    if [[ ! -x $openocd/bin/openocd || ! -f $lib/$cfg ]]; then
+        say "(h) FAIL ($target): no OpenOCD in $openocd or no $cfg in the library"
         return 1
     fi
-    say "(h) probe check: openocd -f openocd/sbdap_pico2.cfg -c init -c targets -c shutdown"
-    if ! run_in "$lib" "$openocd/bin/openocd" -s "$openocd/openocd/scripts" -f openocd/sbdap_pico2.cfg \
+    say "(h) probe check of the $target: openocd -f $cfg -c init -c targets -c shutdown"
+    if ! run_in "$lib" "$openocd/bin/openocd" -s "$openocd/openocd/scripts" -f "$cfg" \
          -c init -c targets -c shutdown; then
-        say "(h) FAIL: OpenOCD found no probe or no target, see setup.log"
+        say "(h) FAIL ($target): OpenOCD found no probe or no target, see setup.log"
         return 1
     fi
-    say "(h) PASS"
+    say "(h) PASS ($target)"
 }
 
 # Step 7 (i): the IDE without hardware. It starts with --version; VS Code has the pinned version, commit and extensions
@@ -2524,7 +2550,7 @@ report_ide() {
             printf '  Debug:      not set up in the IDE (no LinkServer)\n'
             ;;
     esac
-    printf '  LPC11xx debugging: not yet (no OpenOCD configuration for the probe and the LPC11xx)\n'
+    printf '  LPC11xx debugging: not in the workspace yet; probe check with --probe-check --probe-target lpc1115\n'
 }
 
 # The part "not in the folder" of setup-report.txt: what sudo installed outside of the setup folder and how to
@@ -2644,9 +2670,6 @@ write_report() {
                 "${SB_STATE_VALUES[hash.openocd]:-?}" "${SB_STATE_VALUES[tool.openocd]:-?}"
             printf '  GDB:      %s\n' "${SB_STATE_VALUES[gdb]:-?}"
             printf '  udev:     %s\n' "${SB_STATE_VALUES[udev]:-?}"
-            if [[ ! $SB_USB_ID_SBDAP =~ ^[0-9a-f]{4}:[0-9a-f]{4}$ ]]; then
-                printf '  OPEN:     USB ID of the SBDAP not known yet, %s has no line for it\n' "$SB_UDEV_RULES_NAME"
-            fi
         fi
         report_ide
         report_not_in_folder
@@ -2715,7 +2738,8 @@ step_7() {
         if [[ ${SB_OPT[no_debug]} == 0 ]]; then
             say "plan: (f) openocd --version, target/rp2350.cfg and target/lpc11xx.cfg; (g) arm-none-eabi-gdb --version"
             if [[ $SB_PROBE_CHECK == 1 ]]; then
-                say "plan: (h) probe check, openocd -c init -c targets -c shutdown"
+                say "plan: (h) probe check of the $SB_PROBE_TARGET," \
+                    "openocd -f openocd/${SB_PROBE_CFG[$SB_PROBE_TARGET]} -c init -c targets -c shutdown"
             fi
         fi
         case ${SB_OPT[ide]:-none} in
@@ -2794,10 +2818,10 @@ step_7() {
         fi
         if [[ $SB_PROBE_CHECK == 0 ]]; then
             SB_RESULT[7h]="SKIP (no --probe-check)"
-        elif check_probe "${SB_STATE_VALUES[tool.openocd]:-}" "$lib"; then
-            SB_RESULT[7h]=PASS
+        elif check_probe "${SB_STATE_VALUES[tool.openocd]:-}" "$lib" "$SB_PROBE_TARGET"; then
+            SB_RESULT[7h]="PASS ($SB_PROBE_TARGET)"
         else
-            SB_RESULT[7h]=FAIL
+            SB_RESULT[7h]="FAIL ($SB_PROBE_TARGET)"
             ok=0
         fi
     fi
@@ -2918,6 +2942,7 @@ main() {
     if [[ $SB_PROBE_CHECK == 1 && ${SB_OPT[no_debug]} == 1 ]]; then
         die 2 "--probe-check needs the debug tools, it does not work with --no-debug"
     fi
+    choose_probe_target
     for step in "${SB_STEPS[@]}"; do
         SB_STEP=$step
         if step_done "$step"; then
@@ -2927,9 +2952,11 @@ main() {
                 say_ide_of_earlier_run
             fi
             # The probe check after a finished setup: only (h)
-            if [[ $step == 7 && $SB_PROBE_CHECK == 1 && $SB_DRY_RUN == 0 ]] &&
-               ! check_probe "${SB_STATE_VALUES[tool.openocd]:-}" "$(lib_dir)"; then
-                die 5 "probe check failed, see $SB_LOG"
+            if [[ $step == 7 && $SB_PROBE_CHECK == 1 && $SB_DRY_RUN == 0 ]]; then
+                save_state
+                if ! check_probe "${SB_STATE_VALUES[tool.openocd]:-}" "$(lib_dir)" "$SB_PROBE_TARGET"; then
+                    die 5 "probe check failed, see $SB_LOG"
+                fi
             fi
         else
             "step_$step"

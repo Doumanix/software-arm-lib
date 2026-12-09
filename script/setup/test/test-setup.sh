@@ -418,6 +418,7 @@ make_fixtures() {
     tar -czf "$FIX_OPENOCD/xpack-openocd-0.12.0-7-linux-x64.tar.gz" -C "$FIX_OPENOCD" xpack-openocd-0.12.0-7
     openocd_sha=$(sha256sum -- "$FIX_OPENOCD/xpack-openocd-0.12.0-7-linux-x64.tar.gz")
     printf '# test\n' > "$FIX_LIB/openocd/sbdap_pico2.cfg"
+    printf '# test\n' > "$FIX_LIB/openocd/sbdap_lpc1115.cfg"
     # Eclipse projects of the MCUXpresso workspace; build folders are ignored as in the repositories
     eclipse_fixture "$FIX_LIB/sblib" sblib
     eclipse_fixture "$FIX_LIB/vendor/CMSIS_CORE_LPC11xx" CMSIS_CORE_LPC11xx
@@ -2542,6 +2543,23 @@ else
     fail "rc $RC"
 fi
 
+# The OpenOCD configuration of the library for the LPC1115 (used by --probe-target lpc1115): CMSIS-DAP, SWD, the
+# LPC11xx target, the clock after the target file (target/lpc1xxx.cfg sets 10 kHz), and no command that writes,
+# programs or resets (comments do not count)
+start "openocd configuration for the lpc1115"
+cfg="$(dirname -- "$SETUP")/../../openocd/sbdap_lpc1115.cfg"
+OUT=""
+if [[ -f $cfg ]] && grep -qxF "source [find interface/cmsis-dap.cfg]" "$cfg" &&
+   grep -qxF "transport select swd" "$cfg" && grep -qxF "adapter speed 1000" "$cfg" &&
+   grep -qxF "source [find target/lpc11xx.cfg]" "$cfg" &&
+   [[ "$(grep -xF -e "source [find target/lpc11xx.cfg]" -e "adapter speed 1000" "$cfg" | tail -n 1)" == \
+      "adapter speed 1000" ]] &&
+   ! grep -v '^[[:space:]]*#' "$cfg" | grep -qiwE "flash|program|reset|init|halt|mww|otp"; then
+    pass
+else
+    fail "$cfg is missing or not as expected"
+fi
+
 # Debug: OpenOCD, udev rule
 start "openocd download and udev rule"
 custom_args
@@ -2552,8 +2570,10 @@ if [[ $RC == 0 && -x $DIR/tools/openocd-0.12.0-7/bin/openocd ]] &&
    grep -q '^hash.openocd=[0-9a-f]\{64\}$' "$DIR/setup-state.txt" &&
    grep -qF 'ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="000c"' "$rules" &&
    grep -qF 'ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="000f"' "$rules" &&
-   grep -qF "# SBDAP (CMSIS-DAP): USB ID not known yet" "$rules" &&
-   grep -qF "USB ID of the SBDAP is not known yet" "$OUT" && grep -qF "udev rule not installed" "$OUT" &&
+   grep -qxF "# SBDAP (CMSIS-DAP)" "$rules" &&
+   grep -qF 'ATTRS{idVendor}=="1209", ATTRS{idProduct}=="da42", MODE="660", GROUP="plugdev"' "$rules" &&
+   [[ "$(grep -c "^ATTRS{idVendor}" "$rules")" == 3 ]] &&
+   grep -qF "udev rule not installed" "$OUT" &&
    grep -qF "step 7 checks it" "$OUT"; then
     pass
 else
@@ -2668,7 +2688,6 @@ lib="$DIR/repos/software-arm-incubation/software-arm-lib"
 if [[ $RC == 5 ]] && grep -qF "7d  FAIL" "$DIR/setup-report.txt" && grep -qF "7f  PASS" "$DIR/setup-report.txt" &&
    grep -qF "7g  WARN (not found" "$DIR/setup-report.txt" && grep -qF "7h  SKIP (no --probe-check)" "$DIR/setup-report.txt" &&
    grep -qF "(f) target/rp2350.cfg found" "$OUT" && grep -qF "(f) target/lpc11xx.cfg found" "$OUT" &&
-   grep -qF "OPEN:     USB ID of the SBDAP" "$DIR/setup-report.txt" &&
    grep -qF "picotool: 2.2.0, commit" "$DIR/setup-report.txt" && [[ ! -e $lib/openocd-marker ]]; then
     pass
 else
@@ -2753,9 +2772,39 @@ start "probe check with a stub"
 setup_fake_cmake
 run --yes --probe-check
 lib="$DIR/repos/software-arm-incubation/software-arm-lib"
-if [[ $RC == 5 ]] && grep -qF "7h  PASS" "$DIR/setup-report.txt" &&
+if [[ $RC == 5 ]] && grep -qF "7h  PASS (rp2350)" "$DIR/setup-report.txt" &&
    grep -qF -- "-f openocd/sbdap_pico2.cfg -c init -c targets -c shutdown" "$lib/openocd-marker" &&
-   [[ "$(wc -l < "$lib/openocd-marker")" == 1 ]]; then
+   [[ "$(wc -l < "$lib/openocd-marker")" == 1 ]] && grep -qx "probe.target=rp2350" "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+start "probe check of the lpc1115 with a stub"
+setup_fake_cmake
+run --yes --probe-check --probe-target lpc1115
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+if [[ $RC == 5 ]] && grep -qF "7h  PASS (lpc1115)" "$DIR/setup-report.txt" &&
+   grep -qF "(h) probe check of the lpc1115: openocd -f openocd/sbdap_lpc1115.cfg" "$DIR/setup.log" &&
+   grep -qF -- "-f openocd/sbdap_lpc1115.cfg -c init -c targets -c shutdown" "$lib/openocd-marker" &&
+   [[ "$(wc -l < "$lib/openocd-marker")" == 1 ]] && grep -qx "probe.target=lpc1115" "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# A probe check again without --probe-target checks the target of the earlier one
+start "probe check again takes the earlier target"
+setup_fake_cmake
+run --yes
+printf 'done=7\n' >> "$DIR/setup-state.txt"
+lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+run --yes --probe-check --probe-target lpc1115
+run --yes --probe-check
+if [[ $RC == 0 ]] && grep -qF "(h) PASS (lpc1115)" "$OUT" &&
+   [[ "$(grep -cF -- "-f openocd/sbdap_lpc1115.cfg -c init" "$lib/openocd-marker")" == 2 ]] &&
+   ! grep -qF "sbdap_pico2.cfg" "$lib/openocd-marker" && grep -qx "probe.target=lpc1115" "$DIR/setup-state.txt"
+then
     pass
 else
     fail "rc $RC"
@@ -2849,7 +2898,8 @@ if [[ $RC == 5 ]] && grep -qF "7i  PASS" "$report" && grep -qF "(i) workspace fi
    grep -qF "  Build:      \"CMake: Select Configure Preset\" once in each project" "$report" &&
    grep -qF 'Flash:      tasks "RP2350: flash over USB (BOOTSEL, picotool load -x)" and "RP2350: flash' "$report" &&
    grep -qF '(Cortex-Debug, OpenOCD)": manual, needs the board' "$report" &&
-   grep -qF "  LPC11xx debugging: not yet" "$report" && grep -qF "  Start VS Code: \"$DIR/workspace/code.sh\"" "$report"
+   grep -qF "  LPC11xx debugging: not in the workspace yet" "$report" &&
+   grep -qF "  Start VS Code: \"$DIR/workspace/code.sh\"" "$report"
 then
     pass
 else
@@ -2921,7 +2971,8 @@ if [[ $RC == 5 ]] && grep -qF "7i  PASS" "$report" && grep -qF "(i) CLion 9.9.9"
    grep -qF "  Space:      about 5.8 GB in tools/" "$report" &&
    grep -qF "  Start:      $DIR/workspace/clion.sh (loads selfbus-env.sh" "$report" &&
    grep -qF "  Projects:   open a folder with CMakePresets.json" "$report" &&
-   grep -qF "  LPC11xx debugging: not yet" "$report" && grep -qF "  Start CLion: \"$DIR/workspace/clion.sh\"" "$report"
+   grep -qF "  LPC11xx debugging: not in the workspace yet" "$report" &&
+   grep -qF "  Start CLion: \"$DIR/workspace/clion.sh\"" "$report"
 then
     pass
 else
@@ -2997,6 +3048,18 @@ fi
 start "probe check needs the debug tools"
 run --yes --dry-run --probe-check --no-debug
 expect 2 "--probe-check needs the debug tools"
+
+start "probe target needs the probe check"
+run --yes --dry-run --probe-target lpc1115
+expect 2 "--probe-target is only used with --probe-check"
+
+start "unknown probe target"
+run --yes --dry-run --probe-check --probe-target lpc1768
+expect 2 "unknown probe target 'lpc1768', choose one of: rp2350 lpc1115"
+
+start "dry run plans the probe check of the target"
+run --yes --dry-run --probe-check --probe-target lpc1115
+expect 0 "plan: (h) probe check of the lpc1115, openocd -f openocd/sbdap_lpc1115.cfg -c init -c targets -c shutdown"
 
 printf '\n%d passed, %d failed, %d skipped\n' "$PASSED" "$FAILED" "$SKIPPED"
 ((FAILED == 0))
