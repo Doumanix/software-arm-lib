@@ -395,6 +395,14 @@ bool BCU2::processApci(const ApciCommand apciCmd, unsigned char* telegram, const
     {
         case APCI_PROPERTY_VALUE_READ_PDU:
         case APCI_PROPERTY_VALUE_WRITE_PDU:
+            // A_PropertyValue_Read has 6 octets (KNX 03_03_07 3.4.4.1 Figure 46 p. 63), telLength includes the
+            // checksum. The octets behind a shorter frame are left over from an earlier telegram, so the frame is
+            // ignored.
+            if ((apciCmd == APCI_PROPERTY_VALUE_READ_PDU) && (telLength < telegramTpciIndex(telegram) + 6 + 1))
+            {
+                return (false);
+            }
+
             index = telegram[telegramTpciIndex(telegram) + 2];
             id = telegram[telegramTpciIndex(telegram) + 3];
             count = telegram[telegramTpciIndex(telegram) + 4] >> 4;
@@ -417,6 +425,13 @@ bool BCU2::processApci(const ApciCommand apciCmd, unsigned char* telegram, const
             return (true);
 
         case APCI_PROPERTY_DESCRIPTION_READ_PDU:
+            // The PDU has 5 octets (KNX 03_03_07 3.4.3.1 Figure 29 p. 56), telLength includes the checksum. The octets
+            // behind a shorter frame are left over from an earlier telegram, so the frame is ignored.
+            if (telLength < telegramTpciIndex(telegram) + 5 + 1)
+            {
+                return (false);
+            }
+
             index = telegram[telegramTpciIndex(telegram) + 2];
             id = telegram[telegramTpciIndex(telegram) + 3];
             address = telegram[telegramTpciIndex(telegram) + 4];
@@ -462,6 +477,15 @@ bool BCU2::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* te
     switch (apciCmd)
     {
         case APCI_INDIVIDUALADDRESS_SERIALNUMBER_WRITE_PDU:
+            // The PDU has 14 octets (KNX 03_03_07 3.2.5 Figure 14 p. 23), the new address is in octets 14 and 15, the
+            // 4 reserved octets after it are not read, so the reserved octets are not required. telLength includes
+            // the checksum. The length field is not checked, the octets behind a shorter frame are left over from an
+            // earlier telegram, so the frame is ignored.
+            if (telLength < telegramTpciIndex(telegram) + 10 + 1)
+            {
+                return (false);
+            }
+
             // octets 2-7 after the TPCI contain the serial number to check, octets 8-9 the new physical address
             if (!serialNumberMatches(&telegram[telegramTpciIndex(telegram) + 2]))
             {
@@ -479,6 +503,13 @@ bool BCU2::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* te
             break;
 
         case APCI_INDIVIDUALADDRESS_SERIALNUMBER_READ_PDU:
+            // The PDU has 8 octets (KNX 03_03_07 3.2.4 Figure 12 p. 21), telLength includes the checksum. The octets
+            // behind a shorter frame are left over from an earlier telegram, so the frame is ignored.
+            if (telLength < telegramTpciIndex(telegram) + 8 + 1)
+            {
+                return (false);
+            }
+
             // octets 2-7 after the TPCI contain the serial number to check
             if (!serialNumberMatches(&telegram[telegramTpciIndex(telegram) + 2]))
             {

@@ -93,7 +93,7 @@ namespace
         telegram[7] = count;
         telegram[8] = HIGH_BYTE(address);
         telegram[9] = lowByte(address);
-        REQUIRE(bcuUnderTest->processApci(APCI_MEMORY_READ_PDU, telegram, 10, sendBuffer));
+        REQUIRE(bcuUnderTest->processApci(APCI_MEMORY_READ_PDU, telegram, 10 + 1, sendBuffer));
 
         const uint8_t responseCount = sendBuffer[7] & 0x0f;
         REQUIRE(makeWord(sendBuffer[8], sendBuffer[9]) == address);

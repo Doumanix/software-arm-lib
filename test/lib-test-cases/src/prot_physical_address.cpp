@@ -169,6 +169,68 @@ static Telegram apciIndividualAddressForeignSerialNumberWriteTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
+/** Sets the own address back to 1.1.102, so a change by octets left over in the receive buffer shows */
+static void restoreAddress(void * state, [[maybe_unused]] unsigned int param)
+{
+    bcuUnderTest->setOwnAddress(0x11C9);
+    VaS(state)->ownAddress = bcuUnderTest->userEeprom->physicalAddress();
+}
+
+/** Sets the expected own address to param, the next state check compares it with the address of the device */
+static void expectAddress(void * state, unsigned int param)
+{
+    VaS(state)->ownAddress = static_cast<unsigned short>(param);
+}
+
+static Telegram apciIndividualAddressWriteTooShortTelegrams[] =
+{
+    // 1. APCI_INDIVIDUAL_ADDRESS_WRITE_PDU with the minimum length (KNX 03_03_07 3.2.2 Figure 9 p. 18), 1.1.12
+    {TEL_RX, 10, 0, 0, phy_addr_changed, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE3, 0x00, 0xC0, 0x11, 0x12}},
+    // 2. no response, the own address is set back to 1.1.102
+    {CHECK_TX_BUFFER, 0, 0, 0, restoreAddress, {}},
+    // 3. the frame ends after the APCI, octet 9 is left over from step 1: ignored, the address stays 1.1.102
+    {TEL_RX,  8, 0, 0, NULL, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE1, 0x00, 0xC0}},
+    // 4. Check for empty TX-Response
+    {CHECK_TX_BUFFER, 0, 0, 0, NULL, {}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+static Telegram apciIndividualAddressSerialNumberWriteTooShortTelegrams[] =
+{
+    // 1. APCI_INDIVIDUALADDRESS_SERIALNUMBER_WRITE_PDU with all 14 octets (KNX 03_03_07 3.2.5 Figure 14 p. 23),
+    //    own serial number C8 AC 02 4C 4F 98, new phys. address 15.15.255, both stay in the receive buffer
+    {TEL_RX, 20 , 0, 0, phy_addr_changed, {0xB0, 0xA0, 0x01, 0x00, 0x00, 0xED, 0x03, 0xDE,
+                                           0xC8, 0xAC, 0x02, 0x4C, 0x4F, 0x98, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00}},
+    // 2. no response, the own address is set back to 1.1.102
+    {CHECK_TX_BUFFER, 0, 0, 0, restoreAddress, {}},
+    // 3. the frame ends after the APCI, from source 10.0.27 its checksum is C8h, the first octet of the serial
+    //    number, the octets 9 to 15 are left over from step 1: ignored, the address stays 1.1.102
+    {TEL_RX, 8 , 0, 0, NULL, {0xB0, 0xA0, 0x1B, 0x00, 0x00, 0xE1, 0x03, 0xDE}},
+    // 4. Check for empty TX-Response
+    {CHECK_TX_BUFFER, 0, 0, 0, NULL, {}},
+    // 5. the frame without the 4 reserved octets ends with the new address 15.15.254: accepted
+    {TEL_RX, 16 , 0, 0xFFFE, expectAddress, {0xB0, 0xA0, 0x01, 0x00, 0x00, 0xE9, 0x03, 0xDE,
+                                             0xC8, 0xAC, 0x02, 0x4C, 0x4F, 0x98, 0xFF, 0xFE}},
+    // 6. Check for empty TX-Response
+    {CHECK_TX_BUFFER, 0, 0, 0, NULL, {}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+static Telegram apciIndividualAddressSerialNumberReadTooShortTelegrams[] =
+{
+    // 1. APCI_INDIVIDUALADDRESS_SERIALNUMBER_READ_PDU with the minimum length (KNX 03_03_07 3.2.4 Figure 12 p. 21),
+    //    own serial number C8 AC 02 4C 4F 98, it stays in the receive buffer
+    {TEL_RX, 14 , 0, 0, NULL, {0xB0, 0x31, 0xE7, 0x00, 0x00, 0xE7, 0x03, 0xDC, 0xC8, 0xAC, 0x02, 0x4C, 0x4F, 0x98}},
+    // 2. APCI_INDIVIDUALADDRESS_SERIALNUMBER_RESPONSE_PDU
+    {TEL_TX, 18, 0, 0, NULL, {0xB0, 0x11, 0xC9, 0x00, 0x00, 0xEB, 0x03, 0xDD,
+                              0xC8, 0xAC, 0x02, 0x4C, 0x4F, 0x98, 0x00, 0x00, 0x00, 0x00}},
+    // 3. the frame ends after the APCI, from source 10.0.25 its checksum is C8h, the first octet of the serial
+    //    number, the octets 9 to 13 are left over from step 1: no response
+    {TEL_RX,  8, 0, 0, NULL, {0xB0, 0xA0, 0x19, 0x00, 0x00, 0xE1, 0x03, 0xDC}},
+    {CHECK_TX_BUFFER, 0, 0, 0, NULL, {}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 static Telegram apciIndividualAddressSerialNumberReadTelegrams[] =
 {
     // 1. APCI_INDIVIDUALADDRESS_SERIALNUMBER_READ_PDU
@@ -235,6 +297,45 @@ static Test_Case testCaseApciIndividualAddressForeignSerialNumberWritePdu =
     (TestCaseState *) &protoState[0],
     (TestCaseState *) &protoState[1],
     apciIndividualAddressForeignSerialNumberWriteTelegrams
+};
+
+static Test_Case testCaseApciIndividualAddressWriteTooShortPdu =
+{
+    "APCI_INDIVIDUAL_ADDRESS_WRITE_PDU too short",
+    MANUFACTURER, DEVICE, VERSION,
+    0,    //powerOnDelay
+    NULL, // eePromSetup
+    tc_setup,
+    (StateFunction *) gatherProtocolState,
+    (TestCaseState *) &protoState[0],
+    (TestCaseState *) &protoState[1],
+    apciIndividualAddressWriteTooShortTelegrams
+};
+
+static Test_Case testCaseApciIndividualAddressSerialNumberWriteTooShortPdu =
+{
+    "APCI_INDIVIDUALADDRESS_SERIALNUMBER_WRITE_PDU too short",
+    MANUFACTURER, DEVICE, VERSION,
+    0,    //powerOnDelay
+    NULL, // eePromSetup
+    tc_setupWithSerialNumber,
+    (StateFunction *) gatherProtocolState,
+    (TestCaseState *) &protoState[0],
+    (TestCaseState *) &protoState[1],
+    apciIndividualAddressSerialNumberWriteTooShortTelegrams
+};
+
+static Test_Case testCaseApciIndividualAddressSerialNumberReadTooShortPdu =
+{
+    "APCI_INDIVIDUALADDRESS_SERIALNUMBER_READ_PDU too short",
+    MANUFACTURER, DEVICE, VERSION,
+    0,    //powerOnDelay
+    NULL, // eePromSetup
+    tc_setupWithSerialNumber,
+    (StateFunction *) gatherProtocolState,
+    (TestCaseState *) &protoState[0],
+    (TestCaseState *) &protoState[1],
+    apciIndividualAddressSerialNumberReadTooShortTelegrams
 };
 
 static Test_Case testCaseApciIndividualAddressSerialNumberReadPdu =
@@ -334,5 +435,72 @@ TEST_CASE("A foreign serial number does not change the physical address", "[prot
 
     SECTION("BCU 0x07B0") {
         write(BCU_07B0);
+    }
+}
+
+TEST_CASE("A too short serial number address write is ignored", "[protocol][address]")
+{
+    // BCU 1 doesn't support programming via serial number
+
+    // The address is checked in each step (gatherProtocolState)
+    SECTION("BCU 2") {
+        executeTest(BCU_2, &testCaseApciIndividualAddressSerialNumberWriteTooShortPdu);
+    }
+
+    SECTION("BCU 0x0701 (BIM112)") {
+        executeTest(BCU_0701, &testCaseApciIndividualAddressSerialNumberWriteTooShortPdu);
+    }
+
+    SECTION("BCU 0x0705 (BIM112)") {
+        executeTest(BCU_0705, &testCaseApciIndividualAddressSerialNumberWriteTooShortPdu);
+    }
+
+    SECTION("BCU 0x07B0") {
+        executeTest(BCU_07B0, &testCaseApciIndividualAddressSerialNumberWriteTooShortPdu);
+    }
+}
+
+TEST_CASE("A too short physical address write is ignored", "[protocol][address]")
+{
+    // The address is checked in each step (gatherProtocolState)
+    SECTION("BCU 1") {
+        executeTest(BCU_1, &testCaseApciIndividualAddressWriteTooShortPdu);
+    }
+
+    SECTION("BCU 2") {
+        executeTest(BCU_2, &testCaseApciIndividualAddressWriteTooShortPdu);
+    }
+
+    SECTION("BCU 0x0701 (BIM112)") {
+        executeTest(BCU_0701, &testCaseApciIndividualAddressWriteTooShortPdu);
+    }
+
+    SECTION("BCU 0x0705 (BIM112)") {
+        executeTest(BCU_0705, &testCaseApciIndividualAddressWriteTooShortPdu);
+    }
+
+    SECTION("BCU 0x07B0") {
+        executeTest(BCU_07B0, &testCaseApciIndividualAddressWriteTooShortPdu);
+    }
+}
+
+TEST_CASE("A too short serial number address read is not answered", "[protocol][address]")
+{
+    // BCU 1 doesn't support the serial number
+
+    SECTION("BCU 2") {
+        executeTest(BCU_2, &testCaseApciIndividualAddressSerialNumberReadTooShortPdu);
+    }
+
+    SECTION("BCU 0x0701 (BIM112)") {
+        executeTest(BCU_0701, &testCaseApciIndividualAddressSerialNumberReadTooShortPdu);
+    }
+
+    SECTION("BCU 0x0705 (BIM112)") {
+        executeTest(BCU_0705, &testCaseApciIndividualAddressSerialNumberReadTooShortPdu);
+    }
+
+    SECTION("BCU 0x07B0") {
+        executeTest(BCU_07B0, &testCaseApciIndividualAddressSerialNumberReadTooShortPdu);
     }
 }

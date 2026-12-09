@@ -275,14 +275,14 @@ bool BcuDefault::processGroupAddressTelegram(const ApciCommand apciCmd, const ui
 }
 
 bool BcuDefault::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* telegram,
-                                          [[maybe_unused]] TelegramLength telLength)
+                                          const TelegramLength telLength)
 {
     if (!programmingMode())
     {
         return true;
     }
     // we are in programming mode
-    return handleIndividualAddressBroadcast(apciCmd, telegram);
+    return handleIndividualAddressBroadcast(apciCmd, telegram, telLength);
 }
 
 bool BcuDefault::processApciMemoryWritePDU(const int addressStart, uint8_t* payLoad, const int lengthPayLoad)
@@ -533,6 +533,13 @@ bool BcuDefault::processApci(ApciCommand apciCmd, unsigned char* telegram, const
         case APCI_ADC_READ_PDU:         ///\todo implement ADC service for bus voltage and PEI,
                             //!> Estimation of the current bus via the AD-converter channel 1 and the AdcRead-service.
                             //!  The value read can be converted to a voltage value by using the following formula: Voltage = ADC_Value * 0,15V
+            // The PDU has 3 octets (KNX 03_03_07 3.5.2 Figure 72 p. 107), telLength includes the checksum. The octets
+            // behind a shorter frame are not part of it, so the frame is ignored.
+            if (telLength < telegramTpciIndex(telegram) + 3 + 1)
+            {
+                return (false);
+            }
+
             index = telegram[telegramTpciIndex(telegram) + 1] & 0x3f; // ADC channel
             count = telegram[telegramTpciIndex(telegram) + 2];        // number of samples
             telegramSetApduLength(sendBuffer, 4);
@@ -544,6 +551,13 @@ bool BcuDefault::processApci(ApciCommand apciCmd, unsigned char* telegram, const
 
         case APCI_MEMORY_READ_PDU:
         case APCI_MEMORY_WRITE_PDU:
+            // A_Memory_Read has 4 octets (KNX 03_03_07 3.5.3 Figure 74 p. 109), telLength includes the checksum. The
+            // octets behind a shorter frame are left over from an earlier telegram, so the frame is ignored.
+            if ((apciCmd == APCI_MEMORY_READ_PDU) && (telLength < telegramTpciIndex(telegram) + 4 + 1))
+            {
+                return (false);
+            }
+
             count = telegram[telegramTpciIndex(telegram) + 1] & MEMORY_NUMBER_MASK; // number of data bytes
             address = makeWord(telegram[telegramTpciIndex(telegram) + 2],
                                telegram[telegramTpciIndex(telegram) + 3]); // address of the data block
@@ -602,6 +616,13 @@ bool BcuDefault::processApci(ApciCommand apciCmd, unsigned char* telegram, const
             return (processDeviceDescriptorReadTelegram(sendBuffer, telegram[telegramTpciIndex(telegram) + 1] & 0x3f));
 
         case APCI_MASTER_RESET_PDU:
+            // The Master Reset has 4 octets with the Erase Code and the Channel Number (KNX 03_03_07 3.4.2.2 Figure 40
+            // p. 52), telLength includes the checksum. The octets behind a shorter frame are left over from an
+            // earlier telegram, so the frame is ignored.
+            if (telLength < telegramTpciIndex(telegram) + 4 + 1)
+            {
+                return (false);
+            }
             return (processApciMasterResetPDU(sendBuffer, telegram[telegramTpciIndex(telegram) + 2],
                                               telegram[telegramTpciIndex(telegram) + 3]));
 
