@@ -13,6 +13,7 @@
 #   tools\pico-sdk-<version>\          Pico SDK at the pinned tag and commit, without submodules (not with --no-rp)
 #   tools\picotool-<version>\picotool\ picotool, the Windows build of raspberrypi/pico-sdk-tools (not with --no-rp)
 #   tools\openocd-<version>\           xPack OpenOCD for CMSIS-DAP probes, RP2350 and LPC11xx (not with --no-debug)
+#   tools\vscode-<version>\            VS Code in portable mode with the pinned extensions in data\ (--ide vscode)
 #   downloads\                         downloads, each checked with its SHA-256 before it is extracted
 #   selfbus-env.ps1, selfbus-env.cmd   set ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR and PATH, for PowerShell
 #                                      (dot-source it) and cmd.exe
@@ -45,6 +46,8 @@
 #   SB_SETUP_FAKE_PICO_SDK_GIT_URL=<url>    clone the Pico SDK from here (local path works), the commit is checked
 #                                           anyway
 #   SB_SETUP_FAKE_OPENOCD_BASE_URL=<url>    download OpenOCD from here (file:// works), the SHA-256 is checked anyway
+#   SB_SETUP_FAKE_VSCODE_BASE_URL=<url>     the same for VS Code
+#   SB_SETUP_FAKE_VSCODE_EXT_BASE_URL=<url> the same for all VSIX files of the VS Code extensions
 #   SB_SETUP_FAKE_USB_DEVICES=<file>|none   USB devices instead of those of Windows, one per line: <instance ID>
 #                                           <service>
 #   SB_SETUP_FAKE_OPENOCD_PROGRAM=<file>    run this stub instead of bin\openocd.exe in tools\openocd-<version>\
@@ -978,6 +981,16 @@ function Find-SbGit {
 # output counts as well (OpenOCD writes its version there) and the first line is returned also if <exe> fails; the
 # exit code is in SbFirstLineCode.
 function Get-SbFirstLine([string]$Exe, [string[]]$Arguments, [switch]$WithErrors) {
+    $lines = @(Get-SbLines $Exe $Arguments -WithErrors:$WithErrors)
+    if ($lines.Count -eq 0) {
+        return ''
+    }
+    return "$($lines[0])"
+}
+
+# Runs <exe> with <arguments> and returns its output lines as Get-SbFirstLine, none if it fails (with -WithErrors also
+# then); the exit code is in SbFirstLineCode
+function Get-SbLines([string]$Exe, [string[]]$Arguments, [switch]$WithErrors) {
     $saved = [Console]::OutputEncoding
     $lines = @()
     $code = 1
@@ -998,10 +1011,10 @@ function Get-SbFirstLine([string]$Exe, [string[]]$Arguments, [switch]$WithErrors
         [Console]::OutputEncoding = $saved
     }
     $script:SbFirstLineCode = $code
-    if (($code -ne 0 -and -not $WithErrors) -or $lines.Count -eq 0) {
-        return ''
+    if ($code -ne 0 -and -not $WithErrors) {
+        return @()
     }
-    return "$($lines[0])"
+    return [string[]]@($lines | ForEach-Object { "$_" })
 }
 
 # Runs git with <arguments> and returns its first output line, empty if it fails
@@ -1274,6 +1287,148 @@ function Install-SbPicotool([string]$Pins) {
     $script:SbStateValues['hash.picotool'] = $script:SbPin['PICOTOOL_WINDOWS_X86_64_SHA256']
 }
 
+# <text> as a JSON string
+function ConvertTo-SbJsonString([string]$Text) {
+    return (ConvertTo-Json -InputObject $Text -Compress)
+}
+
+# Checks the pins of VS Code (with its commit in the base URL) and of the extensions in VSCODE_EXTENSIONS: download
+# pins and the extension ID VSCODE_EXT_<name>_ID. Each name in VSCODE_EXT_<name>_DEPENDS must come before <name>, so
+# that no dependency comes from the Marketplace. Returns the names in the order of the installation.
+function Test-SbVscodePins([string]$File) {
+    Test-SbDownloadPins $File 'VSCODE'
+    foreach ($key in @('VSCODE_COMMIT', 'VSCODE_EXTENSIONS')) {
+        if ((Get-SbPinValue $key) -eq '') {
+            Stop-SbSetup 2 "${File}: missing value for $key"
+        }
+    }
+    if ($script:SbPin['VSCODE_COMMIT'] -cnotmatch '^[0-9a-f]{40}$') {
+        Stop-SbSetup 2 "${File}: VSCODE_COMMIT is not a commit (40 lower-case hex digits)"
+    }
+    if (-not $script:SbPin['VSCODE_BASE_URL'].Contains($script:SbPin['VSCODE_COMMIT'])) {
+        Stop-SbSetup 2 "${File}: VSCODE_BASE_URL does not contain VSCODE_COMMIT"
+    }
+    $names = @($script:SbPin['VSCODE_EXTENSIONS'] -split ' ' | Where-Object { $_ -ne '' })
+    $before = @()
+    foreach ($name in $names) {
+        if ($name -cnotmatch '^[A-Z0-9_]+$') {
+            Stop-SbSetup 2 "${File}: VSCODE_EXTENSIONS: '$name' is not a name of A-Z, 0-9 and _"
+        }
+        Test-SbDownloadPins $File "VSCODE_EXT_$name"
+        if ((Get-SbPinValue "VSCODE_EXT_${name}_ID") -cnotmatch '^[A-Za-z0-9-]+\.[A-Za-z0-9-]+$') {
+            Stop-SbSetup 2 "${File}: VSCODE_EXT_${name}_ID is not an extension ID (<publisher>.<name>)"
+        }
+        foreach ($need in @((Get-SbPinValue "VSCODE_EXT_${name}_DEPENDS") -split ' ' | Where-Object { $_ -ne '' })) {
+            if ($need -cnotin $before) {
+                Stop-SbSetup 2 "${File}: VSCODE_EXT_${name}_DEPENDS: $need must come before $name in VSCODE_EXTENSIONS"
+            }
+        }
+        $before += $name
+    }
+    return $names
+}
+
+# Step 5 (VS Code): settings.json of the portable VS Code in <target>, written only if it is missing. No updates, no
+# telemetry; no kit scan of CMake Tools, the presets need no kits. No recommendations: for C++ files VS Code offers the
+# C/C++ Extension Pack, one click installs extensions that are not pinned. The C/C++ extension keeps its IntelliSense
+# cache and the browse database of each folder in data\; no chat and AI features, so VS Code starts no Copilot
+# runtime. The values are in the format of VS Code 1.148, which would otherwise rewrite them at the first start.
+function Write-SbVscodeSettings([string]$Target) {
+    $cpptools = Join-Path $Target 'data\cpptools'
+    $values = [ordered]@{
+        'update.mode' = '"none"'
+        'extensions.autoUpdate' = '"off"'
+        'extensions.autoCheckUpdates' = 'false'
+        'extensions.ignoreRecommendations' = 'true'
+        'telemetry.telemetryLevel' = '"off"'
+        'cmake.enableAutomaticKitScan' = 'false'
+        'C_Cpp.intelliSenseCachePath' = (ConvertTo-SbJsonString $cpptools)
+        'C_Cpp.default.browse.databaseFilename' = (ConvertTo-SbJsonString (
+            Join-Path $cpptools 'browse\${workspaceFolderBasename}.browse.vc.db'))
+        'chat.disableAIFeatures' = 'true'
+    }
+    $settings = Join-Path $Target 'data\user-data\User\settings.json'
+    if (-not (Test-Path -LiteralPath $settings -PathType Leaf)) {
+        $lines = @($values.Keys | ForEach-Object { "    `"$_`": $($values[$_])" })
+        $text = "{`n" + ($lines -join ",`n") + "`n}`n"
+        [System.IO.File]::WriteAllText($settings, $text, $SbUtf8)
+        $script:SbStateValues['ide.settings_missing'] = ''
+        return
+    }
+    # The file is the developer's now and stays as it is; only the keys of the setup that it lacks are named
+    $text = [System.IO.File]::ReadAllText($settings)
+    $missing = @($values.Keys | Where-Object { -not $text.Contains("`"$_`"") })
+    $script:SbStateValues['ide.settings_missing'] = $missing -join ', '
+    if ($missing.Count -gt 0) {
+        Write-SbWarn ("the existing $settings lacks $($missing -join ', '); delete it and run the setup again with " +
+                      '--restart to get them')
+    } else {
+        Write-SbSay 'existing settings.json kept, it has all keys of the setup'
+    }
+}
+
+# Step 5 (VS Code): the pinned ZIP in tools\vscode-<version>\ in portable mode (its folder data\ keeps settings,
+# extensions and temporary files in the setup folder, nothing goes to %APPDATA% or %USERPROFILE%\.vscode) and the
+# pinned extensions from their VSIX files, dependencies first. Without a pin nothing comes from the Marketplace: the
+# dependencies are installed before, and the settings switch updates off.
+function Install-SbVscode([string]$Pins) {
+    $names = @(Test-SbVscodePins $Pins)
+    $version = $script:SbPin['VSCODE_VERSION']
+    $target = Join-Path $SbToolsDir "vscode-$version"
+    $file = $script:SbPin['VSCODE_WINDOWS_X86_64_FILE']
+    $sha256 = $script:SbPin['VSCODE_WINDOWS_X86_64_SHA256']
+    $url = "$(Get-SbBaseUrl 'VSCODE')/$file"
+    $extBase = $env:SB_SETUP_FAKE_VSCODE_EXT_BASE_URL
+    if ($script:SbDryRun) {
+        Write-SbSay ("plan: download $url (SHA-256 $sha256) and extract it to $target, portable mode (data\ in " +
+                     'that folder)')
+        foreach ($name in $names) {
+            Write-SbSay ("plan: code --install-extension $($script:SbPin["VSCODE_EXT_${name}_WINDOWS_X86_64_FILE"]) " +
+                         "($($script:SbPin["VSCODE_EXT_${name}_ID"]) $($script:SbPin["VSCODE_EXT_${name}_VERSION"]), " +
+                         'SHA-256 checked)')
+        }
+        return
+    }
+    $code = Join-Path $target 'bin\code.cmd'
+    if (Test-Path -LiteralPath $code -PathType Leaf) {
+        Write-SbSay "VS Code $version already in $target"
+    } elseif ($script:SbOpt.no_download -eq '1') {
+        Stop-SbSetup 2 "VS Code $version is not in $target and --no-download is set"
+    } else {
+        Save-SbDownload $url $file $sha256 ([bool]$env:SB_SETUP_FAKE_VSCODE_BASE_URL)
+        Expand-SbTool $file 'bin\code.cmd' $target
+        # The archive is not needed again: the next run finds VS Code in tools\
+        Remove-Item -LiteralPath (Join-Path $SbDownloads $file) -Force
+        Write-SbSay "VS Code $version extracted to $target, downloads\$file removed"
+    }
+    # Portable mode: VS Code takes data\ next to Code.exe for everything it would write to the user profile, and
+    # data\tmp instead of TEMP
+    foreach ($dir in @('data\extensions', 'data\user-data\User', 'data\tmp', 'data\cpptools\browse')) {
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $target $dir)
+    }
+    Write-SbVscodeSettings $target
+    $installed = @(Get-SbLines $code @('--list-extensions', '--show-versions'))
+    foreach ($name in $names) {
+        $id = $script:SbPin["VSCODE_EXT_${name}_ID"]
+        $extVersion = $script:SbPin["VSCODE_EXT_${name}_VERSION"]
+        if ($installed -contains "$id@$extVersion") {
+            Write-SbSay "extension $id $extVersion already installed"
+            continue
+        }
+        $extFile = $script:SbPin["VSCODE_EXT_${name}_WINDOWS_X86_64_FILE"]
+        $extUrl = "$($script:SbPin["VSCODE_EXT_${name}_BASE_URL"])/$extFile"
+        if ($extBase) {
+            $extUrl = "$extBase/$extFile"
+        }
+        Save-SbDownload $extUrl $extFile $script:SbPin["VSCODE_EXT_${name}_WINDOWS_X86_64_SHA256"] ([bool]$extBase)
+        if ((Invoke-SbLogged $code @('--install-extension', (Join-Path $SbDownloads $extFile))) -ne 0) {
+            Stop-SbSetup 2 "VS Code: installing the extension $id $extVersion failed, see setup.log"
+        }
+        Write-SbSay "extension $id $extVersion installed"
+    }
+    $script:SbStateValues['tool.vscode'] = $target
+}
+
 # Step 5: IDE, from --ide or asked; Enter and --yes take vscode
 function Invoke-SbStep5 {
     if ($script:SbOpt.ide -eq '') {
@@ -1302,7 +1457,11 @@ function Invoke-SbStep5 {
         Stop-SbSetup 2 "the library has no script/tool-pins.txt with the pins of $ide (--ide none skips the IDE)"
     }
     Read-SbPins $pins
-    Stop-SbSetup 2 "--ide ${ide}: the IDE is $SbNotYet, use --ide none"
+    if ($ide -eq 'vscode') {
+        Install-SbVscode $pins
+    } else {
+        Stop-SbSetup 2 "--ide ${ide}: the IDE is $SbNotYet, use --ide none"
+    }
 }
 
 # USB devices of the probes: instance ID and service (driver) of each present device node whose ID starts with
@@ -1983,6 +2142,8 @@ function Invoke-SbStep7 {
     }
     if ($script:SbOpt.ide -eq '' -or $script:SbOpt.ide -eq 'none') {
         $script:SbResult['7i'] = 'SKIP (--ide none)'
+    } else {
+        $script:SbResult['7i'] = "SKIP ($SbNotYet)"
     }
     $script:SbResult['7j'] = "SKIP ($SbNotYet)"
     Write-SbEnv $cmake $arm $ninja

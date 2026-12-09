@@ -106,6 +106,9 @@ $BaseEnv.SB_SETUP_FAKE_OPENOCD_PROGRAM = Join-Path $Stubs 'openocd.cmd'
 $BaseEnv.SB_SETUP_FAKE_GDB_PROGRAM = Join-Path $Stubs 'gdb.cmd'
 $BaseEnv.SB_SETUP_FAKE_USB_DEVICES = 'none'
 $BaseEnv.SB_SETUP_FAKE_OPENOCD_BASE_URL = $Nowhere
+$BaseEnv.SB_SETUP_FAKE_VSCODE_BASE_URL = $Nowhere
+$BaseEnv.SB_SETUP_FAKE_VSCODE_EXT_BASE_URL = $Nowhere
+$BaseEnv.SB_TEST_VSCODE_COMMIT = $null
 $BaseEnv.SB_TEST_OPENOCD_RC = $null
 $BaseEnv.SB_TEST_GDB_RC = $null
 $BaseEnv.SB_TEST_PROBE_RC = $null
@@ -254,6 +257,8 @@ $FixSdk = Join-Path $Fix 'pico sdk'
 $FixZips = Join-Path $Work 'fixture zips'
 $FixZipsUrl = Get-FileUrl $FixZips
 $FixPwsh = Join-Path $Work 'fixture pwsh'
+$FixVsix = Join-Path $FixZips 'vsix'
+$FixVscodeCommit = '0123456789abcdef0123456789abcdef01234567'
 $FixReady = $false
 
 function New-Fixtures {
@@ -278,6 +283,48 @@ function New-Fixtures {
     New-TextFile "$src\picotool\picotool\picotoolConfig.cmake" "# test`n"
     New-Zip "$src\picotool" "$FixZips\picotool-2.2.0-x64-win.zip"
     New-Zip "$src\openocd" "$FixZips\xpack-openocd-0.12.0-7-win32-x64.zip"
+    # VS Code 1.99.0 as in its ZIP (Code.exe and bin\code.cmd at the top). The stub code.cmd answers --version with
+    # version, commit (SB_TEST_VSCODE_COMMIT if set) and architecture; everything else needs the folder data\ of the
+    # portable mode. It lists and installs the extensions in data\extensions.txt (a VSIX of the fixtures is the line
+    # <id>@<version>; test.main only after test.dep) and writes the arguments of a start and ARM_TOOLCHAIN_PATH to
+    # data\start.log.
+    New-TextFile "$src\vscode\Code.exe" 'test code'
+    New-TextFile "$src\vscode\bin\code.cmd" ((@(
+        '@echo off'
+        'setlocal'
+        'set "SB_ROOT=%~dp0.."'
+        'if "%~1"=="--version" goto version'
+        'if not exist "%SB_ROOT%\data\" goto noportable'
+        'if "%~1"=="--list-extensions" goto list'
+        'if "%~1"=="--install-extension" goto install'
+        '>>"%SB_ROOT%\data\start.log" echo start %*'
+        '>>"%SB_ROOT%\data\start.log" echo env ARM_TOOLCHAIN_PATH=%ARM_TOOLCHAIN_PATH%'
+        'exit /b 0'
+        ':version'
+        'echo 1.99.0'
+        'if defined SB_TEST_VSCODE_COMMIT (echo %SB_TEST_VSCODE_COMMIT%) else (echo ' + $FixVscodeCommit + ')'
+        'echo x64'
+        'exit /b 0'
+        ':noportable'
+        'echo not in portable mode: no data folder 1>&2'
+        'exit /b 3'
+        ':list'
+        'if exist "%SB_ROOT%\data\extensions.txt" type "%SB_ROOT%\data\extensions.txt"'
+        'exit /b 0'
+        ':install'
+        'findstr /x /c:"test.main@2.0.0" "%~2" >nul || goto add'
+        'findstr /x /c:"test.dep@1.0.0" "%SB_ROOT%\data\extensions.txt" >nul 2>nul || goto nodep'
+        ':add'
+        'type "%~2" >> "%SB_ROOT%\data\extensions.txt"'
+        'echo Extension was successfully installed.'
+        'exit /b 0'
+        ':nodep'
+        'echo test.main needs test.dep 1>&2'
+        'exit /b 1'
+    ) -join "`r`n") + "`r`n")
+    New-Zip "$src\vscode" "$FixZips\VSCode-win32-x64-1.99.0.zip"
+    New-TextFile "$FixVsix\test.dep-1.0.0.vsix" "test.dep@1.0.0`r`n"
+    New-TextFile "$FixVsix\test.main-2.0.0.vsix" "test.main@2.0.0`r`n"
     # Pico SDK: a repository with the tag 2.2.0
     New-TextFile "$FixSdk\pico_sdk_init.cmake" "# test`n"
     & git -C $FixSdk @Git init -q
@@ -310,6 +357,23 @@ function New-Fixtures {
         'OPENOCD_BASE_URL=https://example.invalid/v0.12.0-7'
         'OPENOCD_WINDOWS_X86_64_FILE=xpack-openocd-0.12.0-7-win32-x64.zip'
         "OPENOCD_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixZips\xpack-openocd-0.12.0-7-win32-x64.zip")"
+        'VSCODE_VERSION=1.99.0'
+        "VSCODE_COMMIT=$FixVscodeCommit"
+        "VSCODE_BASE_URL=https://example.invalid/stable/$FixVscodeCommit"
+        'VSCODE_WINDOWS_X86_64_FILE=VSCode-win32-x64-1.99.0.zip'
+        "VSCODE_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixZips\VSCode-win32-x64-1.99.0.zip")"
+        'VSCODE_EXTENSIONS=DEP MAIN'
+        'VSCODE_EXT_DEP_ID=test.dep'
+        'VSCODE_EXT_DEP_VERSION=1.0.0'
+        'VSCODE_EXT_DEP_BASE_URL=https://example.invalid/dep/1.0.0'
+        'VSCODE_EXT_DEP_WINDOWS_X86_64_FILE=test.dep-1.0.0.vsix'
+        "VSCODE_EXT_DEP_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixVsix\test.dep-1.0.0.vsix")"
+        'VSCODE_EXT_MAIN_ID=test.main'
+        'VSCODE_EXT_MAIN_VERSION=2.0.0'
+        'VSCODE_EXT_MAIN_BASE_URL=https://example.invalid/main/2.0.0'
+        'VSCODE_EXT_MAIN_WINDOWS_X86_64_FILE=test.main-2.0.0.vsix'
+        "VSCODE_EXT_MAIN_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixVsix\test.main-2.0.0.vsix")"
+        'VSCODE_EXT_MAIN_DEPENDS=DEP'
     )
     New-TextFile "$FixLib\script\tool-pins.txt" (($pins -join "`n") + "`n")
     New-TextFile "$FixLib\script\build-lpc.cmake" "# test`n"
@@ -353,6 +417,8 @@ $ZipEnv = @{
     SB_SETUP_FAKE_PICOTOOL_BASE_URL = $FixZipsUrl
     SB_SETUP_FAKE_PICO_SDK_GIT_URL = $FixSdk
     SB_SETUP_FAKE_OPENOCD_BASE_URL = $FixZipsUrl
+    SB_SETUP_FAKE_VSCODE_BASE_URL = $FixZipsUrl
+    SB_SETUP_FAKE_VSCODE_EXT_BASE_URL = (Get-FileUrl $FixVsix)
 }
 # The same for the build check: the CMake in PATH is the stub cmake.cmd, the CMake of the ZIP does not run
 $BuildEnv = $ZipEnv.Clone()
@@ -1601,6 +1667,226 @@ if (Start-Case 'clion chosen in step 5 checks the space again') {
         Write-Pass
     } else {
         Write-Fail "rc $Rc"
+    }
+}
+
+# IDE: VS Code and its extensions from the fixtures
+if (Start-Case 'vscode in a dry run') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Invoke-Setup @('--yes', '--dry-run') $ZipEnv
+    $lines = @($Output -split "`r?`n")
+    $dep = [array]::IndexOf($lines, ('[5] plan: code --install-extension test.dep-1.0.0.vsix (test.dep 1.0.0, ' +
+                                     'SHA-256 checked)'))
+    if ($Rc -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\vscode-1.99.0')) -and
+        (Test-Output "[5] plan: download $FixZipsUrl/VSCode-win32-x64-1.99.0.zip (SHA-256 ") -and
+        (Test-Output "and extract it to $Dir\tools\vscode-1.99.0, portable mode (data\ in that folder)") -and
+        $dep -ge 0 -and $lines[$dep + 1] -eq
+            '[5] plan: code --install-extension test.main-2.0.0.vsix (test.main 2.0.0, SHA-256 checked)') {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'vscode with stubs') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '5') + $custom) $ZipEnv
+    $code = Join-Path $Dir 'tools\vscode-1.99.0'
+    $extensions = Join-Path $code 'data\extensions.txt'
+    if ($Rc -eq 0 -and (Test-Path -LiteralPath (Join-Path $code 'bin\code.cmd')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\.extract')) -and (Test-Path -LiteralPath $extensions) -and
+        ([System.IO.File]::ReadAllLines($extensions) -join ' ') -eq 'test.dep@1.0.0 test.main@2.0.0' -and
+        (Test-Path -LiteralPath (Join-Path $code 'data\tmp') -PathType Container) -and
+        (Test-Path -LiteralPath (Join-Path $code 'data\cpptools\browse') -PathType Container) -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') "tool.vscode=$code") -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'option.ide=vscode') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\VSCode-win32-x64-1.99.0.zip')) -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'downloads\test.main-2.0.0.vsix')) -and
+        (Test-Output "[5] VS Code 1.99.0 extracted to $code, downloads\VSCode-win32-x64-1.99.0.zip removed") -and
+        (Test-Output '[5] extension test.main 2.0.0 installed')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+    $VscodeDir = $Dir
+}
+
+# settings.json of the portable VS Code: valid JSON with the values of the setup; the caches of the C/C++ extension in
+# data\cpptools\
+if (Start-Case 'vscode settings') {
+    if (-not (Test-Path variable:VscodeDir)) {
+        Write-Fail 'needs the test vscode with stubs'
+    } else {
+        $code = Join-Path $VscodeDir 'tools\vscode-1.99.0'
+        $settings = $null
+        try {
+            $settings = [System.IO.File]::ReadAllText((Join-Path $code 'data\user-data\User\settings.json')) |
+                        ConvertFrom-Json -AsHashtable
+        } catch {
+            $settings = $null
+        }
+        $expected = [ordered]@{
+            'update.mode' = 'none'; 'extensions.autoUpdate' = 'off'; 'extensions.autoCheckUpdates' = $false
+            'extensions.ignoreRecommendations' = $true; 'telemetry.telemetryLevel' = 'off'
+            'cmake.enableAutomaticKitScan' = $false; 'C_Cpp.intelliSenseCachePath' = "$code\data\cpptools"
+            'C_Cpp.default.browse.databaseFilename' = (
+                "$code\data\cpptools\browse\`${workspaceFolderBasename}.browse.vc.db")
+            'chat.disableAIFeatures' = $true
+        }
+        $wrong = @()
+        foreach ($key in $expected.Keys) {
+            if ($null -eq $settings -or -not $settings.ContainsKey($key) -or $settings[$key] -cne $expected[$key]) {
+                $wrong += $key
+            }
+        }
+        if ($null -ne $settings -and $wrong.Count -eq 0 -and $settings.Count -eq $expected.Count) {
+            Write-Pass
+        } else {
+            Write-Fail "wrong or missing: $($wrong -join ' ')"
+        }
+    }
+}
+
+if (Start-Case 'vscode again keeps its extensions and settings.json') {
+    if (-not (Test-Path variable:VscodeDir)) {
+        Write-Fail 'needs the test vscode with stubs'
+    } else {
+        $Dir = $VscodeDir
+        $settings = Join-Path $Dir 'tools\vscode-1.99.0\data\user-data\User\settings.json'
+        $before = Get-Sha256 $settings
+        Invoke-Setup (@('--yes', '--restart', '--stop-after', '5') + (Get-CustomArgs 'vscode')) $ZipEnv
+        $extensions = Join-Path $Dir 'tools\vscode-1.99.0\data\extensions.txt'
+        if ($Rc -eq 0 -and @([System.IO.File]::ReadAllLines($extensions)).Count -eq 2 -and
+            (Test-Output '[5] VS Code 1.99.0 already in') -and
+            (Test-Output '[5] extension test.dep 1.0.0 already installed') -and
+            (Test-Output '[5] extension test.main 2.0.0 already installed') -and
+            (Get-Sha256 $settings) -eq $before -and
+            (Test-Output '[5] existing settings.json kept, it has all keys of the setup') -and
+            (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'ide.settings_missing=')) {
+            Write-Pass
+        } else {
+            Write-Fail "rc $Rc"
+        }
+    }
+}
+
+# An existing settings.json is the developer's: it stays, the keys of the setup that it lacks are named
+if (Start-Case 'existing settings.json lacking keys is kept') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '5') + $custom) $ZipEnv
+    $settings = Join-Path $Dir 'tools\vscode-1.99.0\data\user-data\User\settings.json'
+    New-TextFile $settings "{`"update.mode`": `"none`"}`n"
+    Invoke-Setup (@('--yes', '--restart', '--stop-after', '5') + (Get-CustomArgs 'vscode')) $ZipEnv
+    if ($Rc -eq 0 -and [System.IO.File]::ReadAllText($settings) -eq "{`"update.mode`": `"none`"}`n" -and
+        (Test-Output 'lacks extensions.autoUpdate, extensions.autoCheckUpdates,') -and
+        (Test-Output 'delete it and run the setup again with --restart to get them') -and
+        -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'ide.settings_missing=')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'vscode wrong hash stops before extracting') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Set-LibPin 'VSCODE_WINDOWS_X86_64_SHA256' $Zeros
+    Invoke-Setup @('--yes', '--stop-after', '5') $ZipEnv
+    if ($Rc -eq 2 -and -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\vscode-1.99.0')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\.extract')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\VSCode-win32-x64-1.99.0.zip')) -and
+        (Test-Output 'Nothing extracted') -and -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=5')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'vsix wrong hash stops before the install') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Set-LibPin 'VSCODE_EXT_MAIN_WINDOWS_X86_64_SHA256' $Zeros
+    Invoke-Setup @('--yes', '--stop-after', '5') $ZipEnv
+    $extensions = Join-Path $Dir 'tools\vscode-1.99.0\data\extensions.txt'
+    if ($Rc -eq 2 -and (Test-Path -LiteralPath $extensions) -and
+        ([System.IO.File]::ReadAllLines($extensions) -join ' ') -eq 'test.dep@1.0.0' -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\test.main-2.0.0.vsix')) -and
+        (Test-Output 'SHA-256 of test.main-2.0.0.vsix is')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# A dependency must come before the extension that needs it, so that VS Code does not get it from the Marketplace
+if (Start-Case 'vscode pins with a dependency after its extension stop') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Set-LibPin 'VSCODE_EXTENSIONS' 'MAIN DEP'
+    Invoke-Setup @('--yes', '--stop-after', '5') $ZipEnv
+    if ($Rc -eq 2 -and (Test-Output 'VSCODE_EXT_MAIN_DEPENDS: DEP must come before MAIN in VSCODE_EXTENSIONS') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\vscode-1.99.0'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'vscode pins with another commit in the base url stop') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Set-LibPin 'VSCODE_COMMIT' ('f' * 40)
+    Invoke-Setup @('--yes', '--stop-after', '5') $ZipEnv
+    Assert-Expect 2 'VSCODE_BASE_URL does not contain VSCODE_COMMIT'
+}
+
+if (Start-Case 'vscode pins with an extension id that is none stop') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Set-LibPin 'VSCODE_EXT_DEP_ID' 'test dep'
+    Invoke-Setup @('--yes', '--stop-after', '5') $ZipEnv
+    Assert-Expect 2 'VSCODE_EXT_DEP_ID is not an extension ID (<publisher>.<name>)'
+}
+
+# The VS Code part of tool-pins.txt of this repository passes the checks of the script (a dry run only plans)
+if (Start-Case 'vscode pins of this repository pass the checks') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Copy-Item -LiteralPath $PinsFile -Destination (Join-Path (Get-LibDir) 'script\tool-pins.txt') -Force
+    Invoke-Setup @('--yes', '--dry-run')
+    if ($Rc -eq 0 -and (Test-Output '/VSCode-win32-x64-1.148.0.zip (SHA-256 56ee0e1f9bd36c55c84bfc435971c9a95802') -and
+        (Test-Output ('[5] plan: code --install-extension cpptools-windows-x64.vsix (ms-vscode.cpptools 1.35.6, ' +
+                      'SHA-256 checked)')) -and
+        @($Output -split "`r?`n" | Where-Object { $_.StartsWith('[5] plan: code --install-extension ') }).Count -eq 7) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# Only the C/C++ extension has a VSIX for each platform; the Windows pins of the others equal the Linux ones
+if (Start-Case 'vsix pins of windows equal linux except cpptools') {
+    $pins = @{}
+    foreach ($line in [System.IO.File]::ReadAllLines($PinsFile)) {
+        if ($line -match '^([A-Z0-9_]+)=(.*)$') {
+            $pins[$Matches[1]] = $Matches[2]
+        }
+    }
+    $wrong = @()
+    foreach ($name in $pins['VSCODE_EXTENSIONS'] -split ' ') {
+        foreach ($key in @('FILE', 'SHA256')) {
+            $linux = $pins["VSCODE_EXT_${name}_LINUX_X86_64_$key"]
+            $windows = $pins["VSCODE_EXT_${name}_WINDOWS_X86_64_$key"]
+            if ($null -eq $windows -or (($name -eq 'CPPTOOLS') -eq ($windows -eq $linux))) {
+                $wrong += "${name}_$key"
+            }
+        }
+    }
+    if ($wrong.Count -eq 0 -and $pins['VSCODE_EXT_CPPTOOLS_WINDOWS_X86_64_FILE'] -eq 'cpptools-windows-x64.vsix') {
+        Write-Pass
+    } else {
+        Write-Fail "wrong: $($wrong -join ' ')"
     }
 }
 
