@@ -166,7 +166,7 @@ private:
 
     /// One step, in the waiting thread. @return true if the model acted.
     bool step();
-    /// Count a wait of the driver, end the program beyond the step limit (see the file comment).
+    /// Count a wait of the driver, throw beyond the step limit (see the file comment).
     void countWait();
     void handleStartRequest();
     void handleStep();
