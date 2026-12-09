@@ -1,5 +1,5 @@
 #!/bin/sh
-# MCUXpresso post-build check, same as check_lpc_image.cmake in the CMake build, for an image starting at 0x0.
+# MCUXpresso post-build check, same as lpc11xx/check_lpc_image.cmake in the CMake build, for an image starting at 0x0.
 # Fails if the sum of the first eight 32 bit words (little endian, modulo 2^32) is not 0, the vector table
 # checksum of the LPC111x boot ROM (UM10398, chapter "Criterion for valid user code"), or if the word at
 # address 0x2FC is one of the code read protection values (UM10398, chapter "Code read protection").

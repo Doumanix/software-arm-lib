@@ -32,8 +32,8 @@
 #   sb_lpc11xx_keep_handlers(<target>)
 #   sb_lpc11xx_check_image(<target> <binFile> [FLASH_START <address>])
 #
-# The image check script (firmware_updater/bootloader) and the logger (logging) are taken from the sblib repository
-# that contains this directory.
+# The image check script (check_lpc_image.cmake, in this directory) and the logger (logging) are taken from the
+# sblib repository that contains this directory.
 
 set(SB_LPC11XX_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
@@ -62,14 +62,14 @@ function(sb_lpc11xx_check_image target binFile)
     if(_arg_KEYWORDS_MISSING_VALUES)
         message(FATAL_ERROR "sb_lpc11xx_check_image(): ${_arg_KEYWORDS_MISSING_VALUES} needs a value")
     endif()
-    set(_crpScript "${SB_LPC11XX_DIR}/../firmware_updater/bootloader/check_lpc_image.cmake")
+    set(_crpScript "${SB_LPC11XX_DIR}/check_lpc_image.cmake")
     if(NOT EXISTS "${_crpScript}")
         # older library: the script was named check_crp_word.cmake
-        set(_crpScript "${SB_LPC11XX_DIR}/../firmware_updater/bootloader/check_crp_word.cmake")
+        set(_crpScript "${SB_LPC11XX_DIR}/check_crp_word.cmake")
     endif()
     if(NOT EXISTS "${_crpScript}")
         message(FATAL_ERROR "Image check script not found (check_lpc_image.cmake or check_crp_word.cmake in "
-                            "${SB_LPC11XX_DIR}/../firmware_updater/bootloader)")
+                            "${SB_LPC11XX_DIR})")
     endif()
     if(DEFINED _arg_FLASH_START)
         set(_checkFlashStart -DFLASH_START=${_arg_FLASH_START})
