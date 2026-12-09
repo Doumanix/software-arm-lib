@@ -395,6 +395,14 @@ bool BCU2::processApci(const ApciCommand apciCmd, unsigned char* telegram, const
     {
         case APCI_PROPERTY_VALUE_READ_PDU:
         case APCI_PROPERTY_VALUE_WRITE_PDU:
+            // A_PropertyValue_Read has 6 octets (KNX 03_03_07 3.4.4.1 Figure 46 p. 63), telLength includes the
+            // checksum. The octets behind a shorter frame are left over from an earlier telegram, so the frame is
+            // ignored.
+            if ((apciCmd == APCI_PROPERTY_VALUE_READ_PDU) && (telLength < telegramTpciIndex(telegram) + 6 + 1))
+            {
+                return (false);
+            }
+
             index = telegram[telegramTpciIndex(telegram) + 2];
             id = telegram[telegramTpciIndex(telegram) + 3];
             count = telegram[telegramTpciIndex(telegram) + 4] >> 4;
