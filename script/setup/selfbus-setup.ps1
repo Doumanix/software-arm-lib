@@ -12,18 +12,20 @@
 #   tools\ninja-<version>\             Ninja
 #   tools\pico-sdk-<version>\          Pico SDK at the pinned tag and commit, without submodules (not with --no-rp)
 #   tools\picotool-<version>\picotool\ picotool, the Windows build of raspberrypi/pico-sdk-tools (not with --no-rp)
+#   tools\openocd-<version>\           xPack OpenOCD for CMSIS-DAP probes, RP2350 and LPC11xx (not with --no-debug)
 #   downloads\                         downloads, each checked with its SHA-256 before it is extracted
 #   selfbus-env.ps1, selfbus-env.cmd   set ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR and PATH, for PowerShell
 #                                      (dot-source it) and cmd.exe
 #   setup-state.txt, setup.log, setup-report.txt
 # Nothing is installed into the system: no administrator rights, no registry, no user environment variables.
-# Versions, URLs and SHA-256 of the Arm GNU Toolchain, Ninja, CMake and picotool and the commit of the Pico SDK are
-# pinned in script/tool-pins.txt of the library; the MinGit pin below is a copy of MINGIT_* there (step 3 runs before
-# the library is cloned).
+# Versions, URLs and SHA-256 of the Arm GNU Toolchain, Ninja, CMake, picotool and OpenOCD and the commit of the Pico
+# SDK are pinned in script/tool-pins.txt of the library; the MinGit pin below is a copy of MINGIT_* there (step 3 runs
+# before the library is cloned). The debug probe is only looked for (WinUSB), no driver is installed.
 #
 # Steps: 0 checks, 1 profile, 2 system packages (not needed on Windows), 3 repositories, 4 tools (CMake, Arm GNU
-# Toolchain, Ninja, Pico SDK, picotool), 5 IDE and 6 debug tools (not available on Windows yet), 7 build check and
-# report (LPC11xx). An interrupted run continues at the first open step.
+# Toolchain, Ninja, Pico SDK, picotool), 5 IDE (not available on Windows yet), 6 debug tools (6a OpenOCD, 6b USB
+# access, 6c GDB), 7 build check and report (LPC11xx, OpenOCD, GDB). An interrupted run continues at the first open
+# step.
 #
 # Test hooks (only for script/setup/test/, not for normal use):
 #   SB_SETUP_FAKE_WINDOWS_BUILD=<n>         build number of Windows
@@ -42,6 +44,11 @@
 #   SB_SETUP_FAKE_PICOTOOL_BASE_URL=<url>   the same for picotool
 #   SB_SETUP_FAKE_PICO_SDK_GIT_URL=<url>    clone the Pico SDK from here (local path works), the commit is checked
 #                                           anyway
+#   SB_SETUP_FAKE_OPENOCD_BASE_URL=<url>    download OpenOCD from here (file:// works), the SHA-256 is checked anyway
+#   SB_SETUP_FAKE_USB_DEVICES=<file>|none   USB devices instead of those of Windows, one per line: <instance ID>
+#                                           <service>
+#   SB_SETUP_FAKE_OPENOCD_PROGRAM=<file>    run this stub instead of bin\openocd.exe in tools\openocd-<version>\
+#   SB_SETUP_FAKE_GDB_PROGRAM=<file>        run this stub instead of arm-none-eabi-gdb.exe of the Arm GNU Toolchain
 
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
@@ -96,6 +103,12 @@ $SbMinWindowsBuild = 22000
 # limit of 260 characters when long paths are off.
 $SbLongFolderPath = 20
 $SbSteps = @('0', '1', '2', '3', '4', '5', '6', '7')
+# CMSIS-DAP v2 probes of step 6 (vendor:product as the probe reports it): SBDAP (VID 0x1209 of pid.codes, PID 0xda42)
+# and the Raspberry Pi Debug Probe (raspberrypi/debugprobe, src/usb_descriptors.c)
+$SbProbes = @(
+    [pscustomobject]@{ Name = 'SBDAP'; Id = '1209:da42' }
+    [pscustomobject]@{ Name = 'Raspberry Pi Debug Probe'; Id = '2e8a:000c' }
+)
 $SbNotYet = 'not available on Windows yet'
 
 $SbRoot = $PSScriptRoot
@@ -136,6 +149,8 @@ $SbAnswerEof = $false
 $SbEnded = $false
 # git of step 3
 $SbGit = ''
+# Exit code of the program that Get-SbFirstLine ran last
+$SbFirstLineCode = 0
 
 function Show-SbUsage {
     @'
@@ -154,7 +169,7 @@ Sets up the Selfbus build environment for the LPC11xx in the folder of this scri
   --with-host-tests      also build and run the host tests of the library (needs a host compiler in PATH)
   --no-download          the build check downloads nothing (-DSB_NO_DOWNLOAD=ON for build-lpc.cmake)
   --no-rp                only the LPC11xx: no Pico SDK, no picotool
-  --no-debug             no debug tools (not available on Windows yet)
+  --no-debug             no debug tools: no OpenOCD, no USB check, no GDB check
   --ide <name>           IDE of step 5: only none on Windows yet
   --probe-check          not available on Windows yet
   --dry-run              only show the plan, write nothing but setup.log
@@ -526,6 +541,15 @@ function Get-SbStateValue([string]$Key) {
     return ''
 }
 
+# A state value for the report, ? if there is none
+function Get-SbReportValue([string]$Key) {
+    $value = Get-SbStateValue $Key
+    if ($value -eq '') {
+        return '?'
+    }
+    return $value
+}
+
 # Takes the options of an earlier run; an option given now must match it. An empty value was not chosen yet, so the
 # option given now counts. The profile custom was called eigen before; a state with that name continues as custom.
 function Merge-SbStateOptions {
@@ -893,21 +917,31 @@ function Find-SbGit {
 }
 
 # Runs <exe> with <arguments> and returns its first output line, empty if it fails. The output is read as UTF-8
-# (git writes paths with umlauts so), the code page of the console is restored after it.
-function Get-SbFirstLine([string]$Exe, [string[]]$Arguments) {
+# (git writes paths with umlauts so), the code page of the console is restored after it. With -WithErrors the error
+# output counts as well (OpenOCD writes its version there) and the first line is returned also if <exe> fails; the
+# exit code is in SbFirstLineCode.
+function Get-SbFirstLine([string]$Exe, [string[]]$Arguments, [switch]$WithErrors) {
     $saved = [Console]::OutputEncoding
     $lines = @()
     $code = 1
     try {
         [Console]::OutputEncoding = $SbUtf8
-        $lines = @(& $Exe @Arguments 2>$null)
+        if ($WithErrors) {
+            $lines = @(& $Exe @Arguments 2>&1 | ForEach-Object { "$_".TrimEnd() } | Where-Object { $_ -ne '' })
+        } else {
+            $lines = @(& $Exe @Arguments 2>$null)
+        }
         $code = $LASTEXITCODE
     } catch {
         $code = 127
+        if ($WithErrors) {
+            $lines = @("$_")
+        }
     } finally {
         [Console]::OutputEncoding = $saved
     }
-    if ($code -ne 0 -or $lines.Count -eq 0) {
+    $script:SbFirstLineCode = $code
+    if (($code -ne 0 -and -not $WithErrors) -or $lines.Count -eq 0) {
         return ''
     }
     return "$($lines[0])"
@@ -1189,12 +1223,145 @@ function Invoke-SbStep5 {
     Write-SbSay "IDE: $SbNotYet; use selfbus-env.ps1 or selfbus-env.cmd with CMake and an editor of your choice"
 }
 
-# Step 6: debug tools
+# USB devices of the probes: instance ID and service (driver) of each present device node whose ID starts with
+# USB\VID_<vendor>&PID_<product> of SbProbes, also the nodes of the interfaces (&MI_<n>). Only read.
+function Get-SbUsbDevices {
+    if ($env:SB_SETUP_FAKE_USB_DEVICES) {
+        if ($env:SB_SETUP_FAKE_USB_DEVICES -eq 'none') {
+            return @()
+        }
+        return @([System.IO.File]::ReadAllLines($env:SB_SETUP_FAKE_USB_DEVICES) | Where-Object { $_ -ne '' } |
+                 ForEach-Object {
+                     $parts = $_ -split '\s+', 2
+                     $service = ''
+                     if ($parts.Count -gt 1) {
+                         $service = $parts[1]
+                     }
+                     [pscustomobject]@{ Id = $parts[0]; Service = $service }
+                 })
+    }
+    return @(Get-CimInstance -ClassName Win32_PnPEntity -Filter "PNPDeviceID LIKE 'USB%'" -ErrorAction Stop |
+             ForEach-Object { [pscustomobject]@{ Id = "$($_.PNPDeviceID)"; Service = "$($_.Service)" } })
+}
+
+# Step 6b: USB access instead of the udev rule of Linux. CMSIS-DAP v2 probes report WinUSB through their Microsoft
+# OS descriptors, Windows needs no driver installation. Only read: a probe with WinUSB, a probe without (hint), or
+# none (hint, a probe is not needed for the setup). Never a FAIL; nothing is installed.
+function Test-SbUsbAccess {
+    if ($script:SbDryRun) {
+        Write-SbSay 'plan: look for a plugged in probe with WinUSB (only read, nothing installed)'
+        return
+    }
+    $names = ($SbProbes | ForEach-Object { "$($_.Name) $($_.Id)" }) -join ', '
+    try {
+        $devices = Get-SbUsbDevices
+    } catch {
+        Write-SbLog "$_"
+        $script:SbStateValues['usb'] = 'not checked (the device list of Windows could not be read)'
+        Write-SbWarn "USB: the device list of Windows could not be read, see setup.log; not needed for the setup"
+        return
+    }
+    $found = [System.Collections.Generic.List[string]]::new()
+    foreach ($probe in $SbProbes) {
+        $vidPid = $probe.Id.ToUpperInvariant().Split(':')
+        $prefix = "USB\VID_$($vidPid[0])&PID_$($vidPid[1])"
+        $nodes = @($devices | Where-Object {
+            $_.Id.ToUpperInvariant() -eq $prefix -or $_.Id.ToUpperInvariant().StartsWith("$prefix\") -or
+            $_.Id.ToUpperInvariant().StartsWith("$prefix&")
+        })
+        if ($nodes.Count -eq 0) {
+            continue
+        }
+        if (@($nodes | Where-Object { $_.Service -eq 'WinUSB' }).Count -gt 0) {
+            $found.Add("$($probe.Name) ($($probe.Id)) with WinUSB")
+            Write-SbSay "USB: $($probe.Name) ($($probe.Id)) found with WinUSB"
+        } else {
+            $drivers = (@($nodes | ForEach-Object { $_.Service } | Where-Object { $_ -ne '' } |
+                          Sort-Object -Unique) -join ', ')
+            if ($drivers -eq '') {
+                $drivers = 'none'
+            }
+            $found.Add("$($probe.Name) ($($probe.Id)) without WinUSB (driver: $drivers)")
+            Write-SbWarn ("USB: $($probe.Name) ($($probe.Id)) found without WinUSB (driver: $drivers); OpenOCD " +
+                          'needs WinUSB for CMSIS-DAP v2, see the README (Windows, Zadig)')
+        }
+    }
+    if ($found.Count -eq 0) {
+        $script:SbStateValues['usb'] = "no probe plugged in ($names)"
+        Write-SbSay ("USB: no probe plugged in ($names); not needed for the setup, Windows takes WinUSB for it " +
+                     'when it is plugged in')
+    } else {
+        $script:SbStateValues['usb'] = $found -join '; '
+    }
+}
+
+# Path of arm-none-eabi-gdb.exe in the Arm GNU Toolchain of step 4
+function Get-SbGdbPath {
+    $arm = Get-SbStateValue 'tool.arm'
+    if ($arm -eq '') {
+        $arm = Join-Path $SbToolsDir "arm-gnu-toolchain-$(Get-SbPinValue 'ARM_GNU_VERSION')"
+    }
+    return (Join-Path $arm 'bin\arm-none-eabi-gdb.exe')
+}
+
+# The program that runs for <exe>: <exe>, or the stub of the test hook <hook>
+function Get-SbProgram([string]$Exe, [string]$Hook) {
+    $fake = [Environment]::GetEnvironmentVariable($Hook)
+    if ($fake) {
+        return $fake
+    }
+    return $Exe
+}
+
+# Step 6c and 7g: <gdb> --version; never fatal. The result is in the state value gdb.
+function Test-SbGdb([string]$Gdb) {
+    if (-not (Test-Path -LiteralPath $Gdb -PathType Leaf)) {
+        $script:SbStateValues['gdb'] = "not found ($Gdb)"
+        Write-SbWarn "GDB not found: $Gdb"
+        return $false
+    }
+    $line = Get-SbFirstLine (Get-SbProgram $Gdb 'SB_SETUP_FAKE_GDB_PROGRAM') @('--version') -WithErrors
+    if ($script:SbFirstLineCode -eq 0 -and $line -ne '') {
+        $script:SbStateValues['gdb'] = $line
+        Write-SbSay "GDB: $line"
+        return $true
+    }
+    if ($line -eq '') {
+        $line = "exit code $script:SbFirstLineCode"
+    }
+    $script:SbStateValues['gdb'] = "does not start ($line)"
+    Write-SbWarn "$Gdb --version failed: $line"
+    return $false
+}
+
+# Step 6a: the pinned xPack OpenOCD in tools\openocd-<version>\
+function Install-SbOpenOcd([string]$Pins) {
+    $target = Install-SbTool $Pins 'OPENOCD' 'OpenOCD' 'openocd' 'bin\openocd.exe'
+    $script:SbStateValues['tool.openocd'] = $target
+    $script:SbStateValues['hash.openocd'] = $script:SbPin['OPENOCD_WINDOWS_X86_64_SHA256']
+}
+
+# Step 6: debug tools for CMSIS-DAP probes (RP2350 and LPC11xx): OpenOCD, USB access, GDB
 function Invoke-SbStep6 {
     if ($script:SbOpt.no_debug -eq '1') {
         Write-SbSay 'debug tools: skipped (--no-debug)'
+        return
+    }
+    $pins = Join-Path (Get-SbLibDir) 'script\tool-pins.txt'
+    if (Test-Path -LiteralPath $pins -PathType Leaf) {
+        Read-SbPins $pins
+        Install-SbOpenOcd $pins
+    } elseif ($script:SbDryRun) {
+        Write-SbSay 'plan: download the OpenOCD pinned in script/tool-pins.txt of the library to tools\'
     } else {
-        Write-SbSay "debug tools (OpenOCD, USB access, GDB check): $SbNotYet"
+        Stop-SbSetup 2 'the library has no script/tool-pins.txt with the OpenOCD pins (--no-debug skips them)'
+    }
+    Test-SbUsbAccess
+    $gdb = Get-SbGdbPath
+    if (Test-Path -LiteralPath $gdb -PathType Leaf) {
+        $null = Test-SbGdb $gdb
+    } else {
+        Write-SbSay 'GDB comes with the Arm GNU Toolchain of step 4, step 7 checks it'
     }
 }
 
@@ -1323,6 +1490,36 @@ function Test-SbHostTests([string]$Lib, [string]$Cmake, [string]$Ninja) {
     return $false
 }
 
+# Step 7 (f): openocd --version and the target configurations for the RP2350 and the LPC11xx
+function Test-SbOpenOcd([string]$OpenOcd) {
+    $exe = Join-Path $OpenOcd 'bin\openocd.exe'
+    $failed = $false
+    if ($OpenOcd -eq '' -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+        Write-SbSay "(f) FAIL: no OpenOCD in $OpenOcd"
+        return $false
+    }
+    $line = Get-SbFirstLine (Get-SbProgram $exe 'SB_SETUP_FAKE_OPENOCD_PROGRAM') @('--version') -WithErrors
+    if ($script:SbFirstLineCode -ne 0 -or $line -eq '') {
+        Write-SbSay "(f) FAIL: $exe --version failed: $line"
+        return $false
+    }
+    $script:SbStateValues['openocd.version'] = $line
+    Write-SbSay "(f) $line"
+    foreach ($cfg in @('target\rp2350.cfg', 'target\lpc11xx.cfg')) {
+        if (Test-Path -LiteralPath (Join-Path $OpenOcd "openocd\scripts\$cfg") -PathType Leaf) {
+            Write-SbSay "(f) $($cfg.Replace('\', '/')) found"
+        } else {
+            Write-SbSay "(f) FAIL: $OpenOcd\openocd\scripts\$cfg missing"
+            $failed = $true
+        }
+    }
+    if ($failed) {
+        return $false
+    }
+    Write-SbSay '(f) PASS'
+    return $true
+}
+
 # The first line of <exe> --version, or why there is none
 function Get-SbToolVersion([string]$Exe) {
     if ($Exe -eq '' -or -not (Test-Path -LiteralPath $Exe -PathType Leaf)) {
@@ -1341,7 +1538,7 @@ function ConvertTo-SbPsString([string]$Text) {
 }
 
 # The folders of the tools for PATH: Ninja, CMake (only from tools\, a CMake in PATH is there anyway), the Arm GNU
-# Toolchain and MinGit (only from tools\); relative to the setup folder
+# Toolchain, picotool, OpenOCD and MinGit (only from tools\); relative to the setup folder
 function Get-SbEnvDirs([string]$Cmake, [string]$Arm, [string]$Ninja) {
     $dirs = @($Ninja)
     if ($Cmake.StartsWith("$SbRoot\", [StringComparison]::OrdinalIgnoreCase)) {
@@ -1349,8 +1546,14 @@ function Get-SbEnvDirs([string]$Cmake, [string]$Arm, [string]$Ninja) {
     }
     $dirs += Join-Path $Arm 'bin'
     $picotool = Get-SbStateValue 'tool.picotool_dir'
-    if ($picotool -ne '' -and (Test-Path -LiteralPath (Join-Path $picotool 'picotool.exe') -PathType Leaf)) {
+    if ($script:SbOpt.no_rp -ne '1' -and $picotool -ne '' -and
+        (Test-Path -LiteralPath (Join-Path $picotool 'picotool.exe') -PathType Leaf)) {
         $dirs += $picotool
+    }
+    $openocd = Get-SbStateValue 'tool.openocd'
+    if ($script:SbOpt.no_debug -ne '1' -and $openocd -ne '' -and
+        (Test-Path -LiteralPath (Join-Path $openocd 'bin\openocd.exe') -PathType Leaf)) {
+        $dirs += Join-Path $openocd 'bin'
     }
     $git = Get-SbStateValue 'tool.git'
     if ($git.StartsWith("$SbRoot\", [StringComparison]::OrdinalIgnoreCase)) {
@@ -1452,7 +1655,10 @@ function Write-SbReport([string]$Cmake, [string]$Arm, [string]$Ninja, [string]$L
     if ($script:SbOpt.no_debug -eq '1') {
         $r.Add('  OpenOCD, USB, GDB: not set up (--no-debug)')
     } else {
-        $r.Add("  OpenOCD, USB, GDB: $SbNotYet")
+        $r.Add(("  OpenOCD:  $(Get-SbReportValue 'openocd.version'), SHA-256 $(Get-SbReportValue 'hash.openocd') " +
+                "($(Get-SbReportValue 'tool.openocd'))"))
+        $r.Add("  GDB:      $(Get-SbReportValue 'gdb')")
+        $r.Add("  USB:      $(Get-SbReportValue 'usb')")
     }
     $r.Add('')
     $r.Add('IDE:')
@@ -1503,6 +1709,10 @@ function Invoke-SbStep7 {
         if ($script:SbOpt.with_host_tests -eq '1') {
             Write-SbSay 'plan: (c) host tests in test/lib-test-cases, if there is a host compiler in PATH'
         }
+        if ($script:SbOpt.no_debug -eq '0') {
+            Write-SbSay ('plan: (f) openocd --version, target/rp2350.cfg and target/lpc11xx.cfg; (g) ' +
+                         'arm-none-eabi-gdb --version')
+        }
         Write-SbSay "plan: write $SbEnvPs1, $SbEnvCmd and $SbReport"
         return
     }
@@ -1547,15 +1757,25 @@ function Invoke-SbStep7 {
     if ($script:SbOpt.no_rp -eq '1') {
         $rp = 'SKIP (--no-rp)'
     }
-    $debug = "SKIP ($SbNotYet)"
-    if ($script:SbOpt.no_debug -eq '1') {
-        $debug = 'SKIP (--no-debug)'
-    }
     foreach ($step in @('7d', '7e')) {
         $script:SbResult[$step] = $rp
     }
-    foreach ($step in @('7f', '7g', '7h')) {
-        $script:SbResult[$step] = $debug
+    if ($script:SbOpt.no_debug -eq '1') {
+        foreach ($step in @('7f', '7g', '7h')) {
+            $script:SbResult[$step] = 'SKIP (--no-debug)'
+        }
+    } else {
+        $script:SbResult['7f'] = 'PASS'
+        if (-not (Test-SbOpenOcd (Get-SbStateValue 'tool.openocd'))) {
+            $script:SbResult['7f'] = 'FAIL'
+            $ok = $false
+        }
+        # GDB only warns: the build does not need it
+        $script:SbResult['7g'] = 'PASS'
+        if (-not (Test-SbGdb (Join-Path $arm 'bin\arm-none-eabi-gdb.exe'))) {
+            $script:SbResult['7g'] = "WARN ($(Get-SbStateValue 'gdb'))"
+        }
+        $script:SbResult['7h'] = 'SKIP (no --probe-check)'
     }
     $script:SbResult['7i'] = "SKIP ($SbNotYet)"
     $script:SbResult['7j'] = "SKIP ($SbNotYet)"

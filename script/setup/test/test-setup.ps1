@@ -79,6 +79,28 @@ $null = New-Item -ItemType Directory -Force -Path $Stubs
     'exit /b 0'
 ), [System.Text.Encoding]::ASCII)
 $BaseEnv.PATH = "$Stubs;$env:PATH"
+# Stubs for the programs of the debug tools (the ZIPs of the fixtures hold text files as openocd.exe and
+# arm-none-eabi-gdb.exe): openocd.cmd writes its arguments to SB_TEST_LOG and its version to the error output as
+# OpenOCD does, SB_TEST_OPENOCD_RC is its exit code; gdb.cmd fails with SB_TEST_GDB_RC
+[System.IO.File]::WriteAllLines((Join-Path $Stubs 'openocd.cmd'), [string[]]@(
+    '@echo off'
+    '>>"%SB_TEST_LOG%" echo openocd %*'
+    'if defined SB_TEST_OPENOCD_RC (echo Error: no device found 1>&2& exit /b %SB_TEST_OPENOCD_RC%)'
+    'if "%~1"=="--version" (echo xPack Open On-Chip Debugger 0.12.0+dev-test 1>&2& exit /b 0)'
+    'exit /b 0'
+), [System.Text.Encoding]::ASCII)
+[System.IO.File]::WriteAllLines((Join-Path $Stubs 'gdb.cmd'), [string[]]@(
+    '@echo off'
+    'if defined SB_TEST_GDB_RC (echo gdb: missing python313.dll 1>&2& exit /b %SB_TEST_GDB_RC%)'
+    'echo GNU gdb test 15.2'
+    'exit /b 0'
+), [System.Text.Encoding]::ASCII)
+$BaseEnv.SB_SETUP_FAKE_OPENOCD_PROGRAM = Join-Path $Stubs 'openocd.cmd'
+$BaseEnv.SB_SETUP_FAKE_GDB_PROGRAM = Join-Path $Stubs 'gdb.cmd'
+$BaseEnv.SB_SETUP_FAKE_USB_DEVICES = 'none'
+$BaseEnv.SB_SETUP_FAKE_OPENOCD_BASE_URL = $Nowhere
+$BaseEnv.SB_TEST_OPENOCD_RC = $null
+$BaseEnv.SB_TEST_GDB_RC = $null
 
 function Write-Pass {
     $script:Passed++
@@ -233,6 +255,10 @@ function New-Fixtures {
     $src = Join-Path $Fix 'zip sources'
     New-TextFile "$src\cmake\cmake-9.9.9-windows-x86_64\bin\cmake.exe" 'test cmake'
     New-TextFile "$src\arm\arm-gnu-toolchain-14.2.rel1-mingw-w64-x86_64-arm-none-eabi\bin\arm-none-eabi-gcc.exe" 'gcc'
+    New-TextFile "$src\arm\arm-gnu-toolchain-14.2.rel1-mingw-w64-x86_64-arm-none-eabi\bin\arm-none-eabi-gdb.exe" 'gdb'
+    New-TextFile "$src\openocd\xpack-openocd-0.12.0-7\bin\openocd.exe" 'test openocd'
+    New-TextFile "$src\openocd\xpack-openocd-0.12.0-7\openocd\scripts\target\rp2350.cfg" "# test`n"
+    New-TextFile "$src\openocd\xpack-openocd-0.12.0-7\openocd\scripts\target\lpc11xx.cfg" "# test`n"
     New-TextFile "$src\ninja\ninja.exe" 'test ninja'
     $null = New-Item -ItemType Directory -Force -Path $FixZips
     New-Zip "$src\cmake" "$FixZips\cmake-9.9.9-windows-x86_64.zip"
@@ -243,6 +269,7 @@ function New-Fixtures {
     New-TextFile "$src\picotool\picotool\picotool.exe" 'test picotool'
     New-TextFile "$src\picotool\picotool\picotoolConfig.cmake" "# test`n"
     New-Zip "$src\picotool" "$FixZips\picotool-2.2.0-x64-win.zip"
+    New-Zip "$src\openocd" "$FixZips\xpack-openocd-0.12.0-7-win32-x64.zip"
     # Pico SDK: a repository with the tag 2.2.0
     New-TextFile "$FixSdk\pico_sdk_init.cmake" "# test`n"
     & git -C $FixSdk @Git init -q
@@ -271,6 +298,10 @@ function New-Fixtures {
         'PICOTOOL_BASE_URL=https://example.invalid/v2.2.0-0'
         'PICOTOOL_WINDOWS_X86_64_FILE=picotool-2.2.0-x64-win.zip'
         "PICOTOOL_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixZips\picotool-2.2.0-x64-win.zip")"
+        'OPENOCD_VERSION=0.12.0-7'
+        'OPENOCD_BASE_URL=https://example.invalid/v0.12.0-7'
+        'OPENOCD_WINDOWS_X86_64_FILE=xpack-openocd-0.12.0-7-win32-x64.zip'
+        "OPENOCD_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixZips\xpack-openocd-0.12.0-7-win32-x64.zip")"
     )
     New-TextFile "$FixLib\script\tool-pins.txt" (($pins -join "`n") + "`n")
     New-TextFile "$FixLib\script\build-lpc.cmake" "# test`n"
@@ -304,6 +335,7 @@ $ZipEnv = @{
     SB_SETUP_FAKE_NINJA_BASE_URL = $FixZipsUrl
     SB_SETUP_FAKE_PICOTOOL_BASE_URL = $FixZipsUrl
     SB_SETUP_FAKE_PICO_SDK_GIT_URL = $FixSdk
+    SB_SETUP_FAKE_OPENOCD_BASE_URL = $FixZipsUrl
 }
 # The same for the build check: the CMake in PATH is the stub cmake.cmd, the CMake of the ZIP does not run
 $BuildEnv = $ZipEnv.Clone()
@@ -426,7 +458,8 @@ if (Start-Case 'probe check is not available yet') {
 if (Start-Case 'ide and debug tools named in a dry run') {
     Invoke-Setup @('--yes', '--dry-run', '--ide', 'none')
     if ($Rc -eq 0 -and (Test-Output '[5] IDE: not available on Windows yet') -and
-        (Test-Output '[6] debug tools (OpenOCD, USB access, GDB check): not available on Windows yet') -and
+        (Test-Output '[6] plan: download the OpenOCD pinned in script/tool-pins.txt of the library to tools\') -and
+        (Test-Output '[6] plan: look for a plugged in probe with WinUSB (only read, nothing installed)') -and
         (Test-Output '[4] plan: clone the Pico SDK and download picotool as pinned in script/tool-pins.txt')) {
         Write-Pass
     } else {
@@ -1048,6 +1081,166 @@ foreach ($pinCase in $PinCases) {
     }
 }
 
+# Debug tools of step 6: OpenOCD (ZIP), USB access (only read, device list of the hook), GDB (stub)
+if (Start-Case 'openocd usb and gdb in step 6') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $ZipEnv
+    $state = Join-Path $Dir 'setup-state.txt'
+    if ($Rc -eq 0 -and (Test-Path -LiteralPath (Join-Path $Dir 'tools\openocd-0.12.0-7\bin\openocd.exe')) -and
+        (Test-Output "[6] OpenOCD 0.12.0-7 extracted to $Dir\tools\openocd-0.12.0-7") -and
+        (Test-FileLine $state "tool.openocd=$Dir\tools\openocd-0.12.0-7") -and
+        (Test-FileLine $state "hash.openocd=$(Get-Sha256 "$FixZips\xpack-openocd-0.12.0-7-win32-x64.zip")") -and
+        (Test-Output ('[6] USB: no probe plugged in (SBDAP 1209:da42, Raspberry Pi Debug Probe 2e8a:000c); not ' +
+                      'needed for the setup')) -and
+        (Test-FileLine $state 'usb=no probe plugged in (SBDAP 1209:da42, Raspberry Pi Debug Probe 2e8a:000c)') -and
+        (Test-Output '[6] GDB: GNU gdb test 15.2') -and (Test-FileLine $state 'done=6')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'openocd wrong hash stops before extracting') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Set-LibPin 'OPENOCD_WINDOWS_X86_64_SHA256' $Zeros
+    Invoke-Setup @('--yes', '--stop-after', '6') $ZipEnv
+    if ($Rc -eq 2 -and (Test-Output 'SHA-256 of xpack-openocd-0.12.0-7-win32-x64.zip is') -and
+        (Test-Output 'Nothing extracted') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\openocd-0.12.0-7')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\xpack-openocd-0.12.0-7-win32-x64.zip'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'pins openocd hash not hex') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Set-LibPin 'OPENOCD_WINDOWS_X86_64_SHA256' ('A' * 64)
+    Invoke-Setup @('--yes', '--stop-after', '6') $ZipEnv
+    Assert-Expect 2 'OPENOCD_WINDOWS_X86_64_SHA256 is not a SHA-256'
+}
+
+# A list of USB devices for the hook SB_SETUP_FAKE_USB_DEVICES in Dir; returns the hooks of a run up to step 6
+function Get-UsbEnv([string[]]$Lines) {
+    $file = "$script:Dir.usb.txt"
+    [System.IO.File]::WriteAllLines($file, $Lines)
+    $extra = $ZipEnv.Clone()
+    $extra.SB_SETUP_FAKE_USB_DEVICES = $file
+    return $extra
+}
+
+if (Start-Case 'usb probe with winusb') {
+    $custom = Get-CustomArgs
+    # The composite device has usbccgp, its CMSIS-DAP v2 interface WinUSB; the other IDs are no probe of the setup
+    $extra = Get-UsbEnv @('USB\VID_1209&PID_DA42\E6614103E7 usbccgp',
+                          'USB\VID_1209&PID_DA42&MI_00\7&1A2B&0&0000 WinUSB',
+                          'USB\VID_1209&PID_DA42&MI_01\7&1A2B&0&0001 usbser', 'USB\VID_2E8A&PID_000F\BOOT WinUSB',
+                          'USB\VID_2E8A&PID_000CX\OTHER WinUSB')
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $extra
+    if ($Rc -eq 0 -and (Test-Output '[6] USB: SBDAP (1209:da42) found with WinUSB') -and
+        -not (Test-Output 'Raspberry Pi Debug Probe (2e8a:000c) found') -and -not (Test-Output 'WARNING') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'usb=SBDAP (1209:da42) with WinUSB')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'usb probe without winusb only warns') {
+    $custom = Get-CustomArgs
+    $extra = Get-UsbEnv @('USB\VID_2E8A&PID_000C\E66 usbccgp', 'USB\VID_2E8A&PID_000C&MI_00\8&2 libusbK',
+                          'USB\VID_2E8A&PID_000C&MI_01\8&3 usbser')
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $extra
+    if ($Rc -eq 0 -and
+        (Test-Output ('[6] WARNING: USB: Raspberry Pi Debug Probe (2e8a:000c) found without WinUSB (driver: libusbK, ' +
+                      'usbccgp, usbser); OpenOCD needs WinUSB for CMSIS-DAP v2, see the README (Windows, Zadig)')) -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=6')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'usb device list not readable only warns') {
+    $custom = Get-CustomArgs
+    $extra = $ZipEnv.Clone()
+    $extra.SB_SETUP_FAKE_USB_DEVICES = Join-Path $Dir 'missing usb list.txt'
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $extra
+    if ($Rc -eq 0 -and (Test-Output '[6] WARNING: USB: the device list of Windows could not be read') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=6')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'no-debug skips the debug tools') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--no-debug') + $custom) $BuildEnv
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 0 -and (Test-Output '[6] debug tools: skipped (--no-debug)') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\openocd-0.12.0-7')) -and
+        (Test-FileLine $report '  7f  SKIP (--no-debug)') -and (Test-FileLine $report '  7g  SKIP (--no-debug)') -and
+        (Test-FileLine $report '  7h  SKIP (--no-debug)') -and
+        (Test-FileLine $report '  OpenOCD, USB, GDB: not set up (--no-debug)')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'gdb that does not start only warns') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes') + $custom) ($BuildEnv + @{ SB_TEST_GDB_RC = '1' })
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 0 -and (Test-Output 'arm-none-eabi-gdb.exe --version failed: gdb: missing python313.dll') -and
+        (Test-FileLine $report '  7g  WARN (does not start (gdb: missing python313.dll))') -and
+        (Test-FileLine $report '  7f  PASS')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'openocd that does not start fails 7f') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes') + $custom) ($BuildEnv + @{ SB_TEST_OPENOCD_RC = '1' })
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 5 -and (Test-Output 'openocd.exe --version failed: Error: no device found') -and
+        (Test-FileLine $report '  7f  FAIL') -and (Test-FileLine $report '  7   FAIL')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'openocd without a target configuration fails 7f') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    $bad = Join-Path $Work 'bad openocd'
+    if (-not (Test-Path -LiteralPath $bad)) {
+        New-TextFile "$bad\src\xpack-openocd-0.12.0-7\bin\openocd.exe" 'openocd'
+        New-TextFile "$bad\src\xpack-openocd-0.12.0-7\openocd\scripts\target\rp2350.cfg" "# test`n"
+        $null = New-Item -ItemType Directory -Force -Path "$bad\zip"
+        New-Zip "$bad\src" "$bad\zip\xpack-openocd-0.12.0-7-win32-x64.zip"
+    }
+    Set-LibPin 'OPENOCD_WINDOWS_X86_64_SHA256' (Get-Sha256 "$bad\zip\xpack-openocd-0.12.0-7-win32-x64.zip")
+    $extra = $BuildEnv.Clone()
+    $extra.SB_SETUP_FAKE_OPENOCD_BASE_URL = Get-FileUrl "$bad\zip"
+    Invoke-Setup @('--yes') $extra
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 5 -and (Test-Output '[7] (f) target/rp2350.cfg found') -and
+        (Test-Output "(f) FAIL: $Dir\tools\openocd-0.12.0-7\openocd\scripts\target\lpc11xx.cfg missing") -and
+        (Test-FileLine $report '  7f  FAIL')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
 # The starter and step 3 carry a copy of pins of tool-pins.txt: both must be equal
 if (Start-Case 'copied pins equal tool-pins.txt') {
     $pins = @{}
@@ -1116,6 +1309,12 @@ if (Start-Case 'build check with stubs') {
         (Test-FileLine $report '  7a  PASS') -and (Test-FileLine $report '  7b  PASS') -and
         (Test-FileLine $report '  7c  SKIP (no --with-host-tests)') -and
         (Test-FileLine $report '  7d  SKIP (not available on Windows yet)') -and
+        (Test-FileLine $report '  7f  PASS') -and (Test-FileLine $report '  7g  PASS') -and
+        (Test-FileLine $report '  7h  SKIP (no --probe-check)') -and
+        (Test-FileLine $report '  GDB:      GNU gdb test 15.2') -and
+        (Test-FileLine $report ('  USB:      no probe plugged in (SBDAP 1209:da42, Raspberry Pi Debug Probe ' +
+                                '2e8a:000c)')) -and
+        $calls.Contains('openocd --version') -and
         (Test-FileLine $report '  7j  SKIP (not available on Windows yet)') -and
         (Test-FileLine $report "$bin  Release/out8-bcu1.bin") -and
         (Test-FileLine $report 'SOURCE_DATE_EPOCH: 1735689600') -and
