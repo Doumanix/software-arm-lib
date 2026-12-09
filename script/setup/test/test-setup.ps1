@@ -470,6 +470,29 @@ function Set-StarterHash([string]$Sha256) {
     [System.IO.File]::WriteAllText($file, $text)
 }
 
+# The JSON file <file> as hashtables, $null if it is missing or not valid JSON
+function Read-Json([string]$File) {
+    try {
+        return ([System.IO.File]::ReadAllText($File) | ConvertFrom-Json -AsHashtable)
+    } catch {
+        return $null
+    }
+}
+
+# Runs <file> (a starter in workspace\) with cmd.exe as a double click would; output in Out and Output, exit code in Rc
+function Invoke-Cmd([string]$File) {
+    $psi = [System.Diagnostics.ProcessStartInfo]::new($env:ComSpec)
+    $psi.Arguments = '/d /s /c ""' + $File + '""'
+    Invoke-Case $psi '' @{}
+}
+
+# git status --short of the library and of the apps without their submodule, empty if the setup changed nothing
+function Get-RepoChanges {
+    $lib = @(& git -C (Get-LibDir) status --short)
+    $apps = @(& git -C (Join-Path $script:Dir 'repos\software-arm-incubation') status --short --ignore-submodules=all)
+    return (($lib + $apps) -join ' ')
+}
+
 # git writes paths with umlauts in UTF-8; restored at the end
 $SavedEncoding = [Console]::OutputEncoding
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
@@ -1951,6 +1974,195 @@ if (Start-Case 'clion pins of this repository pass the checks') {
     Assert-Expect 0 ('/CLion-2026.3.0.2.win.zip (SHA-256 ' +
                      'aff9b24d4876ac77820a960ecb6d7620faeb6484b4f84113a5d6601847f6e6f0) ' +
                      "and extract it to $Dir\tools\clion-2026.3.0.2")
+}
+
+# Workspace in workspace\ of the setup folder: starters, VS Code workspace, tasks and launch configuration
+if (Start-Case 'vscode workspace') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '5') + $custom) $ZipEnv
+    $ws = Join-Path $Dir 'workspace'
+    $lib = Get-LibDir
+    $apps = Join-Path $Dir 'repos\software-arm-incubation'
+    $workspace = Read-Json (Join-Path $ws 'selfbus.code-workspace')
+    $tasks = Read-Json (Join-Path $ws '.vscode\tasks.json')
+    $launch = Read-Json (Join-Path $ws '.vscode\launch.json')
+    $elf = '${command:cmake.launchTargetPath}'
+    $openocd = Join-Path $Dir 'tools\openocd-0.12.0-7'
+    $projects = @("$apps\actuators\outputs\out8-bcu1", "$lib\examples\rp2350-smoke", "$lib\examples\rp2350-knx-bcu1")
+    $ok = $Rc -eq 0 -and $null -ne $workspace -and $null -ne $tasks -and $null -ne $launch
+    if ($ok) {
+        $settings = $workspace.settings
+        $debug = @($launch.configurations)
+        $ok = ((@($workspace.folders | ForEach-Object { $_.name }) -join ' ') -eq
+               'out8-bcu1 rp2350-smoke rp2350-knx-bcu1 software-arm-lib software-arm-incubation selfbus-setup') -and
+              ((@($workspace.folders | ForEach-Object { $_.path }) -join '|') -eq
+               (($projects + @($lib, $apps, '.')) -join '|')) -and
+              $settings['cmake.useCMakePresets'] -eq 'auto' -and $settings['cmake.configureOnOpen'] -eq $false -and
+              $settings['cmake.cmakePath'] -eq "$Dir\tools\cmake-9.9.9\bin\cmake.exe" -and
+              $settings['files.exclude']['software-arm-lib'] -eq $true -and
+              ((@($settings['C_Cpp.default.compileCommands']) -join '|') -eq
+               (@($projects | ForEach-Object { "$_\cmake-build\rp2350-pico2\compile_commands.json" }) -join '|')) -and
+              @($tasks.tasks).Count -eq 2 -and
+              $tasks.tasks[0].command -eq "$Dir\tools\picotool-2.2.0\picotool\picotool.exe" -and
+              (@($tasks.tasks[0].args) -join ' ') -eq "load -x $elf" -and $tasks.tasks[0].type -eq 'process' -and
+              $tasks.tasks[1].command -eq "$openocd\bin\openocd.exe" -and
+              (@($tasks.tasks[1].args) -join '|') -eq
+                  "-s|$openocd\openocd\scripts|-f|$lib\openocd\sbdap_pico2.cfg|-c|program {$elf} verify reset exit" -and
+              $debug.Count -eq 1 -and $debug[0].type -eq 'cortex-debug' -and $debug[0].servertype -eq 'openocd' -and
+              $debug[0].executable -eq $elf -and $debug[0].serverpath -eq "$openocd\bin\openocd.exe" -and
+              (@($debug[0].configFiles) -join '|') -eq "$lib\openocd\sbdap_pico2.cfg" -and
+              (@($debug[0].searchDir) -join '|') -eq "$openocd\openocd\scripts" -and
+              $debug[0].gdbPath -eq "$Dir\tools\arm-gnu-toolchain-14.2.rel1\bin\arm-none-eabi-gdb.exe" -and
+              $debug[0].armToolchainPath -eq "$Dir\tools\arm-gnu-toolchain-14.2.rel1\bin" -and
+              $debug[0].runToEntryPoint -eq 'main' -and $debug[0].cwd -eq $lib -and
+              (Get-RepoChanges) -eq '' -and
+              (Test-Output "[5] wrote $ws\code.cmd, selfbus.code-workspace, .vscode\tasks.json and .vscode\launch.json")
+    }
+    if ($ok) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+    $WorkspaceDir = $Dir
+}
+
+if (Start-Case 'vscode workspace without rp and debug') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '5', '--no-rp', '--no-debug') + $custom) $ZipEnv
+    $ws = Join-Path $Dir 'workspace'
+    $workspace = Read-Json (Join-Path $ws 'selfbus.code-workspace')
+    $tasks = Read-Json (Join-Path $ws '.vscode\tasks.json')
+    $launch = Read-Json (Join-Path $ws '.vscode\launch.json')
+    $out8 = Join-Path $Dir 'repos\software-arm-incubation\actuators\outputs\out8-bcu1'
+    if ($Rc -eq 0 -and $null -ne $workspace -and $null -ne $tasks -and $null -ne $launch -and
+        (@($workspace.folders | ForEach-Object { $_.name }) -join ' ') -eq
+            'out8-bcu1 software-arm-lib software-arm-incubation selfbus-setup' -and
+        (@($workspace.settings['C_Cpp.default.compileCommands']) -join '|') -eq
+            "$out8\cmake-build\arm\compile_commands.json" -and
+        @($tasks.tasks).Count -eq 0 -and @($launch.configurations).Count -eq 0) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'vscode workspace without debug') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '5', '--no-debug') + $custom) $ZipEnv
+    $tasks = Read-Json (Join-Path $Dir 'workspace\.vscode\tasks.json')
+    $launch = Read-Json (Join-Path $Dir 'workspace\.vscode\launch.json')
+    if ($Rc -eq 0 -and $null -ne $tasks -and $null -ne $launch -and @($tasks.tasks).Count -eq 1 -and
+        $tasks.tasks[0].label -eq 'RP2350: flash over USB (BOOTSEL, picotool load -x)' -and
+        @($launch.configurations).Count -eq 0) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'workspace leaves out projects without presets') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    $smoke = Join-Path (Get-LibDir) 'examples\rp2350-smoke'
+    Remove-Item -LiteralPath (Join-Path $smoke 'CMakePresets.json')
+    Invoke-Setup @('--yes', '--stop-after', '5') $ZipEnv
+    $workspace = Read-Json (Join-Path $Dir 'workspace\selfbus.code-workspace')
+    if ($Rc -eq 0 -and $null -ne $workspace -and
+        (Test-Output "WARNING: $smoke has no CMakePresets.json, it is not a folder of the workspace") -and
+        (@($workspace.folders | ForEach-Object { $_.name }) -join ' ') -eq
+            'out8-bcu1 rp2350-knx-bcu1 software-arm-lib software-arm-incubation selfbus-setup' -and
+        @($workspace.settings['C_Cpp.default.compileCommands']).Count -eq 2) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# The starter loads selfbus-env.cmd and starts code.cmd of VS Code with the workspace, also from a folder with ( ) &
+# in its path; selfbus-env.cmd is a stub here (step 7 writes the real one)
+if (Start-Case 'vscode starter in a folder with ( ) &') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '5') + $custom) $ZipEnv
+    $setupRc = $Rc
+    New-TextFile (Join-Path $Dir 'selfbus-env.cmd') "@echo off`r`nset `"ARM_TOOLCHAIN_PATH=marker-arm`"`r`n"
+    $starterFile = Join-Path $Dir 'workspace\code.cmd'
+    $ascii = (Test-Path -LiteralPath $starterFile) -and
+             @([System.IO.File]::ReadAllBytes($starterFile) | Where-Object { $_ -gt 127 }).Count -eq 0
+    Invoke-Cmd $starterFile
+    $log = Join-Path $Dir 'tools\vscode-1.99.0\data\start.log'
+    $lines = @()
+    if (Test-Path -LiteralPath $log) {
+        $lines = @([System.IO.File]::ReadAllLines($log))
+    }
+    if ($setupRc -eq 0 -and $ascii -and $Rc -eq 0 -and $lines.Count -eq 2 -and $lines[0].StartsWith('start "') -and
+        $lines[0].EndsWith('\workspace\selfbus.code-workspace"') -and $lines[0].Contains('(-)-&') -and
+        $lines[1] -eq 'env ARM_TOOLCHAIN_PATH=marker-arm') {
+        Write-Pass
+    } else {
+        Write-Fail "rc $setupRc and $Rc, start.log: $($lines -join ' | ')"
+    }
+}
+
+if (Start-Case 'vscode starter without selfbus-env.cmd') {
+    if (-not (Test-Path variable:WorkspaceDir)) {
+        Write-Fail 'needs the test vscode workspace'
+    } else {
+        $Dir = $WorkspaceDir
+        $Out = "$Dir.starter.out"
+        Invoke-Cmd (Join-Path $Dir 'workspace\code.cmd')
+        if ($Rc -eq 1 -and (Test-Output 'selfbus-env.cmd is missing in the setup folder, run selfbus-setup.cmd') -and
+            -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\vscode-1.99.0\data\start.log'))) {
+            Write-Pass
+        } else {
+            Write-Fail "rc $Rc"
+        }
+    }
+}
+
+# CLion is not started in a test (its starter only starts the window); the starter names its program relative to the
+# setup folder and holds only ASCII
+if (Start-Case 'clion starter') {
+    $custom = Get-CustomArgs 'clion'
+    Invoke-Setup (@('--yes', '--stop-after', '5') + $custom) $ZipEnv
+    $starterFile = Join-Path $Dir 'workspace\clion.cmd'
+    $lines = @()
+    if (Test-Path -LiteralPath $starterFile) {
+        $lines = @([System.IO.File]::ReadAllLines($starterFile))
+    }
+    $expected = @(
+        '@echo off'
+        'rem Starts CLion with the tools of selfbus-env.cmd, written by selfbus-setup.ps1'
+        'setlocal'
+        'if exist "%~dp0..\selfbus-env.cmd" goto start'
+        'echo selfbus-env.cmd is missing in the setup folder, run selfbus-setup.cmd to the end first 1>&2'
+        'exit /b 1'
+        ':start'
+        'call "%~dp0..\selfbus-env.cmd"'
+        'start "" "%~dp0..\tools\clion-9.9.9\bin\clion64.exe" %*'
+    )
+    if ($Rc -eq 0 -and ($lines -join "`n") -ceq ($expected -join "`n") -and
+        @([System.IO.File]::ReadAllBytes($starterFile) | Where-Object { $_ -gt 127 }).Count -eq 0 -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'workspace\..\tools\clion-9.9.9\bin\clion64.exe')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'workspace\.vscode')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'workspace\code.cmd')) -and
+        (Test-Output "[5] wrote $starterFile")) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'workspace in a dry run') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Invoke-Setup @('--yes', '--dry-run') $ZipEnv
+    if ($Rc -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $Dir 'workspace')) -and
+        (Test-Output ("[5] plan: write $Dir\workspace\code.cmd, selfbus.code-workspace, .vscode\tasks.json and " +
+                      '.vscode\launch.json'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
 }
 
 # Build check with the stub cmake.cmd: report, environment files, state

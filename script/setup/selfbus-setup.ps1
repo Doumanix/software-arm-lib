@@ -15,6 +15,8 @@
 #   tools\openocd-<version>\           xPack OpenOCD for CMSIS-DAP probes, RP2350 and LPC11xx (not with --no-debug)
 #   tools\vscode-<version>\            VS Code in portable mode with the pinned extensions in data\ (--ide vscode)
 #   tools\clion-<version>\             CLion, the license is up to the developer (--ide clion)
+#   workspace\                         starter code.cmd or clion.cmd that loads selfbus-env.cmd; for VS Code also
+#                                      selfbus.code-workspace and .vscode\ with the flash tasks and the debug setup
 #   downloads\                         downloads, each checked with its SHA-256 before it is extracted
 #   selfbus-env.ps1, selfbus-env.cmd   set ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR and PATH, for PowerShell
 #                                      (dot-source it) and cmd.exe
@@ -25,9 +27,9 @@
 # before the library is cloned). The debug probe is only looked for (WinUSB or HID), no driver is installed.
 #
 # Steps: 0 checks, 1 profile, 2 system packages (not needed on Windows), 3 repositories, 4 tools (CMake, Arm GNU
-# Toolchain, Ninja, Pico SDK, picotool), 5 IDE (not available on Windows yet), 6 debug tools (6a OpenOCD, 6b USB
-# access, 6c GDB), 7 build check and report (LPC11xx, RP2350, OpenOCD, GDB; a probe only with --probe-check). An
-# interrupted run continues at the first open step.
+# Toolchain, Ninja, Pico SDK, picotool), 5 IDE (VS Code or CLion with --ide, workspace\), 6 debug tools (6a OpenOCD,
+# 6b USB access, 6c GDB), 7 build check and report (LPC11xx, RP2350, OpenOCD, GDB; a probe only with --probe-check).
+# An interrupted run continues at the first open step.
 #
 # Test hooks (only for script/setup/test/, not for normal use):
 #   SB_SETUP_FAKE_WINDOWS_BUILD=<n>         build number of Windows
@@ -1457,6 +1459,174 @@ function Install-SbClion([string]$Pins) {
     $script:SbStateValues['tool.clion'] = $target
 }
 
+# workspace\<name>: starts the IDE <what> with the tools of selfbus-env.cmd (written in step 7). <Line> is the command
+# that starts it, with paths relative to the setup folder as %~dp0..\<path>, so that the file holds only ASCII
+# (cmd.exe reads it in the code page of the console) and works with spaces, umlauts and ( ) & in the folder path.
+function Write-SbStarter([string]$Name, [string]$What, [string]$Line) {
+    $lines = @(
+        '@echo off'
+        "rem Starts $What with the tools of selfbus-env.cmd, written by selfbus-setup.ps1"
+        'setlocal'
+        'if exist "%~dp0..\selfbus-env.cmd" goto start'
+        'echo selfbus-env.cmd is missing in the setup folder, run selfbus-setup.cmd to the end first 1>&2'
+        'exit /b 1'
+        ':start'
+        'call "%~dp0..\selfbus-env.cmd"'
+        $Line
+    )
+    [System.IO.File]::WriteAllLines((Join-Path $SbRoot "workspace\$Name"), [string[]]$lines,
+                                    [System.Text.Encoding]::ASCII)
+}
+
+# <path> in the setup folder as %~dp0..\<relative path> for a starter in workspace\
+function Get-SbStarterPath([string]$Path) {
+    return '"%~dp0..\' + [System.IO.Path]::GetRelativePath($SbRoot, $Path) + '"'
+}
+
+# The projects of the build check; each is a folder of the VS Code workspace of its own, because CMake Tools takes
+# only the root of a folder and the roots of the repositories have no CMakePresets.json
+function Get-SbWorkspaceProjects {
+    $projects = @(Join-Path $SbAppsDir 'actuators\outputs\out8-bcu1')
+    if ($script:SbOpt.no_rp -ne '1') {
+        $projects += Join-Path (Get-SbLibDir) 'examples\rp2350-smoke'
+        $projects += Join-Path (Get-SbLibDir) 'examples\rp2350-knx-bcu1'
+    }
+    return $projects
+}
+
+# compile_commands.json of <project> from step 7: the presets write it to their binaryDir cmake-build\<preset>\;
+# out8-bcu1 is built with the configure presets arm (7b) and rp2350-pico2 (7d), the examples with rp2350-pico2
+function Get-SbCompileCommands([string]$Project) {
+    $preset = 'rp2350-pico2'
+    if ((Split-Path -Leaf $Project) -eq 'out8-bcu1' -and $script:SbOpt.no_rp -eq '1') {
+        $preset = 'arm'
+    }
+    return (Join-Path $Project "cmake-build\$preset\compile_commands.json")
+}
+
+# <value> as JSON with an indent of 4 spaces, as the files of VS Code are written
+function ConvertTo-SbJson($Value) {
+    $json = ConvertTo-Json -InputObject $Value -Depth 10
+    return ([regex]::Replace($json, '(?m)^( +)', { param($m) ' ' * ($m.Groups[1].Value.Length * 2) }) + "`n")
+}
+
+# A task of tasks.json: <label> <command> <arguments>, run without a shell
+function New-SbTask([string]$Label, [string]$Command, [string[]]$Arguments) {
+    return [ordered]@{
+        label = $Label; type = 'process'; command = $Command; args = [object[]]$Arguments; problemMatcher = @()
+    }
+}
+
+# Step 5: workspace\ in the setup folder, not in the repositories, with the starter code.cmd or clion.cmd that loads
+# selfbus-env.cmd and starts the IDE. For VS Code also selfbus.code-workspace with the projects of the build check, the
+# library and the apps (code completion from the compile_commands.json of step 7), and workspace\.vscode\ with the
+# flash tasks and the debug configuration of Cortex-Debug. picotool flashes over USB in BOOTSEL mode, OpenOCD over the
+# probe; the ELF is the launch target of CMake Tools. JSON without comments, paths escaped by ConvertTo-Json.
+function Write-SbWorkspace([string]$Ide) {
+    $ws = Join-Path $SbRoot 'workspace'
+    if ($script:SbDryRun) {
+        if ($Ide -eq 'vscode') {
+            Write-SbSay "plan: write $ws\code.cmd, selfbus.code-workspace, .vscode\tasks.json and .vscode\launch.json"
+        } else {
+            Write-SbSay "plan: write $ws\clion.cmd"
+        }
+        return
+    }
+    $null = New-Item -ItemType Directory -Force -Path $ws
+    if ($Ide -eq 'clion') {
+        # start returns at once, so the console window of the starter closes while CLion runs
+        Write-SbStarter 'clion.cmd' 'CLion' ('start "" ' + (Get-SbStarterPath (
+            Join-Path (Get-SbStateValue 'tool.clion') 'bin\clion64.exe')) + ' %*')
+        Write-SbSay "wrote $ws\clion.cmd"
+        return
+    }
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $ws '.vscode')
+    # code.cmd of VS Code starts the window and returns, so does the starter
+    Write-SbStarter 'code.cmd' 'VS Code' ('call ' + (Get-SbStarterPath (
+        Join-Path (Get-SbStateValue 'tool.vscode') 'bin\code.cmd')) + ' "%~dp0selfbus.code-workspace" %*')
+    $lib = Get-SbLibDir
+    $gdb = Get-SbGdbPath
+    $openocd = Get-SbStateValue 'tool.openocd'
+    if ($openocd -eq '') {
+        $openocd = Join-Path $SbToolsDir "openocd-$(Get-SbPinValue 'OPENOCD_VERSION')"
+    }
+    $openocdExe = Join-Path $openocd 'bin\openocd.exe'
+    $scripts = Join-Path $openocd 'openocd\scripts'
+    $picotoolDir = Get-SbStateValue 'tool.picotool_dir'
+    if ($picotoolDir -eq '') {
+        $picotoolDir = Join-Path $SbToolsDir "picotool-$(Get-SbPinValue 'PICOTOOL_VERSION')\picotool"
+    }
+    $cfg = Join-Path $lib 'openocd\sbdap_pico2.cfg'
+    $elf = '${command:cmake.launchTargetPath}'
+    $folders = @()
+    $commands = @()
+    foreach ($project in Get-SbWorkspaceProjects) {
+        if (Test-Path -LiteralPath (Join-Path $project 'CMakePresets.json') -PathType Leaf) {
+            $folders += [ordered]@{ name = (Split-Path -Leaf $project); path = $project }
+            $commands += Get-SbCompileCommands $project
+        } else {
+            Write-SbWarn "$project has no CMakePresets.json, it is not a folder of the workspace"
+        }
+    }
+    $folders += [ordered]@{ name = 'software-arm-lib'; path = $lib }
+    $folders += [ordered]@{ name = 'software-arm-incubation'; path = $SbAppsDir }
+    $folders += [ordered]@{ name = 'selfbus-setup'; path = '.' }
+    $cmake = Get-SbStateValue 'tool.cmake'
+    if ($cmake -eq '') {
+        $cmake = 'cmake'
+    }
+    # "auto" takes the presets in each folder that has a CMakePresets.json; the other folders have no CMakeLists.txt
+    # either, CMake Tools leaves them alone. CMake Tools keeps the chosen configure preset only in the state of VS Code,
+    # no setting selects one; configuring on open would ask for a preset in each project at the same time. So it
+    # configures only when asked, and C/C++ takes the compile_commands.json of the presets built in step 7 (a list is
+    # allowed in the workspace). The library in the apps (submodule) is the folder software-arm-lib already, so the
+    # apps folder hides it.
+    $workspace = [ordered]@{
+        folders = [object[]]$folders
+        settings = [ordered]@{
+            'cmake.useCMakePresets' = 'auto'
+            'cmake.ignoreCMakeListsMissing' = $true
+            'cmake.configureOnOpen' = $false
+            'cmake.exportCompileCommandsFile' = $true
+            'cmake.cmakePath' = $cmake
+            'C_Cpp.default.compileCommands' = [object[]]$commands
+            'files.exclude' = [ordered]@{ 'software-arm-lib' = $true }
+        }
+    }
+    [System.IO.File]::WriteAllText((Join-Path $ws 'selfbus.code-workspace'), (ConvertTo-SbJson $workspace), $SbUtf8)
+    $tasks = @()
+    $configurations = @()
+    if ($script:SbOpt.no_rp -ne '1') {
+        $tasks += New-SbTask 'RP2350: flash over USB (BOOTSEL, picotool load -x)' (
+            Join-Path $picotoolDir 'picotool.exe') @('load', '-x', $elf)
+        if ($script:SbOpt.no_debug -ne '1') {
+            # Braces keep an ELF path with spaces and backslashes together for the Tcl of OpenOCD
+            $tasks += New-SbTask 'RP2350: flash over the probe (OpenOCD program)' $openocdExe @(
+                '-s', $scripts, '-f', $cfg, '-c', "program {$elf} verify reset exit")
+            $configurations += [ordered]@{
+                name = 'RP2350: debug over the probe (Cortex-Debug, OpenOCD)'
+                type = 'cortex-debug'
+                request = 'launch'
+                servertype = 'openocd'
+                cwd = $lib
+                executable = $elf
+                serverpath = $openocdExe
+                searchDir = [object[]]@($scripts)
+                configFiles = [object[]]@($cfg)
+                gdbPath = $gdb
+                armToolchainPath = (Split-Path -Parent $gdb)
+                runToEntryPoint = 'main'
+            }
+        }
+    }
+    [System.IO.File]::WriteAllText((Join-Path $ws '.vscode\tasks.json'),
+                                   (ConvertTo-SbJson ([ordered]@{ version = '2.0.0'; tasks = [object[]]$tasks })),
+                                   $SbUtf8)
+    [System.IO.File]::WriteAllText((Join-Path $ws '.vscode\launch.json'), (ConvertTo-SbJson ([ordered]@{
+        version = '0.2.0'; configurations = [object[]]$configurations })), $SbUtf8)
+    Write-SbSay "wrote $ws\code.cmd, selfbus.code-workspace, .vscode\tasks.json and .vscode\launch.json"
+}
+
 # Step 5: IDE, from --ide or asked; Enter and --yes take vscode
 function Invoke-SbStep5 {
     if ($script:SbOpt.ide -eq '') {
@@ -1490,6 +1660,7 @@ function Invoke-SbStep5 {
     } else {
         Install-SbClion $pins
     }
+    Write-SbWorkspace $ide
 }
 
 # USB devices of the probes: instance ID and service (driver) of each present device node whose ID starts with
