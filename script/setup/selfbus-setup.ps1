@@ -92,10 +92,11 @@ $SbGitPin = @{
 $SbSourceDateEpoch = '1735689600'
 $SbMinCmake = '3.28'
 # Free space in GB: below the minimum the setup stops, below the warning it only warns. Measured on Windows 11: a run
-# takes about 2.6 GB (tools 1.6 GB, downloads 0.5 GB, repositories with the builds 0.6 GB).
+# takes about 2.8 GB with the RP2350 part and the debug tools (tools 1.7 GB, downloads 0.5 GB, repositories with the
+# builds 0.7 GB).
 $SbMinFreeGb = 4
 $SbWarnFreeGb = 10
-$SbSetupSize = 'about 2.6 GB'
+$SbSetupSize = 'about 2.8 GB'
 # Windows 11 starts with build 22000
 $SbMinWindowsBuild = 22000
 # Measured: the longest path of a run is an object file of out8-bcu1, 218 characters plus the folder path twice (CMake
