@@ -59,8 +59,10 @@ $PSNativeCommandUseErrorActionPreference = $false
 $SbForksBranch = 'RP235x-compatibility'
 $SbProfiles = @('forks', 'selfbus', 'darthyson', 'custom')
 $SbDefaultProfile = 'forks'
-# IDE of step 5: only none on Windows yet
-$SbIdes = @('none', 'vscode', 'clion', 'mcuxpresso')
+# IDE of step 5. The MCUXpresso IDE is not part of this version on Windows (its installer needs an NXP account and
+# administrator rights).
+$SbIdes = @('none', 'vscode', 'clion')
+$SbDefaultIde = 'vscode'
 $SbProfileLibUrl = @{
     forks     = 'https://github.com/Doumanix/software-arm-lib.git'
     selfbus   = 'https://github.com/selfbus/software-arm-lib.git'
@@ -91,12 +93,13 @@ $SbGitPin = @{
 # Fixed time stamp for the build check, so that the image hashes can be compared (2025-01-01 00:00:00 UTC)
 $SbSourceDateEpoch = '1735689600'
 $SbMinCmake = '3.28'
-# Free space in GB: below the minimum the setup stops, below the warning it only warns. Measured on Windows 11: a run
-# takes about 2.8 GB with the RP2350 part and the debug tools (tools 1.7 GB, downloads 0.5 GB, repositories with the
-# builds 0.7 GB).
-$SbMinFreeGb = 4
-$SbWarnFreeGb = 10
-$SbSetupSize = 'about 2.8 GB'
+# Free space in GB by IDE: below the minimum the setup stops, below the warning it only warns. Measured on Windows 11:
+# a run without an IDE takes about 2.8 GB with the RP2350 part and the debug tools (tools 1.7 GB, downloads 0.5 GB,
+# repositories with the builds 0.7 GB); the IDEs are counted from the size of their archives (to be measured).
+$SbMinFreeGb = @{ none = 4; vscode = 7; clion = 14 }
+$SbWarnFreeGb = @{ none = 10; vscode = 13; clion = 20 }
+$SbSetupSize = @{ none = 'about 2.8 GB'; vscode = 'about 5 GB with VS Code'; clion = 'about 10 GB with CLion' }
+$SbIdeWith = @{ none = 'without an IDE'; vscode = 'with VS Code'; clion = 'with CLion' }
 # Windows 11 starts with build 22000
 $SbMinWindowsBuild = 22000
 # Measured: the longest path of a run is an object file of out8-bcu1, 218 characters plus the folder path twice (CMake
@@ -177,7 +180,7 @@ x64).
   --no-download          the build check downloads nothing (-DSB_NO_DOWNLOAD=ON for build-lpc.cmake)
   --no-rp                only the LPC11xx: no Pico SDK, no picotool, no RP2350 build check
   --no-debug             no debug tools: no OpenOCD, no USB check, no GDB check
-  --ide <name>           IDE of step 5: only none on Windows yet
+  --ide <name>           IDE of step 5: vscode (default, also with --yes), clion or none
   --probe-check          with a plugged in probe and target: OpenOCD only connects and reads (init, targets,
                          shutdown); no flash, no reset. Without this option the setup touches no hardware.
   --probe-target <name>  target of --probe-check: rp2350 (default, openocd/sbdap_pico2.cfg) or lpc1115
@@ -659,12 +662,7 @@ function Read-SbArguments([string[]]$Arguments) {
         }
     }
     if ($script:SbOpt.ide -ne '') {
-        if ($script:SbOpt.ide -cnotin $SbIdes) {
-            Stop-SbSetup 2 "unknown IDE '$($script:SbOpt.ide)', choose one of: $($SbIdes -join ' ')"
-        }
-        if ($script:SbOpt.ide -ne 'none') {
-            Stop-SbSetup 2 "--ide $($script:SbOpt.ide): the IDE is $SbNotYet, use --ide none"
-        }
+        Test-SbIdeChoice $script:SbOpt.ide
     }
     if ($script:SbStopAfter -ne '' -and $script:SbStopAfter -cnotmatch '^[0-7]$') {
         Stop-SbSetup 2 '--stop-after needs a step 0 to 7'
@@ -699,23 +697,36 @@ function Select-SbProbeTarget {
     Write-SbSay "probe check target: $($script:SbProbeTarget) (openocd/$($SbProbeCfg[$script:SbProbeTarget]))"
 }
 
-# Stops if there is less free space than the setup needs, warns if little is left for more builds. A dry run writes
-# only setup.log, so it only warns.
-function Test-SbFreeSpace {
+# Stops unless <ide> is one of SbIdes; the MCUXpresso IDE is not part of this version on Windows
+function Test-SbIdeChoice([string]$Ide) {
+    if ($Ide -ceq 'mcuxpresso') {
+        Stop-SbSetup 2 ('the MCUXpresso IDE is not part of this version on Windows; choose one of: ' +
+                        "$($SbIdes -join ' ')")
+    }
+    if ($Ide -cnotin $SbIdes) {
+        Stop-SbSetup 2 "unknown IDE '$Ide', choose one of: $($SbIdes -join ' ')"
+    }
+}
+
+# Stops if there is less free space than the setup with <ide> needs, warns if little is left for more builds. A dry
+# run writes only setup.log, so it only warns.
+function Test-SbFreeSpace([string]$Ide) {
     $free = Get-SbFreeKb
     $gb = [int64][Math]::Floor($free / 1024 / 1024)
-    if ($free -lt $SbMinFreeGb * 1024 * 1024) {
-        $text = "only $gb GB free in $SbRoot, $SbMinFreeGb GB are needed"
+    $min = $SbMinFreeGb[$Ide]
+    $size = $SbSetupSize[$Ide]
+    if ($free -lt $min * 1024 * 1024) {
+        $text = "only $gb GB free in $SbRoot, $min GB are needed"
         if ($script:SbDryRun) {
-            Write-SbWarn "$text ($SbSetupSize); the setup would stop here"
+            Write-SbWarn "$text ($size); the setup would stop here"
             return
         }
-        Stop-SbSetup 2 "$text ($SbSetupSize)"
+        Stop-SbSetup 2 "$text ($size)"
     }
-    Write-SbSay "free space: $gb GB, $SbMinFreeGb GB needed"
-    if ($free -lt $SbWarnFreeGb * 1024 * 1024) {
-        Write-SbWarn ("less than $SbWarnFreeGb GB free: enough for this setup ($SbSetupSize), but little room for " +
-                      'more builds')
+    Write-SbSay "free space: $gb GB, $min GB needed $($SbIdeWith[$Ide])"
+    if ($free -lt $SbWarnFreeGb[$Ide] * 1024 * 1024) {
+        Write-SbWarn ("less than $($SbWarnFreeGb[$Ide]) GB free: enough for this setup ($size), but little room " +
+                      'for more builds')
     }
 }
 
@@ -748,7 +759,12 @@ function Invoke-SbStep0 {
                         'for x64')
     }
     Write-SbSay 'architecture x64: supported'
-    Test-SbFreeSpace
+    # An IDE that step 5 asks for is counted as the default
+    $ide = $script:SbOpt.ide
+    if ($ide -eq '') {
+        $ide = $SbDefaultIde
+    }
+    Test-SbFreeSpace $ide
     if (Test-SbNet) {
         Write-SbSay 'network: github.com reachable'
     } elseif (Test-SbNeedNetwork) {
@@ -822,6 +838,10 @@ function Invoke-SbStep1 {
     if ($name -ne 'custom') {
         Write-SbWarn ("the library of the profile $name may not have the Windows CMake pin in script/tool-pins.txt " +
                       'yet; step 4 then needs a CMake 3.28 or newer in PATH')
+        if ($script:SbOpt.ide -ne 'none') {
+            Write-SbWarn ("the library of the profile $name may not have the Windows IDE pins in " +
+                          'script/tool-pins.txt yet; step 5 then stops, --ide none leaves the IDE out')
+        }
     }
     Write-SbSay "profile $name"
     Write-SbSay "  lib:  $($script:SbOpt.lib_url) ($($script:SbOpt.lib_branch))"
@@ -1254,10 +1274,35 @@ function Install-SbPicotool([string]$Pins) {
     $script:SbStateValues['hash.picotool'] = $script:SbPin['PICOTOOL_WINDOWS_X86_64_SHA256']
 }
 
-# Step 5: IDE
+# Step 5: IDE, from --ide or asked; Enter and --yes take vscode
 function Invoke-SbStep5 {
-    $script:SbOpt.ide = 'none'
-    Write-SbSay "IDE: $SbNotYet; use selfbus-env.ps1 or selfbus-env.cmd with CMake and an editor of your choice"
+    if ($script:SbOpt.ide -eq '') {
+        Read-SbAnswer "IDE ($($SbIdes -join ' '))" $SbDefaultIde
+        Test-SbIdeChoice $script:SbAnswer
+        $script:SbOpt.ide = $script:SbAnswer
+        # Step 0 counted the default; an IDE that needs more is checked again before its download
+        if ($SbMinFreeGb[$script:SbOpt.ide] -gt $SbMinFreeGb[$SbDefaultIde]) {
+            Test-SbFreeSpace $script:SbOpt.ide
+        }
+    }
+    # A run that stops in this step continues with this IDE
+    Save-SbState
+    $ide = $script:SbOpt.ide
+    if ($ide -eq 'none') {
+        Write-SbSay ('IDE: none (--ide none); use selfbus-env.ps1 or selfbus-env.cmd with CMake and an editor of ' +
+                     'your choice')
+        return
+    }
+    $pins = Join-Path (Get-SbLibDir) 'script\tool-pins.txt'
+    if (-not (Test-Path -LiteralPath $pins -PathType Leaf)) {
+        if ($script:SbDryRun) {
+            Write-SbSay "plan: set up $ide as pinned in script/tool-pins.txt of the library"
+            return
+        }
+        Stop-SbSetup 2 "the library has no script/tool-pins.txt with the pins of $ide (--ide none skips the IDE)"
+    }
+    Read-SbPins $pins
+    Stop-SbSetup 2 "--ide ${ide}: the IDE is $SbNotYet, use --ide none"
 }
 
 # USB devices of the probes: instance ID and service (driver) of each present device node whose ID starts with
@@ -1789,7 +1834,7 @@ function Write-SbReport([string]$Cmake, [string]$Arm, [string]$Ninja, [string]$L
     }
     $r.Add('')
     $r.Add('IDE:')
-    $r.Add("  none ($SbNotYet)")
+    $r.Add('  none (--ide none)')
     $r.Add('')
     $r.Add('build-lpc-summary.txt:')
     if (Test-Path -LiteralPath $summary -PathType Leaf) {
@@ -1936,7 +1981,9 @@ function Invoke-SbStep7 {
             $ok = $false
         }
     }
-    $script:SbResult['7i'] = "SKIP ($SbNotYet)"
+    if ($script:SbOpt.ide -eq '' -or $script:SbOpt.ide -eq 'none') {
+        $script:SbResult['7i'] = 'SKIP (--ide none)'
+    }
     $script:SbResult['7j'] = "SKIP ($SbNotYet)"
     Write-SbEnv $cmake $arm $ninja
     $script:SbResult['7'] = 'PASS'

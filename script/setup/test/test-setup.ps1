@@ -333,10 +333,15 @@ function New-Fixtures {
     $script:FixReady = $true
 }
 
-function Get-CustomArgs {
+# Options of the profile custom with the fixture repositories and --ide <ide> (empty: no --ide, step 5 asks)
+function Get-CustomArgs([string]$Ide = 'none') {
     New-Fixtures
-    return @('--profile', 'custom', '--lib-url', $FixLib, '--lib-branch', 'work', '--apps-url', $FixApps,
-             '--apps-branch', 'work')
+    $custom = @('--profile', 'custom', '--lib-url', $FixLib, '--lib-branch', 'work', '--apps-url', $FixApps,
+                '--apps-branch', 'work')
+    if ($Ide -ne '') {
+        $custom += @('--ide', $Ide)
+    }
+    return $custom
 }
 
 # Hooks of a run that downloads the tools from the fixture ZIPs
@@ -452,14 +457,42 @@ if (Start-Case 'interactive enter takes forks') {
     Assert-Expect 0 'profile forks'
 }
 
-if (Start-Case 'ide vscode is not available yet') {
-    Invoke-Setup @('--yes', '--dry-run', '--ide', 'vscode')
-    Assert-Expect 2 '--ide vscode: the IDE is not available on Windows yet, use --ide none'
+# IDE choice
+if (Start-Case 'yes takes vscode as ide') {
+    Invoke-Setup @('--yes', '--dry-run')
+    if ($Rc -eq 0 -and (Test-Log 'IDE (none vscode clion) -> vscode (--yes)') -and
+        (Test-Output '[5] plan: set up vscode as pinned in script/tool-pins.txt of the library')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'interactive ide choice') {
+    Invoke-Setup @('--dry-run', '--profile', 'forks') -InputText "clion`n"
+    if ($Rc -eq 0 -and (Test-Output 'IDE (none vscode clion) [vscode]:') -and
+        (Test-Log 'IDE (none vscode clion) -> clion') -and
+        (Test-Output '[5] plan: set up clion as pinned in script/tool-pins.txt of the library')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'ide mcuxpresso is not part of this version') {
+    Invoke-Setup @('--yes', '--dry-run', '--ide', 'mcuxpresso')
+    Assert-Expect 2 ('ERROR: the MCUXpresso IDE is not part of this version on Windows; choose one of: none vscode ' +
+                     'clion')
+}
+
+if (Start-Case 'interactive mcuxpresso stops') {
+    Invoke-Setup @('--dry-run', '--profile', 'forks') -InputText "mcuxpresso`n"
+    Assert-Expect 2 'ERROR: the MCUXpresso IDE is not part of this version on Windows'
 }
 
 if (Start-Case 'unknown ide') {
     Invoke-Setup @('--yes', '--dry-run', '--ide', 'emacs')
-    Assert-Expect 2 "unknown IDE 'emacs'"
+    Assert-Expect 2 "unknown IDE 'emacs', choose one of: none vscode clion"
 }
 
 if (Start-Case 'probe check needs the debug tools') {
@@ -490,7 +523,7 @@ if (Start-Case 'dry run plans the probe check of the target') {
 
 if (Start-Case 'ide and debug tools named in a dry run') {
     Invoke-Setup @('--yes', '--dry-run', '--ide', 'none')
-    if ($Rc -eq 0 -and (Test-Output '[5] IDE: not available on Windows yet') -and
+    if ($Rc -eq 0 -and (Test-Output '[5] IDE: none (--ide none); use selfbus-env.ps1 or selfbus-env.cmd') -and
         (Test-Output '[6] plan: download the OpenOCD pinned in script/tool-pins.txt of the library to tools\') -and
         (Test-Output '[6] plan: look for a plugged in probe with WinUSB or HID (only read, nothing installed)') -and
         (Test-Output '[4] plan: clone the Pico SDK and download picotool as pinned in script/tool-pins.txt')) {
@@ -558,8 +591,33 @@ if (Start-Case 'too little space in a dry run') {
 }
 
 if (Start-Case 'little space warns') {
-    Invoke-Setup @('--yes', '--dry-run', '--stop-after', '0') @{ SB_SETUP_FAKE_FREE_KB = [string](8 * 1024 * 1024) }
+    Invoke-Setup @('--yes', '--dry-run', '--stop-after', '0', '--ide', 'none') @{
+        SB_SETUP_FAKE_FREE_KB = [string](8 * 1024 * 1024)
+    }
     Assert-Expect 0 'WARNING: less than 10 GB free'
+}
+
+# Minimum and warning by IDE (GB); --yes without --ide is vscode. Just below the minimum the setup stops, just below the
+# warning it names the minimum of the IDE and warns.
+foreach ($limit in @(@('none', 4, 10, 'without an IDE'), @('vscode', 7, 13, 'with VS Code'),
+                     @('clion', 14, 20, 'with CLion'), @('default', 7, 13, 'with VS Code'))) {
+    if (Start-Case "space limits with ide $($limit[0]) are $($limit[1]) and $($limit[2]) GB") {
+        $ideArgs = @('--yes', '--stop-after', '0')
+        if ($limit[0] -ne 'default') {
+            $ideArgs += @('--ide', $limit[0])
+        }
+        Invoke-Setup $ideArgs @{ SB_SETUP_FAKE_FREE_KB = [string]($limit[1] * 1024 * 1024 - 1) }
+        $stopRc = $Rc
+        $stopped = Test-Output "ERROR: only $($limit[1] - 1) GB free in $Dir, $($limit[1]) GB are needed"
+        Invoke-Setup $ideArgs @{ SB_SETUP_FAKE_FREE_KB = [string]($limit[2] * 1024 * 1024 - 1) }
+        if ($stopRc -eq 2 -and $stopped -and $Rc -eq 0 -and
+            (Test-Output "[0] free space: $($limit[2] - 1) GB, $($limit[1]) GB needed $($limit[3])") -and
+            (Test-Output "WARNING: less than $($limit[2]) GB free")) {
+            Write-Pass
+        } else {
+            Write-Fail "rc $stopRc and $Rc"
+        }
+    }
 }
 
 if (Start-Case 'no network with forks') {
@@ -1495,6 +1553,54 @@ if (Start-Case 'copied pins equal tool-pins.txt') {
         Write-Pass
     } else {
         Write-Fail "not equal: $($missing -join ' ')"
+    }
+}
+
+# IDE: step 5
+if (Start-Case 'ide none sets up no ide') {
+    $custom = Get-CustomArgs 'none'
+    Invoke-Setup (@('--yes', '--stop-after', '5') + $custom) $ZipEnv
+    if ($Rc -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $Dir 'workspace')) -and
+        @(Get-ChildItem -LiteralPath (Join-Path $Dir 'tools') -Filter 'vscode-*').Count -eq 0 -and
+        @(Get-ChildItem -LiteralPath (Join-Path $Dir 'tools') -Filter 'clion-*').Count -eq 0 -and
+        (Test-Output '[5] IDE: none (--ide none); use selfbus-env.ps1 or selfbus-env.cmd with CMake') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'option.ide=none')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# The earlier run stopped before step 5, so it has no IDE yet: an IDE given now counts and goes to the state; a run
+# after that with another IDE stops
+if (Start-Case 'resume takes an ide given now and keeps it') {
+    $custom = Get-CustomArgs ''
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    $empty = Test-FileLine (Join-Path $Dir 'setup-state.txt') 'option.ide='
+    Invoke-Setup @('--yes', '--stop-after', '5', '--ide', 'none') $ZipEnv
+    $first = $Rc
+    $kept = Test-FileLine (Join-Path $Dir 'setup-state.txt') 'option.ide=none'
+    Invoke-Setup @('--yes', '--ide', 'vscode') $ZipEnv
+    if ($empty -and $first -eq 0 -and $kept -and $Rc -eq 2 -and
+        (Test-Output "option ide is 'vscode', the earlier run used 'none'. Use --restart to start again.")) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $first and $Rc"
+    }
+}
+
+# Step 0 counts VS Code when the IDE is asked in step 5; CLion needs more, so step 5 checks the space again
+if (Start-Case 'clion chosen in step 5 checks the space again') {
+    $custom = Get-CustomArgs ''
+    $free = @{ SB_SETUP_FAKE_FREE_KB = [string](10 * 1024 * 1024) }
+    Invoke-Setup (@('--stop-after', '5') + $custom) ($ZipEnv + $free) "clion`n"
+    if ($Rc -eq 2 -and (Test-Output '[0] free space: 10 GB, 7 GB needed with VS Code') -and
+        (Test-Output "[5] ERROR: only 10 GB free in $Dir, 14 GB are needed (about 10 GB with CLion)") -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=4') -and
+        -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=5')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
     }
 }
 
