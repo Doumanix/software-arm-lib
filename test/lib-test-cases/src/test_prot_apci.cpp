@@ -1241,6 +1241,22 @@ static Telegram apciMasterResetTooShortTelegrams[] =
 static Test_Case testCaseMasterResetTooShort = {"APCI_MASTER_RESET_PDU too short", MANUFACTURER, DEVICE, VERSION, 0,
                                                 NULL, tc_setup, NULL, NULL, NULL, apciMasterResetTooShortTelegrams};
 
+static Telegram apciMemoryReadTooShortTelegrams[] =
+{
+    // 1. APCI_MEMORY_READ_PDU connectionless with the minimum length (KNX 03_03_07 3.5.3 Figure 74 p. 109),
+    //    count = 2, address = (BCU1: 0x105, BIM112: 0x3F05)
+    {TEL_RX, 10, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x63, 0x02, 0x02, 0x01, 0x05}},
+    // 2. APCI_MEMORY_RESPONSE_PDU, value = DEVICE = 0x2060
+    {TEL_TX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, 0x02, 0x42, 0x01, 0x05, 0x20, 0x60}},
+    // 3. the frame ends after the APCI: no response
+    {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x02, 0x02}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+static Test_Case testCaseMemoryReadTooShort = {"APCI_MEMORY_READ_PDU too short", MANUFACTURER, DEVICE, VERSION, 0,
+                                               NULL, tc_setup, NULL, NULL, NULL, apciMemoryReadTooShortTelegrams};
+
 TEST_CASE("APCI services ignore a frame shorter than their PDU", "[protocol][APCI][apci-short]")
 {
     BcuType bcuTypeToTest = BCU_1;
@@ -1261,4 +1277,5 @@ TEST_CASE("APCI services ignore a frame shorter than their PDU", "[protocol][APC
     }
 
     executeTest(bcuTypeToTest, &testCaseMasterResetTooShort);
+    executeTest(bcuTypeToTest, &testCaseMemoryReadTooShort);
 }

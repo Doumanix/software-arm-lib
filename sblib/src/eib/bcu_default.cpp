@@ -544,6 +544,13 @@ bool BcuDefault::processApci(ApciCommand apciCmd, unsigned char* telegram, const
 
         case APCI_MEMORY_READ_PDU:
         case APCI_MEMORY_WRITE_PDU:
+            // A_Memory_Read has 4 octets (KNX 03_03_07 3.5.3 Figure 74 p. 109), telLength includes the checksum. The
+            // octets behind a shorter frame are left over from an earlier telegram, so the frame is ignored.
+            if ((apciCmd == APCI_MEMORY_READ_PDU) && (telLength < telegramTpciIndex(telegram) + 4 + 1))
+            {
+                return (false);
+            }
+
             count = telegram[telegramTpciIndex(telegram) + 1] & MEMORY_NUMBER_MASK; // number of data bytes
             address = makeWord(telegram[telegramTpciIndex(telegram) + 2],
                                telegram[telegramTpciIndex(telegram) + 3]); // address of the data block
