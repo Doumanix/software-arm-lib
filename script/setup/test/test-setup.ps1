@@ -55,13 +55,17 @@ $BaseEnv = @{
     SB_SETUP_FAKE_ARM_GNU_BASE_URL = $Nowhere
     SB_SETUP_FAKE_NINJA_BASE_URL = $Nowhere
     SB_SETUP_FAKE_PWSH_BASE_URL = $Nowhere
+    SB_SETUP_FAKE_PICOTOOL_BASE_URL = $Nowhere
+    SB_SETUP_FAKE_PICO_SDK_GIT_URL = 'C:\nonexistent-sb-setup-test\pico-sdk'
     SB_SETUP_FAKE_PWSH_IN_PATH = $null
     ARM_TOOLCHAIN_PATH = $null
     SB_TEST_CMAKE_RC = $null
+    SB_TEST_RP_RC = $null
 }
 
 # Stub cmake.cmd in PATH: --version, otherwise it writes its arguments and the environment of the build to
-# SB_TEST_LOG; --workflow creates the build files of one Release image in the working folder
+# SB_TEST_LOG; --workflow creates the build files of one Release image in the working folder. SB_TEST_CMAKE_RC is the
+# exit code of every call, SB_TEST_RP_RC the one of the RP2350 workflow.
 $Stubs = Join-Path $Work 'stub tools'
 $null = New-Item -ItemType Directory -Force -Path $Stubs
 [System.IO.File]::WriteAllLines((Join-Path $Stubs 'cmake.cmd'), [string[]]@(
@@ -69,7 +73,9 @@ $null = New-Item -ItemType Directory -Force -Path $Stubs
     'if "%~1"=="--version" (echo cmake version 3.28.3& exit /b 0)'
     '>>"%SB_TEST_LOG%" echo %*'
     '>>"%SB_TEST_LOG%" echo env SOURCE_DATE_EPOCH=%SOURCE_DATE_EPOCH% ARM_TOOLCHAIN_PATH=%ARM_TOOLCHAIN_PATH%'
+    '>>"%SB_TEST_LOG%" echo rpenv PICO_SDK_PATH=%PICO_SDK_PATH% PICOTOOL_DIR=%PICOTOOL_DIR% in %CD%'
     'if defined SB_TEST_CMAKE_RC exit /b %SB_TEST_CMAKE_RC%'
+    'if "%~3"=="build-rp2350-pico2-all" if defined SB_TEST_RP_RC exit /b %SB_TEST_RP_RC%'
     'if not "%~1"=="--workflow" exit /b 0'
     'mkdir "cmake-build\arm\Release" 2>nul'
     'echo.>"cmake-build\arm\build-Release.ninja"'
@@ -77,6 +83,32 @@ $null = New-Item -ItemType Directory -Force -Path $Stubs
     'exit /b 0'
 ), [System.Text.Encoding]::ASCII)
 $BaseEnv.PATH = "$Stubs;$env:PATH"
+# Stubs for the programs of the debug tools (the ZIPs of the fixtures hold text files as openocd.exe and
+# arm-none-eabi-gdb.exe): openocd.cmd writes its arguments to SB_TEST_LOG and its version to the error output as
+# OpenOCD does, SB_TEST_OPENOCD_RC is its exit code, SB_TEST_PROBE_RC the one of a probe check (no probe found);
+# gdb.cmd fails with SB_TEST_GDB_RC
+[System.IO.File]::WriteAllLines((Join-Path $Stubs 'openocd.cmd'), [string[]]@(
+    '@echo off'
+    '>>"%SB_TEST_LOG%" echo openocd %*'
+    'if defined SB_TEST_OPENOCD_RC (echo Error: no device found 1>&2& exit /b %SB_TEST_OPENOCD_RC%)'
+    'if "%~1"=="--version" (echo xPack Open On-Chip Debugger 0.12.0+dev-test 1>&2& exit /b 0)'
+    'if not defined SB_TEST_PROBE_RC exit /b 0'
+    'echo Error: unable to find a matching CMSIS-DAP device 1>&2'
+    'exit /b %SB_TEST_PROBE_RC%'
+), [System.Text.Encoding]::ASCII)
+[System.IO.File]::WriteAllLines((Join-Path $Stubs 'gdb.cmd'), [string[]]@(
+    '@echo off'
+    'if defined SB_TEST_GDB_RC (echo gdb: missing python313.dll 1>&2& exit /b %SB_TEST_GDB_RC%)'
+    'echo GNU gdb test 15.2'
+    'exit /b 0'
+), [System.Text.Encoding]::ASCII)
+$BaseEnv.SB_SETUP_FAKE_OPENOCD_PROGRAM = Join-Path $Stubs 'openocd.cmd'
+$BaseEnv.SB_SETUP_FAKE_GDB_PROGRAM = Join-Path $Stubs 'gdb.cmd'
+$BaseEnv.SB_SETUP_FAKE_USB_DEVICES = 'none'
+$BaseEnv.SB_SETUP_FAKE_OPENOCD_BASE_URL = $Nowhere
+$BaseEnv.SB_TEST_OPENOCD_RC = $null
+$BaseEnv.SB_TEST_GDB_RC = $null
+$BaseEnv.SB_TEST_PROBE_RC = $null
 
 function Write-Pass {
     $script:Passed++
@@ -217,6 +249,7 @@ function New-TextFile([string]$File, [string]$Text) {
 $Fix = Join-Path $Work 'fixtures ä'
 $FixLib = Join-Path $Fix 'lib'
 $FixApps = Join-Path $Fix 'apps'
+$FixSdk = Join-Path $Fix 'pico sdk'
 # curl.exe opens a file:// path in the code page of Windows, so the ZIPs are in a folder without umlaut
 $FixZips = Join-Path $Work 'fixture zips'
 $FixZipsUrl = Get-FileUrl $FixZips
@@ -230,12 +263,28 @@ function New-Fixtures {
     $src = Join-Path $Fix 'zip sources'
     New-TextFile "$src\cmake\cmake-9.9.9-windows-x86_64\bin\cmake.exe" 'test cmake'
     New-TextFile "$src\arm\arm-gnu-toolchain-14.2.rel1-mingw-w64-x86_64-arm-none-eabi\bin\arm-none-eabi-gcc.exe" 'gcc'
+    New-TextFile "$src\arm\arm-gnu-toolchain-14.2.rel1-mingw-w64-x86_64-arm-none-eabi\bin\arm-none-eabi-gdb.exe" 'gdb'
+    New-TextFile "$src\openocd\xpack-openocd-0.12.0-7\bin\openocd.exe" 'test openocd'
+    New-TextFile "$src\openocd\xpack-openocd-0.12.0-7\openocd\scripts\target\rp2350.cfg" "# test`n"
+    New-TextFile "$src\openocd\xpack-openocd-0.12.0-7\openocd\scripts\target\lpc11xx.cfg" "# test`n"
     New-TextFile "$src\ninja\ninja.exe" 'test ninja'
     $null = New-Item -ItemType Directory -Force -Path $FixZips
     New-Zip "$src\cmake" "$FixZips\cmake-9.9.9-windows-x86_64.zip"
     New-Zip "$src\arm" "$FixZips\arm-test-14.2.rel1.zip"
     New-Zip "$src\ninja" "$FixZips\ninja-win.zip"
     New-TextFile "$FixZips\MinGit-2.56.1.2-64-bit.zip" 'not the MinGit of the pin'
+    # picotool as in the release of pico-sdk-tools: a folder picotool\ at the top of the ZIP
+    New-TextFile "$src\picotool\picotool\picotool.exe" 'test picotool'
+    New-TextFile "$src\picotool\picotool\picotoolConfig.cmake" "# test`n"
+    New-Zip "$src\picotool" "$FixZips\picotool-2.2.0-x64-win.zip"
+    New-Zip "$src\openocd" "$FixZips\xpack-openocd-0.12.0-7-win32-x64.zip"
+    # Pico SDK: a repository with the tag 2.2.0
+    New-TextFile "$FixSdk\pico_sdk_init.cmake" "# test`n"
+    & git -C $FixSdk @Git init -q
+    & git -C $FixSdk @Git add -A
+    & git -C $FixSdk @Git commit -q -m sdk
+    & git -C $FixSdk @Git tag 2.2.0
+    $sdkHash = & git -C $FixSdk rev-parse HEAD
     $pins = @(
         '# test pins'
         'ARM_GNU_VERSION=14.2.rel1'
@@ -250,9 +299,24 @@ function New-Fixtures {
         'CMAKE_BASE_URL=https://example.invalid/v9.9.9'
         'CMAKE_WINDOWS_X86_64_FILE=cmake-9.9.9-windows-x86_64.zip'
         "CMAKE_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixZips\cmake-9.9.9-windows-x86_64.zip")"
+        'PICO_SDK_VERSION=2.2.0'
+        "PICO_SDK_COMMIT=$sdkHash"
+        'PICO_SDK_GIT_URL=https://example.invalid/pico-sdk.git'
+        'PICOTOOL_VERSION=2.2.0'
+        'PICOTOOL_BASE_URL=https://example.invalid/v2.2.0-0'
+        'PICOTOOL_WINDOWS_X86_64_FILE=picotool-2.2.0-x64-win.zip'
+        "PICOTOOL_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixZips\picotool-2.2.0-x64-win.zip")"
+        'OPENOCD_VERSION=0.12.0-7'
+        'OPENOCD_BASE_URL=https://example.invalid/v0.12.0-7'
+        'OPENOCD_WINDOWS_X86_64_FILE=xpack-openocd-0.12.0-7-win32-x64.zip'
+        "OPENOCD_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixZips\xpack-openocd-0.12.0-7-win32-x64.zip")"
     )
     New-TextFile "$FixLib\script\tool-pins.txt" (($pins -join "`n") + "`n")
     New-TextFile "$FixLib\script\build-lpc.cmake" "# test`n"
+    New-TextFile "$FixLib\openocd\sbdap_pico2.cfg" "# test`n"
+    New-TextFile "$FixLib\openocd\sbdap_lpc1115.cfg" "# test`n"
+    New-TextFile "$FixLib\examples\rp2350-smoke\CMakePresets.json" "{}`n"
+    New-TextFile "$FixLib\examples\rp2350-knx-bcu1\CMakePresets.json" "{}`n"
     & git -C $FixLib @Git init -q
     & git -C $FixLib @Git add -A
     & git -C $FixLib @Git commit -q -m lib
@@ -281,6 +345,9 @@ $ZipEnv = @{
     SB_SETUP_FAKE_CMAKE_BASE_URL = $FixZipsUrl
     SB_SETUP_FAKE_ARM_GNU_BASE_URL = $FixZipsUrl
     SB_SETUP_FAKE_NINJA_BASE_URL = $FixZipsUrl
+    SB_SETUP_FAKE_PICOTOOL_BASE_URL = $FixZipsUrl
+    SB_SETUP_FAKE_PICO_SDK_GIT_URL = $FixSdk
+    SB_SETUP_FAKE_OPENOCD_BASE_URL = $FixZipsUrl
 }
 # The same for the build check: the CMake in PATH is the stub cmake.cmd, the CMake of the ZIP does not run
 $BuildEnv = $ZipEnv.Clone()
@@ -395,16 +462,38 @@ if (Start-Case 'unknown ide') {
     Assert-Expect 2 "unknown IDE 'emacs'"
 }
 
-if (Start-Case 'probe check is not available yet') {
-    Invoke-Setup @('--yes', '--dry-run', '--probe-check')
-    Assert-Expect 2 '--probe-check: the debug tools are not available on Windows yet'
+if (Start-Case 'probe check needs the debug tools') {
+    Invoke-Setup @('--yes', '--dry-run', '--probe-check', '--no-debug')
+    Assert-Expect 2 '--probe-check needs the debug tools, it does not work with --no-debug'
+}
+
+if (Start-Case 'probe target needs the probe check') {
+    Invoke-Setup @('--yes', '--dry-run', '--probe-target', 'lpc1115')
+    Assert-Expect 2 '--probe-target is only used with --probe-check'
+}
+
+if (Start-Case 'unknown probe target') {
+    Invoke-Setup @('--yes', '--dry-run', '--probe-check', '--probe-target', 'lpc1768')
+    Assert-Expect 2 "unknown probe target 'lpc1768', choose one of: rp2350 lpc1115"
+}
+
+if (Start-Case 'dry run plans the probe check of the target') {
+    Invoke-Setup @('--yes', '--dry-run', '--probe-check', '--probe-target', 'lpc1115')
+    if ($Rc -eq 0 -and (Test-Output 'probe check target: lpc1115 (openocd/sbdap_lpc1115.cfg)') -and
+        (Test-Output ('[7] plan: (h) probe check of the lpc1115, openocd -f openocd/sbdap_lpc1115.cfg -c init -c ' +
+                      'targets -c shutdown')) -and (Get-FilesInDir) -eq 'setup.log') {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, files: $(Get-FilesInDir)"
+    }
 }
 
 if (Start-Case 'ide and debug tools named in a dry run') {
     Invoke-Setup @('--yes', '--dry-run', '--ide', 'none')
     if ($Rc -eq 0 -and (Test-Output '[5] IDE: not available on Windows yet') -and
-        (Test-Output '[6] debug tools (OpenOCD, USB access, GDB check): not available on Windows yet') -and
-        (Test-Output '[4] Pico SDK and picotool: not available on Windows yet')) {
+        (Test-Output '[6] plan: download the OpenOCD pinned in script/tool-pins.txt of the library to tools\') -and
+        (Test-Output '[6] plan: look for a plugged in probe with WinUSB or HID (only read, nothing installed)') -and
+        (Test-Output '[4] plan: clone the Pico SDK and download picotool as pinned in script/tool-pins.txt')) {
         Write-Pass
     } else {
         Write-Fail "rc $Rc"
@@ -872,6 +961,516 @@ if (Start-Case 'pins duplicate key') {
     Assert-Expect 2 'duplicate key CMAKE_VERSION'
 }
 
+# Pico SDK (Git, commit pin) and picotool (release ZIP) of step 4
+if (Start-Case 'pico sdk and picotool set up') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    $state = Join-Path $Dir 'setup-state.txt'
+    $sdk = Join-Path $Dir 'tools\pico-sdk-2.2.0'
+    $head = ''
+    if (Test-Path -LiteralPath "$sdk\.git") {
+        $head = & git -C $sdk rev-parse HEAD
+    }
+    if ($Rc -eq 0 -and $head -eq (& git -C $FixSdk rev-parse HEAD) -and
+        (Test-Output "[4] Pico SDK 2.2.0 in $sdk, commit $head checked") -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'tools\picotool-2.2.0\picotool\picotoolConfig.cmake')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\.pico-sdk-2.2.0.part')) -and
+        (Test-FileLine $state "tool.pico_sdk=$sdk") -and (Test-FileLine $state "hash.pico_sdk=$head") -and
+        (Test-FileLine $state "tool.picotool_dir=$Dir\tools\picotool-2.2.0\picotool") -and
+        (Test-FileLine $state "hash.picotool=$(Get-Sha256 "$FixZips\picotool-2.2.0-x64-win.zip")")) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, head $head"
+    }
+}
+
+if (Start-Case 'pico sdk and picotool again are kept') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Invoke-Setup (@('--yes', '--restart', '--stop-after', '4') + $custom) $ZipEnv
+    if ($Rc -eq 0 -and (Test-Output '[4] Pico SDK 2.2.0 already in') -and
+        (Test-Output '[4] picotool 2.2.0 already in') -and -not (Test-Output 'cloning') -and
+        -not (Test-Output 'downloading')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'pico sdk at another commit than the pin') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Set-LibPin 'PICO_SDK_COMMIT' ('1' * 40)
+    Invoke-Setup @('--yes', '--stop-after', '4') $ZipEnv
+    if ($Rc -eq 2 -and (Test-Output "expected $('1' * 40). Nothing kept.") -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\pico-sdk-2.2.0')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\.pico-sdk-2.2.0.part'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'pico sdk folder that is no clone') {
+    $custom = Get-CustomArgs
+    New-TextFile (Join-Path $Dir 'tools\pico-sdk-2.2.0\mine.txt') 'mine'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    if ($Rc -eq 2 -and (Test-Output 'exists and is no Git clone, nothing changed') -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'tools\pico-sdk-2.2.0\mine.txt'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'pico sdk clone fails') {
+    $custom = Get-CustomArgs
+    $extra = $ZipEnv.Clone()
+    $extra.SB_SETUP_FAKE_PICO_SDK_GIT_URL = $BaseEnv.SB_SETUP_FAKE_PICO_SDK_GIT_URL
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $extra
+    if ($Rc -eq 2 -and (Test-Output 'Pico SDK: git clone of C:\nonexistent-sb-setup-test\pico-sdk (2.2.0) failed') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\.pico-sdk-2.2.0.part'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'picotool wrong hash stops before extracting') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Set-LibPin 'PICOTOOL_WINDOWS_X86_64_SHA256' $Zeros
+    Invoke-Setup @('--yes', '--stop-after', '4') $ZipEnv
+    if ($Rc -eq 2 -and (Test-Output 'SHA-256 of picotool-2.2.0-x64-win.zip is') -and
+        (Test-Output 'Nothing extracted') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\picotool-2.2.0')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\picotool-2.2.0-x64-win.zip'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'picotool without picotoolConfig.cmake') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    $bad = Join-Path $Work 'bad picotool'
+    if (-not (Test-Path -LiteralPath $bad)) {
+        New-TextFile "$bad\src\picotool\picotool.exe" 'picotool'
+        $null = New-Item -ItemType Directory -Force -Path "$bad\zip"
+        New-Zip "$bad\src" "$bad\zip\picotool-2.2.0-x64-win.zip"
+    }
+    Set-LibPin 'PICOTOOL_WINDOWS_X86_64_SHA256' (Get-Sha256 "$bad\zip\picotool-2.2.0-x64-win.zip")
+    $extra = $ZipEnv.Clone()
+    $extra.SB_SETUP_FAKE_PICOTOOL_BASE_URL = Get-FileUrl "$bad\zip"
+    Invoke-Setup @('--yes', '--stop-after', '4') $extra
+    if ($Rc -eq 2 -and (Test-Output 'picotool: no picotoolConfig.cmake in') -and
+        -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=4')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'no-rp skips pico sdk and picotool') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '4', '--no-rp') + $custom) $ZipEnv
+    if ($Rc -eq 0 -and (Test-Output '[4] Pico SDK and picotool: skipped (--no-rp)') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\pico-sdk-2.2.0')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\picotool-2.2.0'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'pico sdk and picotool planned in a dry run') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Invoke-Setup (@('--yes', '--dry-run', '--restart') + $custom) $ZipEnv
+    if ($Rc -eq 0 -and (Test-Output "[4] plan: git clone --depth 1 --branch 2.2.0 $FixSdk") -and
+        (Test-Output "[4] plan: download $FixZipsUrl/picotool-2.2.0-x64-win.zip") -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+$PinCases = @(
+    , @('pins pico sdk commit not hex', 'PICO_SDK_COMMIT', 'abc', 'PICO_SDK_COMMIT is not a commit')
+    , @('pins pico sdk url not https', 'PICO_SDK_GIT_URL', 'http://example.invalid/pico-sdk.git',
+        'PICO_SDK_GIT_URL must start with https://')
+    , @('pins picotool hash not hex', 'PICOTOOL_WINDOWS_X86_64_SHA256', ('A' * 64),
+        'PICOTOOL_WINDOWS_X86_64_SHA256 is not a SHA-256')
+)
+foreach ($pinCase in $PinCases) {
+    if (Start-Case $pinCase[0]) {
+        $custom = Get-CustomArgs
+        Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+        Set-LibPin $pinCase[1] $pinCase[2]
+        Invoke-Setup @('--yes', '--stop-after', '4') $ZipEnv
+        Assert-Expect 2 $pinCase[3]
+    }
+}
+
+# Debug tools of step 6: OpenOCD (ZIP), USB access (only read, device list of the hook), GDB (stub)
+if (Start-Case 'openocd usb and gdb in step 6') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $ZipEnv
+    $state = Join-Path $Dir 'setup-state.txt'
+    if ($Rc -eq 0 -and (Test-Path -LiteralPath (Join-Path $Dir 'tools\openocd-0.12.0-7\bin\openocd.exe')) -and
+        (Test-Output "[6] OpenOCD 0.12.0-7 extracted to $Dir\tools\openocd-0.12.0-7") -and
+        (Test-FileLine $state "tool.openocd=$Dir\tools\openocd-0.12.0-7") -and
+        (Test-FileLine $state "hash.openocd=$(Get-Sha256 "$FixZips\xpack-openocd-0.12.0-7-win32-x64.zip")") -and
+        (Test-Output ('[6] USB: no probe plugged in (SBDAP 1209:da42, Raspberry Pi Debug Probe 2e8a:000c); not ' +
+                      'needed for the setup')) -and
+        (Test-FileLine $state 'usb=no probe plugged in (SBDAP 1209:da42, Raspberry Pi Debug Probe 2e8a:000c)') -and
+        (Test-Output '[6] GDB: GNU gdb test 15.2') -and (Test-FileLine $state 'done=6')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'openocd wrong hash stops before extracting') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Set-LibPin 'OPENOCD_WINDOWS_X86_64_SHA256' $Zeros
+    Invoke-Setup @('--yes', '--stop-after', '6') $ZipEnv
+    if ($Rc -eq 2 -and (Test-Output 'SHA-256 of xpack-openocd-0.12.0-7-win32-x64.zip is') -and
+        (Test-Output 'Nothing extracted') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\openocd-0.12.0-7')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\xpack-openocd-0.12.0-7-win32-x64.zip'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'pins openocd hash not hex') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Set-LibPin 'OPENOCD_WINDOWS_X86_64_SHA256' ('A' * 64)
+    Invoke-Setup @('--yes', '--stop-after', '6') $ZipEnv
+    Assert-Expect 2 'OPENOCD_WINDOWS_X86_64_SHA256 is not a SHA-256'
+}
+
+# A list of USB devices for the hook SB_SETUP_FAKE_USB_DEVICES in Dir; returns the hooks of a run up to step 6
+function Get-UsbEnv([string[]]$Lines) {
+    $file = "$script:Dir.usb.txt"
+    [System.IO.File]::WriteAllLines($file, $Lines)
+    $extra = $ZipEnv.Clone()
+    $extra.SB_SETUP_FAKE_USB_DEVICES = $file
+    return $extra
+}
+
+if (Start-Case 'usb probe with winusb') {
+    $custom = Get-CustomArgs
+    # The composite device has usbccgp, its CMSIS-DAP v2 interface WinUSB; the other IDs are no probe of the setup
+    $extra = Get-UsbEnv @('USB\VID_1209&PID_DA42\E6614103E7 usbccgp',
+                          'USB\VID_1209&PID_DA42&MI_00\7&1A2B&0&0000 WinUSB',
+                          'USB\VID_1209&PID_DA42&MI_01\7&1A2B&0&0001 usbser', 'USB\VID_2E8A&PID_000F\BOOT WinUSB',
+                          'USB\VID_2E8A&PID_000CX\OTHER WinUSB')
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $extra
+    if ($Rc -eq 0 -and (Test-Output '[6] USB: SBDAP (1209:da42) found with WinUSB') -and
+        -not (Test-Output 'Raspberry Pi Debug Probe (2e8a:000c) found') -and -not (Test-Output 'WARNING') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'usb=SBDAP (1209:da42) with WinUSB')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# Three SBDAPs as in the project VM: CMSIS-DAP v1 over HID, a serial port and a DFU interface without driver each
+if (Start-Case 'usb probes with hid are taken without a warning') {
+    $custom = Get-CustomArgs
+    $lines = @()
+    foreach ($n in @('A', 'B', 'C')) {
+        $lines += @("USB\VID_1209&PID_DA42\SERIAL$n usbccgp", "USB\VID_1209&PID_DA42&MI_00\6&$n&0&0000 HidUsb",
+                    "USB\VID_1209&PID_DA42&MI_01\6&$n&0&0001 usbser", "USB\VID_1209&PID_DA42&MI_03\6&$n&0&0003")
+    }
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) (Get-UsbEnv $lines)
+    if ($Rc -eq 0 -and
+        (Test-Output ('[6] USB: SBDAP (1209:da42), 3 devices found with HID (CMSIS-DAP v1), OpenOCD takes it ' +
+                      'without a driver')) -and -not (Test-Output 'WARNING') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'usb=SBDAP (1209:da42), 3 devices with HID (CMSIS-DAP v1)')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'usb probe without winusb only warns') {
+    $custom = Get-CustomArgs
+    $extra = Get-UsbEnv @('USB\VID_2E8A&PID_000C\E66 usbccgp', 'USB\VID_2E8A&PID_000C&MI_00\8&2 libusbK',
+                          'USB\VID_2E8A&PID_000C&MI_01\8&3 usbser')
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $extra
+    if ($Rc -eq 0 -and
+        (Test-Output ('[6] WARNING: USB: Raspberry Pi Debug Probe (2e8a:000c) found without WinUSB and HID (driver: ' +
+                      'libusbK, usbccgp, usbser); OpenOCD needs WinUSB for CMSIS-DAP v2 or HID for v1, see the ' +
+                      'README (Windows, Zadig)')) -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=6')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'usb device list not readable only warns') {
+    $custom = Get-CustomArgs
+    $extra = $ZipEnv.Clone()
+    $extra.SB_SETUP_FAKE_USB_DEVICES = Join-Path $Dir 'missing usb list.txt'
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $extra
+    if ($Rc -eq 0 -and (Test-Output '[6] WARNING: USB: the device list of Windows could not be read') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=6')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'no-debug skips the debug tools') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--no-debug') + $custom) $BuildEnv
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 0 -and (Test-Output '[6] debug tools: skipped (--no-debug)') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\openocd-0.12.0-7')) -and
+        (Test-FileLine $report '  7f  SKIP (--no-debug)') -and (Test-FileLine $report '  7g  SKIP (--no-debug)') -and
+        (Test-FileLine $report '  7h  SKIP (--no-debug)') -and
+        (Test-FileLine $report '  OpenOCD, USB, GDB: not set up (--no-debug)')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'gdb that does not start only warns') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes') + $custom) ($BuildEnv + @{ SB_TEST_GDB_RC = '1' })
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 0 -and (Test-Output 'arm-none-eabi-gdb.exe --version failed: gdb: missing python313.dll') -and
+        (Test-FileLine $report '  7g  WARN (does not start (gdb: missing python313.dll))') -and
+        (Test-FileLine $report '  7f  PASS')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'openocd that does not start fails 7f') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes') + $custom) ($BuildEnv + @{ SB_TEST_OPENOCD_RC = '1' })
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 5 -and (Test-Output 'openocd.exe --version failed: Error: no device found') -and
+        (Test-FileLine $report '  7f  FAIL') -and (Test-FileLine $report '  7   FAIL')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'openocd without a target configuration fails 7f') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    $bad = Join-Path $Work 'bad openocd'
+    if (-not (Test-Path -LiteralPath $bad)) {
+        New-TextFile "$bad\src\xpack-openocd-0.12.0-7\bin\openocd.exe" 'openocd'
+        New-TextFile "$bad\src\xpack-openocd-0.12.0-7\openocd\scripts\target\rp2350.cfg" "# test`n"
+        $null = New-Item -ItemType Directory -Force -Path "$bad\zip"
+        New-Zip "$bad\src" "$bad\zip\xpack-openocd-0.12.0-7-win32-x64.zip"
+    }
+    Set-LibPin 'OPENOCD_WINDOWS_X86_64_SHA256' (Get-Sha256 "$bad\zip\xpack-openocd-0.12.0-7-win32-x64.zip")
+    $extra = $BuildEnv.Clone()
+    $extra.SB_SETUP_FAKE_OPENOCD_BASE_URL = Get-FileUrl "$bad\zip"
+    Invoke-Setup @('--yes') $extra
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 5 -and (Test-Output '[7] (f) target/rp2350.cfg found') -and
+        (Test-Output "(f) FAIL: $Dir\tools\openocd-0.12.0-7\openocd\scripts\target\lpc11xx.cfg missing") -and
+        (Test-FileLine $report '  7f  FAIL')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# Probe check (7h) with the stub openocd.cmd: no hardware. The calls of the stub are in the log of the case.
+function Get-StubCalls {
+    $file = "$script:Dir.cmake.log"
+    if (-not (Test-Path -LiteralPath $file)) {
+        return @()
+    }
+    return @([System.IO.File]::ReadAllLines($file) | Where-Object { $_.StartsWith('openocd -s ') })
+}
+
+if (Start-Case 'probe check of the rp2350 with a stub') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--probe-check') + $custom) $BuildEnv
+    $calls = @(Get-StubCalls)
+    if ($Rc -eq 0 -and (Test-FileLine (Join-Path $Dir 'setup-report.txt') '  7h  PASS (rp2350)') -and
+        (Test-Output '[7] (h) probe check of the rp2350: openocd -f openocd/sbdap_pico2.cfg -c init -c targets') -and
+        $calls.Count -eq 1 -and
+        $calls[0].Contains('openocd\scripts" -f openocd/sbdap_pico2.cfg -c init -c targets -c shutdown') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'probe.target=rp2350')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, calls: $($calls -join ' | ')"
+    }
+}
+
+if (Start-Case 'probe check of the lpc1115 with a stub') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--probe-check', '--probe-target', 'lpc1115') + $custom) $BuildEnv
+    $calls = @(Get-StubCalls)
+    if ($Rc -eq 0 -and (Test-FileLine (Join-Path $Dir 'setup-report.txt') '  7h  PASS (lpc1115)') -and
+        $calls.Count -eq 1 -and $calls[0].Contains('-f openocd/sbdap_lpc1115.cfg -c init -c targets -c shutdown') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'probe.target=lpc1115')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, calls: $($calls -join ' | ')"
+    }
+}
+
+# After a finished setup --probe-check runs only (h); without --probe-target it checks the target of the earlier check
+if (Start-Case 'probe check after a finished setup takes the earlier target') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--probe-check', '--probe-target', 'lpc1115') + $custom) $BuildEnv
+    Invoke-Setup @('--yes', '--probe-check') $BuildEnv
+    $calls = @(Get-StubCalls)
+    if ($Rc -eq 0 -and (Test-Output '[7] done in an earlier run') -and (Test-Output '[7] (h) PASS (lpc1115)') -and
+        $calls.Count -eq 2 -and $calls[1].Contains('-f openocd/sbdap_lpc1115.cfg') -and
+        -not ($calls -join ' ').Contains('sbdap_pico2.cfg')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, calls: $($calls -join ' | ')"
+    }
+}
+
+if (Start-Case 'probe check without a probe fails') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes') + $custom) $BuildEnv
+    Invoke-Setup @('--yes', '--probe-check') ($BuildEnv + @{ SB_TEST_PROBE_RC = '1' })
+    if ($Rc -eq 5 -and (Test-Output '(h) FAIL (rp2350): OpenOCD found no probe or no target, see setup.log') -and
+        (Test-Output 'probe check failed') -and (Test-Log 'Error: unable to find a matching CMSIS-DAP device')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'probe check fails in the build check') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--probe-check') + $custom) ($BuildEnv + @{ SB_TEST_PROBE_RC = '1' })
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 5 -and (Test-FileLine $report '  7h  FAIL (rp2350)') -and (Test-FileLine $report '  7f  PASS') -and
+        -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=7')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# RP2350 build check (7d) with the stub cmake.cmd: both examples of the library and out8-bcu1, with the Pico SDK and
+# picotool of step 4
+if (Start-Case 'rp2350 builds with stubs') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes') + $custom) $BuildEnv
+    $calls = @()
+    if (Test-Path -LiteralPath "$Dir.cmake.log") {
+        $calls = [System.IO.File]::ReadAllLines("$Dir.cmake.log")
+    }
+    $rp = @($calls | Where-Object { $_ -ceq '--workflow --preset build-rp2350-pico2-all --fresh' })
+    $sdk = "$Dir\tools\pico-sdk-2.2.0".Replace('\', '/')
+    $picotool = "$Dir\tools\picotool-2.2.0\picotool".Replace('\', '/')
+    $lib = Get-LibDir
+    $rpEnv = @($calls | Where-Object { $_.StartsWith("rpenv PICO_SDK_PATH=$sdk PICOTOOL_DIR=$picotool in ") })
+    if ($Rc -eq 0 -and $rp.Count -eq 3 -and (Test-FileLine (Join-Path $Dir 'setup-report.txt') '  7d  PASS') -and
+        ($rpEnv -ccontains "rpenv PICO_SDK_PATH=$sdk PICOTOOL_DIR=$picotool in $lib\examples\rp2350-smoke") -and
+        ($rpEnv -ccontains "rpenv PICO_SDK_PATH=$sdk PICOTOOL_DIR=$picotool in $lib\examples\rp2350-knx-bcu1") -and
+        ($rpEnv -ccontains ("rpenv PICO_SDK_PATH=$sdk PICOTOOL_DIR=$picotool in $Dir\repos\software-arm-incubation\" +
+                            'actuators\outputs\out8-bcu1')) -and
+        (Test-Output ('[7] (d) repos\software-arm-incubation\software-arm-lib\examples\rp2350-smoke: cmake ' +
+                      '--workflow')) -and
+        (Test-Output '[7] (d) PASS')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, rp calls $($rp.Count), env $($rpEnv.Count)"
+    }
+}
+
+if (Start-Case 'rp2350 build fails') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes') + $custom) ($BuildEnv + @{ SB_TEST_RP_RC = '1' })
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 5 -and (Test-Output '(d) FAIL: RP2350 build in') -and (Test-FileLine $report '  7a  PASS') -and
+        (Test-FileLine $report '  7b  PASS') -and (Test-FileLine $report '  7d  FAIL') -and
+        -not (Test-Output '(d) PASS')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'rp2350 example without presets fails 7d') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $BuildEnv
+    $presets = Join-Path (Get-LibDir) 'examples\rp2350-knx-bcu1\CMakePresets.json'
+    Move-Item -LiteralPath $presets -Destination (Join-Path $Dir 'presets.off')
+    Invoke-Setup @('--yes') $BuildEnv
+    if ($Rc -eq 5 -and (Test-Output "(d) FAIL: $(Split-Path -Parent $presets)\CMakePresets.json missing") -and
+        (Test-FileLine (Join-Path $Dir 'setup-report.txt') '  7d  FAIL')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'no-rp skips the rp2350 build check') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--no-rp') + $custom) $BuildEnv
+    $report = Join-Path $Dir 'setup-report.txt'
+    $calls = ''
+    if (Test-Path -LiteralPath "$Dir.cmake.log") {
+        $calls = [System.IO.File]::ReadAllText("$Dir.cmake.log")
+    }
+    $envText = ''
+    if (Test-Path -LiteralPath (Join-Path $Dir 'selfbus-env.ps1')) {
+        $envText = [System.IO.File]::ReadAllText((Join-Path $Dir 'selfbus-env.ps1'))
+    }
+    if ($Rc -eq 0 -and (Test-FileLine $report '  7d  SKIP (--no-rp)') -and
+        (Test-FileLine $report '  7e  SKIP (--no-rp)') -and
+        (Test-FileLine $report '  Pico SDK, picotool: not set up (--no-rp)') -and
+        -not $calls.Contains('build-rp2350-pico2-all') -and $envText.Contains('ARM_TOOLCHAIN_PATH') -and
+        -not $envText.Contains('PICO_SDK_PATH') -and -not $envText.Contains('picotool')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'rp2350 host tests skip without a host compiler') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--with-host-tests') + $custom) $BuildEnv
+    if ($Rc -eq 0 -and (Test-FileLine (Join-Path $Dir 'setup-report.txt') `
+                            '  7e  SKIP (no host compiler g++, clang++ or cl in PATH)')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'dry run plans the rp2350 build check') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--dry-run', '--with-host-tests') + $custom)
+    if ($Rc -eq 0 -and (Test-Output ('[7] plan: (d) cmake --workflow --preset build-rp2350-pico2-all in ' +
+                                     'examples/rp2350-smoke, examples/rp2350-knx-bcu1 and out8-bcu1')) -and
+        (Test-Output '[7] plan: (e) RP2350 host tests in test/rp2350-host')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
 # The starter and step 3 carry a copy of pins of tool-pins.txt: both must be equal
 if (Start-Case 'copied pins equal tool-pins.txt') {
     $pins = @{}
@@ -939,7 +1538,13 @@ if (Start-Case 'build check with stubs') {
         $calls.Contains('--workflow --preset build-arm-all --fresh') -and
         (Test-FileLine $report '  7a  PASS') -and (Test-FileLine $report '  7b  PASS') -and
         (Test-FileLine $report '  7c  SKIP (no --with-host-tests)') -and
-        (Test-FileLine $report '  7d  SKIP (not available on Windows yet)') -and
+        (Test-FileLine $report '  7d  PASS') -and (Test-FileLine $report '  7e  SKIP (no --with-host-tests)') -and
+        (Test-FileLine $report '  7f  PASS') -and (Test-FileLine $report '  7g  PASS') -and
+        (Test-FileLine $report '  7h  SKIP (no --probe-check)') -and
+        (Test-FileLine $report '  GDB:      GNU gdb test 15.2') -and
+        (Test-FileLine $report ('  USB:      no probe plugged in (SBDAP 1209:da42, Raspberry Pi Debug Probe ' +
+                                '2e8a:000c)')) -and
+        $calls.Contains('openocd --version') -and
         (Test-FileLine $report '  7j  SKIP (not available on Windows yet)') -and
         (Test-FileLine $report "$bin  Release/out8-bcu1.bin") -and
         (Test-FileLine $report 'SOURCE_DATE_EPOCH: 1735689600') -and
@@ -959,22 +1564,30 @@ if (Start-Case 'environment files set the tools') {
         Write-Fail 'needs the test build check with stubs'
     } else {
         $arm = "$BuiltDir\tools\arm-gnu-toolchain-14.2.rel1".Replace('\', '/')
-        $load = ". '$($BuiltDir.Replace("'", "''"))\selfbus-env.ps1'; `$env:ARM_TOOLCHAIN_PATH; `$env:PATH"
+        $load = (". '$($BuiltDir.Replace("'", "''"))\selfbus-env.ps1'; `$env:ARM_TOOLCHAIN_PATH; `$env:PATH; " +
+                 '$env:PICO_SDK_PATH; $env:PICOTOOL_DIR')
         $ps = & $Pwsh -NoProfile -Command $load
         $psi = [System.Diagnostics.ProcessStartInfo]::new($env:ComSpec)
-        $psi.Arguments = '/d /s /c "call "' + "$BuiltDir\selfbus-env.cmd" + '" && set ARM_TOOLCHAIN_PATH"'
+        $psi.Arguments = ('/d /s /c "call "' + "$BuiltDir\selfbus-env.cmd" +
+                          '" && set ARM_TOOLCHAIN_PATH && set PICO_SDK_PATH && set PICOTOOL_DIR"')
         $psi.UseShellExecute = $false
         $psi.RedirectStandardOutput = $true
         $process = [System.Diagnostics.Process]::Start($psi)
-        $cmdOut = $process.StandardOutput.ReadToEnd().Trim()
+        $cmdOut = @($process.StandardOutput.ReadToEnd().Trim() -split "`r?`n")
         $process.WaitForExit()
         $paths = $ps[1] -split ';'
         if ($ps[0] -eq $arm -and $paths[0] -eq "$BuiltDir\tools\ninja-1.12.1" -and
             $paths[1] -eq "$BuiltDir\tools\arm-gnu-toolchain-14.2.rel1\bin" -and
-            "$cmdOut".EndsWith('/tools/arm-gnu-toolchain-14.2.rel1') -and "$cmdOut".StartsWith('ARM_TOOLCHAIN_PATH=')) {
+            $paths[2] -eq "$BuiltDir\tools\picotool-2.2.0\picotool" -and
+            $ps[2] -eq "$BuiltDir\tools\pico-sdk-2.2.0".Replace('\', '/') -and
+            $ps[3] -eq "$BuiltDir\tools\picotool-2.2.0\picotool".Replace('\', '/') -and
+            $cmdOut[0].EndsWith('/tools/arm-gnu-toolchain-14.2.rel1') -and
+            $cmdOut[0].StartsWith('ARM_TOOLCHAIN_PATH=') -and
+            $cmdOut[1].StartsWith('PICO_SDK_PATH=') -and $cmdOut[1].EndsWith('/tools/pico-sdk-2.2.0') -and
+            $cmdOut[2].StartsWith('PICOTOOL_DIR=') -and $cmdOut[2].EndsWith('/tools/picotool-2.2.0/picotool')) {
             Write-Pass
         } else {
-            Write-Fail "ps: $($ps[0]) | $($paths[0]) | cmd: $cmdOut"
+            Write-Fail "ps: $($ps -join ' | ') | cmd: $($cmdOut -join ' | ')"
         }
     }
 }

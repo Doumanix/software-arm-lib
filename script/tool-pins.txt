@@ -15,12 +15,14 @@
 # download, the Windows one equals InstallerSha256 in the winget manifest of Ninja-build.Ninja (microsoft/winget-pkgs).
 # Kitware publishes them in cmake-<version>-SHA-256.txt next to the download, xPack in <file name>.sha next to the
 # download. PowerShell lists them in the release notes and in hashes.sha256 of the release, Git for Windows in the
-# release notes; both equal the digest of the release asset on GitHub. Microsoft gives the VS Code hash as sha256hash
-# in the update API (https://update.code.visualstudio.com/api/versions/<version>/linux-x64/stable, which also gives
-# the URL), JetBrains as <file name>.sha256 next to the download. Open VSX gives the hash of a VSIX as <name>.sha256
-# next to it (.../file/<name>.sha256), GitHub as the digest of the release asset. NXP publishes no hash of the MCUXpresso IDE
-# (neither in its installation guide UG10060 nor on the download page): its SHA-256 and size are those of an own
-# download from nxp.com with an NXP account. Change the version, the base URL, the file names and the hashes together.
+# release notes; both equal the digest of the release asset on GitHub. Raspberry Pi gives the hash of the Windows
+# picotool (pico-sdk-tools) only as the digest of the release asset on GitHub. Microsoft gives the VS Code hash as
+# sha256hash in the update API (https://update.code.visualstudio.com/api/versions/<version>/linux-x64/stable, which
+# also gives the URL), JetBrains as <file name>.sha256 next to the download. Open VSX gives the hash of a VSIX as
+# <name>.sha256 next to it (.../file/<name>.sha256), GitHub as the digest of the release asset. NXP publishes no hash
+# of the MCUXpresso IDE (neither in its installation guide UG10060 nor on the download page): its SHA-256 and size are
+# those of an own download from nxp.com with an NXP account. Change the version, the base URL, the file names and the
+# hashes together.
 #
 # Git sources (<tool>_GIT_URL) are cloned at the tag <tool>_VERSION; instead of a SHA-256 the commit of that tag is the
 # pin (<tool>_COMMIT, 40 lower-case hex digits). Change the version and the commit together.
@@ -64,19 +66,26 @@ MINGIT_BASE_URL=https://github.com/git-for-windows/git/releases/download/v2.56.1
 MINGIT_WINDOWS_X86_64_FILE=MinGit-2.56.1.2-64-bit.zip
 MINGIT_WINDOWS_X86_64_SHA256=e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28
 
-# Pico SDK and picotool for the RP2350 part of the setup script (script/setup/selfbus-setup.sh)
+# Pico SDK and picotool for the RP2350 part of the setup scripts. selfbus-setup.sh builds picotool from the Git
+# source, selfbus-setup.ps1 takes the Windows build of the same version from the release of raspberrypi/pico-sdk-tools
+# (folder picotool/ in the ZIP with picotool.exe and picotoolConfig.cmake), so that no host compiler is needed.
 PICO_SDK_VERSION=2.2.0
 PICO_SDK_COMMIT=a1438dff1d38bd9c65dbd693f0e5db4b9ae91779
 PICO_SDK_GIT_URL=https://github.com/raspberrypi/pico-sdk.git
 PICOTOOL_VERSION=2.2.0
 PICOTOOL_COMMIT=a7eb3988f0645239185fadb4e25d8279478c2dbb
 PICOTOOL_GIT_URL=https://github.com/raspberrypi/picotool.git
+PICOTOOL_BASE_URL=https://github.com/raspberrypi/pico-sdk-tools/releases/download/v2.2.0-0
+PICOTOOL_WINDOWS_X86_64_FILE=picotool-2.2.0-x64-win.zip
+PICOTOOL_WINDOWS_X86_64_SHA256=7e8467cd93aca1ded3091f0b72cc1753b566ba2263f17b0f4e5373289c9dee77
 
 # OpenOCD (xPack) for the debug part of the setup script
 OPENOCD_VERSION=0.12.0-7
 OPENOCD_BASE_URL=https://github.com/xpack-dev-tools/openocd-xpack/releases/download/v0.12.0-7
 OPENOCD_LINUX_X86_64_FILE=xpack-openocd-0.12.0-7-linux-x64.tar.gz
 OPENOCD_LINUX_X86_64_SHA256=94b3790983beaf8ed57e646c0620dd66d705fddae03d290823a6ed3b439468d6
+OPENOCD_WINDOWS_X86_64_FILE=xpack-openocd-0.12.0-7-win32-x64.zip
+OPENOCD_WINDOWS_X86_64_SHA256=6bfd3c97135aafef8affc9af1acf34fd0e2b9ca26044506f6abd7f95b7630052
 
 # VS Code (tarball, used in portable mode) for the IDE step of the setup script. Its download folder has the commit of
 # the version instead of the version; code --version shows both.

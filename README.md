@@ -124,9 +124,9 @@ the workspace files; debugging on the board stays a manual step. Debugging the L
 
 ## Setup script (Windows)
 [script/setup/selfbus-setup.cmd](script/setup/selfbus-setup.cmd) and
-[script/setup/selfbus-setup.ps1](script/setup/selfbus-setup.ps1) set up the LPC11xx build environment on Windows 11
-x64, with the same steps, options, profiles and report as the Linux script. Copy both files into an empty folder (a
-short path such as `C:\sb` is best) and run the starter there from `cmd.exe` or PowerShell:
+[script/setup/selfbus-setup.ps1](script/setup/selfbus-setup.ps1) set up the LPC11xx and RP2350 build environment on
+Windows 11 x64, with the same steps, options, profiles and report as the Linux script. Copy both files into an empty
+folder (a short path such as `C:\sb` is best) and run the starter there from `cmd.exe` or PowerShell:
 ```
 selfbus-setup.cmd                     # guided, Enter takes the recommended answer
 selfbus-setup.cmd --yes               # no questions, default profile forks
@@ -135,12 +135,23 @@ selfbus-setup.cmd --dry-run           # only show the plan
 No administrator rights are needed and nothing is installed into the system. The starter takes PowerShell 7.6 or
 newer, otherwise it downloads the pinned portable PowerShell to `tools\`; step 3 takes `git` from `PATH`, otherwise
 the pinned MinGit; step 4 downloads the Arm GNU Toolchain, Ninja and, if the CMake in `PATH` is older than 3.28,
-CMake to `tools\`, all pinned in `script/tool-pins.txt` and checked with their SHA-256 before they are extracted. The
-build check and `setup-report.txt` are the same as on Linux; `selfbus-env.ps1` (dot-source it) and `selfbus-env.cmd`
-(call it) set `ARM_TOOLCHAIN_PATH` and `PATH`. The script only reports whether long paths are enabled, it changes
-nothing. Microsoft Defender scans every extracted file, so extracting the Arm GNU Toolchain takes a while; the script
-adds no exclusion. Windows 10 is not tested (the script continues after a yes or with `--force-distro`), ARM64 is not
-supported. The RP2350 part, the debug tools and the IDEs are not available on Windows yet. Offline tests:
+CMake to `tools\`, all pinned in `script/tool-pins.txt` and checked with their SHA-256 before they are extracted.
+For the RP2350 step 4 also clones the Pico SDK 2.2.0 at its pinned commit without submodules and downloads picotool
+2.2.0 as the ready Windows build of [raspberrypi/pico-sdk-tools](https://github.com/raspberrypi/pico-sdk-tools), so
+no host compiler is needed. Step 6 downloads the xPack OpenOCD, checks the GDB of the Arm GNU Toolchain and looks for a
+plugged in CMSIS-DAP probe (SBDAP `1209:da42`, Raspberry Pi Debug Probe `2e8a:000c`): a CMSIS-DAP v2 interface
+reports WinUSB to Windows by itself, a CMSIS-DAP v1 interface is a HID device (the SBDAP shows up so); OpenOCD takes
+both and no driver is installed. Without a probe the setup only says so. If a probe shows up with neither WinUSB nor
+HID (for example after another tool installed a driver for it), assign WinUSB to its CMSIS-DAP interface with
+[Zadig](https://zadig.akeo.ie/) yourself; the setup does not change drivers. The build check and `setup-report.txt`
+are the same as on Linux (LPC11xx, RP2350 builds, OpenOCD, GDB); `selfbus-env.ps1` (dot-source it) and
+`selfbus-env.cmd` (call it) set `ARM_TOOLCHAIN_PATH`, `PICO_SDK_PATH`, `PICOTOOL_DIR` and `PATH`. `--no-rp` and
+`--no-debug` leave out the RP2350 part and the debug tools. `--probe-check [--probe-target rp2350|lpc1115]` connects
+OpenOCD with `openocd/sbdap_pico2.cfg` or `openocd/sbdap_lpc1115.cfg` to a plugged in probe and target and only reads
+(`init`, `targets`, `shutdown`); without it the setup touches no hardware. The script only reports whether long paths
+are enabled, it changes nothing. Microsoft Defender scans every extracted file, so extracting the Arm GNU Toolchain
+takes a while; the script adds no exclusion. Windows 10 is not tested (the script continues after a yes or with
+`--force-distro`), ARM64 is not supported. The IDEs are not available on Windows yet. Offline tests:
 `pwsh -NoProfile -File script/setup/test/test-setup.ps1 <new folder>`.
 
 ## Unit tests of the sblib
