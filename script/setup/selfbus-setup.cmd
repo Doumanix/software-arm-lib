@@ -46,7 +46,10 @@ goto run
 
 rem 2. pwsh 7.6 or newer in PATH; "call" also runs a pwsh.cmd and comes back
 if /i "%SB_SETUP_FAKE_PWSH_IN_PATH%"=="none" goto download
-for /f "delims=" %%p in ('where.exe pwsh 2^>nul') do if not defined SB_PATH_PWSH set "SB_PATH_PWSH=%%p"
+rem Programs of Windows with their full path: cmd looks in the current folder first
+for /f "delims=" %%p in ('""%SB_SYS%\where.exe" pwsh 2^>nul"') do (
+    if not defined SB_PATH_PWSH set "SB_PATH_PWSH=%%p"
+)
 if not defined SB_PATH_PWSH goto download
 call "%SB_PATH_PWSH%" -NoLogo -NoProfile -NonInteractive ^
     -Command "if ($PSVersionTable.PSVersion -lt [version]'7.6') { exit 1 }" >nul 2>nul
@@ -121,6 +124,8 @@ exit /b 2
 rem SHA-256 of the file %1 in SB_ACTUAL (lower case by certutil, blanks of older versions removed)
 :sha256
 set "SB_ACTUAL="
-for /f "skip=1 delims=" %%h in ('certutil.exe -hashfile "%~1" SHA256') do if not defined SB_ACTUAL set "SB_ACTUAL=%%h"
+for /f "skip=1 delims=" %%h in ('""%SB_SYS%\certutil.exe" -hashfile "%~1" SHA256"') do (
+    if not defined SB_ACTUAL set "SB_ACTUAL=%%h"
+)
 if defined SB_ACTUAL set "SB_ACTUAL=%SB_ACTUAL: =%"
 goto :eof
