@@ -442,6 +442,10 @@ TEST_CASE("I2C master invalid parameters", "[i2c][i2c_master]")
     {
         initMaster();
         LPC_I2C->CONSET = 0;
+        // No model answers here: a call the driver takes as valid waits for the controller. The time runs, so such a
+        // call ends with Timeout instead of waiting for ever.
+        SystemTimeSimulator time(1);
+        time.start();
         REQUIRE(i2cMaster.write(0x80, data, 1) == I2cMasterResult::InvalidParameter);
         REQUIRE(i2cMaster.write(i2c_scenario::SlaveAddress, nullptr, 1) == I2cMasterResult::InvalidParameter);
         REQUIRE(i2cMaster.write(i2c_scenario::SlaveAddress, data, 0) == I2cMasterResult::InvalidParameter);

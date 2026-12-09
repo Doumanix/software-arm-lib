@@ -19,11 +19,12 @@
  * marker bit 31 (reserved in Table 220) in CONSET and the bits 31:16 (reserved in Table 222) in DAT, to tell them
  * apart from driver writes.
  *
- * Real time limit: the driver call between start() and stop() may wait in loops that only the model or the simulated
- * time can end. If the model and the driver lose step while the simulated time stands still, or if the driver spins
- * in a loop without a wait, such a loop would never end. A watchdog thread therefore ends the program with an error
- * message (test case, scenario) and exit code RealTimeLimitExitCode if stop() is not called within RealTimeLimitMs
- * real time.
+ * Step limit: the driver call between start() and stop() may wait in loops that only the model or the simulated time
+ * can end. If the model and the driver lose step while the simulated time stands still, such a loop would never end.
+ * The model therefore counts its waits from start() on, in the test thread. More than StepLimitWaits waits, or more
+ * than StepLimitMs of simulated time (millis()), end the program with an error message (test case, waits, scenario,
+ * last status, millis()) and exit code StepLimitExitCode. A loop of the driver without any wait is not seen here; the
+ * time limit of the CTest test (test/lib-test-cases/CMakeLists.txt) ends it.
  *
  * @par
  * This program is free software; you can redistribute it and/or modify
@@ -34,13 +35,9 @@
 #ifndef SBLIB_TEST_CPU_EMU_I2C_BUS_MODEL_H_
 #define SBLIB_TEST_CPU_EMU_I2C_BUS_MODEL_H_
 
-#include <atomic>
-#include <condition_variable>
 #include <cstdint>
 #include <memory>
-#include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 #include "wait_hook.h"
 
@@ -92,12 +89,16 @@ struct I2cModelRecord
 class I2cBusModel
 {
 public:
-    /// Real time from start() to stop() after which the watchdog ends the program, see the file comment.
-    /// Only protects against a hanging driver; the model and the simulated time do not depend on the real time.
-    static constexpr uint32_t RealTimeLimitMs = 30000;
+    /// Waits from start() on after which the program ends, see the file comment. A driver call of the tests takes
+    /// fewer than a thousand.
+    static constexpr uint32_t StepLimitWaits = 100000;
 
-    /// Exit code of the program if the real time limit is exceeded.
-    static constexpr int RealTimeLimitExitCode = 3;
+    /// Simulated time from start() on after which the program ends, see the file comment. The largest time limit of
+    /// a driver call in the tests is 300 ms (SHT2x), the longest call about 500 ms.
+    static constexpr uint32_t StepLimitMs = 10000;
+
+    /// Exit code of the program if a step limit is exceeded.
+    static constexpr int StepLimitExitCode = 3;
 
     /**
      * @brief Reset the register block _LPC_I2C and the I2C related bits of the emulated SYSCON and IOCON.
@@ -110,11 +111,11 @@ public:
     I2cBusModel(const I2cBusModel&) = delete;
     I2cBusModel& operator=(const I2cBusModel&) = delete;
 
-    /// Install the model in the waits and start the watchdog. The register block has to be in the state left by the
+    /// Install the model in the waits and start counting them. The register block has to be in the state left by the
     /// driver's init.
     void start();
 
-    /// Stop the watchdog and remove the model from the waits.
+    /// Remove the model from the waits.
     void stop();
 
     /**
@@ -165,9 +166,10 @@ private:
         Stalled, //!< no further state change until a new START request
     };
 
-    /// One step under the lock, in the waiting thread. @return true if the model acted.
+    /// One step, in the waiting thread. @return true if the model acted.
     bool step();
-    void watch();
+    /// Count a wait of the driver, end the program beyond the step limit (see the file comment).
+    void countWait();
     void handleStartRequest();
     void handleStep();
     void handleForcedAccess();
@@ -186,15 +188,12 @@ private:
     uint32_t millisPerState;
     uint32_t millisPerStall;
     std::vector<I2cModelRecord> recorded;
-    std::mutex lock;
-    std::atomic<bool> running;
-    std::atomic<bool> idle;
+    bool running;
+    bool idle;
+    uint32_t waits;         //!< waits of the driver since start()
+    uint32_t millisAtStart; //!< millis() at start()
     std::unique_ptr<WaitHook> waitHook;
     std::string testName;
-    std::mutex watchLock;
-    std::condition_variable watchWake;
-    bool watchEnd;
-    std::thread watchdog;
 };
 
 #endif /* SBLIB_TEST_CPU_EMU_I2C_BUS_MODEL_H_ */

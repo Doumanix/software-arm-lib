@@ -11,7 +11,6 @@
 #include "LPC11xx.h"
 #include "sblib/timer.h"
 #include <catch.hpp>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 
@@ -76,7 +75,8 @@ I2cBusModel::I2cBusModel(std::vector<I2cModelStep> steps) :
     millisPerStall(0),
     running(false),
     idle(true),
-    watchEnd(false)
+    waits(0),
+    millisAtStart(0)
 {}
 
 I2cBusModel::~I2cBusModel()
@@ -86,7 +86,7 @@ I2cBusModel::~I2cBusModel()
 
 void I2cBusModel::start()
 {
-    if (running.load())
+    if (running)
     {
         return;
     }
@@ -95,37 +95,28 @@ void I2cBusModel::start()
     _LPC_I2C.CONSET = control | ConsetModelMarker;
     _LPC_I2C.DAT = DatModelMarker;
     writeStat(I2cModelNoState);
-    running.store(true);
-    waitHook = std::make_unique<WaitHook>([this](bool) { return step(); });
-
-    // Read in the test thread, the watchdog only prints it
+    running = true;
+    waits = 0;
+    millisAtStart = millis();
     testName = Catch::getResultCapture().getCurrentTestName();
-    {
-        std::lock_guard<std::mutex> guard(watchLock);
-        watchEnd = false;
-    }
-    watchdog = std::thread([this]() { watch(); });
+    waitHook = std::make_unique<WaitHook>(
+            [this](bool)
+            {
+                countWait();
+                return step();
+            });
 }
 
 void I2cBusModel::stop()
 {
-    {
-        std::lock_guard<std::mutex> guard(watchLock);
-        watchEnd = true;
-    }
-    watchWake.notify_all();
-    if (watchdog.joinable())
-    {
-        watchdog.join();
-    }
     waitHook.reset();
-    running.store(false);
+    running = false;
 }
 
 bool I2cBusModel::waitIdle()
 {
     // The driver call has returned: only the model itself can still act
-    while (!idle.load())
+    while (!idle)
     {
         if (!step())
         {
@@ -137,7 +128,6 @@ bool I2cBusModel::waitIdle()
 
 std::vector<I2cModelRecord> I2cBusModel::records()
 {
-    std::lock_guard<std::mutex> guard(lock);
     return recorded;
 }
 
@@ -208,31 +198,26 @@ std::vector<std::string> I2cBusModel::busActions()
 
 size_t I2cBusModel::stepsUsed()
 {
-    std::lock_guard<std::mutex> guard(lock);
     return nextStep;
 }
 
 bool I2cBusModel::overrun()
 {
-    std::lock_guard<std::mutex> guard(lock);
     return overrunSeen;
 }
 
 void I2cBusModel::setMillisPerState(const uint32_t ms)
 {
-    std::lock_guard<std::mutex> guard(lock);
     millisPerState = ms;
 }
 
 void I2cBusModel::setMillisPerStall(const uint32_t ms)
 {
-    std::lock_guard<std::mutex> guard(lock);
     millisPerStall = ms;
 }
 
 bool I2cBusModel::step()
 {
-    std::lock_guard<std::mutex> guard(lock);
     // Every action of the model records the driver's action it answers
     const size_t recordsBefore = recorded.size();
     switch (phase)
@@ -256,31 +241,24 @@ bool I2cBusModel::step()
     return recorded.size() != recordsBefore;
 }
 
-void I2cBusModel::watch()
+void I2cBusModel::countWait()
 {
-    std::unique_lock<std::mutex> guard(watchLock);
-    if (watchWake.wait_for(guard, std::chrono::milliseconds(RealTimeLimitMs), [this]() { return watchEnd; }))
+    ++waits;
+    // Unsigned difference: a test may start near the wrap of millis()
+    const uint32_t elapsedMs = millis() - millisAtStart;
+    if ((waits <= StepLimitWaits) && (elapsedMs <= StepLimitMs))
     {
         return;
     }
-
-    // The test thread hangs in the driver call. It holds the model's lock only for one step.
-    size_t used = 0;
-    unsigned status = 0;
-    bool overrunNow = false;
-    {
-        std::lock_guard<std::mutex> modelGuard(lock);
-        used = nextStep;
-        status = lastStatus;
-        overrunNow = overrunSeen;
-    }
     fprintf(stderr,
-            "I2C model: real time limit of %u ms exceeded in test case \"%s\": scenario of %u steps, %u used, "
-            "last status 0x%02X, overrun %d, millis() %u\n",
-            static_cast<unsigned>(RealTimeLimitMs), testName.c_str(), static_cast<unsigned>(scenario.size()),
-            static_cast<unsigned>(used), status, static_cast<int>(overrunNow),static_cast<unsigned>(millis()));
+            "I2C model: step limit of %u waits or %u ms exceeded in test case \"%s\": %u waits, %u ms, scenario of "
+            "%u steps, %u used, last status 0x%02X, overrun %d, millis() %u\n",
+            static_cast<unsigned>(StepLimitWaits), static_cast<unsigned>(StepLimitMs), testName.c_str(),
+            static_cast<unsigned>(waits), static_cast<unsigned>(elapsedMs), static_cast<unsigned>(scenario.size()),
+            static_cast<unsigned>(nextStep), static_cast<unsigned>(lastStatus), static_cast<int>(overrunSeen),
+            static_cast<unsigned>(millis()));
     fflush(stderr);
-    std::_Exit(RealTimeLimitExitCode);
+    std::_Exit(StepLimitExitCode);
 }
 
 void I2cBusModel::handleStartRequest()
@@ -293,7 +271,7 @@ void I2cBusModel::handleStartRequest()
     }
     const uint32_t conclr = _LPC_I2C.CONCLR;
     control = ((control & ~conclr) | (conset & ConMask)) & ~ConSi;
-    idle.store(false);
+    idle = false;
     addRecord({I2cModelNoState, true, conset, conclr, false, 0, control, false});
     presentNext();
 }
@@ -353,7 +331,7 @@ void I2cBusModel::handleStep()
         // so the model writes nothing the driver could be writing at the same time.
         writeStat(I2cModelNoState);
         phase = Phase::Idle;
-        idle.store(true);
+        idle = true;
         return;
     }
     presentNext();
@@ -415,7 +393,7 @@ void I2cBusModel::presentNext()
 void I2cBusModel::enterStall()
 {
     phase = Phase::Stalled;
-    idle.store(true);
+    idle = true;
     if (millisPerStall > 0)
     {
         // The driver waits for SI and reads only the time
@@ -445,7 +423,7 @@ void I2cBusModel::endTransfer()
     _LPC_I2C.DAT = DatModelMarker;
     _LPC_I2C.CONCLR = 0;
     phase = Phase::Idle;
-    idle.store(true);
+    idle = true;
     // STO cleared last, the driver waits for it
     _LPC_I2C.CONSET = control | ConsetModelMarker;
 }
