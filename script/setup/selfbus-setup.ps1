@@ -1,5 +1,5 @@
 #Requires -Version 7.4
-# Guided setup of the Selfbus build environment for the LPC11xx on Windows (Windows 11 x64).
+# Guided setup of the Selfbus build environment for the LPC11xx and the RP2350 on Windows (Windows 11 x64).
 #
 # Put this file and selfbus-setup.cmd into an empty folder and start the starter there: selfbus-setup.cmd [options]
 # (it gets PowerShell 7 when there is none; pwsh -File selfbus-setup.ps1 [options] works as well).
@@ -24,8 +24,8 @@
 #
 # Steps: 0 checks, 1 profile, 2 system packages (not needed on Windows), 3 repositories, 4 tools (CMake, Arm GNU
 # Toolchain, Ninja, Pico SDK, picotool), 5 IDE (not available on Windows yet), 6 debug tools (6a OpenOCD, 6b USB
-# access, 6c GDB), 7 build check and report (LPC11xx, OpenOCD, GDB). An interrupted run continues at the first open
-# step.
+# access, 6c GDB), 7 build check and report (LPC11xx, RP2350, OpenOCD, GDB; a probe only with --probe-check). An
+# interrupted run continues at the first open step.
 #
 # Test hooks (only for script/setup/test/, not for normal use):
 #   SB_SETUP_FAKE_WINDOWS_BUILD=<n>         build number of Windows
@@ -161,7 +161,8 @@ function Show-SbUsage {
     @'
 Usage: selfbus-setup.cmd [options]
 
-Sets up the Selfbus build environment for the LPC11xx in the folder of this script (Windows 11 x64).
+Sets up the Selfbus build environment for the LPC11xx and the RP2350 in the folder of this script (Windows 11
+x64).
 
   --profile <name>       forks (default), selfbus, darthyson or custom
   --lib-url <url>        library repository for the profile custom (URL, file:// or local path)
@@ -173,7 +174,7 @@ Sets up the Selfbus build environment for the LPC11xx in the folder of this scri
   --force-distro         continue on a Windows version that is not tested (Windows 10)
   --with-host-tests      also build and run the host tests of the library (needs a host compiler in PATH)
   --no-download          the build check downloads nothing (-DSB_NO_DOWNLOAD=ON for build-lpc.cmake)
-  --no-rp                only the LPC11xx: no Pico SDK, no picotool
+  --no-rp                only the LPC11xx: no Pico SDK, no picotool, no RP2350 build check
   --no-debug             no debug tools: no OpenOCD, no USB check, no GDB check
   --ide <name>           IDE of step 5: only none on Windows yet
   --probe-check          with a plugged in probe and target: OpenOCD only connects and reads (init, targets,
@@ -1525,6 +1526,63 @@ function Test-SbHostTests([string]$Lib, [string]$Cmake, [string]$Ninja) {
     return $false
 }
 
+# Environment of the RP2350 builds: the Pico SDK and picotool of step 4, paths with / as CMake takes them
+function Get-SbRpEnvironment([string]$Cmake, [string]$Ninja) {
+    return @{
+        PICO_SDK_PATH = (ConvertTo-SbCmakePath (Get-SbStateValue 'tool.pico_sdk'))
+        PICOTOOL_DIR = (ConvertTo-SbCmakePath (Get-SbStateValue 'tool.picotool_dir'))
+        PATH = (Get-SbBuildPath $Cmake $Ninja)
+    }
+}
+
+# Step 7 (d): RP2350 builds as in the CI and on Linux, two examples of the library and out8-bcu1 of the apps, with the
+# Arm GNU Toolchain and Ninja of step 4. picotool comes from PICOTOOL_DIR, so the Pico SDK builds no host tool.
+function Test-SbRpBuilds([string]$Lib, [string]$Cmake, [string]$Arm, [string]$Ninja) {
+    $failed = $false
+    if (-not (Test-Path -LiteralPath (Join-Path $Arm 'bin\arm-none-eabi-gcc.exe') -PathType Leaf) -or
+        -not (Test-Path -LiteralPath (Join-Path $Ninja 'ninja.exe') -PathType Leaf)) {
+        Write-SbSay '(d) FAIL: no Arm GNU Toolchain or Ninja in tools\ (from step 4)'
+        return $false
+    }
+    $buildEnv = Get-SbRpEnvironment $Cmake $Ninja
+    $buildEnv.ARM_TOOLCHAIN_PATH = ConvertTo-SbCmakePath $Arm
+    $buildEnv.SOURCE_DATE_EPOCH = $SbSourceDateEpoch
+    foreach ($dir in @((Join-Path $Lib 'examples\rp2350-smoke'), (Join-Path $Lib 'examples\rp2350-knx-bcu1'),
+                       (Join-Path $SbAppsDir 'actuators\outputs\out8-bcu1'))) {
+        if (-not (Test-Path -LiteralPath (Join-Path $dir 'CMakePresets.json') -PathType Leaf)) {
+            Write-SbSay "(d) FAIL: $dir\CMakePresets.json missing"
+            $failed = $true
+            continue
+        }
+        Write-SbSay ("(d) $([System.IO.Path]::GetRelativePath($SbRoot, $dir)): cmake --workflow --preset " +
+                     'build-rp2350-pico2-all --fresh')
+        $code = Invoke-SbLogged $Cmake @('--workflow', '--preset', 'build-rp2350-pico2-all', '--fresh') -Dir $dir `
+                                -Environment $buildEnv
+        if ($code -ne 0) {
+            Write-SbSay "(d) FAIL: RP2350 build in $dir failed, see setup.log"
+            $failed = $true
+        }
+    }
+    if ($failed) {
+        return $false
+    }
+    Write-SbSay '(d) PASS'
+    return $true
+}
+
+# Step 7 (e): host tests of the RP2350 port as in the CI
+function Test-SbRpHostTests([string]$Lib, [string]$Cmake, [string]$Ninja) {
+    Write-SbSay '(e) RP2350 host tests in test/rp2350-host (workflow host-test)'
+    $code = Invoke-SbLogged $Cmake @('--workflow', '--preset', 'host-test', '--fresh') `
+                            -Dir (Join-Path $Lib 'test\rp2350-host') -Environment (Get-SbRpEnvironment $Cmake $Ninja)
+    if ($code -eq 0) {
+        Write-SbSay '(e) PASS'
+        return $true
+    }
+    Write-SbSay '(e) FAIL: RP2350 host tests failed, see setup.log'
+    return $false
+}
+
 # Step 7 (f): openocd --version and the target configurations for the RP2350 and the LPC11xx
 function Test-SbOpenOcd([string]$OpenOcd) {
     $exe = Join-Path $OpenOcd 'bin\openocd.exe'
@@ -1766,6 +1824,13 @@ function Invoke-SbStep7 {
         if ($script:SbOpt.with_host_tests -eq '1') {
             Write-SbSay 'plan: (c) host tests in test/lib-test-cases, if there is a host compiler in PATH'
         }
+        if ($script:SbOpt.no_rp -eq '0') {
+            Write-SbSay ('plan: (d) cmake --workflow --preset build-rp2350-pico2-all in examples/rp2350-smoke, ' +
+                         'examples/rp2350-knx-bcu1 and out8-bcu1')
+            if ($script:SbOpt.with_host_tests -eq '1') {
+                Write-SbSay 'plan: (e) RP2350 host tests in test/rp2350-host, if there is a host compiler in PATH'
+            }
+        }
         if ($script:SbOpt.no_debug -eq '0') {
             Write-SbSay ('plan: (f) openocd --version, target/rp2350.cfg and target/lpc11xx.cfg; (g) ' +
                          'arm-none-eabi-gdb --version')
@@ -1814,12 +1879,26 @@ function Invoke-SbStep7 {
         $script:SbResult['7c'] = 'FAIL'
         $ok = $false
     }
-    $rp = "SKIP ($SbNotYet)"
     if ($script:SbOpt.no_rp -eq '1') {
-        $rp = 'SKIP (--no-rp)'
-    }
-    foreach ($step in @('7d', '7e')) {
-        $script:SbResult[$step] = $rp
+        $script:SbResult['7d'] = 'SKIP (--no-rp)'
+        $script:SbResult['7e'] = 'SKIP (--no-rp)'
+    } else {
+        $script:SbResult['7d'] = 'PASS'
+        if (-not (Test-SbRpBuilds $lib $cmake $arm $ninja)) {
+            $script:SbResult['7d'] = 'FAIL'
+            $ok = $false
+        }
+        if ($script:SbOpt.with_host_tests -eq '0') {
+            $script:SbResult['7e'] = 'SKIP (no --with-host-tests)'
+        } elseif ($compiler -eq '') {
+            $script:SbResult['7e'] = 'SKIP (no host compiler g++, clang++ or cl in PATH)'
+            Write-SbSay "(e) $($script:SbResult['7e'])"
+        } elseif (Test-SbRpHostTests $lib $cmake $ninja) {
+            $script:SbResult['7e'] = 'PASS'
+        } else {
+            $script:SbResult['7e'] = 'FAIL'
+            $ok = $false
+        }
     }
     if ($script:SbOpt.no_debug -eq '1') {
         foreach ($step in @('7f', '7g', '7h')) {

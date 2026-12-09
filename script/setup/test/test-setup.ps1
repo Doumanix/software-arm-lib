@@ -60,10 +60,12 @@ $BaseEnv = @{
     SB_SETUP_FAKE_PWSH_IN_PATH = $null
     ARM_TOOLCHAIN_PATH = $null
     SB_TEST_CMAKE_RC = $null
+    SB_TEST_RP_RC = $null
 }
 
 # Stub cmake.cmd in PATH: --version, otherwise it writes its arguments and the environment of the build to
-# SB_TEST_LOG; --workflow creates the build files of one Release image in the working folder
+# SB_TEST_LOG; --workflow creates the build files of one Release image in the working folder. SB_TEST_CMAKE_RC is the
+# exit code of every call, SB_TEST_RP_RC the one of the RP2350 workflow.
 $Stubs = Join-Path $Work 'stub tools'
 $null = New-Item -ItemType Directory -Force -Path $Stubs
 [System.IO.File]::WriteAllLines((Join-Path $Stubs 'cmake.cmd'), [string[]]@(
@@ -71,7 +73,9 @@ $null = New-Item -ItemType Directory -Force -Path $Stubs
     'if "%~1"=="--version" (echo cmake version 3.28.3& exit /b 0)'
     '>>"%SB_TEST_LOG%" echo %*'
     '>>"%SB_TEST_LOG%" echo env SOURCE_DATE_EPOCH=%SOURCE_DATE_EPOCH% ARM_TOOLCHAIN_PATH=%ARM_TOOLCHAIN_PATH%'
+    '>>"%SB_TEST_LOG%" echo rpenv PICO_SDK_PATH=%PICO_SDK_PATH% PICOTOOL_DIR=%PICOTOOL_DIR% in %CD%'
     'if defined SB_TEST_CMAKE_RC exit /b %SB_TEST_CMAKE_RC%'
+    'if "%~3"=="build-rp2350-pico2-all" if defined SB_TEST_RP_RC exit /b %SB_TEST_RP_RC%'
     'if not "%~1"=="--workflow" exit /b 0'
     'mkdir "cmake-build\arm\Release" 2>nul'
     'echo.>"cmake-build\arm\build-Release.ninja"'
@@ -311,6 +315,8 @@ function New-Fixtures {
     New-TextFile "$FixLib\script\build-lpc.cmake" "# test`n"
     New-TextFile "$FixLib\openocd\sbdap_pico2.cfg" "# test`n"
     New-TextFile "$FixLib\openocd\sbdap_lpc1115.cfg" "# test`n"
+    New-TextFile "$FixLib\examples\rp2350-smoke\CMakePresets.json" "{}`n"
+    New-TextFile "$FixLib\examples\rp2350-knx-bcu1\CMakePresets.json" "{}`n"
     & git -C $FixLib @Git init -q
     & git -C $FixLib @Git add -A
     & git -C $FixLib @Git commit -q -m lib
@@ -1344,6 +1350,107 @@ if (Start-Case 'probe check fails in the build check') {
     }
 }
 
+# RP2350 build check (7d) with the stub cmake.cmd: both examples of the library and out8-bcu1, with the Pico SDK and
+# picotool of step 4
+if (Start-Case 'rp2350 builds with stubs') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes') + $custom) $BuildEnv
+    $calls = @()
+    if (Test-Path -LiteralPath "$Dir.cmake.log") {
+        $calls = [System.IO.File]::ReadAllLines("$Dir.cmake.log")
+    }
+    $rp = @($calls | Where-Object { $_ -ceq '--workflow --preset build-rp2350-pico2-all --fresh' })
+    $sdk = "$Dir\tools\pico-sdk-2.2.0".Replace('\', '/')
+    $picotool = "$Dir\tools\picotool-2.2.0\picotool".Replace('\', '/')
+    $lib = Get-LibDir
+    $rpEnv = @($calls | Where-Object { $_.StartsWith("rpenv PICO_SDK_PATH=$sdk PICOTOOL_DIR=$picotool in ") })
+    if ($Rc -eq 0 -and $rp.Count -eq 3 -and (Test-FileLine (Join-Path $Dir 'setup-report.txt') '  7d  PASS') -and
+        ($rpEnv -ccontains "rpenv PICO_SDK_PATH=$sdk PICOTOOL_DIR=$picotool in $lib\examples\rp2350-smoke") -and
+        ($rpEnv -ccontains "rpenv PICO_SDK_PATH=$sdk PICOTOOL_DIR=$picotool in $lib\examples\rp2350-knx-bcu1") -and
+        ($rpEnv -ccontains ("rpenv PICO_SDK_PATH=$sdk PICOTOOL_DIR=$picotool in $Dir\repos\software-arm-incubation\" +
+                            'actuators\outputs\out8-bcu1')) -and
+        (Test-Output ('[7] (d) repos\software-arm-incubation\software-arm-lib\examples\rp2350-smoke: cmake ' +
+                      '--workflow')) -and
+        (Test-Output '[7] (d) PASS')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, rp calls $($rp.Count), env $($rpEnv.Count)"
+    }
+}
+
+if (Start-Case 'rp2350 build fails') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes') + $custom) ($BuildEnv + @{ SB_TEST_RP_RC = '1' })
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 5 -and (Test-Output '(d) FAIL: RP2350 build in') -and (Test-FileLine $report '  7a  PASS') -and
+        (Test-FileLine $report '  7b  PASS') -and (Test-FileLine $report '  7d  FAIL') -and
+        -not (Test-Output '(d) PASS')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'rp2350 example without presets fails 7d') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $BuildEnv
+    $presets = Join-Path (Get-LibDir) 'examples\rp2350-knx-bcu1\CMakePresets.json'
+    Move-Item -LiteralPath $presets -Destination (Join-Path $Dir 'presets.off')
+    Invoke-Setup @('--yes') $BuildEnv
+    if ($Rc -eq 5 -and (Test-Output "(d) FAIL: $(Split-Path -Parent $presets)\CMakePresets.json missing") -and
+        (Test-FileLine (Join-Path $Dir 'setup-report.txt') '  7d  FAIL')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'no-rp skips the rp2350 build check') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--no-rp') + $custom) $BuildEnv
+    $report = Join-Path $Dir 'setup-report.txt'
+    $calls = ''
+    if (Test-Path -LiteralPath "$Dir.cmake.log") {
+        $calls = [System.IO.File]::ReadAllText("$Dir.cmake.log")
+    }
+    $envText = ''
+    if (Test-Path -LiteralPath (Join-Path $Dir 'selfbus-env.ps1')) {
+        $envText = [System.IO.File]::ReadAllText((Join-Path $Dir 'selfbus-env.ps1'))
+    }
+    if ($Rc -eq 0 -and (Test-FileLine $report '  7d  SKIP (--no-rp)') -and
+        (Test-FileLine $report '  7e  SKIP (--no-rp)') -and
+        (Test-FileLine $report '  Pico SDK, picotool: not set up (--no-rp)') -and
+        -not $calls.Contains('build-rp2350-pico2-all') -and $envText.Contains('ARM_TOOLCHAIN_PATH') -and
+        -not $envText.Contains('PICO_SDK_PATH') -and -not $envText.Contains('picotool')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'rp2350 host tests skip without a host compiler') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--with-host-tests') + $custom) $BuildEnv
+    if ($Rc -eq 0 -and (Test-FileLine (Join-Path $Dir 'setup-report.txt') `
+                            '  7e  SKIP (no host compiler g++, clang++ or cl in PATH)')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'dry run plans the rp2350 build check') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--dry-run', '--with-host-tests') + $custom)
+    if ($Rc -eq 0 -and (Test-Output ('[7] plan: (d) cmake --workflow --preset build-rp2350-pico2-all in ' +
+                                     'examples/rp2350-smoke, examples/rp2350-knx-bcu1 and out8-bcu1')) -and
+        (Test-Output '[7] plan: (e) RP2350 host tests in test/rp2350-host')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
 # The starter and step 3 carry a copy of pins of tool-pins.txt: both must be equal
 if (Start-Case 'copied pins equal tool-pins.txt') {
     $pins = @{}
@@ -1411,7 +1518,7 @@ if (Start-Case 'build check with stubs') {
         $calls.Contains('--workflow --preset build-arm-all --fresh') -and
         (Test-FileLine $report '  7a  PASS') -and (Test-FileLine $report '  7b  PASS') -and
         (Test-FileLine $report '  7c  SKIP (no --with-host-tests)') -and
-        (Test-FileLine $report '  7d  SKIP (not available on Windows yet)') -and
+        (Test-FileLine $report '  7d  PASS') -and (Test-FileLine $report '  7e  SKIP (no --with-host-tests)') -and
         (Test-FileLine $report '  7f  PASS') -and (Test-FileLine $report '  7g  PASS') -and
         (Test-FileLine $report '  7h  SKIP (no --probe-check)') -and
         (Test-FileLine $report '  GDB:      GNU gdb test 15.2') -and
