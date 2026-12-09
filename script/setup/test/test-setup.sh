@@ -2542,6 +2542,20 @@ else
     fail "rc $RC"
 fi
 
+# The OpenOCD configuration of the library for the LPC1115 (used by --probe-target lpc1115): CMSIS-DAP, SWD, the
+# LPC11xx target, and no command that writes, programs or resets (comments do not count)
+start "openocd configuration for the lpc1115"
+cfg="$(dirname -- "$SETUP")/../../openocd/sbdap_lpc1115.cfg"
+OUT=""
+if [[ -f $cfg ]] && grep -qxF "source [find interface/cmsis-dap.cfg]" "$cfg" &&
+   grep -qxF "transport select swd" "$cfg" && grep -qxF "adapter speed 1000" "$cfg" &&
+   grep -qxF "source [find target/lpc11xx.cfg]" "$cfg" &&
+   ! grep -v '^[[:space:]]*#' "$cfg" | grep -qiwE "flash|program|reset|init|halt|mww|otp"; then
+    pass
+else
+    fail "$cfg is missing or not as expected"
+fi
+
 # Debug: OpenOCD, udev rule
 start "openocd download and udev rule"
 custom_args
