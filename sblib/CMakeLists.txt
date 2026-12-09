@@ -162,7 +162,8 @@ set(TARGET_X64 ${PROJECT_NAME}_x64)
 set(SBLIB_ARM_SRC ${SBLIB_SRC})
 list(REMOVE_ITEM SBLIB_ARM_SRC ${SBLIB_LPC11XX_EXCLUDED_SRC})
 add_library(${TARGET_ARM} STATIC ${SBLIB_ARM_SRC}) # ARM sblib
-add_library(${TARGET_ARM_OG} STATIC EXCLUDE_FROM_ALL ${SBLIB_ARM_SRC}) # ARM sblib, Debug with -Og, built only when linked
+# ARM sblib, Debug with -Og, built only when linked
+add_library(${TARGET_ARM_OG} STATIC EXCLUDE_FROM_ALL ${SBLIB_ARM_SRC})
 add_library(${TARGET_X86} STATIC ${SBLIB_SRC}) # 32bit sblib
 add_library(${TARGET_X64} STATIC ${SBLIB_SRC}) # 64bit sblib
 
