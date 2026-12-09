@@ -1,9 +1,8 @@
 # LPC11xx start-up code and build parts
 
 Own start-up code, C library hooks and linker parts for LPC1115 firmware, used instead of the NXP start-up code
-(`cr_startup_lpc11xx.cpp`, no longer in the repositories) and the NXP run-time library. The directory is outside
-`sblib/` and outside every `src/`, so the MCUXpresso project `sblib` does not compile it; each app project links it
-as `src/lpc11xx` or through CMake.
+and the NXP run-time library. The directory is outside `sblib/` and outside every `src/`, so the MCUXpresso
+project `sblib` does not compile it; each app project links it as `src/lpc11xx` or through CMake.
 
 | File | Content |
 |---|---|
