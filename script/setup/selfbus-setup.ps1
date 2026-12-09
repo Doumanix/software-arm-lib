@@ -13,19 +13,24 @@
 #   tools\pico-sdk-<version>\          Pico SDK at the pinned tag and commit, without submodules (not with --no-rp)
 #   tools\picotool-<version>\picotool\ picotool, the Windows build of raspberrypi/pico-sdk-tools (not with --no-rp)
 #   tools\openocd-<version>\           xPack OpenOCD for CMSIS-DAP probes, RP2350 and LPC11xx (not with --no-debug)
+#   tools\vscode-<version>\            VS Code in portable mode with the pinned extensions in data\ (--ide vscode)
+#   tools\clion-<version>\             CLion, the license is up to the developer (--ide clion)
+#   workspace\                         starter code.cmd or clion.cmd that loads selfbus-env.cmd; for VS Code also
+#                                      selfbus.code-workspace and .vscode\ with the flash tasks and the debug setup
 #   downloads\                         downloads, each checked with its SHA-256 before it is extracted
 #   selfbus-env.ps1, selfbus-env.cmd   set ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR and PATH, for PowerShell
 #                                      (dot-source it) and cmd.exe
 #   setup-state.txt, setup.log, setup-report.txt
 # Nothing is installed into the system: no administrator rights, no registry, no user environment variables.
-# Versions, URLs and SHA-256 of the Arm GNU Toolchain, Ninja, CMake, picotool and OpenOCD and the commit of the Pico
-# SDK are pinned in script/tool-pins.txt of the library; the MinGit pin below is a copy of MINGIT_* there (step 3 runs
-# before the library is cloned). The debug probe is only looked for (WinUSB or HID), no driver is installed.
+# Versions, URLs and SHA-256 of the Arm GNU Toolchain, Ninja, CMake, picotool, OpenOCD, VS Code with its extensions
+# and CLion and the commit of the Pico SDK are pinned in script/tool-pins.txt of the library; the MinGit pin below
+# is a copy of MINGIT_* there (step 3 runs before the library is cloned). The debug probe is only looked for (WinUSB
+# or HID), no driver is installed.
 #
 # Steps: 0 checks, 1 profile, 2 system packages (not needed on Windows), 3 repositories, 4 tools (CMake, Arm GNU
-# Toolchain, Ninja, Pico SDK, picotool), 5 IDE (not available on Windows yet), 6 debug tools (6a OpenOCD, 6b USB
-# access, 6c GDB), 7 build check and report (LPC11xx, RP2350, OpenOCD, GDB; a probe only with --probe-check). An
-# interrupted run continues at the first open step.
+# Toolchain, Ninja, Pico SDK, picotool), 5 IDE (VS Code or CLion with --ide, workspace\), 6 debug tools (6a OpenOCD,
+# 6b USB access, 6c GDB), 7 build check and report (LPC11xx, RP2350, OpenOCD, GDB, IDE; a probe only with
+# --probe-check). An interrupted run continues at the first open step.
 #
 # Test hooks (only for script/setup/test/, not for normal use):
 #   SB_SETUP_FAKE_WINDOWS_BUILD=<n>         build number of Windows
@@ -45,6 +50,10 @@
 #   SB_SETUP_FAKE_PICO_SDK_GIT_URL=<url>    clone the Pico SDK from here (local path works), the commit is checked
 #                                           anyway
 #   SB_SETUP_FAKE_OPENOCD_BASE_URL=<url>    download OpenOCD from here (file:// works), the SHA-256 is checked anyway
+#   SB_SETUP_FAKE_VSCODE_BASE_URL=<url>     the same for VS Code
+#   SB_SETUP_FAKE_VSCODE_EXT_BASE_URL=<url> the same for all VSIX files of the VS Code extensions
+#   SB_SETUP_FAKE_CLION_BASE_URL=<url>      the same for CLion
+#   SB_SETUP_FAKE_CLION_PROGRAM=<file>      run this stub instead of bin\clion.bat in tools\clion-<version>\
 #   SB_SETUP_FAKE_USB_DEVICES=<file>|none   USB devices instead of those of Windows, one per line: <instance ID>
 #                                           <service>
 #   SB_SETUP_FAKE_OPENOCD_PROGRAM=<file>    run this stub instead of bin\openocd.exe in tools\openocd-<version>\
@@ -59,8 +68,10 @@ $PSNativeCommandUseErrorActionPreference = $false
 $SbForksBranch = 'RP235x-compatibility'
 $SbProfiles = @('forks', 'selfbus', 'darthyson', 'custom')
 $SbDefaultProfile = 'forks'
-# IDE of step 5: only none on Windows yet
-$SbIdes = @('none', 'vscode', 'clion', 'mcuxpresso')
+# IDE of step 5. The MCUXpresso IDE is not part of this version on Windows (its installer needs an NXP account and
+# administrator rights).
+$SbIdes = @('none', 'vscode', 'clion')
+$SbDefaultIde = 'vscode'
 $SbProfileLibUrl = @{
     forks     = 'https://github.com/Doumanix/software-arm-lib.git'
     selfbus   = 'https://github.com/selfbus/software-arm-lib.git'
@@ -91,12 +102,21 @@ $SbGitPin = @{
 # Fixed time stamp for the build check, so that the image hashes can be compared (2025-01-01 00:00:00 UTC)
 $SbSourceDateEpoch = '1735689600'
 $SbMinCmake = '3.28'
-# Free space in GB: below the minimum the setup stops, below the warning it only warns. Measured on Windows 11: a run
-# takes about 2.8 GB with the RP2350 part and the debug tools (tools 1.7 GB, downloads 0.5 GB, repositories with the
-# builds 0.7 GB).
-$SbMinFreeGb = 4
-$SbWarnFreeGb = 10
-$SbSetupSize = 'about 2.8 GB'
+# Free space in GB by IDE: below the minimum the setup stops, below the warning it only warns. Measured on Windows 11:
+# a run without an IDE takes about 2.8 GB with the RP2350 part and the debug tools (tools 1.7 GB, downloads 0.5 GB,
+# repositories with the builds 0.7 GB), 4.3 GB with VS Code (1.4 GB with its extensions, its 0.4 GB archive until it
+# is extracted) and 9.5 GB with CLion (6.7 GB extracted, its 2.4 GB archive until it is extracted).
+$SbMinFreeGb = @{ none = 4; vscode = 6; clion = 14 }
+$SbWarnFreeGb = @{ none = 10; vscode = 12; clion = 20 }
+$SbSetupSize = @{ none = 'about 2.8 GB'; vscode = 'about 4.3 GB with VS Code'; clion = 'about 9.5 GB with CLion' }
+$SbIdeWith = @{ none = 'without an IDE'; vscode = 'with VS Code'; clion = 'with CLion' }
+# Space of the IDEs in tools\, for the report
+$SbVscodeSpace = 'about 1.4 GB'
+$SbClionSpace = 'about 6.7 GB'
+# Where CLion keeps its settings, caches and logs (clion.bat, dataDirectoryName in product-info.json); --version
+# writes nothing there. The setup leaves that to CLion.
+$SbClionProfile = ('CLion writes its settings, caches and logs to %APPDATA%\JetBrains and %LOCALAPPDATA%\JetBrains ' +
+                   'when it runs (not into the setup folder)')
 # Windows 11 starts with build 22000
 $SbMinWindowsBuild = 22000
 # Measured: the longest path of a run is an object file of out8-bcu1, 218 characters plus the folder path twice (CMake
@@ -177,7 +197,7 @@ x64).
   --no-download          the build check downloads nothing (-DSB_NO_DOWNLOAD=ON for build-lpc.cmake)
   --no-rp                only the LPC11xx: no Pico SDK, no picotool, no RP2350 build check
   --no-debug             no debug tools: no OpenOCD, no USB check, no GDB check
-  --ide <name>           IDE of step 5: only none on Windows yet
+  --ide <name>           IDE of step 5: vscode (default, also with --yes), clion or none
   --probe-check          with a plugged in probe and target: OpenOCD only connects and reads (init, targets,
                          shutdown); no flash, no reset. Without this option the setup touches no hardware.
   --probe-target <name>  target of --probe-check: rp2350 (default, openocd/sbdap_pico2.cfg) or lpc1115
@@ -659,12 +679,7 @@ function Read-SbArguments([string[]]$Arguments) {
         }
     }
     if ($script:SbOpt.ide -ne '') {
-        if ($script:SbOpt.ide -cnotin $SbIdes) {
-            Stop-SbSetup 2 "unknown IDE '$($script:SbOpt.ide)', choose one of: $($SbIdes -join ' ')"
-        }
-        if ($script:SbOpt.ide -ne 'none') {
-            Stop-SbSetup 2 "--ide $($script:SbOpt.ide): the IDE is $SbNotYet, use --ide none"
-        }
+        Test-SbIdeChoice $script:SbOpt.ide
     }
     if ($script:SbStopAfter -ne '' -and $script:SbStopAfter -cnotmatch '^[0-7]$') {
         Stop-SbSetup 2 '--stop-after needs a step 0 to 7'
@@ -699,23 +714,36 @@ function Select-SbProbeTarget {
     Write-SbSay "probe check target: $($script:SbProbeTarget) (openocd/$($SbProbeCfg[$script:SbProbeTarget]))"
 }
 
-# Stops if there is less free space than the setup needs, warns if little is left for more builds. A dry run writes
-# only setup.log, so it only warns.
-function Test-SbFreeSpace {
+# Stops unless <ide> is one of SbIdes; the MCUXpresso IDE is not part of this version on Windows
+function Test-SbIdeChoice([string]$Ide) {
+    if ($Ide -ceq 'mcuxpresso') {
+        Stop-SbSetup 2 ('the MCUXpresso IDE is not part of this version on Windows; choose one of: ' +
+                        "$($SbIdes -join ' ')")
+    }
+    if ($Ide -cnotin $SbIdes) {
+        Stop-SbSetup 2 "unknown IDE '$Ide', choose one of: $($SbIdes -join ' ')"
+    }
+}
+
+# Stops if there is less free space than the setup with <ide> needs, warns if little is left for more builds. A dry
+# run writes only setup.log, so it only warns.
+function Test-SbFreeSpace([string]$Ide) {
     $free = Get-SbFreeKb
     $gb = [int64][Math]::Floor($free / 1024 / 1024)
-    if ($free -lt $SbMinFreeGb * 1024 * 1024) {
-        $text = "only $gb GB free in $SbRoot, $SbMinFreeGb GB are needed"
+    $min = $SbMinFreeGb[$Ide]
+    $size = $SbSetupSize[$Ide]
+    if ($free -lt $min * 1024 * 1024) {
+        $text = "only $gb GB free in $SbRoot, $min GB are needed"
         if ($script:SbDryRun) {
-            Write-SbWarn "$text ($SbSetupSize); the setup would stop here"
+            Write-SbWarn "$text ($size); the setup would stop here"
             return
         }
-        Stop-SbSetup 2 "$text ($SbSetupSize)"
+        Stop-SbSetup 2 "$text ($size)"
     }
-    Write-SbSay "free space: $gb GB, $SbMinFreeGb GB needed"
-    if ($free -lt $SbWarnFreeGb * 1024 * 1024) {
-        Write-SbWarn ("less than $SbWarnFreeGb GB free: enough for this setup ($SbSetupSize), but little room for " +
-                      'more builds')
+    Write-SbSay "free space: $gb GB, $min GB needed $($SbIdeWith[$Ide])"
+    if ($free -lt $SbWarnFreeGb[$Ide] * 1024 * 1024) {
+        Write-SbWarn ("less than $($SbWarnFreeGb[$Ide]) GB free: enough for this setup ($size), but little room " +
+                      'for more builds')
     }
 }
 
@@ -748,7 +776,12 @@ function Invoke-SbStep0 {
                         'for x64')
     }
     Write-SbSay 'architecture x64: supported'
-    Test-SbFreeSpace
+    # An IDE that step 5 asks for is counted as the default
+    $ide = $script:SbOpt.ide
+    if ($ide -eq '') {
+        $ide = $SbDefaultIde
+    }
+    Test-SbFreeSpace $ide
     if (Test-SbNet) {
         Write-SbSay 'network: github.com reachable'
     } elseif (Test-SbNeedNetwork) {
@@ -822,6 +855,10 @@ function Invoke-SbStep1 {
     if ($name -ne 'custom') {
         Write-SbWarn ("the library of the profile $name may not have the Windows CMake pin in script/tool-pins.txt " +
                       'yet; step 4 then needs a CMake 3.28 or newer in PATH')
+        if ($script:SbOpt.ide -ne 'none') {
+            Write-SbWarn ("the library of the profile $name may not have the Windows IDE pins in " +
+                          'script/tool-pins.txt yet; step 5 then stops, --ide none leaves the IDE out')
+        }
     }
     Write-SbSay "profile $name"
     Write-SbSay "  lib:  $($script:SbOpt.lib_url) ($($script:SbOpt.lib_branch))"
@@ -958,6 +995,16 @@ function Find-SbGit {
 # output counts as well (OpenOCD writes its version there) and the first line is returned also if <exe> fails; the
 # exit code is in SbFirstLineCode.
 function Get-SbFirstLine([string]$Exe, [string[]]$Arguments, [switch]$WithErrors) {
+    $lines = @(Get-SbLines $Exe $Arguments -WithErrors:$WithErrors)
+    if ($lines.Count -eq 0) {
+        return ''
+    }
+    return "$($lines[0])"
+}
+
+# Runs <exe> with <arguments> and returns its output lines as Get-SbFirstLine, none if it fails (with -WithErrors also
+# then); the exit code is in SbFirstLineCode
+function Get-SbLines([string]$Exe, [string[]]$Arguments, [switch]$WithErrors) {
     $saved = [Console]::OutputEncoding
     $lines = @()
     $code = 1
@@ -978,10 +1025,10 @@ function Get-SbFirstLine([string]$Exe, [string[]]$Arguments, [switch]$WithErrors
         [Console]::OutputEncoding = $saved
     }
     $script:SbFirstLineCode = $code
-    if (($code -ne 0 -and -not $WithErrors) -or $lines.Count -eq 0) {
-        return ''
+    if ($code -ne 0 -and -not $WithErrors) {
+        return @()
     }
-    return "$($lines[0])"
+    return [string[]]@($lines | ForEach-Object { "$_" })
 }
 
 # Runs git with <arguments> and returns its first output line, empty if it fails
@@ -1254,10 +1301,376 @@ function Install-SbPicotool([string]$Pins) {
     $script:SbStateValues['hash.picotool'] = $script:SbPin['PICOTOOL_WINDOWS_X86_64_SHA256']
 }
 
-# Step 5: IDE
+# <text> as a JSON string
+function ConvertTo-SbJsonString([string]$Text) {
+    return (ConvertTo-Json -InputObject $Text -Compress)
+}
+
+# Checks the pins of VS Code (with its commit in the base URL) and of the extensions in VSCODE_EXTENSIONS: download
+# pins and the extension ID VSCODE_EXT_<name>_ID. Each name in VSCODE_EXT_<name>_DEPENDS must come before <name>, so
+# that no dependency comes from the Marketplace. Returns the names in the order of the installation.
+function Test-SbVscodePins([string]$File) {
+    Test-SbDownloadPins $File 'VSCODE'
+    foreach ($key in @('VSCODE_COMMIT', 'VSCODE_EXTENSIONS')) {
+        if ((Get-SbPinValue $key) -eq '') {
+            Stop-SbSetup 2 "${File}: missing value for $key"
+        }
+    }
+    if ($script:SbPin['VSCODE_COMMIT'] -cnotmatch '^[0-9a-f]{40}$') {
+        Stop-SbSetup 2 "${File}: VSCODE_COMMIT is not a commit (40 lower-case hex digits)"
+    }
+    if (-not $script:SbPin['VSCODE_BASE_URL'].Contains($script:SbPin['VSCODE_COMMIT'])) {
+        Stop-SbSetup 2 "${File}: VSCODE_BASE_URL does not contain VSCODE_COMMIT"
+    }
+    $names = @($script:SbPin['VSCODE_EXTENSIONS'] -split ' ' | Where-Object { $_ -ne '' })
+    $before = @()
+    foreach ($name in $names) {
+        if ($name -cnotmatch '^[A-Z0-9_]+$') {
+            Stop-SbSetup 2 "${File}: VSCODE_EXTENSIONS: '$name' is not a name of A-Z, 0-9 and _"
+        }
+        Test-SbDownloadPins $File "VSCODE_EXT_$name"
+        if ((Get-SbPinValue "VSCODE_EXT_${name}_ID") -cnotmatch '^[A-Za-z0-9-]+\.[A-Za-z0-9-]+$') {
+            Stop-SbSetup 2 "${File}: VSCODE_EXT_${name}_ID is not an extension ID (<publisher>.<name>)"
+        }
+        foreach ($need in @((Get-SbPinValue "VSCODE_EXT_${name}_DEPENDS") -split ' ' | Where-Object { $_ -ne '' })) {
+            if ($need -cnotin $before) {
+                Stop-SbSetup 2 "${File}: VSCODE_EXT_${name}_DEPENDS: $need must come before $name in VSCODE_EXTENSIONS"
+            }
+        }
+        $before += $name
+    }
+    return $names
+}
+
+# Step 5 (VS Code): settings.json of the portable VS Code in <target>, written only if it is missing. No updates, no
+# telemetry; no kit scan of CMake Tools, the presets need no kits. No recommendations: for C++ files VS Code offers the
+# C/C++ Extension Pack, one click installs extensions that are not pinned. The C/C++ extension keeps its IntelliSense
+# cache and the browse database of each folder in data\; no chat and AI features, so VS Code starts no Copilot
+# runtime. The values are in the format of VS Code 1.148, which would otherwise rewrite them at the first start.
+function Write-SbVscodeSettings([string]$Target) {
+    $cpptools = Join-Path $Target 'data\cpptools'
+    $values = [ordered]@{
+        'update.mode' = '"none"'
+        'extensions.autoUpdate' = '"off"'
+        'extensions.autoCheckUpdates' = 'false'
+        'extensions.ignoreRecommendations' = 'true'
+        'telemetry.telemetryLevel' = '"off"'
+        'cmake.enableAutomaticKitScan' = 'false'
+        'C_Cpp.intelliSenseCachePath' = (ConvertTo-SbJsonString $cpptools)
+        'C_Cpp.default.browse.databaseFilename' = (ConvertTo-SbJsonString (
+            Join-Path $cpptools 'browse\${workspaceFolderBasename}.browse.vc.db'))
+        'chat.disableAIFeatures' = 'true'
+    }
+    $settings = Join-Path $Target 'data\user-data\User\settings.json'
+    if (-not (Test-Path -LiteralPath $settings -PathType Leaf)) {
+        $lines = @($values.Keys | ForEach-Object { "    `"$_`": $($values[$_])" })
+        $text = "{`n" + ($lines -join ",`n") + "`n}`n"
+        [System.IO.File]::WriteAllText($settings, $text, $SbUtf8)
+        $script:SbStateValues['ide.settings_missing'] = ''
+        return
+    }
+    # The file is the developer's now and stays as it is; only the keys of the setup that it lacks are named
+    $text = [System.IO.File]::ReadAllText($settings)
+    $missing = @($values.Keys | Where-Object { -not $text.Contains("`"$_`"") })
+    $script:SbStateValues['ide.settings_missing'] = $missing -join ', '
+    if ($missing.Count -gt 0) {
+        Write-SbWarn ("the existing $settings lacks $($missing -join ', '); delete it and run the setup again with " +
+                      '--restart to get them')
+    } else {
+        Write-SbSay 'existing settings.json kept, it has all keys of the setup'
+    }
+}
+
+# Step 5 (VS Code): the pinned ZIP in tools\vscode-<version>\ in portable mode (its folder data\ keeps settings,
+# extensions and temporary files in the setup folder, nothing goes to %APPDATA% or %USERPROFILE%\.vscode) and the
+# pinned extensions from their VSIX files, dependencies first. Without a pin nothing comes from the Marketplace: the
+# dependencies are installed before, and the settings switch updates off.
+function Install-SbVscode([string]$Pins) {
+    $names = @(Test-SbVscodePins $Pins)
+    $version = $script:SbPin['VSCODE_VERSION']
+    $target = Join-Path $SbToolsDir "vscode-$version"
+    $file = $script:SbPin['VSCODE_WINDOWS_X86_64_FILE']
+    $sha256 = $script:SbPin['VSCODE_WINDOWS_X86_64_SHA256']
+    $url = "$(Get-SbBaseUrl 'VSCODE')/$file"
+    $extBase = $env:SB_SETUP_FAKE_VSCODE_EXT_BASE_URL
+    if ($script:SbDryRun) {
+        Write-SbSay ("plan: download $url (SHA-256 $sha256) and extract it to $target, portable mode (data\ in " +
+                     'that folder)')
+        foreach ($name in $names) {
+            Write-SbSay ("plan: code --install-extension $($script:SbPin["VSCODE_EXT_${name}_WINDOWS_X86_64_FILE"]) " +
+                         "($($script:SbPin["VSCODE_EXT_${name}_ID"]) $($script:SbPin["VSCODE_EXT_${name}_VERSION"]), " +
+                         'SHA-256 checked)')
+        }
+        return
+    }
+    $code = Join-Path $target 'bin\code.cmd'
+    if (Test-Path -LiteralPath $code -PathType Leaf) {
+        Write-SbSay "VS Code $version already in $target"
+    } elseif ($script:SbOpt.no_download -eq '1') {
+        Stop-SbSetup 2 "VS Code $version is not in $target and --no-download is set"
+    } else {
+        Save-SbDownload $url $file $sha256 ([bool]$env:SB_SETUP_FAKE_VSCODE_BASE_URL)
+        Expand-SbTool $file 'bin\code.cmd' $target
+        # The archive is not needed again: the next run finds VS Code in tools\
+        Remove-Item -LiteralPath (Join-Path $SbDownloads $file) -Force
+        Write-SbSay "VS Code $version extracted to $target, downloads\$file removed"
+    }
+    # Portable mode: VS Code takes data\ next to Code.exe for everything it would write to the user profile, and
+    # data\tmp instead of TEMP
+    foreach ($dir in @('data\extensions', 'data\user-data\User', 'data\tmp', 'data\cpptools\browse')) {
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $target $dir)
+    }
+    Write-SbVscodeSettings $target
+    $installed = @(Get-SbLines $code @('--list-extensions', '--show-versions'))
+    foreach ($name in $names) {
+        $id = $script:SbPin["VSCODE_EXT_${name}_ID"]
+        $extVersion = $script:SbPin["VSCODE_EXT_${name}_VERSION"]
+        if ($installed -contains "$id@$extVersion") {
+            Write-SbSay "extension $id $extVersion already installed"
+            continue
+        }
+        $extFile = $script:SbPin["VSCODE_EXT_${name}_WINDOWS_X86_64_FILE"]
+        $extUrl = "$($script:SbPin["VSCODE_EXT_${name}_BASE_URL"])/$extFile"
+        if ($extBase) {
+            $extUrl = "$extBase/$extFile"
+        }
+        Save-SbDownload $extUrl $extFile $script:SbPin["VSCODE_EXT_${name}_WINDOWS_X86_64_SHA256"] ([bool]$extBase)
+        if ((Invoke-SbLogged $code @('--install-extension', (Join-Path $SbDownloads $extFile))) -ne 0) {
+            Stop-SbSetup 2 "VS Code: installing the extension $id $extVersion failed, see setup.log"
+        }
+        Write-SbSay "extension $id $extVersion installed"
+    }
+    $script:SbStateValues['tool.vscode'] = $target
+}
+
+# Step 5 (CLion): the pinned ZIP in tools\clion-<version>\. The license is up to the developer; nothing is written to
+# .idea\ in the repositories, CLion takes the CMake presets of a project.
+function Install-SbClion([string]$Pins) {
+    Test-SbDownloadPins $Pins 'CLION'
+    $version = $script:SbPin['CLION_VERSION']
+    $target = Join-Path $SbToolsDir "clion-$version"
+    $file = $script:SbPin['CLION_WINDOWS_X86_64_FILE']
+    $sha256 = $script:SbPin['CLION_WINDOWS_X86_64_SHA256']
+    $url = "$(Get-SbBaseUrl 'CLION')/$file"
+    if ($script:SbDryRun) {
+        Write-SbSay "plan: download $url (SHA-256 $sha256) and extract it to $target"
+        return
+    }
+    if (Test-Path -LiteralPath (Join-Path $target 'bin\clion64.exe') -PathType Leaf) {
+        Write-SbSay "CLion $version already in $target"
+    } elseif ($script:SbOpt.no_download -eq '1') {
+        Stop-SbSetup 2 "CLion $version is not in $target and --no-download is set"
+    } else {
+        Save-SbDownload $url $file $sha256 ([bool]$env:SB_SETUP_FAKE_CLION_BASE_URL)
+        Expand-SbTool $file 'bin\clion64.exe' $target
+        Remove-Item -LiteralPath (Join-Path $SbDownloads $file) -Force
+        Write-SbSay "CLion $version extracted to $target, downloads\$file removed"
+    }
+    $script:SbStateValues['tool.clion'] = $target
+}
+
+# workspace\<name>: starts the IDE <what> with the tools of selfbus-env.cmd (written in step 7). <Line> is the command
+# that starts it, with paths relative to the setup folder as %~dp0..\<path>, so that the file holds only ASCII
+# (cmd.exe reads it in the code page of the console) and works with spaces, umlauts and ( ) & in the folder path.
+function Write-SbStarter([string]$Name, [string]$What, [string]$Line) {
+    $lines = @(
+        '@echo off'
+        "rem Starts $What with the tools of selfbus-env.cmd, written by selfbus-setup.ps1"
+        'setlocal'
+        'if exist "%~dp0..\selfbus-env.cmd" goto start'
+        'echo selfbus-env.cmd is missing in the setup folder, run selfbus-setup.cmd to the end first 1>&2'
+        'exit /b 1'
+        ':start'
+        'call "%~dp0..\selfbus-env.cmd"'
+        $Line
+    )
+    [System.IO.File]::WriteAllLines((Join-Path $SbRoot "workspace\$Name"), [string[]]$lines,
+                                    [System.Text.Encoding]::ASCII)
+}
+
+# <path> in the setup folder as %~dp0..\<relative path> for a starter in workspace\
+function Get-SbStarterPath([string]$Path) {
+    return '"%~dp0..\' + [System.IO.Path]::GetRelativePath($SbRoot, $Path) + '"'
+}
+
+# The projects of the build check; each is a folder of the VS Code workspace of its own, because CMake Tools takes
+# only the root of a folder and the roots of the repositories have no CMakePresets.json
+function Get-SbWorkspaceProjects {
+    $projects = @(Join-Path $SbAppsDir 'actuators\outputs\out8-bcu1')
+    if ($script:SbOpt.no_rp -ne '1') {
+        $projects += Join-Path (Get-SbLibDir) 'examples\rp2350-smoke'
+        $projects += Join-Path (Get-SbLibDir) 'examples\rp2350-knx-bcu1'
+    }
+    return $projects
+}
+
+# compile_commands.json of <project> from step 7: the presets write it to their binaryDir cmake-build\<preset>\;
+# out8-bcu1 is built with the configure presets arm (7b) and rp2350-pico2 (7d), the examples with rp2350-pico2
+function Get-SbCompileCommands([string]$Project) {
+    $preset = 'rp2350-pico2'
+    if ((Split-Path -Leaf $Project) -eq 'out8-bcu1' -and $script:SbOpt.no_rp -eq '1') {
+        $preset = 'arm'
+    }
+    return (Join-Path $Project "cmake-build\$preset\compile_commands.json")
+}
+
+# <value> as JSON with an indent of 4 spaces, as the files of VS Code are written
+function ConvertTo-SbJson($Value) {
+    $json = ConvertTo-Json -InputObject $Value -Depth 10
+    return ([regex]::Replace($json, '(?m)^( +)', { param($m) ' ' * ($m.Groups[1].Value.Length * 2) }) + "`n")
+}
+
+# A task of tasks.json: <label> <command> <arguments>, run without a shell
+function New-SbTask([string]$Label, [string]$Command, [string[]]$Arguments) {
+    return [ordered]@{
+        label = $Label; type = 'process'; command = $Command; args = [object[]]$Arguments; problemMatcher = @()
+    }
+}
+
+# Step 5: workspace\ in the setup folder, not in the repositories, with the starter code.cmd or clion.cmd that loads
+# selfbus-env.cmd and starts the IDE. For VS Code also selfbus.code-workspace with the projects of the build check, the
+# library and the apps (code completion from the compile_commands.json of step 7), and workspace\.vscode\ with the
+# flash tasks and the debug configuration of Cortex-Debug. picotool flashes over USB in BOOTSEL mode, OpenOCD over the
+# probe; the ELF is the launch target of CMake Tools. JSON without comments, paths escaped by ConvertTo-Json.
+function Write-SbWorkspace([string]$Ide) {
+    $ws = Join-Path $SbRoot 'workspace'
+    if ($script:SbDryRun) {
+        if ($Ide -eq 'vscode') {
+            Write-SbSay "plan: write $ws\code.cmd, selfbus.code-workspace, .vscode\tasks.json and .vscode\launch.json"
+        } else {
+            Write-SbSay "plan: write $ws\clion.cmd"
+        }
+        return
+    }
+    $null = New-Item -ItemType Directory -Force -Path $ws
+    if ($Ide -eq 'clion') {
+        # start returns at once, so the console window of the starter closes while CLion runs
+        Write-SbStarter 'clion.cmd' 'CLion' ('start "" ' + (Get-SbStarterPath (
+            Join-Path (Get-SbStateValue 'tool.clion') 'bin\clion64.exe')) + ' %*')
+        Write-SbSay "wrote $ws\clion.cmd"
+        return
+    }
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $ws '.vscode')
+    # code.cmd of VS Code starts the window and returns, so does the starter
+    Write-SbStarter 'code.cmd' 'VS Code' ('call ' + (Get-SbStarterPath (
+        Join-Path (Get-SbStateValue 'tool.vscode') 'bin\code.cmd')) + ' "%~dp0selfbus.code-workspace" %*')
+    $lib = Get-SbLibDir
+    $gdb = Get-SbGdbPath
+    $openocd = Get-SbStateValue 'tool.openocd'
+    if ($openocd -eq '') {
+        $openocd = Join-Path $SbToolsDir "openocd-$(Get-SbPinValue 'OPENOCD_VERSION')"
+    }
+    $openocdExe = Join-Path $openocd 'bin\openocd.exe'
+    $scripts = Join-Path $openocd 'openocd\scripts'
+    $picotoolDir = Get-SbStateValue 'tool.picotool_dir'
+    if ($picotoolDir -eq '') {
+        $picotoolDir = Join-Path $SbToolsDir "picotool-$(Get-SbPinValue 'PICOTOOL_VERSION')\picotool"
+    }
+    $cfg = Join-Path $lib 'openocd\sbdap_pico2.cfg'
+    $elf = '${command:cmake.launchTargetPath}'
+    $folders = @()
+    $commands = @()
+    foreach ($project in Get-SbWorkspaceProjects) {
+        if (Test-Path -LiteralPath (Join-Path $project 'CMakePresets.json') -PathType Leaf) {
+            $folders += [ordered]@{ name = (Split-Path -Leaf $project); path = $project }
+            $commands += Get-SbCompileCommands $project
+        } else {
+            Write-SbWarn "$project has no CMakePresets.json, it is not a folder of the workspace"
+        }
+    }
+    $folders += [ordered]@{ name = 'software-arm-lib'; path = $lib }
+    $folders += [ordered]@{ name = 'software-arm-incubation'; path = $SbAppsDir }
+    $folders += [ordered]@{ name = 'selfbus-setup'; path = '.' }
+    $cmake = Get-SbStateValue 'tool.cmake'
+    if ($cmake -eq '') {
+        $cmake = 'cmake'
+    }
+    # "auto" takes the presets in each folder that has a CMakePresets.json; the other folders have no CMakeLists.txt
+    # either, CMake Tools leaves them alone. CMake Tools keeps the chosen configure preset only in the state of VS Code,
+    # no setting selects one; configuring on open would ask for a preset in each project at the same time. So it
+    # configures only when asked, and C/C++ takes the compile_commands.json of the presets built in step 7 (a list is
+    # allowed in the workspace). The library in the apps (submodule) is the folder software-arm-lib already, so the
+    # apps folder hides it.
+    $workspace = [ordered]@{
+        folders = [object[]]$folders
+        settings = [ordered]@{
+            'cmake.useCMakePresets' = 'auto'
+            'cmake.ignoreCMakeListsMissing' = $true
+            'cmake.configureOnOpen' = $false
+            'cmake.exportCompileCommandsFile' = $true
+            'cmake.cmakePath' = $cmake
+            'C_Cpp.default.compileCommands' = [object[]]$commands
+            'files.exclude' = [ordered]@{ 'software-arm-lib' = $true }
+        }
+    }
+    [System.IO.File]::WriteAllText((Join-Path $ws 'selfbus.code-workspace'), (ConvertTo-SbJson $workspace), $SbUtf8)
+    $tasks = @()
+    $configurations = @()
+    if ($script:SbOpt.no_rp -ne '1') {
+        $tasks += New-SbTask 'RP2350: flash over USB (BOOTSEL, picotool load -x)' (
+            Join-Path $picotoolDir 'picotool.exe') @('load', '-x', $elf)
+        if ($script:SbOpt.no_debug -ne '1') {
+            # Braces keep an ELF path with spaces and backslashes together for the Tcl of OpenOCD
+            $tasks += New-SbTask 'RP2350: flash over the probe (OpenOCD program)' $openocdExe @(
+                '-s', $scripts, '-f', $cfg, '-c', "program {$elf} verify reset exit")
+            $configurations += [ordered]@{
+                name = 'RP2350: debug over the probe (Cortex-Debug, OpenOCD)'
+                type = 'cortex-debug'
+                request = 'launch'
+                servertype = 'openocd'
+                cwd = $lib
+                executable = $elf
+                serverpath = $openocdExe
+                searchDir = [object[]]@($scripts)
+                configFiles = [object[]]@($cfg)
+                gdbPath = $gdb
+                armToolchainPath = (Split-Path -Parent $gdb)
+                runToEntryPoint = 'main'
+            }
+        }
+    }
+    [System.IO.File]::WriteAllText((Join-Path $ws '.vscode\tasks.json'),
+                                   (ConvertTo-SbJson ([ordered]@{ version = '2.0.0'; tasks = [object[]]$tasks })),
+                                   $SbUtf8)
+    [System.IO.File]::WriteAllText((Join-Path $ws '.vscode\launch.json'), (ConvertTo-SbJson ([ordered]@{
+        version = '0.2.0'; configurations = [object[]]$configurations })), $SbUtf8)
+    Write-SbSay "wrote $ws\code.cmd, selfbus.code-workspace, .vscode\tasks.json and .vscode\launch.json"
+}
+
+# Step 5: IDE, from --ide or asked; Enter and --yes take vscode
 function Invoke-SbStep5 {
-    $script:SbOpt.ide = 'none'
-    Write-SbSay "IDE: $SbNotYet; use selfbus-env.ps1 or selfbus-env.cmd with CMake and an editor of your choice"
+    if ($script:SbOpt.ide -eq '') {
+        Read-SbAnswer "IDE ($($SbIdes -join ' '))" $SbDefaultIde
+        Test-SbIdeChoice $script:SbAnswer
+        $script:SbOpt.ide = $script:SbAnswer
+        # Step 0 counted the default; an IDE that needs more is checked again before its download
+        if ($SbMinFreeGb[$script:SbOpt.ide] -gt $SbMinFreeGb[$SbDefaultIde]) {
+            Test-SbFreeSpace $script:SbOpt.ide
+        }
+    }
+    # A run that stops in this step continues with this IDE
+    Save-SbState
+    $ide = $script:SbOpt.ide
+    if ($ide -eq 'none') {
+        Write-SbSay ('IDE: none (--ide none); use selfbus-env.ps1 or selfbus-env.cmd with CMake and an editor of ' +
+                     'your choice')
+        return
+    }
+    $pins = Join-Path (Get-SbLibDir) 'script\tool-pins.txt'
+    if (-not (Test-Path -LiteralPath $pins -PathType Leaf)) {
+        if ($script:SbDryRun) {
+            Write-SbSay "plan: set up $ide as pinned in script/tool-pins.txt of the library"
+            return
+        }
+        Stop-SbSetup 2 "the library has no script/tool-pins.txt with the pins of $ide (--ide none skips the IDE)"
+    }
+    Read-SbPins $pins
+    if ($ide -eq 'vscode') {
+        Install-SbVscode $pins
+    } else {
+        Install-SbClion $pins
+    }
+    Write-SbWorkspace $ide
 }
 
 # USB devices of the probes: instance ID and service (driver) of each present device node whose ID starts with
@@ -1647,6 +2060,169 @@ function Test-SbProbe([string]$OpenOcd, [string]$Lib, [string]$Target) {
     return $true
 }
 
+# Step 7 (i): the IDE without hardware and without a window. It starts with --version; VS Code has the pinned version,
+# commit and extensions (code.cmd --list-extensions --show-versions), CLion the pinned version; the files in
+# workspace\ are there, the JSON files are valid (ConvertFrom-Json) and the compile_commands.json that the code
+# completion of VS Code takes are there. Debugging on the board stays manual.
+function Test-SbIde([string]$Ide) {
+    $ws = Join-Path $SbRoot 'workspace'
+    $failed = $false
+    $json = @()
+    if ($Ide -eq 'vscode') {
+        $dir = Get-SbStateValue 'tool.vscode'
+        $code = Join-Path $dir 'bin\code.cmd'
+        $files = @(Join-Path $ws 'code.cmd')
+        $json = @((Join-Path $ws 'selfbus.code-workspace'), (Join-Path $ws '.vscode\tasks.json'),
+                  (Join-Path $ws '.vscode\launch.json'))
+        $out = @()
+        if ($dir -ne '' -and (Test-Path -LiteralPath $code -PathType Leaf)) {
+            $out = @(Get-SbLines $code @('--version'))
+        }
+        if ($out.Count -lt 2) {
+            Write-SbSay "(i) FAIL: VS Code in $dir does not start with --version, see setup.log"
+            Write-SbLog "code --version: exit code $script:SbFirstLineCode, $($out -join ' | ')"
+            return $false
+        }
+        $script:SbStateValues['ide.version'] = "$($out[0]), commit $($out[1])"
+        if ($out[0] -cne (Get-SbPinValue 'VSCODE_VERSION') -or $out[1] -cne (Get-SbPinValue 'VSCODE_COMMIT')) {
+            Write-SbSay ("(i) FAIL: VS Code $($script:SbStateValues['ide.version']), pinned are " +
+                         "$(Get-SbPinValue 'VSCODE_VERSION') and $(Get-SbPinValue 'VSCODE_COMMIT')")
+            $failed = $true
+        } else {
+            Write-SbSay "(i) VS Code $($script:SbStateValues['ide.version'])"
+        }
+        $list = @(Get-SbLines $code @('--list-extensions', '--show-versions'))
+        $found = @()
+        foreach ($name in @((Get-SbPinValue 'VSCODE_EXTENSIONS') -split ' ' | Where-Object { $_ -ne '' })) {
+            $id = "$(Get-SbPinValue "VSCODE_EXT_${name}_ID")@$(Get-SbPinValue "VSCODE_EXT_${name}_VERSION")"
+            if ($list -contains $id) {
+                $found += $id
+            } else {
+                Write-SbSay "(i) FAIL: extension $id is not installed"
+                $failed = $true
+            }
+        }
+        $script:SbStateValues['ide.extensions'] = $found -join ', '
+        if ($found.Count -eq 0) {
+            Write-SbSay '(i) extensions: none'
+        } else {
+            Write-SbSay "(i) extensions: $($found -join ', ')"
+        }
+    } else {
+        # clion64.exe is a program without a console and prints nothing; clion.bat starts the same IDE with java.exe of
+        # its runtime in the console, like clion.sh on Linux
+        $dir = Get-SbStateValue 'tool.clion'
+        $exe = Join-Path $dir 'bin\clion.bat'
+        $files = @(Join-Path $ws 'clion.cmd')
+        $out = @()
+        if ($dir -ne '' -and (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            $out = @(Get-SbLines (Get-SbProgram $exe 'SB_SETUP_FAKE_CLION_PROGRAM') @('--version'))
+        }
+        if ($out.Count -eq 0) {
+            Write-SbSay "(i) FAIL: CLion in $dir does not start with --version, see setup.log"
+            Write-SbLog "clion.bat --version: exit code $script:SbFirstLineCode"
+            return $false
+        }
+        $script:SbStateValues['ide.version'] = $out[0]
+        if (-not $out[0].Contains((Get-SbPinValue 'CLION_VERSION'))) {
+            Write-SbSay "(i) FAIL: $($out[0]), pinned is CLion $(Get-SbPinValue 'CLION_VERSION')"
+            $failed = $true
+        } else {
+            Write-SbSay "(i) $($out[0])"
+        }
+    }
+    foreach ($file in $files + $json) {
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+            Write-SbSay "(i) FAIL: $file missing"
+            $failed = $true
+        }
+    }
+    if ($json.Count -gt 0 -and -not $failed) {
+        $bad = @()
+        foreach ($file in $json) {
+            try {
+                $null = [System.IO.File]::ReadAllText($file) | ConvertFrom-Json -ErrorAction Stop
+            } catch {
+                $bad += "${file}: $($_.Exception.Message)"
+            }
+        }
+        if ($bad.Count -gt 0) {
+            Write-SbSay "(i) FAIL: not valid JSON: $($bad -join '; ')"
+            $failed = $true
+        } else {
+            Write-SbSay '(i) workspace files are valid JSON'
+        }
+    }
+    # The code completion of VS Code takes the compile_commands.json of the build check (C_Cpp.default.compileCommands)
+    if ($Ide -eq 'vscode') {
+        foreach ($project in Get-SbWorkspaceProjects) {
+            $file = Get-SbCompileCommands $project
+            if ((Test-Path -LiteralPath (Join-Path $project 'CMakePresets.json') -PathType Leaf) -and
+                -not (Test-Path -LiteralPath $file -PathType Leaf)) {
+                Write-SbSay "(i) FAIL: $file missing, the code completion of VS Code needs it"
+                $failed = $true
+            }
+        }
+    }
+    if ($failed) {
+        return $false
+    }
+    Write-SbSay '(i) PASS'
+    return $true
+}
+
+# The part IDE of setup-report.txt
+function Get-SbReportIde {
+    $ws = Join-Path $SbRoot 'workspace'
+    'IDE:'
+    if ($script:SbOpt.ide -eq 'vscode') {
+        $vscode = Get-SbReportValue 'tool.vscode'
+        "  VS Code:    $(Get-SbReportValue 'ide.version'), portable mode, settings and extensions in data\ ($vscode)"
+        "  Extensions: $(Get-SbReportValue 'ide.extensions')"
+        '              no other extensions are needed; recommendations are off'
+        $missing = Get-SbStateValue 'ide.settings_missing'
+        if ($missing -ne '') {
+            "  Settings:   $vscode\data\user-data\User\settings.json existed before the setup and lacks $missing;"
+            '              delete it and run the setup again with --restart to get them'
+        }
+        "  Space:      $SbVscodeSpace in tools\ with the extensions"
+        "  Start:      $ws\code.cmd (loads selfbus-env.cmd)"
+        "  Workspace:  $ws\selfbus.code-workspace, tasks and launch configuration in $ws\.vscode"
+        '  First start: confirm "Trust" for the folders of the workspace, the extensions start only then;'
+        '              the code completion takes the compile_commands.json of the build check'
+        '  Build:      "CMake: Select Configure Preset" once in each project, then "CMake: Build"'
+        if ($script:SbOpt.no_rp -eq '1') {
+            '  RP2350 flash and debug: not set up (--no-rp)'
+        } else {
+            $flash = '"RP2350: flash over USB (BOOTSEL, picotool load -x)"'
+            if ($script:SbOpt.no_debug -ne '1') {
+                $flash += ' and "RP2350: flash over the probe (OpenOCD program)"'
+            }
+            "  Flash:      tasks $flash, for the launch target of CMake Tools"
+            if ($script:SbOpt.no_debug -eq '1') {
+                '  Debug:      not set up (--no-debug)'
+            } else {
+                '  Debug:      "RP2350: debug over the probe (Cortex-Debug, OpenOCD)": manual, needs the board'
+            }
+        }
+    } elseif ($script:SbOpt.ide -eq 'clion') {
+        "  CLion:      $(Get-SbReportValue 'ide.version') ($(Get-SbReportValue 'tool.clion'))"
+        '  License:    your own JetBrains license (or the trial), CLion asks at the first start'
+        '  First start: confirm "Trust Project" when CLion opens a project'
+        "  Space:      $SbClionSpace in tools\"
+        "  Start:      $ws\clion.cmd (loads selfbus-env.cmd, so CLion finds CMake, Ninja and the toolchains)"
+        ('  Projects:   open a folder with CMakePresets.json, e.g. ' +
+         "$(Join-Path $SbAppsDir 'actuators\outputs\out8-bcu1'), and enable its presets")
+        '              (Settings, Build, Execution, Deployment, CMake); nothing is written to .idea\'
+        "  Profile:    $SbClionProfile"
+        '  Flash, debug: picotool and OpenOCD from selfbus-env.cmd; debugging on the board: manual'
+    } else {
+        '  none (--ide none)'
+        return
+    }
+    '  LPC11xx debugging: not in the workspace yet; probe check with --probe-check --probe-target lpc1115'
+}
+
 # The first line of <exe> --version, or why there is none
 function Get-SbToolVersion([string]$Exe) {
     if ($Exe -eq '' -or -not (Test-Path -LiteralPath $Exe -PathType Leaf)) {
@@ -1788,8 +2364,7 @@ function Write-SbReport([string]$Cmake, [string]$Arm, [string]$Ninja, [string]$L
         $r.Add("  USB:      $(Get-SbReportValue 'usb')")
     }
     $r.Add('')
-    $r.Add('IDE:')
-    $r.Add("  none ($SbNotYet)")
+    $r.AddRange([string[]]@(Get-SbReportIde))
     $r.Add('')
     $r.Add('build-lpc-summary.txt:')
     if (Test-Path -LiteralPath $summary -PathType Leaf) {
@@ -1821,6 +2396,11 @@ function Get-SbExe([string]$Program) {
 # The last lines of a run, in setup-report.txt and on the console. The script changes no profile and no user
 # environment variable.
 function Get-SbFinalHints {
+    if ($script:SbOpt.ide -eq 'vscode') {
+        "Start VS Code: `"$(Join-Path $SbRoot 'workspace\code.cmd')`""
+    } elseif ($script:SbOpt.ide -eq 'clion') {
+        "Start CLion: `"$(Join-Path $SbRoot 'workspace\clion.cmd')`""
+    }
     "Use in PowerShell: . `"$SbEnvPs1`""
     "Use in cmd.exe: call `"$SbEnvCmd`""
     'For every new PowerShell add the first line to your $PROFILE; the setup does not change it'
@@ -1850,6 +2430,11 @@ function Invoke-SbStep7 {
                 Write-SbSay ("plan: (h) probe check of the $($script:SbProbeTarget), openocd -f " +
                              "openocd/$($SbProbeCfg[$script:SbProbeTarget]) -c init -c targets -c shutdown")
             }
+        }
+        if ($script:SbOpt.ide -eq 'vscode') {
+            Write-SbSay 'plan: (i) code --version, the pinned extensions of VS Code and the files in workspace\'
+        } elseif ($script:SbOpt.ide -eq 'clion') {
+            Write-SbSay 'plan: (i) clion.bat --version and the files in workspace\'
         }
         Write-SbSay "plan: write $SbEnvPs1, $SbEnvCmd and $SbReport"
         return
@@ -1936,7 +2521,14 @@ function Invoke-SbStep7 {
             $ok = $false
         }
     }
-    $script:SbResult['7i'] = "SKIP ($SbNotYet)"
+    if ($script:SbOpt.ide -eq '' -or $script:SbOpt.ide -eq 'none') {
+        $script:SbResult['7i'] = 'SKIP (--ide none)'
+    } elseif (Test-SbIde $script:SbOpt.ide) {
+        $script:SbResult['7i'] = 'PASS'
+    } else {
+        $script:SbResult['7i'] = 'FAIL'
+        $ok = $false
+    }
     $script:SbResult['7j'] = "SKIP ($SbNotYet)"
     Write-SbEnv $cmake $arm $ninja
     $script:SbResult['7'] = 'PASS'

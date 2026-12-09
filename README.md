@@ -151,8 +151,31 @@ OpenOCD with `openocd/sbdap_pico2.cfg` or `openocd/sbdap_lpc1115.cfg` to a plugg
 (`init`, `targets`, `shutdown`); without it the setup touches no hardware. The script only reports whether long paths
 are enabled, it changes nothing. Microsoft Defender scans every extracted file, so extracting the Arm GNU Toolchain
 takes a while; the script adds no exclusion. Windows 10 is not tested (the script continues after a yes or with
-`--force-distro`), ARM64 is not supported. The IDEs are not available on Windows yet. Offline tests:
+`--force-distro`), ARM64 is not supported. Offline tests:
 `pwsh -NoProfile -File script/setup/test/test-setup.ps1 <new folder>`.
+
+### IDE (Windows)
+Step 5 sets up VS Code or CLion as on Linux: `--ide vscode` (default, also with `--yes`), `--ide clion` or `--ide none`;
+without the option the script asks. The MCUXpresso IDE is not part of the Windows setup yet (`--ide mcuxpresso` stops).
+The ZIP of the IDE (VS Code `win32-x64`, CLion `.win.zip`) and the VSIX files are pinned in `script/tool-pins.txt`,
+checked with their SHA-256 before they are extracted or installed, and the ZIP is removed after that. Space (Windows
+11): VS Code with its extensions takes about 1.4 GB, CLion about 6.7 GB extracted (2.4 GB archive while it is
+extracted); a whole setup about 2.8 GB without an IDE, 4.3 GB with VS Code, 9.5 GB with CLion. Step 0 asks for at least
+4, 6 or 14 GB free.
+- **VS Code** goes to `tools\vscode-<version>\` in portable mode: its `data\` folder keeps settings, extensions,
+  caches and temporary files, nothing goes to `%APPDATA%` or `%USERPROFILE%\.vscode`. The settings and the seven
+  extensions are the same as on Linux (C/C++ as its `win32-x64` VSIX). `workspace\code.cmd` loads `selfbus-env.cmd`
+  and opens `workspace\selfbus.code-workspace` (same folders and settings as on Linux); `workspace\.vscode\` has the
+  two RP2350 flash tasks (`picotool.exe load -x`, OpenOCD `program`) and the Cortex-Debug configuration with
+  `openocd.exe` and `arm-none-eabi-gdb.exe` of the setup.
+- **CLion** goes to `tools\clion-<version>\`, the license is yours (or the trial). Start it with
+  `workspace\clion.cmd`, so it finds the tools of `selfbus-env.cmd`, and open a project folder with
+  `CMakePresets.json`; nothing is written to `.idea\` in the repositories. CLion itself keeps its settings, caches
+  and logs in your user profile (`%APPDATA%\JetBrains`, `%LOCALAPPDATA%\JetBrains`), as any CLion does.
+
+The starters in `workspace\` start the IDE and end, so no console window has to stay open. The build check (7i)
+starts the IDE only with `--version` (no window), compares VS Code, its commit and extensions or the CLion version
+with the pins and checks that the files in `workspace\` are there and valid JSON.
 
 ## Unit tests of the sblib
 For unit testing of the sblib, the following projects must be imported into the workspace and opened:  
