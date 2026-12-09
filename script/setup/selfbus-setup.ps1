@@ -1,0 +1,1527 @@
+#Requires -Version 7.4
+# Guided setup of the Selfbus build environment for the LPC11xx on Windows (Windows 11 x64).
+#
+# Put this file and selfbus-setup.cmd into an empty folder and start the starter there: selfbus-setup.cmd [options]
+# (it gets PowerShell 7 when there is none; pwsh -File selfbus-setup.ps1 [options] works as well).
+# Everything is written below that folder:
+#   repos\software-arm-incubation\     apps, submodule software-arm-lib = the library on the branch of the profile
+#   tools\pwsh-<version>\              PowerShell 7, only if there is no pwsh 7.4 or newer (by selfbus-setup.cmd)
+#   tools\git-<version>\               PortableGit, only if there is no git in PATH
+#   tools\cmake-<version>\             only if the CMake in PATH is older than 3.28
+#   tools\arm-gnu-toolchain-<version>\ Arm GNU Toolchain (with GDB)
+#   tools\ninja-<version>\             Ninja
+#   downloads\                         downloads, each checked with its SHA-256 before it is extracted
+#   selfbus-env.ps1, selfbus-env.cmd   set ARM_TOOLCHAIN_PATH and PATH, for PowerShell (dot-source it) and cmd.exe
+#   setup-state.txt, setup.log, setup-report.txt
+# Nothing is installed into the system: no administrator rights, no registry, no user environment variables.
+# Versions, URLs and SHA-256 of the Arm GNU Toolchain, Ninja and CMake are pinned in script/tool-pins.txt of the
+# library; the PortableGit pin below is a copy of PORTABLE_GIT_* there (step 3 runs before the library is cloned).
+#
+# Steps: 0 checks, 1 profile, 2 system packages (not needed on Windows), 3 repositories, 4 tools (CMake, Arm GNU
+# Toolchain, Ninja), 5 IDE and 6 debug tools (not available on Windows yet), 7 build check and report (LPC11xx). An
+# interrupted run continues at the first open step.
+#
+# Test hooks (only for script/setup/test/, not for normal use):
+#   SB_SETUP_FAKE_WINDOWS_BUILD=<n>         build number of Windows
+#   SB_SETUP_ARCH=<arch>                    architecture of Windows (X64, Arm64, ...)
+#   SB_SETUP_FAKE_FREE_KB=<n>               free space in KiB
+#   SB_SETUP_FAKE_NET=ok|fail               result of the network check
+#   SB_SETUP_FAKE_LONG_PATHS=0|1            LongPathsEnabled of Windows
+#   SB_SETUP_FAKE_CMAKE_VERSION=<v>|none    version of the CMake in PATH
+#   SB_SETUP_FAKE_GIT_IN_PATH=none          take no git from PATH
+#   SB_SETUP_FAKE_HOST_COMPILER=none        no host compiler in PATH
+#   SB_SETUP_FAKE_GIT_BASE_URL=<url>        download PortableGit from here (file:// works), the SHA-256 is checked
+#                                           anyway
+#   SB_SETUP_FAKE_CMAKE_BASE_URL=<url>      the same for CMake
+#   SB_SETUP_FAKE_ARM_GNU_BASE_URL=<url>    the same for the Arm GNU Toolchain
+#   SB_SETUP_FAKE_NINJA_BASE_URL=<url>      the same for Ninja
+
+Set-StrictMode -Version 3.0
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+
+# Profiles: library and apps repository with branch. The library is cloned into the path of the submodule
+# software-arm-lib of the apps.
+$SbForksBranch = 'RP235x-compatibility'
+$SbProfiles = @('forks', 'selfbus', 'darthyson', 'custom')
+$SbDefaultProfile = 'forks'
+# IDE of step 5: only none on Windows yet
+$SbIdes = @('none', 'vscode', 'clion', 'mcuxpresso')
+$SbProfileLibUrl = @{
+    forks     = 'https://github.com/Doumanix/software-arm-lib.git'
+    selfbus   = 'https://github.com/selfbus/software-arm-lib.git'
+    darthyson = 'https://github.com/Darthyson/software-arm-lib.git'
+}
+$SbProfileLibBranch = @{ forks = $SbForksBranch; selfbus = 'main'; darthyson = 'dev/lib-refactor' }
+$SbProfileAppsUrl = @{
+    forks     = 'https://github.com/Doumanix/software-arm-incubation.git'
+    selfbus   = 'https://github.com/selfbus/software-arm-incubation.git'
+    darthyson = 'https://github.com/Darthyson/software-arm-incubation.git'
+}
+$SbProfileAppsBranch = @{ forks = $SbForksBranch; selfbus = 'main'; darthyson = 'dev/apps-lib-refactor' }
+$SbProfileText = [ordered]@{
+    forks     = 'public forks with the CMake build (recommended)'
+    selfbus   = 'Selfbus upstream main (script/build-lpc.cmake may be missing)'
+    darthyson = 'Darthyson dev/*lib-refactor (script/build-lpc.cmake may be missing)'
+    custom    = 'own URLs and branches (--lib-url, --lib-branch, --apps-url, --apps-branch)'
+}
+
+# PortableGit for step 3, a copy of PORTABLE_GIT_* in script/tool-pins.txt; change both together
+$SbGitPin = @{
+    VERSION  = '2.56.1.windows.2'
+    BASE_URL = 'https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2'
+    FILE     = 'PortableGit-2.56.1.2-64-bit.7z.exe'
+    SHA256   = '61c3b2828a05e801c8b0f70abfd6df3d8af8c25dfd117d96aadb28f6f326f391'
+}
+
+# Fixed time stamp for the build check, so that the image hashes can be compared (2025-01-01 00:00:00 UTC)
+$SbSourceDateEpoch = '1735689600'
+$SbMinCmake = '3.28'
+# Free space in GB: below the minimum the setup stops, below the warning it only warns. Measured on Windows 11: a run
+# takes about 2.6 GB (tools 1.6 GB, downloads 0.5 GB, repositories with the builds 0.6 GB).
+$SbMinFreeGb = 4
+$SbWarnFreeGb = 10
+$SbSetupSize = 'about 2.6 GB'
+# Windows 11 starts with build 22000
+$SbMinWindowsBuild = 22000
+# Measured: the longest path of a run is an object file of out8-bcu1, 218 characters plus the folder path twice (CMake
+# puts the full path of a source outside the project below CMakeFiles). With a longer folder path a build may hit the
+# limit of 260 characters when long paths are off.
+$SbLongFolderPath = 20
+$SbSteps = @('0', '1', '2', '3', '4', '5', '6', '7')
+$SbNotYet = 'not available on Windows yet'
+
+$SbRoot = $PSScriptRoot
+$SbStartDir = (Get-Location).ProviderPath
+$SbLog = Join-Path $SbRoot 'setup.log'
+$SbState = Join-Path $SbRoot 'setup-state.txt'
+$SbEnvPs1 = Join-Path $SbRoot 'selfbus-env.ps1'
+$SbEnvCmd = Join-Path $SbRoot 'selfbus-env.cmd'
+$SbReport = Join-Path $SbRoot 'setup-report.txt'
+$SbAppsDir = Join-Path $SbRoot 'repos\software-arm-incubation'
+$SbToolsDir = Join-Path $SbRoot 'tools'
+$SbDownloads = Join-Path $SbRoot 'downloads'
+$SbSystem32 = Join-Path $env:SystemRoot 'System32'
+$SbCurl = Join-Path $SbSystem32 'curl.exe'
+$SbUtf8 = [System.Text.UTF8Encoding]::new($false)
+
+# Options and state
+$SbYes = $false
+$SbDryRun = $false
+$SbProbeCheck = $false
+$SbRestart = $false
+$SbResume = $false
+$SbStopAfter = ''
+$SbOpt = [ordered]@{
+    profile = ''; lib_url = ''; lib_branch = ''; apps_url = ''; apps_branch = ''; with_host_tests = '0'
+    force_distro = '0'; no_download = '0'; no_rp = '0'; no_debug = '0'; ide = ''
+}
+$SbCli = @{}
+$SbStateValues = [ordered]@{}
+$SbResult = @{}
+$SbPin = @{}
+$SbDone = [System.Collections.Generic.List[string]]::new()
+# Steps that this run skipped because an earlier run had done them; they are not checked again
+$SbSkipped = [System.Collections.Generic.List[string]]::new()
+$SbStep = '-'
+$SbAnswer = ''
+$SbAnswerEof = $false
+$SbEnded = $false
+# git of step 3
+$SbGit = ''
+
+function Show-SbUsage {
+    @'
+Usage: selfbus-setup.cmd [options]
+
+Sets up the Selfbus build environment for the LPC11xx in the folder of this script (Windows 11 x64).
+
+  --profile <name>       forks (default), selfbus, darthyson or custom
+  --lib-url <url>        library repository for the profile custom (URL, file:// or local path)
+  --lib-branch <branch>  library branch for the profile custom
+  --apps-url <url>       apps repository for the profile custom
+  --apps-branch <branch> apps branch for the profile custom
+  --yes                  no questions, take the recommended answers
+  --allow-sudo           no effect on Windows: nothing is installed into the system
+  --force-distro         continue on a Windows version that is not tested (Windows 10)
+  --with-host-tests      also build and run the host tests of the library (needs a host compiler in PATH)
+  --no-download          the build check downloads nothing (-DSB_NO_DOWNLOAD=ON for build-lpc.cmake)
+  --no-rp                only the LPC11xx (the RP2350 part is not available on Windows yet)
+  --no-debug             no debug tools (not available on Windows yet)
+  --ide <name>           IDE of step 5: only none on Windows yet
+  --probe-check          not available on Windows yet
+  --dry-run              only show the plan, write nothing but setup.log
+  --restart              start again at step 0 (keeps repositories and tools, the old state goes to setup-state.txt.old)
+  --resume               continue the earlier run in this folder (as without the option); stops if there is none
+  --stop-after <step>    stop after this step, 0 to 7 (for tests)
+  --help                 this text
+'@
+}
+
+function Write-SbLog([string]$Text) {
+    $line = '[{0}] {1}{2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Text, [Environment]::NewLine
+    [System.IO.File]::AppendAllText($SbLog, $line, $SbUtf8)
+}
+
+function Write-SbSay([string]$Text) {
+    if ($script:SbStep -eq '-') {
+        [Console]::Out.WriteLine($Text)
+        Write-SbLog $Text
+    } else {
+        [Console]::Out.WriteLine("[$script:SbStep] $Text")
+        Write-SbLog "[$script:SbStep] $Text"
+    }
+}
+
+function Write-SbWarn([string]$Text) {
+    Write-SbSay "WARNING: $Text"
+}
+
+# Stops the script with a message; <code> 2 = stopped by a check or an answer, 4 = repository conflict, 5 = build
+# check failed
+function Stop-SbSetup([int]$Code, [string]$Text) {
+    Write-SbSay "ERROR: $Text"
+    $script:SbEnded = $true
+    exit $Code
+}
+
+# Runs a program, its output goes to the console and to the log; returns its exit code. <Environment> sets
+# environment variables for this program only ($null removes one), <Dir> is its working folder.
+function Invoke-SbLogged {
+    param([string]$Exe, [string[]]$Arguments = @(), [string]$Dir = '', [hashtable]$Environment = @{})
+    $saved = @{}
+    $code = 0
+    Write-SbLog "> $Exe $($Arguments -join ' ')"
+    foreach ($key in $Environment.Keys) {
+        $saved[$key] = [Environment]::GetEnvironmentVariable($key)
+        [Environment]::SetEnvironmentVariable($key, $Environment[$key])
+    }
+    if ($Dir -ne '') {
+        Push-Location -LiteralPath $Dir
+    }
+    try {
+        & $Exe @Arguments 2>&1 | ForEach-Object {
+            $line = "$_"
+            [Console]::Out.WriteLine($line)
+            Write-SbLog $line
+        }
+        $code = $LASTEXITCODE
+    } catch {
+        Write-SbLog "$_"
+        [Console]::Out.WriteLine("$_")
+        $code = 127
+    } finally {
+        if ($Dir -ne '') {
+            Pop-Location
+        }
+        foreach ($key in $saved.Keys) {
+            [Environment]::SetEnvironmentVariable($key, $saved[$key])
+        }
+    }
+    return $code
+}
+
+# Asks <question>; the answer is in SbAnswer, Enter or --yes takes the default. Without any input (end of file) the
+# default is taken too and SbAnswerEof is set; only use this for harmless defaults.
+function Read-SbAnswer([string]$Question, [string]$Default) {
+    $script:SbAnswerEof = $false
+    if ($script:SbYes) {
+        $script:SbAnswer = $Default
+        Write-SbLog "$Question -> $Default (--yes)"
+        return
+    }
+    [Console]::Out.Write("$Question [$Default]: ")
+    $line = [Console]::In.ReadLine()
+    if ($null -eq $line) {
+        [Console]::Out.WriteLine()
+        $script:SbAnswerEof = $true
+        $line = ''
+    }
+    if ($line -eq '') {
+        $line = $Default
+    }
+    $script:SbAnswer = $line
+    if ($script:SbAnswerEof) {
+        Write-SbLog "$Question -> (no answer)"
+    } else {
+        Write-SbLog "$Question -> $line"
+    }
+}
+
+# Asks a yes/no question <question>, default <y|n>: true for yes. Without any input the answer is no, whatever the
+# default (a yes may continue on an untested system).
+function Confirm-SbQuestion([string]$Question, [string]$Default) {
+    $hint = 'y/N'
+    if ($Default -eq 'y') {
+        $hint = 'Y/n'
+    }
+    Read-SbAnswer "$Question ($hint)" $Default
+    if ($script:SbAnswerEof) {
+        Write-SbSay 'no answer, taken as no'
+        return $false
+    }
+    return ($script:SbAnswer -eq 'y' -or $script:SbAnswer -eq 'yes')
+}
+
+# True if version <a> >= <b> (numeric parts, suffixes such as -rc1 are ignored)
+function Test-SbVersionGe([string]$A, [string]$B) {
+    $x = ($A -split '[-+~]')[0] -split '\.'
+    $y = ($B -split '[-+~]')[0] -split '\.'
+    for ($i = 0; $i -lt 3; $i++) {
+        $p = 0
+        $q = 0
+        if ($i -lt $x.Count) {
+            $p = [int64]('0' + ($x[$i] -replace '[^0-9]', ''))
+        }
+        if ($i -lt $y.Count) {
+            $q = [int64]('0' + ($y[$i] -replace '[^0-9]', ''))
+        }
+        if ($p -gt $q) {
+            return $true
+        } elseif ($p -lt $q) {
+            return $false
+        }
+    }
+    return $true
+}
+
+# True if <url> is a local path (not scheme://... and not user@host:...)
+function Test-SbLocalPath([string]$Url) {
+    return (-not $Url.Contains('://') -and $Url -notmatch '^[^/\\]+@[^/\\]+:')
+}
+
+# Full path of a local path, without a trailing separator
+function Get-SbFullPath([string]$Path) {
+    return [System.IO.Path]::GetFullPath($Path).TrimEnd('\', '/')
+}
+
+# Compares two repository URLs; local paths are compared as full paths, without case
+function Test-SbSameUrl([string]$A, [string]$B) {
+    if ($A -ceq $B) {
+        return $true
+    }
+    if ((Test-SbLocalPath $A) -and (Test-SbLocalPath $B) -and (Test-Path -LiteralPath $A -PathType Container) -and
+        (Test-Path -LiteralPath $B -PathType Container)) {
+        return ((Get-SbFullPath $A) -eq (Get-SbFullPath $B))
+    }
+    return $false
+}
+
+function Get-SbWindowsBuild {
+    if ($env:SB_SETUP_FAKE_WINDOWS_BUILD) {
+        return [int]$env:SB_SETUP_FAKE_WINDOWS_BUILD
+    }
+    return [Environment]::OSVersion.Version.Build
+}
+
+function Get-SbWindowsName([int]$Build) {
+    if ($Build -ge $SbMinWindowsBuild) {
+        return "Windows 11 (build $Build)"
+    }
+    if ($Build -ge 10240) {
+        return "Windows 10 (build $Build)"
+    }
+    return "Windows (build $Build)"
+}
+
+function Get-SbArch {
+    if ($env:SB_SETUP_ARCH) {
+        return $env:SB_SETUP_ARCH
+    }
+    return [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString()
+}
+
+function Get-SbFreeKb {
+    if ($env:SB_SETUP_FAKE_FREE_KB) {
+        return [int64]$env:SB_SETUP_FAKE_FREE_KB
+    }
+    return [int64]([System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($SbRoot)).AvailableFreeSpace / 1024)
+}
+
+function Test-SbNet {
+    switch ($env:SB_SETUP_FAKE_NET) {
+        'ok' { return $true }
+        'fail' { return $false }
+    }
+    & $SbCurl --head --silent --fail --max-time 15 --output NUL https://github.com 2>$null
+    return ($LASTEXITCODE -eq 0)
+}
+
+function Get-SbLongPaths {
+    if ($env:SB_SETUP_FAKE_LONG_PATHS) {
+        return $env:SB_SETUP_FAKE_LONG_PATHS
+    }
+    try {
+        return [string](Get-ItemPropertyValue -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' `
+                            -Name LongPathsEnabled)
+    } catch {
+        return '0'
+    }
+}
+
+# Version of the CMake in PATH, empty if there is none
+function Get-SbSystemCmakeVersion {
+    if ($env:SB_SETUP_FAKE_CMAKE_VERSION) {
+        if ($env:SB_SETUP_FAKE_CMAKE_VERSION -ne 'none') {
+            return $env:SB_SETUP_FAKE_CMAKE_VERSION
+        }
+        return ''
+    }
+    $cmake = Get-Command cmake -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $cmake) {
+        return ''
+    }
+    return ((Get-SbFirstLine $cmake.Source @('--version')) -split ' ')[-1]
+}
+
+function Get-SbPathCommand([string]$Name) {
+    $found = Get-Command $Name -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($null -eq $found) {
+        return ''
+    }
+    return $found.Source
+}
+
+# git in PATH, empty if there is none
+function Get-SbPathGit {
+    if ($env:SB_SETUP_FAKE_GIT_IN_PATH -eq 'none') {
+        return ''
+    }
+    return (Get-SbPathCommand 'git.exe')
+}
+
+# Host compiler for the host tests in PATH, empty if there is none
+function Get-SbHostCompiler {
+    if ($env:SB_SETUP_FAKE_HOST_COMPILER -eq 'none') {
+        return ''
+    }
+    foreach ($name in @('g++.exe', 'clang++.exe', 'cl.exe')) {
+        $found = Get-SbPathCommand $name
+        if ($found -ne '') {
+            return $found
+        }
+    }
+    return ''
+}
+
+# Reads <file> (KEY=VALUE, rules in its header) into SbPin
+function Read-SbPins([string]$File) {
+    $script:SbPin = @{}
+    $number = 0
+    foreach ($raw in [System.IO.File]::ReadAllLines($File)) {
+        $number++
+        $line = $raw.TrimEnd("`r")
+        if ($line -match '^\s*(#.*)?$') {
+            continue
+        }
+        if ($line -match '[\[\];]') {
+            Stop-SbSetup 2 "${File}:${number}: unsupported character"
+        }
+        if ($line -cnotmatch '^([A-Z0-9_]+)=(.*)$') {
+            Stop-SbSetup 2 "${File}:${number}: expected KEY=VALUE, found '$line'"
+        }
+        if ($script:SbPin.ContainsKey($Matches[1])) {
+            Stop-SbSetup 2 "${File}:${number}: duplicate key $($Matches[1])"
+        }
+        $script:SbPin[$Matches[1]] = $Matches[2]
+    }
+}
+
+function Get-SbPinValue([string]$Key) {
+    if ($script:SbPin.ContainsKey($Key)) {
+        return $script:SbPin[$Key]
+    }
+    return ''
+}
+
+# Checks the Windows download pins of <tool> (CMAKE, ARM_GNU, NINJA): they exist, the base URL or the file name
+# contains the version, the base URL is HTTPS and the SHA-256 has 64 lower-case hex digits
+function Test-SbDownloadPins([string]$File, [string]$Tool) {
+    foreach ($key in @("${Tool}_VERSION", "${Tool}_BASE_URL", "${Tool}_WINDOWS_X86_64_FILE",
+                       "${Tool}_WINDOWS_X86_64_SHA256")) {
+        if ((Get-SbPinValue $key) -eq '') {
+            Stop-SbSetup 2 "${File}: missing value for $key"
+        }
+    }
+    $version = $script:SbPin["${Tool}_VERSION"]
+    $base = $script:SbPin["${Tool}_BASE_URL"]
+    $name = $script:SbPin["${Tool}_WINDOWS_X86_64_FILE"]
+    if (-not $base.Contains($version) -and -not $name.Contains($version)) {
+        Stop-SbSetup 2 "${File}: neither ${Tool}_BASE_URL nor ${Tool}_WINDOWS_X86_64_FILE contains $version"
+    }
+    if (-not $base.StartsWith('https://')) {
+        Stop-SbSetup 2 "${File}: ${Tool}_BASE_URL must start with https://"
+    }
+    if ($name -match '[/\\]') {
+        Stop-SbSetup 2 "${File}: ${Tool}_WINDOWS_X86_64_FILE is not a file name"
+    }
+    if ($script:SbPin["${Tool}_WINDOWS_X86_64_SHA256"] -cnotmatch '^[0-9a-f]{64}$') {
+        Stop-SbSetup 2 "${File}: ${Tool}_WINDOWS_X86_64_SHA256 is not a SHA-256 (64 lower-case hex digits)"
+    }
+}
+
+# State file: one KEY=VALUE per line, read without executing it
+function Read-SbState {
+    if (-not (Test-Path -LiteralPath $SbState -PathType Leaf)) {
+        return
+    }
+    foreach ($raw in [System.IO.File]::ReadAllLines($SbState)) {
+        $line = $raw.TrimEnd("`r")
+        if ($line.StartsWith('#') -or -not $line.Contains('=')) {
+            continue
+        }
+        $key = $line.Substring(0, $line.IndexOf('='))
+        $value = $line.Substring($line.IndexOf('=') + 1)
+        if ($key -eq 'done') {
+            $script:SbDone.Add($value)
+        } else {
+            $script:SbStateValues[$key] = $value
+        }
+    }
+}
+
+function Save-SbState {
+    if ($script:SbDryRun) {
+        return
+    }
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add("# State of selfbus-setup.ps1, written $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss'). Use --restart to " +
+               'start again.')
+    $options = [string[]]@($script:SbOpt.Keys | ForEach-Object { "option.$_=$($script:SbOpt[$_])" })
+    [Array]::Sort($options, [StringComparer]::Ordinal)
+    $lines.AddRange($options)
+    $values = [string[]]@($script:SbStateValues.Keys | Where-Object { -not $_.StartsWith('option.') } |
+                          ForEach-Object { "$_=$($script:SbStateValues[$_])" })
+    [Array]::Sort($values, [StringComparer]::Ordinal)
+    $lines.AddRange($values)
+    foreach ($step in $script:SbDone) {
+        $lines.Add("done=$step")
+    }
+    [System.IO.File]::WriteAllLines("$SbState.tmp", $lines, $SbUtf8)
+    Move-Item -LiteralPath "$SbState.tmp" -Destination $SbState -Force
+}
+
+function Test-SbStepDone([string]$Step) {
+    return $script:SbDone.Contains($Step)
+}
+
+function Set-SbStepDone([string]$Step) {
+    if (-not (Test-SbStepDone $Step)) {
+        $script:SbDone.Add($Step)
+    }
+    Save-SbState
+}
+
+function Get-SbStateValue([string]$Key) {
+    if ($script:SbStateValues.Contains($Key)) {
+        return $script:SbStateValues[$Key]
+    }
+    return ''
+}
+
+# Takes the options of an earlier run; an option given now must match it. An empty value was not chosen yet, so the
+# option given now counts. The profile custom was called eigen before; a state with that name continues as custom.
+function Merge-SbStateOptions {
+    if ((Get-SbStateValue 'option.profile') -eq 'eigen') {
+        $script:SbStateValues['option.profile'] = 'custom'
+        Write-SbSay 'the earlier run used the profile eigen, now called custom'
+    }
+    foreach ($key in @($script:SbOpt.Keys)) {
+        $stored = Get-SbStateValue "option.$key"
+        if ($stored -eq '') {
+            continue
+        }
+        if ($script:SbCli.ContainsKey($key) -and $script:SbOpt[$key] -cne $stored) {
+            Stop-SbSetup 2 ("option $key is '$($script:SbOpt[$key])', the earlier run used '$stored'. Use --restart " +
+                            'to start again.')
+        }
+        $script:SbOpt[$key] = $stored
+    }
+}
+
+function Get-SbLibDir {
+    return (Join-Path $SbAppsDir 'software-arm-lib')
+}
+
+# True if <url> needs no network (local path or file://)
+function Test-SbOfflineUrl([string]$Url) {
+    return ((Test-SbLocalPath $Url) -or $Url.StartsWith('file://'))
+}
+
+function Test-SbNeedNetwork {
+    return ($script:SbOpt.profile -ne 'custom' -or -not (Test-SbOfflineUrl $script:SbOpt.lib_url) -or
+            -not (Test-SbOfflineUrl $script:SbOpt.apps_url))
+}
+
+function Read-SbArguments([string[]]$Arguments) {
+    $i = 0
+    while ($i -lt $Arguments.Count) {
+        $arg = $Arguments[$i]
+        if ($arg -cin @('--profile', '--lib-url', '--lib-branch', '--apps-url', '--apps-branch', '--ide',
+                        '--stop-after')) {
+            if ($i + 1 -ge $Arguments.Count) {
+                Stop-SbSetup 2 "$arg needs a value"
+            }
+            if ($arg -ceq '--stop-after') {
+                $script:SbStopAfter = $Arguments[$i + 1]
+            } else {
+                $key = $arg.Substring(2).Replace('-', '_')
+                $script:SbOpt[$key] = $Arguments[$i + 1]
+                $script:SbCli[$key] = $true
+            }
+            $i += 2
+            continue
+        }
+        switch -CaseSensitive ($arg) {
+            '--yes' { $script:SbYes = $true }
+            '--allow-sudo' { Write-SbLog '--allow-sudo has no effect on Windows' }
+            '--force-distro' { $script:SbOpt.force_distro = '1'; $script:SbCli.force_distro = $true }
+            '--with-host-tests' { $script:SbOpt.with_host_tests = '1'; $script:SbCli.with_host_tests = $true }
+            '--no-download' { $script:SbOpt.no_download = '1'; $script:SbCli.no_download = $true }
+            '--no-rp' { $script:SbOpt.no_rp = '1'; $script:SbCli.no_rp = $true }
+            '--no-debug' { $script:SbOpt.no_debug = '1'; $script:SbCli.no_debug = $true }
+            '--dry-run' { $script:SbDryRun = $true }
+            '--probe-check' { $script:SbProbeCheck = $true }
+            '--restart' { $script:SbRestart = $true }
+            '--resume' { $script:SbResume = $true }
+            { $_ -ceq '--help' -or $_ -ceq '-h' } {
+                Show-SbUsage
+                $script:SbEnded = $true
+                exit 0
+            }
+            default {
+                [Console]::Error.WriteLine((Show-SbUsage) -join [Environment]::NewLine)
+                Stop-SbSetup 2 "unknown option $arg"
+            }
+        }
+        $i++
+    }
+    if ($script:SbOpt.profile -ne '' -and -not $SbProfileText.Contains($script:SbOpt.profile)) {
+        Stop-SbSetup 2 "unknown profile '$($script:SbOpt.profile)', choose one of: $($SbProfiles -join ' ')"
+    }
+    foreach ($key in @('lib_url', 'lib_branch', 'apps_url', 'apps_branch')) {
+        if ($script:SbCli.ContainsKey($key)) {
+            if ($script:SbOpt.profile -eq '') {
+                $script:SbOpt.profile = 'custom'
+                $script:SbCli.profile = $true
+            } elseif ($script:SbOpt.profile -ne 'custom') {
+                Stop-SbSetup 2 "--$($key.Replace('_', '-')) is only used with --profile custom"
+            }
+        }
+    }
+    foreach ($key in @('lib_url', 'apps_url')) {
+        $value = $script:SbOpt[$key]
+        if ($value -ne '' -and (Test-SbLocalPath $value) -and -not [System.IO.Path]::IsPathFullyQualified($value)) {
+            $script:SbOpt[$key] = Join-Path $SbStartDir $value
+        }
+    }
+    if ($script:SbOpt.ide -ne '') {
+        if ($script:SbOpt.ide -cnotin $SbIdes) {
+            Stop-SbSetup 2 "unknown IDE '$($script:SbOpt.ide)', choose one of: $($SbIdes -join ' ')"
+        }
+        if ($script:SbOpt.ide -ne 'none') {
+            Stop-SbSetup 2 "--ide $($script:SbOpt.ide): the IDE is $SbNotYet, use --ide none"
+        }
+    }
+    if ($script:SbProbeCheck) {
+        Stop-SbSetup 2 "--probe-check: the debug tools are $SbNotYet"
+    }
+    if ($script:SbStopAfter -ne '' -and $script:SbStopAfter -cnotmatch '^[0-7]$') {
+        Stop-SbSetup 2 '--stop-after needs a step 0 to 7'
+    }
+}
+
+# Stops if there is less free space than the setup needs, warns if little is left for more builds. A dry run writes
+# only setup.log, so it only warns.
+function Test-SbFreeSpace {
+    $free = Get-SbFreeKb
+    $gb = [int64][Math]::Floor($free / 1024 / 1024)
+    if ($free -lt $SbMinFreeGb * 1024 * 1024) {
+        $text = "only $gb GB free in $SbRoot, $SbMinFreeGb GB are needed"
+        if ($script:SbDryRun) {
+            Write-SbWarn "$text ($SbSetupSize); the setup would stop here"
+            return
+        }
+        Stop-SbSetup 2 "$text ($SbSetupSize)"
+    }
+    Write-SbSay "free space: $gb GB, $SbMinFreeGb GB needed"
+    if ($free -lt $SbWarnFreeGb * 1024 * 1024) {
+        Write-SbWarn ("less than $SbWarnFreeGb GB free: enough for this setup ($SbSetupSize), but little room for " +
+                      'more builds')
+    }
+}
+
+# Step 0: Windows version, architecture, free space, network, long paths, tools
+function Invoke-SbStep0 {
+    if (-not $IsWindows) {
+        Stop-SbSetup 2 'this script is for Windows, use selfbus-setup.sh on Linux'
+    }
+    $build = Get-SbWindowsBuild
+    $name = Get-SbWindowsName $build
+    if ($build -ge $SbMinWindowsBuild) {
+        Write-SbSay "${name}: supported"
+    } else {
+        Write-SbWarn "$name is not tested, only Windows 11 is"
+        if ($script:SbOpt.force_distro -eq '1') {
+            Write-SbSay 'continuing because of --force-distro'
+        } elseif (Confirm-SbQuestion 'Continue on a Windows version that is not tested?' 'n') {
+            $script:SbOpt.force_distro = '1'
+        } else {
+            Stop-SbSetup 2 'stopped on a Windows version that is not tested (--force-distro continues anyway)'
+        }
+    }
+    $arch = Get-SbArch
+    if ($arch -eq 'Arm64') {
+        Stop-SbSetup 2 ('architecture ARM64 is not supported: script/tool-pins.txt has the Windows downloads (Arm ' +
+                        'GNU Toolchain, Ninja, CMake, Git) only for x64')
+    }
+    if ($arch -ne 'X64') {
+        Stop-SbSetup 2 ("architecture $arch is not supported: script/tool-pins.txt has the Windows downloads only " +
+                        'for x64')
+    }
+    Write-SbSay 'architecture x64: supported'
+    Test-SbFreeSpace
+    if (Test-SbNet) {
+        Write-SbSay 'network: github.com reachable'
+    } elseif (Test-SbNeedNetwork) {
+        Stop-SbSetup 2 ('github.com is not reachable (curl.exe --head https://github.com failed); check the network ' +
+                        'or proxy')
+    } else {
+        Write-SbWarn 'github.com is not reachable; the local repositories of the profile custom do not need it'
+    }
+    if ((Get-SbLongPaths) -eq '1') {
+        Write-SbSay 'long paths: enabled (LongPathsEnabled=1)'
+    } else {
+        Write-SbSay ('long paths: off (LongPathsEnabled=0, not changed); the folder path has ' +
+                     "$($SbRoot.Length) characters")
+        if ($SbRoot.Length -gt $SbLongFolderPath) {
+            Write-SbWarn ("the folder path is longer than $SbLongFolderPath characters: a build may hit the limit " +
+                          'of 260 characters; a short folder such as C:\sb avoids that')
+        }
+    }
+    foreach ($tool in @('curl.exe', 'tar.exe')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $SbSystem32 $tool))) {
+            Stop-SbSetup 2 "$SbSystem32\$tool is missing, it comes with Windows 10 1803 and later"
+        }
+    }
+    Write-SbSay 'tools: curl.exe, tar.exe found'
+    $git = Get-SbPathGit
+    if ($git -ne '') {
+        Write-SbSay "git: $git"
+    } else {
+        Write-SbSay 'git: none in PATH, step 3 takes PortableGit'
+    }
+}
+
+# Step 1: profile
+function Invoke-SbStep1 {
+    if ($script:SbOpt.profile -eq '') {
+        if (-not $script:SbYes) {
+            Write-SbSay 'profiles:'
+            foreach ($name in $SbProfiles) {
+                [Console]::Out.WriteLine(('  {0,-10} {1}' -f $name, $SbProfileText[$name]))
+            }
+        }
+        Read-SbAnswer 'Profile' $SbDefaultProfile
+        if (-not $SbProfileText.Contains($script:SbAnswer)) {
+            Stop-SbSetup 2 "unknown profile '$script:SbAnswer', choose one of: $($SbProfiles -join ' ')"
+        }
+        $script:SbOpt.profile = $script:SbAnswer
+    }
+    $name = $script:SbOpt.profile
+    if ($name -eq 'custom') {
+        foreach ($key in @('lib_url', 'lib_branch', 'apps_url', 'apps_branch')) {
+            if ($script:SbOpt[$key] -eq '') {
+                if ($script:SbYes) {
+                    Stop-SbSetup 2 "the profile custom needs --$($key.Replace('_', '-'))"
+                }
+                Read-SbAnswer $key.Replace('_', ' ') ''
+                if ($script:SbAnswer -eq '') {
+                    Stop-SbSetup 2 "the profile custom needs a $($key.Replace('_', ' '))"
+                }
+                $script:SbOpt[$key] = $script:SbAnswer
+            }
+        }
+    } else {
+        $script:SbOpt.lib_url = $SbProfileLibUrl[$name]
+        $script:SbOpt.lib_branch = $SbProfileLibBranch[$name]
+        $script:SbOpt.apps_url = $SbProfileAppsUrl[$name]
+        $script:SbOpt.apps_branch = $SbProfileAppsBranch[$name]
+    }
+    if ($name -eq 'selfbus' -or $name -eq 'darthyson') {
+        Write-SbWarn "the profile $name may not contain script/build-lpc.cmake yet; step 7 then reports it as FAIL"
+    }
+    if ($name -ne 'custom') {
+        Write-SbWarn ("the library of the profile $name may not have the Windows CMake pin in script/tool-pins.txt " +
+                      'yet; step 4 then needs a CMake 3.28 or newer in PATH')
+    }
+    Write-SbSay "profile $name"
+    Write-SbSay "  lib:  $($script:SbOpt.lib_url) ($($script:SbOpt.lib_branch))"
+    Write-SbSay "  apps: $($script:SbOpt.apps_url) ($($script:SbOpt.apps_branch))"
+}
+
+# Step 2: system packages
+function Invoke-SbStep2 {
+    Write-SbSay 'system packages: not needed on Windows'
+}
+
+# Downloads <url> to downloads\<file> and checks its SHA-256; a wrong hash removes the file. <FileAllowed> only when
+# a test hook gives the URL.
+function Save-SbDownload([string]$Url, [string]$File, [string]$Sha256, [bool]$FileAllowed) {
+    $proto = '=https'
+    # Only HTTPS, also after redirects; file:// only for the test hooks
+    if ($FileAllowed) {
+        $proto = '=https,file'
+    }
+    $target = Join-Path $SbDownloads $File
+    $part = "$target.part"
+    $null = New-Item -ItemType Directory -Force -Path $SbDownloads
+    if (Test-Path -LiteralPath $target -PathType Leaf) {
+        if ((Get-FileHash -LiteralPath $target -Algorithm SHA256).Hash.ToLowerInvariant() -ceq $Sha256) {
+            Write-SbSay "$File already downloaded"
+            return
+        }
+        Remove-Item -LiteralPath $target -Force
+    }
+    Write-SbSay "downloading $Url"
+    $code = Invoke-SbLogged $SbCurl @('--proto', $proto, '--proto-redir', '=https', '--fail', '--location', '--silent',
+                                      '--show-error', '--retry', '2', '--output', $part, '--', $Url)
+    if ($code -ne 0) {
+        Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
+        Stop-SbSetup 2 "download of $Url failed"
+    }
+    $actual = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -cne $Sha256) {
+        Remove-Item -LiteralPath $part -Force
+        Stop-SbSetup 2 "SHA-256 of $File is $actual, expected $Sha256. Nothing extracted."
+    }
+    Move-Item -LiteralPath $part -Destination $target -Force
+}
+
+# Extracts downloads\<file> (ZIP) and moves the folder that contains <probe> (the top folder of the archive or the
+# archive itself) to <target>
+function Expand-SbTool([string]$File, [string]$Probe, [string]$Target) {
+    $tmp = Join-Path $SbToolsDir '.extract'
+    if (Test-Path -LiteralPath $tmp) {
+        Remove-Item -LiteralPath $tmp -Recurse -Force
+    }
+    $null = New-Item -ItemType Directory -Force -Path $tmp
+    Write-SbSay "extracting $File (Microsoft Defender may slow this down)"
+    try {
+        [System.IO.Compression.ZipFile]::ExtractToDirectory((Join-Path $SbDownloads $File), $tmp)
+    } catch {
+        Write-SbLog "$_"
+        Stop-SbSetup 2 "extracting $File failed"
+    }
+    $found = @()
+    if (Test-Path -LiteralPath (Join-Path $tmp $Probe) -PathType Leaf) {
+        $found += $tmp
+    }
+    foreach ($dir in Get-ChildItem -LiteralPath $tmp -Directory) {
+        if (Test-Path -LiteralPath (Join-Path $dir.FullName $Probe) -PathType Leaf) {
+            $found += $dir.FullName
+        }
+    }
+    if ($found.Count -ne 1) {
+        Remove-Item -LiteralPath $tmp -Recurse -Force
+        Stop-SbSetup 2 "$File does not contain exactly one $Probe"
+    }
+    if (Test-Path -LiteralPath $Target) {
+        Remove-Item -LiteralPath $Target -Recurse -Force
+    }
+    Move-Item -LiteralPath $found[0] -Destination $Target
+    if (Test-Path -LiteralPath $tmp) {
+        Remove-Item -LiteralPath $tmp -Recurse -Force
+    }
+}
+
+# git for step 3 in SbGit: PortableGit of an earlier run in tools\, then git in PATH, otherwise the pinned
+# PortableGit is downloaded to tools\git-<version>\
+function Find-SbGit {
+    $dir = Join-Path $SbToolsDir "git-$($SbGitPin.VERSION)"
+    $exe = Join-Path $dir 'cmd\git.exe'
+    $script:SbGit = ''
+    if (Test-Path -LiteralPath $exe -PathType Leaf) {
+        $script:SbGit = $exe
+        Write-SbSay "git: PortableGit $($SbGitPin.VERSION) in $dir"
+    } elseif ((Get-SbPathGit) -ne '') {
+        $script:SbGit = Get-SbPathGit
+        $version = Get-SbFirstLine $script:SbGit @('--version')
+        Write-SbSay "git: $version, $script:SbGit (from PATH)"
+    } else {
+        $url = "$($SbGitPin.BASE_URL)/$($SbGitPin.FILE)"
+        if ($env:SB_SETUP_FAKE_GIT_BASE_URL) {
+            $url = "$env:SB_SETUP_FAKE_GIT_BASE_URL/$($SbGitPin.FILE)"
+        }
+        if ($script:SbDryRun) {
+            Write-SbSay "plan: download $url (SHA-256 $($SbGitPin.SHA256)) and extract PortableGit to $dir"
+            return
+        }
+        Save-SbDownload $url $SbGitPin.FILE $SbGitPin.SHA256 ([bool]$env:SB_SETUP_FAKE_GIT_BASE_URL)
+        # The self-extracting archive of Git for Windows; extracted to a .part folder first, so that an interrupted
+        # run is not taken for Git
+        $part = Join-Path $SbToolsDir ".git-$($SbGitPin.VERSION).part"
+        if (Test-Path -LiteralPath $part) {
+            Remove-Item -LiteralPath $part -Recurse -Force
+        }
+        Write-SbSay "extracting $($SbGitPin.FILE) to $dir (Microsoft Defender may slow this down)"
+        $code = Invoke-SbLogged (Join-Path $SbDownloads $SbGitPin.FILE) @('-y', "-o$part")
+        if ($code -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $part 'cmd\git.exe') -PathType Leaf)) {
+            Stop-SbSetup 2 "extracting $($SbGitPin.FILE) failed or it contains no cmd\git.exe"
+        }
+        Move-Item -LiteralPath $part -Destination $dir
+        $script:SbGit = $exe
+        Write-SbSay "git: PortableGit $($SbGitPin.VERSION) extracted to $dir"
+    }
+    $script:SbStateValues['tool.git'] = $script:SbGit
+}
+
+# Runs <exe> with <arguments> and returns its first output line, empty if it fails. The output is read as UTF-8
+# (git writes paths with umlauts so), the code page of the console is restored after it.
+function Get-SbFirstLine([string]$Exe, [string[]]$Arguments) {
+    $saved = [Console]::OutputEncoding
+    $lines = @()
+    $code = 1
+    try {
+        [Console]::OutputEncoding = $SbUtf8
+        $lines = @(& $Exe @Arguments 2>$null)
+        $code = $LASTEXITCODE
+    } catch {
+        $code = 127
+    } finally {
+        [Console]::OutputEncoding = $saved
+    }
+    if ($code -ne 0 -or $lines.Count -eq 0) {
+        return ''
+    }
+    return "$($lines[0])"
+}
+
+# Runs git with <arguments> and returns its first output line, empty if it fails
+function Get-SbGitLine([string[]]$Arguments) {
+    return (Get-SbFirstLine $script:SbGit $Arguments)
+}
+
+# Clones <url> <branch> to <dir>, or checks that an existing clone has this origin and branch
+function Copy-SbRepository([string]$What, [string]$Url, [string]$Branch, [string]$Dir) {
+    if (Test-Path -LiteralPath (Join-Path $Dir '.git')) {
+        $origin = Get-SbGitLine @('-C', $Dir, 'remote', 'get-url', 'origin')
+        if ($origin -eq '') {
+            $origin = '(none)'
+        }
+        $current = Get-SbGitLine @('-C', $Dir, 'symbolic-ref', '-q', '--short', 'HEAD')
+        if ($current -eq '') {
+            $current = '(detached)'
+        }
+        if (-not (Test-SbSameUrl $origin $Url) -or $current -cne $Branch) {
+            Stop-SbSetup 4 ("${What}: $Dir exists with origin $origin and branch $current, expected $Url and " +
+                            "$Branch. Nothing changed; move the folder away or choose the matching profile.")
+        }
+        Write-SbSay "${What}: existing clone kept ($Dir, $Branch)"
+        return
+    }
+    if ((Test-Path -LiteralPath $Dir -PathType Container) -and
+        @(Get-ChildItem -LiteralPath $Dir -Force).Count -gt 0) {
+        Stop-SbSetup 4 "${What}: $Dir exists and is not empty, nothing changed"
+    }
+    if ($script:SbDryRun) {
+        Write-SbSay "plan: git clone --branch $Branch $Url $Dir"
+        return
+    }
+    Write-SbSay "${What}: cloning $Url ($Branch)"
+    # core.longpaths only in this clone, Windows and the global Git configuration are not changed
+    $code = Invoke-SbLogged $script:SbGit @('clone', '--config', 'core.longpaths=true', '--branch', $Branch, '--',
+                                           $Url, $Dir)
+    if ($code -ne 0) {
+        Stop-SbSetup 4 "${What}: git clone of $Url ($Branch) failed"
+    }
+}
+
+# Step 3: repositories
+function Invoke-SbStep3 {
+    $lib = Get-SbLibDir
+    Find-SbGit
+    if (-not $script:SbDryRun) {
+        $null = New-Item -ItemType Directory -Force -Path (Join-Path $SbRoot 'repos')
+    }
+    if ($script:SbGit -eq '') {
+        Write-SbSay "plan: clone the apps $($script:SbOpt.apps_url) ($($script:SbOpt.apps_branch)) to $SbAppsDir"
+        Write-SbSay "plan: clone the library into the submodule path $lib and set its remote in the apps"
+        return
+    }
+    Copy-SbRepository 'apps' $script:SbOpt.apps_url $script:SbOpt.apps_branch $SbAppsDir
+    if ($script:SbDryRun -and -not (Test-Path -LiteralPath $SbAppsDir -PathType Container)) {
+        Write-SbSay "plan: clone the library into the submodule path $lib and set its remote in the apps"
+        return
+    }
+    $stage = Get-SbGitLine @('-C', $SbAppsDir, 'ls-files', '--stage', '--', 'software-arm-lib')
+    if (-not $stage.StartsWith('160000')) {
+        Write-SbWarn 'the apps have no submodule software-arm-lib, the library is cloned to that path anyway'
+    }
+    # The submodule pointer of the apps is too old for the CMake build, so the library is cloned on the branch of
+    # the profile into the submodule path. The pointer is not committed.
+    Copy-SbRepository 'lib' $script:SbOpt.lib_url $script:SbOpt.lib_branch $lib
+    if ($script:SbDryRun) {
+        return
+    }
+    & $script:SbGit -C $SbAppsDir config submodule.software-arm-lib.url $script:SbOpt.lib_url
+    & $script:SbGit -C $SbAppsDir config submodule.software-arm-lib.active true
+    $script:SbStateValues['hash.apps'] = Get-SbGitLine @('-C', $SbAppsDir, 'rev-parse', 'HEAD')
+    $script:SbStateValues['hash.lib'] = Get-SbGitLine @('-C', $lib, 'rev-parse', 'HEAD')
+    Write-SbSay "apps $($script:SbStateValues['hash.apps']) ($($script:SbOpt.apps_branch))"
+    Write-SbSay "lib  $($script:SbStateValues['hash.lib']) ($($script:SbOpt.lib_branch))"
+}
+
+# Base URL of <tool> from its pin or its test hook SB_SETUP_FAKE_<tool>_BASE_URL
+function Get-SbBaseUrl([string]$Tool) {
+    $fake = [Environment]::GetEnvironmentVariable("SB_SETUP_FAKE_${Tool}_BASE_URL")
+    if ($fake) {
+        return $fake
+    }
+    return $script:SbPin["${Tool}_BASE_URL"]
+}
+
+# Step 4: one pinned tool <tool> of <pins> in tools\<dir>-<version>\ with <probe>; returns the folder
+function Install-SbTool([string]$Pins, [string]$Tool, [string]$Name, [string]$Dir, [string]$Probe) {
+    Test-SbDownloadPins $Pins $Tool
+    $version = $script:SbPin["${Tool}_VERSION"]
+    $target = Join-Path $SbToolsDir "$Dir-$version"
+    $file = $script:SbPin["${Tool}_WINDOWS_X86_64_FILE"]
+    $sha256 = $script:SbPin["${Tool}_WINDOWS_X86_64_SHA256"]
+    $url = "$(Get-SbBaseUrl $Tool)/$file"
+    if (Test-Path -LiteralPath (Join-Path $target $Probe) -PathType Leaf) {
+        Write-SbSay "$Name $version already in $target"
+    } elseif ($script:SbOpt.no_download -eq '1') {
+        Stop-SbSetup 2 "$Name $version is not in $target and --no-download is set"
+    } elseif ($script:SbDryRun) {
+        Write-SbSay "plan: download $url (SHA-256 $sha256) and extract it to $target"
+    } else {
+        $fake = [bool][Environment]::GetEnvironmentVariable("SB_SETUP_FAKE_${Tool}_BASE_URL")
+        Save-SbDownload $url $file $sha256 $fake
+        Expand-SbTool $file $Probe $target
+        Write-SbSay "$Name $version extracted to $target"
+    }
+    return $target
+}
+
+# Step 4: tools. CMake (only if the one in PATH is older than 3.28), the Arm GNU Toolchain and Ninja
+function Invoke-SbStep4 {
+    $lib = Get-SbLibDir
+    $pins = Join-Path $lib 'script\tool-pins.txt'
+    $havePins = Test-Path -LiteralPath $pins -PathType Leaf
+    if ($script:SbDryRun -and -not $havePins) {
+        Write-SbSay ('plan: download the Arm GNU Toolchain, Ninja and (if needed) CMake pinned in ' +
+                     'script/tool-pins.txt of the library to tools\')
+    } elseif (-not $havePins) {
+        Stop-SbSetup 2 'the library has no script/tool-pins.txt with the pins of the Arm GNU Toolchain and Ninja'
+    } else {
+        Read-SbPins $pins
+    }
+    $version = Get-SbSystemCmakeVersion
+    if ($version -ne '' -and (Test-SbVersionGe $version $SbMinCmake)) {
+        $cmake = Get-SbPathCommand 'cmake'
+        if ($cmake -eq '') {
+            $cmake = 'cmake'
+        }
+        $script:SbStateValues['tool.cmake'] = $cmake
+        Write-SbSay "CMake $version from PATH"
+    } elseif ($havePins) {
+        if ((Get-SbPinValue 'CMAKE_WINDOWS_X86_64_FILE') -eq '') {
+            Stop-SbSetup 2 ("the CMake in PATH ($(if ($version) { $version } else { 'none' })) is older than " +
+                            "$SbMinCmake and script/tool-pins.txt of the library has no Windows CMake pin; " +
+                            "install CMake $SbMinCmake or newer")
+        }
+        $dir = Install-SbTool $pins 'CMAKE' 'CMake' 'cmake' 'bin\cmake.exe'
+        $script:SbStateValues['tool.cmake'] = Join-Path $dir 'bin\cmake.exe'
+    }
+    if ($havePins) {
+        $script:SbStateValues['tool.arm'] = Install-SbTool $pins 'ARM_GNU' 'Arm GNU Toolchain' 'arm-gnu-toolchain' `
+                                                           'bin\arm-none-eabi-gcc.exe'
+        $script:SbStateValues['tool.ninja'] = Install-SbTool $pins 'NINJA' 'Ninja' 'ninja' 'ninja.exe'
+    }
+    $gcc = Get-SbPathCommand 'arm-none-eabi-gcc'
+    if ($gcc -ne '') {
+        Write-SbSay ("note: $gcc is not used, the build check takes the Arm GNU Toolchain from tools\ for " +
+                     'comparable images')
+    }
+    if ($env:ARM_TOOLCHAIN_PATH) {
+        Write-SbSay "note: ARM_TOOLCHAIN_PATH=$env:ARM_TOOLCHAIN_PATH is not used by the build check"
+    }
+    if ($script:SbOpt.no_rp -eq '1') {
+        Write-SbSay 'Pico SDK and picotool: skipped (--no-rp)'
+    } else {
+        Write-SbSay "Pico SDK and picotool: $SbNotYet"
+    }
+}
+
+# Step 5: IDE
+function Invoke-SbStep5 {
+    $script:SbOpt.ide = 'none'
+    Write-SbSay "IDE: $SbNotYet; use selfbus-env.ps1 or selfbus-env.cmd with CMake and an editor of your choice"
+}
+
+# Step 6: debug tools
+function Invoke-SbStep6 {
+    if ($script:SbOpt.no_debug -eq '1') {
+        Write-SbSay 'debug tools: skipped (--no-debug)'
+    } else {
+        Write-SbSay "debug tools (OpenOCD, USB access, GDB check): $SbNotYet"
+    }
+}
+
+# A path with / instead of \, as CMake writes it
+function ConvertTo-SbCmakePath([string]$Path) {
+    return $Path.Replace('\', '/')
+}
+
+# Step 7 (a): build-lpc.cmake in the library. A foreign arm-none-eabi-gcc or ninja is not taken: either the copies in
+# tools\ are passed, or find_program is switched off for PATH, the system paths and the CMake environment variables.
+function Test-SbBuildLpc([string]$Lib, [string]$Cmake, [string]$Arm, [string]$Ninja) {
+    $arguments = [System.Collections.Generic.List[string]]::new()
+    if (-not (Test-Path -LiteralPath (Join-Path $Lib 'script\build-lpc.cmake') -PathType Leaf)) {
+        Write-SbSay "(a) FAIL: no script/build-lpc.cmake in the library of the profile $($script:SbOpt.profile)"
+        return $false
+    }
+    if (Test-Path -LiteralPath (Join-Path $Arm 'bin\arm-none-eabi-gcc.exe') -PathType Leaf) {
+        $arguments.Add("-DARM_TOOLCHAIN_PATH=$(ConvertTo-SbCmakePath $Arm)")
+    }
+    if (Test-Path -LiteralPath (Join-Path $Ninja 'ninja.exe') -PathType Leaf) {
+        $arguments.Add("-DNINJA=$(ConvertTo-SbCmakePath (Join-Path $Ninja 'ninja.exe'))")
+    }
+    if ($arguments.Count -lt 2) {
+        $arguments.AddRange([string[]]@('-DCMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH=OFF',
+                                        '-DCMAKE_FIND_USE_CMAKE_SYSTEM_PATH=OFF',
+                                        '-DCMAKE_FIND_USE_CMAKE_ENVIRONMENT_PATH=OFF'))
+    }
+    if ($script:SbOpt.no_download -eq '1') {
+        $arguments.Add('-DSB_NO_DOWNLOAD=ON')
+    }
+    Write-SbSay "(a) cmake $($arguments -join ' ') -P script/build-lpc.cmake"
+    $arguments.AddRange([string[]]@('-P', 'script/build-lpc.cmake'))
+    $code = Invoke-SbLogged $Cmake $arguments -Dir $Lib -Environment @{
+        ARM_TOOLCHAIN_PATH = $null; SOURCE_DATE_EPOCH = $SbSourceDateEpoch
+    }
+    if ($code -ne 0) {
+        Write-SbSay '(a) FAIL: build-lpc.cmake failed, see setup.log'
+        return $false
+    }
+    Write-SbSay '(a) PASS'
+    return $true
+}
+
+# PATH for the builds: Ninja, the folder of CMake, then PATH
+function Get-SbBuildPath([string]$Cmake, [string]$Ninja) {
+    $dirs = @($Ninja)
+    if ([System.IO.Path]::IsPathFullyQualified($Cmake)) {
+        $dirs += Split-Path -Parent $Cmake
+    }
+    return (($dirs + $env:PATH) -join ';')
+}
+
+# Step 7 (b): out8-bcu1 of the apps with the Arm GNU Toolchain and Ninja from tools\
+function Test-SbOut8([string]$Cmake, [string]$Arm, [string]$Ninja) {
+    $dir = Join-Path $SbAppsDir 'actuators\outputs\out8-bcu1'
+    $build = Join-Path $dir 'cmake-build\arm'
+    $failed = $false
+    if (-not (Test-Path -LiteralPath (Join-Path $dir 'CMakePresets.json') -PathType Leaf)) {
+        Write-SbSay "(b) FAIL: $dir\CMakePresets.json missing"
+        return $false
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $Arm 'bin\arm-none-eabi-gcc.exe') -PathType Leaf) -or
+        -not (Test-Path -LiteralPath (Join-Path $Ninja 'ninja.exe') -PathType Leaf)) {
+        Write-SbSay '(b) FAIL: no Arm GNU Toolchain or Ninja in tools\ (from step 4)'
+        return $false
+    }
+    Write-SbSay '(b) out8-bcu1: cmake --workflow --preset build-arm-all --fresh'
+    $code = Invoke-SbLogged $Cmake @('--workflow', '--preset', 'build-arm-all', '--fresh') -Dir $dir -Environment @{
+        ARM_TOOLCHAIN_PATH = (ConvertTo-SbCmakePath $Arm); PATH = (Get-SbBuildPath $Cmake $Ninja)
+        SOURCE_DATE_EPOCH = $SbSourceDateEpoch
+    }
+    if ($code -ne 0) {
+        Write-SbSay '(b) FAIL: out8-bcu1 build failed, see setup.log'
+        return $false
+    }
+    # Each built configuration needs an image, also when the workflow ends with 0. Ninja Multi-Config creates the
+    # folder of each configuration when it configures, the workflow builds only some of them: a configuration counts
+    # as built when its folder has a link output (*.elf, *.axf) or an image (*.bin).
+    $configs = 0
+    $ninjaFiles = @(Get-ChildItem -LiteralPath $build -Filter 'build-*.ninja' -File -ErrorAction SilentlyContinue)
+    foreach ($ninjaFile in $ninjaFiles) {
+        $config = $ninjaFile.BaseName.Substring('build-'.Length)
+        $configDir = Join-Path $build $config
+        $outputs = @(Get-ChildItem -LiteralPath $configDir -File -ErrorAction SilentlyContinue |
+                     Where-Object { $_.Extension -in @('.elf', '.axf', '.bin') })
+        if ($outputs.Count -eq 0) {
+            continue
+        }
+        $configs++
+        $bins = @($outputs | Where-Object { $_.Extension -eq '.bin' })
+        if ($bins.Count -eq 0) {
+            Write-SbSay "(b) FAIL: no $config image in cmake-build/arm/$config, see setup.log"
+            $failed = $true
+        } else {
+            Write-SbSay "(b) $($bins.Count) $config images"
+        }
+    }
+    if ($configs -eq 0) {
+        Write-SbSay '(b) FAIL: no configuration built in cmake-build/arm, see setup.log'
+        $failed = $true
+    }
+    if ($failed) {
+        return $false
+    }
+    Write-SbSay '(b) PASS'
+    return $true
+}
+
+# Step 7 (c): host tests of the library as in the CI
+function Test-SbHostTests([string]$Lib, [string]$Cmake, [string]$Ninja) {
+    $dir = Join-Path $Lib 'test\lib-test-cases'
+    $buildEnv = @{ PATH = (Get-SbBuildPath $Cmake $Ninja) }
+    $ctest = 'ctest'
+    if ([System.IO.Path]::IsPathFullyQualified($Cmake)) {
+        $ctest = Join-Path (Split-Path -Parent $Cmake) 'ctest.exe'
+    }
+    Write-SbSay '(c) host tests in test/lib-test-cases (x64, debug-x64, test-debug-x64)'
+    if ((Invoke-SbLogged $Cmake @('--preset', 'x64') -Dir $dir -Environment $buildEnv) -eq 0 -and
+        (Invoke-SbLogged $Cmake @('--build', '--preset', 'debug-x64') -Dir $dir -Environment $buildEnv) -eq 0 -and
+        (Invoke-SbLogged $ctest @('--preset', 'test-debug-x64', '--output-on-failure', '--no-tests=error') -Dir $dir `
+             -Environment $buildEnv) -eq 0) {
+        Write-SbSay '(c) PASS'
+        return $true
+    }
+    Write-SbSay '(c) FAIL: host tests failed, see setup.log'
+    return $false
+}
+
+# The first line of <exe> --version, or why there is none
+function Get-SbToolVersion([string]$Exe) {
+    if ($Exe -eq '' -or -not (Test-Path -LiteralPath $Exe -PathType Leaf)) {
+        return 'not found'
+    }
+    $line = Get-SbFirstLine $Exe @('--version')
+    if ($line -eq '') {
+        return 'does not run'
+    }
+    return $line
+}
+
+# A string in single quotes for PowerShell
+function ConvertTo-SbPsString([string]$Text) {
+    return "'" + $Text.Replace("'", "''") + "'"
+}
+
+# The folders of the tools for PATH: Ninja, CMake (only from tools\, a CMake in PATH is there anyway), the Arm GNU
+# Toolchain and PortableGit (only from tools\); relative to the setup folder
+function Get-SbEnvDirs([string]$Cmake, [string]$Arm, [string]$Ninja) {
+    $dirs = @($Ninja)
+    if ($Cmake.StartsWith("$SbRoot\", [StringComparison]::OrdinalIgnoreCase)) {
+        $dirs += Split-Path -Parent $Cmake
+    }
+    $dirs += Join-Path $Arm 'bin'
+    $git = Get-SbStateValue 'tool.git'
+    if ($git.StartsWith("$SbRoot\", [StringComparison]::OrdinalIgnoreCase)) {
+        $dirs += Split-Path -Parent $git
+    }
+    return @($dirs | ForEach-Object { [System.IO.Path]::GetRelativePath($SbRoot, $_) })
+}
+
+# selfbus-env.ps1 (dot-source it) and selfbus-env.cmd (call it): ARM_TOOLCHAIN_PATH and PATH. The paths are relative
+# to the folder of the file, so they hold no other characters than the names of the tools.
+function Write-SbEnv([string]$Cmake, [string]$Arm, [string]$Ninja) {
+    $now = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+    $dirs = Get-SbEnvDirs $Cmake $Arm $Ninja
+    $armRel = [System.IO.Path]::GetRelativePath($SbRoot, $Arm)
+    $head = @(
+        "Profile $($script:SbOpt.profile)"
+        "lib  $($script:SbOpt.lib_url) $($script:SbOpt.lib_branch) $(Get-SbStateValue 'hash.lib')"
+        "apps $($script:SbOpt.apps_url) $($script:SbOpt.apps_branch) $(Get-SbStateValue 'hash.apps')"
+    )
+    $ps = [System.Collections.Generic.List[string]]::new()
+    $ps.Add("# Written by selfbus-setup.ps1 $now. Use: . selfbus-env.ps1 (with its path)")
+    $ps.AddRange([string[]]@($head | ForEach-Object { "# $_" }))
+    $ps.Add("`$env:ARM_TOOLCHAIN_PATH = (Join-Path `$PSScriptRoot $(ConvertTo-SbPsString $armRel)).Replace('\', '/')")
+    $ps.Add('$env:PATH = ((@(' +(($dirs | ForEach-Object { ConvertTo-SbPsString $_ }) -join ', ') +
+            ") | ForEach-Object { Join-Path `$PSScriptRoot `$_ }) -join ';') + ';' + `$env:PATH")
+    [System.IO.File]::WriteAllLines($SbEnvPs1, $ps, $SbUtf8)
+    $cmd = [System.Collections.Generic.List[string]]::new()
+    $cmd.Add('@echo off')
+    $cmd.Add("rem Written by selfbus-setup.ps1 $now. Use: call selfbus-env.cmd (with its path)")
+    # Only ASCII in this file: cmd.exe reads it in the code page of the console
+    $cmd.AddRange([string[]]@($head | ForEach-Object { 'rem ' + ($_ -replace '[^\x20-\x7e]', '?') }))
+    $cmd.Add("set `"ARM_TOOLCHAIN_PATH=%~dp0$armRel`"")
+    $cmd.Add('set "ARM_TOOLCHAIN_PATH=%ARM_TOOLCHAIN_PATH:\=/%"')
+    $cmd.Add('set "PATH=' + (($dirs | ForEach-Object { "%~dp0$_" }) -join ';') + ';%PATH%"')
+    [System.IO.File]::WriteAllLines($SbEnvCmd, $cmd, [System.Text.Encoding]::ASCII)
+    Write-SbSay "wrote $SbEnvPs1 and $SbEnvCmd"
+}
+
+# SHA-256 lines of the out8-bcu1 images as sha256sum writes them, paths relative to cmake-build/arm
+function Get-SbImageHashes {
+    $build = Join-Path $SbAppsDir 'actuators\outputs\out8-bcu1\cmake-build\arm'
+    $bins = @(Get-ChildItem -LiteralPath $build -Directory -ErrorAction SilentlyContinue |
+              ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Filter '*.bin' -File } |
+              Sort-Object FullName)
+    if ($bins.Count -eq 0) {
+        return @('  (none)')
+    }
+    return @($bins | ForEach-Object {
+        '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(),
+                      [System.IO.Path]::GetRelativePath($build, $_.FullName).Replace('\', '/')
+    })
+}
+
+function Write-SbReport([string]$Cmake, [string]$Arm, [string]$Ninja, [string]$Lib) {
+    $summary = Join-Path $Lib 'build-lpc\build-lpc-summary.txt'
+    $r = [System.Collections.Generic.List[string]]::new()
+    $r.Add("Selfbus setup report, $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')")
+    $r.Add('')
+    $r.Add("Folder:  $SbRoot")
+    $r.Add("Profile: $($script:SbOpt.profile)")
+    $r.Add("lib:     $($script:SbOpt.lib_url) $($script:SbOpt.lib_branch) $(Get-SbStateValue 'hash.lib')")
+    $r.Add("apps:    $($script:SbOpt.apps_url) $($script:SbOpt.apps_branch) $(Get-SbStateValue 'hash.apps')")
+    $r.Add("SOURCE_DATE_EPOCH: $SbSourceDateEpoch")
+    $r.Add('')
+    $r.Add('Steps:')
+    foreach ($step in $SbSteps + @('7a', '7b', '7c', '7d', '7e', '7f', '7g', '7h', '7i', '7j')) {
+        $result = 'PASS (earlier run)'
+        if ($script:SbResult.ContainsKey($step)) {
+            $result = $script:SbResult[$step]
+        }
+        $r.Add(('  {0,-3} {1}' -f $step, $result))
+    }
+    $r.Add('')
+    $r.Add('Tools:')
+    $r.Add("  CMake:    $(Get-SbToolVersion (Get-SbExe $Cmake)) ($Cmake)")
+    $r.Add("  Arm GNU:  $(Get-SbToolVersion (Join-Path $Arm 'bin\arm-none-eabi-gcc.exe')) ($Arm)")
+    $r.Add("  Ninja:    $(Get-SbToolVersion (Join-Path $Ninja 'ninja.exe')) ($Ninja)")
+    $r.Add("  Git:      $(Get-SbToolVersion (Get-SbStateValue 'tool.git')) ($(Get-SbStateValue 'tool.git'))")
+    if ($script:SbOpt.no_rp -eq '1') {
+        $r.Add('  Pico SDK, picotool: not set up (--no-rp)')
+    } else {
+        $r.Add("  Pico SDK, picotool: $SbNotYet")
+    }
+    if ($script:SbOpt.no_debug -eq '1') {
+        $r.Add('  OpenOCD, USB, GDB: not set up (--no-debug)')
+    } else {
+        $r.Add("  OpenOCD, USB, GDB: $SbNotYet")
+    }
+    $r.Add('')
+    $r.Add('IDE:')
+    $r.Add("  none ($SbNotYet)")
+    $r.Add('')
+    $r.Add('build-lpc-summary.txt:')
+    if (Test-Path -LiteralPath $summary -PathType Leaf) {
+        $r.AddRange([string[]][System.IO.File]::ReadAllLines($summary))
+    } else {
+        $r.Add('  (missing)')
+    }
+    $r.Add('')
+    $r.Add('out8-bcu1 images (SHA-256):')
+    $r.AddRange([string[]](Get-SbImageHashes))
+    $r.Add('')
+    if ($script:SbResult.ContainsKey('7') -and $script:SbResult['7'] -eq 'FAIL') {
+        $r.Add('The build check failed: fix the FAIL items first')
+    }
+    $r.Add('Next:')
+    $r.AddRange([string[]]@(Get-SbFinalHints | ForEach-Object { "  $_" }))
+    [System.IO.File]::WriteAllLines($SbReport, $r, $SbUtf8)
+    Write-SbSay "wrote $SbReport"
+}
+
+# Full path of a program given as path or name in PATH, empty if there is none
+function Get-SbExe([string]$Program) {
+    if ([System.IO.Path]::IsPathFullyQualified($Program)) {
+        return $Program
+    }
+    return (Get-SbPathCommand $Program)
+}
+
+# The last lines of a run, in setup-report.txt and on the console. The script changes no profile and no user
+# environment variable.
+function Get-SbFinalHints {
+    "Use in PowerShell: . `"$SbEnvPs1`""
+    "Use in cmd.exe: call `"$SbEnvCmd`""
+    'For every new PowerShell add the first line to your $PROFILE; the setup does not change it'
+}
+
+# Step 7: build check, selfbus-env.ps1, selfbus-env.cmd and report
+function Invoke-SbStep7 {
+    $lib = Get-SbLibDir
+    $ok = $true
+    if ($script:SbDryRun) {
+        Write-SbSay "plan: (a) cmake [-D...] -P script/build-lpc.cmake in $lib (SOURCE_DATE_EPOCH=$SbSourceDateEpoch)"
+        Write-SbSay 'plan: (b) cmake --workflow --preset build-arm-all in actuators/outputs/out8-bcu1'
+        if ($script:SbOpt.with_host_tests -eq '1') {
+            Write-SbSay 'plan: (c) host tests in test/lib-test-cases, if there is a host compiler in PATH'
+        }
+        Write-SbSay "plan: write $SbEnvPs1, $SbEnvCmd and $SbReport"
+        return
+    }
+    $cmake = Get-SbStateValue 'tool.cmake'
+    if ($cmake -eq '') {
+        $cmake = 'cmake'
+    }
+    $arm = Get-SbStateValue 'tool.arm'
+    $ninja = Get-SbStateValue 'tool.ninja'
+    if (Test-Path -LiteralPath (Join-Path $lib 'script\tool-pins.txt') -PathType Leaf) {
+        Read-SbPins (Join-Path $lib 'script\tool-pins.txt')
+    }
+    if ($arm -eq '') {
+        $arm = Join-Path $SbToolsDir "arm-gnu-toolchain-$(Get-SbPinValue 'ARM_GNU_VERSION')"
+    }
+    if ($ninja -eq '') {
+        $ninja = Join-Path $SbToolsDir "ninja-$(Get-SbPinValue 'NINJA_VERSION')"
+    }
+    $script:SbResult['7a'] = 'PASS'
+    if (-not (Test-SbBuildLpc $lib $cmake $arm $ninja)) {
+        $script:SbResult['7a'] = 'FAIL'
+        $ok = $false
+    }
+    $script:SbResult['7b'] = 'PASS'
+    if (-not (Test-SbOut8 $cmake $arm $ninja)) {
+        $script:SbResult['7b'] = 'FAIL'
+        $ok = $false
+    }
+    $compiler = Get-SbHostCompiler
+    if ($script:SbOpt.with_host_tests -eq '0') {
+        $script:SbResult['7c'] = 'SKIP (no --with-host-tests)'
+    } elseif ($compiler -eq '') {
+        $script:SbResult['7c'] = 'SKIP (no host compiler g++, clang++ or cl in PATH)'
+        Write-SbSay "(c) $($script:SbResult['7c'])"
+    } elseif (Test-SbHostTests $lib $cmake $ninja) {
+        $script:SbResult['7c'] = 'PASS'
+    } else {
+        $script:SbResult['7c'] = 'FAIL'
+        $ok = $false
+    }
+    $rp = "SKIP ($SbNotYet)"
+    if ($script:SbOpt.no_rp -eq '1') {
+        $rp = 'SKIP (--no-rp)'
+    }
+    $debug = "SKIP ($SbNotYet)"
+    if ($script:SbOpt.no_debug -eq '1') {
+        $debug = 'SKIP (--no-debug)'
+    }
+    foreach ($step in @('7d', '7e')) {
+        $script:SbResult[$step] = $rp
+    }
+    foreach ($step in @('7f', '7g', '7h')) {
+        $script:SbResult[$step] = $debug
+    }
+    $script:SbResult['7i'] = "SKIP ($SbNotYet)"
+    $script:SbResult['7j'] = "SKIP ($SbNotYet)"
+    Write-SbEnv $cmake $arm $ninja
+    $script:SbResult['7'] = 'PASS'
+    if (-not $ok) {
+        $script:SbResult['7'] = 'FAIL'
+    }
+    Write-SbReport $cmake $arm $ninja $lib
+    if (-not $ok) {
+        Stop-SbSetup 5 "build check failed, see $SbReport and $SbLog"
+    }
+}
+
+# The numbers of steps as ranges, e.g. 0 1 2 5 -> 0-2, 5
+function Get-SbStepRanges([string[]]$Steps) {
+    $out = [System.Collections.Generic.List[string]]::new()
+    $first = -1
+    $last = -1
+    foreach ($step in @($Steps | ForEach-Object { [int]$_ }) + @(-2)) {
+        if ($last -ge 0 -and $step -eq $last + 1) {
+            $last = $step
+            continue
+        }
+        if ($first -ge 0) {
+            if ($last -ne $first) {
+                $out.Add("$first-$last")
+            } else {
+                $out.Add("$first")
+            }
+        }
+        $first = $step
+        $last = $step
+    }
+    return ($out -join ', ')
+}
+
+# The last line of a run that passed; it names the steps of SbSkipped, which an earlier run had done and this run
+# did not check again
+function Get-SbFinishLine {
+    $count = $script:SbSkipped.Count
+    if ($count -eq 0) {
+        return 'setup finished: all checks PASS'
+    }
+    if ($count -eq 1) {
+        return ("setup finished: all checks PASS (step $($script:SbSkipped[0]) from an earlier run, not checked " +
+                'again; run with --restart to check it again)')
+    }
+    return ("setup finished: all checks PASS (steps $(Get-SbStepRanges $script:SbSkipped) from an earlier run, not " +
+            'checked again; run with --restart to check them again)')
+}
+
+function Invoke-SbMain([string[]]$Arguments) {
+    if ($null -eq $Arguments) {
+        $Arguments = @()
+    }
+    Read-SbArguments $Arguments
+    Set-Location -LiteralPath $SbRoot
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    Write-SbLog "=== selfbus-setup.ps1 $($Arguments -join ' ') (folder $SbRoot)"
+    if ($script:SbDryRun) {
+        Write-SbSay 'dry run: only the plan, nothing is downloaded or written except setup.log'
+    }
+    if ($script:SbResume -and $script:SbRestart) {
+        Stop-SbSetup 2 '--resume continues the earlier run, --restart starts again: choose one'
+    }
+    if ($script:SbResume -and -not (Test-Path -LiteralPath $SbState -PathType Leaf)) {
+        Stop-SbSetup 2 "--resume: there is no earlier run in $SbRoot ($SbState is missing); start without --resume"
+    }
+    if ((Test-Path -LiteralPath $SbState -PathType Leaf) -and $script:SbRestart) {
+        if (-not $script:SbDryRun) {
+            Move-Item -LiteralPath $SbState -Destination "$SbState.old" -Force
+        }
+        Write-SbSay 'restart: the earlier state is not used (repositories and tools stay)'
+    } else {
+        Read-SbState
+        Merge-SbStateOptions
+        if ($script:SbDone.Count -gt 0) {
+            Write-SbSay "continuing an earlier run, done steps: $($script:SbDone -join ' ')"
+        }
+    }
+    foreach ($step in $SbSteps) {
+        $script:SbStep = $step
+        if (Test-SbStepDone $step) {
+            Write-SbSay 'done in an earlier run'
+            $script:SbSkipped.Add($step)
+        } else {
+            & "Invoke-SbStep$step"
+            $script:SbResult[$step] = 'PASS'
+            Set-SbStepDone $step
+        }
+        if ($script:SbStopAfter -eq $step) {
+            Write-SbSay "stopped after step $step (--stop-after $step)"
+            $script:SbEnded = $true
+            exit 0
+        }
+    }
+    $script:SbStep = '-'
+    if ($script:SbDryRun) {
+        Write-SbSay 'dry run finished'
+    } else {
+        Write-SbSay (Get-SbFinishLine)
+        foreach ($line in Get-SbFinalHints) {
+            Write-SbSay $line
+        }
+    }
+    $script:SbEnded = $true
+}
+
+# Ctrl+C ends the script without running on; the next start continues at the first open step as after any other stop
+try {
+    Invoke-SbMain ([string[]]$args)
+} finally {
+    if (-not $SbEnded) {
+        Write-SbLog "[$SbStep] interrupted in step $SbStep; start the script again to continue"
+    }
+}
