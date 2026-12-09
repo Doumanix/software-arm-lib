@@ -155,16 +155,20 @@ include(sblib.cmake) # list of all sblib source code files (*.h, *.cpp, ...)
 
 # Targets
 set(TARGET_ARM ${PROJECT_NAME}_arm)
+# The same ARM sblib, but Debug with -Og: for applications whose Debug image does not fit into the flash with -O0
+set(TARGET_ARM_OG ${PROJECT_NAME}_arm_og)
 set(TARGET_X86 ${PROJECT_NAME}_x86)
 set(TARGET_X64 ${PROJECT_NAME}_x64)
 set(SBLIB_ARM_SRC ${SBLIB_SRC})
 list(REMOVE_ITEM SBLIB_ARM_SRC ${SBLIB_LPC11XX_EXCLUDED_SRC})
 add_library(${TARGET_ARM} STATIC ${SBLIB_ARM_SRC}) # ARM sblib
+# ARM sblib, Debug with -Og, built only when linked
+add_library(${TARGET_ARM_OG} STATIC EXCLUDE_FROM_ALL ${SBLIB_ARM_SRC})
 add_library(${TARGET_X86} STATIC ${SBLIB_SRC}) # 32bit sblib
 add_library(${TARGET_X64} STATIC ${SBLIB_SRC}) # 64bit sblib
 
 # common includes
-foreach(target ${TARGET_ARM} ${TARGET_X86} ${TARGET_X64})
+foreach(target ${TARGET_ARM} ${TARGET_ARM_OG} ${TARGET_X86} ${TARGET_X64})
     # sblib
     target_include_directories(${target} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/inc)
     # The telegram buffer size depends on it, so the application needs the same value
@@ -172,7 +176,7 @@ foreach(target ${TARGET_ARM} ${TARGET_X86} ${TARGET_X64})
 endforeach()
 
 # ARM includes
-foreach(target ${TARGET_ARM})
+foreach(target ${TARGET_ARM} ${TARGET_ARM_OG})
     message(NOTICE "CMSIS directory ${SBLPC_DIR}")
     target_include_directories(${target} PUBLIC ${SBLPC_DIR}/inc) # CMSIS_CORE_LPC11xx/inc
 endforeach()
@@ -220,11 +224,13 @@ if(DEFINED SBLIB_LOGGING AND NOT SBLIB_LOGGING STREQUAL "" AND NOT SBLIB_LOGGING
 endif()
 
 # ARM specific compile definitions
-target_compile_definitions(${TARGET_ARM} PUBLIC
-    __USE_CMSIS=CMSIS_CORE_LPC11xx
-    __NEWLIB__
-    CORE_M0
-)
+foreach(target ${TARGET_ARM} ${TARGET_ARM_OG})
+    target_compile_definitions(${target} PUBLIC
+        __USE_CMSIS=CMSIS_CORE_LPC11xx
+        __NEWLIB__
+        CORE_M0
+    )
+endforeach()
 
 # x86, x64 specific compile definitions
 foreach(target ${TARGET_X86} ${TARGET_X64})
@@ -245,16 +251,16 @@ foreach(target ${TARGET_X86} ${TARGET_X64})
 endforeach()
 
 # ARM specific compile options
-# Debug with -Og like the sblib Debug configuration of the IDE, so the Debug images fit into the flash.
-# It follows -O0 of CMAKE_CXX_FLAGS_DEBUG, the last option wins.
-target_compile_options(${TARGET_ARM} PRIVATE $<$<CONFIG:Debug>:-Og>)
+# TARGET_ARM: Debug with -O0 of CMAKE_CXX_FLAGS_DEBUG. TARGET_ARM_OG differs only by -Og in Debug, for applications
+# whose Debug image does not fit into the flash otherwise; it follows -O0, the last option wins. Release is the same.
+target_compile_options(${TARGET_ARM_OG} PRIVATE $<$<CONFIG:Debug>:-Og>)
 
 # Logging source
 if(DEFINED SBLIB_INCLUDE_LOGGING)
     # todo This is untested
     message(NOTICE "Logging source directory: ${SBLIB_LOGGING_DIR}")
     include(${SBLIB_LOGGING_DIR}/logging.cmake)
-    foreach(target ${TARGET_ARM} ${TARGET_X86} ${TARGET_X64})
+    foreach(target ${TARGET_ARM} ${TARGET_ARM_OG} ${TARGET_X86} ${TARGET_X64})
         foreach(srcFileName ${SBLIB_LOGGING_SRC})
             target_sources(${target} PUBLIC "${SBLIB_LOGGING_DIR}/${srcFileName}")
         endforeach()
