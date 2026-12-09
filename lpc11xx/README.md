@@ -1,9 +1,8 @@
 # LPC11xx start-up code and build parts
 
 Own start-up code, C library hooks and linker parts for LPC1115 firmware, used instead of the NXP start-up code
-(`cr_startup_lpc11xx.cpp`, no longer in the repositories) and the NXP run-time library. The directory is outside
-`sblib/` and outside every `src/`, so the MCUXpresso project `sblib` does not compile it; each app project links it
-as `src/lpc11xx` or through CMake.
+and the NXP run-time library. The directory is outside `sblib/` and outside every `src/`, so the MCUXpresso
+project `sblib` does not compile it; each app project links it as `src/lpc11xx` or through CMake.
 
 | File | Content |
 |---|---|
@@ -12,6 +11,7 @@ as `src/lpc11xx` or through CMake.
 | `lpc11xx_app_sections.ld` | sections of the linker script, included by the CMake and the MCUXpresso linker scripts |
 | `lpc11xx_app.ld.in` | CMake template of the linker script (`MEMORY`, memory symbols, `__StackSize`) |
 | `lpc11xx_firmware.cmake` | `sb_lpc11xx_firmware()`, `sb_lpc11xx_add_app_variant()` and helpers for the CMake build of apps |
+| `check_lpc_image.cmake` | post-build check of every LPC image: vector table checksum, code read protection word (`sb_lpc11xx_check_image()`) |
 | `library_release/` | release instances of libraries for Debug builds (`sb_lpc11xx_add_release_library()`) |
 
 ## CMake
