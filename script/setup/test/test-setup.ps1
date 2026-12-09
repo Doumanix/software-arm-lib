@@ -28,6 +28,7 @@ $null = New-Item -ItemType Directory -Force -Path $Work
 $Work = (Resolve-Path -LiteralPath $Work).ProviderPath
 $Passed = 0
 $Failed = 0
+$Skipped = 0
 $Number = 0
 $Case = ''
 $Dir = ''
@@ -90,6 +91,11 @@ function Write-Fail([string]$Text) {
     }
 }
 
+function Write-Skip([string]$Text) {
+    $script:Skipped++
+    [Console]::Out.WriteLine("SKIP  ${script:Case}: $Text")
+}
+
 # Starts a test if its name matches the pattern: a new folder "<n> <name> with space ä" with a copy of the setup
 # script and its starter
 function Start-Case([string]$Name) {
@@ -142,8 +148,13 @@ function Invoke-Setup([string[]]$Arguments, [hashtable]$Extra = @{}, [string]$In
     Invoke-Case $psi $InputText $Extra
 }
 
-# Runs the copy of the starter in Dir with cmd.exe, <arguments> without quotes
+# Runs the copy of the starter in Dir with cmd.exe, <arguments> without quotes. The running pwsh comes first in
+# PATH, unless <extra> sets PATH.
 function Invoke-Starter([string]$Arguments, [hashtable]$Extra = @{}) {
+    if (-not $Extra.ContainsKey('PATH')) {
+        $Extra = $Extra.Clone()
+        $Extra.PATH = "$(Split-Path -Parent $Pwsh);$($BaseEnv.PATH)"
+    }
     $psi = [System.Diagnostics.ProcessStartInfo]::new($env:ComSpec)
     $psi.Arguments = '/d /s /c ""' + (Join-Path $script:Dir 'selfbus-setup.cmd') + '" ' + $Arguments + '"'
     Invoke-Case $psi '' $Extra
@@ -1000,20 +1011,34 @@ if (Start-Case 'host tests skip without a host compiler') {
     }
 }
 
-# Starter: pwsh from the folder, from PATH or downloaded with its SHA-256; the exit code of the script
+# Starter: pwsh from the folder, from PATH or downloaded with its SHA-256; the exit code of the script. With a
+# running pwsh older than 7.6 the starter would download its own, the tests that need one from PATH are skipped.
+$OldPwsh = ''
+if ($PSVersionTable.PSVersion -lt [version]'7.6') {
+    $OldPwsh = "the running pwsh $($PSVersionTable.PSVersion) is older than 7.6, the starter does not take it"
+}
+
 if (Start-Case 'starter takes pwsh from PATH') {
-    Invoke-Starter '--help'
-    if ($Rc -eq 0 -and (Test-Output 'PowerShell 7 from PATH') -and (Test-Output 'Usage: selfbus-setup.cmd') -and
-        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools'))) {
-        Write-Pass
+    if ($OldPwsh -ne '') {
+        Write-Skip $OldPwsh
     } else {
-        Write-Fail "rc $Rc"
+        Invoke-Starter '--help'
+        if ($Rc -eq 0 -and (Test-Output 'PowerShell 7 from PATH') -and (Test-Output 'Usage: selfbus-setup.cmd') -and
+            -not (Test-Path -LiteralPath (Join-Path $Dir 'tools'))) {
+            Write-Pass
+        } else {
+            Write-Fail "rc $Rc"
+        }
     }
 }
 
 if (Start-Case 'starter passes the exit code') {
-    Invoke-Starter '--nonsense'
-    Assert-Expect 2 'unknown option --nonsense'
+    if ($OldPwsh -ne '') {
+        Write-Skip $OldPwsh
+    } else {
+        Invoke-Starter '--nonsense'
+        Assert-Expect 2 'unknown option --nonsense'
+    }
 }
 
 if (Start-Case 'starter without the script') {
@@ -1094,19 +1119,23 @@ if (Start-Case 'starter replaces a pwsh in PATH older than 7.6') {
 
 if (Start-Case 'starter in a dry run') {
     $custom = Get-CustomArgs
-    Invoke-Starter ('--yes --dry-run --profile custom --lib-url "' + $FixLib + '" --lib-branch work --apps-url "' +
-                    $FixApps + '" --apps-branch work')
-    if ($Rc -eq 0 -and (Test-Output 'dry run finished') -and (Get-FilesInDir) -eq 'setup.log' -and
-        (Test-Log "lib:  $FixLib (work)")) {
-        Write-Pass
+    if ($OldPwsh -ne '') {
+        Write-Skip $OldPwsh
     } else {
-        Write-Fail "rc $Rc, files: $(Get-FilesInDir)"
+        Invoke-Starter ('--yes --dry-run --profile custom --lib-url "' + $FixLib + '" --lib-branch work --apps-url "' +
+                        $FixApps + '" --apps-branch work')
+        if ($Rc -eq 0 -and (Test-Output 'dry run finished') -and (Get-FilesInDir) -eq 'setup.log' -and
+            (Test-Log "lib:  $FixLib (work)")) {
+            Write-Pass
+        } else {
+            Write-Fail "rc $Rc, files: $(Get-FilesInDir)"
+        }
     }
 }
 
 [Console]::OutputEncoding = $SavedEncoding
 [Console]::Out.WriteLine('')
-[Console]::Out.WriteLine("$Passed passed, $Failed failed")
+[Console]::Out.WriteLine("$Passed passed, $Failed failed, $Skipped skipped")
 if ($Failed -gt 0) {
     exit 1
 }
