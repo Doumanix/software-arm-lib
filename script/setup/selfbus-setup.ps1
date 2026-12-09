@@ -1281,11 +1281,12 @@ function Get-SbUsbDevices {
 }
 
 # Step 6b: USB access instead of the udev rule of Linux. CMSIS-DAP v2 probes report WinUSB through their Microsoft
-# OS descriptors, Windows needs no driver installation. Only read: a probe with WinUSB, a probe without (hint), or
-# none (hint, a probe is not needed for the setup). Never a FAIL; nothing is installed.
+# OS descriptors, CMSIS-DAP v1 probes are HID devices (driver HidUsb, seen with SBDAP); Windows needs no driver
+# installation for either, OpenOCD takes both. Only read: a probe with WinUSB or HID, a probe with neither (warning),
+# or none (hint, a probe is not needed for the setup). Never a FAIL; nothing is installed.
 function Test-SbUsbAccess {
     if ($script:SbDryRun) {
-        Write-SbSay 'plan: look for a plugged in probe with WinUSB (only read, nothing installed)'
+        Write-SbSay 'plan: look for a plugged in probe with WinUSB or HID (only read, nothing installed)'
         return
     }
     $names = ($SbProbes | ForEach-Object { "$($_.Name) $($_.Id)" }) -join ', '
@@ -1308,24 +1309,34 @@ function Test-SbUsbAccess {
         if ($nodes.Count -eq 0) {
             continue
         }
+        # One node without &MI_ per plugged in probe (the composite device), the interfaces have &MI_<n>
+        $count = @($nodes | Where-Object { $_.Id.ToUpperInvariant() -notmatch '&MI_' }).Count
+        $what = "$($probe.Name) ($($probe.Id))"
+        if ($count -gt 1) {
+            $what = "$what, $count devices"
+        }
         if (@($nodes | Where-Object { $_.Service -eq 'WinUSB' }).Count -gt 0) {
-            $found.Add("$($probe.Name) ($($probe.Id)) with WinUSB")
-            Write-SbSay "USB: $($probe.Name) ($($probe.Id)) found with WinUSB"
+            $found.Add("$what with WinUSB")
+            Write-SbSay "USB: $what found with WinUSB (CMSIS-DAP v2)"
+        } elseif (@($nodes | Where-Object { $_.Service -eq 'HidUsb' }).Count -gt 0) {
+            $found.Add("$what with HID (CMSIS-DAP v1)")
+            Write-SbSay ("USB: $what found with HID (CMSIS-DAP v1), OpenOCD takes it without a driver; it has no " +
+                         'WinUSB interface (CMSIS-DAP v2)')
         } else {
             $drivers = (@($nodes | ForEach-Object { $_.Service } | Where-Object { $_ -ne '' } |
                           Sort-Object -Unique) -join ', ')
             if ($drivers -eq '') {
                 $drivers = 'none'
             }
-            $found.Add("$($probe.Name) ($($probe.Id)) without WinUSB (driver: $drivers)")
-            Write-SbWarn ("USB: $($probe.Name) ($($probe.Id)) found without WinUSB (driver: $drivers); OpenOCD " +
-                          'needs WinUSB for CMSIS-DAP v2, see the README (Windows, Zadig)')
+            $found.Add("$what without WinUSB and HID (driver: $drivers)")
+            Write-SbWarn ("USB: $what found without WinUSB and HID (driver: $drivers); OpenOCD needs WinUSB for " +
+                          'CMSIS-DAP v2 or HID for v1, see the README (Windows, Zadig)')
         }
     }
     if ($found.Count -eq 0) {
         $script:SbStateValues['usb'] = "no probe plugged in ($names)"
-        Write-SbSay ("USB: no probe plugged in ($names); not needed for the setup, Windows takes WinUSB for it " +
-                     'when it is plugged in')
+        Write-SbSay ("USB: no probe plugged in ($names); not needed for the setup, Windows needs no driver for " +
+                     'it')
     } else {
         $script:SbStateValues['usb'] = $found -join '; '
     }

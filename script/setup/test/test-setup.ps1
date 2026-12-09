@@ -492,7 +492,7 @@ if (Start-Case 'ide and debug tools named in a dry run') {
     Invoke-Setup @('--yes', '--dry-run', '--ide', 'none')
     if ($Rc -eq 0 -and (Test-Output '[5] IDE: not available on Windows yet') -and
         (Test-Output '[6] plan: download the OpenOCD pinned in script/tool-pins.txt of the library to tools\') -and
-        (Test-Output '[6] plan: look for a plugged in probe with WinUSB (only read, nothing installed)') -and
+        (Test-Output '[6] plan: look for a plugged in probe with WinUSB or HID (only read, nothing installed)') -and
         (Test-Output '[4] plan: clone the Pico SDK and download picotool as pinned in script/tool-pins.txt')) {
         Write-Pass
     } else {
@@ -1182,14 +1182,34 @@ if (Start-Case 'usb probe with winusb') {
     }
 }
 
+# Three SBDAPs as in the project VM: CMSIS-DAP v1 over HID, a serial port and a DFU interface without driver each
+if (Start-Case 'usb probes with hid are taken without a warning') {
+    $custom = Get-CustomArgs
+    $lines = @()
+    foreach ($n in @('A', 'B', 'C')) {
+        $lines += @("USB\VID_1209&PID_DA42\SERIAL$n usbccgp", "USB\VID_1209&PID_DA42&MI_00\6&$n&0&0000 HidUsb",
+                    "USB\VID_1209&PID_DA42&MI_01\6&$n&0&0001 usbser", "USB\VID_1209&PID_DA42&MI_03\6&$n&0&0003")
+    }
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) (Get-UsbEnv $lines)
+    if ($Rc -eq 0 -and
+        (Test-Output ('[6] USB: SBDAP (1209:da42), 3 devices found with HID (CMSIS-DAP v1), OpenOCD takes it ' +
+                      'without a driver')) -and -not (Test-Output 'WARNING') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'usb=SBDAP (1209:da42), 3 devices with HID (CMSIS-DAP v1)')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
 if (Start-Case 'usb probe without winusb only warns') {
     $custom = Get-CustomArgs
     $extra = Get-UsbEnv @('USB\VID_2E8A&PID_000C\E66 usbccgp', 'USB\VID_2E8A&PID_000C&MI_00\8&2 libusbK',
                           'USB\VID_2E8A&PID_000C&MI_01\8&3 usbser')
     Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $extra
     if ($Rc -eq 0 -and
-        (Test-Output ('[6] WARNING: USB: Raspberry Pi Debug Probe (2e8a:000c) found without WinUSB (driver: libusbK, ' +
-                      'usbccgp, usbser); OpenOCD needs WinUSB for CMSIS-DAP v2, see the README (Windows, Zadig)')) -and
+        (Test-Output ('[6] WARNING: USB: Raspberry Pi Debug Probe (2e8a:000c) found without WinUSB and HID (driver: ' +
+                      'libusbK, usbccgp, usbser); OpenOCD needs WinUSB for CMSIS-DAP v2 or HID for v1, see the ' +
+                      'README (Windows, Zadig)')) -and
         (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=6')) {
         Write-Pass
     } else {
