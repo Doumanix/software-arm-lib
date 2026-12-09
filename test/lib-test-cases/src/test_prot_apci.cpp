@@ -1275,6 +1275,24 @@ static Test_Case testCasePropertyValueReadTooShort = {"APCI_PROPERTY_VALUE_READ_
                                                       VERSION, 0, NULL, tc_setup, NULL, NULL, NULL,
                                                       apciPropertyValueReadTooShortTelegrams};
 
+static Telegram apciPropertyDescriptionReadTooShortTelegrams[] =
+{
+    // 1. APCI_PROPERTY_DESCRIPTION_READ_PDU connectionless with the minimum length (KNX 03_03_07 3.4.3.1 Figure 29
+    //    p. 56), objIdx = 0x00 (device), propId = 0x0C (PID_MANUFACTURER_ID), index = 0x00
+    {TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x64, 0x03, 0xD8, 0x00, 0x0C, 0x00}},
+    // 2. APCI_PROPERTY_DESCRIPTION_RESPONSE_PDU
+    {TEL_TX, 15, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, 0x03, 0xD9, 0x00, 0x0C, 0x00, 0x12, 0x00, 0x01,
+                                 0x50}},
+    // 3. the frame ends after the APCI: no response
+    {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x03, 0xD8}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+static Test_Case testCasePropertyDescriptionReadTooShort = {"APCI_PROPERTY_DESCRIPTION_READ_PDU too short",
+                                                            MANUFACTURER, DEVICE, VERSION, 0, NULL, tc_setup, NULL,
+                                                            NULL, NULL, apciPropertyDescriptionReadTooShortTelegrams};
+
 TEST_CASE("APCI services ignore a frame shorter than their PDU", "[protocol][APCI][apci-short]")
 {
     BcuType bcuTypeToTest = BCU_1;
@@ -1300,5 +1318,10 @@ TEST_CASE("APCI services ignore a frame shorter than their PDU", "[protocol][APC
     {
         // BCU 1 has no properties
         executeTest(bcuTypeToTest, &testCasePropertyValueReadTooShort);
+    }
+    if ((bcuTypeToTest != BCU_1) && (bcuTypeToTest != BCU_07B0))
+    {
+        // BCU 1 has no properties, SYSTEM B has other access levels in the response
+        executeTest(bcuTypeToTest, &testCasePropertyDescriptionReadTooShort);
     }
 }
