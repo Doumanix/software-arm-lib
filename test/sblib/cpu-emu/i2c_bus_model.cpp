@@ -12,7 +12,7 @@
 #include "sblib/timer.h"
 #include <catch.hpp>
 #include <cstdio>
-#include <cstdlib>
+#include <stdexcept>
 
 namespace
 {
@@ -250,15 +250,16 @@ void I2cBusModel::countWait()
     {
         return;
     }
-    fprintf(stderr,
-            "I2C model: step limit of %u waits or %u ms exceeded in test case \"%s\": %u waits, %u ms, scenario of "
-            "%u steps, %u used, last status 0x%02X, overrun %d, millis() %u\n",
-            static_cast<unsigned>(StepLimitWaits), static_cast<unsigned>(StepLimitMs), testName.c_str(),
-            static_cast<unsigned>(waits), static_cast<unsigned>(elapsedMs), static_cast<unsigned>(scenario.size()),
-            static_cast<unsigned>(nextStep), static_cast<unsigned>(lastStatus), static_cast<int>(overrunSeen),
-            static_cast<unsigned>(millis()));
-    fflush(stderr);
-    std::_Exit(StepLimitExitCode);
+    char message[512];
+    snprintf(message, sizeof(message),
+             "I2C model: step limit of %u waits or %u ms exceeded in test case \"%s\": %u waits, %u ms, scenario of "
+             "%u steps, %u used, last status 0x%02X, overrun %d, millis() %u",
+             static_cast<unsigned>(StepLimitWaits), static_cast<unsigned>(StepLimitMs), testName.c_str(),
+             static_cast<unsigned>(waits), static_cast<unsigned>(elapsedMs), static_cast<unsigned>(scenario.size()),
+             static_cast<unsigned>(nextStep), static_cast<unsigned>(lastStatus), static_cast<int>(overrunSeen),
+             static_cast<unsigned>(millis()));
+    // Catch2 reports the exception as a failure of the running test case or section; the next one goes on
+    throw std::runtime_error(message);
 }
 
 void I2cBusModel::handleStartRequest()

@@ -22,8 +22,9 @@
  * Step limit: the driver call between start() and stop() may wait in loops that only the model or the simulated time
  * can end. If the model and the driver lose step while the simulated time stands still, such a loop would never end.
  * The model therefore counts its waits from start() on, in the test thread. More than StepLimitWaits waits, or more
- * than StepLimitMs of simulated time (millis()), end the program with an error message (test case, waits, scenario,
- * last status, millis()) and exit code StepLimitExitCode. A loop of the driver without any wait is not seen here; the
+ * than StepLimitMs of simulated time (millis()), throw a std::runtime_error with the message (test case, waits,
+ * scenario, last status, millis()). Catch2 reports the running test case or section as failed and goes on with the
+ * next one; model and wait hooks end with the exception. A loop of the driver without any wait is not seen here; the
  * time limit of the CTest test (test/lib-test-cases/CMakeLists.txt) ends it.
  *
  * @par
@@ -89,16 +90,13 @@ struct I2cModelRecord
 class I2cBusModel
 {
 public:
-    /// Waits from start() on after which the program ends, see the file comment. A driver call of the tests takes
+    /// Waits from start() on after which countWait() throws, see the file comment. A driver call of the tests takes
     /// fewer than a thousand.
     static constexpr uint32_t StepLimitWaits = 100000;
 
-    /// Simulated time from start() on after which the program ends, see the file comment. The largest time limit of
+    /// Simulated time from start() on after which countWait() throws, see the file comment. The largest time limit of
     /// a driver call in the tests is 300 ms (SHT2x), the longest call about 500 ms.
     static constexpr uint32_t StepLimitMs = 10000;
-
-    /// Exit code of the program if a step limit is exceeded.
-    static constexpr int StepLimitExitCode = 3;
 
     /**
      * @brief Reset the register block _LPC_I2C and the I2C related bits of the emulated SYSCON and IOCON.
