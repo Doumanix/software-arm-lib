@@ -1221,7 +1221,8 @@ TEST_CASE("APCI property value services handle invalid parameters", "[protocol][
 
 // The data link layer does not check the length field and the receive buffer is not cleared: the octets behind a
 // short frame are left over from the telegram before. Each case first sends a frame of the minimum length of the
-// service (answered), then the same service in a frame that ends after the APCI (ignored).
+// service (answered), then the same service in a frame that ends after the APCI (ignored) and in a frame that is one
+// octet short (ignored). In the latter the checksum is in place of the last octet of the PDU.
 
 static Telegram apciMasterResetTooShortTelegrams[] =
 {
@@ -1233,6 +1234,9 @@ static Telegram apciMasterResetTooShortTelegrams[] =
      {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x64, 0x03, 0xA1, T_RESTART_UNSUPPORTED_ERASE_CODE, 0x00, 0x00}},
     // 3. the frame ends after the APCI: no response, no restart
     {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x03, 0x81}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // 4. the frame ends after the Erase Code, one octet short: no response, no restart
+    {TEL_RX,  9, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x62, 0x03, 0x81, 0x08}},
     {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
     TEL_CHECK_RESTART(RestartType::None),
     {END, 0, 0, 0, nullptr, {0}}
@@ -1251,6 +1255,9 @@ static Telegram apciMemoryReadTooShortTelegrams[] =
     // 3. the frame ends after the APCI: no response
     {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x02, 0x02}},
     {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // 4. the frame ends after the high byte of the address, one octet short: no response
+    {TEL_RX,  9, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x62, 0x02, 0x02, 0x01}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
     {END, 0, 0, 0, nullptr, {0}}
 };
 
@@ -1267,6 +1274,9 @@ static Telegram apciPropertyValueReadTooShortTelegrams[] =
                                  (MANUFACTURER >> 8), (MANUFACTURER & 0xFF)}},
     // 3. the frame ends after the APCI: no response
     {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x03, 0xD5}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // 4. the frame ends before the low byte of the start index, one octet short: no response
+    {TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x64, 0x03, 0xD5, 0x00, 0x0C, 0x10}},
     {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
     {END, 0, 0, 0, nullptr, {0}}
 };
@@ -1286,6 +1296,9 @@ static Telegram apciPropertyDescriptionReadTooShortTelegrams[] =
     // 3. the frame ends after the APCI: no response
     {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x03, 0xD8}},
     {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // 4. the frame ends before the property index, one octet short: no response
+    {TEL_RX, 10, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x63, 0x03, 0xD8, 0x00, 0x0C}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
     {END, 0, 0, 0, nullptr, {0}}
 };
 
@@ -1299,7 +1312,8 @@ static Telegram apciAdcReadTooShortTelegrams[] =
     {TEL_RX,  9, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x62, 0x01, 0x80, 0x89}},
     // 2. APCI_ADC_RESPONSE_PDU
     {TEL_TX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x64, 0x01, 0xC0, 0x89, 0x00, 0x00}},
-    // 3. the frame ends after the APCI, the Read_count would be its checksum: no response
+    // 3. the frame ends after the APCI, the Read_count would be its checksum: no response. With 3 octets the PDU
+    //    is the shortest one, the frame of 8 octets is also the one that is one octet short.
     {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x01, 0x80}},
     {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
     {END, 0, 0, 0, nullptr, {0}}

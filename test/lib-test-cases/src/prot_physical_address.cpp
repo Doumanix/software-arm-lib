@@ -192,6 +192,11 @@ static Telegram apciIndividualAddressWriteTooShortTelegrams[] =
     {TEL_RX,  8, 0, 0, NULL, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE1, 0x00, 0xC0}},
     // 4. Check for empty TX-Response
     {CHECK_TX_BUFFER, 0, 0, 0, NULL, {}},
+    // 5. the frame is one octet short, its checksum 7Dh is in place of the low byte of the address: ignored,
+    //    the address stays 1.1.102
+    {TEL_RX,  9, 0, 0, NULL, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE2, 0x00, 0xC0, 0x11}},
+    // 6. Check for empty TX-Response
+    {CHECK_TX_BUFFER, 0, 0, 0, NULL, {}},
     {END, 0, 0, 0, nullptr, {0}}
 };
 
@@ -208,10 +213,16 @@ static Telegram apciIndividualAddressSerialNumberWriteTooShortTelegrams[] =
     {TEL_RX, 8 , 0, 0, NULL, {0xB0, 0xA0, 0x1B, 0x00, 0x00, 0xE1, 0x03, 0xDE}},
     // 4. Check for empty TX-Response
     {CHECK_TX_BUFFER, 0, 0, 0, NULL, {}},
-    // 5. the frame without the 4 reserved octets ends with the new address 15.15.254: accepted
+    // 5. the frame is one octet short, its checksum D9h is in place of the low byte of the new address: ignored,
+    //    the address stays 1.1.102
+    {TEL_RX, 15 , 0, 0, NULL, {0xB0, 0xA0, 0x01, 0x00, 0x00, 0xE8, 0x03, 0xDE,
+                               0xC8, 0xAC, 0x02, 0x4C, 0x4F, 0x98, 0xFF}},
+    // 6. Check for empty TX-Response
+    {CHECK_TX_BUFFER, 0, 0, 0, NULL, {}},
+    // 7. the frame without the 4 reserved octets ends with the new address 15.15.254: accepted
     {TEL_RX, 16 , 0, 0xFFFE, expectAddress, {0xB0, 0xA0, 0x01, 0x00, 0x00, 0xE9, 0x03, 0xDE,
                                              0xC8, 0xAC, 0x02, 0x4C, 0x4F, 0x98, 0xFF, 0xFE}},
-    // 6. Check for empty TX-Response
+    // 8. Check for empty TX-Response
     {CHECK_TX_BUFFER, 0, 0, 0, NULL, {}},
     {END, 0, 0, 0, nullptr, {0}}
 };
@@ -227,6 +238,10 @@ static Telegram apciIndividualAddressSerialNumberReadTooShortTelegrams[] =
     // 3. the frame ends after the APCI, from source 10.0.25 its checksum is C8h, the first octet of the serial
     //    number, the octets 9 to 13 are left over from step 1: no response
     {TEL_RX,  8, 0, 0, NULL, {0xB0, 0xA0, 0x19, 0x00, 0x00, 0xE1, 0x03, 0xDC}},
+    {CHECK_TX_BUFFER, 0, 0, 0, NULL, {}},
+    // 4. the frame is one octet short, from source 10.0.43 its checksum is 98h, the last octet of the serial
+    //    number: no response
+    {TEL_RX, 13, 0, 0, NULL, {0xB0, 0xA0, 0x2B, 0x00, 0x00, 0xE6, 0x03, 0xDC, 0xC8, 0xAC, 0x02, 0x4C, 0x4F}},
     {CHECK_TX_BUFFER, 0, 0, 0, NULL, {}},
     {END, 0, 0, 0, nullptr, {0}}
 };
