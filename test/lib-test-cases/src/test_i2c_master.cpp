@@ -43,6 +43,11 @@ namespace
     constexpr uint32_t ConI2en = 1u << 6;
     constexpr uint32_t PinScl = 1u << 4;
     constexpr uint32_t PinSda = 1u << 5;
+    constexpr uint32_t IoconFuncMask = 0x7;               // FUNC, bits 2:0 (UM10398 Table 116/117)
+    constexpr uint32_t IoconFuncGpio = 0x0;               // FUNC 0x0: PIO0_4/PIO0_5 as GPIO
+    constexpr uint32_t IoconI2cModeMask = 0x3u << 8;      // I2CMODE, bits 9:8 (Table 116/117)
+    constexpr uint32_t IoconI2cModeStandardFast = 0;      // I2CMODE 0x0: Standard mode/Fast-mode I2C
+    constexpr uint32_t IoconI2cModeFastPlus = 0x2u << 8;  // I2CMODE 0x2: Fast-mode Plus I2C
 
     /**
      * @brief Simulated time: one millisecond per wait of the driver in which the model did not act. The time stands
@@ -148,17 +153,35 @@ TEST_CASE("I2C master init: pins, clock and controller", "[i2c][i2c_master]")
         REQUIRE(LPC_I2C->SCLH == 40);
         REQUIRE(LPC_I2C->SCLL == 80);
     }
+
+    SECTION("I2CMODE Fast-mode Plus before: Standard mode/Fast-mode after init()")
+    {
+        // The driver has 100 kHz and 400 kHz only (I2cMasterSpeed): I2CMODE 0x0 (Table 116/117)
+        I2cBusModel::resetRegisters();
+        LPC_IOCON->PIO0_4 = IoconI2cModeFastPlus;
+        LPC_IOCON->PIO0_5 = IoconI2cModeFastPlus;
+        i2cMaster.init(I2cMasterSpeed::Standard100kHz);
+        REQUIRE((LPC_IOCON->PIO0_4 & IoconI2cModeMask) == IoconI2cModeStandardFast);
+        REQUIRE((LPC_IOCON->PIO0_5 & IoconI2cModeMask) == IoconI2cModeStandardFast);
+    }
 }
 
 TEST_CASE("I2C master write two bytes", "[i2c][i2c_master]")
 {
+    // Master mode (15.8.1, Table 232): STA, SI and AA are 0 before the START
+    constexpr uint32_t MasterModeCleared = ConSta | ConSi | ConAa;
     const uint8_t data[2]{i2c_scenario::TxBytes[0], i2c_scenario::TxBytes[1]};
-    const auto run =
-            runMaster(i2c_scenario::WriteSteps, [&]() { return i2cMaster.write(i2c_scenario::SlaveAddress, data, 2); });
+    const auto run = runMaster(i2c_scenario::WriteSteps,
+                               [&]()
+                               {
+                                   LPC_I2C->CONCLR = 0; // init() wrote these bits, the transfer has to write them again
+                                   return i2cMaster.write(i2c_scenario::SlaveAddress, data, 2);
+                               });
 
     REQUIRE(run.result == I2cMasterResult::Ok);
     REQUIRE(run.bus == i2c_scenario::WriteBus);
     REQUIRE_FALSE(run.overrun);
+    REQUIRE((run.records[0].conclr & MasterModeCleared) == MasterModeCleared);
     REQUIRE(run.records[0].conset == (ConI2en | ConSta));
     requireNoStoInConclr(run.records);
 }
@@ -264,6 +287,17 @@ TEST_CASE("I2C master bus error", "[i2c][i2c_master]")
     REQUIRE(run.records[2].conset == ConSto);
 }
 
+TEST_CASE("I2C master status code outside Table 236 and 237", "[i2c][i2c_master]")
+{
+    // 0x68 is a slave receiver state (Table 240), no master state; i2c_master.h: BusError for an unexpected state
+    constexpr uint8_t StatusSlaveAddressedAfterArbitration = 0x68;
+    const std::vector<I2cModelStep> steps{{0x08, 0}, {StatusSlaveAddressedAfterArbitration, 0}};
+    const uint8_t data[1]{i2c_scenario::TxBytes[0]};
+    const auto run = runMaster(steps, [&]() { return i2cMaster.write(i2c_scenario::SlaveAddress, data, 1); });
+
+    REQUIRE(run.result == I2cMasterResult::BusError);
+}
+
 TEST_CASE("I2C master time limit", "[i2c][i2c_master]")
 {
     constexpr uint32_t TimeoutMs = 20;
@@ -321,14 +355,31 @@ TEST_CASE("I2C master forced access to a busy bus", "[i2c][i2c_master]")
 {
     // 15.10.6.3, Fig 59: no START within half the time limit, STO with STA still set, then the START follows.
     // The simulated time runs only while the bus is busy, after the forced access the model answers each wait.
+    // The duration of the call is therefore the time of the forced access.
+    constexpr uint32_t LimitMs = 20;
+    // i2c_master.h: forced access if no START is possible within half the time limit; millis() counts in 1 ms steps
+    constexpr uint32_t ForcedAfterMs = LimitMs / 2;
+    constexpr uint32_t MillisStepMs = 1;
     const std::vector<I2cModelStep> steps{{I2cModelBusBusy, 0}, {0x08, 0}, {0x18, 0}, {0x28, 0}};
     const uint8_t data[1]{i2c_scenario::TxBytes[0]};
-    const auto run = runMaster(steps, [&]() { return i2cMaster.write(i2c_scenario::SlaveAddress, data, 1, 20); }, true);
+    uint32_t forcedAtMs = 0;
+    const auto run = runMaster(
+            steps,
+            [&]()
+            {
+                const uint32_t start = millis();
+                const I2cMasterResult result = i2cMaster.write(i2c_scenario::SlaveAddress, data, 1, LimitMs);
+                forcedAtMs = millis() - start;
+                return result;
+            },
+            true);
 
     REQUIRE(run.result == I2cMasterResult::Ok);
     REQUIRE(run.bus == std::vector<std::string>{"S", "FORCE", "08:ADDR 46", "18:TX 01", "28:P"});
     REQUIRE(run.records[1].conset == ConSto);
     REQUIRE((run.records[1].control & ConSta) != 0);
+    REQUIRE(forcedAtMs >= ForcedAfterMs);
+    REQUIRE(forcedAtMs <= (ForcedAfterMs + MillisStepMs));
 }
 
 TEST_CASE("I2C master bus recovery", "[i2c][i2c_master]")
@@ -340,7 +391,23 @@ TEST_CASE("I2C master bus recovery", "[i2c][i2c_master]")
     {
         initMaster();
         const I2cLineModel lines(0);
+        // i2c_master.h, recoverBus(): the controller is enabled again at the end, so it is off while the pins are GPIO
+        LPC_I2C->CONCLR = 0; // init() wrote I2EN, the recovery has to write it again
+        bool gpioSeen = false;
+        uint32_t conclrWhileGpio = 0;
+        const WaitHook observer(
+                [&](bool)
+                {
+                    if ((LPC_IOCON->PIO0_4 & IoconFuncMask) == IoconFuncGpio)
+                    {
+                        gpioSeen = true;
+                        conclrWhileGpio |= LPC_I2C->CONCLR;
+                    }
+                    return false;
+                });
         REQUIRE(i2cMaster.recoverBus() == I2cMasterResult::Ok);
+        REQUIRE(gpioSeen);
+        REQUIRE((conclrWhileGpio & ConI2en) != 0);
         REQUIRE(lines.pulses() == 0);
         REQUIRE(lines.stops() == 1);
         REQUIRE(lines.starts() == 0);
