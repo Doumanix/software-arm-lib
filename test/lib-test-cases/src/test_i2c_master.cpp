@@ -442,6 +442,10 @@ TEST_CASE("I2C master invalid parameters", "[i2c][i2c_master]")
     {
         initMaster();
         LPC_I2C->CONSET = 0;
+        // No model answers here: a call the driver takes as valid waits for the controller. The time runs, so such a
+        // call ends with Timeout instead of waiting for ever.
+        SystemTimeSimulator time(1);
+        time.start();
         REQUIRE(i2cMaster.write(0x80, data, 1) == I2cMasterResult::InvalidParameter);
         REQUIRE(i2cMaster.write(i2c_scenario::SlaveAddress, nullptr, 1) == I2cMasterResult::InvalidParameter);
         REQUIRE(i2cMaster.write(i2c_scenario::SlaveAddress, data, 0) == I2cMasterResult::InvalidParameter);
@@ -907,15 +911,15 @@ TEST_CASE("I2C master shared cases on the LPC111x model", "[i2c][i2c_master][i2c
     {
         DYNAMIC_SECTION(c.name)
         {
-            if (!c.lpc.mapped)
+            if (!c.lpc().mapped)
             {
                 // The catalog gives the reason why the model cannot show the case
-                INFO("case \"" << c.name << "\": " << c.lpc.source);
-                REQUIRE(std::string(c.lpc.source).rfind("not mappable: ", 0) == 0);
+                INFO("case \"" << c.name << "\": " << c.lpc().source);
+                REQUIRE(std::string(c.lpc().source).rfind("not mappable: ", 0) == 0);
             }
             else
             {
-                i2c_master_cases::requireExpected(c, c.lpc, runLpcCase(c));
+                i2c_master_cases::requireExpected(c, c.lpc(), runLpcCase(c));
             }
         }
     }

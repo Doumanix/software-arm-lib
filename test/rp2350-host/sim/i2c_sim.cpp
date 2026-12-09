@@ -28,6 +28,7 @@
  * published by the Free Software Foundation.
  */
 #include "hardware/i2c.h"
+#include "../../common/i2c_line_core.h"
 
 #include <deque>
 #include <stdexcept>
@@ -63,16 +64,11 @@ namespace
         bool connected = false;
         uint sda = 0;
         uint scl = 0;
-        bool sdaHeld = false;
-        uint32_t releaseAfterPulses = 0;
         // Reply::AbortSdaHeld: the slave holds SDA once the STOP of the abort has ended
         bool holdAfterStop = false;
         uint32_t releaseAfterStop = 0;
-        // holdSdaAfterRecoveryStop(): the slave holds SDA again after the STOP of the recovery
-        bool holdAfterRecoveryStop = false;
-        bool sclHeld = false;
-        uint32_t pulses = 0;
-        uint32_t stops = 0;
+        // The lines and the slave on them (test/common/i2c_line_core.h)
+        I2cLineCore lines;
     };
     Model model;
 
@@ -80,6 +76,16 @@ namespace
     {
         const sim::PinConfig& config = sim::pinConfig(gpio);
         return (config.function == GPIO_FUNC_SIO) && config.output && !sim::pinLevel(gpio);
+    }
+
+    // The adapter of the line core: a pin pulls its line low when it is a SIO output with the latch low. Reported at
+    // each change of the direction of a pin and before each read of a line.
+    void reportPins()
+    {
+        if (model.connected)
+        {
+            model.lines.drive(pulledLowByPin(model.scl), pulledLowByPin(model.sda));
+        }
     }
 
     // The controller drives SDA low for the STOP after an aborted read
@@ -94,14 +100,13 @@ namespace
         if (model.holdAfterStop)
         {
             model.holdAfterStop = false;
-            model.sdaHeld = true;
-            model.releaseAfterPulses = model.releaseAfterStop;
+            model.lines.holdSda(model.releaseAfterStop);
         }
     }
 
     void updateStop()
     {
-        if (model.stopPending && !model.sdaHeld && (sim::now() >= model.stopEndUs))
+        if (model.stopPending && !model.lines.slaveHoldsSda() && (sim::now() >= model.stopEndUs))
         {
             model.stopPending = false;
             model.stopDetected = true;
@@ -195,7 +200,7 @@ namespace
         {
             return true;
         }
-        if (model.sdaHeld)
+        if (model.lines.slaveHoldsSda())
         {
             sim::runUntil(until);
             return false;
@@ -221,7 +226,7 @@ namespace
             startStop(i2c);
             return true;
         }
-        if (model.sdaHeld)
+        if (model.lines.slaveHoldsSda())
         {
             sim::runUntil(until);
             return false;
@@ -273,7 +278,7 @@ namespace
             {
                 // Return at TX_ABRT, the STOP follows
                 startStop(i2c);
-                stop = !model.sdaHeld;
+                stop = !model.lines.slaveHoldsSda();
             }
             else if (!timeout)
             {
@@ -327,7 +332,7 @@ namespace
                 // The read returns with the last byte before its STOP (i2c_read_blocking_internal()), STOP_DET
                 // stays set
                 startStop(i2c);
-                stop = !model.sdaHeld;
+                stop = !model.lines.slaveHoldsSda();
             }
         }
 
@@ -451,12 +456,14 @@ namespace sim
 
         bool sdaLevel()
         {
-            return !model.sdaHeld && !pulledLowByPin(model.sda) && !stopping();
+            reportPins();
+            return model.lines.sda() && !stopping();
         }
 
         bool sclLevel()
         {
-            return !model.sclHeld && !pulledLowByPin(model.scl);
+            reportPins();
+            return model.lines.scl();
         }
 
         void connectLines(const uint sda, const uint scl)
@@ -466,61 +473,33 @@ namespace sim
             model.scl = scl;
             sim::setInputModel(sda, sdaLevel);
             sim::setInputModel(scl, sclLevel);
-            sim::onPinDirection(scl,
-                                [](const bool output)
-                                {
-                                    // The clock of a STOP (SDA pulled low by the master) is no recovery pulse
-                                    if (output || (sim::pinConfig(model.scl).function != GPIO_FUNC_SIO) ||
-                                        sim::pinLevel(model.scl) || pulledLowByPin(model.sda))
-                                    {
-                                        return;
-                                    }
-                                    ++model.pulses;
-                                    if (model.sdaHeld && (model.pulses >= model.releaseAfterPulses))
-                                    {
-                                        model.sdaHeld = false;
-                                    }
-                                });
-            sim::onPinDirection(sda,
-                                [](const bool output)
-                                {
-                                    if (!output && (sim::pinConfig(model.sda).function == GPIO_FUNC_SIO) &&
-                                        !sim::pinLevel(model.sda) && sclLevel() && !model.sdaHeld)
-                                    {
-                                        ++model.stops;
-                                        if (model.holdAfterRecoveryStop)
-                                        {
-                                            model.holdAfterRecoveryStop = false;
-                                            holdSda(UINT32_MAX);
-                                        }
-                                    }
-                                });
+            sim::onPinDirection(scl, [](bool) { reportPins(); });
+            sim::onPinDirection(sda, [](bool) { reportPins(); });
         }
 
         void holdSda(const uint32_t releaseAfterPulses)
         {
-            model.sdaHeld = true;
-            model.releaseAfterPulses = releaseAfterPulses;
+            model.lines.holdSda(releaseAfterPulses);
         }
 
         void holdSdaAfterRecoveryStop()
         {
-            model.holdAfterRecoveryStop = true;
+            model.lines.holdSdaAfterStop();
         }
 
         void holdScl(const bool held)
         {
-            model.sclHeld = held;
+            model.lines.holdScl(held);
         }
 
         uint32_t sclPulses()
         {
-            return model.pulses;
+            return model.lines.pulses();
         }
 
         uint32_t stops()
         {
-            return model.stops;
+            return model.lines.stops();
         }
     } // namespace i2c
 } // namespace sim
