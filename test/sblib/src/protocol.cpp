@@ -145,12 +145,16 @@ static void addChecksum(unsigned char * telegram, unsigned int telLength)
 static void _handleRx(BcuDefault* currentBcu, [[maybe_unused]] Test_Case * tc, Telegram * tel, [[maybe_unused]] unsigned int testStep)
 {
     REQUIRE(tel->length < TelegramBufferSize); // one more byte for the checksum
-    tel->length++; // add one byte for checksum
-    addChecksum(tel->bytes, tel->length);
-	memcpy(currentBcu->bus->telegram, tel->bytes, tel->length);
-	currentBcu->bus->telegramLen = tel->length;
-	currentBcu->processTelegram(currentBcu->bus->telegram, currentBcu->bus->telegramLen);
-	REQUIRE(currentBcu->bus->telegramLen == 0);
+
+    // Frame plus checksum in a buffer of its own, the test data stay unchanged
+    unsigned char frame[TelegramBufferSize];
+    unsigned int frameLength = tel->length + 1; // add one byte for checksum
+    memcpy(frame, tel->bytes, tel->length);
+    addChecksum(frame, frameLength);
+    memcpy(currentBcu->bus->telegram, frame, frameLength);
+    currentBcu->bus->telegramLen = frameLength;
+    currentBcu->processTelegram(currentBcu->bus->telegram, currentBcu->bus->telegramLen);
+    REQUIRE(currentBcu->bus->telegramLen == 0);
 }
 
 static void _checkSendTelegram(BcuDefault* currentBcu, Test_Case * tc, Telegram * tel, unsigned int testStep)
