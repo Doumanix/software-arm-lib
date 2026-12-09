@@ -17,12 +17,12 @@
 # download. PowerShell lists them in the release notes and in hashes.sha256 of the release, Git for Windows in the
 # release notes; both equal the digest of the release asset on GitHub. Raspberry Pi gives the hash of the Windows
 # picotool (pico-sdk-tools) only as the digest of the release asset on GitHub. Microsoft gives the VS Code hash as
-# sha256hash in the update API (https://update.code.visualstudio.com/api/versions/<version>/linux-x64/stable, which
-# also gives the URL), JetBrains as <file name>.sha256 next to the download. Open VSX gives the hash of a VSIX as
-# <name>.sha256 next to it (.../file/<name>.sha256), GitHub as the digest of the release asset. NXP publishes no hash
-# of the MCUXpresso IDE (neither in its installation guide UG10060 nor on the download page): its SHA-256 and size are
-# those of an own download from nxp.com with an NXP account. Change the version, the base URL, the file names and the
-# hashes together.
+# sha256hash in the update API (https://update.code.visualstudio.com/api/versions/<version>/linux-x64/stable, for
+# Windows .../win32-x64-archive/stable; it also gives the URL), JetBrains as <file name>.sha256 next to the download.
+# Open VSX gives the hash of a VSIX as <name>.sha256 next to it (.../file/<name>.sha256), GitHub as the digest of the
+# release asset. NXP publishes no hash of the MCUXpresso IDE (neither in its installation guide UG10060 nor on the
+# download page): its SHA-256 and size are those of an own download from nxp.com with an NXP account. Change the
+# version, the base URL, the file names and the hashes together.
 #
 # Git sources (<tool>_GIT_URL) are cloned at the tag <tool>_VERSION; instead of a SHA-256 the commit of that tag is the
 # pin (<tool>_COMMIT, 40 lower-case hex digits). Change the version and the commit together.
@@ -87,62 +87,81 @@ OPENOCD_LINUX_X86_64_SHA256=94b3790983beaf8ed57e646c0620dd66d705fddae03d290823a6
 OPENOCD_WINDOWS_X86_64_FILE=xpack-openocd-0.12.0-7-win32-x64.zip
 OPENOCD_WINDOWS_X86_64_SHA256=6bfd3c97135aafef8affc9af1acf34fd0e2b9ca26044506f6abd7f95b7630052
 
-# VS Code (tarball, used in portable mode) for the IDE step of the setup script. Its download folder has the commit of
-# the version instead of the version; code --version shows both.
+# VS Code (tarball on Linux, ZIP on Windows, used in portable mode) for the IDE step of the setup script. Its download
+# folder has the commit of the version instead of the version; code --version shows both.
 VSCODE_VERSION=1.148.0
 VSCODE_COMMIT=661626d0e72f97806550790a98fb87116c9db825
 VSCODE_BASE_URL=https://vscode.download.prss.microsoft.com/dbazure/download/stable/661626d0e72f97806550790a98fb87116c9db825
 VSCODE_LINUX_X86_64_FILE=code-stable-x64-1795525921.tar.gz
 VSCODE_LINUX_X86_64_SHA256=7acdaf01a1d7a27c55828156ec3fdbe75b8e0809070fecd10de022c4982a0f16
+VSCODE_WINDOWS_X86_64_FILE=VSCode-win32-x64-1.148.0.zip
+VSCODE_WINDOWS_X86_64_SHA256=56ee0e1f9bd36c55c84bfc435971c9a95802a80197f7cc13c009bf686187abc7
 
 # VS Code extensions as VSIX files: <name> in VSCODE_EXTENSIONS, VSCODE_EXT_<name>_ID is the extension ID. They are
 # installed in this order, dependencies first. VSCODE_EXT_<name>_DEPENDS lists the names of the extensions it needs
-# (its extensionDependencies), each must come before it in VSCODE_EXTENSIONS; without the key it needs none.
+# (its extensionDependencies), each must come before it in VSCODE_EXTENSIONS; without the key it needs none. Only the
+# C/C++ extension has a VSIX for each platform; the others are the same file on Linux and Windows.
 VSCODE_EXTENSIONS=DEBUG_TRACKER MEMORY_VIEW RTOS_VIEWS PERIPHERAL_VIEWER CORTEX_DEBUG CMAKE_TOOLS CPPTOOLS
 VSCODE_EXT_DEBUG_TRACKER_ID=mcu-debug.debug-tracker-vscode
 VSCODE_EXT_DEBUG_TRACKER_VERSION=0.0.15
 VSCODE_EXT_DEBUG_TRACKER_BASE_URL=https://open-vsx.org/api/mcu-debug/debug-tracker-vscode/0.0.15/file
 VSCODE_EXT_DEBUG_TRACKER_LINUX_X86_64_FILE=mcu-debug.debug-tracker-vscode-0.0.15.vsix
 VSCODE_EXT_DEBUG_TRACKER_LINUX_X86_64_SHA256=0bf99ffb60dc82d8d2e5f27a64dde7b54fc292236902edaaefccdbb1675bfd3e
+VSCODE_EXT_DEBUG_TRACKER_WINDOWS_X86_64_FILE=mcu-debug.debug-tracker-vscode-0.0.15.vsix
+VSCODE_EXT_DEBUG_TRACKER_WINDOWS_X86_64_SHA256=0bf99ffb60dc82d8d2e5f27a64dde7b54fc292236902edaaefccdbb1675bfd3e
 VSCODE_EXT_MEMORY_VIEW_ID=mcu-debug.memory-view
 VSCODE_EXT_MEMORY_VIEW_VERSION=0.0.29
 VSCODE_EXT_MEMORY_VIEW_BASE_URL=https://open-vsx.org/api/mcu-debug/memory-view/0.0.29/file
 VSCODE_EXT_MEMORY_VIEW_LINUX_X86_64_FILE=mcu-debug.memory-view-0.0.29.vsix
 VSCODE_EXT_MEMORY_VIEW_LINUX_X86_64_SHA256=3a874aa4f88481f56edc83fd8116525f8e589c00f0f57f6bb16a6304a11932bd
+VSCODE_EXT_MEMORY_VIEW_WINDOWS_X86_64_FILE=mcu-debug.memory-view-0.0.29.vsix
+VSCODE_EXT_MEMORY_VIEW_WINDOWS_X86_64_SHA256=3a874aa4f88481f56edc83fd8116525f8e589c00f0f57f6bb16a6304a11932bd
 VSCODE_EXT_MEMORY_VIEW_DEPENDS=DEBUG_TRACKER
 VSCODE_EXT_RTOS_VIEWS_ID=mcu-debug.rtos-views
 VSCODE_EXT_RTOS_VIEWS_VERSION=0.0.18
 VSCODE_EXT_RTOS_VIEWS_BASE_URL=https://open-vsx.org/api/mcu-debug/rtos-views/0.0.18/file
 VSCODE_EXT_RTOS_VIEWS_LINUX_X86_64_FILE=mcu-debug.rtos-views-0.0.18.vsix
 VSCODE_EXT_RTOS_VIEWS_LINUX_X86_64_SHA256=1f7ba752c4dad5b58898ae9bd077a9876d88a23384966553174755a2747151e7
+VSCODE_EXT_RTOS_VIEWS_WINDOWS_X86_64_FILE=mcu-debug.rtos-views-0.0.18.vsix
+VSCODE_EXT_RTOS_VIEWS_WINDOWS_X86_64_SHA256=1f7ba752c4dad5b58898ae9bd077a9876d88a23384966553174755a2747151e7
 VSCODE_EXT_RTOS_VIEWS_DEPENDS=DEBUG_TRACKER
 VSCODE_EXT_PERIPHERAL_VIEWER_ID=mcu-debug.peripheral-viewer
 VSCODE_EXT_PERIPHERAL_VIEWER_VERSION=1.6.5
 VSCODE_EXT_PERIPHERAL_VIEWER_BASE_URL=https://open-vsx.org/api/mcu-debug/peripheral-viewer/1.6.5/file
 VSCODE_EXT_PERIPHERAL_VIEWER_LINUX_X86_64_FILE=mcu-debug.peripheral-viewer-1.6.5.vsix
 VSCODE_EXT_PERIPHERAL_VIEWER_LINUX_X86_64_SHA256=552b152466ea1156c7d18f316efa8ce311cd745ae5e43d7b21d033d616f186f6
+VSCODE_EXT_PERIPHERAL_VIEWER_WINDOWS_X86_64_FILE=mcu-debug.peripheral-viewer-1.6.5.vsix
+VSCODE_EXT_PERIPHERAL_VIEWER_WINDOWS_X86_64_SHA256=552b152466ea1156c7d18f316efa8ce311cd745ae5e43d7b21d033d616f186f6
 VSCODE_EXT_CORTEX_DEBUG_ID=marus25.cortex-debug
 VSCODE_EXT_CORTEX_DEBUG_VERSION=1.12.1
 VSCODE_EXT_CORTEX_DEBUG_BASE_URL=https://open-vsx.org/api/marus25/cortex-debug/1.12.1/file
 VSCODE_EXT_CORTEX_DEBUG_LINUX_X86_64_FILE=marus25.cortex-debug-1.12.1.vsix
 VSCODE_EXT_CORTEX_DEBUG_LINUX_X86_64_SHA256=f315306b5d964c1e40d2802fdf8aa2ec86c62c0a73477d46964666a8381da71f
+VSCODE_EXT_CORTEX_DEBUG_WINDOWS_X86_64_FILE=marus25.cortex-debug-1.12.1.vsix
+VSCODE_EXT_CORTEX_DEBUG_WINDOWS_X86_64_SHA256=f315306b5d964c1e40d2802fdf8aa2ec86c62c0a73477d46964666a8381da71f
 VSCODE_EXT_CORTEX_DEBUG_DEPENDS=DEBUG_TRACKER MEMORY_VIEW RTOS_VIEWS PERIPHERAL_VIEWER
 VSCODE_EXT_CMAKE_TOOLS_ID=ms-vscode.cmake-tools
 VSCODE_EXT_CMAKE_TOOLS_VERSION=1.25.10
 VSCODE_EXT_CMAKE_TOOLS_BASE_URL=https://open-vsx.org/api/ms-vscode/cmake-tools/1.25.10/file
 VSCODE_EXT_CMAKE_TOOLS_LINUX_X86_64_FILE=ms-vscode.cmake-tools-1.25.10.vsix
 VSCODE_EXT_CMAKE_TOOLS_LINUX_X86_64_SHA256=047d252153bfb8e21b42f1da2d057e2c9d4d15696abf5f192697211b80edcee0
+VSCODE_EXT_CMAKE_TOOLS_WINDOWS_X86_64_FILE=ms-vscode.cmake-tools-1.25.10.vsix
+VSCODE_EXT_CMAKE_TOOLS_WINDOWS_X86_64_SHA256=047d252153bfb8e21b42f1da2d057e2c9d4d15696abf5f192697211b80edcee0
 VSCODE_EXT_CPPTOOLS_ID=ms-vscode.cpptools
 VSCODE_EXT_CPPTOOLS_VERSION=1.35.6
 VSCODE_EXT_CPPTOOLS_BASE_URL=https://github.com/microsoft/vscode-cpptools/releases/download/v1.35.6
 VSCODE_EXT_CPPTOOLS_LINUX_X86_64_FILE=cpptools-linux-x64.vsix
 VSCODE_EXT_CPPTOOLS_LINUX_X86_64_SHA256=858052d1c920f9448debeb336952b5f2da3d1c684c4417de819216d009942fde
+VSCODE_EXT_CPPTOOLS_WINDOWS_X86_64_FILE=cpptools-windows-x64.vsix
+VSCODE_EXT_CPPTOOLS_WINDOWS_X86_64_SHA256=5821e3d884792f02ba0da1ffb198770d241e82a441ccf364a043b6fbad8c80eb
 
-# CLion (tarball) for the IDE step of the setup script; the license is up to the developer
+# CLion (tarball on Linux, ZIP on Windows) for the IDE step of the setup script; the license is up to the developer
 CLION_VERSION=2026.3.0.2
 CLION_BASE_URL=https://download.jetbrains.com/cpp
 CLION_LINUX_X86_64_FILE=CLion-2026.3.0.2.tar.gz
 CLION_LINUX_X86_64_SHA256=a2e9a7de5c851c44df7fdfb073ae709d6c24b8e2d3769bc693381c9292adfef9
+CLION_WINDOWS_X86_64_FILE=CLion-2026.3.0.2.win.zip
+CLION_WINDOWS_X86_64_SHA256=aff9b24d4876ac77820a960ecb6d7620faeb6484b4f84113a5d6601847f6e6f0
 
 # MCUXpresso IDE (Linux installer, run with sudo) for the IDE step of the setup script (--ide mcuxpresso). No download
 # URL: the developer downloads the file with an NXP account. The setup checks its size and SHA-256 before it runs it.
