@@ -55,6 +55,8 @@ $BaseEnv = @{
     SB_SETUP_FAKE_ARM_GNU_BASE_URL = $Nowhere
     SB_SETUP_FAKE_NINJA_BASE_URL = $Nowhere
     SB_SETUP_FAKE_PWSH_BASE_URL = $Nowhere
+    SB_SETUP_FAKE_PICOTOOL_BASE_URL = $Nowhere
+    SB_SETUP_FAKE_PICO_SDK_GIT_URL = 'C:\nonexistent-sb-setup-test\pico-sdk'
     SB_SETUP_FAKE_PWSH_IN_PATH = $null
     ARM_TOOLCHAIN_PATH = $null
     SB_TEST_CMAKE_RC = $null
@@ -217,6 +219,7 @@ function New-TextFile([string]$File, [string]$Text) {
 $Fix = Join-Path $Work 'fixtures ä'
 $FixLib = Join-Path $Fix 'lib'
 $FixApps = Join-Path $Fix 'apps'
+$FixSdk = Join-Path $Fix 'pico sdk'
 # curl.exe opens a file:// path in the code page of Windows, so the ZIPs are in a folder without umlaut
 $FixZips = Join-Path $Work 'fixture zips'
 $FixZipsUrl = Get-FileUrl $FixZips
@@ -236,6 +239,17 @@ function New-Fixtures {
     New-Zip "$src\arm" "$FixZips\arm-test-14.2.rel1.zip"
     New-Zip "$src\ninja" "$FixZips\ninja-win.zip"
     New-TextFile "$FixZips\MinGit-2.56.1.2-64-bit.zip" 'not the MinGit of the pin'
+    # picotool as in the release of pico-sdk-tools: a folder picotool\ at the top of the ZIP
+    New-TextFile "$src\picotool\picotool\picotool.exe" 'test picotool'
+    New-TextFile "$src\picotool\picotool\picotoolConfig.cmake" "# test`n"
+    New-Zip "$src\picotool" "$FixZips\picotool-2.2.0-x64-win.zip"
+    # Pico SDK: a repository with the tag 2.2.0
+    New-TextFile "$FixSdk\pico_sdk_init.cmake" "# test`n"
+    & git -C $FixSdk @Git init -q
+    & git -C $FixSdk @Git add -A
+    & git -C $FixSdk @Git commit -q -m sdk
+    & git -C $FixSdk @Git tag 2.2.0
+    $sdkHash = & git -C $FixSdk rev-parse HEAD
     $pins = @(
         '# test pins'
         'ARM_GNU_VERSION=14.2.rel1'
@@ -250,6 +264,13 @@ function New-Fixtures {
         'CMAKE_BASE_URL=https://example.invalid/v9.9.9'
         'CMAKE_WINDOWS_X86_64_FILE=cmake-9.9.9-windows-x86_64.zip'
         "CMAKE_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixZips\cmake-9.9.9-windows-x86_64.zip")"
+        'PICO_SDK_VERSION=2.2.0'
+        "PICO_SDK_COMMIT=$sdkHash"
+        'PICO_SDK_GIT_URL=https://example.invalid/pico-sdk.git'
+        'PICOTOOL_VERSION=2.2.0'
+        'PICOTOOL_BASE_URL=https://example.invalid/v2.2.0-0'
+        'PICOTOOL_WINDOWS_X86_64_FILE=picotool-2.2.0-x64-win.zip'
+        "PICOTOOL_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixZips\picotool-2.2.0-x64-win.zip")"
     )
     New-TextFile "$FixLib\script\tool-pins.txt" (($pins -join "`n") + "`n")
     New-TextFile "$FixLib\script\build-lpc.cmake" "# test`n"
@@ -281,6 +302,8 @@ $ZipEnv = @{
     SB_SETUP_FAKE_CMAKE_BASE_URL = $FixZipsUrl
     SB_SETUP_FAKE_ARM_GNU_BASE_URL = $FixZipsUrl
     SB_SETUP_FAKE_NINJA_BASE_URL = $FixZipsUrl
+    SB_SETUP_FAKE_PICOTOOL_BASE_URL = $FixZipsUrl
+    SB_SETUP_FAKE_PICO_SDK_GIT_URL = $FixSdk
 }
 # The same for the build check: the CMake in PATH is the stub cmake.cmd, the CMake of the ZIP does not run
 $BuildEnv = $ZipEnv.Clone()
@@ -404,7 +427,7 @@ if (Start-Case 'ide and debug tools named in a dry run') {
     Invoke-Setup @('--yes', '--dry-run', '--ide', 'none')
     if ($Rc -eq 0 -and (Test-Output '[5] IDE: not available on Windows yet') -and
         (Test-Output '[6] debug tools (OpenOCD, USB access, GDB check): not available on Windows yet') -and
-        (Test-Output '[4] Pico SDK and picotool: not available on Windows yet')) {
+        (Test-Output '[4] plan: clone the Pico SDK and download picotool as pinned in script/tool-pins.txt')) {
         Write-Pass
     } else {
         Write-Fail "rc $Rc"
@@ -872,6 +895,159 @@ if (Start-Case 'pins duplicate key') {
     Assert-Expect 2 'duplicate key CMAKE_VERSION'
 }
 
+# Pico SDK (Git, commit pin) and picotool (release ZIP) of step 4
+if (Start-Case 'pico sdk and picotool set up') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    $state = Join-Path $Dir 'setup-state.txt'
+    $sdk = Join-Path $Dir 'tools\pico-sdk-2.2.0'
+    $head = ''
+    if (Test-Path -LiteralPath "$sdk\.git") {
+        $head = & git -C $sdk rev-parse HEAD
+    }
+    if ($Rc -eq 0 -and $head -eq (& git -C $FixSdk rev-parse HEAD) -and
+        (Test-Output "[4] Pico SDK 2.2.0 in $sdk, commit $head checked") -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'tools\picotool-2.2.0\picotool\picotoolConfig.cmake')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\.pico-sdk-2.2.0.part')) -and
+        (Test-FileLine $state "tool.pico_sdk=$sdk") -and (Test-FileLine $state "hash.pico_sdk=$head") -and
+        (Test-FileLine $state "tool.picotool_dir=$Dir\tools\picotool-2.2.0\picotool") -and
+        (Test-FileLine $state "hash.picotool=$(Get-Sha256 "$FixZips\picotool-2.2.0-x64-win.zip")")) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, head $head"
+    }
+}
+
+if (Start-Case 'pico sdk and picotool again are kept') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Invoke-Setup (@('--yes', '--restart', '--stop-after', '4') + $custom) $ZipEnv
+    if ($Rc -eq 0 -and (Test-Output '[4] Pico SDK 2.2.0 already in') -and
+        (Test-Output '[4] picotool 2.2.0 already in') -and -not (Test-Output 'cloning') -and
+        -not (Test-Output 'downloading')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'pico sdk at another commit than the pin') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Set-LibPin 'PICO_SDK_COMMIT' ('1' * 40)
+    Invoke-Setup @('--yes', '--stop-after', '4') $ZipEnv
+    if ($Rc -eq 2 -and (Test-Output "expected $('1' * 40). Nothing kept.") -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\pico-sdk-2.2.0')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\.pico-sdk-2.2.0.part'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'pico sdk folder that is no clone') {
+    $custom = Get-CustomArgs
+    New-TextFile (Join-Path $Dir 'tools\pico-sdk-2.2.0\mine.txt') 'mine'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    if ($Rc -eq 2 -and (Test-Output 'exists and is no Git clone, nothing changed') -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'tools\pico-sdk-2.2.0\mine.txt'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'pico sdk clone fails') {
+    $custom = Get-CustomArgs
+    $extra = $ZipEnv.Clone()
+    $extra.SB_SETUP_FAKE_PICO_SDK_GIT_URL = $BaseEnv.SB_SETUP_FAKE_PICO_SDK_GIT_URL
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $extra
+    if ($Rc -eq 2 -and (Test-Output 'Pico SDK: git clone of C:\nonexistent-sb-setup-test\pico-sdk (2.2.0) failed') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\.pico-sdk-2.2.0.part'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'picotool wrong hash stops before extracting') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Set-LibPin 'PICOTOOL_WINDOWS_X86_64_SHA256' $Zeros
+    Invoke-Setup @('--yes', '--stop-after', '4') $ZipEnv
+    if ($Rc -eq 2 -and (Test-Output 'SHA-256 of picotool-2.2.0-x64-win.zip is') -and
+        (Test-Output 'Nothing extracted') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\picotool-2.2.0')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\picotool-2.2.0-x64-win.zip'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'picotool without picotoolConfig.cmake') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    $bad = Join-Path $Work 'bad picotool'
+    if (-not (Test-Path -LiteralPath $bad)) {
+        New-TextFile "$bad\src\picotool\picotool.exe" 'picotool'
+        $null = New-Item -ItemType Directory -Force -Path "$bad\zip"
+        New-Zip "$bad\src" "$bad\zip\picotool-2.2.0-x64-win.zip"
+    }
+    Set-LibPin 'PICOTOOL_WINDOWS_X86_64_SHA256' (Get-Sha256 "$bad\zip\picotool-2.2.0-x64-win.zip")
+    $extra = $ZipEnv.Clone()
+    $extra.SB_SETUP_FAKE_PICOTOOL_BASE_URL = Get-FileUrl "$bad\zip"
+    Invoke-Setup @('--yes', '--stop-after', '4') $extra
+    if ($Rc -eq 2 -and (Test-Output 'picotool: no picotoolConfig.cmake in') -and
+        -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=4')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'no-rp skips pico sdk and picotool') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '4', '--no-rp') + $custom) $ZipEnv
+    if ($Rc -eq 0 -and (Test-Output '[4] Pico SDK and picotool: skipped (--no-rp)') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\pico-sdk-2.2.0')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\picotool-2.2.0'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'pico sdk and picotool planned in a dry run') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Invoke-Setup (@('--yes', '--dry-run', '--restart') + $custom) $ZipEnv
+    if ($Rc -eq 0 -and (Test-Output "[4] plan: git clone --depth 1 --branch 2.2.0 $FixSdk") -and
+        (Test-Output "[4] plan: download $FixZipsUrl/picotool-2.2.0-x64-win.zip") -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+$PinCases = @(
+    , @('pins pico sdk commit not hex', 'PICO_SDK_COMMIT', 'abc', 'PICO_SDK_COMMIT is not a commit')
+    , @('pins pico sdk url not https', 'PICO_SDK_GIT_URL', 'http://example.invalid/pico-sdk.git',
+        'PICO_SDK_GIT_URL must start with https://')
+    , @('pins picotool hash not hex', 'PICOTOOL_WINDOWS_X86_64_SHA256', ('A' * 64),
+        'PICOTOOL_WINDOWS_X86_64_SHA256 is not a SHA-256')
+)
+foreach ($pinCase in $PinCases) {
+    if (Start-Case $pinCase[0]) {
+        $custom = Get-CustomArgs
+        Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+        Set-LibPin $pinCase[1] $pinCase[2]
+        Invoke-Setup @('--yes', '--stop-after', '4') $ZipEnv
+        Assert-Expect 2 $pinCase[3]
+    }
+}
+
 # The starter and step 3 carry a copy of pins of tool-pins.txt: both must be equal
 if (Start-Case 'copied pins equal tool-pins.txt') {
     $pins = @{}
@@ -959,22 +1135,30 @@ if (Start-Case 'environment files set the tools') {
         Write-Fail 'needs the test build check with stubs'
     } else {
         $arm = "$BuiltDir\tools\arm-gnu-toolchain-14.2.rel1".Replace('\', '/')
-        $load = ". '$($BuiltDir.Replace("'", "''"))\selfbus-env.ps1'; `$env:ARM_TOOLCHAIN_PATH; `$env:PATH"
+        $load = (". '$($BuiltDir.Replace("'", "''"))\selfbus-env.ps1'; `$env:ARM_TOOLCHAIN_PATH; `$env:PATH; " +
+                 '$env:PICO_SDK_PATH; $env:PICOTOOL_DIR')
         $ps = & $Pwsh -NoProfile -Command $load
         $psi = [System.Diagnostics.ProcessStartInfo]::new($env:ComSpec)
-        $psi.Arguments = '/d /s /c "call "' + "$BuiltDir\selfbus-env.cmd" + '" && set ARM_TOOLCHAIN_PATH"'
+        $psi.Arguments = ('/d /s /c "call "' + "$BuiltDir\selfbus-env.cmd" +
+                          '" && set ARM_TOOLCHAIN_PATH && set PICO_SDK_PATH && set PICOTOOL_DIR"')
         $psi.UseShellExecute = $false
         $psi.RedirectStandardOutput = $true
         $process = [System.Diagnostics.Process]::Start($psi)
-        $cmdOut = $process.StandardOutput.ReadToEnd().Trim()
+        $cmdOut = @($process.StandardOutput.ReadToEnd().Trim() -split "`r?`n")
         $process.WaitForExit()
         $paths = $ps[1] -split ';'
         if ($ps[0] -eq $arm -and $paths[0] -eq "$BuiltDir\tools\ninja-1.12.1" -and
             $paths[1] -eq "$BuiltDir\tools\arm-gnu-toolchain-14.2.rel1\bin" -and
-            "$cmdOut".EndsWith('/tools/arm-gnu-toolchain-14.2.rel1') -and "$cmdOut".StartsWith('ARM_TOOLCHAIN_PATH=')) {
+            $paths[2] -eq "$BuiltDir\tools\picotool-2.2.0\picotool" -and
+            $ps[2] -eq "$BuiltDir\tools\pico-sdk-2.2.0".Replace('\', '/') -and
+            $ps[3] -eq "$BuiltDir\tools\picotool-2.2.0\picotool".Replace('\', '/') -and
+            $cmdOut[0].EndsWith('/tools/arm-gnu-toolchain-14.2.rel1') -and
+            $cmdOut[0].StartsWith('ARM_TOOLCHAIN_PATH=') -and
+            $cmdOut[1].StartsWith('PICO_SDK_PATH=') -and $cmdOut[1].EndsWith('/tools/pico-sdk-2.2.0') -and
+            $cmdOut[2].StartsWith('PICOTOOL_DIR=') -and $cmdOut[2].EndsWith('/tools/picotool-2.2.0/picotool')) {
             Write-Pass
         } else {
-            Write-Fail "ps: $($ps[0]) | $($paths[0]) | cmd: $cmdOut"
+            Write-Fail "ps: $($ps -join ' | ') | cmd: $($cmdOut -join ' | ')"
         }
     }
 }

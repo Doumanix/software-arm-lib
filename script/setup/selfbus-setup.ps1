@@ -10,16 +10,20 @@
 #   tools\cmake-<version>\             only if the CMake in PATH is older than 3.28
 #   tools\arm-gnu-toolchain-<version>\ Arm GNU Toolchain (with GDB)
 #   tools\ninja-<version>\             Ninja
+#   tools\pico-sdk-<version>\          Pico SDK at the pinned tag and commit, without submodules (not with --no-rp)
+#   tools\picotool-<version>\picotool\ picotool, the Windows build of raspberrypi/pico-sdk-tools (not with --no-rp)
 #   downloads\                         downloads, each checked with its SHA-256 before it is extracted
-#   selfbus-env.ps1, selfbus-env.cmd   set ARM_TOOLCHAIN_PATH and PATH, for PowerShell (dot-source it) and cmd.exe
+#   selfbus-env.ps1, selfbus-env.cmd   set ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR and PATH, for PowerShell
+#                                      (dot-source it) and cmd.exe
 #   setup-state.txt, setup.log, setup-report.txt
 # Nothing is installed into the system: no administrator rights, no registry, no user environment variables.
-# Versions, URLs and SHA-256 of the Arm GNU Toolchain, Ninja and CMake are pinned in script/tool-pins.txt of the
-# library; the MinGit pin below is a copy of MINGIT_* there (step 3 runs before the library is cloned).
+# Versions, URLs and SHA-256 of the Arm GNU Toolchain, Ninja, CMake and picotool and the commit of the Pico SDK are
+# pinned in script/tool-pins.txt of the library; the MinGit pin below is a copy of MINGIT_* there (step 3 runs before
+# the library is cloned).
 #
 # Steps: 0 checks, 1 profile, 2 system packages (not needed on Windows), 3 repositories, 4 tools (CMake, Arm GNU
-# Toolchain, Ninja), 5 IDE and 6 debug tools (not available on Windows yet), 7 build check and report (LPC11xx). An
-# interrupted run continues at the first open step.
+# Toolchain, Ninja, Pico SDK, picotool), 5 IDE and 6 debug tools (not available on Windows yet), 7 build check and
+# report (LPC11xx). An interrupted run continues at the first open step.
 #
 # Test hooks (only for script/setup/test/, not for normal use):
 #   SB_SETUP_FAKE_WINDOWS_BUILD=<n>         build number of Windows
@@ -35,6 +39,9 @@
 #   SB_SETUP_FAKE_CMAKE_BASE_URL=<url>      the same for CMake
 #   SB_SETUP_FAKE_ARM_GNU_BASE_URL=<url>    the same for the Arm GNU Toolchain
 #   SB_SETUP_FAKE_NINJA_BASE_URL=<url>      the same for Ninja
+#   SB_SETUP_FAKE_PICOTOOL_BASE_URL=<url>   the same for picotool
+#   SB_SETUP_FAKE_PICO_SDK_GIT_URL=<url>    clone the Pico SDK from here (local path works), the commit is checked
+#                                           anyway
 
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
@@ -146,7 +153,7 @@ Sets up the Selfbus build environment for the LPC11xx in the folder of this scri
   --force-distro         continue on a Windows version that is not tested (Windows 10)
   --with-host-tests      also build and run the host tests of the library (needs a host compiler in PATH)
   --no-download          the build check downloads nothing (-DSB_NO_DOWNLOAD=ON for build-lpc.cmake)
-  --no-rp                only the LPC11xx (the RP2350 part is not available on Windows yet)
+  --no-rp                only the LPC11xx: no Pico SDK, no picotool
   --no-debug             no debug tools (not available on Windows yet)
   --ide <name>           IDE of step 5: only none on Windows yet
   --probe-check          not available on Windows yet
@@ -1058,9 +1065,122 @@ function Invoke-SbStep4 {
     }
     if ($script:SbOpt.no_rp -eq '1') {
         Write-SbSay 'Pico SDK and picotool: skipped (--no-rp)'
-    } else {
-        Write-SbSay "Pico SDK and picotool: $SbNotYet"
+        return
     }
+    if (-not $havePins) {
+        if ($script:SbDryRun) {
+            Write-SbSay ('plan: clone the Pico SDK and download picotool as pinned in script/tool-pins.txt of the ' +
+                         'library')
+            return
+        }
+        Stop-SbSetup 2 ('the library has no script/tool-pins.txt with the Pico SDK and picotool pins (--no-rp ' +
+                        'skips them)')
+    }
+    Install-SbPicoSdk $pins
+    Install-SbPicotool $pins
+}
+
+# Checks the Git pins of <tool> (PICO_SDK): version, HTTPS URL and a commit of 40 lower-case hex digits
+function Test-SbGitPins([string]$File, [string]$Tool) {
+    foreach ($key in @("${Tool}_VERSION", "${Tool}_COMMIT", "${Tool}_GIT_URL")) {
+        if ((Get-SbPinValue $key) -eq '') {
+            Stop-SbSetup 2 "${File}: missing value for $key"
+        }
+    }
+    if (-not $script:SbPin["${Tool}_GIT_URL"].StartsWith('https://')) {
+        Stop-SbSetup 2 "${File}: ${Tool}_GIT_URL must start with https://"
+    }
+    if ($script:SbPin["${Tool}_COMMIT"] -cnotmatch '^[0-9a-f]{40}$') {
+        Stop-SbSetup 2 "${File}: ${Tool}_COMMIT is not a commit (40 lower-case hex digits)"
+    }
+}
+
+# git for the steps after step 3: the one of step 3 (also of an earlier run), otherwise as step 3 finds it
+function Get-SbGitForTools {
+    if ($script:SbGit -eq '') {
+        $script:SbGit = Get-SbStateValue 'tool.git'
+    }
+    if ($script:SbGit -eq '' -or -not (Test-Path -LiteralPath $script:SbGit -PathType Leaf)) {
+        Find-SbGit
+    }
+    return $script:SbGit
+}
+
+# Step 4: the Pico SDK at the pinned tag in tools\pico-sdk-<version>\, without submodules (as on Linux: the RP2350
+# builds need none of them). Cloned to a .part folder, renamed only after the commit check against the pin.
+function Install-SbPicoSdk([string]$Pins) {
+    Test-SbGitPins $Pins 'PICO_SDK'
+    $tag = $script:SbPin['PICO_SDK_VERSION']
+    $commit = $script:SbPin['PICO_SDK_COMMIT']
+    $dir = Join-Path $SbToolsDir "pico-sdk-$tag"
+    $url = $script:SbPin['PICO_SDK_GIT_URL']
+    $fake = [bool]$env:SB_SETUP_FAKE_PICO_SDK_GIT_URL
+    if ($fake) {
+        $url = $env:SB_SETUP_FAKE_PICO_SDK_GIT_URL
+    }
+    if (Test-Path -LiteralPath (Join-Path $dir '.git')) {
+        $null = Get-SbGitForTools
+        $actual = Get-SbGitLine @('-C', $dir, 'rev-parse', 'HEAD')
+        if ($actual -cne $commit) {
+            if ($actual -eq '') {
+                $actual = '(none)'
+            }
+            Stop-SbSetup 2 ("Pico SDK: $dir is at commit $actual, expected $commit. Nothing changed; move the " +
+                            'folder away.')
+        }
+        Write-SbSay "Pico SDK $tag already in $dir"
+    } elseif (Test-Path -LiteralPath $dir) {
+        Stop-SbSetup 2 "Pico SDK: $dir exists and is no Git clone, nothing changed"
+    } elseif ($script:SbOpt.no_download -eq '1') {
+        Stop-SbSetup 2 "Pico SDK $tag is not in $dir and --no-download is set"
+    } elseif ($script:SbDryRun) {
+        Write-SbSay "plan: git clone --depth 1 --branch $tag $url $dir (without submodules), check commit $commit"
+        return
+    } else {
+        $git = Get-SbGitForTools
+        $part = Join-Path $SbToolsDir ".pico-sdk-$tag.part"
+        $null = New-Item -ItemType Directory -Force -Path $SbToolsDir
+        if (Test-Path -LiteralPath $part) {
+            Remove-Item -LiteralPath $part -Recurse -Force
+        }
+        # Only HTTPS, a local path only for the test hook
+        $protocols = @('-c', 'protocol.allow=never', '-c', 'protocol.https.allow=always')
+        if ($fake) {
+            $protocols += @('-c', 'protocol.file.allow=always')
+        }
+        Write-SbSay "Pico SDK: cloning $url ($tag) without submodules"
+        $code = Invoke-SbLogged $git ($protocols + @('clone', '--quiet', '--config', 'core.longpaths=true', '--depth',
+                                                    '1', '--branch', $tag, '--no-recurse-submodules', '--', $url,
+                                                    $part))
+        if ($code -ne 0) {
+            if (Test-Path -LiteralPath $part) {
+                Remove-Item -LiteralPath $part -Recurse -Force
+            }
+            Stop-SbSetup 2 "Pico SDK: git clone of $url ($tag) failed"
+        }
+        $actual = Get-SbGitLine @('-C', $part, 'rev-parse', 'HEAD')
+        if ($actual -cne $commit) {
+            Remove-Item -LiteralPath $part -Recurse -Force
+            Stop-SbSetup 2 "Pico SDK: tag $tag of $url is commit $actual, expected $commit. Nothing kept."
+        }
+        Move-Item -LiteralPath $part -Destination $dir
+        Write-SbSay "Pico SDK $tag in $dir, commit $commit checked"
+    }
+    $script:SbStateValues['tool.pico_sdk'] = $dir
+    $script:SbStateValues['hash.pico_sdk'] = $commit
+}
+
+# Step 4: picotool as the Windows build of raspberrypi/pico-sdk-tools in tools\picotool-<version>\picotool\ (no host
+# compiler needed). PICOTOOL_DIR is that folder, it has picotoolConfig.cmake.
+function Install-SbPicotool([string]$Pins) {
+    $target = Install-SbTool $Pins 'PICOTOOL' 'picotool' 'picotool' 'picotool\picotool.exe'
+    $config = Join-Path $target 'picotool'
+    if (-not $script:SbDryRun -and
+        -not (Test-Path -LiteralPath (Join-Path $config 'picotoolConfig.cmake') -PathType Leaf)) {
+        Stop-SbSetup 2 "picotool: no picotoolConfig.cmake in $config"
+    }
+    $script:SbStateValues['tool.picotool_dir'] = $config
+    $script:SbStateValues['hash.picotool'] = $script:SbPin['PICOTOOL_WINDOWS_X86_64_SHA256']
 }
 
 # Step 5: IDE
@@ -1228,6 +1348,10 @@ function Get-SbEnvDirs([string]$Cmake, [string]$Arm, [string]$Ninja) {
         $dirs += Split-Path -Parent $Cmake
     }
     $dirs += Join-Path $Arm 'bin'
+    $picotool = Get-SbStateValue 'tool.picotool_dir'
+    if ($picotool -ne '' -and (Test-Path -LiteralPath (Join-Path $picotool 'picotool.exe') -PathType Leaf)) {
+        $dirs += $picotool
+    }
     $git = Get-SbStateValue 'tool.git'
     if ($git.StartsWith("$SbRoot\", [StringComparison]::OrdinalIgnoreCase)) {
         $dirs += Split-Path -Parent $git
@@ -1249,7 +1373,17 @@ function Write-SbEnv([string]$Cmake, [string]$Arm, [string]$Ninja) {
     $ps = [System.Collections.Generic.List[string]]::new()
     $ps.Add("# Written by selfbus-setup.ps1 $now. Use: . selfbus-env.ps1 (with its path)")
     $ps.AddRange([string[]]@($head | ForEach-Object { "# $_" }))
-    $ps.Add("`$env:ARM_TOOLCHAIN_PATH = (Join-Path `$PSScriptRoot $(ConvertTo-SbPsString $armRel)).Replace('\', '/')")
+    # Variables with a folder of the setup, as path relative to it; CMake takes them with / like ARM_TOOLCHAIN_PATH
+    $vars = [ordered]@{ ARM_TOOLCHAIN_PATH = $armRel }
+    foreach ($pair in @(@('PICO_SDK_PATH', 'tool.pico_sdk'), @('PICOTOOL_DIR', 'tool.picotool_dir'))) {
+        $value = Get-SbStateValue $pair[1]
+        if ($script:SbOpt.no_rp -ne '1' -and $value -ne '') {
+            $vars[$pair[0]] = [System.IO.Path]::GetRelativePath($SbRoot, $value)
+        }
+    }
+    foreach ($name in $vars.Keys) {
+        $ps.Add("`$env:$name = (Join-Path `$PSScriptRoot $(ConvertTo-SbPsString $vars[$name])).Replace('\', '/')")
+    }
     $ps.Add('$env:PATH = ((@(' +(($dirs | ForEach-Object { ConvertTo-SbPsString $_ }) -join ', ') +
             ") | ForEach-Object { Join-Path `$PSScriptRoot `$_ }) -join ';') + ';' + `$env:PATH")
     [System.IO.File]::WriteAllLines($SbEnvPs1, $ps, $SbUtf8)
@@ -1258,8 +1392,10 @@ function Write-SbEnv([string]$Cmake, [string]$Arm, [string]$Ninja) {
     $cmd.Add("rem Written by selfbus-setup.ps1 $now. Use: call selfbus-env.cmd (with its path)")
     # Only ASCII in this file: cmd.exe reads it in the code page of the console
     $cmd.AddRange([string[]]@($head | ForEach-Object { 'rem ' + ($_ -replace '[^\x20-\x7e]', '?') }))
-    $cmd.Add("set `"ARM_TOOLCHAIN_PATH=%~dp0$armRel`"")
-    $cmd.Add('set "ARM_TOOLCHAIN_PATH=%ARM_TOOLCHAIN_PATH:\=/%"')
+    foreach ($name in $vars.Keys) {
+        $cmd.Add("set `"$name=%~dp0$($vars[$name])`"")
+        $cmd.Add("set `"$name=%${name}:\=/%`"")
+    }
     $cmd.Add('set "PATH=' + (($dirs | ForEach-Object { "%~dp0$_" }) -join ';') + ';%PATH%"')
     [System.IO.File]::WriteAllLines($SbEnvCmd, $cmd, [System.Text.Encoding]::ASCII)
     Write-SbSay "wrote $SbEnvPs1 and $SbEnvCmd"
@@ -1308,7 +1444,10 @@ function Write-SbReport([string]$Cmake, [string]$Arm, [string]$Ninja, [string]$L
     if ($script:SbOpt.no_rp -eq '1') {
         $r.Add('  Pico SDK, picotool: not set up (--no-rp)')
     } else {
-        $r.Add("  Pico SDK, picotool: $SbNotYet")
+        $r.Add(("  Pico SDK: $(Get-SbPinValue 'PICO_SDK_VERSION'), commit $(Get-SbStateValue 'hash.pico_sdk') " +
+                "($(Get-SbStateValue 'tool.pico_sdk'))"))
+        $r.Add(("  picotool: $(Get-SbPinValue 'PICOTOOL_VERSION') (release of pico-sdk-tools), SHA-256 " +
+                "$(Get-SbStateValue 'hash.picotool') (PICOTOOL_DIR $(Get-SbStateValue 'tool.picotool_dir'))"))
     }
     if ($script:SbOpt.no_debug -eq '1') {
         $r.Add('  OpenOCD, USB, GDB: not set up (--no-debug)')
