@@ -10,7 +10,9 @@
  *  - RP2350:  test/rp2350-host/src/test_i2c_master.cpp, replies and line levels of sim/hardware/i2c.h
  * The header lies in test/common because both targets use it and neither owns it.
  *
- * Where the two transports differ, the case has one expectation per MCU. Each expectation names its source (the
+ * A case is written with named setters on top of default values (C++17, no designated initializers), for example
+ * Case("write two bytes").write(2).bus(Bus::Ack).expect(...). Each case has one expectation for both MCUs, expect().
+ * Where a transport differs, lpcOnly() or rpOnly() replaces it for that MCU. Each expectation names its source (the
  * Src... strings below) in the manuals:
  *  - UM10204  I2C-bus specification and user manual, Rev. 7.0, 1 October 2021: 3.1.4 START and STOP conditions,
  *             3.1.6 ACK and NACK, 3.1.8 arbitration, 3.1.9 clock stretching, 3.1.10 target address and R/W bit
@@ -93,60 +95,162 @@ namespace i2c_master_cases
     };
 
     /**
-     * @brief Expected outcome of a case on one MCU.
+     * @brief Expected outcome of a case on one MCU: the result and its source, the rest by the setters (default:
+     *        no transfer, no recovery, no pulse, no STOP, no repeated START).
      */
     struct Expect
     {
-        bool mapped;               //!< false: the model cannot show the case, source holds the reason
-        I2cMasterResult result;    //!< return value of the call
-        uint32_t attempts;         //!< transfers started with a START (0: no bus access)
-        uint32_t recoveries;       //!< recoverBus() runs of the error handling (write, read, writeRead only)
-        uint32_t pulses;           //!< SCL pulses of all recovery runs
-        Stop stop;                 //!< STOP at the end of the call
-        bool repeatedStart;        //!< a repeated START was sent
-        const char* source;        //!< source of the expectation, or why the case cannot be shown
-    };
+        bool mapped = true;                           //!< false: the model cannot show the case, source holds why
+        I2cMasterResult result = I2cMasterResult::Ok; //!< return value of the call
+        uint32_t attempts = 0;                        //!< transfers started with a START (0: no bus access)
+        uint32_t recoveries = 0;                      //!< recoverBus() runs of the error handling (not recoverBus())
+        uint32_t pulses = 0;                          //!< SCL pulses of all recovery runs
+        Stop stop = Stop::No;                         //!< STOP at the end of the call
+        bool repeatedStart = false;                   //!< a repeated START was sent
+        const char* source;                           //!< source of the expectation, or why the case cannot be shown
 
-    /**
-     * @brief One shared case. Parameters as in the call; txLength/rxLength 0 with txNull/rxNull false still pass a
-     *        buffer.
-     */
-    struct Case
-    {
-        const char* name;
-        Call call;
-        bool withRetry;               //!< writeWithRetry(), readWithRetry(), writeReadWithRetry()
-        bool initialized;             //!< init() called before
-        uint8_t address;
-        uint32_t txLength;
-        uint32_t rxLength;
-        bool txNull;                  //!< nullptr instead of the bytes to send
-        bool rxNull;                  //!< nullptr instead of the receive buffer
-        uint32_t timeoutMs;
-        Bus attempts[MaxAttempts];    //!< bus per transfer attempt, Bus::None after the last prepared one
-        uint32_t nakAt;               //!< Bus::DataNak: index of the byte that is not acknowledged
-        uint32_t sdaReleasedAfter;    //!< the slave holds SDA low until this many recovery pulses (0: SDA free)
-        bool sclHeld;                 //!< the slave holds SCL low during the recovery
-        bool endsAtLimit;             //!< a Timeout ends at the time limit, not before and not much later
-        Expect lpc;                   //!< LPC111x transport
-        Expect rp;                    //!< RP2350 transport
-    };
+        constexpr Expect(const I2cMasterResult expectedResult, const char* sourceText) :
+            result(expectedResult),
+            source(sourceText)
+        {}
 
-    /// Expectation of a case that the model can show
-    constexpr Expect expect(const I2cMasterResult result, const uint32_t attempts, const uint32_t recoveries,
-                            const uint32_t pulses, const Stop stop, const bool repeatedStart, const char* source)
-    {
-        return {true, result, attempts, recoveries, pulses, stop, repeatedStart, source};
-    }
+        constexpr Expect transfers(const uint32_t count) const { return with(&Expect::attempts, count); }
+        constexpr Expect recoveryRuns(const uint32_t count) const { return with(&Expect::recoveries, count); }
+        constexpr Expect clockPulses(const uint32_t count) const { return with(&Expect::pulses, count); }
+        constexpr Expect withStop() const { return with(&Expect::stop, Stop::Yes); }
+        constexpr Expect withRepeatedStart() const { return with(&Expect::repeatedStart, true); }
+
+        /// @return A copy with one field set, for the setters above.
+        template<typename T>
+        constexpr Expect with(T Expect::*field, const T value) const
+        {
+            Expect e = *this;
+            e.*field = value;
+            return e;
+        }
+    };
 
     /// Case the model cannot show
     constexpr Expect notMappable(const char* reason)
     {
-        return {false, I2cMasterResult::Ok, 0, 0, 0, Stop::Unchecked, false, reason};
+        Expect e(I2cMasterResult::Ok, reason);
+        e.mapped = false;
+        e.stop = Stop::Unchecked;
+        return e;
     }
 
+    /**
+     * @brief One shared case: the name and the setters below, see the file comment. Parameters as in the call;
+     *        txLength/rxLength 0 without noTxBuffer()/noRxBuffer() still pass a buffer.
+     */
+    struct Case
+    {
+        const char* name;
+        Call call = Call::Write;
+        bool withRetry = false;                            //!< writeWithRetry(), readWithRetry(), writeReadWithRetry()
+        bool initialized = true;                           //!< init() called before
+        uint8_t address = SlaveAddress;
+        uint32_t txLength = 0;
+        uint32_t rxLength = 0;
+        bool txNull = false;                               //!< nullptr instead of the bytes to send
+        bool rxNull = false;                               //!< nullptr instead of the receive buffer
+        uint32_t timeoutMs = I2cMaster::DefaultTimeoutMs;
+        Bus attempts[MaxAttempts]{};                       //!< bus per transfer attempt, Bus::None after the last one
+        uint32_t nakAt = 0;                                //!< Bus::DataNak: index of the byte that is not acknowledged
+        uint32_t sdaReleasedAfter = 0;                     //!< the slave holds SDA low until this many recovery pulses
+        bool sclHeld = false;                              //!< the slave holds SCL low during the recovery
+        bool endsAtLimit = false;                          //!< a Timeout ends right at the time limit
+        Expect expected{I2cMasterResult::Ok, ""};          //!< both MCUs, unless replaced below
+        bool lpcDiffers = false;
+        Expect lpcExpected{I2cMasterResult::Ok, ""};       //!< LPC111x transport, if lpcDiffers
+        bool rpDiffers = false;
+        Expect rpExpected{I2cMasterResult::Ok, ""};        //!< RP2350 transport, if rpDiffers
+
+        constexpr explicit Case(const char* caseName) :
+            name(caseName)
+        {}
+
+        constexpr Case write(const uint32_t length) const
+        {
+            return with(&Case::call, Call::Write).with(&Case::txLength, length);
+        }
+
+        constexpr Case read(const uint32_t length) const
+        {
+            return with(&Case::call, Call::Read).with(&Case::rxLength, length);
+        }
+
+        constexpr Case writeRead(const uint32_t sendLength, const uint32_t receiveLength) const
+        {
+            return with(&Case::call, Call::WriteRead).with(&Case::txLength, sendLength)
+                    .with(&Case::rxLength, receiveLength);
+        }
+
+        constexpr Case recoverBus() const { return with(&Case::call, Call::RecoverBus); }
+        constexpr Case retry() const { return with(&Case::withRetry, true); }
+        constexpr Case notInitialized() const { return with(&Case::initialized, false); }
+        constexpr Case to(const uint8_t slaveAddress) const { return with(&Case::address, slaveAddress); }
+        constexpr Case noTxBuffer() const { return with(&Case::txNull, true); }
+        constexpr Case noRxBuffer() const { return with(&Case::rxNull, true); }
+        constexpr Case limit(const uint32_t ms) const { return with(&Case::timeoutMs, ms); }
+        constexpr Case nakOnByte(const uint32_t index) const { return with(&Case::nakAt, index); }
+        /// The slave holds SDA low until this many recovery pulses (Never: held)
+        constexpr Case sdaHeldFor(const uint32_t pulses) const { return with(&Case::sdaReleasedAfter, pulses); }
+        constexpr Case sclHeldLow() const { return with(&Case::sclHeld, true); }
+        constexpr Case timeoutAtLimit() const { return with(&Case::endsAtLimit, true); }
+        constexpr Case expect(const Expect& e) const { return with(&Case::expected, e); }
+
+        constexpr Case lpcOnly(const Expect& e) const
+        {
+            return with(&Case::lpcDiffers, true).with(&Case::lpcExpected, e);
+        }
+
+        constexpr Case rpOnly(const Expect& e) const
+        {
+            return with(&Case::rpDiffers, true).with(&Case::rpExpected, e);
+        }
+
+        /// Bus of the first, second and third transfer attempt
+        constexpr Case bus(const Bus first, const Bus second = Bus::None, const Bus third = Bus::None) const
+        {
+            Case c = *this;
+            c.attempts[0] = first;
+            c.attempts[1] = second;
+            c.attempts[2] = third;
+            return c;
+        }
+
+        /// @return A copy with one field set, for the setters above.
+        template<typename T>
+        constexpr Case with(T Case::*field, const T value) const
+        {
+            Case c = *this;
+            c.*field = value;
+            return c;
+        }
+
+        /// @return Expectation for the LPC111x transport.
+        constexpr const Expect& lpc() const
+        {
+            if (lpcDiffers)
+            {
+                return lpcExpected;
+            }
+            return expected;
+        }
+
+        /// @return Expectation for the RP2350 transport.
+        constexpr const Expect& rp() const
+        {
+            if (rpDiffers)
+            {
+                return rpExpected;
+            }
+            return expected;
+        }
+    };
+
     using R = I2cMasterResult;
-    constexpr uint32_t Default = I2cMaster::DefaultTimeoutMs;
     constexpr uint32_t Limit = 20; //!< time limit of the cases with a stall, as in the tests of the LPC111x
 
     // Sources of the expectations, see the file comment
@@ -194,219 +298,148 @@ namespace i2c_master_cases
     constexpr const char* SrcForcedRp = "not mappable: the RP2350 transport has no forced access (i2c_master.h), the "
                                         "model has no busy bus";
 
+    // Expectations of the invalid calls
+    constexpr Expect Invalid{R::InvalidParameter, SrcInvalid};
+    constexpr Expect NotInitialized{R::InvalidParameter, SrcNotInitialized};
+    constexpr uint32_t BelowMin = I2cMaster::MinTimeoutMs - 1; //!< the largest limit that is too small
+
     /// The shared cases
     inline const Case Cases[]{
         // ---- successful transfers ----
-        {"write two bytes", Call::Write, false, true, SlaveAddress, 2, 0, false, false, Default,
-         {Bus::Ack}, 0, 0, false, false,
-         expect(R::Ok, 1, 0, 0, Stop::Yes, false, SrcOk), expect(R::Ok, 1, 0, 0, Stop::Yes, false, SrcOk)},
-        {"read two bytes", Call::Read, false, true, SlaveAddress, 0, 2, false, false, Default,
-         {Bus::Ack}, 0, 0, false, false,
-         expect(R::Ok, 1, 0, 0, Stop::Yes, false, SrcOk), expect(R::Ok, 1, 0, 0, Stop::Yes, false, SrcOk)},
-        {"read one byte", Call::Read, false, true, SlaveAddress, 0, 1, false, false, Default,
-         {Bus::Ack}, 0, 0, false, false,
-         expect(R::Ok, 1, 0, 0, Stop::Yes, false, SrcOk), expect(R::Ok, 1, 0, 0, Stop::Yes, false, SrcOk)},
-        {"writeRead with repeated START", Call::WriteRead, false, true, SlaveAddress, 1, 2, false, false, Default,
-         {Bus::Ack}, 0, 0, false, false,
-         expect(R::Ok, 1, 0, 0, Stop::Yes, true, SrcWriteRead), expect(R::Ok, 1, 0, 0, Stop::Yes, true, SrcWriteRead)},
-        {"write to the highest address", Call::Write, false, true, 0x7F, 1, 0, false, false, Default,
-         {Bus::Ack}, 0, 0, false, false,
-         expect(R::Ok, 1, 0, 0, Stop::Yes, false, SrcAddressMax),
-         expect(R::Ok, 1, 0, 0, Stop::Yes, false, SrcAddressMax)},
+        Case("write two bytes").write(2).bus(Bus::Ack).expect(Expect(R::Ok, SrcOk).transfers(1).withStop()),
+        Case("read two bytes").read(2).bus(Bus::Ack).expect(Expect(R::Ok, SrcOk).transfers(1).withStop()),
+        Case("read one byte").read(1).bus(Bus::Ack).expect(Expect(R::Ok, SrcOk).transfers(1).withStop()),
+        Case("writeRead with repeated START").writeRead(1, 2).bus(Bus::Ack)
+                .expect(Expect(R::Ok, SrcWriteRead).transfers(1).withStop().withRepeatedStart()),
+        Case("write to the highest address").write(1).to(0x7F).bus(Bus::Ack)
+                .expect(Expect(R::Ok, SrcAddressMax).transfers(1).withStop()),
 
         // ---- NOT ACK ----
-        {"write: address NAK", Call::Write, false, true, SlaveAddress, 2, 0, false, false, Default,
-         {Bus::AddressNak}, 0, 0, false, false,
-         expect(R::AddressNak, 1, 0, 0, Stop::Yes, false, SrcAddressNak),
-         expect(R::AddressNak, 1, 0, 0, Stop::Yes, false, SrcAddressNak)},
-        {"read: address NAK", Call::Read, false, true, SlaveAddress, 0, 2, false, false, Default,
-         {Bus::AddressNak}, 0, 0, false, false,
-         expect(R::AddressNak, 1, 0, 0, Stop::Yes, false, SrcAddressNak),
-         expect(R::AddressNak, 1, 0, 0, Stop::Yes, false, SrcAddressNak)},
-        {"writeRead: address NAK on SLA+W", Call::WriteRead, false, true, SlaveAddress, 1, 2, false, false, Default,
-         {Bus::AddressNak}, 0, 0, false, false,
-         expect(R::AddressNak, 1, 0, 0, Stop::Yes, false, SrcAddressNak),
-         expect(R::AddressNak, 1, 0, 0, Stop::Yes, false, SrcAddressNak)},
-        {"writeRead: address NAK on SLA+R", Call::WriteRead, false, true, SlaveAddress, 1, 2, false, false, Default,
-         {Bus::ReadAddressNak}, 0, 0, false, false,
-         expect(R::AddressNak, 1, 0, 0, Stop::Yes, true, SrcAddressNak),
-         expect(R::AddressNak, 1, 0, 0, Stop::Yes, true, SrcAddressNak)},
-        {"write: data NAK on the second byte", Call::Write, false, true, SlaveAddress, 3, 0, false, false, Default,
-         {Bus::DataNak}, 1, 0, false, false,
-         expect(R::DataNak, 1, 0, 0, Stop::Yes, false, SrcDataNak),
-         expect(R::DataNak, 1, 0, 0, Stop::Yes, false, SrcDataNak)},
-        {"write: data NAK on the first byte", Call::Write, false, true, SlaveAddress, 3, 0, false, false, Default,
-         {Bus::DataNak}, 0, 0, false, false,
-         expect(R::DataNak, 1, 0, 0, Stop::Yes, false, SrcDataNak),
-         expect(R::DataNak, 1, 0, 0, Stop::Yes, false, SrcDataNak)},
-        {"writeRead: data NAK, no read", Call::WriteRead, false, true, SlaveAddress, 1, 2, false, false, Default,
-         {Bus::DataNak}, 0, 0, false, false,
-         expect(R::DataNak, 1, 0, 0, Stop::Yes, false, SrcDataNak),
-         expect(R::DataNak, 1, 0, 0, Stop::Yes, false, SrcDataNak)},
+        Case("write: address NAK").write(2).bus(Bus::AddressNak)
+                .expect(Expect(R::AddressNak, SrcAddressNak).transfers(1).withStop()),
+        Case("read: address NAK").read(2).bus(Bus::AddressNak)
+                .expect(Expect(R::AddressNak, SrcAddressNak).transfers(1).withStop()),
+        Case("writeRead: address NAK on SLA+W").writeRead(1, 2).bus(Bus::AddressNak)
+                .expect(Expect(R::AddressNak, SrcAddressNak).transfers(1).withStop()),
+        Case("writeRead: address NAK on SLA+R").writeRead(1, 2).bus(Bus::ReadAddressNak)
+                .expect(Expect(R::AddressNak, SrcAddressNak).transfers(1).withStop().withRepeatedStart()),
+        Case("write: data NAK on the second byte").write(3).bus(Bus::DataNak).nakOnByte(1)
+                .expect(Expect(R::DataNak, SrcDataNak).transfers(1).withStop()),
+        Case("write: data NAK on the first byte").write(3).bus(Bus::DataNak).nakOnByte(0)
+                .expect(Expect(R::DataNak, SrcDataNak).transfers(1).withStop()),
+        Case("writeRead: data NAK, no read").writeRead(1, 2).bus(Bus::DataNak).nakOnByte(0)
+                .expect(Expect(R::DataNak, SrcDataNak).transfers(1).withStop()),
 
         // ---- time limit ----
-        {"write: SCL stretched beyond the limit", Call::Write, false, true, SlaveAddress, 1, 0, false, false, Limit,
-         {Bus::SclStretched}, 0, 0, false, true,
-         expect(R::Timeout, 1, 0, 0, Stop::No, false, SrcTimeout),
-         expect(R::Timeout, 1, 0, 0, Stop::No, false, SrcTimeout)},
-        {"write: SCL stretched, smallest limit", Call::Write, false, true, SlaveAddress, 1, 0, false, false,
-         I2cMaster::MinTimeoutMs, {Bus::SclStretched}, 0, 0, false, true,
-         expect(R::Timeout, 1, 0, 0, Stop::No, false, SrcTimeout),
-         expect(R::Timeout, 1, 0, 0, Stop::No, false, SrcTimeout)},
-        {"read: SCL stretched beyond the limit", Call::Read, false, true, SlaveAddress, 0, 2, false, false, Limit,
-         {Bus::SclStretched}, 0, 0, false, true,
-         expect(R::Timeout, 1, 0, 0, Stop::No, false, SrcTimeout),
-         expect(R::Timeout, 1, 0, 0, Stop::No, false, SrcTimeout)},
-        {"writeRead: SCL stretched in the read", Call::WriteRead, false, true, SlaveAddress, 1, 2, false, false, Limit,
-         {Bus::SclStretchedRead}, 0, 0, false, true,
-         expect(R::Timeout, 1, 0, 0, Stop::No, true, SrcTimeout),
-         expect(R::Timeout, 1, 0, 0, Stop::No, true, SrcTimeout)},
+        Case("write: SCL stretched beyond the limit").write(1).limit(Limit).bus(Bus::SclStretched).timeoutAtLimit()
+                .expect(Expect(R::Timeout, SrcTimeout).transfers(1)),
+        Case("write: SCL stretched, smallest limit").write(1).limit(I2cMaster::MinTimeoutMs).bus(Bus::SclStretched)
+                .timeoutAtLimit().expect(Expect(R::Timeout, SrcTimeout).transfers(1)),
+        Case("read: SCL stretched beyond the limit").read(2).limit(Limit).bus(Bus::SclStretched).timeoutAtLimit()
+                .expect(Expect(R::Timeout, SrcTimeout).transfers(1)),
+        Case("writeRead: SCL stretched in the read").writeRead(1, 2).limit(Limit).bus(Bus::SclStretchedRead)
+                .timeoutAtLimit().expect(Expect(R::Timeout, SrcTimeout).transfers(1).withRepeatedStart()),
 
         // ---- bus error, SDA held, arbitration, busy bus ----
-        {"write: bus error", Call::Write, false, true, SlaveAddress, 1, 0, false, false, Default,
-         {Bus::BusError}, 0, 0, false, false,
-         expect(R::BusError, 1, 0, 0, Stop::No, false, SrcBusErrorLpc),
-         expect(R::BusError, 1, 0, 0, Stop::Yes, false, SrcBusErrorRp)},
-        {"write: address NAK, the slave holds SDA", Call::Write, false, true, SlaveAddress, 1, 0, false, false,
-         Default, {Bus::AddressNak}, 0, Never, false, true,
-         notMappable(SrcSdaHeldLpc), expect(R::Timeout, 1, 0, 0, Stop::No, false, SrcSdaHeldRp)},
-        {"read: address NAK, the slave holds SDA", Call::Read, false, true, SlaveAddress, 0, 2, false, false,
-         Default, {Bus::AddressNak}, 0, Never, false, true,
-         notMappable(SrcSdaHeldLpc), expect(R::Timeout, 1, 0, 0, Stop::No, false, SrcSdaHeldRp)},
-        {"write: arbitration lost", Call::Write, false, true, SlaveAddress, 1, 0, false, false, Default,
-         {Bus::ArbitrationLost}, 0, 0, false, false,
-         expect(R::ArbitrationLost, 1, 0, 0, Stop::No, false, SrcArbitrationLpc),
-         expect(R::AddressNak, 1, 0, 0, Stop::Yes, false, SrcArbitrationRp)},
-        {"write: busy bus, forced access", Call::Write, false, true, SlaveAddress, 1, 0, false, false, Limit,
-         {Bus::BusBusy}, 0, 0, false, false,
-         expect(R::Ok, 1, 0, 0, Stop::Yes, false, SrcForcedLpc), notMappable(SrcForcedRp)},
+        Case("write: bus error").write(1).bus(Bus::BusError)
+                .expect(Expect(R::BusError, SrcBusErrorLpc).transfers(1))
+                .rpOnly(Expect(R::BusError, SrcBusErrorRp).transfers(1).withStop()),
+        Case("write: address NAK, the slave holds SDA").write(1).bus(Bus::AddressNak).sdaHeldFor(Never)
+                .timeoutAtLimit().expect(Expect(R::Timeout, SrcSdaHeldRp).transfers(1))
+                .lpcOnly(notMappable(SrcSdaHeldLpc)),
+        Case("read: address NAK, the slave holds SDA").read(2).bus(Bus::AddressNak).sdaHeldFor(Never)
+                .timeoutAtLimit().expect(Expect(R::Timeout, SrcSdaHeldRp).transfers(1))
+                .lpcOnly(notMappable(SrcSdaHeldLpc)),
+        Case("write: arbitration lost").write(1).bus(Bus::ArbitrationLost)
+                .expect(Expect(R::ArbitrationLost, SrcArbitrationLpc).transfers(1))
+                .rpOnly(Expect(R::AddressNak, SrcArbitrationRp).transfers(1).withStop()),
+        Case("write: busy bus, forced access").write(1).limit(Limit).bus(Bus::BusBusy)
+                .expect(Expect(R::Ok, SrcForcedLpc).transfers(1).withStop()).rpOnly(notMappable(SrcForcedRp)),
 
         // ---- error handling of the ...WithRetry() functions ----
-        {"retry: Ok, one attempt", Call::Write, true, true, SlaveAddress, 2, 0, false, false, Default,
-         {Bus::Ack, Bus::Ack}, 0, 0, false, false,
-         expect(R::Ok, 1, 0, 0, Stop::Yes, false, SrcRetry), expect(R::Ok, 1, 0, 0, Stop::Yes, false, SrcRetry)},
-        {"retry: Timeout, recovery, then Ok", Call::Write, true, true, SlaveAddress, 1, 0, false, false, Limit,
-         {Bus::SclStretched, Bus::Ack, Bus::Ack}, 0, 1, false, false,
-         expect(R::Ok, 2, 1, 1, Stop::Yes, false, SrcRetry), expect(R::Ok, 2, 1, 1, Stop::Yes, false, SrcRetry)},
-        {"retry: Timeout twice, no third attempt", Call::Read, true, true, SlaveAddress, 0, 2, false, false, Limit,
-         {Bus::SclStretched, Bus::SclStretched, Bus::Ack}, 0, Never, false, false,
-         expect(R::Timeout, 2, 1, 9, Stop::No, false, SrcRetry),
-         expect(R::Timeout, 2, 1, 9, Stop::No, false, SrcRetry)},
-        {"retry: writeRead Timeout in the read, recovery, then Ok", Call::WriteRead, true, true, SlaveAddress, 1, 2,
-         false, false, Limit, {Bus::SclStretchedRead, Bus::Ack, Bus::Ack}, 0, 2, false, false,
-         expect(R::Ok, 2, 1, 2, Stop::Yes, true, SrcRetry), expect(R::Ok, 2, 1, 2, Stop::Yes, true, SrcRetry)},
-        {"retry: bus error, recovery, then Ok", Call::Write, true, true, SlaveAddress, 1, 0, false, false, Default,
-         {Bus::BusError, Bus::Ack, Bus::Ack}, 0, 1, false, false,
-         expect(R::Ok, 2, 1, 1, Stop::Yes, false, SrcRetry), expect(R::Ok, 2, 1, 1, Stop::Yes, false, SrcRetry)},
-        {"retry: address NAK with SDA held, recovery, then Ok", Call::WriteRead, true, true, SlaveAddress, 2, 2,
-         false, false, Default, {Bus::AddressNak, Bus::Ack, Bus::Ack}, 0, 2, false, false,
-         notMappable(SrcSdaHeldLpc), expect(R::Ok, 2, 1, 2, Stop::Yes, true, SrcSdaHeldRp)},
-        {"retry: arbitration lost, then Ok", Call::Write, true, true, SlaveAddress, 1, 0, false, false, Default,
-         {Bus::ArbitrationLost, Bus::Ack, Bus::Ack}, 0, 0, false, false,
-         expect(R::Ok, 2, 0, 0, Stop::Yes, false, SrcArbitrationRetryLpc),
-         expect(R::AddressNak, 1, 0, 0, Stop::Yes, false, SrcArbitrationRetryRp)},
-        {"retry: arbitration lost twice, no third attempt", Call::Write, true, true, SlaveAddress, 1, 0, false, false,
-         Default, {Bus::ArbitrationLost, Bus::ArbitrationLost, Bus::Ack}, 0, 0, false, false,
-         expect(R::ArbitrationLost, 2, 0, 0, Stop::No, false, SrcArbitrationRetryLpc),
-         expect(R::AddressNak, 1, 0, 0, Stop::Yes, false, SrcArbitrationRetryRp)},
-        {"retry: address NAK, no further attempt", Call::Read, true, true, SlaveAddress, 0, 2, false, false, Default,
-         {Bus::AddressNak, Bus::Ack, Bus::Ack}, 0, 0, false, false,
-         expect(R::AddressNak, 1, 0, 0, Stop::Yes, false, SrcRetryNak),
-         expect(R::AddressNak, 1, 0, 0, Stop::Yes, false, SrcRetryNak)},
-        {"retry: writeRead address NAK on SLA+R, no further attempt", Call::WriteRead, true, true, SlaveAddress, 1, 2,
-         false, false, Default, {Bus::ReadAddressNak, Bus::Ack, Bus::Ack}, 0, 0, false, false,
-         expect(R::AddressNak, 1, 0, 0, Stop::Yes, true, SrcRetryNak),
-         expect(R::AddressNak, 1, 0, 0, Stop::Yes, true, SrcRetryNak)},
-        {"retry: data NAK, no further attempt", Call::Write, true, true, SlaveAddress, 3, 0, false, false, Default,
-         {Bus::DataNak, Bus::Ack, Bus::Ack}, 1, 0, false, false,
-         expect(R::DataNak, 1, 0, 0, Stop::Yes, false, SrcRetryNak),
-         expect(R::DataNak, 1, 0, 0, Stop::Yes, false, SrcRetryNak)},
+        Case("retry: Ok, one attempt").write(2).retry().bus(Bus::Ack, Bus::Ack)
+                .expect(Expect(R::Ok, SrcRetry).transfers(1).withStop()),
+        Case("retry: Timeout, recovery, then Ok").write(1).retry().limit(Limit)
+                .bus(Bus::SclStretched, Bus::Ack, Bus::Ack).sdaHeldFor(1)
+                .expect(Expect(R::Ok, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(1).withStop()),
+        Case("retry: Timeout twice, no third attempt").read(2).retry().limit(Limit)
+                .bus(Bus::SclStretched, Bus::SclStretched, Bus::Ack).sdaHeldFor(Never)
+                .expect(Expect(R::Timeout, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(9)),
+        Case("retry: writeRead Timeout in the read, recovery, then Ok").writeRead(1, 2).retry().limit(Limit)
+                .bus(Bus::SclStretchedRead, Bus::Ack, Bus::Ack).sdaHeldFor(2)
+                .expect(Expect(R::Ok, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(2).withStop()
+                                .withRepeatedStart()),
+        Case("retry: bus error, recovery, then Ok").write(1).retry().bus(Bus::BusError, Bus::Ack, Bus::Ack)
+                .sdaHeldFor(1)
+                .expect(Expect(R::Ok, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(1).withStop()),
+        Case("retry: address NAK with SDA held, recovery, then Ok").writeRead(2, 2).retry()
+                .bus(Bus::AddressNak, Bus::Ack, Bus::Ack).sdaHeldFor(2)
+                .expect(Expect(R::Ok, SrcSdaHeldRp).transfers(2).recoveryRuns(1).clockPulses(2).withStop()
+                                .withRepeatedStart())
+                .lpcOnly(notMappable(SrcSdaHeldLpc)),
+        Case("retry: arbitration lost, then Ok").write(1).retry().bus(Bus::ArbitrationLost, Bus::Ack, Bus::Ack)
+                .expect(Expect(R::Ok, SrcArbitrationRetryLpc).transfers(2).withStop())
+                .rpOnly(Expect(R::AddressNak, SrcArbitrationRetryRp).transfers(1).withStop()),
+        Case("retry: arbitration lost twice, no third attempt").write(1).retry()
+                .bus(Bus::ArbitrationLost, Bus::ArbitrationLost, Bus::Ack)
+                .expect(Expect(R::ArbitrationLost, SrcArbitrationRetryLpc).transfers(2))
+                .rpOnly(Expect(R::AddressNak, SrcArbitrationRetryRp).transfers(1).withStop()),
+        Case("retry: address NAK, no further attempt").read(2).retry().bus(Bus::AddressNak, Bus::Ack, Bus::Ack)
+                .expect(Expect(R::AddressNak, SrcRetryNak).transfers(1).withStop()),
+        Case("retry: writeRead address NAK on SLA+R, no further attempt").writeRead(1, 2).retry()
+                .bus(Bus::ReadAddressNak, Bus::Ack, Bus::Ack)
+                .expect(Expect(R::AddressNak, SrcRetryNak).transfers(1).withStop().withRepeatedStart()),
+        Case("retry: data NAK, no further attempt").write(3).retry().bus(Bus::DataNak, Bus::Ack, Bus::Ack)
+                .nakOnByte(1).expect(Expect(R::DataNak, SrcRetryNak).transfers(1).withStop()),
 
         // ---- bus recovery ----
-        {"recovery: SDA free", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false, Default,
-         {Bus::None}, 0, 0, false, false,
-         expect(R::Ok, 0, 0, 0, Stop::Yes, false, SrcRecovery),
-         expect(R::Ok, 0, 0, 0, Stop::Yes, false, SrcRecovery)},
-        {"recovery: SDA released after 1 pulse", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false,
-         Default, {Bus::None}, 0, 1, false, false,
-         expect(R::Ok, 0, 0, 1, Stop::Yes, false, SrcRecovery),
-         expect(R::Ok, 0, 0, 1, Stop::Yes, false, SrcRecovery)},
-        {"recovery: SDA released after 9 pulses", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false,
-         Default, {Bus::None}, 0, 9, false, false,
-         expect(R::Ok, 0, 0, 9, Stop::Yes, false, SrcRecovery),
-         expect(R::Ok, 0, 0, 9, Stop::Yes, false, SrcRecovery)},
-        {"recovery: SDA released after 10 pulses", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false,
-         Default, {Bus::None}, 0, 10, false, false,
-         expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryNoStop),
-         expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryNoStop)},
-        {"recovery: SDA never released", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false, Default,
-         {Bus::None}, 0, Never, false, false,
-         expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryNoStop),
-         expect(R::BusError, 0, 0, 9, Stop::No, false, SrcRecoveryNoStop)},
-        {"recovery: SCL held", Call::RecoverBus, false, true, SlaveAddress, 0, 0, false, false, 5,
-         {Bus::None}, 0, Never, true, true,
-         expect(R::Timeout, 0, 0, 0, Stop::No, false, SrcRecoveryNoStop),
-         expect(R::Timeout, 0, 0, 0, Stop::No, false, SrcRecoveryNoStop)},
+        Case("recovery: SDA free").recoverBus().bus(Bus::None).expect(Expect(R::Ok, SrcRecovery).withStop()),
+        Case("recovery: SDA released after 1 pulse").recoverBus().bus(Bus::None).sdaHeldFor(1)
+                .expect(Expect(R::Ok, SrcRecovery).clockPulses(1).withStop()),
+        Case("recovery: SDA released after 9 pulses").recoverBus().bus(Bus::None).sdaHeldFor(9)
+                .expect(Expect(R::Ok, SrcRecovery).clockPulses(9).withStop()),
+        Case("recovery: SDA released after 10 pulses").recoverBus().bus(Bus::None).sdaHeldFor(10)
+                .expect(Expect(R::BusError, SrcRecoveryNoStop).clockPulses(9)),
+        Case("recovery: SDA never released").recoverBus().bus(Bus::None).sdaHeldFor(Never)
+                .expect(Expect(R::BusError, SrcRecoveryNoStop).clockPulses(9)),
+        Case("recovery: SCL held").recoverBus().limit(5).bus(Bus::None).sdaHeldFor(Never).sclHeldLow()
+                .timeoutAtLimit().expect(Expect(R::Timeout, SrcRecoveryNoStop)),
 
         // ---- invalid parameters ----
-#define I2C_CASE_INVALID(name, call, retry, address, tx, rx, txNull, rxNull, timeout)                                  \
-    {name, call, retry, true, address, tx, rx, txNull, rxNull, timeout, {Bus::None}, 0, 0, false, false,           \
-     expect(R::InvalidParameter, 0, 0, 0, Stop::No, false, SrcInvalid),                                            \
-     expect(R::InvalidParameter, 0, 0, 0, Stop::No, false, SrcInvalid)}
-        I2C_CASE_INVALID("invalid: write address 0x80", Call::Write, false, 0x80, 1, 0, false, false, Default),
-        I2C_CASE_INVALID("invalid: read address 0x80", Call::Read, false, 0x80, 0, 1, false, false, Default),
-        I2C_CASE_INVALID("invalid: writeRead address 0x80", Call::WriteRead, false, 0x80, 1, 1, false, false, Default),
-        I2C_CASE_INVALID("invalid: write no bytes", Call::Write, false, SlaveAddress, 1, 0, true, false, Default),
-        I2C_CASE_INVALID("invalid: write length 0", Call::Write, false, SlaveAddress, 0, 0, false, false, Default),
-        I2C_CASE_INVALID("invalid: read no buffer", Call::Read, false, SlaveAddress, 0, 1, false, true, Default),
-        I2C_CASE_INVALID("invalid: read length 0", Call::Read, false, SlaveAddress, 0, 0, false, false, Default),
-        I2C_CASE_INVALID("invalid: writeRead no bytes", Call::WriteRead, false, SlaveAddress, 1, 1, true, false,
-                         Default),
-        I2C_CASE_INVALID("invalid: writeRead tx length 0", Call::WriteRead, false, SlaveAddress, 0, 1, false, false,
-                         Default),
-        I2C_CASE_INVALID("invalid: writeRead no buffer", Call::WriteRead, false, SlaveAddress, 1, 1, false, true,
-                         Default),
-        I2C_CASE_INVALID("invalid: writeRead rx length 0", Call::WriteRead, false, SlaveAddress, 1, 0, false, false,
-                         Default),
-        I2C_CASE_INVALID("invalid: write limit 0", Call::Write, false, SlaveAddress, 1, 0, false, false, 0),
-        I2C_CASE_INVALID("invalid: write limit below the smallest", Call::Write, false, SlaveAddress, 1, 0, false,
-                         false, I2cMaster::MinTimeoutMs - 1),
-        I2C_CASE_INVALID("invalid: read limit below the smallest", Call::Read, false, SlaveAddress, 0, 1, false,
-                         false, I2cMaster::MinTimeoutMs - 1),
-        I2C_CASE_INVALID("invalid: writeRead limit below the smallest", Call::WriteRead, false, SlaveAddress, 1, 1,
-                         false, false, I2cMaster::MinTimeoutMs - 1),
-        I2C_CASE_INVALID("invalid: recoverBus limit 0", Call::RecoverBus, false, SlaveAddress, 0, 0, false, false, 0),
-        I2C_CASE_INVALID("invalid: recoverBus limit below the smallest", Call::RecoverBus, false, SlaveAddress, 0, 0,
-                         false, false, I2cMaster::MinTimeoutMs - 1),
-        I2C_CASE_INVALID("invalid: writeWithRetry address 0x80", Call::Write, true, 0x80, 1, 0, false, false,
-                         Default),
-        I2C_CASE_INVALID("invalid: writeWithRetry no bytes", Call::Write, true, SlaveAddress, 1, 0, true, false,
-                         Default),
-        I2C_CASE_INVALID("invalid: readWithRetry length 0", Call::Read, true, SlaveAddress, 0, 0, false, false,
-                         Default),
-        I2C_CASE_INVALID("invalid: writeReadWithRetry no buffer", Call::WriteRead, true, SlaveAddress, 1, 1, false,
-                         true, Default),
-        I2C_CASE_INVALID("invalid: writeWithRetry limit below the smallest", Call::Write, true, SlaveAddress, 1, 0,
-                         false, false, I2cMaster::MinTimeoutMs - 1),
-        I2C_CASE_INVALID("invalid: readWithRetry limit below the smallest", Call::Read, true, SlaveAddress, 0, 1,
-                         false, false, I2cMaster::MinTimeoutMs - 1),
-        I2C_CASE_INVALID("invalid: writeReadWithRetry limit below the smallest", Call::WriteRead, true, SlaveAddress,
-                         1, 1, false, false, I2cMaster::MinTimeoutMs - 1),
-#undef I2C_CASE_INVALID
+        Case("invalid: write address 0x80").write(1).to(0x80).expect(Invalid),
+        Case("invalid: read address 0x80").read(1).to(0x80).expect(Invalid),
+        Case("invalid: writeRead address 0x80").writeRead(1, 1).to(0x80).expect(Invalid),
+        Case("invalid: write no bytes").write(1).noTxBuffer().expect(Invalid),
+        Case("invalid: write length 0").write(0).expect(Invalid),
+        Case("invalid: read no buffer").read(1).noRxBuffer().expect(Invalid),
+        Case("invalid: read length 0").read(0).expect(Invalid),
+        Case("invalid: writeRead no bytes").writeRead(1, 1).noTxBuffer().expect(Invalid),
+        Case("invalid: writeRead tx length 0").writeRead(0, 1).expect(Invalid),
+        Case("invalid: writeRead no buffer").writeRead(1, 1).noRxBuffer().expect(Invalid),
+        Case("invalid: writeRead rx length 0").writeRead(1, 0).expect(Invalid),
+        Case("invalid: write limit 0").write(1).limit(0).expect(Invalid),
+        Case("invalid: write limit below the smallest").write(1).limit(BelowMin).expect(Invalid),
+        Case("invalid: read limit below the smallest").read(1).limit(BelowMin).expect(Invalid),
+        Case("invalid: writeRead limit below the smallest").writeRead(1, 1).limit(BelowMin).expect(Invalid),
+        Case("invalid: recoverBus limit 0").recoverBus().limit(0).expect(Invalid),
+        Case("invalid: recoverBus limit below the smallest").recoverBus().limit(BelowMin).expect(Invalid),
+        Case("invalid: writeWithRetry address 0x80").write(1).retry().to(0x80).expect(Invalid),
+        Case("invalid: writeWithRetry no bytes").write(1).retry().noTxBuffer().expect(Invalid),
+        Case("invalid: readWithRetry length 0").read(0).retry().expect(Invalid),
+        Case("invalid: writeReadWithRetry no buffer").writeRead(1, 1).retry().noRxBuffer().expect(Invalid),
+        Case("invalid: writeWithRetry limit below the smallest").write(1).retry().limit(BelowMin).expect(Invalid),
+        Case("invalid: readWithRetry limit below the smallest").read(1).retry().limit(BelowMin).expect(Invalid),
+        Case("invalid: writeReadWithRetry limit below the smallest").writeRead(1, 1).retry().limit(BelowMin)
+                .expect(Invalid),
 
         // ---- not initialized ----
-#define I2C_CASE_NOT_INITIALIZED(name, call, retry, tx, rx)                                                            \
-    {name, call, retry, false, SlaveAddress, tx, rx, false, false, Default, {Bus::None}, 0, 0, false, false,        \
-     expect(R::InvalidParameter, 0, 0, 0, Stop::No, false, SrcNotInitialized),                                     \
-     expect(R::InvalidParameter, 0, 0, 0, Stop::No, false, SrcNotInitialized)}
-        I2C_CASE_NOT_INITIALIZED("not initialized: write", Call::Write, false, 1, 0),
-        I2C_CASE_NOT_INITIALIZED("not initialized: read", Call::Read, false, 0, 1),
-        I2C_CASE_NOT_INITIALIZED("not initialized: writeRead", Call::WriteRead, false, 1, 1),
-        I2C_CASE_NOT_INITIALIZED("not initialized: recoverBus", Call::RecoverBus, false, 0, 0),
-        I2C_CASE_NOT_INITIALIZED("not initialized: writeWithRetry", Call::Write, true, 1, 0),
-        I2C_CASE_NOT_INITIALIZED("not initialized: readWithRetry", Call::Read, true, 0, 1),
-        I2C_CASE_NOT_INITIALIZED("not initialized: writeReadWithRetry", Call::WriteRead, true, 1, 1),
-#undef I2C_CASE_NOT_INITIALIZED
+        Case("not initialized: write").write(1).notInitialized().expect(NotInitialized),
+        Case("not initialized: read").read(1).notInitialized().expect(NotInitialized),
+        Case("not initialized: writeRead").writeRead(1, 1).notInitialized().expect(NotInitialized),
+        Case("not initialized: recoverBus").recoverBus().notInitialized().expect(NotInitialized),
+        Case("not initialized: writeWithRetry").write(1).retry().notInitialized().expect(NotInitialized),
+        Case("not initialized: readWithRetry").read(1).retry().notInitialized().expect(NotInitialized),
+        Case("not initialized: writeReadWithRetry").writeRead(1, 1).retry().notInitialized().expect(NotInitialized),
     };
 
     /**

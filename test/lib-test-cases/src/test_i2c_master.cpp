@@ -911,15 +911,15 @@ TEST_CASE("I2C master shared cases on the LPC111x model", "[i2c][i2c_master][i2c
     {
         DYNAMIC_SECTION(c.name)
         {
-            if (!c.lpc.mapped)
+            if (!c.lpc().mapped)
             {
                 // The catalog gives the reason why the model cannot show the case
-                INFO("case \"" << c.name << "\": " << c.lpc.source);
-                REQUIRE(std::string(c.lpc.source).rfind("not mappable: ", 0) == 0);
+                INFO("case \"" << c.name << "\": " << c.lpc().source);
+                REQUIRE(std::string(c.lpc().source).rfind("not mappable: ", 0) == 0);
             }
             else
             {
-                i2c_master_cases::requireExpected(c, c.lpc, runLpcCase(c));
+                i2c_master_cases::requireExpected(c, c.lpc(), runLpcCase(c));
             }
         }
     }
