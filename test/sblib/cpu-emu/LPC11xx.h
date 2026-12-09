@@ -5,8 +5,7 @@
  * The interrupt numbers and the register layout are the ones of the target, from
  * vendor/CMSIS_CORE_LPC11xx/inc/lpc11xx_irqn.h and lpc11xx_registers.h. They are included by a relative path,
  * so the vendor directory with the target LPC11xx.h stays out of the host include path. __I, __O and __IO come
- * from the host core_cm0.h in this directory. C_CAN is not included. For C++ code LPC_GPIO0 is the emulation of
- * gpio_port0.h, so that a test can model the lines of port 0.
+ * from the host core_cm0.h in this directory. C_CAN is not included.
  *
  * @par
  * This program is free software; you can redistribute it and/or modify
@@ -69,12 +68,7 @@ extern LPC_GPIO_TypeDef _LPC_GPIO3;
 #define LPC_SSP1 (&_LPC_SSP1)
 #define LPC_IOCON (&_LPC_IOCON)
 #define LPC_SYSCON (&_LPC_SYSCON)
-#ifdef __cplusplus
-// GPIO port 0 with the line models of the tests, see gpio_port0.h
-#   define LPC_GPIO0 (GpioPort0Pointer{})
-#else
-#   define LPC_GPIO0 (&_LPC_GPIO0)
-#endif
+#define LPC_GPIO0 (&_LPC_GPIO0)
 #define LPC_GPIO1 (&_LPC_GPIO1)
 #define LPC_GPIO2 (&_LPC_GPIO2)
 #define LPC_GPIO3 (&_LPC_GPIO3)
@@ -84,10 +78,6 @@ extern LPC_GPIO_TypeDef _LPC_GPIO3;
 
 #ifdef __cplusplus
 }
-#endif
-
-#ifdef __cplusplus
-#   include "gpio_port0.h"
 #endif
 
 #endif /* CPU_EMU_LPC11XX_H_ */

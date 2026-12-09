@@ -45,11 +45,14 @@ public:
     /// The slave never releases SDA
     static constexpr uint32_t Never = UINT32_MAX;
 
+    /// Both lines free
+    I2cLineCore() = default;
+
     /**
      * @param sdaReleasedAfter The slave holds SDA low until this many clock pulses, 0: SDA free, Never: held.
      * @param sclHeld          The slave holds SCL low.
      */
-    explicit I2cLineCore(const uint32_t sdaReleasedAfter = 0, const bool sclHeld = false)
+    explicit I2cLineCore(const uint32_t sdaReleasedAfter, const bool sclHeld = false)
     {
         holdSda(sdaReleasedAfter);
         holdScl(sclHeld);
