@@ -5,7 +5,7 @@
 # (it gets PowerShell 7 when there is none; pwsh -File selfbus-setup.ps1 [options] works as well).
 # Everything is written below that folder:
 #   repos\software-arm-incubation\     apps, submodule software-arm-lib = the library on the branch of the profile
-#   tools\pwsh-<version>\              PowerShell 7, only if there is no pwsh 7.4 or newer (by selfbus-setup.cmd)
+#   tools\pwsh-<version>\              PowerShell 7, only if there is no pwsh 7.6 or newer (by selfbus-setup.cmd)
 #   tools\git-<version>\               PortableGit, only if there is no git in PATH
 #   tools\cmake-<version>\             only if the CMake in PATH is older than 3.28
 #   tools\arm-gnu-toolchain-<version>\ Arm GNU Toolchain (with GDB)

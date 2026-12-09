@@ -129,7 +129,7 @@ selfbus-setup.cmd                     # guided, Enter takes the recommended answ
 selfbus-setup.cmd --yes               # no questions, default profile forks
 selfbus-setup.cmd --dry-run           # only show the plan
 ```
-No administrator rights are needed and nothing is installed into the system. The starter takes PowerShell 7.4 or
+No administrator rights are needed and nothing is installed into the system. The starter takes PowerShell 7.6 or
 newer, otherwise it downloads the pinned portable PowerShell to `tools\`; step 3 takes `git` from `PATH`, otherwise
 the pinned PortableGit; step 4 downloads the Arm GNU Toolchain, Ninja and, if the CMake in `PATH` is older than 3.28,
 CMake to `tools\`, all pinned in `script/tool-pins.txt` and checked with their SHA-256 before they are extracted. The

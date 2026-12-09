@@ -293,7 +293,7 @@ function New-PwshFixture {
         return
     }
     $null = New-Item -ItemType Directory -Force -Path $FixPwsh
-    [System.IO.Compression.ZipFile]::CreateFromDirectory($PSHOME, "$FixPwsh\PowerShell-7.4.22-win-x64.zip",
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($PSHOME, "$FixPwsh\PowerShell-7.6.11-win-x64.zip",
                                                          [System.IO.Compression.CompressionLevel]::NoCompression,
                                                          $false)
 }
@@ -961,11 +961,11 @@ if (Start-Case 'starter wrong hash stops before extracting') {
     Invoke-Starter '--help' @{
         SB_SETUP_FAKE_PWSH_IN_PATH = 'none'; SB_SETUP_FAKE_PWSH_BASE_URL = (Get-FileUrl $FixPwsh)
     }
-    $hash = Get-Sha256 "$FixPwsh\PowerShell-7.4.22-win-x64.zip"
-    if ($Rc -eq 2 -and (Test-Output "SHA-256 of PowerShell-7.4.22-win-x64.zip is $hash") -and
+    $hash = Get-Sha256 "$FixPwsh\PowerShell-7.6.11-win-x64.zip"
+    if ($Rc -eq 2 -and (Test-Output "SHA-256 of PowerShell-7.6.11-win-x64.zip is $hash") -and
         (Test-Output 'Nothing extracted.') -and -not (Test-Path -LiteralPath (Join-Path $Dir 'tools')) -and
-        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\PowerShell-7.4.22-win-x64.zip')) -and
-        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\PowerShell-7.4.22-win-x64.zip.part'))) {
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\PowerShell-7.6.11-win-x64.zip')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\PowerShell-7.6.11-win-x64.zip.part'))) {
         Write-Pass
     } else {
         Write-Fail "rc $Rc"
@@ -974,7 +974,7 @@ if (Start-Case 'starter wrong hash stops before extracting') {
 
 if (Start-Case 'starter downloads pwsh with its hash') {
     New-PwshFixture
-    Set-StarterHash (Get-Sha256 "$FixPwsh\PowerShell-7.4.22-win-x64.zip")
+    Set-StarterHash (Get-Sha256 "$FixPwsh\PowerShell-7.6.11-win-x64.zip")
     $extra = @{ SB_SETUP_FAKE_PWSH_IN_PATH = 'none'; SB_SETUP_FAKE_PWSH_BASE_URL = (Get-FileUrl $FixPwsh) }
     Invoke-Starter '--nonsense' $extra
     $first = $Rc
@@ -982,24 +982,27 @@ if (Start-Case 'starter downloads pwsh with its hash') {
     Invoke-Starter '--help' $extra
     if ($first -eq 2 -and $firstOutput.Contains('downloading file:///') -and
         $firstOutput.Contains('unknown option --nonsense') -and
-        (Test-Path -LiteralPath (Join-Path $Dir 'tools\pwsh-7.4.22\pwsh.exe')) -and
-        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\.pwsh-7.4.22.part')) -and
-        $Rc -eq 0 -and (Test-Output 'PowerShell 7.4.22 from tools\pwsh-7.4.22') -and -not (Test-Output 'downloading')) {
+        (Test-Path -LiteralPath (Join-Path $Dir 'tools\pwsh-7.6.11\pwsh.exe')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\.pwsh-7.6.11.part')) -and
+        $Rc -eq 0 -and (Test-Output 'PowerShell 7.6.11 from tools\pwsh-7.6.11') -and -not (Test-Output 'downloading')) {
         Write-Pass
     } else {
         Write-Fail "rc $first, then $Rc"
     }
 }
 
-if (Start-Case 'starter replaces a pwsh in PATH older than 7.4') {
+if (Start-Case 'starter replaces a pwsh in PATH older than 7.6') {
     New-PwshFixture
-    Set-StarterHash (Get-Sha256 "$FixPwsh\PowerShell-7.4.22-win-x64.zip")
+    Set-StarterHash (Get-Sha256 "$FixPwsh\PowerShell-7.6.11-win-x64.zip")
+    # A pwsh 7.5.4: the running pwsh, in whose command the version of PowerShell is replaced
     $old = Join-Path $Work 'old pwsh'
-    New-TextFile "$old\pwsh.cmd" "@echo off`r`nexit /b 1`r`n"
+    New-TextFile "$old\pwsh.cmd" ("@echo off`r`nset `"SB_ARGS=%*`"`r`n" +
+                                  "set `"SB_ARGS=%SB_ARGS:`$PSVersionTable.PSVersion=[version]'7.5.4'%`"`r`n" +
+                                  "`"$Pwsh`" %SB_ARGS%`r`n")
     Invoke-Starter '--help' @{ PATH = "$old;$($BaseEnv.PATH)"; SB_SETUP_FAKE_PWSH_BASE_URL = (Get-FileUrl $FixPwsh) }
-    if ($Rc -eq 0 -and (Test-Output 'is older than PowerShell 7.4') -and (Test-Output 'downloading file:///') -and
+    if ($Rc -eq 0 -and (Test-Output 'is older than PowerShell 7.6') -and (Test-Output 'downloading file:///') -and
         (Test-Output 'Usage: selfbus-setup.cmd') -and
-        (Test-Path -LiteralPath (Join-Path $Dir 'tools\pwsh-7.4.22\pwsh.exe'))) {
+        (Test-Path -LiteralPath (Join-Path $Dir 'tools\pwsh-7.6.11\pwsh.exe'))) {
         Write-Pass
     } else {
         Write-Fail "rc $Rc"

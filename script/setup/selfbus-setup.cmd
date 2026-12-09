@@ -3,7 +3,7 @@ rem Starter of the Selfbus setup on Windows: runs selfbus-setup.ps1 of this fold
 rem arguments to it and ends with its exit code.
 rem
 rem Put selfbus-setup.cmd and selfbus-setup.ps1 into an empty folder and start it there: selfbus-setup.cmd [options]
-rem PowerShell 7.4 or newer is taken from tools\pwsh-<version>\ of this folder, then from PATH. Otherwise the pinned
+rem PowerShell 7.6 or newer is taken from tools\pwsh-<version>\ of this folder, then from PATH. Otherwise the pinned
 rem portable ZIP is downloaded to downloads\ with curl.exe, checked with its SHA-256 (certutil) and extracted to
 rem tools\pwsh-<version>\ with tar.exe. No administrator rights, no installation, nothing outside this folder.
 rem The script runs with -ExecutionPolicy Bypass for this process only, the policy of the system is not changed.
@@ -17,10 +17,10 @@ rem   SB_SETUP_FAKE_PWSH_IN_PATH=none     take no pwsh from PATH
 
 setlocal EnableExtensions DisableDelayedExpansion
 
-set "SB_PWSH_VERSION=7.4.22"
-set "SB_PWSH_BASE_URL=https://github.com/PowerShell/PowerShell/releases/download/v7.4.22"
-set "SB_PWSH_FILE=PowerShell-7.4.22-win-x64.zip"
-set "SB_PWSH_SHA256=5f89f51860a1a3b07937945663afd7cbd44387361ff9985f5758939cb9bd6359"
+set "SB_PWSH_VERSION=7.6.11"
+set "SB_PWSH_BASE_URL=https://github.com/PowerShell/PowerShell/releases/download/v7.6.11"
+set "SB_PWSH_FILE=PowerShell-7.6.11-win-x64.zip"
+set "SB_PWSH_SHA256=6be9b24d7675e053209e4c7a388f01524d95c8eb083523b45ee40523d91a463a"
 
 set "SB_ROOT=%~dp0"
 set "SB_ROOT=%SB_ROOT:~0,-1%"
@@ -44,18 +44,18 @@ echo PowerShell %SB_PWSH_VERSION% from tools\pwsh-%SB_PWSH_VERSION%
 goto run
 :no_folder_pwsh
 
-rem 2. pwsh 7.4 or newer in PATH; "call" also runs a pwsh.cmd and comes back
+rem 2. pwsh 7.6 or newer in PATH; "call" also runs a pwsh.cmd and comes back
 if /i "%SB_SETUP_FAKE_PWSH_IN_PATH%"=="none" goto download
 for /f "delims=" %%p in ('where.exe pwsh 2^>nul') do if not defined SB_PATH_PWSH set "SB_PATH_PWSH=%%p"
 if not defined SB_PATH_PWSH goto download
 call "%SB_PATH_PWSH%" -NoLogo -NoProfile -NonInteractive ^
-    -Command "if ($PSVersionTable.PSVersion -lt [version]'7.4') { exit 1 }" >nul 2>nul
+    -Command "if ($PSVersionTable.PSVersion -lt [version]'7.6') { exit 1 }" >nul 2>nul
 if errorlevel 1 goto old_pwsh
 set "SB_PWSH=%SB_PATH_PWSH%"
 echo PowerShell 7 from PATH: "%SB_PATH_PWSH%"
 goto run
 :old_pwsh
-echo "%SB_PATH_PWSH%" is older than PowerShell 7.4
+echo "%SB_PATH_PWSH%" is older than PowerShell 7.6
 
 rem 3. Download the pinned portable ZIP, check it and extract it
 :download

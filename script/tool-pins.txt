@@ -48,13 +48,13 @@ CMAKE_LINUX_X86_64_SHA256=630615d8e98ac33eba7fbe472626dff5c899c85af3c024585ae109
 CMAKE_WINDOWS_X86_64_FILE=cmake-3.31.8-windows-x86_64.zip
 CMAKE_WINDOWS_X86_64_SHA256=81aa9964dbabd71fe02e7ec50472fd3ad56138c49944515ece9001efbff8d719
 
-# PowerShell 7 (portable ZIP) for script/setup/selfbus-setup.cmd on Windows, only used when there is no pwsh 7.4 or
+# PowerShell 7 (portable ZIP) for script/setup/selfbus-setup.cmd on Windows, only used when there is no pwsh 7.6 or
 # newer. The starter runs before the library is cloned, so it has a copy of these values; the tests check that both
 # are equal.
-PWSH_VERSION=7.4.22
-PWSH_BASE_URL=https://github.com/PowerShell/PowerShell/releases/download/v7.4.22
-PWSH_WINDOWS_X86_64_FILE=PowerShell-7.4.22-win-x64.zip
-PWSH_WINDOWS_X86_64_SHA256=5f89f51860a1a3b07937945663afd7cbd44387361ff9985f5758939cb9bd6359
+PWSH_VERSION=7.6.11
+PWSH_BASE_URL=https://github.com/PowerShell/PowerShell/releases/download/v7.6.11
+PWSH_WINDOWS_X86_64_FILE=PowerShell-7.6.11-win-x64.zip
+PWSH_WINDOWS_X86_64_SHA256=6be9b24d7675e053209e4c7a388f01524d95c8eb083523b45ee40523d91a463a
 
 # PortableGit (self-extracting 7-Zip archive) for step 3 of script/setup/selfbus-setup.ps1, only used when there is no
 # git in PATH. Step 3 runs before the library is cloned, so the script has a copy of these values; the tests check
