@@ -1218,3 +1218,47 @@ TEST_CASE("APCI property value services handle invalid parameters", "[protocol][
 
     executeTest(bcuTypeToTest, &testCasePropertyValueInvalidParameters);
 }
+
+// The data link layer does not check the length field and the receive buffer is not cleared: the octets behind a
+// short frame are left over from the telegram before. Each case first sends a frame of the minimum length of the
+// service (answered), then the same service in a frame that ends after the APCI (ignored).
+
+static Telegram apciMasterResetTooShortTelegrams[] =
+{
+    // 1. APCI_MASTER_RESET_PDU connectionless with the minimum length (KNX 03_03_07 3.4.2.2 Figure 40 p. 52),
+    //    Erase Code 08h that no mask supports, Channel Number 0
+    {TEL_RX, 10, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x63, 0x03, 0x81, 0x08, 0x00}},
+    // 2. T_RESTART_UNSUPPORTED_ERASE_CODE with a Process Time of 0
+    {TEL_TX, 11, 0, 0, nullptr,
+     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x64, 0x03, 0xA1, T_RESTART_UNSUPPORTED_ERASE_CODE, 0x00, 0x00}},
+    // 3. the frame ends after the APCI: no response, no restart
+    {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x03, 0x81}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    TEL_CHECK_RESTART(RestartType::None),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+static Test_Case testCaseMasterResetTooShort = {"APCI_MASTER_RESET_PDU too short", MANUFACTURER, DEVICE, VERSION, 0,
+                                                NULL, tc_setup, NULL, NULL, NULL, apciMasterResetTooShortTelegrams};
+
+TEST_CASE("APCI services ignore a frame shorter than their PDU", "[protocol][APCI][apci-short]")
+{
+    BcuType bcuTypeToTest = BCU_1;
+    SECTION("BCU 1") {
+        bcuTypeToTest = BCU_1;
+    }
+    SECTION("BCU 2") {
+        bcuTypeToTest = BCU_2;
+    }
+    SECTION("BCU 0x0701 (BIM112)") {
+        bcuTypeToTest = BCU_0701;
+    }
+    SECTION("BCU 0x0705 (BIM112)") {
+        bcuTypeToTest = BCU_0705;
+    }
+    SECTION("BCU 0x07B0") {
+        bcuTypeToTest = BCU_07B0;
+    }
+
+    executeTest(bcuTypeToTest, &testCaseMasterResetTooShort);
+}

@@ -602,6 +602,13 @@ bool BcuDefault::processApci(ApciCommand apciCmd, unsigned char* telegram, const
             return (processDeviceDescriptorReadTelegram(sendBuffer, telegram[telegramTpciIndex(telegram) + 1] & 0x3f));
 
         case APCI_MASTER_RESET_PDU:
+            // The Master Reset has 4 octets with the Erase Code and the Channel Number (KNX 03_03_07 3.4.2.2 Figure 40
+            // p. 52), telLength includes the checksum. The octets behind a shorter frame are left over from an
+            // earlier telegram, so the frame is ignored.
+            if (telLength < telegramTpciIndex(telegram) + 4 + 1)
+            {
+                return (false);
+            }
             return (processApciMasterResetPDU(sendBuffer, telegram[telegramTpciIndex(telegram) + 2],
                                               telegram[telegramTpciIndex(telegram) + 3]));
 
