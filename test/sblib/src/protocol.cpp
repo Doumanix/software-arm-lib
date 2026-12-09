@@ -145,12 +145,16 @@ static void addChecksum(unsigned char * telegram, unsigned int telLength)
 static void _handleRx(BcuDefault* currentBcu, [[maybe_unused]] Test_Case * tc, Telegram * tel, [[maybe_unused]] unsigned int testStep)
 {
     REQUIRE(tel->length < TelegramBufferSize); // one more byte for the checksum
-    tel->length++; // add one byte for checksum
-    addChecksum(tel->bytes, tel->length);
-	memcpy(currentBcu->bus->telegram, tel->bytes, tel->length);
-	currentBcu->bus->telegramLen = tel->length;
-	currentBcu->processTelegram(currentBcu->bus->telegram, currentBcu->bus->telegramLen);
-	REQUIRE(currentBcu->bus->telegramLen == 0);
+
+    // Frame plus checksum in a buffer of its own, the test data stay unchanged
+    unsigned char frame[TelegramBufferSize];
+    unsigned int frameLength = tel->length + 1; // add one byte for checksum
+    memcpy(frame, tel->bytes, tel->length);
+    addChecksum(frame, frameLength);
+    memcpy(currentBcu->bus->telegram, frame, frameLength);
+    currentBcu->bus->telegramLen = frameLength;
+    currentBcu->processTelegram(currentBcu->bus->telegram, currentBcu->bus->telegramLen);
+    REQUIRE(currentBcu->bus->telegramLen == 0);
 }
 
 static void _checkSendTelegram(BcuDefault* currentBcu, Test_Case * tc, Telegram * tel, unsigned int testStep)
@@ -413,6 +417,32 @@ void copyAllTelegrams(Telegram* telCopy, const Telegram* telOriginal, uint16_t l
     }
 }
 
+// Runs a test case on a copy of its telegrams and restores the original telegrams when the run ends
+struct TelegramCopyGuard
+{
+    explicit TelegramCopyGuard(Test_Case* testCase)
+        : tc(testCase), telOriginal(testCase->telegram)
+    {
+        uint16_t totalStepCount = getTotalStepCount(tc);
+        telCopy = new Telegram[totalStepCount];
+        copyAllTelegrams(telCopy, telOriginal, totalStepCount);
+        tc->telegram = telCopy;
+    }
+
+    ~TelegramCopyGuard()
+    {
+        tc->telegram = telOriginal;
+        delete [] telCopy;
+    }
+
+    TelegramCopyGuard(const TelegramCopyGuard&) = delete;
+    TelegramCopyGuard& operator=(const TelegramCopyGuard&) = delete;
+
+    Test_Case* tc;
+    Telegram* telOriginal;
+    Telegram* telCopy;
+};
+
 void executeTest(BcuType testBcuType, Test_Case * tc)
 {
     // The constructor of a BCU can read the flash, so it must not see the flash of the previous test case
@@ -445,13 +475,11 @@ void executeTest(BcuType testBcuType, Test_Case * tc)
             FAIL("unknown BCU type");
     }
 
-    Telegram* telOriginal = tc->telegram;
-    uint16_t totalStepCount = getTotalStepCount(tc);
-    Telegram* telCopy = new Telegram[totalStepCount];
-    copyAllTelegrams(telCopy, telOriginal, totalStepCount);
-    tc->telegram = telCopy;
-    executeTestOnBcu(bcuToTest, tc);
-    tc->telegram = telOriginal;
-    delete [] telCopy;
+    // A failed REQUIRE leaves by an exception, the guard still restores the original telegrams of the test case.
+    // Without it the next run would copy the prepared copy of this run.
+    {
+        TelegramCopyGuard guard(tc);
+        executeTestOnBcu(bcuToTest, tc);
+    }
     delete bcuToTest;
 }
