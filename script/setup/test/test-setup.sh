@@ -2567,8 +2567,10 @@ if [[ $RC == 0 && -x $DIR/tools/openocd-0.12.0-7/bin/openocd ]] &&
    grep -q '^hash.openocd=[0-9a-f]\{64\}$' "$DIR/setup-state.txt" &&
    grep -qF 'ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="000c"' "$rules" &&
    grep -qF 'ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="000f"' "$rules" &&
-   grep -qF "# SBDAP (CMSIS-DAP): USB ID not known yet" "$rules" &&
-   grep -qF "USB ID of the SBDAP is not known yet" "$OUT" && grep -qF "udev rule not installed" "$OUT" &&
+   grep -qxF "# SBDAP (CMSIS-DAP)" "$rules" &&
+   grep -qF 'ATTRS{idVendor}=="1209", ATTRS{idProduct}=="da42", MODE="660", GROUP="plugdev"' "$rules" &&
+   ! grep -qF "not known yet" "$rules" && ! grep -qF "USB ID of the SBDAP is not known yet" "$OUT" &&
+   grep -qF "udev rule not installed" "$OUT" &&
    grep -qF "step 7 checks it" "$OUT"; then
     pass
 else
@@ -2683,7 +2685,7 @@ lib="$DIR/repos/software-arm-incubation/software-arm-lib"
 if [[ $RC == 5 ]] && grep -qF "7d  FAIL" "$DIR/setup-report.txt" && grep -qF "7f  PASS" "$DIR/setup-report.txt" &&
    grep -qF "7g  WARN (not found" "$DIR/setup-report.txt" && grep -qF "7h  SKIP (no --probe-check)" "$DIR/setup-report.txt" &&
    grep -qF "(f) target/rp2350.cfg found" "$OUT" && grep -qF "(f) target/lpc11xx.cfg found" "$OUT" &&
-   grep -qF "OPEN:     USB ID of the SBDAP" "$DIR/setup-report.txt" &&
+   ! grep -qF "OPEN:     USB ID of the SBDAP" "$DIR/setup-report.txt" &&
    grep -qF "picotool: 2.2.0, commit" "$DIR/setup-report.txt" && [[ ! -e $lib/openocd-marker ]]; then
     pass
 else

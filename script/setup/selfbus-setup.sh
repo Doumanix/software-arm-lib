@@ -117,8 +117,8 @@ SB_USB_ID_DEBUG_PROBE="2e8a:000c"
 # RP2350 in BOOTSEL mode, used by picotool (RP2350 Datasheet RP-008373-DS-3, 5.6 p. 369: idProduct 0x000f; 5.7.1
 # p. 376)
 SB_USB_ID_RP2350_BOOT="2e8a:000f"
-# SBDAP, CMSIS-DAP: not known yet. With the probe plugged in, lsusb shows it as "ID <vendor>:<product>".
-SB_USB_ID_SBDAP="unknown"
+# SBDAP, CMSIS-DAP: VID 0x1209 (pid.codes), PID 0xda42, as the probe reports it (USB device descriptor)
+SB_USB_ID_SBDAP="1209:da42"
 SB_TOOLS=(git curl tar unzip xz sha256sum)
 SB_STEPS=(0 1 2 3 4 5 6 7)
 
