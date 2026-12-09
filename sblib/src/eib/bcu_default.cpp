@@ -533,6 +533,13 @@ bool BcuDefault::processApci(ApciCommand apciCmd, unsigned char* telegram, const
         case APCI_ADC_READ_PDU:         ///\todo implement ADC service for bus voltage and PEI,
                             //!> Estimation of the current bus via the AD-converter channel 1 and the AdcRead-service.
                             //!  The value read can be converted to a voltage value by using the following formula: Voltage = ADC_Value * 0,15V
+            // The PDU has 3 octets (KNX 03_03_07 3.5.2 Figure 72 p. 107), telLength includes the checksum. The octets
+            // behind a shorter frame are not part of it, so the frame is ignored.
+            if (telLength < telegramTpciIndex(telegram) + 3 + 1)
+            {
+                return (false);
+            }
+
             index = telegram[telegramTpciIndex(telegram) + 1] & 0x3f; // ADC channel
             count = telegram[telegramTpciIndex(telegram) + 2];        // number of samples
             telegramSetApduLength(sendBuffer, 4);

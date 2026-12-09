@@ -1293,6 +1293,21 @@ static Test_Case testCasePropertyDescriptionReadTooShort = {"APCI_PROPERTY_DESCR
                                                             MANUFACTURER, DEVICE, VERSION, 0, NULL, tc_setup, NULL,
                                                             NULL, NULL, apciPropertyDescriptionReadTooShortTelegrams};
 
+static Telegram apciAdcReadTooShortTelegrams[] =
+{
+    // 1. APCI_ADC_READ_PDU connectionless with the minimum length (KNX 03_03_07 3.5.2 Figure 72 p. 107)
+    {TEL_RX,  9, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x62, 0x01, 0x80, 0x89}},
+    // 2. APCI_ADC_RESPONSE_PDU
+    {TEL_TX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x64, 0x01, 0xC0, 0x89, 0x00, 0x00}},
+    // 3. the frame ends after the APCI, the Read_count would be its checksum: no response
+    {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x01, 0x80}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+static Test_Case testCaseAdcReadTooShort = {"APCI_ADC_READ_PDU too short", MANUFACTURER, DEVICE, VERSION, 0, NULL,
+                                            tc_setup, NULL, NULL, NULL, apciAdcReadTooShortTelegrams};
+
 TEST_CASE("APCI services ignore a frame shorter than their PDU", "[protocol][APCI][apci-short]")
 {
     BcuType bcuTypeToTest = BCU_1;
@@ -1324,4 +1339,5 @@ TEST_CASE("APCI services ignore a frame shorter than their PDU", "[protocol][APC
         // BCU 1 has no properties, SYSTEM B has other access levels in the response
         executeTest(bcuTypeToTest, &testCasePropertyDescriptionReadTooShort);
     }
+    executeTest(bcuTypeToTest, &testCaseAdcReadTooShort);
 }
