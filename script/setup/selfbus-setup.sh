@@ -1976,16 +1976,11 @@ setup_openocd() {
     SB_STATE_VALUES[hash.openocd]=${SB_PIN[OPENOCD_LINUX_X86_64_SHA256]}
 }
 
-# One line of the udev rule for <vendor:product>, or a comment if the ID is not known
+# One line of the udev rule for <vendor:product>
 udev_rule() {
     local text=$1 id=$2
-    if [[ $id =~ ^([0-9a-f]{4}):([0-9a-f]{4})$ ]]; then
-        printf '# %s\nATTRS{idVendor}=="%s", ATTRS{idProduct}=="%s", MODE="660", GROUP="plugdev", TAG+="uaccess"\n' \
-            "$text" "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
-    else
-        printf '# %s: USB ID not known yet; add a line like the ones above (lsusb shows "ID <vendor>:<product>")\n' \
-            "$text"
-    fi
+    printf '# %s\nATTRS{idVendor}=="%s", ATTRS{idProduct}=="%s", MODE="660", GROUP="plugdev", TAG+="uaccess"\n' \
+        "$text" "${id%%:*}" "${id##*:}"
 }
 
 # Groups of <user> (id -nG)
@@ -2015,9 +2010,6 @@ setup_udev() {
         udev_rule "SBDAP (CMSIS-DAP)" "$SB_USB_ID_SBDAP"
     } > "$rules"
     say "wrote $rules"
-    if [[ ! $SB_USB_ID_SBDAP =~ ^[0-9a-f]{4}:[0-9a-f]{4}$ ]]; then
-        warn "the USB ID of the SBDAP is not known yet, the rule has no line for it (open)"
-    fi
     user=$(id -un)
     for group in plugdev dialout; do
         if [[ " $(user_groups "$user") " != *" $group "* ]]; then
@@ -2678,9 +2670,6 @@ write_report() {
                 "${SB_STATE_VALUES[hash.openocd]:-?}" "${SB_STATE_VALUES[tool.openocd]:-?}"
             printf '  GDB:      %s\n' "${SB_STATE_VALUES[gdb]:-?}"
             printf '  udev:     %s\n' "${SB_STATE_VALUES[udev]:-?}"
-            if [[ ! $SB_USB_ID_SBDAP =~ ^[0-9a-f]{4}:[0-9a-f]{4}$ ]]; then
-                printf '  OPEN:     USB ID of the SBDAP not known yet, %s has no line for it\n' "$SB_UDEV_RULES_NAME"
-            fi
         fi
         report_ide
         report_not_in_folder
