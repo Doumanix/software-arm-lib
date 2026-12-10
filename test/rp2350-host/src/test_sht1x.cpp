@@ -42,7 +42,6 @@ namespace
         uint32_t clocks = 0;
         uint8_t command = 0;
         uint32_t starts = 0;
-        uint64_t lastStartUs = 0;
         std::vector<uint64_t> edgesUs; // SCK edges and the DATA edges of the RP2350
 
         bool dataLevel() const { return !masterLow && !sensorLow; }
@@ -69,7 +68,6 @@ namespace
                 startFalling = false;
                 ++starts;
                 addressed = true;
-                lastStartUs = sim::now();
                 clocks = 0;
                 command = 0;
             }
@@ -126,21 +124,14 @@ TEST_CASE_METHOD(Sht1xFixture, "SHT1x softReset() sends the command over the ope
     REQUIRE(sim::pinLevel(DataPin));
 }
 
-TEST_CASE_METHOD(Sht1xFixture, "SHT1x connectionReset() pauses at least 1 us between the edges", "[sht1x]")
+TEST_CASE_METHOD(Sht1xFixture, "SHT1x softReset() pauses at least 1 us between all edges", "[sht1x]")
 {
-    // The edges up to the last transmission start (connectionReset() and sendCommandToSHT()); shiftOut() of the
-    // command bits (digital_pin_shift.cpp) has no pause of its own.
+    // All edges of the command: connectionReset() (9 clocks, transmission start), sendCommandToSHT() (transmission
+    // start, the 8 command bits of shiftOut() in digital_pin_shift.cpp) and the acknowledge clock
     SHT1x sht(DataPin, ClockPin);
-    sht.softReset();
-    std::vector<uint64_t> edges;
-    for (const uint64_t t: sensor.edgesUs)
-    {
-        if (t <= sensor.lastStartUs)
-        {
-            edges.push_back(t);
-        }
-    }
-    REQUIRE(edges.size() > 2 * 9);
+    REQUIRE(sht.softReset());
+    const std::vector<uint64_t>& edges = sensor.edgesUs;
+    REQUIRE(edges.size() > 2 * (9 + BitsPerByte + 1));
     for (size_t i = 1; i < edges.size(); ++i)
     {
         INFO("edge " << i);
