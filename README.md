@@ -126,13 +126,17 @@ the workspace files; debugging on the board stays a manual step. Debugging the L
 [script/setup/selfbus-setup.cmd](script/setup/selfbus-setup.cmd) and
 [script/setup/selfbus-setup.ps1](script/setup/selfbus-setup.ps1) set up the LPC11xx and RP2350 build environment on
 Windows 11 x64, with the same steps, options, profiles and report as the Linux script. Copy both files into an empty
-folder (a short path such as `C:\sb` is best) and run the starter there from `cmd.exe` or PowerShell:
+folder (a short path such as `C:\sb` is best) and run the starter there from `cmd.exe` or PowerShell, or with a
+double click (its window then stays open at the end until you press a key; from an open console it does not wait):
 ```
 selfbus-setup.cmd                     # guided, Enter takes the recommended answer
 selfbus-setup.cmd --yes               # no questions, default profile forks
 selfbus-setup.cmd --dry-run           # only show the plan
 ```
-No administrator rights are needed and nothing is installed into the system. The starter takes PowerShell 7.6 or
+Ctrl+C stops the script with exit code 130 as on Linux: the programs it runs (curl, git, cmake, ninja, the IDE) end
+with it, `setup.log` names the step, and the next start (or `--resume`) continues at that step.
+No administrator rights are needed and nothing is installed into the system, except the MCUXpresso installer with
+`--ide mcuxpresso` after a question (see below). The starter takes PowerShell 7.6 or
 newer, otherwise it downloads the pinned portable PowerShell to `tools\`; step 3 takes `git` from `PATH`, otherwise
 the pinned MinGit; step 4 downloads the Arm GNU Toolchain, Ninja and, if the CMake in `PATH` is older than 3.28,
 CMake to `tools\`, all pinned in `script/tool-pins.txt` and checked with their SHA-256 before they are extracted.
@@ -155,10 +159,10 @@ takes a while; the script adds no exclusion. Windows 10 is not tested (the scrip
 `pwsh -NoProfile -File script/setup/test/test-setup.ps1 <new folder>`.
 
 ### IDE (Windows)
-Step 5 sets up VS Code or CLion as on Linux: `--ide vscode` (default, also with `--yes`), `--ide clion` or `--ide none`;
-without the option the script asks. The MCUXpresso IDE is not part of the Windows setup yet (`--ide mcuxpresso` stops).
-The ZIP of the IDE (VS Code `win32-x64`, CLion `.win.zip`) and the VSIX files are pinned in `script/tool-pins.txt`,
-checked with their SHA-256 before they are extracted or installed, and the ZIP is removed after that. Space (Windows
+Step 5 sets up an IDE as on Linux: `--ide vscode` (default, also with `--yes`), `--ide clion`, `--ide mcuxpresso` (not
+with `--yes`) or `--ide none`; without the option the script asks. The ZIP of VS Code (`win32-x64`) or CLion
+(`.win.zip`) and the VSIX files are pinned in `script/tool-pins.txt`, checked with their SHA-256 before they are
+extracted or installed, and the ZIP is removed after that. Space (Windows
 11): VS Code with its extensions takes about 1.4 GB, CLion about 6.7 GB extracted (2.4 GB archive while it is
 extracted); a whole setup about 2.8 GB without an IDE, 4.3 GB with VS Code, 9.5 GB with CLion. Step 0 asks for at least
 4, 6 or 14 GB free.
@@ -172,10 +176,33 @@ extracted); a whole setup about 2.8 GB without an IDE, 4.3 GB with VS Code, 9.5 
   `workspace\clion.cmd`, so it finds the tools of `selfbus-env.cmd`, and open a project folder with
   `CMakePresets.json`; nothing is written to `.idea\` in the repositories. CLion itself keeps its settings, caches
   and logs in your user profile (`%APPDATA%\JetBrains`, `%LOCALAPPDATA%\JetBrains`), as any CLion does.
+- **MCUXpresso** (version 25.6.136) is set up half-automatically as on Linux:
+  - Download: download `MCUXpressoIDE_25.6.136.exe` with your NXP account from
+    [nxp.com/mcuxpresso/ide](https://www.nxp.com/mcuxpresso/ide) and put it into `downloads\` of the setup folder. The
+    script waits for it (Enter looks again, `q` stops, `selfbus-setup.cmd --resume` continues) and checks its size and
+    SHA-256 against `script/tool-pins.txt` before anything runs; a link is refused.
+  - Administrator rights: one question (default no) names the installer; only `y` runs it with
+    `Start-Process -Verb RunAs`, Windows asks with UAC. The file is checked once more right before it runs.
+  - License: the installer of NXP shows it in its window, you accept it yourself; the script sends no input and
+    chooses no option. Keep its folder `C:\nxp\MCUXpressoIDE_25.6.136`.
+
+  If that folder holds the IDE 25.6.136 already (the version is read from its product plugin), nothing is installed.
+  NXP's installer also installs LinkServer, the MCU-Link installer, LPCScrypt and USB drivers of debug probes. The
+  report lists under "Not in the folder" the IDE folder with its uninstaller (`unins000.exe`, or Windows settings,
+  Apps), the other folders in `C:\nxp` and the folders the IDE writes to your user profile (`.eclipse`, `.p2`,
+  `.nxp`, `mcuxpresso`, `Documents\MCUXpressoIDE_25.6.136`). The installer needs about 1.1 GB in `downloads\`
+  (step 0 asks for 6 GB in the folder), the IDE about 2.4 GB on the drive of `C:\nxp` (step 0 asks for 4 GB there).
+  `workspace\mcuxpresso-ws\` gets sblib, `vendor\CMSIS_CORE_LPC11xx`, logging and out8-bcu1 imported from the
+  clones without a copy, headless with `mcuxpressoidec.exe` (no window, time limit); the `.cproject` rewrites of the
+  IDE are reset as on Linux, only for files that had no changes before. Start the IDE with
+  `workspace\mcuxpresso.cmd`. The build check (7j) builds CMSIS_CORE_LPC11xx and sblib in Release and then out8-bcu1
+  "Release o8 4t" headless and fails if a build has errors or the repositories changed. No LinkServer setup and no
+  debugging in the IDE.
 
 The starters in `workspace\` start the IDE and end, so no console window has to stay open. The build check (7i)
-starts the IDE only with `--version` (no window), compares VS Code, its commit and extensions or the CLion version
-with the pins and checks that the files in `workspace\` are there and valid JSON.
+starts VS Code and CLion only with `--version` (no window; CLion with a time limit, its version line may come after
+warnings of its runtime), compares VS Code, its commit and extensions or the CLion version with the pins, finds the
+MCUXpresso IDE of the pinned version and checks that the files in `workspace\` are there and valid JSON.
 
 ## Unit tests of the sblib
 For unit testing of the sblib, the following projects must be imported into the workspace and opened:  
