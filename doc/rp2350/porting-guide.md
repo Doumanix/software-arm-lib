@@ -139,16 +139,20 @@ application sets it. The script is the SDK memory map with additional object fil
 `EXCLUDE_FILE` lists of `.text` and `.rodata`; their code and constants are copied to RAM by crt0.
 Code outside this path (for example `Bus::pause()` callers in the application) still runs from
 flash. Host tests with slow interrupt handlers cover the timing.
-After linking, every RAM build checks this list (`cmake/rp2350/sblib_ram_check.cmake`, hooked in by
-`pico_sdk_setup.cmake`): the build fails if a function reached by direct calls from `alarmIrq`, `pioRxIrq`, the bus
-handler (`TIMER16_1_IRQHandler`, `Bus::timerInterruptHandler`) or the functions that the bus interrupt calls
-virtually lies in flash, and names the function, its caller and the source file whose object belongs into both lists.
-These virtual calls are the implementations of the bus callbacks (`finishedSendingTelegram()`, `getLayerStatus()` of
-`CallbackBus`) and of the address table (`indexOfAddr()`, `tableLength()` and `readAddrTable()` of `AddrTables`).
-The build also fails if a program with the bus lacks one of the fixed entries (renamed) or if the `EXCLUDE_FILE`
-lists of `.text` and `.rodata` differ. Other indirect calls (virtual functions, function pointers) are not followed,
-and interrupt handlers of the application are not checked; an application that needs one in RAM places it there
-with `__not_in_flash_func`.
+After linking, every build with this memory map checks this list (`cmake/rp2350/sblib_ram_check.cmake`, hooked in by
+`pico_sdk_setup.cmake`; builds that run entirely from RAM, `no_flash` and `copy_to_ram`, are not checked): the build
+fails if a function reached by direct calls from `alarmIrq`, `pioRxIrq`, the bus handler (`TIMER16_1_IRQHandler`,
+`Bus::timerInterruptHandler`) or the functions that the bus interrupt calls virtually lies in flash, and names the
+function, its caller and the source file whose object belongs into both lists. These virtual calls are the
+implementations of the bus callbacks (`finishedSendingTelegram()`, `getLayerStatus()` of `CallbackBus`) and of the
+address table (`indexOfAddr()`, `tableLength()` and `readAddrTable()` of `AddrTables`). The build also fails if a
+program with the bus lacks one of the fixed entries (renamed) or if the `EXCLUDE_FILE` lists of `.text` and `.rodata`
+differ. Other indirect calls (virtual functions, function pointers) are not followed, and interrupt handlers of the
+application are not checked; an application that needs one in RAM places it there with `__not_in_flash_func`. The
+check covers only the objects of the list reached this way: objects whose functions the interrupt reaches only through
+further virtual calls (for example the `readBlock()` of `userRam` and `userEeprom`) or not at all keep their place in
+the list without a check, so a passing check does not prove the list complete. After a failed check the ELF, BIN and
+HEX files of the program stay in the build directory; they must not be flashed.
 
 **Pin function of the TX pin.** The `OUTPUT_MATCH` pin mode of `PIN_EIB_TX` selects the PIO
 function. Do not configure `PIN_EIB_TX` or `PIN_EIB_RX` in the application.

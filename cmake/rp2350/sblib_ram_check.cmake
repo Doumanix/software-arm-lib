@@ -21,7 +21,8 @@
 cmake_minimum_required(VERSION 3.23)
 string(TIMESTAMP _start "%s%f")
 
-# Interrupt entries of the sblib (mangled names), the only list of them. An entry missing in a program is skipped.
+# Interrupt entries of the sblib (mangled names), the only list of them. An entry missing in a program is skipped,
+# except in a program with Bus::timerInterruptHandler(): there every entry must exist, otherwise one was renamed.
 set(RAM_CHECK_ENTRIES
     # alarmIrq(): alarm interrupt of the timer emulation, sblib/src/rp2350/timer.cpp,
     # registered with irq_set_exclusive_handler() in claimAlarm(), called by Timer::begin()
@@ -50,8 +51,7 @@ set(RAM_CHECK_ENTRY_PATTERNS
     "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*13readAddrTableE[jm]Ph[jm]$"
 )
 # Not checked: timer interrupt handlers of an application (TIMER16_0_IRQHandler etc.). An application that needs one in
-# RAM places it there with __not_in_flash_func. A program with Bus::timerInterruptHandler() must contain every other
-# entry of RAM_CHECK_ENTRIES, otherwise an entry was renamed and the check fails.
+# RAM places it there with __not_in_flash_func.
 
 # out = TRUE if the address (8 hex digits, lower case) lies in the XIP area 0x10000000-0x1fffffff
 function(ram_check_in_xip address out)
