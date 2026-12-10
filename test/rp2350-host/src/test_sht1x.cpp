@@ -21,6 +21,10 @@ namespace
 
     // Command "soft reset" of the SHT1x: SHT1xCommand::softReset in sblib/inc/sblib/i2c/SHT1x.h (address 000, 11110)
     constexpr uint8_t SoftResetCommand = 0x1e;
+    // Command "measure temperature": SHT1xCommand::measureTemperature (address 000, 00011)
+    constexpr uint8_t MeasureTemperatureCommand = 0x03;
+    // A measurement result: 2 data bytes and the CRC, each with an acknowledge clock (getData16SHT())
+    constexpr uint32_t ResultClocks = 3 * (8 + 1);
     constexpr uint32_t BitsPerByte = 8;
     // The pause between two edges of the driver on the RP2350 (pinEdgePause())
     constexpr uint64_t MinEdgePauseUs = 1;
@@ -29,8 +33,10 @@ namespace
      * The sensor on DATA and SCK, with the pull-up of DATA. As the SHT1x interface of the driver (SHT1x.cpp,
      * sendTransmissionStart() and ackIsOK()): DATA falls and rises while SCK is high = transmission start; the next
      * 8 rising edges of SCK take the command bits (MSB first); after the falling edge of the 8th the sensor pulls DATA
-     * low (acknowledge) until the falling edge of the 9th. DATA is low if the RP2350 enables its output (open drain,
-     * latch 0) or the sensor pulls it.
+     * low (acknowledge) until the falling edge of the 9th. After a measurement command it pulls DATA low again at once
+     * (measurement done) until the next rising edge of SCK and then sends 0xff bytes: the driver reads them with
+     * shiftIn() and rejects the CRC (SHT1x::crc8() is private), so only the timing of the read is checked. DATA is low
+     * if the RP2350 enables its output (open drain, latch 0) or the sensor pulls it.
      */
     struct SensorModel
     {
@@ -42,6 +48,7 @@ namespace
         uint32_t clocks = 0;
         uint8_t command = 0;
         uint32_t starts = 0;
+        uint32_t risingClocks = 0;     // all rising edges of SCK
         std::vector<uint64_t> edgesUs; // SCK edges and the DATA edges of the RP2350
 
         bool dataLevel() const { return !masterLow && !sensorLow; }
@@ -79,7 +86,12 @@ namespace
             edgesUs.push_back(sim::now());
             if (high)
             {
+                ++risingClocks;
                 ++clocks;
+                if (clocks > BitsPerByte + 1)
+                {
+                    sensorLow = false;
+                }
                 if (clocks <= BitsPerByte)
                 {
                     command = static_cast<uint8_t>((command << 1) | static_cast<uint8_t>(dataLevel()));
@@ -87,6 +99,10 @@ namespace
                 return;
             }
             sensorLow = addressed && (clocks == BitsPerByte);
+            if (addressed && (clocks == BitsPerByte + 1) && (command == MeasureTemperatureCommand))
+            {
+                sensorLow = true; // measurement done
+            }
             if (clocks > BitsPerByte)
             {
                 addressed = false;
@@ -132,6 +148,21 @@ TEST_CASE_METHOD(Sht1xFixture, "SHT1x softReset() pauses at least 1 us between a
     REQUIRE(sht.softReset());
     const std::vector<uint64_t>& edges = sensor.edgesUs;
     REQUIRE(edges.size() > 2 * (9 + BitsPerByte + 1));
+    for (size_t i = 1; i < edges.size(); ++i)
+    {
+        INFO("edge " << i);
+        CHECK(edges[i] - edges[i - 1] >= MinEdgePauseUs);
+    }
+}
+
+TEST_CASE_METHOD(Sht1xFixture, "SHT1x getTemperature() pauses at least 1 us between all edges of the read", "[sht1x]")
+{
+    // The command, the 3 bytes of shiftIn() (digital_pin_shift.cpp) with the acknowledge of the driver, and the
+    // softReset() after the rejected CRC
+    SHT1x sht(DataPin, ClockPin);
+    sht.getTemperature();
+    REQUIRE(sensor.risingClocks >= BitsPerByte + 1 + ResultClocks);
+    const std::vector<uint64_t>& edges = sensor.edgesUs;
     for (size_t i = 1; i < edges.size(); ++i)
     {
         INFO("edge " << i);
