@@ -12,9 +12,18 @@
  *    INPUT_CAPTURE,         SIO input / output. Capture and match of the LPC11xx timers are
  *    OUTPUT_MATCH           emulated by the Timer class. PIN_EIB_TX gets the function PIO0:
  *                           a state machine of the timer emulation switches it.
- *    OPEN_DRAIN             not supported (fatalError)
+ *    OPEN_DRAIN             emulated, the GPIO has no open-drain mode: the output latch stays 0 and
+ *                           the logical value switches the output enable (1 = released, 0 = low).
+ *                           The logical value and the direction of such a GPIO are kept here, so
+ *                           digitalWrite(), portWriteMask(), pinDirection() and portDirection() work
+ *                           as on the LPC11xx (an input stays an input, the value survives a change
+ *                           of the direction). A pinMode() without OPEN_DRAIN ends the emulation and
+ *                           writes the logical value back to the output latch.
  *
  *  Pins that do not exist on the chip (e.g. GPIO_NC) are ignored.
+ *
+ *  pinEdgePause() waits at least 1 us between two edges of a line driven by software (SHT1x),
+ *  where the LPC11xx needs one NOP.
  *
  *  GPIO interrupts: all GPIOs share IO_IRQ_BANK0. pinInterruptMode() configures the events
  *  of a pin, pinEnableInterrupt()/pinDisableInterrupt() switch them. The interrupt handler
@@ -32,17 +41,107 @@
 
 #include <hardware/timer.h>
 
+uint64_t openDrainGpios = 0;
+
 namespace
 {
     constexpr uint32_t PinModeTypeMask = 0xf000;
     constexpr uint32_t OpenDrainBit = OPEN_DRAIN;
 
+    // busy_wait_us_32(n) waits until n ticks of the 1 MHz timer passed: more than n - 1 us
+    constexpr uint32_t PinEdgePauseUs = 2;
+
     // GPIO interrupt events (GPIO_IRQ_xxx) per pin, set by pinInterruptMode()
     uint8_t interruptEvents[NUM_BANK0_GPIOS];
+
+    // Open-drain GPIOs (openDrainGpios): logical value 1 and direction output, bit n = GPIOn
+    uint64_t openDrainHigh = 0;
+    uint64_t openDrainOutputs = 0;
 
     bool isValidGpio(const uint32_t gpio)
     {
         return gpio < NUM_BANK0_GPIOS;
+    }
+
+    uint64_t gpioBit(const uint32_t gpio)
+    {
+        return static_cast<uint64_t>(1) << gpio;
+    }
+
+    void assignBits(uint64_t& bits, const uint64_t mask, const bool value)
+    {
+        if (value)
+        {
+            bits |= mask;
+        }
+        else
+        {
+            bits &= ~mask;
+        }
+    }
+
+    // Output enable of the open-drain GPIOs in gpioMask: on for an output with the logical value 0.
+    // Called with interrupts disabled, as digitalWrite() may change the logical value in an interrupt.
+    void updateOpenDrainOutputEnable(const uint64_t gpioMask)
+    {
+        uint64_t pullLow = openDrainOutputs & ~openDrainHigh;
+        uint64_t mask = gpioMask;
+        for (uint32_t gpio = 0; mask != 0; ++gpio, mask >>= 1, pullLow >>= 1)
+        {
+            if (mask & 1)
+            {
+                gpio_set_dir(gpio, (pullLow & 1) != 0);
+            }
+        }
+    }
+
+    // Start or end the open-drain emulation of a GPIO (pinMode()), the logical value is kept
+    void setOpenDrain(const uint32_t gpio, const bool openDrain)
+    {
+        const uint64_t bit = gpioBit(gpio);
+        const bool isOpenDrain = (openDrainGpios & bit) != 0;
+        if (openDrain == isOpenDrain)
+        {
+            return;
+        }
+
+        const uint32_t interruptStatus = save_and_disable_interrupts();
+        if (openDrain)
+        {
+            // The logical value comes from the output latch, which stays 0 from now on. A pin driving a 1
+            // is released before the latch changes, so it never drives a 0 in between.
+            const bool high = gpio_get_out_level(gpio);
+            assignBits(openDrainHigh, bit, high);
+            assignBits(openDrainOutputs, bit, false);
+            if (high)
+            {
+                gpio_set_dir(gpio, false);
+                gpio_put(gpio, false);
+            }
+            openDrainGpios |= bit;
+        }
+        else
+        {
+            openDrainGpios &= ~bit;
+            gpio_put(gpio, (openDrainHigh & bit) != 0);
+        }
+        restore_interrupts(interruptStatus);
+    }
+
+    // Direction of a GPIO; for an open-drain GPIO the output enable also depends on the logical value
+    void setDirection(const uint32_t gpio, const bool output)
+    {
+        const uint64_t bit = gpioBit(gpio);
+        if ((openDrainGpios & bit) == 0)
+        {
+            gpio_set_dir(gpio, output);
+            return;
+        }
+
+        const uint32_t interruptStatus = save_and_disable_interrupts();
+        assignBits(openDrainOutputs, bit, output);
+        updateOpenDrainOutputEnable(bit);
+        restore_interrupts(interruptStatus);
     }
 
     gpio_function_t gpioFunction(const PinFunc func)
@@ -115,10 +214,7 @@ void pinMode(const uint32_t pin, const uint32_t mode)
         return;
     }
 
-    if (mode & OpenDrainBit)
-    {
-        fatalError(); // open drain output is not supported by the RP2350 GPIO
-    }
+    setOpenDrain(gpio, (mode & OpenDrainBit) != 0);
 
     const uint32_t type = mode & PinModeTypeMask;
 
@@ -147,7 +243,7 @@ void pinMode(const uint32_t pin, const uint32_t mode)
 
     // As last step, set pin direction after the function is configured
     const bool isOutput = (type == OUTPUT) || (type == OUTPUT_MATCH);
-    gpio_set_dir(gpio, isOutput);
+    setDirection(gpio, isOutput);
 }
 
 void pinDirection(const uint32_t pin, const uint32_t dir)
@@ -158,7 +254,22 @@ void pinDirection(const uint32_t pin, const uint32_t dir)
         return;
     }
 
-    gpio_set_dir(gpio, dir == OUTPUT);
+    setDirection(gpio, dir == OUTPUT);
+}
+
+void openDrainWrite(const uint64_t gpioMask, const bool value)
+{
+    const uint32_t interruptStatus = save_and_disable_interrupts();
+    assignBits(openDrainHigh, gpioMask, value);
+    updateOpenDrainOutputEnable(gpioMask);
+    restore_interrupts(interruptStatus);
+}
+
+void pinEdgePause()
+{
+    // At least 1 us, assumed: the SHT1x allows a clock of up to 1 MHz at 3.3 V (SHT1x datasheet, not checked here).
+    // The single NOP of the LPC11xx would take about 7 ns at the 150 MHz of the RP2350.
+    busy_wait_us_32(PinEdgePauseUs);
 }
 
 void pinInterruptMode(const uint32_t pin, const uint16_t interruptMode, const uint32_t pinModeConfig)

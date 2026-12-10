@@ -143,8 +143,9 @@ flash. Host tests with slow interrupt handlers cover the timing.
 **Pin function of the TX pin.** The `OUTPUT_MATCH` pin mode of `PIN_EIB_TX` selects the PIO
 function. Do not configure `PIN_EIB_TX` or `PIN_EIB_RX` in the application.
 
-**Open drain outputs** do not exist on the RP2350 (`fatalError()` in `digital_pin.cpp`). The LPC
-workaround for `PIO0_5` in the out8-bcu1 pin table is therefore not needed there.
+**Open drain outputs** do not exist in the RP2350 GPIO. `OPEN_DRAIN` is emulated in `digital_pin.cpp` (output
+latch 0, the value switches the output enable), see [hardware-abstraction.md](hardware-abstraction.md). The LPC
+workaround for `PIO0_5` in the out8-bcu1 pin table is not needed there.
 
 **No sleep in `waitForInterrupt()`.** On the RP2350 it is a NOP (`interrupt.h`): there is no periodic interrupt like
 the SysTick of the LPC11xx, so a WFI could sleep until the next bus edge. Wait loops of the library and of the
