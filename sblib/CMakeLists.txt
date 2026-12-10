@@ -28,6 +28,10 @@ endif()
 # OFF is the default: the library is built as before.
 option(SBLIB_BUS_SEND_RESULT "Enable Bus::sendStatus() and Bus::idle() for the application." OFF)
 
+# Second entry for sending a frame, Bus::sendTelegramKeepSource(): the sender address of the frame stays as the caller wrote it.
+# OFF is the default: the library is built as before.
+option(SBLIB_BUS_SEND_KEEP_SOURCE "Enable Bus::sendTelegramKeepSource() for the application." OFF)
+
 if(SBLIB_MCU STREQUAL "RP2350")
     enable_language(C ASM)
     if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -59,6 +63,7 @@ if(SBLIB_MCU STREQUAL "RP2350")
         $<$<CONFIG:Debug>:DEBUG>
         SBLIB_MAX_APDU_LENGTH=${SBLIB_MAX_APDU_LENGTH}
         $<$<BOOL:${SBLIB_BUS_SEND_RESULT}>:SBLIB_BUS_SEND_RESULT>
+        $<$<BOOL:${SBLIB_BUS_SEND_KEEP_SOURCE}>:SBLIB_BUS_SEND_KEEP_SOURCE>
     )
     target_link_libraries(sblib_rp2350 PUBLIC
         hardware_clocks
@@ -179,6 +184,7 @@ foreach(target ${TARGET_ARM} ${TARGET_ARM_OG} ${TARGET_X86} ${TARGET_X64})
     # The telegram buffer size depends on it, so the application needs the same value
     target_compile_definitions(${target} PUBLIC SBLIB_MAX_APDU_LENGTH=${SBLIB_MAX_APDU_LENGTH})
     target_compile_definitions(${target} PUBLIC $<$<BOOL:${SBLIB_BUS_SEND_RESULT}>:SBLIB_BUS_SEND_RESULT>)
+    target_compile_definitions(${target} PUBLIC $<$<BOOL:${SBLIB_BUS_SEND_KEEP_SOURCE}>:SBLIB_BUS_SEND_KEEP_SOURCE>)
 endforeach()
 
 # ARM includes

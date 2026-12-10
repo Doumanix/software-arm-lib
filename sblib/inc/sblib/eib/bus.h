@@ -115,6 +115,22 @@ public:
      */
     void sendTelegram(unsigned char* telegram, unsigned short length);
 
+#ifdef SBLIB_BUS_SEND_KEEP_SOURCE
+    /**
+     * Send a telegram with the sender address that the caller wrote into it.
+     *
+     * @details Works as @ref sendTelegram (length check, checksum at telegram[length], queue, start, result of
+     *          @ref sendStatus), but the sender address of the telegram is not replaced by the own address: standard
+     *          frame octets 1 and 2, extended frame octets 2 and 3. The caller must write it. The library does
+     *          not check it; every address is sent. The repetitions of the frame carry the same sender address.
+     *          Nothing else in the library depends on the sender address of a frame that is sent.
+     *
+     * @param telegram - the telegram to be sent, with the sender address.
+     * @param length - the length of the telegram in telegram[], without the checksum
+     */
+    void sendTelegramKeepSource(unsigned char* telegram, unsigned short length);
+#endif
+
     /**
      * This method is called by the timer interrupt handler.
      * Consider it to be a private method and do not call it.

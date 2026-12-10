@@ -339,6 +339,64 @@ void Bus::sendTelegram(uint8_t* telegram, const uint16_t length)
     interrupts();
 }
 
+#ifdef SBLIB_BUS_SEND_KEEP_SOURCE
+void Bus::sendTelegramKeepSource(uint8_t* telegram, const uint16_t length)
+{
+#if SBLIB_MAX_APDU_LENGTH > 15
+    // The frame and its checksum must fit into the telegram buffers (KNX 3/2/2 2.2.5)
+    if (length + 1 > TelegramBufferSize)
+    {
+#ifdef SBLIB_BUS_SEND_RESULT
+        noInterrupts();
+        recordSendResult(SendResult::Rejected);
+        interrupts();
+#endif
+        IF_DEBUG(fatalError());
+        callBack->finishedSendingTelegram(false);
+        return;
+    }
+#endif
+
+    // Calculate the checksum, the sender address stays as it is
+    uint8_t checksum = 0xff;
+    for (uint16_t i = 0; i < length; ++i)
+    {
+        checksum ^= telegram[i];
+    }
+    telegram[length] = checksum;
+
+    // Wait until there is space in the sending queue
+    while (sendCurTelegram != nullptr)
+    {
+        // ReSharper disable once CppRedundantEmptyStatement
+        ;
+    }
+
+    sendCurTelegram = telegram;
+
+    DB_TELEGRAM(
+        const unsigned int t = ttimer.value();
+        serial.print("QUE: (", t, DEC, 8); // queued to send
+        serial.print(") ");
+        for (uint16_t i = 0; i <= length; ++i)
+        {
+            if (i != 0)
+                serial.print(" ");
+            serial.print(telegram[i], HEX, 2);
+        }
+        serial.println();
+    );
+
+    // Start sending if the bus is idle or sending will be triggered in WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE after finishing current TX/RX
+    noInterrupts();
+    if (state == IDLE)
+    {
+        startSendingImmediately();
+    }
+    interrupts();
+}
+#endif
+
 void Bus::initState()
 {
     // Any capture interrupt during INIT resets the timer (see timerInterruptHandler).
