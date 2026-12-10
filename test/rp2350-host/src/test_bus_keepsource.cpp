@@ -145,7 +145,8 @@ TEST_CASE("bus keep source: every repetition without acknowledge carries the sou
     CHECK(callback.finished == 1);
     CHECK_FALSE(callback.lastSuccessful);
 
-    // counter-check: Bus::sendTelegram() has the same number of frames, the result and the counter, with the own address
+    // counter-check: Bus::sendTelegram() has the same number of frames, the result and the counter, with the own
+    // address
     const auto own = send(frameFrom(ForeignSource));
     sim::advance(400000);
     REQUIRE(peer.dataFrames().size() == 8);

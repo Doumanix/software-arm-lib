@@ -28,7 +28,8 @@ endif()
 # OFF is the default: the library is built as before.
 option(SBLIB_BUS_SEND_RESULT "Enable Bus::sendStatus() and Bus::idle() for the application." OFF)
 
-# Second entry for sending a frame, Bus::sendTelegramKeepSource(): the sender address of the frame stays as the caller wrote it.
+# Second entry for sending a frame, Bus::sendTelegramKeepSource(): the sender address of the frame stays as the
+# caller wrote it.
 # OFF is the default: the library is built as before.
 option(SBLIB_BUS_SEND_KEEP_SOURCE "Enable Bus::sendTelegramKeepSource() for the application." OFF)
 
