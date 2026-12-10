@@ -466,7 +466,7 @@ protected:
      * The properties of the device object
      * See KNX Spec 06 Profiles/Annex A p.103 and 9/4/1 p.50
      */
-    const PropertyDef deviceObjectProps[13] =
+    static constexpr PropertyDef deviceObjectProps[13] =
     {
         /** Interface object type: 2 bytes */
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_DEVICE},
@@ -514,7 +514,7 @@ protected:
      * The properties of the address table object
      * See KNX Spec 06 Profiles/Annex A p.103 and 9/4/1 p.51
      */
-    const PropertyDef addrTabObjectProps[5] =
+    static constexpr PropertyDef addrTabObjectProps[5] =
     {
         /** Interface object type: 2 bytes */
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_ADDR_TABLE},
@@ -536,7 +536,7 @@ protected:
      * The properties of the association table object,
      * See KNX Spec 06 Profiles/Annex A p.103 and 9/4/1 p.51
      */
-    const PropertyDef assocTabObjectProps[6] =
+    static constexpr PropertyDef assocTabObjectProps[6] =
     {
         /** Interface object type: 2 bytes */
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_ASSOC_TABLE},
@@ -561,7 +561,7 @@ protected:
      * The properties of the application program object,
      * See KNX Spec 9/4/1 p.52
      */
-    const PropertyDef appObjectProps[8] =
+    static constexpr PropertyDef appObjectProps[8] =
     {
         /** Interface object type: 2 bytes */
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_APPLICATION},
@@ -588,7 +588,7 @@ protected:
         PROPERTY_DEF_TABLE_END
     };
 
-    const PropertyDef interfaceObjectProps[6] =
+    static constexpr PropertyDef interfaceObjectProps[6] =
     {
         /** Interface object type: 2 bytes */
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_INTERFACE_PROGRAM},
@@ -612,7 +612,7 @@ protected:
     /**
      * The properties of the KNX object association table object, could not find the specification in KNX Spec 2.1
      */
-    const PropertyDef knxAssocTabObjectProps[6] =
+    static constexpr PropertyDef knxAssocTabObjectProps[6] =
     {
         // XXX check correct properties for object OT_KNX_OBJECT_ASSOCIATION_TABLE
         /** Interface object type: 2 bytes */
@@ -642,7 +642,7 @@ protected:
      * BIM112   (MASK_VERSIONs 0x0701, 0x0705)
      * SYSTEM_B (MASK_VERSIONs 0x07B0)
      */
-    const PropertyDef* const propertiesTabInstance[NUM_PROP_OBJECTS] =
+    static constexpr const PropertyDef* propertiesTabInstance[NUM_PROP_OBJECTS] =
     {
         deviceObjectProps,     //!> Interface Object 0, mandatory
         addrTabObjectProps,    //!> Interface Object 1, mandatory
