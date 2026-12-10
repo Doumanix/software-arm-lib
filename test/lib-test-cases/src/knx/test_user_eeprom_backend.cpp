@@ -55,6 +55,19 @@ TEST_CASE("A failed flush of the backend keeps the user EEPROM modified", "[user
     CHECK_FALSE(eeprom.isModified());
 }
 
+TEST_CASE("A user EEPROM with a backend doesn't read the flash sector of the RAM mirror", "[userEeprom][backend]")
+{
+    IAP_Init_Flash(0xff);
+    TestUserEeprom mirror(EepromStart, EepromSize, MirrorFlashSize);
+    REQUIRE(mirror.setUInt8(TestAddress, TestValue));
+    REQUIRE(mirror.writeUserEeprom());
+
+    ProbeBackend backend(EepromSize);
+    TestUserEeprom eeprom(EepromStart, EepromSize, &backend);
+    CHECK(eeprom.getUInt8(TestAddress) == 0); // the content of the backend, not the page in the flash
+    CHECK_FALSE(eeprom.isModified());
+}
+
 TEST_CASE("A busy backend delays the write of the user EEPROM", "[userEeprom][backend]")
 {
     IAP_Init_Flash(0xff);
