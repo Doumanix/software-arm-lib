@@ -56,11 +56,13 @@ TEST_CASE("User EEPROM test", "[userEeprom]")
         REQUIRE(allBytesAre(*testUserEeprom, 0));
         delete testUserEeprom;
 
-        // Test a mcu with written flash: the last page is the valid one
+        // Test a mcu with written flash: all pages are valid, the mirror reads the last one (other pattern)
         IAP_Init_Flash(0x31);
+        uint8_t* lastPage = &FLASH[(FLASH_SIZE - ResultFlashSize) + resultFlashStart];
+        memset(lastPage, 0x32, size);
         testUserEeprom = new TestUserEeprom(start, size, flashSize);
-        REQUIRE(testUserEeprom->lastEepromPage() == (&FLASH[(FLASH_SIZE - ResultFlashSize) + resultFlashStart]));
-        REQUIRE(allBytesAre(*testUserEeprom, 0x31));
+        REQUIRE(testUserEeprom->lastEepromPage() == lastPage);
+        REQUIRE(allBytesAre(*testUserEeprom, 0x32));
         delete testUserEeprom;
     }
 }
