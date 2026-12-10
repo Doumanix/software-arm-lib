@@ -143,6 +143,8 @@ uint32_t time_us_32();
 void gpio_set_function(uint gpio, gpio_function_t fn);
 void gpio_put(uint gpio, bool value);
 bool gpio_get(uint gpio);
+// Output latch of the SIO (the value of gpio_put()), also while the pin is an input or driven by PIO0
+bool gpio_get_out_level(uint gpio);
 void gpio_set_mask64(uint64_t mask);
 void gpio_clr_mask64(uint64_t mask);
 uint32_t gpio_get_irq_event_mask(uint gpio);

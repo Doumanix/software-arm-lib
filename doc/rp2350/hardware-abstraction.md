@@ -43,8 +43,12 @@ the LPC11xx (it keeps `UserEepromFlash`), `main.cpp` sets up the library, `utils
 | Startup and linker script | own start-up code and linker script parts in `lpc11xx/` (see `lpc11xx/README.md`), used by the application | Pico SDK runtime plus `linker/rp2350_storage.ld` |
 
 On the RP2350 the pin modes of the LPC11xx (`PULL_UP`, `PULL_DOWN`, `REPEATER_MODE`,
-`OUTPUT_MATCH`, ...) are mapped to the RP2350 pad configuration. `HYSTERESIS` is ignored and
-open drain outputs are not supported (`src/rp2350/digital_pin.cpp`). `OUTPUT_MATCH` is emulated
+`OUTPUT_MATCH`, ...) are mapped to the RP2350 pad configuration. `HYSTERESIS` is ignored.
+`OPEN_DRAIN` is emulated, the GPIO has no open-drain mode: the output latch stays 0 and the logical
+value switches the output enable (1 = released, 0 = low), with `digitalWrite()`, `portWriteMask()`,
+`pinDirection()` and `portDirection()` as on the LPC11xx; a `pinMode()` without `OPEN_DRAIN` ends it
+(`src/rp2350/digital_pin.cpp`). A `digitalWrite()` of an open-drain pin is a function call instead
+of a single SIO write. `OUTPUT_MATCH` is emulated
 by the `Timer` class, only on `PIN_EIB_TX`, and `INPUT_CAPTURE` only on the bus input `PIN_EIB_RX`; on other pins
 they give a normal output or input (the timer calls of the application stop with `fatalError()`, see `timer.h`).
 
@@ -61,8 +65,8 @@ Applications must not use them there; application code that needs them is guarde
 `SBLIB_PLATFORM_RP2350` or `SBLIB_PLATFORM_LPC11XX`.
 
 The I2C sensor drivers (`src/i2c/*`) are part of the RP2350 library and use the I2C master
-below. `SHT1x` drives its pins directly: its data pin uses `OPEN_DRAIN`, which stops with
-`fatalError()` on the RP2350, and its clock timing depends on the CPU clock.
+below. `SHT1x` drives its pins directly: its data pin uses the emulated `OPEN_DRAIN`, and its
+clock timing depends on the CPU clock.
 
 ## I2C master
 

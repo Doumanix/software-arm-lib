@@ -465,12 +465,36 @@ constexpr IRQn_Type digitalPinToIRQn([[maybe_unused]] const uint32_t pinNumber)
 // Pins that do not exist on the chip (e.g. GPIO_NC) are ignored. For constant pins the
 // check is resolved by the compiler.
 
+/**
+ * @brief The GPIOs configured with OPEN_DRAIN (bit n = GPIOn), see pinMode() in src/rp2350/digital_pin.cpp.
+ * @details The RP2350 GPIO has no open-drain mode. For these GPIOs the output latch stays 0 and the logical
+ *          value switches the output enable: 1 releases the pin, 0 pulls it low.
+ */
+extern uint64_t openDrainGpios;
+
+/**
+ * @brief Set the logical value of open-drain GPIOs: an output pulls low for 0 and releases the pin for 1,
+ *        an input stays an input.
+ *
+ * @param gpioMask  The GPIOs, a part of openDrainGpios (bit n = GPIOn)
+ * @param value     The logical value
+ */
+void openDrainWrite(uint64_t gpioMask, bool value);
+
 ALWAYS_INLINE void digitalWrite(const uint32_t pin, const bool value)
 {
     const uint32_t gpio = digitalPinToGpio(pin);
     if (gpio < NUM_BANK0_GPIOS)
     {
-        gpio_put(gpio, value);
+        const uint64_t gpioMask = static_cast<uint64_t>(1) << gpio;
+        if (openDrainGpios & gpioMask)
+        {
+            openDrainWrite(gpioMask, value);
+        }
+        else
+        {
+            gpio_put(gpio, value);
+        }
     }
 }
 
@@ -483,13 +507,20 @@ ALWAYS_INLINE bool digitalRead(const uint32_t pin)
 ALWAYS_INLINE void portWriteMask(const uint8_t portNum, const uint32_t pinMask, const bool value)
 {
     const uint64_t mask = static_cast<uint64_t>(pinMask) << (32 * (portNum & 1));
+    const uint64_t openDrainMask = mask & openDrainGpios;
+    if (openDrainMask != 0)
+    {
+        openDrainWrite(openDrainMask, value);
+    }
+    // The output latch of an open-drain GPIO stays 0
+    const uint64_t pushPullMask = mask & ~openDrainMask;
     if (value)
     {
-        gpio_set_mask64(mask);
+        gpio_set_mask64(pushPullMask);
     }
     else
     {
-        gpio_clr_mask64(mask);
+        gpio_clr_mask64(pushPullMask);
     }
 }
 
