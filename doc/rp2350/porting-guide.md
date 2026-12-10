@@ -143,9 +143,9 @@ After linking, every RAM build checks this list (`cmake/rp2350/sblib_ram_check.c
 `pico_sdk_setup.cmake`): the build fails if a function reached by direct calls from `alarmIrq`, `pioRxIrq`, the bus
 handler (`TIMER16_1_IRQHandler`, `Bus::timerInterruptHandler`) or the implementations of the bus callbacks
 (`finishedSendingTelegram()`, `getLayerStatus()` of `CallbackBus`) lies in flash, and names the function, its caller and
-the source file whose object belongs into both lists. Other indirect calls (virtual functions, function pointers) are
-not followed, and interrupt handlers of the application are not checked; an application that needs one in RAM places
-it there with `__not_in_flash_func`.
+the source file whose object belongs into both lists. It also fails if a program with the bus lacks one of the fixed
+entries (renamed). Other indirect calls (virtual functions, function pointers) are not followed, and interrupt handlers
+of the application are not checked; an application that needs one in RAM places it there with `__not_in_flash_func`.
 
 **Pin function of the TX pin.** The `OUTPUT_MATCH` pin mode of `PIN_EIB_TX` selects the PIO
 function. Do not configure `PIN_EIB_TX` or `PIN_EIB_RX` in the application.

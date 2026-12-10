@@ -41,7 +41,8 @@ set(RAM_CHECK_ENTRY_PATTERNS
     "^_ZNK[0-9]+[A-Za-z_][A-Za-z0-9_]*14getLayerStatusEv$"
 )
 # Not checked: timer interrupt handlers of an application (TIMER16_0_IRQHandler etc.). An application that needs one in
-# RAM places it there with __not_in_flash_func.
+# RAM places it there with __not_in_flash_func. A program with Bus::timerInterruptHandler() must contain every other
+# entry of RAM_CHECK_ENTRIES, otherwise an entry was renamed and the check fails.
 
 # out = TRUE if the address (8 hex digits, lower case) lies in the XIP area 0x10000000-0x1fffffff
 function(ram_check_in_xip address out)
@@ -153,6 +154,20 @@ foreach(_function IN LISTS _functions)
         endif()
     endforeach()
 endforeach()
+# With the bus every fixed entry must be there; a missing one was renamed and would leave its path unchecked
+if(DEFINED _addr__ZN3Bus21timerInterruptHandlerEv)
+    set(_missing "")
+    foreach(_entry IN LISTS RAM_CHECK_ENTRIES)
+        if(NOT DEFINED "_addr_${_entry}")
+            list(APPEND _missing ${_entry})
+        endif()
+    endforeach()
+    if(_missing)
+        message(FATAL_ERROR "RP2350 RAM check of ${_name}: the program has Bus::timerInterruptHandler(), but the "
+                "interrupt entries ${_missing} are missing. Renamed? Update RAM_CHECK_ENTRIES in "
+                "${CMAKE_CURRENT_LIST_FILE}.")
+    endif()
+endif()
 set(_name_ENTRY "interrupt entry")
 set(_reached 0)
 set(_flash "")
