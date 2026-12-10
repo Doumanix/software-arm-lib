@@ -18,14 +18,14 @@ __attribute__((optimize("O0"))) uint8_t shiftIn(const uint32_t dataPin, const ui
     for (uint8_t i = 0; i < BitsPerByte; i++)
     {
         digitalWrite(clockPin, true);
-        __NOP();
+        pinEdgePause();
         if (bitOrder == LSBFIRST)
             value |= static_cast<uint8_t>(digitalRead(dataPin)) << i;
         else
             value |= static_cast<uint8_t>(digitalRead(dataPin)) << (BitsPerByte - i - 1);
 
         digitalWrite(clockPin, false);
-        __NOP();
+        pinEdgePause();
     }
     return value;
 }
@@ -39,10 +39,10 @@ __attribute__((optimize("O0"))) void shiftOut(const uint32_t dataPin, const uint
             digitalWrite(dataPin, val & (1 << i));
         else
             digitalWrite(dataPin, val & (1 << (BitsPerByte - i - 1)));
-        __NOP();
+        pinEdgePause();
         digitalWrite(clockPin, true);
-        __NOP();
+        pinEdgePause();
         digitalWrite(clockPin, false);
-        __NOP();
+        pinEdgePause();
     }
 }
