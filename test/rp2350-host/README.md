@@ -36,6 +36,7 @@ Files and test programs (the test programs are a fixed list of the CI):
 | `src/test_bus.cpp`, `src/test_bus_collision.cpp`, `src/test_bus_receive.cpp`, `src/test_bus_repetition.cpp`, `src/test_bus_lf.cpp` | `rp2350_bus_tests`, `_lf254`, `_lf56` | `eib/bus.cpp` on the timer emulation |
 | `src/bus_test_support.h/.cpp` | `rp2350_bus_tests`, `_lf254`, `_lf56` | helpers of the bus tests, model `Peer` of a second device |
 | `src/test_bus_sendresult.cpp` | `rp2350_bus_tests_sendresult15`, `_sendresult56` | `Bus::sendStatus()` and `Bus::idle()` (option `SBLIB_BUS_SEND_RESULT`): the bus tests above built with the option, plus these cases |
+| `src/test_bus_keepsource.cpp` | `rp2350_bus_tests_keepsource15`, `_keepsource56`, `_keepsourceonly` | `Bus::sendTelegramKeepSource()` (option `SBLIB_BUS_SEND_KEEP_SOURCE`): the sender address of the frame stays, checksum, repetitions, result and counter as with `sendTelegram()`; the bus tests above built with the option |
 | `src/test_bus.h` | `rp2350_bus_tests`, `_lf254`, `_lf56` | test class `TestBus`, lifts `rx_error` |
 
 The sources under test are linked as they are. The timer tests reach the state of the emulation through its

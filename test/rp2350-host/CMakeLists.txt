@@ -117,6 +117,31 @@ foreach(length 15 56)
     add_test(NAME rp2350_bus_tests_sendresult${length} COMMAND rp2350_bus_tests_sendresult${length})
 endforeach()
 
+# Bus::sendTelegramKeepSource() (CMake option SBLIB_BUS_SEND_KEEP_SOURCE of the sblib): the bus tests above, built with
+# the option and with SBLIB_BUS_SEND_RESULT, plus the cases of src/test_bus_keepsource.cpp. The variant with 56 adds the
+# extended frame and the frame above the buffer size; "only" is built with the option alone, without the send result.
+foreach(variant 15 56 only)
+    get_target_property(_sources rp2350_bus_tests SOURCES)
+    get_target_property(_includes rp2350_bus_tests INCLUDE_DIRECTORIES)
+    get_target_property(_definitions rp2350_bus_tests COMPILE_DEFINITIONS)
+    set(_extra SBLIB_BUS_SEND_KEEP_SOURCE)
+    if(variant STREQUAL "only")
+        set(_length 15)
+    else()
+        set(_length ${variant})
+        list(APPEND _extra SBLIB_BUS_SEND_RESULT)
+    endif()
+    if(variant EQUAL 56)
+        list(REMOVE_ITEM _sources src/test_bus_collision.cpp src/test_bus_receive.cpp src/test_bus_repetition.cpp)
+    endif()
+    add_executable(rp2350_bus_tests_keepsource${variant} ${_sources} src/test_bus_keepsource.cpp)
+    target_include_directories(rp2350_bus_tests_keepsource${variant} PRIVATE ${_includes})
+    target_compile_definitions(rp2350_bus_tests_keepsource${variant} PRIVATE ${_definitions} ${_extra}
+        SBLIB_MAX_APDU_LENGTH=${_length})
+    target_compile_options(rp2350_bus_tests_keepsource${variant} PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    add_test(NAME rp2350_bus_tests_keepsource${variant} COMMAND rp2350_bus_tests_keepsource${variant})
+endforeach()
+
 # Flash (rp2350/iap.cpp) and pin (rp2350/digital_pin.cpp) modules, linked against the SDK simulation
 foreach(module iap pin)
     add_executable(rp2350_${module}_tests src/main.cpp src/test_${module}.cpp sim/pico_sim.cpp)
