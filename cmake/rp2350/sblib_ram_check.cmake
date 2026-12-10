@@ -198,8 +198,8 @@ if(REPORT)
         ram_check_tool_lines("${CXXFILT}" _demangled ${_names})
     endif()
     list(LENGTH _pairs _count)
-    set(_text "# Direct calls from RAM functions into the flash: ${_count} (${_name})\n"
-              "# caller source\tcaller\tcallee\n")
+    string(CONCAT _text "# Direct calls from RAM functions into the flash: ${_count} (${_name})\n"
+                        "# caller source\tcaller\tcallee\n")
     set(_index 0)
     foreach(_pair IN LISTS _pairs)
         math(EXPR _n0 "2 * ${_index}")
