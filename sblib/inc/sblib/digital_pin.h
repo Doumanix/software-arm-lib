@@ -401,6 +401,22 @@ ALWAYS_INLINE void portWriteMask(const uint8_t portNum, const uint32_t pinMask, 
     }
 }
 
+/**
+ * @brief Minimum pause between two edges of a clock or data line driven by software, e.g. the SHT1x interface.
+ * @details One NOP, enough at the 48 MHz of the LPC11xx.
+ */
+ALWAYS_INLINE void pinEdgePause()
+{
+    __NOP();
+}
+
+/**
+ * @brief Pause after an edge where the code around it is slow enough on the LPC11xx, e.g. the end of a clock pulse
+ *        in a loop. Empty on the LPC11xx, at least 1 us on the RP2350.
+ */
+ALWAYS_INLINE void pinEdgePauseFastCpu()
+{}
+
 ALWAYS_INLINE void pinEnableInterrupt(const uint32_t pin)
 {
     LPC_GPIO_TypeDef* port = gpioPorts[digitalPinToPort(pin)];
@@ -480,6 +496,21 @@ extern uint64_t openDrainGpios;
  * @param value     The logical value
  */
 void openDrainWrite(uint64_t gpioMask, bool value);
+
+/**
+ * @brief Minimum pause between two edges of a clock or data line driven by software, e.g. the SHT1x interface.
+ * @details At least 1 us, see src/rp2350/digital_pin.cpp.
+ */
+void pinEdgePause();
+
+/**
+ * @brief Pause after an edge where the code around it is slow enough on the LPC11xx, e.g. the end of a clock pulse
+ *        in a loop. On the RP2350 the same as pinEdgePause().
+ */
+ALWAYS_INLINE void pinEdgePauseFastCpu()
+{
+    pinEdgePause();
+}
 
 ALWAYS_INLINE void digitalWrite(const uint32_t pin, const bool value)
 {

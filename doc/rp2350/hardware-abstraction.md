@@ -65,8 +65,10 @@ Applications must not use them there; application code that needs them is guarde
 `SBLIB_PLATFORM_RP2350` or `SBLIB_PLATFORM_LPC11XX`.
 
 The I2C sensor drivers (`src/i2c/*`) are part of the RP2350 library and use the I2C master
-below. `SHT1x` drives its pins directly: its data pin uses the emulated `OPEN_DRAIN`, and its
-clock timing depends on the CPU clock.
+below. `SHT1x` drives its pins directly: its data pin uses the emulated `OPEN_DRAIN`. Between its
+clock and data edges it waits with `pinEdgePause()` and `pinEdgePauseFastCpu()` (`digital_pin.h`):
+one NOP and nothing on the LPC11xx, at least 1 us on the RP2350. The clock pulses of `shiftOut()` and
+`shiftIn()` (`src/digital_pin_shift.cpp`) have no such pause and depend on the CPU clock.
 
 ## I2C master
 

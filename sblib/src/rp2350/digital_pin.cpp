@@ -22,6 +22,9 @@
  *
  *  Pins that do not exist on the chip (e.g. GPIO_NC) are ignored.
  *
+ *  pinEdgePause() waits at least 1 us between two edges of a line driven by software (SHT1x),
+ *  where the LPC11xx needs one NOP.
+ *
  *  GPIO interrupts: all GPIOs share IO_IRQ_BANK0. pinInterruptMode() configures the events
  *  of a pin, pinEnableInterrupt()/pinDisableInterrupt() switch them. The interrupt handler
  *  is registered with the Pico SDK (gpio_add_raw_irq_handler) by the module using it and
@@ -44,6 +47,9 @@ namespace
 {
     constexpr uint32_t PinModeTypeMask = 0xf000;
     constexpr uint32_t OpenDrainBit = OPEN_DRAIN;
+
+    // busy_wait_us_32(n) waits until n ticks of the 1 MHz timer passed: more than n - 1 us
+    constexpr uint32_t PinEdgePauseUs = 2;
 
     // GPIO interrupt events (GPIO_IRQ_xxx) per pin, set by pinInterruptMode()
     uint8_t interruptEvents[NUM_BANK0_GPIOS];
@@ -257,6 +263,12 @@ void openDrainWrite(const uint64_t gpioMask, const bool value)
     assignBits(openDrainHigh, gpioMask, value);
     updateOpenDrainOutputEnable(gpioMask);
     restore_interrupts(interruptStatus);
+}
+
+void pinEdgePause()
+{
+    // At least 1 us: the SHT1x allows a clock of up to 1 MHz at 3.3 V. The NOP of the LPC11xx is about 7 ns at 150 MHz.
+    busy_wait_us_32(PinEdgePauseUs);
 }
 
 void pinInterruptMode(const uint32_t pin, const uint16_t interruptMode, const uint32_t pinModeConfig)

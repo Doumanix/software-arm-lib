@@ -65,14 +65,14 @@ void SHT1x::activateDataPin() const
     digitalWrite(dataPin, true);
     pinMode(dataPin, OUTPUT | OPEN_DRAIN);
     digitalWrite(dataPin, true);
-    __NOP();
+    pinEdgePause();
 }
 
 void SHT1x::releaseDataPin() const
 {
     digitalWrite(dataPin, true);
     pinMode(dataPin, INPUT);
-    __NOP();
+    pinEdgePause();
 }
 
 void SHT1x::connectionReset() const
@@ -88,8 +88,9 @@ void SHT1x::connectionReset() const
 void SHT1x::clockCycle() const
 {
     digitalWrite(clockPin, true);
-    __NOP();
+    pinEdgePause();
     digitalWrite(clockPin, false);
+    pinEdgePauseFastCpu();
 }
 
 float SHT1x::convertRawTemperature(const float& temperature, const eScale type)
@@ -233,33 +234,33 @@ void SHT1x::sendTransmissionStart() const
     // Transmission Start sequence (datasheet 3.2 *Sending a command* (page 6):
     // 1) Lowering of the dataPin while clockPin is high
     digitalWrite(clockPin, true);
-    __NOP();
+    pinEdgePause();
     digitalWrite(dataPin, false);
-    __NOP();
+    pinEdgePause();
 
     // 2) followed by a low pulse on clockPin
     digitalWrite(clockPin, false);
-    __NOP();
+    pinEdgePause();
     digitalWrite(clockPin, true);
-    __NOP();
+    pinEdgePause();
 
     // 3) and raising dataPin again while clockPin is still high
     digitalWrite(dataPin, true);
-    __NOP();
+    pinEdgePause();
 
     // "idle" clockPin
     digitalWrite(clockPin, false);
-    __NOP();
+    pinEdgePause();
 }
 
 bool SHT1x::ackIsOK() const
 {
     // Verify we get an ack (9th clock cycle)
     digitalWrite(clockPin, true);
-    __NOP();
+    pinEdgePause();
     const bool ackIsCorrect = !digitalRead(dataPin);
     digitalWrite(clockPin, false); // (end of 9th clock cycle)
-    __NOP();
+    pinEdgePause();
     return ackIsCorrect;
 }
 
@@ -330,6 +331,7 @@ uint8_t SHT1x::getByteSHT() const
     // Send the required ack
     activateDataPin();
     digitalWrite(dataPin, false);
+    pinEdgePauseFastCpu();
     clockCycle();
     releaseDataPin();
     return rawByte;
