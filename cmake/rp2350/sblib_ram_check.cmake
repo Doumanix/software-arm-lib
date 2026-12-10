@@ -10,7 +10,8 @@
 # flash (XIP, cache miss in the interrupt). This script reads the disassembly of the linked program, follows the
 # direct calls and jumps (bl, b, b<cond>, cbz, cbnz, linker veneers) from the interrupt entries below and fails if
 # a function reached this way lies in the XIP area 0x10000000-0x1fffffff (RP2350 datasheet, section 2.2 "Address
-# map"). ROM and RAM are allowed. Indirect calls (virtual functions, function pointers) are not followed.
+# map"). ROM and RAM are allowed. Indirect calls (virtual functions, function pointers) are not followed; the
+# implementations of the bus callbacks are entries of their own (RAM_CHECK_ENTRY_PATTERNS).
 # The message names the function, its caller and its source file; the object file of that source file belongs into
 # both EXCLUDE_FILE lists.
 # REPORT=<file>: also lists every direct call from any RAM function into the flash (measurement, never an error).
@@ -31,6 +32,13 @@ set(RAM_CHECK_ENTRIES
     # reaches the handler only through a function pointer (callIrqHandler() in sblib/src/rp2350/timer.cpp).
     TIMER16_1_IRQHandler
     _ZN3Bus21timerInterruptHandlerEv
+)
+# Entries by a pattern of the mangled name: the implementations of the bus callbacks (CallbackBus in
+# sblib/inc/sblib/eib/callback_bus.h), which Bus::timerInterruptHandler() calls virtually (sblib/src/eib/bus.cpp),
+# e.g. CallbackBcu::finishedSendingTelegram(bool) and CallbackBcu::getLayerStatus() const
+set(RAM_CHECK_ENTRY_PATTERNS
+    "^_ZN[0-9]+[A-Za-z_][A-Za-z0-9_]*23finishedSendingTelegramEb$"
+    "^_ZNK[0-9]+[A-Za-z_][A-Za-z0-9_]*14getLayerStatusEv$"
 )
 # Not checked: timer interrupt handlers of an application (TIMER16_0_IRQHandler etc.). An application that needs one in
 # RAM places it there with __not_in_flash_func.
@@ -135,6 +143,15 @@ foreach(_entry IN LISTS RAM_CHECK_ENTRIES)
         list(APPEND _found ${_entry})
         set(_via_${_address} ENTRY)
     endif()
+endforeach()
+foreach(_function IN LISTS _functions)
+    foreach(_pattern IN LISTS RAM_CHECK_ENTRY_PATTERNS)
+        if(_name_${_function} MATCHES "${_pattern}" AND NOT DEFINED _via_${_function})
+            list(APPEND _queue ${_function})
+            list(APPEND _found ${_name_${_function}})
+            set(_via_${_function} ENTRY)
+        endif()
+    endforeach()
 endforeach()
 set(_name_ENTRY "interrupt entry")
 set(_reached 0)

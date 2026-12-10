@@ -140,11 +140,12 @@ application sets it. The script is the SDK memory map with additional object fil
 Code outside this path (for example `Bus::pause()` callers in the application) still runs from
 flash. Host tests with slow interrupt handlers cover the timing.
 After linking, every RAM build checks this list (`cmake/rp2350/sblib_ram_check.cmake`, hooked in by
-`pico_sdk_setup.cmake`): the build fails if a function reached by direct calls from `alarmIrq`, `pioRxIrq` or the bus
-handler (`TIMER16_1_IRQHandler`, `Bus::timerInterruptHandler`) lies in flash, and names the function, its caller and the
-source file whose object belongs into both lists. Indirect calls (virtual functions such as the BCU callbacks, function
-pointers) are not followed, and interrupt handlers of the application are not checked; an application that needs one
-in RAM places it there with `__not_in_flash_func`.
+`pico_sdk_setup.cmake`): the build fails if a function reached by direct calls from `alarmIrq`, `pioRxIrq`, the bus
+handler (`TIMER16_1_IRQHandler`, `Bus::timerInterruptHandler`) or the implementations of the bus callbacks
+(`finishedSendingTelegram()`, `getLayerStatus()` of `CallbackBus`) lies in flash, and names the function, its caller and
+the source file whose object belongs into both lists. Other indirect calls (virtual functions, function pointers) are
+not followed, and interrupt handlers of the application are not checked; an application that needs one in RAM places
+it there with `__not_in_flash_func`.
 
 **Pin function of the TX pin.** The `OUTPUT_MATCH` pin mode of `PIN_EIB_TX` selects the PIO
 function. Do not configure `PIN_EIB_TX` or `PIN_EIB_RX` in the application.
