@@ -13,6 +13,16 @@
 #   ram-path-to-flash.dis           Bus::handleTelegram() calls iapProgram() in flash through a linker veneer in RAM
 #   ram-path-callback-to-flash.dis  the bus callback calls iapProgram() in flash through the veneer
 #   ram-path-entry-missing.dis      as clean, but without pioRxIrq
+#   ram-path-addr-table-to-flash.dis    as clean, with the address table: indexOfAddr(), tableLength() and
+#                                       readAddrTable() are entries by a pattern, readAddrTable() calls the flash
+#   memmap-lists-differ.ld              memory map whose EXCLUDE_FILE list of .rodata lacks bus.cpp
+#   ram-path-layer-status-to-flash.dis  as clean, the callback CallbackBcu::getLayerStatus() calls the flash
+#   ram-path-tail-call-to-flash.dis     Bus::handleTelegram() ends with a tail call b.w into the flash
+#   ram-path-mid-function-to-flash.dis  Bus::handleTelegram() calls into the middle (+0x4) of Bus::idleState(),
+#                                       which calls the flash
+#   ram-path-conditional-to-flash.dis   Bus::handleTelegram() jumps with bne.n to Bus::idleState()
+# All other cases use the real memory map sblib/linker/rp2350/memmap_default.ld, so the clean case also checks that
+# its two EXCLUDE_FILE lists are equal.
 # The last line has the form of the Catch result, so that the CTest evaluation of the CI and of the port regression
 # counts the cases.
 #
@@ -43,8 +53,9 @@ function(t_check case condition text)
 endfunction()
 
 # Runs the script on a fixture: out_rc = exit code, out_text = stdout and stderr with single spaces
+# ARGN: more -D options of the script
 function(t_run fixture out_rc out_text)
-    execute_process(COMMAND "${CMAKE_COMMAND}" "-DDISASSEMBLY=${T_FIXTURES}/${fixture}" -P "${T_SCRIPT}"
+    execute_process(COMMAND "${CMAKE_COMMAND}" "-DDISASSEMBLY=${T_FIXTURES}/${fixture}" ${ARGN} -P "${T_SCRIPT}"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     set(${out_rc} "${_rc}" PARENT_SCOPE)
     # CMake wraps the lines of an error message: compare with single spaces
@@ -84,6 +95,52 @@ t_run(ram-path-entry-missing.dis _rc _text)
 t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
 string(FIND "${_text}" "interrupt entries _ZN12_GLOBAL__N_18pioRxIrqEv are missing" _pos)
 t_check("${_case}" "${_pos} GREATER -1" "missing entry not named:\n${_text}")
+
+# Case 5: the functions of the address table are entries by the pattern of their names
+set(_case "address table into flash")
+t_run(ram-path-addr-table-to-flash.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "called by _ZN14AddrTablesBCU113readAddrTableEmPhm at 0x20002ae8" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "readAddrTable() as caller missing:\n${_text}")
+foreach(_entry IN ITEMS _ZN10AddrTables11indexOfAddrEi _ZN10AddrTables11tableLengthERt)
+    string(FIND "${_text}" "${_entry}" _pos)
+    t_check("${_case}" "${_pos} GREATER -1" "entry ${_entry} missing:\n${_text}")
+endforeach()
+
+# Case 6: different EXCLUDE_FILE lists of .text and .rodata fail and name the object
+set(_case "lists differ")
+t_run(ram-path-clean.dis _rc _text "-DLINKER_SCRIPT=${T_FIXTURES}/memmap-lists-differ.ld")
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "differ (only in .text: *libsblib_rp2350.a:bus.cpp.o*; only in .rodata: )" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "object missing in .rodata not named:\n${_text}")
+
+# Case 7: the callback getLayerStatus() is an entry by the pattern of its name
+set(_case "layer status callback into flash")
+t_run(ram-path-layer-status-to-flash.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "called by _ZNK11CallbackBcu14getLayerStatusEv at 0x20002ac8" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "callback as caller missing:\n${_text}")
+
+# Case 8: a tail call (b.w) is followed like a call
+set(_case "tail call into flash")
+t_run(ram-path-tail-call-to-flash.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "_Z10iapProgramPhPKhj at 0x10000240 (flash) called by _ZN3Bus11handleTelegramEb" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "flash function or caller missing:\n${_text}")
+
+# Case 9: a call into the middle of a function counts as a call of the function at the start of the label
+set(_case "call into the middle of a function")
+t_run(ram-path-mid-function-to-flash.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "called by _ZN3Bus9idleStateEv at 0x20002ad0" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "function of the label as caller missing:\n${_text}")
+
+# Case 10: a conditional jump (bne) is followed like a call
+set(_case "conditional jump")
+t_run(ram-path-conditional-to-flash.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "called by _ZN3Bus9idleStateEv at 0x20002ad0" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "target of the jump as caller missing:\n${_text}")
 
 get_property(_cases GLOBAL PROPERTY T_CASES)
 get_property(_assertions GLOBAL PROPERTY T_ASSERTIONS)

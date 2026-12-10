@@ -4,6 +4,7 @@
 #   cmake -DELF=<elf> -DOBJDUMP=<objdump> [-DADDR2LINE=<addr2line>] [-DCXXFILT=<c++filt>]
 #         [-DREPORT=<file>] -P sblib_ram_check.cmake
 #   cmake -DDISASSEMBLY=<output of objdump -d> [-DREPORT=<file>] -P sblib_ram_check.cmake   (test, no toolchain)
+#   [-DLINKER_SCRIPT=<file>] another memory map instead of sblib/linker/rp2350/memmap_default.ld (test)
 #
 # The functions of the bus, timer and PIO interrupts come into RAM by a list of object files in the EXCLUDE_FILE
 # lists of sblib/linker/rp2350/memmap_default.ld. A new or renamed file in the interrupt path would run from the
@@ -11,15 +12,17 @@
 # direct calls and jumps (bl, b, b<cond>, cbz, cbnz, linker veneers) from the interrupt entries below and fails if
 # a function reached this way lies in the XIP area 0x10000000-0x1fffffff (RP2350 datasheet, section 2.2 "Address
 # map"). ROM and RAM are allowed. Indirect calls (virtual functions, function pointers) are not followed; the
-# implementations of the bus callbacks are entries of their own (RAM_CHECK_ENTRY_PATTERNS).
+# implementations of the bus callbacks and of the address table are entries of their own (RAM_CHECK_ENTRY_PATTERNS).
 # The message names the function, its caller and its source file; the object file of that source file belongs into
-# both EXCLUDE_FILE lists.
+# both EXCLUDE_FILE lists. The script sees only functions: it fails as well if the two lists differ, otherwise the
+# constants of an object could stay in flash while its code runs from RAM.
 # REPORT=<file>: also lists every direct call from any RAM function into the flash (measurement, never an error).
 
 cmake_minimum_required(VERSION 3.23)
 string(TIMESTAMP _start "%s%f")
 
-# Interrupt entries of the sblib (mangled names), the only list of them. An entry missing in a program is skipped.
+# Interrupt entries of the sblib (mangled names), the only list of them. An entry missing in a program is skipped,
+# except in a program with Bus::timerInterruptHandler(): there every entry must exist, otherwise one was renamed.
 set(RAM_CHECK_ENTRIES
     # alarmIrq(): alarm interrupt of the timer emulation, sblib/src/rp2350/timer.cpp,
     # registered with irq_set_exclusive_handler() in claimAlarm(), called by Timer::begin()
@@ -33,16 +36,22 @@ set(RAM_CHECK_ENTRIES
     TIMER16_1_IRQHandler
     _ZN3Bus21timerInterruptHandlerEv
 )
-# Entries by a pattern of the mangled name: the implementations of the bus callbacks (CallbackBus in
-# sblib/inc/sblib/eib/callback_bus.h), which Bus::timerInterruptHandler() calls virtually (sblib/src/eib/bus.cpp),
-# e.g. CallbackBcu::finishedSendingTelegram(bool) and CallbackBcu::getLayerStatus() const
+# Entries by a pattern of the mangled name: the functions that the bus interrupt calls virtually (sblib/src/eib/bus.cpp)
+# - the implementations of the bus callbacks (CallbackBus in sblib/inc/sblib/eib/callback_bus.h),
+#   e.g. CallbackBcu::finishedSendingTelegram(bool) and CallbackBcu::getLayerStatus() const
+# - the address table (AddrTables in sblib/inc/sblib/eib/addr_tables.h): Bus::handleTelegram() calls indexOfAddr() and
+#   tableLength() for every group telegram, AddrTables::indexOfAddr() and tableLength() call readAddrTable() virtually,
+#   e.g. AddrTablesBCU2::indexOfAddr(int) and
+#   AddrTablesBCU1::readAddrTable(unsigned long, unsigned char*, unsigned long)
 set(RAM_CHECK_ENTRY_PATTERNS
     "^_ZN[0-9]+[A-Za-z_][A-Za-z0-9_]*23finishedSendingTelegramEb$"
     "^_ZNK[0-9]+[A-Za-z_][A-Za-z0-9_]*14getLayerStatusEv$"
+    "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*11indexOfAddrEi$"
+    "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*11tableLengthERt$"
+    "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*13readAddrTableE[jm]Ph[jm]$"
 )
 # Not checked: timer interrupt handlers of an application (TIMER16_0_IRQHandler etc.). An application that needs one in
-# RAM places it there with __not_in_flash_func. A program with Bus::timerInterruptHandler() must contain every other
-# entry of RAM_CHECK_ENTRIES, otherwise an entry was renamed and the check fails.
+# RAM places it there with __not_in_flash_func.
 
 # out = TRUE if the address (8 hex digits, lower case) lies in the XIP area 0x10000000-0x1fffffff
 function(ram_check_in_xip address out)
@@ -65,6 +74,39 @@ function(ram_check_tool_lines tool out)
     endif()
     set(${out} "${_lines}" PARENT_SCOPE)
 endfunction()
+
+# The EXCLUDE_FILE lists of .text and .rodata in the memory map must name the same objects
+if(NOT LINKER_SCRIPT)
+    set(LINKER_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/../../sblib/linker/rp2350/memmap_default.ld")
+endif()
+file(READ "${LINKER_SCRIPT}" _ld)
+foreach(_section IN ITEMS text rodata)
+    if(NOT _ld MATCHES "EXCLUDE_FILE\\(([^)]+)\\) *\\.${_section}\\*\\)")
+        message(FATAL_ERROR "RP2350 RAM check: no EXCLUDE_FILE list of .${_section} in ${LINKER_SCRIPT}")
+    endif()
+    string(REGEX REPLACE "[ \t\r\n]+" ";" _objects "${CMAKE_MATCH_1}")
+    list(REMOVE_ITEM _objects "")
+    list(SORT _objects)
+    set(_objects_${_section} "${_objects}")
+endforeach()
+if(NOT _objects_text STREQUAL _objects_rodata)
+    set(_only_text "")
+    foreach(_object IN LISTS _objects_text)
+        if(NOT _object IN_LIST _objects_rodata)
+            list(APPEND _only_text "${_object}")
+        endif()
+    endforeach()
+    set(_only_rodata "")
+    foreach(_object IN LISTS _objects_rodata)
+        if(NOT _object IN_LIST _objects_text)
+            list(APPEND _only_rodata "${_object}")
+        endif()
+    endforeach()
+    list(JOIN _only_text " " _only_text)
+    list(JOIN _only_rodata " " _only_rodata)
+    message(FATAL_ERROR "RP2350 RAM check: the EXCLUDE_FILE lists of .text and .rodata in ${LINKER_SCRIPT} differ "
+            "(only in .text: ${_only_text}; only in .rodata: ${_only_rodata}). Both lists must name the same objects.")
+endif()
 
 if(DISASSEMBLY)
     set(_dis "${DISASSEMBLY}")
