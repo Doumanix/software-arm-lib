@@ -2506,13 +2506,13 @@ if (Start-Case 'mcuxpresso import time limit') {
 # workspace\mcuxpresso.cmd: ASCII, loads selfbus-env.cmd, starts the IDE with the workspace without waiting
 if (Start-Case 'mcuxpresso starter') {
     Invoke-McuxWorkspace
-    $starter = Join-Path $Dir 'workspace\mcuxpresso.cmd'
+    $mcuxCmd = Join-Path $Dir 'workspace\mcuxpresso.cmd'
     $bytes = @()
-    if (Test-Path -LiteralPath $starter) {
-        $bytes = @([System.IO.File]::ReadAllBytes($starter) | Where-Object { $_ -gt 127 })
+    if (Test-Path -LiteralPath $mcuxCmd) {
+        $bytes = @([System.IO.File]::ReadAllBytes($mcuxCmd) | Where-Object { $_ -gt 127 })
     }
-    if ($Rc -eq 0 -and $bytes.Count -eq 0 -and (Test-FileLine $starter 'call "%~dp0..\selfbus-env.cmd"') -and
-        (Test-FileLine $starter ('start "" "%~dp0..\nxp\MCUXpressoIDE_9.9.99\ide\mcuxpressoide.exe" -data ' +
+    if ($Rc -eq 0 -and $bytes.Count -eq 0 -and (Test-FileLine $mcuxCmd 'call "%~dp0..\selfbus-env.cmd"') -and
+        (Test-FileLine $mcuxCmd ('start "" "%~dp0..\nxp\MCUXpressoIDE_9.9.99\ide\mcuxpressoide.exe" -data ' +
                                  '"%~dp0mcuxpresso-ws" %*'))) {
         Write-Pass
     } else {
@@ -3342,8 +3342,8 @@ if (Start-Case 'double click keeps the window open') {
     if ($OldPwsh -ne '') {
         Write-Skip $OldPwsh
     } else {
-        $starter = Join-Path $Dir 'selfbus-setup.cmd'
-        $ended = Invoke-NewConsole $env:ComSpec ('/c ""' + $starter + '" --resume"') $ConsoleEnv
+        $setupCmd = Join-Path $Dir 'selfbus-setup.cmd'
+        $ended = Invoke-NewConsole $env:ComSpec ('/c ""' + $setupCmd + '" --resume"') $ConsoleEnv
         if ($ended -and $Rc -eq 2 -and (Test-Log 'ERROR: --resume: there is no earlier run') -and
             (Test-Log 'Press any key to close this window') -and (Test-Log 'no key read (test hook)')) {
             Write-Pass
