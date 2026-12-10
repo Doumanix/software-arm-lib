@@ -168,6 +168,10 @@ target_compile_definitions(rp2350_store_tests PRIVATE SBLIB_PLATFORM_DETECT_H_ S
 target_compile_options(rp2350_store_tests PRIVATE -Wall -Wextra -Wno-unused-parameter)
 add_test(NAME rp2350_store_tests COMMAND rp2350_store_tests)
 
+# RAM check of the interrupt path after linking (cmake/rp2350/sblib_ram_check.cmake) on objdump fixtures, a CMake script
+add_test(NAME rp2350_ram_check_tests
+    COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/ram-check/test-sblib-ram-check.cmake)
+
 # Time limit of each CTest test, a net for a loop that never ends (the I2C tests among them). The longest test takes
 # about 15 s; 300 s leave room for a slow runner. Without it a hang would end only at the time limit of the CI job.
 get_directory_property(SUITE_TESTS TESTS)

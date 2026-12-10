@@ -36,6 +36,7 @@ Files and test programs (the test programs are a fixed list of the CI):
 | `src/test_bus.cpp`, `src/test_bus_collision.cpp`, `src/test_bus_receive.cpp`, `src/test_bus_repetition.cpp`, `src/test_bus_lf.cpp` | `rp2350_bus_tests`, `_lf254`, `_lf56` | `eib/bus.cpp` on the timer emulation |
 | `src/bus_test_support.h/.cpp` | `rp2350_bus_tests`, `_lf254`, `_lf56` | helpers of the bus tests, model `Peer` of a second device |
 | `src/test_bus.h` | `rp2350_bus_tests`, `_lf254`, `_lf56` | test class `TestBus`, lifts `rx_error` |
+| `ram-check/test-sblib-ram-check.cmake`, `ram-check/fixtures/` | `rp2350_ram_check_tests` (CMake script) | `cmake/rp2350/sblib_ram_check.cmake` on shortened `objdump -d` outputs |
 
 The sources under test are linked as they are. The timer tests reach the state of the emulation through its
 internal header `rp2350/timer_emulation.h`.
