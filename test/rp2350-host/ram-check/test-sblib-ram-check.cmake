@@ -12,6 +12,7 @@
 #   ram-path-clean.dis              the path calls a ROM function; main() calls iapProgram() in flash, not reached
 #   ram-path-to-flash.dis           Bus::handleTelegram() calls iapProgram() in flash through a linker veneer in RAM
 #   ram-path-callback-to-flash.dis  the bus callback calls iapProgram() in flash through the veneer
+#   ram-path-entry-missing.dis      as clean, but without pioRxIrq
 # The last line has the form of the Catch result, so that the CTest evaluation of the CI and of the port regression
 # counts the cases.
 #
@@ -76,6 +77,13 @@ t_run(ram-path-callback-to-flash.dis _rc _text)
 t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
 string(FIND "${_text}" "called by _ZN11CallbackBcu23finishedSendingTelegramEb at 0x20002ac0" _pos)
 t_check("${_case}" "${_pos} GREATER -1" "callback as caller missing:\n${_text}")
+
+# Case 4: a program with Bus::timerInterruptHandler() but without a fixed entry (renamed) fails and names the entry
+set(_case "entry missing")
+t_run(ram-path-entry-missing.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "interrupt entries _ZN12_GLOBAL__N_18pioRxIrqEv are missing" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "missing entry not named:\n${_text}")
 
 get_property(_cases GLOBAL PROPERTY T_CASES)
 get_property(_assertions GLOBAL PROPERTY T_ASSERTIONS)
