@@ -51,7 +51,7 @@ In C++ code the platform is detected by `sblib/platform_detect.h`, which defines
 ## Build
 
 Requirements: CMake 3.28 or newer, Ninja, an arm-none-eabi GCC (the same toolchain can build
-LPC1115 and RP2350), the external Pico SDK **2.2.0** and picotool **2.2.0**.
+LPC1115 and RP2350), the external Pico SDK **2.2.0** and picotool **2.2.0** (the Pico SDK 2.2.0 accepts 2.1.1 or newer).
 
 | Environment variable | Used for |
 |---|---|

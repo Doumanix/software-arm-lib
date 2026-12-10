@@ -14,7 +14,7 @@
 #   PICO_BOARD          pico2 for SBLIB_BOARD=pico2_testboard (Pico SDK board: flash size, clocks)
 #   PICO_TOOLCHAIN_PATH environment ARM_TOOLCHAIN_PATH or MCUXPRESSO_TOOLCHAIN_PATH,
 #                       so LPC1115 and RP2350 are built with the same arm-none-eabi GCC
-#   picotool_DIR        environment PICOTOOL_DIR (picotool >= 2.1.1)
+#   picotool_DIR        environment PICOTOOL_DIR (picotool 2.2.0; the Pico SDK 2.2.0 accepts 2.1.1 or newer)
 #   PICO_LINKER_SCRIPT_PATH  sblib/linker/rp2350 (SDK memory map with the bus interrupt path in RAM)
 
 if(DEFINED PROJECT_NAME)
