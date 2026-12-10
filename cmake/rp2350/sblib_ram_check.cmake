@@ -11,7 +11,7 @@
 # direct calls and jumps (bl, b, b<cond>, cbz, cbnz, linker veneers) from the interrupt entries below and fails if
 # a function reached this way lies in the XIP area 0x10000000-0x1fffffff (RP2350 datasheet, section 2.2 "Address
 # map"). ROM and RAM are allowed. Indirect calls (virtual functions, function pointers) are not followed; the
-# implementations of the bus callbacks are entries of their own (RAM_CHECK_ENTRY_PATTERNS).
+# implementations of the bus callbacks and of the address table are entries of their own (RAM_CHECK_ENTRY_PATTERNS).
 # The message names the function, its caller and its source file; the object file of that source file belongs into
 # both EXCLUDE_FILE lists.
 # REPORT=<file>: also lists every direct call from any RAM function into the flash (measurement, never an error).
@@ -33,12 +33,19 @@ set(RAM_CHECK_ENTRIES
     TIMER16_1_IRQHandler
     _ZN3Bus21timerInterruptHandlerEv
 )
-# Entries by a pattern of the mangled name: the implementations of the bus callbacks (CallbackBus in
-# sblib/inc/sblib/eib/callback_bus.h), which Bus::timerInterruptHandler() calls virtually (sblib/src/eib/bus.cpp),
-# e.g. CallbackBcu::finishedSendingTelegram(bool) and CallbackBcu::getLayerStatus() const
+# Entries by a pattern of the mangled name: the functions that the bus interrupt calls virtually (sblib/src/eib/bus.cpp)
+# - the implementations of the bus callbacks (CallbackBus in sblib/inc/sblib/eib/callback_bus.h),
+#   e.g. CallbackBcu::finishedSendingTelegram(bool) and CallbackBcu::getLayerStatus() const
+# - the address table (AddrTables in sblib/inc/sblib/eib/addr_tables.h): Bus::handleTelegram() calls indexOfAddr() and
+#   tableLength() for every group telegram, AddrTables::indexOfAddr() and tableLength() call readAddrTable() virtually,
+#   e.g. AddrTablesBCU2::indexOfAddr(int) and
+#   AddrTablesBCU1::readAddrTable(unsigned long, unsigned char*, unsigned long)
 set(RAM_CHECK_ENTRY_PATTERNS
     "^_ZN[0-9]+[A-Za-z_][A-Za-z0-9_]*23finishedSendingTelegramEb$"
     "^_ZNK[0-9]+[A-Za-z_][A-Za-z0-9_]*14getLayerStatusEv$"
+    "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*11indexOfAddrEi$"
+    "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*11tableLengthERt$"
+    "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*13readAddrTableE[jm]Ph[jm]$"
 )
 # Not checked: timer interrupt handlers of an application (TIMER16_0_IRQHandler etc.). An application that needs one in
 # RAM places it there with __not_in_flash_func. A program with Bus::timerInterruptHandler() must contain every other

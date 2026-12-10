@@ -23,10 +23,10 @@
  *   member names libc_a-mem*.o of the Arm GNU toolchain 13; with nosys.specs they come from libg.a)
  *
  * Check: after linking, cmake/rp2350/sblib_ram_check.cmake fails the build if a function reached by direct calls
- * from the interrupt entries listed there (with the implementations of the bus callbacks) lies in flash, and names
- * the source file whose object is missing here. Other indirect calls (virtual functions, function pointers) are not
- * followed, and interrupt handlers of the application are not checked; an application places them in RAM with
- * __not_in_flash_func.
+ * from the interrupt entries listed there (with the implementations of the bus callbacks and of the address table)
+ * lies in flash, and names the source file whose object is missing here. Other indirect calls (virtual functions,
+ * function pointers) are not followed, and interrupt handlers of the application are not checked; an application
+ * places them in RAM with __not_in_flash_func.
  *
  */
 

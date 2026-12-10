@@ -13,6 +13,8 @@
 #   ram-path-to-flash.dis           Bus::handleTelegram() calls iapProgram() in flash through a linker veneer in RAM
 #   ram-path-callback-to-flash.dis  the bus callback calls iapProgram() in flash through the veneer
 #   ram-path-entry-missing.dis      as clean, but without pioRxIrq
+#   ram-path-addr-table-to-flash.dis    as clean, with the address table: indexOfAddr(), tableLength() and
+#                                       readAddrTable() are entries by a pattern, readAddrTable() calls the flash
 # The last line has the form of the Catch result, so that the CTest evaluation of the CI and of the port regression
 # counts the cases.
 #
@@ -84,6 +86,17 @@ t_run(ram-path-entry-missing.dis _rc _text)
 t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
 string(FIND "${_text}" "interrupt entries _ZN12_GLOBAL__N_18pioRxIrqEv are missing" _pos)
 t_check("${_case}" "${_pos} GREATER -1" "missing entry not named:\n${_text}")
+
+# Case 5: the functions of the address table are entries by the pattern of their names
+set(_case "address table into flash")
+t_run(ram-path-addr-table-to-flash.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "called by _ZN14AddrTablesBCU113readAddrTableEmPhm at 0x20002ae8" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "readAddrTable() as caller missing:\n${_text}")
+foreach(_entry IN ITEMS _ZN10AddrTables11indexOfAddrEi _ZN10AddrTables11tableLengthERt)
+    string(FIND "${_text}" "${_entry}" _pos)
+    t_check("${_case}" "${_pos} GREATER -1" "entry ${_entry} missing:\n${_text}")
+endforeach()
 
 get_property(_cases GLOBAL PROPERTY T_CASES)
 get_property(_assertions GLOBAL PROPERTY T_ASSERTIONS)
