@@ -349,6 +349,204 @@ namespace
         return unloaded;
     }
 
+    /** Where the parameters of @ref cutParametersOverPages are */
+    enum class Target
+    {
+        Mapper,     //!< in a MemMapper, with every backend of the user EEPROM
+        Extension,  //!< in the extension of the user memory (flash and store)
+        UserEeprom, //!< in the user EEPROM
+    };
+
+    constexpr uint32_t PageOffset = 0xF0;                   //!< the parameters start shortly before a page ends
+    constexpr uint32_t PageParameterCount = (2 * 256) + 24; //!< parameters over four pages of 256 bytes
+    constexpr uint32_t UserEepromParameters = 0x4100;       //!< page of the user EEPROM behind the tables
+
+    uint32_t pageParameterAddress(const Target target)
+    {
+        if (target == Target::UserEeprom)
+        {
+            return UserEepromParameters + PageOffset;
+        }
+        return F::MAPPER_START + PageOffset;
+    }
+
+    Data pageParameters(const uint8_t variant)
+    {
+        Data parameters(PageParameterCount);
+        for (size_t i = 0; i < parameters.size(); i++)
+        {
+            parameters[i] = static_cast<uint8_t>((i * 7) + (variant * 0x31) + 1);
+        }
+        return parameters;
+    }
+
+    /** MemMapper ranges of the fixture: none for @ref Target::Mapper, that one gets its own (@ref attachMapper). */
+    std::vector<F::Range> pageRanges(const Target target)
+    {
+        if (target == Target::Mapper)
+        {
+            return {};
+        }
+        return {{F::MAPPER_START, F::MAPPER_END - F::MAPPER_START + 1}};
+    }
+
+    /** Boots the MemMapper of @ref Target::Mapper, also with a backend of the user EEPROM, after every boot. */
+    void attachMapper(F& f, const Target target)
+    {
+        if (target != Target::Mapper)
+        {
+            return;
+        }
+        f.memMapper = new MemMapper(F::MAPPER_FLASH, 0x1000, false); // deleted by the fixture
+        REQUIRE(f.memMapper->addRange(F::MAPPER_START, F::MAPPER_END - F::MAPPER_START + 1) ==
+                MemMapper::Error::Success);
+        f.bcu->setMemMapper(f.memMapper);
+    }
+
+    void restartPages(F& f, const Target target)
+    {
+        f.restart();
+        attachMapper(f, target);
+    }
+
+    /** Content as a restart sees it: the user EEPROM and the parameters over the pages. */
+    Snapshot pageSnapshot(F& f, const Target target)
+    {
+        Snapshot s = snapshot(f);
+        s.parameters.resize(PageParameterCount);
+        REQUIRE(f.bcu->readUserMemory(pageParameterAddress(target), s.parameters.data(), PageParameterCount));
+        return s;
+    }
+
+    /** A device with download A and the parameters over the pages, restarted. */
+    void preparePages(F& f, const Target target)
+    {
+        attachMapper(f, target);
+        Counter counter;
+        REQUIRE(f.bcu->flushUserMemory(UsrCallbackType::flash));
+        REQUIRE(download(f, counter, 0));
+        f.memoryWriteChunked(pageParameterAddress(target), pageParameters(0));
+        REQUIRE(f.bcu->flushUserMemory(UsrCallbackType::flash));
+        restartPages(f, target);
+    }
+
+    /**
+     * The application of download A loads again with new parameters over the pages, in telegrams like ETS sends them.
+     * After a power cut the device receives nothing more.
+     *
+     * @param complete  true: Load Completed and a flush follow the parameters, the flush writes Loaded
+     * @param steps  if not nullptr, gets the flash steps of every telegram and of the flush
+     */
+    void reloadPages(F& f, const Target target, const bool complete, std::vector<unsigned int>* steps = nullptr)
+    {
+        const auto send = [&](const auto& action)
+        {
+            if (IAP_Emu_PowerCutOccurred())
+            {
+                return;
+            }
+            const unsigned int before = flashSteps();
+            action();
+            if (steps != nullptr)
+            {
+                steps->push_back(flashSteps() - before);
+            }
+        };
+
+        const uint32_t address = pageParameterAddress(target);
+        const Data parameters = pageParameters(1);
+        send([&] { f.loadControlMem(OT_APPLICATION, LC_START_LOADING); });
+        for (size_t pos = 0; pos < parameters.size(); pos += 12)
+        {
+            const size_t length = std::min<size_t>(12, parameters.size() - pos);
+            const Data chunk(parameters.begin() + static_cast<std::ptrdiff_t>(pos),
+                             parameters.begin() + static_cast<std::ptrdiff_t>(pos + length));
+            send([&] { f.memoryWrite(address + static_cast<uint32_t>(pos), chunk); });
+        }
+        if (complete)
+        {
+            send([&] { f.loadControlMem(OT_APPLICATION, LC_LOAD_COMPLETED); });
+            send([&] { static_cast<void>(f.bcu->flushUserMemory(UsrCallbackType::flash)); });
+        }
+    }
+
+    /** Result of the power cuts while the parameters cross pages */
+    struct PageCutResult
+    {
+        unsigned int steps = 0;   //!< flash steps in front of Load Completed, every one is a cut point
+        std::string inconsistent; //!< step and cut mode of every cut with the application running on mixed content
+    };
+
+    /**
+     * Cuts the power in every flash step of @ref reloadPages in front of Load Completed, with every cut mode of the IAP
+     * emulation. After the restart the application runs on download A, or it doesn't run. The cuts from Load
+     * Completed on are those of @ref cutAfterParameters.
+     */
+    PageCutResult cutParametersOverPages(const char* backend, const Target target)
+    {
+        const BackendChoice choice(backend);
+        PageCutResult result;
+
+        Snapshot before;
+        Snapshot after;
+        {
+            F f(pageRanges(target));
+            preparePages(f, target);
+            before = pageSnapshot(f, target);
+            const unsigned int start = flashSteps();
+            reloadPages(f, target, false);
+            result.steps = flashSteps() - start;
+            f.loadControlMem(OT_APPLICATION, LC_LOAD_COMPLETED);
+            REQUIRE(f.bcu->flushUserMemory(UsrCallbackType::flash));
+            restartPages(f, target);
+            after = pageSnapshot(f, target);
+        }
+        REQUIRE(before.running);
+        REQUIRE(after.running);
+        REQUIRE(after.parameters == pageParameters(1));
+
+        const IAP_Emu_CutMode modes[] = {IAP_EMU_CUT_DROP, IAP_EMU_CUT_HALF, IAP_EMU_CUT_PATTERN};
+        const char* const modeNames[] = {"DROP", "HALF", "PATTERN"};
+        for (unsigned int step = 1; step <= result.steps; step++)
+        {
+            for (const auto mode: modes)
+            {
+                F f(pageRanges(target));
+                preparePages(f, target);
+                IAP_Emu_PowerCutAfter(step, mode);
+                try
+                {
+                    reloadPages(f, target, false);
+                }
+                catch (const std::logic_error&)
+                {
+                    // fatalError() of the host tests, the device stops like after the cut
+                }
+                REQUIRE(IAP_Emu_PowerCutOccurred());
+                IAP_Emu_PowerOn();
+                restartPages(f, target);
+
+                const Snapshot now = pageSnapshot(f, target);
+                if (now.running && !(now == before))
+                {
+                    result.inconsistent += " " + std::to_string(step) + "/" + modeNames[mode];
+                }
+            }
+        }
+        IAP_Init_Flash(0xff);
+        return result;
+    }
+
+    /** @param steps  true: the parameters reach the flash in front of Load Completed, else they wait for it */
+    void checkCutsOverPages(const char* backend, const Target target, const bool steps)
+    {
+        const PageCutResult result = cutParametersOverPages(backend, target);
+        INFO(backend << ": " << result.steps
+                     << " flash steps, inconsistent after step/cut mode:" << result.inconsistent);
+        CHECK((result.steps > 0) == steps);
+        CHECK(result.inconsistent.empty());
+    }
+
     void print(const char* backend, const CutResult& r)
     {
         printf("MASK0701 power cut %s: %u flash steps, %u cases, old %u, new %u, unloaded %u (lost %u), "
@@ -396,6 +594,95 @@ TEST_CASE("MASK0701 store: a power cut after the parameters while loading leaves
     {
         CHECK(cutAfterParameters("store", true) > 0);
     }
+}
+
+TEST_CASE("MASK0701: a power cut while the parameters in a MemMapper cross pages leaves no mixed loaded state",
+          "[mask0701][loadstate][PowerCut][no_eeprom_pointer][.]")
+{
+    for (const char* backend: {"mirror", "flash", "store"})
+    {
+        SECTION(backend)
+        {
+            checkCutsOverPages(backend, Target::Mapper, true);
+        }
+    }
+}
+
+TEST_CASE("MASK0701 spi: a power cut while the parameters in a MemMapper cross pages leaves no mixed loaded state",
+          "[mask0701][loadstate][PowerCut][no_eeprom_pointer]")
+{
+    // The SPI EEPROM gets Loading with the load event
+    checkCutsOverPages("spi", Target::Mapper, true);
+}
+
+TEST_CASE("MASK0701 store: a power cut while the parameters in the extension cross pages leaves no mixed loaded state",
+          "[mask0701][loadstate][PowerCut][no_eeprom_pointer][.]")
+{
+    checkCutsOverPages("store", Target::Extension, true);
+}
+
+TEST_CASE("MASK0701 flash: a power cut while the parameters cross pages leaves no mixed loaded state",
+          "[mask0701][loadstate][PowerCut][no_eeprom_pointer]")
+{
+    // The page with Loading goes to the flash before the cache, shared with the extension, takes another page
+    SECTION("in the extension")
+    {
+        checkCutsOverPages("flash", Target::Extension, true);
+    }
+    SECTION("in the user EEPROM")
+    {
+        checkCutsOverPages("flash", Target::UserEeprom, true);
+    }
+}
+
+TEST_CASE("MASK0701: parameters in the user EEPROM over pages wait for the flush with the load state",
+          "[mask0701][loadstate][PowerCut][no_eeprom_pointer]")
+{
+    for (const char* backend: {"mirror", "store"})
+    {
+        SECTION(backend)
+        {
+            checkCutsOverPages(backend, Target::UserEeprom, false);
+        }
+    }
+}
+
+TEST_CASE("MASK0701 measurement: flash steps of every telegram while the parameters cross pages", "[.measure]")
+{
+    const struct
+    {
+        const char* backend;
+        Target target;
+        const char* name;
+    } setups[] = {
+            {"mirror", Target::Mapper, "MemMapper"},       {"flash", Target::Mapper, "MemMapper"},
+            {"spi", Target::Mapper, "MemMapper"},          {"store", Target::Mapper, "MemMapper"},
+            {"flash", Target::Extension, "extension"},     {"store", Target::Extension, "extension"},
+            {"mirror", Target::UserEeprom, "user EEPROM"}, {"flash", Target::UserEeprom, "user EEPROM"},
+            {"store", Target::UserEeprom, "user EEPROM"},
+    };
+    for (const auto& setup: setups)
+    {
+        const BackendChoice choice(setup.backend);
+        F f(pageRanges(setup.target));
+        preparePages(f, setup.target);
+        std::vector<unsigned int> steps;
+        reloadPages(f, setup.target, true, &steps);
+        // Load Start, the parameters, Load Completed, flush
+        std::string parameters;
+        for (size_t i = 1; i + 2 < steps.size(); i++)
+        {
+            if (steps[i] > 0)
+            {
+                parameters += " " + std::to_string(i) + ":" + std::to_string(steps[i]);
+            }
+        }
+        printf("MASK0701 parameters over pages, %s in the %s: Load Start %u, Load Completed %u, flush %u, "
+               "telegram:steps of the %zu parameter telegrams%s\n",
+               setup.backend, setup.name, steps[0], steps[steps.size() - 2], steps.back(), steps.size() - 3,
+               parameters.c_str());
+    }
+    IAP_Init_Flash(0xff);
 }
 
 TEST_CASE("MASK0701 measurement: power cuts and flash writes of a download, store against UserEepromFlash",
