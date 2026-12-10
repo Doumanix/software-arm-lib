@@ -58,6 +58,7 @@
 #   SB_SETUP_FAKE_VSCODE_EXT_BASE_URL=<url> the same for all VSIX files of the VS Code extensions
 #   SB_SETUP_FAKE_CLION_BASE_URL=<url>      the same for CLion
 #   SB_SETUP_FAKE_CLION_PROGRAM=<file>      run this stub instead of bin\clion.bat in tools\clion-<version>\
+#   SB_SETUP_FAKE_CLION_TIMEOUT=<s>         time limit of clion.bat --version in check 7i in seconds
 #   SB_SETUP_FAKE_USB_DEVICES=<file>|none   USB devices instead of those of Windows, one per line: <instance ID>
 #                                           <service>
 #   SB_SETUP_FAKE_OPENOCD_PROGRAM=<file>    run this stub instead of bin\openocd.exe in tools\openocd-<version>\
@@ -137,6 +138,8 @@ $SbMcuxBuildTimeout = 3600
 # ${workspace_loc:/CMSIS_CORE_LPC11xx/Release} and ${workspace_loc:/sblib/Release} (its .cproject), so these two come
 # first; it needs no logger. One run per build names the build that fails.
 $SbMcuxBuilds = @('CMSIS_CORE_LPC11xx/Release', 'sblib/Release', 'out8-bcu1/Release o8 4t')
+# Time limit of <ide> --version in check 7i in seconds
+$SbVersionTimeout = 120
 # Exit code of a program that Ctrl+C ended (STATUS_CONTROL_C_EXIT, 0xC000013A); the script then ends with 130 as on
 # Linux (128 + SIGINT)
 $SbCtrlCExit = -1073741510
@@ -1808,10 +1811,10 @@ function Get-SbEclipseName([string]$Dir) {
     return ''
 }
 
-# Runs <exe> with <arguments> and a time limit of <seconds>; its output goes to the console and to the log and its
-# lines to SbTimedLines. Returns its exit code, 124 when it hit the time limit (it is ended with all its child
-# processes then), 127 when it does not start. It gets no input.
-function Invoke-SbTimed([string]$Exe, [string[]]$Arguments, [int]$Seconds) {
+# Runs <exe> with <arguments> and a time limit of <seconds>; its output goes to the console (not with -Quiet) and to
+# the log and its lines to SbTimedLines. Returns its exit code, 124 when it hit the time limit (it is ended with all its
+# child processes then), 127 when it does not start. It gets no input.
+function Invoke-SbTimed([string]$Exe, [string[]]$Arguments, [int]$Seconds, [switch]$Quiet) {
     $script:SbTimedLines = [System.Collections.Generic.List[string]]::new()
     Write-SbLog "> $Exe $($Arguments -join ' ') (time limit $Seconds s)"
     $psi = [System.Diagnostics.ProcessStartInfo]::new($Exe)
@@ -1846,7 +1849,9 @@ function Invoke-SbTimed([string]$Exe, [string[]]$Arguments, [int]$Seconds) {
                 $tasks[$i] = $null
                 continue
             }
-            [Console]::Out.WriteLine($line)
+            if (-not $Quiet) {
+                [Console]::Out.WriteLine($line)
+            }
             Write-SbLog $line
             $script:SbTimedLines.Add($line)
             $tasks[$i] = $readers[$i].ReadLineAsync()
@@ -2683,24 +2688,37 @@ function Test-SbIde([string]$Ide) {
     } else {
         # clion64.exe is a program without a console and prints nothing; clion.bat starts the same IDE with java.exe of
         # its runtime in the console, like clion.sh on Linux
+        # The version line "CLion <version>" is looked for in all lines: the runtime may write warnings before it.
+        # A time limit ends a CLion that does not return (a dialog, a lock of its folders).
         $dir = Get-SbStateValue 'tool.clion'
         $exe = Join-Path $dir 'bin\clion.bat'
         $files = @(Join-Path $ws 'clion.cmd')
-        $out = @()
-        if ($dir -ne '' -and (Test-Path -LiteralPath $exe -PathType Leaf)) {
-            $out = @(Get-SbLines (Get-SbProgram $exe 'SB_SETUP_FAKE_CLION_PROGRAM') @('--version'))
+        $seconds = $SbVersionTimeout
+        if ($env:SB_SETUP_FAKE_CLION_TIMEOUT) {
+            $seconds = [int]$env:SB_SETUP_FAKE_CLION_TIMEOUT
         }
-        if ($out.Count -eq 0) {
-            Write-SbSay "(i) FAIL: CLion in $dir does not start with --version, see setup.log"
-            Write-SbLog "clion.bat --version: exit code $script:SbFirstLineCode"
+        if ($dir -eq '' -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            Write-SbSay "(i) FAIL: CLion in $dir does not start with --version, $exe is missing"
             return $false
         }
-        $script:SbStateValues['ide.version'] = $out[0]
-        if (-not $out[0].Contains((Get-SbPinValue 'CLION_VERSION'))) {
-            Write-SbSay "(i) FAIL: $($out[0]), pinned is CLion $(Get-SbPinValue 'CLION_VERSION')"
+        $code = Invoke-SbTimed (Get-SbProgram $exe 'SB_SETUP_FAKE_CLION_PROGRAM') @('--version') $seconds -Quiet
+        $version = @($script:SbTimedLines | Where-Object { $_ -match '^\s*CLion\s+[0-9]' } | Select-Object -First 1)
+        if ($code -eq 124) {
+            Write-SbSay "(i) FAIL: CLion in $dir hit the time limit of $seconds s with --version, see setup.log"
+            return $false
+        }
+        if ($code -ne 0 -or $version.Count -eq 0) {
+            Write-SbSay ("(i) FAIL: CLion in $dir does not start with --version (exit code $code, " +
+                         "$($script:SbTimedLines.Count) lines without a version line), see setup.log")
+            return $false
+        }
+        $line = $version[0].Trim()
+        $script:SbStateValues['ide.version'] = $line
+        if (-not $line.Contains((Get-SbPinValue 'CLION_VERSION'))) {
+            Write-SbSay "(i) FAIL: $line, pinned is CLion $(Get-SbPinValue 'CLION_VERSION')"
             $failed = $true
         } else {
-            Write-SbSay "(i) $($out[0])"
+            Write-SbSay "(i) $line"
         }
     }
     foreach ($file in $files + $json) {

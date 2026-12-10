@@ -115,15 +115,25 @@ $BaseEnv.PATH = "$Stubs;$env:PATH"
 $BaseEnv.SB_SETUP_FAKE_OPENOCD_PROGRAM = Join-Path $Stubs 'openocd.cmd'
 $BaseEnv.SB_SETUP_FAKE_GDB_PROGRAM = Join-Path $Stubs 'gdb.cmd'
 # clion.cmd answers --version as CLion does (SB_TEST_CLION_VERSION instead of 9.9.9), SB_TEST_CLION_RC is its exit
-# code
+# code. SB_TEST_CLION_NOISE writes warnings of the runtime before the version line (to both outputs),
+# SB_TEST_CLION_NOLINE leaves the version line out, SB_TEST_CLION_SLEEP waits that many seconds first.
 [System.IO.File]::WriteAllLines((Join-Path $Stubs 'clion.cmd'), [string[]]@(
     '@echo off'
+    'if defined SB_TEST_CLION_SLEEP "%SystemRoot%\System32\ping.exe" -n %SB_TEST_CLION_SLEEP% 127.0.0.1 >nul'
     'if defined SB_TEST_CLION_RC exit /b %SB_TEST_CLION_RC%'
+    'if defined SB_TEST_CLION_NOISE echo OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader 1>&2'
+    'if defined SB_TEST_CLION_NOISE echo 2026-01-01 00:00:00,000 [ 100] WARN - #c.i.o.u.SystemInfo - test'
+    'if defined SB_TEST_CLION_NOLINE goto build'
     'if defined SB_TEST_CLION_VERSION (echo CLion %SB_TEST_CLION_VERSION%) else (echo CLion 9.9.9)'
+    ':build'
     'echo Build #CL-999.1, built on January 1, 2026'
     'exit /b 0'
 ), [System.Text.Encoding]::ASCII)
 $BaseEnv.SB_SETUP_FAKE_CLION_PROGRAM = Join-Path $Stubs 'clion.cmd'
+foreach ($key in @('SB_TEST_CLION_NOISE', 'SB_TEST_CLION_NOLINE', 'SB_TEST_CLION_SLEEP',
+                   'SB_SETUP_FAKE_CLION_TIMEOUT')) {
+    $BaseEnv[$key] = $null
+}
 # runas.cmd instead of the MCUXpresso installer with administrator rights: writes its argument to SB_TEST_LOG and
 # copies the installed IDE of the fixtures (SB_TEST_MCUX_TEMPLATE) to SB_SETUP_FAKE_MCUXPRESSO_BASE, unless
 # SB_TEST_RUNAS_RC is set (an installer that installs nothing)
@@ -2800,6 +2810,20 @@ if (Start-Case 'build check with vscode') {
     }
 }
 
+# The runtime of CLion may write warnings before the version line: 7i finds it in any line
+if (Start-Case 'clion version line after warnings') {
+    $custom = Get-CustomArgs 'clion'
+    $noise = $BuildEnv.Clone()
+    $noise.SB_TEST_CLION_NOISE = '1'
+    Invoke-Setup (@('--yes') + $custom) $noise
+    if ($Rc -eq 0 -and (Test-Output '[7] (i) CLion 9.9.9') -and (Test-Log '(time limit 120 s)') -and
+        (Test-FileLine (Join-Path $Dir 'setup-report.txt') '  7i  PASS') -and -not (Test-Output 'OpenJDK 64-Bit')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
 if (Start-Case 'build check with clion') {
     $custom = Get-CustomArgs 'clion'
     Invoke-Setup (@('--yes') + $custom) $BuildEnv
@@ -2965,7 +2989,11 @@ foreach ($check in @(
           'compile_commands.json missing, the code completion of VS Code needs it'),
         @('clion that does not start', 'clion', @{ SB_TEST_CLION_RC = '1' }, '(i) FAIL: CLion in '),
         @('clion of another version', 'clion', @{ SB_TEST_CLION_VERSION = '9.9.8' },
-          '(i) FAIL: CLion 9.9.8, pinned is CLion 9.9.9'))) {
+          '(i) FAIL: CLion 9.9.8, pinned is CLion 9.9.9'),
+        @('clion without a version line', 'clion', @{ SB_TEST_CLION_NOLINE = '1'; SB_TEST_CLION_NOISE = '1' },
+          'does not start with --version (exit code 0, 3 lines without a version line), see setup.log'),
+        @('clion that does not return', 'clion', @{ SB_TEST_CLION_SLEEP = '60'; SB_SETUP_FAKE_CLION_TIMEOUT = '3' },
+          'hit the time limit of 3 s with --version, see setup.log'))) {
     if (Start-Case "7i fails with $($check[0])") {
         $custom = Get-CustomArgs $check[1]
         Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $BuildEnv
