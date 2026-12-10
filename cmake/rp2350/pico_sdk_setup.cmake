@@ -65,6 +65,8 @@ function(sblib_rp2350_add_ram_checks)
     get_filename_component(_ours "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../sblib/linker/rp2350" ABSOLUTE)
     get_filename_component(_used "${PICO_LINKER_SCRIPT_PATH}" ABSOLUTE)
     if(NOT _used STREQUAL _ours)
+        message(STATUS "RP2350 RAM check skipped: PICO_LINKER_SCRIPT_PATH is ${_used}, "
+                "not the sblib memory map ${_ours}")
         return()
     endif()
     # Default binary type as in pico_standard_link of the SDK (its variable is not visible in this directory)
