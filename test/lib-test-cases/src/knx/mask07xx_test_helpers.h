@@ -11,6 +11,7 @@
 #ifndef TEST_SBLIB_KNX_MASK07XX_TEST_HELPERS_H_
 #define TEST_SBLIB_KNX_MASK07XX_TEST_HELPERS_H_
 
+#include <protocol.h> // grants access to private and protected members of the bcu classes
 #include "mask0701_fixture.h"
 
 #include <bus_irq_probe.h>

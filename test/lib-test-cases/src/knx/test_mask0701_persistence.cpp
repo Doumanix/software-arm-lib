@@ -8,6 +8,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <protocol.h> // grants access to private and protected members of the bcu classes
 #include "mask0701_fixture.h"
 #include "mask07xx_test_helpers.h"
 

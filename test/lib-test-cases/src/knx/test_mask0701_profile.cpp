@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <protocol.h> // grants access to private and protected members of the bcu classes
 #include "mask0701_fixture.h"
 
 #include <access_profile.h>
@@ -17,6 +18,8 @@
 
 #include <cstdio>
 #include <functional>
+
+#include <catch.hpp> // If possible, include catch.hpp as last header
 
 using F = Mask0701Fixture;
 using Data = std::vector<uint8_t>;

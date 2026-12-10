@@ -13,6 +13,8 @@
 
 #include <vector>
 
+#include <catch.hpp> // If possible, include catch.hpp as last header
+
 using F = Mask0701Fixture;
 
 namespace

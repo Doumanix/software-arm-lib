@@ -9,15 +9,13 @@
 #ifndef TEST_SBLIB_KNX_MASK0701_FIXTURE_H_
 #define TEST_SBLIB_KNX_MASK0701_FIXTURE_H_
 
-#include <protocol.h> // grants access to private and protected members of the bcu classes
 #include <bus_irq_probe.h>
 #include <spi_eeprom_emulator.h>
 
-#include <sblib/eib/userEepromFlash.h>
+#include <sblib/eib/mask0701.h>
 #include <sblib/eib/userEepromSpi.h>
-#include <sblib/eib/userEepromStore.h>
+#include <sblib/eib/userMemoryExtension.h>
 
-#include <sblib/bits.h>
 #include <sblib/mem_mapper.h>
 
 #include <cstdint>

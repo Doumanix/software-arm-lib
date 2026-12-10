@@ -7,13 +7,13 @@
  * published by the Free Software Foundation.
  */
 
+#include <protocol.h> // grants access to private and protected members of the bcu classes
 #include "mask0701_fixture.h"
 #include "mask07xx_test_helpers.h"
 #include "probe_backend.h"
 #include "write_failure_reset.h"
 #include "../fatal_error_throws.h"
 #include <iap_emu.h>
-#include <protocol.h> // grants access to private and protected members of the bcu classes
 #include <sblib/eib/bcu2.h>
 #include <sblib/eib/mask0701.h>
 #include <sblib/eib/systemb.h>
