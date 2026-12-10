@@ -2202,9 +2202,12 @@ if (Start-Case 'mcuxpresso in a dry run') {
 # Waiting for the download: Enter looks again, q stops; --resume continues there, the installer runs after a y
 if (Start-Case 'mcuxpresso waits for the download and continues with resume') {
     Invoke-McuxBefore5
-    Invoke-Setup @('--stop-after', '5') (Get-McuxEnv) "`nq`n"
+    # q stops at once: the lines after it are not read (no second "not found yet")
+    Invoke-Setup @('--stop-after', '5') (Get-McuxEnv) "`nq`n`n`n"
     $first = $Rc
-    $waited = (Test-Output ('[5]   1. sign in at https://www.nxp.com/mcuxpresso/ide and open the downloads ' +
+    $waited = ([regex]::Matches($Output, 'MCUXpressoIDE_9\.9\.99\.exe not found yet')).Count -eq 1 -and
+              (Test-Log 'Press Enter when the file is there, q stops -> q') -and
+              (Test-Output ('[5]   1. sign in at https://www.nxp.com/mcuxpresso/ide and open the downloads ' +
                             'of the IDE')) -and
               (Test-Output "[5]   3. put it into $Dir\downloads") -and
               (Test-Output "[5] $Dir\downloads\MCUXpressoIDE_9.9.99.exe not found yet") -and
