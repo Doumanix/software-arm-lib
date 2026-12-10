@@ -1664,6 +1664,10 @@ function Wait-SbMcuxFile([string]$File) {
     if (Test-Path -LiteralPath $path -PathType Leaf) {
         return
     }
+    # --yes takes Enter for each question: waiting would never end (Test-SbMcuxNotYes stops before already)
+    if ($script:SbYes) {
+        Stop-SbSetup 2 "downloads\$File is missing, the setup does not wait for it with --yes"
+    }
     Write-SbSay 'the MCUXpresso IDE needs an NXP account for the download, the setup cannot fetch it:'
     Write-SbSay "  1. sign in at $SbMcuxPage and open the downloads of the IDE"
     Write-SbSay "  2. download exactly $File (Windows)"
