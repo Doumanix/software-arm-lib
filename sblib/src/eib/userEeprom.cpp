@@ -132,9 +132,13 @@ UserEeprom::UserEeprom(const uint32_t start, const uint32_t size, const uint32_t
     uint8_t* page = findValidPage();
 
     if (page)
+    {
         memcpy(userEepromData, page, size);
+    }
     else
+    {
         memset(userEepromData, 0, size); ///\todo should filling with zeros indicate a readError? if yes, then it should be somewhere reported
+    }
 
     modified(false);
 }
