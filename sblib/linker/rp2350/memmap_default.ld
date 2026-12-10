@@ -21,6 +21,11 @@
  * - newlib: memcpy, memcmp, memset, memmove (the SDK pattern lib_a-mem*.o does not match the
  *   member names libc_a-mem*.o of the Arm GNU toolchain 13; with nosys.specs they come from libg.a)
  *
+ * Check: after linking, cmake/rp2350/sblib_ram_check.cmake fails the build if a function reached by direct calls
+ * from the interrupt entries listed there lies in flash, and names the source file whose object is missing here.
+ * Indirect calls (virtual functions, function pointers) are not followed, and interrupt handlers of the application
+ * are not checked; an application places them in RAM with __not_in_flash_func.
+ *
  */
 
 /* Based on GCC ARM embedded samples.
