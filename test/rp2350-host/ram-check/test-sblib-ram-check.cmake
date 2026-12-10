@@ -1,0 +1,76 @@
+# Tests for cmake/rp2350/sblib_ram_check.cmake, without toolchain and without network.
+#
+# Usage (CTest test rp2350_ram_check_tests of test/rp2350-host):
+#   cmake -P test/rp2350-host/ram-check/test-sblib-ram-check.cmake
+#
+# Each case runs the script as a process of its own on a shortened objdump -d output in fixtures/ (DISASSEMBLY instead
+# of ELF and OBJDUMP) and checks the exit code and the message. The fixtures follow the address map of the RP2350
+# (datasheet, section 2.2 "Address map"): ROM from 0x00000000, XIP flash from 0x10000000, SRAM from 0x20000000.
+# The functions in .data stand for the interrupt path that the linker script places in RAM; the entry is
+# Bus::timerInterruptHandler(), one of the entries of the script.
+#   ram-path-clean.dis     the path calls a ROM function; main() calls iapProgram() in flash, not reached from the entry
+#   ram-path-to-flash.dis  the path calls iapProgram() in flash through a linker veneer in RAM
+# The last line has the form of the Catch result, so that the CTest evaluation of the CI and of the port regression
+# counts the cases.
+#
+# Not checked: the disassembly of a real program, the hook in cmake/rp2350/pico_sdk_setup.cmake, addr2line and c++filt
+# (the RP2350 builds run them).
+
+cmake_minimum_required(VERSION 3.28)
+
+get_filename_component(T_REPO "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+set(T_SCRIPT "${T_REPO}/cmake/rp2350/sblib_ram_check.cmake")
+set(T_FIXTURES "${CMAKE_CURRENT_LIST_DIR}/fixtures")
+
+set_property(GLOBAL PROPERTY T_CASES 0)
+set_property(GLOBAL PROPERTY T_ASSERTIONS 0)
+set_property(GLOBAL PROPERTY T_FAILED "")
+
+# Counts an assertion; adds the case to the failed ones if the condition (arguments of if(), as a list) is false
+function(t_check case condition text)
+    set(_ok FALSE)
+    cmake_language(EVAL CODE "if(${condition})\n    set(_ok TRUE)\nendif()")
+    get_property(_n GLOBAL PROPERTY T_ASSERTIONS)
+    math(EXPR _n "${_n} + 1")
+    set_property(GLOBAL PROPERTY T_ASSERTIONS ${_n})
+    if(NOT _ok)
+        message("FAIL ${case}: ${text}")
+        set_property(GLOBAL APPEND PROPERTY T_FAILED "${case}")
+    endif()
+endfunction()
+
+# Runs the script on a fixture: out_rc = exit code, out_text = stdout and stderr
+function(t_run fixture out_rc out_text)
+    execute_process(COMMAND "${CMAKE_COMMAND}" "-DDISASSEMBLY=${T_FIXTURES}/${fixture}" -P "${T_SCRIPT}"
+        RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
+    set(${out_rc} "${_rc}" PARENT_SCOPE)
+    set(${out_text} "${_out}${_err}" PARENT_SCOPE)
+    get_property(_n GLOBAL PROPERTY T_CASES)
+    math(EXPR _n "${_n} + 1")
+    set_property(GLOBAL PROPERTY T_CASES ${_n})
+endfunction()
+
+# Case 1: a path in RAM that calls into ROM passes; the flash function of main() is not part of the path
+set(_case "clean path")
+t_run(ram-path-clean.dis _rc _text)
+t_check("${_case}" "${_rc} EQUAL 0" "exit code ${_rc}, expected 0:\n${_text}")
+string(FIND "${_text}" "1 interrupt entries, 3 functions reached, none in flash" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "summary missing:\n${_text}")
+
+# Case 2: a call from RAM into the flash (through a veneer) fails and names the function and the caller of the path
+set(_case "call into flash")
+t_run(ram-path-to-flash.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "_Z10iapProgramPhPKhj at 0x10000240 (flash)" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "flash function missing:\n${_text}")
+string(FIND "${_text}" "called by _ZN3Bus11handleTelegramEb at 0x20002ab0" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "caller missing:\n${_text}")
+
+get_property(_cases GLOBAL PROPERTY T_CASES)
+get_property(_assertions GLOBAL PROPERTY T_ASSERTIONS)
+get_property(_failed GLOBAL PROPERTY T_FAILED)
+if(_failed)
+    list(REMOVE_DUPLICATES _failed)
+    message(FATAL_ERROR "test cases failed: ${_failed}")
+endif()
+message("All tests passed (${_assertions} assertions in ${_cases} test cases)")
