@@ -137,6 +137,9 @@ $SbMcuxBuildTimeout = 3600
 # ${workspace_loc:/CMSIS_CORE_LPC11xx/Release} and ${workspace_loc:/sblib/Release} (its .cproject), so these two come
 # first; it needs no logger. One run per build names the build that fails.
 $SbMcuxBuilds = @('CMSIS_CORE_LPC11xx/Release', 'sblib/Release', 'out8-bcu1/Release o8 4t')
+# Exit code of a program that Ctrl+C ended (STATUS_CONTROL_C_EXIT, 0xC000013A); the script then ends with 130 as on
+# Linux (128 + SIGINT)
+$SbCtrlCExit = -1073741510
 # Space of the IDEs in tools\, for the report
 $SbVscodeSpace = 'about 1.4 GB'
 $SbClionSpace = 'about 6.7 GB'
@@ -270,8 +273,50 @@ function Stop-SbSetup([int]$Code, [string]$Text) {
     exit $Code
 }
 
+# Ends the child processes of this script with their children (curl, git, cmake, ninja, the IDE), not the console
+# host; after Ctrl+C they have mostly ended already, as Windows sends it to every process of the console
+function Stop-SbChildren {
+    try {
+        $all = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop)
+    } catch {
+        Write-SbLog "child processes: $_"
+        return
+    }
+    $parents = @([uint32]$PID)
+    $ids = [System.Collections.Generic.List[uint32]]::new()
+    $found = @()
+    while ($parents.Count -gt 0) {
+        $children = @($all | Where-Object { $_.ParentProcessId -in $parents -and $_.ProcessId -ne $PID -and
+                                            $_.Name -ne 'conhost.exe' -and -not $ids.Contains($_.ProcessId) })
+        foreach ($child in $children) {
+            $ids.Add($child.ProcessId)
+        }
+        $found += $children
+        $parents = @($children | ForEach-Object { $_.ProcessId })
+    }
+    foreach ($child in $found) {
+        Write-SbLog "ending the child process $($child.Name) ($($child.ProcessId))"
+        Stop-Process -Id $child.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Ctrl+C: ends the child processes, notes the step in setup.log and on the console. The state keeps the done steps,
+# the next start continues at the first open step as after any other stop.
+function Write-SbInterrupted {
+    Stop-SbChildren
+    Write-SbSay "interrupted in step $script:SbStep (Ctrl+C); start the script again to continue (--resume)"
+}
+
+# A program ended because of Ctrl+C: the script ends as well, with 130
+function Stop-SbInterrupted {
+    Write-SbInterrupted
+    $script:SbEnded = $true
+    exit 130
+}
+
 # Runs a program, its output goes to the console and to the log; returns its exit code. <Environment> sets
-# environment variables for this program only ($null removes one), <Dir> is its working folder.
+# environment variables for this program only ($null removes one), <Dir> is its working folder. A program that Ctrl+C
+# ended stops the script (exit code 130).
 function Invoke-SbLogged {
     param([string]$Exe, [string[]]$Arguments = @(), [string]$Dir = '', [hashtable]$Environment = @{})
     $saved = @{}
@@ -302,6 +347,9 @@ function Invoke-SbLogged {
         foreach ($key in $saved.Keys) {
             [Environment]::SetEnvironmentVariable($key, $saved[$key])
         }
+    }
+    if ($code -eq $SbCtrlCExit) {
+        Stop-SbInterrupted
     }
     return $code
 }
@@ -1821,6 +1869,9 @@ function Invoke-SbTimed([string]$Exe, [string[]]$Arguments, [int]$Seconds) {
     if ($timedOut) {
         Write-SbLog "hit the time limit of $Seconds s, ended"
         return 124
+    }
+    if ($process.ExitCode -eq $SbCtrlCExit) {
+        Stop-SbInterrupted
     }
     return $process.ExitCode
 }
@@ -3376,12 +3427,22 @@ function Invoke-SbMain([string[]]$Arguments) {
     $script:SbEnded = $true
 }
 
-# Ctrl+C ends the script without running on; the next start continues at the first open step as after any other stop
+# Ctrl+C stops PowerShell between two commands and runs finally: an error is caught before, and every planned end
+# sets SbEnded, so a run that is not ended there was interrupted. Windows sends Ctrl+C to every process of the
+# console, the child processes end as well (those left are ended); the script ends with 130 as on Linux. The next
+# start continues at the first open step as after any other stop.
 try {
     Invoke-SbMain ([string[]]$args)
+} catch {
+    Write-SbLog "$($_.ScriptStackTrace)"
+    Write-SbSay "ERROR: $_"
+    $SbEnded = $true
+    exit 1
 } finally {
     if (-not $SbEnded) {
-        Write-SbLog "[$SbStep] interrupted in step $SbStep; start the script again to continue"
+        Write-SbInterrupted
+        Wait-SbWindow
+        [Environment]::Exit(130)
     }
     Wait-SbWindow
 }

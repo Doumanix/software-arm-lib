@@ -66,7 +66,8 @@ $BaseEnv = @{
 # Stub cmake.cmd in PATH: --version, otherwise it writes its arguments and the environment of the build to
 # SB_TEST_LOG; --workflow creates the build files of one Release image in the working folder and the
 # compile_commands.json of the preset (not with SB_TEST_NO_COMPILE_COMMANDS). SB_TEST_CMAKE_RC is the exit code of
-# every call, SB_TEST_RP_RC the one of the RP2350 workflow.
+# every call, SB_TEST_RP_RC the one of the RP2350 workflow. SB_TEST_CMAKE_SLEEP waits that many seconds with ping.exe
+# first and then writes "slept".
 $Stubs = Join-Path $Work 'stub tools'
 $null = New-Item -ItemType Directory -Force -Path $Stubs
 [System.IO.File]::WriteAllLines((Join-Path $Stubs 'cmake.cmd'), [string[]]@(
@@ -75,6 +76,8 @@ $null = New-Item -ItemType Directory -Force -Path $Stubs
     '>>"%SB_TEST_LOG%" echo %*'
     '>>"%SB_TEST_LOG%" echo env SOURCE_DATE_EPOCH=%SOURCE_DATE_EPOCH% ARM_TOOLCHAIN_PATH=%ARM_TOOLCHAIN_PATH%'
     '>>"%SB_TEST_LOG%" echo rpenv PICO_SDK_PATH=%PICO_SDK_PATH% PICOTOOL_DIR=%PICOTOOL_DIR% in %CD%'
+    'if defined SB_TEST_CMAKE_SLEEP "%SystemRoot%\System32\ping.exe" -n %SB_TEST_CMAKE_SLEEP% 127.0.0.1 >nul'
+    'if defined SB_TEST_CMAKE_SLEEP >>"%SB_TEST_LOG%" echo slept'
     'if defined SB_TEST_CMAKE_RC exit /b %SB_TEST_CMAKE_RC%'
     'if "%~3"=="build-rp2350-pico2-all" if defined SB_TEST_RP_RC exit /b %SB_TEST_RP_RC%'
     'if not "%~1"=="--workflow" exit /b 0'
@@ -197,6 +200,7 @@ $BaseEnv.SB_SETUP_FAKE_CLION_BASE_URL = $Nowhere
 $BaseEnv.SB_TEST_OPENOCD_RC = $null
 $BaseEnv.SB_TEST_GDB_RC = $null
 $BaseEnv.SB_TEST_PROBE_RC = $null
+$BaseEnv.SB_TEST_CMAKE_SLEEP = $null
 
 function Write-Pass {
     $script:Passed++
@@ -3246,6 +3250,18 @@ if (Start-Case 'starter in a dry run') {
 # redirected. <extra> are environment variables for it ($null removes one); output only in setup.log, exit code in Rc.
 # Returns false if it did not end within <seconds> (it is ended then).
 function Invoke-NewConsole([string]$File, [string]$Arguments, [hashtable]$Extra = @{}, [int]$Seconds = 120) {
+    $process = Start-NewConsole $File $Arguments $Extra
+    if (-not $process.WaitForExit($Seconds * 1000)) {
+        $process.Kill($true)
+        $script:Rc = -1
+        return $false
+    }
+    $script:Rc = $process.ExitCode
+    return $true
+}
+
+# Starts <file> <arguments> as Invoke-NewConsole and returns the process at once
+function Start-NewConsole([string]$File, [string]$Arguments, [hashtable]$Extra) {
     $saved = @{}
     foreach ($key in $Extra.Keys) {
         $saved[$key] = [Environment]::GetEnvironmentVariable($key)
@@ -3262,13 +3278,7 @@ function Invoke-NewConsole([string]$File, [string]$Arguments, [hashtable]$Extra 
             [Environment]::SetEnvironmentVariable($key, $saved[$key])
         }
     }
-    if (-not $process.WaitForExit($Seconds * 1000)) {
-        $process.Kill($true)
-        $script:Rc = -1
-        return $false
-    }
-    $script:Rc = $process.ExitCode
-    return $true
+    return $process
 }
 
 # Environment of a starter in a new console: the running pwsh in PATH, no key is read at the end
@@ -3306,6 +3316,104 @@ if (Start-Case 'starter in an open console does not wait') {
         } else {
             Write-Fail "ended $ended, rc $Rc"
         }
+    }
+}
+
+# Ctrl+C: a program that Ctrl+C ended returns STATUS_CONTROL_C_EXIT (0xC000013A); the setup ends with 130 as on Linux,
+# notes the step, and --resume continues at that step
+$CtrlCExit = '-1073741510'
+if (Start-Case 'ctrl+c of a child ends the setup with 130') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $BuildEnv
+    $before = $Rc
+    $interrupt = $BuildEnv.Clone()
+    $interrupt.SB_TEST_CMAKE_RC = $CtrlCExit
+    Invoke-Setup @('--yes') $interrupt
+    $state = Join-Path $Dir 'setup-state.txt'
+    $stopped = $Rc -eq 130 -and
+               (Test-Output '[7] interrupted in step 7 (Ctrl+C); start the script again to continue (--resume)') -and
+               (Test-Log '[7] interrupted in step 7 (Ctrl+C)') -and -not (Test-Output '(a) FAIL') -and
+               (Test-FileLine $state 'done=6') -and -not (Test-FileLine $state 'done=7')
+    $first = $Rc
+    Invoke-Setup @('--yes', '--resume') $BuildEnv
+    if ($before -eq 0 -and $stopped -and $Rc -eq 0 -and
+        (Test-Output 'continuing an earlier run, done steps: 0 1 2 3 4 5 6') -and (Test-Output '[7] (a) PASS') -and
+        (Test-FileLine $state 'done=7')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $before, $first and $Rc"
+    }
+}
+
+# A real Ctrl+C in the console of the setup (GenerateConsoleCtrlEvent, as the keyboard sends it) while the stub cmake
+# waits in ping.exe: the setup ends with 130, the step is in setup.log, the state is the one before the step, and no
+# child process is left
+$CtrlCSender = Join-Path $Stubs 'send-ctrl-c.ps1'
+[System.IO.File]::WriteAllLines($CtrlCSender, [string[]]@(
+    'param([int]$Target)'
+    'Add-Type -Namespace SbTest -Name Ctrl -MemberDefinition (@('
+    '    "[DllImport(""kernel32.dll"")] public static extern bool FreeConsole();"'
+    '    "[DllImport(""kernel32.dll"")] public static extern bool AttachConsole(uint p);"'
+    '    "[DllImport(""kernel32.dll"")] public static extern bool SetConsoleCtrlHandler(System.IntPtr h, bool a);"'
+    '    "[DllImport(""kernel32.dll"")] public static extern bool GenerateConsoleCtrlEvent(uint e, uint g);"'
+    ') -join " ")'
+    '$null = [SbTest.Ctrl]::FreeConsole()'
+    'if (-not [SbTest.Ctrl]::AttachConsole($Target)) { exit 3 }'
+    '$null = [SbTest.Ctrl]::SetConsoleCtrlHandler([System.IntPtr]::Zero, $true)'
+    'if (-not [SbTest.Ctrl]::GenerateConsoleCtrlEvent(0, 0)) { exit 4 }'
+    'exit 0'
+))
+
+# Processes of ping.exe with <count> as its -n, without those of an earlier test (PingBefore)
+$PingBefore = @()
+function Get-PingProcesses([string]$Count) {
+    return @(Get-CimInstance -ClassName Win32_Process -Filter "Name = 'PING.EXE'" |
+             Where-Object { "$($_.CommandLine)".Contains("-n $Count 127.0.0.1") -and
+                            $_.ProcessId -notin $script:PingBefore })
+}
+
+if (Start-Case 'ctrl+c ends the setup and its child processes') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $BuildEnv
+    $before = $Rc
+    $extra = @{}
+    foreach ($table in @($BaseEnv, $BuildEnv)) {
+        foreach ($key in $table.Keys) {
+            $extra[$key] = $table[$key]
+        }
+    }
+    $extra.SB_TEST_LOG = "$Dir.cmake.log"
+    $extra.SB_TEST_CMAKE_SLEEP = '97'
+    $extra.SB_SETUP_FAKE_KEY = '1'
+    $PingBefore = @(Get-PingProcesses '97' | ForEach-Object { $_.ProcessId })
+    $process = Start-NewConsole $Pwsh ('-NoProfile -File "' + (Join-Path $Dir 'selfbus-setup.ps1') + '" --yes') $extra
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    while (@(Get-PingProcesses '97').Count -eq 0 -and -not $process.HasExited -and $watch.Elapsed.TotalSeconds -lt 60) {
+        [System.Threading.Thread]::Sleep(300)
+    }
+    $sent = -1
+    if (-not $process.HasExited) {
+        & $Pwsh -NoProfile -File $CtrlCSender $process.Id
+        $sent = $LASTEXITCODE
+    }
+    if (-not $process.WaitForExit(30000)) {
+        $process.Kill($true)
+    }
+    $Rc = $process.ExitCode
+    $watch.Restart()
+    while (@(Get-PingProcesses '97').Count -gt 0 -and $watch.Elapsed.TotalSeconds -lt 10) {
+        [System.Threading.Thread]::Sleep(300)
+    }
+    $left = @(Get-PingProcesses '97').Count
+    $state = Join-Path $Dir 'setup-state.txt'
+    if ($before -eq 0 -and $sent -eq 0 -and $Rc -eq 130 -and $left -eq 0 -and
+        (Test-Log '[7] interrupted in step 7 (Ctrl+C); start the script again to continue (--resume)') -and
+        (Test-FileLine $state 'done=6') -and -not (Test-FileLine $state 'done=7') -and
+        -not [System.IO.File]::ReadAllText("$Dir.cmake.log").Contains('slept')) {
+        Write-Pass
+    } else {
+        Get-PingProcesses '97' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Write-Fail "rc $before and $Rc, sent $sent, $left ping.exe left"
     }
 }
 
