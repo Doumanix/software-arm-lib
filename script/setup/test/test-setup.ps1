@@ -354,7 +354,7 @@ function New-McuxInstall([string]$Dir, [string]$Version) {
     New-TextFile "$Dir\ide\mcuxpressoidec.exe" 'test mcuxpressoidec'
     New-TextFile "$Dir\ide\mcuxpressoide.exe" 'test mcuxpressoide'
     New-TextFile "$Dir\unins000.exe" 'test uninstaller'
-    $src = "$Dir.plugin"
+    $src = Join-Path $Work ("plugin " + [guid]::NewGuid().ToString('N'))
     New-TextFile "$src\about.mappings" "0=MCUXpresso IDE v$Version [2026-01-01]`n"
     $null = New-Item -ItemType Directory -Force -Path "$Dir\ide\plugins"
     New-Zip $src "$Dir\ide\plugins\com.nxp.mcuxpresso.ide_9.9.0.202601010000.jar"
@@ -501,6 +501,8 @@ function New-Fixtures {
     )
     New-TextFile "$FixLib\script\tool-pins.txt" (($pins -join "`n") + "`n")
     New-TextFile "$FixLib\script\build-lpc.cmake" "# test`n"
+    # Build folders are ignored as in the repositories
+    New-TextFile "$FixLib\.gitignore" "cmake-build/`n"
     New-TextFile "$FixLib\openocd\sbdap_pico2.cfg" "# test`n"
     New-TextFile "$FixLib\openocd\sbdap_lpc1115.cfg" "# test`n"
     New-TextFile "$FixLib\examples\rp2350-smoke\CMakePresets.json" "{}`n"
@@ -513,6 +515,7 @@ function New-Fixtures {
     New-TextFile "$FixApps\.gitmodules" ("[submodule `"software-arm-lib`"]`n`tpath = software-arm-lib`n" +
                                          "`turl = https://example.invalid/lib.git`n")
     New-TextFile "$FixApps\actuators\outputs\out8-bcu1\CMakePresets.json" "{}`n"
+    New-TextFile "$FixApps\.gitignore" "cmake-build/`n"
     & git -C $FixApps @Git init -q
     & git -C $FixApps @Git add -A
     & git -C $FixApps @Git update-index --add --cacheinfo "160000,$libHash,software-arm-lib"
@@ -2377,7 +2380,7 @@ function Invoke-McuxWorkspace([hashtable]$Extra = @{}, [string[]]$Arguments = @(
     foreach ($key in $Extra.Keys) {
         $mcux[$key] = $Extra[$key]
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $script:Dir 'nxp'))) {
+    if (-not (Test-Path -LiteralPath (Join-Path $script:Dir 'nxp\MCUXpressoIDE_9.9.99'))) {
         New-McuxInstall (Join-Path $script:Dir 'nxp\MCUXpressoIDE_9.9.99') '9.9 [Build 99]'
     }
     Invoke-Setup ($Arguments + (Get-CustomArgs 'mcuxpresso')) $mcux
@@ -2753,7 +2756,7 @@ if (Start-Case 'build check with stubs') {
                                 '2e8a:000c)')) -and
         $calls.Contains('openocd --version') -and
         (Test-FileLine $report '  7i  SKIP (--ide none)') -and (Test-FileLine $report '  none (--ide none)') -and
-        (Test-FileLine $report '  7j  SKIP (not available on Windows yet)') -and
+        (Test-FileLine $report '  7j  SKIP (no --ide mcuxpresso)') -and
         (Test-FileLine $report "$bin  Release/out8-bcu1.bin") -and
         (Test-FileLine $report 'SOURCE_DATE_EPOCH: 1735689600') -and
         (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=7') -and
@@ -2803,6 +2806,130 @@ if (Start-Case 'build check with clion') {
                                 'CMake, Ninja and the toolchains)')) -and
         (Test-FileLine $report "  Start CLion: `"$Dir\workspace\clion.cmd`"") -and
         -not (Test-Output 'JSON')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# Build check with MCUXpresso: the IDE installed before in <Dir>\nxp, the stubs for cmake and mcuxpressoidec.exe
+function Invoke-McuxBuild([hashtable]$Extra = @{}, [string[]]$Arguments = @()) {
+    $mcux = $BuildEnv.Clone()
+    $mcux.SB_SETUP_FAKE_MCUXPRESSO_BASE = Join-Path $script:Dir 'nxp'
+    $mcux.USERPROFILE = Join-Path $script:Dir 'profile'
+    foreach ($key in $Extra.Keys) {
+        $mcux[$key] = $Extra[$key]
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $script:Dir 'nxp\MCUXpressoIDE_9.9.99'))) {
+        New-McuxInstall (Join-Path $script:Dir 'nxp\MCUXpressoIDE_9.9.99') '9.9 [Build 99]'
+    }
+    Invoke-Setup ($Arguments + (Get-CustomArgs 'mcuxpresso')) $mcux
+}
+
+if (Start-Case 'build check with mcuxpresso') {
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $Dir 'nxp\LinkServer_9.9.1'),
+                                                     (Join-Path $Dir 'profile\.eclipse')
+    Invoke-McuxBuild
+    $report = Join-Path $Dir 'setup-report.txt'
+    $ide = "$Dir\nxp\MCUXpressoIDE_9.9.99"
+    $builds = @(Get-McuxCalls | Where-Object { $_.Contains(' -cleanBuild ') })
+    $lines = @()
+    if (Test-Path -LiteralPath $report) {
+        $lines = @([System.IO.File]::ReadAllLines($report))
+    }
+    $notIn = [array]::IndexOf($lines, 'Not in the folder:')
+    if ($Rc -eq 0 -and $builds.Count -eq 3 -and $builds[0].EndsWith(' -cleanBuild CMSIS_CORE_LPC11xx/Release') -and
+        $builds[1].EndsWith(' -cleanBuild sblib/Release') -and
+        $builds[2].EndsWith(' -cleanBuild "out8-bcu1/Release o8 4t"') -and
+        (Test-Output '[7] (i) MCUXpresso IDE 9.9.99 in ') -and
+        (Test-Output '[7] (j) MCUXpresso headless -cleanBuild out8-bcu1/Release o8 4t') -and
+        (Test-Output '[7] (j) git status of the library and the apps: no changes') -and
+        (Test-Output '[7] (j) PASS') -and (Test-FileLine $report '  7i  PASS') -and
+        (Test-FileLine $report '  7j  PASS') -and
+        (Test-FileLine $report "  MCUXpresso: MCUXpresso IDE 9.9.99 ($ide), installed before this setup") -and
+        (Test-FileLine $report ('  Build:      7j builds CMSIS_CORE_LPC11xx/Release, sblib/Release, ' +
+                                'out8-bcu1/Release o8 4t headless')) -and
+        $notIn -gt 0 -and $lines[$notIn + 1] -eq "  ${ide}: MCUXpresso IDE, installed before this setup" -and
+        $lines[$notIn + 2] -eq ("    remove it in the Windows settings (Apps, `"MCUXpresso IDE`") or with " +
+                                "$ide\unins000.exe") -and
+        (Test-FileLine $report "  Other folders in $Dir\nxp: LinkServer_9.9.1") -and
+        (Test-FileLine $report "  Folders of the IDE in your user profile: $Dir\profile\.eclipse") -and
+        (Test-FileLine $report "  Start MCUXpresso: `"$Dir\workspace\mcuxpresso.cmd`"") -and
+        (Get-RepoChanges) -eq '') {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, $($builds.Count) builds, changes: $(Get-RepoChanges)"
+    }
+}
+
+# Each way a build of the IDE can fail makes 7j FAIL and the setup end with 5
+if (Start-Case 'mcuxpresso build results') {
+    $bad = @(
+        'Build Finished. 2 errors, 0 warnings. (took 1s)|(j) FAIL: CMSIS_CORE_LPC11xx/Release: 2 errors, see setup.log'
+        'Build Failed.|(j) FAIL: CMSIS_CORE_LPC11xx/Release: Build Failed, see setup.log'
+        ('nothing built|(j) FAIL: CMSIS_CORE_LPC11xx/Release ended with the exit code 0, 0 build results, see ' +
+         'setup.log')
+    )
+    Invoke-McuxBuild @{} @('--stop-after', '6')
+    $wrong = @()
+    foreach ($line in $bad) {
+        $parts = $line.Split('|')
+        Invoke-McuxBuild @{ SB_TEST_MCUX_RESULT = $parts[0] } @('--restart')
+        if ($Rc -ne 5 -or -not (Test-Output "[7] $($parts[1])") -or
+            -not (Test-FileLine (Join-Path $Dir 'setup-report.txt') '  7j  FAIL')) {
+            $wrong += "'$($parts[0])' (rc $Rc)"
+        }
+    }
+    if ($wrong.Count -eq 0) {
+        Write-Pass
+    } else {
+        Write-Fail "not FAIL: $($wrong -join ', ')"
+    }
+}
+
+if (Start-Case 'mcuxpresso build exit code fails 7j') {
+    Invoke-McuxBuild @{} @('--stop-after', '6')
+    Invoke-McuxBuild @{ SB_TEST_MCUX_RC = '1' }
+    Assert-Expect 5 '[7] (j) FAIL: sblib/Release ended with the exit code 1, 1 build results, see setup.log'
+}
+
+# The rewrites of the IDE at the builds are reset, the build check passes
+if (Start-Case 'mcuxpresso build resets the .cproject rewrites') {
+    Invoke-McuxBuild @{ SB_TEST_MCUX_REWRITE = '1' }
+    if ($Rc -eq 0 -and (Get-RepoChanges) -eq '' -and
+        (Test-Output '[7] reset the build change of sblib/.cproject') -and
+        (Test-Output '[7] reset the build change of actuators/outputs/out8-bcu1/.cproject') -and
+        (Test-Output '[7] (j) PASS')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, changes: $(Get-RepoChanges)"
+    }
+}
+
+# Files that the build leaves in the repositories make 7j FAIL; they are listed and kept
+if (Start-Case 'mcuxpresso build with changes in the repositories fails 7j') {
+    Invoke-McuxBuild @{ SB_TEST_MCUX_DIRTY = '1' }
+    if ($Rc -eq 5 -and (Test-FileLine (Join-Path $Dir 'setup-report.txt') '  7j  FAIL') -and
+        (Test-Output '[7] (j) FAIL: the repositories have changes after the build (git status --porcelain):') -and
+        (Test-Output '[7] (j)   lib:  ?? sblib/stray.txt') -and
+        (Test-Output '[7] (j)   apps: ?? actuators/outputs/out8-bcu1/stray.txt') -and
+        (Test-Path -LiteralPath (Join-Path (Get-LibDir) 'sblib\stray.txt'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# A .cproject with changes of the developer before the build is not reset and is marked in the list of 7j
+if (Start-Case 'mcuxpresso build marks an own .cproject change') {
+    Invoke-McuxBuild @{} @('--stop-after', '6')
+    $own = Join-Path (Get-LibDir) 'sblib\.cproject'
+    [System.IO.File]::AppendAllText($own, "<!-- my change -->`n")
+    Invoke-McuxBuild @{ SB_TEST_MCUX_REWRITE = '1' }
+    if ($Rc -eq 5 -and [System.IO.File]::ReadAllText($own).Contains('<!-- my change -->') -and
+        (Test-Output ('[7] (j)   lib:   M sblib/.cproject (changed before the build; the IDE may have rewritten it ' +
+                      'too, check before you commit)')) -and
+        (Test-Output '[7] reset the build change of logging/.cproject')) {
         Write-Pass
     } else {
         Write-Fail "rc $Rc"

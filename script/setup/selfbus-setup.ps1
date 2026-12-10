@@ -156,7 +156,6 @@ $SbProbes = @(
     [pscustomobject]@{ Name = 'SBDAP'; Id = '1209:da42' }
     [pscustomobject]@{ Name = 'Raspberry Pi Debug Probe'; Id = '2e8a:000c' }
 )
-$SbNotYet = 'not available on Windows yet'
 
 $SbRoot = $PSScriptRoot
 $SbStartDir = (Get-Location).ProviderPath
@@ -2692,6 +2691,122 @@ function Test-SbIde([string]$Ide) {
     return $true
 }
 
+# Step 7 (j): the MCUXpresso IDE builds headless in its workspace, each build of SbMcuxBuilds with -cleanBuild and a
+# time limit; PASS needs the exit code 0, "0 errors" in each result line of the IDE and no "Build Failed" (CDT writes
+# it when a build fails, also besides a count of errors). The .cproject files that the IDE rewrote are reset (only
+# those without changes before); then git status of the library and of the apps (without their submodule, which is
+# the library) must be empty, otherwise the changed files are listed; a .cproject that had changes of the developer
+# before (SbMcuxOwn) is marked, it may hold the rewrite of the IDE as well. The size of the outputs is only shown.
+function Test-SbMcuxBuild {
+    $lib = Get-SbLibDir
+    $dir = Get-SbStateValue 'tool.mcuxpresso'
+    if ($dir -eq '' -or -not (Test-Path -LiteralPath (Join-Path $dir 'ide\mcuxpressoidec.exe') -PathType Leaf)) {
+        Write-SbSay "(j) FAIL: no MCUXpresso IDE in $dir\ide\mcuxpressoidec.exe"
+        return $false
+    }
+    $git = Get-SbGitForTools
+    $failed = $false
+    $seconds = Get-SbMcuxTimeout $SbMcuxBuildTimeout
+    Save-SbMcuxClean
+    foreach ($build in $SbMcuxBuilds) {
+        $project = $build.Split('/')[0]
+        $config = $build.Substring($project.Length + 1)
+        Write-SbSay "(j) MCUXpresso headless -cleanBuild $build"
+        $code = Invoke-SbMcuxHeadless $seconds @('-cleanBuild', $build)
+        $results = @($script:SbTimedLines | ForEach-Object {
+            [regex]::Matches($_, 'Build Finished\. [0-9]* errors|Build Failed') | ForEach-Object { $_.Value }
+        })
+        if ($code -ne 0 -or $results.Count -eq 0) {
+            Write-SbSay ("(j) FAIL: $build $(Get-SbHeadlessEnd $code $seconds), $($results.Count) build results, see " +
+                         'setup.log')
+            $failed = $true
+        }
+        foreach ($result in $results) {
+            if ($result -cne 'Build Finished. 0 errors') {
+                Write-SbSay "(j) FAIL: ${build}: $($result -replace '^Build Finished\. ', ''), see setup.log"
+                $failed = $true
+            }
+        }
+        # Size only as information: the outputs in the folder of the configuration
+        foreach ($folder in Get-SbMcuxProjects) {
+            if ((Get-SbEclipseName $folder) -ne $project) {
+                continue
+            }
+            $outputs = @(Get-ChildItem -LiteralPath (Join-Path $folder $config) -File -ErrorAction SilentlyContinue |
+                         Where-Object { $_.Extension -in @('.axf', '.a', '.bin') } | Sort-Object Name)
+            foreach ($file in $outputs) {
+                Write-SbSay "(j) ${build}: $($file.Name) $($file.Length) bytes (information)"
+            }
+        }
+    }
+    Reset-SbMcuxRewrites 'build'
+    $changes = @(Get-SbLines $git @('-C', $lib, 'status', '--porcelain') | ForEach-Object { "lib:  $_" }) + @(
+        Get-SbLines $git @('-C', $SbAppsDir, 'status', '--porcelain', '--ignore-submodules=all') |
+        ForEach-Object { "apps: $_" })
+    if ($changes.Count -gt 0) {
+        Write-SbSay '(j) FAIL: the repositories have changes after the build (git status --porcelain):'
+        foreach ($line in $changes) {
+            # "lib:  " or "apps: ", the status XY and a space, then the path (in quotes if it has a space)
+            $path = $line.Substring(9).Trim('"')
+            if ($script:SbMcuxOwn.Contains("$($line.Split(':')[0]):$path")) {
+                Write-SbSay ("(j)   $line (changed before the build; the IDE may have rewritten it too, check before " +
+                             'you commit)')
+            } else {
+                Write-SbSay "(j)   $line"
+            }
+        }
+        $failed = $true
+    } else {
+        Write-SbSay '(j) git status of the library and the apps: no changes'
+    }
+    if ($failed) {
+        return $false
+    }
+    Write-SbSay '(j) PASS'
+    return $true
+}
+
+# The part "not in the folder" of setup-report.txt: what the installer of NXP put outside of the setup folder and how
+# to remove it. The uninstaller is the one NXP's installer puts into the folder of the IDE; the other folders in
+# C:\nxp and the folders the IDE writes to the user profile are looked for now. Nothing is removed.
+function Get-SbReportNotInFolder {
+    $dir = Get-SbStateValue 'tool.mcuxpresso'
+    if ($script:SbOpt.ide -ne 'mcuxpresso' -or $dir -eq '') {
+        return
+    }
+    ''
+    'Not in the folder:'
+    "  ${dir}: MCUXpresso IDE, installed $(Get-SbReportValue 'mcuxpresso.installed')"
+    $uninstall = @(Get-ChildItem -LiteralPath $dir -Filter 'unins*.exe' -File -ErrorAction SilentlyContinue |
+                   Sort-Object Name)
+    if ($uninstall.Count -gt 0) {
+        "    remove it in the Windows settings (Apps, `"MCUXpresso IDE`") or with $($uninstall[0].FullName)"
+    } else {
+        '    remove it in the Windows settings (Apps, "MCUXpresso IDE")'
+    }
+    $base = Split-Path -Parent $dir
+    $others = @(Get-ChildItem -LiteralPath $base -Directory -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -ne $dir } | Sort-Object Name | ForEach-Object { $_.Name })
+    if ($others.Count -gt 0) {
+        "  Other folders in ${base}: $($others -join ', ')"
+        ("    NXP's installer may have added them (LinkServer, MCU-Link, LPCScrypt); remove them in the Windows " +
+         'settings (Apps) if nothing else needs them')
+    }
+    "  NXP's installer may also have installed USB drivers of the NXP and SEGGER debug probes (Windows settings, Apps)"
+    $homes = @()
+    foreach ($name in @('.eclipse', '.p2', '.nxp', 'mcuxpresso', 'MCUXpressoIDE',
+                        "Documents\MCUXpressoIDE_$(Get-SbPinValue 'MCUXPRESSO_VERSION')")) {
+        $path = Join-Path $env:USERPROFILE $name
+        if (Test-Path -LiteralPath $path -PathType Container) {
+            $homes += $path
+        }
+    }
+    if ($homes.Count -gt 0) {
+        "  Folders of the IDE in your user profile: $($homes -join ' ')"
+        '    remove them by hand after removing the IDE, .eclipse and .p2 only if no other Eclipse uses them'
+    }
+}
+
 # The part IDE of setup-report.txt
 function Get-SbReportIde {
     $ws = Join-Path $SbRoot 'workspace'
@@ -2746,6 +2861,7 @@ function Get-SbReportIde {
         '              the IDE rewrites their .cproject files whenever it ends, also when you close its'
         "              window; do not commit that, reset it with git checkout -- '*.cproject' (if you"
         '              changed nothing else in them); the setup resets them after its own runs'
+        "  Build:      7j builds $($SbMcuxBuilds -join ', ') headless"
         '  Debug:      not set up in the IDE (no LinkServer)'
     } else {
         '  none (--ide none)'
@@ -2896,6 +3012,7 @@ function Write-SbReport([string]$Cmake, [string]$Arm, [string]$Ninja, [string]$L
     }
     $r.Add('')
     $r.AddRange([string[]]@(Get-SbReportIde))
+    $r.AddRange([string[]]@(Get-SbReportNotInFolder))
     $r.Add('')
     $r.Add('build-lpc-summary.txt:')
     if (Test-Path -LiteralPath $summary -PathType Leaf) {
@@ -2970,6 +3087,8 @@ function Invoke-SbStep7 {
             Write-SbSay 'plan: (i) clion.bat --version and the files in workspace\'
         } elseif ($script:SbOpt.ide -eq 'mcuxpresso') {
             Write-SbSay "plan: (i) the MCUXpresso IDE in $(Get-SbMcuxBase) and the files in workspace\"
+            Write-SbSay ("plan: (j) mcuxpressoidec.exe -cleanBuild $($SbMcuxBuilds -join ', ') headless in " +
+                         'workspace\mcuxpresso-ws, then git status of the library and the apps')
         }
         Write-SbSay "plan: write $SbEnvPs1, $SbEnvCmd and $SbReport"
         return
@@ -3064,7 +3183,14 @@ function Invoke-SbStep7 {
         $script:SbResult['7i'] = 'FAIL'
         $ok = $false
     }
-    $script:SbResult['7j'] = "SKIP ($SbNotYet)"
+    if ($script:SbOpt.ide -ne 'mcuxpresso') {
+        $script:SbResult['7j'] = 'SKIP (no --ide mcuxpresso)'
+    } elseif (Test-SbMcuxBuild) {
+        $script:SbResult['7j'] = 'PASS'
+    } else {
+        $script:SbResult['7j'] = 'FAIL'
+        $ok = $false
+    }
     Write-SbEnv $cmake $arm $ninja
     $script:SbResult['7'] = 'PASS'
     if (-not $ok) {
