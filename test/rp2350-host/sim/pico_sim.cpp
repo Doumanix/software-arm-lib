@@ -762,6 +762,11 @@ void busy_wait_us_32(const uint32_t delay_us)
     sim::advance(delay_us);
 }
 
+void busy_wait_us(const uint64_t delay_us)
+{
+    sim::advance(delay_us);
+}
+
 namespace
 {
 

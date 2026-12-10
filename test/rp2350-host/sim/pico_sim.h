@@ -213,6 +213,7 @@ void hw_clear_bits(sim_timer_reg_t* reg, uint32_t mask);
 uint64_t time_us_64();
 // Busy wait: the simulated time runs on by delay_us like sim::advance()
 void busy_wait_us_32(uint32_t delay_us);
+void busy_wait_us(uint64_t delay_us);
 int hardware_alarm_claim_unused(bool required);
 void hardware_alarm_unclaim(uint alarm_num);
 uint hardware_alarm_get_irq_num(uint alarm_num);

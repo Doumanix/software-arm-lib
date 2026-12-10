@@ -120,6 +120,22 @@ foreach(module iap pin)
 endforeach()
 target_sources(rp2350_pin_tests PRIVATE ${SBLIB_PATH}/src/rp2350/digital_pin.cpp)
 
+# SHT1x driver (sblib/src/i2c/SHT1x.cpp) on the RP2350 digital pins (open drain, edge pauses) against a sensor model
+add_executable(rp2350_sht1x_tests
+    src/main.cpp
+    src/test_sht1x.cpp
+    sim/pico_sim.cpp
+    ${SBLIB_PATH}/src/rp2350/digital_pin.cpp
+    ${SBLIB_PATH}/src/rp2350/time.cpp
+    ${SBLIB_PATH}/src/digital_pin_shift.cpp
+    ${SBLIB_PATH}/src/i2c/SHT1x.cpp
+)
+target_include_directories(rp2350_sht1x_tests PRIVATE sim ${SBLIB_PATH}/inc ${CATCH_PATH}/inc ${PICO_SDK_PIO_INCLUDE})
+target_compile_definitions(rp2350_sht1x_tests PRIVATE SBLIB_PLATFORM_DETECT_H_ SBLIB_PLATFORM_RP2350=1
+    SBLIB_BOARD_RP2350_PICO2_TESTBOARD)
+target_compile_options(rp2350_sht1x_tests PRIVATE -Wall -Wextra -Wno-unused-parameter)
+add_test(NAME rp2350_sht1x_tests COMMAND rp2350_sht1x_tests)
+
 # I2C master on the I2C pins of the board (sblib/src/i2c_master.cpp with rp2350/i2c_master.cpp) against a model of
 # hardware_i2c of the Pico SDK (sim/hardware/i2c.h)
 add_executable(rp2350_i2c_tests
