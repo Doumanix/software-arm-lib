@@ -12,8 +12,7 @@
 #include <sblib/eib/userEepromBCU1.h>
 
 /**
- * The user EEPROM of a BCU1 with any start and size, which opens @ref UserEeprom::findValidPage and
- * @ref UserEeprom::readUserEeprom.
+ * The user EEPROM of a BCU1 with any start and size, which opens @ref UserEeprom::findValidPage.
  * @details The system fields are those of @ref UserEepromBCU1.
  */
 class TestUserEeprom final : public UserEepromBCU1
@@ -28,7 +27,6 @@ public:
         UserEepromBCU1(start, size, backend) {}
 
     using UserEeprom::findValidPage;
-    using UserEeprom::readUserEeprom;
 };
 
 

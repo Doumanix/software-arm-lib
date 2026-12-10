@@ -17,6 +17,7 @@
 #include <sblib/internal/iap.h>
 
 #include <cstring>
+#include <optional>
 #include <random>
 #include <vector>
 
@@ -53,32 +54,35 @@ class MirrorReference final : public UserEepromBackend
 public:
     MirrorReference(const uint32_t size, const uint32_t flashSize) :
         UserEepromBackend(size),
-        eeprom(0, size, flashSize)
-    {}
+        mirrorFlashSize(flashSize)
+    {
+        eeprom.emplace(0, size, flashSize);
+    }
 
     void read(const uint32_t offset, uint8_t* buffer, const uint32_t length) const override
     {
-        memcpy(buffer, eeprom.userEepromData + offset, length);
+        memcpy(buffer, eeprom->userEepromData + offset, length);
     }
 
     bool write(const uint32_t offset, const uint8_t* buffer, const uint32_t length) override
     {
-        const bool changed = memcmp(eeprom.userEepromData + offset, buffer, length) != 0;
-        REQUIRE(eeprom.write(offset, buffer, length));
+        const bool changed = memcmp(eeprom->userEepromData + offset, buffer, length) != 0;
+        REQUIRE(eeprom->write(offset, buffer, length));
         return changed;
     }
 
     bool flush() override
     {
-        eeprom.modified(true);
-        return eeprom.writeUserEeprom();
+        eeprom->modified(true);
+        return eeprom->writeUserEeprom();
     }
 
-    /** Reads the flash again, like @ref UserEepromFlash::reload */
-    void reload() { eeprom.readUserEeprom(); }
+    /** Reads the flash again with a new mirror like a restart, see @ref UserEepromFlash::reload */
+    void reload() { eeprom.emplace(0, size(), mirrorFlashSize); }
 
 private:
-    TestUserEeprom eeprom;
+    const uint32_t mirrorFlashSize;
+    std::optional<TestUserEeprom> eeprom; //!< a new one for each restart
 };
 
 /** Counts the calls, like BcuDefault pausing the bus */
