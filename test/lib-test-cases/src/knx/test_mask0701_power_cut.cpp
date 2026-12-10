@@ -275,11 +275,13 @@ namespace
      * The application of download A is loaded again: its com object table gets a new byte and the parameters
      * new values while it loads. With @p flushWhileLoading a flush writes them before the load completes, else the
      * load event Load Completed does. The power is cut in every flash step from there on.
+     * With @p memoryTelegram false the parameters are written like an application does it, through the MemMapper or
+     * BCU2::writeUserMemory() into the extension.
      *
      * @return the cuts after which a restart finds the new parameters with the application not running; a restart
      *         that finds them with the old content of the user EEPROM and the application running fails the test
      */
-    unsigned int cutAfterParameters(const char* backend, const bool flushWhileLoading)
+    unsigned int cutAfterParameters(const char* backend, const bool flushWhileLoading, const bool memoryTelegram = true)
     {
         const BackendChoice choice(backend);
         const uint32_t changed = F::COM_TABLE + static_cast<uint32_t>(F::comTableBytes().size());
@@ -288,7 +290,19 @@ namespace
         {
             f.loadControlMem(OT_APPLICATION, LC_START_LOADING);
             f.memoryWrite(changed, {0x5A});
-            f.memoryWrite(Parameter, newParameters);
+            if (memoryTelegram)
+            {
+                f.memoryWrite(Parameter, newParameters);
+            }
+            else if (f.memMapper != nullptr)
+            {
+                Data bytes = newParameters;
+                REQUIRE(f.memMapper->writeMemPtr(Parameter, bytes.data(), 2) == MemMapper::Error::Success);
+            }
+            else
+            {
+                REQUIRE(f.bcu->writeUserMemory(Parameter, newParameters.data(), 2));
+            }
         };
         const auto complete = [&](F& f)
         {
@@ -593,6 +607,20 @@ TEST_CASE("MASK0701 store: a power cut after the parameters while loading leaves
     SECTION("a flush writes the parameters")
     {
         CHECK(cutAfterParameters("store", true) > 0);
+    }
+}
+
+TEST_CASE("MASK0701: a power cut after parameters written without a memory telegram leaves the application unloaded",
+          "[mask0701][loadstate][PowerCut][no_eeprom_pointer]")
+{
+    // No memory telegram writes the user EEPROM before the parameters: Load Completed and the flush have to
+    for (const char* backend: {"mirror", "store"})
+    {
+        SECTION(backend)
+        {
+            CHECK(cutAfterParameters(backend, false, false) > 0);
+            CHECK(cutAfterParameters(backend, true, false) > 0);
+        }
     }
 }
 
