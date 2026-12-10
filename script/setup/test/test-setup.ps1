@@ -3242,6 +3242,73 @@ if (Start-Case 'starter in a dry run') {
     }
 }
 
+# Runs <file> <arguments> in a new hidden console window, as Windows starts a program from Explorer; nothing is
+# redirected. <extra> are environment variables for it ($null removes one); output only in setup.log, exit code in Rc.
+# Returns false if it did not end within <seconds> (it is ended then).
+function Invoke-NewConsole([string]$File, [string]$Arguments, [hashtable]$Extra = @{}, [int]$Seconds = 120) {
+    $saved = @{}
+    foreach ($key in $Extra.Keys) {
+        $saved[$key] = [Environment]::GetEnvironmentVariable($key)
+        [Environment]::SetEnvironmentVariable($key, $Extra[$key])
+    }
+    try {
+        $psi = [System.Diagnostics.ProcessStartInfo]::new($File, $Arguments)
+        $psi.UseShellExecute = $true
+        $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+        $psi.WorkingDirectory = $script:Dir
+        $process = [System.Diagnostics.Process]::Start($psi)
+    } finally {
+        foreach ($key in $saved.Keys) {
+            [Environment]::SetEnvironmentVariable($key, $saved[$key])
+        }
+    }
+    if (-not $process.WaitForExit($Seconds * 1000)) {
+        $process.Kill($true)
+        $script:Rc = -1
+        return $false
+    }
+    $script:Rc = $process.ExitCode
+    return $true
+}
+
+# Environment of a starter in a new console: the running pwsh in PATH, no key is read at the end
+$ConsoleEnv = @{
+    PATH = "$(Split-Path -Parent $Pwsh);$env:PATH"; SB_SETUP_FAKE_KEY = '1'; SB_SETUP_FAKE_PWSH_IN_PATH = $null
+}
+
+# A double click: Explorer runs cmd.exe /c with the starter in a console of its own; the window stays open at the end,
+# also after an error. --resume without an earlier run stops at once with exit code 2.
+if (Start-Case 'double click keeps the window open') {
+    if ($OldPwsh -ne '') {
+        Write-Skip $OldPwsh
+    } else {
+        $starter = Join-Path $Dir 'selfbus-setup.cmd'
+        $ended = Invoke-NewConsole $env:ComSpec ('/c ""' + $starter + '" --resume"') $ConsoleEnv
+        if ($ended -and $Rc -eq 2 -and (Test-Log 'ERROR: --resume: there is no earlier run') -and
+            (Test-Log 'Press any key to close this window') -and (Test-Log 'no key read (test hook)')) {
+            Write-Pass
+        } else {
+            Write-Fail "ended $ended, rc $Rc"
+        }
+    }
+}
+
+# From a console that was open before (here PowerShell, which runs the starter with cmd.exe /c) nothing waits
+if (Start-Case 'starter in an open console does not wait') {
+    if ($OldPwsh -ne '') {
+        Write-Skip $OldPwsh
+    } else {
+        $command = "& '$((Join-Path $Dir 'selfbus-setup.cmd').Replace("'", "''"))' --resume; exit `$LASTEXITCODE"
+        $ended = Invoke-NewConsole $Pwsh "-NoProfile -Command `"$command`"" $ConsoleEnv
+        if ($ended -and $Rc -eq 2 -and (Test-Log 'ERROR: --resume: there is no earlier run') -and
+            -not (Test-Log 'Press any key')) {
+            Write-Pass
+        } else {
+            Write-Fail "ended $ended, rc $Rc"
+        }
+    }
+}
+
 [Console]::OutputEncoding = $SavedEncoding
 [Console]::Out.WriteLine('')
 [Console]::Out.WriteLine("$Passed passed, $Failed failed, $Skipped skipped")

@@ -68,6 +68,7 @@
 #   SB_SETUP_FAKE_MCUXPRESSO_TIMEOUT=<s>    time limit of each headless run of the MCUXpresso IDE in seconds
 #   SB_SETUP_FAKE_RUNAS=<file>              run this stub with the checked installer as argument instead of the
 #                                           installer with administrator rights
+#   SB_SETUP_FAKE_KEY=1                     in a console of its own the script does not wait for a key at the end
 
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
@@ -3255,6 +3256,54 @@ function Write-SbIdeOfEarlierRun {
     }
 }
 
+# True if the console of this script was opened for it and closes when it ends: a double click on selfbus-setup.cmd
+# (Explorer runs cmd.exe /c "<file>" in a new console) or cmd /c from the Run dialog. Then the processes of the console
+# are only this script and its parent cmd.exe, which runs with /c. In a console that was open before (cmd.exe,
+# PowerShell, Windows Terminal) the shell is in it as well, and an interactive cmd.exe runs without /c. Only read:
+# the process list of the console (GetConsoleProcessList) and the command line of the parent.
+function Test-SbOwnConsole {
+    if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) {
+        return $false
+    }
+    try {
+        $parent = (Get-Process -Id $PID).Parent
+        if ($null -eq $parent -or $parent.ProcessName -ne 'cmd') {
+            return $false
+        }
+        Add-Type -Namespace SbSetup -Name ConsoleInfo -MemberDefinition (
+            '[DllImport("kernel32.dll")] public static extern uint GetConsoleProcessList(uint[] list, uint count);')
+        $list = [uint32[]]::new(8)
+        $count = [SbSetup.ConsoleInfo]::GetConsoleProcessList($list, 8)
+        if ($count -ne 2 -or @($list[0..1] | Where-Object { $_ -eq $PID -or $_ -eq $parent.Id }).Count -ne 2) {
+            return $false
+        }
+        $line = (Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $($parent.Id)").CommandLine
+        return ("$line" -match '(?i)(^|\s)/c(\s|"|$)')
+    } catch {
+        Write-SbLog "console check: $_"
+        return $false
+    }
+}
+
+# At the end of a run in a console of its own (Test-SbOwnConsole), the window stays open until a key is pressed, so
+# that the result can be read; in any other console the script ends at once
+function Wait-SbWindow {
+    if (-not (Test-SbOwnConsole)) {
+        return
+    }
+    $script:SbStep = '-'
+    Write-SbSay 'Press any key to close this window'
+    if ($env:SB_SETUP_FAKE_KEY) {
+        Write-SbLog 'no key read (test hook)'
+        return
+    }
+    try {
+        $null = [Console]::ReadKey($true)
+    } catch {
+        Write-SbLog "$_"
+    }
+}
+
 function Invoke-SbMain([string[]]$Arguments) {
     if ($null -eq $Arguments) {
         $Arguments = @()
@@ -3334,4 +3383,5 @@ try {
     if (-not $SbEnded) {
         Write-SbLog "[$SbStep] interrupted in step $SbStep; start the script again to continue"
     }
+    Wait-SbWindow
 }
