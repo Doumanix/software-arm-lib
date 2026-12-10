@@ -121,6 +121,20 @@ $BaseEnv.SB_SETUP_FAKE_GDB_PROGRAM = Join-Path $Stubs 'gdb.cmd'
     'exit /b 0'
 ), [System.Text.Encoding]::ASCII)
 $BaseEnv.SB_SETUP_FAKE_CLION_PROGRAM = Join-Path $Stubs 'clion.cmd'
+# runas.cmd instead of the MCUXpresso installer with administrator rights: writes its argument to SB_TEST_LOG and
+# copies the installed IDE of the fixtures (SB_TEST_MCUX_TEMPLATE) to SB_SETUP_FAKE_MCUXPRESSO_BASE, unless
+# SB_TEST_RUNAS_RC is set (an installer that installs nothing)
+[System.IO.File]::WriteAllLines((Join-Path $Stubs 'runas.cmd'), [string[]]@(
+    '@echo off'
+    '>>"%SB_TEST_LOG%" echo runas %~nx1 in %~dp1'
+    'if defined SB_TEST_RUNAS_RC exit /b %SB_TEST_RUNAS_RC%'
+    'xcopy /e /i /q "%SB_TEST_MCUX_TEMPLATE%" "%SB_SETUP_FAKE_MCUXPRESSO_BASE%\MCUXpressoIDE_9.9.99" >nul'
+    'exit /b 0'
+), [System.Text.Encoding]::ASCII)
+$BaseEnv.SB_SETUP_FAKE_RUNAS = Join-Path $Stubs 'runas.cmd'
+$BaseEnv.SB_SETUP_FAKE_MCUXPRESSO_BASE = 'C:\nonexistent-sb-setup-test\nxp'
+$BaseEnv.SB_SETUP_FAKE_MCUXPRESSO_FREE_KB = [string](50 * 1024 * 1024)
+$BaseEnv.SB_TEST_RUNAS_RC = $null
 $BaseEnv.SB_TEST_CLION_RC = $null
 $BaseEnv.SB_TEST_CLION_VERSION = $null
 $BaseEnv.SB_TEST_NO_COMPILE_COMMANDS = $null
@@ -280,7 +294,21 @@ $FixZipsUrl = Get-FileUrl $FixZips
 $FixPwsh = Join-Path $Work 'fixture pwsh'
 $FixVsix = Join-Path $FixZips 'vsix'
 $FixVscodeCommit = '0123456789abcdef0123456789abcdef01234567'
+$FixMcuxInstaller = Join-Path $Fix 'mcuxpresso\MCUXpressoIDE_9.9.99.exe'
+$FixMcuxIde = Join-Path $Fix 'mcuxpresso\MCUXpressoIDE_9.9.99'
 $FixReady = $false
+
+# A folder <dir> as the MCUXpresso installer leaves it, the product plugin says MCUXpresso IDE v<version>
+# (e.g. '9.9 [Build 99]')
+function New-McuxInstall([string]$Dir, [string]$Version) {
+    New-TextFile "$Dir\ide\mcuxpressoidec.exe" 'test mcuxpressoidec'
+    New-TextFile "$Dir\ide\mcuxpressoide.exe" 'test mcuxpressoide'
+    New-TextFile "$Dir\unins000.exe" 'test uninstaller'
+    $src = "$Dir.plugin"
+    New-TextFile "$src\about.mappings" "0=MCUXpresso IDE v$Version [2026-01-01]`n"
+    $null = New-Item -ItemType Directory -Force -Path "$Dir\ide\plugins"
+    New-Zip $src "$Dir\ide\plugins\com.nxp.mcuxpresso.ide_9.9.0.202601010000.jar"
+}
 
 function New-Fixtures {
     if ($script:FixReady) {
@@ -351,6 +379,18 @@ function New-Fixtures {
     New-TextFile "$src\clion\bin\clion.bat" 'test clion'
     New-TextFile "$src\clion\product-info.json" "{`"name`": `"CLion`", `"version`": `"9.9.9`"}`n"
     New-Zip "$src\clion" "$FixZips\CLion-9.9.9.win.zip"
+    # MCUXpresso IDE 9.9.99: the installer is a text file, the installed IDE a folder as NXP's installer leaves it
+    # (ide\mcuxpressoidec.exe, the product plugin with its version in about.mappings, the uninstaller); the stub
+    # runas.cmd copies it to SB_SETUP_FAKE_MCUXPRESSO_BASE as the installer would
+    New-TextFile $FixMcuxInstaller "test installer of the MCUXpresso IDE`r`n"
+    New-McuxInstall $FixMcuxIde '9.9 [Build 99]'
+    # Eclipse projects of the MCUXpresso workspace, as in the library and the apps
+    foreach ($pair in @(@("$FixLib\sblib", 'sblib'), @("$FixLib\vendor\CMSIS_CORE_LPC11xx", 'CMSIS_CORE_LPC11xx'),
+                        @("$FixLib\logging", 'logger'), @("$FixApps\actuators\outputs\out8-bcu1", 'out8-bcu1'))) {
+        New-TextFile "$($pair[0])\.project" ("<?xml version=`"1.0`" encoding=`"UTF-8`"?>`n<projectDescription>`n" +
+                                              "<name>$($pair[1])</name>`n</projectDescription>`n")
+        New-TextFile "$($pair[0])\.cproject" "<?xml version=`"1.0`" encoding=`"UTF-8`"?>`n<cproject/>`n"
+    }
     # Pico SDK: a repository with the tag 2.2.0
     New-TextFile "$FixSdk\pico_sdk_init.cmake" "# test`n"
     & git -C $FixSdk @Git init -q
@@ -404,6 +444,10 @@ function New-Fixtures {
         'CLION_BASE_URL=https://example.invalid/cpp'
         'CLION_WINDOWS_X86_64_FILE=CLion-9.9.9.win.zip'
         "CLION_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixZips\CLion-9.9.9.win.zip")"
+        'MCUXPRESSO_VERSION=9.9.99'
+        'MCUXPRESSO_WINDOWS_X86_64_FILE=MCUXpressoIDE_9.9.99.exe'
+        "MCUXPRESSO_WINDOWS_X86_64_SHA256=$(Get-Sha256 $FixMcuxInstaller)"
+        "MCUXPRESSO_WINDOWS_X86_64_SIZE=$((Get-Item -LiteralPath $FixMcuxInstaller).Length)"
     )
     New-TextFile "$FixLib\script\tool-pins.txt" (($pins -join "`n") + "`n")
     New-TextFile "$FixLib\script\build-lpc.cmake" "# test`n"
@@ -580,7 +624,7 @@ if (Start-Case 'interactive enter takes forks') {
 # IDE choice
 if (Start-Case 'yes takes vscode as ide') {
     Invoke-Setup @('--yes', '--dry-run')
-    if ($Rc -eq 0 -and (Test-Log 'IDE (none vscode clion) -> vscode (--yes)') -and
+    if ($Rc -eq 0 -and (Test-Log 'IDE (none vscode clion mcuxpresso) -> vscode (--yes)') -and
         (Test-Output '[5] plan: set up vscode as pinned in script/tool-pins.txt of the library')) {
         Write-Pass
     } else {
@@ -590,8 +634,8 @@ if (Start-Case 'yes takes vscode as ide') {
 
 if (Start-Case 'interactive ide choice') {
     Invoke-Setup @('--dry-run', '--profile', 'forks') -InputText "clion`n"
-    if ($Rc -eq 0 -and (Test-Output 'IDE (none vscode clion) [vscode]:') -and
-        (Test-Log 'IDE (none vscode clion) -> clion') -and
+    if ($Rc -eq 0 -and (Test-Output 'IDE (none vscode clion mcuxpresso) [vscode]:') -and
+        (Test-Log 'IDE (none vscode clion mcuxpresso) -> clion') -and
         (Test-Output '[5] plan: set up clion as pinned in script/tool-pins.txt of the library')) {
         Write-Pass
     } else {
@@ -599,20 +643,29 @@ if (Start-Case 'interactive ide choice') {
     }
 }
 
-if (Start-Case 'ide mcuxpresso is not part of this version') {
+if (Start-Case 'mcuxpresso with yes stops') {
     Invoke-Setup @('--yes', '--dry-run', '--ide', 'mcuxpresso')
-    Assert-Expect 2 ('ERROR: the MCUXpresso IDE is not part of this version on Windows; choose one of: none vscode ' +
-                     'clion')
+    Assert-Expect 2 ('ERROR: --ide mcuxpresso does not work with --yes: the download needs your NXP account, the ' +
+                     'installer administrator rights (UAC) and your answer to its license; start without --yes')
 }
 
-if (Start-Case 'interactive mcuxpresso stops') {
+# The IDE asked in step 5: MCUXpresso checks the space of its drive, then waits for the download; no input stops
+if (Start-Case 'interactive mcuxpresso waits for its download') {
     Invoke-Setup @('--dry-run', '--profile', 'forks') -InputText "mcuxpresso`n"
-    Assert-Expect 2 'ERROR: the MCUXpresso IDE is not part of this version on Windows'
+    if ($Rc -eq 0 -and (Test-Log 'IDE (none vscode clion mcuxpresso) -> mcuxpresso') -and
+        (Test-Output ('[5] free space on the drive of C:\nonexistent-sb-setup-test\nxp: 50 GB, 4 GB needed for the ' +
+                      'MCUXpresso IDE')) -and
+        (Test-Output ('[5] plan: MCUXpresso IDE: file name, size and SHA-256 come from script/tool-pins.txt of the ' +
+                      'library'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
 }
 
 if (Start-Case 'unknown ide') {
     Invoke-Setup @('--yes', '--dry-run', '--ide', 'emacs')
-    Assert-Expect 2 "unknown IDE 'emacs', choose one of: none vscode clion"
+    Assert-Expect 2 "unknown IDE 'emacs', choose one of: none vscode clion mcuxpresso"
 }
 
 if (Start-Case 'probe check needs the debug tools') {
@@ -1730,8 +1783,8 @@ if (Start-Case 'ide asked in step 5 stays in the state after a stop') {
     Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
     Set-LibPin 'VSCODE_WINDOWS_X86_64_SHA256' $Zeros
     Invoke-Setup @('--stop-after', '5') $ZipEnv "`n"
-    if ($Rc -eq 2 -and (Test-Log 'IDE (none vscode clion) -> vscode') -and (Test-Output 'Nothing extracted') -and
-        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'option.ide=vscode')) {
+    if ($Rc -eq 2 -and (Test-Log 'IDE (none vscode clion mcuxpresso) -> vscode') -and
+        (Test-Output 'Nothing extracted') -and (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'option.ide=vscode')) {
         Write-Pass
     } else {
         Write-Fail "rc $Rc"
@@ -2009,6 +2062,263 @@ if (Start-Case 'clion pins of this repository pass the checks') {
     Assert-Expect 0 ('/CLion-2026.3.0.2.win.zip (SHA-256 ' +
                      'aff9b24d4876ac77820a960ecb6d7620faeb6484b4f84113a5d6601847f6e6f0) ' +
                      "and extract it to $Dir\tools\clion-2026.3.0.2")
+}
+
+# IDE: MCUXpresso, half-automatic. The IDE goes to <Dir>\nxp (empty until the stub runas.cmd or a test puts it there);
+# the runs before step 5 take no --yes, the profile custom asks nothing.
+function Get-McuxEnv {
+    $mcux = $ZipEnv.Clone()
+    $mcux.SB_SETUP_FAKE_MCUXPRESSO_BASE = Join-Path $script:Dir 'nxp'
+    $mcux.SB_TEST_MCUX_TEMPLATE = $FixMcuxIde
+    return $mcux
+}
+
+# The installer of the fixtures in downloads\ of Dir
+function Copy-McuxInstaller {
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $script:Dir 'downloads')
+    Copy-Item -LiteralPath $FixMcuxInstaller -Destination (Join-Path $script:Dir 'downloads')
+}
+
+# True if the stub runas.cmd ran (with <text> in its line; it writes in the code page of the console, so without the
+# umlaut of Dir)
+function Test-RunAs([string]$Text = 'runas ') {
+    $log = "$script:Dir.cmake.log"
+    return ((Test-Path -LiteralPath $log) -and [System.IO.File]::ReadAllText($log).Contains($Text))
+}
+
+# Steps 0 to 4 with --ide mcuxpresso, without a question
+function Invoke-McuxBefore5 {
+    Invoke-Setup (@('--stop-after', '4') + (Get-CustomArgs 'mcuxpresso')) (Get-McuxEnv)
+}
+
+if (Start-Case 'mcuxpresso with yes from the state stops') {
+    Invoke-McuxBefore5
+    $first = $Rc
+    Invoke-Setup @('--yes') (Get-McuxEnv)
+    if ($first -eq 0 -and $Rc -eq 2 -and (Test-Output 'ERROR: --ide mcuxpresso does not work with --yes') -and
+        -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=5')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $first and $Rc"
+    }
+}
+
+if (Start-Case 'mcuxpresso space on its drive') {
+    $mcux = Get-McuxEnv
+    $mcux.SB_SETUP_FAKE_MCUXPRESSO_FREE_KB = [string](3 * 1024 * 1024)
+    Invoke-Setup (@('--stop-after', '0') + (Get-CustomArgs 'mcuxpresso')) $mcux
+    Assert-Expect 2 "[0] ERROR: only 3 GB free on the drive of $Dir\nxp, the MCUXpresso IDE needs 4 GB there"
+}
+
+if (Start-Case 'mcuxpresso space of the folder') {
+    $mcux = Get-McuxEnv
+    $mcux.SB_SETUP_FAKE_FREE_KB = [string](5 * 1024 * 1024)
+    Invoke-Setup (@('--stop-after', '0') + (Get-CustomArgs 'mcuxpresso')) $mcux
+    Assert-Expect 2 "[0] ERROR: only 5 GB free in $Dir, 6 GB are needed (about 4 GB with the MCUXpresso installer)"
+}
+
+if (Start-Case 'mcuxpresso in a dry run') {
+    Invoke-McuxBefore5
+    Invoke-Setup @('--dry-run') (Get-McuxEnv)
+    if ($Rc -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $Dir 'nxp')) -and -not (Test-RunAs) -and
+        (Test-Output ("[5] plan: wait for downloads\MCUXpressoIDE_9.9.99.exe (download with an NXP account), check " +
+                      "its size $((Get-Item -LiteralPath $FixMcuxInstaller).Length) and SHA-256 " +
+                      (Get-Sha256 $FixMcuxInstaller))) -and
+        (Test-Output ('[5] plan: after a question run MCUXpressoIDE_9.9.99.exe with administrator rights (UAC), ' +
+                      "the license in its window; NXP installs to $Dir\nxp\MCUXpressoIDE_9.9.99"))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# Waiting for the download: Enter looks again, q stops; --resume continues there, the installer runs after a y
+if (Start-Case 'mcuxpresso waits for the download and continues with resume') {
+    Invoke-McuxBefore5
+    Invoke-Setup @('--stop-after', '5') (Get-McuxEnv) "`nq`n"
+    $first = $Rc
+    $waited = (Test-Output ('[5]   1. sign in at https://www.nxp.com/mcuxpresso/ide and open the downloads ' +
+                            'of the IDE')) -and
+              (Test-Output "[5]   3. put it into $Dir\downloads") -and
+              (Test-Output "[5] $Dir\downloads\MCUXpressoIDE_9.9.99.exe not found yet") -and
+              (Test-Output ('[5] ERROR: stopped while waiting for downloads\MCUXpressoIDE_9.9.99.exe; put it there ' +
+                            'and continue with: selfbus-setup.cmd --resume')) -and
+              (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'option.ide=mcuxpresso') -and
+              -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=5')
+    Copy-McuxInstaller
+    Invoke-Setup @('--resume', '--stop-after', '5') (Get-McuxEnv) "y`n"
+    $state = Join-Path $Dir 'setup-state.txt'
+    if ($first -eq 2 -and $waited -and $Rc -eq 0 -and (Test-RunAs) -and
+        (Test-RunAs 'runas MCUXpressoIDE_9.9.99.exe in E:') -and (Test-RunAs ' with space ') -and
+        (Test-RunAs '\downloads\') -and
+        (Test-Output '[5] downloads\MCUXpressoIDE_9.9.99.exe: size and SHA-256 match the pins') -and
+        (Test-Output "[5] MCUXpresso IDE 9.9.99 installed to $Dir\nxp\MCUXpressoIDE_9.9.99") -and
+        (Test-Output "[5] MCUXpresso IDE 9.9.99 in $Dir\nxp\MCUXpressoIDE_9.9.99 (version of ide\plugins") -and
+        (Test-FileLine $state 'mcuxpresso.installed=by this setup') -and
+        (Test-FileLine $state "tool.mcuxpresso=$Dir\nxp\MCUXpressoIDE_9.9.99") -and
+        (Test-FileLine $state 'done=5')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $first and $Rc"
+    }
+}
+
+if (Start-Case 'mcuxpresso without input stops while waiting') {
+    Invoke-McuxBefore5
+    Invoke-Setup @('--stop-after', '5') (Get-McuxEnv)
+    Assert-Expect 2 'ERROR: stopped while waiting for downloads\MCUXpressoIDE_9.9.99.exe'
+}
+
+# The question before the installer has the default n; Enter or no input runs nothing
+if (Start-Case 'mcuxpresso question defaults to no') {
+    Invoke-McuxBefore5
+    Copy-McuxInstaller
+    Invoke-Setup @('--stop-after', '5') (Get-McuxEnv) "`n"
+    $enter = $Rc
+    $text = Test-Output '[5] ERROR: MCUXpresso IDE not installed: run the installer yourself or answer y'
+    $asked = Test-Output 'Run the installer now (administrator rights)? (y/N) [n]:'
+    Invoke-Setup @('--stop-after', '5') (Get-McuxEnv)
+    if ($enter -eq 2 -and $text -and $asked -and $Rc -eq 2 -and (Test-Output '[5] no answer, taken as no') -and
+        -not (Test-RunAs) -and -not (Test-Path -LiteralPath (Join-Path $Dir 'nxp'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $enter and $Rc"
+    }
+}
+
+if (Start-Case 'mcuxpresso wrong size stops before the installer') {
+    Invoke-McuxBefore5
+    Copy-McuxInstaller
+    [System.IO.File]::AppendAllText((Join-Path $Dir 'downloads\MCUXpressoIDE_9.9.99.exe'), 'x')
+    Invoke-Setup @('--stop-after', '5') (Get-McuxEnv) "y`n"
+    $size = (Get-Item -LiteralPath $FixMcuxInstaller).Length
+    if ($Rc -eq 2 -and -not (Test-RunAs) -and -not (Test-Output 'Run the installer now') -and
+        (Test-Output ("[5] ERROR: downloads\MCUXpressoIDE_9.9.99.exe has $($size + 1) bytes, expected $size " +
+                      '(download not complete or another file). Nothing run'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'mcuxpresso wrong hash stops before the installer') {
+    Invoke-McuxBefore5
+    Copy-McuxInstaller
+    $file = Join-Path $Dir 'downloads\MCUXpressoIDE_9.9.99.exe'
+    $bytes = [System.IO.File]::ReadAllBytes($file)
+    $bytes[0] = $bytes[0] -bxor 1
+    [System.IO.File]::WriteAllBytes($file, $bytes)
+    Invoke-Setup @('--stop-after', '5') (Get-McuxEnv) "y`n"
+    if ($Rc -eq 2 -and -not (Test-RunAs) -and -not (Test-Output 'Run the installer now') -and
+        (Test-Output "[5] ERROR: SHA-256 of downloads\MCUXpressoIDE_9.9.99.exe is $(Get-Sha256 $file), expected") -and
+        (Test-Output 'Nothing run; replace it with the file from NXP')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# A link in downloads\ could point elsewhere after the check; only with the right to create symbolic links
+if (Start-Case 'mcuxpresso link in downloads is refused') {
+    Invoke-McuxBefore5
+    $null = New-Item -ItemType Directory -Force -Path (Join-Path $Dir 'downloads')
+    $linked = $true
+    try {
+        $null = New-Item -ItemType SymbolicLink -Path (Join-Path $Dir 'downloads\MCUXpressoIDE_9.9.99.exe') `
+                         -Target $FixMcuxInstaller -ErrorAction Stop
+    } catch {
+        $linked = $false
+    }
+    if (-not $linked) {
+        Write-Skip 'no right to create a symbolic link (developer mode or administrator)'
+    } else {
+        Invoke-Setup @('--stop-after', '5') (Get-McuxEnv) "y`n"
+        Assert-Expect 2 '[5] ERROR: downloads\MCUXpressoIDE_9.9.99.exe is a link; copy the file itself into'
+    }
+}
+
+if (Start-Case 'mcuxpresso installer that installs nothing stops') {
+    Invoke-McuxBefore5
+    Copy-McuxInstaller
+    $mcux = Get-McuxEnv
+    $mcux.SB_TEST_RUNAS_RC = '1'
+    Invoke-Setup @('--stop-after', '5') $mcux "y`n"
+    if ($Rc -eq 2 -and (Test-RunAs) -and
+        (Test-Output ("[5] ERROR: the installer ended with 1, but $Dir\nxp\MCUXpressoIDE_9.9.99\ide\" +
+                      'mcuxpressoidec.exe is missing (license not accepted, installation failed or another folder ' +
+                      'chosen)')) -and
+        -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=5')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# An installed IDE of the pinned version: no download, no question, no installer
+if (Start-Case 'mcuxpresso installed before is kept') {
+    Invoke-McuxBefore5
+    New-McuxInstall (Join-Path $Dir 'nxp\MCUXpressoIDE_9.9.99') '9.9 [Build 99]'
+    Invoke-Setup @('--stop-after', '5') (Get-McuxEnv)
+    $state = Join-Path $Dir 'setup-state.txt'
+    if ($Rc -eq 0 -and -not (Test-RunAs) -and -not (Test-Output 'NXP account') -and
+        (Test-Output "[5] MCUXpresso IDE 9.9.99 already in $Dir\nxp\MCUXpressoIDE_9.9.99, nothing installed") -and
+        (Test-FileLine $state 'mcuxpresso.installed=before this setup') -and
+        (Test-FileLine $state 'ide.version=MCUXpresso IDE 9.9.99')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# The folder of the pinned version holds another build: nothing is changed
+if (Start-Case 'mcuxpresso of another build stops') {
+    Invoke-McuxBefore5
+    New-McuxInstall (Join-Path $Dir 'nxp\MCUXpressoIDE_9.9.99') '9.9 [Build 98]'
+    Invoke-Setup @('--stop-after', '5') (Get-McuxEnv)
+    if ($Rc -eq 2 -and -not (Test-RunAs) -and
+        (Test-Output ("[5] ERROR: $Dir\nxp\MCUXpressoIDE_9.9.99 holds the MCUXpresso IDE 9.9.98, expected 9.9.99; " +
+                      'nothing changed'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# Pins of the MCUXpresso installer: each wrong value stops before anything is looked for
+if (Start-Case 'mcuxpresso pins are checked') {
+    $bad = @(
+        'MCUXPRESSO_WINDOWS_X86_64_SIZE||missing value for MCUXPRESSO_WINDOWS_X86_64_SIZE'
+        'MCUXPRESSO_WINDOWS_X86_64_SIZE|1.1G|MCUXPRESSO_WINDOWS_X86_64_SIZE is not a size in bytes'
+        'MCUXPRESSO_WINDOWS_X86_64_SHA256|ABC|MCUXPRESSO_WINDOWS_X86_64_SHA256 is not a SHA-256'
+        'MCUXPRESSO_WINDOWS_X86_64_FILE|ide.exe|MCUXPRESSO_WINDOWS_X86_64_FILE is not a file name with'
+        'MCUXPRESSO_VERSION|9.9.x|MCUXPRESSO_VERSION is not a version of digits and dots'
+    )
+    Invoke-McuxBefore5
+    $wrong = @()
+    foreach ($line in $bad) {
+        $parts = $line.Split('|')
+        Copy-Item -LiteralPath (Join-Path $FixLib 'script\tool-pins.txt') -Destination (
+            Join-Path (Get-LibDir) 'script\tool-pins.txt') -Force
+        Set-LibPin $parts[0] $parts[1]
+        Invoke-Setup @('--stop-after', '5') (Get-McuxEnv)
+        if ($Rc -ne 2 -or -not (Test-Output $parts[2])) {
+            $wrong += "$($parts[0])=$($parts[1]) (rc $Rc)"
+        }
+    }
+    if ($wrong.Count -eq 0) {
+        Write-Pass
+    } else {
+        Write-Fail "not stopped: $($wrong -join ', ')"
+    }
+}
+
+# The pins of this repository: name, size and hash of the Windows installer, read by step 5
+if (Start-Case 'mcuxpresso pins of this repository pass the checks') {
+    Invoke-McuxBefore5
+    Copy-Item -LiteralPath $PinsFile -Destination (Join-Path (Get-LibDir) 'script\tool-pins.txt') -Force
+    Invoke-Setup @('--dry-run') (Get-McuxEnv)
+    Assert-Expect 0 ('[5] plan: wait for downloads\MCUXpressoIDE_25.6.136.exe (download with an NXP account), check ' +
+                     'its size 1119400408 and SHA-256 5dd9d2dd50e24967ff4fc672f050e4ce63d96a5fb82f50a59d83f0f7c2ab0854')
 }
 
 # Workspace in workspace\ of the setup folder: starters, VS Code workspace, tasks and launch configuration

@@ -15,22 +15,26 @@
 #   tools\openocd-<version>\           xPack OpenOCD for CMSIS-DAP probes, RP2350 and LPC11xx (not with --no-debug)
 #   tools\vscode-<version>\            VS Code in portable mode with the pinned extensions in data\ (--ide vscode)
 #   tools\clion-<version>\             CLion, the license is up to the developer (--ide clion)
-#   workspace\                         starter code.cmd or clion.cmd that loads selfbus-env.cmd; for VS Code also
-#                                      selfbus.code-workspace and .vscode\ with the flash tasks and the debug setup
-#   downloads\                         downloads, each checked with its SHA-256 before it is extracted
+#   workspace\                         starter code.cmd, clion.cmd or mcuxpresso.cmd that loads selfbus-env.cmd; for
+#                                      VS Code also selfbus.code-workspace and .vscode\ with the flash tasks and the
+#                                      debug setup; for MCUXpresso its workspace mcuxpresso-ws\
+#   downloads\                         downloads, each checked with its SHA-256 before it is extracted (the MCUXpresso
+#                                      installer: download it yourself, see --ide mcuxpresso)
 #   selfbus-env.ps1, selfbus-env.cmd   set ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR and PATH, for PowerShell
 #                                      (dot-source it) and cmd.exe
 #   setup-state.txt, setup.log, setup-report.txt
-# Nothing is installed into the system: no administrator rights, no registry, no user environment variables.
+# Nothing is installed into the system: no registry, no user environment variables. Only with --ide mcuxpresso and
+# after asking, the installer of NXP runs with administrator rights (UAC): the IDE goes to
+# C:\nxp\MCUXpressoIDE_<version>\, not into the folder; you accept its license in the installer.
 # Versions, URLs and SHA-256 of the Arm GNU Toolchain, Ninja, CMake, picotool, OpenOCD, VS Code with its extensions
-# and CLion and the commit of the Pico SDK are pinned in script/tool-pins.txt of the library; the MinGit pin below
-# is a copy of MINGIT_* there (step 3 runs before the library is cloned). The debug probe is only looked for (WinUSB
-# or HID), no driver is installed.
+# and CLion and the commit of the Pico SDK are pinned in script/tool-pins.txt of the library, the MCUXpresso installer
+# with its file name, size and SHA-256; the MinGit pin below is a copy of MINGIT_* there (step 3 runs before the
+# library is cloned). The debug probe is only looked for (WinUSB or HID), no driver is installed.
 #
 # Steps: 0 checks, 1 profile, 2 system packages (not needed on Windows), 3 repositories, 4 tools (CMake, Arm GNU
-# Toolchain, Ninja, Pico SDK, picotool), 5 IDE (VS Code or CLion with --ide, workspace\), 6 debug tools (6a OpenOCD,
-# 6b USB access, 6c GDB), 7 build check and report (LPC11xx, RP2350, OpenOCD, GDB, IDE; a probe only with
-# --probe-check). An interrupted run continues at the first open step.
+# Toolchain, Ninja, Pico SDK, picotool), 5 IDE (VS Code, CLion or MCUXpresso with --ide, workspace\), 6 debug tools
+# (6a OpenOCD, 6b USB access, 6c GDB), 7 build check and report (LPC11xx, RP2350, OpenOCD, GDB, IDE, MCUXpresso build;
+# a probe only with --probe-check). An interrupted run continues at the first open step.
 #
 # Test hooks (only for script/setup/test/, not for normal use):
 #   SB_SETUP_FAKE_WINDOWS_BUILD=<n>         build number of Windows
@@ -58,6 +62,12 @@
 #                                           <service>
 #   SB_SETUP_FAKE_OPENOCD_PROGRAM=<file>    run this stub instead of bin\openocd.exe in tools\openocd-<version>\
 #   SB_SETUP_FAKE_GDB_PROGRAM=<file>        run this stub instead of arm-none-eabi-gdb.exe of the Arm GNU Toolchain
+#   SB_SETUP_FAKE_MCUXPRESSO_BASE=<dir>     instead of C:\nxp, the folder of the MCUXpresso IDE installations
+#   SB_SETUP_FAKE_MCUXPRESSO_FREE_KB=<n>    free space in KiB on the drive of that folder
+#   SB_SETUP_FAKE_MCUXPRESSO_PROGRAM=<file> run this stub instead of ide\mcuxpressoidec.exe of the MCUXpresso IDE
+#   SB_SETUP_FAKE_MCUXPRESSO_TIMEOUT=<s>    time limit of each headless run of the MCUXpresso IDE in seconds
+#   SB_SETUP_FAKE_RUNAS=<file>              run this stub with the checked installer as argument instead of the
+#                                           installer with administrator rights
 
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
@@ -68,9 +78,9 @@ $PSNativeCommandUseErrorActionPreference = $false
 $SbForksBranch = 'RP235x-compatibility'
 $SbProfiles = @('forks', 'selfbus', 'darthyson', 'custom')
 $SbDefaultProfile = 'forks'
-# IDE of step 5. The MCUXpresso IDE is not part of this version on Windows (its installer needs an NXP account and
-# administrator rights).
-$SbIdes = @('none', 'vscode', 'clion')
+# IDE of step 5; MCUXpresso is installed half-automatically (download with an NXP account, administrator rights,
+# license), so not with --yes
+$SbIdes = @('none', 'vscode', 'clion', 'mcuxpresso')
 $SbDefaultIde = 'vscode'
 $SbProfileLibUrl = @{
     forks     = 'https://github.com/Doumanix/software-arm-lib.git'
@@ -105,11 +115,27 @@ $SbMinCmake = '3.28'
 # Free space in GB by IDE: below the minimum the setup stops, below the warning it only warns. Measured on Windows 11:
 # a run without an IDE takes about 2.8 GB with the RP2350 part and the debug tools (tools 1.7 GB, downloads 0.5 GB,
 # repositories with the builds 0.7 GB), 4.3 GB with VS Code (1.4 GB with its extensions, its 0.4 GB archive until it
-# is extracted) and 9.5 GB with CLion (6.7 GB extracted, its 2.4 GB archive until it is extracted).
-$SbMinFreeGb = @{ none = 4; vscode = 6; clion = 14 }
-$SbWarnFreeGb = @{ none = 10; vscode = 12; clion = 20 }
-$SbSetupSize = @{ none = 'about 2.8 GB'; vscode = 'about 4.3 GB with VS Code'; clion = 'about 9.5 GB with CLion' }
-$SbIdeWith = @{ none = 'without an IDE'; vscode = 'with VS Code'; clion = 'with CLion' }
+# is extracted) and 9.5 GB with CLion (6.7 GB extracted, its 2.4 GB archive until it is extracted). MCUXpresso: the
+# folder as without an IDE plus 1.1 GB for the installer in downloads\ and its workspace; the IDE itself goes to
+# C:\nxp, which needs SbMcuxMinFreeGb GB (measured: 2.3 GB for the IDE, 0.1 GB for LinkServer and LPCScrypt).
+$SbMinFreeGb = @{ none = 4; vscode = 6; clion = 14; mcuxpresso = 6 }
+$SbWarnFreeGb = @{ none = 10; vscode = 12; clion = 20; mcuxpresso = 12 }
+$SbSetupSize = @{
+    none = 'about 2.8 GB'; vscode = 'about 4.3 GB with VS Code'; clion = 'about 9.5 GB with CLion'
+    mcuxpresso = 'about 4 GB with the MCUXpresso installer'
+}
+$SbIdeWith = @{ none = 'without an IDE'; vscode = 'with VS Code'; clion = 'with CLion'; mcuxpresso = 'with MCUXpresso' }
+$SbMcuxMinFreeGb = 4
+# Page of the MCUXpresso IDE at NXP, its downloads need an NXP account
+$SbMcuxPage = 'https://www.nxp.com/mcuxpresso/ide'
+# Time limits of a headless run of the IDE in seconds: the import, and one build in step 7j
+$SbMcuxImportTimeout = 900
+$SbMcuxBuildTimeout = 3600
+# Builds of step 7j, <project>/<configuration> of -cleanBuild, one headless run each in this order. -cleanBuild does
+# not build the referenced projects: "Release o8 4t" of out8-bcu1 links -lCMSIS_CORE_LPC11xx -lsblib from
+# ${workspace_loc:/CMSIS_CORE_LPC11xx/Release} and ${workspace_loc:/sblib/Release} (its .cproject), so these two come
+# first; it needs no logger. One run per build names the build that fails.
+$SbMcuxBuilds = @('CMSIS_CORE_LPC11xx/Release', 'sblib/Release', 'out8-bcu1/Release o8 4t')
 # Space of the IDEs in tools\, for the report
 $SbVscodeSpace = 'about 1.4 GB'
 $SbClionSpace = 'about 6.7 GB'
@@ -197,7 +223,8 @@ x64).
   --no-download          the build check downloads nothing (-DSB_NO_DOWNLOAD=ON for build-lpc.cmake)
   --no-rp                only the LPC11xx: no Pico SDK, no picotool, no RP2350 build check
   --no-debug             no debug tools: no OpenOCD, no USB check, no GDB check
-  --ide <name>           IDE of step 5: vscode (default, also with --yes), clion or none
+  --ide <name>           IDE of step 5: vscode (default, also with --yes), clion, mcuxpresso (not with --yes) or
+                         none
   --probe-check          with a plugged in probe and target: OpenOCD only connects and reads (init, targets,
                          shutdown); no flash, no reset. Without this option the setup touches no hardware.
   --probe-target <name>  target of --probe-check: rp2350 (default, openocd/sbdap_pico2.cfg) or lpc1115
@@ -388,6 +415,19 @@ function Get-SbFreeKb {
         return [int64]$env:SB_SETUP_FAKE_FREE_KB
     }
     return [int64]([System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($SbRoot)).AvailableFreeSpace / 1024)
+}
+
+# Folder of the MCUXpresso IDE installations (NXP installs to C:\nxp\MCUXpressoIDE_<version>)
+function Get-SbMcuxBase {
+    if ($env:SB_SETUP_FAKE_MCUXPRESSO_BASE) {
+        return $env:SB_SETUP_FAKE_MCUXPRESSO_BASE
+    }
+    return (Join-Path $env:SystemDrive 'nxp')
+}
+
+# Folder of the pinned MCUXpresso IDE
+function Get-SbMcuxDir([string]$Version) {
+    return (Join-Path (Get-SbMcuxBase) "MCUXpressoIDE_$Version")
 }
 
 function Test-SbNet {
@@ -714,15 +754,41 @@ function Select-SbProbeTarget {
     Write-SbSay "probe check target: $($script:SbProbeTarget) (openocd/$($SbProbeCfg[$script:SbProbeTarget]))"
 }
 
-# Stops unless <ide> is one of SbIdes; the MCUXpresso IDE is not part of this version on Windows
+# Stops unless <ide> is one of SbIdes
 function Test-SbIdeChoice([string]$Ide) {
-    if ($Ide -ceq 'mcuxpresso') {
-        Stop-SbSetup 2 ('the MCUXpresso IDE is not part of this version on Windows; choose one of: ' +
-                        "$($SbIdes -join ' ')")
-    }
     if ($Ide -cnotin $SbIdes) {
         Stop-SbSetup 2 "unknown IDE '$Ide', choose one of: $($SbIdes -join ' ')"
     }
+}
+
+# The MCUXpresso IDE needs the developer: the download with an NXP account, administrator rights and the license of
+# the installer
+function Test-SbMcuxNotYes {
+    if ($script:SbYes -and $script:SbOpt.ide -eq 'mcuxpresso') {
+        Stop-SbSetup 2 ('--ide mcuxpresso does not work with --yes: the download needs your NXP account, the ' +
+                        'installer administrator rights (UAC) and your answer to its license; start without --yes')
+    }
+}
+
+# The MCUXpresso IDE goes to C:\nxp, maybe another drive: stops if it has less than SbMcuxMinFreeGb free; a dry run
+# only warns
+function Test-SbMcuxSpace {
+    $base = Get-SbMcuxBase
+    if ($env:SB_SETUP_FAKE_MCUXPRESSO_FREE_KB) {
+        $free = [int64]$env:SB_SETUP_FAKE_MCUXPRESSO_FREE_KB
+    } else {
+        $free = [int64]([System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($base)).AvailableFreeSpace / 1024)
+    }
+    $gb = [int64][Math]::Floor($free / 1024 / 1024)
+    if ($free -lt $SbMcuxMinFreeGb * 1024 * 1024) {
+        $text = "only $gb GB free on the drive of $base, the MCUXpresso IDE needs $SbMcuxMinFreeGb GB there"
+        if ($script:SbDryRun) {
+            Write-SbWarn "$text; the setup would stop here"
+            return
+        }
+        Stop-SbSetup 2 $text
+    }
+    Write-SbSay "free space on the drive of ${base}: $gb GB, $SbMcuxMinFreeGb GB needed for the MCUXpresso IDE"
 }
 
 # Stops if there is less free space than the setup with <ide> needs, warns if little is left for more builds. A dry
@@ -782,6 +848,9 @@ function Invoke-SbStep0 {
         $ide = $SbDefaultIde
     }
     Test-SbFreeSpace $ide
+    if ($ide -eq 'mcuxpresso') {
+        Test-SbMcuxSpace
+    }
     if (Test-SbNet) {
         Write-SbSay 'network: github.com reachable'
     } elseif (Test-SbNeedNetwork) {
@@ -1469,6 +1538,204 @@ function Install-SbClion([string]$Pins) {
     $script:SbStateValues['tool.clion'] = $target
 }
 
+# Checks the Windows pins of the MCUXpresso IDE: version, file name with the version, SHA-256 and size in bytes. There
+# is no URL: the download needs an NXP account.
+function Test-SbMcuxPins([string]$File) {
+    foreach ($key in @('MCUXPRESSO_VERSION', 'MCUXPRESSO_WINDOWS_X86_64_FILE', 'MCUXPRESSO_WINDOWS_X86_64_SHA256',
+                       'MCUXPRESSO_WINDOWS_X86_64_SIZE')) {
+        if ((Get-SbPinValue $key) -eq '') {
+            Stop-SbSetup 2 "${File}: missing value for $key"
+        }
+    }
+    $version = $script:SbPin['MCUXPRESSO_VERSION']
+    if ($version -cnotmatch '^[0-9]+(\.[0-9]+)+$') {
+        Stop-SbSetup 2 "${File}: MCUXPRESSO_VERSION is not a version of digits and dots"
+    }
+    $name = $script:SbPin['MCUXPRESSO_WINDOWS_X86_64_FILE']
+    if (-not $name.Contains($version) -or $name -match '[/\\]') {
+        Stop-SbSetup 2 "${File}: MCUXPRESSO_WINDOWS_X86_64_FILE is not a file name with the version $version"
+    }
+    if ($script:SbPin['MCUXPRESSO_WINDOWS_X86_64_SHA256'] -cnotmatch '^[0-9a-f]{64}$') {
+        Stop-SbSetup 2 "${File}: MCUXPRESSO_WINDOWS_X86_64_SHA256 is not a SHA-256 (64 lower-case hex digits)"
+    }
+    if ($script:SbPin['MCUXPRESSO_WINDOWS_X86_64_SIZE'] -cnotmatch '^[1-9][0-9]*$') {
+        Stop-SbSetup 2 "${File}: MCUXPRESSO_WINDOWS_X86_64_SIZE is not a size in bytes"
+    }
+}
+
+# Version of the MCUXpresso IDE in <dir> as <major>.<minor>.<build>, empty if it is not known. NXP writes it to
+# about.mappings in the product plugin ide\plugins\com.nxp.mcuxpresso.ide_<version>.jar ("MCUXpresso IDE v25.6
+# [Build 136] [2025-06-27]"); the folder name is not taken, the developer may choose another one in the installer.
+function Get-SbMcuxVersion([string]$Dir) {
+    $plugins = Join-Path $Dir 'ide\plugins'
+    if (-not (Test-Path -LiteralPath $plugins -PathType Container)) {
+        return ''
+    }
+    foreach ($jar in @(Get-ChildItem -LiteralPath $plugins -Filter 'com.nxp.mcuxpresso.ide_*.jar' -File)) {
+        try {
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($jar.FullName)
+            try {
+                $entry = $zip.GetEntry('about.mappings')
+                if ($null -eq $entry) {
+                    continue
+                }
+                $reader = [System.IO.StreamReader]::new($entry.Open())
+                try {
+                    $text = $reader.ReadToEnd()
+                } finally {
+                    $reader.Dispose()
+                }
+            } finally {
+                $zip.Dispose()
+            }
+        } catch {
+            Write-SbLog "${jar}: $_"
+            continue
+        }
+        if ($text -match 'MCUXpresso IDE v([0-9]+)\.([0-9]+)[^ ]* \[Build ([0-9]+)\]') {
+            return "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+        }
+    }
+    return ''
+}
+
+# Step 5 (MCUXpresso): waits until the developer has put <file> into downloads\; Enter looks again, q or no input
+# stops (the next run continues here)
+function Wait-SbMcuxFile([string]$File) {
+    $path = Join-Path $SbDownloads $File
+    $null = New-Item -ItemType Directory -Force -Path $SbDownloads
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        return
+    }
+    Write-SbSay 'the MCUXpresso IDE needs an NXP account for the download, the setup cannot fetch it:'
+    Write-SbSay "  1. sign in at $SbMcuxPage and open the downloads of the IDE"
+    Write-SbSay "  2. download exactly $File (Windows)"
+    Write-SbSay "  3. put it into $SbDownloads"
+    while (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        Read-SbAnswer 'Press Enter when the file is there, q stops' ''
+        if ($script:SbAnswerEof -or $script:SbAnswer -eq 'q') {
+            Stop-SbSetup 2 ("stopped while waiting for downloads\$File; put it there and continue with: " +
+                            'selfbus-setup.cmd --resume')
+        }
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            Write-SbSay "$path not found yet"
+        }
+    }
+}
+
+# Step 5 (MCUXpresso): size, then SHA-256 of downloads\<file> against the pins; a wrong file stops before anything
+# runs. A link (symbolic link, junction) is refused: its target could change after the check.
+function Test-SbMcuxFile([string]$File) {
+    $path = Join-Path $SbDownloads $File
+    $item = Get-Item -LiteralPath $path -Force
+    if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        Stop-SbSetup 2 "downloads\$File is a link; copy the file itself into $SbDownloads and start the script again"
+    }
+    $size = $script:SbPin['MCUXPRESSO_WINDOWS_X86_64_SIZE']
+    if ([string]$item.Length -cne $size) {
+        Stop-SbSetup 2 ("downloads\$File has $($item.Length) bytes, expected $size (download not complete or " +
+                        'another file). Nothing run; replace it with the file from NXP and start the script again')
+    }
+    $sha256 = $script:SbPin['MCUXPRESSO_WINDOWS_X86_64_SHA256']
+    $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -cne $sha256) {
+        Stop-SbSetup 2 ("SHA-256 of downloads\$File is $actual, expected $sha256. Nothing run; replace it with the " +
+                        'file from NXP and start the script again')
+    }
+    Write-SbSay "downloads\${File}: size and SHA-256 match the pins"
+}
+
+# Runs <file> with administrator rights: Windows asks with UAC, the installer gets no arguments and no input; returns
+# its exit code. The test hook runs its stub with the path of <file> instead.
+function Start-SbElevated([string]$File) {
+    if ($env:SB_SETUP_FAKE_RUNAS) {
+        return (Invoke-SbLogged $env:SB_SETUP_FAKE_RUNAS @($File))
+    }
+    try {
+        $process = Start-Process -FilePath $File -WorkingDirectory $SbDownloads -Verb RunAs -Wait -PassThru
+    } catch {
+        Write-SbLog "$_"
+        Stop-SbSetup 2 ('the installer did not start: the administrator rights were not granted (UAC) or Windows ' +
+                        'refused it, see setup.log; nothing installed. Start the script again to try once more')
+    }
+    return $process.ExitCode
+}
+
+# Step 5 (MCUXpresso): after one question, the checked installer of NXP runs with administrator rights (UAC). The
+# developer accepts the license in its window, the setup sends no input and chooses no option.
+function Install-SbMcux([string]$File, [string]$Dir) {
+    $path = Join-Path $SbDownloads $File
+    Write-SbSay "to install the MCUXpresso IDE to $Dir the setup runs the installer of NXP with administrator rights:"
+    Write-SbSay "  $path"
+    Write-SbSay ('Windows asks for the administrator rights (UAC); the installer then shows its license in its ' +
+                 'window: read it and accept it yourself, the setup sends no input. Keep its folder ' +
+                 "$Dir, the setup only takes that one.")
+    Write-SbSay ("NXP's installer may also install LinkServer, the MCU-Link installer, LPCScrypt and the USB drivers " +
+                 'of the NXP and SEGGER debug probes; see the README.')
+    if (-not (Confirm-SbQuestion 'Run the installer now (administrator rights)?' 'n')) {
+        Stop-SbSetup 2 ('MCUXpresso IDE not installed: run the installer yourself or answer y, then start the script ' +
+                        'again')
+    }
+    # The file may have changed while the question waited: check it again right before it runs
+    Test-SbMcuxFile $File
+    Write-SbLog "> $path with administrator rights (the installer has its own window)"
+    $code = Start-SbElevated $path
+    Write-SbLog "the installer ended with $code"
+    if (-not (Test-Path -LiteralPath (Join-Path $Dir 'ide\mcuxpressoidec.exe') -PathType Leaf)) {
+        Stop-SbSetup 2 ("the installer ended with $code, but $Dir\ide\mcuxpressoidec.exe is missing (license not " +
+                        'accepted, installation failed or another folder chosen); start the script again to try once ' +
+                        'more')
+    }
+}
+
+# Step 5 (MCUXpresso): the pinned installer of NXP; nothing is installed if the IDE of the pinned version is in
+# C:\nxp\MCUXpressoIDE_<version> already
+function Install-SbMcuxIde([string]$Pins) {
+    Test-SbMcuxPins $Pins
+    $version = $script:SbPin['MCUXPRESSO_VERSION']
+    $file = $script:SbPin['MCUXPRESSO_WINDOWS_X86_64_FILE']
+    $dir = Get-SbMcuxDir $version
+    if ($script:SbDryRun) {
+        if (Test-Path -LiteralPath $dir) {
+            Write-SbSay "plan: MCUXpresso IDE $version already in $dir, nothing to install"
+        } else {
+            Write-SbSay ("plan: wait for downloads\$file (download with an NXP account), check its size " +
+                         "$($script:SbPin['MCUXPRESSO_WINDOWS_X86_64_SIZE']) and SHA-256 " +
+                         "$($script:SbPin['MCUXPRESSO_WINDOWS_X86_64_SHA256'])")
+            Write-SbSay ("plan: after a question run $file with administrator rights (UAC), the license in its " +
+                         "window; NXP installs to $dir")
+        }
+        return
+    }
+    if (Test-Path -LiteralPath $dir) {
+        Write-SbSay "MCUXpresso IDE $version already in $dir, nothing installed"
+        if ((Get-SbStateValue 'mcuxpresso.installed') -eq '') {
+            $script:SbStateValues['mcuxpresso.installed'] = 'before this setup'
+        }
+    } else {
+        Wait-SbMcuxFile $file
+        Test-SbMcuxFile $file
+        Install-SbMcux $file $dir
+        $script:SbStateValues['mcuxpresso.installed'] = 'by this setup'
+        Write-SbSay "MCUXpresso IDE $version installed to $dir"
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $dir 'ide\mcuxpressoidec.exe') -PathType Leaf)) {
+        Stop-SbSetup 2 ("$dir has no ide\mcuxpressoidec.exe; remove the MCUXpresso IDE in the Windows settings " +
+                        '(Apps) and start the script again')
+    }
+    $found = Get-SbMcuxVersion $dir
+    if ($found -cne $version) {
+        if ($found -eq '') {
+            $found = 'unknown'
+        }
+        Stop-SbSetup 2 ("$dir holds the MCUXpresso IDE $found, expected $version; nothing changed. Remove it in the " +
+                        'Windows settings (Apps) and start the script again')
+    }
+    Write-SbSay "MCUXpresso IDE $found in $dir (version of ide\plugins\com.nxp.mcuxpresso.ide_*.jar)"
+    $script:SbStateValues['tool.mcuxpresso'] = $dir
+    $script:SbStateValues['ide.version'] = "MCUXpresso IDE $found"
+}
+
 # workspace\<name>: starts the IDE <what> with the tools of selfbus-env.cmd (written in step 7). <Line> is the command
 # that starts it, with paths relative to the setup folder as %~dp0..\<path>, so that the file holds only ASCII
 # (cmd.exe reads it in the code page of the console) and works with spaces, umlauts and ( ) & in the folder path.
@@ -1647,8 +1914,11 @@ function Invoke-SbStep5 {
         if ($SbMinFreeGb[$script:SbOpt.ide] -gt $SbMinFreeGb[$SbDefaultIde]) {
             Test-SbFreeSpace $script:SbOpt.ide
         }
+        if ($script:SbOpt.ide -eq 'mcuxpresso') {
+            Test-SbMcuxSpace
+        }
     }
-    # A run that stops in this step continues with this IDE
+    # A run that stops in this step (MCUXpresso waits for its download) continues with this IDE
     Save-SbState
     $ide = $script:SbOpt.ide
     if ($ide -eq 'none') {
@@ -1658,7 +1928,13 @@ function Invoke-SbStep5 {
     }
     $pins = Join-Path (Get-SbLibDir) 'script\tool-pins.txt'
     if (-not (Test-Path -LiteralPath $pins -PathType Leaf)) {
-        if ($script:SbDryRun) {
+        if ($script:SbDryRun -and $ide -eq 'mcuxpresso') {
+            Write-SbSay ('plan: MCUXpresso IDE: file name, size and SHA-256 come from script/tool-pins.txt of the ' +
+                         'library, which is cloned in step 3 (not yet); then wait for the download in downloads\, ' +
+                         'check it, run the installer with administrator rights after a question and import the ' +
+                         'projects into workspace\mcuxpresso-ws\')
+            return
+        } elseif ($script:SbDryRun) {
             Write-SbSay "plan: set up $ide as pinned in script/tool-pins.txt of the library"
             return
         }
@@ -1667,8 +1943,11 @@ function Invoke-SbStep5 {
     Read-SbPins $pins
     if ($ide -eq 'vscode') {
         Install-SbVscode $pins
-    } else {
+    } elseif ($ide -eq 'clion') {
         Install-SbClion $pins
+    } else {
+        Install-SbMcuxIde $pins
+        return
     }
     Write-SbWorkspace $ide
 }
@@ -2108,6 +2387,24 @@ function Test-SbIde([string]$Ide) {
         } else {
             Write-SbSay "(i) extensions: $($found -join ', ')"
         }
+    } elseif ($Ide -eq 'mcuxpresso') {
+        # The IDE has no --version; it is not started, 7j builds with it headless. The version comes from its product
+        # plugin, as in step 5.
+        $dir = Get-SbStateValue 'tool.mcuxpresso'
+        $files = @()
+        if ($dir -eq '' -or -not (Test-Path -LiteralPath (Join-Path $dir 'ide\mcuxpressoidec.exe') -PathType Leaf)) {
+            Write-SbSay "(i) FAIL: no MCUXpresso IDE in $dir\ide\mcuxpressoidec.exe"
+            return $false
+        }
+        $found = Get-SbMcuxVersion $dir
+        $script:SbStateValues['ide.version'] = "MCUXpresso IDE $found"
+        if ($found -cne (Get-SbPinValue 'MCUXPRESSO_VERSION')) {
+            Write-SbSay ("(i) FAIL: MCUXpresso IDE $found in $dir, pinned is " +
+                         "$(Get-SbPinValue 'MCUXPRESSO_VERSION')")
+            $failed = $true
+        } else {
+            Write-SbSay "(i) MCUXpresso IDE $found in $dir"
+        }
     } else {
         # clion64.exe is a program without a console and prints nothing; clion.bat starts the same IDE with java.exe of
         # its runtime in the console, like clion.sh on Linux
@@ -2216,6 +2513,11 @@ function Get-SbReportIde {
         '              (Settings, Build, Execution, Deployment, CMake); nothing is written to .idea\'
         "  Profile:    $SbClionProfile"
         '  Flash, debug: picotool and OpenOCD from selfbus-env.cmd; debugging on the board: manual'
+    } elseif ($script:SbOpt.ide -eq 'mcuxpresso') {
+        ("  MCUXpresso: $(Get-SbReportValue 'ide.version') ($(Get-SbReportValue 'tool.mcuxpresso')), installed " +
+         "$(Get-SbReportValue 'mcuxpresso.installed')")
+        '  License:    accepted by you in the installer of NXP'
+        '  Debug:      not set up in the IDE (no LinkServer)'
     } else {
         '  none (--ide none)'
         return
@@ -2435,6 +2737,8 @@ function Invoke-SbStep7 {
             Write-SbSay 'plan: (i) code --version, the pinned extensions of VS Code and the files in workspace\'
         } elseif ($script:SbOpt.ide -eq 'clion') {
             Write-SbSay 'plan: (i) clion.bat --version and the files in workspace\'
+        } elseif ($script:SbOpt.ide -eq 'mcuxpresso') {
+            Write-SbSay "plan: (i) the MCUXpresso IDE in $(Get-SbMcuxBase) and the files in workspace\"
         }
         Write-SbSay "plan: write $SbEnvPs1, $SbEnvCmd and $SbReport"
         return
@@ -2579,6 +2883,21 @@ function Get-SbFinishLine {
             'checked again; run with --restart to check them again)')
 }
 
+# Step 5 done in an earlier run: names the MCUXpresso IDE that run set up (folder, version), or that it is gone
+function Write-SbIdeOfEarlierRun {
+    $dir = Get-SbStateValue 'tool.mcuxpresso'
+    if ($script:SbOpt.ide -ne 'mcuxpresso' -or $dir -eq '') {
+        return
+    }
+    if (Test-Path -LiteralPath (Join-Path $dir 'ide\mcuxpressoidec.exe') -PathType Leaf) {
+        Write-SbSay ("$(Get-SbReportValue 'ide.version') in $dir (installed " +
+                     "$(Get-SbReportValue 'mcuxpresso.installed')), workspace $SbRoot\workspace\mcuxpresso-ws")
+    } else {
+        Write-SbWarn ("the MCUXpresso IDE of the earlier run is gone ($dir\ide\mcuxpressoidec.exe); --restart sets " +
+                      'it up again')
+    }
+}
+
 function Invoke-SbMain([string[]]$Arguments) {
     if ($null -eq $Arguments) {
         $Arguments = @()
@@ -2608,6 +2927,7 @@ function Invoke-SbMain([string[]]$Arguments) {
             Write-SbSay "continuing an earlier run, done steps: $($script:SbDone -join ' ')"
         }
     }
+    Test-SbMcuxNotYes
     if ($script:SbProbeCheck -and $script:SbOpt.no_debug -eq '1') {
         Stop-SbSetup 2 '--probe-check needs the debug tools, it does not work with --no-debug'
     }
@@ -2617,6 +2937,9 @@ function Invoke-SbMain([string[]]$Arguments) {
         if (Test-SbStepDone $step) {
             Write-SbSay 'done in an earlier run'
             $script:SbSkipped.Add($step)
+            if ($step -eq '5') {
+                Write-SbIdeOfEarlierRun
+            }
             # The probe check after a finished setup: only (h)
             if ($step -eq '7' -and $script:SbProbeCheck -and -not $script:SbDryRun) {
                 Save-SbState
