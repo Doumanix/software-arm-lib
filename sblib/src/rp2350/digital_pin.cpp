@@ -267,7 +267,8 @@ void openDrainWrite(const uint64_t gpioMask, const bool value)
 
 void pinEdgePause()
 {
-    // At least 1 us: the SHT1x allows a clock of up to 1 MHz at 3.3 V. The NOP of the LPC11xx is about 7 ns at 150 MHz.
+    // At least 1 us, assumed: the SHT1x allows a clock of up to 1 MHz at 3.3 V (SHT1x datasheet, not checked here).
+    // The single NOP of the LPC11xx would take about 7 ns at the 150 MHz of the RP2350.
     busy_wait_us_32(PinEdgePauseUs);
 }
 

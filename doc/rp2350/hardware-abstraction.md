@@ -67,8 +67,8 @@ Applications must not use them there; application code that needs them is guarde
 The I2C sensor drivers (`src/i2c/*`) are part of the RP2350 library and use the I2C master
 below. `SHT1x` drives its pins directly: its data pin uses the emulated `OPEN_DRAIN`. Between its
 clock and data edges it waits with `pinEdgePause()` and `pinEdgePauseFastCpu()` (`digital_pin.h`):
-one NOP and nothing on the LPC11xx, at least 1 us on the RP2350. The clock pulses of `shiftOut()` and
-`shiftIn()` (`src/digital_pin_shift.cpp`) have no such pause and depend on the CPU clock.
+one NOP and nothing on the LPC11xx, at least 1 us on the RP2350. `shiftOut()` and `shiftIn()`
+(`src/digital_pin_shift.cpp`), which send and read its bits, use `pinEdgePause()` as well.
 
 ## I2C master
 
