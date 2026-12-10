@@ -136,30 +136,7 @@ public:
      *          procedure (@ref leftLoaded).
      * @return true if the load state was written or Error is kept in RAM
      */
-    bool setLoadState(const uint32_t objectIdx, const uint8_t value)
-    {
-        if ((value != LOAD_STATE_LOADED) && (loadState(objectIdx) == LOAD_STATE_LOADED))
-        {
-            loadedLeft = true;
-        }
-        const bool written = setUInt8(startAddr() + fieldOffset(loadStateOffset) + objectIdx, value);
-        if (objectIdx >= LOAD_STATE_COUNT)
-        {
-            return written;
-        }
-        const auto bit = static_cast<uint8_t>(1u << objectIdx);
-        if (written)
-        {
-            errorsInRam &= static_cast<uint8_t>(~bit);
-            return true;
-        }
-        if (value != LOAD_STATE_ERROR)
-        {
-            return false;
-        }
-        errorsInRam |= bit;
-        return true;
-    }
+    bool setLoadState(uint32_t objectIdx, uint8_t value);
 
     /// Load states of the field 0x470-0x477: BCU2 and System B use 0-5, MASK0701 and MASK0705 all of them
     /// (@ref INTERFACE_OBJECT_COUNT)

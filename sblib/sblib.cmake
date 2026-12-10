@@ -177,6 +177,7 @@ set(SBLIB_KNX_SRC
         src/eib/serial_number.cpp
         src/eib/systemb.cpp
         src/eib/userEeprom.cpp
+        src/eib/userEepromBCU2.cpp
         src/eib/userEepromFlash.cpp
         src/eib/userEepromSpi.cpp
         src/eib/userEepromStore.cpp
