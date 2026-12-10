@@ -119,11 +119,9 @@ uint8_t BCU2::storeLoadState(const uint8_t objectIdx, uint8_t state)
     bool flushed = true;
     const bool dataModified = ((memMapper != nullptr) && memMapper->isModified()) ||
                               ((memoryExtension != nullptr) && memoryExtension->isModified());
-    if (dataModified && userEeprom->leftLoaded())
+    if (dataModified)
     {
-        flashGuard.pauseForFlash();
-        flushed = userEeprom->writeUserEeprom(); // Loading before the data, like in flushUserMemory()
-        flashGuard.resumeAfterFlash();
+        flushed = storeLeftLoaded(); // Loading before the data, like in flushUserMemory()
     }
     if (flushed && (memMapper != nullptr) && memMapper->isModified())
     {
@@ -342,11 +340,42 @@ bool BCU2::processApciMemoryReadPDU(const int addressStart, uint8_t* payLoad, co
 
 bool BCU2::processApciMemoryWritePDU(const int addressStart, uint8_t* payLoad, const int lengthPayLoad)
 {
+    // KNX 03_05_01 4.23.2.4.1 (Figure 64): the load procedure starts loading before it writes the loadable data.
+    if (userEeprom->leftLoaded() && (lengthPayLoad > 0) && writesMapperOrExtension(addressStart, lengthPayLoad) &&
+        !storeLeftLoaded())
+    {
+        userMemoryWriteFailed();
+        failHardInDebug();
+        return false;
+    }
     if ((memoryExtension == nullptr) || (lengthPayLoad <= 0))
     {
         return BcuDefault::processApciMemoryWritePDU(addressStart, payLoad, lengthPayLoad);
     }
     return extensionMemoryOperation(addressStart, payLoad, lengthPayLoad, false);
+}
+
+bool BCU2::storeLeftLoaded()
+{
+    if (!userEeprom->leftLoaded())
+    {
+        return true;
+    }
+    flashGuard.pauseForFlash();
+    const bool written = userEeprom->writeUserEeprom();
+    flashGuard.resumeAfterFlash();
+    return written;
+}
+
+bool BCU2::writesMapperOrExtension(const uint32_t addressStart, const uint32_t length) const
+{
+    const uint32_t addressEnd = addressStart + length - 1;
+    if ((memMapper != nullptr) && (memMapper->isMapped(addressStart) || memMapper->isMapped(addressEnd)))
+    {
+        return true;
+    }
+    return (memoryExtension != nullptr) && (addressStart <= memoryExtension->endAddr()) &&
+           (addressEnd >= memoryExtension->startAddr());
 }
 
 bool BCU2::flushUserMemoryExtension() const
