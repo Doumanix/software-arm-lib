@@ -6,10 +6,12 @@
 # Each case runs the script as a process of its own on a shortened objdump -d output in fixtures/ (DISASSEMBLY instead
 # of ELF and OBJDUMP) and checks the exit code and the message. The fixtures follow the address map of the RP2350
 # (datasheet, section 2.2 "Address map"): ROM from 0x00000000, XIP flash from 0x10000000, SRAM from 0x20000000.
-# The functions in .data stand for the interrupt path that the linker script places in RAM; the entry is
-# Bus::timerInterruptHandler(), one of the entries of the script.
-#   ram-path-clean.dis     the path calls a ROM function; main() calls iapProgram() in flash, not reached from the entry
-#   ram-path-to-flash.dis  the path calls iapProgram() in flash through a linker veneer in RAM
+# The functions in .data stand for the interrupt path that the linker script places in RAM: the four fixed entries of
+# the script (alarmIrq, pioRxIrq, TIMER16_1_IRQHandler, Bus::timerInterruptHandler) and a bus callback
+# (CallbackBcu::finishedSendingTelegram), which is an entry by a pattern of its name.
+#   ram-path-clean.dis              the path calls a ROM function; main() calls iapProgram() in flash, not reached
+#   ram-path-to-flash.dis           Bus::handleTelegram() calls iapProgram() in flash through a linker veneer in RAM
+#   ram-path-callback-to-flash.dis  the bus callback calls iapProgram() in flash through the veneer
 # The last line has the form of the Catch result, so that the CTest evaluation of the CI and of the port regression
 # counts the cases.
 #
@@ -39,12 +41,14 @@ function(t_check case condition text)
     endif()
 endfunction()
 
-# Runs the script on a fixture: out_rc = exit code, out_text = stdout and stderr
+# Runs the script on a fixture: out_rc = exit code, out_text = stdout and stderr with single spaces
 function(t_run fixture out_rc out_text)
     execute_process(COMMAND "${CMAKE_COMMAND}" "-DDISASSEMBLY=${T_FIXTURES}/${fixture}" -P "${T_SCRIPT}"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     set(${out_rc} "${_rc}" PARENT_SCOPE)
-    set(${out_text} "${_out}${_err}" PARENT_SCOPE)
+    # CMake wraps the lines of an error message: compare with single spaces
+    string(REGEX REPLACE "[ \n]+" " " _text "${_out}${_err}")
+    set(${out_text} "${_text}" PARENT_SCOPE)
     get_property(_n GLOBAL PROPERTY T_CASES)
     math(EXPR _n "${_n} + 1")
     set_property(GLOBAL PROPERTY T_CASES ${_n})
@@ -54,7 +58,7 @@ endfunction()
 set(_case "clean path")
 t_run(ram-path-clean.dis _rc _text)
 t_check("${_case}" "${_rc} EQUAL 0" "exit code ${_rc}, expected 0:\n${_text}")
-string(FIND "${_text}" "1 interrupt entries, 3 functions reached, none in flash" _pos)
+string(FIND "${_text}" "5 interrupt entries, 7 functions reached, none in flash" _pos)
 t_check("${_case}" "${_pos} GREATER -1" "summary missing:\n${_text}")
 
 # Case 2: a call from RAM into the flash (through a veneer) fails and names the function and the caller of the path
@@ -65,6 +69,13 @@ string(FIND "${_text}" "_Z10iapProgramPhPKhj at 0x10000240 (flash)" _pos)
 t_check("${_case}" "${_pos} GREATER -1" "flash function missing:\n${_text}")
 string(FIND "${_text}" "called by _ZN3Bus11handleTelegramEb at 0x20002ab0" _pos)
 t_check("${_case}" "${_pos} GREATER -1" "caller missing:\n${_text}")
+
+# Case 3: the bus callback is an entry by the pattern of its name; its call into the flash fails
+set(_case "callback into flash")
+t_run(ram-path-callback-to-flash.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "called by _ZN11CallbackBcu23finishedSendingTelegramEb at 0x20002ac0" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "callback as caller missing:\n${_text}")
 
 get_property(_cases GLOBAL PROPERTY T_CASES)
 get_property(_assertions GLOBAL PROPERTY T_ASSERTIONS)

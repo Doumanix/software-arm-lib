@@ -14,6 +14,15 @@ Disassembly of section .text:
 
 Disassembly of section .data:
 
+20000c40 <_ZN12_GLOBAL__N_18alarmIrqEv>:
+20000c40:	4770      	bx	lr
+
+20001684 <_ZN12_GLOBAL__N_18pioRxIrqEv>:
+20001684:	4770      	bx	lr
+
+20002a90 <TIMER16_1_IRQHandler>:
+20002a90:	f000 b805 	b.w	20002a9e <_ZN3Bus21timerInterruptHandlerEv>
+
 20002a9e <_ZN3Bus21timerInterruptHandlerEv>:
 20002a9e:	b510      	push	{r4, lr}
 20002aa0:	f000 f806 	bl	20002ab0 <_ZN3Bus11handleTelegramEb>
@@ -24,6 +33,10 @@ Disassembly of section .data:
 20002ab0 <_ZN3Bus11handleTelegramEb>:
 20002ab0:	f000 f804 	bl	20002ab8 <___Z10iapProgramPhPKhj_veneer>
 20002ab4:	4770      	bx	lr
+
+20002ac0 <_ZN11CallbackBcu23finishedSendingTelegramEb>:
+20002ac0:	f000 f804 	bl	20002ab0 <_ZN3Bus11handleTelegramEb>
+20002ac4:	4770      	bx	lr
 
 20002ab8 <___Z10iapProgramPhPKhj_veneer>:
 20002ab8:	f85f f000 	ldr.w	pc, [pc]	@ 20002abc <___Z10iapProgramPhPKhj_veneer+0x4>
