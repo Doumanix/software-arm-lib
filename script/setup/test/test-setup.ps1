@@ -132,6 +132,56 @@ $BaseEnv.SB_SETUP_FAKE_CLION_PROGRAM = Join-Path $Stubs 'clion.cmd'
     'exit /b 0'
 ), [System.Text.Encoding]::ASCII)
 $BaseEnv.SB_SETUP_FAKE_RUNAS = Join-Path $Stubs 'runas.cmd'
+# mcux.cmd instead of mcuxpressoidec.exe: writes its arguments to SB_TEST_LOG. -import <dir> adds the project of
+# <dir>\.project to the workspace of -data (the folder of Eclipse in .metadata) and to projects.txt there;
+# -cleanBuild <p/c> prints the result line of CDT (SB_TEST_MCUX_RESULT instead of 0 errors). SB_TEST_MCUX_REWRITE
+# appends a line to the .cproject of each project as the IDE rewrites them, SB_TEST_MCUX_DIRTY writes stray.txt into
+# each project at a build, SB_TEST_MCUX_SLEEP waits that many seconds first, SB_TEST_MCUX_RC is its exit code.
+[System.IO.File]::WriteAllLines((Join-Path $Stubs 'mcux.cmd'), [string[]]@(
+    '@echo off'
+    'setlocal'
+    '>>"%SB_TEST_LOG%" echo mcux %*'
+    'if defined SB_TEST_MCUX_SLEEP "%SystemRoot%\System32\ping.exe" -n %SB_TEST_MCUX_SLEEP% 127.0.0.1 >nul'
+    ':next'
+    'if "%~1"=="" goto done'
+    'if "%~1"=="-data" set "WS=%~2"'
+    'if "%~1"=="-import" call :import "%~2"'
+    'if "%~1"=="-cleanBuild" call :build "%~2"'
+    'shift'
+    'goto next'
+    ':import'
+    'set "NAME="'
+    'for /f "usebackq tokens=2 delims=<>" %%n in ("%~1\.project") do if not defined NAME set "NAME=%%n"'
+    'mkdir "%WS%\.metadata\.plugins\org.eclipse.core.resources\.projects\%NAME%" 2>nul'
+    '>>"%WS%\projects.txt" echo %~1'
+    'echo imported %NAME%'
+    'call :rewrite "%~1"'
+    'goto :eof'
+    ':build'
+    'echo **** Clean-only build of configuration %~1 ****'
+    'if defined SB_TEST_MCUX_RESULT goto result'
+    'echo Build Finished. 0 errors, 0 warnings. (took 1s)'
+    'goto built'
+    ':result'
+    'echo %SB_TEST_MCUX_RESULT%'
+    ':built'
+    'for /f "usebackq delims=" %%p in ("%WS%\projects.txt") do ('
+    '    call :rewrite "%%p"'
+    '    if defined SB_TEST_MCUX_DIRTY echo stray>"%%p\stray.txt"'
+    ')'
+    'goto :eof'
+    ':rewrite'
+    'if defined SB_TEST_MCUX_REWRITE >>"%~1\.cproject" echo ^<!-- rewritten by the IDE --^>'
+    'goto :eof'
+    ':done'
+    'if defined SB_TEST_MCUX_RC exit /b %SB_TEST_MCUX_RC%'
+    'exit /b 0'
+), [System.Text.Encoding]::ASCII)
+$BaseEnv.SB_SETUP_FAKE_MCUXPRESSO_PROGRAM = Join-Path $Stubs 'mcux.cmd'
+foreach ($key in @('SB_TEST_MCUX_RESULT', 'SB_TEST_MCUX_REWRITE', 'SB_TEST_MCUX_DIRTY', 'SB_TEST_MCUX_SLEEP',
+                   'SB_TEST_MCUX_RC', 'SB_SETUP_FAKE_MCUXPRESSO_TIMEOUT')) {
+    $BaseEnv[$key] = $null
+}
 $BaseEnv.SB_SETUP_FAKE_MCUXPRESSO_BASE = 'C:\nonexistent-sb-setup-test\nxp'
 $BaseEnv.SB_SETUP_FAKE_MCUXPRESSO_FREE_KB = [string](50 * 1024 * 1024)
 $BaseEnv.SB_TEST_RUNAS_RC = $null
@@ -2319,6 +2369,151 @@ if (Start-Case 'mcuxpresso pins of this repository pass the checks') {
     Invoke-Setup @('--dry-run') (Get-McuxEnv)
     Assert-Expect 0 ('[5] plan: wait for downloads\MCUXpressoIDE_25.6.136.exe (download with an NXP account), check ' +
                      'its size 1119400408 and SHA-256 5dd9d2dd50e24967ff4fc672f050e4ce63d96a5fb82f50a59d83f0f7c2ab0854')
+}
+
+# MCUXpresso workspace: steps 0 to 5 with an IDE installed before, the stub mcux.cmd as mcuxpressoidec.exe
+function Invoke-McuxWorkspace([hashtable]$Extra = @{}, [string[]]$Arguments = @('--stop-after', '5')) {
+    $mcux = Get-McuxEnv
+    foreach ($key in $Extra.Keys) {
+        $mcux[$key] = $Extra[$key]
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $script:Dir 'nxp'))) {
+        New-McuxInstall (Join-Path $script:Dir 'nxp\MCUXpressoIDE_9.9.99') '9.9 [Build 99]'
+    }
+    Invoke-Setup ($Arguments + (Get-CustomArgs 'mcuxpresso')) $mcux
+}
+
+# Lines of the stub mcux.cmd in SB_TEST_LOG
+function Get-McuxCalls {
+    $log = "$script:Dir.cmake.log"
+    if (-not (Test-Path -LiteralPath $log)) {
+        return @()
+    }
+    return @([System.IO.File]::ReadAllLines($log) | Where-Object { $_.StartsWith('mcux ') })
+}
+
+if (Start-Case 'mcuxpresso workspace imports the projects without a copy') {
+    Invoke-McuxWorkspace
+    $ws = Join-Path $Dir 'workspace\mcuxpresso-ws'
+    $calls = @(Get-McuxCalls)
+    $projects = Join-Path $ws '.metadata\.plugins\org.eclipse.core.resources\.projects'
+    $made = @(Get-ChildItem -LiteralPath $projects -Directory -Name -ErrorAction SilentlyContinue | Sort-Object)
+    $inWs = @(Get-ChildItem -LiteralPath $ws -Force -Name | Sort-Object) -join ' '
+    if ($Rc -eq 0 -and $calls.Count -eq 1 -and ([regex]::Matches($calls[0], ' -import ')).Count -eq 4 -and
+        $calls[0].Contains('-nosplash --launcher.suppressErrors -application ' +
+                           'org.eclipse.cdt.managedbuilder.core.headlessbuild -data ') -and
+        ($made -join ' ') -eq 'CMSIS_CORE_LPC11xx logger out8-bcu1 sblib' -and $inWs -eq '.metadata projects.txt' -and
+        (Test-Output "[5] importing sblib CMSIS_CORE_LPC11xx logger out8-bcu1 into $ws (without a copy)") -and
+        (Test-Log '(time limit 900 s)') -and (Get-RepoChanges) -eq '' -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=5')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, $($calls.Count) calls, projects: $($made -join ' '), workspace: $inWs"
+    }
+}
+
+# A project in the workspace already is not imported again (the IDE would refuse or copy it)
+if (Start-Case 'mcuxpresso workspace again imports nothing') {
+    Invoke-McuxWorkspace
+    $first = $Rc
+    Invoke-McuxWorkspace @{} @('--restart', '--stop-after', '5')
+    $calls = @(Get-McuxCalls)
+    if ($first -eq 0 -and $Rc -eq 0 -and $calls.Count -eq 1 -and
+        (Test-Output '[5] project sblib is in the workspace already') -and
+        (Test-Output '[5] project logger is in the workspace already') -and
+        (Test-Output '[5] project out8-bcu1 is in the workspace already') -and -not (Test-Output '[5] importing')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $first and $Rc, $($calls.Count) calls"
+    }
+}
+
+# The IDE rewrites the .cproject files at the import: the setup resets them, the repositories stay clean
+if (Start-Case 'mcuxpresso import resets the .cproject rewrites') {
+    Invoke-McuxWorkspace @{ SB_TEST_MCUX_REWRITE = '1' }
+    if ($Rc -eq 0 -and (Get-RepoChanges) -eq '' -and
+        (Test-Output '[5] reset the import change of sblib/.cproject') -and
+        (Test-Output '[5] reset the import change of vendor/CMSIS_CORE_LPC11xx/.cproject') -and
+        (Test-Output '[5] reset the import change of logging/.cproject') -and
+        (Test-Output '[5] reset the import change of actuators/outputs/out8-bcu1/.cproject')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, changes: $(Get-RepoChanges)"
+    }
+}
+
+# A .cproject with changes of the developer is not reset, the others are
+if (Start-Case 'mcuxpresso import keeps own .cproject changes') {
+    Invoke-McuxBefore5
+    $own = Join-Path (Get-LibDir) 'sblib\.cproject'
+    [System.IO.File]::AppendAllText($own, "<!-- my change -->`n")
+    Invoke-McuxWorkspace @{ SB_TEST_MCUX_REWRITE = '1' }
+    $text = [System.IO.File]::ReadAllText($own)
+    if ($Rc -eq 0 -and $text.Contains('<!-- my change -->') -and $text.Contains('rewritten by the IDE') -and
+        (Get-RepoChanges).Trim() -eq 'M sblib/.cproject' -and
+        (Test-Output '[5] WARNING: sblib/.cproject has changes of your own; the setup does not reset it') -and
+        -not (Test-Output 'reset the import change of sblib/.cproject') -and
+        (Test-Output '[5] reset the import change of logging/.cproject')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, changes: $(Get-RepoChanges)"
+    }
+}
+
+if (Start-Case 'mcuxpresso import that fails stops') {
+    Invoke-McuxWorkspace @{ SB_TEST_MCUX_RC = '3'; SB_TEST_MCUX_REWRITE = '1' }
+    if ($Rc -eq 2 -and (Get-RepoChanges) -eq '' -and
+        (Test-Output ("[5] ERROR: the import into $Dir\workspace\mcuxpresso-ws ended with the exit code 3, see " +
+                      'setup.log')) -and
+        -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=5')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, changes: $(Get-RepoChanges)"
+    }
+}
+
+# The time limit ends the IDE with its child processes
+if (Start-Case 'mcuxpresso import time limit') {
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    Invoke-McuxWorkspace @{ SB_TEST_MCUX_SLEEP = '60'; SB_SETUP_FAKE_MCUXPRESSO_TIMEOUT = '3' }
+    $seconds = $watch.Elapsed.TotalSeconds
+    if ($Rc -eq 2 -and $seconds -lt 50 -and
+        (Test-Output "[5] ERROR: the import into $Dir\workspace\mcuxpresso-ws hit the time limit of 3 s") -and
+        (Test-Log 'hit the time limit of 3 s, ended')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc after $([int]$seconds) s"
+    }
+}
+
+# workspace\mcuxpresso.cmd: ASCII, loads selfbus-env.cmd, starts the IDE with the workspace without waiting
+if (Start-Case 'mcuxpresso starter') {
+    Invoke-McuxWorkspace
+    $starter = Join-Path $Dir 'workspace\mcuxpresso.cmd'
+    $bytes = @()
+    if (Test-Path -LiteralPath $starter) {
+        $bytes = @([System.IO.File]::ReadAllBytes($starter) | Where-Object { $_ -gt 127 })
+    }
+    if ($Rc -eq 0 -and $bytes.Count -eq 0 -and (Test-FileLine $starter 'call "%~dp0..\selfbus-env.cmd"') -and
+        (Test-FileLine $starter ('start "" "%~dp0..\nxp\MCUXpressoIDE_9.9.99\ide\mcuxpressoide.exe" -data ' +
+                                 '"%~dp0mcuxpresso-ws" %*'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'mcuxpresso workspace in a dry run') {
+    Invoke-McuxWorkspace @{} @('--stop-after', '4')
+    Invoke-Setup @('--dry-run') (Get-McuxEnv)
+    if ($Rc -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $Dir 'workspace')) -and
+        @(Get-McuxCalls).Count -eq 0 -and
+        (Test-Output ('[5] plan: workspace\mcuxpresso-ws\: import sblib, vendor\CMSIS_CORE_LPC11xx, logging and ' +
+                      'out8-bcu1 headless without a copy'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
 }
 
 # Workspace in workspace\ of the setup folder: starters, VS Code workspace, tasks and launch configuration

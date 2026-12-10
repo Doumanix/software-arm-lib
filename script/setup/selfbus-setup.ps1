@@ -203,6 +203,12 @@ $SbEnded = $false
 $SbGit = ''
 # Exit code of the program that Get-SbFirstLine ran last
 $SbFirstLineCode = 0
+# Output lines of the program that Invoke-SbTimed ran last
+$SbTimedLines = [System.Collections.Generic.List[string]]::new()
+# .cproject files of the MCUXpresso workspace without changes before a headless run, and those with changes of the
+# developer (Save-SbMcuxClean)
+$SbMcuxClean = [System.Collections.Generic.List[string]]::new()
+$SbMcuxOwn = [System.Collections.Generic.List[string]]::new()
 
 function Show-SbUsage {
     @'
@@ -1736,6 +1742,223 @@ function Install-SbMcuxIde([string]$Pins) {
     $script:SbStateValues['ide.version'] = "MCUXpresso IDE $found"
 }
 
+# The projects of the MCUXpresso workspace, folders in the clones: sblib, CMSIS and logging of the library, out8-bcu1
+# of the apps
+function Get-SbMcuxProjects {
+    $lib = Get-SbLibDir
+    return @((Join-Path $lib 'sblib'), (Join-Path $lib 'vendor\CMSIS_CORE_LPC11xx'), (Join-Path $lib 'logging'),
+             (Join-Path $SbAppsDir 'actuators\outputs\out8-bcu1'))
+}
+
+# Name of the Eclipse project in <dir>: the first <name> of <dir>\.project
+function Get-SbEclipseName([string]$Dir) {
+    foreach ($line in [System.IO.File]::ReadAllLines((Join-Path $Dir '.project'))) {
+        if ($line -match '<name>([^<]+)</name>') {
+            return $Matches[1]
+        }
+    }
+    return ''
+}
+
+# Runs <exe> with <arguments> and a time limit of <seconds>; its output goes to the console and to the log and its
+# lines to SbTimedLines. Returns its exit code, 124 when it hit the time limit (it is ended with all its child
+# processes then), 127 when it does not start. It gets no input.
+function Invoke-SbTimed([string]$Exe, [string[]]$Arguments, [int]$Seconds) {
+    $script:SbTimedLines = [System.Collections.Generic.List[string]]::new()
+    Write-SbLog "> $Exe $($Arguments -join ' ') (time limit $Seconds s)"
+    $psi = [System.Diagnostics.ProcessStartInfo]::new($Exe)
+    foreach ($arg in $Arguments) {
+        $psi.ArgumentList.Add($arg)
+    }
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    try {
+        $process = [System.Diagnostics.Process]::Start($psi)
+    } catch {
+        Write-SbLog "$_"
+        [Console]::Out.WriteLine("$_")
+        return 127
+    }
+    $process.StandardInput.Close()
+    $readers = @($process.StandardOutput, $process.StandardError)
+    $tasks = @($readers[0].ReadLineAsync(), $readers[1].ReadLineAsync())
+    $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+    $timedOut = $false
+    while ($null -ne $tasks[0] -or $null -ne $tasks[1]) {
+        $open = [System.Threading.Tasks.Task[]]@($tasks | Where-Object { $null -ne $_ })
+        $null = [System.Threading.Tasks.Task]::WaitAny($open, 500)
+        for ($i = 0; $i -lt 2; $i++) {
+            if ($null -eq $tasks[$i] -or -not $tasks[$i].IsCompleted) {
+                continue
+            }
+            $line = $tasks[$i].Result
+            if ($null -eq $line) {
+                $tasks[$i] = $null
+                continue
+            }
+            [Console]::Out.WriteLine($line)
+            Write-SbLog $line
+            $script:SbTimedLines.Add($line)
+            $tasks[$i] = $readers[$i].ReadLineAsync()
+        }
+        if ([DateTime]::UtcNow -gt $deadline) {
+            if ($timedOut) {
+                # A process that is gone may leave its output open in a child that could not be ended
+                break
+            }
+            $timedOut = $true
+            $deadline = [DateTime]::UtcNow.AddSeconds(10)
+            try {
+                $process.Kill($true)
+            } catch {
+                Write-SbLog "$_"
+            }
+        }
+    }
+    $process.WaitForExit()
+    if ($timedOut) {
+        Write-SbLog "hit the time limit of $Seconds s, ended"
+        return 124
+    }
+    return $process.ExitCode
+}
+
+# How a headless run with the exit code <code> ended; Invoke-SbTimed returns 124 when the time limit of <seconds> is hit
+function Get-SbHeadlessEnd([int]$Code, [int]$Seconds) {
+    if ($Code -eq 124) {
+        return "hit the time limit of $Seconds s"
+    }
+    return "ended with the exit code $Code"
+}
+
+# Time limit of a headless run: <seconds>, or the one of the test hook
+function Get-SbMcuxTimeout([int]$Seconds) {
+    if ($env:SB_SETUP_FAKE_MCUXPRESSO_TIMEOUT) {
+        return [int]$env:SB_SETUP_FAKE_MCUXPRESSO_TIMEOUT
+    }
+    return $Seconds
+}
+
+# Runs the IDE headless with the workspace and <arguments> (time limit <seconds>); ide\mcuxpressoidec.exe is the
+# console program of the IDE, it opens no window. Returns the exit code as Invoke-SbTimed.
+function Invoke-SbMcuxHeadless([int]$Seconds, [string[]]$Arguments) {
+    $exe = Get-SbProgram (Join-Path (Get-SbStateValue 'tool.mcuxpresso') 'ide\mcuxpressoidec.exe') `
+                         'SB_SETUP_FAKE_MCUXPRESSO_PROGRAM'
+    return (Invoke-SbTimed $exe (@('-nosplash', '--launcher.suppressErrors', '-application',
+                                   'org.eclipse.cdt.managedbuilder.core.headlessbuild', '-data',
+                                   (Join-Path $SbRoot 'workspace\mcuxpresso-ws')) + $Arguments) $Seconds)
+}
+
+# The .cproject of a project of the workspace, relative to its repository (the library or the apps), for messages
+function Get-SbMcuxRewriteName([string]$File) {
+    $lib = Get-SbLibDir
+    if ($File.StartsWith("$lib\", [StringComparison]::OrdinalIgnoreCase)) {
+        return [System.IO.Path]::GetRelativePath($lib, $File).Replace('\', '/')
+    }
+    return [System.IO.Path]::GetRelativePath($SbAppsDir, $File).Replace('\', '/')
+}
+
+# Before a headless run: SbMcuxClean gets the .cproject of each project of the workspace that has no changes (git
+# diff against HEAD). The IDE rewrites all of them whenever it ends (import, headless build, closing its window: only
+# formatting); a file with changes of the developer is not reset. SbMcuxOwn gets those files as <repository>:<path>,
+# the repository is lib or apps (for the list of 7j).
+function Save-SbMcuxClean {
+    $git = Get-SbGitForTools
+    $lib = Get-SbLibDir
+    $script:SbMcuxClean = [System.Collections.Generic.List[string]]::new()
+    $script:SbMcuxOwn = [System.Collections.Generic.List[string]]::new()
+    foreach ($project in Get-SbMcuxProjects) {
+        $file = Join-Path $project '.cproject'
+        & $git -C $project diff --quiet HEAD -- .cproject
+        if ($LASTEXITCODE -eq 0) {
+            $script:SbMcuxClean.Add($file)
+            continue
+        }
+        Write-SbWarn "$(Get-SbMcuxRewriteName $file) has changes of your own; the setup does not reset it"
+        if ($file.StartsWith("$lib\", [StringComparison]::OrdinalIgnoreCase)) {
+            $script:SbMcuxOwn.Add("lib:$(Get-SbMcuxRewriteName $file)")
+        } else {
+            $script:SbMcuxOwn.Add("apps:$(Get-SbMcuxRewriteName $file)")
+        }
+    }
+}
+
+# After a headless run: resets the files of SbMcuxClean that the IDE changed with git checkout; <what> names the run
+# in the messages (import, build)
+function Reset-SbMcuxRewrites([string]$What) {
+    $git = Get-SbGitForTools
+    foreach ($file in $script:SbMcuxClean) {
+        $dir = Split-Path -Parent $file
+        & $git -C $dir diff --quiet HEAD -- .cproject
+        if ($LASTEXITCODE -eq 0) {
+            continue
+        }
+        if ((Invoke-SbLogged $git @('-C', $dir, 'checkout', '--', '.cproject')) -ne 0) {
+            Stop-SbSetup 2 "git checkout -- $file failed"
+        }
+        Write-SbSay "reset the $What change of $(Get-SbMcuxRewriteName $file)"
+    }
+}
+
+# <path> for a starter in workspace\: in the setup folder as %~dp0..\<relative path>, otherwise (another drive) as it
+# is; quoted
+function Get-SbStarterTarget([string]$Path) {
+    $relative = [System.IO.Path]::GetRelativePath($SbRoot, $Path)
+    if ([System.IO.Path]::IsPathRooted($relative)) {
+        if ($Path -match '[^\x20-\x7e]') {
+            Write-SbWarn "$Path has characters that a .cmd file cannot hold; start it from the Start menu instead"
+        }
+        return "`"$Path`""
+    }
+    return '"%~dp0..\' + $relative + '"'
+}
+
+# Step 5 (MCUXpresso): workspace\mcuxpresso-ws\ with the projects of the clones, imported headless without a copy; a
+# project that is in the workspace already is not imported again. Afterwards the .cproject files that the IDE rewrote
+# are reset with git checkout, but only those that had no changes before. workspace\mcuxpresso.cmd starts the IDE with
+# this workspace.
+function Write-SbMcuxWorkspace {
+    $ws = Join-Path $SbRoot 'workspace\mcuxpresso-ws'
+    if ($script:SbDryRun) {
+        Write-SbSay ('plan: workspace\mcuxpresso-ws\: import sblib, vendor\CMSIS_CORE_LPC11xx, logging and ' +
+                     'out8-bcu1 headless without a copy, reset the changes of the IDE to their .cproject files with ' +
+                     'git checkout; write workspace\mcuxpresso.cmd')
+        return
+    }
+    $null = New-Item -ItemType Directory -Force -Path $ws
+    # start returns at once, so the console window of the starter closes while the IDE runs
+    Write-SbStarter 'mcuxpresso.cmd' 'the MCUXpresso IDE' ('start "" ' + (Get-SbStarterTarget (
+        Join-Path (Get-SbStateValue 'tool.mcuxpresso') 'ide\mcuxpressoide.exe')) + ' -data "%~dp0mcuxpresso-ws" %*')
+    Write-SbSay "wrote $SbRoot\workspace\mcuxpresso.cmd"
+    $imports = @()
+    $names = @()
+    foreach ($project in Get-SbMcuxProjects) {
+        if (-not (Test-Path -LiteralPath (Join-Path $project '.project') -PathType Leaf)) {
+            Stop-SbSetup 2 "$project has no .project, the MCUXpresso workspace needs it"
+        }
+        $name = Get-SbEclipseName $project
+        if (Test-Path -LiteralPath (Join-Path $ws ".metadata\.plugins\org.eclipse.core.resources\.projects\$name")) {
+            Write-SbSay "project $name is in the workspace already"
+        } else {
+            $imports += @('-import', $project)
+            $names += $name
+        }
+    }
+    if ($imports.Count -eq 0) {
+        return
+    }
+    Save-SbMcuxClean
+    Write-SbSay "importing $($names -join ' ') into $ws (without a copy)"
+    $seconds = Get-SbMcuxTimeout $SbMcuxImportTimeout
+    $code = Invoke-SbMcuxHeadless $seconds $imports
+    Reset-SbMcuxRewrites 'import'
+    if ($code -ne 0) {
+        Stop-SbSetup 2 "the import into $ws $(Get-SbHeadlessEnd $code $seconds), see setup.log"
+    }
+}
+
 # workspace\<name>: starts the IDE <what> with the tools of selfbus-env.cmd (written in step 7). <Line> is the command
 # that starts it, with paths relative to the setup folder as %~dp0..\<path>, so that the file holds only ASCII
 # (cmd.exe reads it in the code page of the console) and works with spaces, umlauts and ( ) & in the folder path.
@@ -1947,6 +2170,7 @@ function Invoke-SbStep5 {
         Install-SbClion $pins
     } else {
         Install-SbMcuxIde $pins
+        Write-SbMcuxWorkspace
         return
     }
     Write-SbWorkspace $ide
@@ -2391,7 +2615,7 @@ function Test-SbIde([string]$Ide) {
         # The IDE has no --version; it is not started, 7j builds with it headless. The version comes from its product
         # plugin, as in step 5.
         $dir = Get-SbStateValue 'tool.mcuxpresso'
-        $files = @()
+        $files = @(Join-Path $ws 'mcuxpresso.cmd')
         if ($dir -eq '' -or -not (Test-Path -LiteralPath (Join-Path $dir 'ide\mcuxpressoidec.exe') -PathType Leaf)) {
             Write-SbSay "(i) FAIL: no MCUXpresso IDE in $dir\ide\mcuxpressoidec.exe"
             return $false
@@ -2517,6 +2741,11 @@ function Get-SbReportIde {
         ("  MCUXpresso: $(Get-SbReportValue 'ide.version') ($(Get-SbReportValue 'tool.mcuxpresso')), installed " +
          "$(Get-SbReportValue 'mcuxpresso.installed')")
         '  License:    accepted by you in the installer of NXP'
+        "  Start:      $ws\mcuxpresso.cmd (loads selfbus-env.cmd)"
+        "  Workspace:  $ws\mcuxpresso-ws: sblib, CMSIS_CORE_LPC11xx, logger and out8-bcu1 of the clones, not copied;"
+        '              the IDE rewrites their .cproject files whenever it ends, also when you close its'
+        "              window; do not commit that, reset it with git checkout -- '*.cproject' (if you"
+        '              changed nothing else in them); the setup resets them after its own runs'
         '  Debug:      not set up in the IDE (no LinkServer)'
     } else {
         '  none (--ide none)'
@@ -2702,6 +2931,8 @@ function Get-SbFinalHints {
         "Start VS Code: `"$(Join-Path $SbRoot 'workspace\code.cmd')`""
     } elseif ($script:SbOpt.ide -eq 'clion') {
         "Start CLion: `"$(Join-Path $SbRoot 'workspace\clion.cmd')`""
+    } elseif ($script:SbOpt.ide -eq 'mcuxpresso') {
+        "Start MCUXpresso: `"$(Join-Path $SbRoot 'workspace\mcuxpresso.cmd')`""
     }
     "Use in PowerShell: . `"$SbEnvPs1`""
     "Use in cmd.exe: call `"$SbEnvCmd`""
