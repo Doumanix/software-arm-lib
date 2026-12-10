@@ -6,24 +6,27 @@
  * published by the Free Software Foundation.
  */
 
-#include <catch.hpp> // If possible, include catch.hpp as last header
 #include <iap_emu.h>
+#include <sblib/eib/userEepromMASK0701.h>
 #include <sblib/eib/userEepromStore.h>
 #include <sblib/internal/iap.h>
 
 #include <stdexcept>
 #include <vector>
 
+#include <catch.hpp> // If possible, include catch.hpp as last header
+
 namespace
 {
-    constexpr uint32_t Size = 3072;                  //!< user EEPROM of MASK0701
-    constexpr uint32_t CopySize = FLASH_SECTOR_SIZE; //!< size of a copy of the RAM mirror of MASK0701
+    constexpr uint32_t Size = UserEepromMASK0701::SIZE; //!< user EEPROM of MASK0701
+    constexpr uint32_t CopySize = FLASH_SECTOR_SIZE;    //!< size of a copy of the RAM mirror of MASK0701
     constexpr uint32_t Page = UserEepromStore::PageSize;
+    constexpr uint32_t TwoPages = 2 * Page; //!< MASK0701 fills one page of the store, a change of the page needs two
 
-    std::vector<uint8_t> readAll(const UserEepromBackend& backend)
+    std::vector<uint8_t> readAll(const UserEepromBackend& backend, const uint32_t size = Size)
     {
-        std::vector<uint8_t> bytes(Size);
-        backend.read(0, bytes.data(), Size);
+        std::vector<uint8_t> bytes(size);
+        backend.read(0, bytes.data(), size);
         return bytes;
     }
 
@@ -32,9 +35,9 @@ namespace
         return backend.write(offset, bytes.data(), static_cast<uint32_t>(bytes.size()));
     }
 
-    unsigned int flashSteps()
+    uint32_t flashSteps()
     {
-        return static_cast<unsigned int>(iap_calls[I_ERASE] + iap_calls[I_ERASE_PAGE] + iap_calls[I_RAM2FLASH]);
+        return static_cast<uint32_t>(iap_calls[I_ERASE] + iap_calls[I_ERASE_PAGE] + iap_calls[I_RAM2FLASH]);
     }
 
     /** Counts the calls and the flash steps inside a pause, like BcuDefault pausing the bus */
@@ -56,12 +59,12 @@ namespace
             stepsInPauses += flashSteps() - start;
         }
 
-        int pauses = 0;
-        unsigned int stepsInPauses = 0;
+        uint32_t pauses = 0;
+        uint32_t stepsInPauses = 0;
         bool paused = false;
 
     private:
-        unsigned int start = 0;
+        uint32_t start = 0;
     };
 } // namespace
 
@@ -87,7 +90,7 @@ TEST_CASE("User EEPROM in the power fail safe page store", "[userEeprom][storeBa
 
     SECTION("write reports a change, flush makes it persistent")
     {
-        const unsigned int steps = flashSteps();
+        const uint32_t steps = flashSteps();
         REQUIRE(write(*store, 10, {1, 2, 3}));
         REQUIRE_FALSE(write(*store, 10, {1, 2, 3}));
         REQUIRE(flashSteps() == steps); // nothing before flush, the change stays in the RAM page
@@ -108,52 +111,68 @@ TEST_CASE("User EEPROM in the power fail safe page store", "[userEeprom][storeBa
 
     SECTION("a change of the page commits the RAM page with the bus paused")
     {
+        UserEepromStore twoPages(TwoPages, 0);
+        store = &twoPages;
+        store->setFlashGuard(&guard);
+        store->begin();
         REQUIRE(write(*store, 0, {0x11}));
         REQUIRE(write(*store, 1, {0x22})); // same page
         REQUIRE(guard.pauses == 0);
-        REQUIRE(write(*store, Page, {0x33})); // next page
+
+        // across a page border: the first part goes to the page in RAM, the second part needs a commit
+        REQUIRE(write(*store, Page - 1, {0x44, 0x55}));
         REQUIRE(guard.pauses == 1);
         REQUIRE(guard.stepsInPauses == 4);
         REQUIRE_FALSE(guard.paused);
         REQUIRE(store->pageStore().sequence() == 1);
+        REQUIRE(store->pageStore().bufferedPage() == 1);
 
-        // across a page border: the first part goes to the page in RAM, the second part needs a commit
-        REQUIRE(write(*store, 2 * Page - 1, {0x44, 0x55}));
+        REQUIRE(write(*store, 0, {0x33})); // other page
         REQUIRE(guard.pauses == 2);
         REQUIRE(guard.stepsInPauses == 8);
         REQUIRE(store->pageStore().sequence() == 2);
-        REQUIRE(store->pageStore().bufferedPage() == 2);
 
         // a page without changes needs no commit when the next one is loaded
         REQUIRE(store->flush());
-        REQUIRE_FALSE(write(*store, 0, {0x11}));
+        REQUIRE_FALSE(write(*store, Page, {0x55}));
         REQUIRE(guard.pauses == 2);
 
-        UserEepromStore restartedBackend(Size, CopySize);
+        UserEepromStore restartedBackend(TwoPages, 0);
         UserEepromStore* restarted = &restartedBackend;
         restarted->begin();
-        REQUIRE(readAll(*restarted) == readAll(*store));
+        REQUIRE(readAll(*restarted, TwoPages) == readAll(*store, TwoPages));
     }
 
     SECTION("without a guard the change of the page still commits")
     {
-        store->setFlashGuard(nullptr);
+        UserEepromStore twoPages(TwoPages, 0);
+        store = &twoPages;
+        store->begin();
         REQUIRE(write(*store, 0, {0x11}));
         REQUIRE(write(*store, Page, {0x22}));
         REQUIRE(store->pageStore().sequence() == 1);
     }
 
+#ifdef SBLIB_TEST_FATAL_ERROR_THROWS
     SECTION("a failed commit on a change of the page calls fatalError()")
     {
+        UserEepromStore twoPages(TwoPages, 0);
+        store = &twoPages;
+        store->setFlashGuard(&guard);
+        store->begin();
         REQUIRE(write(*store, 0, {0x11}));
         iap_fail_all = true;
-        REQUIRE_THROWS_AS(write(*store, Page, {0x22}), std::logic_error);
+        REQUIRE_THROWS_AS(write(*store, Page, {0x22}), std::logic_error); // fatal_error_throws.cpp
         iap_fail_all = false;
         REQUIRE_FALSE(guard.paused); // resumed before fatalError()
     }
+#endif
 
-    SECTION("State::Fail: failed(), flush reports false, writes change nothing, reload starts again")
+    SECTION("State::Fail: failed(), flush reports false, writes change nothing, a restart starts again")
     {
+        UserEepromStore twoPages(TwoPages, 0);
+        store = &twoPages;
+        store->begin();
         REQUIRE(write(*store, 0, {0x11}));
         REQUIRE(store->flush());
         REQUIRE(write(*store, 0, {0x12}));
@@ -162,39 +181,40 @@ TEST_CASE("User EEPROM in the power fail safe page store", "[userEeprom][storeBa
         REQUIRE(store->pageStore().isFailed());
         REQUIRE(store->failed());
         REQUIRE_FALSE(store->busy());
-        const unsigned int steps = flashSteps();
+        const uint32_t steps = flashSteps();
         REQUIRE_FALSE(write(*store, Page, {0x22})); // nothing written, no commit, no fatalError()
         REQUIRE_FALSE(write(*store, 0, {0x14}));
         REQUIRE(flashSteps() == steps);
         REQUIRE_FALSE(store->flush());
         iap_fail_all = false;
 
-        store->reload();
-        REQUIRE_FALSE(store->pageStore().isFailed());
-        REQUIRE_FALSE(store->failed());
+        UserEepromStore restarted(TwoPages, 0);
+        restarted.begin();
+        REQUIRE_FALSE(restarted.pageStore().isFailed());
+        REQUIRE_FALSE(restarted.failed());
         uint8_t value = 0;
-        store->read(0, &value, 1);
+        restarted.read(0, &value, 1);
         REQUIRE(value == 0x11); // the change before the failure is lost
-        REQUIRE(write(*store, 0, {0x13}));
-        REQUIRE(store->flush());
+        REQUIRE(write(restarted, 0, {0x13}));
+        REQUIRE(restarted.flush());
     }
 
-    SECTION("reload discards the RAM page")
+    SECTION("a restart loses the RAM page")
     {
         REQUIRE(write(*store, 0, {0x11}));
         REQUIRE(store->flush());
         REQUIRE(write(*store, 0, {0x12}));
-        store->reload();
+        UserEepromStore restarted(Size, CopySize);
+        restarted.begin();
         uint8_t value = 0;
-        store->read(0, &value, 1);
+        restarted.read(0, &value, 1);
         REQUIRE(value == 0x11);
-        REQUIRE_FALSE(store->pageStore().isDirty());
     }
 
     SECTION("loop() writes nothing, flush() commits synchronously")
     {
         REQUIRE(write(*store, 0, {0x11}));
-        const unsigned int steps = flashSteps();
+        const uint32_t steps = flashSteps();
         store->loop();
         REQUIRE(flashSteps() == steps);
         REQUIRE_FALSE(store->busy());

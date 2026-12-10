@@ -118,7 +118,7 @@ namespace
                                   sendBuffer);
     }
 
-    // T1: with a loaded application PID_RUN_STATE_CONTROL reads the run state (KNX 3/5/1 4.2.6)
+    // With a loaded application PID_RUN_STATE_CONTROL reads the run state (KNX 3/5/1 4.2.6)
     void runStateProperty()
     {
         setAppLoadState(LS_LOADED);
@@ -126,7 +126,7 @@ namespace
         CHECK(propertyByte(appObject(), PID_RUN_STATE_CONTROL) == ram().runState());
     }
 
-    // T2: the user RAM byte at offset 61h does not change the run state property
+    // The user RAM byte at offset 61h does not change the run state property
     void runStateNotInRam()
     {
         setAppLoadState(LS_LOADED);
@@ -136,7 +136,7 @@ namespace
         CHECK(ram().runState() == 1);
     }
 
-    // T3: the user RAM bytes at offset 62h/63h are no device control and no PEI type
+    // The user RAM bytes at offset 62h/63h are no device control and no PEI type
     void deviceControlNotInRam()
     {
         memoryWrite(ram().startAddr() + DeviceControlOffset, {DEVCTRL_MEM_AUTO_RESPONSE, 0x14});
@@ -146,7 +146,7 @@ namespace
         CHECK(propertyByte(DeviceObject, PID_PEI_TYPE) == 0);
     }
 
-    // T4: without a loaded application the run state reads Halted (KNX 3/5/1 4.24.2.3.3 f), loaded it reads Running
+    // Without a loaded application the run state reads Halted (KNX 3/5/1 4.24.2.3.3 f), loaded it reads Running
     void runStateFollowsLoadState()
     {
         setAppLoadState(LS_UNLOADED);
@@ -160,7 +160,7 @@ namespace
         CHECK(ram().runState() == 1);
     }
 
-    // T5: T1 to T3 with the user RAM of an application at 03FCh (addresses 045Dh-045Fh)
+    // The cases above with the user RAM of an application at 03FCh (addresses 045Dh-045Fh)
     void movedUserRam()
     {
         ram().setUserRamStart(AppRamStart);

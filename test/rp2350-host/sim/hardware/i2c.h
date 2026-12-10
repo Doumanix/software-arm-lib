@@ -112,7 +112,8 @@ namespace sim
         /**
          * Open-drain lines with pull-ups on the pins sda and scl: a pin pulls its line low when it is an output
          * with the latch low. In the I2C function the controller releases both lines. A slave can hold SDA until
-         * the master has sent releaseAfterPulses clock pulses, and can hold SCL.
+         * the master has sent releaseAfterPulses clock pulses, and can hold SCL. The lines and the slave are the
+         * shared core test/common/i2c_line_core.h.
          */
         void connectLines(uint sda, uint scl);
         void holdSda(uint32_t releaseAfterPulses);

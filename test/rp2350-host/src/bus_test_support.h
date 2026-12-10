@@ -22,6 +22,7 @@
 #include <sblib/io_pin_names.h>
 
 #include "pico_sim.h"
+#include "test_bus.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -48,12 +49,25 @@ namespace bustest
     // End of the stop bit to the start bit of the acknowledge: Figure 39 (tas), page 34: 15 bit times (1562.5 us),
     // at least 15 bit times - 5 us, at most 15 bit times + 20 us
     constexpr uint32_t AckDelayUs = 1563;
+    // End of the stop bit of our frame to the start bit of its repetition without acknowledge: KNX 03_02_02 2.4.2
+    // p. 40, "after an acknowledgement time-out of 15 bit times + 30 us" (A.7 p. 47) "repeat after 50 bit times",
+    // so at least 65 bit times + 30 us (6800.8 us), in whole us rounded up
+    constexpr int64_t NoAckRepeatGapUs = (65 * 1000000 + 30 * 9600 + 9599) / 9600;
 
     // n bit times of 1/9600 s (KNX 03_02_02 1.2.2.8, Figure 22) in us, rounded to the nearest us
     constexpr int64_t bitTimesUs(const int64_t n)
     {
         return (n * 1000000 + 4800) / 9600;
     }
+
+    // At a captured start bit bus.cpp presets its timer with the time since the edge plus StartBitProcessingTime of
+    // the platform (timer.h, RECV_WAIT_FOR_STARTBIT_OR_TELEND), the run time of its code between reading and setting
+    // the timer. The simulation does not model the run time of the code, so from the start bit on the timer of the
+    // library runs TimerLeadUs ahead of the bus (0 us with the value of the RP2350, which the simulation uses). The
+    // cases for a limit of the library place their edges TimerLeadUs earlier and follow the constant. The cases for
+    // what the specification requires on the bus (bit window of Figure 22, pause between characters of Figure 40,
+    // repetition after 50 or 150 bit times) do not use TimerLeadUs: they fail if the timer leads the bus.
+    constexpr int64_t TimerLeadUs = StartBitProcessingTime;
 
     class TestCallback : public CallbackBus
     {
@@ -112,7 +126,7 @@ namespace bustest
 
     extern TestAddrTables addrTables;
     extern TestCallback callback;
-    extern std::unique_ptr<Bus> bus;
+    extern std::unique_ptr<TestBus> bus;
 
     // A decoded character sent by us (from the TX pin)
     struct SentChar

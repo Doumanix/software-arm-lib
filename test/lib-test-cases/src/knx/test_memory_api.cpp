@@ -385,7 +385,7 @@ TEST_CASE("Memory::fill writes in pieces", "[memory_api][no_eeprom_pointer]")
     SECTION("40 bytes inside, not a multiple of the piece size")
     {
         REQUIRE(memory.fill(first + 10, 40, 0x5C));
-        CHECK(memory.writeCalls == 3); // 16 + 16 + 8 bytes, before 40 calls
+        CHECK(memory.writeCalls == 3); // 16 + 16 + 8 bytes
         CHECK(memory.largestWrite == 16);
         CHECK(memory[first + 9] == 0xAA);
         for (uint32_t i = 10; i < 50; i++)

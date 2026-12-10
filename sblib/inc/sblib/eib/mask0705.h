@@ -42,10 +42,6 @@ public:
 
     /** The size of the user RAM in bytes. */
     const int userRamSize = (0x304 + extraUserRamSize);
-    /** How many bytes have to be allocated at the end of the RAM
-        for shadowed values
-    */
-    const int userRamShadowSize = 3;
 };
 
 #endif /* SBLIB_KNX_MASK0705_H_ */

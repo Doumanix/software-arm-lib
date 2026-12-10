@@ -71,7 +71,7 @@ void Mask0701Fixture::boot()
     // MASK0705 keeps the mirror
     if (!mapperRanges.empty() && (bootMask0705 || (!spiBackend() && !flashBackend() && !storeBackend())))
     {
-        memMapper = new MemMapper(0xe000, 0x1000, false);
+        memMapper = new MemMapper(MAPPER_FLASH, 0x1000, false);
         for (const auto& [start, length] : mapperRanges)
         {
             REQUIRE(memMapper->addRange(start, length) == MemMapper::Error::Success);
@@ -196,7 +196,7 @@ Mask0701Fixture::ReadResult Mask0701Fixture::memoryRead(const uint32_t address, 
     telegram[7] = count;
     telegram[8] = HIGH_BYTE(address);
     telegram[9] = lowByte(address);
-    REQUIRE(bcu->processApci(APCI_MEMORY_READ_PDU, telegram, 10, sendBuffer));
+    REQUIRE(bcu->processApci(APCI_MEMORY_READ_PDU, telegram, 10 + 1, sendBuffer));
 
     const uint8_t responseCount = sendBuffer[7] & 0x0f;
     REQUIRE(makeWord(sendBuffer[8], sendBuffer[9]) == address);
@@ -215,7 +215,7 @@ Mask0701Fixture::ReadResult Mask0701Fixture::propertyRead(const uint8_t objectId
     telegram[10] = static_cast<uint8_t>(count << 4);
     telegram[11] = start;
     sendBuffer[5] = 0;
-    REQUIRE(bcu->processApci(APCI_PROPERTY_VALUE_READ_PDU, telegram, 12, sendBuffer));
+    REQUIRE(bcu->processApci(APCI_PROPERTY_VALUE_READ_PDU, telegram, 12 + 1, sendBuffer));
 
     const uint8_t responseCount = sendBuffer[10] >> 4;
     REQUIRE((sendBuffer[5] & 0x0f) >= 5); // without a response the length would wrap around

@@ -43,6 +43,16 @@ public:
      *          SYSTEMB::loadStateWriteFailed()) if the user memory can't be written. The response holds the stored load
      *          state. SYSTEMB keeps no RAM copy of the group addresses, AddrTablesSYSTEMB::indexOfAddr() reads the user
      *          memory.
+     *          A write of PID_RUN_STATE_CONTROL of the application program 1 is a run state event (KNX 03_05_01
+     *          4.24.2.3.2 Table 96, transitions Table 97). The property has the type PDT_CONTROL (4.24.2.1), it
+     *          is read as the run state of one octet (Table 95), a write holds the event in its first octet:
+     *          - 00h No Operation and unknown events (4.24.2.3.3): no change.
+     *          - 01h Restart: if the object is loaded, the device restarts after the response like with A_Restart
+     *            (BcuBase::scheduleRestart()), so the application starts again over Halted and Ready to Running.
+     *            Not loaded, it stays Halted and starts when it is loaded.
+     *          - 02h Stop: Terminated if the object is loaded (Figure 65 note c), SYSTEMB::applicationRunning() is
+     *            false until a Restart, an Unload or a reset. Not loaded, it stays Halted.
+     *          The response holds the run state read back, Halted while the object is not loaded.
      */
     bool propertyValueWriteTelegram(int objectIdx, PropertyID propertyId, int count, int start, uint8_t* sendBuffer) override;
 
@@ -53,10 +63,13 @@ public:
      *
      * @details The code is 1, "general device fault (e.g. RAM, EEPROM, UI, watchdog, ...)" of DPT_ErrorClass_System
      *          (KNX 03_07_02 20.011): writing the non-volatile memory failed, not its size (that is 6). KNX 03_05_01
-     *          4.2.28 assigns no code to a cause, so this is an interpretation. A code set before (e.g. 6 by the load
-     *          event of the same telegram) stays, the first cause is kept. The code is in the user EEPROM like the load
-     *          state: if the flush fails, it stays in the RAM mirror until the next flush. Unload sets it to 0.
-     *          The device object and other indexes have no error code and are ignored.
+     *          4.2.28 assigns no code to a cause, so this is an interpretation. The code is the cause of the load
+     *          event that set Error; a write failure while that event cleans up (e.g. after the code 6 or 8 of the
+     *          data relative allocation) or stores its Error doesn't replace it, and later errors in Error don't change
+     *          it (4.2.28). Between load events outside of Error the code is 0, so a code that is not 0 is kept. The
+     *          code is in the user EEPROM like the load state: if the flush fails, it stays in the RAM mirror until the
+     *          next flush. Unload sets it to 0. The device object and other indexes have no error code and are
+     *          ignored.
      */
     void setWriteFailedErrorCode(int objectIdx) const;
 
@@ -65,6 +78,16 @@ protected:
 
 private:
     SYSTEMB* bcu;
+
+    /**
+     * A write of the user memory failed during the load process: like the failed write of a property in
+     * PropertiesBCU2::propertyValueWriteTelegram(), every load state machine in Loading goes to Error with
+     * PID_ERROR_CODE 1 (KNX 03_05_01 4.23.2.3.2, SYSTEMB::userMemoryWriteFailed()). A debug build stops then
+     * (failHardInDebug()).
+     *
+     * @return LS_ERROR, the result of the load event
+     */
+    LoadState downloadWriteFailed() const;
 
     /**
      * Maximum number of elements of a property of the property tables: the elements of the MCB for PID_MCB_TABLE of
@@ -125,7 +148,7 @@ private:
      * The properties of the device object (index 0)
      * See KNX Spec 06 Profiles/Annex A.2 (07B0h)
      */
-    const PropertyDef deviceObjectProps[17] =
+    static constexpr PropertyDef deviceObjectProps[17] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_DEVICE},
         {PID_DEVICE_CONTROL, PDT_GENERIC_01 | PC_WRITABLE | PC_POINTER, PPT_USER_RAM_SHADOW + UserRam::DeviceControlShadowIndex},
@@ -169,7 +192,7 @@ private:
      * PID_TABLE_REFERENCE is a PDT_UNSIGNED_LONG (20 bit address, upper bits 0, KNX 03_05_01 4.2.7), but the EEPROM
      * only holds the 16 bit address, see propertyValueReadTelegram().
      */
-    const PropertyDef addrTabProps[6] =
+    static constexpr PropertyDef addrTabProps[6] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_ADDR_TABLE},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
@@ -188,7 +211,7 @@ private:
      * the table reference, see associationTableReadTelegram(). The maximum number of elements is fixed, see
      * propertyElements().
      */
-    const PropertyDef assocTabProps[7] =
+    static constexpr PropertyDef assocTabProps[7] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_ASSOC_TABLE},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
@@ -201,7 +224,7 @@ private:
     };
 
     /** The properties of the group object table object (index 3) */
-    const PropertyDef groupObjectTabProps[6] =
+    static constexpr PropertyDef groupObjectTabProps[6] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_GROUP_OBJECT_TABLE},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 3)},
@@ -211,12 +234,19 @@ private:
         PROPERTY_DEF_TABLE_END
     };
 
-    /** The properties of the application program 1 object (index 4) */
-    const PropertyDef appProgram1Props[9] =
+    /**
+     * The properties of the application program 1 object (index 4)
+     *
+     * PID_RUN_STATE_CONTROL is "(3/3)" (06 Profiles A.2.6, column 07B0h): optional, if implemented it must be
+     * writable. A write is a run state event (KNX 03_05_01 4.24.2.3.2), see propertyValueWriteTelegram().
+     * The type is PDT_CONTROL, PDT_UNSIGNED_CHAR is for the masks 0020h and 0701h only (KNX 03_05_01 note 94).
+     */
+    static constexpr PropertyDef appProgram1Props[9] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_APPLICATION},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 4)},
-        {PID_RUN_STATE_CONTROL, PDT_UNSIGNED_CHAR | PC_POINTER, PPT_USER_RAM_SHADOW + UserRam::RunStateShadowIndex},
+        {PID_RUN_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
+         PPT_USER_RAM_SHADOW + UserRam::RunStateShadowIndex},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(eibObjAddrOffset)},
         {PID_PROGRAM_VERSION, PDT_GENERIC_05 | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_SYSTEMB_OFFSET(eibObjVerOffset)},
@@ -227,7 +257,7 @@ private:
     };
 
     /** The properties of the application program 2 (interface program) object (index 5) */
-    const PropertyDef appProgram2Props[8] =
+    static constexpr PropertyDef appProgram2Props[8] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_INTERFACE_PROGRAM},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 5)},
@@ -245,7 +275,7 @@ private:
      * The interface objects of SYSTEM B (mask 07B0h). ETS addresses them by fixed index without checking the
      * object type, see KNX Spec 03_05_03 3.9.3.3.
      */
-    const PropertyDef* const propertiesTabSystemB[NUM_PROP_OBJECTS] =
+    static constexpr const PropertyDef* propertiesTabSystemB[NUM_PROP_OBJECTS] =
     {
         deviceObjectProps,    //!> Interface Object 0, device (own table, hides the one of PropertiesBCU2)
         addrTabProps,         //!> Interface Object 1, address table

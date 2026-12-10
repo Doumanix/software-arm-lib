@@ -16,37 +16,72 @@
 int ComObjectsSYSTEMB::objectCount()
 {
     // Spec: Resources 4.18.6 Group Object Table - Realization Type 7, the number of group objects has 2 octets
-    const uint8_t* table = objectConfigTable();
-    if (table == nullptr)
+    uint8_t count[TableLengthFieldSize];
+    if (!readObjectConfigTable(0, count, sizeof(count)))
     {
         return 0;
     }
-    return makeWord(table[0], table[1]);
+    return makeWord(count[0], count[1]);
 }
+
+namespace
+{
+    /// The second octet of a group object descriptor is the type, see ComObjectsSYSTEMB::objectConfig()
+    constexpr uint32_t DescriptorTypeOctet = 1;
+
+    /**
+     * @param type SYSTEM B object type from the group object descriptor
+     * @return the size of the value of a group object of this type in octets
+     */
+    int typeSize(const int type)
+    {
+        // KNX spec v2.1 3/5/1 p. 178 (section 4.12.5.2.4.1.4)
+        // The size of the object types 6...20 in bytes
+        static constexpr uint8_t objectTypeSizes[15] = {1, 1, 2, 3, 4, 6, 8, 10, 14, 5, 7, 9, 11, 12, 13};
+
+        if (type < BIT_7)
+        {
+            return 1;
+        }
+        if (type < 21)
+        {
+            return objectTypeSizes[type - BIT_7];
+        }
+        if (type < 255)
+        {
+            return type - 6;
+        }
+        return 252;
+    }
+} // namespace
 
 int ComObjectsSYSTEMB::objectSize(const int objno)
 {
-    // KNX spec v2.1 3/5/1 p. 178 (section 4.12.5.2.4.1.4)
-    // The size of the object types 6...20 in bytes
-    const uint8_t objectTypeSizes[15] = {1, 1, 2, 3, 4, 6, 8, 10, 14, 5, 7, 9, 11, 12, 13};
-
-    const int type = objectType(objno);
-    if (type < BIT_7)
-        return 1;
-    if (type < 21)
-        return objectTypeSizes[type - BIT_7];
-    if (type < 255)
-        return (type - 6);
-    return 252;
+    return typeSize(objectType(objno));
 }
 
 uint32_t ComObjectsSYSTEMB::objectValueAddr(const int objno)
 {
     // The values of the group objects follow each other in the user RAM, there are no value pointers in the table
     uint32_t ramAddr = bcu->userRam->startAddr() + 2;
-    for (int i = 0; i < objno; i++)
+    uint8_t chunk[sizeof(ComConfigSYSTEMB) * DescriptorReadChunk];
+    for (int first = 0; first < objno; first += DescriptorReadChunk)
     {
-        ramAddr += objectSize(i);
+        const int count = std::min(DescriptorReadChunk, objno - first);
+        if (!readObjectConfigTable(TableLengthFieldSize + first * sizeof(ComConfigSYSTEMB), chunk,
+                                   count * sizeof(ComConfigSYSTEMB)))
+        {
+            // e.g. the chunk reaches behind the user EEPROM: the descriptors in it are read one by one
+            for (int i = first; i < first + count; ++i)
+            {
+                ramAddr += objectSize(i);
+            }
+            continue;
+        }
+        for (int i = 0; i < count; ++i)
+        {
+            ramAddr += typeSize(chunk[sizeof(ComConfigSYSTEMB) * i + DescriptorTypeOctet]);
+        }
     }
     return ramAddr;
 }
@@ -220,7 +255,15 @@ uint8_t* ComObjectsSYSTEMB::objectFlagsTable()
 
 ComConfig ComObjectsSYSTEMB::objectConfig(const int objno)
 {
-    return (*(const ComConfigSYSTEMB*) (objectConfigTable() + 2 + objno * sizeof(ComConfigSYSTEMB))).baseConfig;
+    // the descriptors follow the number of group objects, 2 octets each: the flags, then the type
+    ComConfig config {0, 0};
+    uint8_t bytes[sizeof(ComConfigSYSTEMB)];
+    if (readObjectConfigTable(TableLengthFieldSize + objno * sizeof(ComConfigSYSTEMB), bytes, sizeof(bytes)))
+    {
+        config.config = bytes[0];
+        config.type = bytes[1];
+    }
+    return config;
 }
 
 bool ComObjectsSYSTEMB::valueReadOnInitialisation(const int objno)

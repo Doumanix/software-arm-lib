@@ -469,6 +469,12 @@ void _test_wfi(void)
     setMillis(millis() + wfiSystemTimeInc);
 }
 
+void _test_delay_microseconds(void)
+{
+    // delayMicroseconds() waits here: the models act, the simulated time stays (a few microseconds are no millisecond)
+    runWaitHooks();
+}
+
 // Declared in flush_pause.h. Here and not in a file of its own: the sblib refers to it, and this object is in
 // every test program (_test_wfi), also where the linker reads the sblib-test library before the sblib.
 bool testFlushPauseEnabled = false;

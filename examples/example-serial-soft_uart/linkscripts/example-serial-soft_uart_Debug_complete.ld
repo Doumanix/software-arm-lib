@@ -179,8 +179,7 @@ SECTIONS
     __StackTop = __top_RamLoc8 - __IapRamSize;
 
     /* Stack reserve, _sbrk() keeps the heap below __StackLimit.
-     * 2 KB: estimated stack use (call graph, two interrupt levels) about 0.4 KB Release, 0.9 KB Debug;
-     * the rest covers indirect calls. The heap (about 1 KB, allocated by the constructors) keeps >= 5 KB.
+     * 2 KB: for the call chain of main() and the interrupt handlers, the heap gets the rest of the RAM.
      */
     __StackSize = 0x800;
     __StackLimit = __StackTop - __StackSize;

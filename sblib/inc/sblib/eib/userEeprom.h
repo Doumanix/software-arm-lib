@@ -56,8 +56,7 @@ public:
     /**
      * The RAM mirror of the user EEPROM, @c nullptr with a @ref UserEepromBackend.
      *
-     * @warning Will become private once all accesses go through the API. Use new accesses only through
-     *          getUInt8/16/32, read, setUInt8/16/32, write and fill.
+     * @warning Use new accesses only through getUInt8/16/32, read, setUInt8/16/32, write and fill.
      */
     ///\todo Enable deprecation warning after making userEepromData private
     //[[deprecated("Use getUInt8, getUInt16, getUInt32 or the [] operator.")]]
@@ -210,6 +209,13 @@ public:
     [[nodiscard]] bool flushHeld() const { return flushIsHeld; }
 
     /**
+     * @return true if a load state left Loaded (@ref UserEepromBCU2::setLoadState) and the user EEPROM wasn't
+     *         written since: it goes to the flash before the data of the load procedure
+     *         (@ref BcuDefault::flushUserMemory, @ref BCU2::storeLoadState)
+     */
+    [[nodiscard]] bool leftLoaded() const { return loadedLeft; }
+
+    /**
      * @return true if the user EEPROM is modified, the write delay after the last modification elapsed and the
      *         backend (if any) isn't busy (@ref UserEepromBackend::busy).
      */
@@ -229,10 +235,10 @@ public:
      */
     bool writeUserEeprom();
 
-    /** Reads the user EEPROM from its persistent copy again, unsaved changes are lost. */
+protected:
+    /** Reads the RAM mirror from the flash, unsaved changes are lost. Only for the RAM mirror (no backend). */
     void readUserEeprom();
 
-protected:
     /**
      * Finds the last valid page in the flash sector.
      *
@@ -309,6 +315,7 @@ protected:
 
     bool userEepromModified = false;
     bool flushIsHeld = false; //!< see @ref flushHeld
+    bool loadedLeft = false;  //!< see @ref leftLoaded
     uint32_t writeUserEepromTime = 0;
 
     const uint32_t userEepromFlashSize;

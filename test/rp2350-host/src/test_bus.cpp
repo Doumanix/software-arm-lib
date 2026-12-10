@@ -79,12 +79,11 @@ TEST_CASE("bus: without acknowledge the telegram is repeated 3 times, then repor
     {
         INFO("repetition " << k);
         checkFrame(chars, k * expected.size(), repeated);
-        // Without acknowledge the frame is repeated after 50 bit times (KNX 03_02_02 2.4.2 p. 40). The library
-        // counts them as line idle since the end of the preceding frame (2.3.1: "at least 50 bit times line idle
-        // since the last bit of the preceding Data Link Layer message cycle"), with the tolerance of Figure 39
-        // (tts, 50 bit times - 50 us); the acknowledge window (15 bit times + 30 us, A.7) lies within them.
+        // Without acknowledge the frame is repeated 50 bit times after the acknowledge time-out of 15 bit times
+        // + 30 us (KNX 03_02_02 2.4.2 p. 40, A.7 p. 47), so the 50 bit times line idle of 2.3.1 ("since the last
+        // bit of the preceding Data Link Layer message cycle") follow the acknowledge window (NoAckRepeatGapUs).
         const uint64_t frameEndUs = endOfStopBit(chars[k * expected.size() - 1].startUs);
-        CHECK(chars[k * expected.size()].startUs >= frameEndUs + bitTimesUs(50) - 50);
+        CHECK(chars[k * expected.size()].startUs >= frameEndUs + NoAckRepeatGapUs);
     }
     CHECK(callback.finished == 1);
     CHECK_FALSE(callback.lastSuccessful);
@@ -146,17 +145,19 @@ TEST_CASE("bus: acknowledges a group telegram of the address table, ignores othe
     }
 }
 
-TEST_CASE("bus: a telegram with a wrong checksum is neither taken nor acknowledged", "[rp2350][bus]")
+TEST_CASE("bus: a telegram with a wrong checksum is not taken and gets a NAK", "[rp2350][bus]")
 {
-    // Deviation of the library from KNX 03_02_02 2.4.2 p. 39: "If the received Frame is not correct (see above)
-    // then the remote Data Link Layer shall send NAK-acknowledge." Bus::handleTelegram() sends no NAK.
+    // KNX 03_02_02 2.4.2 p. 39: "If the received Frame is not correct (see above) then the remote Data Link Layer
+    // shall send NAK-acknowledge." NAK is 0000 1100 (2.2.7, Figure 37 p. 32). More cases: test_bus_receive.cpp.
     startBus();
     auto rx = withChecksum({0xB0, 0x11, 0x02, OwnAddress >> 8, OwnAddress & 0xff, 0x60, 0x80});
     rx.back() ^= 0x01;
     remoteSend(sim::now() + 1000, rx);
     sim::advance(50000);
     CHECK_FALSE(bus->telegramReceived());
-    CHECK(decodeTx().empty());
+    const auto chars = decodeTx();
+    REQUIRE(chars.size() == 1);
+    CHECK(chars[0].value == 0x0C);
 }
 
 TEST_CASE("bus: late timer interrupts keep the frame and the pulse width", "[rp2350][bus]")

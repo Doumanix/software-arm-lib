@@ -2,11 +2,8 @@
 # (no NXP start-up code, no NXP run-time library).
 #
 # CMake uses this file and lpc11xx_app.ld.in, which sets MEMORY, the memory symbols and __StackSize and includes
-# the sections from lpc11xx_app_sections.ld. MCUXpresso projects that are switched to the own start-up code
-# (e.g. the apps misc/MultiSensorAktor, sensors/binary-inputs/in16-bim112 and the examples) link this directory as
-# src/lpc11xx and include the same lpc11xx_app_sections.ld from their linkscripts/<project>_mcux_<layout>.ld. No
-# cr_startup_lpc11xx.cpp is left in the repositories; only the LPC11U14 USB interface (misc/USB-Interface-bcu1 in
-# theportapps) still compiles NXP start-up files, and it is not part of this directory.
+# the sections from lpc11xx_app_sections.ld. MCUXpresso projects link this directory as src/lpc11xx and include
+# the same lpc11xx_app_sections.ld from their own linker script.
 #
 # Usage in the CMakeLists.txt of an app, after add_executable(<target> ...) without cr_startup_lpc11xx.cpp
 # and cr_cpp_config.cpp:
@@ -32,8 +29,8 @@
 #   sb_lpc11xx_keep_handlers(<target>)
 #   sb_lpc11xx_check_image(<target> <binFile> [FLASH_START <address>])
 #
-# The image check script (firmware_updater/bootloader) and the logger (logging) are taken from the sblib repository
-# that contains this directory.
+# The image check script (check_lpc_image.cmake, in this directory) and the logger (logging) are taken from the
+# sblib repository that contains this directory.
 
 set(SB_LPC11XX_DIR "${CMAKE_CURRENT_LIST_DIR}")
 
@@ -41,8 +38,8 @@ set(SB_LPC11XX_DIR "${CMAKE_CURRENT_LIST_DIR}")
 #   target: executable target
 function(sb_lpc11xx_keep_handlers target)
     target_link_options(${target} PRIVATE
-        # Keep the handlers global with LTO, otherwise DEFINED() in the linker script is false and
-        # __valid_user_code_checksum (LPC boot ROM "valid user code" check) is calculated wrong.
+        # Keep the handlers global, otherwise LTO makes the handlers local and the checksum in the linker
+        # script is calculated without them.
         -Wl,--undefined=NMI_Handler
         -Wl,--undefined=HardFault_Handler
     )
@@ -50,7 +47,7 @@ endfunction()
 
 # Stops the build if the image is not a valid LPC image: the sum of the first eight words (vector table checksum)
 # must be 0, an image starting at 0x0 must not have a code read protection value in the word at 0x2FC.
-# Runs check_lpc_image.cmake (older library: check_crp_word.cmake) as POST_BUILD command of the target.
+# Runs check_lpc_image.cmake as POST_BUILD command of the target.
 #   target:  executable target
 #   binFile: the .bin image, created by an earlier POST_BUILD command of the target
 #   FLASH_START: optional, start address of an image behind the Selfbus bootloader, e.g. 0x3000 (default 0x0)
@@ -62,15 +59,7 @@ function(sb_lpc11xx_check_image target binFile)
     if(_arg_KEYWORDS_MISSING_VALUES)
         message(FATAL_ERROR "sb_lpc11xx_check_image(): ${_arg_KEYWORDS_MISSING_VALUES} needs a value")
     endif()
-    set(_crpScript "${SB_LPC11XX_DIR}/../firmware_updater/bootloader/check_lpc_image.cmake")
-    if(NOT EXISTS "${_crpScript}")
-        # older library: the script was named check_crp_word.cmake
-        set(_crpScript "${SB_LPC11XX_DIR}/../firmware_updater/bootloader/check_crp_word.cmake")
-    endif()
-    if(NOT EXISTS "${_crpScript}")
-        message(FATAL_ERROR "Image check script not found (check_lpc_image.cmake or check_crp_word.cmake in "
-                            "${SB_LPC11XX_DIR}/../firmware_updater/bootloader)")
-    endif()
+    set(_crpScript "${SB_LPC11XX_DIR}/check_lpc_image.cmake")
     if(DEFINED _arg_FLASH_START)
         set(_checkFlashStart -DFLASH_START=${_arg_FLASH_START})
     else()

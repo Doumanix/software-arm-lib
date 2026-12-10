@@ -142,9 +142,11 @@ protected:
      *
      * @param apciCmd   The APCI command to process (e.g., @ref APCI_INDIVIDUAL_ADDRESS_WRITE_PDU, @ref APCI_INDIVIDUAL_ADDRESS_READ_PDU)
      * @param telegram  Pointer to the received telegram buffer containing the complete KNX frame
-     * @return True if the APCI command was handled, false if the command is not supported.
+     * @param telLength Number of received octets including the checksum
+     * @return True if the APCI command was handled, false if the command is not supported or the frame is too short.
      */
-    [[nodiscard]] bool handleIndividualAddressBroadcast(ApciCommand apciCmd, const uint8_t* telegram);
+    [[nodiscard]] bool handleIndividualAddressBroadcast(ApciCommand apciCmd, const uint8_t* telegram,
+                                                        TelegramLength telLength);
 
     void sendApciIndividualAddressReadResponse();
 

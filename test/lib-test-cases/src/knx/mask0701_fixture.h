@@ -154,7 +154,9 @@ public:
      */
     UserMemoryExtension* extension = nullptr;
     static constexpr uint32_t SPI_EXTENSION = 0x1000;   //!< chip address of the header of the extension
-    static constexpr uint32_t FLASH_EXTENSION = 0xE100; //!< flash offset of the extension, where the MemMapper keeps it
+    static constexpr uint32_t FLASH_EXTENSION = 0xA100; //!< flash offset of the extension, where the MemMapper keeps it
+    /// Flash offset of the MemMapper, in front of the region of the store on the RP2350 (the last 5 sectors)
+    static constexpr uint32_t MAPPER_FLASH = 0xA000;
 
     /**
      * Persistent byte of the user EEPROM at virtual address @p address: in the emulated flash, in the emulated

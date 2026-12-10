@@ -24,17 +24,17 @@
 namespace
 {
     /**
-     * @brief Check the control field and the length of a received frame (parity and checksum are correct).
-     * @details Standard frames up to 23 bytes as before. L_Data_Extended frames (KNX 3/2/2 2.2.5) only with
-     *          extended frame format 0000b and a length field below 255 that matches the received bytes.
-     *          A frame longer than the buffer was not stored completely (RX_LENGTH_ERROR): it is discarded
-     *          without acknowledge (KNX 3/2/2 2.4.2, 3/3/2 2.2.5).
+     * @brief Check the control field and the length of a received frame, correct or faulty.
+     * @details Standard frames up to 23 bytes as before. L_Data_Extended frames (KNX 3/2/2 2.2.5) of 9 bytes or more
+     *          only with extended frame format 0000b. The length field is not checked here (KNX 3/2/2 2.4.2,
+     *          example 1). A frame longer than the buffer was not stored completely (RX_LENGTH_ERROR): it is
+     *          discarded without acknowledge (KNX 3/2/2 2.4.2, 3/3/2 2.2.5).
      * @param telegram The received bytes
      * @param length   Number of received bytes including the checksum
      * @param rxError  Error flags of the reception
-     * @return True if the frame is a data frame we may process
+     * @return True if the frame is a data frame we may acknowledge
      */
-    bool isValidDataFrame(const uint8_t* telegram, const uint16_t length, const uint16_t rxError)
+    bool isKnownDataFrame(const uint8_t* telegram, const uint16_t length, const uint16_t rxError)
     {
         if ((telegram[0] & VALID_ANY_DATA_FRAME_TYPE_MASK) != VALID_ANY_DATA_FRAME_TYPE_VALUE)
         {
@@ -51,12 +51,7 @@ namespace
             return length <= STANDARD_FRAME_MAX_SIZE;
         }
 
-        if (length < 9 || lpduExtendedFrameFormat(telegram) != 0 || extendedFrameApduLength(telegram) == 0xff)
-        {
-            return false;
-        }
-
-        return length == extendedFrameLength(telegram) + 1;
+        return length >= 9 && lpduExtendedFrameFormat(telegram) == 0;
     }
 } // namespace
 #endif
@@ -482,14 +477,18 @@ void Bus::handleTelegram(const bool valid)
 
 #ifndef BUSMONITOR // no processing if we are in monitor mode
 
-    // Received a valid telegram with correct checksum and valid control byte (normal data frame with preamble bits)?
-    // A faulty frame (parity or checksum error, invalid control byte or length) is deliberately not answered with a NAK
-    // although KNX 03_02_02 2.4.2 says "shall send NAK": its address fields are not reliable, so the NAK could come from
-    // a device that is not addressed. The sender gets no acknowledge within the timeout and repeats with the same
-    // repetition count as after a NAK.
+    // Received a data frame with a valid control byte and length (normal data frame with preamble bits)?
+    // A faulty frame addressed to us gets a NAK (KNX 03_02_02 2.4.2 p. 39: "If the received Frame is not correct
+    // (see above) then the remote Data Link Layer shall send NAK-acknowledge"). Addressed means by the received
+    // content: the specification accepts that the address field of a faulty frame may itself be wrong.
+    // Correct: parity, stop bits and checksum (KNX 03_02_02 2.5.3). The bit timing is not part of it: RECV_BITS_OF_BYTE
+    // marks only some timing errors (RX_TIMING_ERROR_SPIKE) and takes early edges down to 35 us without a mark.
+    const bool correct = valid && !(rx_error & RX_STOPBIT_ERROR);
+
 #if SBLIB_MAX_APDU_LENGTH > 15
-    // Standard or extended frame, the length matches the length field
-    if (nextByteIndex >= 8 && valid && isValidDataFrame(rx_telegram, nextByteIndex, rx_error))
+    // Standard or extended frame. The length field is not checked (KNX 03_02_02 2.4.2 p. 38, example 1): a correct
+    // frame is passed with the number of received bytes in telegramLen, the upper layers must not read behind it.
+    if (nextByteIndex >= 8 && isKnownDataFrame(rx_telegram, nextByteIndex, rx_error))
     {
         const int destAddr = lpduDestinationAddress(rx_telegram);
         bool processTel = false;
@@ -499,8 +498,8 @@ void Bus::handleTelegram(const bool valid)
         {
 #else
     //todo extended tel, check tel len, give upper layer error info
-    if (nextByteIndex >= 8 && valid && ((rx_telegram[0] & VALID_DATA_FRAME_TYPE_MASK) == VALID_DATA_FRAME_TYPE_VALUE)
-        && nextByteIndex <= TelegramBufferSize)
+    if (nextByteIndex >= 8 && ((rx_telegram[0] & VALID_DATA_FRAME_TYPE_MASK) == VALID_DATA_FRAME_TYPE_VALUE)
+        && !(rx_error & RX_LENGTH_ERROR))
     {
         const int destAddr = (rx_telegram[3] << 8) | rx_telegram[4];
         bool processTel = false;
@@ -518,9 +517,10 @@ void Bus::handleTelegram(const bool valid)
                 }
                 else
                 {
-                    // An address table of length 0 accepts all group addresses (KNX 03_05_01 4.16.3.3.1), the upper
-                    // layers find no object for them. Length 1 holds only our own address and accepts none.
-                    // Only a table inside the user memory has a length.
+                    // An address table of length 0 accepts all group addresses (KNX 03_05_01 4.16.3.3.1, SYSTEM B
+                    // 4.16.8.2.4), the upper layers find no object for them. Length 1 holds only our own address and
+                    // accepts none; the table of SYSTEM B has no own address, there length 1 is one group address
+                    // (4.16.8.2.4), found by indexOfAddr(). Only a table inside the user memory has a length.
                     uint16_t length;
                     if (addressTable->tableLength(length) && (length == 0))
                     {
@@ -537,8 +537,22 @@ void Bus::handleTelegram(const bool valid)
         // only a telegram addressed to us is acknowledged (KNX 03_02_02 2.4.2), also with disabled TL
         const bool ackTel = processTel;
 
-        // with disabled TL we also process the telegram, so the application (e.g. ft12, knx-if) can handle it completely by itself
-        processTel |= !(callBack->getLayerStatus() & BCU_STATUS_TRANSPORT_LAYER);
+        if (!correct)
+        {
+            // A faulty frame is not passed to the upper layers (KNX 03_02_02 2.4.2), also not with disabled TL.
+            // No NAK after a collision of our own frame: the bytes up to the collision are a copy of what we sent.
+            processTel = false;
+            if (!(tx_error & TX_COLLISION_ERROR))
+            {
+                sendAck = SB_BUS_NACK;
+            }
+        }
+        else
+        {
+            // with disabled TL we also process the telegram, so the application (e.g. ft12, knx-if) can handle it
+            // completely by itself
+            processTel |= !(callBack->getLayerStatus() & BCU_STATUS_TRANSPORT_LAYER);
+        }
 
         DB_TELEGRAM(telRXNotProcessed = !processTel);
 
@@ -589,24 +603,24 @@ void Bus::handleTelegram(const bool valid)
                     rx_error = RX_OK;
                 }
             }
+        }
 
-            // LL_ACK only allowed, if link layer is in normal mode, not busmonitor mode
-            auto suppressAck = !(callBack->getLayerStatus() & BCU_STATUS_LINK_LAYER);
-            // LL_ACK only allowed for L_Data frames
-            suppressAck |= rx_telegram[0] & SB_TEL_DATA_FRAME_FLAG;
-            // no LL_ACK for a telegram that is only taken because the TL is disabled
-            suppressAck |= !ackTel;
-            if (suppressAck)
-            {
-                sendAck = 0;
-            }
+        // LL_ACK and LL_NACK only allowed, if link layer is in normal mode, not busmonitor mode
+        auto suppressAck = !(callBack->getLayerStatus() & BCU_STATUS_LINK_LAYER);
+        // LL_ACK and LL_NACK only allowed for L_Data frames
+        suppressAck |= rx_telegram[0] & SB_TEL_DATA_FRAME_FLAG;
+        // no LL_ACK for a telegram that is only taken because the TL is disabled, no LL_NACK for a foreign one
+        suppressAck |= !ackTel;
+        if (suppressAck)
+        {
+            sendAck = 0;
+        }
 
-            if (sendAck)
-            {
-                // ACK has priority, no rx/tx in between
-                state = Bus::RECV_WAIT_FOR_ACK_TX_START;
-                time = SEND_ACK_WAIT_TIME - PRE_SEND_TIME;
-            }
+        if (sendAck)
+        {
+            // ACK or NACK has priority, no rx/tx in between
+            state = Bus::RECV_WAIT_FOR_ACK_TX_START;
+            time = SEND_ACK_WAIT_TIME - PRE_SEND_TIME;
         }
     }
     else if (nextByteIndex == 1 && wait_for_ack_from_remote) // Received a spike or a bus acknowledgment, only parity, no checksum
@@ -858,7 +872,8 @@ STATE_SWITCH:
             [[fallthrough]];
 
         // A start bit (by cap event) is expected to arrive here. If we have a timeout instead, the
-        // transmission of a frame is over.  (after 11 bit plus 2 fill bits :13*104us  + margin (1452us) after start of last char)
+        // transmission of a frame is over (13 bit times + 30 us, 1384 us, after the start bit of the last char:
+        // MAX_CHAR_START_TO_START_TIME)
         // we expect that the timer was restarted by the end of the last frame (end of stop bit) and not restarted by a cap event
         // timer will be pre-set with for the capture timing (few us), mode reset, interrupt, match of frame time (11bits), capture interrupt
         case Bus::RECV_WAIT_FOR_STARTBIT_OR_TELEND:
@@ -904,7 +919,7 @@ STATE_SWITCH:
                 dt = tv - cv; // check for timer overflow since cap event
             else
                 dt = (time + 1 - cv) + tv;
-            timer.value(dt + 2); // restart timer and preload with processing time of 2us
+            timer.value(dt + StartBitProcessingTime); // restart timer and preload with the processing time
             timer.match(timeChannel, BYTE_TIME_INCL_STOP - 1);
             timer.captureMode(captureChannel, FALLING_EDGE | INTERRUPT); // next state interrupt at first low bit  - falling edge, no reset
             //timer.counterMode(DISABLE,  DISABLE); // disabled the timer reset by the falling edge of cap event
@@ -991,13 +1006,15 @@ STATE_SWITCH:
                 tb_h(RECV_BITS_OF_BYTE + 300, currentByte, tb_in);
 
                 // wait for the next byte's start bit or end of telegram and set timer to inter byte time + margin
-                // timeout was at 11 bit times (1144us), timeout for end of telegram - no more bytes after 2bit times after
-                // last stop bit, with up to 30us extra time
+                // timeout was at 11 bit times (1144us), timeout for end of telegram - no more bytes after
+                // MAX_INTER_CHAR_TIME (240us) after the last stop bit, i.e. 13 bit times + 30us (1384us) from start bit
+                // to start bit.
+                // A start bit captured in the tick of the match is still taken, so the match value is the time itself
                 // we disable reset of timer by match to have fixed ref point at end of last RX-byte,
                 // timer was restarted by timeout event at end of stop bit, we just set new match value
                 // next state interrupt at start bit falling edge
                 state = Bus::RECV_WAIT_FOR_STARTBIT_OR_TELEND;
-                timer.match(timeChannel, MAX_INTER_CHAR_TIME - 1);
+                timer.match(timeChannel, MAX_INTER_CHAR_TIME);
                 timer.matchMode(timeChannel, INTERRUPT);
                 timer.captureMode(captureChannel, FALLING_EDGE | INTERRUPT);
             } // cap event during stop bit: error, we should have received byte-timeout later
@@ -1056,7 +1073,9 @@ STATE_SWITCH:
          * of a pending telegram. It is always entered after receiving or sending is done, and we waited the respective time for next action. If no tel
          * is pending, we enter idle state. Any new sending or receiving process will be started there. If there is a tel pending, we check for prio
          * and start sending after pre-send-time of 104us or if we have a normal Telegram after pre-send-time + 3*BitTime,
-         * resulting in 50/53BT between telegrams
+         * resulting in 50/53BT between telegrams. After our frame without ack the repetition starts 50BT after
+         * the ack time-out of 15BT + 30us (KNX 03_02_02 v01.03.03 2.4.2 p. 40, A.7 p. 47), i.e. 65BT + 30us
+         * after the frame (SEND_WAIT_FOR_RX_ACK)
          *
          * State should be entered with timer reset by match to have valid ref point for tx cap event with timer still running
          */
@@ -1534,8 +1553,9 @@ STATE_SWITCH:
             tx_error |= TX_ACK_TIMEOUT_ERROR; // todo  ack timeout - inform upper layer on error state and repeat tx if needed
             state = Bus::WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE;
 
-            // timer is counting since last stop bit so we need to wait 50BT till idle for repeated frames (see KNX spec v2.1 3/2/2 2.3.1 Figure 38)
-            timer.match(timeChannel, SEND_WAIT_TIME - PRE_SEND_TIME - 1);
+            // timer is counting since last stop bit: repeat 50BT after the ack time-out of 15BT + 30us
+            // (KNX 03_02_02 v01.03.03 2.4.2 p. 40, A.7 p. 47)
+            timer.match(timeChannel, NO_ACK_REPEAT_WAIT_TIME - PRE_SEND_TIME - 1);
             timer.matchMode(timeChannel, INTERRUPT | RESET); // timer reset after timeout to have ref point in next RX/TX state
             break;
 

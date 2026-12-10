@@ -602,6 +602,97 @@ TEST_CASE("SYSTEMB group object value one octet too long in a standard frame", "
     }
 }
 
+TEST_CASE("SYSTEMB group object value is not read behind the received octets", "[com_objects_systemb]")
+{
+    // The data link layer passes a correct frame whatever its length field says (KNX 03_02_02 2.4.2 p. 38,
+    // example 1), the telegram length is the number of received octets including the checksum. A pattern lies
+    // behind them in the buffer; the length field matches the object, the value octets are 0x5a.
+    const auto receive = [](const uint8_t type, const int receivedValueOctets, const bool updated)
+    {
+        constexpr uint8_t Pattern = 0xa5;
+        IAP_Init_Flash(0xff);
+        Fixture f;
+        setLongObjects(f);
+        f.setObjectType(0, type);
+        const int size = f.bcu.comObjects->objectSize(0);
+        const auto apduLength = static_cast<uint8_t>(size + 1);
+        INFO("object of " << size << " octets, " << receivedValueOctets << " value octets received");
+        std::vector<uint8_t> frame;
+        if (apduLength > 15)
+        {
+            frame = {0x3C, 0xE0, 0x11, 0x02, 0x08, 0x01, apduLength};
+        }
+        else
+        {
+            frame = {0xBC, 0x11, 0x02, 0x08, 0x01, static_cast<uint8_t>(0xE0 | apduLength)};
+        }
+        frame.push_back(0x00); // TPCI T_Data_Group
+        frame.push_back(0x80); // APCI A_GroupValue_Write
+        frame.insert(frame.end(), receivedValueOctets, 0x5a);
+        uint8_t checksum = 0xff;
+        for (const uint8_t octet : frame)
+        {
+            checksum ^= octet;
+        }
+        frame.push_back(checksum);
+
+        Bus* bus = f.bcu.bus;
+        REQUIRE(frame.size() <= TelegramBufferSize);
+        memset(bus->telegram, Pattern, TelegramBufferSize);
+        memcpy(bus->telegram, frame.data(), frame.size());
+        bus->telegramLen = static_cast<TelegramLength>(frame.size());
+        f.bcu.processTelegram(bus->telegram, bus->telegramLen);
+        CHECK(bus->telegramLen == 0);
+
+        const uint8_t* objectValue = f.bcu.comObjects->objectValuePtr(0);
+        for (int i = 0; i < size; ++i)
+        {
+            INFO("octet " << i);
+            if (updated)
+            {
+                CHECK(objectValue[i] == 0x5a);
+            }
+            else
+            {
+                CHECK(objectValue[i] == 0);
+            }
+        }
+        if (updated)
+        {
+            CHECK(f.bcu.comObjects->nextUpdatedObject() == 0);
+        }
+        CHECK(f.bcu.comObjects->nextUpdatedObject() == INVALID_OBJECT_NUMBER);
+    };
+
+    // type 20: 13 octets in a standard frame, type 30: 24 octets in an extended frame
+    SECTION("standard frame, only the APCI octet received")
+    {
+        receive(20, 0, false);
+    }
+    SECTION("standard frame, value one octet short")
+    {
+        receive(20, 12, false);
+    }
+    SECTION("standard frame, whole value")
+    {
+        receive(20, 13, true);
+    }
+#if SBLIB_MAX_APDU_LENGTH > 15
+    SECTION("extended frame, only the APCI octet received")
+    {
+        receive(30, 0, false);
+    }
+    SECTION("extended frame, value one octet short")
+    {
+        receive(30, 23, false);
+    }
+    SECTION("extended frame, whole value")
+    {
+        receive(30, 24, true);
+    }
+#endif
+}
+
 namespace
 {
     /// The association table reaches into the third chunk: two octets count, four octets per entry
@@ -659,5 +750,89 @@ TEST_CASE("SYSTEMB association table over the end of the EEPROM updates no objec
         putAssociationTableAt(f, AssociationTableToTheEnd + 1);
         f.receiveWrite(0x0801, 0x11);
         CHECK(f.bcu.comObjects->objectRead(0) == 0);
+    }
+}
+
+namespace
+{
+    /**
+     * SYSTEM B object types with the size of their value in octets, as ComObjectsSYSTEMB::objectSize()
+     * (com_objectsSYSTEMB.cpp, KNX spec v2.1 3/5/1 section 4.12.5.2.4.1.4). Three sizes, so the order of the sizes
+     * differs from chunk to chunk of the descriptors.
+     */
+    struct SizedObject
+    {
+        uint8_t type; // SYSTEM B object type
+        int size;     // value size in octets
+    };
+
+    constexpr SizedObject MixedObjects[] = {{BIT_1, 1}, {BYTE_2, 2}, {BYTE_4, 4}};
+    constexpr int MixedObjectKinds = sizeof(MixedObjects) / sizeof(MixedObjects[0]);
+
+    /// The group objects reach into the third chunk of descriptors
+    constexpr int ObjectsOverChunks = 2 * ComObjectsSYSTEMB::DescriptorReadChunk + 3;
+
+    /// A descriptor that can't be read has the type 0, its value has one octet (ComObjectsSYSTEMB::objectConfig())
+    constexpr int UnreadableDescriptorSize = 1;
+
+    /// Group object table at the end of the user EEPROM, with room for the descriptors of the first two chunks
+    constexpr int DescriptorsInEeprom = ComObjectsSYSTEMB::DescriptorReadChunk + 4;
+    constexpr uint16_t ObjectTableToTheEnd = UserEepromSYSTEMB::allocationEnd - 2 - 2 * DescriptorsInEeprom;
+
+    /// Group object table at @p tableAddress with @p count objects of the MixedObjects, descriptors behind the user
+    /// EEPROM are not written
+    void putMixedObjectsAt(Fixture& f, const uint16_t tableAddress, const int count)
+    {
+        f.bcu.userEeprom->setCommsTabAddr(tableAddress);
+        f.putWord(f.memory(tableAddress), count);
+        for (int objno = 0; objno < count; ++objno)
+        {
+            if (tableAddress + 2 + 2 * (objno + 1) > static_cast<int>(UserEepromSYSTEMB::allocationEnd))
+            {
+                break;
+            }
+            f.memory(tableAddress)[2 + objno * 2] = COMCONF_TRANS | COMCONF_WRITE_COMM;
+            f.memory(tableAddress)[3 + objno * 2] = MixedObjects[objno % MixedObjectKinds].type;
+        }
+    }
+
+    /// The values follow each other behind the first two octets of the user RAM (ComObjectsSYSTEMB::objectValueAddr())
+    void checkValueAddresses(Fixture& f, const int count, const int readableDescriptors)
+    {
+        uint32_t address = f.bcu.userRam->startAddr() + 2;
+        for (int objno = 0; objno < count; ++objno)
+        {
+            INFO("group object " << objno);
+            CHECK(f.bcu.comObjects->objectValuePtr(objno) == &(*f.bcu.userRam)[address]);
+            if (objno < readableDescriptors)
+            {
+                address += MixedObjects[objno % MixedObjectKinds].size;
+            }
+            else
+            {
+                address += UnreadableDescriptorSize;
+            }
+        }
+        // the RAM flags follow the value of the last object
+        CHECK(f.bcu.comObjects->objectFlagsTable() == &(*f.bcu.userRam)[address]);
+    }
+} // namespace
+
+TEST_CASE("SYSTEMB values of group objects of different sizes over the chunks of descriptors",
+          "[com_objects_systemb][systemB]")
+{
+    IAP_Init_Flash(0xff);
+    Fixture f;
+
+    SECTION("all descriptors in the user EEPROM")
+    {
+        putMixedObjectsAt(f, ObjectTableAddress, ObjectsOverChunks);
+        checkValueAddresses(f, ObjectsOverChunks, ObjectsOverChunks);
+    }
+
+    SECTION("the second chunk of descriptors reaches behind the user EEPROM")
+    {
+        putMixedObjectsAt(f, ObjectTableToTheEnd, DescriptorsInEeprom + 3);
+        checkValueAddresses(f, DescriptorsInEeprom + 3, DescriptorsInEeprom);
     }
 }

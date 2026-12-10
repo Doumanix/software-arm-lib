@@ -51,13 +51,6 @@ uint8_t* UserEeprom::findValidPage() const
 
 void UserEeprom::readUserEeprom()
 {
-    if (storage != nullptr)
-    {
-        storage->reload();
-        modified(false);
-        return;
-    }
-
     uint8_t* page = findValidPage();
 
     if (page)
@@ -89,6 +82,7 @@ bool UserEeprom::writeUserEeprom()
         return false; // stays modified, BcuDefault::loop() tries again
     }
     modified(false);
+    loadedLeft = false;
     return true;
 }
 

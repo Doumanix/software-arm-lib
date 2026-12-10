@@ -41,15 +41,14 @@
  *          The CRC only covers the header. It tells a used chip from an empty or foreign one. Only @ref begin formats
  *          such a chip, before the bus starts: zeros first, the header last (about 150 ms for 3 KB on a M95512-R).
  *          Formatting on the first write would block the processing of a telegram during an ETS download so long
- *          that ETS loses the next one. If @ref reload finds no valid header later on, the chip counts as failed.
- *          A CRC over the data would have to follow every write, and a power loss in between would invalidate the
- *          whole configuration.
+ *          that ETS loses the next one. A CRC over the data would have to follow every write, and a power loss in
+ *          between would invalidate the whole configuration.
  *
  * @note The chip is accessed only after @ref begin (called by @ref BcuDefault::begin before the bus starts).
  *       Reads before read zeros and are counted in @ref earlyReads.
- * @note If the chip doesn't answer, a write fails or the header is lost, @ref failed is set until a restart: from
- *       then on reads return zeros, writes are dropped and @ref flush returns false. A write of the @ref UserEeprom
- *       reports the failure to its caller, e.g. a Memory_Write.
+ * @note If the chip doesn't answer or a write fails, @ref failed is set until a restart: from then on reads return
+ *       zeros, writes are dropped and @ref flush returns false. A write of the @ref UserEeprom reports the failure
+ *       to its caller, e.g. a Memory_Write.
  * @note A write waits for the write cycle of the previous one, @ref flush for the last one. @ref busy tells
  *       without waiting whether the chip is still in a write cycle, so @ref UserEeprom::writeDelayElapsed
  *       doesn't let @ref BcuDefault::loop block in @ref flush.
@@ -94,12 +93,6 @@ public:
      *         @ref BcuDefault::loop call @ref flush then, which reports the failure.
      */
     [[nodiscard]] bool busy() const override;
-
-    /**
-     * Checks the header again. There is nothing cached, so there is nothing to discard. Without a valid header the
-     * chip counts as failed (@ref failed): it isn't formatted, only @ref begin formats.
-     */
-    void reload() override;
 
     /** @return true if the chip holds a user EEPROM with a valid header */
     [[nodiscard]] bool formatted() const { return valid; }

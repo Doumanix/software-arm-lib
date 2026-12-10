@@ -253,6 +253,38 @@ static Telegram partialDownloadTooLargeTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
+// A_Memory_Write of 4 octets, same addressing and verify mode as TEL_MEMORY_WRITE_8
+#define TEL_MEMORY_WRITE_4(seq, hi, lo, d0, d1, d2, d3) \
+    {TEL_RX, 14, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x67, TPCI_DATA(seq) - 1, 0x84, hi, lo, d0, d1, d2, d3}}, \
+    TEL_ACK_TX(seq), \
+    {TEL_TX, 14, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, TPCI_DATA(seq) - 1, 0x44, hi, lo, d0, d1, d2, d3}}, \
+    TEL_ACK_RX(seq)
+
+// Load ap1 with the segment that the ETS allocates on the bus for the application program 1 of the product: 0x400
+// octets with mode 1 and fill FFh at 0x3700, so the subsegments of the three MCB elements (0x0A, 0x200 and 0x100
+// octets, 0x30A in total) lie within the segment. The ETS writes 8 octets "SBT07B0" with a terminating 0 at 0x3700
+// and the octets A1h B2h C3h D4h at 0x3710, the rest of the segment keeps the fill. On Loaded each element has the
+// CRC16 of its subsegment (03_05_01 4.2.27.1.2, start value 1D0Fh as in test_prot_apci.cpp): 5440h over 0x3700..0x3709,
+// 2EE0h over 0x370A..0x3909 and 581Ch over 0x390A..0x3A09, the values that the device returned on the bus. The group
+// object table is allocated behind the segment at 0x3B00.
+static Telegram loadAp1BusSegmentTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_UNLOAD(0, 5), TEL_UNLOAD(1, 4), TEL_UNLOAD(2, 3), TEL_UNLOAD(3, 2), TEL_UNLOAD(4, 1),
+    TEL_START_LOADING(5, 4), TEL_ALLOC(6, 4, 0x04, 0x00, 0x01, 0xFF, 0x02),
+    TEL_APP_MCB_WRITES(7),
+    TEL_START_LOADING(10, 3), TEL_ALLOC(11, 3, 0x00, 0x0A, 0x00, 0x00, 0x02),
+    TEL_TABLE_REFERENCE(12, 4, 0x37, 0x00),
+    TEL_MEMORY_WRITE_8(13, 0x05, 0x00, 0x53, 0x42, 0x54, 0x30, 0x37, 0x42, 0x30, 0x00),
+    TEL_MEMORY_WRITE_4(14, 0x05, 0x10, 0xA1, 0xB2, 0xC3, 0xD4),
+    TEL_LOAD_COMPLETED(15, 4),
+    TEL_MCB_READ(16, 4, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x32, 0x54, 0x40),
+    TEL_MCB_READ(17, 4, 0x02, 0x00, 0x00, 0x02, 0x00, 0x00, 0x32, 0x2E, 0xE0),
+    TEL_MCB_READ(18, 4, 0x03, 0x00, 0x00, 0x01, 0x00, 0x01, 0x32, 0x58, 0x1C),
+    TEL_TABLE_REFERENCE(19, 3, 0x3B, 0x00),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 // Prepared head of the user EEPROM: the segments of the tables are set directly, like after inconsistent writes
 static void tc_setupTable1Overlaps(Telegram* tel, uint16_t telCount)
 {
@@ -319,6 +351,8 @@ static Telegram allocSizeZeroTelegrams[] =
     static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, NULL, tc_setup, NULL, NULL, NULL, TELEGRAMS}
 PROCEDURE_TEST_CASE(testCaseLoadAp1McbWrites, "SYSTEM B procedure Load ap1 with MCB writes",
                     loadAp1McbWritesTelegrams);
+PROCEDURE_TEST_CASE(testCaseLoadAp1BusSegment, "SYSTEM B procedure Load ap1 with the segment of the ETS",
+                    loadAp1BusSegmentTelegrams);
 PROCEDURE_TEST_CASE(testCasePartialDownload, "SYSTEM B procedure par", partialDownloadTelegrams);
 PROCEDURE_TEST_CASE(testCasePartialDownloadTooLarge, "SYSTEM B procedure par, segment too large",
                     partialDownloadTooLargeTelegrams);
@@ -336,4 +370,10 @@ TEST_CASE("SYSTEM B partial download", "[protocol][partial-download][systemB]")
     executeTest(BCU_07B0, &testCaseAllocOverlapsStart);
     executeTest(BCU_07B0, &testCaseAllocBelowRange);
     executeTest(BCU_07B0, &testCaseAllocSizeZero);
+}
+
+// The MCB elements 2 and 3 get the CRC of their subsegments when the segment is as large as the ETS allocates it
+TEST_CASE("SYSTEM B procedure Load ap1 with the segment of the ETS", "[protocol][partial-download][systemB]")
+{
+    executeTest(BCU_07B0, &testCaseLoadAp1BusSegment);
 }

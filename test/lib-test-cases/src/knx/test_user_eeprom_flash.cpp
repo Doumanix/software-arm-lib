@@ -74,7 +74,8 @@ public:
         return eeprom.writeUserEeprom();
     }
 
-    void reload() override { eeprom.readUserEeprom(); }
+    /** Reads the flash again, like @ref UserEepromFlash::reload */
+    void reload() { eeprom.readUserEeprom(); }
 
 private:
     TestUserEeprom eeprom;

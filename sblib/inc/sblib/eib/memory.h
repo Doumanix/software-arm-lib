@@ -180,7 +180,6 @@ public:
      * @details The range is checked once, then written with @ref writeBlock() in pieces of up to
      *          @ref fillChunkSize bytes from a small buffer on the stack. A single byte is passed to
      *          @ref writeBlock() without a range check here, so it can reach the status address 0x60 of the user RAM.
-     *          Callers: systemb.cpp and propertiesSYSTEMB.cpp.
      *
      * @param address   Address of the first byte to set
      * @param count     Number of bytes to set

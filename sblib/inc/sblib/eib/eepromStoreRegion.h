@@ -1,5 +1,5 @@
 /**
- * Flash region of the EepromPageStore, per platform
+ * Flash region of the EepromPageStore
  *
  * @par
  * This program is free software; you can redistribute it and/or modify
@@ -11,14 +11,15 @@
 
 #include <cstdint>
 
+#include "sblib/platform.h"
+
 /**
  * @brief Where the EepromPageStore lives in the flash: the parameters for its constructor and for begin().
  *
- * @details LPC1115: the last flash sector, 16 units of FLASH_PAGE_SIZE (page erase, command 59). The region is the
- *          sector of the legacy user EEPROM.
- *          RP2350: the last EepromStoreRegion::Rp2350Units sectors of the persistent storage (at the end of the
- *          flash, SBLIB_RP2350_STORAGE_SIZE), units of FLASH_SECTOR_SIZE (the RP2350 erases whole sectors only).
- *          The last unit is the legacy user EEPROM sector.
+ * @details RP2350: the last EepromStoreRegion::Rp2350Units sectors of the persistent storage (at the end of the
+ *          flash, SBLIB_RP2350_STORAGE_SIZE), units of @ref UnitSize (the RP2350 erases whole sectors only). The
+ *          last unit is the legacy user EEPROM sector.
+ *          The LPC11xx keeps the user EEPROM in UserEepromFlash and has no region.
  */
 struct EepromStoreRegion
 {
@@ -27,9 +28,12 @@ struct EepromStoreRegion
      *  from this line and stops the configuration if SBLIB_RP2350_STORAGE_SIZE has no room for the region. */
     static constexpr uint8_t Rp2350Units = 5;
 
+    /** E, size of an erase unit and of the RAM page of the store: a flash sector */
+    static constexpr uint32_t UnitSize = FLASH_SECTOR_SIZE;
+
     uint8_t* start;        //!< first byte of the region, aligned to @ref unitSize
     uint8_t unitCount;     //!< N, number of erase units, 0 if the platform has no room for the region
-    uint32_t unitSize;     //!< E, FLASH_PAGE_SIZE or FLASH_SECTOR_SIZE
+    uint32_t unitSize;     //!< E, @ref UnitSize
     uint32_t legacyOffset; //!< offset of the legacy user EEPROM sector in the region (EepromPageStore::begin())
 };
 

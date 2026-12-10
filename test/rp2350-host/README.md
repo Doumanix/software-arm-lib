@@ -36,6 +36,7 @@ Files and test programs (the test programs are a fixed list of the CI):
 | `src/test_bus.cpp`, `src/test_bus_collision.cpp`, `src/test_bus_receive.cpp`, `src/test_bus_repetition.cpp`, `src/test_bus_lf.cpp` | `rp2350_bus_tests`, `_lf254`, `_lf56` | `eib/bus.cpp` on the timer emulation |
 | `src/bus_test_support.h/.cpp` | `rp2350_bus_tests`, `_lf254`, `_lf56` | helpers of the bus tests, model `Peer` of a second device |
 | `src/test_bus_sendresult.cpp` | `rp2350_bus_tests_sendresult15`, `_sendresult56` | `Bus::sendStatus()` and `Bus::idle()` (option `SBLIB_BUS_SEND_RESULT`): the bus tests above built with the option, plus these cases |
+| `src/test_bus.h` | `rp2350_bus_tests`, `_lf254`, `_lf56` | test class `TestBus`, lifts `rx_error` |
 
 The sources under test are linked as they are. The timer tests reach the state of the emulation through its
 internal header `rp2350/timer_emulation.h`.
@@ -53,8 +54,9 @@ flash simulation it is tested only where the library tests build on it (cases "p
 - `mov pins, ~pins` of the TX program inverts the output value of PIO0 here; on the chip it inverts the level read at
   the pad, which differs if the pad does not follow PIO0 (other function, input direction, a driven line).
 - Interrupt latency only for the alarm interrupts, not for the DMA interrupt of the capture.
-- Code takes no time, so the 2 us `bus.cpp` adds for its processing at a start bit shift its view of the following
-  edges by 2 us.
+- Code takes no time, so the `StartBitProcessingTime` (`timer.h`) that `bus.cpp` adds for its processing at a start
+  bit shifts its view of the following edges by this time (0 us with the value of the RP2350; `TimerLeadUs` in
+  `src/bus_test_support.h`).
 - The time has whole microseconds: a phase within a microsecond (e.g. of a state machine against TIMERAWL) is not
   simulated, so the last microsecond of `PioSyncLeadUs` can only be shown on the chip.
 - A wait of the CPU (WFI) without wake interrupt ends after 10 ms with an exception, so `pause()` is not called during
@@ -166,8 +168,8 @@ KNX 03_02_02 (TP1) and 03_05_01; values the library sets itself are named as suc
 
 `src/test_bus.cpp`: sending (bytes, parity, checksum, 104 us bit raster, 35 us pulses, 1353 us per character),
 acknowledged sending with own echo after 0/2/5 us, 3 repetitions without acknowledge, receiving with acknowledge 15
-bit times after the stop bit, address filter (own address, group address table, others), wrong checksum (no NAK,
-a deviation from 03_02_02 2.4.2), alarm interrupt latency, a slow timer interrupt handler (bus.cpp from flash, up to
+bit times after the stop bit, address filter (own address, group address table, others), wrong checksum (NAK,
+03_02_02 2.4.2), alarm interrupt latency, a slow timer interrupt handler (bus.cpp from flash, up to
 40 us per call), a reflection right after our start bit; `pause()` in every phase of receiving and sending, with
 interrupts masked until a timer interrupt wakes it.
 
@@ -175,14 +177,16 @@ interrupts masked until a timer interrupt wakes it.
 we stop at the collided bit, receive and acknowledge the peer's telegram and repeat ours with the repeat flag
 unchanged after 50 bit times; a peer more than 30 us earlier is no collision (we defer); after 1 + 3 attempts the
 library gives the telegram up; our ACK against the NACK of another receiver; our start bit synced to a foreign edge
-1..20 us before it ends 35 us after that edge. Own telegram series like `example-txstresstest` with foreign traffic:
-every telegram of the series is sent completely in order.
+1..20 us before it ends 35 us after that edge; no NAK after a lost arbitration. Own telegram series like
+`example-txstresstest` with foreign traffic: every telegram of the series is sent completely in order.
 
 `src/test_bus_receive.cpp`: bit edges inside and outside the window of Figure 22 (no mark of a late edge at +31 us,
 the mark at +34 us), longer pauses between characters, spikes on the idle bus and inside a telegram (3 us ignored,
 4 us a 0 bit);
 afterwards a clean telegram must be received (no stuck state). Acknowledge depending on the addressing: transport
-layer off, address table of length 0 and 1, a table with a count of 2 octets.
+layer off, address table of length 0 and 1, a table with a count of 2 octets. Faulty frames (03_02_02 2.4.2,
+2.5.3): check octet, parity or stop bit error addressed to us -> NAK, not taken; foreign address, 7 and 24
+characters, control field 0xB1 -> none; locks and time (15 bit times) as for the ACK.
 
 `src/test_bus_repetition.cpp`: BUSY and NACK acknowledge with repetition after 150 or 50 bit times and the repeat
 flag cleared, 3 repetitions each, separate counters; a download-like load (50 MemoryWrite telegrams at the shortest
@@ -190,7 +194,8 @@ spacing, a slow application, lost acknowledges), with an interrupt of the applic
 `pause()`/`resume()` while the peer sends, flash writes (pauses) of 2..50 ms during a download and the limit of about
 85 ms (3 repetitions of the sender).
 
-`src/test_bus_lf.cpp`: L_Data_Extended frames (Long Frames).
+`src/test_bus_lf.cpp`: L_Data_Extended frames (Long Frames). A length field that does not match the received
+characters (above, below, 255) is not checked: ACK, passed with the received length (KNX 03_02_02 2.4.2, example 1).
 
 Timer behaviour of the LPC11xx that the bus depends on, and the cases that check it:
 
@@ -206,4 +211,4 @@ Accepted behaviour (deliberately tolerated, the test case checks it as it is):
 
 | Test case | Behaviour |
 |---|---|
-| bus jitter: a bit edge later than the KNX window is accepted and marked as a timing error | The window of KNX 03_02_02 Figure 22 is n bit times -7/+33 us; bus.cpp marks a later edge with RX_TIMING_ERROR_SPIKE and still takes and acknowledges the telegram (edges up to +66 us belong to their bit). The LPC11xx build behaves the same. The test reads the private `rx_error` through an explicit template instantiation, before bus.cpp clears it when taking the telegram. |
+| bus jitter: a bit edge later than the KNX window is accepted and marked as a timing error | The window of KNX 03_02_02 Figure 22 is n bit times -7/+33 us; bus.cpp marks a later edge with RX_TIMING_ERROR_SPIKE and still takes and acknowledges the telegram (edges up to +66 us belong to their bit). The LPC11xx build behaves the same. The test reads the protected `rx_error` through the test class `TestBus` (`src/test_bus.h`), before bus.cpp clears it when taking the telegram. |

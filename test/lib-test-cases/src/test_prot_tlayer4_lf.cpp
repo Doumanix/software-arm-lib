@@ -205,14 +205,17 @@ namespace
         bcuUnderTest->setOwnAddress(ownAddress);
 
         uint8_t* eeprom = bcuUnderTest->userEeprom->userEepromData;
-        static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setAddrTabSize(2); // the individual address and 1/0/1
+        bcuUnderTest->userEeprom->setUInt8(bcuUnderTest->userEeprom->startAddr() + UserEepromBCU1::addrTabSizeOffset,
+                                           2); // the individual address and 1/0/1
         eeprom[0x19] = 0x08;
         eeprom[0x1A] = 0x01;
-        static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setAssocTabPtr(assocTabPtr);
+        bcuUnderTest->userEeprom->setUInt8(bcuUnderTest->userEeprom->startAddr() + UserEepromBCU1::assocTabPtrOffset,
+                                           assocTabPtr);
         eeprom[assocTabPtr] = 1;     // one association
         eeprom[assocTabPtr + 1] = 1; // address table index of 1/0/1
         eeprom[assocTabPtr + 2] = 0; // object 0
-        static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setCommsTabPtr(commsTabPtr);
+        bcuUnderTest->userEeprom->setUInt8(bcuUnderTest->userEeprom->startAddr() + UserEepromBCU1::commsTabPtrOffset,
+                                           commsTabPtr);
         eeprom[commsTabPtr] = 1; // one object
         eeprom[commsTabPtr + 1] = objectFlagsRam;
         eeprom[commsTabPtr + 2] = objectValueRam;

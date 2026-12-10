@@ -14,11 +14,15 @@
 # (neither in the release notes nor as digest of the release asset): the Ninja hashes are the SHA-256 of an own
 # download, the Windows one equals InstallerSha256 in the winget manifest of Ninja-build.Ninja (microsoft/winget-pkgs).
 # Kitware publishes them in cmake-<version>-SHA-256.txt next to the download, xPack in <file name>.sha next to the
-# download. Microsoft gives the VS Code hash as sha256hash in the update API
-# (https://update.code.visualstudio.com/api/versions/<version>/linux-x64/stable, which also gives the URL), JetBrains
-# as <file name>.sha256 next to the download. Open VSX gives the hash of a VSIX as <name>.sha256 next to it
-# (.../file/<name>.sha256), GitHub as the digest of the release asset. Change the version, the base URL, the file
-# names and the hashes together.
+# download. PowerShell lists them in the release notes and in hashes.sha256 of the release, Git for Windows in the
+# release notes; both equal the digest of the release asset on GitHub. Raspberry Pi gives the hash of the Windows
+# picotool (pico-sdk-tools) only as the digest of the release asset on GitHub. Microsoft gives the VS Code hash as
+# sha256hash in the update API (https://update.code.visualstudio.com/api/versions/<version>/linux-x64/stable, for
+# Windows .../win32-x64-archive/stable; it also gives the URL), JetBrains as <file name>.sha256 next to the download.
+# Open VSX gives the hash of a VSIX as <name>.sha256 next to it (.../file/<name>.sha256), GitHub as the digest of the
+# release asset. NXP publishes no hash of the MCUXpresso IDE (neither in its installation guide UG10060 nor on the
+# download page): its SHA-256 and size are those of an own download from nxp.com with an NXP account. Change the
+# version, the base URL, the file names and the hashes together.
 #
 # Git sources (<tool>_GIT_URL) are cloned at the tag <tool>_VERSION; instead of a SHA-256 the commit of that tag is the
 # pin (<tool>_COMMIT, 40 lower-case hex digits). Change the version and the commit together.
@@ -37,79 +41,131 @@ NINJA_LINUX_X86_64_SHA256=6f98805688d19672bd699fbbfa2c2cf0fc054ac3df1f0e6a47664d
 NINJA_WINDOWS_X86_64_FILE=ninja-win.zip
 NINJA_WINDOWS_X86_64_SHA256=f550fec705b6d6ff58f2db3c374c2277a37691678d6aba463adcbb129108467a
 
-# CMake for the setup script (script/setup/selfbus-setup.sh), only used when the system CMake is older than 3.28
+# CMake for the setup scripts (script/setup/selfbus-setup.sh and .ps1), only used when the CMake in PATH is older
+# than 3.28
 CMAKE_VERSION=3.31.8
 CMAKE_BASE_URL=https://github.com/Kitware/CMake/releases/download/v3.31.8
 CMAKE_LINUX_X86_64_FILE=cmake-3.31.8-linux-x86_64.tar.gz
 CMAKE_LINUX_X86_64_SHA256=630615d8e98ac33eba7fbe472626dff5c899c85af3c024585ae109166a6909d0
+CMAKE_WINDOWS_X86_64_FILE=cmake-3.31.8-windows-x86_64.zip
+CMAKE_WINDOWS_X86_64_SHA256=81aa9964dbabd71fe02e7ec50472fd3ad56138c49944515ece9001efbff8d719
 
-# Pico SDK and picotool for the RP2350 part of the setup script (script/setup/selfbus-setup.sh)
+# PowerShell 7 (portable ZIP) for script/setup/selfbus-setup.cmd on Windows, only used when there is no pwsh 7.6 or
+# newer. The starter runs before the library is cloned, so it has a copy of these values; the tests check that both
+# are equal.
+PWSH_VERSION=7.6.11
+PWSH_BASE_URL=https://github.com/PowerShell/PowerShell/releases/download/v7.6.11
+PWSH_WINDOWS_X86_64_FILE=PowerShell-7.6.11-win-x64.zip
+PWSH_WINDOWS_X86_64_SHA256=6be9b24d7675e053209e4c7a388f01524d95c8eb083523b45ee40523d91a463a
+
+# MinGit (ZIP of Git for Windows) for step 3 of script/setup/selfbus-setup.ps1, only used when there is no git in PATH.
+# Step 3 runs before the library is cloned, so the script has a copy of these values; the tests check that both are
+# equal. The version is the one of git --version; the file name has it as <major>.<minor>.<patch>.<n>.
+MINGIT_VERSION=2.56.1.windows.2
+MINGIT_BASE_URL=https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2
+MINGIT_WINDOWS_X86_64_FILE=MinGit-2.56.1.2-64-bit.zip
+MINGIT_WINDOWS_X86_64_SHA256=e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28
+
+# Pico SDK and picotool for the RP2350 part of the setup scripts. selfbus-setup.sh builds picotool from the Git
+# source, selfbus-setup.ps1 takes the Windows build of the same version from the release of raspberrypi/pico-sdk-tools
+# (folder picotool/ in the ZIP with picotool.exe and picotoolConfig.cmake), so that no host compiler is needed.
 PICO_SDK_VERSION=2.2.0
 PICO_SDK_COMMIT=a1438dff1d38bd9c65dbd693f0e5db4b9ae91779
 PICO_SDK_GIT_URL=https://github.com/raspberrypi/pico-sdk.git
 PICOTOOL_VERSION=2.2.0
 PICOTOOL_COMMIT=a7eb3988f0645239185fadb4e25d8279478c2dbb
 PICOTOOL_GIT_URL=https://github.com/raspberrypi/picotool.git
+PICOTOOL_BASE_URL=https://github.com/raspberrypi/pico-sdk-tools/releases/download/v2.2.0-0
+PICOTOOL_WINDOWS_X86_64_FILE=picotool-2.2.0-x64-win.zip
+PICOTOOL_WINDOWS_X86_64_SHA256=7e8467cd93aca1ded3091f0b72cc1753b566ba2263f17b0f4e5373289c9dee77
 
 # OpenOCD (xPack) for the debug part of the setup script
 OPENOCD_VERSION=0.12.0-7
 OPENOCD_BASE_URL=https://github.com/xpack-dev-tools/openocd-xpack/releases/download/v0.12.0-7
 OPENOCD_LINUX_X86_64_FILE=xpack-openocd-0.12.0-7-linux-x64.tar.gz
 OPENOCD_LINUX_X86_64_SHA256=94b3790983beaf8ed57e646c0620dd66d705fddae03d290823a6ed3b439468d6
+OPENOCD_WINDOWS_X86_64_FILE=xpack-openocd-0.12.0-7-win32-x64.zip
+OPENOCD_WINDOWS_X86_64_SHA256=6bfd3c97135aafef8affc9af1acf34fd0e2b9ca26044506f6abd7f95b7630052
 
-# VS Code (tarball, used in portable mode) for the IDE step of the setup script. Its download folder has the commit of
-# the version instead of the version; code --version shows both.
+# VS Code (tarball on Linux, ZIP on Windows, used in portable mode) for the IDE step of the setup script. Its download
+# folder has the commit of the version instead of the version; code --version shows both.
 VSCODE_VERSION=1.148.0
 VSCODE_COMMIT=661626d0e72f97806550790a98fb87116c9db825
 VSCODE_BASE_URL=https://vscode.download.prss.microsoft.com/dbazure/download/stable/661626d0e72f97806550790a98fb87116c9db825
 VSCODE_LINUX_X86_64_FILE=code-stable-x64-1795525921.tar.gz
 VSCODE_LINUX_X86_64_SHA256=7acdaf01a1d7a27c55828156ec3fdbe75b8e0809070fecd10de022c4982a0f16
+VSCODE_WINDOWS_X86_64_FILE=VSCode-win32-x64-1.148.0.zip
+VSCODE_WINDOWS_X86_64_SHA256=56ee0e1f9bd36c55c84bfc435971c9a95802a80197f7cc13c009bf686187abc7
 
 # VS Code extensions as VSIX files: <name> in VSCODE_EXTENSIONS, VSCODE_EXT_<name>_ID is the extension ID. They are
 # installed in this order, dependencies first. VSCODE_EXT_<name>_DEPENDS lists the names of the extensions it needs
-# (its extensionDependencies), each must come before it in VSCODE_EXTENSIONS; without the key it needs none.
+# (its extensionDependencies), each must come before it in VSCODE_EXTENSIONS; without the key it needs none. Only the
+# C/C++ extension has a VSIX for each platform; the others are the same file on Linux and Windows.
 VSCODE_EXTENSIONS=DEBUG_TRACKER MEMORY_VIEW RTOS_VIEWS PERIPHERAL_VIEWER CORTEX_DEBUG CMAKE_TOOLS CPPTOOLS
 VSCODE_EXT_DEBUG_TRACKER_ID=mcu-debug.debug-tracker-vscode
 VSCODE_EXT_DEBUG_TRACKER_VERSION=0.0.15
 VSCODE_EXT_DEBUG_TRACKER_BASE_URL=https://open-vsx.org/api/mcu-debug/debug-tracker-vscode/0.0.15/file
 VSCODE_EXT_DEBUG_TRACKER_LINUX_X86_64_FILE=mcu-debug.debug-tracker-vscode-0.0.15.vsix
 VSCODE_EXT_DEBUG_TRACKER_LINUX_X86_64_SHA256=0bf99ffb60dc82d8d2e5f27a64dde7b54fc292236902edaaefccdbb1675bfd3e
+VSCODE_EXT_DEBUG_TRACKER_WINDOWS_X86_64_FILE=mcu-debug.debug-tracker-vscode-0.0.15.vsix
+VSCODE_EXT_DEBUG_TRACKER_WINDOWS_X86_64_SHA256=0bf99ffb60dc82d8d2e5f27a64dde7b54fc292236902edaaefccdbb1675bfd3e
 VSCODE_EXT_MEMORY_VIEW_ID=mcu-debug.memory-view
 VSCODE_EXT_MEMORY_VIEW_VERSION=0.0.29
 VSCODE_EXT_MEMORY_VIEW_BASE_URL=https://open-vsx.org/api/mcu-debug/memory-view/0.0.29/file
 VSCODE_EXT_MEMORY_VIEW_LINUX_X86_64_FILE=mcu-debug.memory-view-0.0.29.vsix
 VSCODE_EXT_MEMORY_VIEW_LINUX_X86_64_SHA256=3a874aa4f88481f56edc83fd8116525f8e589c00f0f57f6bb16a6304a11932bd
+VSCODE_EXT_MEMORY_VIEW_WINDOWS_X86_64_FILE=mcu-debug.memory-view-0.0.29.vsix
+VSCODE_EXT_MEMORY_VIEW_WINDOWS_X86_64_SHA256=3a874aa4f88481f56edc83fd8116525f8e589c00f0f57f6bb16a6304a11932bd
 VSCODE_EXT_MEMORY_VIEW_DEPENDS=DEBUG_TRACKER
 VSCODE_EXT_RTOS_VIEWS_ID=mcu-debug.rtos-views
 VSCODE_EXT_RTOS_VIEWS_VERSION=0.0.18
 VSCODE_EXT_RTOS_VIEWS_BASE_URL=https://open-vsx.org/api/mcu-debug/rtos-views/0.0.18/file
 VSCODE_EXT_RTOS_VIEWS_LINUX_X86_64_FILE=mcu-debug.rtos-views-0.0.18.vsix
 VSCODE_EXT_RTOS_VIEWS_LINUX_X86_64_SHA256=1f7ba752c4dad5b58898ae9bd077a9876d88a23384966553174755a2747151e7
+VSCODE_EXT_RTOS_VIEWS_WINDOWS_X86_64_FILE=mcu-debug.rtos-views-0.0.18.vsix
+VSCODE_EXT_RTOS_VIEWS_WINDOWS_X86_64_SHA256=1f7ba752c4dad5b58898ae9bd077a9876d88a23384966553174755a2747151e7
 VSCODE_EXT_RTOS_VIEWS_DEPENDS=DEBUG_TRACKER
 VSCODE_EXT_PERIPHERAL_VIEWER_ID=mcu-debug.peripheral-viewer
 VSCODE_EXT_PERIPHERAL_VIEWER_VERSION=1.6.5
 VSCODE_EXT_PERIPHERAL_VIEWER_BASE_URL=https://open-vsx.org/api/mcu-debug/peripheral-viewer/1.6.5/file
 VSCODE_EXT_PERIPHERAL_VIEWER_LINUX_X86_64_FILE=mcu-debug.peripheral-viewer-1.6.5.vsix
 VSCODE_EXT_PERIPHERAL_VIEWER_LINUX_X86_64_SHA256=552b152466ea1156c7d18f316efa8ce311cd745ae5e43d7b21d033d616f186f6
+VSCODE_EXT_PERIPHERAL_VIEWER_WINDOWS_X86_64_FILE=mcu-debug.peripheral-viewer-1.6.5.vsix
+VSCODE_EXT_PERIPHERAL_VIEWER_WINDOWS_X86_64_SHA256=552b152466ea1156c7d18f316efa8ce311cd745ae5e43d7b21d033d616f186f6
 VSCODE_EXT_CORTEX_DEBUG_ID=marus25.cortex-debug
 VSCODE_EXT_CORTEX_DEBUG_VERSION=1.12.1
 VSCODE_EXT_CORTEX_DEBUG_BASE_URL=https://open-vsx.org/api/marus25/cortex-debug/1.12.1/file
 VSCODE_EXT_CORTEX_DEBUG_LINUX_X86_64_FILE=marus25.cortex-debug-1.12.1.vsix
 VSCODE_EXT_CORTEX_DEBUG_LINUX_X86_64_SHA256=f315306b5d964c1e40d2802fdf8aa2ec86c62c0a73477d46964666a8381da71f
+VSCODE_EXT_CORTEX_DEBUG_WINDOWS_X86_64_FILE=marus25.cortex-debug-1.12.1.vsix
+VSCODE_EXT_CORTEX_DEBUG_WINDOWS_X86_64_SHA256=f315306b5d964c1e40d2802fdf8aa2ec86c62c0a73477d46964666a8381da71f
 VSCODE_EXT_CORTEX_DEBUG_DEPENDS=DEBUG_TRACKER MEMORY_VIEW RTOS_VIEWS PERIPHERAL_VIEWER
 VSCODE_EXT_CMAKE_TOOLS_ID=ms-vscode.cmake-tools
 VSCODE_EXT_CMAKE_TOOLS_VERSION=1.25.10
 VSCODE_EXT_CMAKE_TOOLS_BASE_URL=https://open-vsx.org/api/ms-vscode/cmake-tools/1.25.10/file
 VSCODE_EXT_CMAKE_TOOLS_LINUX_X86_64_FILE=ms-vscode.cmake-tools-1.25.10.vsix
 VSCODE_EXT_CMAKE_TOOLS_LINUX_X86_64_SHA256=047d252153bfb8e21b42f1da2d057e2c9d4d15696abf5f192697211b80edcee0
+VSCODE_EXT_CMAKE_TOOLS_WINDOWS_X86_64_FILE=ms-vscode.cmake-tools-1.25.10.vsix
+VSCODE_EXT_CMAKE_TOOLS_WINDOWS_X86_64_SHA256=047d252153bfb8e21b42f1da2d057e2c9d4d15696abf5f192697211b80edcee0
 VSCODE_EXT_CPPTOOLS_ID=ms-vscode.cpptools
 VSCODE_EXT_CPPTOOLS_VERSION=1.35.6
 VSCODE_EXT_CPPTOOLS_BASE_URL=https://github.com/microsoft/vscode-cpptools/releases/download/v1.35.6
 VSCODE_EXT_CPPTOOLS_LINUX_X86_64_FILE=cpptools-linux-x64.vsix
 VSCODE_EXT_CPPTOOLS_LINUX_X86_64_SHA256=858052d1c920f9448debeb336952b5f2da3d1c684c4417de819216d009942fde
+VSCODE_EXT_CPPTOOLS_WINDOWS_X86_64_FILE=cpptools-windows-x64.vsix
+VSCODE_EXT_CPPTOOLS_WINDOWS_X86_64_SHA256=5821e3d884792f02ba0da1ffb198770d241e82a441ccf364a043b6fbad8c80eb
 
-# CLion (tarball) for the IDE step of the setup script; the license is up to the developer
+# CLion (tarball on Linux, ZIP on Windows) for the IDE step of the setup script; the license is up to the developer
 CLION_VERSION=2026.3.0.2
 CLION_BASE_URL=https://download.jetbrains.com/cpp
 CLION_LINUX_X86_64_FILE=CLion-2026.3.0.2.tar.gz
 CLION_LINUX_X86_64_SHA256=a2e9a7de5c851c44df7fdfb073ae709d6c24b8e2d3769bc693381c9292adfef9
+CLION_WINDOWS_X86_64_FILE=CLion-2026.3.0.2.win.zip
+CLION_WINDOWS_X86_64_SHA256=aff9b24d4876ac77820a960ecb6d7620faeb6484b4f84113a5d6601847f6e6f0
+
+# MCUXpresso IDE (Linux installer, run with sudo) for the IDE step of the setup script (--ide mcuxpresso). No download
+# URL: the developer downloads the file with an NXP account. The setup checks its size and SHA-256 before it runs it.
+MCUXPRESSO_VERSION=25.6.136
+MCUXPRESSO_LINUX_X86_64_FILE=mcuxpressoide-25.6.136.x86_64.deb.bin
+MCUXPRESSO_LINUX_X86_64_SHA256=0f51cb9e29d85aadcf9e10c1721f9b3886095a1cec9c98e1d0d74b063578596a
+MCUXPRESSO_LINUX_X86_64_SIZE=1388685759

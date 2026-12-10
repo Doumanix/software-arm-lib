@@ -434,15 +434,15 @@ TEST_CASE_METHOD(I2cFixture, "I2C shared cases on the RP2350 model", "[i2c][i2c_
     {
         DYNAMIC_SECTION(sharedCase.name)
         {
-            if (!sharedCase.rp.mapped)
+            if (!sharedCase.rp().mapped)
             {
                 // The catalog gives the reason why the model cannot show the case
-                INFO("case \"" << sharedCase.name << "\": " << sharedCase.rp.source);
-                REQUIRE(std::string(sharedCase.rp.source).rfind("not mappable: ", 0) == 0);
+                INFO("case \"" << sharedCase.name << "\": " << sharedCase.rp().source);
+                REQUIRE(std::string(sharedCase.rp().source).rfind("not mappable: ", 0) == 0);
             }
             else
             {
-                i2c_master_cases::requireExpected(sharedCase, sharedCase.rp, runRpCase(master, sharedCase));
+                i2c_master_cases::requireExpected(sharedCase, sharedCase.rp(), runRpCase(master, sharedCase));
             }
         }
     }

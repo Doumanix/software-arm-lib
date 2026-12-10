@@ -1,11 +1,12 @@
 # Checks a flash image of the LPC111x:
 # - The sum of the first eight 32 bit words (little endian, modulo 2^32) must be 0. The boot ROM calculates the
 #   checksum word 7 of the vector table this way and starts the image only if it is valid (UM10398, chapter
-#   "Criterion for valid user code"). The linker script fills it in, but only if the handlers NMI_Handler and
-#   HardFault_Handler stay global; otherwise the image builds and does not start.
+#   "Criterion for valid user code", UM10398 Rev. 12.4, 26.3.3). The linker script fills it in, but only if the
+#   handlers NMI_Handler and HardFault_Handler stay global; otherwise the image builds and does not start.
 # - For an image starting at 0x0 the word at address 0x2FC must not be one of the code read protection values of
 #   the LPC111x boot ROM (UM10398, chapter "Code read protection"). The linker script does not reserve this word,
-#   so any code change can place such a value there. CRP3 disables SWD and ISP permanently.
+#   so any code change can place such a value there. CRP3 disables SWD and the ISP entry via PIO0_1;
+#   only the application itself can update the flash then (UM10398 Rev. 12.4, 26.3.8).
 #
 # Usage: cmake -DIMAGE=<image.bin> [-DFLASH_START=<address>] -P check_lpc_image.cmake
 #   FLASH_START: flash address of the image, decimal or 0x<hex>, default 0x0. Behind the bootloader the word at

@@ -119,7 +119,12 @@ public:
 
     /** @copydoc UserEepromBackend::flush */
     bool flush() override;
-    void reload() override;
+
+    /**
+     * Reads the flash again, changes in the cache that weren't written back yet are lost; pages written back on a
+     * change of the page stay. Called by the constructors.
+     */
+    void reload();
 
     /** @return Number of pages written back to the flash since the start, for measurements. */
     [[nodiscard]] uint32_t pageWrites() const { return pageWriteCount; }

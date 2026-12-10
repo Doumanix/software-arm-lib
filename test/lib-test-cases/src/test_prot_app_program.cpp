@@ -26,15 +26,17 @@ static ProtocolTestState protoState[2];
 
 static void tc_eepromSetup(void)
 {
-    static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setOptionReg(0xFF);
-    static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setCheckLimit(0xFF);
-    static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setRouteCnt(0x60);
-    static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setMaxRetransmit(0x63);
-    static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setConfDesc(0xEF);
-    static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setAssocTabPtr(0x41);
-    static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setCommsTabPtr(0x9A);
-    static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setUsrInitPtr(0x00);
-    static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setUsrProgPtr(0x00); // 0x0114
+    bcuUnderTest->userEeprom->setUInt8(bcuUnderTest->userEeprom->startAddr() + UserEepromBCU1::optionRegOffset, 0xFF);
+    bcuUnderTest->userEeprom->setUInt8(bcuUnderTest->userEeprom->startAddr() + UserEepromBCU1::checkLimitOffset, 0xFF);
+    bcuUnderTest->userEeprom->setUInt8(bcuUnderTest->userEeprom->startAddr() + UserEepromBCU1::routeCntOffset, 0x60);
+    bcuUnderTest->userEeprom->setUInt8(bcuUnderTest->userEeprom->startAddr() + UserEepromBCU1::maxRetransmitOffset,
+                                       0x63);
+    bcuUnderTest->userEeprom->setUInt8(bcuUnderTest->userEeprom->startAddr() + UserEepromBCU1::confDescOffset, 0xEF);
+    bcuUnderTest->userEeprom->setUInt8(bcuUnderTest->userEeprom->startAddr() + UserEepromBCU1::assocTabPtrOffset, 0x41);
+    bcuUnderTest->userEeprom->setUInt8(bcuUnderTest->userEeprom->startAddr() + UserEepromBCU1::commsTabPtrOffset, 0x9A);
+    bcuUnderTest->userEeprom->setUInt8(bcuUnderTest->userEeprom->startAddr() + UserEepromBCU1::usrInitPtrOffset, 0x00);
+    bcuUnderTest->userEeprom->setUInt8(bcuUnderTest->userEeprom->startAddr() + UserEepromBCU1::usrProgPtrOffset,
+                                       0x00);
     bcuUnderTest->userEeprom->userEepromData[0x115 - EEPROM_START] = 0x00; // BCU1 -> usrSavePtr(), BCU2 -> appType()
     bcuUnderTest->userEeprom->userEepromData[0x119 - EEPROM_START] = 0x10;
     bcuUnderTest->userEeprom->userEepromData[0x11A - EEPROM_START] = 0x00;

@@ -70,11 +70,16 @@ namespace
     }
 
     // The simulated GPIOs as after reset. The events of a pin interrupt are set by pinInterruptMode() in each test
-    // before pinEnableInterrupt() uses them.
+    // before pinEnableInterrupt() uses them. pinMode() without OPEN_DRAIN ends the open-drain emulation of an earlier
+    // test before the reset of the simulation.
     struct PinFixture
     {
         PinFixture()
         {
+            for (uint32_t gpio = 0; gpio < NUM_BANK0_GPIOS; ++gpio)
+            {
+                pinMode(gpio, INPUT);
+            }
             sim::reset();
         }
     };
@@ -119,7 +124,103 @@ TEST_CASE_METHOD(PinFixture, "Pin modes map direction pulls input and latch", "[
     REQUIRE_FALSE(sim::pinConfig(TestPin).pullDown);
     pinMode(TestPin, INPUT);
     REQUIRE(sim::pinConfig(TestPin).inputEnabled);
-    REQUIRE_THROWS_AS(pinMode(TestPin, OUTPUT | OPEN_DRAIN), std::runtime_error);
+}
+
+// OPEN_DRAIN as on the LPC11xx (digital_pin.h, PinMode OPEN_DRAIN: "a 1 disables the high-drive transistor"):
+// value 1 = released, 0 = low. On the RP2350 the latch (sim::pinLevel) stays 0, the output enable
+// (pinConfig().output) carries the value.
+TEST_CASE_METHOD(PinFixture, "Pin OPEN_DRAIN keeps the latch at 0 and switches the output enable", "[pin]")
+{
+    // A pin driving a 1 is released before its latch becomes 0, it never drives a 0 in between
+    bool drivenLow = false;
+    sim::onPinChange(TestPin,
+                     [&drivenLow](const bool level) { drivenLow |= !level && sim::pinConfig(TestPin).output; });
+    pinMode(TestPin, OUTPUT);
+    digitalWrite(TestPin, true);
+    pinMode(TestPin, OUTPUT | OPEN_DRAIN | PULL_UP);
+    REQUIRE_FALSE(drivenLow);
+    REQUIRE_FALSE(sim::pinLevel(TestPin));
+    REQUIRE_FALSE(sim::pinConfig(TestPin).output);
+    REQUIRE(sim::pinConfig(TestPin).pullUp);
+    REQUIRE(sim::pinConfig(TestPin).function == GPIO_FUNC_SIO);
+    digitalWrite(TestPin, false);
+    REQUIRE(sim::pinConfig(TestPin).output);
+    REQUIRE_FALSE(sim::pinLevel(TestPin));
+    digitalWrite(TestPin, true);
+    REQUIRE_FALSE(sim::pinConfig(TestPin).output);
+    REQUIRE_FALSE(sim::pinLevel(TestPin));
+    // the value written before pinMode() is the logical value: 0 pulls low at once
+    digitalWrite(NeighbourPin, false);
+    pinMode(NeighbourPin, OUTPUT | OPEN_DRAIN);
+    REQUIRE(sim::pinConfig(NeighbourPin).output);
+}
+
+TEST_CASE_METHOD(PinFixture, "Pin OPEN_DRAIN keeps the value when the direction changes", "[pin]")
+{
+    pinMode(TestPin, OUTPUT | OPEN_DRAIN);
+    digitalWrite(TestPin, false);
+    pinDirection(TestPin, INPUT);
+    REQUIRE_FALSE(sim::pinConfig(TestPin).output);
+    pinDirection(TestPin, OUTPUT);
+    REQUIRE(sim::pinConfig(TestPin).output);
+    portDirection(0, 1u << TestPin, INPUT);
+    digitalWrite(TestPin, true); // an input stays an input
+    REQUIRE_FALSE(sim::pinConfig(TestPin).output);
+    digitalWrite(TestPin, false);
+    REQUIRE_FALSE(sim::pinConfig(TestPin).output);
+    portDirection(0, 1u << TestPin, OUTPUT);
+    REQUIRE(sim::pinConfig(TestPin).output);
+    digitalWrite(TestPin, true);
+    pinDirection(TestPin, INPUT);
+    pinDirection(TestPin, OUTPUT);
+    REQUIRE_FALSE(sim::pinConfig(TestPin).output);
+    REQUIRE_FALSE(sim::pinLevel(TestPin));
+}
+
+TEST_CASE_METHOD(PinFixture, "Pin INPUT | OPEN_DRAIN stays an input until pinDirection(OUTPUT)", "[pin]")
+{
+    pinMode(TestPin, INPUT | OPEN_DRAIN | PULL_UP);
+    digitalWrite(TestPin, false);
+    REQUIRE_FALSE(sim::pinConfig(TestPin).output);
+    REQUIRE(sim::pinConfig(TestPin).pullUp);
+    pinDirection(TestPin, OUTPUT);
+    REQUIRE(sim::pinConfig(TestPin).output);
+    REQUIRE_FALSE(sim::pinLevel(TestPin));
+    digitalWrite(TestPin, true);
+    REQUIRE_FALSE(sim::pinConfig(TestPin).output);
+    REQUIRE_FALSE(sim::pinLevel(TestPin));
+}
+
+TEST_CASE_METHOD(PinFixture, "Pin mode without OPEN_DRAIN ends the emulation with the logical value", "[pin]")
+{
+    pinMode(TestPin, OUTPUT | OPEN_DRAIN);
+    digitalWrite(TestPin, true);
+    pinMode(TestPin, OUTPUT);
+    REQUIRE(sim::pinConfig(TestPin).output);
+    REQUIRE(sim::pinLevel(TestPin));
+    digitalWrite(TestPin, false);
+    REQUIRE(sim::pinConfig(TestPin).output);
+    REQUIRE_FALSE(sim::pinLevel(TestPin));
+    digitalWrite(TestPin, true);
+    REQUIRE(sim::pinConfig(TestPin).output);
+    REQUIRE(sim::pinLevel(TestPin));
+}
+
+TEST_CASE_METHOD(PinFixture, "Pin portWriteMask with open-drain and push-pull pins", "[pin]")
+{
+    portMode(0, 1u << PortPinA, OUTPUT | OPEN_DRAIN);
+    pinMode(PortPinB, OUTPUT);
+    const uint32_t mask = (1u << PortPinA) | (1u << PortPinB);
+    portWriteMask(0, mask, false);
+    REQUIRE(sim::pinConfig(PortPinA).output);
+    REQUIRE_FALSE(sim::pinLevel(PortPinA));
+    REQUIRE_FALSE(sim::pinLevel(PortPinB));
+    portWriteMask(0, mask, true);
+    REQUIRE_FALSE(sim::pinConfig(PortPinA).output);
+    REQUIRE_FALSE(sim::pinLevel(PortPinA));
+    REQUIRE(sim::pinConfig(PortPinB).output);
+    REQUIRE(sim::pinLevel(PortPinB));
+    REQUIRE(sim::pinConfig(PortPinC).calls == 0);
 }
 
 TEST_CASE_METHOD(PinFixture, "Pin peripheral function mappings", "[pin]")

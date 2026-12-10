@@ -4,8 +4,8 @@
 #include <sblib/eib/userEepromBCU2.h>
 
 
-/** Number of interface objects supported */
-constexpr uint8_t INTERFACE_OBJECT_COUNT = 8;
+/** Number of interface objects supported, each has a byte in the load state field */
+constexpr uint8_t INTERFACE_OBJECT_COUNT = UserEepromBCU2::LOAD_STATE_COUNT;
 
 /**
  * The BCU BIM M112 MaskVersion 0x0701 User EEPROM

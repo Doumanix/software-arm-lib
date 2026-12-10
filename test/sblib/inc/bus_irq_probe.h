@@ -73,14 +73,13 @@ struct BackendCalls
     uint32_t begin = 0;
     uint32_t read = 0;
     uint32_t write = 0;
-    uint32_t reload = 0;
     uint32_t flush = 0;
     uint32_t busy = 0;
     uint32_t loop = 0;
 
     [[nodiscard]] uint32_t total() const
     {
-        return begin + read + write + reload + flush + busy + loop;
+        return begin + read + write + flush + busy + loop;
     }
 };
 
@@ -111,12 +110,6 @@ public:
     {
         count(irqCalls.write);
         return Backend::write(offset, buffer, length);
-    }
-
-    void reload() override
-    {
-        count(irqCalls.reload);
-        Backend::reload();
     }
 
     bool flush() override

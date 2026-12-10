@@ -253,7 +253,7 @@ void BcuDefault::setGroupTelRateLimit(const unsigned int limit)
 }
 
 bool BcuDefault::processGroupAddressTelegram(const ApciCommand apciCmd, const uint16_t groupAddress,
-                                             unsigned char* telegram, [[maybe_unused]] TelegramLength telLength)
+                                             unsigned char* telegram, const TelegramLength telLength)
 {
     DB_COM_OBJ(
         serial.println();
@@ -261,20 +261,28 @@ bool BcuDefault::processGroupAddressTelegram(const ApciCommand apciCmd, const ui
         serial.print(" ");
     );
 
+    // The data link layer does not check the length field (KNX 03_02_02 2.4.2 p. 38, example 1), telLength is the
+    // number of received octets including the checksum. The group objects take the value by the length field: an
+    // APDU longer than the received octets would read behind the frame, so the frame is discarded.
+    if (telegramSize(telegram) + 1 > telLength)
+    {
+        return true;
+    }
+
     ///\todo check for RX status and inform upper layer if needed
     comObjects->processGroupTelegram(groupAddress, apciCmd & APCI_GROUP_MASK, telegram);
     return (true);
 }
 
 bool BcuDefault::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* telegram,
-                                          [[maybe_unused]] TelegramLength telLength)
+                                          const TelegramLength telLength)
 {
     if (!programmingMode())
     {
         return true;
     }
     // we are in programming mode
-    return handleIndividualAddressBroadcast(apciCmd, telegram);
+    return handleIndividualAddressBroadcast(apciCmd, telegram, telLength);
 }
 
 bool BcuDefault::processApciMemoryWritePDU(const int addressStart, uint8_t* payLoad, const int lengthPayLoad)
@@ -525,6 +533,13 @@ bool BcuDefault::processApci(ApciCommand apciCmd, unsigned char* telegram, const
         case APCI_ADC_READ_PDU:         ///\todo implement ADC service for bus voltage and PEI,
                             //!> Estimation of the current bus via the AD-converter channel 1 and the AdcRead-service.
                             //!  The value read can be converted to a voltage value by using the following formula: Voltage = ADC_Value * 0,15V
+            // The PDU has 3 octets (KNX 03_03_07 3.5.2 Figure 72 p. 107), telLength includes the checksum. The octets
+            // behind a shorter frame are not part of it, so the frame is ignored.
+            if (telLength < telegramTpciIndex(telegram) + 3 + 1)
+            {
+                return (false);
+            }
+
             index = telegram[telegramTpciIndex(telegram) + 1] & 0x3f; // ADC channel
             count = telegram[telegramTpciIndex(telegram) + 2];        // number of samples
             telegramSetApduLength(sendBuffer, 4);
@@ -536,6 +551,13 @@ bool BcuDefault::processApci(ApciCommand apciCmd, unsigned char* telegram, const
 
         case APCI_MEMORY_READ_PDU:
         case APCI_MEMORY_WRITE_PDU:
+            // A_Memory_Read has 4 octets (KNX 03_03_07 3.5.3 Figure 74 p. 109), telLength includes the checksum. The
+            // octets behind a shorter frame are left over from an earlier telegram, so the frame is ignored.
+            if ((apciCmd == APCI_MEMORY_READ_PDU) && (telLength < telegramTpciIndex(telegram) + 4 + 1))
+            {
+                return (false);
+            }
+
             count = telegram[telegramTpciIndex(telegram) + 1] & MEMORY_NUMBER_MASK; // number of data bytes
             address = makeWord(telegram[telegramTpciIndex(telegram) + 2],
                                telegram[telegramTpciIndex(telegram) + 3]); // address of the data block
@@ -594,6 +616,13 @@ bool BcuDefault::processApci(ApciCommand apciCmd, unsigned char* telegram, const
             return (processDeviceDescriptorReadTelegram(sendBuffer, telegram[telegramTpciIndex(telegram) + 1] & 0x3f));
 
         case APCI_MASTER_RESET_PDU:
+            // The Master Reset has 4 octets with the Erase Code and the Channel Number (KNX 03_03_07 3.4.2.2 Figure 40
+            // p. 52), telLength includes the checksum. The octets behind a shorter frame are left over from an
+            // earlier telegram, so the frame is ignored.
+            if (telLength < telegramTpciIndex(telegram) + 4 + 1)
+            {
+                return (false);
+            }
             return (processApciMasterResetPDU(sendBuffer, telegram[telegramTpciIndex(telegram) + 2],
                                               telegram[telegramTpciIndex(telegram) + 3]));
 
@@ -728,8 +757,14 @@ bool BcuDefault::flushUserMemory(const UsrCallbackType reason) const
         usrCallback->Notify(reason);
     }
 
-    // The user EEPROM holds the load states, they have to be persisted last.
-    // A power loss in between must not leave a loaded state with missing parameters.
+    // The user EEPROM holds the load states. A load state that left Loaded goes first, Loaded last: a power loss in
+    // between must not leave a loaded state with missing or new parameters.
+    // KNX 03_05_01 4.23.2.4.1 (Figure 64): the load procedure starts loading before it writes the loadable data.
+    if (userEeprom->leftLoaded() && !userEeprom->writeUserEeprom())
+    {
+        bus->resume();
+        return false;
+    }
     if (memMapper)
     {
         memMapper->doFlash();

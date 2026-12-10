@@ -103,8 +103,9 @@ static Telegram tablesTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
-// Group object table (index 3): no state machine of 03_05_02 3.31.1 has the record, Error with code 14
-// (interpretation); the table reference and the application programs are not touched, Unload resets the code
+// Group object table (index 3): no state machine of 03_05_02 3.31.1 has the record, Error with code 14 (current
+// behaviour, see the test case below); the table reference and the application programs are not touched, Unload
+// resets the code
 static Telegram groupObjectTableTelegrams[] =
 {
     TEL_CONNECT,
@@ -151,6 +152,14 @@ TEST_CASE("SYSTEM B segment control record", "[protocol][segment-control]")
     executeTest(BCU_07B0, &testCaseApplicationProgram1);
     executeTest(BCU_07B0, &testCaseApplicationProgram2);
     executeTest(BCU_07B0, &testCaseTables);
-    executeTest(BCU_07B0, &testCaseGroupObjectTable);
     executeTest(BCU_07B0, &testCaseLoadState);
+}
+
+// Current behaviour, the spec leaves it open: KNX 03_05_02 3.31.1 (p. 133) lists the state machines of the address
+// table, the association table, the application program and the PEI program, none of the group object table, and
+// 03_05_01 4.2.28 (p. 40) assigns no error code to this case.
+TEST_CASE("SYSTEM B segment control record current behaviour: group object table",
+          "[protocol][segment-control][systemB][interpretation]")
+{
+    executeTest(BCU_07B0, &testCaseGroupObjectTable);
 }

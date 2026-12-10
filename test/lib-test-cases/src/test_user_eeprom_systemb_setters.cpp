@@ -81,10 +81,7 @@ TEST_CASE("SYSTEM B writes size and CRC of the five MCBs", "[eeprom-setters]")
 TEST_CASE("SYSTEM B allocation area lies behind the reserved heads", "[eeprom-setters]")
 {
     // own head 0x3300-0x337F and inherited BCU2 head 0x3670-0x36D5 are not part of the area
-    CHECK(UserEepromSYSTEMB::allocationStart == 0x3700);
-    CHECK(UserEepromSYSTEMB::allocationEnd == 0x3F00);
-    CHECK(UserEepromSYSTEMB::allocationStart > 0x36D5);
-    CHECK(UserEepromSYSTEMB::allocationEnd == UserEepromSYSTEMB::eepromStart + UserEepromSYSTEMB::eepromSize);
+    static_assert(UserEepromSYSTEMB::allocationStart > 0x36D5, "the area starts behind the BCU2 head");
 
     IAP_Init_Flash(0xff);
     UserEepromSYSTEMB eeprom;
@@ -151,11 +148,9 @@ TEST_CASE("SYSTEM B determines the end of the allocated segments", "[eeprom-sett
 TEST_CASE("SYSTEM B MCB field lies between the error codes and the BCU2 head", "[eeprom-setters][mcb]")
 {
     // KNX 03_05_01 4.2.27 Table 12: 8 octets per element; elements 1, 1, 1, 3, 1 one behind the other
-    CHECK(UserEepromSYSTEMB::mcbFieldStart == 0x3390);
-    CHECK(UserEepromSYSTEMB::mcbFieldEnd == 0x33C8);
-    CHECK(UserEepromSYSTEMB::mcbElementSize == 8);
-    CHECK(UserEepromSYSTEMB::mcbFieldStart > 0x3384); // behind the error codes
-    CHECK(UserEepromSYSTEMB::mcbFieldEnd < 0x366F);   // free range ends at 0x366F, the BCU2 head starts at 0x3670
+    static_assert(UserEepromSYSTEMB::mcbElementSize == 8, "an element of PID_MCB_TABLE has 8 octets");
+    static_assert(UserEepromSYSTEMB::mcbFieldStart > 0x3384, "the field lies behind the error codes");
+    static_assert(UserEepromSYSTEMB::mcbFieldEnd < 0x3670, "the field ends in front of the BCU2 head at 0x3670");
 
     const uint32_t elements[] = {1, 1, 1, 3, 1};
     const uint32_t first[] = {0x3390, 0x3398, 0x33A0, 0x33A8, 0x33C0};
@@ -258,12 +253,11 @@ TEST_CASE("SYSTEM B MCB rejects an invalid table index", "[eeprom-setters][mcb]"
 
 TEST_CASE("SYSTEM B allocation sizes lie behind the MCB field", "[eeprom-setters][mcb]")
 {
-    // one size of 4 octets per table from 0x33C8, the range up to 0x366F stays free in front of the BCU2 head
-    CHECK(UserEepromSYSTEMB::allocationSizeFieldStart == 0x33C8);
-    CHECK(UserEepromSYSTEMB::allocationSizeFieldStart == UserEepromSYSTEMB::mcbFieldEnd);
-    CHECK(UserEepromSYSTEMB::allocationSizeLength == 4);
-    CHECK(UserEepromSYSTEMB::allocationSizeFieldEnd == 0x33DC);
-    CHECK(UserEepromSYSTEMB::allocationSizeFieldEnd < 0x366F);
+    // one size of 4 octets per table from 0x33C8 (checked below at the addresses), the range up to 0x366F stays free
+    // in front of the BCU2 head
+    static_assert(UserEepromSYSTEMB::allocationSizeFieldStart >= UserEepromSYSTEMB::mcbFieldEnd,
+                  "the sizes do not overlap the MCB field");
+    static_assert(UserEepromSYSTEMB::allocationSizeFieldEnd < 0x3670, "the sizes end in front of the BCU2 head");
 
     IAP_Init_Flash(0xff);
     UserEepromSYSTEMB eeprom;

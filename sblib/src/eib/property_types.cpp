@@ -61,8 +61,10 @@ uint8_t* PropertyDef::valuePointer(BcuBase* bcu) const
                 DB_PROPERTIES(serial.println("RAM shadow"););
                 if ((offs == UserRam::RunStateShadowIndex) && !static_cast<BCU2*>(bcu)->applicationLoaded())
                 {
-                    // Halted while the application object is not loaded (KNX 3/5/1 4.24.2.3.3 f), the run state
-                    // property is read-only
+                    // Halted while the application object is not loaded (KNX 03_05_01 4.24.2.3.3 e). Nothing writes
+                    // through this pointer: BCU 2, MASK0701 and MASK0705 have a read-only run state (minimum
+                    // implementation, 4.24.2.1), SYSTEM B takes a write as run state event (4.24.2.3.2, 06 Profiles
+                    // A.2.6) in PropertiesSYSTEMB::propertyValueWriteTelegram()
                     haltedRunState = 0;
                     return &haltedRunState;
                 }

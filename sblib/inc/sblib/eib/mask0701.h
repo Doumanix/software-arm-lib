@@ -62,8 +62,6 @@ public:
 
     /** The size of the user RAM in bytes. */
     const int userRamSize = (0x304 + extraUserRamSize);
-    /** How many bytes have to be allocated at the end of the RAM for shadowed values */
-    const int userRamShadowSize = 3;
 
 private:
     static constexpr uint16_t LOAD_CONTROL_ADDR = 0x104; /** Address for load control */

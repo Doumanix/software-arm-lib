@@ -1,0 +1,2619 @@
+#Requires -Version 7.4
+# Offline tests of script/setup/selfbus-setup.ps1 and its starter selfbus-setup.cmd: no network, no build. The
+# environment of the script is set with its test hooks (SB_SETUP_*), the repositories are local fixtures.
+#
+# Usage: pwsh -NoProfile -File script/setup/test/test-setup.ps1 [work folder] [name pattern]
+# The work folder (default: a new folder in TEMP) gets one subfolder per test, its name contains a space and an
+# umlaut. It must be new or empty, the tests remove nothing. With a name pattern (wildcards as in -like) only the
+# matching tests run.
+
+param([string]$Work = '', [string]$Pattern = '*')
+
+Set-StrictMode -Version 3.0
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+
+$SetupDir = Split-Path -Parent $PSScriptRoot
+$Setup = Join-Path $SetupDir 'selfbus-setup.ps1'
+$Starter = Join-Path $SetupDir 'selfbus-setup.cmd'
+$PinsFile = Join-Path (Split-Path -Parent $SetupDir) 'tool-pins.txt'
+$Pwsh = (Get-Process -Id $PID).Path
+if ($Work -eq '') {
+    $Work = Join-Path ([System.IO.Path]::GetTempPath()) ('sb-setup-test-' + [System.IO.Path]::GetRandomFileName())
+}
+if ((Test-Path -LiteralPath $Work) -and @(Get-ChildItem -LiteralPath $Work -Force).Count -gt 0) {
+    throw "the work folder $Work is not empty; the tests remove nothing, give a new one"
+}
+$null = New-Item -ItemType Directory -Force -Path $Work
+$Work = (Resolve-Path -LiteralPath $Work).ProviderPath
+$Passed = 0
+$Failed = 0
+$Skipped = 0
+$Number = 0
+$Case = ''
+$Dir = ''
+$Out = ''
+$Output = ''
+$Rc = 0
+$Git = @('-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'init.defaultBranch=main', '-c',
+         'core.autocrlf=false')
+$Zeros = '0' * 64
+
+# No test may reach the network: a download goes to a file:// address that does not exist unless a test sets it
+$Nowhere = 'file:///nonexistent-sb-setup-test'
+$BaseEnv = @{
+    SB_SETUP_ARCH = 'X64'
+    SB_SETUP_FAKE_WINDOWS_BUILD = '26100'
+    SB_SETUP_FAKE_NET = 'ok'
+    SB_SETUP_FAKE_FREE_KB = [string](50 * 1024 * 1024)
+    SB_SETUP_FAKE_LONG_PATHS = '1'
+    SB_SETUP_FAKE_CMAKE_VERSION = '3.28.3'
+    SB_SETUP_FAKE_HOST_COMPILER = 'none'
+    SB_SETUP_FAKE_GIT_IN_PATH = $null
+    SB_SETUP_FAKE_GIT_BASE_URL = $Nowhere
+    SB_SETUP_FAKE_CMAKE_BASE_URL = $Nowhere
+    SB_SETUP_FAKE_ARM_GNU_BASE_URL = $Nowhere
+    SB_SETUP_FAKE_NINJA_BASE_URL = $Nowhere
+    SB_SETUP_FAKE_PWSH_BASE_URL = $Nowhere
+    SB_SETUP_FAKE_PICOTOOL_BASE_URL = $Nowhere
+    SB_SETUP_FAKE_PICO_SDK_GIT_URL = 'C:\nonexistent-sb-setup-test\pico-sdk'
+    SB_SETUP_FAKE_PWSH_IN_PATH = $null
+    ARM_TOOLCHAIN_PATH = $null
+    SB_TEST_CMAKE_RC = $null
+    SB_TEST_RP_RC = $null
+}
+
+# Stub cmake.cmd in PATH: --version, otherwise it writes its arguments and the environment of the build to
+# SB_TEST_LOG; --workflow creates the build files of one Release image in the working folder and the
+# compile_commands.json of the preset (not with SB_TEST_NO_COMPILE_COMMANDS). SB_TEST_CMAKE_RC is the exit code of
+# every call, SB_TEST_RP_RC the one of the RP2350 workflow.
+$Stubs = Join-Path $Work 'stub tools'
+$null = New-Item -ItemType Directory -Force -Path $Stubs
+[System.IO.File]::WriteAllLines((Join-Path $Stubs 'cmake.cmd'), [string[]]@(
+    '@echo off'
+    'if "%~1"=="--version" (echo cmake version 3.28.3& exit /b 0)'
+    '>>"%SB_TEST_LOG%" echo %*'
+    '>>"%SB_TEST_LOG%" echo env SOURCE_DATE_EPOCH=%SOURCE_DATE_EPOCH% ARM_TOOLCHAIN_PATH=%ARM_TOOLCHAIN_PATH%'
+    '>>"%SB_TEST_LOG%" echo rpenv PICO_SDK_PATH=%PICO_SDK_PATH% PICOTOOL_DIR=%PICOTOOL_DIR% in %CD%'
+    'if defined SB_TEST_CMAKE_RC exit /b %SB_TEST_CMAKE_RC%'
+    'if "%~3"=="build-rp2350-pico2-all" if defined SB_TEST_RP_RC exit /b %SB_TEST_RP_RC%'
+    'if not "%~1"=="--workflow" exit /b 0'
+    'if defined SB_TEST_NO_COMPILE_COMMANDS goto built'
+    'set "SB_PRESET=arm"'
+    'if "%~3"=="build-rp2350-pico2-all" set "SB_PRESET=rp2350-pico2"'
+    'mkdir "cmake-build\%SB_PRESET%" 2>nul'
+    'echo [] > "cmake-build\%SB_PRESET%\compile_commands.json"'
+    ':built'
+    'mkdir "cmake-build\arm\Release" 2>nul'
+    'echo.>"cmake-build\arm\build-Release.ninja"'
+    'echo image>"cmake-build\arm\Release\out8-bcu1.bin"'
+    'exit /b 0'
+), [System.Text.Encoding]::ASCII)
+$BaseEnv.PATH = "$Stubs;$env:PATH"
+# Stubs for the programs of the debug tools (the ZIPs of the fixtures hold text files as openocd.exe and
+# arm-none-eabi-gdb.exe): openocd.cmd writes its arguments to SB_TEST_LOG and its version to the error output as
+# OpenOCD does, SB_TEST_OPENOCD_RC is its exit code, SB_TEST_PROBE_RC the one of a probe check (no probe found);
+# gdb.cmd fails with SB_TEST_GDB_RC
+[System.IO.File]::WriteAllLines((Join-Path $Stubs 'openocd.cmd'), [string[]]@(
+    '@echo off'
+    '>>"%SB_TEST_LOG%" echo openocd %*'
+    'if defined SB_TEST_OPENOCD_RC (echo Error: no device found 1>&2& exit /b %SB_TEST_OPENOCD_RC%)'
+    'if "%~1"=="--version" (echo xPack Open On-Chip Debugger 0.12.0+dev-test 1>&2& exit /b 0)'
+    'if not defined SB_TEST_PROBE_RC exit /b 0'
+    'echo Error: unable to find a matching CMSIS-DAP device 1>&2'
+    'exit /b %SB_TEST_PROBE_RC%'
+), [System.Text.Encoding]::ASCII)
+[System.IO.File]::WriteAllLines((Join-Path $Stubs 'gdb.cmd'), [string[]]@(
+    '@echo off'
+    'if defined SB_TEST_GDB_RC (echo gdb: missing python313.dll 1>&2& exit /b %SB_TEST_GDB_RC%)'
+    'echo GNU gdb test 15.2'
+    'exit /b 0'
+), [System.Text.Encoding]::ASCII)
+$BaseEnv.SB_SETUP_FAKE_OPENOCD_PROGRAM = Join-Path $Stubs 'openocd.cmd'
+$BaseEnv.SB_SETUP_FAKE_GDB_PROGRAM = Join-Path $Stubs 'gdb.cmd'
+# clion.cmd answers --version as CLion does (SB_TEST_CLION_VERSION instead of 9.9.9), SB_TEST_CLION_RC is its exit
+# code
+[System.IO.File]::WriteAllLines((Join-Path $Stubs 'clion.cmd'), [string[]]@(
+    '@echo off'
+    'if defined SB_TEST_CLION_RC exit /b %SB_TEST_CLION_RC%'
+    'if defined SB_TEST_CLION_VERSION (echo CLion %SB_TEST_CLION_VERSION%) else (echo CLion 9.9.9)'
+    'echo Build #CL-999.1, built on January 1, 2026'
+    'exit /b 0'
+), [System.Text.Encoding]::ASCII)
+$BaseEnv.SB_SETUP_FAKE_CLION_PROGRAM = Join-Path $Stubs 'clion.cmd'
+$BaseEnv.SB_TEST_CLION_RC = $null
+$BaseEnv.SB_TEST_CLION_VERSION = $null
+$BaseEnv.SB_TEST_NO_COMPILE_COMMANDS = $null
+$BaseEnv.SB_SETUP_FAKE_USB_DEVICES = 'none'
+$BaseEnv.SB_SETUP_FAKE_OPENOCD_BASE_URL = $Nowhere
+$BaseEnv.SB_SETUP_FAKE_VSCODE_BASE_URL = $Nowhere
+$BaseEnv.SB_SETUP_FAKE_VSCODE_EXT_BASE_URL = $Nowhere
+$BaseEnv.SB_TEST_VSCODE_COMMIT = $null
+$BaseEnv.SB_SETUP_FAKE_CLION_BASE_URL = $Nowhere
+$BaseEnv.SB_TEST_OPENOCD_RC = $null
+$BaseEnv.SB_TEST_GDB_RC = $null
+$BaseEnv.SB_TEST_PROBE_RC = $null
+
+function Write-Pass {
+    $script:Passed++
+    [Console]::Out.WriteLine("PASS  $script:Case")
+}
+
+function Write-Fail([string]$Text) {
+    $script:Failed++
+    [Console]::Out.WriteLine("FAIL  ${script:Case}: $Text")
+    if ($script:Out -ne '' -and (Test-Path -LiteralPath $script:Out)) {
+        Get-Content -LiteralPath $script:Out -Tail 15 | ForEach-Object { [Console]::Out.WriteLine("      | $_") }
+    }
+}
+
+function Write-Skip([string]$Text) {
+    $script:Skipped++
+    [Console]::Out.WriteLine("SKIP  ${script:Case}: $Text")
+}
+
+# Starts a test if its name matches the pattern: a new folder "<n> <name> with space ä" with a copy of the setup
+# script and its starter
+function Start-Case([string]$Name) {
+    $script:Number++
+    if ($Name -notlike $Pattern) {
+        return $false
+    }
+    $script:Case = $Name
+    $script:Dir = Join-Path $Work ('{0:d2} {1} with space ä' -f $script:Number, $Name.Replace(' ', '-'))
+    $null = New-Item -ItemType Directory -Force -Path $script:Dir
+    Copy-Item -LiteralPath $Setup, $Starter -Destination $script:Dir
+    $script:Out = "$script:Dir.out"
+    return $true
+}
+
+# Runs <psi> with the hooks of BaseEnv and <extra>; output in Out and Output, exit code in Rc
+function Invoke-Case([System.Diagnostics.ProcessStartInfo]$Psi, [string]$InputText, [hashtable]$Extra) {
+    $Psi.UseShellExecute = $false
+    $Psi.RedirectStandardInput = $true
+    $Psi.RedirectStandardOutput = $true
+    $Psi.RedirectStandardError = $true
+    $Psi.WorkingDirectory = $script:Dir
+    $Psi.Environment['SB_TEST_LOG'] = "$script:Dir.cmake.log"
+    foreach ($table in @($BaseEnv, $Extra)) {
+        foreach ($key in $table.Keys) {
+            if ($null -eq $table[$key]) {
+                $null = $Psi.Environment.Remove($key)
+            } else {
+                $Psi.Environment[$key] = $table[$key]
+            }
+        }
+    }
+    $process = [System.Diagnostics.Process]::Start($Psi)
+    $stdout = $process.StandardOutput.ReadToEndAsync()
+    $stderr = $process.StandardError.ReadToEndAsync()
+    $process.StandardInput.Write($InputText)
+    $process.StandardInput.Close()
+    $process.WaitForExit()
+    $script:Output = $stdout.Result + $stderr.Result
+    [System.IO.File]::WriteAllText($script:Out, $script:Output)
+    $script:Rc = $process.ExitCode
+}
+
+# Runs the copy of the script in Dir with <arguments>; <extra> are more environment variables
+function Invoke-Setup([string[]]$Arguments, [hashtable]$Extra = @{}, [string]$InputText = '') {
+    $psi = [System.Diagnostics.ProcessStartInfo]::new($Pwsh)
+    foreach ($arg in @('-NoProfile', '-File', (Join-Path $script:Dir 'selfbus-setup.ps1')) + $Arguments) {
+        $psi.ArgumentList.Add($arg)
+    }
+    Invoke-Case $psi $InputText $Extra
+}
+
+# Runs the copy of the starter in Dir with cmd.exe, <arguments> without quotes. The running pwsh comes first in
+# PATH, unless <extra> sets PATH.
+function Invoke-Starter([string]$Arguments, [hashtable]$Extra = @{}) {
+    if (-not $Extra.ContainsKey('PATH')) {
+        $Extra = $Extra.Clone()
+        $Extra.PATH = "$(Split-Path -Parent $Pwsh);$($BaseEnv.PATH)"
+    }
+    $psi = [System.Diagnostics.ProcessStartInfo]::new($env:ComSpec)
+    $psi.Arguments = '/d /s /c ""' + (Join-Path $script:Dir 'selfbus-setup.cmd') + '" ' + $Arguments + '"'
+    Invoke-Case $psi '' $Extra
+}
+
+function Test-Output([string]$Text) {
+    return $script:Output.Contains($Text)
+}
+
+# True if where.exe in the starter wrote a message (English or German Windows): it may only give paths
+function Test-WhereOutput {
+    return $script:Output -match 'pattern|Muster|INFO:|INFORMATION:|ERROR:|FEHLER:'
+}
+
+function Test-Log([string]$Text) {
+    $log = Join-Path $script:Dir 'setup.log'
+    return ((Test-Path -LiteralPath $log) -and [System.IO.File]::ReadAllText($log).Contains($Text))
+}
+
+function Test-FileLine([string]$File, [string]$Line) {
+    return ((Test-Path -LiteralPath $File) -and ([System.IO.File]::ReadAllLines($File) -ccontains $Line))
+}
+
+function Assert-Expect([int]$ExpectedRc, [string]$Text) {
+    if ($script:Rc -ne $ExpectedRc) {
+        Write-Fail "exit code $script:Rc, expected $ExpectedRc"
+    } elseif ($Text -ne '' -and -not (Test-Output $Text)) {
+        Write-Fail "output lacks '$Text'"
+    } else {
+        Write-Pass
+    }
+}
+
+# Files in Dir besides the script and the starter, sorted
+function Get-FilesInDir {
+    return (@(Get-ChildItem -LiteralPath $script:Dir -Force -Name |
+              Where-Object { $_ -notin @('selfbus-setup.ps1', 'selfbus-setup.cmd') } | Sort-Object) -join ' ')
+}
+
+function Get-Sha256([string]$File) {
+    return (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
+# file:// URL of a local folder
+function Get-FileUrl([string]$Path) {
+    return 'file:///' + $Path.Replace('\', '/').Replace(' ', '%20')
+}
+
+# A ZIP <zip> of the folder <dir>, without the folder itself
+function New-Zip([string]$Dir, [string]$Zip) {
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($Dir, $Zip)
+}
+
+function New-TextFile([string]$File, [string]$Text) {
+    $null = New-Item -ItemType Directory -Force -Path (Split-Path -Parent $File)
+    [System.IO.File]::WriteAllText($File, $Text)
+}
+
+# Library and apps repositories (branch work), the ZIPs of the tools and their pins; once for all tests
+$Fix = Join-Path $Work 'fixtures ä'
+$FixLib = Join-Path $Fix 'lib'
+$FixApps = Join-Path $Fix 'apps'
+$FixSdk = Join-Path $Fix 'pico sdk'
+# curl.exe opens a file:// path in the code page of Windows, so the ZIPs are in a folder without umlaut
+$FixZips = Join-Path $Work 'fixture zips'
+$FixZipsUrl = Get-FileUrl $FixZips
+$FixPwsh = Join-Path $Work 'fixture pwsh'
+$FixVsix = Join-Path $FixZips 'vsix'
+$FixVscodeCommit = '0123456789abcdef0123456789abcdef01234567'
+$FixReady = $false
+
+function New-Fixtures {
+    if ($script:FixReady) {
+        return
+    }
+    $src = Join-Path $Fix 'zip sources'
+    New-TextFile "$src\cmake\cmake-9.9.9-windows-x86_64\bin\cmake.exe" 'test cmake'
+    New-TextFile "$src\arm\arm-gnu-toolchain-14.2.rel1-mingw-w64-x86_64-arm-none-eabi\bin\arm-none-eabi-gcc.exe" 'gcc'
+    New-TextFile "$src\arm\arm-gnu-toolchain-14.2.rel1-mingw-w64-x86_64-arm-none-eabi\bin\arm-none-eabi-gdb.exe" 'gdb'
+    New-TextFile "$src\openocd\xpack-openocd-0.12.0-7\bin\openocd.exe" 'test openocd'
+    New-TextFile "$src\openocd\xpack-openocd-0.12.0-7\openocd\scripts\target\rp2350.cfg" "# test`n"
+    New-TextFile "$src\openocd\xpack-openocd-0.12.0-7\openocd\scripts\target\lpc11xx.cfg" "# test`n"
+    New-TextFile "$src\ninja\ninja.exe" 'test ninja'
+    $null = New-Item -ItemType Directory -Force -Path $FixZips
+    New-Zip "$src\cmake" "$FixZips\cmake-9.9.9-windows-x86_64.zip"
+    New-Zip "$src\arm" "$FixZips\arm-test-14.2.rel1.zip"
+    New-Zip "$src\ninja" "$FixZips\ninja-win.zip"
+    New-TextFile "$FixZips\MinGit-2.56.1.2-64-bit.zip" 'not the MinGit of the pin'
+    # picotool as in the release of pico-sdk-tools: a folder picotool\ at the top of the ZIP
+    New-TextFile "$src\picotool\picotool\picotool.exe" 'test picotool'
+    New-TextFile "$src\picotool\picotool\picotoolConfig.cmake" "# test`n"
+    New-Zip "$src\picotool" "$FixZips\picotool-2.2.0-x64-win.zip"
+    New-Zip "$src\openocd" "$FixZips\xpack-openocd-0.12.0-7-win32-x64.zip"
+    # VS Code 1.99.0 as in its ZIP (Code.exe and bin\code.cmd at the top). The stub code.cmd answers --version with
+    # version, commit (SB_TEST_VSCODE_COMMIT if set) and architecture; everything else needs the folder data\ of the
+    # portable mode. It lists and installs the extensions in data\extensions.txt (a VSIX of the fixtures is the line
+    # <id>@<version>; test.main only after test.dep) and writes the arguments of a start and ARM_TOOLCHAIN_PATH to
+    # data\start.log.
+    New-TextFile "$src\vscode\Code.exe" 'test code'
+    New-TextFile "$src\vscode\bin\code.cmd" ((@(
+        '@echo off'
+        'setlocal'
+        'set "SB_ROOT=%~dp0.."'
+        'if "%~1"=="--version" goto version'
+        'if not exist "%SB_ROOT%\data\" goto noportable'
+        'if "%~1"=="--list-extensions" goto list'
+        'if "%~1"=="--install-extension" goto install'
+        '>>"%SB_ROOT%\data\start.log" echo start %*'
+        '>>"%SB_ROOT%\data\start.log" echo env ARM_TOOLCHAIN_PATH=%ARM_TOOLCHAIN_PATH%'
+        'exit /b 0'
+        ':version'
+        'echo 1.99.0'
+        'if defined SB_TEST_VSCODE_COMMIT (echo %SB_TEST_VSCODE_COMMIT%) else (echo ' + $FixVscodeCommit + ')'
+        'echo x64'
+        'exit /b 0'
+        ':noportable'
+        'echo not in portable mode: no data folder 1>&2'
+        'exit /b 3'
+        ':list'
+        'if exist "%SB_ROOT%\data\extensions.txt" type "%SB_ROOT%\data\extensions.txt"'
+        'exit /b 0'
+        ':install'
+        'findstr /x /c:"test.main@2.0.0" "%~2" >nul || goto add'
+        'findstr /x /c:"test.dep@1.0.0" "%SB_ROOT%\data\extensions.txt" >nul 2>nul || goto nodep'
+        ':add'
+        'type "%~2" >> "%SB_ROOT%\data\extensions.txt"'
+        'echo Extension was successfully installed.'
+        'exit /b 0'
+        ':nodep'
+        'echo test.main needs test.dep 1>&2'
+        'exit /b 1'
+    ) -join "`r`n") + "`r`n")
+    New-Zip "$src\vscode" "$FixZips\VSCode-win32-x64-1.99.0.zip"
+    New-TextFile "$FixVsix\test.dep-1.0.0.vsix" "test.dep@1.0.0`r`n"
+    New-TextFile "$FixVsix\test.main-2.0.0.vsix" "test.main@2.0.0`r`n"
+    # CLion 9.9.9 as in its ZIP (bin\clion64.exe and bin\clion.bat at the top; clion.bat runs as the stub clion.cmd)
+    New-TextFile "$src\clion\bin\clion64.exe" 'test clion'
+    New-TextFile "$src\clion\bin\clion.bat" 'test clion'
+    New-TextFile "$src\clion\product-info.json" "{`"name`": `"CLion`", `"version`": `"9.9.9`"}`n"
+    New-Zip "$src\clion" "$FixZips\CLion-9.9.9.win.zip"
+    # Pico SDK: a repository with the tag 2.2.0
+    New-TextFile "$FixSdk\pico_sdk_init.cmake" "# test`n"
+    & git -C $FixSdk @Git init -q
+    & git -C $FixSdk @Git add -A
+    & git -C $FixSdk @Git commit -q -m sdk
+    & git -C $FixSdk @Git tag 2.2.0
+    $sdkHash = & git -C $FixSdk rev-parse HEAD
+    $pins = @(
+        '# test pins'
+        'ARM_GNU_VERSION=14.2.rel1'
+        'ARM_GNU_BASE_URL=https://example.invalid/14.2.rel1'
+        'ARM_GNU_WINDOWS_X86_64_FILE=arm-test-14.2.rel1.zip'
+        "ARM_GNU_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixZips\arm-test-14.2.rel1.zip")"
+        'NINJA_VERSION=1.12.1'
+        'NINJA_BASE_URL=https://example.invalid/v1.12.1'
+        'NINJA_WINDOWS_X86_64_FILE=ninja-win.zip'
+        "NINJA_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixZips\ninja-win.zip")"
+        'CMAKE_VERSION=9.9.9'
+        'CMAKE_BASE_URL=https://example.invalid/v9.9.9'
+        'CMAKE_WINDOWS_X86_64_FILE=cmake-9.9.9-windows-x86_64.zip'
+        "CMAKE_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixZips\cmake-9.9.9-windows-x86_64.zip")"
+        'PICO_SDK_VERSION=2.2.0'
+        "PICO_SDK_COMMIT=$sdkHash"
+        'PICO_SDK_GIT_URL=https://example.invalid/pico-sdk.git'
+        'PICOTOOL_VERSION=2.2.0'
+        'PICOTOOL_BASE_URL=https://example.invalid/v2.2.0-0'
+        'PICOTOOL_WINDOWS_X86_64_FILE=picotool-2.2.0-x64-win.zip'
+        "PICOTOOL_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixZips\picotool-2.2.0-x64-win.zip")"
+        'OPENOCD_VERSION=0.12.0-7'
+        'OPENOCD_BASE_URL=https://example.invalid/v0.12.0-7'
+        'OPENOCD_WINDOWS_X86_64_FILE=xpack-openocd-0.12.0-7-win32-x64.zip'
+        "OPENOCD_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixZips\xpack-openocd-0.12.0-7-win32-x64.zip")"
+        'VSCODE_VERSION=1.99.0'
+        "VSCODE_COMMIT=$FixVscodeCommit"
+        "VSCODE_BASE_URL=https://example.invalid/stable/$FixVscodeCommit"
+        'VSCODE_WINDOWS_X86_64_FILE=VSCode-win32-x64-1.99.0.zip'
+        "VSCODE_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixZips\VSCode-win32-x64-1.99.0.zip")"
+        'VSCODE_EXTENSIONS=DEP MAIN'
+        'VSCODE_EXT_DEP_ID=test.dep'
+        'VSCODE_EXT_DEP_VERSION=1.0.0'
+        'VSCODE_EXT_DEP_BASE_URL=https://example.invalid/dep/1.0.0'
+        'VSCODE_EXT_DEP_WINDOWS_X86_64_FILE=test.dep-1.0.0.vsix'
+        "VSCODE_EXT_DEP_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixVsix\test.dep-1.0.0.vsix")"
+        'VSCODE_EXT_MAIN_ID=test.main'
+        'VSCODE_EXT_MAIN_VERSION=2.0.0'
+        'VSCODE_EXT_MAIN_BASE_URL=https://example.invalid/main/2.0.0'
+        'VSCODE_EXT_MAIN_WINDOWS_X86_64_FILE=test.main-2.0.0.vsix'
+        "VSCODE_EXT_MAIN_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixVsix\test.main-2.0.0.vsix")"
+        'VSCODE_EXT_MAIN_DEPENDS=DEP'
+        'CLION_VERSION=9.9.9'
+        'CLION_BASE_URL=https://example.invalid/cpp'
+        'CLION_WINDOWS_X86_64_FILE=CLion-9.9.9.win.zip'
+        "CLION_WINDOWS_X86_64_SHA256=$(Get-Sha256 "$FixZips\CLion-9.9.9.win.zip")"
+    )
+    New-TextFile "$FixLib\script\tool-pins.txt" (($pins -join "`n") + "`n")
+    New-TextFile "$FixLib\script\build-lpc.cmake" "# test`n"
+    New-TextFile "$FixLib\openocd\sbdap_pico2.cfg" "# test`n"
+    New-TextFile "$FixLib\openocd\sbdap_lpc1115.cfg" "# test`n"
+    New-TextFile "$FixLib\examples\rp2350-smoke\CMakePresets.json" "{}`n"
+    New-TextFile "$FixLib\examples\rp2350-knx-bcu1\CMakePresets.json" "{}`n"
+    & git -C $FixLib @Git init -q
+    & git -C $FixLib @Git add -A
+    & git -C $FixLib @Git commit -q -m lib
+    & git -C $FixLib @Git branch -q work
+    $libHash = & git -C $FixLib rev-parse HEAD
+    New-TextFile "$FixApps\.gitmodules" ("[submodule `"software-arm-lib`"]`n`tpath = software-arm-lib`n" +
+                                         "`turl = https://example.invalid/lib.git`n")
+    New-TextFile "$FixApps\actuators\outputs\out8-bcu1\CMakePresets.json" "{}`n"
+    & git -C $FixApps @Git init -q
+    & git -C $FixApps @Git add -A
+    & git -C $FixApps @Git update-index --add --cacheinfo "160000,$libHash,software-arm-lib"
+    & git -C $FixApps @Git commit -q -m apps
+    & git -C $FixApps @Git branch -q work
+    $script:FixReady = $true
+}
+
+# Options of the profile custom with the fixture repositories and --ide <ide> (empty: no --ide, step 5 asks)
+function Get-CustomArgs([string]$Ide = 'none') {
+    New-Fixtures
+    $custom = @('--profile', 'custom', '--lib-url', $FixLib, '--lib-branch', 'work', '--apps-url', $FixApps,
+                '--apps-branch', 'work')
+    if ($Ide -ne '') {
+        $custom += @('--ide', $Ide)
+    }
+    return $custom
+}
+
+# Hooks of a run that downloads the tools from the fixture ZIPs
+$ZipEnv = @{
+    SB_SETUP_FAKE_CMAKE_VERSION = 'none'
+    SB_SETUP_FAKE_CMAKE_BASE_URL = $FixZipsUrl
+    SB_SETUP_FAKE_ARM_GNU_BASE_URL = $FixZipsUrl
+    SB_SETUP_FAKE_NINJA_BASE_URL = $FixZipsUrl
+    SB_SETUP_FAKE_PICOTOOL_BASE_URL = $FixZipsUrl
+    SB_SETUP_FAKE_PICO_SDK_GIT_URL = $FixSdk
+    SB_SETUP_FAKE_OPENOCD_BASE_URL = $FixZipsUrl
+    SB_SETUP_FAKE_VSCODE_BASE_URL = $FixZipsUrl
+    SB_SETUP_FAKE_VSCODE_EXT_BASE_URL = (Get-FileUrl $FixVsix)
+    SB_SETUP_FAKE_CLION_BASE_URL = $FixZipsUrl
+}
+# The same for the build check: the CMake in PATH is the stub cmake.cmd, the CMake of the ZIP does not run
+$BuildEnv = $ZipEnv.Clone()
+$BuildEnv.SB_SETUP_FAKE_CMAKE_VERSION = '3.28.3'
+
+function Get-LibDir {
+    return (Join-Path $script:Dir 'repos\software-arm-incubation\software-arm-lib')
+}
+
+# Replaces the line KEY=... in the tool-pins.txt of the cloned library
+function Set-LibPin([string]$Key, [string]$Value) {
+    $file = Join-Path (Get-LibDir) 'script\tool-pins.txt'
+    $lines = [System.IO.File]::ReadAllLines($file) | ForEach-Object {
+        if ($_.StartsWith("$Key=")) {
+            "$Key=$Value"
+        } else {
+            $_
+        }
+    }
+    [System.IO.File]::WriteAllText($file, (($lines -join "`n") + "`n"))
+}
+
+# The portable PowerShell for the starter: a ZIP of the running pwsh, named and hashed as the pin of the starter
+function New-PwshFixture {
+    if (Test-Path -LiteralPath $FixPwsh) {
+        return
+    }
+    $null = New-Item -ItemType Directory -Force -Path $FixPwsh
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($PSHOME, "$FixPwsh\PowerShell-7.6.11-win-x64.zip",
+                                                         [System.IO.Compression.CompressionLevel]::NoCompression,
+                                                         $false)
+}
+
+# Sets the SHA-256 of the pwsh pin in the copy of the starter in Dir
+function Set-StarterHash([string]$Sha256) {
+    $file = Join-Path $script:Dir 'selfbus-setup.cmd'
+    $text = [System.IO.File]::ReadAllText($file) -replace 'set "SB_PWSH_SHA256=[0-9a-f]*"',
+                                                          "set `"SB_PWSH_SHA256=$Sha256`""
+    [System.IO.File]::WriteAllText($file, $text)
+}
+
+# The JSON file <file> as hashtables, $null if it is missing or not valid JSON
+function Read-Json([string]$File) {
+    try {
+        return ([System.IO.File]::ReadAllText($File) | ConvertFrom-Json -AsHashtable)
+    } catch {
+        return $null
+    }
+}
+
+# Runs <file> (a starter in workspace\) with cmd.exe as a double click would; output in Out and Output, exit code in Rc
+function Invoke-Cmd([string]$File) {
+    $psi = [System.Diagnostics.ProcessStartInfo]::new($env:ComSpec)
+    $psi.Arguments = '/d /s /c ""' + $File + '""'
+    Invoke-Case $psi '' @{}
+}
+
+# git status --short of the library and of the apps without their submodule, empty if the setup changed nothing
+function Get-RepoChanges {
+    $lib = @(& git -C (Get-LibDir) status --short)
+    $apps = @(& git -C (Join-Path $script:Dir 'repos\software-arm-incubation') status --short --ignore-submodules=all)
+    return (($lib + $apps) -join ' ')
+}
+
+# git writes paths with umlauts in UTF-8; restored at the end
+$SavedEncoding = [Console]::OutputEncoding
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+[Console]::Out.WriteLine("Work folder: $Work")
+
+# Options and profiles
+if (Start-Case 'help') {
+    Invoke-Setup @('--help')
+    Assert-Expect 0 '--profile <name>'
+}
+
+if (Start-Case 'unknown option') {
+    Invoke-Setup @('--nonsense')
+    Assert-Expect 2 'unknown option --nonsense'
+}
+
+if (Start-Case 'unknown profile') {
+    Invoke-Setup @('--yes', '--dry-run', '--profile', 'other')
+    Assert-Expect 2 "unknown profile 'other'"
+}
+
+if (Start-Case 'lib url only with custom') {
+    Invoke-Setup @('--yes', '--dry-run', '--profile', 'forks', '--lib-url', 'C:\x')
+    Assert-Expect 2 '--lib-url is only used with --profile custom'
+}
+
+if (Start-Case 'custom needs all urls with yes') {
+    Invoke-Setup @('--yes', '--dry-run', '--profile', 'custom', '--lib-url', 'C:\x')
+    Assert-Expect 2 'the profile custom needs --lib-branch'
+}
+
+if (Start-Case 'lib url implies custom') {
+    $null = Get-CustomArgs
+    Invoke-Setup @('--yes', '--dry-run', '--lib-url', $FixLib, '--lib-branch', 'work', '--apps-url', $FixApps,
+                   '--apps-branch', 'work')
+    Assert-Expect 0 'profile custom'
+}
+
+if (Start-Case 'default profile forks') {
+    Invoke-Setup @('--yes', '--dry-run')
+    Assert-Expect 0 'https://github.com/Doumanix/software-arm-lib.git (RP235x-compatibility)'
+}
+
+if (Start-Case 'profile selfbus warns') {
+    Invoke-Setup @('--yes', '--dry-run', '--profile', 'selfbus')
+    Assert-Expect 0 'may not contain script/build-lpc.cmake'
+}
+
+if (Start-Case 'profile darthyson branches') {
+    Invoke-Setup @('--yes', '--dry-run', '--profile', 'darthyson')
+    Assert-Expect 0 'software-arm-incubation.git (dev/apps-lib-refactor)'
+}
+
+if (Start-Case 'interactive profile choice') {
+    Invoke-Setup @('--dry-run') -InputText "selfbus`n"
+    Assert-Expect 0 'https://github.com/selfbus/software-arm-lib.git (main)'
+}
+
+if (Start-Case 'interactive enter takes forks') {
+    Invoke-Setup @('--dry-run') -InputText "`n"
+    Assert-Expect 0 'profile forks'
+}
+
+# IDE choice
+if (Start-Case 'yes takes vscode as ide') {
+    Invoke-Setup @('--yes', '--dry-run')
+    if ($Rc -eq 0 -and (Test-Log 'IDE (none vscode clion) -> vscode (--yes)') -and
+        (Test-Output '[5] plan: set up vscode as pinned in script/tool-pins.txt of the library')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'interactive ide choice') {
+    Invoke-Setup @('--dry-run', '--profile', 'forks') -InputText "clion`n"
+    if ($Rc -eq 0 -and (Test-Output 'IDE (none vscode clion) [vscode]:') -and
+        (Test-Log 'IDE (none vscode clion) -> clion') -and
+        (Test-Output '[5] plan: set up clion as pinned in script/tool-pins.txt of the library')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'ide mcuxpresso is not part of this version') {
+    Invoke-Setup @('--yes', '--dry-run', '--ide', 'mcuxpresso')
+    Assert-Expect 2 ('ERROR: the MCUXpresso IDE is not part of this version on Windows; choose one of: none vscode ' +
+                     'clion')
+}
+
+if (Start-Case 'interactive mcuxpresso stops') {
+    Invoke-Setup @('--dry-run', '--profile', 'forks') -InputText "mcuxpresso`n"
+    Assert-Expect 2 'ERROR: the MCUXpresso IDE is not part of this version on Windows'
+}
+
+if (Start-Case 'unknown ide') {
+    Invoke-Setup @('--yes', '--dry-run', '--ide', 'emacs')
+    Assert-Expect 2 "unknown IDE 'emacs', choose one of: none vscode clion"
+}
+
+if (Start-Case 'probe check needs the debug tools') {
+    Invoke-Setup @('--yes', '--dry-run', '--probe-check', '--no-debug')
+    Assert-Expect 2 '--probe-check needs the debug tools, it does not work with --no-debug'
+}
+
+if (Start-Case 'probe target needs the probe check') {
+    Invoke-Setup @('--yes', '--dry-run', '--probe-target', 'lpc1115')
+    Assert-Expect 2 '--probe-target is only used with --probe-check'
+}
+
+if (Start-Case 'unknown probe target') {
+    Invoke-Setup @('--yes', '--dry-run', '--probe-check', '--probe-target', 'lpc1768')
+    Assert-Expect 2 "unknown probe target 'lpc1768', choose one of: rp2350 lpc1115"
+}
+
+if (Start-Case 'dry run plans the probe check of the target') {
+    Invoke-Setup @('--yes', '--dry-run', '--probe-check', '--probe-target', 'lpc1115')
+    if ($Rc -eq 0 -and (Test-Output 'probe check target: lpc1115 (openocd/sbdap_lpc1115.cfg)') -and
+        (Test-Output ('[7] plan: (h) probe check of the lpc1115, openocd -f openocd/sbdap_lpc1115.cfg -c init -c ' +
+                      'targets -c shutdown')) -and (Get-FilesInDir) -eq 'setup.log') {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, files: $(Get-FilesInDir)"
+    }
+}
+
+if (Start-Case 'ide and debug tools named in a dry run') {
+    Invoke-Setup @('--yes', '--dry-run', '--ide', 'none')
+    if ($Rc -eq 0 -and (Test-Output '[5] IDE: none (--ide none); use selfbus-env.ps1 or selfbus-env.cmd') -and
+        (Test-Output '[6] plan: download the OpenOCD pinned in script/tool-pins.txt of the library to tools\') -and
+        (Test-Output '[6] plan: look for a plugged in probe with WinUSB or HID (only read, nothing installed)') -and
+        (Test-Output '[4] plan: clone the Pico SDK and download picotool as pinned in script/tool-pins.txt')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'stop-after needs a step') {
+    Invoke-Setup @('--yes', '--dry-run', '--stop-after', '4b')
+    Assert-Expect 2 '--stop-after needs a step 0 to 7'
+}
+
+# Windows version, architecture, space, network, long paths
+if (Start-Case 'windows 11 supported') {
+    Invoke-Setup @('--yes', '--dry-run', '--stop-after', '0')
+    Assert-Expect 0 '[0] Windows 11 (build 26100): supported'
+}
+
+if (Start-Case 'windows 10 stops with yes') {
+    Invoke-Setup @('--yes', '--dry-run', '--stop-after', '0') @{ SB_SETUP_FAKE_WINDOWS_BUILD = '19045' }
+    if ($Rc -eq 2 -and (Test-Output 'Windows 10 (build 19045) is not tested, only Windows 11 is') -and
+        (Test-Output 'stopped on a Windows version that is not tested')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'windows 10 with force-distro') {
+    Invoke-Setup @('--yes', '--dry-run', '--stop-after', '0', '--force-distro') @{
+        SB_SETUP_FAKE_WINDOWS_BUILD = '19045'
+    }
+    Assert-Expect 0 'continuing because of --force-distro'
+}
+
+if (Start-Case 'windows 10 interactive yes') {
+    Invoke-Setup @('--dry-run', '--stop-after', '0') @{ SB_SETUP_FAKE_WINDOWS_BUILD = '19045' } "y`n"
+    Assert-Expect 0 '[0] architecture x64: supported'
+}
+
+if (Start-Case 'windows 10 without an answer stops') {
+    Invoke-Setup @('--dry-run', '--stop-after', '0') @{ SB_SETUP_FAKE_WINDOWS_BUILD = '19045' }
+    if ($Rc -eq 2 -and (Test-Output 'no answer, taken as no')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'arm64 stops') {
+    Invoke-Setup @('--yes', '--dry-run') @{ SB_SETUP_ARCH = 'Arm64' }
+    Assert-Expect 2 'architecture ARM64 is not supported'
+}
+
+if (Start-Case 'too little space') {
+    Invoke-Setup @('--yes', '--stop-after', '0') @{ SB_SETUP_FAKE_FREE_KB = [string](3 * 1024 * 1024) }
+    Assert-Expect 2 'only 3 GB free'
+}
+
+if (Start-Case 'too little space in a dry run') {
+    Invoke-Setup @('--yes', '--dry-run', '--stop-after', '0') @{ SB_SETUP_FAKE_FREE_KB = [string](3 * 1024 * 1024) }
+    Assert-Expect 0 'the setup would stop here'
+}
+
+if (Start-Case 'little space warns') {
+    Invoke-Setup @('--yes', '--dry-run', '--stop-after', '0', '--ide', 'none') @{
+        SB_SETUP_FAKE_FREE_KB = [string](8 * 1024 * 1024)
+    }
+    Assert-Expect 0 'WARNING: less than 10 GB free'
+}
+
+# Minimum and warning by IDE (GB); --yes without --ide is vscode. Just below the minimum the setup stops, just below the
+# warning it names the minimum of the IDE and warns.
+foreach ($limit in @(@('none', 4, 10, 'without an IDE'), @('vscode', 6, 12, 'with VS Code'),
+                     @('clion', 14, 20, 'with CLion'), @('default', 6, 12, 'with VS Code'))) {
+    if (Start-Case "space limits with ide $($limit[0]) are $($limit[1]) and $($limit[2]) GB") {
+        $ideArgs = @('--yes', '--stop-after', '0')
+        if ($limit[0] -ne 'default') {
+            $ideArgs += @('--ide', $limit[0])
+        }
+        Invoke-Setup $ideArgs @{ SB_SETUP_FAKE_FREE_KB = [string]($limit[1] * 1024 * 1024 - 1) }
+        $stopRc = $Rc
+        $stopped = Test-Output "ERROR: only $($limit[1] - 1) GB free in $Dir, $($limit[1]) GB are needed"
+        Invoke-Setup $ideArgs @{ SB_SETUP_FAKE_FREE_KB = [string]($limit[2] * 1024 * 1024 - 1) }
+        if ($stopRc -eq 2 -and $stopped -and $Rc -eq 0 -and
+            (Test-Output "[0] free space: $($limit[2] - 1) GB, $($limit[1]) GB needed $($limit[3])") -and
+            (Test-Output "WARNING: less than $($limit[2]) GB free")) {
+            Write-Pass
+        } else {
+            Write-Fail "rc $stopRc and $Rc"
+        }
+    }
+}
+
+if (Start-Case 'no network with forks') {
+    Invoke-Setup @('--yes', '--dry-run') @{ SB_SETUP_FAKE_NET = 'fail' }
+    Assert-Expect 2 'github.com is not reachable'
+}
+
+if (Start-Case 'no network with local custom') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--dry-run') + $custom) @{ SB_SETUP_FAKE_NET = 'fail' }
+    Assert-Expect 0 'the local repositories of the profile custom do not need it'
+}
+
+# With long paths off, a folder path above 20 characters is named as a risk (every test folder is longer)
+if (Start-Case 'long paths off warns about a long folder path') {
+    Invoke-Setup @('--yes', '--dry-run', '--stop-after', '0') @{ SB_SETUP_FAKE_LONG_PATHS = '0' }
+    $text = "[0] long paths: off (LongPathsEnabled=0, not changed); the folder path has $($Dir.Length) characters"
+    if ($Rc -eq 0 -and (Test-Log $text) -and $Dir.Length -gt 20 -and
+        (Test-Output 'WARNING: the folder path is longer than 20 characters')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'long paths on without a warning') {
+    Invoke-Setup @('--yes', '--dry-run', '--stop-after', '0')
+    if ($Rc -eq 0 -and (Test-Output '[0] long paths: enabled (LongPathsEnabled=1)') -and
+        -not (Test-Output 'the folder path is longer')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'system packages not needed') {
+    Invoke-Setup @('--yes', '--dry-run', '--stop-after', '2')
+    Assert-Expect 0 '[2] system packages: not needed on Windows'
+}
+
+# Dry run
+if (Start-Case 'dry run writes only the log') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--dry-run') + $custom)
+    if ($Rc -eq 0 -and (Get-FilesInDir) -eq 'setup.log' -and (Test-Output 'dry run finished')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, files: $(Get-FilesInDir)"
+    }
+}
+
+# Repositories, state and resume
+if (Start-Case 'clone until step 3') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    $lib = Get-LibDir
+    $apps = Join-Path $Dir 'repos\software-arm-incubation'
+    $state = Join-Path $Dir 'setup-state.txt'
+    if ($Rc -eq 0 -and (Test-Path -LiteralPath "$lib\script\tool-pins.txt") -and
+        (& git -C $lib symbolic-ref --short HEAD) -eq 'work' -and
+        (& git -C $apps config submodule.software-arm-lib.url) -eq $FixLib -and
+        (& git -C $lib config core.longpaths) -eq 'true' -and
+        ([System.IO.File]::ReadAllText($state) -match '(?m)^hash\.lib=[0-9a-f]{40}\r?$') -and
+        (Test-FileLine $state 'done=3') -and (Test-Output '[3] git: git version') -and
+        (Test-Log '[3] lib  ')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc or clone/state wrong"
+    }
+}
+
+if (Start-Case 'resume skips done steps') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    $extra = $ZipEnv.Clone()
+    $extra.SB_SETUP_FAKE_CMAKE_VERSION = '3.28.3'
+    Invoke-Setup @('--yes', '--stop-after', '4') $extra
+    if ($Rc -eq 0 -and (Test-Output 'continuing an earlier run, done steps: 0 1 2 3') -and
+        (Test-Output '[3] done in an earlier run') -and (Test-Output '[4] CMake 3.28.3 from PATH') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=4')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'resume rejects other options') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Invoke-Setup @('--yes', '--stop-after', '4', '--profile', 'custom', '--lib-url', $FixLib, '--lib-branch', 'other',
+                   '--apps-url', $FixApps, '--apps-branch', 'work')
+    Assert-Expect 2 "the earlier run used 'work'. Use --restart"
+}
+
+if (Start-Case 'resume takes the old profile name eigen as custom') {
+    $null = Get-CustomArgs
+    New-TextFile (Join-Path $Dir 'setup-state.txt') ("option.profile=eigen`noption.lib_url=$FixLib`n" +
+                                                     "option.lib_branch=work`noption.apps_url=$FixApps`n" +
+                                                     "option.apps_branch=work`ndone=0`ndone=1`n")
+    Invoke-Setup @('--yes', '--stop-after', '2')
+    if ($Rc -eq 0 -and (Test-Output 'the earlier run used the profile eigen, now called custom') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'option.profile=custom') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=2')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'restart keeps repos') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Invoke-Setup (@('--yes', '--restart', '--stop-after', '3') + $custom)
+    if ($Rc -eq 0 -and (Test-Path -LiteralPath (Join-Path $Dir 'setup-state.txt.old')) -and
+        (Test-Output '[3] lib: existing clone kept') -and (Test-Output '[3] apps: existing clone kept')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'existing clone with wrong remote') {
+    $custom = Get-CustomArgs
+    $apps = Join-Path $Dir 'repos\software-arm-incubation'
+    & git clone -q -- $FixLib $apps
+    $before = & git -C $apps rev-parse HEAD
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    if ($Rc -eq 4 -and (Test-Output 'Nothing changed') -and (& git -C $apps rev-parse HEAD) -eq $before -and
+        "$(& git -C $apps status --porcelain)" -eq '') {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'not empty folder is kept') {
+    $custom = Get-CustomArgs
+    New-TextFile (Join-Path $Dir 'repos\software-arm-incubation\file.txt') "mine`n"
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Assert-Expect 4 'exists and is not empty'
+}
+
+if (Start-Case 'dry run on existing clone') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Invoke-Setup (@('--yes', '--dry-run', '--restart') + $custom)
+    Assert-Expect 0 '[3] lib: existing clone kept'
+}
+
+if (Start-Case 'resume without an earlier run') {
+    Invoke-Setup @('--yes', '--dry-run', '--resume')
+    Assert-Expect 2 '--resume: there is no earlier run'
+}
+
+if (Start-Case 'resume and restart') {
+    Invoke-Setup @('--yes', '--dry-run', '--resume', '--restart')
+    Assert-Expect 2 'choose one'
+}
+
+# git: from PATH, otherwise MinGit with its SHA-256
+if (Start-Case 'mingit planned without git in PATH') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--dry-run') + $custom) @{ SB_SETUP_FAKE_GIT_IN_PATH = 'none' }
+    if ($Rc -eq 0 -and (Test-Output '[0] git: none in PATH, step 3 takes MinGit') -and
+        (Test-Output '[3] plan: download file:///nonexistent-sb-setup-test/MinGit-2.56.1.2-64-bit.zip') -and
+        (Get-FilesInDir) -eq 'setup.log') {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, files: $(Get-FilesInDir)"
+    }
+}
+
+if (Start-Case 'mingit wrong hash stops before extracting') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom) @{
+        SB_SETUP_FAKE_GIT_IN_PATH = 'none'; SB_SETUP_FAKE_GIT_BASE_URL = $FixZipsUrl
+    }
+    $file = 'MinGit-2.56.1.2-64-bit.zip'
+    if ($Rc -eq 2 -and (Test-Output "SHA-256 of $file is $(Get-Sha256 "$FixZips\$file")") -and
+        (Test-Output 'Nothing extracted.') -and -not (Test-Path -LiteralPath (Join-Path $Dir "downloads\$file")) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir "downloads\$file.part")) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'mingit download failure stops') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom) @{ SB_SETUP_FAKE_GIT_IN_PATH = 'none' }
+    Assert-Expect 2 'download of file:///nonexistent-sb-setup-test/MinGit-2.56.1.2-64-bit.zip failed'
+}
+
+# A MinGit ZIP in Work\<name> with the file <inner> (a text file, not a working git) and its SHA-256 in the MinGit
+# pin of the copy of the setup script in Dir; returns the URL of the folder
+function New-MinGitFixture([string]$Name, [string]$Inner) {
+    $src = Join-Path $Work "$Name src"
+    $zips = Join-Path $Work $Name
+    if (-not (Test-Path -LiteralPath $zips)) {
+        New-TextFile (Join-Path $src $Inner) 'test git'
+        $null = New-Item -ItemType Directory -Force -Path $zips
+        New-Zip $src "$zips\MinGit-2.56.1.2-64-bit.zip"
+    }
+    $file = Join-Path $script:Dir 'selfbus-setup.ps1'
+    $text = [System.IO.File]::ReadAllText($file) -replace "(?m)^(\s+SHA256\s+= ')$($SbGitPinSha256)'",
+                                                          "`${1}$(Get-Sha256 "$zips\MinGit-2.56.1.2-64-bit.zip")'"
+    [System.IO.File]::WriteAllText($file, $text)
+    return Get-FileUrl $zips
+}
+$SbGitPinSha256 = 'e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28'
+
+if (Start-Case 'mingit extracted with tar') {
+    $custom = Get-CustomArgs
+    $url = New-MinGitFixture 'fixture mingit' 'cmd\git.exe'
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom) @{
+        SB_SETUP_FAKE_GIT_IN_PATH = 'none'; SB_SETUP_FAKE_GIT_BASE_URL = $url
+    }
+    $git = Join-Path $Dir 'tools\git-2.56.1.windows.2\cmd\git.exe'
+    if ((Test-Output "git: MinGit 2.56.1.windows.2 extracted to $Dir\tools\git-2.56.1.windows.2") -and
+        (Test-Log "> $env:SystemRoot\System32\tar.exe -xf") -and
+        [System.IO.File]::Exists($git) -and [System.IO.File]::ReadAllText($git) -eq 'test git' -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\.git-2.56.1.windows.2.part'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'mingit without cmd\git.exe stops') {
+    $custom = Get-CustomArgs
+    $url = New-MinGitFixture 'fixture mingit without git' 'bin\git.exe'
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom) @{
+        SB_SETUP_FAKE_GIT_IN_PATH = 'none'; SB_SETUP_FAKE_GIT_BASE_URL = $url
+    }
+    if ($Rc -eq 2 -and (Test-Output 'extracting MinGit-2.56.1.2-64-bit.zip failed or it contains no cmd\git.exe') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\git-2.56.1.windows.2'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'mingit replaces a folder without cmd\git.exe') {
+    $custom = Get-CustomArgs
+    $url = New-MinGitFixture 'fixture mingit' 'cmd\git.exe'
+    New-TextFile (Join-Path $Dir 'tools\git-2.56.1.windows.2\left.txt') 'left from an earlier run'
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom) @{
+        SB_SETUP_FAKE_GIT_IN_PATH = 'none'; SB_SETUP_FAKE_GIT_BASE_URL = $url
+    }
+    $git = Join-Path $Dir 'tools\git-2.56.1.windows.2\cmd\git.exe'
+    if ((Test-Output 'git: MinGit 2.56.1.windows.2 extracted to') -and [System.IO.File]::Exists($git) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\git-2.56.1.windows.2\left.txt')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\git-2.56.1.windows.2\.git-2.56.1.windows.2.part'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# Tools of step 4 (file://) and pins
+if (Start-Case 'tools download with hash') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    $state = Join-Path $Dir 'setup-state.txt'
+    if ($Rc -eq 0 -and (Test-Path -LiteralPath (Join-Path $Dir 'tools\cmake-9.9.9\bin\cmake.exe')) -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'tools\arm-gnu-toolchain-14.2.rel1\bin\arm-none-eabi-gcc.exe')) -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'tools\ninja-1.12.1\ninja.exe')) -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'downloads\cmake-9.9.9-windows-x86_64.zip')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\.extract')) -and
+        (Test-FileLine $state "tool.cmake=$Dir\tools\cmake-9.9.9\bin\cmake.exe") -and
+        (Test-FileLine $state "tool.arm=$Dir\tools\arm-gnu-toolchain-14.2.rel1")) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'tools again are not downloaded') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Invoke-Setup (@('--yes', '--restart', '--stop-after', '4') + $custom) $ZipEnv
+    if ($Rc -eq 0 -and (Test-Output '[4] CMake 9.9.9 already in') -and
+        (Test-Output '[4] Arm GNU Toolchain 14.2.rel1 already in') -and (Test-Output '[4] Ninja 1.12.1 already in') -and
+        -not (Test-Output 'downloading')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'cmake download wrong hash') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Set-LibPin 'CMAKE_WINDOWS_X86_64_SHA256' $Zeros
+    Invoke-Setup @('--yes', '--stop-after', '4') $ZipEnv
+    if ($Rc -eq 2 -and -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\cmake-9.9.9')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\cmake-9.9.9-windows-x86_64.zip')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\cmake-9.9.9-windows-x86_64.zip.part')) -and
+        (Test-Output 'Nothing extracted')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'arm gnu download wrong hash') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Set-LibPin 'ARM_GNU_WINDOWS_X86_64_SHA256' $Zeros
+    Invoke-Setup @('--yes', '--stop-after', '4') $ZipEnv
+    if ($Rc -eq 2 -and -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\arm-gnu-toolchain-14.2.rel1')) -and
+        (Test-Output 'SHA-256 of arm-test-14.2.rel1.zip is') -and (Test-Output 'Nothing extracted')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# A file in downloads\ whose hash does not match the pin is not used: it is downloaded again
+if (Start-Case 'changed file in downloads is downloaded again') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    New-TextFile (Join-Path $Dir 'downloads\cmake-9.9.9-windows-x86_64.zip') "changed`n"
+    Invoke-Setup @('--yes', '--stop-after', '4') $ZipEnv
+    if ($Rc -eq 0 -and (Test-Path -LiteralPath (Join-Path $Dir 'tools\cmake-9.9.9\bin\cmake.exe')) -and
+        (Get-Sha256 (Join-Path $Dir 'downloads\cmake-9.9.9-windows-x86_64.zip')) -eq
+        (Get-Sha256 "$FixZips\cmake-9.9.9-windows-x86_64.zip") -and
+        (Test-Output "downloading $FixZipsUrl/cmake-9.9.9-windows-x86_64.zip") -and
+        -not (Test-Output 'cmake-9.9.9-windows-x86_64.zip already downloaded')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# An archive with the pinned hash but without bin\cmake.exe in its top folder is not taken
+if (Start-Case 'cmake archive without bin/cmake.exe') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    $bad = Join-Path $Work 'bad cmake'
+    if (-not (Test-Path -LiteralPath $bad)) {
+        New-TextFile "$bad\src\cmake-9.9.9-windows-x86_64\bin\ctest.exe" 'ctest'
+        $null = New-Item -ItemType Directory -Force -Path "$bad\zip"
+        New-Zip "$bad\src" "$bad\zip\cmake-9.9.9-windows-x86_64.zip"
+    }
+    Set-LibPin 'CMAKE_WINDOWS_X86_64_SHA256' (Get-Sha256 "$bad\zip\cmake-9.9.9-windows-x86_64.zip")
+    $extra = $ZipEnv.Clone()
+    $extra.SB_SETUP_FAKE_CMAKE_BASE_URL = Get-FileUrl "$bad\zip"
+    Invoke-Setup @('--yes', '--stop-after', '4') $extra
+    if ($Rc -eq 2 -and -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\cmake-9.9.9')) -and
+        (Test-Output 'cmake-9.9.9-windows-x86_64.zip does not contain exactly one bin\cmake.exe')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'library without the windows cmake pin') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    $file = Join-Path (Get-LibDir) 'script\tool-pins.txt'
+    $lines = [System.IO.File]::ReadAllLines($file) | Where-Object { -not $_.StartsWith('CMAKE_WINDOWS') }
+    [System.IO.File]::WriteAllText($file, (($lines -join "`n") + "`n"))
+    Invoke-Setup @('--yes', '--stop-after', '4') $ZipEnv
+    Assert-Expect 2 'has no Windows CMake pin; install CMake 3.28 or newer'
+}
+
+if (Start-Case 'no download and missing tools') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '4', '--no-download') + $custom) $ZipEnv
+    Assert-Expect 2 'is not in'
+}
+
+$PinCases = @(
+    , @('pins with a square bracket', 'CMAKE_BASE_URL', 'https://example.invalid/[9.9.9]', 'unsupported character')
+    , @('pins cmake url not https', 'CMAKE_BASE_URL', 'http://example.invalid/v9.9.9',
+        'CMAKE_BASE_URL must start with https://')
+    , @('pins cmake hash not hex', 'CMAKE_WINDOWS_X86_64_SHA256', ('A' * 64),
+        'CMAKE_WINDOWS_X86_64_SHA256 is not a SHA-256')
+    , @('pins cmake without the version', 'CMAKE_VERSION', '9.9.8',
+        'neither CMAKE_BASE_URL nor CMAKE_WINDOWS_X86_64_FILE contains 9.9.8')
+)
+foreach ($pinCase in $PinCases) {
+    if (Start-Case $pinCase[0]) {
+        $custom = Get-CustomArgs
+        Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+        Set-LibPin $pinCase[1] $pinCase[2]
+        Invoke-Setup @('--yes', '--stop-after', '4') $ZipEnv
+        Assert-Expect 2 $pinCase[3]
+    }
+}
+
+if (Start-Case 'pins duplicate key') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Add-Content -LiteralPath (Join-Path (Get-LibDir) 'script\tool-pins.txt') -Value 'CMAKE_VERSION=9.9.9'
+    Invoke-Setup @('--yes', '--stop-after', '4') $ZipEnv
+    Assert-Expect 2 'duplicate key CMAKE_VERSION'
+}
+
+# Pico SDK (Git, commit pin) and picotool (release ZIP) of step 4
+if (Start-Case 'pico sdk and picotool set up') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    $state = Join-Path $Dir 'setup-state.txt'
+    $sdk = Join-Path $Dir 'tools\pico-sdk-2.2.0'
+    $head = ''
+    if (Test-Path -LiteralPath "$sdk\.git") {
+        $head = & git -C $sdk rev-parse HEAD
+    }
+    if ($Rc -eq 0 -and $head -eq (& git -C $FixSdk rev-parse HEAD) -and
+        (Test-Output "[4] Pico SDK 2.2.0 in $sdk, commit $head checked") -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'tools\picotool-2.2.0\picotool\picotoolConfig.cmake')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\.pico-sdk-2.2.0.part')) -and
+        (Test-FileLine $state "tool.pico_sdk=$sdk") -and (Test-FileLine $state "hash.pico_sdk=$head") -and
+        (Test-FileLine $state "tool.picotool_dir=$Dir\tools\picotool-2.2.0\picotool") -and
+        (Test-FileLine $state "hash.picotool=$(Get-Sha256 "$FixZips\picotool-2.2.0-x64-win.zip")")) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, head $head"
+    }
+}
+
+if (Start-Case 'pico sdk and picotool again are kept') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Invoke-Setup (@('--yes', '--restart', '--stop-after', '4') + $custom) $ZipEnv
+    if ($Rc -eq 0 -and (Test-Output '[4] Pico SDK 2.2.0 already in') -and
+        (Test-Output '[4] picotool 2.2.0 already in') -and -not (Test-Output 'cloning') -and
+        -not (Test-Output 'downloading')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'pico sdk at another commit than the pin') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Set-LibPin 'PICO_SDK_COMMIT' ('1' * 40)
+    Invoke-Setup @('--yes', '--stop-after', '4') $ZipEnv
+    if ($Rc -eq 2 -and (Test-Output "expected $('1' * 40). Nothing kept.") -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\pico-sdk-2.2.0')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\.pico-sdk-2.2.0.part'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'pico sdk folder that is no clone') {
+    $custom = Get-CustomArgs
+    New-TextFile (Join-Path $Dir 'tools\pico-sdk-2.2.0\mine.txt') 'mine'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    if ($Rc -eq 2 -and (Test-Output 'exists and is no Git clone, nothing changed') -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'tools\pico-sdk-2.2.0\mine.txt'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'pico sdk clone fails') {
+    $custom = Get-CustomArgs
+    $extra = $ZipEnv.Clone()
+    $extra.SB_SETUP_FAKE_PICO_SDK_GIT_URL = $BaseEnv.SB_SETUP_FAKE_PICO_SDK_GIT_URL
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $extra
+    if ($Rc -eq 2 -and (Test-Output 'Pico SDK: git clone of C:\nonexistent-sb-setup-test\pico-sdk (2.2.0) failed') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\.pico-sdk-2.2.0.part'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'picotool wrong hash stops before extracting') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Set-LibPin 'PICOTOOL_WINDOWS_X86_64_SHA256' $Zeros
+    Invoke-Setup @('--yes', '--stop-after', '4') $ZipEnv
+    if ($Rc -eq 2 -and (Test-Output 'SHA-256 of picotool-2.2.0-x64-win.zip is') -and
+        (Test-Output 'Nothing extracted') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\picotool-2.2.0')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\picotool-2.2.0-x64-win.zip'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'picotool without picotoolConfig.cmake') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    $bad = Join-Path $Work 'bad picotool'
+    if (-not (Test-Path -LiteralPath $bad)) {
+        New-TextFile "$bad\src\picotool\picotool.exe" 'picotool'
+        $null = New-Item -ItemType Directory -Force -Path "$bad\zip"
+        New-Zip "$bad\src" "$bad\zip\picotool-2.2.0-x64-win.zip"
+    }
+    Set-LibPin 'PICOTOOL_WINDOWS_X86_64_SHA256' (Get-Sha256 "$bad\zip\picotool-2.2.0-x64-win.zip")
+    $extra = $ZipEnv.Clone()
+    $extra.SB_SETUP_FAKE_PICOTOOL_BASE_URL = Get-FileUrl "$bad\zip"
+    Invoke-Setup @('--yes', '--stop-after', '4') $extra
+    if ($Rc -eq 2 -and (Test-Output 'picotool: no picotoolConfig.cmake in') -and
+        -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=4')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'no-rp skips pico sdk and picotool') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '4', '--no-rp') + $custom) $ZipEnv
+    if ($Rc -eq 0 -and (Test-Output '[4] Pico SDK and picotool: skipped (--no-rp)') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\pico-sdk-2.2.0')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\picotool-2.2.0'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'pico sdk and picotool planned in a dry run') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Invoke-Setup (@('--yes', '--dry-run', '--restart') + $custom) $ZipEnv
+    if ($Rc -eq 0 -and (Test-Output "[4] plan: git clone --depth 1 --branch 2.2.0 $FixSdk") -and
+        (Test-Output "[4] plan: download $FixZipsUrl/picotool-2.2.0-x64-win.zip") -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+$PinCases = @(
+    , @('pins pico sdk commit not hex', 'PICO_SDK_COMMIT', 'abc', 'PICO_SDK_COMMIT is not a commit')
+    , @('pins pico sdk url not https', 'PICO_SDK_GIT_URL', 'http://example.invalid/pico-sdk.git',
+        'PICO_SDK_GIT_URL must start with https://')
+    , @('pins picotool hash not hex', 'PICOTOOL_WINDOWS_X86_64_SHA256', ('A' * 64),
+        'PICOTOOL_WINDOWS_X86_64_SHA256 is not a SHA-256')
+)
+foreach ($pinCase in $PinCases) {
+    if (Start-Case $pinCase[0]) {
+        $custom = Get-CustomArgs
+        Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+        Set-LibPin $pinCase[1] $pinCase[2]
+        Invoke-Setup @('--yes', '--stop-after', '4') $ZipEnv
+        Assert-Expect 2 $pinCase[3]
+    }
+}
+
+# Debug tools of step 6: OpenOCD (ZIP), USB access (only read, device list of the hook), GDB (stub)
+if (Start-Case 'openocd usb and gdb in step 6') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $ZipEnv
+    $state = Join-Path $Dir 'setup-state.txt'
+    if ($Rc -eq 0 -and (Test-Path -LiteralPath (Join-Path $Dir 'tools\openocd-0.12.0-7\bin\openocd.exe')) -and
+        (Test-Output "[6] OpenOCD 0.12.0-7 extracted to $Dir\tools\openocd-0.12.0-7") -and
+        (Test-FileLine $state "tool.openocd=$Dir\tools\openocd-0.12.0-7") -and
+        (Test-FileLine $state "hash.openocd=$(Get-Sha256 "$FixZips\xpack-openocd-0.12.0-7-win32-x64.zip")") -and
+        (Test-Output ('[6] USB: no probe plugged in (SBDAP 1209:da42, Raspberry Pi Debug Probe 2e8a:000c); not ' +
+                      'needed for the setup')) -and
+        (Test-FileLine $state 'usb=no probe plugged in (SBDAP 1209:da42, Raspberry Pi Debug Probe 2e8a:000c)') -and
+        (Test-Output '[6] GDB: GNU gdb test 15.2') -and (Test-FileLine $state 'done=6')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'openocd wrong hash stops before extracting') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Set-LibPin 'OPENOCD_WINDOWS_X86_64_SHA256' $Zeros
+    Invoke-Setup @('--yes', '--stop-after', '6') $ZipEnv
+    if ($Rc -eq 2 -and (Test-Output 'SHA-256 of xpack-openocd-0.12.0-7-win32-x64.zip is') -and
+        (Test-Output 'Nothing extracted') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\openocd-0.12.0-7')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\xpack-openocd-0.12.0-7-win32-x64.zip'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'pins openocd hash not hex') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    Set-LibPin 'OPENOCD_WINDOWS_X86_64_SHA256' ('A' * 64)
+    Invoke-Setup @('--yes', '--stop-after', '6') $ZipEnv
+    Assert-Expect 2 'OPENOCD_WINDOWS_X86_64_SHA256 is not a SHA-256'
+}
+
+# A list of USB devices for the hook SB_SETUP_FAKE_USB_DEVICES in Dir; returns the hooks of a run up to step 6
+function Get-UsbEnv([string[]]$Lines) {
+    $file = "$script:Dir.usb.txt"
+    [System.IO.File]::WriteAllLines($file, $Lines)
+    $extra = $ZipEnv.Clone()
+    $extra.SB_SETUP_FAKE_USB_DEVICES = $file
+    return $extra
+}
+
+if (Start-Case 'usb probe with winusb') {
+    $custom = Get-CustomArgs
+    # The composite device has usbccgp, its CMSIS-DAP v2 interface WinUSB; the other IDs are no probe of the setup
+    $extra = Get-UsbEnv @('USB\VID_1209&PID_DA42\E6614103E7 usbccgp',
+                          'USB\VID_1209&PID_DA42&MI_00\7&1A2B&0&0000 WinUSB',
+                          'USB\VID_1209&PID_DA42&MI_01\7&1A2B&0&0001 usbser', 'USB\VID_2E8A&PID_000F\BOOT WinUSB',
+                          'USB\VID_2E8A&PID_000CX\OTHER WinUSB')
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $extra
+    if ($Rc -eq 0 -and (Test-Output '[6] USB: SBDAP (1209:da42) found with WinUSB') -and
+        -not (Test-Output 'Raspberry Pi Debug Probe (2e8a:000c) found') -and -not (Test-Output 'WARNING') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'usb=SBDAP (1209:da42) with WinUSB')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# Three SBDAPs as in the project VM: CMSIS-DAP v1 over HID, a serial port and a DFU interface without driver each
+if (Start-Case 'usb probes with hid are taken without a warning') {
+    $custom = Get-CustomArgs
+    $lines = @()
+    foreach ($n in @('A', 'B', 'C')) {
+        $lines += @("USB\VID_1209&PID_DA42\SERIAL$n usbccgp", "USB\VID_1209&PID_DA42&MI_00\6&$n&0&0000 HidUsb",
+                    "USB\VID_1209&PID_DA42&MI_01\6&$n&0&0001 usbser", "USB\VID_1209&PID_DA42&MI_03\6&$n&0&0003")
+    }
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) (Get-UsbEnv $lines)
+    if ($Rc -eq 0 -and
+        (Test-Output ('[6] USB: SBDAP (1209:da42), 3 devices found with HID (CMSIS-DAP v1), OpenOCD takes it ' +
+                      'without a driver')) -and -not (Test-Output 'WARNING') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'usb=SBDAP (1209:da42), 3 devices with HID (CMSIS-DAP v1)')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'usb probe without winusb only warns') {
+    $custom = Get-CustomArgs
+    $extra = Get-UsbEnv @('USB\VID_2E8A&PID_000C\E66 usbccgp', 'USB\VID_2E8A&PID_000C&MI_00\8&2 libusbK',
+                          'USB\VID_2E8A&PID_000C&MI_01\8&3 usbser')
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $extra
+    if ($Rc -eq 0 -and
+        (Test-Output ('[6] WARNING: USB: Raspberry Pi Debug Probe (2e8a:000c) found without WinUSB and HID (driver: ' +
+                      'libusbK, usbccgp, usbser); OpenOCD needs WinUSB for CMSIS-DAP v2 or HID for v1, see the ' +
+                      'README (Windows, Zadig)')) -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=6')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'usb device list not readable only warns') {
+    $custom = Get-CustomArgs
+    $extra = $ZipEnv.Clone()
+    $extra.SB_SETUP_FAKE_USB_DEVICES = Join-Path $Dir 'missing usb list.txt'
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $extra
+    if ($Rc -eq 0 -and (Test-Output '[6] WARNING: USB: the device list of Windows could not be read') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=6')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'no-debug skips the debug tools') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--no-debug') + $custom) $BuildEnv
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 0 -and (Test-Output '[6] debug tools: skipped (--no-debug)') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\openocd-0.12.0-7')) -and
+        (Test-FileLine $report '  7f  SKIP (--no-debug)') -and (Test-FileLine $report '  7g  SKIP (--no-debug)') -and
+        (Test-FileLine $report '  7h  SKIP (--no-debug)') -and
+        (Test-FileLine $report '  OpenOCD, USB, GDB: not set up (--no-debug)')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'gdb that does not start only warns') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes') + $custom) ($BuildEnv + @{ SB_TEST_GDB_RC = '1' })
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 0 -and (Test-Output 'arm-none-eabi-gdb.exe --version failed: gdb: missing python313.dll') -and
+        (Test-FileLine $report '  7g  WARN (does not start (gdb: missing python313.dll))') -and
+        (Test-FileLine $report '  7f  PASS')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'openocd that does not start fails 7f') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes') + $custom) ($BuildEnv + @{ SB_TEST_OPENOCD_RC = '1' })
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 5 -and (Test-Output 'openocd.exe --version failed: Error: no device found') -and
+        (Test-FileLine $report '  7f  FAIL') -and (Test-FileLine $report '  7   FAIL')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'openocd without a target configuration fails 7f') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    $bad = Join-Path $Work 'bad openocd'
+    if (-not (Test-Path -LiteralPath $bad)) {
+        New-TextFile "$bad\src\xpack-openocd-0.12.0-7\bin\openocd.exe" 'openocd'
+        New-TextFile "$bad\src\xpack-openocd-0.12.0-7\openocd\scripts\target\rp2350.cfg" "# test`n"
+        $null = New-Item -ItemType Directory -Force -Path "$bad\zip"
+        New-Zip "$bad\src" "$bad\zip\xpack-openocd-0.12.0-7-win32-x64.zip"
+    }
+    Set-LibPin 'OPENOCD_WINDOWS_X86_64_SHA256' (Get-Sha256 "$bad\zip\xpack-openocd-0.12.0-7-win32-x64.zip")
+    $extra = $BuildEnv.Clone()
+    $extra.SB_SETUP_FAKE_OPENOCD_BASE_URL = Get-FileUrl "$bad\zip"
+    Invoke-Setup @('--yes') $extra
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 5 -and (Test-Output '[7] (f) target/rp2350.cfg found') -and
+        (Test-Output "(f) FAIL: $Dir\tools\openocd-0.12.0-7\openocd\scripts\target\lpc11xx.cfg missing") -and
+        (Test-FileLine $report '  7f  FAIL')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# Probe check (7h) with the stub openocd.cmd: no hardware. The calls of the stub are in the log of the case.
+function Get-StubCalls {
+    $file = "$script:Dir.cmake.log"
+    if (-not (Test-Path -LiteralPath $file)) {
+        return @()
+    }
+    return @([System.IO.File]::ReadAllLines($file) | Where-Object { $_.StartsWith('openocd -s ') })
+}
+
+if (Start-Case 'probe check of the rp2350 with a stub') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--probe-check') + $custom) $BuildEnv
+    $calls = @(Get-StubCalls)
+    if ($Rc -eq 0 -and (Test-FileLine (Join-Path $Dir 'setup-report.txt') '  7h  PASS (rp2350)') -and
+        (Test-Output '[7] (h) probe check of the rp2350: openocd -f openocd/sbdap_pico2.cfg -c init -c targets') -and
+        $calls.Count -eq 1 -and
+        $calls[0].Contains('openocd\scripts" -f openocd/sbdap_pico2.cfg -c init -c targets -c shutdown') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'probe.target=rp2350')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, calls: $($calls -join ' | ')"
+    }
+}
+
+if (Start-Case 'probe check of the lpc1115 with a stub') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--probe-check', '--probe-target', 'lpc1115') + $custom) $BuildEnv
+    $calls = @(Get-StubCalls)
+    if ($Rc -eq 0 -and (Test-FileLine (Join-Path $Dir 'setup-report.txt') '  7h  PASS (lpc1115)') -and
+        $calls.Count -eq 1 -and $calls[0].Contains('-f openocd/sbdap_lpc1115.cfg -c init -c targets -c shutdown') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'probe.target=lpc1115')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, calls: $($calls -join ' | ')"
+    }
+}
+
+# After a finished setup --probe-check runs only (h); without --probe-target it checks the target of the earlier check
+if (Start-Case 'probe check after a finished setup takes the earlier target') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--probe-check', '--probe-target', 'lpc1115') + $custom) $BuildEnv
+    Invoke-Setup @('--yes', '--probe-check') $BuildEnv
+    $calls = @(Get-StubCalls)
+    if ($Rc -eq 0 -and (Test-Output '[7] done in an earlier run') -and (Test-Output '[7] (h) PASS (lpc1115)') -and
+        $calls.Count -eq 2 -and $calls[1].Contains('-f openocd/sbdap_lpc1115.cfg') -and
+        -not ($calls -join ' ').Contains('sbdap_pico2.cfg')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, calls: $($calls -join ' | ')"
+    }
+}
+
+if (Start-Case 'probe check without a probe fails') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes') + $custom) $BuildEnv
+    Invoke-Setup @('--yes', '--probe-check') ($BuildEnv + @{ SB_TEST_PROBE_RC = '1' })
+    if ($Rc -eq 5 -and (Test-Output '(h) FAIL (rp2350): OpenOCD found no probe or no target, see setup.log') -and
+        (Test-Output 'probe check failed') -and (Test-Log 'Error: unable to find a matching CMSIS-DAP device')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'probe check fails in the build check') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--probe-check') + $custom) ($BuildEnv + @{ SB_TEST_PROBE_RC = '1' })
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 5 -and (Test-FileLine $report '  7h  FAIL (rp2350)') -and (Test-FileLine $report '  7f  PASS') -and
+        -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=7')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# RP2350 build check (7d) with the stub cmake.cmd: both examples of the library and out8-bcu1, with the Pico SDK and
+# picotool of step 4
+if (Start-Case 'rp2350 builds with stubs') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes') + $custom) $BuildEnv
+    $calls = @()
+    if (Test-Path -LiteralPath "$Dir.cmake.log") {
+        $calls = [System.IO.File]::ReadAllLines("$Dir.cmake.log")
+    }
+    $rp = @($calls | Where-Object { $_ -ceq '--workflow --preset build-rp2350-pico2-all --fresh' })
+    $sdk = "$Dir\tools\pico-sdk-2.2.0".Replace('\', '/')
+    $picotool = "$Dir\tools\picotool-2.2.0\picotool".Replace('\', '/')
+    $lib = Get-LibDir
+    $rpEnv = @($calls | Where-Object { $_.StartsWith("rpenv PICO_SDK_PATH=$sdk PICOTOOL_DIR=$picotool in ") })
+    if ($Rc -eq 0 -and $rp.Count -eq 3 -and (Test-FileLine (Join-Path $Dir 'setup-report.txt') '  7d  PASS') -and
+        ($rpEnv -ccontains "rpenv PICO_SDK_PATH=$sdk PICOTOOL_DIR=$picotool in $lib\examples\rp2350-smoke") -and
+        ($rpEnv -ccontains "rpenv PICO_SDK_PATH=$sdk PICOTOOL_DIR=$picotool in $lib\examples\rp2350-knx-bcu1") -and
+        ($rpEnv -ccontains ("rpenv PICO_SDK_PATH=$sdk PICOTOOL_DIR=$picotool in $Dir\repos\software-arm-incubation\" +
+                            'actuators\outputs\out8-bcu1')) -and
+        (Test-Output ('[7] (d) repos\software-arm-incubation\software-arm-lib\examples\rp2350-smoke: cmake ' +
+                      '--workflow')) -and
+        (Test-Output '[7] (d) PASS')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc, rp calls $($rp.Count), env $($rpEnv.Count)"
+    }
+}
+
+if (Start-Case 'rp2350 build fails') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes') + $custom) ($BuildEnv + @{ SB_TEST_RP_RC = '1' })
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 5 -and (Test-Output '(d) FAIL: RP2350 build in') -and (Test-FileLine $report '  7a  PASS') -and
+        (Test-FileLine $report '  7b  PASS') -and (Test-FileLine $report '  7d  FAIL') -and
+        -not (Test-Output '(d) PASS')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'rp2350 example without presets fails 7d') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $BuildEnv
+    $presets = Join-Path (Get-LibDir) 'examples\rp2350-knx-bcu1\CMakePresets.json'
+    Move-Item -LiteralPath $presets -Destination (Join-Path $Dir 'presets.off')
+    Invoke-Setup @('--yes') $BuildEnv
+    if ($Rc -eq 5 -and (Test-Output "(d) FAIL: $(Split-Path -Parent $presets)\CMakePresets.json missing") -and
+        (Test-FileLine (Join-Path $Dir 'setup-report.txt') '  7d  FAIL')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'no-rp skips the rp2350 build check') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--no-rp') + $custom) $BuildEnv
+    $report = Join-Path $Dir 'setup-report.txt'
+    $calls = ''
+    if (Test-Path -LiteralPath "$Dir.cmake.log") {
+        $calls = [System.IO.File]::ReadAllText("$Dir.cmake.log")
+    }
+    $envText = ''
+    if (Test-Path -LiteralPath (Join-Path $Dir 'selfbus-env.ps1')) {
+        $envText = [System.IO.File]::ReadAllText((Join-Path $Dir 'selfbus-env.ps1'))
+    }
+    if ($Rc -eq 0 -and (Test-FileLine $report '  7d  SKIP (--no-rp)') -and
+        (Test-FileLine $report '  7e  SKIP (--no-rp)') -and
+        (Test-FileLine $report '  Pico SDK, picotool: not set up (--no-rp)') -and
+        -not $calls.Contains('build-rp2350-pico2-all') -and $envText.Contains('ARM_TOOLCHAIN_PATH') -and
+        -not $envText.Contains('PICO_SDK_PATH') -and -not $envText.Contains('picotool')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'rp2350 host tests skip without a host compiler') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--with-host-tests') + $custom) $BuildEnv
+    if ($Rc -eq 0 -and (Test-FileLine (Join-Path $Dir 'setup-report.txt') `
+                            '  7e  SKIP (no host compiler g++, clang++ or cl in PATH)')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'dry run plans the rp2350 build check') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--dry-run', '--with-host-tests') + $custom)
+    if ($Rc -eq 0 -and (Test-Output ('[7] plan: (d) cmake --workflow --preset build-rp2350-pico2-all in ' +
+                                     'examples/rp2350-smoke, examples/rp2350-knx-bcu1 and out8-bcu1')) -and
+        (Test-Output '[7] plan: (e) RP2350 host tests in test/rp2350-host')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# The starter and step 3 carry a copy of pins of tool-pins.txt: both must be equal
+if (Start-Case 'copied pins equal tool-pins.txt') {
+    $pins = @{}
+    foreach ($line in [System.IO.File]::ReadAllLines($PinsFile)) {
+        if ($line -match '^([A-Z0-9_]+)=(.*)$') {
+            $pins[$Matches[1]] = $Matches[2]
+        }
+    }
+    $starterText = [System.IO.File]::ReadAllText($Starter)
+    $setupText = [System.IO.File]::ReadAllText($Setup)
+    $missing = @()
+    foreach ($key in @('VERSION', 'BASE_URL', 'WINDOWS_X86_64_FILE', 'WINDOWS_X86_64_SHA256')) {
+        $name = $key.Replace('WINDOWS_X86_64_', '')
+        if (-not $starterText.Contains("set `"SB_PWSH_$name=$($pins["PWSH_$key"])`"")) {
+            $missing += "PWSH_$key"
+        }
+        if ($setupText -notmatch "(?m)^\s+$name\s+= '$([regex]::Escape($pins["MINGIT_$key"]))'\r?$") {
+            $missing += "MINGIT_$key"
+        }
+    }
+    if ($missing.Count -eq 0) {
+        Write-Pass
+    } else {
+        Write-Fail "not equal: $($missing -join ' ')"
+    }
+}
+
+# IDE: step 5
+if (Start-Case 'ide none sets up no ide') {
+    $custom = Get-CustomArgs 'none'
+    Invoke-Setup (@('--yes', '--stop-after', '5') + $custom) $ZipEnv
+    if ($Rc -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $Dir 'workspace')) -and
+        @(Get-ChildItem -LiteralPath (Join-Path $Dir 'tools') -Filter 'vscode-*').Count -eq 0 -and
+        @(Get-ChildItem -LiteralPath (Join-Path $Dir 'tools') -Filter 'clion-*').Count -eq 0 -and
+        (Test-Output '[5] IDE: none (--ide none); use selfbus-env.ps1 or selfbus-env.cmd with CMake') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'option.ide=none')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# The earlier run stopped before step 5, so it has no IDE yet: an IDE given now counts and goes to the state; a run
+# after that with another IDE stops
+if (Start-Case 'resume takes an ide given now and keeps it') {
+    $custom = Get-CustomArgs ''
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    $empty = Test-FileLine (Join-Path $Dir 'setup-state.txt') 'option.ide='
+    Invoke-Setup @('--yes', '--stop-after', '5', '--ide', 'none') $ZipEnv
+    $first = $Rc
+    $kept = Test-FileLine (Join-Path $Dir 'setup-state.txt') 'option.ide=none'
+    Invoke-Setup @('--yes', '--ide', 'vscode') $ZipEnv
+    if ($empty -and $first -eq 0 -and $kept -and $Rc -eq 2 -and
+        (Test-Output "option ide is 'vscode', the earlier run used 'none'. Use --restart to start again.")) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $first and $Rc"
+    }
+}
+
+# Step 0 counts VS Code when the IDE is asked in step 5; CLion needs more, so step 5 checks the space again
+if (Start-Case 'clion chosen in step 5 checks the space again') {
+    $custom = Get-CustomArgs ''
+    $free = @{ SB_SETUP_FAKE_FREE_KB = [string](10 * 1024 * 1024) }
+    Invoke-Setup (@('--stop-after', '5') + $custom) ($ZipEnv + $free) "clion`n"
+    if ($Rc -eq 2 -and (Test-Output '[0] free space: 10 GB, 6 GB needed with VS Code') -and
+        (Test-Output "[5] ERROR: only 10 GB free in $Dir, 14 GB are needed (about 9.5 GB with CLion)") -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=4') -and
+        -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=5')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# The IDE that step 5 asked for goes to the state before its download: a run that stops there continues with it
+if (Start-Case 'ide asked in step 5 stays in the state after a stop') {
+    $custom = Get-CustomArgs ''
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Set-LibPin 'VSCODE_WINDOWS_X86_64_SHA256' $Zeros
+    Invoke-Setup @('--stop-after', '5') $ZipEnv "`n"
+    if ($Rc -eq 2 -and (Test-Log 'IDE (none vscode clion) -> vscode') -and (Test-Output 'Nothing extracted') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'option.ide=vscode')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# IDE: VS Code and its extensions from the fixtures
+if (Start-Case 'vscode in a dry run') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Invoke-Setup @('--yes', '--dry-run') $ZipEnv
+    $lines = @($Output -split "`r?`n")
+    $dep = [array]::IndexOf($lines, ('[5] plan: code --install-extension test.dep-1.0.0.vsix (test.dep 1.0.0, ' +
+                                     'SHA-256 checked)'))
+    if ($Rc -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\vscode-1.99.0')) -and
+        (Test-Output "[5] plan: download $FixZipsUrl/VSCode-win32-x64-1.99.0.zip (SHA-256 ") -and
+        (Test-Output "and extract it to $Dir\tools\vscode-1.99.0, portable mode (data\ in that folder)") -and
+        $dep -ge 0 -and $lines[$dep + 1] -eq
+            '[5] plan: code --install-extension test.main-2.0.0.vsix (test.main 2.0.0, SHA-256 checked)') {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'vscode with stubs') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '5') + $custom) $ZipEnv
+    $code = Join-Path $Dir 'tools\vscode-1.99.0'
+    $extensions = Join-Path $code 'data\extensions.txt'
+    if ($Rc -eq 0 -and (Test-Path -LiteralPath (Join-Path $code 'bin\code.cmd')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\.extract')) -and (Test-Path -LiteralPath $extensions) -and
+        ([System.IO.File]::ReadAllLines($extensions) -join ' ') -eq 'test.dep@1.0.0 test.main@2.0.0' -and
+        (Test-Path -LiteralPath (Join-Path $code 'data\tmp') -PathType Container) -and
+        (Test-Path -LiteralPath (Join-Path $code 'data\cpptools\browse') -PathType Container) -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') "tool.vscode=$code") -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'option.ide=vscode') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\VSCode-win32-x64-1.99.0.zip')) -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'downloads\test.main-2.0.0.vsix')) -and
+        (Test-Output "[5] VS Code 1.99.0 extracted to $code, downloads\VSCode-win32-x64-1.99.0.zip removed") -and
+        (Test-Output '[5] extension test.main 2.0.0 installed')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+    $VscodeDir = $Dir
+}
+
+# settings.json of the portable VS Code: valid JSON with the values of the setup; the caches of the C/C++ extension in
+# data\cpptools\
+if (Start-Case 'vscode settings') {
+    if (-not (Test-Path variable:VscodeDir)) {
+        Write-Fail 'needs the test vscode with stubs'
+    } else {
+        $code = Join-Path $VscodeDir 'tools\vscode-1.99.0'
+        $settings = $null
+        try {
+            $settings = [System.IO.File]::ReadAllText((Join-Path $code 'data\user-data\User\settings.json')) |
+                        ConvertFrom-Json -AsHashtable
+        } catch {
+            $settings = $null
+        }
+        $expected = [ordered]@{
+            'update.mode' = 'none'; 'extensions.autoUpdate' = 'off'; 'extensions.autoCheckUpdates' = $false
+            'extensions.ignoreRecommendations' = $true; 'telemetry.telemetryLevel' = 'off'
+            'cmake.enableAutomaticKitScan' = $false; 'C_Cpp.intelliSenseCachePath' = "$code\data\cpptools"
+            'C_Cpp.default.browse.databaseFilename' = (
+                "$code\data\cpptools\browse\`${workspaceFolderBasename}.browse.vc.db")
+            'chat.disableAIFeatures' = $true
+        }
+        $wrong = @()
+        foreach ($key in $expected.Keys) {
+            if ($null -eq $settings -or -not $settings.ContainsKey($key) -or $settings[$key] -cne $expected[$key]) {
+                $wrong += $key
+            }
+        }
+        if ($null -ne $settings -and $wrong.Count -eq 0 -and $settings.Count -eq $expected.Count) {
+            Write-Pass
+        } else {
+            Write-Fail "wrong or missing: $($wrong -join ' ')"
+        }
+    }
+}
+
+if (Start-Case 'vscode again keeps its extensions and settings.json') {
+    if (-not (Test-Path variable:VscodeDir)) {
+        Write-Fail 'needs the test vscode with stubs'
+    } else {
+        $Dir = $VscodeDir
+        $settings = Join-Path $Dir 'tools\vscode-1.99.0\data\user-data\User\settings.json'
+        $before = Get-Sha256 $settings
+        Invoke-Setup (@('--yes', '--restart', '--stop-after', '5') + (Get-CustomArgs 'vscode')) $ZipEnv
+        $extensions = Join-Path $Dir 'tools\vscode-1.99.0\data\extensions.txt'
+        if ($Rc -eq 0 -and @([System.IO.File]::ReadAllLines($extensions)).Count -eq 2 -and
+            (Test-Output '[5] VS Code 1.99.0 already in') -and
+            (Test-Output '[5] extension test.dep 1.0.0 already installed') -and
+            (Test-Output '[5] extension test.main 2.0.0 already installed') -and
+            (Get-Sha256 $settings) -eq $before -and
+            (Test-Output '[5] existing settings.json kept, it has all keys of the setup') -and
+            (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'ide.settings_missing=')) {
+            Write-Pass
+        } else {
+            Write-Fail "rc $Rc"
+        }
+    }
+}
+
+# An existing settings.json is the developer's: it stays, the keys of the setup that it lacks are named
+if (Start-Case 'existing settings.json lacking keys is kept') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '5') + $custom) $ZipEnv
+    $settings = Join-Path $Dir 'tools\vscode-1.99.0\data\user-data\User\settings.json'
+    New-TextFile $settings "{`"update.mode`": `"none`"}`n"
+    Invoke-Setup (@('--yes', '--restart', '--stop-after', '5') + (Get-CustomArgs 'vscode')) $ZipEnv
+    if ($Rc -eq 0 -and [System.IO.File]::ReadAllText($settings) -eq "{`"update.mode`": `"none`"}`n" -and
+        (Test-Output 'lacks extensions.autoUpdate, extensions.autoCheckUpdates,') -and
+        (Test-Output 'delete it and run the setup again with --restart to get them') -and
+        -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'ide.settings_missing=')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'vscode wrong hash stops before extracting') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Set-LibPin 'VSCODE_WINDOWS_X86_64_SHA256' $Zeros
+    Invoke-Setup @('--yes', '--stop-after', '5') $ZipEnv
+    if ($Rc -eq 2 -and -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\vscode-1.99.0')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\.extract')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\VSCode-win32-x64-1.99.0.zip')) -and
+        (Test-Output 'Nothing extracted') -and -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=5')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'vsix wrong hash stops before the install') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Set-LibPin 'VSCODE_EXT_MAIN_WINDOWS_X86_64_SHA256' $Zeros
+    Invoke-Setup @('--yes', '--stop-after', '5') $ZipEnv
+    $extensions = Join-Path $Dir 'tools\vscode-1.99.0\data\extensions.txt'
+    if ($Rc -eq 2 -and (Test-Path -LiteralPath $extensions) -and
+        ([System.IO.File]::ReadAllLines($extensions) -join ' ') -eq 'test.dep@1.0.0' -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\test.main-2.0.0.vsix')) -and
+        (Test-Output 'SHA-256 of test.main-2.0.0.vsix is')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# A dependency must come before the extension that needs it, so that VS Code does not get it from the Marketplace
+if (Start-Case 'vscode pins with a dependency after its extension stop') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Set-LibPin 'VSCODE_EXTENSIONS' 'MAIN DEP'
+    Invoke-Setup @('--yes', '--stop-after', '5') $ZipEnv
+    if ($Rc -eq 2 -and (Test-Output 'VSCODE_EXT_MAIN_DEPENDS: DEP must come before MAIN in VSCODE_EXTENSIONS') -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\vscode-1.99.0'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'vscode pins with another commit in the base url stop') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Set-LibPin 'VSCODE_COMMIT' ('f' * 40)
+    Invoke-Setup @('--yes', '--stop-after', '5') $ZipEnv
+    Assert-Expect 2 'VSCODE_BASE_URL does not contain VSCODE_COMMIT'
+}
+
+if (Start-Case 'vscode pins with an extension id that is none stop') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Set-LibPin 'VSCODE_EXT_DEP_ID' 'test dep'
+    Invoke-Setup @('--yes', '--stop-after', '5') $ZipEnv
+    Assert-Expect 2 'VSCODE_EXT_DEP_ID is not an extension ID (<publisher>.<name>)'
+}
+
+# The VS Code part of tool-pins.txt of this repository passes the checks of the script (a dry run only plans)
+if (Start-Case 'vscode pins of this repository pass the checks') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Copy-Item -LiteralPath $PinsFile -Destination (Join-Path (Get-LibDir) 'script\tool-pins.txt') -Force
+    Invoke-Setup @('--yes', '--dry-run')
+    if ($Rc -eq 0 -and (Test-Output '/VSCode-win32-x64-1.148.0.zip (SHA-256 56ee0e1f9bd36c55c84bfc435971c9a95802') -and
+        (Test-Output ('[5] plan: code --install-extension cpptools-windows-x64.vsix (ms-vscode.cpptools 1.35.6, ' +
+                      'SHA-256 checked)')) -and
+        @($Output -split "`r?`n" | Where-Object { $_.StartsWith('[5] plan: code --install-extension ') }).Count -eq 7) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# Only the C/C++ extension has a VSIX for each platform; the Windows pins of the others equal the Linux ones
+if (Start-Case 'vsix pins of windows equal linux except cpptools') {
+    $pins = @{}
+    foreach ($line in [System.IO.File]::ReadAllLines($PinsFile)) {
+        if ($line -match '^([A-Z0-9_]+)=(.*)$') {
+            $pins[$Matches[1]] = $Matches[2]
+        }
+    }
+    $wrong = @()
+    foreach ($name in $pins['VSCODE_EXTENSIONS'] -split ' ') {
+        foreach ($key in @('FILE', 'SHA256')) {
+            $linux = $pins["VSCODE_EXT_${name}_LINUX_X86_64_$key"]
+            $windows = $pins["VSCODE_EXT_${name}_WINDOWS_X86_64_$key"]
+            if ($null -eq $windows -or (($name -eq 'CPPTOOLS') -eq ($windows -eq $linux))) {
+                $wrong += "${name}_$key"
+            }
+        }
+    }
+    if ($wrong.Count -eq 0 -and $pins['VSCODE_EXT_CPPTOOLS_WINDOWS_X86_64_FILE'] -eq 'cpptools-windows-x64.vsix') {
+        Write-Pass
+    } else {
+        Write-Fail "wrong: $($wrong -join ' ')"
+    }
+}
+
+# IDE: CLion from the fixture
+if (Start-Case 'clion in a dry run') {
+    $custom = Get-CustomArgs 'clion'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Invoke-Setup @('--yes', '--dry-run') $ZipEnv
+    if ($Rc -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\clion-9.9.9')) -and
+        (Test-Output "[5] plan: download $FixZipsUrl/CLion-9.9.9.win.zip (SHA-256 ") -and
+        (Test-Output "and extract it to $Dir\tools\clion-9.9.9")) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'clion with stubs') {
+    $custom = Get-CustomArgs 'clion'
+    Invoke-Setup (@('--yes', '--stop-after', '5') + $custom) $ZipEnv
+    $idea = @(Get-ChildItem -LiteralPath (Join-Path $Dir 'repos') -Recurse -Force -Directory -Filter '.idea')
+    if ($Rc -eq 0 -and (Test-Path -LiteralPath (Join-Path $Dir 'tools\clion-9.9.9\bin\clion64.exe')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\vscode-1.99.0')) -and $idea.Count -eq 0 -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') "tool.clion=$Dir\tools\clion-9.9.9") -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\CLion-9.9.9.win.zip')) -and
+        (Test-Output "[5] CLion 9.9.9 extracted to $Dir\tools\clion-9.9.9, downloads\CLion-9.9.9.win.zip removed")) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'clion wrong hash stops before extracting') {
+    $custom = Get-CustomArgs 'clion'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Set-LibPin 'CLION_WINDOWS_X86_64_SHA256' $Zeros
+    Invoke-Setup @('--yes', '--stop-after', '5') $ZipEnv
+    if ($Rc -eq 2 -and -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\clion-9.9.9')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\CLion-9.9.9.win.zip')) -and
+        (Test-Output 'Nothing extracted') -and -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=5')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'clion pins of this repository pass the checks') {
+    $custom = Get-CustomArgs 'clion'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Copy-Item -LiteralPath $PinsFile -Destination (Join-Path (Get-LibDir) 'script\tool-pins.txt') -Force
+    Invoke-Setup @('--yes', '--dry-run')
+    Assert-Expect 0 ('/CLion-2026.3.0.2.win.zip (SHA-256 ' +
+                     'aff9b24d4876ac77820a960ecb6d7620faeb6484b4f84113a5d6601847f6e6f0) ' +
+                     "and extract it to $Dir\tools\clion-2026.3.0.2")
+}
+
+# Workspace in workspace\ of the setup folder: starters, VS Code workspace, tasks and launch configuration
+if (Start-Case 'vscode workspace') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '5') + $custom) $ZipEnv
+    $ws = Join-Path $Dir 'workspace'
+    $lib = Get-LibDir
+    $apps = Join-Path $Dir 'repos\software-arm-incubation'
+    $workspace = Read-Json (Join-Path $ws 'selfbus.code-workspace')
+    $tasks = Read-Json (Join-Path $ws '.vscode\tasks.json')
+    $launch = Read-Json (Join-Path $ws '.vscode\launch.json')
+    $elf = '${command:cmake.launchTargetPath}'
+    $openocd = Join-Path $Dir 'tools\openocd-0.12.0-7'
+    $projects = @("$apps\actuators\outputs\out8-bcu1", "$lib\examples\rp2350-smoke", "$lib\examples\rp2350-knx-bcu1")
+    $ok = $Rc -eq 0 -and $null -ne $workspace -and $null -ne $tasks -and $null -ne $launch
+    if ($ok) {
+        $settings = $workspace.settings
+        $debug = @($launch.configurations)
+        $ok = ((@($workspace.folders | ForEach-Object { $_.name }) -join ' ') -eq
+               'out8-bcu1 rp2350-smoke rp2350-knx-bcu1 software-arm-lib software-arm-incubation selfbus-setup') -and
+              ((@($workspace.folders | ForEach-Object { $_.path }) -join '|') -eq
+               (($projects + @($lib, $apps, '.')) -join '|')) -and
+              $settings['cmake.useCMakePresets'] -eq 'auto' -and $settings['cmake.configureOnOpen'] -eq $false -and
+              $settings['cmake.cmakePath'] -eq "$Dir\tools\cmake-9.9.9\bin\cmake.exe" -and
+              $settings['files.exclude']['software-arm-lib'] -eq $true -and
+              ((@($settings['C_Cpp.default.compileCommands']) -join '|') -eq
+               (@($projects | ForEach-Object { "$_\cmake-build\rp2350-pico2\compile_commands.json" }) -join '|')) -and
+              @($tasks.tasks).Count -eq 2 -and
+              $tasks.tasks[0].command -eq "$Dir\tools\picotool-2.2.0\picotool\picotool.exe" -and
+              (@($tasks.tasks[0].args) -join ' ') -eq "load -x $elf" -and $tasks.tasks[0].type -eq 'process' -and
+              $tasks.tasks[1].command -eq "$openocd\bin\openocd.exe" -and
+              (@($tasks.tasks[1].args) -join '|') -eq
+                  "-s|$openocd\openocd\scripts|-f|$lib\openocd\sbdap_pico2.cfg|-c|program {$elf} verify reset exit" -and
+              $debug.Count -eq 1 -and $debug[0].type -eq 'cortex-debug' -and $debug[0].servertype -eq 'openocd' -and
+              $debug[0].executable -eq $elf -and $debug[0].serverpath -eq "$openocd\bin\openocd.exe" -and
+              (@($debug[0].configFiles) -join '|') -eq "$lib\openocd\sbdap_pico2.cfg" -and
+              (@($debug[0].searchDir) -join '|') -eq "$openocd\openocd\scripts" -and
+              $debug[0].gdbPath -eq "$Dir\tools\arm-gnu-toolchain-14.2.rel1\bin\arm-none-eabi-gdb.exe" -and
+              $debug[0].armToolchainPath -eq "$Dir\tools\arm-gnu-toolchain-14.2.rel1\bin" -and
+              $debug[0].runToEntryPoint -eq 'main' -and $debug[0].cwd -eq $lib -and
+              (Get-RepoChanges) -eq '' -and
+              (Test-Output "[5] wrote $ws\code.cmd, selfbus.code-workspace, .vscode\tasks.json and .vscode\launch.json")
+    }
+    if ($ok) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+    $WorkspaceDir = $Dir
+}
+
+if (Start-Case 'vscode workspace without rp and debug') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '5', '--no-rp', '--no-debug') + $custom) $ZipEnv
+    $ws = Join-Path $Dir 'workspace'
+    $workspace = Read-Json (Join-Path $ws 'selfbus.code-workspace')
+    $tasks = Read-Json (Join-Path $ws '.vscode\tasks.json')
+    $launch = Read-Json (Join-Path $ws '.vscode\launch.json')
+    $out8 = Join-Path $Dir 'repos\software-arm-incubation\actuators\outputs\out8-bcu1'
+    if ($Rc -eq 0 -and $null -ne $workspace -and $null -ne $tasks -and $null -ne $launch -and
+        (@($workspace.folders | ForEach-Object { $_.name }) -join ' ') -eq
+            'out8-bcu1 software-arm-lib software-arm-incubation selfbus-setup' -and
+        (@($workspace.settings['C_Cpp.default.compileCommands']) -join '|') -eq
+            "$out8\cmake-build\arm\compile_commands.json" -and
+        @($tasks.tasks).Count -eq 0 -and @($launch.configurations).Count -eq 0) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'vscode workspace without debug') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '5', '--no-debug') + $custom) $ZipEnv
+    $tasks = Read-Json (Join-Path $Dir 'workspace\.vscode\tasks.json')
+    $launch = Read-Json (Join-Path $Dir 'workspace\.vscode\launch.json')
+    if ($Rc -eq 0 -and $null -ne $tasks -and $null -ne $launch -and @($tasks.tasks).Count -eq 1 -and
+        $tasks.tasks[0].label -eq 'RP2350: flash over USB (BOOTSEL, picotool load -x)' -and
+        @($launch.configurations).Count -eq 0) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'workspace leaves out projects without presets') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    $smoke = Join-Path (Get-LibDir) 'examples\rp2350-smoke'
+    Remove-Item -LiteralPath (Join-Path $smoke 'CMakePresets.json')
+    Invoke-Setup @('--yes', '--stop-after', '5') $ZipEnv
+    $workspace = Read-Json (Join-Path $Dir 'workspace\selfbus.code-workspace')
+    if ($Rc -eq 0 -and $null -ne $workspace -and
+        (Test-Output "WARNING: $smoke has no CMakePresets.json, it is not a folder of the workspace") -and
+        (@($workspace.folders | ForEach-Object { $_.name }) -join ' ') -eq
+            'out8-bcu1 rp2350-knx-bcu1 software-arm-lib software-arm-incubation selfbus-setup' -and
+        @($workspace.settings['C_Cpp.default.compileCommands']).Count -eq 2) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# The starter loads selfbus-env.cmd and starts code.cmd of VS Code with the workspace, also from a folder with ( ) &
+# in its path; selfbus-env.cmd is a stub here (step 7 writes the real one)
+if (Start-Case 'vscode starter in a folder with ( ) &') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '5') + $custom) $ZipEnv
+    $setupRc = $Rc
+    New-TextFile (Join-Path $Dir 'selfbus-env.cmd') "@echo off`r`nset `"ARM_TOOLCHAIN_PATH=marker-arm`"`r`n"
+    $starterFile = Join-Path $Dir 'workspace\code.cmd'
+    $ascii = (Test-Path -LiteralPath $starterFile) -and
+             @([System.IO.File]::ReadAllBytes($starterFile) | Where-Object { $_ -gt 127 }).Count -eq 0
+    Invoke-Cmd $starterFile
+    $log = Join-Path $Dir 'tools\vscode-1.99.0\data\start.log'
+    $lines = @()
+    if (Test-Path -LiteralPath $log) {
+        $lines = @([System.IO.File]::ReadAllLines($log))
+    }
+    if ($setupRc -eq 0 -and $ascii -and $Rc -eq 0 -and $lines.Count -eq 2 -and $lines[0].StartsWith('start "') -and
+        $lines[0].EndsWith('\workspace\selfbus.code-workspace"') -and $lines[0].Contains('(-)-&') -and
+        $lines[1] -eq 'env ARM_TOOLCHAIN_PATH=marker-arm') {
+        Write-Pass
+    } else {
+        Write-Fail "rc $setupRc and $Rc, start.log: $($lines -join ' | ')"
+    }
+}
+
+if (Start-Case 'vscode starter without selfbus-env.cmd') {
+    if (-not (Test-Path variable:WorkspaceDir)) {
+        Write-Fail 'needs the test vscode workspace'
+    } else {
+        $Dir = $WorkspaceDir
+        $Out = "$Dir.starter.out"
+        Invoke-Cmd (Join-Path $Dir 'workspace\code.cmd')
+        if ($Rc -eq 1 -and (Test-Output 'selfbus-env.cmd is missing in the setup folder, run selfbus-setup.cmd') -and
+            -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\vscode-1.99.0\data\start.log'))) {
+            Write-Pass
+        } else {
+            Write-Fail "rc $Rc"
+        }
+    }
+}
+
+# CLion is not started in a test (its starter only starts the window); the starter names its program relative to the
+# setup folder and holds only ASCII
+if (Start-Case 'clion starter') {
+    $custom = Get-CustomArgs 'clion'
+    Invoke-Setup (@('--yes', '--stop-after', '5') + $custom) $ZipEnv
+    $starterFile = Join-Path $Dir 'workspace\clion.cmd'
+    $lines = @()
+    if (Test-Path -LiteralPath $starterFile) {
+        $lines = @([System.IO.File]::ReadAllLines($starterFile))
+    }
+    $expected = @(
+        '@echo off'
+        'rem Starts CLion with the tools of selfbus-env.cmd, written by selfbus-setup.ps1'
+        'setlocal'
+        'if exist "%~dp0..\selfbus-env.cmd" goto start'
+        'echo selfbus-env.cmd is missing in the setup folder, run selfbus-setup.cmd to the end first 1>&2'
+        'exit /b 1'
+        ':start'
+        'call "%~dp0..\selfbus-env.cmd"'
+        'start "" "%~dp0..\tools\clion-9.9.9\bin\clion64.exe" %*'
+    )
+    if ($Rc -eq 0 -and ($lines -join "`n") -ceq ($expected -join "`n") -and
+        @([System.IO.File]::ReadAllBytes($starterFile) | Where-Object { $_ -gt 127 }).Count -eq 0 -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'workspace\..\tools\clion-9.9.9\bin\clion64.exe')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'workspace\.vscode')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'workspace\code.cmd')) -and
+        (Test-Output "[5] wrote $starterFile")) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'workspace in a dry run') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '4') + $custom) $ZipEnv
+    Invoke-Setup @('--yes', '--dry-run') $ZipEnv
+    if ($Rc -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $Dir 'workspace')) -and
+        (Test-Output ("[5] plan: write $Dir\workspace\code.cmd, selfbus.code-workspace, .vscode\tasks.json and " +
+                      '.vscode\launch.json'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# Build check with the stub cmake.cmd: report, environment files, state
+if (Start-Case 'build check reports missing build-lpc.cmake') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $BuildEnv
+    Move-Item -LiteralPath (Join-Path (Get-LibDir) 'script\build-lpc.cmake') `
+              -Destination (Join-Path $Dir 'build-lpc.off')
+    Invoke-Setup @('--yes') $BuildEnv
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 5 -and (Test-Output '(a) FAIL: no script/build-lpc.cmake in the library of the profile custom') -and
+        (Test-FileLine $report '  7a  FAIL') -and
+        (Test-FileLine $report 'The build check failed: fix the FAIL items first')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'build check with stubs') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes') + $custom) $BuildEnv
+    $report = Join-Path $Dir 'setup-report.txt'
+    $cmakeLog = "$Dir.cmake.log"
+    $arm = "$Dir\tools\arm-gnu-toolchain-14.2.rel1".Replace('\', '/')
+    $image = Join-Path $Dir ('repos\software-arm-incubation\actuators\outputs\out8-bcu1\cmake-build\arm\Release\' +
+                             'out8-bcu1.bin')
+    $bin = 'missing'
+    if (Test-Path -LiteralPath $image) {
+        $bin = Get-Sha256 $image
+    }
+    $calls = ''
+    if (Test-Path -LiteralPath $cmakeLog) {
+        $calls = [System.IO.File]::ReadAllText($cmakeLog)
+    }
+    if ($Rc -eq 0 -and (Test-Output 'setup finished: all checks PASS') -and
+        $calls.Contains('-P script/build-lpc.cmake') -and $calls.Contains('tools/arm-gnu-toolchain-14.2.rel1"') -and
+        $calls.Contains('tools/ninja-1.12.1/ninja.exe"') -and
+        $calls.Contains('env SOURCE_DATE_EPOCH=1735689600 ARM_TOOLCHAIN_PATH=' + [Environment]::NewLine) -and
+        $calls.Contains('--workflow --preset build-arm-all --fresh') -and
+        (Test-FileLine $report '  7a  PASS') -and (Test-FileLine $report '  7b  PASS') -and
+        (Test-FileLine $report '  7c  SKIP (no --with-host-tests)') -and
+        (Test-FileLine $report '  7d  PASS') -and (Test-FileLine $report '  7e  SKIP (no --with-host-tests)') -and
+        (Test-FileLine $report '  7f  PASS') -and (Test-FileLine $report '  7g  PASS') -and
+        (Test-FileLine $report '  7h  SKIP (no --probe-check)') -and
+        (Test-FileLine $report '  GDB:      GNU gdb test 15.2') -and
+        (Test-FileLine $report ('  USB:      no probe plugged in (SBDAP 1209:da42, Raspberry Pi Debug Probe ' +
+                                '2e8a:000c)')) -and
+        $calls.Contains('openocd --version') -and
+        (Test-FileLine $report '  7i  SKIP (--ide none)') -and (Test-FileLine $report '  none (--ide none)') -and
+        (Test-FileLine $report '  7j  SKIP (not available on Windows yet)') -and
+        (Test-FileLine $report "$bin  Release/out8-bcu1.bin") -and
+        (Test-FileLine $report 'SOURCE_DATE_EPOCH: 1735689600') -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=7') -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'selfbus-env.ps1')) -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'selfbus-env.cmd'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+    $BuiltDir = $Dir
+}
+
+# Build check with an IDE: 7i starts it with --version (the stubs), compares it with the pins and checks the files in
+# workspace\; the report names the IDE
+if (Start-Case 'build check with vscode') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes') + $custom) $BuildEnv
+    $report = Join-Path $Dir 'setup-report.txt'
+    $ws = Join-Path $Dir 'workspace'
+    if ($Rc -eq 0 -and (Test-FileLine $report '  7i  PASS') -and (Test-Output '[7] (i) PASS') -and
+        (Test-Output "[7] (i) VS Code 1.99.0, commit $FixVscodeCommit") -and
+        (Test-Output '[7] (i) workspace files are valid JSON') -and
+        (Test-FileLine $report ("  VS Code:    1.99.0, commit $FixVscodeCommit, portable mode, settings and " +
+                                "extensions in data\ ($Dir\tools\vscode-1.99.0)")) -and
+        (Test-FileLine $report '  Extensions: test.dep@1.0.0, test.main@2.0.0') -and
+        (Test-FileLine $report "  Start:      $ws\code.cmd (loads selfbus-env.cmd)") -and
+        (Test-FileLine $report ('  Flash:      tasks "RP2350: flash over USB (BOOTSEL, picotool load -x)" and ' +
+                                '"RP2350: flash over the probe (OpenOCD program)", for the launch target of ' +
+                                'CMake Tools')) -and
+        (Test-FileLine $report ('  Debug:      "RP2350: debug over the probe (Cortex-Debug, OpenOCD)": manual, needs ' +
+                                'the board')) -and
+        (Test-FileLine $report "  Start VS Code: `"$ws\code.cmd`"") -and
+        (Test-Output "Start VS Code: `"$ws\code.cmd`"")) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'build check with clion') {
+    $custom = Get-CustomArgs 'clion'
+    Invoke-Setup (@('--yes') + $custom) $BuildEnv
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 0 -and (Test-FileLine $report '  7i  PASS') -and (Test-Output '[7] (i) CLion 9.9.9') -and
+        (Test-FileLine $report "  CLion:      CLion 9.9.9 ($Dir\tools\clion-9.9.9)") -and
+        (Test-FileLine $report ("  Start:      $Dir\workspace\clion.cmd (loads selfbus-env.cmd, so CLion finds " +
+                                'CMake, Ninja and the toolchains)')) -and
+        (Test-FileLine $report "  Start CLion: `"$Dir\workspace\clion.cmd`"") -and
+        -not (Test-Output 'JSON')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'report without rp and debug names no flash task') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--no-rp', '--no-debug') + $custom) $BuildEnv
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 0 -and (Test-FileLine $report '  7i  PASS') -and
+        (Test-FileLine $report '  RP2350 flash and debug: not set up (--no-rp)') -and
+        -not (Test-Output 'Flash:')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# Each check of 7i fails on its own: the stubs or the files of an earlier run (steps 0-6) are changed before step 7
+foreach ($check in @(
+        @('vscode of another commit', 'vscode', @{ SB_TEST_VSCODE_COMMIT = ('f' * 40) },
+          "(i) FAIL: VS Code 1.99.0, commit $('f' * 40), pinned are 1.99.0 and $FixVscodeCommit"),
+        @('vscode without an extension', 'vscode', @{}, '(i) FAIL: extension test.main@2.0.0 is not installed'),
+        @('vscode that does not start', 'vscode', @{}, '(i) FAIL: VS Code in '),
+        @('workspace file that is no json', 'vscode', @{}, '(i) FAIL: not valid JSON: '),
+        @('workspace file missing', 'vscode', @{}, 'launch.json missing'),
+        @('compile_commands.json missing', 'vscode', @{ SB_TEST_NO_COMPILE_COMMANDS = '1' },
+          'compile_commands.json missing, the code completion of VS Code needs it'),
+        @('clion that does not start', 'clion', @{ SB_TEST_CLION_RC = '1' }, '(i) FAIL: CLion in '),
+        @('clion of another version', 'clion', @{ SB_TEST_CLION_VERSION = '9.9.8' },
+          '(i) FAIL: CLion 9.9.8, pinned is CLion 9.9.9'))) {
+    if (Start-Case "7i fails with $($check[0])") {
+        $custom = Get-CustomArgs $check[1]
+        Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $BuildEnv
+        $code = Join-Path $Dir 'tools\vscode-1.99.0'
+        switch ($check[0]) {
+            'vscode without an extension' {
+                [System.IO.File]::WriteAllText((Join-Path $code 'data\extensions.txt'), "test.dep@1.0.0`r`n")
+            }
+            'vscode that does not start' { Remove-Item -LiteralPath (Join-Path $code 'bin\code.cmd') }
+            'workspace file that is no json' {
+                [System.IO.File]::WriteAllText((Join-Path $Dir 'workspace\.vscode\tasks.json'), "{`"tasks`": [`n")
+            }
+            'workspace file missing' { Remove-Item -LiteralPath (Join-Path $Dir 'workspace\.vscode\launch.json') }
+        }
+        Invoke-Setup @('--yes') ($BuildEnv + $check[2])
+        if ($Rc -eq 5 -and (Test-Output $check[3]) -and
+            (Test-FileLine (Join-Path $Dir 'setup-report.txt') '  7i  FAIL') -and
+            -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=7')) {
+            Write-Pass
+        } else {
+            Write-Fail "rc $Rc"
+        }
+    }
+}
+
+if (Start-Case 'report names keys missing in an existing settings.json') {
+    $custom = Get-CustomArgs 'vscode'
+    Invoke-Setup (@('--yes', '--stop-after', '5') + $custom) $BuildEnv
+    $settings = Join-Path $Dir 'tools\vscode-1.99.0\data\user-data\User\settings.json'
+    [System.IO.File]::WriteAllText($settings, "{}`n")
+    Invoke-Setup (@('--yes', '--restart') + $custom) $BuildEnv
+    if ($Rc -eq 0 -and (Test-FileLine (Join-Path $Dir 'setup-report.txt') (
+            "  Settings:   $settings existed before the setup and lacks update.mode, extensions.autoUpdate, " +
+            'extensions.autoCheckUpdates, extensions.ignoreRecommendations, telemetry.telemetryLevel, ' +
+            'cmake.enableAutomaticKitScan, C_Cpp.intelliSenseCachePath, C_Cpp.default.browse.databaseFilename, ' +
+            'chat.disableAIFeatures;'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+foreach ($plan in @(@('vscode', ('[7] plan: (i) code --version, the pinned extensions of VS Code and the files in ' +
+                                  'workspace\')),
+                    @('clion', '[7] plan: (i) clion.bat --version and the files in workspace\'), @('none', ''))) {
+    if (Start-Case "dry run plans the ide check of $($plan[0])") {
+        Invoke-Setup @('--yes', '--dry-run', '--ide', $plan[0])
+        if ($Rc -eq 0 -and (($plan[1] -eq '' -and -not (Test-Output 'plan: (i)')) -or
+                            ($plan[1] -ne '' -and (Test-Output $plan[1])))) {
+            Write-Pass
+        } else {
+            Write-Fail "rc $Rc"
+        }
+    }
+}
+
+# selfbus-env.ps1 and selfbus-env.cmd of the run before: ARM_TOOLCHAIN_PATH with /, the tools first in PATH
+if (Start-Case 'environment files set the tools') {
+    if (-not (Test-Path variable:BuiltDir)) {
+        Write-Fail 'needs the test build check with stubs'
+    } else {
+        $arm = "$BuiltDir\tools\arm-gnu-toolchain-14.2.rel1".Replace('\', '/')
+        $load = (". '$($BuiltDir.Replace("'", "''"))\selfbus-env.ps1'; `$env:ARM_TOOLCHAIN_PATH; `$env:PATH; " +
+                 '$env:PICO_SDK_PATH; $env:PICOTOOL_DIR')
+        $ps = & $Pwsh -NoProfile -Command $load
+        $psi = [System.Diagnostics.ProcessStartInfo]::new($env:ComSpec)
+        $psi.Arguments = ('/d /s /c "call "' + "$BuiltDir\selfbus-env.cmd" +
+                          '" && set ARM_TOOLCHAIN_PATH && set PICO_SDK_PATH && set PICOTOOL_DIR"')
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $process = [System.Diagnostics.Process]::Start($psi)
+        $cmdOut = @($process.StandardOutput.ReadToEnd().Trim() -split "`r?`n")
+        $process.WaitForExit()
+        $paths = $ps[1] -split ';'
+        if ($ps[0] -eq $arm -and $paths[0] -eq "$BuiltDir\tools\ninja-1.12.1" -and
+            $paths[1] -eq "$BuiltDir\tools\arm-gnu-toolchain-14.2.rel1\bin" -and
+            $paths[2] -eq "$BuiltDir\tools\picotool-2.2.0\picotool" -and
+            $ps[2] -eq "$BuiltDir\tools\pico-sdk-2.2.0".Replace('\', '/') -and
+            $ps[3] -eq "$BuiltDir\tools\picotool-2.2.0\picotool".Replace('\', '/') -and
+            $cmdOut[0].EndsWith('/tools/arm-gnu-toolchain-14.2.rel1') -and
+            $cmdOut[0].StartsWith('ARM_TOOLCHAIN_PATH=') -and
+            $cmdOut[1].StartsWith('PICO_SDK_PATH=') -and $cmdOut[1].EndsWith('/tools/pico-sdk-2.2.0') -and
+            $cmdOut[2].StartsWith('PICOTOOL_DIR=') -and $cmdOut[2].EndsWith('/tools/picotool-2.2.0/picotool')) {
+            Write-Pass
+        } else {
+            Write-Fail "ps: $($ps -join ' | ') | cmd: $($cmdOut -join ' | ')"
+        }
+    }
+}
+
+if (Start-Case 'run again names the steps of the earlier run') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes') + $custom) $BuildEnv
+    Invoke-Setup @('--yes') $BuildEnv
+    if ($Rc -eq 0 -and (Test-Output '[7] done in an earlier run') -and
+        (Test-Output ('setup finished: all checks PASS (steps 0-7 from an earlier run, not checked again; run ' +
+                      'with --restart to check them again)'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'build check fails') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes') + $custom) ($BuildEnv + @{ SB_TEST_CMAKE_RC = '1' })
+    $report = Join-Path $Dir 'setup-report.txt'
+    if ($Rc -eq 5 -and (Test-Output '(a) FAIL: build-lpc.cmake failed, see setup.log') -and
+        (Test-Output '(b) FAIL: out8-bcu1 build failed') -and (Test-FileLine $report '  7   FAIL') -and
+        -not (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=7')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'host tests skip without a host compiler') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--with-host-tests') + $custom) $BuildEnv
+    if ($Rc -eq 0 -and (Test-FileLine (Join-Path $Dir 'setup-report.txt') `
+                            '  7c  SKIP (no host compiler g++, clang++ or cl in PATH)')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# Starter: pwsh from the folder, from PATH or downloaded with its SHA-256; the exit code of the script. With a
+# running pwsh older than 7.6 the starter would download its own, the tests that need one from PATH are skipped.
+$OldPwsh = ''
+if ($PSVersionTable.PSVersion -lt [version]'7.6') {
+    $OldPwsh = "the running pwsh $($PSVersionTable.PSVersion) is older than 7.6, the starter does not take it"
+}
+
+if (Start-Case 'starter takes pwsh from PATH') {
+    if ($OldPwsh -ne '') {
+        Write-Skip $OldPwsh
+    } else {
+        Invoke-Starter '--help'
+        if ($Rc -eq 0 -and (Test-Output 'PowerShell 7 from PATH') -and (Test-Output 'Usage: selfbus-setup.cmd') -and
+            -not (Test-WhereOutput) -and -not (Test-Path -LiteralPath (Join-Path $Dir 'tools'))) {
+            Write-Pass
+        } else {
+            Write-Fail "rc $Rc"
+        }
+    }
+}
+
+if (Start-Case 'starter passes the exit code') {
+    if ($OldPwsh -ne '') {
+        Write-Skip $OldPwsh
+    } else {
+        Invoke-Starter '--nonsense'
+        Assert-Expect 2 'unknown option --nonsense'
+    }
+}
+
+if (Start-Case 'starter without the script') {
+    Move-Item -LiteralPath (Join-Path $Dir 'selfbus-setup.ps1') -Destination (Join-Path $Dir 'selfbus-setup.off')
+    Invoke-Starter '--help'
+    Assert-Expect 2 'selfbus-setup.ps1 is missing'
+}
+
+if (Start-Case 'starter wrong hash stops before extracting') {
+    New-PwshFixture
+    Invoke-Starter '--help' @{
+        SB_SETUP_FAKE_PWSH_IN_PATH = 'none'; SB_SETUP_FAKE_PWSH_BASE_URL = (Get-FileUrl $FixPwsh)
+    }
+    $hash = Get-Sha256 "$FixPwsh\PowerShell-7.6.11-win-x64.zip"
+    if ($Rc -eq 2 -and (Test-Output "SHA-256 of PowerShell-7.6.11-win-x64.zip is $hash") -and
+        (Test-Output 'Nothing extracted.') -and -not (Test-Path -LiteralPath (Join-Path $Dir 'tools')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\PowerShell-7.6.11-win-x64.zip')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'downloads\PowerShell-7.6.11-win-x64.zip.part'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'starter downloads pwsh with its hash') {
+    New-PwshFixture
+    Set-StarterHash (Get-Sha256 "$FixPwsh\PowerShell-7.6.11-win-x64.zip")
+    $extra = @{ SB_SETUP_FAKE_PWSH_IN_PATH = 'none'; SB_SETUP_FAKE_PWSH_BASE_URL = (Get-FileUrl $FixPwsh) }
+    Invoke-Starter '--nonsense' $extra
+    $first = $Rc
+    $firstOutput = $Output
+    Invoke-Starter '--help' $extra
+    if ($first -eq 2 -and $firstOutput.Contains('downloading file:///') -and
+        $firstOutput.Contains('unknown option --nonsense') -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'tools\pwsh-7.6.11\pwsh.exe')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\.pwsh-7.6.11.part')) -and
+        $Rc -eq 0 -and (Test-Output 'PowerShell 7.6.11 from tools\pwsh-7.6.11') -and -not (Test-Output 'downloading')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $first, then $Rc"
+    }
+}
+
+if (Start-Case 'starter downloads pwsh in a folder with ( ) &') {
+    New-PwshFixture
+    Set-StarterHash (Get-Sha256 "$FixPwsh\PowerShell-7.6.11-win-x64.zip")
+    Invoke-Starter '--help' @{
+        SB_SETUP_FAKE_PWSH_IN_PATH = 'none'; SB_SETUP_FAKE_PWSH_BASE_URL = (Get-FileUrl $FixPwsh)
+    }
+    if ($Rc -eq 0 -and (Test-Output 'Usage: selfbus-setup.cmd') -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'tools\pwsh-7.6.11\pwsh.exe'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'starter without pwsh in PATH and without hooks') {
+    New-PwshFixture
+    Set-StarterHash (Get-Sha256 "$FixPwsh\PowerShell-7.6.11-win-x64.zip")
+    # Only the download comes from the fixture; PATH has no folder with a pwsh
+    $path = @($BaseEnv.PATH -split ';' | Where-Object {
+        $_ -ne '' -and -not (Test-Path -LiteralPath (Join-Path $_ 'pwsh.exe')) -and
+        -not (Test-Path -LiteralPath (Join-Path $_ 'pwsh.cmd'))
+    }) -join ';'
+    Invoke-Starter '--help' @{ PATH = $path; SB_SETUP_FAKE_PWSH_BASE_URL = (Get-FileUrl $FixPwsh) }
+    if ($Rc -eq 0 -and (Test-Output 'downloading file:///') -and (Test-Output 'Usage: selfbus-setup.cmd') -and
+        -not (Test-WhereOutput)) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'starter replaces a folder without pwsh.exe') {
+    New-PwshFixture
+    Set-StarterHash (Get-Sha256 "$FixPwsh\PowerShell-7.6.11-win-x64.zip")
+    New-TextFile (Join-Path $Dir 'tools\pwsh-7.6.11\left.txt') 'left from an earlier run'
+    Invoke-Starter '--help' @{
+        SB_SETUP_FAKE_PWSH_IN_PATH = 'none'; SB_SETUP_FAKE_PWSH_BASE_URL = (Get-FileUrl $FixPwsh)
+    }
+    if ($Rc -eq 0 -and (Test-Output 'Usage: selfbus-setup.cmd') -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'tools\pwsh-7.6.11\pwsh.exe')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\pwsh-7.6.11\left.txt')) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools\pwsh-7.6.11\.pwsh-7.6.11.part'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'starter replaces a pwsh in PATH older than 7.6') {
+    New-PwshFixture
+    Set-StarterHash (Get-Sha256 "$FixPwsh\PowerShell-7.6.11-win-x64.zip")
+    # A pwsh 7.5.4: the running pwsh, in whose command the version of PowerShell is replaced
+    $old = Join-Path $Work 'old pwsh'
+    New-TextFile "$old\pwsh.cmd" ("@echo off`r`nset `"SB_ARGS=%*`"`r`n" +
+                                  "set `"SB_ARGS=%SB_ARGS:`$PSVersionTable.PSVersion=[version]'7.5.4'%`"`r`n" +
+                                  "`"$Pwsh`" %SB_ARGS%`r`n")
+    Invoke-Starter '--help' @{ PATH = "$old;$($BaseEnv.PATH)"; SB_SETUP_FAKE_PWSH_BASE_URL = (Get-FileUrl $FixPwsh) }
+    if ($Rc -eq 0 -and (Test-Output 'is older than PowerShell 7.6') -and (Test-Output 'downloading file:///') -and
+        (Test-Output 'Usage: selfbus-setup.cmd') -and
+        (Test-Path -LiteralPath (Join-Path $Dir 'tools\pwsh-7.6.11\pwsh.exe'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'starter in a dry run') {
+    $custom = Get-CustomArgs
+    if ($OldPwsh -ne '') {
+        Write-Skip $OldPwsh
+    } else {
+        Invoke-Starter ('--yes --dry-run --profile custom --lib-url "' + $FixLib + '" --lib-branch work --apps-url "' +
+                        $FixApps + '" --apps-branch work')
+        if ($Rc -eq 0 -and (Test-Output 'dry run finished') -and (Get-FilesInDir) -eq 'setup.log' -and
+            (Test-Log "lib:  $FixLib (work)")) {
+            Write-Pass
+        } else {
+            Write-Fail "rc $Rc, files: $(Get-FilesInDir)"
+        }
+    }
+}
+
+[Console]::OutputEncoding = $SavedEncoding
+[Console]::Out.WriteLine('')
+[Console]::Out.WriteLine("$Passed passed, $Failed failed, $Skipped skipped")
+if ($Failed -gt 0) {
+    exit 1
+}
+exit 0

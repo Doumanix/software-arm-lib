@@ -37,9 +37,9 @@ static ProtocolTestState protoState[2];
 
 static void tc_eepromSetup(void)
 {
-    static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setCommsTabPtr(0x9A);
-    static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setAddrTabSize(0x02);
-    static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setAssocTabPtr(0x1B);
+    bcuUnderTest->userEeprom->setUInt8(bcuUnderTest->userEeprom->startAddr() + UserEepromBCU1::commsTabPtrOffset, 0x9A);
+    bcuUnderTest->userEeprom->setUInt8(bcuUnderTest->userEeprom->startAddr() + UserEepromBCU1::addrTabSizeOffset, 0x02);
+    bcuUnderTest->userEeprom->setUInt8(bcuUnderTest->userEeprom->startAddr() + UserEepromBCU1::assocTabPtrOffset, 0x1B);
 
     bcuUnderTest->userEeprom->userEepromData[0x119 - EEPROM_START] = 0x10;
     bcuUnderTest->userEeprom->userEepromData[0x11A - EEPROM_START] = 0x01;

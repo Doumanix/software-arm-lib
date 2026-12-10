@@ -27,8 +27,8 @@ Compiled for both platforms:
 Platform branches in this code (`SBLIB_PLATFORM_RP2350`): the public interfaces declare the RP2350 implementation
 next to the LPC11xx one; `bcu_base.cpp` waits for the programming pin to settle, `internal/bootloader_commands.cpp`
 hands nothing over to a bootloader (there is none for the RP2350), `mem_mapper.h` uses wide allocation-table entries,
-`userEepromStore.h` sectors instead of pages, `userEepromFlash.h` stops the build with `#error` (use
-`UserEepromStore`), `main.cpp` sets up the library, `utils.cpp` blinks a fatal error.
+`userEepromFlash.h` stops the build with `#error` (use `UserEepromStore`) and `eepromPageStore.h` the build for
+the LPC11xx (it keeps `UserEepromFlash`), `main.cpp` sets up the library, `utils.cpp` blinks a fatal error.
 `bus.cpp` has no platform branch.
 
 ## Interfaces with one implementation per platform
@@ -43,8 +43,12 @@ hands nothing over to a bootloader (there is none for the RP2350), `mem_mapper.h
 | Startup and linker script | own start-up code and linker script parts in `lpc11xx/` (see `lpc11xx/README.md`), used by the application | Pico SDK runtime plus `linker/rp2350_storage.ld` |
 
 On the RP2350 the pin modes of the LPC11xx (`PULL_UP`, `PULL_DOWN`, `REPEATER_MODE`,
-`OUTPUT_MATCH`, ...) are mapped to the RP2350 pad configuration. `HYSTERESIS` is ignored and
-open drain outputs are not supported (`src/rp2350/digital_pin.cpp`). `OUTPUT_MATCH` is emulated
+`OUTPUT_MATCH`, ...) are mapped to the RP2350 pad configuration. `HYSTERESIS` is ignored.
+`OPEN_DRAIN` is emulated, the GPIO has no open-drain mode: the output latch stays 0 and the logical
+value switches the output enable (1 = released, 0 = low), with `digitalWrite()`, `portWriteMask()`,
+`pinDirection()` and `portDirection()` as on the LPC11xx; a `pinMode()` without `OPEN_DRAIN` ends it
+(`src/rp2350/digital_pin.cpp`). A `digitalWrite()` of an open-drain pin is a function call instead
+of a single SIO write. `OUTPUT_MATCH` is emulated
 by the `Timer` class, only on `PIN_EIB_TX`, and `INPUT_CAPTURE` only on the bus input `PIN_EIB_RX`; on other pins
 they give a normal output or input (the timer calls of the application stop with `fatalError()`, see `timer.h`).
 
@@ -61,8 +65,10 @@ Applications must not use them there; application code that needs them is guarde
 `SBLIB_PLATFORM_RP2350` or `SBLIB_PLATFORM_LPC11XX`.
 
 The I2C sensor drivers (`src/i2c/*`) are part of the RP2350 library and use the I2C master
-below. `SHT1x` drives its pins directly: its data pin uses `OPEN_DRAIN`, which stops with
-`fatalError()` on the RP2350, and its clock timing depends on the CPU clock.
+below. `SHT1x` drives its pins directly: its data pin uses the emulated `OPEN_DRAIN`. Between its
+clock and data edges it waits with `pinEdgePause()` and `pinEdgePauseFastCpu()` (`digital_pin.h`):
+one NOP and nothing on the LPC11xx, at least 1 us on the RP2350. `shiftOut()` and `shiftIn()`
+(`src/digital_pin_shift.cpp`), which send and read its bits, use `pinEdgePause()` as well.
 
 ## I2C master
 

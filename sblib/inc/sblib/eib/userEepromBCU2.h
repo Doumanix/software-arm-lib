@@ -34,10 +34,10 @@ public:
     /**
      * @brief Load state of an interface object.
      * @details With a backend from a copy of all load states in RAM, so the loop doesn't access the backend. The
-     *          copy is read from the backend at the first call and again after it was marked as outdated: by every
-     *          write (@ref writeBlock, also those of @ref BCU2::begin after @ref UserEepromBackend::begin) and by
-     *          @ref readUserEeprom. So it holds what the backend reads. A failed backend
-     *          (@ref UserEepromBackend::failed) is read directly, like before the copy: a @ref UserEepromSpi reads 0
+     *          copy is read from the backend at the first call and again after every write marked it as outdated
+     *          (@ref writeBlock, also those of @ref BCU2::begin after @ref UserEepromBackend::begin). So it holds
+     *          what the backend reads. A failed backend
+     *          (@ref UserEepromBackend::failed) is read directly: a @ref UserEepromSpi reads 0
      *          then, without a transfer. Without a backend the RAM mirror is read. Error that couldn't be written is
      *          read from RAM, see @ref setLoadState.
      * @param objectIdx  The index of the interface object.
@@ -64,19 +64,9 @@ public:
     }
 
     /**
-     * @brief Read the user EEPROM from its persistent copy again, like @ref UserEeprom::readUserEeprom; the copy of
-     *        the load states is read again at the next @ref loadState.
-     */
-    void readUserEeprom()
-    {
-        UserEeprom::readUserEeprom();
-        loadStatesCopied = 0;
-    }
-
-    /**
      * @brief Read the load states from the one of an interface object on.
-     * @details More bytes than there are load states read on into the table addresses behind them, like
-     *          DMP_LoadStateMachineRead_RCo_Mem did through the pointer. The length comes from the telegram.
+     * @details More bytes than there are load states read on into the table addresses behind them. The length
+     *          comes from the telegram.
      * @param objectIdx  The index of the first interface object.
      * @param dst        Destination buffer of at least @p count bytes.
      * @param count      Number of bytes to read.
@@ -135,9 +125,6 @@ public:
         return setUInt8(startAddr() + fieldOffset(orderInfoOffset) + index, value);
     }
     bool setEibObjCount(const uint8_t value) { return setUInt8(startAddr() + fieldOffset(eibObjCountOffset), value); }
-    bool setPadding1(const uint8_t value) { return setUInt8(startAddr() + fieldOffset(padding1Offset), value); }
-    bool setServiceControl(const uint8_t value) { return setUInt8(startAddr() + fieldOffset(serviceControlOffset), value); }
-    bool setPadding2(const uint8_t value) { return setUInt8(startAddr() + fieldOffset(padding2Offset), value); }
     virtual bool setAddrTabAddr(const uint16_t value) { return setShadow16(fieldOffset(addrTabAddrOffset), value); }
     virtual bool setAssocTabAddr(const uint16_t value) { return setShadow16(fieldOffset(assocTabAddrOffset), value); }
     /**
@@ -145,10 +132,16 @@ public:
      * @details The load state is kept in non-volatile memory (KNX 03_05_01 4.23.1), also Error. Error that can't be
      *          written (@ref UserEepromBackend::failed) is kept in RAM until a restart, @ref loadState and every read
      *          of the user EEPROM return it; a load state written later ends it.
+     *          A load state that leaves Loaded marks the user EEPROM to go to the flash before the data of the load
+     *          procedure (@ref leftLoaded).
      * @return true if the load state was written or Error is kept in RAM
      */
     bool setLoadState(const uint32_t objectIdx, const uint8_t value)
     {
+        if ((value != LOAD_STATE_LOADED) && (loadState(objectIdx) == LOAD_STATE_LOADED))
+        {
+            loadedLeft = true;
+        }
         const bool written = setUInt8(startAddr() + fieldOffset(loadStateOffset) + objectIdx, value);
         if (objectIdx >= LOAD_STATE_COUNT)
         {
@@ -168,11 +161,15 @@ public:
         return true;
     }
 
-    /// Load states of the field 0x470-0x477: BCU2 and System B use 0-5, MASK0701 and MASK0705
-    /// @ref INTERFACE_OBJECT_COUNT (8)
+    /// Load states of the field 0x470-0x477: BCU2 and System B use 0-5, MASK0701 and MASK0705 all of them
+    /// (@ref INTERFACE_OBJECT_COUNT)
     static constexpr uint32_t LOAD_STATE_COUNT = 8;
+    /// The load state Loaded (LS_LOADED, KNX 03_05_01 4.23.2.3.1 Table 92)
+    static constexpr uint8_t LOAD_STATE_LOADED = 1;
     /// The load state Error (LS_ERROR, KNX 03_05_01 4.23.2.3.1 Table 92)
     static constexpr uint8_t LOAD_STATE_ERROR = 3;
+    /// Offset of the service control (PID_SERVICE_CONTROL) in the BCU2 layout, see @ref fieldOffset
+    static constexpr uint32_t serviceControlOffset = 0x386; //!< 0x0486: Service control
 
     /**
      * Offset of a field of the system interface objects (load states, table addresses, service control, serial
@@ -244,9 +241,7 @@ private:
 
     const uint16_t fieldsShift; //!< Moves the fields of the system interface objects, 0 is the BCU2 layout
 
-    /// 0 while the copy is outdated. 16 bits right behind fieldsShift: Thumb stores it with an immediate offset,
-    /// so @ref writeBlock needs no further register (smallest stack frame)
-    mutable uint16_t loadStatesCopied = 0;
+    mutable uint16_t loadStatesCopied = 0; //!< 0 while the copy is outdated, 16 bits for the code of @ref writeBlock
     mutable uint8_t loadStates[LOAD_STATE_COUNT]; //!< copy of the load states, valid if loadStatesCopied isn't 0
     uint8_t errorsInRam = 0; //!< bit n: the load state of interface object n is Error, kept in RAM (@ref setLoadState)
 
@@ -270,7 +265,6 @@ private:
     static constexpr uint32_t eibObjAddrOffset = 0x382;     //!< 0x0482: Address of the application program EIB objects, 0 if unused. // TODO needs implementation, see handleTaskCtrl1(...) in properties.cpp
     static constexpr uint32_t eibObjCountOffset = 0x384;    //!< 0x0484: Number of application program EIB objects. // TODO needs implementation, see handleTaskCtrl1(...) in properties.cpp
     static constexpr uint32_t padding1Offset = 0x385;       //!< 0x0485: Padding 1
-    static constexpr uint32_t serviceControlOffset = 0x386; //!< 0x0486: Service control
     static constexpr uint32_t padding2Offset = 0x388;       //!< 0x0488: Padding 2
     static constexpr uint32_t serialOffset = 0x38A;         //!< 0x048A-0x48f: Hardware serial number (4 byte aligned)
 

@@ -48,10 +48,11 @@ It checks the system, offers missing packages (`sudo apt-get`, only after asking
 older than 3.28, and runs a build check: `build-lpc.cmake` (Arm GNU Toolchain and Ninja go to `.toolchain/`) and
 out8-bcu1, optionally the host tests (`--with-host-tests`). The check uses `SOURCE_DATE_EPOCH=1735689600`, so the
 image hashes in `setup-report.txt` can be compared. Everything stays in the folder; `source selfbus-env.sh` sets
-`ARM_TOOLCHAIN_PATH` and `PATH`. A stopped run continues where it ended, `--restart` starts again. `--help` lists all
-options. Offline tests: `bash script/setup/test/test-setup.sh`. The submodule pointer of the apps is not changed, so
-`git submodule update` in the apps would set the library back to that older commit; switch the branch in
-`software-arm-lib` instead.
+`ARM_TOOLCHAIN_PATH` and `PATH`. A stopped run continues where it ended, `--restart` starts again. A run again in the
+same folder does not check the steps that are done already (its last line names them); `--restart` checks them again.
+`--help` lists all options. Offline tests: `bash script/setup/test/test-setup.sh`. The submodule pointer of the apps
+is not changed, so `git submodule update` in the apps would set the library back to that older commit; switch the
+branch in `software-arm-lib` instead.
 
 For the RP2350 it clones the Pico SDK 2.2.0 to `tools/` (commit checked, no submodules) and builds picotool there,
 with USB if `libusb-1.0-0-dev` and `pkg-config` are installed. For debugging it extracts the pinned xPack OpenOCD
@@ -59,15 +60,19 @@ with USB if `libusb-1.0-0-dev` and `pkg-config` are installed. For debugging it 
 `60-selfbus-debug.rules`; copying it to `/etc/udev/rules.d/` and adding you to `plugdev`/`dialout` needs a yes. The
 build check then also builds the RP2350 examples and out8-bcu1 (`build-rp2350-pico2-all`), and `selfbus-env.sh`
 sets `PICO_SDK_PATH`, `PICOTOOL_DIR` and `openocd` in `PATH`. `--no-rp` and `--no-debug` leave these parts out.
-Without `--probe-check` no hardware is touched; with it OpenOCD only connects to a plugged in probe and reads.
+Without `--probe-check` no hardware is touched; with it OpenOCD only connects to a plugged in probe and reads
+(`init`, `targets`, `shutdown`). `--probe-target rp2350|lpc1115` chooses the target and with it
+`openocd/sbdap_pico2.cfg` (default) or `openocd/sbdap_lpc1115.cfg`; a check again without it takes the target of the
+earlier check in the folder.
 
 ### IDE
-Step 5 sets up an IDE in the folder: `--ide vscode` (default, also with `--yes`), `--ide clion` or `--ide none` (no IDE,
-as before). Without the option the script asks. MCUXpresso is not part of this version, `--ide mcuxpresso` stops.
+Step 5 sets up an IDE: `--ide vscode` (default, also with `--yes`), `--ide clion`, `--ide mcuxpresso` (not with
+`--yes`) or `--ide none` (no IDE, as before). Without the option the script asks.
 Versions, files and SHA-256 are pinned in `script/tool-pins.txt`; each download is checked before it is extracted,
 the archive of the IDE is removed after that. Space (Ubuntu 24.04): VS Code with its extensions takes about 1.5 GB,
 CLion about 5.8 GB extracted (2 GB archive while it is extracted); a whole setup about 2.5 GB without an IDE, 4 GB with
-VS Code, 9.5 GB with CLion. Step 0 asks for at least 4, 6 or 12 GB free.
+VS Code, 9.5 GB with CLion. Step 0 asks for at least 4, 6 or 12 GB free; with MCUXpresso for 6 GB in the folder and
+4 GB in `/usr/local` (both to be measured).
 - **VS Code** goes to `tools/vscode-<version>/` in portable mode (settings and extensions in its `data/`, updates and
   telemetry off)
   with the extensions CMake Tools, C/C++ and Cortex-Debug with its dependencies (debug-tracker-vscode, memory-view,
@@ -86,10 +91,91 @@ VS Code, 9.5 GB with CLion. Step 0 asks for at least 4, 6 or 12 GB free.
   so it finds the tools of `selfbus-env.sh`, open a project folder with `CMakePresets.json` (e.g.
   `actuators/outputs/out8-bcu1` of the apps) and enable its presets; confirm "Trust Project" at the first start.
   Nothing is written to `.idea/` in the repositories.
+- **MCUXpresso** (the IDE of NXP, version 25.6.136) is set up half-automatically, because it needs you three times:
+  - Download: NXP offers the installer only with an NXP account. Download `mcuxpressoide-25.6.136.x86_64.deb.bin`
+    from [nxp.com/mcuxpresso/ide](https://www.nxp.com/mcuxpresso/ide) and put it into `downloads/` of the setup
+    folder. The script waits for it (Enter looks again, `q` stops, `bash selfbus-setup.sh --resume` continues) and
+    checks its size and SHA-256 against `script/tool-pins.txt` before anything runs.
+  - sudo: one question shows the commands, `sudo apt-get install -y libncurses6 libncursesw6` (only missing ones),
+    `chmod +x` of the checked file and `sudo ./mcuxpressoide-25.6.136.x86_64.deb.bin`; only `y` runs them. The
+    file is checked once more right before it runs; a symbolic link is refused.
+  - License: the installer of NXP shows it in the terminal, you accept it yourself; the script sends no input.
+
+  NXP's installer also installs more with apt and dpkg: `libpython3.8` (through a package source it adds for a while),
+  `dfu-util`, LinkServer, the MCU-Link installer, LPCScrypt and SEGGER J-Link (seen on Ubuntu 24.04). NXP installs
+  the IDE to `/usr/local/mcuxpressoide-25.6.136`, not into the folder; if that folder is there, nothing is installed.
+  The report lists under "Not in the folder" the IDE with its Debian package (`dpkg -S`, remove it with
+  `sudo dpkg -r <package>`), the other packages of NXP's installer that are installed and the folders the IDE writes to
+  your home folder (`~/mcuxpresso`, `~/.eclipse`, `~/.p2`, `~/.nxp`). NXP recommends a restart after the installation.
+  `workspace/mcuxpresso-ws/` gets sblib, `vendor/CMSIS_CORE_LPC11xx`, logging and out8-bcu1 imported from the clones
+  without a copy. The IDE rewrites the `.cproject` of these projects whenever it ends (import, headless build, and
+  when you close its window; only formatting): do not commit that, reset it with `git checkout -- '*.cproject'` in
+  the library and the apps (if you changed nothing else in them). The script does so after its own runs, for the
+  files that had no changes before. Start the IDE with `workspace/mcuxpresso.sh` (`SWT_GTK3=0 UBUNTU_MENUPROXY=0`).
+  The build check (7j) builds CMSIS_CORE_LPC11xx and sblib in Release and then out8-bcu1 "Release o8 4t" headless
+  and fails if the repositories changed. Limits: no LinkServer setup, no debugging in the IDE; if `libpython3.8` is
+  still missing after the installer, the GDB of the IDE toolchain may not start; NXP supports Ubuntu 22.04 and 24.04
+  only, on other distributions (Debian 12, Ubuntu 26.04) the IDE is not tested and the script continues only after
+  a yes.
 
 The IDE files are in `workspace/` of the setup folder, not in the repositories. The build check (7i) starts the IDE with
-`--version`, compares VS Code and its extensions with the pins and checks the workspace files; debugging on the board
-stays a manual step. Debugging the LPC11xx is not available yet.
+`--version` (MCUXpresso is not started, 7j builds with it), compares VS Code and its extensions with the pins and checks
+the workspace files; debugging on the board stays a manual step. Debugging the LPC11xx is not available yet.
+
+## Setup script (Windows)
+[script/setup/selfbus-setup.cmd](script/setup/selfbus-setup.cmd) and
+[script/setup/selfbus-setup.ps1](script/setup/selfbus-setup.ps1) set up the LPC11xx and RP2350 build environment on
+Windows 11 x64, with the same steps, options, profiles and report as the Linux script. Copy both files into an empty
+folder (a short path such as `C:\sb` is best) and run the starter there from `cmd.exe` or PowerShell:
+```
+selfbus-setup.cmd                     # guided, Enter takes the recommended answer
+selfbus-setup.cmd --yes               # no questions, default profile forks
+selfbus-setup.cmd --dry-run           # only show the plan
+```
+No administrator rights are needed and nothing is installed into the system. The starter takes PowerShell 7.6 or
+newer, otherwise it downloads the pinned portable PowerShell to `tools\`; step 3 takes `git` from `PATH`, otherwise
+the pinned MinGit; step 4 downloads the Arm GNU Toolchain, Ninja and, if the CMake in `PATH` is older than 3.28,
+CMake to `tools\`, all pinned in `script/tool-pins.txt` and checked with their SHA-256 before they are extracted.
+For the RP2350 step 4 also clones the Pico SDK 2.2.0 at its pinned commit without submodules and downloads picotool
+2.2.0 as the ready Windows build of [raspberrypi/pico-sdk-tools](https://github.com/raspberrypi/pico-sdk-tools), so
+no host compiler is needed. Step 6 downloads the xPack OpenOCD, checks the GDB of the Arm GNU Toolchain and looks for a
+plugged in CMSIS-DAP probe (SBDAP `1209:da42`, Raspberry Pi Debug Probe `2e8a:000c`): a CMSIS-DAP v2 interface
+reports WinUSB to Windows by itself, a CMSIS-DAP v1 interface is a HID device (the SBDAP shows up so); OpenOCD takes
+both and no driver is installed. Without a probe the setup only says so. If a probe shows up with neither WinUSB nor
+HID (for example after another tool installed a driver for it), assign WinUSB to its CMSIS-DAP interface with
+[Zadig](https://zadig.akeo.ie/) yourself; the setup does not change drivers. The build check and `setup-report.txt`
+are the same as on Linux (LPC11xx, RP2350 builds, OpenOCD, GDB); `selfbus-env.ps1` (dot-source it) and
+`selfbus-env.cmd` (call it) set `ARM_TOOLCHAIN_PATH`, `PICO_SDK_PATH`, `PICOTOOL_DIR` and `PATH`. `--no-rp` and
+`--no-debug` leave out the RP2350 part and the debug tools. `--probe-check [--probe-target rp2350|lpc1115]` connects
+OpenOCD with `openocd/sbdap_pico2.cfg` or `openocd/sbdap_lpc1115.cfg` to a plugged in probe and target and only reads
+(`init`, `targets`, `shutdown`); without it the setup touches no hardware. The script only reports whether long paths
+are enabled, it changes nothing. Microsoft Defender scans every extracted file, so extracting the Arm GNU Toolchain
+takes a while; the script adds no exclusion. Windows 10 is not tested (the script continues after a yes or with
+`--force-distro`), ARM64 is not supported. Offline tests:
+`pwsh -NoProfile -File script/setup/test/test-setup.ps1 <new folder>`.
+
+### IDE (Windows)
+Step 5 sets up VS Code or CLion as on Linux: `--ide vscode` (default, also with `--yes`), `--ide clion` or `--ide none`;
+without the option the script asks. The MCUXpresso IDE is not part of the Windows setup yet (`--ide mcuxpresso` stops).
+The ZIP of the IDE (VS Code `win32-x64`, CLion `.win.zip`) and the VSIX files are pinned in `script/tool-pins.txt`,
+checked with their SHA-256 before they are extracted or installed, and the ZIP is removed after that. Space (Windows
+11): VS Code with its extensions takes about 1.4 GB, CLion about 6.7 GB extracted (2.4 GB archive while it is
+extracted); a whole setup about 2.8 GB without an IDE, 4.3 GB with VS Code, 9.5 GB with CLion. Step 0 asks for at least
+4, 6 or 14 GB free.
+- **VS Code** goes to `tools\vscode-<version>\` in portable mode: its `data\` folder keeps settings, extensions,
+  caches and temporary files, nothing goes to `%APPDATA%` or `%USERPROFILE%\.vscode`. The settings and the seven
+  extensions are the same as on Linux (C/C++ as its `win32-x64` VSIX). `workspace\code.cmd` loads `selfbus-env.cmd`
+  and opens `workspace\selfbus.code-workspace` (same folders and settings as on Linux); `workspace\.vscode\` has the
+  two RP2350 flash tasks (`picotool.exe load -x`, OpenOCD `program`) and the Cortex-Debug configuration with
+  `openocd.exe` and `arm-none-eabi-gdb.exe` of the setup.
+- **CLion** goes to `tools\clion-<version>\`, the license is yours (or the trial). Start it with
+  `workspace\clion.cmd`, so it finds the tools of `selfbus-env.cmd`, and open a project folder with
+  `CMakePresets.json`; nothing is written to `.idea\` in the repositories. CLion itself keeps its settings, caches
+  and logs in your user profile (`%APPDATA%\JetBrains`, `%LOCALAPPDATA%\JetBrains`), as any CLion does.
+
+The starters in `workspace\` start the IDE and end, so no console window has to stay open. The build check (7i)
+starts the IDE only with `--version` (no window), compares VS Code, its commit and extensions or the CLion version
+with the pins and checks that the files in `workspace\` are there and valid JSON.
 
 ## Unit tests of the sblib
 For unit testing of the sblib, the following projects must be imported into the workspace and opened:  

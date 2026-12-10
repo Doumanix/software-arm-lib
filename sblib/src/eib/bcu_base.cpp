@@ -175,11 +175,18 @@ bool BcuBase::processApci(const ApciCommand apciCmd, unsigned char* telegram, co
     }
 }
 
-bool BcuBase::handleIndividualAddressBroadcast(const ApciCommand apciCmd, const uint8_t* telegram)
+bool BcuBase::handleIndividualAddressBroadcast(const ApciCommand apciCmd, const uint8_t* telegram,
+                                               const TelegramLength telLength)
 {
     switch (apciCmd)
     {
         case APCI_INDIVIDUAL_ADDRESS_WRITE_PDU:
+            // The PDU has 4 octets (KNX 03_03_07 3.2.2 Figure 9 p. 18), telLength includes the checksum. The octets
+            // behind a shorter frame are left over from an earlier telegram, so the frame is ignored.
+            if (telLength < telegramTpciIndex(telegram) + 4 + 1)
+            {
+                return false;
+            }
             setOwnAddress(makeWord(telegram[telegramTpciIndex(telegram) + 2],
                                    telegram[telegramTpciIndex(telegram) + 3]));
             break;

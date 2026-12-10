@@ -18,12 +18,7 @@ UserEepromStore::UserEepromStore(const uint32_t size, const uint32_t legacyCopyS
     store(region.start, region.unitCount, region.unitSize, size, page),
     legacySize(legacyCopySize),
     legacyOffset(region.legacyOffset)
-{
-    if (region.unitSize != PageSize)
-    {
-        fatalError(); // the RAM page has to be one unit of the region
-    }
-}
+{}
 
 void UserEepromStore::begin()
 {
@@ -92,11 +87,6 @@ bool UserEepromStore::flush()
     const bool flushed = store.flush();
     backendFailed = store.isFailed();
     return flushed;
-}
-
-void UserEepromStore::reload()
-{
-    backendFailed = !store.reload(); // false leaves the store in State::Fail, flush() reports it
 }
 
 bool UserEepromStore::busy() const

@@ -76,7 +76,7 @@ TEST_CASE("MASK0701 store: the first start takes the RAM mirror over", "[mask070
     backend.choose("store");
     f.restart();
     REQUIRE(pageStore(f).startKind() == EepromPageStore::StartKind::Migrated);
-    REQUIRE(pageStore(f).logicalPages() == 12); // L = 3072 / 256, one unit per page, 16 units in the sector
+    REQUIRE(pageStore(f).logicalPages() == 1); // the 3072 bytes in one unit of 4096
     REQUIRE(pageStore(f).sequence() == 1);
     checkDownload(f, before);
     checkFurtherChange(f);
@@ -96,7 +96,7 @@ TEST_CASE("MASK0701 store: the first start takes the user EEPROM of UserEepromFl
     backend.choose("store");
     f.restart();
     REQUIRE(pageStore(f).startKind() == EepromPageStore::StartKind::Migrated);
-    REQUIRE(pageStore(f).logicalPages() == 12);
+    REQUIRE(pageStore(f).logicalPages() == 1);
     checkDownload(f, before);
     checkFurtherChange(f);
 }
@@ -129,6 +129,7 @@ TEST_CASE("MASK0701 store: a Memory_Write in State::Fail is answered as failed",
     const uint8_t value = 0x5A;
     CHECK_FALSE(f.bcu->writeUserMemory(F::USER_EEPROM_FIRST + 0x21, &value, 1));
 
-    f.bcu->userEeprom->readUserEeprom(); // the way back: reload()
+    f.restart(); // begin() starts the store again
+    REQUIRE_FALSE(pageStore(f).isFailed());
     CHECK(memoryWriteResponseCount(f, F::USER_EEPROM_FIRST + 0x21, {0x5A}) == 1);
 }

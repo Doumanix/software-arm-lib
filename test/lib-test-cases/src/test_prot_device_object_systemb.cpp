@@ -44,7 +44,7 @@ static void tc_setupNoProgPin(Telegram* tel, uint16_t telCount)
 // step functions: the stored bytes are the ones of a BCU at 010Eh (routing count) and 010Fh (nak and busy retries)
 inline void setRouteCnt([[maybe_unused]] void* state, unsigned int value)
 {
-    static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setRouteCnt(value);
+    bcuUnderTest->userEeprom->setUInt8(bcuUnderTest->userEeprom->startAddr() + UserEepromBCU1::routeCntOffset, value);
 }
 
 inline void checkRouteCnt([[maybe_unused]] void* state, unsigned int value)
@@ -54,7 +54,8 @@ inline void checkRouteCnt([[maybe_unused]] void* state, unsigned int value)
 
 inline void setMaxRetransmit([[maybe_unused]] void* state, unsigned int value)
 {
-    static_cast<UserEepromBCU1*>(bcuUnderTest->userEeprom)->setMaxRetransmit(value);
+    bcuUnderTest->userEeprom->setUInt8(bcuUnderTest->userEeprom->startAddr() + UserEepromBCU1::maxRetransmitOffset,
+                                       value);
 }
 
 inline void checkMaxRetransmit([[maybe_unused]] void* state, unsigned int value)

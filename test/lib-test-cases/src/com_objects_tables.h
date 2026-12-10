@@ -72,8 +72,10 @@ namespace comObjectsTables
         {
             auto* eepromBcu1 = dynamic_cast<UserEepromBCU1*>(bcu.userEeprom);
             REQUIRE(eepromBcu1 != nullptr);
-            REQUIRE(eepromBcu1->setAssocTabPtr(AssociationTableAddress - Bcu1PointerOffset));
-            REQUIRE(eepromBcu1->setCommsTabPtr(ObjectTableAddress - Bcu1PointerOffset));
+            REQUIRE(eepromBcu1->setUInt8(eepromBcu1->startAddr() + UserEepromBCU1::assocTabPtrOffset,
+                                         AssociationTableAddress - Bcu1PointerOffset));
+            REQUIRE(eepromBcu1->setUInt8(eepromBcu1->startAddr() + UserEepromBCU1::commsTabPtrOffset,
+                                         ObjectTableAddress - Bcu1PointerOffset));
         }
     }
 

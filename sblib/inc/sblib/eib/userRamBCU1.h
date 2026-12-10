@@ -21,14 +21,14 @@
 class UserRamBCU1 : public UserRam
 {
 public:
-    explicit UserRamBCU1() : UserRamBCU1(0, 0x100, 3) {}
+    explicit UserRamBCU1() : UserRamBCU1(0, 0x100) {}
 
 
     static constexpr uint32_t _user2Offset = 0xC8; ///\todo properties still need this to be public
 
 protected:
-    UserRamBCU1(const uint32_t start, const uint32_t size, const uint32_t shadowSizeToSet)
-        : UserRam(start, size, shadowSizeToSet) {}
+    UserRamBCU1(const uint32_t start, const uint32_t size)
+        : UserRam(start, size) {}
 
     [[nodiscard]] uint32_t statusOffset() const override { return _statusOffset; }
 

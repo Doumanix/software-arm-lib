@@ -834,15 +834,17 @@ static Telegram apciSystemBAllocationTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
-// reallocation: a segment that no longer fits moves behind all segments, the topmost one keeps its base
+// Reallocation of a segment that no longer fits at its base: KNX 03_05_03 3.5.1.2 allocates again at the original
+// base or sets the base to 0, the segment is not moved behind the other segments. Object 4 (0x3700, 0x40 octets) is
+// followed by object 3 (0x3740), so 0x50 octets fail: Error, reference 0, MCB size 0. Object 3 stays untouched.
 static Telegram apciSystemBReallocationTelegrams[] =
 {
     TEL_CONNECT,
     TEL_START_LOADING(0, 4), TEL_ALLOC(1, 4, 0x00, 0x40, 0x00, 0x00, 0x02),
     TEL_START_LOADING(2, 3), TEL_ALLOC(3, 3, 0x00, 0x20, 0x00, 0x00, 0x02),
-    TEL_ALLOC(4, 4, 0x00, 0x50, 0x00, 0x00, 0x02), TEL_TABLE_REFERENCE(5, 4, 0x37, 0x60),
-    TEL_ALLOC(6, 4, 0x00, 0x20, 0x00, 0x00, 0x02), TEL_TABLE_REFERENCE(7, 4, 0x37, 0x60),
-    TEL_MCB_SIZE(8, 4, 0x00, 0x20), TEL_TABLE_REFERENCE(9, 3, 0x37, 0x40),
+    TEL_ALLOC(4, 4, 0x00, 0x50, 0x00, 0x00, 0x03), TEL_TABLE_REFERENCE(5, 4, 0x00, 0x00),
+    TEL_LOAD_STATE(6, 4, 0x03), TEL_MCB_SIZE(7, 4, 0x00, 0x00),
+    TEL_TABLE_REFERENCE(8, 3, 0x37, 0x40), TEL_TABLE_MCB_SIZE(9, 3, 0x00, 0x20), TEL_LOAD_STATE(10, 3, 0x02),
     {END, 0, 0, 0, nullptr, {0}}
 };
 
@@ -902,7 +904,8 @@ static Telegram apciSystemBApplicationRunningTelegrams[] =
     static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, NULL, tc_setup, NULL, NULL, NULL, TELEGRAMS}
 SYSTEMB_ALLOCATION_TEST_CASE(testCaseApciSystemBAllocation, "APCI_PROPERTY SYSTEM B allocation",
                              apciSystemBAllocationTelegrams);
-SYSTEMB_ALLOCATION_TEST_CASE(testCaseApciSystemBReallocation, "APCI_PROPERTY SYSTEM B reallocation",
+SYSTEMB_ALLOCATION_TEST_CASE(testCaseApciSystemBReallocation,
+                             "APCI_PROPERTY SYSTEM B reallocation does not move the segment",
                              apciSystemBReallocationTelegrams);
 SYSTEMB_ALLOCATION_TEST_CASE(testCaseApciSystemBAllocationFill, "APCI_PROPERTY SYSTEM B allocation fill",
                              apciSystemBAllocationFillTelegrams);
@@ -1214,4 +1217,141 @@ TEST_CASE("APCI property value services handle invalid parameters", "[protocol][
     }
 
     executeTest(bcuTypeToTest, &testCasePropertyValueInvalidParameters);
+}
+
+// The data link layer does not check the length field and the receive buffer is not cleared: the octets behind a
+// short frame are left over from the telegram before. Each case first sends a frame of the minimum length of the
+// service (answered), then the same service in a frame that ends after the APCI (ignored) and in a frame that is one
+// octet short (ignored). In the latter the checksum is in place of the last octet of the PDU.
+
+static Telegram apciMasterResetTooShortTelegrams[] =
+{
+    // 1. APCI_MASTER_RESET_PDU connectionless with the minimum length (KNX 03_03_07 3.4.2.2 Figure 40 p. 52),
+    //    Erase Code 08h that no mask supports, Channel Number 0
+    {TEL_RX, 10, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x63, 0x03, 0x81, 0x08, 0x00}},
+    // 2. T_RESTART_UNSUPPORTED_ERASE_CODE with a Process Time of 0
+    {TEL_TX, 11, 0, 0, nullptr,
+     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x64, 0x03, 0xA1, T_RESTART_UNSUPPORTED_ERASE_CODE, 0x00, 0x00}},
+    // 3. the frame ends after the APCI: no response, no restart
+    {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x03, 0x81}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // 4. the frame ends after the Erase Code, one octet short: no response, no restart
+    {TEL_RX,  9, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x62, 0x03, 0x81, 0x08}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    TEL_CHECK_RESTART(RestartType::None),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+static Test_Case testCaseMasterResetTooShort = {"APCI_MASTER_RESET_PDU too short", MANUFACTURER, DEVICE, VERSION, 0,
+                                                NULL, tc_setup, NULL, NULL, NULL, apciMasterResetTooShortTelegrams};
+
+static Telegram apciMemoryReadTooShortTelegrams[] =
+{
+    // 1. APCI_MEMORY_READ_PDU connectionless with the minimum length (KNX 03_03_07 3.5.3 Figure 74 p. 109),
+    //    count = 2, address = (BCU1: 0x105, BIM112: 0x3F05)
+    {TEL_RX, 10, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x63, 0x02, 0x02, 0x01, 0x05}},
+    // 2. APCI_MEMORY_RESPONSE_PDU, value = DEVICE = 0x2060
+    {TEL_TX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, 0x02, 0x42, 0x01, 0x05, 0x20, 0x60}},
+    // 3. the frame ends after the APCI: no response
+    {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x02, 0x02}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // 4. the frame ends after the high byte of the address, one octet short: no response
+    {TEL_RX,  9, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x62, 0x02, 0x02, 0x01}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+static Test_Case testCaseMemoryReadTooShort = {"APCI_MEMORY_READ_PDU too short", MANUFACTURER, DEVICE, VERSION, 0,
+                                               NULL, tc_setup, NULL, NULL, NULL, apciMemoryReadTooShortTelegrams};
+
+static Telegram apciPropertyValueReadTooShortTelegrams[] =
+{
+    // 1. APCI_PROPERTY_VALUE_READ_PDU connectionless with the minimum length (KNX 03_03_07 3.4.4.1 Figure 46 p. 63),
+    //    objIdx = 0x00 (device), propId = 0x0C (PID_MANUFACTURER_ID), count = 1, start = 1
+    {TEL_RX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x65, 0x03, 0xD5, 0x00, 0x0C, 0x10, 0x01}},
+    // 2. APCI_PROPERTY_VALUE_RESPONSE_PDU (Manufacturer)
+    {TEL_TX, 14, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, 0x03, 0xD6, 0x00, 0x0C, 0x10, 0x01,
+                                 (MANUFACTURER >> 8), (MANUFACTURER & 0xFF)}},
+    // 3. the frame ends after the APCI: no response
+    {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x03, 0xD5}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // 4. the frame ends before the low byte of the start index, one octet short: no response
+    {TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x64, 0x03, 0xD5, 0x00, 0x0C, 0x10}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+static Test_Case testCasePropertyValueReadTooShort = {"APCI_PROPERTY_VALUE_READ_PDU too short", MANUFACTURER, DEVICE,
+                                                      VERSION, 0, NULL, tc_setup, NULL, NULL, NULL,
+                                                      apciPropertyValueReadTooShortTelegrams};
+
+static Telegram apciPropertyDescriptionReadTooShortTelegrams[] =
+{
+    // 1. APCI_PROPERTY_DESCRIPTION_READ_PDU connectionless with the minimum length (KNX 03_03_07 3.4.3.1 Figure 29
+    //    p. 56), objIdx = 0x00 (device), propId = 0x0C (PID_MANUFACTURER_ID), index = 0x00
+    {TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x64, 0x03, 0xD8, 0x00, 0x0C, 0x00}},
+    // 2. APCI_PROPERTY_DESCRIPTION_RESPONSE_PDU
+    {TEL_TX, 15, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, 0x03, 0xD9, 0x00, 0x0C, 0x00, 0x12, 0x00, 0x01,
+                                 0x50}},
+    // 3. the frame ends after the APCI: no response
+    {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x03, 0xD8}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // 4. the frame ends before the property index, one octet short: no response
+    {TEL_RX, 10, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x63, 0x03, 0xD8, 0x00, 0x0C}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+static Test_Case testCasePropertyDescriptionReadTooShort = {"APCI_PROPERTY_DESCRIPTION_READ_PDU too short",
+                                                            MANUFACTURER, DEVICE, VERSION, 0, NULL, tc_setup, NULL,
+                                                            NULL, NULL, apciPropertyDescriptionReadTooShortTelegrams};
+
+static Telegram apciAdcReadTooShortTelegrams[] =
+{
+    // 1. APCI_ADC_READ_PDU connectionless with the minimum length (KNX 03_03_07 3.5.2 Figure 72 p. 107)
+    {TEL_RX,  9, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x62, 0x01, 0x80, 0x89}},
+    // 2. APCI_ADC_RESPONSE_PDU
+    {TEL_TX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x64, 0x01, 0xC0, 0x89, 0x00, 0x00}},
+    // 3. the frame ends after the APCI, the Read_count would be its checksum: no response. With 3 octets the PDU
+    //    is the shortest one, the frame of 8 octets is also the one that is one octet short.
+    {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x01, 0x80}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+static Test_Case testCaseAdcReadTooShort = {"APCI_ADC_READ_PDU too short", MANUFACTURER, DEVICE, VERSION, 0, NULL,
+                                            tc_setup, NULL, NULL, NULL, apciAdcReadTooShortTelegrams};
+
+TEST_CASE("APCI services ignore a frame shorter than their PDU", "[protocol][APCI][apci-short]")
+{
+    BcuType bcuTypeToTest = BCU_1;
+    SECTION("BCU 1") {
+        bcuTypeToTest = BCU_1;
+    }
+    SECTION("BCU 2") {
+        bcuTypeToTest = BCU_2;
+    }
+    SECTION("BCU 0x0701 (BIM112)") {
+        bcuTypeToTest = BCU_0701;
+    }
+    SECTION("BCU 0x0705 (BIM112)") {
+        bcuTypeToTest = BCU_0705;
+    }
+    SECTION("BCU 0x07B0") {
+        bcuTypeToTest = BCU_07B0;
+    }
+
+    executeTest(bcuTypeToTest, &testCaseMasterResetTooShort);
+    executeTest(bcuTypeToTest, &testCaseMemoryReadTooShort);
+    if (bcuTypeToTest != BCU_1)
+    {
+        // BCU 1 has no properties
+        executeTest(bcuTypeToTest, &testCasePropertyValueReadTooShort);
+    }
+    if ((bcuTypeToTest != BCU_1) && (bcuTypeToTest != BCU_07B0))
+    {
+        // BCU 1 has no properties, SYSTEM B has other access levels in the response
+        executeTest(bcuTypeToTest, &testCasePropertyDescriptionReadTooShort);
+    }
+    executeTest(bcuTypeToTest, &testCaseAdcReadTooShort);
 }

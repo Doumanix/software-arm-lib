@@ -116,14 +116,22 @@ inline void BCU2::begin(const int manufacturer, const int deviceType, const int 
 
 uint8_t BCU2::storeLoadState(const uint8_t objectIdx, uint8_t state)
 {
-    if ((memMapper != nullptr) && memMapper->isModified())
+    bool flushed = true;
+    const bool dataModified = ((memMapper != nullptr) && memMapper->isModified()) ||
+                              ((memoryExtension != nullptr) && memoryExtension->isModified());
+    if (dataModified && userEeprom->leftLoaded())
+    {
+        flashGuard.pauseForFlash();
+        flushed = userEeprom->writeUserEeprom(); // Loading before the data, like in flushUserMemory()
+        flashGuard.resumeAfterFlash();
+    }
+    if (flushed && (memMapper != nullptr) && memMapper->isModified())
     {
         flashGuard.pauseForFlash();
         static_cast<void>(memMapper->doFlash()); // a failed write ends in fatalError()
         flashGuard.resumeAfterFlash();
     }
-    bool flushed = true;
-    if ((memoryExtension != nullptr) && memoryExtension->isModified())
+    if (flushed && (memoryExtension != nullptr) && memoryExtension->isModified())
     {
         flashGuard.pauseForFlash();
         flushed = memoryExtension->flush();
@@ -387,6 +395,14 @@ bool BCU2::processApci(const ApciCommand apciCmd, unsigned char* telegram, const
     {
         case APCI_PROPERTY_VALUE_READ_PDU:
         case APCI_PROPERTY_VALUE_WRITE_PDU:
+            // A_PropertyValue_Read has 6 octets (KNX 03_03_07 3.4.4.1 Figure 46 p. 63), telLength includes the
+            // checksum. The octets behind a shorter frame are left over from an earlier telegram, so the frame is
+            // ignored.
+            if ((apciCmd == APCI_PROPERTY_VALUE_READ_PDU) && (telLength < telegramTpciIndex(telegram) + 6 + 1))
+            {
+                return (false);
+            }
+
             index = telegram[telegramTpciIndex(telegram) + 2];
             id = telegram[telegramTpciIndex(telegram) + 3];
             count = telegram[telegramTpciIndex(telegram) + 4] >> 4;
@@ -409,6 +425,13 @@ bool BCU2::processApci(const ApciCommand apciCmd, unsigned char* telegram, const
             return (true);
 
         case APCI_PROPERTY_DESCRIPTION_READ_PDU:
+            // The PDU has 5 octets (KNX 03_03_07 3.4.3.1 Figure 29 p. 56), telLength includes the checksum. The octets
+            // behind a shorter frame are left over from an earlier telegram, so the frame is ignored.
+            if (telLength < telegramTpciIndex(telegram) + 5 + 1)
+            {
+                return (false);
+            }
+
             index = telegram[telegramTpciIndex(telegram) + 2];
             id = telegram[telegramTpciIndex(telegram) + 3];
             address = telegram[telegramTpciIndex(telegram) + 4];
@@ -454,6 +477,15 @@ bool BCU2::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* te
     switch (apciCmd)
     {
         case APCI_INDIVIDUALADDRESS_SERIALNUMBER_WRITE_PDU:
+            // The PDU has 14 octets (KNX 03_03_07 3.2.5 Figure 14 p. 23), the new address is in octets 14 and 15, the
+            // 4 reserved octets after it are not read, so the reserved octets are not required. telLength includes
+            // the checksum. The length field is not checked, the octets behind a shorter frame are left over from an
+            // earlier telegram, so the frame is ignored.
+            if (telLength < telegramTpciIndex(telegram) + 10 + 1)
+            {
+                return (false);
+            }
+
             // octets 2-7 after the TPCI contain the serial number to check, octets 8-9 the new physical address
             if (!serialNumberMatches(&telegram[telegramTpciIndex(telegram) + 2]))
             {
@@ -471,6 +503,13 @@ bool BCU2::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* te
             break;
 
         case APCI_INDIVIDUALADDRESS_SERIALNUMBER_READ_PDU:
+            // The PDU has 8 octets (KNX 03_03_07 3.2.4 Figure 12 p. 21), telLength includes the checksum. The octets
+            // behind a shorter frame are left over from an earlier telegram, so the frame is ignored.
+            if (telLength < telegramTpciIndex(telegram) + 8 + 1)
+            {
+                return (false);
+            }
+
             // octets 2-7 after the TPCI contain the serial number to check
             if (!serialNumberMatches(&telegram[telegramTpciIndex(telegram) + 2]))
             {

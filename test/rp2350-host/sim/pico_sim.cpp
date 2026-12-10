@@ -681,6 +681,16 @@ bool gpio_get(const uint gpio)
     return s.level[gpio];
 }
 
+bool gpio_get_out_level(const uint gpio)
+{
+    ++s.gpioCalls;
+    if (s.pioOwned[gpio])
+    {
+        return s.sioLatch[gpio];
+    }
+    return s.level[gpio];
+}
+
 void gpio_set_mask64(const uint64_t mask)
 {
     for (uint g = 0; g < GpioCount; ++g)
@@ -748,6 +758,11 @@ uint64_t time_us_64()
 }
 
 void busy_wait_us_32(const uint32_t delay_us)
+{
+    sim::advance(delay_us);
+}
+
+void busy_wait_us(const uint64_t delay_us)
 {
     sim::advance(delay_us);
 }

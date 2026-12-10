@@ -48,7 +48,6 @@ set(SBLIB_CORE_SRC
         src/lpc11xx/digital_pin.cpp
         src/lpc11xx/digital_pin_port.cpp
         src/lpc11xx/digital_pin_pulse.cpp
-        src/lpc11xx/eepromStoreRegion.cpp
         src/lpc11xx/i2c_master.cpp
         src/lpc11xx/platform.cpp
         src/analog_pin.cpp
@@ -243,6 +242,14 @@ set(SBLIB_SRC
         ${SBLIB_PERIPHERIE_SRC}
 )
 
+# LPC11xx (sblib_arm): the page store is offered on the RP2350 only, the LPC11xx keeps the user EEPROM in
+# UserEepromFlash, and eepromPageStore.h stops the compilation with an #error. The host builds (x86, x64) keep the
+# store, their tests check it with the region of the RP2350 on the emulated flash.
+set(SBLIB_LPC11XX_EXCLUDED_SRC
+        src/eib/eepromPageStore.cpp
+        src/eib/userEepromStore.cpp
+)
+
 # RP2350 (SBLIB_MCU=RP2350): all sblib sources, with the platform specific LPC11xx files
 # exchanged for the RP2350 files and the drivers that are not ported yet left out.
 set(SBLIB_RP2350_PLATFORM_SRC
@@ -267,7 +274,6 @@ set(SBLIB_RP2350_EXCLUDED_SRC
         src/lpc11xx/digital_pin.cpp
         src/lpc11xx/digital_pin_port.cpp
         src/lpc11xx/digital_pin_pulse.cpp
-        src/lpc11xx/eepromStoreRegion.cpp
         src/lpc11xx/i2c_master.cpp
         src/lpc11xx/platform.cpp
         src/iap.cpp

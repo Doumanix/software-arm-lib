@@ -182,17 +182,16 @@ SECTIONS
        PROVIDE(__end_noinit_RamLoc8 = .) ;        
     } > RamLoc8 AT> RamLoc8
 
-    /* Heap from here up to the stack reserve (_sbrk), stack from below the IAP RAM downwards */
+    /* Heap from here up to the stack reserve (_sbrk), stack from the end of RamLoc8 downwards */
     __HeapBase = .;
 
-    /* The IAP flash commands use the top 32 bytes of the on-chip RAM, the program must not use them
-     * (UM10398 Rev. 12.4, 26.4.10 RAM used by IAP command handler and 26.7 IAP commands) */
-    __IapRamSize = 0x20;
-    __StackTop = __top_RamLoc8 - __IapRamSize;
+    /* RamLoc8 of this script ends 256 bytes below the end of the RAM (0x10001f00), so the IAP RAM
+     * (0x10001fe0 - 0x10001fff) is not touched and needs no deduction here */
+    __StackTop = __top_RamLoc8;
 
     /* Stack reserve, _sbrk() keeps the heap below __StackLimit.
-     * 5.5 KB: main() keeps a 4 KB buffer on the stack (frame 4176 bytes), estimated stack use about
-     * 4.3 KB Release, 4.9 KB Debug. The heap (Debug serial buffers, about 0.3 KB) keeps >= 1.7 KB.
+     * 5.5 KB: main() keeps a 4 KB buffer on the stack, the rest is for its call chain and the interrupt
+     * handlers; the heap gets the rest of the RAM.
      */
     __StackSize = 0x1600;
     __StackLimit = __StackTop - __StackSize;

@@ -107,7 +107,7 @@ void BcuUpdate::begin()
     BcuBase::_begin();
 }
 
-bool BcuUpdate::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char *telegram, [[maybe_unused]] uint8_t telLength)
+bool BcuUpdate::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char *telegram, uint8_t telLength)
 {
     if (directConnection() && apciCmd == APCI_INDIVIDUAL_ADDRESS_WRITE_PDU)
     {
@@ -130,7 +130,7 @@ bool BcuUpdate::processBroadCastTelegram(const ApciCommand apciCmd, unsigned cha
         }
     )
 
-    const bool handled = handleIndividualAddressBroadcast(apciCmd, telegram);
+    const bool handled = handleIndividualAddressBroadcast(apciCmd, telegram, telLength);
     if (handled)
     {
         dump(

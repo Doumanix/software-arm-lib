@@ -24,6 +24,7 @@ namespace
     uint32_t eraseCounts[PICO_FLASH_SIZE_BYTES / SectorSize];
     uint32_t cutRemaining = 0;
     sim::Cut cutMode = sim::Cut::Drop;
+    uint32_t cutBytes = 0; //!< bytes of a program call hit by Cut::Half, 0: half of the range
     bool cutOccurred = false;
     uint32_t failMask = 0;
     uint32_t failCallNumber = 0;
@@ -99,10 +100,11 @@ namespace sim
         failMask = mask;
         failCallNumber = 0;
     }
-    void powerCutAfter(const uint32_t n, const Cut mode)
+    void powerCutAfter(const uint32_t n, const Cut mode, const uint32_t bytes)
     {
         cutRemaining = n;
         cutMode = mode;
+        cutBytes = bytes;
         cutOccurred = false;
     }
     bool powerCutOccurred()
@@ -183,20 +185,28 @@ void flash_range_program(const uint32_t offset, const uint8_t* data, const size_
                 return;
             }
             done = count / 2;
+            if ((cutBytes != 0) && (cutBytes < count))
+            {
+                done = cutBytes;
+            }
             break;
         case Hit::Full:
             break;
     }
+    // programming only clears bits: a failed program leaves the first byte it would change as it is
+    bool failing = sim::failProgram || failCall;
     for (size_t i = 0; i < done; ++i)
     {
         if (FLASH[offset + i] != 0xff)
         {
             ++sim::programOnDirty;
         }
-        FLASH[offset + i] &= data[i];
-    }
-    if (sim::failProgram || failCall)
-    {
-        FLASH[offset] ^= 1;
+        const uint8_t programmed = FLASH[offset + i] & data[i];
+        if (failing && (programmed != FLASH[offset + i]))
+        {
+            failing = false;
+            continue;
+        }
+        FLASH[offset + i] = programmed;
     }
 }
