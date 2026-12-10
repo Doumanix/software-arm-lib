@@ -303,7 +303,7 @@ if(_flash)
     message(FATAL_ERROR "RP2350 RAM check of ${_name}: ${_count} function(s) of the interrupt path in flash "
             "(entries ${_found}):\n${_text}"
             "Add the object file of the source to both EXCLUDE_FILE lists in sblib/linker/rp2350/memmap_default.ld, "
-            "e.g. *libsblib_rp2350.a:<file>.cpp.obj for sblib/src/.../<file>.cpp.")
+            "e.g. *libsblib_rp2350.a:<file>.cpp.o* for sblib/src/.../<file>.cpp.")
 endif()
 
 string(TIMESTAMP _end "%s%f")
