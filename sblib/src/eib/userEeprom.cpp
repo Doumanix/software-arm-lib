@@ -49,18 +49,6 @@ uint8_t* UserEeprom::findValidPage() const
     return nullptr; // no valid page found
 }
 
-void UserEeprom::readUserEeprom()
-{
-    uint8_t* page = findValidPage();
-
-    if (page)
-        memcpy(userEepromData, page, size());
-    else
-        memset(userEepromData, 0, size()); ///\todo should filling with zeros indicate a readError? if yes, then it should be somewhere reported
-
-    modified(false);
-}
-
 bool UserEeprom::writeUserEeprom()
 {
     if (!isModified())
@@ -141,7 +129,18 @@ UserEeprom::UserEeprom(const uint32_t start, const uint32_t size, const uint32_t
     userEepromFlashSize(flashSize),
     storage(nullptr)
 {
-    readUserEeprom();
+    uint8_t* page = findValidPage();
+
+    if (page)
+    {
+        memcpy(userEepromData, page, size);
+    }
+    else
+    {
+        memset(userEepromData, 0, size); ///\todo should filling with zeros indicate a readError? if yes, then it should be somewhere reported
+    }
+
+    modified(false);
 }
 
 UserEeprom::UserEeprom(const uint32_t start, const uint32_t size, UserEepromBackend* backend) :

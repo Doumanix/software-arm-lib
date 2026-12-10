@@ -34,31 +34,35 @@ static std::vector<TestSize> testSizes = {
 // resultFlashStart is the start in a flash of 64 KiB, the preset x64_rp simulates a larger flash
 constexpr uint32_t ResultFlashSize = 0x10000;
 
+/**
+ * @return true if all bytes of the user EEPROM are @p value. The RAM mirror starts with the last valid page of the
+ *         flash sector, with zeros if there is none (UserEeprom constructor).
+ */
+static bool allBytesAre(const TestUserEeprom& userEeprom, const uint8_t value)
+{
+    std::vector<uint8_t> bytes(userEeprom.size());
+    return userEeprom.read(userEeprom.startAddr(), bytes.data(), userEeprom.size()) &&
+           (bytes == std::vector<uint8_t>(userEeprom.size(), value));
+}
+
 TEST_CASE("User EEPROM test", "[userEeprom]")
 {
     // Test declared ranges
     for (const auto& [start, size, flashSize, resultFlashStart] : testSizes)
     {
-        // Test a new mcu with erased flash
+        // Test a new mcu with erased flash: no valid page, so zeros instead of the 0xff of the flash
         IAP_Init_Flash(0xff);
         auto testUserEeprom = new TestUserEeprom(start, size, flashSize);
-        uint8_t* validPage = testUserEeprom->findValidPage();
-        REQUIRE(validPage == nullptr);
+        REQUIRE(allBytesAre(*testUserEeprom, 0));
         delete testUserEeprom;
 
-        // Test a mcu with erased flash
+        // Test a mcu with written flash: all pages are valid, the mirror reads the last one (other pattern)
         IAP_Init_Flash(0x31);
+        uint8_t* lastPage = &FLASH[(FLASH_SIZE - ResultFlashSize) + resultFlashStart];
+        memset(lastPage, 0x32, size);
         testUserEeprom = new TestUserEeprom(start, size, flashSize);
-        validPage = testUserEeprom->findValidPage();
-        // uint32_t i = iapFlashSize();
-        // while (i > 0)
-        // {
-        //     if (&FLASH[i] == validPage)
-        //         break;
-        //     i--;
-        // }
-        // printf("i: %x\n", i);
-        REQUIRE(validPage == (&FLASH[(FLASH_SIZE - ResultFlashSize) + resultFlashStart]));
+        REQUIRE(testUserEeprom->lastEepromPage() == lastPage);
+        REQUIRE(allBytesAre(*testUserEeprom, 0x32));
         delete testUserEeprom;
     }
 }

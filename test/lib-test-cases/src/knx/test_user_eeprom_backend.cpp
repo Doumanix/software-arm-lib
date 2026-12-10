@@ -55,6 +55,19 @@ TEST_CASE("A failed flush of the backend keeps the user EEPROM modified", "[user
     CHECK_FALSE(eeprom.isModified());
 }
 
+TEST_CASE("A user EEPROM with a backend doesn't read the flash sector of the RAM mirror", "[userEeprom][backend]")
+{
+    IAP_Init_Flash(0xff);
+    TestUserEeprom mirror(EepromStart, EepromSize, MirrorFlashSize);
+    REQUIRE(mirror.setUInt8(TestAddress, TestValue));
+    REQUIRE(mirror.writeUserEeprom());
+
+    ProbeBackend backend(EepromSize);
+    TestUserEeprom eeprom(EepromStart, EepromSize, &backend);
+    CHECK(eeprom.getUInt8(TestAddress) == 0); // the content of the backend, not the page in the flash
+    CHECK_FALSE(eeprom.isModified());
+}
+
 TEST_CASE("A busy backend delays the write of the user EEPROM", "[userEeprom][backend]")
 {
     IAP_Init_Flash(0xff);
@@ -81,7 +94,8 @@ TEST_CASE("A failed flash write of the RAM mirror keeps the user EEPROM modified
     {
         iap_fail_countdown = 1; // the first write erases the sector
         CHECK_FALSE(eeprom.writeUserEeprom());
-        CHECK(eeprom.findValidPage() == nullptr);
+        TestUserEeprom restarted(EepromStart, EepromSize, MirrorFlashSize); // reads the flash again
+        CHECK(restarted.getUInt8(TestAddress) == 0); // no valid page in the flash
     }
 
     SECTION("programming fails")
@@ -94,7 +108,6 @@ TEST_CASE("A failed flash write of the RAM mirror keeps the user EEPROM modified
     CHECK(eeprom.isModified());
     CHECK(eeprom.writeUserEeprom());
     CHECK_FALSE(eeprom.isModified());
-    uint8_t* page = eeprom.findValidPage();
-    REQUIRE(page != nullptr);
-    CHECK(page[TestOffset] == TestValue);
+    TestUserEeprom restarted(EepromStart, EepromSize, MirrorFlashSize); // reads the valid page of the flash
+    CHECK(restarted.getUInt8(TestAddress) == TestValue);
 }

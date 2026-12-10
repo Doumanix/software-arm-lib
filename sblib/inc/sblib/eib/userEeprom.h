@@ -42,7 +42,10 @@ public:
     UserEeprom& operator=(const UserEeprom&) = delete;
     UserEeprom& operator=(UserEeprom&&) = delete;
 
-    /** User EEPROM with the RAM mirror, persisted in pages of @p flashSize bytes. */
+    /**
+     * User EEPROM with the RAM mirror, persisted in pages of @p flashSize bytes. The mirror starts with the last
+     * valid page of the flash sector (@ref findValidPage), with zeros if there is none.
+     */
     explicit UserEeprom(uint32_t start, uint32_t size, uint32_t flashSize);
 
     /**
@@ -236,9 +239,6 @@ public:
     bool writeUserEeprom();
 
 protected:
-    /** Reads the RAM mirror from the flash, unsaved changes are lost. Only for the RAM mirror (no backend). */
-    void readUserEeprom();
-
     /**
      * Finds the last valid page in the flash sector.
      *
