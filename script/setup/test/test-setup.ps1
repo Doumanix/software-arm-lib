@@ -2949,6 +2949,28 @@ if (Start-Case 'mcuxpresso build with changes in the repositories fails 7j') {
 }
 
 # A .cproject with changes of the developer before the build is not reset and is marked in the list of 7j
+# 7i finds the IDE of the pinned version: another build in its folder (an update after step 5) or no IDE make it FAIL
+if (Start-Case '7i fails with mcuxpresso of another build') {
+    Invoke-McuxBuild @{} @('--stop-after', '6')
+    $first = $Rc
+    [System.IO.File]::Delete((Join-Path $Dir ('nxp\MCUXpressoIDE_9.9.99\ide\plugins\' +
+                                              'com.nxp.mcuxpresso.ide_9.9.0.202601010000.jar')))
+    New-McuxInstall (Join-Path $Dir 'nxp\MCUXpressoIDE_9.9.99') '9.9 [Build 98]'
+    Invoke-McuxBuild
+    $other = $Rc -eq 5 -and
+             (Test-Output "[7] (i) FAIL: MCUXpresso IDE 9.9.98 in $Dir\nxp\MCUXpressoIDE_9.9.99, pinned is 9.9.99")
+    [System.IO.File]::Delete((Join-Path $Dir 'nxp\MCUXpressoIDE_9.9.99\ide\mcuxpressoidec.exe'))
+    Invoke-McuxBuild
+    if ($first -eq 0 -and $other -and $Rc -eq 5 -and
+        (Test-Output "[7] (i) FAIL: no MCUXpresso IDE in $Dir\nxp\MCUXpressoIDE_9.9.99\ide\mcuxpressoidec.exe") -and
+        (Test-Output '[7] (j) FAIL: no MCUXpresso IDE in ') -and
+        (Test-FileLine (Join-Path $Dir 'setup-report.txt') '  7j  FAIL')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $first and $Rc"
+    }
+}
+
 if (Start-Case 'mcuxpresso build marks an own .cproject change') {
     Invoke-McuxBuild @{} @('--stop-after', '6')
     $own = Join-Path (Get-LibDir) 'sblib\.cproject'
