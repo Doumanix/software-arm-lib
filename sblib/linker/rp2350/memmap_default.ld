@@ -24,9 +24,10 @@
  *
  * Check: after linking, cmake/rp2350/sblib_ram_check.cmake fails the build if a function reached by direct calls
  * from the interrupt entries listed there (with the implementations of the bus callbacks and of the address table)
- * lies in flash, and names the source file whose object is missing here. Other indirect calls (virtual functions,
- * function pointers) are not followed, and interrupt handlers of the application are not checked; an application
- * places them in RAM with __not_in_flash_func.
+ * lies in flash, and names the source file whose object is missing here. It also fails if the EXCLUDE_FILE lists of
+ * .text and .rodata differ: keep them equal. Other indirect calls (virtual functions, function pointers) are not
+ * followed, and interrupt handlers of the application are not checked; an application places them in RAM with
+ * __not_in_flash_func.
  *
  */
 

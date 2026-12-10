@@ -15,6 +15,9 @@
 #   ram-path-entry-missing.dis      as clean, but without pioRxIrq
 #   ram-path-addr-table-to-flash.dis    as clean, with the address table: indexOfAddr(), tableLength() and
 #                                       readAddrTable() are entries by a pattern, readAddrTable() calls the flash
+#   memmap-lists-differ.ld              memory map whose EXCLUDE_FILE list of .rodata lacks bus.cpp
+# All other cases use the real memory map sblib/linker/rp2350/memmap_default.ld, so the clean case also checks that
+# its two EXCLUDE_FILE lists are equal.
 # The last line has the form of the Catch result, so that the CTest evaluation of the CI and of the port regression
 # counts the cases.
 #
@@ -45,8 +48,9 @@ function(t_check case condition text)
 endfunction()
 
 # Runs the script on a fixture: out_rc = exit code, out_text = stdout and stderr with single spaces
+# ARGN: more -D options of the script
 function(t_run fixture out_rc out_text)
-    execute_process(COMMAND "${CMAKE_COMMAND}" "-DDISASSEMBLY=${T_FIXTURES}/${fixture}" -P "${T_SCRIPT}"
+    execute_process(COMMAND "${CMAKE_COMMAND}" "-DDISASSEMBLY=${T_FIXTURES}/${fixture}" ${ARGN} -P "${T_SCRIPT}"
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err)
     set(${out_rc} "${_rc}" PARENT_SCOPE)
     # CMake wraps the lines of an error message: compare with single spaces
@@ -97,6 +101,13 @@ foreach(_entry IN ITEMS _ZN10AddrTables11indexOfAddrEi _ZN10AddrTables11tableLen
     string(FIND "${_text}" "${_entry}" _pos)
     t_check("${_case}" "${_pos} GREATER -1" "entry ${_entry} missing:\n${_text}")
 endforeach()
+
+# Case 6: different EXCLUDE_FILE lists of .text and .rodata fail and name the object
+set(_case "lists differ")
+t_run(ram-path-clean.dis _rc _text "-DLINKER_SCRIPT=${T_FIXTURES}/memmap-lists-differ.ld")
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "differ (only in .text: *libsblib_rp2350.a:bus.cpp.o*; only in .rodata: )" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "object missing in .rodata not named:\n${_text}")
 
 get_property(_cases GLOBAL PROPERTY T_CASES)
 get_property(_assertions GLOBAL PROPERTY T_ASSERTIONS)

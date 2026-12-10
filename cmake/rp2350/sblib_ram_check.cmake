@@ -4,6 +4,7 @@
 #   cmake -DELF=<elf> -DOBJDUMP=<objdump> [-DADDR2LINE=<addr2line>] [-DCXXFILT=<c++filt>]
 #         [-DREPORT=<file>] -P sblib_ram_check.cmake
 #   cmake -DDISASSEMBLY=<output of objdump -d> [-DREPORT=<file>] -P sblib_ram_check.cmake   (test, no toolchain)
+#   [-DLINKER_SCRIPT=<file>] another memory map instead of sblib/linker/rp2350/memmap_default.ld (test)
 #
 # The functions of the bus, timer and PIO interrupts come into RAM by a list of object files in the EXCLUDE_FILE
 # lists of sblib/linker/rp2350/memmap_default.ld. A new or renamed file in the interrupt path would run from the
@@ -13,7 +14,8 @@
 # map"). ROM and RAM are allowed. Indirect calls (virtual functions, function pointers) are not followed; the
 # implementations of the bus callbacks and of the address table are entries of their own (RAM_CHECK_ENTRY_PATTERNS).
 # The message names the function, its caller and its source file; the object file of that source file belongs into
-# both EXCLUDE_FILE lists.
+# both EXCLUDE_FILE lists. The script sees only functions: it fails as well if the two lists differ, otherwise the
+# constants of an object could stay in flash while its code runs from RAM.
 # REPORT=<file>: also lists every direct call from any RAM function into the flash (measurement, never an error).
 
 cmake_minimum_required(VERSION 3.23)
@@ -72,6 +74,39 @@ function(ram_check_tool_lines tool out)
     endif()
     set(${out} "${_lines}" PARENT_SCOPE)
 endfunction()
+
+# The EXCLUDE_FILE lists of .text and .rodata in the memory map must name the same objects
+if(NOT LINKER_SCRIPT)
+    set(LINKER_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/../../sblib/linker/rp2350/memmap_default.ld")
+endif()
+file(READ "${LINKER_SCRIPT}" _ld)
+foreach(_section IN ITEMS text rodata)
+    if(NOT _ld MATCHES "EXCLUDE_FILE\\(([^)]+)\\) *\\.${_section}\\*\\)")
+        message(FATAL_ERROR "RP2350 RAM check: no EXCLUDE_FILE list of .${_section} in ${LINKER_SCRIPT}")
+    endif()
+    string(REGEX REPLACE "[ \t\r\n]+" ";" _objects "${CMAKE_MATCH_1}")
+    list(REMOVE_ITEM _objects "")
+    list(SORT _objects)
+    set(_objects_${_section} "${_objects}")
+endforeach()
+if(NOT _objects_text STREQUAL _objects_rodata)
+    set(_only_text "")
+    foreach(_object IN LISTS _objects_text)
+        if(NOT _object IN_LIST _objects_rodata)
+            list(APPEND _only_text "${_object}")
+        endif()
+    endforeach()
+    set(_only_rodata "")
+    foreach(_object IN LISTS _objects_rodata)
+        if(NOT _object IN_LIST _objects_text)
+            list(APPEND _only_rodata "${_object}")
+        endif()
+    endforeach()
+    list(JOIN _only_text " " _only_text)
+    list(JOIN _only_rodata " " _only_rodata)
+    message(FATAL_ERROR "RP2350 RAM check: the EXCLUDE_FILE lists of .text and .rodata in ${LINKER_SCRIPT} differ "
+            "(only in .text: ${_only_text}; only in .rodata: ${_only_rodata}). Both lists must name the same objects.")
+endif()
 
 if(DISASSEMBLY)
     set(_dis "${DISASSEMBLY}")
