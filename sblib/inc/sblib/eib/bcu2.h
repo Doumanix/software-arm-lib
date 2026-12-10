@@ -152,7 +152,12 @@ public:
     /** The extension (@ref setUserMemoryExtension) first, the rest like @ref BcuDefault::processApciMemoryReadPDU */
     bool processApciMemoryReadPDU(int addressStart, uint8_t* payLoad, int lengthPayLoad) override;
 
-    /** The extension (@ref setUserMemoryExtension) first, the rest like @ref BcuDefault::processApciMemoryWritePDU */
+    /**
+     * The extension (@ref setUserMemoryExtension) first, the rest like @ref BcuDefault::processApciMemoryWritePDU.
+     * @details A load state that left Loaded goes to the flash with the user EEPROM before a write of the
+     *          @ref MemMapper or of the extension (@ref writesMapperOrExtension). If that fails, it is an error during
+     *          the load process (@ref userMemoryWriteFailed) and nothing is written.
+     */
     bool processApciMemoryWritePDU(int addressStart, uint8_t* payLoad, int lengthPayLoad) override;
 
     /**
@@ -278,6 +283,20 @@ protected:
      * @return true if all pieces were done, false at the first one that failed (the pieces before are done)
      */
     bool extensionMemoryOperation(uint32_t addressStart, uint8_t* payLoad, uint32_t lengthPayLoad, bool readMem);
+
+    /**
+     * Writes the user EEPROM if a load state left Loaded (@ref UserEeprom::leftLoaded), with the bus paused.
+     *
+     * @return false if the user EEPROM couldn't be written
+     */
+    bool storeLeftLoaded();
+
+    /**
+     * @return true if a memory telegram of @p length bytes from @p addressStart writes the @ref MemMapper or the
+     *         extension (@ref setUserMemoryExtension): both write a page to the flash as soon as a write reaches the
+     *         next one.
+     */
+    [[nodiscard]] bool writesMapperOrExtension(uint32_t addressStart, uint32_t length) const;
 
     UserMemoryExtension* memoryExtension = nullptr; //!< see @ref setUserMemoryExtension
 };

@@ -597,7 +597,7 @@ TEST_CASE("MASK0701 store: a power cut after the parameters while loading leaves
 }
 
 TEST_CASE("MASK0701: a power cut while the parameters in a MemMapper cross pages leaves no mixed loaded state",
-          "[mask0701][loadstate][PowerCut][no_eeprom_pointer][.]")
+          "[mask0701][loadstate][PowerCut][no_eeprom_pointer]")
 {
     for (const char* backend: {"mirror", "flash", "store"})
     {
@@ -616,7 +616,7 @@ TEST_CASE("MASK0701 spi: a power cut while the parameters in a MemMapper cross p
 }
 
 TEST_CASE("MASK0701 store: a power cut while the parameters in the extension cross pages leaves no mixed loaded state",
-          "[mask0701][loadstate][PowerCut][no_eeprom_pointer][.]")
+          "[mask0701][loadstate][PowerCut][no_eeprom_pointer]")
 {
     checkCutsOverPages("store", Target::Extension, true);
 }
