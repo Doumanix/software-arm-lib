@@ -30,6 +30,10 @@
 #   ram-path-send-to-flash.dis          as clean, BcuBase::send() calls iapProgram() through the veneer
 #   ram-path-bcu2-clean.dis             as clean, with UserEepromBCU2::readBlock() and addrTabAddr() (a BCU2)
 #   ram-path-bcu2-addr-tab-missing.dis  as bcu2-clean, but without UserEepromBCU2::addrTabAddr()
+#   ram-path-systemb-clean.dis          as bcu2-clean, plus UserEepromSYSTEMB::addrTabAddr() and AddrTablesSYSTEMB
+#   ram-path-class-renamed-user-eeprom.dis  as bcu2-clean, UserEeprom renamed
+#   ram-path-class-renamed-bcu2.dis     as bcu2-clean, UserEepromBCU2 renamed (UserEepromBCU3)
+#   ram-path-class-renamed-systemb.dis  as systemb-clean, UserEepromSYSTEMB renamed (UserEepromSYSTEMC)
 # All other cases use the real memory map sblib/linker/rp2350/memmap_default.ld, so the clean case also checks that
 # its two EXCLUDE_FILE lists are equal.
 # The last line has the form of the Catch result, so that the CTest evaluation of the CI and of the port regression
@@ -190,9 +194,44 @@ t_check("${_case}" "${_pos} GREATER -1" "summary missing:\n${_text}")
 set(_case "bcu2 addrTabAddr missing")
 t_run(ram-path-bcu2-addr-tab-missing.dis _rc _text)
 t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
-set(_pattern "^_ZNK(14UserEepromBCU2|17UserEepromSYSTEMB)11addrTabAddrEv$")
+set(_pattern "^_ZNK14UserEepromBCU211addrTabAddrEv$")
 string(FIND "${_text}" "entry patterns \"${_pattern}\" match no function" _pos)
 t_check("${_case}" "${_pos} GREATER -1" "pattern of addrTabAddr() not named:\n${_text}")
+
+# Case 17: a SYSTEMB (functions of UserEepromBCU2 and of UserEepromSYSTEMB) passes, both addrTabAddr() are entries
+set(_case "systemb clean")
+t_run(ram-path-systemb-clean.dis _rc _text)
+t_check("${_case}" "${_rc} EQUAL 0" "exit code ${_rc}, expected 0:\n${_text}")
+string(FIND "${_text}" "19 interrupt entries, 21 functions reached, none in flash" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "summary missing:\n${_text}")
+
+# Cases 18 to 20: each class of the patterns renamed in a program that has the other ones (one pattern per class, a
+# function of another class must not cover it); the rule names the pattern of the renamed class and no other
+set(_user_eeprom "\"^_ZNK10UserEeprom9readBlockE[jm]Ph[jm]$\"")
+set(_bcu2_read "\"^_ZNK14UserEepromBCU29readBlockE[jm]Ph[jm]$\"")
+set(_bcu2_addr "\"^_ZNK14UserEepromBCU211addrTabAddrEv$\"")
+set(_systemb_addr "\"^_ZNK17UserEepromSYSTEMB11addrTabAddrEv$\"")
+
+# Case 18: UserEeprom renamed in a BCU2: UserEepromBCU2::readBlock() does not cover its pattern
+set(_case "class UserEeprom renamed")
+t_run(ram-path-class-renamed-user-eeprom.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "entry patterns ${_user_eeprom} match no function" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "pattern of UserEeprom::readBlock() not named alone:\n${_text}")
+
+# Case 19: UserEepromBCU2 renamed: the class of the address table still makes both of its patterns required
+set(_case "class UserEepromBCU2 renamed")
+t_run(ram-path-class-renamed-bcu2.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "entry patterns ${_bcu2_read} ${_bcu2_addr} match no function" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "patterns of UserEepromBCU2 not named alone:\n${_text}")
+
+# Case 20: UserEepromSYSTEMB renamed in a SYSTEMB: addrTabAddr() of UserEepromBCU2 does not cover its pattern
+set(_case "class UserEepromSYSTEMB renamed")
+t_run(ram-path-class-renamed-systemb.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "entry patterns ${_systemb_addr} match no function" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "pattern of UserEepromSYSTEMB::addrTabAddr() not named alone:\n${_text}")
 
 get_property(_cases GLOBAL PROPERTY T_CASES)
 get_property(_assertions GLOBAL PROPERTY T_ASSERTIONS)
