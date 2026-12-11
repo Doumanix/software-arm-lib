@@ -158,8 +158,7 @@ namespace
     }
 } // namespace
 
-TEST_CASE("Serial:: write(data, count) of more than the transmit buffer with an idle transmitter",
-          "[serial][!shouldfail]")
+TEST_CASE("Serial:: write(data, count) of more than the transmit buffer with an idle transmitter", "[serial]")
 {
     TransmitterModel model;
     const std::vector<uint8_t> data = testBytes(200, 0);
@@ -183,8 +182,7 @@ TEST_CASE("Serial:: write(data, count) of exactly the transmit buffer with an id
     CHECK(Serial::testGetSentBytes() == data);
 }
 
-TEST_CASE("Serial:: write(data, count) of one byte more than the transmit buffer with an idle transmitter",
-          "[serial][!shouldfail]")
+TEST_CASE("Serial:: write(data, count) of one byte more than the transmit buffer with an idle transmitter", "[serial]")
 {
     TransmitterModel model;
     const std::vector<uint8_t> data = testBytes(TransmitBufferBytes + 1, 2);
@@ -196,7 +194,7 @@ TEST_CASE("Serial:: write(data, count) of one byte more than the transmit buffer
     CHECK(Serial::testGetSentBytes() == data);
 }
 
-TEST_CASE("Serial:: write(ch) and write(data, count) mixed with an idle transmitter", "[serial][!shouldfail]")
+TEST_CASE("Serial:: write(ch) and write(data, count) mixed with an idle transmitter", "[serial]")
 {
     TransmitterModel model;
     const std::vector<uint8_t> data = testBytes(150, 3);

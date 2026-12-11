@@ -328,12 +328,15 @@ uint32_t Serial::write(const uint8_t* data, const uint32_t count)
         return 0;
     }
 
+    const bool transmitBufferWasEmpty = transmitBuffer->empty();
     uint32_t written = 0;
     for (uint32_t i = 0; i < count; i++)
     {
         while (!transmitBuffer->push(data[i]))
         {
-            // Wait until there is space in the transmit buffer
+            // The transmit buffer is full. Start the transmitter in case it is idle, otherwise no interrupt
+            // makes space. If it is sending, the interrupt finds the THR not empty and returns.
+            setPendingInterrupt(UART_IRQn);
             waitForInterrupt();
         }
         written++;
@@ -345,15 +348,16 @@ uint32_t Serial::write(const uint8_t* data, const uint32_t count)
 #endif
     }
 
-    if (transmitBuffer->available() == count)
+    // Start the transmitter in case it is idle
+    setPendingInterrupt(UART_IRQn);
+
+    if (transmitBufferWasEmpty)
     {
-        // Transmitter hold register is empty (THRE)
-        setPendingInterrupt(UART_IRQn);
         writeDirect += written;
     }
     else
     {
-        writeQueued+= written;
+        writeQueued += written;
     }
     return written;
 }

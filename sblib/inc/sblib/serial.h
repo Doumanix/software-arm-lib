@@ -240,6 +240,9 @@ public:
     /**
      * @brief Write a number of bytes to the serial port.
      *
+     * @details Waits while the transmit buffer is full and starts the transmitter if it is idle, so also more bytes
+     *          than the transmit buffer holds are written.
+     *
      * @param data  The bytes to write.
      * @param count The number of bytes to write.
      * @return The number of bytes that were written.
