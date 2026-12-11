@@ -452,6 +452,19 @@ TEST_CASE("I2C master shared cases on the LPC111x model", "[i2c][i2c_master][i2c
     }
 }
 
+TEST_CASE("I2C master forced access without a START", "[i2c][i2c_master]")
+{
+    // 15.10.6.3: the bus stays busy after the forced access as well; i2c_master.h: Timeout, controller reset to idle
+    initMaster();
+    I2cBusModel model({{I2cModelBusBusy, 0}, {I2cModelStall, 0}});
+    model.start();
+    const auto time = runTime([]() { return true; });
+    REQUIRE(i2cMaster.write(cases::SlaveAddress, cases::TxBytes, 1, cases::Limit) == I2cMasterResult::Timeout);
+    REQUIRE(model.busActions() == std::vector<std::string>{"S", "FORCE"});
+    REQUIRE(LPC_I2C->CONCLR == (ConAa | ConSi | ConSta | ConI2en));
+    REQUIRE(LPC_I2C->CONSET == ConI2en);
+}
+
 namespace
 {
     /// After the recovery: pins back to I2C as inputs, controller enabled (i2c_master.h, recoverBus())
