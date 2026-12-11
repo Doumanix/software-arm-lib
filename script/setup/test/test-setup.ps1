@@ -963,7 +963,10 @@ if (Start-Case 'old layout stops with a hint') {
     Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
     $old = Join-Path $Dir 'repos\software-arm-incubation\software-arm-lib'
     $lib = Get-LibDir
-    Move-Item -LiteralPath $lib -Destination $old
+    # Without a clone next to the apps (a broken setup) the checks below fail, the tests go on
+    if (Test-Path -LiteralPath $lib) {
+        Move-Item -LiteralPath $lib -Destination $old
+    }
     $state = Join-Path $Dir 'setup-state.txt'
     $stateBefore = [System.IO.File]::ReadAllText($state)
     Invoke-Setup @('--yes', '--stop-after', '4', '--restart')

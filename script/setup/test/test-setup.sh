@@ -938,7 +938,8 @@ start "old layout stops with a hint"
 custom_args
 run --yes --stop-after 3 "${CUSTOM[@]}"
 old="$DIR/repos/software-arm-incubation/software-arm-lib"
-mv -- "$DIR/repos/software-arm-lib" "$old"
+# Without a clone next to the apps (a broken setup) the checks below fail, the suite goes on
+mv -- "$DIR/repos/software-arm-lib" "$old" || true
 state_before=$(cat "$DIR/setup-state.txt")
 run --yes --stop-after 4 --restart
 if [[ $RC == 4 && -d $old/.git && ! -e $DIR/repos/software-arm-lib ]] &&
@@ -956,7 +957,7 @@ start "old layout clone besides the new one warns"
 custom_args
 run --yes --stop-after 3 "${CUSTOM[@]}"
 old="$DIR/repos/software-arm-incubation/software-arm-lib"
-"${GIT[@]}" clone -q -- "$FIX_LIB" "$old"
+"${GIT[@]}" clone -q -- "$FIX_LIB" "$old" || true
 run --yes --stop-after 4
 if [[ $RC == 0 && -d $old/.git ]] &&
    grep -qF "WARNING: $old is a library clone of the earlier layout and is not used; the library is" "$OUT" &&
