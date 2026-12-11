@@ -372,12 +372,12 @@ eclipse_fixture() {
     printf '<?xml version="1.0" encoding="UTF-8" standalone="no"?>\n<cproject/>\n' > "$1/.cproject"
 }
 
-# Fixtures: a library with script/tool-pins.txt on branch work, apps with a submodule software-arm-lib, Pico SDK and
+# Fixtures: a library with script/tool-pins.txt on branch work, apps without a submodule, Pico SDK and
 # picotool repositories with the tag 2.2.0, an OpenOCD archive whose openocd stub writes its arguments to
 # openocd-marker in the current folder, VS Code with two extensions (make_vscode_fixture), CLion and the dummy of the
 # MCUXpresso installer (make_mcuxpresso_fixture)
 make_fixtures() {
-    local base="$WORK/fixture repos" lib_hash sdk_hash picotool_hash openocd_sha top
+    local base="$WORK/fixture repos" sdk_hash picotool_hash openocd_sha top
     FIX_LIB="$base/lib"
     FIX_APPS="$base/apps"
     FIX_CMAKE="$base/cmake files"
@@ -449,13 +449,9 @@ make_fixtures() {
     "${GIT[@]}" -C "$FIX_LIB" add -A
     "${GIT[@]}" -C "$FIX_LIB" commit -q -m lib
     "${GIT[@]}" -C "$FIX_LIB" branch -q work
-    lib_hash=$("${GIT[@]}" -C "$FIX_LIB" rev-parse HEAD)
-    printf '[submodule "software-arm-lib"]\n\tpath = software-arm-lib\n\turl = https://example.invalid/lib.git\n' \
-        > "$FIX_APPS/.gitmodules"
     printf '{}\n' > "$FIX_APPS/actuators/outputs/out8-bcu1/CMakePresets.json"
     "${GIT[@]}" -C "$FIX_APPS" init -q
     "${GIT[@]}" -C "$FIX_APPS" add -A
-    "${GIT[@]}" -C "$FIX_APPS" update-index --add --cacheinfo "160000,$lib_hash,software-arm-lib"
     "${GIT[@]}" -C "$FIX_APPS" commit -q -m apps
     "${GIT[@]}" -C "$FIX_APPS" branch -q work
 }
@@ -513,6 +509,14 @@ expect 0 "may not contain script/build-lpc.cmake"
 start "profile darthyson branches"
 run --yes --dry-run --profile darthyson
 expect 0 "software-arm-incubation.git (dev/apps-lib-refactor)"
+
+start "profile darthyson warns about the submodule layout"
+run --yes --dry-run --profile darthyson
+expect 0 "the apps of the profile darthyson still use the submodule layout"
+
+start "profile menu names the submodule layout"
+run_input 'forks\n' --dry-run
+expect 0 "selfbus    Selfbus upstream main (submodule layout: IDE and CMake miss the library, to look at only)"
 
 start "interactive profile choice"
 run_input 'selfbus\n' --dry-run
@@ -904,10 +908,11 @@ if [[ $RC == 0 && "$(files_in_dir)" == "setup.log " ]]; then pass; else fail "rc
 start "clone until step 3"
 custom_args
 run --yes --stop-after 3 "${CUSTOM[@]}"
-lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+lib="$DIR/repos/software-arm-lib"
 if [[ $RC == 0 && -f $lib/script/tool-pins.txt ]] &&
    [[ "$(git -C "$lib" symbolic-ref --short HEAD)" == work ]] &&
-   [[ "$(git -C "$DIR/repos/software-arm-incubation" config submodule.software-arm-lib.url)" -ef $FIX_LIB ]] &&
+   [[ ! -e $DIR/repos/software-arm-incubation/software-arm-lib ]] &&
+   [[ -z "$(git -C "$DIR/repos/software-arm-incubation" config --get-regexp '^submodule\.' || true)" ]] &&
    grep -q '^hash.lib=[0-9a-f]\{40\}$' "$DIR/setup-state.txt" && grep -qx 'done=3' "$DIR/setup-state.txt" &&
    grep -q '\[3\] lib  [0-9a-f]\{40\} (work)' "$DIR/setup.log"; then
     pass
@@ -934,6 +939,41 @@ OUT="$DIR.conflict.out"
 run --yes --stop-after 4 --profile custom --lib-url "$FIX_LIB" --lib-branch other --apps-url "$FIX_APPS" \
     --apps-branch work
 expect 2 "the earlier run used 'work'. Use --restart"
+
+# Earlier layout: the library in the submodule path of the apps and none next to them. The setup stops before any step
+# with the way to move it and changes nothing (also not with --restart).
+start "old layout stops with a hint"
+custom_args
+run --yes --stop-after 3 "${CUSTOM[@]}"
+old="$DIR/repos/software-arm-incubation/software-arm-lib"
+# Without a clone next to the apps (a broken setup) the checks below fail, the suite goes on
+mv -- "$DIR/repos/software-arm-lib" "$old" || true
+state_before=$(cat "$DIR/setup-state.txt")
+run --yes --stop-after 4 --restart
+if [[ $RC == 4 && -d $old/.git && ! -e $DIR/repos/software-arm-lib ]] &&
+   grep -qF "ERROR: the library is in $old, the submodule path of the earlier layout." "$OUT" &&
+   grep -qF "Move it (mv \"$old\" \"$DIR/repos/software-arm-lib\") and run the setup again with --restart" "$OUT" &&
+   [[ "$(cat "$DIR/setup-state.txt")" == "$state_before" && ! -e $DIR/setup-state.txt.old ]] &&
+   ! grep -qF "[0] " "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# Both layouts: the clone next to the apps is used, the old one only gets a warning and stays
+start "old layout clone besides the new one warns"
+custom_args
+run --yes --stop-after 3 "${CUSTOM[@]}"
+old="$DIR/repos/software-arm-incubation/software-arm-lib"
+"${GIT[@]}" clone -q -- "$FIX_LIB" "$old" || true
+run --yes --stop-after 4
+if [[ $RC == 0 && -d $old/.git ]] &&
+   grep -qF "WARNING: $old is a library clone of the earlier layout and is not used; the library is" "$OUT" &&
+   grep -qx 'done=4' "$DIR/setup-state.txt"; then
+    pass
+else
+    fail "rc $RC"
+fi
 
 # The profile custom was called eigen in earlier versions; such a state continues, also with --profile custom
 start "resume takes the old profile name eigen as custom"
@@ -1014,7 +1054,7 @@ fi
 start "cmake download wrong hash"
 custom_args
 run --yes --stop-after 3 "${CUSTOM[@]}"
-lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+lib="$DIR/repos/software-arm-lib"
 zeros=0000000000000000000000000000000000000000000000000000000000000000
 sed -i "s/^CMAKE_LINUX_X86_64_SHA256=.*/CMAKE_LINUX_X86_64_SHA256=$zeros/" "$lib/script/tool-pins.txt"
 SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 SB_SETUP_FAKE_CMAKE_BASE_URL="$FIX_CMAKE_URL" run --yes --stop-after 4
@@ -1046,7 +1086,7 @@ fi
 start "cmake archive without bin/cmake"
 custom_args
 run --yes --stop-after 3 "${CUSTOM[@]}"
-lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+lib="$DIR/repos/software-arm-lib"
 mkdir -p -- "$DIR/bad cmake/cmake-9.9.9-linux-x86_64/bin"
 printf '#!/bin/sh\n' > "$DIR/bad cmake/cmake-9.9.9-linux-x86_64/bin/ctest"
 chmod +x "$DIR/bad cmake/cmake-9.9.9-linux-x86_64/bin/ctest"
@@ -1064,7 +1104,7 @@ fi
 start "pins with a square bracket"
 custom_args
 run --yes --stop-after 3 "${CUSTOM[@]}"
-lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+lib="$DIR/repos/software-arm-lib"
 printf 'OTHER_VALUE=a[b\n' >> "$lib/script/tool-pins.txt"
 run --yes --stop-after 4
 if [[ $RC == 2 && ! -e $DIR/tools/pico-sdk-2.2.0 ]] &&
@@ -1077,7 +1117,7 @@ fi
 start "pins cmake url not https"
 custom_args
 run --yes --stop-after 3 "${CUSTOM[@]}"
-lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+lib="$DIR/repos/software-arm-lib"
 sed -i 's|^CMAKE_BASE_URL=https://|CMAKE_BASE_URL=http://|' "$lib/script/tool-pins.txt"
 SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 run --yes --stop-after 4
 if [[ $RC == 2 && ! -e $DIR/downloads ]] && grep -qF "CMAKE_BASE_URL must start with https://" "$OUT"; then
@@ -1089,7 +1129,7 @@ fi
 start "pins cmake hash not hex"
 custom_args
 run --yes --stop-after 3 "${CUSTOM[@]}"
-lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+lib="$DIR/repos/software-arm-lib"
 sed -i 's/^CMAKE_LINUX_X86_64_SHA256=.*/CMAKE_LINUX_X86_64_SHA256=ABC/' "$lib/script/tool-pins.txt"
 SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 run --yes --stop-after 4
 if [[ $RC == 2 && ! -e $DIR/downloads ]] && grep -qF "is not a SHA-256" "$OUT"; then
@@ -1101,7 +1141,7 @@ fi
 start "pins duplicate key"
 custom_args
 run --yes --stop-after 3 "${CUSTOM[@]}"
-printf 'CMAKE_VERSION=1\n' >> "$DIR/repos/software-arm-incubation/software-arm-lib/script/tool-pins.txt"
+printf 'CMAKE_VERSION=1\n' >> "$DIR/repos/software-arm-lib/script/tool-pins.txt"
 SB_SETUP_FAKE_CMAKE_VERSION=3.25.1 run --yes --stop-after 4
 expect 2 "duplicate key CMAKE_VERSION"
 
@@ -1240,7 +1280,7 @@ fi
 
 start "build check calls build-lpc.cmake"
 setup_fake_cmake
-printf '# stub\n' > "$DIR/repos/software-arm-incubation/software-arm-lib/script/build-lpc.cmake"
+printf '# stub\n' > "$DIR/repos/software-arm-lib/script/build-lpc.cmake"
 ARM_TOOLCHAIN_PATH=/foreign/gcc run --yes
 if [[ $RC == 5 ]] && grep -qF "(a) PASS" "$OUT" && grep -qF "7a  PASS" "$DIR/setup-report.txt" &&
    grep -qF "args: -DCMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH=OFF -DCMAKE_FIND_USE_CMAKE_SYSTEM_PATH=OFF" \
@@ -1341,7 +1381,7 @@ fi
 start "pico sdk wrong commit"
 custom_args
 run --yes --stop-after 3 "${CUSTOM[@]}"
-lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+lib="$DIR/repos/software-arm-lib"
 sed -i "s/^PICO_SDK_COMMIT=.*/PICO_SDK_COMMIT=$(printf '0%.0s' {1..40})/" "$lib/script/tool-pins.txt"
 run --yes --stop-after 4b
 if [[ $RC == 2 && ! -e $DIR/tools/pico-sdk-2.2.0 && ! -e $DIR/tools/.pico-sdk-2.2.0.part ]] &&
@@ -1367,7 +1407,7 @@ fi
 start "pins pico sdk commit with 39 digits"
 custom_args
 run --yes --stop-after 3 "${CUSTOM[@]}"
-lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+lib="$DIR/repos/software-arm-lib"
 sed -i 's/^\(PICO_SDK_COMMIT=.\{39\}\).$/\1/' "$lib/script/tool-pins.txt"
 run --yes --stop-after 4b
 if [[ $RC == 2 && ! -e $DIR/tools/pico-sdk-2.2.0 ]] && grep -qF "PICO_SDK_COMMIT is not a commit hash" "$OUT"; then
@@ -1423,7 +1463,7 @@ fi
 start "pins pico sdk url not https"
 custom_args
 run --yes --stop-after 3 "${CUSTOM[@]}"
-lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+lib="$DIR/repos/software-arm-lib"
 sed -i 's|^PICO_SDK_GIT_URL=https://|PICO_SDK_GIT_URL=http://|' "$lib/script/tool-pins.txt"
 run --yes --stop-after 4b
 if [[ $RC == 2 && ! -e $DIR/tools/pico-sdk-2.2.0 ]] && grep -qF "PICO_SDK_GIT_URL must start with https://" "$OUT"; then
@@ -1754,7 +1794,7 @@ start "vscode wrong hash stops before extracting"
 custom_args
 run --yes --stop-after 4 "${CUSTOM[@]}"
 sed -i "s/^VSCODE_LINUX_X86_64_SHA256=.*/VSCODE_LINUX_X86_64_SHA256=$zeros/" \
-    "$DIR/repos/software-arm-incubation/software-arm-lib/script/tool-pins.txt"
+    "$DIR/repos/software-arm-lib/script/tool-pins.txt"
 run --yes --stop-after 5 --ide vscode
 if [[ $RC == 2 && ! -e $DIR/tools/vscode-1.99.0 && ! -e $DIR/tools/.extract ]] &&
    [[ ! -e $DIR/downloads/code-stable-x64-1.tar.gz ]] && grep -qF "Nothing extracted" "$OUT" &&
@@ -1768,7 +1808,7 @@ start "vsix wrong hash stops before the install"
 custom_args
 run --yes --stop-after 4 "${CUSTOM[@]}"
 sed -i "s/^VSCODE_EXT_MAIN_LINUX_X86_64_SHA256=.*/VSCODE_EXT_MAIN_LINUX_X86_64_SHA256=$zeros/" \
-    "$DIR/repos/software-arm-incubation/software-arm-lib/script/tool-pins.txt"
+    "$DIR/repos/software-arm-lib/script/tool-pins.txt"
 run --yes --stop-after 5 --ide vscode
 if [[ $RC == 2 && "$(cat "$DIR/tools/vscode-1.99.0/data/extensions.txt")" == "test.dep@1.0.0" ]] &&
    [[ ! -e $DIR/downloads/test.main-2.0.0.vsix ]] && grep -qF "SHA-256 of test.main-2.0.0.vsix is" "$OUT"; then
@@ -1808,7 +1848,7 @@ start "clion wrong hash stops before extracting"
 custom_args
 run --yes --stop-after 4 "${CUSTOM[@]}"
 sed -i "s/^CLION_LINUX_X86_64_SHA256=.*/CLION_LINUX_X86_64_SHA256=$zeros/" \
-    "$DIR/repos/software-arm-incubation/software-arm-lib/script/tool-pins.txt"
+    "$DIR/repos/software-arm-lib/script/tool-pins.txt"
 run --yes --stop-after 5 --ide clion
 if [[ $RC == 2 && ! -e $DIR/tools/clion-9.9.9 && ! -e $DIR/downloads/CLion-9.9.9.tar.gz ]] &&
    grep -qF "Nothing extracted" "$OUT"; then
@@ -1852,7 +1892,7 @@ custom_args
 SB_SETUP_FAKE_INSTALLED_PKGS="$SB_SETUP_FAKE_INSTALLED_PKGS $USB_PKGS" \
     run --yes --stop-after 5 --ide vscode "${CUSTOM[@]}"
 ws="$DIR/workspace"
-lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+lib="$DIR/repos/software-arm-lib"
 openocd="$DIR/tools/openocd-0.12.0-7"
 elf='${command:cmake.launchTargetPath}'
 if [[ $RC == 0 && -x $ws/code.sh ]] &&
@@ -1909,7 +1949,7 @@ workspace_folders() {
 start "workspace folders are the preset projects"
 custom_args
 run --yes --stop-after 4 "${CUSTOM[@]}"
-lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+lib="$DIR/repos/software-arm-lib"
 apps="$DIR/repos/software-arm-incubation"
 for project in rp2350-smoke rp2350-knx-bcu1; do
     mkdir -p -- "$lib/examples/$project"
@@ -1930,7 +1970,7 @@ if [[ $RC == 0 && -z $missing && "$(workspace_folders "$ws")" == "$expected" ]] 
    [[ ! -e $lib/CMakePresets.json && ! -e $lib/CMakeLists.txt && ! -e $apps/CMakePresets.json ]] &&
    grep -qF '{"name": "out8-bcu1", "path": ' "$ws" && grep -qF '"cmake.useCMakePresets": "auto"' "$ws" &&
    grep -qF '"cmake.ignoreCMakeListsMissing": true' "$ws" &&
-   grep -qF '"files.exclude": {"software-arm-lib": true}' "$ws" && ! grep -qF "WARNING" "$OUT"; then
+   ! grep -qF '"files.exclude"' "$ws" && ! grep -qF "WARNING" "$OUT"; then
     pass
 else
     fail "rc $RC, without presets:$missing, folders: $(workspace_folders "$ws" | tr '\n' ' ')"
@@ -1942,17 +1982,19 @@ PRESETDIR="$DIR"
 start "code completion from the build check"
 DIR="$PRESETDIR"
 ws="$DIR/workspace/selfbus.code-workspace"
-lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+lib="$DIR/repos/software-arm-lib"
 out8="$DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1"
 expected="\"C_Cpp.default.compileCommands\": [\"$out8/cmake-build/rp2350-pico2/compile_commands.json\", "
 expected+="\"$lib/examples/rp2350-smoke/cmake-build/rp2350-pico2/compile_commands.json\", "
-expected+="\"$lib/examples/rp2350-knx-bcu1/cmake-build/rp2350-pico2/compile_commands.json\"],"
-if grep -qF '"cmake.configureOnOpen": false' "$ws" && grep -qF "$expected" "$ws" &&
+expected+="\"$lib/examples/rp2350-knx-bcu1/cmake-build/rp2350-pico2/compile_commands.json\"]"
+# The last setting, without a comma
+if grep -qF '"cmake.configureOnOpen": false' "$ws" && grep -qxF "        $expected" "$ws" &&
    ! grep -qF "configurationProvider" "$ws"; then
     OUT="$DIR.no-rp.out"
     run --yes --restart --stop-after 5 --ide vscode --no-rp "${CUSTOM[@]}"
     if [[ $RC == 0 ]] && json_valid "$ws" &&
-       grep -qF "\"C_Cpp.default.compileCommands\": [\"$out8/cmake-build/arm/compile_commands.json\"]," "$ws"; then
+       grep -qxF "        \"C_Cpp.default.compileCommands\": [\"$out8/cmake-build/arm/compile_commands.json\"]" \
+           "$ws"; then
         pass
     else
         fail "rc $RC with no-rp: $(grep -F compileCommands "$ws")"
@@ -1965,7 +2007,7 @@ start "workspace leaves out projects without presets"
 custom_args
 run --yes --stop-after 5 --ide vscode "${CUSTOM[@]}"
 ws="$DIR/workspace/selfbus.code-workspace"
-lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+lib="$DIR/repos/software-arm-lib"
 if [[ $RC == 0 && "$(workspace_folders "$ws" | wc -l)" == 4 ]] && json_valid "$ws" &&
    grep -qF "WARNING: $lib/examples/rp2350-smoke has no CMakePresets.json, it is not a folder of the" "$OUT" &&
    grep -qF "WARNING: $lib/examples/rp2350-knx-bcu1 has no CMakePresets.json" "$OUT"; then
@@ -2256,7 +2298,7 @@ start "mcuxpresso workspace imports without a copy"
 mcuxpresso_prepare
 mcuxpresso_download
 mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
-MCUX_LIB="$DIR/repos/software-arm-incubation/software-arm-lib"
+MCUX_LIB="$DIR/repos/software-arm-lib"
 MCUX_WS="$DIR/workspace/mcuxpresso-ws"
 MCUX_PROJECTS="$MCUX_WS/.metadata/.plugins/org.eclipse.core.resources/.projects"
 expected="-nosplash --launcher.suppressErrors -application org.eclipse.cdt.managedbuilder.core.headlessbuild"
@@ -2270,7 +2312,7 @@ if [[ $RC == 0 && -d $MCUX_PROJECTS/sblib && -d $MCUX_PROJECTS/CMSIS_CORE_LPC11x
    grep -qF "[5] reset the import change of vendor/CMSIS_CORE_LPC11xx/.cproject" "$OUT" &&
    grep -qF "[5] reset the import change of logging/.cproject" "$OUT" &&
    grep -qF "[5] reset the import change of actuators/outputs/out8-bcu1/.cproject" "$OUT" &&
-   [[ -z "$(git -C "$DIR/repos/software-arm-incubation" status --porcelain --ignore-submodules=all)" ]] &&
+   [[ -z "$(git -C "$DIR/repos/software-arm-incubation" status --porcelain)" ]] &&
    grep -qF "[5] reset the import change of sblib/.cproject" "$OUT" &&
    grep -qF "[5] wrote $DIR/workspace/mcuxpresso.sh" "$OUT"; then
     pass
@@ -2330,7 +2372,7 @@ fi
 start "mcuxpresso workspace keeps changes of the developer"
 mcuxpresso_prepare
 mcuxpresso_download
-MCUX_LIB="$DIR/repos/software-arm-incubation/software-arm-lib"
+MCUX_LIB="$DIR/repos/software-arm-lib"
 printf '<!-- mine -->\n' >> "$MCUX_LIB/sblib/.cproject"
 printf '<!-- mine -->\n' >> "$MCUX_LIB/logging/.project"
 printf 'mine\n' > "$MCUX_LIB/notes.txt"
@@ -2350,7 +2392,7 @@ start "mcuxpresso failed import resets the rewrites"
 mcuxpresso_prepare
 mcuxpresso_download
 SB_TEST_IDE_IMPORT_FAIL=1 mcuxpresso_run 'y\n' --stop-after 5 --ide mcuxpresso
-if [[ $RC == 2 && -z "$(git -C "$DIR/repos/software-arm-incubation/software-arm-lib" status --porcelain)" ]] &&
+if [[ $RC == 2 && -z "$(git -C "$DIR/repos/software-arm-lib" status --porcelain)" ]] &&
    grep -qF "ERROR: the import into $DIR/workspace/mcuxpresso-ws ended with the exit code 1, see setup.log" "$OUT"; then
     pass
 else
@@ -2371,7 +2413,7 @@ start "build check 7j with mcuxpresso"
 mcuxpresso_prepare_build
 mcuxpresso_run 'y\n' --ide mcuxpresso
 report="$DIR/setup-report.txt"
-MCUX_LIB="$DIR/repos/software-arm-incubation/software-arm-lib"
+MCUX_LIB="$DIR/repos/software-arm-lib"
 expected="-nosplash --launcher.suppressErrors -application org.eclipse.cdt.managedbuilder.core.headlessbuild"
 expected+=" -data $DIR/workspace/mcuxpresso-ws -cleanBuild CMSIS_CORE_LPC11xx/Release"
 # One headless run per build, the referenced projects of out8-bcu1 first (the stub IDE does not build them itself)
@@ -2388,7 +2430,7 @@ if [[ $RC == 5 ]] && grep -qF "7i  PASS" "$report" && grep -qF "7j  PASS" "$repo
    grep -qF "[7] reset the build change of actuators/outputs/out8-bcu1/.cproject" "$OUT" &&
    [[ -f "$DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1/Release o8 4t/out8-bcu1.axf" ]] &&
    [[ -z "$(git -C "$MCUX_LIB" status --porcelain)" ]] &&
-   [[ -z "$(git -C "$DIR/repos/software-arm-incubation" status --porcelain --ignore-submodules=all)" ]]; then
+   [[ -z "$(git -C "$DIR/repos/software-arm-incubation" status --porcelain)" ]]; then
     pass
 else
     fail "rc $RC, builds $builds"
@@ -2401,7 +2443,7 @@ start "build check 7j keeps a changed cproject of the developer"
 DIR="$MCUX_BUILT"
 OUT="$DIR.own.out"
 printf '<!-- mine -->\n' >> "$DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1/.cproject"
-printf '<!-- mine -->\n' >> "$DIR/repos/software-arm-incubation/software-arm-lib/sblib/.project"
+printf '<!-- mine -->\n' >> "$DIR/repos/software-arm-lib/sblib/.project"
 mcuxpresso_run ''
 note="(changed before the build; the IDE may have rewritten it too, check before you commit)"
 if [[ $RC == 5 ]] && grep -qF "7j  FAIL" "$DIR/setup-report.txt" &&
@@ -2410,14 +2452,14 @@ if [[ $RC == 5 ]] && grep -qF "7j  FAIL" "$DIR/setup-report.txt" &&
    grep -qxF "[7] (j)   apps:  M actuators/outputs/out8-bcu1/.cproject $note" "$OUT" &&
    grep -qxF "[7] (j)   lib:   M sblib/.project" "$OUT" && [[ "$(grep -cF "$note" "$OUT")" == 1 ]] &&
    grep -qF "<!-- mine -->" "$DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1/.cproject" &&
-   [[ "$(git -C "$DIR/repos/software-arm-incubation/software-arm-lib" status --porcelain)" == " M sblib/.project" ]]
+   [[ "$(git -C "$DIR/repos/software-arm-lib" status --porcelain)" == " M sblib/.project" ]]
 then
     pass
 else
     fail "rc $RC"
 fi
 "${GIT[@]}" -C "$DIR/repos/software-arm-incubation" checkout -q -- actuators/outputs/out8-bcu1/.cproject
-"${GIT[@]}" -C "$DIR/repos/software-arm-incubation/software-arm-lib" checkout -q -- sblib/.project
+"${GIT[@]}" -C "$DIR/repos/software-arm-lib" checkout -q -- sblib/.project
 
 # Step 7 is not done after a FAIL, the next run repeats it; the .cproject rewrites are reset after a FAIL as well
 start "build check 7j fails on build errors"
@@ -2431,8 +2473,8 @@ if [[ $RC == 5 ]] && grep -qF "7j  FAIL" "$DIR/setup-report.txt" &&
    grep -qF "[7] reset the build change of sblib/.cproject" "$OUT" &&
    grep -qF "[7] reset the build change of actuators/outputs/out8-bcu1/.cproject" "$OUT" &&
    ! grep -qE '\(j\)   (lib|apps):' "$OUT" &&
-   [[ -z "$(git -C "$DIR/repos/software-arm-incubation/software-arm-lib" status --porcelain)" ]] &&
-   [[ -z "$(git -C "$DIR/repos/software-arm-incubation" status --porcelain --ignore-submodules=all)" ]]; then
+   [[ -z "$(git -C "$DIR/repos/software-arm-lib" status --porcelain)" ]] &&
+   [[ -z "$(git -C "$DIR/repos/software-arm-incubation" status --porcelain)" ]]; then
     pass
 else
     fail "rc $RC"
@@ -2583,7 +2625,7 @@ fi
 start "openocd wrong hash"
 custom_args
 run --yes --stop-after 5 "${CUSTOM[@]}"
-lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+lib="$DIR/repos/software-arm-lib"
 sed -i "s/^OPENOCD_LINUX_X86_64_SHA256=.*/OPENOCD_LINUX_X86_64_SHA256=$zeros/" "$lib/script/tool-pins.txt"
 run --yes --stop-after 6
 if [[ $RC == 2 && ! -e $DIR/tools/openocd-0.12.0-7 ]] &&
@@ -2684,7 +2726,7 @@ fi
 start "build check with rp and debug parts"
 setup_fake_cmake
 run --yes
-lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+lib="$DIR/repos/software-arm-lib"
 if [[ $RC == 5 ]] && grep -qF "7d  FAIL" "$DIR/setup-report.txt" && grep -qF "7f  PASS" "$DIR/setup-report.txt" &&
    grep -qF "7g  WARN (not found" "$DIR/setup-report.txt" && grep -qF "7h  SKIP (no --probe-check)" "$DIR/setup-report.txt" &&
    grep -qF "(f) target/rp2350.cfg found" "$OUT" && grep -qF "(f) target/lpc11xx.cfg found" "$OUT" &&
@@ -2710,6 +2752,19 @@ DIR="$ENVDIR"
 # shellcheck disable=SC2016
 if bash -c 'source "$1/selfbus-env.sh" && [[ :$PATH: == *":$ARM_TOOLCHAIN_PATH/bin:"* ]] &&
             [[ "$(command -v picotool)" == "$1/tools/picotool-2.2.0/bin/picotool" ]]' _ "$DIR"; then
+    pass
+else
+    fail "$(cat "$DIR/selfbus-env.sh")"
+fi
+
+# The apps find the library next to them through SB_PATH_TO_SBLIB_REPO without the warning of the CMake fallback; the
+# report names the layout
+start "selfbus-env.sh and the report name the library next to the apps"
+DIR="$ENVDIR"
+# shellcheck disable=SC2016
+if bash -c 'source "$1/selfbus-env.sh" && [[ $SB_PATH_TO_SBLIB_REPO == "$1/repos/software-arm-lib" ]]' _ "$DIR" &&
+   grep -qxF "Layout:  library $DIR/repos/software-arm-lib next to the apps $DIR/repos/software-arm-incubation" \
+       "$DIR/setup-report.txt"; then
     pass
 else
     fail "$(cat "$DIR/selfbus-env.sh")"
@@ -2771,7 +2826,7 @@ fi
 start "probe check with a stub"
 setup_fake_cmake
 run --yes --probe-check
-lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+lib="$DIR/repos/software-arm-lib"
 if [[ $RC == 5 ]] && grep -qF "7h  PASS (rp2350)" "$DIR/setup-report.txt" &&
    grep -qF -- "-f openocd/sbdap_pico2.cfg -c init -c targets -c shutdown" "$lib/openocd-marker" &&
    [[ "$(wc -l < "$lib/openocd-marker")" == 1 ]] && grep -qx "probe.target=rp2350" "$DIR/setup-state.txt"; then
@@ -2783,7 +2838,7 @@ fi
 start "probe check of the lpc1115 with a stub"
 setup_fake_cmake
 run --yes --probe-check --probe-target lpc1115
-lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+lib="$DIR/repos/software-arm-lib"
 if [[ $RC == 5 ]] && grep -qF "7h  PASS (lpc1115)" "$DIR/setup-report.txt" &&
    grep -qF "(h) probe check of the lpc1115: openocd -f openocd/sbdap_lpc1115.cfg" "$DIR/setup.log" &&
    grep -qF -- "-f openocd/sbdap_lpc1115.cfg -c init -c targets -c shutdown" "$lib/openocd-marker" &&
@@ -2798,7 +2853,7 @@ start "probe check again takes the earlier target"
 setup_fake_cmake
 run --yes
 printf 'done=7\n' >> "$DIR/setup-state.txt"
-lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+lib="$DIR/repos/software-arm-lib"
 run --yes --probe-check --probe-target lpc1115
 run --yes --probe-check
 if [[ $RC == 0 ]] && grep -qF "(h) PASS (lpc1115)" "$OUT" &&
@@ -2814,7 +2869,7 @@ start "probe check after a finished setup"
 setup_fake_cmake
 run --yes
 printf 'done=7\n' >> "$DIR/setup-state.txt"
-lib="$DIR/repos/software-arm-incubation/software-arm-lib"
+lib="$DIR/repos/software-arm-lib"
 run --yes --probe-check
 if [[ $RC == 0 ]] && grep -qF "(h) PASS" "$OUT" && grep -qF -- "-c init -c targets -c shutdown" "$lib/openocd-marker"
 then
@@ -3000,7 +3055,7 @@ while IFS='|' read -r what change error; do
     setup_fake_cmake
     run --yes --ide vscode --stop-after 5
     code="$DIR/tools/vscode-1.99.0"
-    pins="$DIR/repos/software-arm-incubation/software-arm-lib/script/tool-pins.txt"
+    pins="$DIR/repos/software-arm-lib/script/tool-pins.txt"
     case $change in
         extension) sed -i '/^test.main@/d' "$code/data/extensions.txt" ;;
         json) printf '{"version": "0.2.0",}\n' > "$DIR/workspace/.vscode/launch.json" ;;

@@ -4,7 +4,8 @@
 # Put this file and selfbus-setup.cmd into an empty folder and start the starter there: selfbus-setup.cmd [options]
 # (it gets PowerShell 7 when there is none; pwsh -File selfbus-setup.ps1 [options] works as well).
 # Everything is written below that folder:
-#   repos\software-arm-incubation\     apps, submodule software-arm-lib = the library on the branch of the profile
+#   repos\software-arm-incubation\     apps on the branch of the profile
+#   repos\software-arm-lib\            the library on the branch of the profile, next to the apps (no submodule)
 #   tools\pwsh-<version>\              PowerShell 7, only if there is no pwsh 7.6 or newer (by selfbus-setup.cmd)
 #   tools\git-<version>\               MinGit, only if there is no git in PATH
 #   tools\cmake-<version>\             only if the CMake in PATH is older than 3.28
@@ -20,8 +21,8 @@
 #                                      debug setup; for MCUXpresso its workspace mcuxpresso-ws\
 #   downloads\                         downloads, each checked with its SHA-256 before it is extracted (the MCUXpresso
 #                                      installer: download it yourself, see --ide mcuxpresso)
-#   selfbus-env.ps1, selfbus-env.cmd   set ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR and PATH, for PowerShell
-#                                      (dot-source it) and cmd.exe
+#   selfbus-env.ps1, selfbus-env.cmd   set ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR, SB_PATH_TO_SBLIB_REPO and
+#                                      PATH, for PowerShell (dot-source it) and cmd.exe
 #   setup-state.txt, setup.log, setup-report.txt
 # Nothing is installed into the system: no registry, no user environment variables. Only with --ide mcuxpresso and
 # after asking, the installer of NXP runs with administrator rights (UAC): the IDE goes to
@@ -75,8 +76,8 @@ Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 
-# Profiles: library and apps repository with branch. The library is cloned into the path of the submodule
-# software-arm-lib of the apps.
+# Profiles: library and apps repository with branch. The library is cloned next to the apps as
+# repos\software-arm-lib, the apps use no submodule.
 $SbForksBranch = 'RP235x-compatibility'
 $SbProfiles = @('forks', 'selfbus', 'darthyson', 'custom')
 $SbDefaultProfile = 'forks'
@@ -98,8 +99,8 @@ $SbProfileAppsUrl = @{
 $SbProfileAppsBranch = @{ forks = $SbForksBranch; selfbus = 'main'; darthyson = 'dev/apps-lib-refactor' }
 $SbProfileText = [ordered]@{
     forks     = 'public forks with the CMake build (recommended)'
-    selfbus   = 'Selfbus upstream main (script/build-lpc.cmake may be missing)'
-    darthyson = 'Darthyson dev/*lib-refactor (script/build-lpc.cmake may be missing)'
+    selfbus   = 'Selfbus upstream main (submodule layout: IDE and CMake miss the library, to look at only)'
+    darthyson = 'Darthyson dev/*lib-refactor (submodule layout: IDE and CMake miss the library, to look at only)'
     custom    = 'own URLs and branches (--lib-url, --lib-branch, --apps-url, --apps-branch)'
 }
 
@@ -938,7 +939,26 @@ function Merge-SbStateOptions {
 }
 
 function Get-SbLibDir {
-    return (Join-Path $SbAppsDir 'software-arm-lib')
+    return (Join-Path $SbRoot 'repos\software-arm-lib')
+}
+
+# Earlier layout: the library was cloned into the submodule path software-arm-lib of the apps. With a clone there and
+# none next to the apps the setup stops and tells how to move it; nothing is moved or removed. With both, it only
+# warns that the old clone is not used.
+function Test-SbOldLayout {
+    $old = Join-Path $SbAppsDir 'software-arm-lib'
+    $lib = Get-SbLibDir
+    if (-not (Test-Path -LiteralPath (Join-Path $old '.git'))) {
+        return
+    }
+    if (Test-Path -LiteralPath $lib) {
+        Write-SbWarn ("$old is a library clone of the earlier layout and is not used; the library is $lib. " +
+                      'Move or remove the old clone yourself.')
+        return
+    }
+    Stop-SbSetup 4 ("the library is in $old, the submodule path of the earlier layout. It belongs next to the " +
+                    "apps now: $lib. Nothing changed. Move it (Move-Item '$old' '$lib') and run the setup again " +
+                    'with --restart, so that the workspace, selfbus-env and the build check take the new path.')
 }
 
 # True if <url> needs no network (local path or file://)
@@ -1217,6 +1237,8 @@ function Invoke-SbStep1 {
     }
     if ($name -eq 'selfbus' -or $name -eq 'darthyson') {
         Write-SbWarn "the profile $name may not contain script/build-lpc.cmake yet; step 7 then reports it as FAIL"
+        Write-SbWarn ("the apps of the profile $name still use the submodule layout: their IDE projects and CMake " +
+                      'do not find the library in repos\software-arm-lib, so the apps are to look at only')
     }
     if ($name -ne 'custom') {
         Write-SbWarn ("the library of the profile $name may not have the Windows CMake pin in script/tool-pins.txt " +
@@ -1446,26 +1468,15 @@ function Invoke-SbStep3 {
     }
     if ($script:SbGit -eq '') {
         Write-SbSay "plan: clone the apps $($script:SbOpt.apps_url) ($($script:SbOpt.apps_branch)) to $SbAppsDir"
-        Write-SbSay "plan: clone the library into the submodule path $lib and set its remote in the apps"
+        Write-SbSay "plan: clone the library $($script:SbOpt.lib_url) ($($script:SbOpt.lib_branch)) to $lib"
         return
     }
     Copy-SbRepository 'apps' $script:SbOpt.apps_url $script:SbOpt.apps_branch $SbAppsDir
-    if ($script:SbDryRun -and -not (Test-Path -LiteralPath $SbAppsDir -PathType Container)) {
-        Write-SbSay "plan: clone the library into the submodule path $lib and set its remote in the apps"
-        return
-    }
-    $stage = Get-SbGitLine @('-C', $SbAppsDir, 'ls-files', '--stage', '--', 'software-arm-lib')
-    if (-not $stage.StartsWith('160000')) {
-        Write-SbWarn 'the apps have no submodule software-arm-lib, the library is cloned to that path anyway'
-    }
-    # The submodule pointer of the apps is too old for the CMake build, so the library is cloned on the branch of
-    # the profile into the submodule path. The pointer is not committed.
+    # The library next to the apps (repos\software-arm-lib), where cmake/sblib_repo.cmake of the apps looks for it
     Copy-SbRepository 'lib' $script:SbOpt.lib_url $script:SbOpt.lib_branch $lib
     if ($script:SbDryRun) {
         return
     }
-    & $script:SbGit -C $SbAppsDir config submodule.software-arm-lib.url $script:SbOpt.lib_url
-    & $script:SbGit -C $SbAppsDir config submodule.software-arm-lib.active true
     $script:SbStateValues['hash.apps'] = Get-SbGitLine @('-C', $SbAppsDir, 'rev-parse', 'HEAD')
     $script:SbStateValues['hash.lib'] = Get-SbGitLine @('-C', $lib, 'rev-parse', 'HEAD')
     Write-SbSay "apps $($script:SbStateValues['hash.apps']) ($($script:SbOpt.apps_branch))"
@@ -2379,8 +2390,7 @@ function Write-SbWorkspace([string]$Ide) {
     # either, CMake Tools leaves them alone. CMake Tools keeps the chosen configure preset only in the state of VS Code,
     # no setting selects one; configuring on open would ask for a preset in each project at the same time. So it
     # configures only when asked, and C/C++ takes the compile_commands.json of the presets built in step 7 (a list is
-    # allowed in the workspace). The library in the apps (submodule) is the folder software-arm-lib already, so the
-    # apps folder hides it.
+    # allowed in the workspace). The library is a folder of its own next to the apps.
     $workspace = [ordered]@{
         folders = [object[]]$folders
         settings = [ordered]@{
@@ -2390,7 +2400,6 @@ function Write-SbWorkspace([string]$Ide) {
             'cmake.exportCompileCommandsFile' = $true
             'cmake.cmakePath' = $cmake
             'C_Cpp.default.compileCommands' = [object[]]$commands
-            'files.exclude' = [ordered]@{ 'software-arm-lib' = $true }
         }
     }
     [System.IO.File]::WriteAllText((Join-Path $ws 'selfbus.code-workspace'), (ConvertTo-SbJson $workspace), $SbUtf8)
@@ -3008,9 +3017,9 @@ function Test-SbIde([string]$Ide) {
 # Step 7 (j): the MCUXpresso IDE builds headless in its workspace, each build of SbMcuxBuilds with -cleanBuild and a
 # time limit; PASS needs the exit code 0, "0 errors" in each result line of the IDE and no "Build Failed" (CDT writes
 # it when a build fails, also besides a count of errors). The .cproject files that the IDE rewrote are reset (only
-# those without changes before); then git status of the library and of the apps (without their submodule, which is
-# the library) must be empty, otherwise the changed files are listed; a .cproject that had changes of the developer
-# before (SbMcuxOwn) is marked, it may hold the rewrite of the IDE as well. The size of the outputs is only shown.
+# those without changes before); then git status of the library and of the apps must be empty, otherwise the changed
+# files are listed; a .cproject that had changes of the developer before (SbMcuxOwn) is marked, it may hold the
+# rewrite of the IDE as well. The size of the outputs is only shown.
 function Test-SbMcuxBuild {
     $lib = Get-SbLibDir
     $dir = Get-SbStateValue 'tool.mcuxpresso'
@@ -3055,7 +3064,7 @@ function Test-SbMcuxBuild {
     }
     Reset-SbMcuxRewrites 'build'
     $changes = @(Get-SbLines $git @('-C', $lib, 'status', '--porcelain') | ForEach-Object { "lib:  $_" }) + @(
-        Get-SbLines $git @('-C', $SbAppsDir, 'status', '--porcelain', '--ignore-submodules=all') |
+        Get-SbLines $git @('-C', $SbAppsDir, 'status', '--porcelain') |
         ForEach-Object { "apps: $_" })
     if ($changes.Count -gt 0) {
         Write-SbSay '(j) FAIL: the repositories have changes after the build (git status --porcelain):'
@@ -3226,7 +3235,8 @@ function Get-SbEnvDirs([string]$Cmake, [string]$Arm, [string]$Ninja) {
     return @($dirs | ForEach-Object { [System.IO.Path]::GetRelativePath($SbRoot, $_) })
 }
 
-# selfbus-env.ps1 (dot-source it) and selfbus-env.cmd (call it): ARM_TOOLCHAIN_PATH and PATH. The paths are relative
+# selfbus-env.ps1 (dot-source it) and selfbus-env.cmd (call it): ARM_TOOLCHAIN_PATH, SB_PATH_TO_SBLIB_REPO (the
+# library for cmake/sblib_repo.cmake of the apps, without the warning of its fallback) and PATH. The paths are relative
 # to the folder of the file, so they hold no other characters than the names of the tools.
 function Write-SbEnv([string]$Cmake, [string]$Arm, [string]$Ninja) {
     $now = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
@@ -3241,7 +3251,10 @@ function Write-SbEnv([string]$Cmake, [string]$Arm, [string]$Ninja) {
     $ps.Add("# Written by selfbus-setup.ps1 $now. Use: . selfbus-env.ps1 (with its path)")
     $ps.AddRange([string[]]@($head | ForEach-Object { "# $_" }))
     # Variables with a folder of the setup, as path relative to it; CMake takes them with / like ARM_TOOLCHAIN_PATH
-    $vars = [ordered]@{ ARM_TOOLCHAIN_PATH = $armRel }
+    $vars = [ordered]@{
+        ARM_TOOLCHAIN_PATH = $armRel
+        SB_PATH_TO_SBLIB_REPO = [System.IO.Path]::GetRelativePath($SbRoot, (Get-SbLibDir))
+    }
     foreach ($pair in @(@('PICO_SDK_PATH', 'tool.pico_sdk'), @('PICOTOOL_DIR', 'tool.picotool_dir'))) {
         $value = Get-SbStateValue $pair[1]
         if ($script:SbOpt.no_rp -ne '1' -and $value -ne '') {
@@ -3292,6 +3305,7 @@ function Write-SbReport([string]$Cmake, [string]$Arm, [string]$Ninja, [string]$L
     $r.Add("Profile: $($script:SbOpt.profile)")
     $r.Add("lib:     $($script:SbOpt.lib_url) $($script:SbOpt.lib_branch) $(Get-SbStateValue 'hash.lib')")
     $r.Add("apps:    $($script:SbOpt.apps_url) $($script:SbOpt.apps_branch) $(Get-SbStateValue 'hash.apps')")
+    $r.Add("Layout:  library $Lib next to the apps $SbAppsDir")
     $r.Add("SOURCE_DATE_EPOCH: $SbSourceDateEpoch")
     $r.Add('')
     $r.Add('Steps:')
@@ -3644,6 +3658,8 @@ function Invoke-SbMain([string[]]$Arguments) {
     if ($script:SbResume -and -not (Test-Path -LiteralPath $SbState -PathType Leaf)) {
         Stop-SbSetup 2 "--resume: there is no earlier run in $SbRoot ($SbState is missing); start without --resume"
     }
+    # Before --restart moves the state: a stop for the earlier layout changes nothing
+    Test-SbOldLayout
     if ((Test-Path -LiteralPath $SbState -PathType Leaf) -and $script:SbRestart) {
         if (-not $script:SbDryRun) {
             Move-Item -LiteralPath $SbState -Destination "$SbState.old" -Force
