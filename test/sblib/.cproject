@@ -102,7 +102,7 @@
 						</toolChain>
 					</folderInfo>
 					<sourceEntries>
-						<entry excluding="sblib/lpc11uxx|sblib-cpp/src/main.cpp|src/wrapper.cc|sblib-cpp/lpc11uxx" flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=""/>
+						<entry excluding="sblib/lpc11uxx|sblib/rp2350|sblib-cpp/src/main.cpp|src/wrapper.cc|sblib-cpp/lpc11uxx" flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=""/>
 					</sourceEntries>
 				</configuration>
 			</storageModule>
@@ -191,7 +191,7 @@
 						</toolChain>
 					</folderInfo>
 					<sourceEntries>
-						<entry excluding="sblib/lpc11uxx|sblib-cpp/src/main.cpp|src/wrapper.cc|sblib-cpp/lpc11uxx" flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=""/>
+						<entry excluding="sblib/lpc11uxx|sblib/rp2350|sblib-cpp/src/main.cpp|src/wrapper.cc|sblib-cpp/lpc11uxx" flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=""/>
 					</sourceEntries>
 				</configuration>
 			</storageModule>
@@ -299,7 +299,7 @@
 						</toolChain>
 					</folderInfo>
 					<sourceEntries>
-						<entry excluding="sblib/lpc11uxx|sblib-cpp/src/main.cpp|src/wrapper.cc|sblib-cpp/lpc11uxx" flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=""/>
+						<entry excluding="sblib/lpc11uxx|sblib/rp2350|sblib-cpp/src/main.cpp|src/wrapper.cc|sblib-cpp/lpc11uxx" flags="VALUE_WORKSPACE_PATH|RESOLVED" kind="sourcePath" name=""/>
 					</sourceEntries>
 				</configuration>
 			</storageModule>
