@@ -115,7 +115,8 @@ if(CMAKE_CROSSCOMPILING)
     include(${CMAKE_CURRENT_LIST_DIR}/../../lpc11xx/lpc11xx_firmware.cmake)
     sb_lpc11xx_keep_handlers(${TARGET_ARM})
     set(linkerScript ${CMAKE_CURRENT_SOURCE_DIR}/linkscripts/bootloader_combined.ld)
-    target_link_options(${TARGET_ARM} PRIVATE -T ${linkerScript})
+    # -L: the INCLUDE of the library sections in the linker script is relative to the directory of the script
+    target_link_options(${TARGET_ARM} PRIVATE -L ${CMAKE_CURRENT_SOURCE_DIR}/linkscripts -T ${linkerScript})
     # Relink when the linker script changes, the build system does not track files passed with -T
     set_target_properties(${TARGET_ARM} PROPERTIES LINK_DEPENDS ${linkerScript})
     target_link_options(${TARGET_ARM} PRIVATE -Xlinker -Map=$<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.map)
