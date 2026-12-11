@@ -78,8 +78,8 @@ declare -A SB_PROFILE_APPS_URL=(
 declare -A SB_PROFILE_APPS_BRANCH=([forks]="$SB_FORKS_BRANCH" [selfbus]="main" [darthyson]="dev/apps-lib-refactor")
 declare -A SB_PROFILE_TEXT=(
     [forks]="public forks with the CMake build (recommended)"
-    [selfbus]="Selfbus upstream main (script/build-lpc.cmake may be missing)"
-    [darthyson]="Darthyson dev/*lib-refactor (script/build-lpc.cmake may be missing)"
+    [selfbus]="Selfbus upstream main (submodule layout: IDE and CMake miss the library, to look at only)"
+    [darthyson]="Darthyson dev/*lib-refactor (submodule layout: IDE and CMake miss the library, to look at only)"
     [custom]="own URLs and branches (--lib-url, --lib-branch, --apps-url, --apps-branch)"
 )
 
@@ -955,6 +955,8 @@ step_1() {
     fi
     if [[ $name == selfbus || $name == darthyson ]]; then
         warn "the profile $name may not contain script/build-lpc.cmake yet; step 7 then reports it as FAIL"
+        warn "the apps of the profile $name still use the submodule layout: their IDE projects and CMake do not" \
+             "find the library in repos/software-arm-lib, so the apps are to look at only"
     fi
     # The pins of the Pico SDK, picotool and OpenOCD are not yet in the libraries of these profiles
     if [[ $name != custom && ( ${SB_OPT[no_rp]} == 0 || ${SB_OPT[no_debug]} == 0 ) ]]; then

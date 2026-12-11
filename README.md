@@ -54,7 +54,9 @@ same folder does not check the steps that are done already (its last line names 
 `--help` lists all options. Offline tests: `bash script/setup/test/test-setup.sh`. A folder of an earlier setup
 has the library in the former submodule path `repos/software-arm-incubation/software-arm-lib`: the script then stops
 before any step and changes nothing; move that clone to `repos/software-arm-lib` and run the script again with
-`--restart`. If both clones exist, it uses `repos/software-arm-lib` and warns about the old one.
+`--restart`. If both clones exist, it uses `repos/software-arm-lib` and warns about the old one. The profiles
+`selfbus` and `darthyson` clone apps that still have the submodule layout: their IDE projects and CMake do not find
+the library in `repos/software-arm-lib`, so these apps are to look at only.
 
 For the RP2350 it clones the Pico SDK 2.2.0 to `tools/` (commit checked, no submodules) and builds picotool there,
 with USB if `libusb-1.0-0-dev` and `pkg-config` are installed. For debugging it extracts the pinned xPack OpenOCD

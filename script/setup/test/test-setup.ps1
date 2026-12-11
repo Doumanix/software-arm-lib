@@ -681,6 +681,17 @@ if (Start-Case 'profile darthyson branches') {
     Assert-Expect 0 'software-arm-incubation.git (dev/apps-lib-refactor)'
 }
 
+if (Start-Case 'profile darthyson warns about the submodule layout') {
+    Invoke-Setup @('--yes', '--dry-run', '--profile', 'darthyson')
+    Assert-Expect 0 'the apps of the profile darthyson still use the submodule layout'
+}
+
+if (Start-Case 'profile menu names the submodule layout') {
+    Invoke-Setup @('--dry-run') -InputText "forks`n"
+    Assert-Expect 0 ('selfbus    Selfbus upstream main (submodule layout: IDE and CMake miss the library, ' +
+                     'to look at only)')
+}
+
 if (Start-Case 'interactive profile choice') {
     Invoke-Setup @('--dry-run') -InputText "selfbus`n"
     Assert-Expect 0 'https://github.com/selfbus/software-arm-lib.git (main)'

@@ -99,8 +99,8 @@ $SbProfileAppsUrl = @{
 $SbProfileAppsBranch = @{ forks = $SbForksBranch; selfbus = 'main'; darthyson = 'dev/apps-lib-refactor' }
 $SbProfileText = [ordered]@{
     forks     = 'public forks with the CMake build (recommended)'
-    selfbus   = 'Selfbus upstream main (script/build-lpc.cmake may be missing)'
-    darthyson = 'Darthyson dev/*lib-refactor (script/build-lpc.cmake may be missing)'
+    selfbus   = 'Selfbus upstream main (submodule layout: IDE and CMake miss the library, to look at only)'
+    darthyson = 'Darthyson dev/*lib-refactor (submodule layout: IDE and CMake miss the library, to look at only)'
     custom    = 'own URLs and branches (--lib-url, --lib-branch, --apps-url, --apps-branch)'
 }
 
@@ -1237,6 +1237,8 @@ function Invoke-SbStep1 {
     }
     if ($name -eq 'selfbus' -or $name -eq 'darthyson') {
         Write-SbWarn "the profile $name may not contain script/build-lpc.cmake yet; step 7 then reports it as FAIL"
+        Write-SbWarn ("the apps of the profile $name still use the submodule layout: their IDE projects and CMake " +
+                      'do not find the library in repos\software-arm-lib, so the apps are to look at only')
     }
     if ($name -ne 'custom') {
         Write-SbWarn ("the library of the profile $name may not have the Windows CMake pin in script/tool-pins.txt " +

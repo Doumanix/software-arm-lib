@@ -510,6 +510,14 @@ start "profile darthyson branches"
 run --yes --dry-run --profile darthyson
 expect 0 "software-arm-incubation.git (dev/apps-lib-refactor)"
 
+start "profile darthyson warns about the submodule layout"
+run --yes --dry-run --profile darthyson
+expect 0 "the apps of the profile darthyson still use the submodule layout"
+
+start "profile menu names the submodule layout"
+run_input 'forks\n' --dry-run
+expect 0 "selfbus    Selfbus upstream main (submodule layout: IDE and CMake miss the library, to look at only)"
+
 start "interactive profile choice"
 run_input 'selfbus\n' --dry-run
 expect 0 "https://github.com/selfbus/software-arm-lib.git (main)"
