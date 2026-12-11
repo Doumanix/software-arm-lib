@@ -3,9 +3,16 @@
  *
  * Bus::handleTelegram() accepts every group telegram if the address table has length 0 (KNX 03_05_01 4.16.8.2.4).
  * The SYSTEMB address table has a count of 2 octets without the individual address (addr_tablesSYSTEMB.h).
+ * The interrupt mustn't read the MemMapper or an extension in the store, both read the flash: the reception runs in
+ * a BusIrqScope, a BusIrqMapper and a BusIrqBackend count their calls there (bus_irq_probe.h).
  */
 
 #include <protocol.h>
+#include <bus_irq_probe.h>
+
+#include <sblib/eib/userEepromStore.h>
+#include <sblib/eib/userMemoryExtension.h>
+#include <sblib/mem_mapper.h>
 
 #include <cstdint>
 #include <cstring>
@@ -66,6 +73,7 @@ namespace
         bus->telegramLen = 0;
         memcpy(bus->rx_telegram, frame, sizeof(frame));
         bus->nextByteIndex = sizeof(frame);
+        const BusIrqScope interrupt; // the calls of a BusIrqMapper or a BusIrqBackend count
         bus->handleTelegram(true);
         const bool taken = (bus->telegramLen != 0);
         bus->telegramLen = 0;
@@ -91,4 +99,81 @@ TEST_CASE("SYSTEMB bus interrupt accepts all group addresses with an address tab
         CHECK(receive(bcu, GroupAddress));
         CHECK_FALSE(receive(bcu, UnknownGroupAddress));
     }
+}
+
+namespace
+{
+    constexpr uint32_t MapperFlash = 0xe000; // flash offset and size like in test_addr_tables_systemb.cpp
+    constexpr uint32_t MapperFlashSize = 0x1000;
+    constexpr uint16_t MapperTableAddress = 0x6000; // neither in the user EEPROM nor in the user RAM
+    constexpr uint32_t ExtensionStart = 0x3f00;     // right behind the user EEPROM
+    constexpr uint32_t ExtensionSize = UserEepromStore::PageSize;
+} // namespace
+
+/*
+ * Known gap: the bus interrupt of a SYSTEMB reads a table in the range of the MemMapper through
+ * BCU2::readUserMemory() (bcu2.cpp), AddrTablesSYSTEMB doesn't search a RAM copy. Expected to fail ([!shouldfail])
+ * until it does.
+ */
+TEST_CASE("SYSTEMB bus interrupt finds a table in the MemMapper without reading it", "[bus][systemb][!shouldfail]")
+{
+    const bool beforeBegin = GENERATE(false, true);
+    CAPTURE(beforeBegin);
+    IAP_Init_Flash(0xff);
+    SYSTEMB bcu;
+    BusIrqMapper mapper(MapperFlash, MapperFlashSize, false);
+    REQUIRE(mapper.addRange(MapperTableAddress, FLASH_PAGE_SIZE) == MemMapper::Error::Success);
+    std::vector<uint8_t> table = addressTable(1, {GroupAddress});
+    REQUIRE(mapper.writeMemPtr(MapperTableAddress, table.data(), table.size()) == MemMapper::Error::Success);
+    if (beforeBegin)
+    {
+        bcu.setMemMapper(&mapper);
+    }
+    bcu.begin(Manufacturer, DeviceType, Version);
+    if (!beforeBegin)
+    {
+        bcu.setMemMapper(&mapper);
+    }
+    bcu.setOwnAddress(OwnAddress);
+    bcu.layerStatus() |= BCU_STATUS_LINK_LAYER | BCU_STATUS_TRANSPORT_LAYER;
+
+    // The table address changes with the load state machine, then the load state of the table
+    REQUIRE(bcu.userEeprom->setAddrTabAddr(MapperTableAddress));
+    REQUIRE(bcu.storeLoadState(OT_ADDR_TABLE, LS_LOADED) == LS_LOADED);
+    CHECK(receive(bcu, GroupAddress));
+    CHECK_FALSE(receive(bcu, UnknownGroupAddress));
+    CHECK(mapper.irqCalls.total() == 0);
+    bcu.setMemMapper(nullptr); // the MemMapper ends before the bcu
+}
+
+TEST_CASE("SYSTEMB bus interrupt with a MemMapper searches a table in the user EEPROM there", "[bus][systemb]")
+{
+    IAP_Init_Flash(0xff);
+    SYSTEMB bcu;
+    BusIrqMapper mapper(MapperFlash, MapperFlashSize, false);
+    REQUIRE(mapper.addRange(MapperTableAddress, FLASH_PAGE_SIZE) == MemMapper::Error::Success);
+    setup(bcu, addressTable(1, {GroupAddress}));
+    bcu.setMemMapper(&mapper);
+    CHECK(receive(bcu, GroupAddress));
+    CHECK_FALSE(receive(bcu, UnknownGroupAddress));
+
+    // A change without load control counts at once, like without a MemMapper
+    REQUIRE(bcu.userEeprom->write(TableAddress, addressTable(0, {}).data(), 2));
+    CHECK(receive(bcu, UnknownGroupAddress));
+    CHECK(mapper.irqCalls.total() == 0);
+    bcu.setMemMapper(nullptr);
+}
+
+TEST_CASE("SYSTEMB bus interrupt doesn't read an extension in the store", "[bus][systemb]")
+{
+    IAP_Init_Flash(0xff);
+    SYSTEMB bcu;
+    auto* store = new BusIrqBackend<UserEepromStore>(ExtensionSize, 0); // lives as long as the test program
+    UserMemoryExtension extension(ExtensionStart, ExtensionSize, store);
+    setup(bcu, addressTable(1, {GroupAddress}));
+    bcu.setUserMemoryExtension(&extension);
+    CHECK(receive(bcu, GroupAddress));
+    CHECK_FALSE(receive(bcu, UnknownGroupAddress));
+    CHECK(store->irqCalls.total() == 0);
+    bcu.setUserMemoryExtension(nullptr);
 }
