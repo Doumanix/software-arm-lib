@@ -77,7 +77,8 @@ endfunction()
 #   FLASH_START: optional, start address of an image behind the Selfbus bootloader, e.g. 0x3000 (default 0x0),
 #             must be > 0x0, < flashEnd and a multiple of the flash sector size 0x1000 (LPC1115: 4 KB sectors).
 #             RAM then starts at 0x100000d4: the bootloader copies the vector table (192 bytes) to the start of
-#             the RAM and expects the BootloaderDescriptor (20 bytes) behind it.
+#             the RAM and expects the BootloaderDescriptor (20 bytes) behind it
+#             (firmware_updater/bootloader/src/bootloader.cpp, jumpToApplication()).
 #   STACK_SIZE: optional, stack reserve __StackSize, _sbrk() keeps the heap below it (default 0x800)
 # Writes <name>.map, <name>.hex and <name>.bin next to the executable (<name> = OUTPUT_NAME or target name).
 # Every image: stops the build if the sum of the first eight words (vector table checksum) is not 0. Images starting
