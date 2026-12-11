@@ -18,7 +18,8 @@
  *
  * Limit: a BusIrqBackend counts the calls of the backend interface (UserEepromBackend), not what the backend does
  * below it, e.g. a read of the emulated flash or a FlashGuard::pauseForFlash(). The SPI EEPROM has counters of its
- * own in the emulated chip (SpiEepromEmulator::transactions, busBytes).
+ * own in the emulated chip (SpiEepromEmulator::transactions, busBytes). A BusIrqMapper counts the calls of a
+ * MemMapper the same way.
  *
  * Include it after protocol.h, which opens the private members of the bus and the bcu classes.
  *
@@ -31,6 +32,7 @@
 #define SBLIB_TEST_BUS_IRQ_PROBE_H_
 
 #include <sblib/eib/bus.h>
+#include <sblib/mem_mapper.h>
 
 #include <cstdint>
 #include <utility>
@@ -131,6 +133,63 @@ public:
     }
 
     mutable BackendCalls irqCalls; //!< calls inside the emulated bus interrupt
+
+private:
+    static void count(uint32_t& calls)
+    {
+        if (BusIrqScope::active())
+        {
+            calls++;
+        }
+    }
+};
+
+/** Calls of each virtual function of the MemMapper */
+struct MapperCalls
+{
+    uint32_t isMapped = 0;
+    uint32_t isMappedRange = 0;
+    uint32_t read = 0;
+    uint32_t write = 0;
+
+    [[nodiscard]] uint32_t total() const { return isMapped + isMappedRange + read + write; }
+};
+
+/**
+ * A MemMapper, unchanged, it only counts the calls of its virtual functions inside a @ref BusIrqScope.
+ * Limit: the other functions of the MemMapper (getUInt8() and the like) aren't virtual and aren't counted; the bcu
+ * reaches the MemMapper only through the counted ones (BCU2::readUserMemory(), BcuDefault::processApciMemory...).
+ */
+class BusIrqMapper : public MemMapper
+{
+public:
+    using MemMapper::MemMapper;
+
+    Error writeMemPtr(const uint32_t virtAddress, uint8_t* data, const uint32_t length) override
+    {
+        count(irqCalls.write);
+        return MemMapper::writeMemPtr(virtAddress, data, length);
+    }
+
+    Error readMemPtr(const uint32_t virtAddress, uint8_t* data, const uint32_t length, const bool forceFlash) override
+    {
+        count(irqCalls.read);
+        return MemMapper::readMemPtr(virtAddress, data, length, forceFlash);
+    }
+
+    bool isMapped(const uint32_t virtAddress) override
+    {
+        count(irqCalls.isMapped);
+        return MemMapper::isMapped(virtAddress);
+    }
+
+    bool isMappedRange(const uint32_t virtStartAddress, const uint32_t virtEndAddress) override
+    {
+        count(irqCalls.isMappedRange);
+        return MemMapper::isMappedRange(virtStartAddress, virtEndAddress);
+    }
+
+    MapperCalls irqCalls; //!< calls inside the emulated bus interrupt
 
 private:
     static void count(uint32_t& calls)

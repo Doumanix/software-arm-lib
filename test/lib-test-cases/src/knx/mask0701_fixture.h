@@ -139,12 +139,17 @@ public:
     /** Backend chosen by a test instead of the environment variable SBLIB_TEST_USER_EEPROM, nullptr for none. */
     static const char* backendOverride;
 
+    /** true: the fixtures booted from now on set the MemMapper before begin(), false (default): after it. */
+    static bool memMapperBeforeBegin;
+
     /** The emulated SPI chip, it keeps its memory over @ref restart and is erased (0xff) by the constructor. */
     static SpiEepromEmulator& spiChip();
 
     UserEepromSpi* spiUserEeprom = nullptr; //!< the backend if @ref spiBackend
     /** Calls of the store in the emulated bus interrupt if @ref storeBackend, else nullptr (bus_irq_probe.h) */
     const BackendCalls* irqBackendCalls = nullptr;
+    /** Calls of the MemMapper in the emulated bus interrupt if there is one, else nullptr (bus_irq_probe.h) */
+    const MapperCalls* irqMapperCalls = nullptr;
     /**
      * With @ref spiBackend the MemMapper range is an extension of the user memory in the chip, at @ref SPI_EXTENSION.
      * With @ref flashBackend it is one in the flash at @ref FLASH_EXTENSION, sharing the cache of the user EEPROM.
