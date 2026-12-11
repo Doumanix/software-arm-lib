@@ -434,6 +434,15 @@ namespace SbSetup {
             }
         }
 
+        // The start time of <id> in <now>, DateTime.MinValue if it is not there
+        static DateTime StartIn(Dictionary<int, DateTime> now, int id) {
+            DateTime start;
+            if (now.TryGetValue(id, out start)) {
+                return start;
+            }
+            return DateTime.MinValue;
+        }
+
         // Note with made-up processes, for the tests: the noted IDs with their start times, the processes now with
         // their parents and start times; returns the IDs noted afterwards, sorted
         public static int[] Accept(int selfId, int[] notedIds, DateTime[] notedStarts, int[] ids, int[] parents,
@@ -452,7 +461,7 @@ namespace SbSetup {
                 all.Add(entry);
                 now[ids[i]] = starts[i];
             }
-            Note(noted, selfId, all, id => now.ContainsKey(id) ? now[id] : DateTime.MinValue);
+            Note(noted, selfId, all, id => StartIn(now, id));
             List<int> result = new List<int>(noted.Keys);
             result.Sort();
             return result.ToArray();
