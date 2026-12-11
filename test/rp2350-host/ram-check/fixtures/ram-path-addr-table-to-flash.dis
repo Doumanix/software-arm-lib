@@ -52,3 +52,6 @@ Disassembly of section .data:
 20002ab8 <___Z10iapProgramPhPKhj_veneer>:
 20002ab8:	f85f f000 	ldr.w	pc, [pc]	@ 20002abc <___Z10iapProgramPhPKhj_veneer+0x4>
 20002abc:	10000241 	.word	0x10000241
+
+20002b00 <_ZNK11CallbackBcu14getLayerStatusEv>:
+20002b00:	4770      	bx	lr

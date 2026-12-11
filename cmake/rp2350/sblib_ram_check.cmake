@@ -22,7 +22,8 @@ cmake_minimum_required(VERSION 3.23)
 string(TIMESTAMP _start "%s%f")
 
 # Interrupt entries of the sblib (mangled names), the only list of them. An entry missing in a program is skipped,
-# except in a program with Bus::timerInterruptHandler(): there every entry must exist, otherwise one was renamed.
+# except in a program with Bus::timerInterruptHandler(): there every entry must exist and every pattern of
+# RAM_CHECK_ENTRY_PATTERNS must match at least one function, otherwise a function was renamed or its signature changed.
 set(RAM_CHECK_ENTRIES
     # alarmIrq(): alarm interrupt of the timer emulation, sblib/src/rp2350/timer.cpp,
     # registered with irq_set_exclusive_handler() in claimAlarm(), called by Timer::begin()
@@ -188,15 +189,21 @@ foreach(_entry IN LISTS RAM_CHECK_ENTRIES)
     endif()
 endforeach()
 foreach(_function IN LISTS _functions)
+    set(_index 0)
     foreach(_pattern IN LISTS RAM_CHECK_ENTRY_PATTERNS)
-        if(_name_${_function} MATCHES "${_pattern}" AND NOT DEFINED _via_${_function})
-            list(APPEND _queue ${_function})
-            list(APPEND _found ${_name_${_function}})
-            set(_via_${_function} ENTRY)
+        if(_name_${_function} MATCHES "${_pattern}")
+            set(_pattern_hit_${_index} TRUE)
+            if(NOT DEFINED _via_${_function})
+                list(APPEND _queue ${_function})
+                list(APPEND _found ${_name_${_function}})
+                set(_via_${_function} ENTRY)
+            endif()
         endif()
+        math(EXPR _index "${_index} + 1")
     endforeach()
 endforeach()
-# With the bus every fixed entry must be there; a missing one was renamed and would leave its path unchecked
+# With the bus every fixed entry must be there and every pattern must match a function; a missing entry or a pattern
+# without a match means a renamed function or a changed signature, its path would stay unchecked
 if(DEFINED _addr__ZN3Bus21timerInterruptHandlerEv)
     set(_missing "")
     foreach(_entry IN LISTS RAM_CHECK_ENTRIES)
@@ -208,6 +215,20 @@ if(DEFINED _addr__ZN3Bus21timerInterruptHandlerEv)
         message(FATAL_ERROR "RP2350 RAM check of ${_name}: the program has Bus::timerInterruptHandler(), but the "
                 "interrupt entries ${_missing} are missing. Renamed? Update RAM_CHECK_ENTRIES in "
                 "${CMAKE_CURRENT_LIST_FILE}.")
+    endif()
+    # A string, not a list: the patterns contain brackets
+    set(_unmatched "")
+    set(_index 0)
+    foreach(_pattern IN LISTS RAM_CHECK_ENTRY_PATTERNS)
+        if(NOT _pattern_hit_${_index})
+            string(APPEND _unmatched " \"${_pattern}\"")
+        endif()
+        math(EXPR _index "${_index} + 1")
+    endforeach()
+    if(_unmatched)
+        message(FATAL_ERROR "RP2350 RAM check of ${_name}: the program has Bus::timerInterruptHandler(), but the "
+                "entry patterns${_unmatched} match no function. Renamed or signature changed? Update "
+                "RAM_CHECK_ENTRY_PATTERNS in ${CMAKE_CURRENT_LIST_FILE}.")
     endif()
 endif()
 set(_name_ENTRY "interrupt entry")

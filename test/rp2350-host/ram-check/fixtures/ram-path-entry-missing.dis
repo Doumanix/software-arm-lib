@@ -34,3 +34,15 @@ Disassembly of section .data:
 20002ac0 <_ZN11CallbackBcu23finishedSendingTelegramEb>:
 20002ac0:	f000 f804 	bl	20002ab0 <_ZN3Bus11handleTelegramEb>
 20002ac4:	4770      	bx	lr
+
+20002b00 <_ZNK11CallbackBcu14getLayerStatusEv>:
+20002b00:	4770      	bx	lr
+
+20002b04 <_ZN10AddrTables11indexOfAddrEi>:
+20002b04:	4770      	bx	lr
+
+20002b08 <_ZN10AddrTables11tableLengthERt>:
+20002b08:	4770      	bx	lr
+
+20002b0c <_ZN14AddrTablesBCU113readAddrTableEmPhm>:
+20002b0c:	4770      	bx	lr
