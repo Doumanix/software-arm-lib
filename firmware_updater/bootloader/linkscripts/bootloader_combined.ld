@@ -201,4 +201,12 @@ SECTIONS
     _image_start = LOADADDR(.text);
     _image_end = LOADADDR(.data) + SIZEOF(.data);
     _image_size = _image_end - _image_start;
+
+    /* The Release image must end before the boot descriptor block, the flash page in front of the application
+     * (bootDescriptorBlockAddress() in inc/boot_descriptor_block.h; the updater erases it). CMake passes
+     * --defsym=__bootloader_image_limit=0x2F00 for Release; without it the limit is the end of the flash.
+     */
+    PROVIDE(__bootloader_image_limit = __top_MFlash64);
+    ASSERT(_image_end <= __bootloader_image_limit,
+           "Bootloader image reaches the boot descriptor block (__bootloader_image_limit)")
 }
