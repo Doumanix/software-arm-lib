@@ -51,8 +51,7 @@ constexpr uint8_t I2cModelNoState = 0xF8;
 struct I2cModelRecord
 {
     uint8_t status;     //!< status code the driver answered, I2cModelNoState for a START request
-    bool consetWritten; //!< driver wrote CONSET in this step
-    uint32_t conset;    //!< value written to CONSET
+    uint32_t conset;    //!< value written to CONSET, 0 if not written
     uint32_t conclr;    //!< value in CONCLR
     bool datWritten;    //!< driver wrote DAT in this step
     uint8_t dat;        //!< value written to DAT
