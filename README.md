@@ -43,16 +43,18 @@ bash selfbus-setup.sh --yes           # no questions, default profile forks
 bash selfbus-setup.sh --dry-run       # only show the plan
 ```
 It checks the system, offers missing packages (`sudo apt-get`, only after asking), clones the apps
-(software-arm-incubation) with this library as submodule `software-arm-lib` on the branch of the chosen profile
-(`--profile forks|selfbus|darthyson|custom`), downloads CMake from `script/tool-pins.txt` only if the system CMake is
-older than 3.28, and runs a build check: `build-lpc.cmake` (Arm GNU Toolchain and Ninja go to `.toolchain/`) and
-out8-bcu1, optionally the host tests (`--with-host-tests`). The check uses `SOURCE_DATE_EPOCH=1735689600`, so the
-image hashes in `setup-report.txt` can be compared. Everything stays in the folder; `source selfbus-env.sh` sets
-`ARM_TOOLCHAIN_PATH` and `PATH`. A stopped run continues where it ended, `--restart` starts again. A run again in the
+(`repos/software-arm-incubation`) and this library next to them (`repos/software-arm-lib`, no submodule) on the
+branch of the chosen profile (`--profile forks|selfbus|darthyson|custom`), downloads CMake from
+`script/tool-pins.txt` only if the system CMake is older than 3.28, and runs a build check: `build-lpc.cmake` (Arm GNU
+Toolchain and Ninja go to `.toolchain/`) and out8-bcu1, optionally the host tests (`--with-host-tests`). The check
+uses `SOURCE_DATE_EPOCH=1735689600`, so the image hashes in `setup-report.txt` can be compared. Everything stays in
+the folder; `source selfbus-env.sh` sets `ARM_TOOLCHAIN_PATH`, `SB_PATH_TO_SBLIB_REPO` (the library for the CMake
+build of the apps) and `PATH`. A stopped run continues where it ended, `--restart` starts again. A run again in the
 same folder does not check the steps that are done already (its last line names them); `--restart` checks them again.
-`--help` lists all options. Offline tests: `bash script/setup/test/test-setup.sh`. The submodule pointer of the apps
-is not changed, so `git submodule update` in the apps would set the library back to that older commit; switch the
-branch in `software-arm-lib` instead.
+`--help` lists all options. Offline tests: `bash script/setup/test/test-setup.sh`. A folder of an earlier setup
+has the library in the former submodule path `repos/software-arm-incubation/software-arm-lib`: the script then stops
+before any step and changes nothing; move that clone to `repos/software-arm-lib` and run the script again with
+`--restart`. If both clones exist, it uses `repos/software-arm-lib` and warns about the old one.
 
 For the RP2350 it clones the Pico SDK 2.2.0 to `tools/` (commit checked, no submodules) and builds picotool there,
 with USB if `libusb-1.0-0-dev` and `pkg-config` are installed. For debugging it extracts the pinned xPack OpenOCD
@@ -79,7 +81,7 @@ VS Code, 9.5 GB with CLion. Step 0 asks for at least 4, 6 or 12 GB free; with MC
   rtos-views, peripheral-viewer), installed from the pinned VSIX files, not from the Marketplace. `workspace/code.sh`
   loads `selfbus-env.sh` and opens `workspace/selfbus.code-workspace`. Its folders are the projects of the build check
   (`out8-bcu1` of the apps, with the RP2350 part also `examples/rp2350-smoke` and `examples/rp2350-knx-bcu1`), the
-  library and the apps (without their copy of the library). The code completion of C/C++ takes the
+  library and the apps. The code completion of C/C++ takes the
   `compile_commands.json` that the build check wrote for these projects; CMake Tools takes the `CMakePresets.json` of
   each project folder and configures only when asked. At the first start confirm "Trust" for the folders of the
   workspace (Workspace Trust stays on, the extensions start only after it); to build from VS Code choose a preset
@@ -151,7 +153,9 @@ both and no driver is installed. Without a probe the setup only says so. If a pr
 HID (for example after another tool installed a driver for it), assign WinUSB to its CMSIS-DAP interface with
 [Zadig](https://zadig.akeo.ie/) yourself; the setup does not change drivers. The build check and `setup-report.txt`
 are the same as on Linux (LPC11xx, RP2350 builds, OpenOCD, GDB); `selfbus-env.ps1` (dot-source it) and
-`selfbus-env.cmd` (call it) set `ARM_TOOLCHAIN_PATH`, `PICO_SDK_PATH`, `PICOTOOL_DIR` and `PATH`. `--no-rp` and
+`selfbus-env.cmd` (call it) set `ARM_TOOLCHAIN_PATH`, `PICO_SDK_PATH`, `PICOTOOL_DIR`, `SB_PATH_TO_SBLIB_REPO` and
+`PATH`. The library is cloned next to the apps as `repos\software-arm-lib`; a folder of an earlier setup with the
+library in `repos\software-arm-incubation\software-arm-lib` stops as on Linux. `--no-rp` and
 `--no-debug` leave out the RP2350 part and the debug tools. `--probe-check [--probe-target rp2350|lpc1115]` connects
 OpenOCD with `openocd/sbdap_pico2.cfg` or `openocd/sbdap_lpc1115.cfg` to a plugged in probe and target and only reads
 (`init`, `targets`, `shutdown`); without it the setup touches no hardware. The script only reports whether long paths
