@@ -8,7 +8,10 @@
 # which marks the build as failed, and the .axf is removed, so it can not be flashed and the next build
 # links again. Needs only arm-none-eabi-objcopy and od (busybox of MCUXpresso on Windows).
 #
-# Usage: sh check_crp_word.sh <image.axf>
+# Called from the post-build steps of the MCUXpresso projects:
+#   sh "${workspace_loc:/sblib}/../lpc11xx/check_lpc_image.sh" "${BuildArtifactFileName}"
+#
+# Usage: sh check_lpc_image.sh <image.axf>
 
 axf="$1"
 bin="${axf}.crp.bin"
