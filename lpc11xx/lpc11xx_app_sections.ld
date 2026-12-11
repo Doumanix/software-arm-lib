@@ -158,7 +158,7 @@ SECTIONS
 
     /* The IAP flash commands use the top 32 bytes of the on-chip RAM, the program must not use them
      * (UM10398 Rev. 12.4, 26.4.10 RAM used by IAP command handler and 26.7 IAP commands) */
-    __IapRamSize = 0x20;
+    PROVIDE(__IapRamSize = 0x20); /* a script can set it before including this file */
     __StackTop = __top_RamLoc8 - __IapRamSize;
 
     /* Stack reserve __StackSize (including script), _sbrk() keeps the heap below __StackLimit */

@@ -115,9 +115,15 @@ if(CMAKE_CROSSCOMPILING)
     include(${CMAKE_CURRENT_LIST_DIR}/../../lpc11xx/lpc11xx_firmware.cmake)
     sb_lpc11xx_keep_handlers(${TARGET_ARM})
     set(linkerScript ${CMAKE_CURRENT_SOURCE_DIR}/linkscripts/bootloader_combined.ld)
-    target_link_options(${TARGET_ARM} PRIVATE -T ${linkerScript})
-    # Relink when the linker script changes, the build system does not track files passed with -T
-    set_target_properties(${TARGET_ARM} PROPERTIES LINK_DEPENDS ${linkerScript})
+    # -L: the INCLUDE of the library sections in the linker script is relative to the directory of the script
+    target_link_options(${TARGET_ARM} PRIVATE -L ${CMAKE_CURRENT_SOURCE_DIR}/linkscripts -T ${linkerScript})
+    # Relink when the linker scripts change, the build system does not track files passed with -T or included by them
+    set_target_properties(${TARGET_ARM} PROPERTIES LINK_DEPENDS "${linkerScript};${CMAKE_CURRENT_SOURCE_DIR}/../../lpc11xx/lpc11xx_app_sections.ld")
+    # Release: the image must end before the boot descriptor block (BOOT_DESCRIPTOR_BLOCK_ADDRESS in
+    # inc/boot_descriptor_block.h), 0x3000 - 0x100 = 0x2F00 (application behind the bootloader). The linker script
+    # checks it with ASSERT. Debug is not checked: the -O0 bootloader (about 46 kB) reaches beyond the application area anyway.
+    target_link_options(${TARGET_ARM} PRIVATE
+        "$<$<CONFIG:Release>:-Wl,--defsym=__bootloader_image_limit=0x2F00>")
     target_link_options(${TARGET_ARM} PRIVATE -Xlinker -Map=$<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.map)
 
     add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
@@ -128,11 +134,6 @@ if(CMAKE_CROSSCOMPILING)
     )
     # The bootloader starts at 0x0: stop if the word at 0x2FC is a code read protection value
     sb_lpc11xx_check_image(${TARGET_ARM} $<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.bin)
-    # Release only: stop if the bootloader reaches the application descriptor page at 0x2F00
-    add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -DIMAGE=$<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.bin -DCONFIG=$<CONFIG> -P ${CMAKE_CURRENT_SOURCE_DIR}/check_bootloader_size.cmake
-        VERBATIM
-    )
     # Create a second copy of the binary with the name expected by the BootloaderUpdater (bootloader.bin)
     add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
         COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${TARGET_ARM}> $<TARGET_FILE_DIR:${TARGET_ARM}>/bootloader.bin
