@@ -15,22 +15,26 @@
 #   tools\openocd-<version>\           xPack OpenOCD for CMSIS-DAP probes, RP2350 and LPC11xx (not with --no-debug)
 #   tools\vscode-<version>\            VS Code in portable mode with the pinned extensions in data\ (--ide vscode)
 #   tools\clion-<version>\             CLion, the license is up to the developer (--ide clion)
-#   workspace\                         starter code.cmd or clion.cmd that loads selfbus-env.cmd; for VS Code also
-#                                      selfbus.code-workspace and .vscode\ with the flash tasks and the debug setup
-#   downloads\                         downloads, each checked with its SHA-256 before it is extracted
+#   workspace\                         starter code.cmd, clion.cmd or mcuxpresso.cmd that loads selfbus-env.cmd; for
+#                                      VS Code also selfbus.code-workspace and .vscode\ with the flash tasks and the
+#                                      debug setup; for MCUXpresso its workspace mcuxpresso-ws\
+#   downloads\                         downloads, each checked with its SHA-256 before it is extracted (the MCUXpresso
+#                                      installer: download it yourself, see --ide mcuxpresso)
 #   selfbus-env.ps1, selfbus-env.cmd   set ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR and PATH, for PowerShell
 #                                      (dot-source it) and cmd.exe
 #   setup-state.txt, setup.log, setup-report.txt
-# Nothing is installed into the system: no administrator rights, no registry, no user environment variables.
+# Nothing is installed into the system: no registry, no user environment variables. Only with --ide mcuxpresso and
+# after asking, the installer of NXP runs with administrator rights (UAC): the IDE goes to
+# C:\nxp\MCUXpressoIDE_<version>\, not into the folder; you accept its license in the installer.
 # Versions, URLs and SHA-256 of the Arm GNU Toolchain, Ninja, CMake, picotool, OpenOCD, VS Code with its extensions
-# and CLion and the commit of the Pico SDK are pinned in script/tool-pins.txt of the library; the MinGit pin below
-# is a copy of MINGIT_* there (step 3 runs before the library is cloned). The debug probe is only looked for (WinUSB
-# or HID), no driver is installed.
+# and CLion and the commit of the Pico SDK are pinned in script/tool-pins.txt of the library, the MCUXpresso installer
+# with its file name, size and SHA-256; the MinGit pin below is a copy of MINGIT_* there (step 3 runs before the
+# library is cloned). The debug probe is only looked for (WinUSB or HID), no driver is installed.
 #
 # Steps: 0 checks, 1 profile, 2 system packages (not needed on Windows), 3 repositories, 4 tools (CMake, Arm GNU
-# Toolchain, Ninja, Pico SDK, picotool), 5 IDE (VS Code or CLion with --ide, workspace\), 6 debug tools (6a OpenOCD,
-# 6b USB access, 6c GDB), 7 build check and report (LPC11xx, RP2350, OpenOCD, GDB, IDE; a probe only with
-# --probe-check). An interrupted run continues at the first open step.
+# Toolchain, Ninja, Pico SDK, picotool), 5 IDE (VS Code, CLion or MCUXpresso with --ide, workspace\), 6 debug tools
+# (6a OpenOCD, 6b USB access, 6c GDB), 7 build check and report (LPC11xx, RP2350, OpenOCD, GDB, IDE, MCUXpresso build;
+# a probe only with --probe-check). An interrupted run continues at the first open step.
 #
 # Test hooks (only for script/setup/test/, not for normal use):
 #   SB_SETUP_FAKE_WINDOWS_BUILD=<n>         build number of Windows
@@ -54,10 +58,18 @@
 #   SB_SETUP_FAKE_VSCODE_EXT_BASE_URL=<url> the same for all VSIX files of the VS Code extensions
 #   SB_SETUP_FAKE_CLION_BASE_URL=<url>      the same for CLion
 #   SB_SETUP_FAKE_CLION_PROGRAM=<file>      run this stub instead of bin\clion.bat in tools\clion-<version>\
+#   SB_SETUP_FAKE_CLION_TIMEOUT=<s>         time limit of clion.bat --version in check 7i in seconds
 #   SB_SETUP_FAKE_USB_DEVICES=<file>|none   USB devices instead of those of Windows, one per line: <instance ID>
 #                                           <service>
 #   SB_SETUP_FAKE_OPENOCD_PROGRAM=<file>    run this stub instead of bin\openocd.exe in tools\openocd-<version>\
 #   SB_SETUP_FAKE_GDB_PROGRAM=<file>        run this stub instead of arm-none-eabi-gdb.exe of the Arm GNU Toolchain
+#   SB_SETUP_FAKE_MCUXPRESSO_BASE=<dir>     instead of C:\nxp, the folder of the MCUXpresso IDE installations
+#   SB_SETUP_FAKE_MCUXPRESSO_FREE_KB=<n>    free space in KiB on the drive of that folder
+#   SB_SETUP_FAKE_MCUXPRESSO_PROGRAM=<file> run this stub instead of ide\mcuxpressoidec.exe of the MCUXpresso IDE
+#   SB_SETUP_FAKE_MCUXPRESSO_TIMEOUT=<s>    time limit of each headless run of the MCUXpresso IDE in seconds
+#   SB_SETUP_FAKE_RUNAS=<file>              run this stub with the checked installer as argument instead of the
+#                                           installer with administrator rights
+#   SB_SETUP_FAKE_KEY=1                     in a console of its own the script does not wait for a key at the end
 
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
@@ -68,9 +80,9 @@ $PSNativeCommandUseErrorActionPreference = $false
 $SbForksBranch = 'RP235x-compatibility'
 $SbProfiles = @('forks', 'selfbus', 'darthyson', 'custom')
 $SbDefaultProfile = 'forks'
-# IDE of step 5. The MCUXpresso IDE is not part of this version on Windows (its installer needs an NXP account and
-# administrator rights).
-$SbIdes = @('none', 'vscode', 'clion')
+# IDE of step 5; MCUXpresso is installed half-automatically (download with an NXP account, administrator rights,
+# license), so not with --yes
+$SbIdes = @('none', 'vscode', 'clion', 'mcuxpresso')
 $SbDefaultIde = 'vscode'
 $SbProfileLibUrl = @{
     forks     = 'https://github.com/Doumanix/software-arm-lib.git'
@@ -105,11 +117,32 @@ $SbMinCmake = '3.28'
 # Free space in GB by IDE: below the minimum the setup stops, below the warning it only warns. Measured on Windows 11:
 # a run without an IDE takes about 2.8 GB with the RP2350 part and the debug tools (tools 1.7 GB, downloads 0.5 GB,
 # repositories with the builds 0.7 GB), 4.3 GB with VS Code (1.4 GB with its extensions, its 0.4 GB archive until it
-# is extracted) and 9.5 GB with CLion (6.7 GB extracted, its 2.4 GB archive until it is extracted).
-$SbMinFreeGb = @{ none = 4; vscode = 6; clion = 14 }
-$SbWarnFreeGb = @{ none = 10; vscode = 12; clion = 20 }
-$SbSetupSize = @{ none = 'about 2.8 GB'; vscode = 'about 4.3 GB with VS Code'; clion = 'about 9.5 GB with CLion' }
-$SbIdeWith = @{ none = 'without an IDE'; vscode = 'with VS Code'; clion = 'with CLion' }
+# is extracted) and 9.5 GB with CLion (6.7 GB extracted, its 2.4 GB archive until it is extracted). MCUXpresso: the
+# folder as without an IDE plus 1.1 GB for the installer in downloads\ and its workspace; the IDE itself goes to
+# C:\nxp, which needs SbMcuxMinFreeGb GB (measured: 2.3 GB for the IDE, 0.1 GB for LinkServer and LPCScrypt).
+$SbMinFreeGb = @{ none = 4; vscode = 6; clion = 14; mcuxpresso = 6 }
+$SbWarnFreeGb = @{ none = 10; vscode = 12; clion = 20; mcuxpresso = 12 }
+$SbSetupSize = @{
+    none = 'about 2.8 GB'; vscode = 'about 4.3 GB with VS Code'; clion = 'about 9.5 GB with CLion'
+    mcuxpresso = 'about 4 GB with the MCUXpresso installer'
+}
+$SbIdeWith = @{ none = 'without an IDE'; vscode = 'with VS Code'; clion = 'with CLion'; mcuxpresso = 'with MCUXpresso' }
+$SbMcuxMinFreeGb = 4
+# Page of the MCUXpresso IDE at NXP, its downloads need an NXP account
+$SbMcuxPage = 'https://www.nxp.com/mcuxpresso/ide'
+# Time limits of a headless run of the IDE in seconds: the import, and one build in step 7j
+$SbMcuxImportTimeout = 900
+$SbMcuxBuildTimeout = 3600
+# Builds of step 7j, <project>/<configuration> of -cleanBuild, one headless run each in this order. -cleanBuild does
+# not build the referenced projects: "Release o8 4t" of out8-bcu1 links -lCMSIS_CORE_LPC11xx -lsblib from
+# ${workspace_loc:/CMSIS_CORE_LPC11xx/Release} and ${workspace_loc:/sblib/Release} (its .cproject), so these two come
+# first; it needs no logger. One run per build names the build that fails.
+$SbMcuxBuilds = @('CMSIS_CORE_LPC11xx/Release', 'sblib/Release', 'out8-bcu1/Release o8 4t')
+# Time limit of <ide> --version in check 7i in seconds
+$SbVersionTimeout = 120
+# Exit code of a program that Ctrl+C ended (STATUS_CONTROL_C_EXIT, 0xC000013A); the script then ends with 130 as on
+# Linux (128 + SIGINT)
+$SbCtrlCExit = -1073741510
 # Space of the IDEs in tools\, for the report
 $SbVscodeSpace = 'about 1.4 GB'
 $SbClionSpace = 'about 6.7 GB'
@@ -130,7 +163,6 @@ $SbProbes = @(
     [pscustomobject]@{ Name = 'SBDAP'; Id = '1209:da42' }
     [pscustomobject]@{ Name = 'Raspberry Pi Debug Probe'; Id = '2e8a:000c' }
 )
-$SbNotYet = 'not available on Windows yet'
 
 $SbRoot = $PSScriptRoot
 $SbStartDir = (Get-Location).ProviderPath
@@ -177,6 +209,12 @@ $SbEnded = $false
 $SbGit = ''
 # Exit code of the program that Get-SbFirstLine ran last
 $SbFirstLineCode = 0
+# Output lines of the program that Invoke-SbTimed ran last
+$SbTimedLines = [System.Collections.Generic.List[string]]::new()
+# .cproject files of the MCUXpresso workspace without changes before a headless run, and those with changes of the
+# developer (Save-SbMcuxClean)
+$SbMcuxClean = [System.Collections.Generic.List[string]]::new()
+$SbMcuxOwn = [System.Collections.Generic.List[string]]::new()
 
 function Show-SbUsage {
     @'
@@ -197,7 +235,8 @@ x64).
   --no-download          the build check downloads nothing (-DSB_NO_DOWNLOAD=ON for build-lpc.cmake)
   --no-rp                only the LPC11xx: no Pico SDK, no picotool, no RP2350 build check
   --no-debug             no debug tools: no OpenOCD, no USB check, no GDB check
-  --ide <name>           IDE of step 5: vscode (default, also with --yes), clion or none
+  --ide <name>           IDE of step 5: vscode (default, also with --yes), clion, mcuxpresso (not with --yes) or
+                         none
   --probe-check          with a plugged in probe and target: OpenOCD only connects and reads (init, targets,
                          shutdown); no flash, no reset. Without this option the setup touches no hardware.
   --probe-target <name>  target of --probe-check: rp2350 (default, openocd/sbdap_pico2.cfg) or lpc1115
@@ -237,8 +276,290 @@ function Stop-SbSetup([int]$Code, [string]$Text) {
     exit $Code
 }
 
+# Child processes and Ctrl+C. Windows sends Ctrl+C to every process of the console, most programs end by it. A program
+# that ignores it keeps the script waiting, also when its parent ended (cmd.exe of a .cmd file): it holds the output
+# of that call open and has no living parent any more. So the script notes every process it starts and their
+# children, also those whose parent ended, once a second with their start time (a process ID can be used again).
+# Three seconds after Ctrl+C each of them still running is ended (not the console host); the script then ends as
+# after any other Ctrl+C. Stop() ends them at once and returns their names with those ended after Ctrl+C before.
+# Only read and ended: processes of this script, nothing in the system.
+$SbChildrenCode = @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+namespace SbSetup {
+    public static class Children {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct ProcessEntry {
+            public uint Size;
+            public uint Usage;
+            public uint ProcessId;
+            public IntPtr HeapId;
+            public uint ModuleId;
+            public uint Threads;
+            public uint ParentProcessId;
+            public int PriorityBase;
+            public uint Flags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string ExeFile;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern bool Process32FirstW(IntPtr snapshot, ref ProcessEntry entry);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry entry);
+        [DllImport("kernel32.dll")]
+        static extern bool CloseHandle(IntPtr handle);
+
+        class Known {
+            public DateTime Start;
+            public string Name;
+        }
+
+        static readonly object guard = new object();
+        static readonly Dictionary<int, Known> known = new Dictionary<int, Known>();
+        static readonly List<string> ended = new List<string>();
+        static int self;
+        static PosixSignalRegistration ctrlC;
+        static PosixSignalRegistration ctrlBreak;
+        public static int GraceMilliseconds = 3000;
+
+        public static void Start() {
+            self = Environment.ProcessId;
+            known[self] = new Known { Start = Process.GetCurrentProcess().StartTime, Name = "" };
+            Thread watch = new Thread(() => {
+                while (true) {
+                    Scan();
+                    Thread.Sleep(1000);
+                }
+            });
+            watch.IsBackground = true;
+            watch.Start();
+            ctrlC = PosixSignalRegistration.Create(PosixSignal.SIGINT, OnCtrl);
+            ctrlBreak = PosixSignalRegistration.Create(PosixSignal.SIGQUIT, OnCtrl);
+        }
+
+        // Ctrl+C (SIGINT) or Ctrl+Break (SIGQUIT); not cancelled, PowerShell stops the script as well
+        static void OnCtrl(PosixSignalContext context) {
+            Scan();
+            Thread later = new Thread(() => {
+                Thread.Sleep(GraceMilliseconds);
+                End();
+            });
+            later.IsBackground = true;
+            later.Start();
+        }
+
+        static DateTime StartOf(int id) {
+            try {
+                using (Process process = Process.GetProcessById(id)) {
+                    return process.StartTime;
+                }
+            } catch (Exception) {
+                return DateTime.MinValue;
+            }
+        }
+
+        // The processes of the system now: ID, parent, file name
+        static List<ProcessEntry> Snapshot() {
+            List<ProcessEntry> all = new List<ProcessEntry>();
+            IntPtr snapshot = CreateToolhelp32Snapshot(2, 0);
+            if (snapshot == new IntPtr(-1)) {
+                return all;
+            }
+            try {
+                ProcessEntry entry = new ProcessEntry();
+                entry.Size = (uint)Marshal.SizeOf(typeof(ProcessEntry));
+                bool more = Process32FirstW(snapshot, ref entry);
+                while (more) {
+                    all.Add(entry);
+                    more = Process32NextW(snapshot, ref entry);
+                }
+            } finally {
+                CloseHandle(snapshot);
+            }
+            return all;
+        }
+
+        static bool IsConsoleHost(string name) {
+            return string.Equals(name, "conhost.exe", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(name, "OpenConsole.exe", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Notes the new children of known processes (Note)
+        static void Scan() {
+            List<ProcessEntry> all = Snapshot();
+            lock (guard) {
+                Note(known, self, all, StartOf);
+            }
+        }
+
+        // First removes each noted process but <selfId> whose ID has another start time now: it ended, or its ID
+        // belongs to another process now, whose children are not ours; an ended process gets no new children. Then
+        // notes each process of <all> whose parent is noted and that started after it, again until there are none.
+        // Limit: a child whose parent ends before the next look (within a second) is not noted.
+        static void Note(Dictionary<int, Known> noted, int selfId, List<ProcessEntry> all,
+                         Func<int, DateTime> startOf) {
+            List<int> gone = new List<int>();
+            foreach (KeyValuePair<int, Known> entry in noted) {
+                if (entry.Key != selfId && startOf(entry.Key) != entry.Value.Start) {
+                    gone.Add(entry.Key);
+                }
+            }
+            foreach (int id in gone) {
+                noted.Remove(id);
+            }
+            bool found = true;
+            while (found) {
+                found = false;
+                foreach (ProcessEntry entry in all) {
+                    int id = (int)entry.ProcessId;
+                    Known parent;
+                    if (noted.ContainsKey(id) || IsConsoleHost(entry.ExeFile) ||
+                        !noted.TryGetValue((int)entry.ParentProcessId, out parent)) {
+                        continue;
+                    }
+                    DateTime start = startOf(id);
+                    if (start == DateTime.MinValue || start < parent.Start) {
+                        continue;
+                    }
+                    noted[id] = new Known { Start = start, Name = entry.ExeFile };
+                    found = true;
+                }
+            }
+        }
+
+        // The start time of <id> in <now>, DateTime.MinValue if it is not there
+        static DateTime StartIn(Dictionary<int, DateTime> now, int id) {
+            DateTime start;
+            if (now.TryGetValue(id, out start)) {
+                return start;
+            }
+            return DateTime.MinValue;
+        }
+
+        // Note with made-up processes, for the tests: the noted IDs with their start times, the processes now with
+        // their parents and start times; returns the IDs noted afterwards, sorted
+        public static int[] Accept(int selfId, int[] notedIds, DateTime[] notedStarts, int[] ids, int[] parents,
+                                   DateTime[] starts) {
+            Dictionary<int, Known> noted = new Dictionary<int, Known>();
+            for (int i = 0; i < notedIds.Length; i++) {
+                noted[notedIds[i]] = new Known { Start = notedStarts[i], Name = "" };
+            }
+            List<ProcessEntry> all = new List<ProcessEntry>();
+            Dictionary<int, DateTime> now = new Dictionary<int, DateTime>();
+            for (int i = 0; i < ids.Length; i++) {
+                ProcessEntry entry = new ProcessEntry();
+                entry.ProcessId = (uint)ids[i];
+                entry.ParentProcessId = (uint)parents[i];
+                entry.ExeFile = "test.exe";
+                all.Add(entry);
+                now[ids[i]] = starts[i];
+            }
+            Note(noted, selfId, all, id => StartIn(now, id));
+            List<int> result = new List<int>(noted.Keys);
+            result.Sort();
+            return result.ToArray();
+        }
+
+        // Ends the noted processes that still run, their names go to ended
+        static void End() {
+            Scan();
+            lock (guard) {
+                foreach (KeyValuePair<int, Known> child in known) {
+                    if (child.Key == self || StartOf(child.Key) != child.Value.Start) {
+                        continue;
+                    }
+                    try {
+                        using (Process process = Process.GetProcessById(child.Key)) {
+                            process.Kill();
+                            ended.Add(child.Value.Name + " (" + child.Key + ")");
+                        }
+                    } catch (Exception) {
+                    }
+                }
+            }
+        }
+
+        public static string[] Stop() {
+            End();
+            lock (guard) {
+                string[] names = ended.ToArray();
+                ended.Clear();
+                return names;
+            }
+        }
+    }
+}
+'@
+$SbWatch = $false
+
+# Starts the watch of the child processes (SbChildrenCode); without it Stop-SbChildren looks for them by their parent
+function Start-SbChildren {
+    try {
+        Add-Type -TypeDefinition $SbChildrenCode
+        [SbSetup.Children]::Start()
+        $script:SbWatch = $true
+    } catch {
+        Write-SbLog "child processes, no watch: $_"
+    }
+}
+
+# Ends the child processes of this script with their children (curl, git, cmake, ninja, the IDE), not the console
+# host; after Ctrl+C they have mostly ended already, as Windows sends it to every process of the console
+function Stop-SbChildren {
+    if ($script:SbWatch) {
+        foreach ($name in [SbSetup.Children]::Stop()) {
+            Write-SbLog "ending the child process $name"
+        }
+        return
+    }
+    try {
+        $all = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop)
+    } catch {
+        Write-SbLog "child processes: $_"
+        return
+    }
+    $parents = @([uint32]$PID)
+    $ids = [System.Collections.Generic.List[uint32]]::new()
+    $found = @()
+    while ($parents.Count -gt 0) {
+        $children = @($all | Where-Object { $_.ParentProcessId -in $parents -and $_.ProcessId -ne $PID -and
+                                            $_.Name -ne 'conhost.exe' -and -not $ids.Contains($_.ProcessId) })
+        foreach ($child in $children) {
+            $ids.Add($child.ProcessId)
+        }
+        $found += $children
+        $parents = @($children | ForEach-Object { $_.ProcessId })
+    }
+    foreach ($child in $found) {
+        Write-SbLog "ending the child process $($child.Name) ($($child.ProcessId))"
+        Stop-Process -Id $child.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# Ctrl+C: ends the child processes, notes the step in setup.log and on the console. The state keeps the done steps,
+# the next start continues at the first open step as after any other stop.
+function Write-SbInterrupted {
+    Stop-SbChildren
+    Write-SbSay "interrupted in step $script:SbStep (Ctrl+C); start the script again to continue (--resume)"
+}
+
+# A program ended because of Ctrl+C: the script ends as well, with 130
+function Stop-SbInterrupted {
+    Write-SbInterrupted
+    $script:SbEnded = $true
+    exit 130
+}
+
 # Runs a program, its output goes to the console and to the log; returns its exit code. <Environment> sets
-# environment variables for this program only ($null removes one), <Dir> is its working folder.
+# environment variables for this program only ($null removes one), <Dir> is its working folder. A program that Ctrl+C
+# ended stops the script (exit code 130).
 function Invoke-SbLogged {
     param([string]$Exe, [string[]]$Arguments = @(), [string]$Dir = '', [hashtable]$Environment = @{})
     $saved = @{}
@@ -269,6 +590,9 @@ function Invoke-SbLogged {
         foreach ($key in $saved.Keys) {
             [Environment]::SetEnvironmentVariable($key, $saved[$key])
         }
+    }
+    if ($code -eq $SbCtrlCExit) {
+        Stop-SbInterrupted
     }
     return $code
 }
@@ -388,6 +712,19 @@ function Get-SbFreeKb {
         return [int64]$env:SB_SETUP_FAKE_FREE_KB
     }
     return [int64]([System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($SbRoot)).AvailableFreeSpace / 1024)
+}
+
+# Folder of the MCUXpresso IDE installations (NXP installs to C:\nxp\MCUXpressoIDE_<version>)
+function Get-SbMcuxBase {
+    if ($env:SB_SETUP_FAKE_MCUXPRESSO_BASE) {
+        return $env:SB_SETUP_FAKE_MCUXPRESSO_BASE
+    }
+    return (Join-Path $env:SystemDrive 'nxp')
+}
+
+# Folder of the pinned MCUXpresso IDE
+function Get-SbMcuxDir([string]$Version) {
+    return (Join-Path (Get-SbMcuxBase) "MCUXpressoIDE_$Version")
 }
 
 function Test-SbNet {
@@ -714,15 +1051,41 @@ function Select-SbProbeTarget {
     Write-SbSay "probe check target: $($script:SbProbeTarget) (openocd/$($SbProbeCfg[$script:SbProbeTarget]))"
 }
 
-# Stops unless <ide> is one of SbIdes; the MCUXpresso IDE is not part of this version on Windows
+# Stops unless <ide> is one of SbIdes
 function Test-SbIdeChoice([string]$Ide) {
-    if ($Ide -ceq 'mcuxpresso') {
-        Stop-SbSetup 2 ('the MCUXpresso IDE is not part of this version on Windows; choose one of: ' +
-                        "$($SbIdes -join ' ')")
-    }
     if ($Ide -cnotin $SbIdes) {
         Stop-SbSetup 2 "unknown IDE '$Ide', choose one of: $($SbIdes -join ' ')"
     }
+}
+
+# The MCUXpresso IDE needs the developer: the download with an NXP account, administrator rights and the license of
+# the installer
+function Test-SbMcuxNotYes {
+    if ($script:SbYes -and $script:SbOpt.ide -eq 'mcuxpresso') {
+        Stop-SbSetup 2 ('--ide mcuxpresso does not work with --yes: the download needs your NXP account, the ' +
+                        'installer administrator rights (UAC) and your answer to its license; start without --yes')
+    }
+}
+
+# The MCUXpresso IDE goes to C:\nxp, maybe another drive: stops if it has less than SbMcuxMinFreeGb free; a dry run
+# only warns
+function Test-SbMcuxSpace {
+    $base = Get-SbMcuxBase
+    if ($env:SB_SETUP_FAKE_MCUXPRESSO_FREE_KB) {
+        $free = [int64]$env:SB_SETUP_FAKE_MCUXPRESSO_FREE_KB
+    } else {
+        $free = [int64]([System.IO.DriveInfo]::new([System.IO.Path]::GetPathRoot($base)).AvailableFreeSpace / 1024)
+    }
+    $gb = [int64][Math]::Floor($free / 1024 / 1024)
+    if ($free -lt $SbMcuxMinFreeGb * 1024 * 1024) {
+        $text = "only $gb GB free on the drive of $base, the MCUXpresso IDE needs $SbMcuxMinFreeGb GB there"
+        if ($script:SbDryRun) {
+            Write-SbWarn "$text; the setup would stop here"
+            return
+        }
+        Stop-SbSetup 2 $text
+    }
+    Write-SbSay "free space on the drive of ${base}: $gb GB, $SbMcuxMinFreeGb GB needed for the MCUXpresso IDE"
 }
 
 # Stops if there is less free space than the setup with <ide> needs, warns if little is left for more builds. A dry
@@ -782,6 +1145,9 @@ function Invoke-SbStep0 {
         $ide = $SbDefaultIde
     }
     Test-SbFreeSpace $ide
+    if ($ide -eq 'mcuxpresso') {
+        Test-SbMcuxSpace
+    }
     if (Test-SbNet) {
         Write-SbSay 'network: github.com reachable'
     } elseif (Test-SbNeedNetwork) {
@@ -1469,6 +1835,430 @@ function Install-SbClion([string]$Pins) {
     $script:SbStateValues['tool.clion'] = $target
 }
 
+# Checks the Windows pins of the MCUXpresso IDE: version, file name with the version, SHA-256 and size in bytes. There
+# is no URL: the download needs an NXP account.
+function Test-SbMcuxPins([string]$File) {
+    foreach ($key in @('MCUXPRESSO_VERSION', 'MCUXPRESSO_WINDOWS_X86_64_FILE', 'MCUXPRESSO_WINDOWS_X86_64_SHA256',
+                       'MCUXPRESSO_WINDOWS_X86_64_SIZE')) {
+        if ((Get-SbPinValue $key) -eq '') {
+            Stop-SbSetup 2 "${File}: missing value for $key"
+        }
+    }
+    $version = $script:SbPin['MCUXPRESSO_VERSION']
+    if ($version -cnotmatch '^[0-9]+(\.[0-9]+)+$') {
+        Stop-SbSetup 2 "${File}: MCUXPRESSO_VERSION is not a version of digits and dots"
+    }
+    $name = $script:SbPin['MCUXPRESSO_WINDOWS_X86_64_FILE']
+    if (-not $name.Contains($version) -or $name -match '[/\\]') {
+        Stop-SbSetup 2 "${File}: MCUXPRESSO_WINDOWS_X86_64_FILE is not a file name with the version $version"
+    }
+    if ($script:SbPin['MCUXPRESSO_WINDOWS_X86_64_SHA256'] -cnotmatch '^[0-9a-f]{64}$') {
+        Stop-SbSetup 2 "${File}: MCUXPRESSO_WINDOWS_X86_64_SHA256 is not a SHA-256 (64 lower-case hex digits)"
+    }
+    if ($script:SbPin['MCUXPRESSO_WINDOWS_X86_64_SIZE'] -cnotmatch '^[1-9][0-9]*$') {
+        Stop-SbSetup 2 "${File}: MCUXPRESSO_WINDOWS_X86_64_SIZE is not a size in bytes"
+    }
+}
+
+# Version of the MCUXpresso IDE in <dir> as <major>.<minor>.<build>, empty if it is not known. NXP writes it to
+# about.mappings in the product plugin ide\plugins\com.nxp.mcuxpresso.ide_<version>.jar ("MCUXpresso IDE v25.6
+# [Build 136] [2025-06-27]"); the folder name is not taken, the developer may choose another one in the installer.
+function Get-SbMcuxVersion([string]$Dir) {
+    $plugins = Join-Path $Dir 'ide\plugins'
+    if (-not (Test-Path -LiteralPath $plugins -PathType Container)) {
+        return ''
+    }
+    foreach ($jar in @(Get-ChildItem -LiteralPath $plugins -Filter 'com.nxp.mcuxpresso.ide_*.jar' -File)) {
+        try {
+            $zip = [System.IO.Compression.ZipFile]::OpenRead($jar.FullName)
+            try {
+                $entry = $zip.GetEntry('about.mappings')
+                if ($null -eq $entry) {
+                    continue
+                }
+                $reader = [System.IO.StreamReader]::new($entry.Open())
+                try {
+                    $text = $reader.ReadToEnd()
+                } finally {
+                    $reader.Dispose()
+                }
+            } finally {
+                $zip.Dispose()
+            }
+        } catch {
+            Write-SbLog "${jar}: $_"
+            continue
+        }
+        if ($text -match 'MCUXpresso IDE v([0-9]+)\.([0-9]+)[^ ]* \[Build ([0-9]+)\]') {
+            return "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+        }
+    }
+    return ''
+}
+
+# Step 5 (MCUXpresso): waits until the developer has put <file> into downloads\; Enter looks again, q or no input
+# stops (the next run continues here)
+function Wait-SbMcuxFile([string]$File) {
+    $path = Join-Path $SbDownloads $File
+    $null = New-Item -ItemType Directory -Force -Path $SbDownloads
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        return
+    }
+    # --yes takes Enter for each question: waiting would never end (Test-SbMcuxNotYes stops before already)
+    if ($script:SbYes) {
+        Stop-SbSetup 2 "downloads\$File is missing, the setup does not wait for it with --yes"
+    }
+    Write-SbSay 'the MCUXpresso IDE needs an NXP account for the download, the setup cannot fetch it:'
+    Write-SbSay "  1. sign in at $SbMcuxPage and open the downloads of the IDE"
+    Write-SbSay "  2. download exactly $File (Windows)"
+    Write-SbSay "  3. put it into $SbDownloads"
+    while (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        Read-SbAnswer 'Press Enter when the file is there, q stops' ''
+        if ($script:SbAnswerEof -or $script:SbAnswer -eq 'q') {
+            Stop-SbSetup 2 ("stopped while waiting for downloads\$File; put it there and continue with: " +
+                            'selfbus-setup.cmd --resume')
+        }
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
+            Write-SbSay "$path not found yet"
+        }
+    }
+}
+
+# Step 5 (MCUXpresso): size, then SHA-256 of downloads\<file> against the pins; a wrong file stops before anything
+# runs. A link (symbolic link, junction) is refused: its target could change after the check.
+function Test-SbMcuxFile([string]$File) {
+    $path = Join-Path $SbDownloads $File
+    $item = Get-Item -LiteralPath $path -Force
+    if ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+        Stop-SbSetup 2 "downloads\$File is a link; copy the file itself into $SbDownloads and start the script again"
+    }
+    $size = $script:SbPin['MCUXPRESSO_WINDOWS_X86_64_SIZE']
+    if ([string]$item.Length -cne $size) {
+        Stop-SbSetup 2 ("downloads\$File has $($item.Length) bytes, expected $size (download not complete or " +
+                        'another file). Nothing run; replace it with the file from NXP and start the script again')
+    }
+    $sha256 = $script:SbPin['MCUXPRESSO_WINDOWS_X86_64_SHA256']
+    $actual = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actual -cne $sha256) {
+        Stop-SbSetup 2 ("SHA-256 of downloads\$File is $actual, expected $sha256. Nothing run; replace it with the " +
+                        'file from NXP and start the script again')
+    }
+    Write-SbSay "downloads\${File}: size and SHA-256 match the pins"
+}
+
+# Runs <file> with administrator rights: Windows asks with UAC, the installer gets no arguments and no input; returns
+# its exit code. The test hook runs its stub with the path of <file> instead.
+function Start-SbElevated([string]$File) {
+    if ($env:SB_SETUP_FAKE_RUNAS) {
+        return (Invoke-SbLogged $env:SB_SETUP_FAKE_RUNAS @($File))
+    }
+    try {
+        $process = Start-Process -FilePath $File -WorkingDirectory $SbDownloads -Verb RunAs -Wait -PassThru
+    } catch {
+        Write-SbLog "$_"
+        Stop-SbSetup 2 ('the installer did not start: the administrator rights were not granted (UAC) or Windows ' +
+                        'refused it, see setup.log; nothing installed. Start the script again to try once more')
+    }
+    return $process.ExitCode
+}
+
+# Step 5 (MCUXpresso): after one question, the checked installer of NXP runs with administrator rights (UAC). The
+# developer accepts the license in its window, the setup sends no input and chooses no option.
+function Install-SbMcux([string]$File, [string]$Dir) {
+    $path = Join-Path $SbDownloads $File
+    Write-SbSay "to install the MCUXpresso IDE to $Dir the setup runs the installer of NXP with administrator rights:"
+    Write-SbSay "  $path"
+    Write-SbSay ('Windows asks for the administrator rights (UAC); the installer then shows its license in its ' +
+                 'window: read it and accept it yourself, the setup sends no input. Keep its folder ' +
+                 "$Dir, the setup only takes that one.")
+    Write-SbSay ("NXP's installer may also install LinkServer, the MCU-Link installer, LPCScrypt and the USB drivers " +
+                 'of the NXP and SEGGER debug probes; see the README.')
+    if (-not (Confirm-SbQuestion 'Run the installer now (administrator rights)?' 'n')) {
+        Stop-SbSetup 2 ('MCUXpresso IDE not installed: run the installer yourself or answer y, then start the script ' +
+                        'again')
+    }
+    # The file may have changed while the question waited: check it again right before it runs
+    Test-SbMcuxFile $File
+    Write-SbLog "> $path with administrator rights (the installer has its own window)"
+    $code = Start-SbElevated $path
+    Write-SbLog "the installer ended with $code"
+    if (-not (Test-Path -LiteralPath (Join-Path $Dir 'ide\mcuxpressoidec.exe') -PathType Leaf)) {
+        Stop-SbSetup 2 ("the installer ended with $code, but $Dir\ide\mcuxpressoidec.exe is missing (license not " +
+                        'accepted, installation failed or another folder chosen); start the script again to try once ' +
+                        'more')
+    }
+}
+
+# Step 5 (MCUXpresso): the pinned installer of NXP; nothing is installed if the IDE of the pinned version is in
+# C:\nxp\MCUXpressoIDE_<version> already
+function Install-SbMcuxIde([string]$Pins) {
+    Test-SbMcuxPins $Pins
+    $version = $script:SbPin['MCUXPRESSO_VERSION']
+    $file = $script:SbPin['MCUXPRESSO_WINDOWS_X86_64_FILE']
+    $dir = Get-SbMcuxDir $version
+    if ($script:SbDryRun) {
+        if (Test-Path -LiteralPath $dir) {
+            Write-SbSay "plan: MCUXpresso IDE $version already in $dir, nothing to install"
+        } else {
+            Write-SbSay ("plan: wait for downloads\$file (download with an NXP account), check its size " +
+                         "$($script:SbPin['MCUXPRESSO_WINDOWS_X86_64_SIZE']) and SHA-256 " +
+                         "$($script:SbPin['MCUXPRESSO_WINDOWS_X86_64_SHA256'])")
+            Write-SbSay ("plan: after a question run $file with administrator rights (UAC), the license in its " +
+                         "window; NXP installs to $dir")
+        }
+        return
+    }
+    if (Test-Path -LiteralPath $dir) {
+        Write-SbSay "MCUXpresso IDE $version already in $dir, nothing installed"
+        if ((Get-SbStateValue 'mcuxpresso.installed') -eq '') {
+            $script:SbStateValues['mcuxpresso.installed'] = 'before this setup'
+        }
+    } else {
+        Wait-SbMcuxFile $file
+        Test-SbMcuxFile $file
+        Install-SbMcux $file $dir
+        $script:SbStateValues['mcuxpresso.installed'] = 'by this setup'
+        Write-SbSay "MCUXpresso IDE $version installed to $dir"
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $dir 'ide\mcuxpressoidec.exe') -PathType Leaf)) {
+        Stop-SbSetup 2 ("$dir has no ide\mcuxpressoidec.exe; remove the MCUXpresso IDE in the Windows settings " +
+                        '(Apps) and start the script again')
+    }
+    $found = Get-SbMcuxVersion $dir
+    if ($found -cne $version) {
+        if ($found -eq '') {
+            $found = 'unknown'
+        }
+        Stop-SbSetup 2 ("$dir holds the MCUXpresso IDE $found, expected $version; nothing changed. Remove it in the " +
+                        'Windows settings (Apps) and start the script again')
+    }
+    Write-SbSay "MCUXpresso IDE $found in $dir (version of ide\plugins\com.nxp.mcuxpresso.ide_*.jar)"
+    $script:SbStateValues['tool.mcuxpresso'] = $dir
+    $script:SbStateValues['ide.version'] = "MCUXpresso IDE $found"
+}
+
+# The projects of the MCUXpresso workspace, folders in the clones: sblib, CMSIS and logging of the library, out8-bcu1
+# of the apps
+function Get-SbMcuxProjects {
+    $lib = Get-SbLibDir
+    return @((Join-Path $lib 'sblib'), (Join-Path $lib 'vendor\CMSIS_CORE_LPC11xx'), (Join-Path $lib 'logging'),
+             (Join-Path $SbAppsDir 'actuators\outputs\out8-bcu1'))
+}
+
+# Name of the Eclipse project in <dir>: the first <name> of <dir>\.project
+function Get-SbEclipseName([string]$Dir) {
+    foreach ($line in [System.IO.File]::ReadAllLines((Join-Path $Dir '.project'))) {
+        if ($line -match '<name>([^<]+)</name>') {
+            return $Matches[1]
+        }
+    }
+    return ''
+}
+
+# Runs <exe> with <arguments> and a time limit of <seconds>; its output goes to the console (not with -Quiet) and to
+# the log and its lines to SbTimedLines. Returns its exit code, 124 when it hit the time limit (it is ended with all its
+# child processes then), 127 when it does not start. It gets no input.
+function Invoke-SbTimed([string]$Exe, [string[]]$Arguments, [int]$Seconds, [switch]$Quiet) {
+    $script:SbTimedLines = [System.Collections.Generic.List[string]]::new()
+    Write-SbLog "> $Exe $($Arguments -join ' ') (time limit $Seconds s)"
+    $psi = [System.Diagnostics.ProcessStartInfo]::new($Exe)
+    foreach ($arg in $Arguments) {
+        $psi.ArgumentList.Add($arg)
+    }
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    try {
+        $process = [System.Diagnostics.Process]::Start($psi)
+    } catch {
+        Write-SbLog "$_"
+        [Console]::Out.WriteLine("$_")
+        return 127
+    }
+    $process.StandardInput.Close()
+    $readers = @($process.StandardOutput, $process.StandardError)
+    $tasks = @($readers[0].ReadLineAsync(), $readers[1].ReadLineAsync())
+    $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
+    $timedOut = $false
+    while ($null -ne $tasks[0] -or $null -ne $tasks[1]) {
+        $open = [System.Threading.Tasks.Task[]]@($tasks | Where-Object { $null -ne $_ })
+        $null = [System.Threading.Tasks.Task]::WaitAny($open, 500)
+        for ($i = 0; $i -lt 2; $i++) {
+            if ($null -eq $tasks[$i] -or -not $tasks[$i].IsCompleted) {
+                continue
+            }
+            $line = $tasks[$i].Result
+            if ($null -eq $line) {
+                $tasks[$i] = $null
+                continue
+            }
+            if (-not $Quiet) {
+                [Console]::Out.WriteLine($line)
+            }
+            Write-SbLog $line
+            $script:SbTimedLines.Add($line)
+            $tasks[$i] = $readers[$i].ReadLineAsync()
+        }
+        if ([DateTime]::UtcNow -gt $deadline) {
+            if ($timedOut) {
+                # A process that is gone may leave its output open in a child that could not be ended
+                break
+            }
+            $timedOut = $true
+            $deadline = [DateTime]::UtcNow.AddSeconds(10)
+            try {
+                $process.Kill($true)
+            } catch {
+                Write-SbLog "$_"
+            }
+        }
+    }
+    $process.WaitForExit()
+    if ($timedOut) {
+        Write-SbLog "hit the time limit of $Seconds s, ended"
+        return 124
+    }
+    if ($process.ExitCode -eq $SbCtrlCExit) {
+        Stop-SbInterrupted
+    }
+    return $process.ExitCode
+}
+
+# How a headless run with the exit code <code> ended; Invoke-SbTimed returns 124 when the time limit of <seconds> is hit
+function Get-SbHeadlessEnd([int]$Code, [int]$Seconds) {
+    if ($Code -eq 124) {
+        return "hit the time limit of $Seconds s"
+    }
+    return "ended with the exit code $Code"
+}
+
+# Time limit of a headless run: <seconds>, or the one of the test hook
+function Get-SbMcuxTimeout([int]$Seconds) {
+    if ($env:SB_SETUP_FAKE_MCUXPRESSO_TIMEOUT) {
+        return [int]$env:SB_SETUP_FAKE_MCUXPRESSO_TIMEOUT
+    }
+    return $Seconds
+}
+
+# Runs the IDE headless with the workspace and <arguments> (time limit <seconds>); ide\mcuxpressoidec.exe is the
+# console program of the IDE, it opens no window. Returns the exit code as Invoke-SbTimed.
+function Invoke-SbMcuxHeadless([int]$Seconds, [string[]]$Arguments) {
+    $exe = Get-SbProgram (Join-Path (Get-SbStateValue 'tool.mcuxpresso') 'ide\mcuxpressoidec.exe') `
+                         'SB_SETUP_FAKE_MCUXPRESSO_PROGRAM'
+    return (Invoke-SbTimed $exe (@('-nosplash', '--launcher.suppressErrors', '-application',
+                                   'org.eclipse.cdt.managedbuilder.core.headlessbuild', '-data',
+                                   (Join-Path $SbRoot 'workspace\mcuxpresso-ws')) + $Arguments) $Seconds)
+}
+
+# The .cproject of a project of the workspace, relative to its repository (the library or the apps), for messages
+function Get-SbMcuxRewriteName([string]$File) {
+    $lib = Get-SbLibDir
+    if ($File.StartsWith("$lib\", [StringComparison]::OrdinalIgnoreCase)) {
+        return [System.IO.Path]::GetRelativePath($lib, $File).Replace('\', '/')
+    }
+    return [System.IO.Path]::GetRelativePath($SbAppsDir, $File).Replace('\', '/')
+}
+
+# Before a headless run: SbMcuxClean gets the .cproject of each project of the workspace that has no changes (git
+# diff against HEAD). The IDE rewrites all of them whenever it ends (import, headless build, closing its window: only
+# formatting); a file with changes of the developer is not reset. SbMcuxOwn gets those files as <repository>:<path>,
+# the repository is lib or apps (for the list of 7j).
+function Save-SbMcuxClean {
+    $git = Get-SbGitForTools
+    $lib = Get-SbLibDir
+    $script:SbMcuxClean = [System.Collections.Generic.List[string]]::new()
+    $script:SbMcuxOwn = [System.Collections.Generic.List[string]]::new()
+    foreach ($project in Get-SbMcuxProjects) {
+        $file = Join-Path $project '.cproject'
+        & $git -C $project diff --quiet HEAD -- .cproject
+        if ($LASTEXITCODE -eq 0) {
+            $script:SbMcuxClean.Add($file)
+            continue
+        }
+        Write-SbWarn "$(Get-SbMcuxRewriteName $file) has changes of your own; the setup does not reset it"
+        if ($file.StartsWith("$lib\", [StringComparison]::OrdinalIgnoreCase)) {
+            $script:SbMcuxOwn.Add("lib:$(Get-SbMcuxRewriteName $file)")
+        } else {
+            $script:SbMcuxOwn.Add("apps:$(Get-SbMcuxRewriteName $file)")
+        }
+    }
+}
+
+# After a headless run: resets the files of SbMcuxClean that the IDE changed with git checkout; <what> names the run
+# in the messages (import, build)
+function Reset-SbMcuxRewrites([string]$What) {
+    $git = Get-SbGitForTools
+    foreach ($file in $script:SbMcuxClean) {
+        $dir = Split-Path -Parent $file
+        & $git -C $dir diff --quiet HEAD -- .cproject
+        if ($LASTEXITCODE -eq 0) {
+            continue
+        }
+        if ((Invoke-SbLogged $git @('-C', $dir, 'checkout', '--', '.cproject')) -ne 0) {
+            Stop-SbSetup 2 "git checkout -- $file failed"
+        }
+        Write-SbSay "reset the $What change of $(Get-SbMcuxRewriteName $file)"
+    }
+}
+
+# <path> for a starter in workspace\: in the setup folder as %~dp0..\<relative path>, otherwise (another drive) as it
+# is; quoted
+function Get-SbStarterTarget([string]$Path) {
+    $relative = [System.IO.Path]::GetRelativePath($SbRoot, $Path)
+    if ([System.IO.Path]::IsPathRooted($relative)) {
+        if ($Path -match '[^\x20-\x7e]') {
+            Write-SbWarn "$Path has characters that a .cmd file cannot hold; start it from the Start menu instead"
+        }
+        return "`"$Path`""
+    }
+    return '"%~dp0..\' + $relative + '"'
+}
+
+# Step 5 (MCUXpresso): workspace\mcuxpresso-ws\ with the projects of the clones, imported headless without a copy; a
+# project that is in the workspace already is not imported again. Afterwards the .cproject files that the IDE rewrote
+# are reset with git checkout, but only those that had no changes before. workspace\mcuxpresso.cmd starts the IDE with
+# this workspace.
+function Write-SbMcuxWorkspace {
+    $ws = Join-Path $SbRoot 'workspace\mcuxpresso-ws'
+    if ($script:SbDryRun) {
+        Write-SbSay ('plan: workspace\mcuxpresso-ws\: import sblib, vendor\CMSIS_CORE_LPC11xx, logging and ' +
+                     'out8-bcu1 headless without a copy, reset the changes of the IDE to their .cproject files with ' +
+                     'git checkout; write workspace\mcuxpresso.cmd')
+        return
+    }
+    $null = New-Item -ItemType Directory -Force -Path $ws
+    # start returns at once, so the console window of the starter closes while the IDE runs
+    Write-SbStarter 'mcuxpresso.cmd' 'the MCUXpresso IDE' ('start "" ' + (Get-SbStarterTarget (
+        Join-Path (Get-SbStateValue 'tool.mcuxpresso') 'ide\mcuxpressoide.exe')) + ' -data "%~dp0mcuxpresso-ws" %*')
+    Write-SbSay "wrote $SbRoot\workspace\mcuxpresso.cmd"
+    $imports = @()
+    $names = @()
+    foreach ($project in Get-SbMcuxProjects) {
+        if (-not (Test-Path -LiteralPath (Join-Path $project '.project') -PathType Leaf)) {
+            Stop-SbSetup 2 "$project has no .project, the MCUXpresso workspace needs it"
+        }
+        $name = Get-SbEclipseName $project
+        if (Test-Path -LiteralPath (Join-Path $ws ".metadata\.plugins\org.eclipse.core.resources\.projects\$name")) {
+            Write-SbSay "project $name is in the workspace already"
+        } else {
+            $imports += @('-import', $project)
+            $names += $name
+        }
+    }
+    if ($imports.Count -eq 0) {
+        return
+    }
+    Save-SbMcuxClean
+    Write-SbSay "importing $($names -join ' ') into $ws (without a copy)"
+    $seconds = Get-SbMcuxTimeout $SbMcuxImportTimeout
+    $code = Invoke-SbMcuxHeadless $seconds $imports
+    Reset-SbMcuxRewrites 'import'
+    if ($code -ne 0) {
+        Stop-SbSetup 2 "the import into $ws $(Get-SbHeadlessEnd $code $seconds), see setup.log"
+    }
+}
+
 # workspace\<name>: starts the IDE <what> with the tools of selfbus-env.cmd (written in step 7). <Line> is the command
 # that starts it, with paths relative to the setup folder as %~dp0..\<path>, so that the file holds only ASCII
 # (cmd.exe reads it in the code page of the console) and works with spaces, umlauts and ( ) & in the folder path.
@@ -1647,8 +2437,11 @@ function Invoke-SbStep5 {
         if ($SbMinFreeGb[$script:SbOpt.ide] -gt $SbMinFreeGb[$SbDefaultIde]) {
             Test-SbFreeSpace $script:SbOpt.ide
         }
+        if ($script:SbOpt.ide -eq 'mcuxpresso') {
+            Test-SbMcuxSpace
+        }
     }
-    # A run that stops in this step continues with this IDE
+    # A run that stops in this step (MCUXpresso waits for its download) continues with this IDE
     Save-SbState
     $ide = $script:SbOpt.ide
     if ($ide -eq 'none') {
@@ -1658,7 +2451,13 @@ function Invoke-SbStep5 {
     }
     $pins = Join-Path (Get-SbLibDir) 'script\tool-pins.txt'
     if (-not (Test-Path -LiteralPath $pins -PathType Leaf)) {
-        if ($script:SbDryRun) {
+        if ($script:SbDryRun -and $ide -eq 'mcuxpresso') {
+            Write-SbSay ('plan: MCUXpresso IDE: file name, size and SHA-256 come from script/tool-pins.txt of the ' +
+                         'library, which is cloned in step 3 (not yet); then wait for the download in downloads\, ' +
+                         'check it, run the installer with administrator rights after a question and import the ' +
+                         'projects into workspace\mcuxpresso-ws\')
+            return
+        } elseif ($script:SbDryRun) {
             Write-SbSay "plan: set up $ide as pinned in script/tool-pins.txt of the library"
             return
         }
@@ -1667,8 +2466,12 @@ function Invoke-SbStep5 {
     Read-SbPins $pins
     if ($ide -eq 'vscode') {
         Install-SbVscode $pins
-    } else {
+    } elseif ($ide -eq 'clion') {
         Install-SbClion $pins
+    } else {
+        Install-SbMcuxIde $pins
+        Write-SbMcuxWorkspace
+        return
     }
     Write-SbWorkspace $ide
 }
@@ -2108,27 +2911,58 @@ function Test-SbIde([string]$Ide) {
         } else {
             Write-SbSay "(i) extensions: $($found -join ', ')"
         }
+    } elseif ($Ide -eq 'mcuxpresso') {
+        # The IDE has no --version; it is not started, 7j builds with it headless. The version comes from its product
+        # plugin, as in step 5.
+        $dir = Get-SbStateValue 'tool.mcuxpresso'
+        $files = @(Join-Path $ws 'mcuxpresso.cmd')
+        if ($dir -eq '' -or -not (Test-Path -LiteralPath (Join-Path $dir 'ide\mcuxpressoidec.exe') -PathType Leaf)) {
+            Write-SbSay "(i) FAIL: no MCUXpresso IDE in $dir\ide\mcuxpressoidec.exe"
+            return $false
+        }
+        $found = Get-SbMcuxVersion $dir
+        $script:SbStateValues['ide.version'] = "MCUXpresso IDE $found"
+        if ($found -cne (Get-SbPinValue 'MCUXPRESSO_VERSION')) {
+            Write-SbSay ("(i) FAIL: MCUXpresso IDE $found in $dir, pinned is " +
+                         "$(Get-SbPinValue 'MCUXPRESSO_VERSION')")
+            $failed = $true
+        } else {
+            Write-SbSay "(i) MCUXpresso IDE $found in $dir"
+        }
     } else {
         # clion64.exe is a program without a console and prints nothing; clion.bat starts the same IDE with java.exe of
         # its runtime in the console, like clion.sh on Linux
+        # The version line "CLion <version>" is looked for in all lines: the runtime may write warnings before it.
+        # A time limit ends a CLion that does not return (a dialog, a lock of its folders).
         $dir = Get-SbStateValue 'tool.clion'
         $exe = Join-Path $dir 'bin\clion.bat'
         $files = @(Join-Path $ws 'clion.cmd')
-        $out = @()
-        if ($dir -ne '' -and (Test-Path -LiteralPath $exe -PathType Leaf)) {
-            $out = @(Get-SbLines (Get-SbProgram $exe 'SB_SETUP_FAKE_CLION_PROGRAM') @('--version'))
+        $seconds = $SbVersionTimeout
+        if ($env:SB_SETUP_FAKE_CLION_TIMEOUT) {
+            $seconds = [int]$env:SB_SETUP_FAKE_CLION_TIMEOUT
         }
-        if ($out.Count -eq 0) {
-            Write-SbSay "(i) FAIL: CLion in $dir does not start with --version, see setup.log"
-            Write-SbLog "clion.bat --version: exit code $script:SbFirstLineCode"
+        if ($dir -eq '' -or -not (Test-Path -LiteralPath $exe -PathType Leaf)) {
+            Write-SbSay "(i) FAIL: CLion in $dir does not start with --version, $exe is missing"
             return $false
         }
-        $script:SbStateValues['ide.version'] = $out[0]
-        if (-not $out[0].Contains((Get-SbPinValue 'CLION_VERSION'))) {
-            Write-SbSay "(i) FAIL: $($out[0]), pinned is CLion $(Get-SbPinValue 'CLION_VERSION')"
+        $code = Invoke-SbTimed (Get-SbProgram $exe 'SB_SETUP_FAKE_CLION_PROGRAM') @('--version') $seconds -Quiet
+        $version = @($script:SbTimedLines | Where-Object { $_ -match '^\s*CLion\s+[0-9]' } | Select-Object -First 1)
+        if ($code -eq 124) {
+            Write-SbSay "(i) FAIL: CLion in $dir hit the time limit of $seconds s with --version, see setup.log"
+            return $false
+        }
+        if ($code -ne 0 -or $version.Count -eq 0) {
+            Write-SbSay ("(i) FAIL: CLion in $dir does not start with --version (exit code $code, " +
+                         "$($script:SbTimedLines.Count) lines without a version line), see setup.log")
+            return $false
+        }
+        $line = $version[0].Trim()
+        $script:SbStateValues['ide.version'] = $line
+        if (-not $line.Contains((Get-SbPinValue 'CLION_VERSION'))) {
+            Write-SbSay "(i) FAIL: $line, pinned is CLion $(Get-SbPinValue 'CLION_VERSION')"
             $failed = $true
         } else {
-            Write-SbSay "(i) $($out[0])"
+            Write-SbSay "(i) $line"
         }
     }
     foreach ($file in $files + $json) {
@@ -2169,6 +3003,122 @@ function Test-SbIde([string]$Ide) {
     }
     Write-SbSay '(i) PASS'
     return $true
+}
+
+# Step 7 (j): the MCUXpresso IDE builds headless in its workspace, each build of SbMcuxBuilds with -cleanBuild and a
+# time limit; PASS needs the exit code 0, "0 errors" in each result line of the IDE and no "Build Failed" (CDT writes
+# it when a build fails, also besides a count of errors). The .cproject files that the IDE rewrote are reset (only
+# those without changes before); then git status of the library and of the apps (without their submodule, which is
+# the library) must be empty, otherwise the changed files are listed; a .cproject that had changes of the developer
+# before (SbMcuxOwn) is marked, it may hold the rewrite of the IDE as well. The size of the outputs is only shown.
+function Test-SbMcuxBuild {
+    $lib = Get-SbLibDir
+    $dir = Get-SbStateValue 'tool.mcuxpresso'
+    if ($dir -eq '' -or -not (Test-Path -LiteralPath (Join-Path $dir 'ide\mcuxpressoidec.exe') -PathType Leaf)) {
+        Write-SbSay "(j) FAIL: no MCUXpresso IDE in $dir\ide\mcuxpressoidec.exe"
+        return $false
+    }
+    $git = Get-SbGitForTools
+    $failed = $false
+    $seconds = Get-SbMcuxTimeout $SbMcuxBuildTimeout
+    Save-SbMcuxClean
+    foreach ($build in $SbMcuxBuilds) {
+        $project = $build.Split('/')[0]
+        $config = $build.Substring($project.Length + 1)
+        Write-SbSay "(j) MCUXpresso headless -cleanBuild $build"
+        $code = Invoke-SbMcuxHeadless $seconds @('-cleanBuild', $build)
+        $results = @($script:SbTimedLines | ForEach-Object {
+            [regex]::Matches($_, 'Build Finished\. [0-9]* errors|Build Failed') | ForEach-Object { $_.Value }
+        })
+        if ($code -ne 0 -or $results.Count -eq 0) {
+            Write-SbSay ("(j) FAIL: $build $(Get-SbHeadlessEnd $code $seconds), $($results.Count) build results, see " +
+                         'setup.log')
+            $failed = $true
+        }
+        foreach ($result in $results) {
+            if ($result -cne 'Build Finished. 0 errors') {
+                Write-SbSay "(j) FAIL: ${build}: $($result -replace '^Build Finished\. ', ''), see setup.log"
+                $failed = $true
+            }
+        }
+        # Size only as information: the outputs in the folder of the configuration
+        foreach ($folder in Get-SbMcuxProjects) {
+            if ((Get-SbEclipseName $folder) -ne $project) {
+                continue
+            }
+            $outputs = @(Get-ChildItem -LiteralPath (Join-Path $folder $config) -File -ErrorAction SilentlyContinue |
+                         Where-Object { $_.Extension -in @('.axf', '.a', '.bin') } | Sort-Object Name)
+            foreach ($file in $outputs) {
+                Write-SbSay "(j) ${build}: $($file.Name) $($file.Length) bytes (information)"
+            }
+        }
+    }
+    Reset-SbMcuxRewrites 'build'
+    $changes = @(Get-SbLines $git @('-C', $lib, 'status', '--porcelain') | ForEach-Object { "lib:  $_" }) + @(
+        Get-SbLines $git @('-C', $SbAppsDir, 'status', '--porcelain', '--ignore-submodules=all') |
+        ForEach-Object { "apps: $_" })
+    if ($changes.Count -gt 0) {
+        Write-SbSay '(j) FAIL: the repositories have changes after the build (git status --porcelain):'
+        foreach ($line in $changes) {
+            # "lib:  " or "apps: ", the status XY and a space, then the path (in quotes if it has a space)
+            $path = $line.Substring(9).Trim('"')
+            if ($script:SbMcuxOwn.Contains("$($line.Split(':')[0]):$path")) {
+                Write-SbSay ("(j)   $line (changed before the build; the IDE may have rewritten it too, check before " +
+                             'you commit)')
+            } else {
+                Write-SbSay "(j)   $line"
+            }
+        }
+        $failed = $true
+    } else {
+        Write-SbSay '(j) git status of the library and the apps: no changes'
+    }
+    if ($failed) {
+        return $false
+    }
+    Write-SbSay '(j) PASS'
+    return $true
+}
+
+# The part "not in the folder" of setup-report.txt: what the installer of NXP put outside of the setup folder and how
+# to remove it. The uninstaller is the one NXP's installer puts into the folder of the IDE; the other folders in
+# C:\nxp and the folders the IDE writes to the user profile are looked for now. Nothing is removed.
+function Get-SbReportNotInFolder {
+    $dir = Get-SbStateValue 'tool.mcuxpresso'
+    if ($script:SbOpt.ide -ne 'mcuxpresso' -or $dir -eq '') {
+        return
+    }
+    ''
+    'Not in the folder:'
+    "  ${dir}: MCUXpresso IDE, installed $(Get-SbReportValue 'mcuxpresso.installed')"
+    $uninstall = @(Get-ChildItem -LiteralPath $dir -Filter 'unins*.exe' -File -ErrorAction SilentlyContinue |
+                   Sort-Object Name)
+    if ($uninstall.Count -gt 0) {
+        "    remove it in the Windows settings (Apps, `"MCUXpresso IDE`") or with $($uninstall[0].FullName)"
+    } else {
+        '    remove it in the Windows settings (Apps, "MCUXpresso IDE")'
+    }
+    $base = Split-Path -Parent $dir
+    $others = @(Get-ChildItem -LiteralPath $base -Directory -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName -ne $dir } | Sort-Object Name | ForEach-Object { $_.Name })
+    if ($others.Count -gt 0) {
+        "  Other folders in ${base}: $($others -join ', ')"
+        ("    NXP's installer may have added them (LinkServer, MCU-Link, LPCScrypt); remove them in the Windows " +
+         'settings (Apps) if nothing else needs them')
+    }
+    "  NXP's installer may also have installed USB drivers of the NXP and SEGGER debug probes (Windows settings, Apps)"
+    $homes = @()
+    foreach ($name in @('.eclipse', '.p2', '.nxp', 'mcuxpresso', 'MCUXpressoIDE',
+                        "Documents\MCUXpressoIDE_$(Get-SbPinValue 'MCUXPRESSO_VERSION')")) {
+        $path = Join-Path $env:USERPROFILE $name
+        if (Test-Path -LiteralPath $path -PathType Container) {
+            $homes += $path
+        }
+    }
+    if ($homes.Count -gt 0) {
+        "  Folders of the IDE in your user profile: $($homes -join ' ')"
+        '    remove them by hand after removing the IDE, .eclipse and .p2 only if no other Eclipse uses them'
+    }
 }
 
 # The part IDE of setup-report.txt
@@ -2216,6 +3166,17 @@ function Get-SbReportIde {
         '              (Settings, Build, Execution, Deployment, CMake); nothing is written to .idea\'
         "  Profile:    $SbClionProfile"
         '  Flash, debug: picotool and OpenOCD from selfbus-env.cmd; debugging on the board: manual'
+    } elseif ($script:SbOpt.ide -eq 'mcuxpresso') {
+        ("  MCUXpresso: $(Get-SbReportValue 'ide.version') ($(Get-SbReportValue 'tool.mcuxpresso')), installed " +
+         "$(Get-SbReportValue 'mcuxpresso.installed')")
+        '  License:    accepted by you in the installer of NXP'
+        "  Start:      $ws\mcuxpresso.cmd (loads selfbus-env.cmd)"
+        "  Workspace:  $ws\mcuxpresso-ws: sblib, CMSIS_CORE_LPC11xx, logger and out8-bcu1 of the clones, not copied;"
+        '              the IDE rewrites their .cproject files whenever it ends, also when you close its'
+        "              window; do not commit that, reset it with git checkout -- '*.cproject' (if you"
+        '              changed nothing else in them); the setup resets them after its own runs'
+        "  Build:      7j builds $($SbMcuxBuilds -join ', ') headless"
+        '  Debug:      not set up in the IDE (no LinkServer)'
     } else {
         '  none (--ide none)'
         return
@@ -2365,6 +3326,7 @@ function Write-SbReport([string]$Cmake, [string]$Arm, [string]$Ninja, [string]$L
     }
     $r.Add('')
     $r.AddRange([string[]]@(Get-SbReportIde))
+    $r.AddRange([string[]]@(Get-SbReportNotInFolder))
     $r.Add('')
     $r.Add('build-lpc-summary.txt:')
     if (Test-Path -LiteralPath $summary -PathType Leaf) {
@@ -2400,6 +3362,8 @@ function Get-SbFinalHints {
         "Start VS Code: `"$(Join-Path $SbRoot 'workspace\code.cmd')`""
     } elseif ($script:SbOpt.ide -eq 'clion') {
         "Start CLion: `"$(Join-Path $SbRoot 'workspace\clion.cmd')`""
+    } elseif ($script:SbOpt.ide -eq 'mcuxpresso') {
+        "Start MCUXpresso: `"$(Join-Path $SbRoot 'workspace\mcuxpresso.cmd')`""
     }
     "Use in PowerShell: . `"$SbEnvPs1`""
     "Use in cmd.exe: call `"$SbEnvCmd`""
@@ -2435,6 +3399,10 @@ function Invoke-SbStep7 {
             Write-SbSay 'plan: (i) code --version, the pinned extensions of VS Code and the files in workspace\'
         } elseif ($script:SbOpt.ide -eq 'clion') {
             Write-SbSay 'plan: (i) clion.bat --version and the files in workspace\'
+        } elseif ($script:SbOpt.ide -eq 'mcuxpresso') {
+            Write-SbSay "plan: (i) the MCUXpresso IDE in $(Get-SbMcuxBase) and the files in workspace\"
+            Write-SbSay ("plan: (j) mcuxpressoidec.exe -cleanBuild $($SbMcuxBuilds -join ', ') headless in " +
+                         'workspace\mcuxpresso-ws, then git status of the library and the apps')
         }
         Write-SbSay "plan: write $SbEnvPs1, $SbEnvCmd and $SbReport"
         return
@@ -2529,7 +3497,14 @@ function Invoke-SbStep7 {
         $script:SbResult['7i'] = 'FAIL'
         $ok = $false
     }
-    $script:SbResult['7j'] = "SKIP ($SbNotYet)"
+    if ($script:SbOpt.ide -ne 'mcuxpresso') {
+        $script:SbResult['7j'] = 'SKIP (no --ide mcuxpresso)'
+    } elseif (Test-SbMcuxBuild) {
+        $script:SbResult['7j'] = 'PASS'
+    } else {
+        $script:SbResult['7j'] = 'FAIL'
+        $ok = $false
+    }
     Write-SbEnv $cmake $arm $ninja
     $script:SbResult['7'] = 'PASS'
     if (-not $ok) {
@@ -2579,6 +3554,78 @@ function Get-SbFinishLine {
             'checked again; run with --restart to check them again)')
 }
 
+# Step 5 done in an earlier run: names the MCUXpresso IDE that run set up (folder, version), or that it is gone
+function Write-SbIdeOfEarlierRun {
+    $dir = Get-SbStateValue 'tool.mcuxpresso'
+    if ($script:SbOpt.ide -ne 'mcuxpresso' -or $dir -eq '') {
+        return
+    }
+    if (Test-Path -LiteralPath (Join-Path $dir 'ide\mcuxpressoidec.exe') -PathType Leaf) {
+        Write-SbSay ("$(Get-SbReportValue 'ide.version') in $dir (installed " +
+                     "$(Get-SbReportValue 'mcuxpresso.installed')), workspace $SbRoot\workspace\mcuxpresso-ws")
+    } else {
+        Write-SbWarn ("the MCUXpresso IDE of the earlier run is gone ($dir\ide\mcuxpressoidec.exe); --restart sets " +
+                      'it up again')
+    }
+}
+
+# True if the console of this script was opened for it and closes when it ends: a double click on selfbus-setup.cmd
+# (Explorer runs cmd.exe /c "<file>" in a new console) or cmd /c from the Run dialog. Then the processes of the console
+# are only this script and its parent cmd.exe, which runs with /c. In a console that was open before (cmd.exe,
+# PowerShell, Windows Terminal) the shell is in it as well, and an interactive cmd.exe runs without /c. Nobody can
+# press a key without an interactive session, with redirected input or output, or in a hidden or missing console
+# window (a scheduled task, Start-Process -WindowStyle Hidden): false then. Only read: the process list of the console
+# (GetConsoleProcessList), its window (GetConsoleWindow, IsWindowVisible) and the command line of the parent.
+function Test-SbOwnConsole {
+    if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected -or [Console]::IsOutputRedirected) {
+        return $false
+    }
+    try {
+        $parent = (Get-Process -Id $PID).Parent
+        if ($null -eq $parent -or $parent.ProcessName -ne 'cmd') {
+            return $false
+        }
+        Add-Type -Namespace SbSetup -Name ConsoleInfo -MemberDefinition (
+            '[DllImport("kernel32.dll")] public static extern uint GetConsoleProcessList(uint[] list, uint count);' +
+            '[DllImport("kernel32.dll")] public static extern System.IntPtr GetConsoleWindow();' +
+            '[DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr window);')
+        $window = [SbSetup.ConsoleInfo]::GetConsoleWindow()
+        if ($window -eq [System.IntPtr]::Zero -or -not [SbSetup.ConsoleInfo]::IsWindowVisible($window)) {
+            return $false
+        }
+        $list = [uint32[]]::new(8)
+        $count = [SbSetup.ConsoleInfo]::GetConsoleProcessList($list, 8)
+        if ($count -ne 2 -or @($list[0..1] | Where-Object { $_ -eq $PID -or $_ -eq $parent.Id }).Count -ne 2) {
+            return $false
+        }
+        $line = (Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $($parent.Id)").CommandLine
+        return ("$line" -match '(?i)(^|\s)/c(\s|"|$)')
+    } catch {
+        Write-SbLog "console check: $_"
+        return $false
+    }
+}
+
+# At the end of a run in a console of its own (Test-SbOwnConsole), the window stays open until a key is pressed, so
+# that the result can be read; in any other console the script ends at once. With --yes it never waits, also when it
+# stopped before the options were read (then the raw arguments count).
+function Wait-SbWindow {
+    if ($script:SbYes -or $script:SbArgs -contains '--yes' -or -not (Test-SbOwnConsole)) {
+        return
+    }
+    $script:SbStep = '-'
+    Write-SbSay 'Press any key to close this window'
+    if ($env:SB_SETUP_FAKE_KEY) {
+        Write-SbLog 'no key read (test hook)'
+        return
+    }
+    try {
+        $null = [Console]::ReadKey($true)
+    } catch {
+        Write-SbLog "$_"
+    }
+}
+
 function Invoke-SbMain([string[]]$Arguments) {
     if ($null -eq $Arguments) {
         $Arguments = @()
@@ -2587,6 +3634,7 @@ function Invoke-SbMain([string[]]$Arguments) {
     Set-Location -LiteralPath $SbRoot
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     Write-SbLog "=== selfbus-setup.ps1 $($Arguments -join ' ') (folder $SbRoot)"
+    Start-SbChildren
     if ($script:SbDryRun) {
         Write-SbSay 'dry run: only the plan, nothing is downloaded or written except setup.log'
     }
@@ -2608,6 +3656,7 @@ function Invoke-SbMain([string[]]$Arguments) {
             Write-SbSay "continuing an earlier run, done steps: $($script:SbDone -join ' ')"
         }
     }
+    Test-SbMcuxNotYes
     if ($script:SbProbeCheck -and $script:SbOpt.no_debug -eq '1') {
         Stop-SbSetup 2 '--probe-check needs the debug tools, it does not work with --no-debug'
     }
@@ -2617,6 +3666,9 @@ function Invoke-SbMain([string[]]$Arguments) {
         if (Test-SbStepDone $step) {
             Write-SbSay 'done in an earlier run'
             $script:SbSkipped.Add($step)
+            if ($step -eq '5') {
+                Write-SbIdeOfEarlierRun
+            }
             # The probe check after a finished setup: only (h)
             if ($step -eq '7' -and $script:SbProbeCheck -and -not $script:SbDryRun) {
                 Save-SbState
@@ -2647,11 +3699,23 @@ function Invoke-SbMain([string[]]$Arguments) {
     $script:SbEnded = $true
 }
 
-# Ctrl+C ends the script without running on; the next start continues at the first open step as after any other stop
+# Ctrl+C stops PowerShell between two commands and runs finally: an error is caught before, and every planned end
+# sets SbEnded, so a run that is not ended there was interrupted. Windows sends Ctrl+C to every process of the
+# console, the child processes end as well (those left are ended); the script ends with 130 as on Linux. The next
+# start continues at the first open step as after any other stop.
+$SbArgs = [string[]]$args
 try {
-    Invoke-SbMain ([string[]]$args)
+    Invoke-SbMain $SbArgs
+} catch {
+    Write-SbLog "$($_.ScriptStackTrace)"
+    Write-SbSay "ERROR: $_"
+    $SbEnded = $true
+    exit 1
 } finally {
     if (-not $SbEnded) {
-        Write-SbLog "[$SbStep] interrupted in step $SbStep; start the script again to continue"
+        Write-SbInterrupted
+        Wait-SbWindow
+        [Environment]::Exit(130)
     }
+    Wait-SbWindow
 }

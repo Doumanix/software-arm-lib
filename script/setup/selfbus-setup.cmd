@@ -7,6 +7,7 @@ rem PowerShell 7.6 or newer is taken from tools\pwsh-<version>\ of this folder, 
 rem portable ZIP is downloaded to downloads\ with curl.exe, checked with its SHA-256 (certutil) and extracted to
 rem tools\pwsh-<version>\ with tar.exe. No administrator rights, no installation, nothing outside this folder.
 rem The script runs with -ExecutionPolicy Bypass for this process only, the policy of the system is not changed.
+rem Started by a double click, the window stays open at the end until a key is pressed (selfbus-setup.ps1 waits).
 rem
 rem The pin is a copy of PWSH_* in script/tool-pins.txt of the library: this file runs before the library is
 rem cloned. Change both together; the tests check that they are equal.
