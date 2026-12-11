@@ -306,9 +306,9 @@ namespace
     /**
      * @brief Run a transfer case against the model of the controller.
      *
-     * @details The model advances the time by the time limit when it stalls, and the time runs one more millisecond
-     *          per stall: a call that keeps the limit ends 1 ms after it (elapsed() > limit). While the bus is busy the
-     *          time runs freely until the forced access.
+     * @details The model advances the time by the time limit when it stalls; one wait later the time runs one more
+     *          millisecond. A driver that keeps the limit (elapsed() > limit) sees the limit itself once and ends 1 ms
+     *          after it. While the bus is busy the time runs freely until the forced access.
      */
     void runTransfer(I2cMaster& master, const cases::Case& c, const cases::Expect& e, uint8_t* rx,
                      cases::Observed& observed)
@@ -324,6 +324,7 @@ namespace
         }
         I2cBusModel model(steps);
         model.setMillisPerStall(c.timeoutMs);
+        size_t stallSeenAt = 0;
         size_t tickedAt = 0;
         CaseTime time(
                 [&]()
@@ -338,12 +339,17 @@ namespace
                     {
                         return true;
                     }
-                    if ((status == I2cModelStall) && (used != tickedAt))
+                    if ((status != I2cModelStall) || (used == tickedAt))
                     {
-                        tickedAt = used;
-                        return true;
+                        return false;
                     }
-                    return false;
+                    if (used != stallSeenAt)
+                    {
+                        stallSeenAt = used; // the wait in which the stall began: the driver sees the limit itself
+                        return false;
+                    }
+                    tickedAt = used;
+                    return true;
                 });
         LPC_I2C->CONCLR = 0; // init() wrote these bits, each START request has to write them again
         model.start();
