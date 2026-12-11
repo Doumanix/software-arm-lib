@@ -276,9 +276,198 @@ function Stop-SbSetup([int]$Code, [string]$Text) {
     exit $Code
 }
 
+# Child processes and Ctrl+C. Windows sends Ctrl+C to every process of the console, most programs end by it. A program
+# that ignores it keeps the script waiting, also when its parent ended (cmd.exe of a .cmd file): it holds the output
+# of that call open and has no living parent any more. So the script notes every process it starts and their
+# children, also those whose parent ended, once a second with their start time (a process ID can be used again).
+# Three seconds after Ctrl+C each of them still running is ended (not the console host); the script then ends as
+# after any other Ctrl+C. Stop() ends them at once and returns their names with those ended after Ctrl+C before.
+# Only read and ended: processes of this script, nothing in the system.
+$SbChildrenCode = @'
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+namespace SbSetup {
+    public static class Children {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct ProcessEntry {
+            public uint Size;
+            public uint Usage;
+            public uint ProcessId;
+            public IntPtr HeapId;
+            public uint ModuleId;
+            public uint Threads;
+            public uint ParentProcessId;
+            public int PriorityBase;
+            public uint Flags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
+            public string ExeFile;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern IntPtr CreateToolhelp32Snapshot(uint flags, uint processId);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern bool Process32FirstW(IntPtr snapshot, ref ProcessEntry entry);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry entry);
+        [DllImport("kernel32.dll")]
+        static extern bool CloseHandle(IntPtr handle);
+
+        class Known {
+            public DateTime Start;
+            public string Name;
+        }
+
+        static readonly object guard = new object();
+        static readonly Dictionary<int, Known> known = new Dictionary<int, Known>();
+        static readonly List<string> ended = new List<string>();
+        static int self;
+        static PosixSignalRegistration ctrlC;
+        static PosixSignalRegistration ctrlBreak;
+        public static int GraceMilliseconds = 3000;
+
+        public static void Start() {
+            self = Environment.ProcessId;
+            known[self] = new Known { Start = Process.GetCurrentProcess().StartTime, Name = "" };
+            Thread watch = new Thread(() => {
+                while (true) {
+                    Scan();
+                    Thread.Sleep(1000);
+                }
+            });
+            watch.IsBackground = true;
+            watch.Start();
+            ctrlC = PosixSignalRegistration.Create(PosixSignal.SIGINT, OnCtrl);
+            ctrlBreak = PosixSignalRegistration.Create(PosixSignal.SIGQUIT, OnCtrl);
+        }
+
+        // Ctrl+C (SIGINT) or Ctrl+Break (SIGQUIT); not cancelled, PowerShell stops the script as well
+        static void OnCtrl(PosixSignalContext context) {
+            Scan();
+            Thread later = new Thread(() => {
+                Thread.Sleep(GraceMilliseconds);
+                End();
+            });
+            later.IsBackground = true;
+            later.Start();
+        }
+
+        static DateTime StartOf(int id) {
+            try {
+                using (Process process = Process.GetProcessById(id)) {
+                    return process.StartTime;
+                }
+            } catch (Exception) {
+                return DateTime.MinValue;
+            }
+        }
+
+        // The processes of the system now: ID, parent, file name
+        static List<ProcessEntry> Snapshot() {
+            List<ProcessEntry> all = new List<ProcessEntry>();
+            IntPtr snapshot = CreateToolhelp32Snapshot(2, 0);
+            if (snapshot == new IntPtr(-1)) {
+                return all;
+            }
+            try {
+                ProcessEntry entry = new ProcessEntry();
+                entry.Size = (uint)Marshal.SizeOf(typeof(ProcessEntry));
+                bool more = Process32FirstW(snapshot, ref entry);
+                while (more) {
+                    all.Add(entry);
+                    more = Process32NextW(snapshot, ref entry);
+                }
+            } finally {
+                CloseHandle(snapshot);
+            }
+            return all;
+        }
+
+        static bool IsConsoleHost(string name) {
+            return string.Equals(name, "conhost.exe", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(name, "OpenConsole.exe", StringComparison.OrdinalIgnoreCase);
+        }
+
+        // Notes the new children of known processes, again until there are none; a child starts after its parent
+        static void Scan() {
+            List<ProcessEntry> all = Snapshot();
+            lock (guard) {
+                bool found = true;
+                while (found) {
+                    found = false;
+                    foreach (ProcessEntry entry in all) {
+                        int id = (int)entry.ProcessId;
+                        Known parent;
+                        if (known.ContainsKey(id) || IsConsoleHost(entry.ExeFile) ||
+                            !known.TryGetValue((int)entry.ParentProcessId, out parent)) {
+                            continue;
+                        }
+                        DateTime start = StartOf(id);
+                        if (start == DateTime.MinValue || start < parent.Start) {
+                            continue;
+                        }
+                        known[id] = new Known { Start = start, Name = entry.ExeFile };
+                        found = true;
+                    }
+                }
+            }
+        }
+
+        // Ends the noted processes that still run, their names go to ended
+        static void End() {
+            Scan();
+            lock (guard) {
+                foreach (KeyValuePair<int, Known> child in known) {
+                    if (child.Key == self || StartOf(child.Key) != child.Value.Start) {
+                        continue;
+                    }
+                    try {
+                        using (Process process = Process.GetProcessById(child.Key)) {
+                            process.Kill();
+                            ended.Add(child.Value.Name + " (" + child.Key + ")");
+                        }
+                    } catch (Exception) {
+                    }
+                }
+            }
+        }
+
+        public static string[] Stop() {
+            End();
+            lock (guard) {
+                string[] names = ended.ToArray();
+                ended.Clear();
+                return names;
+            }
+        }
+    }
+}
+'@
+$SbWatch = $false
+
+# Starts the watch of the child processes (SbChildrenCode); without it Stop-SbChildren looks for them by their parent
+function Start-SbChildren {
+    try {
+        Add-Type -TypeDefinition $SbChildrenCode
+        [SbSetup.Children]::Start()
+        $script:SbWatch = $true
+    } catch {
+        Write-SbLog "child processes, no watch: $_"
+    }
+}
+
 # Ends the child processes of this script with their children (curl, git, cmake, ninja, the IDE), not the console
 # host; after Ctrl+C they have mostly ended already, as Windows sends it to every process of the console
 function Stop-SbChildren {
+    if ($script:SbWatch) {
+        foreach ($name in [SbSetup.Children]::Stop()) {
+            Write-SbLog "ending the child process $name"
+        }
+        return
+    }
     try {
         $all = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop)
     } catch {
@@ -3394,6 +3583,7 @@ function Invoke-SbMain([string[]]$Arguments) {
     Set-Location -LiteralPath $SbRoot
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     Write-SbLog "=== selfbus-setup.ps1 $($Arguments -join ' ') (folder $SbRoot)"
+    Start-SbChildren
     if ($script:SbDryRun) {
         Write-SbSay 'dry run: only the plan, nothing is downloaded or written except setup.log'
     }

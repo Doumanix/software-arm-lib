@@ -67,7 +67,8 @@ $BaseEnv = @{
 # SB_TEST_LOG; --workflow creates the build files of one Release image in the working folder and the
 # compile_commands.json of the preset (not with SB_TEST_NO_COMPILE_COMMANDS). SB_TEST_CMAKE_RC is the exit code of
 # every call, SB_TEST_RP_RC the one of the RP2350 workflow. SB_TEST_CMAKE_SLEEP waits that many seconds with ping.exe
-# first and then writes "slept".
+# first and then writes "slept". SB_TEST_CMAKE_NOCTRL waits that many seconds in SB_TEST_PWSH, which ignores
+# Ctrl+C, and then writes "ignored"; SB_TEST_CMAKE_ORPHAN starts it in the background and ends 2 s later.
 $Stubs = Join-Path $Work 'stub tools'
 $null = New-Item -ItemType Directory -Force -Path $Stubs
 [System.IO.File]::WriteAllLines((Join-Path $Stubs 'cmake.cmd'), [string[]]@(
@@ -78,6 +79,10 @@ $null = New-Item -ItemType Directory -Force -Path $Stubs
     '>>"%SB_TEST_LOG%" echo rpenv PICO_SDK_PATH=%PICO_SDK_PATH% PICOTOOL_DIR=%PICOTOOL_DIR% in %CD%'
     'if defined SB_TEST_CMAKE_SLEEP "%SystemRoot%\System32\ping.exe" -n %SB_TEST_CMAKE_SLEEP% 127.0.0.1 >nul'
     'if defined SB_TEST_CMAKE_SLEEP >>"%SB_TEST_LOG%" echo slept'
+    'if defined SB_TEST_CMAKE_NOCTRL "%SB_TEST_PWSH%" -NoProfile -File "%~dp0noctrl.ps1" %SB_TEST_CMAKE_NOCTRL%'
+    'if defined SB_TEST_CMAKE_NOCTRL >>"%SB_TEST_LOG%" echo ignored'
+    'if defined SB_TEST_CMAKE_ORPHAN start "" /b "%SB_TEST_PWSH%" -nop -f "%~dp0noctrl.ps1" %SB_TEST_CMAKE_ORPHAN%'
+    'if defined SB_TEST_CMAKE_ORPHAN "%SystemRoot%\System32\ping.exe" -n 3 127.0.0.1 >nul'
     'if defined SB_TEST_CMAKE_RC exit /b %SB_TEST_CMAKE_RC%'
     'if "%~3"=="build-rp2350-pico2-all" if defined SB_TEST_RP_RC exit /b %SB_TEST_RP_RC%'
     'if not "%~1"=="--workflow" exit /b 0'
@@ -211,6 +216,8 @@ $BaseEnv.SB_TEST_OPENOCD_RC = $null
 $BaseEnv.SB_TEST_GDB_RC = $null
 $BaseEnv.SB_TEST_PROBE_RC = $null
 $BaseEnv.SB_TEST_CMAKE_SLEEP = $null
+$BaseEnv.SB_TEST_CMAKE_NOCTRL = $null
+$BaseEnv.SB_TEST_CMAKE_ORPHAN = $null
 
 function Write-Pass {
     $script:Passed++
@@ -3456,6 +3463,17 @@ $CtrlCSender = Join-Path $Stubs 'send-ctrl-c.ps1'
     'if (-not [SbTest.Ctrl]::GenerateConsoleCtrlEvent(0, 0)) { exit 4 }'
     'exit 0'
 ))
+# Runs the setup script <script> with the other arguments, Ctrl+C switched on first: a process may inherit the flag
+# that ignores it (from a parent in a new process group), the setup would then not get the Ctrl+C of the test
+$CtrlCOn = Join-Path $Stubs 'with-ctrl-c.ps1'
+[System.IO.File]::WriteAllLines($CtrlCOn, [string[]]@(
+    'param([string]$Script)'
+    'Add-Type -Namespace SbTest -Name CtrlOn -MemberDefinition (' +
+    '"[DllImport(""kernel32.dll"")] public static extern bool SetConsoleCtrlHandler(System.IntPtr h, bool a);")'
+    '$null = [SbTest.CtrlOn]::SetConsoleCtrlHandler([System.IntPtr]::Zero, $false)'
+    '& $Script @args'
+    'exit $LASTEXITCODE'
+))
 
 # Processes of ping.exe with <count> as its -n, without those of an earlier test (PingBefore)
 $PingBefore = @()
@@ -3479,7 +3497,8 @@ if (Start-Case 'ctrl+c ends the setup and its child processes') {
     $extra.SB_TEST_CMAKE_SLEEP = '97'
     $extra.SB_SETUP_FAKE_KEY = '1'
     $PingBefore = @(Get-PingProcesses '97' | ForEach-Object { $_.ProcessId })
-    $process = Start-NewConsole $Pwsh ('-NoProfile -File "' + (Join-Path $Dir 'selfbus-setup.ps1') + '" --yes') $extra
+    $command = '-NoProfile -File "' + $CtrlCOn + '" "' + (Join-Path $Dir 'selfbus-setup.ps1') + '" --yes'
+    $process = Start-NewConsole $Pwsh $command $extra 'Hidden'
     $watch = [System.Diagnostics.Stopwatch]::StartNew()
     while (@(Get-PingProcesses '97').Count -eq 0 -and -not $process.HasExited -and $watch.Elapsed.TotalSeconds -lt 60) {
         [System.Threading.Thread]::Sleep(300)
@@ -3508,6 +3527,87 @@ if (Start-Case 'ctrl+c ends the setup and its child processes') {
         Get-PingProcesses '97' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
         Write-Fail "rc $before and $Rc, sent $sent, $left ping.exe left"
     }
+}
+
+# A child that ignores Ctrl+C (a program can switch it off for itself, SetConsoleCtrlHandler(NULL, TRUE)) does not end
+# by it: the setup ends it after Ctrl+C. Here the stub cmake runs a pwsh that does so and waits for it, or starts it
+# in the background and ends before the Ctrl+C (the pwsh then has no living parent, but holds the output open).
+$Stubborn = Join-Path $Stubs 'noctrl.ps1'
+[System.IO.File]::WriteAllLines($Stubborn, [string[]]@(
+    'param([int]$Seconds)'
+    'Add-Type -Namespace SbTest -Name NoCtrl -MemberDefinition (' +
+    '"[DllImport(""kernel32.dll"")] public static extern bool SetConsoleCtrlHandler(System.IntPtr h, bool a);")'
+    '$null = [SbTest.NoCtrl]::SetConsoleCtrlHandler([System.IntPtr]::Zero, $true)'
+    'Start-Sleep -Seconds $Seconds'
+))
+
+# Processes of that pwsh with <seconds>
+function Get-StubbornProcesses([string]$Seconds) {
+    return @(Get-CimInstance -ClassName Win32_Process |
+             Where-Object { "$($_.CommandLine)".Contains("noctrl.ps1"" $Seconds") })
+}
+
+# Runs the setup until step 7, where the stub cmake starts that pwsh for <seconds> as <variable> says, sends Ctrl+C
+# and checks that the setup ended with 130, the pwsh is gone and setup.log names it. With <orphan> Ctrl+C comes after
+# the stub cmake ended.
+function Test-StubbornChild([string]$Variable, [string]$Seconds, [bool]$Orphan) {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $BuildEnv
+    $before = $Rc
+    $extra = @{}
+    foreach ($table in @($BaseEnv, $BuildEnv)) {
+        foreach ($key in $table.Keys) {
+            $extra[$key] = $table[$key]
+        }
+    }
+    $extra.SB_TEST_LOG = "$Dir.cmake.log"
+    $extra[$Variable] = $Seconds
+    $extra.SB_TEST_PWSH = $Pwsh
+    $command = '-NoProfile -File "' + $CtrlCOn + '" "' + (Join-Path $Dir 'selfbus-setup.ps1') + '" --yes'
+    $process = Start-NewConsole $Pwsh $command $extra 'Hidden'
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    while (@(Get-StubbornProcesses $Seconds).Count -eq 0 -and -not $process.HasExited -and
+           $watch.Elapsed.TotalSeconds -lt 60) {
+        [System.Threading.Thread]::Sleep(300)
+    }
+    # pwsh needs a moment after its start for SetConsoleCtrlHandler; the stub cmake ends 2 s after its start
+    [System.Threading.Thread]::Sleep(4000)
+    $parentLeft = @(Get-StubbornProcesses $Seconds | Where-Object {
+        $null -ne (Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue) }).Count
+    $sent = -1
+    if (-not $process.HasExited) {
+        & $Pwsh -NoProfile -File $CtrlCSender $process.Id
+        $sent = $LASTEXITCODE
+    }
+    $ended = $process.WaitForExit(30000)
+    if (-not $ended) {
+        $process.Kill($true)
+    }
+    $script:Rc = $process.ExitCode
+    $watch.Restart()
+    while (@(Get-StubbornProcesses $Seconds).Count -gt 0 -and $watch.Elapsed.TotalSeconds -lt 10) {
+        [System.Threading.Thread]::Sleep(300)
+    }
+    $left = @(Get-StubbornProcesses $Seconds).Count
+    if ($before -eq 0 -and $sent -eq 0 -and $ended -and $Rc -eq 130 -and $left -eq 0 -and
+        ($parentLeft -eq 0) -eq $Orphan -and (Test-Log 'ending the child process pwsh') -and
+        (Test-Log '[7] interrupted in step 7 (Ctrl+C); start the script again to continue (--resume)') -and
+        -not [System.IO.File]::ReadAllText("$Dir.cmake.log").Contains('ignored')) {
+        Write-Pass
+    } else {
+        Get-StubbornProcesses $Seconds | ForEach-Object {
+            Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+        }
+        Write-Fail "rc $before and $Rc, ended $ended, sent $sent, $left left, parent left $parentLeft"
+    }
+}
+
+if (Start-Case 'ctrl+c ends a child that ignores it') {
+    Test-StubbornChild 'SB_TEST_CMAKE_NOCTRL' '93' $false
+}
+
+if (Start-Case 'ctrl+c ends a child that ignores it after its parent ended') {
+    Test-StubbornChild 'SB_TEST_CMAKE_ORPHAN' '91' $true
 }
 
 [Console]::OutputEncoding = $SavedEncoding

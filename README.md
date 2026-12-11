@@ -135,7 +135,8 @@ selfbus-setup.cmd --yes               # no questions, default profile forks
 selfbus-setup.cmd --dry-run           # only show the plan
 ```
 Ctrl+C stops the script with exit code 130 as on Linux: the programs it runs (curl, git, cmake, ninja, the IDE) end
-with it, `setup.log` names the step, and the next start (or `--resume`) continues at that step.
+with it (one that ignores Ctrl+C is ended three seconds later), `setup.log` names the step, and the next start (or
+`--resume`) continues at that step.
 No administrator rights are needed and nothing is installed into the system, except the MCUXpresso installer with
 `--ide mcuxpresso` after a question (see below). The starter takes PowerShell 7.6 or
 newer, otherwise it downloads the pinned portable PowerShell to `tools\`; step 3 takes `git` from `PATH`, otherwise
