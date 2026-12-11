@@ -114,38 +114,19 @@ TEST_CASE("I2C master time limit of 1 ms", "[i2c][i2c_master]")
 
 namespace
 {
-    /// Simulated time of a shared case: one millisecond per wait of the driver whenever tickWhen() is true
-    class CaseTime
+    /// Simulated time of a shared case: one millisecond per wait of the driver whenever tick() is true
+    std::unique_ptr<WaitHook> runTime(std::function<bool()> tick)
     {
-    public:
-        explicit CaseTime(std::function<bool()> tickWhen) :
-            tick(std::move(tickWhen))
-        {}
-
-        ~CaseTime() { stop(); }
-
-        CaseTime(const CaseTime&) = delete;
-        CaseTime& operator=(const CaseTime&) = delete;
-
-        void start()
-        {
-            hook = std::make_unique<WaitHook>(
-                    [this](bool)
+        return std::make_unique<WaitHook>(
+                [tick = std::move(tick)](bool)
+                {
+                    if (tick())
                     {
-                        if (tick())
-                        {
-                            setMillis(millis() + 1);
-                        }
-                        return false;
-                    });
-        }
-
-        void stop() { hook.reset(); }
-
-    private:
-        std::function<bool()> tick;
-        std::unique_ptr<WaitHook> hook;
-    };
+                        setMillis(millis() + 1);
+                    }
+                    return false;
+                });
+    }
 
     /// Status codes of the receive part: Table 237 0x40, 0x50 for every byte but the last, 0x58 for the last
     void appendRead(std::vector<I2cModelStep>& steps, const uint32_t length, const cases::Bus bus)
@@ -320,7 +301,9 @@ namespace
         model.setMillisPerStall(c.timeoutMs);
         size_t stallSeenAt = 0;
         size_t tickedAt = 0;
-        CaseTime time(
+        LPC_I2C->CONCLR = 0; // init() wrote these bits, each START request has to write them again
+        model.start();
+        auto time = runTime(
                 [&]()
                 {
                     const size_t used = model.stepsUsed();
@@ -345,13 +328,10 @@ namespace
                     tickedAt = used;
                     return true;
                 });
-        LPC_I2C->CONCLR = 0; // init() wrote these bits, each START request has to write them again
-        model.start();
-        time.start();
         const uint32_t start = millis();
         observed.result = cases::callMaster(master, c, rx);
         const uint32_t duration = millis() - start;
-        time.stop();
+        time.reset();
         // i2c_master.h: Ok, AddressNak and DataNak return with the STOP sent; the hardware clears STO when the STOP
         // has been sent (15.7.1). A driver that waited for it leaves the model nothing to do.
         const size_t recordsAtReturn = model.records().size();
@@ -428,15 +408,15 @@ namespace
         cases::Observed observed{};
         if (c.call == cases::Call::RecoverBus)
         {
-            CaseTime time([]() { return true; });
+            std::unique_ptr<WaitHook> time;
             if (c.sclHeld)
             {
-                time.start();
+                time = runTime([]() { return true; });
             }
             const uint32_t start = millis();
             observed.result = cases::callMaster(*master, c, rx);
             const uint32_t duration = millis() - start;
-            time.stop();
+            time.reset();
             // The time runs freely here: after the limit, and at most once the limit later
             observed.endedAtLimit = (duration > c.timeoutMs) && (duration <= ((2 * c.timeoutMs) + 1));
             observed.stop = lines.stops() > 0;
