@@ -310,7 +310,8 @@ namespace
      *          per stall: a call that keeps the limit ends 1 ms after it (elapsed() > limit). While the bus is busy the
      *          time runs freely until the forced access.
      */
-    void runTransfer(I2cMaster& master, const cases::Case& c, uint8_t* rx, cases::Observed& observed)
+    void runTransfer(I2cMaster& master, const cases::Case& c, const cases::Expect& e, uint8_t* rx,
+                     cases::Observed& observed)
     {
         std::vector<I2cModelStep> steps;
         for (const cases::Bus bus: c.attempts)
@@ -351,10 +352,17 @@ namespace
         observed.result = cases::callMaster(master, c, rx);
         const uint32_t duration = millis() - start;
         time.stop();
+        // i2c_master.h: Ok, AddressNak and DataNak return with the STOP sent; the hardware clears STO when the STOP
+        // has been sent (15.7.1). A driver that waited for it leaves the model nothing to do.
+        const size_t recordsAtReturn = model.records().size();
         const bool idle = model.waitIdle();
         model.stop();
         REQUIRE(idle);
         REQUIRE_FALSE(model.overrun());
+        if (e.stop == cases::Stop::Yes)
+        {
+            REQUIRE(model.records().size() == recordsAtReturn);
+        }
         requireControlWrites(model.records());
 
         std::string actions;
@@ -400,7 +408,7 @@ namespace
      *        case says (sdaReleasedAfter, over all recovery runs of the call) and SCL if sclHeld is set; it counts the
      *        recovery runs, the clock pulses and the STOP of recoverBus().
      */
-    cases::Observed runLpcCase(const cases::Case& c)
+    cases::Observed runLpcCase(const cases::Case& c, const cases::Expect& e)
     {
         I2cMaster fresh;
         I2cMaster* master = &fresh;
@@ -435,7 +443,7 @@ namespace
         }
         else
         {
-            runTransfer(*master, c, rx, observed);
+            runTransfer(*master, c, e, rx, observed);
         }
         observed.recoveries = lines.recoveries();
         observed.pulses = lines.pulses();
@@ -458,7 +466,7 @@ TEST_CASE("I2C master shared cases on the LPC111x model", "[i2c][i2c_master][i2c
             }
             else
             {
-                i2c_master_cases::requireExpected(c, c.lpc(), runLpcCase(c));
+                i2c_master_cases::requireExpected(c, c.lpc(), runLpcCase(c, c.lpc()));
             }
         }
     }
