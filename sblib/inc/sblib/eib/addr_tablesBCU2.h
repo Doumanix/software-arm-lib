@@ -24,14 +24,17 @@ public:
 
     /**
      * @brief Get the index of a group address in the address table, see @ref AddrTables::indexOfAddr.
-     * @details With the RAM copy of the group addresses (@ref enableGroupAddressCache) it searches the copy.
+     * @details With the RAM copy of the group addresses (@ref enableGroupAddressCache) it searches the copy. With a
+     *          @ref MemMapper and no copy it reads only the user EEPROM and the user RAM
+     *          (@ref memMapperUnreadableInInterrupt).
      */
     int indexOfAddr(int addr) override;
 
     /**
      * @brief Get the length of the address table, see @ref AddrTables::tableLength.
      * @details With the RAM copy of the group addresses (@ref enableGroupAddressCache) the length of the last
-     *          refresh: the bus interrupt reads it for group telegrams with an unknown address.
+     *          refresh: the bus interrupt reads it for group telegrams with an unknown address. With a @ref MemMapper
+     *          and no copy from the user EEPROM or the user RAM only, like @ref indexOfAddr.
      */
     [[nodiscard]] bool tableLength(uint16_t& length) override;
 
@@ -55,7 +58,7 @@ public:
      *          in an interrupt (@ref UserEepromBackend::readableInInterrupt, e.g. an SPI EEPROM), @ref BCU2 enables the
      *          copy. It is read again by @ref refreshGroupAddresses, which @ref BCU2::storeLoadState calls whenever
      *          the load state of the address table changes. A table changed without load control stays unseen until
-     *          the next start.
+     *          the next start. The copy has the layout of the table (@ref AddrTables::AddrTables(uint8_t, uint8_t)).
      * @note Only @ref indexOfAddr and @ref tableLength use the copy, @ref readAddrTable reads the user EEPROM; after a
      *       change without load control both differ until the next start.
      */
@@ -71,10 +74,23 @@ public:
     virtual void extensionUnreadableInInterrupt();
 
     /**
+     * @brief There is a @ref MemMapper (@ref BCU2::setMemMapper), it reads the flash and the bus interrupt can't
+     *        read it.
+     * @details From now on @ref indexOfAddr and @ref tableLength read only the user EEPROM and the user RAM, a
+     *          table in them counts at once like without a MemMapper. A table that isn't completely in them, e.g. in
+     *          a range of the MemMapper, gets the RAM copy of the group addresses instead (like
+     *          @ref enableGroupAddressCache, in the layout of the table): @ref refreshGroupAddresses decides it anew.
+     *          Such a table changed without load control stays unseen until the next refresh.
+     */
+    void memMapperUnreadableInInterrupt();
+
+    /**
      * @brief Reads the group addresses into the RAM copy again, if it is enabled. Not in an interrupt.
      * @details The new copy is complete before it replaces the old one, then the old one is freed. If the new copy
      *          can't be allocated, an empty copy without a table replaces the old one: until the next refresh that
-     *          succeeds, the bus accepts only broadcasts and telegrams to our own address.
+     *          succeeds, the bus accepts only broadcasts and telegrams to our own address. With only a
+     *          @ref MemMapper (@ref memMapperUnreadableInInterrupt) a table in the user EEPROM or the user RAM has no
+     *          copy.
      */
     void refreshGroupAddresses();
 
@@ -88,13 +104,13 @@ protected:
 private:
     /**
      * RAM copy of the address table, replaced as a whole: the bus interrupt reads the pointer once.
-     * The largest copy (table length 255) has 12 bytes for the structure and 508 bytes for the 254 addresses on the
-     * LPC1115 and the RP2350, in two blocks of the heap. During @ref refreshGroupAddresses the old and the new copy
-     * exist at the same time.
+     * The largest copy of a BCU2 table (length 255) has 12 bytes for the structure and 508 bytes for the 254 addresses
+     * on the LPC1115 and the RP2350, in two blocks of the heap. During @ref refreshGroupAddresses the old and the new
+     * copy exist at the same time.
      */
     struct GroupAddressCopy
     {
-        uint16_t tableLength; //!< Length of the table (its first byte), including our own address
+        uint16_t tableLength; //!< Length field of the table, see @ref AddrTables::tableLength
         uint16_t count;       //!< Number of group addresses in @ref addresses, 0 if they couldn't be read
         bool tableRead;       //!< false if the length couldn't be read: there is no table in the user memory
         uint16_t* addresses;  //!< The group addresses from index 1 on
@@ -106,12 +122,17 @@ private:
     /** @return A new copy of the address table, @ref NoTable if it can't be allocated. */
     const GroupAddressCopy* readGroupAddresses();
 
+    /** @return true if the length field and the last byte of the address table are in the user EEPROM or user RAM */
+    bool tableInUserMemory();
+
     /** Frees @p copy, unless it is @ref NoTable or nullptr. */
     static void release(const GroupAddressCopy* copy);
 
     BCU2* bcu;
     bool groupAddressCacheEnabled = false;
-    const GroupAddressCopy* volatile groupAddresses = nullptr; //!< RAM copy, nullptr if it is not enabled
+    bool memMapperUnreadable = false; //!< set by @ref memMapperUnreadableInInterrupt
+    bool readsUserMemoryOnly = false; //!< @ref readAddrTable reads only the user EEPROM and the user RAM
+    const GroupAddressCopy* volatile groupAddresses = nullptr; //!< RAM copy, nullptr if there is none
 };
 
 #endif /* SBLIB_KNX_ADDR_TABLES_BCU2_H_ */

@@ -358,12 +358,8 @@ namespace
     };
 } // namespace
 
-/*
- * Known gap: the bus interrupt reads a table in the range of the MemMapper through BCU2::readUserMemory() (bcu2.cpp).
- * The two cases are expected to fail ([!shouldfail]) until the RAM copy of the group addresses covers the MemMapper.
- */
 TEST_CASE("Bus interrupt with a MemMapper: a table in the MemMapper is found without reading it",
-          "[bus][busIrqRam][no_eeprom_pointer][!shouldfail]")
+          "[bus][busIrqRam][no_eeprom_pointer]")
 {
     const bool beforeBegin = GENERATE(false, true);
     CAPTURE(beforeBegin);
@@ -401,7 +397,7 @@ TEST_CASE("Bus interrupt with a MemMapper: a table in the MemMapper is found wit
 }
 
 TEST_CASE("Bus interrupt with a MemMapper: a range added after setMemMapper() counts from the next loop()",
-          "[bus][busIrqRam][no_eeprom_pointer][!shouldfail]")
+          "[bus][busIrqRam][no_eeprom_pointer]")
 {
     BackendChoice mirror("mirror");
     F f(std::vector<F::Range>{}); // no MemMapper at the start
@@ -421,4 +417,25 @@ TEST_CASE("Bus interrupt with a MemMapper: a range added after setMemMapper() co
     CHECK_FALSE(receiveInInterrupt(f, UNKNOWN_GROUP_ADDRESS, true).accepted);
     CHECK(late.irqCalls.total() == 0);
     f.bcu->setMemMapper(nullptr); // the MemMapper of the test ends before the bcu
+}
+
+TEST_CASE("Bus interrupt with a MemMapper: a table over the end of the user EEPROM into a range of the MemMapper",
+          "[bus][busIrqRam][no_eeprom_pointer]")
+{
+    BackendChoice mirror("mirror");
+    // A range right behind the user EEPROM, like the one out-cs-bim112 adds at 0x4b00
+    constexpr uint32_t behindUserEeprom = F::USER_EEPROM_LAST + 1;
+    F f(std::vector<F::Range>{{behindUserEeprom, 0x100}});
+    REQUIRE(f.irqMapperCalls != nullptr);
+    downloadAndFlush(f);
+
+    // 20 entries from 16 bytes before the end: the second half of the table is in the MemMapper
+    constexpr uint16_t nearEnd = behindUserEeprom - 16;
+    Data table = F::addressTableBytes();
+    table[0] = 20;
+    loadAddressTable(f, table, nearEnd);
+    CHECK_FALSE(receiveInInterrupt(f, F::GROUP_ADDRESS_1, true).accepted);
+    CHECK_FALSE(receiveInInterrupt(f, UNKNOWN_GROUP_ADDRESS, true).accepted);
+    CHECK(receiveInInterrupt(f, BROADCAST, true).accepted);
+    CHECK(f.irqMapperCalls->total() == 0);
 }
