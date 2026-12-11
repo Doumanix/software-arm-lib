@@ -532,14 +532,10 @@ function New-Fixtures {
     & git -C $FixLib @Git add -A
     & git -C $FixLib @Git commit -q -m lib
     & git -C $FixLib @Git branch -q work
-    $libHash = & git -C $FixLib rev-parse HEAD
-    New-TextFile "$FixApps\.gitmodules" ("[submodule `"software-arm-lib`"]`n`tpath = software-arm-lib`n" +
-                                         "`turl = https://example.invalid/lib.git`n")
     New-TextFile "$FixApps\actuators\outputs\out8-bcu1\CMakePresets.json" "{}`n"
     New-TextFile "$FixApps\.gitignore" "cmake-build/`n"
     & git -C $FixApps @Git init -q
     & git -C $FixApps @Git add -A
-    & git -C $FixApps @Git update-index --add --cacheinfo "160000,$libHash,software-arm-lib"
     & git -C $FixApps @Git commit -q -m apps
     & git -C $FixApps @Git branch -q work
     $script:FixReady = $true
@@ -574,7 +570,7 @@ $BuildEnv = $ZipEnv.Clone()
 $BuildEnv.SB_SETUP_FAKE_CMAKE_VERSION = '3.28.3'
 
 function Get-LibDir {
-    return (Join-Path $script:Dir 'repos\software-arm-incubation\software-arm-lib')
+    return (Join-Path $script:Dir 'repos\software-arm-lib')
 }
 
 # Replaces the line KEY=... in the tool-pins.txt of the cloned library
@@ -625,10 +621,10 @@ function Invoke-Cmd([string]$File) {
     Invoke-Case $psi '' @{}
 }
 
-# git status --short of the library and of the apps without their submodule, empty if the setup changed nothing
+# git status --short of the library and of the apps, empty if the setup changed nothing
 function Get-RepoChanges {
     $lib = @(& git -C (Get-LibDir) status --short)
-    $apps = @(& git -C (Join-Path $script:Dir 'repos\software-arm-incubation') status --short --ignore-submodules=all)
+    $apps = @(& git -C (Join-Path $script:Dir 'repos\software-arm-incubation') status --short)
     return (($lib + $apps) -join ' ')
 }
 
@@ -925,7 +921,8 @@ if (Start-Case 'clone until step 3') {
     $state = Join-Path $Dir 'setup-state.txt'
     if ($Rc -eq 0 -and (Test-Path -LiteralPath "$lib\script\tool-pins.txt") -and
         (& git -C $lib symbolic-ref --short HEAD) -eq 'work' -and
-        (& git -C $apps config submodule.software-arm-lib.url) -eq $FixLib -and
+        -not (Test-Path -LiteralPath (Join-Path $apps 'software-arm-lib')) -and
+        @(& git -C $apps config --get-regexp '^submodule\.').Count -eq 0 -and
         (& git -C $lib config core.longpaths) -eq 'true' -and
         ([System.IO.File]::ReadAllText($state) -match '(?m)^hash\.lib=[0-9a-f]{40}\r?$') -and
         (Test-FileLine $state 'done=3') -and (Test-Output '[3] git: git version') -and
@@ -957,6 +954,47 @@ if (Start-Case 'resume rejects other options') {
     Invoke-Setup @('--yes', '--stop-after', '4', '--profile', 'custom', '--lib-url', $FixLib, '--lib-branch', 'other',
                    '--apps-url', $FixApps, '--apps-branch', 'work')
     Assert-Expect 2 "the earlier run used 'work'. Use --restart"
+}
+
+# Earlier layout: the library in the submodule path of the apps and none next to them. The setup stops before any step
+# with the way to move it and changes nothing (also not with --restart).
+if (Start-Case 'old layout stops with a hint') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    $old = Join-Path $Dir 'repos\software-arm-incubation\software-arm-lib'
+    $lib = Get-LibDir
+    Move-Item -LiteralPath $lib -Destination $old
+    $state = Join-Path $Dir 'setup-state.txt'
+    $stateBefore = [System.IO.File]::ReadAllText($state)
+    Invoke-Setup @('--yes', '--stop-after', '4', '--restart')
+    if ($Rc -eq 4 -and (Test-Path -LiteralPath (Join-Path $old '.git')) -and -not (Test-Path -LiteralPath $lib) -and
+        (Test-Output "ERROR: the library is in $old, the submodule path of the earlier layout.") -and
+        (Test-Output "Move it (Move-Item '$old' '$lib') and run the setup again") -and
+        (Test-Path -LiteralPath $state) -and [System.IO.File]::ReadAllText($state) -ceq $stateBefore -and
+        -not (Test-Path -LiteralPath "$state.old") -and
+        -not (Test-Output '[0] ')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# Both layouts: the clone next to the apps is used, the old one only gets a warning and stays
+if (Start-Case 'old layout clone besides the new one warns') {
+    $custom = Get-CustomArgs
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
+    $old = Join-Path $Dir 'repos\software-arm-incubation\software-arm-lib'
+    & git @Git clone -q -- $FixLib $old
+    $extra = $ZipEnv.Clone()
+    $extra.SB_SETUP_FAKE_CMAKE_VERSION = '3.28.3'
+    Invoke-Setup @('--yes', '--stop-after', '4') $extra
+    if ($Rc -eq 0 -and (Test-Path -LiteralPath (Join-Path $old '.git')) -and
+        (Test-Output "WARNING: $old is a library clone of the earlier layout and is not used; the library is") -and
+        (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'done=4')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
 }
 
 if (Start-Case 'resume takes the old profile name eigen as custom') {
@@ -1694,8 +1732,7 @@ if (Start-Case 'rp2350 builds with stubs') {
         ($rpEnv -ccontains "rpenv PICO_SDK_PATH=$sdk PICOTOOL_DIR=$picotool in $lib\examples\rp2350-knx-bcu1") -and
         ($rpEnv -ccontains ("rpenv PICO_SDK_PATH=$sdk PICOTOOL_DIR=$picotool in $Dir\repos\software-arm-incubation\" +
                             'actuators\outputs\out8-bcu1')) -and
-        (Test-Output ('[7] (d) repos\software-arm-incubation\software-arm-lib\examples\rp2350-smoke: cmake ' +
-                      '--workflow')) -and
+        (Test-Output '[7] (d) repos\software-arm-lib\examples\rp2350-smoke: cmake --workflow') -and
         (Test-Output '[7] (d) PASS')) {
         Write-Pass
     } else {
@@ -2566,7 +2603,7 @@ if (Start-Case 'vscode workspace') {
                (($projects + @($lib, $apps, '.')) -join '|')) -and
               $settings['cmake.useCMakePresets'] -eq 'auto' -and $settings['cmake.configureOnOpen'] -eq $false -and
               $settings['cmake.cmakePath'] -eq "$Dir\tools\cmake-9.9.9\bin\cmake.exe" -and
-              $settings['files.exclude']['software-arm-lib'] -eq $true -and
+              -not $settings.Contains('files.exclude') -and
               ((@($settings['C_Cpp.default.compileCommands']) -join '|') -eq
                (@($projects | ForEach-Object { "$_\cmake-build\rp2350-pico2\compile_commands.json" }) -join '|')) -and
               @($tasks.tasks).Count -eq 2 -and
@@ -3112,6 +3149,32 @@ if (Start-Case 'environment files set the tools') {
             Write-Pass
         } else {
             Write-Fail "ps: $($ps -join ' | ') | cmd: $($cmdOut -join ' | ')"
+        }
+    }
+}
+
+# The apps find the library next to them through SB_PATH_TO_SBLIB_REPO without the warning of the CMake fallback; the
+# report names the layout
+if (Start-Case 'environment files and the report name the library next to the apps') {
+    if (-not (Test-Path variable:BuiltDir)) {
+        Write-Fail 'needs the test build check with stubs'
+    } else {
+        $lib = "$BuiltDir\repos\software-arm-lib"
+        $ps = & $Pwsh -NoProfile -Command (". '$($BuiltDir.Replace("'", "''"))\selfbus-env.ps1'; " +
+                                           '$env:SB_PATH_TO_SBLIB_REPO')
+        $psi = [System.Diagnostics.ProcessStartInfo]::new($env:ComSpec)
+        $psi.Arguments = ('/d /s /c "call "' + "$BuiltDir\selfbus-env.cmd" + '" && set SB_PATH_TO_SBLIB_REPO"')
+        $psi.UseShellExecute = $false
+        $psi.RedirectStandardOutput = $true
+        $process = [System.Diagnostics.Process]::Start($psi)
+        $cmdOut = $process.StandardOutput.ReadToEnd().Trim()
+        $process.WaitForExit()
+        if ($ps -ceq $lib.Replace('\', '/') -and $cmdOut -ceq "SB_PATH_TO_SBLIB_REPO=$($lib.Replace('\', '/'))" -and
+            (Test-FileLine (Join-Path $BuiltDir 'setup-report.txt') (
+                "Layout:  library $lib next to the apps $BuiltDir\repos\software-arm-incubation"))) {
+            Write-Pass
+        } else {
+            Write-Fail "ps: $ps | cmd: $cmdOut"
         }
     }
 }

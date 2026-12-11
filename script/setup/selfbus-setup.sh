@@ -4,7 +4,8 @@
 #
 # Put this file into an empty folder and start it there: bash selfbus-setup.sh [options]
 # Everything is written below that folder (only the optional "sudo apt-get install" asks first):
-#   repos/software-arm-incubation/    apps, submodule software-arm-lib = the library on the branch of the profile
+#   repos/software-arm-incubation/    apps on the branch of the profile
+#   repos/software-arm-lib/           the library on the branch of the profile, next to the apps (no submodule)
 #   tools/cmake-<version>/            only if the system CMake is older than 3.28
 #   tools/pico-sdk-<version>/         Pico SDK at the pinned tag and commit, without submodules (not with --no-rp)
 #   tools/picotool-<version>/         picotool built from source (not with --no-rp)
@@ -17,7 +18,8 @@
 #   downloads/                        downloads, each checked with its SHA-256 before it is extracted
 #                                     (the MCUXpresso installer: download it yourself, see --ide mcuxpresso)
 #   60-selfbus-debug.rules            udev rule for the probes; copied to /etc/udev/rules.d/ only after asking
-#   selfbus-env.sh                    source it to get ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR and PATH
+#   selfbus-env.sh                    source it to get ARM_TOOLCHAIN_PATH, PICO_SDK_PATH, PICOTOOL_DIR,
+#                                     SB_PATH_TO_SBLIB_REPO and PATH
 #   setup-state.txt, setup.log, setup-report.txt
 # Only with --ide mcuxpresso and after asking, sudo runs the installer of NXP: the IDE goes to
 #   /usr/local/mcuxpressoide-<version>/, not into the folder; you accept its license in the installer.
@@ -53,8 +55,8 @@
 
 set -euo pipefail
 
-# Profiles: library and apps repository with branch. The library is cloned into the path of the submodule
-# software-arm-lib of the apps.
+# Profiles: library and apps repository with branch. The library is cloned next to the apps as
+# repos/software-arm-lib, the apps use no submodule.
 SB_FORKS_BRANCH="RP235x-compatibility"
 SB_PROFILES=(forks selfbus darthyson custom)
 SB_DEFAULT_PROFILE="forks"
@@ -683,7 +685,26 @@ merge_state_options() {
 }
 
 lib_dir() {
-    printf '%s\n' "$SB_APPS_DIR/software-arm-lib"
+    printf '%s\n' "$SB_ROOT/repos/software-arm-lib"
+}
+
+# Earlier layout: the library was cloned into the submodule path software-arm-lib of the apps. With a clone there and
+# none next to the apps the setup stops and tells how to move it; nothing is moved or removed. With both, it only
+# warns that the old clone is not used.
+check_old_layout() {
+    local old="$SB_APPS_DIR/software-arm-lib" lib
+    lib=$(lib_dir)
+    if [[ ! -e $old/.git ]]; then
+        return
+    fi
+    if [[ -e $lib ]]; then
+        warn "$old is a library clone of the earlier layout and is not used; the library is $lib." \
+             "Move or remove the old clone yourself."
+        return
+    fi
+    die 4 "the library is in $old, the submodule path of the earlier layout. It belongs next to the apps now:" \
+          "$lib. Nothing changed. Move it (mv \"$old\" \"$lib\") and run the setup again with --restart," \
+          "so that the workspace, selfbus-env.sh and the build check take the new path."
 }
 
 # True if <url> needs no network (local path or file://)
@@ -1051,21 +1072,11 @@ step_3() {
         mkdir -p -- "$SB_ROOT/repos"
     fi
     clone_or_check apps "${SB_OPT[apps_url]}" "${SB_OPT[apps_branch]}" "$SB_APPS_DIR"
-    if [[ $SB_DRY_RUN == 1 && ! -d $SB_APPS_DIR ]]; then
-        say "plan: clone the library into the submodule path $lib and set its remote in the apps"
-        return
-    fi
-    if [[ "$(git -C "$SB_APPS_DIR" ls-files --stage -- software-arm-lib)" != 160000* ]]; then
-        warn "the apps have no submodule software-arm-lib, the library is cloned to that path anyway"
-    fi
-    # The submodule pointer of the apps is too old for the CMake build, so the library is cloned on the branch of
-    # the profile into the submodule path. The pointer is not committed.
+    # The library next to the apps (repos/software-arm-lib), where cmake/sblib_repo.cmake of the apps looks for it
     clone_or_check lib "${SB_OPT[lib_url]}" "${SB_OPT[lib_branch]}" "$lib"
     if [[ $SB_DRY_RUN == 1 ]]; then
         return
     fi
-    git -C "$SB_APPS_DIR" config submodule.software-arm-lib.url "${SB_OPT[lib_url]}"
-    git -C "$SB_APPS_DIR" config submodule.software-arm-lib.active true
     SB_STATE_VALUES[hash.apps]=$(git -C "$SB_APPS_DIR" rev-parse HEAD)
     SB_STATE_VALUES[hash.lib]=$(git -C "$lib" rev-parse HEAD)
     say "apps ${SB_STATE_VALUES[hash.apps]} (${SB_OPT[apps_branch]})"
@@ -1856,13 +1867,11 @@ write_workspace() {
         # CMakeLists.txt either, CMake Tools leaves them alone. CMake Tools keeps the chosen configure preset only in
         # the state of VS Code, no setting selects one; configuring on open would ask for a preset in each project at
         # the same time. So it configures only when asked, and C/C++ takes the compile_commands.json of the presets
-        # built in step 7 (a list is allowed in the workspace). The library in the apps (submodule) is the folder
-        # software-arm-lib already, so the apps folder hides it.
+        # built in step 7 (a list is allowed in the workspace). The library is a folder of its own next to the apps.
         printf '        "cmake.useCMakePresets": "auto",\n        "cmake.ignoreCMakeListsMissing": true,\n'
         printf '        "cmake.configureOnOpen": false,\n        "cmake.exportCompileCommandsFile": true,\n'
         printf '        "cmake.cmakePath": %s,\n' "$(json_string "${SB_STATE_VALUES[tool.cmake]:-cmake}")"
-        printf '        "C_Cpp.default.compileCommands": [%s],\n' "${item%, }"
-        printf '        "files.exclude": {"software-arm-lib": true}\n    }\n}\n'
+        printf '        "C_Cpp.default.compileCommands": [%s]\n    }\n}\n' "${item%, }"
     } > "$ws/selfbus.code-workspace"
     if [[ ${SB_OPT[no_rp]} == 0 ]]; then
         # picotool without USB (step 4c) cannot load over BOOTSEL
@@ -2394,10 +2403,9 @@ for name in sys.argv[1:]:
 # Step 7 (j): the MCUXpresso IDE builds headless in its workspace, each build of SB_MCUXPRESSO_BUILDS with -cleanBuild
 # and a time limit; PASS needs the exit code 0, "0 errors" in each result line of the IDE and no "Build Failed" (CDT
 # writes it when a build fails, also besides a count of errors). The .cproject files that the IDE rewrote are reset
-# (only those without changes before); then git status of the library and of the apps (without their submodule,
-# which is the library) must be empty, otherwise the changed files are listed; a .cproject that had changes of the
-# developer before (SB_MCUXPRESSO_OWN) is marked, it may hold the rewrite of the IDE as well. The size of the outputs
-# is only shown.
+# (only those without changes before); then git status of the library and of the apps must be empty, otherwise the
+# changed files are listed; a .cproject that had changes of the developer before (SB_MCUXPRESSO_OWN) is marked, it
+# may hold the rewrite of the IDE as well. The size of the outputs is only shown.
 check_mcuxpresso_build() {
     local lib build project config dir file start status result failed=0 changes own path entry
     local -a results outputs
@@ -2437,7 +2445,7 @@ check_mcuxpresso_build() {
     done
     mcuxpresso_reset_rewrites build
     changes=$(git -C "$lib" status --porcelain | sed 's/^/lib:  /'
-              git -C "$SB_APPS_DIR" status --porcelain --ignore-submodules=all | sed 's/^/apps: /')
+              git -C "$SB_APPS_DIR" status --porcelain | sed 's/^/apps: /')
     if [[ -n $changes ]]; then
         say "(j) FAIL: the repositories have changes after the build (git status --porcelain):"
         while IFS= read -r file; do
@@ -2609,6 +2617,8 @@ write_env() {
         printf '# lib  %s %s %s\n' "${SB_OPT[lib_url]}" "${SB_OPT[lib_branch]}" "${SB_STATE_VALUES[hash.lib]:-}"
         printf '# apps %s %s %s\n' "${SB_OPT[apps_url]}" "${SB_OPT[apps_branch]}" "${SB_STATE_VALUES[hash.apps]:-}"
         printf 'export ARM_TOOLCHAIN_PATH=%q\n' "$arm"
+        # cmake/sblib_repo.cmake of the apps takes the library from here without the warning of its fallback
+        printf 'export SB_PATH_TO_SBLIB_REPO=%q\n' "$(lib_dir)"
         if [[ -n ${SB_STATE_VALUES[tool.pico_sdk]:-} ]]; then
             printf 'export PICO_SDK_PATH=%q\n' "${SB_STATE_VALUES[tool.pico_sdk]}"
         fi
@@ -2641,6 +2651,7 @@ write_report() {
         printf 'Profile: %s\n' "${SB_OPT[profile]}"
         printf 'lib:     %s %s %s\n' "${SB_OPT[lib_url]}" "${SB_OPT[lib_branch]}" "${SB_STATE_VALUES[hash.lib]:-}"
         printf 'apps:    %s %s %s\n' "${SB_OPT[apps_url]}" "${SB_OPT[apps_branch]}" "${SB_STATE_VALUES[hash.apps]:-}"
+        printf 'Layout:  library %s next to the apps %s\n' "$lib" "$SB_APPS_DIR"
         printf 'SOURCE_DATE_EPOCH: %s\n\n' "$SB_SOURCE_DATE_EPOCH"
         printf 'Steps:\n'
         for step in "${SB_STEPS[@]}" 7a 7b 7c 7d 7e 7f 7g 7h 7i 7j; do
@@ -2926,6 +2937,8 @@ main() {
     if [[ $SB_RESUME == 1 && ! -f $SB_STATE ]]; then
         die 2 "--resume: there is no earlier run in $SB_ROOT ($SB_STATE is missing); start without --resume"
     fi
+    # Before --restart moves the state: a stop for the earlier layout changes nothing
+    check_old_layout
     if [[ -f $SB_STATE && $SB_RESTART == 1 ]]; then
         if [[ $SB_DRY_RUN == 0 ]]; then
             mv -f -- "$SB_STATE" "$SB_STATE.old"
