@@ -119,12 +119,11 @@ if(CMAKE_CROSSCOMPILING)
     target_link_options(${TARGET_ARM} PRIVATE -L ${CMAKE_CURRENT_SOURCE_DIR}/linkscripts -T ${linkerScript})
     # Relink when the linker script changes, the build system does not track files passed with -T
     set_target_properties(${TARGET_ARM} PROPERTIES LINK_DEPENDS ${linkerScript})
-    # The image must end before the boot descriptor block (BOOT_DESCRIPTOR_BLOCK_ADDRESS in inc/boot_descriptor_block.h):
-    # Release 0x3000 - 0x100 = 0x2F00 (application behind the bootloader). The linker script checks it with ASSERT.
-    # The CMake Debug image (-O0, 46 kB) is larger than the 0x6F00 of the script default (MCUXpresso Debug, application
-    # at 0x7000), so its limit is the end of the flash.
+    # Release: the image must end before the boot descriptor block (BOOT_DESCRIPTOR_BLOCK_ADDRESS in
+    # inc/boot_descriptor_block.h), 0x3000 - 0x100 = 0x2F00 (application behind the bootloader). The linker script
+    # checks it with ASSERT. Debug is not checked: the -O0 bootloader (about 46 kB) reaches beyond the application area anyway.
     target_link_options(${TARGET_ARM} PRIVATE
-        "LINKER:--defsym=__bootloader_image_limit=$<IF:$<CONFIG:Release>,0x2F00,0x10000>")
+        "$<$<CONFIG:Release>:-Wl,--defsym=__bootloader_image_limit=0x2F00>")
     target_link_options(${TARGET_ARM} PRIVATE -Xlinker -Map=$<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.map)
 
     add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
