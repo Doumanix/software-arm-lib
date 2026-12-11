@@ -1,11 +1,10 @@
 /**
- * Register layout of the LPC111x system blocks (LPC1100XL series, e.g. LPC1115/303): SYSCON, PMU, IOCON, GPIO
+ * Register layout of the LPC111x peripherals (LPC1100XL series, e.g. LPC1115/303)
  *
  * Written from the NXP user manual UM10398 (Rev. 12.4, 22 December 2016). Each block below names the chapter and
  * the table of its register overview; offsets, access, gaps and order of the members follow these tables. Access:
- * R -> __I, W -> __O, R/W -> __IO. Member and type names are the CMSIS names the callers use.
- *
- * Intermediate step: the other peripheral blocks are still defined in LPC11xx.h.
+ * R -> __I, W -> __O, R/W -> __IO. Member and type names are the CMSIS names the callers use. Not included: C_CAN
+ * (LPC11Cxx only).
  *
  * The file defines no addresses and no instances. It needs the access qualifiers __I, __O and __IO of core_cm0.h
  * and is therefore read by LPC11xx.h after core_cm0.h. The interrupt numbers are in lpc11xx_irqn.h.
@@ -314,6 +313,255 @@ LPC11XX_AT(LPC_GPIO_TypeDef, RIS, 0x8014);
 LPC11XX_AT(LPC_GPIO_TypeDef, MIS, 0x8018);
 LPC11XX_AT(LPC_GPIO_TypeDef, IC, 0x801C);
 LPC11XX_SIZE(LPC_GPIO_TypeDef, 0x8020);
+
+/**
+ * UART, chapter 13, Table 184 (base 0x4000 8000).
+ * 0x000 and 0x004 select the divisor latch while LCR bit DLAB is 1. 0x058 is not described in the manual;
+ * it stays a gap so that the block keeps its size 0x5C.
+ */
+typedef struct
+{
+    union
+    {
+        __I  uint32_t RBR;          // 0x000 read, DLAB = 0
+        __O  uint32_t THR;          // 0x000 write, DLAB = 0
+        __IO uint32_t DLL;          // 0x000 DLAB = 1
+    };
+    union
+    {
+        __IO uint32_t DLM;          // 0x004 DLAB = 1
+        __IO uint32_t IER;          // 0x004 DLAB = 0
+    };
+    union
+    {
+        __I  uint32_t IIR;          // 0x008 read
+        __O  uint32_t FCR;          // 0x008 write
+    };
+    __IO uint32_t LCR;              // 0x00C
+    __IO uint32_t MCR;              // 0x010
+    __I  uint32_t LSR;              // 0x014
+    __I  uint32_t MSR;              // 0x018
+    __IO uint32_t SCR;              // 0x01C
+    __IO uint32_t ACR;              // 0x020
+         uint32_t gap_024;
+    __IO uint32_t FDR;              // 0x028
+         uint32_t gap_02c;
+    __IO uint32_t TER;              // 0x030
+         uint32_t gap_034[6];
+    __IO uint32_t RS485CTRL;        // 0x04C
+    __IO uint32_t ADRMATCH;         // 0x050, RS485ADRMATCH in the manual
+    __IO uint32_t RS485DLY;         // 0x054
+         uint32_t gap_058;
+} LPC_UART_TypeDef;
+
+LPC11XX_AT(LPC_UART_TypeDef, RBR, 0x000);
+LPC11XX_AT(LPC_UART_TypeDef, THR, 0x000);
+LPC11XX_AT(LPC_UART_TypeDef, DLL, 0x000);
+LPC11XX_AT(LPC_UART_TypeDef, DLM, 0x004);
+LPC11XX_AT(LPC_UART_TypeDef, IER, 0x004);
+LPC11XX_AT(LPC_UART_TypeDef, IIR, 0x008);
+LPC11XX_AT(LPC_UART_TypeDef, FCR, 0x008);
+LPC11XX_AT(LPC_UART_TypeDef, LCR, 0x00C);
+LPC11XX_AT(LPC_UART_TypeDef, MCR, 0x010);
+LPC11XX_AT(LPC_UART_TypeDef, LSR, 0x014);
+LPC11XX_AT(LPC_UART_TypeDef, MSR, 0x018);
+LPC11XX_AT(LPC_UART_TypeDef, SCR, 0x01C);
+LPC11XX_AT(LPC_UART_TypeDef, ACR, 0x020);
+LPC11XX_AT(LPC_UART_TypeDef, FDR, 0x028);
+LPC11XX_AT(LPC_UART_TypeDef, TER, 0x030);
+LPC11XX_AT(LPC_UART_TypeDef, RS485CTRL, 0x04C);
+LPC11XX_AT(LPC_UART_TypeDef, ADRMATCH, 0x050);
+LPC11XX_AT(LPC_UART_TypeDef, RS485DLY, 0x054);
+LPC11XX_SIZE(LPC_UART_TypeDef, 0x05C);
+
+/**
+ * SPI0/1 with SSP, chapter 14, Table 207 (SPI0, base 0x4004 0000) and Table 208 (SPI1, base 0x4005 8000).
+ */
+typedef struct
+{
+    __IO uint32_t CR0;              // 0x000
+    __IO uint32_t CR1;              // 0x004
+    __IO uint32_t DR;               // 0x008
+    __I  uint32_t SR;               // 0x00C
+    __IO uint32_t CPSR;             // 0x010
+    __IO uint32_t IMSC;             // 0x014
+    __I  uint32_t RIS;              // 0x018
+    __I  uint32_t MIS;              // 0x01C
+    __O  uint32_t ICR;              // 0x020
+} LPC_SSP_TypeDef;
+
+LPC11XX_AT(LPC_SSP_TypeDef, CR0, 0x000);
+LPC11XX_AT(LPC_SSP_TypeDef, CR1, 0x004);
+LPC11XX_AT(LPC_SSP_TypeDef, DR, 0x008);
+LPC11XX_AT(LPC_SSP_TypeDef, SR, 0x00C);
+LPC11XX_AT(LPC_SSP_TypeDef, CPSR, 0x010);
+LPC11XX_AT(LPC_SSP_TypeDef, IMSC, 0x014);
+LPC11XX_AT(LPC_SSP_TypeDef, RIS, 0x018);
+LPC11XX_AT(LPC_SSP_TypeDef, MIS, 0x01C);
+LPC11XX_AT(LPC_SSP_TypeDef, ICR, 0x020);
+LPC11XX_SIZE(LPC_SSP_TypeDef, 0x024);
+
+/**
+ * I2C-bus controller, chapter 15, Table 219 (base 0x4000 0000).
+ */
+typedef struct
+{
+    __IO uint32_t CONSET;           // 0x000
+    __I  uint32_t STAT;             // 0x004
+    __IO uint32_t DAT;              // 0x008
+    __IO uint32_t ADR0;             // 0x00C
+    __IO uint32_t SCLH;             // 0x010
+    __IO uint32_t SCLL;             // 0x014
+    __O  uint32_t CONCLR;           // 0x018
+    __IO uint32_t MMCTRL;           // 0x01C
+    __IO uint32_t ADR1;             // 0x020
+    __IO uint32_t ADR2;             // 0x024
+    __IO uint32_t ADR3;             // 0x028
+    __I  uint32_t DATA_BUFFER;      // 0x02C
+    __IO uint32_t MASK0;            // 0x030
+    __IO uint32_t MASK1;            // 0x034
+    __IO uint32_t MASK2;            // 0x038
+    __IO uint32_t MASK3;            // 0x03C
+} LPC_I2C_TypeDef;
+
+LPC11XX_AT(LPC_I2C_TypeDef, CONSET, 0x000);
+LPC11XX_AT(LPC_I2C_TypeDef, STAT, 0x004);
+LPC11XX_AT(LPC_I2C_TypeDef, DAT, 0x008);
+LPC11XX_AT(LPC_I2C_TypeDef, ADR0, 0x00C);
+LPC11XX_AT(LPC_I2C_TypeDef, SCLH, 0x010);
+LPC11XX_AT(LPC_I2C_TypeDef, SCLL, 0x014);
+LPC11XX_AT(LPC_I2C_TypeDef, CONCLR, 0x018);
+LPC11XX_AT(LPC_I2C_TypeDef, MMCTRL, 0x01C);
+LPC11XX_AT(LPC_I2C_TypeDef, ADR1, 0x020);
+LPC11XX_AT(LPC_I2C_TypeDef, ADR2, 0x024);
+LPC11XX_AT(LPC_I2C_TypeDef, ADR3, 0x028);
+LPC11XX_AT(LPC_I2C_TypeDef, DATA_BUFFER, 0x02C);
+LPC11XX_AT(LPC_I2C_TypeDef, MASK0, 0x030);
+LPC11XX_AT(LPC_I2C_TypeDef, MASK1, 0x034);
+LPC11XX_AT(LPC_I2C_TypeDef, MASK2, 0x038);
+LPC11XX_AT(LPC_I2C_TypeDef, MASK3, 0x03C);
+LPC11XX_SIZE(LPC_I2C_TypeDef, 0x040);
+
+/**
+ * 16-bit and 32-bit counter/timers of the LPC1100XL series, same layout for all four:
+ * CT16B0/1 chapter 19, Table 296/297 (base 0x4000 C000, 0x4001 0000),
+ * CT32B0/1 chapter 21, Table 328/329 (base 0x4001 4000, 0x4001 8000).
+ * MR0..MR3 and CR0..CR1 are consecutive words; the timer code indexes them from MR0 and CR0.
+ */
+typedef struct
+{
+    __IO uint32_t IR;               // 0x000
+    __IO uint32_t TCR;              // 0x004
+    __IO uint32_t TC;               // 0x008
+    __IO uint32_t PR;               // 0x00C
+    __IO uint32_t PC;               // 0x010
+    __IO uint32_t MCR;              // 0x014
+    __IO uint32_t MR0;              // 0x018
+    __IO uint32_t MR1;              // 0x01C
+    __IO uint32_t MR2;              // 0x020
+    __IO uint32_t MR3;              // 0x024
+    __IO uint32_t CCR;              // 0x028
+    __I  uint32_t CR0;              // 0x02C
+    __I  uint32_t CR1;              // 0x030
+         uint32_t gap_034[2];
+    __IO uint32_t EMR;              // 0x03C
+         uint32_t gap_040[12];
+    __IO uint32_t CTCR;             // 0x070
+    __IO uint32_t PWMC;             // 0x074
+} LPC_TMR_TypeDef;
+
+LPC11XX_AT(LPC_TMR_TypeDef, IR, 0x000);
+LPC11XX_AT(LPC_TMR_TypeDef, TCR, 0x004);
+LPC11XX_AT(LPC_TMR_TypeDef, TC, 0x008);
+LPC11XX_AT(LPC_TMR_TypeDef, PR, 0x00C);
+LPC11XX_AT(LPC_TMR_TypeDef, PC, 0x010);
+LPC11XX_AT(LPC_TMR_TypeDef, MCR, 0x014);
+LPC11XX_AT(LPC_TMR_TypeDef, MR0, 0x018);
+LPC11XX_AT(LPC_TMR_TypeDef, MR1, 0x01C);
+LPC11XX_AT(LPC_TMR_TypeDef, MR2, 0x020);
+LPC11XX_AT(LPC_TMR_TypeDef, MR3, 0x024);
+LPC11XX_AT(LPC_TMR_TypeDef, CCR, 0x028);
+LPC11XX_AT(LPC_TMR_TypeDef, CR0, 0x02C);
+LPC11XX_AT(LPC_TMR_TypeDef, CR1, 0x030);
+LPC11XX_AT(LPC_TMR_TypeDef, EMR, 0x03C);
+LPC11XX_AT(LPC_TMR_TypeDef, CTCR, 0x070);
+LPC11XX_AT(LPC_TMR_TypeDef, PWMC, 0x074);
+LPC11XX_SIZE(LPC_TMR_TypeDef, 0x078);
+
+/**
+ * Windowed watchdog timer (LPC1100L/XL), chapter 22, Table 343 (base 0x4000 4000).
+ */
+typedef struct
+{
+    __IO uint32_t MOD;              // 0x000 WDMOD
+    __IO uint32_t TC;               // 0x004 WDTC
+    __O  uint32_t FEED;             // 0x008 WDFEED
+    __I  uint32_t TV;               // 0x00C WDTV
+         uint32_t gap_010;
+    __IO uint32_t WARNINT;          // 0x014 WDWARNINT
+    __IO uint32_t WINDOW;           // 0x018 WDWINDOW
+} LPC_WDT_TypeDef;
+
+LPC11XX_AT(LPC_WDT_TypeDef, MOD, 0x000);
+LPC11XX_AT(LPC_WDT_TypeDef, TC, 0x004);
+LPC11XX_AT(LPC_WDT_TypeDef, FEED, 0x008);
+LPC11XX_AT(LPC_WDT_TypeDef, TV, 0x00C);
+LPC11XX_AT(LPC_WDT_TypeDef, WARNINT, 0x014);
+LPC11XX_AT(LPC_WDT_TypeDef, WINDOW, 0x018);
+LPC11XX_SIZE(LPC_WDT_TypeDef, 0x01C);
+
+/**
+ * A/D converter, chapter 25, Table 363 (base 0x4001 C000). DR[n] is AD0DRn.
+ */
+typedef struct
+{
+    __IO uint32_t CR;               // 0x000
+    __IO uint32_t GDR;              // 0x004
+         uint32_t gap_008;
+    __IO uint32_t INTEN;            // 0x00C
+    __IO uint32_t DR[8];            // 0x010..0x02C
+    __I  uint32_t STAT;             // 0x030
+} LPC_ADC_TypeDef;
+
+LPC11XX_AT(LPC_ADC_TypeDef, CR, 0x000);
+LPC11XX_AT(LPC_ADC_TypeDef, GDR, 0x004);
+LPC11XX_AT(LPC_ADC_TypeDef, INTEN, 0x00C);
+LPC11XX_AT(LPC_ADC_TypeDef, DR, 0x010);
+LPC11XX_AT(LPC_ADC_TypeDef, STAT, 0x030);
+LPC11XX_SIZE(LPC_ADC_TypeDef, 0x034);
+
+/**
+ * Flash memory controller, chapter 26, Table 409 (base 0x4003 C000); FLASHCFG at 0x010 from chapter 3, Table 48
+ * (and Table 408).
+ */
+typedef struct
+{
+         uint32_t gap_000[4];
+    __IO uint32_t FLASHCFG;         // 0x010
+         uint32_t gap_014[3];
+    __IO uint32_t FMSSTART;         // 0x020
+    __IO uint32_t FMSSTOP;          // 0x024
+         uint32_t gap_028;
+    __I  uint32_t FMSW0;            // 0x02C
+    __I  uint32_t FMSW1;            // 0x030
+    __I  uint32_t FMSW2;            // 0x034
+    __I  uint32_t FMSW3;            // 0x038
+         uint32_t gap_03c[1001];
+    __I  uint32_t FMSTAT;           // 0xFE0
+         uint32_t gap_fe4;
+    __O  uint32_t FMSTATCLR;        // 0xFE8
+} LPC_FLASHCTRL_Type;
+
+LPC11XX_AT(LPC_FLASHCTRL_Type, FLASHCFG, 0x010);
+LPC11XX_AT(LPC_FLASHCTRL_Type, FMSSTART, 0x020);
+LPC11XX_AT(LPC_FLASHCTRL_Type, FMSSTOP, 0x024);
+LPC11XX_AT(LPC_FLASHCTRL_Type, FMSW0, 0x02C);
+LPC11XX_AT(LPC_FLASHCTRL_Type, FMSW1, 0x030);
+LPC11XX_AT(LPC_FLASHCTRL_Type, FMSW2, 0x034);
+LPC11XX_AT(LPC_FLASHCTRL_Type, FMSW3, 0x038);
+LPC11XX_AT(LPC_FLASHCTRL_Type, FMSTAT, 0xFE0);
+LPC11XX_AT(LPC_FLASHCTRL_Type, FMSTATCLR, 0xFE8);
+LPC11XX_SIZE(LPC_FLASHCTRL_Type, 0xFEC);
 
 #undef LPC11XX_AT
 #undef LPC11XX_SIZE
