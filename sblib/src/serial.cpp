@@ -420,6 +420,13 @@ FORCE_INLINE uint32_t Serial::fillUartTxFifoWithRingBuffer()
         bytesWrittenToFIFO++;
         LPC_UART->THR = nextByteToSend;
         transmitCounter++;
+#ifdef IAP_EMULATION
+        // for unit testing only
+        if (transmitterModel)
+        {
+            sentBytesBuffer.push_back(nextByteToSend);
+        }
+#endif
     }
     return bytesWrittenToFIFO;
 }
@@ -556,6 +563,10 @@ void Serial::handleLineError(const uint8_t errorFlags, const uint8_t faultyByte)
 #ifdef IAP_EMULATION
 void Serial::testSimulateByteSent([[maybe_unused]]const uint8_t sentByte)
 {
+    if (transmitterModel)
+    {
+        return; // The test runs the interrupt handler itself
+    }
 
     testSetInterruptPending(IIR_INTID_THRE, &LPC_UART->THR, 0, &LPC_UART->LSR, LSR_THRE, true);
     sentBytesBuffer.push_back(sentByte);
@@ -662,5 +673,11 @@ const std::vector<uint8_t>& Serial::testGetSentBytes()
 void Serial::testClearSentBytes()
 {
     sentBytesBuffer.clear();
+}
+
+bool Serial::transmitterModel = false;
+void Serial::testUseTransmitterModel(const bool use)
+{
+    transmitterModel = use;
 }
 #endif
