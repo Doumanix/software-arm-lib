@@ -6,7 +6,8 @@
  * Sections: lpc11xx_app_sections.ld
  *
  * Shared by all MCUXpresso projects. A project names it without a path (-T lpc11xx_mcux_flashstart_0x3000.ld) and adds
- * -L "${workspace_loc:/sblib}/../lpc11xx"; ld finds this script and the INCLUDE below only through that -L.
+ * -L "${workspace_loc:/${ProjName}/src/lpc11xx}" (the linked folder of the project); ld finds this script and
+ * the INCLUDE below only through that -L.
  * A project with other values sets them in its .cproject (linker, other options):
  *   --defsym=SB_FLASH_END=<end of the application flash>   (default 0xF000)
  *   --defsym=SB_STACK_SIZE=<stack reserve>                 (default 0x800)

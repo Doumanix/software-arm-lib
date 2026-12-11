@@ -5,7 +5,8 @@
  * and __StackSize:
  * - CMake: lpc11xx_app.ld.in (sb_lpc11xx_firmware() in lpc11xx_firmware.cmake)
  * - MCUXpresso: lpc11xx_mcux_<layout>.ld in this directory (INCLUDE lpc11xx_app_sections.ld, found through
- *   -L "${workspace_loc:/sblib}/../lpc11xx"); bootloader, bootloaderupdater and example-serial-soft_uart have their
+ *   -L "${workspace_loc:/${ProjName}/src/lpc11xx}", the linked folder of the project); bootloader,
+ *   bootloaderupdater and example-serial-soft_uart have their
  *   own scripts and include it with a path relative to the build directory.
  *
  * Start-up code: startup_lpc11xx.cpp (symbols __data_load__, __data_start__, __bss_start__ ...),
