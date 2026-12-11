@@ -4,8 +4,8 @@
 #   26.3.3, "Criterion for valid user code"). The linker script fills it in, but only if the
 #   handlers NMI_Handler and HardFault_Handler stay global; otherwise the image builds and does not start.
 # - For an image starting at 0x0 the word at address 0x2FC must not be one of the code read protection values of
-#   the LPC111x boot ROM (UM10398, chapter "Code read protection"). The linker script does not reserve this word,
-#   so any code change can place such a value there. CRP3 disables SWD and the ISP entry via PIO0_1;
+#   the LPC111x boot ROM (UM10398 Rev. 12.4, 26.3.8, "Code read protection"). The linker script does not reserve
+#   this word, so any code change can place such a value there. CRP3 disables SWD and the ISP entry via PIO0_1;
 #   only the application itself can update the flash then (UM10398 Rev. 12.4, 26.3.8).
 #
 # Usage: cmake -DIMAGE=<image.bin> [-DFLASH_START=<address>] -P check_lpc_image.cmake
