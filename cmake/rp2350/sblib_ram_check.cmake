@@ -12,7 +12,12 @@
 # direct calls and jumps (bl, b, b<cond>, cbz, cbnz, linker veneers) from the interrupt entries below and fails if
 # a function reached this way lies in the XIP area 0x10000000-0x1fffffff (RP2350 datasheet, section 2.2 "Address
 # map"). ROM and RAM are allowed. Indirect calls (virtual functions, function pointers) are not followed; the
-# implementations of the bus callbacks and of the address table are entries of their own (RAM_CHECK_ENTRY_PATTERNS).
+# implementations of the bus callbacks, of the address table and of the calls behind it are entries of their own
+# (RAM_CHECK_ENTRY_PATTERNS). Not checked (no entries, they lie in flash): behind readAddrTable() of the BCU2 and the
+# masks derived from it, BCU2::readUserMemory() calls the memory extension (UserMemoryExtension), and the user EEPROM
+# calls its backend (UserEepromStore, EepromPageStore etc.), if one is set, and the MemMapper, if the table address
+# lies outside of the user EEPROM and the user RAM; the MemMapper then also reads from the XIP. See
+# doc/rp2350/porting-guide.md.
 # The message names the function, its caller and its source file; the object file of that source file belongs into
 # both EXCLUDE_FILE lists. The script sees only functions: it fails as well if the two lists differ, otherwise the
 # constants of an object could stay in flash while its code runs from RAM.
@@ -22,7 +27,9 @@ cmake_minimum_required(VERSION 3.23)
 string(TIMESTAMP _start "%s%f")
 
 # Interrupt entries of the sblib (mangled names), the only list of them. An entry missing in a program is skipped,
-# except in a program with Bus::timerInterruptHandler(): there every entry must exist, otherwise one was renamed.
+# except in a program with Bus::timerInterruptHandler(): there every entry must exist and every pattern of
+# RAM_CHECK_ENTRY_PATTERNS must match at least one function, otherwise a function was renamed or its signature changed
+# (except RAM_CHECK_CONDITIONAL_PATTERNS in a program without a function of their class, see there).
 set(RAM_CHECK_ENTRIES
     # alarmIrq(): alarm interrupt of the timer emulation, sblib/src/rp2350/timer.cpp,
     # registered with irq_set_exclusive_handler() in claimAlarm(), called by Timer::begin()
@@ -43,12 +50,34 @@ set(RAM_CHECK_ENTRIES
 #   tableLength() for every group telegram, AddrTables::indexOfAddr() and tableLength() call readAddrTable() virtually,
 #   e.g. AddrTablesBCU2::indexOfAddr(int) and
 #   AddrTablesBCU1::readAddrTable(unsigned long, unsigned char*, unsigned long)
+# - behind readAddrTable() (sblib/src/eib/addr_tables*.cpp, BCU2::readUserMemory() and BcuDefault::readUserMemory()):
+#   readBlock() of the user EEPROM and of the user RAM (Memory::read() calls it virtually), Memory::inRange(),
+#   addrTabAddr() of the user EEPROM of the BCU2 and the SYSTEMB, statusOffset() of the user RAM (UserRam::readBlock())
+# - the callbacks of the BCU: BcuDefault::layerStatus() (CallbackBcu::getLayerStatus()) and BcuBase::send()
+#   (TLayer4::finishedSendingTelegram() sends the next telegram)
+# The classes are named: only the implementations that the interrupt reaches are entries.
 set(RAM_CHECK_ENTRY_PATTERNS
     "^_ZN[0-9]+[A-Za-z_][A-Za-z0-9_]*23finishedSendingTelegramEb$"
     "^_ZNK[0-9]+[A-Za-z_][A-Za-z0-9_]*14getLayerStatusEv$"
     "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*11indexOfAddrEi$"
     "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*11tableLengthERt$"
     "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*13readAddrTableE[jm]Ph[jm]$"
+    "^_ZNK(10UserEeprom|14UserEepromBCU2)9readBlockE[jm]Ph[jm]$"
+    "^_ZNK7UserRam9readBlockE[jm]Ph[jm]$"
+    "^_ZNK6Memory7inRangeE[jm]$"
+    "^_ZNK(14UserEepromBCU2|17UserEepromSYSTEMB)11addrTabAddrEv$"
+    "^_ZNK11UserRamBCU112statusOffsetEv$"
+    "^_ZN10BcuDefault11layerStatusEv$"
+    "^_ZN7BcuBase4sendEPht$"
+)
+# A pattern of this list must match only if the program has a function of the class given in
+# RAM_CHECK_PATTERN_CLASSES at the same position: the BCU1 has no addrTabAddr(), its address table lies at a fixed
+# place (UserEepromBCU1::addrTableOffset()); every BCU2, mask and SYSTEMB has the functions of UserEepromBCU2.
+set(RAM_CHECK_CONDITIONAL_PATTERNS
+    "^_ZNK(14UserEepromBCU2|17UserEepromSYSTEMB)11addrTabAddrEv$"
+)
+set(RAM_CHECK_PATTERN_CLASSES
+    "^_ZNK?14UserEepromBCU2"
 )
 # Not checked: timer interrupt handlers of an application (TIMER16_0_IRQHandler etc.). An application that needs one in
 # RAM places it there with __not_in_flash_func.
@@ -188,15 +217,21 @@ foreach(_entry IN LISTS RAM_CHECK_ENTRIES)
     endif()
 endforeach()
 foreach(_function IN LISTS _functions)
+    set(_index 0)
     foreach(_pattern IN LISTS RAM_CHECK_ENTRY_PATTERNS)
-        if(_name_${_function} MATCHES "${_pattern}" AND NOT DEFINED _via_${_function})
-            list(APPEND _queue ${_function})
-            list(APPEND _found ${_name_${_function}})
-            set(_via_${_function} ENTRY)
+        if(_name_${_function} MATCHES "${_pattern}")
+            set(_pattern_hit_${_index} TRUE)
+            if(NOT DEFINED _via_${_function})
+                list(APPEND _queue ${_function})
+                list(APPEND _found ${_name_${_function}})
+                set(_via_${_function} ENTRY)
+            endif()
         endif()
+        math(EXPR _index "${_index} + 1")
     endforeach()
 endforeach()
-# With the bus every fixed entry must be there; a missing one was renamed and would leave its path unchecked
+# With the bus every fixed entry must be there and every pattern must match a function; a missing entry or a pattern
+# without a match means a renamed function or a changed signature, its path would stay unchecked
 if(DEFINED _addr__ZN3Bus21timerInterruptHandlerEv)
     set(_missing "")
     foreach(_entry IN LISTS RAM_CHECK_ENTRIES)
@@ -208,6 +243,35 @@ if(DEFINED _addr__ZN3Bus21timerInterruptHandlerEv)
         message(FATAL_ERROR "RP2350 RAM check of ${_name}: the program has Bus::timerInterruptHandler(), but the "
                 "interrupt entries ${_missing} are missing. Renamed? Update RAM_CHECK_ENTRIES in "
                 "${CMAKE_CURRENT_LIST_FILE}.")
+    endif()
+    # A string, not a list: the patterns contain brackets
+    set(_unmatched "")
+    set(_index 0)
+    foreach(_pattern IN LISTS RAM_CHECK_ENTRY_PATTERNS)
+        if(NOT _pattern_hit_${_index})
+            set(_required TRUE)
+            list(FIND RAM_CHECK_CONDITIONAL_PATTERNS "${_pattern}" _conditional)
+            if(_conditional GREATER -1)
+                # Required only with a function of the class
+                list(GET RAM_CHECK_PATTERN_CLASSES ${_conditional} _class)
+                set(_required FALSE)
+                foreach(_function IN LISTS _functions)
+                    if(_name_${_function} MATCHES "${_class}")
+                        set(_required TRUE)
+                        break()
+                    endif()
+                endforeach()
+            endif()
+            if(_required)
+                string(APPEND _unmatched " \"${_pattern}\"")
+            endif()
+        endif()
+        math(EXPR _index "${_index} + 1")
+    endforeach()
+    if(_unmatched)
+        message(FATAL_ERROR "RP2350 RAM check of ${_name}: the program has Bus::timerInterruptHandler(), but the "
+                "entry patterns${_unmatched} match no function. Renamed or signature changed? Update "
+                "RAM_CHECK_ENTRY_PATTERNS in ${CMAKE_CURRENT_LIST_FILE}.")
     endif()
 endif()
 set(_name_ENTRY "interrupt entry")

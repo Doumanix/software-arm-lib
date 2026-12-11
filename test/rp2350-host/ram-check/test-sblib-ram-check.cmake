@@ -7,8 +7,11 @@
 # of ELF and OBJDUMP) and checks the exit code and the message. The fixtures follow the address map of the RP2350
 # (datasheet, section 2.2 "Address map"): ROM from 0x00000000, XIP flash from 0x10000000, SRAM from 0x20000000.
 # The functions in .data stand for the interrupt path that the linker script places in RAM: the four fixed entries of
-# the script (alarmIrq, pioRxIrq, TIMER16_1_IRQHandler, Bus::timerInterruptHandler) and a bus callback
-# (CallbackBcu::finishedSendingTelegram), which is an entry by a pattern of its name.
+# the script (alarmIrq, pioRxIrq, TIMER16_1_IRQHandler, Bus::timerInterruptHandler) and the bus callbacks, the
+# functions of the address table and those behind it, which are entries by a pattern of their names. A program with
+# the bus must have a function for every pattern, so each fixture with Bus::timerInterruptHandler() has one (at
+# 0x20002b00 and on if the case doesn't need it elsewhere). These fixtures stand for a BCU1: without a function of
+# UserEepromBCU2 the pattern of addrTabAddr() need not match.
 #   ram-path-clean.dis              the path calls a ROM function; main() calls iapProgram() in flash, not reached
 #   ram-path-to-flash.dis           Bus::handleTelegram() calls iapProgram() in flash through a linker veneer in RAM
 #   ram-path-callback-to-flash.dis  the bus callback calls iapProgram() in flash through the veneer
@@ -21,6 +24,12 @@
 #   ram-path-mid-function-to-flash.dis  Bus::handleTelegram() calls into the middle (+0x4) of Bus::idleState(),
 #                                       which calls the flash
 #   ram-path-conditional-to-flash.dis   Bus::handleTelegram() jumps with bne.n to Bus::idleState()
+#   ram-path-pattern-unmatched.dis      as clean, but indexOfAddr() with another signature (unsigned short)
+#   ram-path-no-bus.dis                 only alarmIrq and pioRxIrq, no bus and no function of a pattern
+#   ram-path-read-block-to-flash.dis    as clean, UserEeprom::readBlock() calls iapProgram() through the veneer
+#   ram-path-send-to-flash.dis          as clean, BcuBase::send() calls iapProgram() through the veneer
+#   ram-path-bcu2-clean.dis             as clean, with UserEepromBCU2::readBlock() and addrTabAddr() (a BCU2)
+#   ram-path-bcu2-addr-tab-missing.dis  as bcu2-clean, but without UserEepromBCU2::addrTabAddr()
 # All other cases use the real memory map sblib/linker/rp2350/memmap_default.ld, so the clean case also checks that
 # its two EXCLUDE_FILE lists are equal.
 # The last line has the form of the Catch result, so that the CTest evaluation of the CI and of the port regression
@@ -70,7 +79,7 @@ endfunction()
 set(_case "clean path")
 t_run(ram-path-clean.dis _rc _text)
 t_check("${_case}" "${_rc} EQUAL 0" "exit code ${_rc}, expected 0:\n${_text}")
-string(FIND "${_text}" "5 interrupt entries, 7 functions reached, none in flash" _pos)
+string(FIND "${_text}" "15 interrupt entries, 17 functions reached, none in flash" _pos)
 t_check("${_case}" "${_pos} GREATER -1" "summary missing:\n${_text}")
 
 # Case 2: a call from RAM into the flash (through a veneer) fails and names the function and the caller of the path
@@ -141,6 +150,49 @@ t_run(ram-path-conditional-to-flash.dis _rc _text)
 t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
 string(FIND "${_text}" "called by _ZN3Bus9idleStateEv at 0x20002ad0" _pos)
 t_check("${_case}" "${_pos} GREATER -1" "target of the jump as caller missing:\n${_text}")
+
+# Case 11: with the bus, a pattern that matches no function (changed signature) fails and names the pattern
+set(_case "pattern unmatched")
+t_run(ram-path-pattern-unmatched.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "entry patterns \"^_ZN[0-9]+AddrTables[A-Za-z0-9_]*11indexOfAddrEi$\" match no function" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "pattern without a match not named:\n${_text}")
+
+# Case 12: without the bus a pattern need not match (a program without the bus has no callbacks and no address table)
+set(_case "no bus")
+t_run(ram-path-no-bus.dis _rc _text)
+t_check("${_case}" "${_rc} EQUAL 0" "exit code ${_rc}, expected 0:\n${_text}")
+string(FIND "${_text}" "2 interrupt entries, 2 functions reached, none in flash" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "summary missing:\n${_text}")
+
+# Case 13: readBlock() of the user EEPROM is an entry by the pattern of its name (behind readAddrTable())
+set(_case "read block into flash")
+t_run(ram-path-read-block-to-flash.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "called by _ZNK10UserEeprom9readBlockEmPhm at 0x20002b10" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "readBlock() as caller missing:\n${_text}")
+
+# Case 14: BcuBase::send() is an entry by the pattern of its name
+set(_case "send into flash")
+t_run(ram-path-send-to-flash.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "called by _ZN7BcuBase4sendEPht at 0x20002b24" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "send() as caller missing:\n${_text}")
+
+# Case 15: a BCU2 (function of UserEepromBCU2) with addrTabAddr() passes, addrTabAddr() is an entry
+set(_case "bcu2 clean")
+t_run(ram-path-bcu2-clean.dis _rc _text)
+t_check("${_case}" "${_rc} EQUAL 0" "exit code ${_rc}, expected 0:\n${_text}")
+string(FIND "${_text}" "17 interrupt entries, 19 functions reached, none in flash" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "summary missing:\n${_text}")
+
+# Case 16: a BCU2 without addrTabAddr() fails and names the pattern (the BCU1 of the clean case passes without it)
+set(_case "bcu2 addrTabAddr missing")
+t_run(ram-path-bcu2-addr-tab-missing.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+set(_pattern "^_ZNK(14UserEepromBCU2|17UserEepromSYSTEMB)11addrTabAddrEv$")
+string(FIND "${_text}" "entry patterns \"${_pattern}\" match no function" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "pattern of addrTabAddr() not named:\n${_text}")
 
 get_property(_cases GLOBAL PROPERTY T_CASES)
 get_property(_assertions GLOBAL PROPERTY T_ASSERTIONS)

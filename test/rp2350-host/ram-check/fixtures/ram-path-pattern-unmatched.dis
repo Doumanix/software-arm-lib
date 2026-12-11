@@ -1,0 +1,69 @@
+
+ram-path.elf:     file format elf32-littlearm
+
+
+Disassembly of section .text:
+
+10000234 <main>:
+10000234:	b508      	push	{r3, lr}
+10000236:	f000 f803 	bl	10000240 <_Z10iapProgramPhPKhj>
+1000023a:	bd08      	pop	{r3, pc}
+
+10000240 <_Z10iapProgramPhPKhj>:
+10000240:	4770      	bx	lr
+
+Disassembly of section .data:
+
+20000c40 <_ZN12_GLOBAL__N_18alarmIrqEv>:
+20000c40:	4770      	bx	lr
+
+20001684 <_ZN12_GLOBAL__N_18pioRxIrqEv>:
+20001684:	4770      	bx	lr
+
+20002a90 <TIMER16_1_IRQHandler>:
+20002a90:	f000 b805 	b.w	20002a9e <_ZN3Bus21timerInterruptHandlerEv>
+
+20002a9e <_ZN3Bus21timerInterruptHandlerEv>:
+20002a9e:	b510      	push	{r4, lr}
+20002aa0:	f000 f806 	bl	20002ab0 <_ZN3Bus11handleTelegramEb>
+20002aa4:	2800      	cmp	r0, #0
+20002aa6:	d0fa      	beq.n	20002a9e <_ZN3Bus21timerInterruptHandlerEv>
+20002aa8:	bd10      	pop	{r4, pc}
+
+20002ab0 <_ZN3Bus11handleTelegramEb>:
+20002ab0:	f000 f804 	bl	000001c4 <__aeabi_ldiv0>
+20002ab4:	4770      	bx	lr
+
+20002ac0 <_ZN11CallbackBcu23finishedSendingTelegramEb>:
+20002ac0:	f000 f804 	bl	20002ab0 <_ZN3Bus11handleTelegramEb>
+20002ac4:	4770      	bx	lr
+
+20002b00 <_ZNK11CallbackBcu14getLayerStatusEv>:
+20002b00:	4770      	bx	lr
+
+20002b04 <_ZN10AddrTables11indexOfAddrEt>:
+20002b04:	4770      	bx	lr
+
+20002b08 <_ZN10AddrTables11tableLengthERt>:
+20002b08:	4770      	bx	lr
+
+20002b0c <_ZN14AddrTablesBCU113readAddrTableEmPhm>:
+20002b0c:	4770      	bx	lr
+
+20002b10 <_ZNK10UserEeprom9readBlockEmPhm>:
+20002b10:	4770      	bx	lr
+
+20002b14 <_ZNK7UserRam9readBlockEmPhm>:
+20002b14:	4770      	bx	lr
+
+20002b18 <_ZNK6Memory7inRangeEm>:
+20002b18:	4770      	bx	lr
+
+20002b1c <_ZNK11UserRamBCU112statusOffsetEv>:
+20002b1c:	4770      	bx	lr
+
+20002b20 <_ZN10BcuDefault11layerStatusEv>:
+20002b20:	4770      	bx	lr
+
+20002b24 <_ZN7BcuBase4sendEPht>:
+20002b24:	4770      	bx	lr
