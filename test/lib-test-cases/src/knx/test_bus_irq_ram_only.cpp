@@ -5,6 +5,8 @@
  * of a transmission with the repetitions of the transport layer run in the bus interrupt. With the RAM copy of the
  * group addresses (AddrTablesBCU2) none of them may call the backend. The tests count the calls of the store
  * (BusIrqBackend, bus_irq_probe.h) and the accesses to the emulated SPI chip.
+ * A MemMapper reads the flash and can't be read in an interrupt either: with a MemMapper the bus interrupt finds the
+ * group addresses of a table in its range in the RAM copy too, without a call of the MemMapper (BusIrqMapper).
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -341,4 +343,99 @@ TEST_CASE("Bus interrupt with the RAM copy: an extension set after the start of 
     f.bcu->setUserMemoryExtension(new UserMemoryExtension(OUTSIDE_USER_MEMORY, UserEepromStore::PageSize, store));
     REQUIRE(store->interrupted);
     CHECK(store->irqCalls.total() == 0);
+}
+
+namespace
+{
+    /** Sets the MemMapper of the fixtures booted during the lifetime of the object before begin() if @p before */
+    class MapperOrder
+    {
+    public:
+        explicit MapperOrder(const bool before) { F::memMapperBeforeBegin = before; }
+        ~MapperOrder() { F::memMapperBeforeBegin = false; }
+        MapperOrder(const MapperOrder&) = delete;
+        MapperOrder& operator=(const MapperOrder&) = delete;
+    };
+} // namespace
+
+TEST_CASE("Bus interrupt with a MemMapper: a table in the MemMapper is found without reading it",
+          "[bus][busIrqRam][no_eeprom_pointer]")
+{
+    const bool beforeBegin = GENERATE(false, true);
+    CAPTURE(beforeBegin);
+    BackendChoice mirror("mirror"); // the fixture has a MemMapper only with the RAM mirror
+    const MapperOrder order(beforeBegin);
+    F f;
+    REQUIRE(f.irqMapperCalls != nullptr);
+    downloadAndFlush(f);
+
+    // The address table in the range of the MemMapper, loaded like ETS does it
+    loadAddressTable(f, F::addressTableBytes(), F::MAPPER_START);
+    uint8_t length = 0;
+    REQUIRE_FALSE(f.bcu->BcuDefault::readUserMemory(F::MAPPER_START, &length, 1));
+    REQUIRE(f.bcu->readUserMemory(F::MAPPER_START, &length, 1));
+
+    const Reception known1 = receiveInInterrupt(f, F::GROUP_ADDRESS_1, true);
+    const Reception known2 = receiveInInterrupt(f, F::GROUP_ADDRESS_2, true);
+    const Reception unknown = receiveInInterrupt(f, UNKNOWN_GROUP_ADDRESS, true);
+    const Reception phantom = receiveInInterrupt(f, F::PHANTOM_GROUP_ADDRESS, true); // behind the counted table
+    CHECK(known1.accepted);
+    CHECK(known1.acknowledge == SB_BUS_ACK);
+    CHECK(known2.accepted);
+    CHECK(known2.acknowledge == SB_BUS_ACK);
+    CHECK_FALSE(unknown.accepted);
+    CHECK_FALSE(phantom.accepted);
+    CHECK(f.irqMapperCalls->total() == 0);
+
+    // A new table loaded into the MemMapper replaces the group addresses
+    Data table = F::addressTableBytes();
+    table[0] = 2; // only GROUP_ADDRESS_1
+    loadAddressTable(f, table, F::MAPPER_START);
+    CHECK(receiveInInterrupt(f, F::GROUP_ADDRESS_1, true).accepted);
+    CHECK_FALSE(receiveInInterrupt(f, F::GROUP_ADDRESS_2, true).accepted);
+    CHECK(f.irqMapperCalls->total() == 0);
+}
+
+TEST_CASE("Bus interrupt with a MemMapper: a range added after setMemMapper() counts from the next loop()",
+          "[bus][busIrqRam][no_eeprom_pointer]")
+{
+    BackendChoice mirror("mirror");
+    F f(std::vector<F::Range>{}); // no MemMapper at the start
+    downloadAndFlush(f);
+    loadAddressTable(f, {}, F::MAPPER_START); // not in the user memory yet, the range comes later
+
+    // Like an application that sets the MemMapper after begin() and adds its ranges after setMemMapper()
+    BusIrqMapper late(F::MAPPER_FLASH, 0x1000, false);
+    f.bcu->setMemMapper(&late);
+    REQUIRE(late.addRange(F::MAPPER_START, F::MAPPER_END - F::MAPPER_START + 1) == MemMapper::Error::Success);
+    Data table = F::addressTableBytes();
+    REQUIRE(late.writeMemPtr(F::MAPPER_START, table.data(), table.size()) == MemMapper::Error::Success);
+    f.bcu->loop();
+
+    CHECK(receiveInInterrupt(f, F::GROUP_ADDRESS_1, true).accepted);
+    CHECK(receiveInInterrupt(f, F::GROUP_ADDRESS_2, true).accepted);
+    CHECK_FALSE(receiveInInterrupt(f, UNKNOWN_GROUP_ADDRESS, true).accepted);
+    CHECK(late.irqCalls.total() == 0);
+    f.bcu->setMemMapper(nullptr); // the MemMapper of the test ends before the bcu
+}
+
+TEST_CASE("Bus interrupt with a MemMapper: a table over the end of the user EEPROM into a range of the MemMapper",
+          "[bus][busIrqRam][no_eeprom_pointer]")
+{
+    BackendChoice mirror("mirror");
+    // A range right behind the user EEPROM, like the one out-cs-bim112 adds at 0x4b00
+    constexpr uint32_t behindUserEeprom = F::USER_EEPROM_LAST + 1;
+    F f(std::vector<F::Range>{{behindUserEeprom, 0x100}});
+    REQUIRE(f.irqMapperCalls != nullptr);
+    downloadAndFlush(f);
+
+    // 20 entries from 16 bytes before the end: the second half of the table is in the MemMapper
+    constexpr uint16_t nearEnd = behindUserEeprom - 16;
+    Data table = F::addressTableBytes();
+    table[0] = 20;
+    loadAddressTable(f, table, nearEnd);
+    CHECK_FALSE(receiveInInterrupt(f, F::GROUP_ADDRESS_1, true).accepted);
+    CHECK_FALSE(receiveInInterrupt(f, UNKNOWN_GROUP_ADDRESS, true).accepted);
+    CHECK(receiveInInterrupt(f, BROADCAST, true).accepted);
+    CHECK(f.irqMapperCalls->total() == 0);
 }

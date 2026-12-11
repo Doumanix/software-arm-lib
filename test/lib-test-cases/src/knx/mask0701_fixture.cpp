@@ -50,6 +50,7 @@ bool isBackend(const char* name)
 }
 
 const char* Mask0701Fixture::backendOverride = nullptr;
+bool Mask0701Fixture::memMapperBeforeBegin = false;
 
 Mask0701Fixture::Mask0701Fixture(std::vector<Range> ranges, const bool mask0705) :
     mapperRanges(std::move(ranges)),
@@ -72,7 +73,9 @@ void Mask0701Fixture::boot()
     // MASK0705 keeps the mirror
     if (!mapperRanges.empty() && (bootMask0705 || (!spiBackend() && !flashBackend() && !storeBackend())))
     {
-        memMapper = new MemMapper(MAPPER_FLASH, 0x1000, false);
+        auto* mapper = new BusIrqMapper(MAPPER_FLASH, 0x1000, false);
+        irqMapperCalls = &mapper->irqCalls;
+        memMapper = mapper;
         for (const auto& [start, length] : mapperRanges)
         {
             REQUIRE(memMapper->addRange(start, length) == MemMapper::Error::Success);
@@ -136,8 +139,15 @@ void Mask0701Fixture::boot()
         bcu = new MASK0701();
     }
     bcuUnderTest = bcu;
+    if (memMapperBeforeBegin)
+    {
+        bcu->setMemMapper(memMapper);
+    }
     bcu->begin(MANUFACTURER, DEVICE_TYPE, VERSION);
-    bcu->setMemMapper(memMapper);
+    if (!memMapperBeforeBegin)
+    {
+        bcu->setMemMapper(memMapper);
+    }
     if (extension != nullptr)
     {
         bcu->setUserMemoryExtension(extension);
@@ -147,6 +157,7 @@ void Mask0701Fixture::boot()
 void Mask0701Fixture::shutdown()
 {
     irqBackendCalls = nullptr;
+    irqMapperCalls = nullptr;
     bcuUnderTest = nullptr;
     delete bcu;
     bcu = nullptr;

@@ -69,6 +69,8 @@ public:
     /**
      * BcuDefault::loop() and a step of the backends of the user EEPROM and of the extension, if there are any
      * (@ref UserEepromBackend::loop), while the bus isn't sending a frame. Flushes a change of the extension alone.
+     * The first loop after @ref setMemMapper reads the address table again
+     * (@ref AddrTablesBCU2::refreshGroupAddresses).
      */
     void loop() override;
 
@@ -119,11 +121,25 @@ public:
      * @note The bus interrupt reads the address table, a defective one could run into the extension. For an extension
      *       that can't be read in an interrupt (e.g. @ref UserEepromSpi) the address table decides
      *       (@ref AddrTablesBCU2::extensionUnreadableInInterrupt): BCU2 and MASK0701 put the group addresses into RAM,
-     *       System B keeps no copy and searches only the user EEPROM then.
+     *       System B keeps no copy and searches only the user EEPROM then. The @ref MemMapper: see @ref setMemMapper.
      *
      * @param extension The range, @c nullptr for none; it has to live as long as the bcu
      */
     void setUserMemoryExtension(UserMemoryExtension* extension);
+
+    /**
+     * Sets the @ref MemMapper like @ref BcuDefault::setMemMapper, before or after @ref begin.
+     * @details The MemMapper reads the flash, the bus interrupt mustn't call it. With a MemMapper the search of the
+     *          group addresses reads only the user EEPROM and the user RAM, a table outside of them, e.g. in a range
+     *          of the MemMapper, is kept in RAM (@ref AddrTablesBCU2::memMapperUnreadableInInterrupt): set here after
+     *          @ref begin, by @ref begin otherwise. The next @ref loop reads the table again, for ranges the
+     *          application adds after this call.
+     * @note Hides @ref BcuDefault::setMemMapper like @ref readUserMemory: a call through a @ref BcuDefault only sets
+     *       the MemMapper.
+     *
+     * @param mapper The MemMapper, @c nullptr for none; the search stays as it is then
+     */
+    void setMemMapper(MemMapper* mapper);
 
     /** @return The range set by @ref setUserMemoryExtension, @c nullptr if none */
     [[nodiscard]] UserMemoryExtension* userMemoryExtension() const { return memoryExtension; }
@@ -299,6 +315,7 @@ protected:
     [[nodiscard]] bool writesMapperOrExtension(uint32_t addressStart, uint32_t length) const;
 
     UserMemoryExtension* memoryExtension = nullptr; //!< see @ref setUserMemoryExtension
+    bool refreshGroupAddressesInLoop = false;       //!< set by @ref setMemMapper, see there
 };
 
 #endif /* SBLIB_KNX_BCU2_H_ */

@@ -41,8 +41,9 @@ public:
      *          MASK0701::processApciMemoryWritePDU()) it is stored by BCU2::storeLoadState(): MemMapper and extension
      *          of the user memory first, Error and PID_ERROR_CODE 1 (KNX 03_05_01 4.2.28,
      *          SYSTEMB::loadStateWriteFailed()) if the user memory can't be written. The response holds the stored load
-     *          state. SYSTEMB keeps no RAM copy of the group addresses, AddrTablesSYSTEMB::indexOfAddr() reads the user
-     *          memory.
+     *          state. SYSTEMB keeps no RAM copy of the group addresses except with a MemMapper, for a table outside of
+     *          the user EEPROM and the user RAM (AddrTablesBCU2::memMapperUnreadableInInterrupt());
+     *          AddrTablesSYSTEMB::indexOfAddr() reads the user memory otherwise.
      *          A write of PID_RUN_STATE_CONTROL of the application program 1 is a run state event (KNX 03_05_01
      *          4.24.2.3.2 Table 96, transitions Table 97). The property has the type PDT_CONTROL (4.24.2.1), it
      *          is read as the run state of one octet (Table 95), a write holds the event in its first octet:

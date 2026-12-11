@@ -25,7 +25,10 @@ int AddrTablesBCU2::indexOfAddr(const int addr)
     const GroupAddressCopy* copy = groupAddresses;
     if (copy == nullptr)
     {
-        return AddrTables::indexOfAddr(addr);
+        const bool before = limitReads(memMapperUnreadable);
+        const int index = AddrTables::indexOfAddr(addr);
+        readsUserMemoryOnly = before;
+        return index;
     }
     for (uint16_t i = 0; i < copy->count; i++)
     {
@@ -42,7 +45,10 @@ bool AddrTablesBCU2::tableLength(uint16_t& length)
     const GroupAddressCopy* copy = groupAddresses;
     if (copy == nullptr)
     {
-        return AddrTables::tableLength(length);
+        const bool before = limitReads(memMapperUnreadable);
+        const bool read = AddrTables::tableLength(length);
+        readsUserMemoryOnly = before;
+        return read;
     }
     if (!copy->tableRead)
     {
@@ -54,7 +60,12 @@ bool AddrTablesBCU2::tableLength(uint16_t& length)
 
 bool AddrTablesBCU2::readAddrTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
-    return bcu->readUserMemory(bcu->userEeprom->addrTabAddr() + offset, buffer, length);
+    const uint32_t address = bcu->userEeprom->addrTabAddr() + offset;
+    if (readsUserMemoryOnly)
+    {
+        return bcu->BcuDefault::readUserMemory(address, buffer, length);
+    }
+    return bcu->readUserMemory(address, buffer, length);
 }
 
 bool AddrTablesBCU2::writeAddrTable(const uint32_t offset, const uint8_t* buffer, const uint32_t length)
@@ -78,14 +89,25 @@ void AddrTablesBCU2::extensionUnreadableInInterrupt()
     enableGroupAddressCache();
 }
 
+void AddrTablesBCU2::memMapperUnreadableInInterrupt()
+{
+    memMapperUnreadable = true;
+    refreshGroupAddresses();
+}
+
 void AddrTablesBCU2::refreshGroupAddresses()
 {
-    if (!groupAddressCacheEnabled)
+    if (!groupAddressCacheEnabled && !memMapperUnreadable)
     {
         return;
     }
 
-    const GroupAddressCopy* fresh = readGroupAddresses();
+    // Only a MemMapper: a table in the user EEPROM or the user RAM is searched there, without a copy
+    const GroupAddressCopy* fresh = nullptr;
+    if (groupAddressCacheEnabled || !tableInUserMemory())
+    {
+        fresh = readGroupAddresses();
+    }
     // The bus interrupt can't interrupt itself: after the pointer is replaced, nobody uses the old copy anymore
     const GroupAddressCopy* old = groupAddresses;
     std::atomic_signal_fence(std::memory_order_seq_cst); // the copy is complete before the interrupt sees it
@@ -101,32 +123,33 @@ const AddrTablesBCU2::GroupAddressCopy* AddrTablesBCU2::readGroupAddresses()
         return &NoTable;
     }
 
-    // The length as it is, also if the addresses can't be read: a table read only in part has no length 0 then
-    uint8_t length = 0;
-    copy->tableRead = readAddrTable(0, &length, 1);
+    // The length as it is, also if the addresses can't be read: a table read only in part has no length 0 then.
+    // In the layout of the table (AddrTables::AddrTables(uint8_t, uint8_t)), read from the memory, not from a copy.
+    uint16_t length = 0;
+    copy->tableRead = AddrTables::tableLength(length);
     if (!copy->tableRead)
     {
         return copy;
     }
     copy->tableLength = length;
-    // length includes our own address, entry 0
-    if (length < 2)
+    const int lastIndex = lastGroupAddressIndex(length);
+    if (lastIndex < 1)
     {
         return copy;
     }
 
-    copy->addresses = new (std::nothrow) uint16_t[length - 1];
+    copy->addresses = new (std::nothrow) uint16_t[lastIndex];
     if (copy->addresses == nullptr)
     {
         delete copy;
         return &NoTable;
     }
-    // Entry i starts at offset 1 + 2 * i. No part of a table that can't be read completely.
+    // No part of a table that can't be read completely
     uint8_t chunk[2 * TableReadChunk];
-    for (int first = 1; first < length; first += TableReadChunk)
+    for (int first = 1; first <= lastIndex; first += TableReadChunk)
     {
-        const int entries = std::min(TableReadChunk, length - first);
-        if (!readAddrTable(1 + 2 * first, chunk, 2 * entries))
+        const int entries = std::min(TableReadChunk, lastIndex - first + 1);
+        if (!readAddrTable(groupAddressOffset(first), chunk, 2 * entries))
         {
             copy->count = 0;
             break;
@@ -137,6 +160,28 @@ const AddrTablesBCU2::GroupAddressCopy* AddrTablesBCU2::readGroupAddresses()
         }
     }
     return copy;
+}
+
+bool AddrTablesBCU2::tableInUserMemory()
+{
+    const bool before = limitReads(true);
+    uint16_t length = 0;
+    // The last byte of the table is in front of the group address behind the last one
+    uint8_t lastByte = 0;
+    const bool inUserMemory = AddrTables::tableLength(length) &&
+                              readAddrTable(groupAddressOffset(lastGroupAddressIndex(length) + 1) - 1, &lastByte, 1);
+    readsUserMemoryOnly = before;
+    return inUserMemory;
+}
+
+bool AddrTablesBCU2::limitReads(const bool limit)
+{
+    const bool before = readsUserMemoryOnly;
+    if (limit)
+    {
+        readsUserMemoryOnly = true;
+    }
+    return before;
 }
 
 void AddrTablesBCU2::release(const GroupAddressCopy* copy)

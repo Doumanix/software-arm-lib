@@ -105,6 +105,10 @@ inline void BCU2::begin(const int manufacturer, const int deviceType, const int 
     {
         static_cast<AddrTablesBCU2*>(addrTables)->enableGroupAddressCache();
     }
+    if (memMapper != nullptr)
+    {
+        static_cast<AddrTablesBCU2*>(addrTables)->memMapperUnreadableInInterrupt(); // see setMemMapper()
+    }
 
     BcuDefault::_begin();
     if (backend != nullptr)
@@ -176,6 +180,11 @@ void BCU2::begin(const int manufacturer, const int deviceType, const int version
 
 void BCU2::loop()
 {
+    if (enabled && refreshGroupAddressesInLoop)
+    {
+        refreshGroupAddressesInLoop = false;
+        static_cast<AddrTablesBCU2*>(addrTables)->refreshGroupAddresses(); // see setMemMapper()
+    }
     BcuDefault::loop();
 
     // A changed extension that BcuDefault::loop() didn't flush: the user EEPROM is unchanged, or it waits for a change
@@ -238,6 +247,21 @@ void BCU2::setUserMemoryExtension(UserMemoryExtension* extension)
             // A defective address table could run into the extension, the bus interrupt mustn't read it then
             static_cast<AddrTablesBCU2*>(addrTables)->extensionUnreadableInInterrupt();
         }
+    }
+}
+
+void BCU2::setMemMapper(MemMapper* mapper)
+{
+    BcuDefault::setMemMapper(mapper);
+    if (mapper == nullptr)
+    {
+        return;
+    }
+    refreshGroupAddressesInLoop = true; // the application may add the ranges of the MemMapper after this call
+    if (enabled)
+    {
+        // The bus runs already. Before begin() the user EEPROM isn't ready yet, _begin() does it then.
+        static_cast<AddrTablesBCU2*>(addrTables)->memMapperUnreadableInInterrupt();
     }
 }
 
