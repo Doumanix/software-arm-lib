@@ -62,22 +62,36 @@ set(RAM_CHECK_ENTRY_PATTERNS
     "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*11indexOfAddrEi$"
     "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*11tableLengthERt$"
     "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*13readAddrTableE[jm]Ph[jm]$"
-    "^_ZNK(10UserEeprom|14UserEepromBCU2)9readBlockE[jm]Ph[jm]$"
+    "^_ZNK10UserEeprom9readBlockE[jm]Ph[jm]$"
+    "^_ZNK14UserEepromBCU29readBlockE[jm]Ph[jm]$"
     "^_ZNK7UserRam9readBlockE[jm]Ph[jm]$"
     "^_ZNK6Memory7inRangeE[jm]$"
-    "^_ZNK(14UserEepromBCU2|17UserEepromSYSTEMB)11addrTabAddrEv$"
+    "^_ZNK14UserEepromBCU211addrTabAddrEv$"
+    "^_ZNK17UserEepromSYSTEMB11addrTabAddrEv$"
     "^_ZNK11UserRamBCU112statusOffsetEv$"
     "^_ZN10BcuDefault11layerStatusEv$"
     "^_ZN7BcuBase4sendEPht$"
 )
-# A pattern of this list must match only if the program has a function of the class given in
-# RAM_CHECK_PATTERN_CLASSES at the same position: the BCU1 has no addrTabAddr(), its address table lies at a fixed
-# place (UserEepromBCU1::addrTableOffset()); every BCU2, mask and SYSTEMB has the functions of UserEepromBCU2.
+# One pattern per class, so that a renamed class is not covered by the function of another one. A pattern of this list
+# must match only if the program has a function of the class given in RAM_CHECK_PATTERN_CLASSES at the same position.
+# That is the class of the pattern or the class of the address table that always comes with it: with the class of the
+# pattern renamed, the second name still makes the pattern required and the rule fails (both renamed at once would not).
+# - the BCU1 has no UserEepromBCU2 and no addrTabAddr(), its address table lies at a fixed place
+#   (UserEepromBCU1::addrTableOffset()); every BCU2, mask and SYSTEMB has readBlock() and addrTabAddr() of
+#   UserEepromBCU2 (and AddrTablesBCU2)
+# - only the SYSTEMB has UserEepromSYSTEMB::addrTabAddr() (and AddrTablesSYSTEMB), a BCU2 and a mask have not
+# Measured in the RP programs (examples/rp2350-knx-bcu1 and the five of examples/rp2350-bcu-types, Release and Debug):
+# UserEeprom::readBlock() in all six, the functions of UserEepromBCU2 and AddrTablesBCU2 in the five bcu-types, those of
+# UserEepromSYSTEMB and AddrTablesSYSTEMB only in rp2350-bcu-systemb.
 set(RAM_CHECK_CONDITIONAL_PATTERNS
-    "^_ZNK(14UserEepromBCU2|17UserEepromSYSTEMB)11addrTabAddrEv$"
+    "^_ZNK14UserEepromBCU29readBlockE[jm]Ph[jm]$"
+    "^_ZNK14UserEepromBCU211addrTabAddrEv$"
+    "^_ZNK17UserEepromSYSTEMB11addrTabAddrEv$"
 )
 set(RAM_CHECK_PATTERN_CLASSES
-    "^_ZNK?14UserEepromBCU2"
+    "^_ZNK?(14UserEepromBCU2|14AddrTablesBCU2)"
+    "^_ZNK?(14UserEepromBCU2|14AddrTablesBCU2)"
+    "^_ZNK?(17UserEepromSYSTEMB|17AddrTablesSYSTEMB)"
 )
 # Not checked: timer interrupt handlers of an application (TIMER16_0_IRQHandler etc.). An application that needs one in
 # RAM places it there with __not_in_flash_func.
