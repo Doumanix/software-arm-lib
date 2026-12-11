@@ -3601,7 +3601,7 @@ function Test-SbOwnConsole {
 # that the result can be read; in any other console the script ends at once. With --yes it never waits, also when it
 # stopped before the options were read (then the raw arguments count).
 function Wait-SbWindow {
-    if ($script:SbYes -or $script:SbArgs -ccontains '--yes' -or -not (Test-SbOwnConsole)) {
+    if ($script:SbYes -or $script:SbArgs -contains '--yes' -or -not (Test-SbOwnConsole)) {
         return
     }
     $script:SbStep = '-'
