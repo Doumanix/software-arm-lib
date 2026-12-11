@@ -34,19 +34,25 @@ The examples, the bootloader and the bootloaderupdater of this repository name `
 
 ## MCUXpresso
 
-An MCUXpresso project links this directory as the folder `src/lpc11xx` in its `.project` and includes the sections
-from its fixed linker script (`linkscripts/<project>_mcux_<layout>.ld`). Paths are relative to the project or to the
-build directory `<project>/<configuration>`, one `../` per folder level:
+An MCUXpresso project links this directory as the folder `src/lpc11xx` in its `.project`. All projects use the same
+linker scripts from this directory: `lpc11xx_mcux_standalone.ld`, `lpc11xx_mcux_flashstart_0x3000.ld` and
+`lpc11xx_mcux_flashstart_0x7000.ld`. Each executable configuration names the script without a path and adds
+`-L "${workspace_loc:/sblib}/../lpc11xx"` (library search path) and `-Xlinker --require-defined=Reset_Handler`
+(the link stops if the start-up code is missing). A project with another flash end or stack reserve adds
+`-Xlinker --defsym=SB_FLASH_END=<address>` or `-Xlinker --defsym=SB_STACK_SIZE=<size>` (defaults 0xF000 and 0x800).
 
-| Project | `.project` link | `INCLUDE` in the linker script |
-|---|---|---|
-| app, e.g. `sensors/binary-inputs/in16-bim112` | `PARENT-3-PROJECT_LOC/software-arm-lib/lpc11xx` | `../../../../software-arm-lib/lpc11xx/lpc11xx_app_sections.ld` |
-| example, e.g. `examples/example-blink` | `PARENT-2-PROJECT_LOC/lpc11xx` | `../../../lpc11xx/lpc11xx_app_sections.ld` |
+| Project | `.project` link |
+|---|---|
+| app, e.g. `sensors/binary-inputs/in16-bim112` | `SBLIB_LOC/lpc11xx`, project path variable `SBLIB_LOC` = `${PARENT-4-PROJECT_LOC}/software-arm-lib` |
+| example, e.g. `examples/example-blink` | `PARENT-2-PROJECT_LOC/lpc11xx` |
 
-The apps need the library in their repository as `software-arm-lib`: the git submodule or, for a library checked
-out elsewhere, a directory junction (Windows: `mklink /J <apps>\software-arm-lib <library>`).
+The apps expect the library clone as `software-arm-lib` next to the apps clone (the default name of `git clone`).
+For a library checked out elsewhere, put a link with this name next to the apps clone (Windows:
+`mklink /J <parent of apps>\software-arm-lib <library>`). The path variable `SBLIB_LOC` is defined in each
+`.project`; a workspace path variable with the same name does not override it. The IDE does not read the environment
+variable `SB_PATH_TO_SBLIB_REPO` of the CMake build.
 
-**Two library states:** the IDE takes `libsblib.a` from the workspace project `sblib`, but the start-up code and
-the linker sections from `software-arm-lib`. If the workspace project `sblib` was imported from another checkout
-than `software-arm-lib`, the IDE builds both states together without a message. Import `sblib` and
-`CMSIS_CORE_LPC11xx` from `software-arm-lib` of the app repository.
+**Two library states:** the IDE takes `libsblib.a` from the workspace project `sblib`, but the start-up code from
+`SBLIB_LOC` and the linker scripts from the directory next to the workspace project `sblib`. If the workspace project
+`sblib` was imported from another checkout than the one next to the apps, the IDE builds both states together without
+a message. Import `sblib` and `CMSIS_CORE_LPC11xx` from the library clone next to the apps.
