@@ -340,43 +340,19 @@ namespace i2c_master_cases
         Case("writeRead: SCL stretched in the read").writeRead(1, 2).limit(Limit).bus(Bus::SclStretchedRead)
                 .timeoutAtLimit().expect(Expect(R::Timeout, SrcTimeout).transfers(1).withRepeatedStart()),
 
-        // ---- bus error, SDA held, arbitration, busy bus ----
+        // ---- bus error, arbitration, busy bus ----
         Case("write: bus error").write(1).bus(Bus::BusError)
                 .expect(Expect(R::BusError, SrcBusErrorLpc).transfers(1))
                 .rpOnly(Expect(R::BusError, SrcBusErrorRp).transfers(1).withStop()),
-        Case("write: address NAK, the slave holds SDA").write(1).bus(Bus::AddressNak).sdaHeldFor(Never)
-                .timeoutAtLimit().expect(Expect(R::Timeout, SrcSdaHeldRp).transfers(1))
-                .lpcOnly(notMappable(SrcSdaHeldLpc)),
-        Case("read: address NAK, the slave holds SDA").read(2).bus(Bus::AddressNak).sdaHeldFor(Never)
-                .timeoutAtLimit().expect(Expect(R::Timeout, SrcSdaHeldRp).transfers(1))
-                .lpcOnly(notMappable(SrcSdaHeldLpc)),
         Case("write: arbitration lost").write(1).bus(Bus::ArbitrationLost)
                 .expect(Expect(R::ArbitrationLost, SrcArbitrationLpc).transfers(1))
                 .rpOnly(Expect(R::AddressNak, SrcArbitrationRp).transfers(1).withStop()),
         Case("write: busy bus, forced access").write(1).limit(Limit).bus(Bus::BusBusy)
                 .expect(Expect(R::Ok, SrcForcedLpc).transfers(1).withStop()).rpOnly(notMappable(SrcForcedRp)),
 
-        // ---- error handling of the ...WithRetry() functions ----
+        // ---- error handling of the ...WithRetry() functions without recovery ----
         Case("retry: Ok, one attempt").write(2).retry().bus(Bus::Ack, Bus::Ack)
                 .expect(Expect(R::Ok, SrcRetry).transfers(1).withStop()),
-        Case("retry: Timeout, recovery, then Ok").write(1).retry().limit(Limit)
-                .bus(Bus::SclStretched, Bus::Ack, Bus::Ack).sdaHeldFor(1)
-                .expect(Expect(R::Ok, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(1).withStop()),
-        Case("retry: Timeout twice, no third attempt").read(2).retry().limit(Limit)
-                .bus(Bus::SclStretched, Bus::SclStretched, Bus::Ack).sdaHeldFor(Never)
-                .expect(Expect(R::Timeout, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(9)),
-        Case("retry: writeRead Timeout in the read, recovery, then Ok").writeRead(1, 2).retry().limit(Limit)
-                .bus(Bus::SclStretchedRead, Bus::Ack, Bus::Ack).sdaHeldFor(2)
-                .expect(Expect(R::Ok, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(2).withStop()
-                                .withRepeatedStart()),
-        Case("retry: bus error, recovery, then Ok").write(1).retry().bus(Bus::BusError, Bus::Ack, Bus::Ack)
-                .sdaHeldFor(1)
-                .expect(Expect(R::Ok, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(1).withStop()),
-        Case("retry: address NAK with SDA held, recovery, then Ok").writeRead(2, 2).retry()
-                .bus(Bus::AddressNak, Bus::Ack, Bus::Ack).sdaHeldFor(2)
-                .expect(Expect(R::Ok, SrcSdaHeldRp).transfers(2).recoveryRuns(1).clockPulses(2).withStop()
-                                .withRepeatedStart())
-                .lpcOnly(notMappable(SrcSdaHeldLpc)),
         Case("retry: arbitration lost, then Ok").write(1).retry().bus(Bus::ArbitrationLost, Bus::Ack, Bus::Ack)
                 .expect(Expect(R::Ok, SrcArbitrationRetryLpc).transfers(2).withStop())
                 .rpOnly(Expect(R::AddressNak, SrcArbitrationRetryRp).transfers(1).withStop()),
@@ -391,19 +367,6 @@ namespace i2c_master_cases
                 .expect(Expect(R::AddressNak, SrcRetryNak).transfers(1).withStop().withRepeatedStart()),
         Case("retry: data NAK, no further attempt").write(3).retry().bus(Bus::DataNak, Bus::Ack, Bus::Ack)
                 .nakOnByte(1).expect(Expect(R::DataNak, SrcRetryNak).transfers(1).withStop()),
-
-        // ---- bus recovery ----
-        Case("recovery: SDA free").recoverBus().bus(Bus::None).expect(Expect(R::Ok, SrcRecovery).withStop()),
-        Case("recovery: SDA released after 1 pulse").recoverBus().bus(Bus::None).sdaHeldFor(1)
-                .expect(Expect(R::Ok, SrcRecovery).clockPulses(1).withStop()),
-        Case("recovery: SDA released after 9 pulses").recoverBus().bus(Bus::None).sdaHeldFor(9)
-                .expect(Expect(R::Ok, SrcRecovery).clockPulses(9).withStop()),
-        Case("recovery: SDA released after 10 pulses").recoverBus().bus(Bus::None).sdaHeldFor(10)
-                .expect(Expect(R::BusError, SrcRecoveryNoStop).clockPulses(9)),
-        Case("recovery: SDA never released").recoverBus().bus(Bus::None).sdaHeldFor(Never)
-                .expect(Expect(R::BusError, SrcRecoveryNoStop).clockPulses(9)),
-        Case("recovery: SCL held").recoverBus().limit(5).bus(Bus::None).sdaHeldFor(Never).sclHeldLow()
-                .timeoutAtLimit().expect(Expect(R::Timeout, SrcRecoveryNoStop)),
 
         // ---- invalid parameters ----
         Case("invalid: write address 0x80").write(1).to(0x80).expect(Invalid),
@@ -440,6 +403,47 @@ namespace i2c_master_cases
         Case("not initialized: writeWithRetry").write(1).retry().notInitialized().expect(NotInitialized),
         Case("not initialized: readWithRetry").read(1).retry().notInitialized().expect(NotInitialized),
         Case("not initialized: writeReadWithRetry").writeRead(1, 1).retry().notInitialized().expect(NotInitialized),
+
+        // ---- bus recovery ----
+        Case("recovery: SDA free").recoverBus().bus(Bus::None).expect(Expect(R::Ok, SrcRecovery).withStop()),
+        Case("recovery: SDA released after 1 pulse").recoverBus().bus(Bus::None).sdaHeldFor(1)
+                .expect(Expect(R::Ok, SrcRecovery).clockPulses(1).withStop()),
+        Case("recovery: SDA released after 9 pulses").recoverBus().bus(Bus::None).sdaHeldFor(9)
+                .expect(Expect(R::Ok, SrcRecovery).clockPulses(9).withStop()),
+        Case("recovery: SDA released after 10 pulses").recoverBus().bus(Bus::None).sdaHeldFor(10)
+                .expect(Expect(R::BusError, SrcRecoveryNoStop).clockPulses(9)),
+        Case("recovery: SDA never released").recoverBus().bus(Bus::None).sdaHeldFor(Never)
+                .expect(Expect(R::BusError, SrcRecoveryNoStop).clockPulses(9)),
+        Case("recovery: SCL held").recoverBus().limit(5).bus(Bus::None).sdaHeldFor(Never).sclHeldLow()
+                .timeoutAtLimit().expect(Expect(R::Timeout, SrcRecoveryNoStop)),
+
+        // ---- error handling with recovery ----
+        Case("retry: Timeout, recovery, then Ok").write(1).retry().limit(Limit)
+                .bus(Bus::SclStretched, Bus::Ack, Bus::Ack).sdaHeldFor(1)
+                .expect(Expect(R::Ok, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(1).withStop()),
+        Case("retry: Timeout twice, no third attempt").read(2).retry().limit(Limit)
+                .bus(Bus::SclStretched, Bus::SclStretched, Bus::Ack).sdaHeldFor(Never)
+                .expect(Expect(R::Timeout, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(9)),
+        Case("retry: writeRead Timeout in the read, recovery, then Ok").writeRead(1, 2).retry().limit(Limit)
+                .bus(Bus::SclStretchedRead, Bus::Ack, Bus::Ack).sdaHeldFor(2)
+                .expect(Expect(R::Ok, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(2).withStop()
+                                .withRepeatedStart()),
+        Case("retry: bus error, recovery, then Ok").write(1).retry().bus(Bus::BusError, Bus::Ack, Bus::Ack)
+                .sdaHeldFor(1)
+                .expect(Expect(R::Ok, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(1).withStop()),
+
+        // ---- a slave holds SDA after the STOP of a transfer ----
+        Case("write: address NAK, the slave holds SDA").write(1).bus(Bus::AddressNak).sdaHeldFor(Never)
+                .timeoutAtLimit().expect(Expect(R::Timeout, SrcSdaHeldRp).transfers(1))
+                .lpcOnly(notMappable(SrcSdaHeldLpc)),
+        Case("read: address NAK, the slave holds SDA").read(2).bus(Bus::AddressNak).sdaHeldFor(Never)
+                .timeoutAtLimit().expect(Expect(R::Timeout, SrcSdaHeldRp).transfers(1))
+                .lpcOnly(notMappable(SrcSdaHeldLpc)),
+        Case("retry: address NAK with SDA held, recovery, then Ok").writeRead(2, 2).retry()
+                .bus(Bus::AddressNak, Bus::Ack, Bus::Ack).sdaHeldFor(2)
+                .expect(Expect(R::Ok, SrcSdaHeldRp).transfers(2).recoveryRuns(1).clockPulses(2).withStop()
+                                .withRepeatedStart())
+                .lpcOnly(notMappable(SrcSdaHeldLpc)),
     };
 
     /**
