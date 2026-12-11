@@ -127,7 +127,8 @@ the workspace files; debugging on the board stays a manual step. Debugging the L
 [script/setup/selfbus-setup.ps1](script/setup/selfbus-setup.ps1) set up the LPC11xx and RP2350 build environment on
 Windows 11 x64, with the same steps, options, profiles and report as the Linux script. Copy both files into an empty
 folder (a short path such as `C:\sb` is best) and run the starter there from `cmd.exe` or PowerShell, or with a
-double click (its window then stays open at the end until you press a key; from an open console it does not wait):
+double click (its window then stays open at the end until you press a key; it does not wait from an open console,
+with `--yes`, or without a visible window such as in a scheduled task):
 ```
 selfbus-setup.cmd                     # guided, Enter takes the recommended answer
 selfbus-setup.cmd --yes               # no questions, default profile forks

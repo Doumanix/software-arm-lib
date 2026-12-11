@@ -3299,11 +3299,13 @@ if (Start-Case 'starter in a dry run') {
     }
 }
 
-# Runs <file> <arguments> in a new hidden console window, as Windows starts a program from Explorer; nothing is
-# redirected. <extra> are environment variables for it ($null removes one); output only in setup.log, exit code in Rc.
-# Returns false if it did not end within <seconds> (it is ended then).
-function Invoke-NewConsole([string]$File, [string]$Arguments, [hashtable]$Extra = @{}, [int]$Seconds = 120) {
-    $process = Start-NewConsole $File $Arguments $Extra
+# Runs <file> <arguments> in a new console window, as Windows starts a program from Explorer; nothing is redirected.
+# The window is minimized (visible, but not in the way) or as <style> says. <extra> are environment variables for it
+# ($null removes one); output only in setup.log, exit code in Rc. Returns false if it did not end within <seconds> (it
+# is ended then).
+function Invoke-NewConsole([string]$File, [string]$Arguments, [hashtable]$Extra = @{}, [int]$Seconds = 120,
+                           [string]$Style = 'Minimized') {
+    $process = Start-NewConsole $File $Arguments $Extra $Style
     if (-not $process.WaitForExit($Seconds * 1000)) {
         $process.Kill($true)
         $script:Rc = -1
@@ -3314,7 +3316,7 @@ function Invoke-NewConsole([string]$File, [string]$Arguments, [hashtable]$Extra 
 }
 
 # Starts <file> <arguments> as Invoke-NewConsole and returns the process at once
-function Start-NewConsole([string]$File, [string]$Arguments, [hashtable]$Extra) {
+function Start-NewConsole([string]$File, [string]$Arguments, [hashtable]$Extra, [string]$Style = 'Minimized') {
     $saved = @{}
     foreach ($key in $Extra.Keys) {
         $saved[$key] = [Environment]::GetEnvironmentVariable($key)
@@ -3323,7 +3325,7 @@ function Start-NewConsole([string]$File, [string]$Arguments, [hashtable]$Extra) 
     try {
         $psi = [System.Diagnostics.ProcessStartInfo]::new($File, $Arguments)
         $psi.UseShellExecute = $true
-        $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Hidden
+        $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]$Style
         $psi.WorkingDirectory = $script:Dir
         $process = [System.Diagnostics.Process]::Start($psi)
     } finally {
@@ -3349,6 +3351,44 @@ if (Start-Case 'double click keeps the window open') {
         $ended = Invoke-NewConsole $env:ComSpec ('/c ""' + $setupCmd + '" --resume"') $ConsoleEnv
         if ($ended -and $Rc -eq 2 -and (Test-Log 'ERROR: --resume: there is no earlier run') -and
             (Test-Log 'Press any key to close this window') -and (Test-Log 'no key read (test hook)')) {
+            Write-Pass
+        } else {
+            Write-Fail "ended $ended, rc $Rc"
+        }
+    }
+}
+
+# Nobody may have to press a key in a run without a person: a double click with --yes (also when it stops before the
+# options are read) and a start in a hidden window end at once, without the test hook. Each run has a time limit.
+$NoKeyEnv = $ConsoleEnv.Clone()
+$NoKeyEnv.SB_SETUP_FAKE_KEY = $null
+if (Start-Case 'double click with yes does not wait') {
+    if ($OldPwsh -ne '') {
+        Write-Skip $OldPwsh
+    } else {
+        $setupCmd = Join-Path $Dir 'selfbus-setup.cmd'
+        $first = Invoke-NewConsole $env:ComSpec ('/c ""' + $setupCmd + '" --yes --resume"') $NoKeyEnv 60
+        $firstRc = $Rc
+        $log = [System.IO.File]::ReadAllText((Join-Path $Dir 'setup.log'))
+        $ended = Invoke-NewConsole $env:ComSpec ('/c ""' + $setupCmd + '" --no-such-option --yes"') $NoKeyEnv 60
+        if ($first -and $firstRc -eq 2 -and $log.Contains('ERROR: --resume: there is no earlier run') -and
+            -not $log.Contains('Press any key') -and $ended -and $Rc -eq 2 -and
+            (Test-Log 'ERROR: unknown option --no-such-option') -and -not (Test-Log 'Press any key')) {
+            Write-Pass
+        } else {
+            Write-Fail "ended $first and $ended, rc $firstRc and $Rc"
+        }
+    }
+}
+
+if (Start-Case 'start in a hidden window does not wait') {
+    if ($OldPwsh -ne '') {
+        Write-Skip $OldPwsh
+    } else {
+        $setupCmd = Join-Path $Dir 'selfbus-setup.cmd'
+        $ended = Invoke-NewConsole $env:ComSpec ('/c ""' + $setupCmd + '" --resume"') $NoKeyEnv 60 'Hidden'
+        if ($ended -and $Rc -eq 2 -and (Test-Log 'ERROR: --resume: there is no earlier run') -and
+            -not (Test-Log 'Press any key')) {
             Write-Pass
         } else {
             Write-Fail "ended $ended, rc $Rc"

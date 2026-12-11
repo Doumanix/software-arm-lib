@@ -3332,10 +3332,12 @@ function Write-SbIdeOfEarlierRun {
 # True if the console of this script was opened for it and closes when it ends: a double click on selfbus-setup.cmd
 # (Explorer runs cmd.exe /c "<file>" in a new console) or cmd /c from the Run dialog. Then the processes of the console
 # are only this script and its parent cmd.exe, which runs with /c. In a console that was open before (cmd.exe,
-# PowerShell, Windows Terminal) the shell is in it as well, and an interactive cmd.exe runs without /c. Only read:
-# the process list of the console (GetConsoleProcessList) and the command line of the parent.
+# PowerShell, Windows Terminal) the shell is in it as well, and an interactive cmd.exe runs without /c. Nobody can
+# press a key without an interactive session, with redirected input or output, or in a hidden or missing console
+# window (a scheduled task, Start-Process -WindowStyle Hidden): false then. Only read: the process list of the console
+# (GetConsoleProcessList), its window (GetConsoleWindow, IsWindowVisible) and the command line of the parent.
 function Test-SbOwnConsole {
-    if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) {
+    if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected -or [Console]::IsOutputRedirected) {
         return $false
     }
     try {
@@ -3344,7 +3346,13 @@ function Test-SbOwnConsole {
             return $false
         }
         Add-Type -Namespace SbSetup -Name ConsoleInfo -MemberDefinition (
-            '[DllImport("kernel32.dll")] public static extern uint GetConsoleProcessList(uint[] list, uint count);')
+            '[DllImport("kernel32.dll")] public static extern uint GetConsoleProcessList(uint[] list, uint count);' +
+            '[DllImport("kernel32.dll")] public static extern System.IntPtr GetConsoleWindow();' +
+            '[DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr window);')
+        $window = [SbSetup.ConsoleInfo]::GetConsoleWindow()
+        if ($window -eq [System.IntPtr]::Zero -or -not [SbSetup.ConsoleInfo]::IsWindowVisible($window)) {
+            return $false
+        }
         $list = [uint32[]]::new(8)
         $count = [SbSetup.ConsoleInfo]::GetConsoleProcessList($list, 8)
         if ($count -ne 2 -or @($list[0..1] | Where-Object { $_ -eq $PID -or $_ -eq $parent.Id }).Count -ne 2) {
@@ -3359,9 +3367,10 @@ function Test-SbOwnConsole {
 }
 
 # At the end of a run in a console of its own (Test-SbOwnConsole), the window stays open until a key is pressed, so
-# that the result can be read; in any other console the script ends at once
+# that the result can be read; in any other console the script ends at once. With --yes it never waits, also when it
+# stopped before the options were read (then the raw arguments count).
 function Wait-SbWindow {
-    if (-not (Test-SbOwnConsole)) {
+    if ($script:SbYes -or $script:SbArgs -ccontains '--yes' -or -not (Test-SbOwnConsole)) {
         return
     }
     $script:SbStep = '-'
@@ -3453,8 +3462,9 @@ function Invoke-SbMain([string[]]$Arguments) {
 # sets SbEnded, so a run that is not ended there was interrupted. Windows sends Ctrl+C to every process of the
 # console, the child processes end as well (those left are ended); the script ends with 130 as on Linux. The next
 # start continues at the first open step as after any other stop.
+$SbArgs = [string[]]$args
 try {
-    Invoke-SbMain ([string[]]$args)
+    Invoke-SbMain $SbArgs
 } catch {
     Write-SbLog "$($_.ScriptStackTrace)"
     Write-SbSay "ERROR: $_"
