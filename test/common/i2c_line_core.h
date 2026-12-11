@@ -2,28 +2,18 @@
  * Core of the host models of the I2C lines SCL and SDA while an I2C master drives them as GPIOs, for the tests of the
  * bus recovery of all transports
  *
- * The core knows no register. An adapter per MCU reads the pins of its model and reports what the master does:
- *  - LPC111x: test/sblib/cpu-emu/i2c_line_model.h, a snapshot of the GPIO registers in each wait of the driver,
- *  - RP2350:  test/rp2350-host/sim/i2c_sim.cpp, each change of the GPIO direction and each read of a line.
- * The header lies in test/common because both targets use it and neither owns it.
- *
- * Both lines are open-drain with pull-ups: a line is low if the master or the slave pulls it low, else high. The
- * slave
+ * The core knows no register. An adapter per MCU reports what the master does (LPC111x:
+ * test/sblib/cpu-emu/i2c_line_model.h, RP2350: test/rp2350-host/sim/i2c_sim.cpp). Both lines are open-drain with
+ * pull-ups. The slave
  *  - holds SDA low until the master has sent sdaReleasedAfter clock pulses and releases it while SCL is low in the
- *    last of them (a slave that is out of synchronization and finishes its byte), 0: SDA is free, Never: held,
- *  - holds SCL low all the time if sclHeld is set (no clock pulse can end),
- *  - pulls SDA low again right after the first STOP if holdSdaAfterStop() was called (a slave that took the clock of
- *    the STOP as one more bit) and does not release it any more.
- * The core counts what the master does on the lines:
- *  - a clock pulse: the master releases SCL after it pulled it low, while it does not pull SDA low,
- *  - a STOP: SDA rises while SCL is high (UM10204 3.1.4),
- *  - a START: SDA falls while SCL is high.
- * The counts are over the lifetime of the core, so one core covers all recovery runs of a call with retry.
+ *    last of them (0: SDA free, Never: held),
+ *  - holds SCL low if sclHeld is set,
+ *  - pulls SDA low again right after the first STOP if holdSdaAfterStop() was called.
+ * The core counts clock pulses (SCL released while the master does not pull SDA low), STOP (SDA rises while SCL is
+ * high) and START (SDA falls while SCL is high, UM10204 3.1.4) over its lifetime.
  *
- * An adapter may report several changes at once (it need not see each edge on its own). The core applies them in the
- * order SCL falls, SDA changes, SCL rises: a change of SDA in the same report as a change of SCL is a change while SCL
- * is low (a data bit), never a START or a STOP. START and STOP therefore need a report of their own, as in the bus
- * recovery of both transports (a wait after each change of a line).
+ * Several changes in one report are applied in the order SCL falls, SDA changes, SCL rises; START and STOP therefore
+ * need a report of their own.
  *
  * @par
  * This program is free software; you can redistribute it and/or modify
@@ -36,9 +26,7 @@
 
 #include <cstdint>
 
-/**
- * @brief Lines SCL and SDA with a slave that holds them, see the file comment.
- */
+/// Lines SCL and SDA with a slave that holds them, see the file comment
 class I2cLineCore
 {
 public:
@@ -48,20 +36,14 @@ public:
     /// Both lines free
     I2cLineCore() = default;
 
-    /**
-     * @param sdaReleasedAfter The slave holds SDA low until this many clock pulses, 0: SDA free, Never: held.
-     * @param sclHeld          The slave holds SCL low.
-     */
+    /// The slave holds SDA low until sdaReleasedAfter clock pulses (0: free, Never: held), SCL if sclHeld.
     explicit I2cLineCore(const uint32_t sdaReleasedAfter, const bool sclHeld = false)
     {
         holdSda(sdaReleasedAfter);
         holdScl(sclHeld);
     }
 
-    /**
-     * @brief The slave holds SDA low from now on until the master has sent this many clock pulses in total.
-     * @param releasedAfter Clock pulses over the lifetime of the core, 0: the slave releases SDA, Never: held.
-     */
+    /// The slave holds SDA low until the master has sent releasedAfter pulses in total (0: free, Never: held).
     void holdSda(const uint32_t releasedAfter)
     {
         releaseAfter = releasedAfter;
@@ -80,11 +62,7 @@ public:
         holdAfterStop = true;
     }
 
-    /**
-     * @brief Report what the master does now; several changes at once are applied as in the file comment.
-     * @param sclLow The master pulls SCL low.
-     * @param sdaLow The master pulls SDA low.
-     */
+    /// Report whether the master pulls SCL and SDA low now; several changes as in the file comment.
     void drive(const bool sclLow, const bool sdaLow)
     {
         if (sclLow && !masterScl)

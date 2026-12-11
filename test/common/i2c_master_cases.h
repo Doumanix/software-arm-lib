@@ -1,29 +1,22 @@
 /**
  * Shared behaviour cases of the I2C master (sblib/inc/sblib/i2c_master.h) for all transports
  *
- * Each case describes a call (write, read, writeRead, recoverBus, with or without the error handling of the
- * ...WithRetry() functions), what the slave and the bus do in each transfer attempt and in the recovery, and the
- * expected outcome per MCU: result, transfers started, recovery runs, clock pulses, STOP at the end. The cases do not
- * name a model. Each host test target has an adapter that turns a case into the scenario of its model and returns an
- * Observed:
- *  - LPC111x: test/lib-test-cases/src/test_i2c_master.cpp, status codes for cpu-emu/i2c_bus_model.h
- *  - RP2350:  test/rp2350-host/src/test_i2c_master.cpp, replies and line levels of sim/hardware/i2c.h
- * The header lies in test/common because both targets use it and neither owns it.
+ * Each case names a call, what the slave and the bus do in each transfer attempt and in the recovery, and the expected
+ * outcome: result, transfers started, recovery runs, clock pulses, STOP, repeated START. An adapter per host test
+ * target turns a case into the scenario of its model and returns an Observed (LPC111x:
+ * test/lib-test-cases/src/test_i2c_master.cpp, RP2350: test/rp2350-host/src/test_i2c_master.cpp).
  *
- * A case is written with named setters on top of default values (C++17, no designated initializers), for example
- * Case("write two bytes").write(2).bus(Bus::Ack).expect(...). Each case has one expectation for both MCUs, expect().
- * Where a transport differs, lpcOnly() or rpOnly() replaces it for that MCU. Each expectation names its source (the
- * Src... strings below) in the manuals:
- *  - UM10204  I2C-bus specification and user manual, Rev. 7.0, 1 October 2021: 3.1.4 START and STOP conditions,
- *             3.1.6 ACK and NACK, 3.1.8 arbitration, 3.1.9 clock stretching, 3.1.10 target address and R/W bit
- *             (Figure 13 combined format with repeated START), 3.1.16 bus clear
- *  - UM10398  LPC111x user manual, Rev. 12.4: chapter 15, Table 236 (master transmitter), Table 237 (master
- *             receiver), Table 242 (bus error), 15.10.6.3 forced access (Fig 59), 15.10.6.4 obstructed bus (Fig 60)
- *  - DS       RP2350 datasheet (RP-008373-DS-3): 12.2.5.2 combined formats, 12.2.7 RESTART and STOP generation,
- *             12.2.8 arbitration, 12.2.13.1 bus clear, 12.2.17 registers IC_TX_ABRT_SOURCE and IC_STATUS
- *  - SDK      Pico SDK 2.2.0 hardware_i2c, functions i2c_write_blocking_until() and i2c_read_blocking_until()
- * Where no manual prescribes the behaviour, the source says "driver decision, i2c_master.h": the result follows from
- * the choices documented in sblib/inc/sblib/i2c_master.h (time limit, parameter checks, error handling).
+ * A case is written with named setters, for example Case("write two bytes").write(2).bus(Bus::Ack).expect(...).
+ * expect() holds for both MCUs; lpcOnly() or rpOnly() replaces it where a transport differs. Each expectation names
+ * its source:
+ *  - UM10204  I2C-bus specification, Rev. 7.0: 3.1.4 START/STOP, 3.1.6 ACK/NACK, 3.1.8 arbitration, 3.1.9 clock
+ *             stretching, 3.1.10 address and R/W bit (Figure 13 repeated START), 3.1.16 bus clear
+ *  - UM10398  LPC111x user manual, Rev. 12.4, chapter 15: Table 236/237 master transmitter/receiver, Table 242 bus
+ *             error, 15.10.6.3 forced access (Fig 59), 15.10.6.4 obstructed bus (Fig 60)
+ *  - DS       RP2350 datasheet: 12.2.5.2 combined formats, 12.2.7 RESTART/STOP, 12.2.8 arbitration, 12.2.13.1 bus
+ *             clear, 12.2.17 IC_TX_ABRT_SOURCE and IC_STATUS
+ *  - SDK      Pico SDK 2.2.0 hardware_i2c, i2c_write_blocking_until() and i2c_read_blocking_until()
+ *  - "driver decision, i2c_master.h" where no manual prescribes the behaviour.
  * A case that a model cannot show is marked as not mappable, with the reason.
  *
  * @par
@@ -65,9 +58,7 @@ namespace i2c_master_cases
         RecoverBus,
     };
 
-    /**
-     * @brief What the slave and the bus do in one transfer attempt.
-     */
+    /// What the slave and the bus do in one transfer attempt
     enum class Bus : uint8_t
     {
         None,             //!< no further attempt is prepared
@@ -84,9 +75,7 @@ namespace i2c_master_cases
         BusBusy,          //!< the bus is busy, no START is possible until the master forces it; then as Ack
     };
 
-    /**
-     * @brief STOP on the bus at the end of the call.
-     */
+    /// STOP on the bus at the end of the call
     enum class Stop : uint8_t
     {
         No,
@@ -94,10 +83,7 @@ namespace i2c_master_cases
         Unchecked, //!< the model has no line level for it; the reason is in the source of the expectation
     };
 
-    /**
-     * @brief Expected outcome of a case on one MCU: the result and its source, the rest by the setters (default:
-     *        no transfer, no recovery, no pulse, no STOP, no repeated START).
-     */
+    /// Expected outcome of a case on one MCU: result and source, the rest by the setters (default: none of them)
     struct Expect
     {
         bool mapped = true;                           //!< false: the model cannot show the case, source holds why
@@ -139,10 +125,7 @@ namespace i2c_master_cases
         return e;
     }
 
-    /**
-     * @brief One shared case: the name and the setters below, see the file comment. Parameters as in the call;
-     *        txLength/rxLength 0 without noTxBuffer()/noRxBuffer() still pass a buffer.
-     */
+    /// One shared case, see the file comment; txLength/rxLength 0 without noTxBuffer()/noRxBuffer() pass a buffer
     struct Case
     {
         const char* name;
@@ -446,9 +429,7 @@ namespace i2c_master_cases
                 .lpcOnly(notMappable(SrcSdaHeldLpc)),
     };
 
-    /**
-     * @brief What an adapter observed in its model for one case.
-     */
+    /// What an adapter observed in its model for one case
     struct Observed
     {
         I2cMasterResult result;
@@ -462,9 +443,7 @@ namespace i2c_master_cases
         bool resetAtEnd;     //!< the controller was reset to idle after the last transfer of the call
     };
 
-    /**
-     * @brief Call the master as the case says.
-     */
+    /// Call the master as the case says
     inline I2cMasterResult callMaster(I2cMaster& master, const Case& c, uint8_t* rxBuffer)
     {
         const uint8_t* tx = TxBytes;
@@ -504,9 +483,7 @@ namespace i2c_master_cases
         return master.recoverBus(c.timeoutMs);
     }
 
-    /**
-     * @return true if the buffer holds the first length bytes of RxBytes.
-     */
+    /// @return true if the buffer holds the first length bytes of RxBytes
     inline bool receivedAll(const uint8_t* buffer, const uint32_t length)
     {
         for (uint32_t i = 0; i < length; ++i)
@@ -519,9 +496,7 @@ namespace i2c_master_cases
         return true;
     }
 
-    /**
-     * @brief Compare the observation with the expectation of the MCU.
-     */
+    /// Compare the observation with the expectation of the MCU
     inline void requireExpected(const Case& c, const Expect& e, const Observed& o)
     {
         INFO("case \"" << c.name << "\", source " << e.source);

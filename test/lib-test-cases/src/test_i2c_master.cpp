@@ -114,9 +114,7 @@ TEST_CASE("I2C master time limit of 1 ms", "[i2c][i2c_master]")
 
 namespace
 {
-    /**
-     * @brief Simulated time of a shared case: one millisecond per wait of the driver whenever tickWhen() is true.
-     */
+    /// Simulated time of a shared case: one millisecond per wait of the driver whenever tickWhen() is true
     class CaseTime
     {
     public:
@@ -149,9 +147,7 @@ namespace
         std::unique_ptr<WaitHook> hook;
     };
 
-    /**
-     * @brief Status codes of the receive part: Table 237 0x40, 0x50 for every byte but the last, 0x58 for the last.
-     */
+    /// Status codes of the receive part: Table 237 0x40, 0x50 for every byte but the last, 0x58 for the last
     void appendRead(std::vector<I2cModelStep>& steps, const uint32_t length, const cases::Bus bus)
     {
         if (bus == cases::Bus::ReadAddressNak)
@@ -176,9 +172,7 @@ namespace
         }
     }
 
-    /**
-     * @brief Status codes of one transfer attempt (Table 236/237/242).
-     */
+    /// Status codes of one transfer attempt (Table 236/237/242)
     void appendAttempt(std::vector<I2cModelStep>& steps, const cases::Case& c, const cases::Bus bus)
     {
         if (bus == cases::Bus::BusBusy)
