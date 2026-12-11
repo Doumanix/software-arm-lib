@@ -53,3 +53,21 @@ Disassembly of section .data:
 
 20002b0c <_ZN14AddrTablesBCU113readAddrTableEmPhm>:
 20002b0c:	4770      	bx	lr
+
+20002b10 <_ZNK10UserEeprom9readBlockEmPhm>:
+20002b10:	4770      	bx	lr
+
+20002b14 <_ZNK7UserRam9readBlockEmPhm>:
+20002b14:	4770      	bx	lr
+
+20002b18 <_ZNK6Memory7inRangeEm>:
+20002b18:	4770      	bx	lr
+
+20002b1c <_ZNK11UserRamBCU112statusOffsetEv>:
+20002b1c:	4770      	bx	lr
+
+20002b20 <_ZN10BcuDefault11layerStatusEv>:
+20002b20:	4770      	bx	lr
+
+20002b24 <_ZN7BcuBase4sendEPht>:
+20002b24:	4770      	bx	lr
