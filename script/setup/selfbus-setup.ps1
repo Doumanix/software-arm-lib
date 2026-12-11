@@ -391,29 +391,71 @@ namespace SbSetup {
                    string.Equals(name, "OpenConsole.exe", StringComparison.OrdinalIgnoreCase);
         }
 
-        // Notes the new children of known processes, again until there are none; a child starts after its parent
+        // Notes the new children of known processes (Note)
         static void Scan() {
             List<ProcessEntry> all = Snapshot();
             lock (guard) {
-                bool found = true;
-                while (found) {
-                    found = false;
-                    foreach (ProcessEntry entry in all) {
-                        int id = (int)entry.ProcessId;
-                        Known parent;
-                        if (known.ContainsKey(id) || IsConsoleHost(entry.ExeFile) ||
-                            !known.TryGetValue((int)entry.ParentProcessId, out parent)) {
-                            continue;
-                        }
-                        DateTime start = StartOf(id);
-                        if (start == DateTime.MinValue || start < parent.Start) {
-                            continue;
-                        }
-                        known[id] = new Known { Start = start, Name = entry.ExeFile };
-                        found = true;
-                    }
+                Note(known, self, all, StartOf);
+            }
+        }
+
+        // First removes each noted process but <selfId> whose ID has another start time now: it ended, or its ID
+        // belongs to another process now, whose children are not ours; an ended process gets no new children. Then
+        // notes each process of <all> whose parent is noted and that started after it, again until there are none.
+        // Limit: a child whose parent ends before the next look (within a second) is not noted.
+        static void Note(Dictionary<int, Known> noted, int selfId, List<ProcessEntry> all,
+                         Func<int, DateTime> startOf) {
+            List<int> gone = new List<int>();
+            foreach (KeyValuePair<int, Known> entry in noted) {
+                if (entry.Key != selfId && startOf(entry.Key) != entry.Value.Start) {
+                    gone.Add(entry.Key);
                 }
             }
+            foreach (int id in gone) {
+                noted.Remove(id);
+            }
+            bool found = true;
+            while (found) {
+                found = false;
+                foreach (ProcessEntry entry in all) {
+                    int id = (int)entry.ProcessId;
+                    Known parent;
+                    if (noted.ContainsKey(id) || IsConsoleHost(entry.ExeFile) ||
+                        !noted.TryGetValue((int)entry.ParentProcessId, out parent)) {
+                        continue;
+                    }
+                    DateTime start = startOf(id);
+                    if (start == DateTime.MinValue || start < parent.Start) {
+                        continue;
+                    }
+                    noted[id] = new Known { Start = start, Name = entry.ExeFile };
+                    found = true;
+                }
+            }
+        }
+
+        // Note with made-up processes, for the tests: the noted IDs with their start times, the processes now with
+        // their parents and start times; returns the IDs noted afterwards, sorted
+        public static int[] Accept(int selfId, int[] notedIds, DateTime[] notedStarts, int[] ids, int[] parents,
+                                   DateTime[] starts) {
+            Dictionary<int, Known> noted = new Dictionary<int, Known>();
+            for (int i = 0; i < notedIds.Length; i++) {
+                noted[notedIds[i]] = new Known { Start = notedStarts[i], Name = "" };
+            }
+            List<ProcessEntry> all = new List<ProcessEntry>();
+            Dictionary<int, DateTime> now = new Dictionary<int, DateTime>();
+            for (int i = 0; i < ids.Length; i++) {
+                ProcessEntry entry = new ProcessEntry();
+                entry.ProcessId = (uint)ids[i];
+                entry.ParentProcessId = (uint)parents[i];
+                entry.ExeFile = "test.exe";
+                all.Add(entry);
+                now[ids[i]] = starts[i];
+            }
+            Note(noted, selfId, all, id => now.ContainsKey(id) ? now[id] : DateTime.MinValue);
+            List<int> result = new List<int>(noted.Keys);
+            result.Sort();
+            return result.ToArray();
         }
 
         // Ends the noted processes that still run, their names go to ended

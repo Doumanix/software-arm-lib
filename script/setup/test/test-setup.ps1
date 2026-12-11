@@ -3610,6 +3610,41 @@ if (Start-Case 'ctrl+c ends a child that ignores it after its parent ended') {
     Test-StubbornChild 'SB_TEST_CMAKE_ORPHAN' '91' $true
 }
 
+# The rule by which the watch notes child processes (SbSetup.Children.Accept, made-up processes; 1 is the setup).
+# Noted: 10 (started at 0 s, its ID now belongs to a process started at 50 s), 20 (at 5 s, still running) and 40 (at
+# 7 s, ended). Now: 30 (child of the new 10, at 60 s), 21 (child of 20, at 8 s), 22 (child of the ended 40, at 9 s).
+# Only 1, 20 and 21 may be noted afterwards; with the old rule 10, 30 and 40 stayed noted as well.
+if (Start-Case 'ctrl+c watch notes no child of a process whose ID is used again') {
+    $result = 'not run'
+    try {
+        $tokens = $null
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $Dir 'selfbus-setup.ps1'),
+                                                                          [ref]$tokens, [ref]$errors)
+        $assign = $ast.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            "$($node.Left)" -eq '$SbChildrenCode'
+        }, $false)
+        if ($null -eq ('SbSetup.Children' -as [type])) {
+            Add-Type -TypeDefinition $assign.Right.Expression.Value
+        }
+        $t0 = [datetime]::new(2026, 1, 1)
+        $result = ([SbSetup.Children]::Accept(1, [int[]]@(1, 10, 20, 40),
+            [datetime[]]@($t0, $t0, $t0.AddSeconds(5), $t0.AddSeconds(7)),
+            [int[]]@(1, 10, 20, 30, 21, 22), [int[]]@(0, 4, 1, 10, 20, 40),
+            [datetime[]]@($t0, $t0.AddSeconds(50), $t0.AddSeconds(5), $t0.AddSeconds(60), $t0.AddSeconds(8),
+                          $t0.AddSeconds(9)))) -join ' '
+    } catch {
+        $result = "error: $_"
+    }
+    if ($result -eq '1 20 21') {
+        Write-Pass
+    } else {
+        Write-Fail "noted: $result"
+    }
+}
+
 [Console]::OutputEncoding = $SavedEncoding
 [Console]::Out.WriteLine('')
 [Console]::Out.WriteLine("$Passed passed, $Failed failed, $Skipped skipped")
