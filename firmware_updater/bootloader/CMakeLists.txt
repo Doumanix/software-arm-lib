@@ -117,8 +117,8 @@ if(CMAKE_CROSSCOMPILING)
     set(linkerScript ${CMAKE_CURRENT_SOURCE_DIR}/linkscripts/bootloader_combined.ld)
     # -L: the INCLUDE of the library sections in the linker script is relative to the directory of the script
     target_link_options(${TARGET_ARM} PRIVATE -L ${CMAKE_CURRENT_SOURCE_DIR}/linkscripts -T ${linkerScript})
-    # Relink when the linker script changes, the build system does not track files passed with -T
-    set_target_properties(${TARGET_ARM} PROPERTIES LINK_DEPENDS ${linkerScript})
+    # Relink when the linker scripts change, the build system does not track files passed with -T or included by them
+    set_target_properties(${TARGET_ARM} PROPERTIES LINK_DEPENDS "${linkerScript};${CMAKE_CURRENT_SOURCE_DIR}/../../lpc11xx/lpc11xx_app_sections.ld")
     # Release: the image must end before the boot descriptor block (BOOT_DESCRIPTOR_BLOCK_ADDRESS in
     # inc/boot_descriptor_block.h), 0x3000 - 0x100 = 0x2F00 (application behind the bootloader). The linker script
     # checks it with ASSERT. Debug is not checked: the -O0 bootloader (about 46 kB) reaches beyond the application area anyway.
