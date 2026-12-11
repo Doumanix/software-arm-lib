@@ -131,6 +131,15 @@ private:
     /** @return true if the length field and the last byte of the address table are in the user EEPROM or user RAM */
     bool tableInUserMemory();
 
+    /**
+     * Limits the reads of @ref readAddrTable to the user EEPROM and the user RAM if @p limit; the caller sets
+     * @ref readsUserMemoryOnly back to the returned value. No object with a destructor: in the bus interrupt it would
+     * bring the cleanup code of the exceptions, which lies in the flash.
+     *
+     * @return The limit before
+     */
+    bool limitReads(bool limit);
+
     /** Frees @p copy, unless it is @ref NoTable or nullptr. */
     static void release(const GroupAddressCopy* copy);
 

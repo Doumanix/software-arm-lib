@@ -13,31 +13,6 @@
 #include <atomic>
 #include <new>
 
-namespace
-{
-    /** Limits the reads of the address table to the user EEPROM and the user RAM for its lifetime, if @p limit */
-    class UserMemoryReads
-    {
-    public:
-        UserMemoryReads(bool& readsUserMemoryOnly, const bool limit) :
-            flag(readsUserMemoryOnly),
-            before(readsUserMemoryOnly)
-        {
-            if (limit)
-            {
-                flag = true;
-            }
-        }
-        ~UserMemoryReads() { flag = before; } // also right if the bus interrupt comes in between
-        UserMemoryReads(const UserMemoryReads&) = delete;
-        UserMemoryReads& operator=(const UserMemoryReads&) = delete;
-
-    private:
-        bool& flag;
-        const bool before;
-    };
-} // namespace
-
 const AddrTablesBCU2::GroupAddressCopy AddrTablesBCU2::NoTable = {0, 0, false, nullptr};
 
 AddrTablesBCU2::~AddrTablesBCU2()
@@ -50,8 +25,10 @@ int AddrTablesBCU2::indexOfAddr(const int addr)
     const GroupAddressCopy* copy = groupAddresses;
     if (copy == nullptr)
     {
-        const UserMemoryReads limit(readsUserMemoryOnly, memMapperUnreadable);
-        return AddrTables::indexOfAddr(addr);
+        const bool before = limitReads(memMapperUnreadable);
+        const int index = AddrTables::indexOfAddr(addr);
+        readsUserMemoryOnly = before;
+        return index;
     }
     for (uint16_t i = 0; i < copy->count; i++)
     {
@@ -68,8 +45,10 @@ bool AddrTablesBCU2::tableLength(uint16_t& length)
     const GroupAddressCopy* copy = groupAddresses;
     if (copy == nullptr)
     {
-        const UserMemoryReads limit(readsUserMemoryOnly, memMapperUnreadable);
-        return AddrTables::tableLength(length);
+        const bool before = limitReads(memMapperUnreadable);
+        const bool read = AddrTables::tableLength(length);
+        readsUserMemoryOnly = before;
+        return read;
     }
     if (!copy->tableRead)
     {
@@ -185,15 +164,24 @@ const AddrTablesBCU2::GroupAddressCopy* AddrTablesBCU2::readGroupAddresses()
 
 bool AddrTablesBCU2::tableInUserMemory()
 {
-    const UserMemoryReads limit(readsUserMemoryOnly, true);
+    const bool before = limitReads(true);
     uint16_t length = 0;
-    if (!AddrTables::tableLength(length))
-    {
-        return false;
-    }
     // The last byte of the table is in front of the group address behind the last one
     uint8_t lastByte = 0;
-    return readAddrTable(groupAddressOffset(lastGroupAddressIndex(length) + 1) - 1, &lastByte, 1);
+    const bool inUserMemory = AddrTables::tableLength(length) &&
+                              readAddrTable(groupAddressOffset(lastGroupAddressIndex(length) + 1) - 1, &lastByte, 1);
+    readsUserMemoryOnly = before;
+    return inUserMemory;
+}
+
+bool AddrTablesBCU2::limitReads(const bool limit)
+{
+    const bool before = readsUserMemoryOnly;
+    if (limit)
+    {
+        readsUserMemoryOnly = true;
+    }
+    return before;
 }
 
 void AddrTablesBCU2::release(const GroupAddressCopy* copy)
