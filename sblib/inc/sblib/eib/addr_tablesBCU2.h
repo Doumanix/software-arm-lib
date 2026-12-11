@@ -101,6 +101,12 @@ protected:
         bcu(bcuInstance)
     {}
 
+    /**
+     * @return true while @ref indexOfAddr and @ref tableLength read only the user EEPROM and the user RAM
+     *         (@ref memMapperUnreadableInInterrupt): a table class with its own @ref readAddrTable reads only those.
+     */
+    [[nodiscard]] bool readsOnlyUserMemory() const { return readsUserMemoryOnly; }
+
 private:
     /**
      * RAM copy of the address table, replaced as a whole: the bus interrupt reads the pointer once.

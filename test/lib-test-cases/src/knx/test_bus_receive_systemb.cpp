@@ -110,12 +110,7 @@ namespace
     constexpr uint32_t ExtensionSize = UserEepromStore::PageSize;
 } // namespace
 
-/*
- * Known gap: the bus interrupt of a SYSTEMB reads a table in the range of the MemMapper through
- * BCU2::readUserMemory() (bcu2.cpp), AddrTablesSYSTEMB doesn't search a RAM copy. Expected to fail ([!shouldfail])
- * until it does.
- */
-TEST_CASE("SYSTEMB bus interrupt finds a table in the MemMapper without reading it", "[bus][systemb][!shouldfail]")
+TEST_CASE("SYSTEMB bus interrupt finds a table in the MemMapper without reading it", "[bus][systemb]")
 {
     const bool beforeBegin = GENERATE(false, true);
     CAPTURE(beforeBegin);

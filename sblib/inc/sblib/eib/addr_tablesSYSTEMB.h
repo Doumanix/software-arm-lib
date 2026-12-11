@@ -25,24 +25,26 @@ public:
 
     /**
      * @brief Get the index of a group address in the address table, see @ref AddrTables::indexOfAddr.
-     * @details The index of the first group address is 1. Searches the user memory, SYSTEM B has no RAM copy of the
-     *          group addresses (the copy of @ref AddrTablesBCU2 holds the layout of BCU2). With an extension the bus
-     *          interrupt can't read (@ref extensionUnreadableInInterrupt) only the user EEPROM: a table that runs
-     *          over its end into the extension finds nothing, like a table over the end of the user memory.
+     * @details The index of the first group address is 1. Searches like @ref AddrTablesBCU2::indexOfAddr: with a
+     *          @ref MemMapper only the user EEPROM and the user RAM, a table outside of them in the RAM copy of the
+     *          group addresses in the layout of SYSTEM B (@ref AddrTablesBCU2::memMapperUnreadableInInterrupt). With
+     *          an extension the bus interrupt can't read (@ref extensionUnreadableInInterrupt) only a table in the
+     *          user EEPROM: a table that runs over its end into the extension finds nothing, like a table over the
+     *          end of the user memory.
      */
     int indexOfAddr(int addr) override;
 
     /**
      * @brief Get the number of group addresses, see @ref AddrTables::tableLength.
-     * @details The 2 octets count of the table, without the individual address. Read from the user memory like
-     *          @ref indexOfAddr; with an extension the bus interrupt can't read only from the user EEPROM, a count
-     *          outside of it is no table.
+     * @details The 2 octets count of the table, without the individual address. Read like @ref indexOfAddr; with an
+     *          extension the bus interrupt can't read only from the user EEPROM, a count outside of it is no table.
      */
     [[nodiscard]] bool tableLength(uint16_t& length) override;
 
     /**
-     * @brief SYSTEM B keeps no RAM copy of the group addresses: from now on @ref indexOfAddr and @ref tableLength
-     *        read only the user EEPROM. @ref readAddrTable and @ref readAssocTable still read the whole user memory.
+     * @brief SYSTEM B keeps no RAM copy of the group addresses for the extension: from now on @ref indexOfAddr and
+     *        @ref tableLength read only the user EEPROM. @ref readAddrTable and @ref readAssocTable still read the
+     *        whole user memory.
      */
     void extensionUnreadableInInterrupt() override;
 
@@ -85,6 +87,14 @@ private:
      *         behind the last entry.
      */
     bool readTable(uint16_t tableStart, uint32_t entrySize, uint32_t offset, uint8_t* buffer, uint32_t length);
+
+    /**
+     * Read bytes of the user memory by virtual address: only the user EEPROM and the user RAM while the search reads
+     * only those (@ref readsOnlyUserMemory), else also an extension or the @ref MemMapper (@ref BCU2::readUserMemory).
+     *
+     * @return true if all bytes were read
+     */
+    bool readMemory(uint32_t address, uint8_t* buffer, uint32_t length) const;
 
     SYSTEMB* bcu;
     bool searchUserEepromOnly = false; //!< Set by @ref extensionUnreadableInInterrupt

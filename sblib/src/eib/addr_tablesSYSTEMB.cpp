@@ -29,14 +29,14 @@ int AddrTablesSYSTEMB::indexOfAddr(const int addr)
             return -1;
         }
     }
-    return AddrTables::indexOfAddr(addr);
+    return AddrTablesBCU2::indexOfAddr(addr); // the RAM copy with a MemMapper, see there
 }
 
 bool AddrTablesSYSTEMB::tableLength(uint16_t& length)
 {
     if (!searchUserEepromOnly)
     {
-        return AddrTables::tableLength(length);
+        return AddrTablesBCU2::tableLength(length);
     }
     uint8_t count[TableLengthFieldSize];
     if (!bcu->userEeprom->read(bcu->userEeprom->addrTabAddr(), count, TableLengthFieldSize))
@@ -71,7 +71,7 @@ bool AddrTablesSYSTEMB::readTable(const uint16_t tableStart, const uint32_t entr
     }
 
     uint8_t count[TableLengthFieldSize];
-    if (!bcu->readUserMemory(tableStart, count, TableLengthFieldSize))
+    if (!readMemory(tableStart, count, TableLengthFieldSize))
     {
         return false;
     }
@@ -81,5 +81,14 @@ bool AddrTablesSYSTEMB::readTable(const uint16_t tableStart, const uint32_t entr
     {
         return false;
     }
-    return bcu->readUserMemory(tableStart + offset, buffer, length);
+    return readMemory(tableStart + offset, buffer, length);
+}
+
+bool AddrTablesSYSTEMB::readMemory(const uint32_t address, uint8_t* buffer, const uint32_t length) const
+{
+    if (readsOnlyUserMemory())
+    {
+        return bcu->BcuDefault::readUserMemory(address, buffer, length);
+    }
+    return bcu->readUserMemory(address, buffer, length);
 }
