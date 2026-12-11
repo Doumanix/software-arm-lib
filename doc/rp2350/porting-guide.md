@@ -145,14 +145,22 @@ fails if a function reached by direct calls from `alarmIrq`, `pioRxIrq`, the bus
 `Bus::timerInterruptHandler`) or the functions that the bus interrupt calls virtually lies in flash, and names the
 function, its caller and the source file whose object belongs into both lists. These virtual calls are the
 implementations of the bus callbacks (`finishedSendingTelegram()`, `getLayerStatus()` of `CallbackBus`) and of the
-address table (`indexOfAddr()`, `tableLength()` and `readAddrTable()` of `AddrTables`). The build also fails if a
-program with the bus lacks one of the fixed entries (renamed) or if the `EXCLUDE_FILE` lists of `.text` and `.rodata`
-differ. Other indirect calls (virtual functions, function pointers) are not followed, and interrupt handlers of the
-application are not checked; an application that needs one in RAM places it there with `__not_in_flash_func`. The
-check covers only the objects of the list reached this way: objects whose functions the interrupt reaches only through
-further virtual calls (for example the `readBlock()` of `userRam` and `userEeprom`) or not at all keep their place in
-the list without a check, so a passing check does not prove the list complete. After a failed check the ELF, BIN and
-HEX files of the program stay in the build directory; they must not be flashed.
+address table (`indexOfAddr()`, `tableLength()` and `readAddrTable()` of `AddrTables`), the calls behind
+`readAddrTable()` (`readBlock()` of `UserEeprom`, `UserEepromBCU2` and `UserRam`, `Memory::inRange()`, `addrTabAddr()`
+of `UserEepromBCU2` and `UserEepromSYSTEMB`, `UserRamBCU1::statusOffset()`) and `BcuDefault::layerStatus()` and
+`BcuBase::send()`. The build also fails if a program with the bus lacks one of the fixed entries or if one of these
+patterns matches no function (a renamed function or a changed signature would leave its path unchecked); the pattern
+of `addrTabAddr()` must match only in a program with `UserEepromBCU2` (every BCU2, mask and SYSTEMB), the BCU1 has
+none. It also fails if the `EXCLUDE_FILE` lists of `.text` and `.rodata` differ. Other indirect calls (virtual
+functions, function pointers) are not followed, and interrupt handlers of the application are not checked; an
+application that needs one in RAM places it there with `__not_in_flash_func`. The check covers only the objects of
+the list reached this way: objects that the interrupt reaches only through further indirect calls or not at all keep
+their place in the list without a check, so a passing check does not prove the list complete. Not checked, and in
+flash: behind `readAddrTable()` of the BCU2 and the masks derived from it, `BCU2::readUserMemory()` calls the memory
+extension (`UserMemoryExtension`) and the `MemMapper` if the table address lies outside of the user EEPROM and the
+user RAM, and the user EEPROM calls its backend (`UserEepromStore` with `EepromPageStore` etc.) if one is set. These
+run in the interrupt only then and read from the XIP. After a failed check the ELF, BIN and HEX files of the program
+stay in the build directory; they must not be flashed.
 
 **Pin function of the TX pin.** The `OUTPUT_MATCH` pin mode of `PIN_EIB_TX` selects the PIO
 function. Do not configure `PIN_EIB_TX` or `PIN_EIB_RX` in the application.
