@@ -9,7 +9,7 @@
 # links again. Needs only arm-none-eabi-objcopy and od (busybox of MCUXpresso on Windows).
 #
 # Called from the post-build steps of the MCUXpresso projects:
-#   sh "${workspace_loc:/sblib}/../lpc11xx/check_lpc_image.sh" "${BuildArtifactFileName}"
+#   sh "${workspace_loc:/${ProjName}/src/lpc11xx}/check_lpc_image.sh" "${BuildArtifactFileName}"
 #
 # Usage: sh check_lpc_image.sh <image.axf>
 

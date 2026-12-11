@@ -37,7 +37,8 @@ The examples, the bootloader and the bootloaderupdater of this repository name `
 An MCUXpresso project links this directory as the folder `src/lpc11xx` in its `.project`. All projects use the same
 linker scripts from this directory: `lpc11xx_mcux_standalone.ld`, `lpc11xx_mcux_flashstart_0x3000.ld` and
 `lpc11xx_mcux_flashstart_0x7000.ld`. Each executable configuration names the script without a path and adds
-`-L "${workspace_loc:/sblib}/../lpc11xx"` (library search path) and `-Xlinker --require-defined=Reset_Handler`
+`-L "${workspace_loc:/${ProjName}/src/lpc11xx}"` (library search path, the linked folder of the project) and
+`-Xlinker --require-defined=Reset_Handler`
 (the link stops if the start-up code is missing). A project with another flash end or stack reserve adds
 `-Xlinker --defsym=SB_FLASH_END=<address>` or `-Xlinker --defsym=SB_STACK_SIZE=<size>` (defaults 0xF000 and 0x800).
 
@@ -52,7 +53,7 @@ For a library checked out elsewhere, put a link with this name next to the apps 
 `.project`; a workspace path variable with the same name does not override it. The IDE does not read the environment
 variable `SB_PATH_TO_SBLIB_REPO` of the CMake build.
 
-**Two library states:** the IDE takes `libsblib.a` from the workspace project `sblib`, but the start-up code from
-`SBLIB_LOC` and the linker scripts from the directory next to the workspace project `sblib`. If the workspace project
-`sblib` was imported from another checkout than the one next to the apps, the IDE builds both states together without
-a message. Import `sblib` and `CMSIS_CORE_LPC11xx` from the library clone next to the apps.
+**Two library states:** start-up code, linker scripts and the post-build image check `check_lpc_image.sh` come from
+the linked folder `src/lpc11xx`. Only `libsblib.a` and the include files come from the workspace project `sblib`. If
+`sblib` was imported from another checkout than the one `src/lpc11xx` points to, the IDE builds both states together
+without a message. Import `sblib` and `CMSIS_CORE_LPC11xx` from the library clone next to the apps.
