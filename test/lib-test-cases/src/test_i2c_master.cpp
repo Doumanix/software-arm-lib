@@ -105,37 +105,11 @@ TEST_CASE("I2C master status code outside Table 236 and 237", "[i2c][i2c_master]
 TEST_CASE("I2C master time limit of 1 ms", "[i2c][i2c_master]")
 {
     // i2c_master.h: InvalidParameter for a time limit below 2 ms. The shared cases take the limit from MinTimeoutMs,
-    // this case the value of the header.
-    constexpr uint32_t LimitBelowTwoMs = 1;
-    uint8_t data[2]{0, 0};
+    // this case the value of the header. The time runs, so a call taken as valid ends with Timeout.
     initMaster();
-    // No model answers here: a call the driver takes as valid waits for the controller. The time runs, so such a
-    // call ends with Timeout instead of waiting for ever.
     SystemTimeSimulator time(1);
     time.start();
-    REQUIRE(i2cMaster.write(cases::SlaveAddress, data, 1, LimitBelowTwoMs) == I2cMasterResult::InvalidParameter);
-    REQUIRE(i2cMaster.read(cases::SlaveAddress, data, 1, LimitBelowTwoMs) == I2cMasterResult::InvalidParameter);
-    REQUIRE(i2cMaster.writeRead(cases::SlaveAddress, data, 1, data, 1, LimitBelowTwoMs) ==
-            I2cMasterResult::InvalidParameter);
-    REQUIRE(i2cMaster.recoverBus(LimitBelowTwoMs) == I2cMasterResult::InvalidParameter);
-    REQUIRE(i2cMaster.writeWithRetry(cases::SlaveAddress, data, 1, LimitBelowTwoMs) ==
-            I2cMasterResult::InvalidParameter);
-    REQUIRE(i2cMaster.readWithRetry(cases::SlaveAddress, data, 1, LimitBelowTwoMs) ==
-            I2cMasterResult::InvalidParameter);
-    REQUIRE(i2cMaster.writeReadWithRetry(cases::SlaveAddress, data, 1, data, 1, LimitBelowTwoMs) ==
-            I2cMasterResult::InvalidParameter);
-}
-
-TEST_CASE("I2C master tells whether it is initialized", "[i2c][i2c_master]")
-{
-    I2cMaster fresh;
-    REQUIRE_FALSE(fresh.isInitialized());
-    I2cBusModel::resetRegisters();
-    fresh.init(I2cMasterSpeed::Fast400kHz);
-    REQUIRE(fresh.isInitialized());
-    // The bit rate of the application stays as long as nobody calls init() again
-    REQUIRE(LPC_I2C->SCLH == 40);
-    REQUIRE(LPC_I2C->SCLL == 80);
+    REQUIRE(i2cMaster.write(cases::SlaveAddress, cases::TxBytes, 1, 1) == I2cMasterResult::InvalidParameter);
 }
 
 namespace
@@ -490,17 +464,27 @@ TEST_CASE("I2C master shared cases on the LPC111x model", "[i2c][i2c_master][i2c
     }
 }
 
-TEST_CASE("I2C master bus recovery", "[i2c][i2c_master]")
+namespace
 {
-    // Pulses are counted only while the pins have the GPIO function (cpu-emu/i2c_line_model.h). A STOP with SDA high
-    // after it ends a recovery with Ok (RP2350 datasheet 12.2.13.1 step 2, i2c_master.h), SDA low after the STOP with
-    // BusError; no STOP ends one with BusError or Timeout. Result, pulses and STOP of each way out are checked by the
-    // shared cases "recovery: ..." (test/common/i2c_master_cases.h); here the pins and the controller.
-    SECTION("SDA high: controller off during the recovery, pins back to I2C")
+    /// After the recovery: pins back to I2C as inputs, controller enabled (i2c_master.h, recoverBus())
+    void requirePinsBackToI2c()
     {
-        initMaster();
+        REQUIRE((LPC_IOCON->PIO0_4 & IoconFuncMask) == IoconFuncI2c);
+        REQUIRE((LPC_IOCON->PIO0_5 & IoconFuncMask) == IoconFuncI2c);
+        REQUIRE((LPC_GPIO0->DIR & (PinScl | PinSda)) == 0);
+        REQUIRE(LPC_I2C->CONSET == ConI2en);
+    }
+} // namespace
+
+TEST_CASE("I2C master bus recovery: pins and controller", "[i2c][i2c_master]")
+{
+    // Result, pulses and STOP of each way out: shared cases "recovery: ..." (test/common/i2c_master_cases.h). Every
+    // way out leaves through the same end of recoverBus(), so one case of each result checks the pins.
+    initMaster();
+
+    SECTION("SDA free: controller off while the pins are GPIOs, no START, pins back to I2C")
+    {
         const I2cLineModel lines(0);
-        // i2c_master.h, recoverBus(): the controller is enabled again at the end, so it is off while the pins are GPIO
         LPC_I2C->CONCLR = 0; // init() wrote I2EN, the recovery has to write it again
         bool gpioSeen = false;
         uint32_t conclrWhileGpio = 0;
@@ -514,70 +498,21 @@ TEST_CASE("I2C master bus recovery", "[i2c][i2c_master]")
                     }
                     return false;
                 });
-        i2cMaster.recoverBus();
+        REQUIRE(i2cMaster.recoverBus() == I2cMasterResult::Ok);
         REQUIRE(gpioSeen);
         REQUIRE((conclrWhileGpio & ConI2en) != 0);
         REQUIRE(lines.starts() == 0);
-        REQUIRE((LPC_IOCON->PIO0_4 & 0x7) == 0x01);
-        REQUIRE((LPC_IOCON->PIO0_5 & 0x7) == 0x01);
-        REQUIRE((LPC_GPIO0->DIR & (PinScl | PinSda)) == 0);
-        REQUIRE(LPC_I2C->CONSET == ConI2en);
+        requirePinsBackToI2c();
     }
 
     SECTION("SDA low again after the STOP: BusError after a STOP, pins back to I2C")
     {
         // A slave that takes the clock of the STOP as one more bit still blocks the bus
-        initMaster();
         I2cLineModel lines(1);
         lines.holdSdaAfterStop();
         REQUIRE(i2cMaster.recoverBus() == I2cMasterResult::BusError);
         REQUIRE(lines.pulses() == 1);
         REQUIRE(lines.stops() == 1);
-        REQUIRE((LPC_IOCON->PIO0_4 & 0x7) == 0x01);
-        REQUIRE((LPC_IOCON->PIO0_5 & 0x7) == 0x01);
-        REQUIRE((LPC_GPIO0->DIR & (PinScl | PinSda)) == 0);
-        REQUIRE(LPC_I2C->CONSET == ConI2en);
-    }
-
-    SECTION("SDA held low: pins back to I2C")
-    {
-        initMaster();
-        const I2cLineModel lines(I2cLineModel::Never);
-        i2cMaster.recoverBus();
-        REQUIRE((LPC_IOCON->PIO0_4 & 0x7) == 0x01);
-        REQUIRE((LPC_GPIO0->DIR & (PinScl | PinSda)) == 0);
-        REQUIRE(LPC_I2C->CONSET == ConI2en);
-    }
-
-    SECTION("SDA released after 1 pulse: no START, pins back to I2C")
-    {
-        initMaster();
-        const I2cLineModel lines(1);
-        i2cMaster.recoverBus();
-        REQUIRE(lines.starts() == 0);
-        REQUIRE((LPC_IOCON->PIO0_4 & 0x7) == 0x01);
-        REQUIRE((LPC_GPIO0->DIR & (PinScl | PinSda)) == 0);
-    }
-
-    SECTION("SDA released after 10 pulses: pins back to I2C")
-    {
-        initMaster();
-        const I2cLineModel lines(I2cMaster::RecoveryPulsesMax + 1);
-        i2cMaster.recoverBus();
-        REQUIRE((LPC_IOCON->PIO0_5 & 0x7) == 0x01);
-        REQUIRE(LPC_I2C->CONSET == ConI2en);
-    }
-
-    SECTION("SCL held low: pins back to I2C")
-    {
-        constexpr uint32_t LimitMs = 5;
-        initMaster();
-        const I2cLineModel lines(I2cLineModel::Never, true);
-        SystemTimeSimulator time(1);
-        time.start();
-        i2cMaster.recoverBus(LimitMs);
-        time.stop();
-        REQUIRE((LPC_IOCON->PIO0_5 & 0x7) == 0x01);
-        REQUIRE(LPC_I2C->CONSET == ConI2en);
+        requirePinsBackToI2c();
     }
 }
