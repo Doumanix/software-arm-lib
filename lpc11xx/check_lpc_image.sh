@@ -1,8 +1,8 @@
 #!/bin/sh
 # MCUXpresso post-build check, same as lpc11xx/check_lpc_image.cmake in the CMake build, for an image starting at 0x0.
 # Fails if the sum of the first eight 32 bit words (little endian, modulo 2^32) is not 0, the vector table
-# checksum of the LPC111x boot ROM (UM10398, chapter "Criterion for valid user code"), or if the word at
-# address 0x2FC is one of the code read protection values (UM10398, chapter "Code read protection").
+# checksum of the LPC111x boot ROM (UM10398 Rev. 12.4, 26.3.3, "Criterion for valid user code"), or if the word
+# at address 0x2FC is one of the code read protection values (UM10398 Rev. 12.4, 26.3.8, "Code read protection").
 # CRP3 disables SWD and ISP permanently.
 # MCUXpresso ignores the exit code of post-build steps. Therefore the error line has the GCC format,
 # which marks the build as failed, and the .axf is removed, so it can not be flashed and the next build
