@@ -1,9 +1,9 @@
 # RP235x CI for the public forks (software-arm-lib and software-arm-incubation), identical copy in
 # both repositories as .github/workflows/rp235x-ci.yml. GitHub-hosted runners only.
 #
-# Layout (as the out8 presets expect it):
+# Layout (library next to the apps, no submodule; SB_PATH_TO_SBLIB_REPO names it for cmake/sblib_repo.cmake):
 #   apps/                    software-arm-incubation
-#   apps/software-arm-lib/   software-arm-lib (external Pico SDK below)
+#   software-arm-lib/        software-arm-lib (external Pico SDK below)
 # The repository that triggered the run is checked out at the pushed commit, the other one at
 # the branch RP235x-compatibility of the same owner.
 #
@@ -45,6 +45,7 @@ env:
   NINJA_SHA256: 6f98805688d19672bd699fbbfa2c2cf0fc054ac3df1f0e6a47664d963d530255
   PICOTOOL_VERSION: 2.2.0
   PICO_SDK_PATH: ${{ github.workspace }}/pico-sdk
+  SB_PATH_TO_SBLIB_REPO: ${{ github.workspace }}/software-arm-lib
 
 jobs:
   cloud:
@@ -64,7 +65,7 @@ jobs:
         with:
           repository: ${{ env.LIB_REPO }}
           ref: ${{ env.LIB_REF }}
-          path: apps/software-arm-lib
+          path: software-arm-lib
       - name: Cache Pico SDK 2.2.0
         id: cache-pico-sdk
         uses: actions/cache@v4
@@ -84,7 +85,7 @@ jobs:
         run: test "$(git -C pico-sdk rev-parse HEAD)" = a1438dff1d38bd9c65dbd693f0e5db4b9ae91779
       - name: Versions
         run: |
-          echo "apps $(git -C apps rev-parse --short HEAD), sblib $(git -C apps/software-arm-lib rev-parse --short HEAD)"
+          echo "apps $(git -C apps rev-parse --short HEAD), sblib $(git -C software-arm-lib rev-parse --short HEAD)"
           git -C pico-sdk rev-parse HEAD
 
       - name: Cache ninja
@@ -187,13 +188,13 @@ jobs:
           echo "PICOTOOL_DIR=$(dirname "$cfg")" >> "$GITHUB_ENV"
 
       - name: Host tests (lib-test-cases x64)
-        working-directory: apps/software-arm-lib/test/lib-test-cases
+        working-directory: software-arm-lib/test/lib-test-cases
         run: |
           cmake --preset x64
           cmake --build --preset debug-x64
           ctest --preset test-debug-x64 --output-on-failure --no-tests=error
       - name: Host tests (lib-test-cases x64, alignment trap)
-        working-directory: apps/software-arm-lib/test/lib-test-cases
+        working-directory: software-arm-lib/test/lib-test-cases
         shell: bash
         run: |
           # Whole suite of preset x64 in its own build folder (the normal x64 run above stays untouched), with an alignment trap:
@@ -215,7 +216,7 @@ jobs:
           fi
           echo "lib-test-cases x64 (alignment trap): ${total} CTest cases, all passed" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Host tests (lib-test-cases x64_rp, MemMapper large indices)
-        working-directory: apps/software-arm-lib/test/lib-test-cases
+        working-directory: software-arm-lib/test/lib-test-cases
         shell: bash
         run: |
           # x64_rp = x64 with SBLIB_MEMMAPPER_LARGE_INDICES=ON (16-bit MemMapper entries as on the RP2350). The preset is mandatory:
@@ -242,7 +243,7 @@ jobs:
           fi
           echo "lib-test-cases x64_rp (MemMapper large indices): ${total} CTest cases, all passed" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Host tests (RP2350 port, test/rp2350-host)
-        working-directory: apps/software-arm-lib/test/rp2350-host
+        working-directory: software-arm-lib/test/rp2350-host
         shell: bash
         run: |
           # The programs are what CTest knows (add_test in test/rp2350-host/CMakeLists.txt), no name list here. Rules: every registered
@@ -287,7 +288,7 @@ jobs:
         run: |
           for ex in rp2350-smoke rp2350-knx-bcu1; do
             echo "::group::$ex"
-            (cd "apps/software-arm-lib/examples/$ex" && cmake --workflow --preset build-rp2350-pico2-all)
+            (cd "software-arm-lib/examples/$ex" && cmake --workflow --preset build-rp2350-pico2-all)
             echo "::endgroup::"
           done
       - name: out8-bcu1 RP2350
@@ -300,7 +301,7 @@ jobs:
           {
             echo "### RP2350 Release (Arm GNU ${ARM_GNU_VERSION})"
             echo '```'
-            find apps -path '*cmake-build/rp2350-pico2/Release/*.elf' -print0 | sort -z | \
+            find apps software-arm-lib -path '*cmake-build/rp2350-pico2/Release/*.elf' -print0 | sort -z | \
               xargs -0 -r "$ARM_TOOLCHAIN_PATH/bin/arm-none-eabi-size" | sed "s|$GITHUB_WORKSPACE/||"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
@@ -311,5 +312,7 @@ jobs:
           path: |
             apps/**/cmake-build/rp2350-pico2/Release/*.elf
             apps/**/cmake-build/rp2350-pico2/Release/*.uf2
+            software-arm-lib/**/cmake-build/rp2350-pico2/Release/*.elf
+            software-arm-lib/**/cmake-build/rp2350-pico2/Release/*.uf2
           retention-days: 14
           if-no-files-found: warn
