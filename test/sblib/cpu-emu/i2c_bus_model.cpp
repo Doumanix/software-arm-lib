@@ -273,7 +273,7 @@ void I2cBusModel::handleStartRequest()
     const uint32_t conclr = _LPC_I2C.CONCLR;
     control = ((control & ~conclr) | (conset & ConMask)) & ~ConSi;
     idle = false;
-    addRecord({I2cModelNoState, true, conset, conclr, false, 0, control, false});
+    addRecord({I2cModelNoState, conset, conclr, false, 0, control, false});
     presentNext();
 }
 
@@ -294,17 +294,16 @@ void I2cBusModel::handleStep()
         // The driver released the bus (CONSET 0, STA and AA cleared) and has already requested the next START
         // (retry) before the model saw the release; that request cleared the same bits with SI.
         control = (control & ~conclr) & ~ConSi;
-        addRecord({lastStatus, true, 0, conclr, false, 0, control, false});
+        addRecord({lastStatus, 0, conclr, false, 0, control, false});
         writeStat(I2cModelNoState);
         phase = Phase::Idle;
         handleStartRequest();
         return;
     }
 
-    I2cModelRecord record{lastStatus, false, 0, conclr, false, 0, 0, false};
+    I2cModelRecord record{lastStatus, 0, conclr, false, 0, 0, false};
     if ((conset & ConsetModelMarker) == 0)
     {
-        record.consetWritten = true;
         record.conset = conset;
     }
     if ((dat & DatDriverMask) == 0)
@@ -348,7 +347,7 @@ void I2cBusModel::handleForcedAccess()
     // CONCLR still holds the value of the START request, the driver only sets STO here
     const uint32_t conclr = _LPC_I2C.CONCLR;
     control = (control | (conset & ConMask)) & ~ConSi;
-    addRecord({I2cModelNoState, true, conset, conclr, false, 0, control, true});
+    addRecord({I2cModelNoState, conset, conclr, false, 0, control, true});
     // No STOP on the bus, the controller acts as if a STOP was received and sends the START (Fig 59)
     control &= ~ConSto;
     presentNext();

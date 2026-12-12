@@ -1,34 +1,21 @@
 /**
  * Adapter of the I2C line core (test/common/i2c_line_core.h) on the LPC111x: the lines SCL (PIO0_4) and SDA (PIO0_5)
- * while the I2C master drives them as GPIOs, for the bus recovery (UM10398 15.10.6.4, Fig 60)
+ * while the I2C master drives them as GPIOs for the bus recovery (UM10398 15.10.6.4, Fig 60)
  *
- * The model is a wait hook (wait_hook.h) for its lifetime, so it acts only in the I2C tests that create it. The GPIO
- * registers stay plain memory. In each wait of the driver (elapsed(), delay(), delayMicroseconds()) the model takes a
- * snapshot of the pins and reports to the core whether the master pulls SCL and SDA low:
- *  - a pin is a GPIO output if its DIR bit is set and it has the GPIO function in IOCON (FUNC = 0, chapter 8,
- *    Table 116 and Table 117),
- *  - the output latch follows UM10398 12.3.1: a pin that becomes a GPIO output takes the level of its line into the
- *    latch ("the pins mirror the current logic level"); a write reaches the latch only while the pin is a GPIO output
- *    ("If a pin is configured as GPIO input, a write to the GPIOnDATA register has no effect on the pin level", the
- *    same for another function),
- *  - the master pulls a line low if its pin is a GPIO output with the latch 0.
- * The writes of the output value: after each snapshot the model puts the value Marker into the words
- * MASKED_ACCESS[0x10] (SCL), [0x20] (SDA) and [0x30] (both). A word that holds another value at the next snapshot
- * was written by the driver with that value, on the pins of its index (12.4.1). The driver does not write DATA.
- * The model writes only the bits 4 and 5 of DATA: the latch of a GPIO output, else the level of the line (12.3.1).
+ * The model is a wait hook (wait_hook.h) for its lifetime. In each wait of the driver it takes a snapshot of the pins
+ * and tells the core whether the master pulls SCL or SDA low:
+ *  - a pin is a GPIO output if its DIR bit is set and it has the GPIO function in IOCON (Table 116/117),
+ *  - a pin that becomes an output takes the level of its line into its latch; a write reaches the latch only while
+ *    the pin is an output (12.3.1),
+ *  - the driver writes the output value through MASKED_ACCESS[0x10], [0x20] or [0x30] (12.4.1). The model keeps the
+ *    value Marker in these words; another value at the next snapshot is a write of the driver.
+ * DATA bits 4 and 5 read the latch of an output, else the level of the line.
  *
- * Gap: a snapshot does not show the order of the accesses between two waits. On the target a write of the output
- * value before the switch to output has no effect (12.3.1); the model applies every write as if it came after the
- * DIR value of the snapshot. The order in pullLow() of sblib/src/lpc11xx/i2c_master.cpp (DIR first, then the output
- * value) is therefore checked by review and on the device, not by this model; a missing write of the output value is
- * seen here (no clock pulse).
+ * Gap: a snapshot does not show the order of the accesses between two waits; the model applies a write as if it came
+ * after the DIR value of the snapshot. That pullLow() sets DIR before the value is checked on the device.
  *
- * The model also counts the recovery runs: the pins change from the I2C function to GPIO between two snapshots.
- *
- * Time: a master that keeps SCL low through a wait in which nothing changes on the pins makes no progress (a STOP
- * that does not release SCL, for example). The model then advances millis() by one millisecond in that wait, so a
- * time limit of the driver ends the call instead of the test hanging. A recovery that changes a pin in every wait
- * gets no time from the model.
+ * The model counts the recovery runs (the pins change from I2C to GPIO). If the master holds SCL low and nothing
+ * changes in a wait, the model advances millis() by 1 ms, so a time limit of the driver ends the call.
  *
  * @par
  * This program is free software; you can redistribute it and/or modify
@@ -43,9 +30,7 @@
 #include "wait_hook.h"
 #include "../../common/i2c_line_core.h"
 
-/**
- * @brief Lines of the I2C master as GPIOs with a slave that holds SDA, see the file comment.
- */
+/// Lines of the I2C master as GPIOs with a slave that holds SDA, see the file comment
 class I2cLineModel
 {
 public:
@@ -55,12 +40,7 @@ public:
     /// Value of the watched MASKED_ACCESS words between two waits (reserved bits 31:12, UM10398 Table 173)
     static constexpr uint32_t Marker = 0xA5A50000u;
 
-    /**
-     * @brief Install the model in the waits for its lifetime.
-     *
-     * @param sdaReleasedAfter The slave holds SDA low until this many clock pulses, 0: SDA free, Never: held.
-     * @param sclHeld          The slave holds SCL low.
-     */
+    /// Install the model in the waits for its lifetime; the slave holds the lines as in I2cLineCore.
     explicit I2cLineModel(uint32_t sdaReleasedAfter, bool sclHeld = false);
     ~I2cLineModel();
 
@@ -86,8 +66,7 @@ private:
     /// Number of watched MASKED_ACCESS words
     static constexpr uint32_t WatchedWords = 3;
 
-    /// Snapshot of the pins in a wait, see the file comment. @return false (the model acts on no register a driver
-    /// waits for).
+    /// Snapshot of the pins in a wait, see the file comment. @return false (no register a driver waits for).
     bool step();
 
     I2cLineCore lines;
