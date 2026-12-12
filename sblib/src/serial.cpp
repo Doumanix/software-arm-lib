@@ -328,12 +328,15 @@ uint32_t Serial::write(const uint8_t* data, const uint32_t count)
         return 0;
     }
 
+    const bool transmitBufferWasEmpty = transmitBuffer->empty();
     uint32_t written = 0;
     for (uint32_t i = 0; i < count; i++)
     {
         while (!transmitBuffer->push(data[i]))
         {
-            // Wait until there is space in the transmit buffer
+            // The transmit buffer is full. Start the transmitter in case it is idle, otherwise no interrupt
+            // makes space. If it is sending, the interrupt finds the THR not empty and returns.
+            setPendingInterrupt(UART_IRQn);
             waitForInterrupt();
         }
         written++;
@@ -345,15 +348,16 @@ uint32_t Serial::write(const uint8_t* data, const uint32_t count)
 #endif
     }
 
-    if (transmitBuffer->available() == count)
+    // Start the transmitter in case it is idle
+    setPendingInterrupt(UART_IRQn);
+
+    if (transmitBufferWasEmpty)
     {
-        // Transmitter hold register is empty (THRE)
-        setPendingInterrupt(UART_IRQn);
         writeDirect += written;
     }
     else
     {
-        writeQueued+= written;
+        writeQueued += written;
     }
     return written;
 }
@@ -420,6 +424,13 @@ FORCE_INLINE uint32_t Serial::fillUartTxFifoWithRingBuffer()
         bytesWrittenToFIFO++;
         LPC_UART->THR = nextByteToSend;
         transmitCounter++;
+#ifdef IAP_EMULATION
+        // for unit testing only
+        if (transmitterModel)
+        {
+            sentBytesBuffer.push_back(nextByteToSend);
+        }
+#endif
     }
     return bytesWrittenToFIFO;
 }
@@ -556,6 +567,10 @@ void Serial::handleLineError(const uint8_t errorFlags, const uint8_t faultyByte)
 #ifdef IAP_EMULATION
 void Serial::testSimulateByteSent([[maybe_unused]]const uint8_t sentByte)
 {
+    if (transmitterModel)
+    {
+        return; // The test runs the interrupt handler itself
+    }
 
     testSetInterruptPending(IIR_INTID_THRE, &LPC_UART->THR, 0, &LPC_UART->LSR, LSR_THRE, true);
     sentBytesBuffer.push_back(sentByte);
@@ -662,5 +677,11 @@ const std::vector<uint8_t>& Serial::testGetSentBytes()
 void Serial::testClearSentBytes()
 {
     sentBytesBuffer.clear();
+}
+
+bool Serial::transmitterModel = false;
+void Serial::testUseTransmitterModel(const bool use)
+{
+    transmitterModel = use;
 }
 #endif

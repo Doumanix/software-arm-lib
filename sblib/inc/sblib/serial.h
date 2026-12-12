@@ -240,6 +240,9 @@ public:
     /**
      * @brief Write a number of bytes to the serial port.
      *
+     * @details Waits while the transmit buffer is full and starts the transmitter if it is idle, so also more bytes
+     *          than the transmit buffer holds are written.
+     *
      * @param data  The bytes to write.
      * @param count The number of bytes to write.
      * @return The number of bytes that were written.
@@ -413,6 +416,19 @@ public:
      */
     static void testClearSentBytes();
 
+    /**
+     * @brief Model the transmitter in the test instead of sending every byte at once.
+     *
+     * @details By default write() simulates that each byte is sent immediately (testSimulateByteSent()), so the
+     *          transmit buffer never fills. With the model, write() only fills the transmit buffer. The bytes leave
+     *          it only in uartInterruptHandler(), which the test runs, and testGetSentBytes() returns the bytes
+     *          written to the THR.
+     *
+     * @param use True to use the model, false for the default.
+     * @warning This method is only for unit testing and should never be used in production code.
+     */
+    static void testUseTransmitterModel(bool use);
+
     /*****************************************************/
     /* Private methods below are only for unit testing.  */
     /*****************************************************/
@@ -507,6 +523,8 @@ private:
      * @warning This buffer is only for unit testing and should never be used in production code.
      */
     static std::vector<uint8_t> sentBytesBuffer;
+
+    static bool transmitterModel; //!< True if the test models the transmitter, see testUseTransmitterModel()
 #endif
 };
 
