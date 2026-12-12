@@ -383,6 +383,15 @@ namespace
         observed.resetAtEnd = (LPC_I2C->CONCLR == (ConAa | ConSi | ConSta | ConI2en)) && (LPC_I2C->CONSET == ConI2en);
     }
 
+    /// After the recovery: pins back to I2C as inputs, controller enabled (i2c_master.h, recoverBus())
+    void requirePinsBackToI2c()
+    {
+        REQUIRE((LPC_IOCON->PIO0_4 & IoconFuncMask) == IoconFuncI2c);
+        REQUIRE((LPC_IOCON->PIO0_5 & IoconFuncMask) == IoconFuncI2c);
+        REQUIRE((LPC_GPIO0->DIR & (PinScl | PinSda)) == 0);
+        REQUIRE(LPC_I2C->CONSET == ConI2en);
+    }
+
     /**
      * @brief Run a shared case against the models. The model of the lines (cpu-emu/i2c_line_model.h) holds SDA as the
      *        case says (sdaReleasedAfter, over all recovery runs of the call) and SCL if sclHeld is set; it counts the
@@ -420,6 +429,11 @@ namespace
             // The time runs freely here: after the limit, and at most once the limit later
             observed.endedAtLimit = (duration > c.timeoutMs) && (duration <= ((2 * c.timeoutMs) + 1));
             observed.stop = lines.stops() > 0;
+            if (e.result != I2cMasterResult::InvalidParameter)
+            {
+                // Every way out of a recovery: Ok, BusError, Timeout
+                requirePinsBackToI2c();
+            }
         }
         else
         {
@@ -465,22 +479,10 @@ TEST_CASE("I2C master forced access without a START", "[i2c][i2c_master]")
     REQUIRE(LPC_I2C->CONSET == ConI2en);
 }
 
-namespace
-{
-    /// After the recovery: pins back to I2C as inputs, controller enabled (i2c_master.h, recoverBus())
-    void requirePinsBackToI2c()
-    {
-        REQUIRE((LPC_IOCON->PIO0_4 & IoconFuncMask) == IoconFuncI2c);
-        REQUIRE((LPC_IOCON->PIO0_5 & IoconFuncMask) == IoconFuncI2c);
-        REQUIRE((LPC_GPIO0->DIR & (PinScl | PinSda)) == 0);
-        REQUIRE(LPC_I2C->CONSET == ConI2en);
-    }
-} // namespace
-
 TEST_CASE("I2C master bus recovery: pins and controller", "[i2c][i2c_master]")
 {
-    // Result, pulses and STOP of each way out: shared cases "recovery: ..." (test/common/i2c_master_cases.h). Every
-    // way out leaves through the same end of recoverBus(), so one case of each result checks the pins.
+    // Result, pulses, STOP and the pins of each way out: shared cases "recovery: ..." (test/common/i2c_master_cases.h).
+    // Here the controller while the pins are GPIOs and a slave that holds SDA again after the STOP.
     initMaster();
 
     SECTION("SDA free: controller off while the pins are GPIOs, no START, pins back to I2C")
