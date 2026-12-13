@@ -34,6 +34,7 @@ namespace
     constexpr uint32_t StatusAddress = 0x0060;     //!< Absolute address of the system status (userRamBCU1.h:38)
     constexpr uint32_t RunStateOffset = 0x61;      //!< RAM offset of the run state in the BCU layout
     constexpr uint32_t DeviceControlOffset = 0x62; //!< RAM offset of the device control in the BCU layout
+    constexpr uint8_t PeiTypeInRam = 0x14;         //!< a PEI type written into the user RAM at offset 63h
     constexpr uint32_t AppRamStart = 0x03FC;       //!< user RAM start of an application like out-cs-bim112
     constexpr int DeviceObject = 0;
     constexpr uint16_t SystemBMaskVersion = 0x07B0;
@@ -235,11 +236,18 @@ namespace
     // The user RAM bytes at offset 62h/63h are no device control and no PEI type
     void deviceControlNotInRam()
     {
-        memoryWrite(ram().startAddr() + DeviceControlOffset, {DEVCTRL_MEM_AUTO_RESPONSE, 0x14});
-        CHECK(ram().deviceControl() == 0);
-        CHECK(propertyByte(DeviceObject, PID_DEVICE_CONTROL) == 0);
-        CHECK(ram().peiType() == 0);
-        CHECK(propertyByte(DeviceObject, PID_PEI_TYPE) == 0);
+        const uint32_t address = ram().startAddr() + DeviceControlOffset;
+        const uint8_t deviceControl = propertyByte(DeviceObject, PID_DEVICE_CONTROL);
+        const uint8_t peiType = propertyByte(DeviceObject, PID_PEI_TYPE);
+        REQUIRE(deviceControl != DEVCTRL_MEM_AUTO_RESPONSE);
+        REQUIRE(peiType != PeiTypeInRam);
+
+        memoryWrite(address, {DEVCTRL_MEM_AUTO_RESPONSE, PeiTypeInRam});
+        CHECK(memoryRead(address, 2) == Data {DEVCTRL_MEM_AUTO_RESPONSE, PeiTypeInRam});
+        CHECK(propertyByte(DeviceObject, PID_DEVICE_CONTROL) == deviceControl);
+        CHECK(ram().deviceControl() == deviceControl);
+        CHECK(propertyByte(DeviceObject, PID_PEI_TYPE) == peiType);
+        CHECK(ram().peiType() == peiType);
     }
 
     // Without a loaded application the run state reads Halted (KNX 3/5/1 4.24.2.3.3 f), loaded it reads Running
