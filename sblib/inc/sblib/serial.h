@@ -340,7 +340,6 @@ protected:
     uint32_t readCounter = 0; ///\todo delete on release
     uint32_t writeDirect = 0; ///\todo delete on release
     uint32_t writeQueued = 0; ///\todo delete on release
-    uint32_t writeTotal = 0;  ///\todo delete on release
     uint32_t transmitCounter = 0; ///\todo delete on release
     uint32_t receiveCounter = 0; ///\todo delete on release
     uint32_t receiveDropped = 0; ///\todo delete on release
