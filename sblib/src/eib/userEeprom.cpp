@@ -219,24 +219,15 @@ bool UserEeprom::writeBlock(uint32_t address, const uint8_t* src, const uint32_t
     return (storage == nullptr) || !storage->failed();
 }
 
-uint8_t& UserEeprom::directAccess_8(const uint32_t index) const
-{
-    if (!inRange(startAddr() + index) || (userEepromData == nullptr))
-    {
-        fatalError();
-    }
-    return this->userEepromData[index];
-}
-
 uint8_t UserEeprom::field8(const uint32_t offset) const
 {
-    if (storage == nullptr)
-    {
-        return directAccess_8(offset);
-    }
     if (!inRange(startAddr() + offset))
     {
         fatalError();
+    }
+    if (storage == nullptr)
+    {
+        return userEepromData[offset];
     }
     uint8_t value;
     storage->read(offset, &value, 1);

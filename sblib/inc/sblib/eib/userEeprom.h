@@ -267,21 +267,8 @@ protected:
     [[nodiscard]] bool writeBlock(uint32_t address, const uint8_t* src, uint32_t count) override;
 
     /**
-     * @brief Access the internal @ref userEepromData array directly by raw index, without
-     *        any @ref startAddress offset subtraction.
-     *
-     * @param index  Zero-based index into @ref userEepromData. Must satisfy
-     *               <tt>startAddress + index</tt> within the valid array range,
-     *               otherwise @ref fatalError() is called.
-     * @return Reference to the byte at @ref userEepromData[index].
-     * @warning This method is intended for internal use only. Needs the RAM mirror (no backend), calls
-     *          @ref fatalError() otherwise.
-     */
-    [[nodiscard]] uint8_t& directAccess_8(uint32_t index) const;
-
-    /**
      * @brief Value of a byte of the user EEPROM, by offset from its start (no @ref startAddress involved).
-     * @details Used by the named getters of the system fields. Pointer free replacement of @ref directAccess_8.
+     * @details Used by the named getters of the system fields. Calls @ref fatalError() if @p offset is out of range.
      */
     [[nodiscard]] uint8_t field8(uint32_t offset) const;
 
