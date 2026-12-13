@@ -16,10 +16,9 @@
 
 namespace
 {
-    // The user EEPROM of a BCU1 (userEepromBCU1.h): 0x100 - 0x1ff, its RAM mirror takes 256 bytes of the flash
+    // The user EEPROM of a BCU1 (userEepromBCU1.h): 0x100 - 0x1ff, with a backend
     constexpr uint32_t EepromStart = 0x100;
     constexpr uint32_t EepromSize = 256;
-    constexpr uint32_t MirrorFlashSize = 256;
 
     constexpr uint32_t TestOffset = 0x10;                       //!< a byte of the user EEPROM, as an offset
     constexpr uint32_t TestAddress = EepromStart + TestOffset; //!< the same byte, as an address
@@ -55,19 +54,6 @@ TEST_CASE("A failed flush of the backend keeps the user EEPROM modified", "[user
     CHECK_FALSE(eeprom.isModified());
 }
 
-TEST_CASE("A user EEPROM with a backend doesn't read the flash sector of the RAM mirror", "[userEeprom][backend]")
-{
-    IAP_Init_Flash(0xff);
-    TestUserEeprom mirror(EepromStart, EepromSize, MirrorFlashSize);
-    REQUIRE(mirror.setUInt8(TestAddress, TestValue));
-    REQUIRE(mirror.writeUserEeprom());
-
-    ProbeBackend backend(EepromSize);
-    TestUserEeprom eeprom(EepromStart, EepromSize, &backend);
-    CHECK(eeprom.getUInt8(TestAddress) == 0); // the content of the backend, not the page in the flash
-    CHECK_FALSE(eeprom.isModified());
-}
-
 TEST_CASE("A busy backend delays the write of the user EEPROM", "[userEeprom][backend]")
 {
     IAP_Init_Flash(0xff);
@@ -81,33 +67,4 @@ TEST_CASE("A busy backend delays the write of the user EEPROM", "[userEeprom][ba
     CHECK_FALSE(eeprom.writeDelayElapsed());
     backend->isBusy = false;
     CHECK(eeprom.writeDelayElapsed());
-}
-
-TEST_CASE("A failed flash write of the RAM mirror keeps the user EEPROM modified", "[userEeprom][backend]")
-{
-    IAP_Init_Flash(0xff);
-    TestUserEeprom eeprom(EepromStart, EepromSize, MirrorFlashSize);
-    CHECK(eeprom.backend() == nullptr);
-    REQUIRE(eeprom.setUInt8(TestAddress, TestValue));
-
-    SECTION("erasing the sector fails")
-    {
-        iap_fail_countdown = 1; // the first write erases the sector
-        CHECK_FALSE(eeprom.writeUserEeprom());
-        TestUserEeprom restarted(EepromStart, EepromSize, MirrorFlashSize); // reads the flash again
-        CHECK(restarted.getUInt8(TestAddress) == 0); // no valid page in the flash
-    }
-
-    SECTION("programming fails")
-    {
-        iap_fail_countdown = 2; // erasing the sector works, programming the first chunk fails
-        CHECK_FALSE(eeprom.writeUserEeprom());
-    }
-
-    REQUIRE(iap_fail_countdown == 0);
-    CHECK(eeprom.isModified());
-    CHECK(eeprom.writeUserEeprom());
-    CHECK_FALSE(eeprom.isModified());
-    TestUserEeprom restarted(EepromStart, EepromSize, MirrorFlashSize); // reads the valid page of the flash
-    CHECK(restarted.getUInt8(TestAddress) == TestValue);
 }

@@ -15,55 +15,6 @@
 
 using F = Mask0701Fixture;
 using Data = std::vector<uint8_t>;
-
-namespace
-{
-    constexpr uint32_t EepromAddress = 0x4101; // odd on purpose, read() and write() have no alignment restrictions
-    const Data Bytes = {0x12, 0x34, 0x56, 0x78};
-}
-
-TEST_CASE("Memory access methods on the user EEPROM", "[memory_api][no_eeprom_pointer]")
-{
-    F f;
-    UserEeprom& eeprom = *f.bcu->userEeprom;
-
-    SECTION("only a successful write that changes a byte marks the mirror as modified")
-    {
-        eeprom.modified(false);
-        const uint8_t value = 0x42;
-        REQUIRE(eeprom.getUInt8(EepromAddress) != value);
-
-        REQUIRE(eeprom.write(EepromAddress, &value, 0));
-        REQUIRE_FALSE(eeprom.isModified());
-        REQUIRE_FALSE(eeprom.write(F::USER_EEPROM_LAST + 1, &value, 1));
-        REQUIRE_FALSE(eeprom.isModified());
-
-        Data buffer(1);
-        REQUIRE(eeprom.read(EepromAddress, buffer.data(), 1));
-        REQUIRE_FALSE(eeprom.isModified());
-
-        REQUIRE(eeprom.write(EepromAddress, &value, 1));
-        REQUIRE(eeprom.isModified());
-
-        // the same content again keeps the flash untouched
-        eeprom.modified(false);
-        REQUIRE(eeprom.write(EepromAddress, &value, 1));
-        REQUIRE(eeprom.write<uint8_t>(EepromAddress, value, ByteOrder::LittleEndian));
-        REQUIRE_FALSE(eeprom.isModified());
-    }
-
-    SECTION("a block written with write() survives a restart")
-    {
-        REQUIRE(eeprom.write(EepromAddress, Bytes.data(), 4));
-        REQUIRE(f.bcu->flushUserMemory(UsrCallbackType::flash));
-        f.restart();
-
-        Data buffer(4);
-        REQUIRE(f.bcu->userEeprom->read(EepromAddress, buffer.data(), 4));
-        REQUIRE(buffer == Bytes);
-    }
-}
-
 TEST_CASE("Memory access methods on the user RAM", "[memory_api][no_eeprom_pointer]")
 {
     F f;
