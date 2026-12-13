@@ -33,7 +33,6 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_write_delay.cpp
         src/test_user_eeprom_systemb_setters.cpp
         src/test_systemb_table_addr_bytes.cpp
-        src/test_user_eeprom_interface_setters.cpp
         src/test_hashing.cpp
         src/test_i2c_master.cpp
         src/test_iap.cpp
@@ -83,6 +82,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_user_eeprom.h
         src/knx/test_user_eeprom.cpp
         src/knx/test_user_eeprom_valid_page.cpp
+        src/knx/test_user_eeprom_bcu1.cpp
         src/knx/test_user_eeprom_backend.cpp
         src/knx/probe_backend.h
         src/knx/write_failure_reset.h
