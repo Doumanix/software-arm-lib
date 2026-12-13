@@ -1,8 +1,8 @@
 /*
  * Linker script for bootloaderupdater, application at 0x3000 (LPC1115/303), CMake and MCUXpresso
  *
- * Defines the memory regions and the stack reserve of the updater. The sections (start-up code, heap, checksum of
- * the vectors 0..6, image symbols) are those of lpc11xx/lpc11xx_app_sections.ld, included below.
+ * Defines the memory regions, the stack reserve and the size check of the updater. The sections (start-up code,
+ * heap, checksum of the vectors 0..6, image symbols) are those of lpc11xx/lpc11xx_app_sections.ld, included below.
  *
  * Copyright 2008-2013 Code Red Technologies Ltd,
  * Copyright 2013-2026 NXP
@@ -58,3 +58,12 @@ __StackSize = 0x1600;
  * library root.
  */
 INCLUDE ../../../lpc11xx/lpc11xx_app_sections.ld
+
+/* The updater erases the flash below its own start and writes the embedded bootloader there, so the
+ * bootloader must end below the updater. The MCUXpresso Release configurations pass
+ * --defsym=__blu_bootloader_size_limit=0x3000; without it the limit is the end of the flash, so that a Debug
+ * build with the Debug bootloader (larger than 0x3000) still links.
+ */
+PROVIDE(__blu_bootloader_size_limit = 0x10000);
+ASSERT(incbin_bl_end - incbin_bl_start <= __blu_bootloader_size_limit,
+       "Embedded bootloader does not fit below the updater (__blu_bootloader_size_limit)")
