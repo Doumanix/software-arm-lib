@@ -177,9 +177,8 @@ public:
     /**
      * Sets @ref count bytes of the memory at given @ref address to @ref value
      *
-     * @details The range is checked once, then written with @ref writeBlock() in pieces of up to
-     *          @ref fillChunkSize bytes from a small buffer on the stack. A single byte is passed to
-     *          @ref writeBlock() without a range check here, so it can reach the status address 0x60 of the user RAM.
+     * @details The range is checked once with @ref blockAccessible(), then written with @ref writeBlock() in pieces
+     *          of up to @ref fillChunkSize bytes from a small buffer on the stack.
      *
      * @param address   Address of the first byte to set
      * @param count     Number of bytes to set
@@ -237,6 +236,15 @@ protected:
      * @return          True if all bytes are accessible, overflow safe. An empty range is always valid.
      */
     [[nodiscard]] bool rangeValid(uint32_t address, uint32_t count) const;
+
+    /**
+     * Checks, if @p count bytes starting at @p address can be read and written
+     *
+     * @param address   Address of the first byte (absolute)
+     * @param count     Number of bytes
+     * @return          @ref rangeValid() here; a memory with an accessible address outside of its range extends it
+     */
+    [[nodiscard]] virtual bool blockAccessible(uint32_t address, uint32_t count) const;
 
     /**
      * Copies a block of bytes out of the memory, the primitive of all read functions

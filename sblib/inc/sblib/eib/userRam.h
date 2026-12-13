@@ -130,10 +130,10 @@ protected:
      */
     [[nodiscard]] bool writeBlock(uint32_t address, const uint8_t* src, uint32_t count) override;
 
-private:
     /** @return True if a block is accessible, inside of the user RAM range or just the status address */
-    [[nodiscard]] bool blockAccessible(uint32_t address, uint32_t count) const;
+    [[nodiscard]] bool blockAccessible(uint32_t address, uint32_t count) const override;
 
+private:
     /** Copies a block that @ref blockAccessible accepts out of the user RAM, without a check of its own */
     void cpyFromUserRam(uint32_t address, unsigned char* buffer, uint32_t count) const;
 

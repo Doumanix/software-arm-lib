@@ -55,6 +55,11 @@ bool Memory::rangeValid(const uint32_t address, const uint32_t count) const
     return ((offset < sizeTotal) && (count <= (sizeTotal - offset)));
 }
 
+bool Memory::blockAccessible(const uint32_t address, const uint32_t count) const
+{
+    return rangeValid(address, count);
+}
+
 uint8_t Memory::getUInt8(const uint32_t address) const
 {
     return read<uint8_t>(address, ByteOrder::bigEndian);
@@ -97,8 +102,7 @@ bool Memory::write(const uint32_t address, const uint8_t* src, const uint32_t co
 
 bool Memory::fill(const uint32_t address, const uint32_t count, const uint8_t value)
 {
-    // writeBlock() checks a single byte itself, like the status of the UserRam in front of its range
-    if ((count > 1) && !rangeValid(address, count))
+    if (!blockAccessible(address, count))
     {
         return false;
     }
