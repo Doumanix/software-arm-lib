@@ -11,17 +11,17 @@ cmake -P script/build-lpc.cmake
 cmake -DSB_JOBS=2 -P script/build-lpc.cmake
 ```
 Options (`-D<option>=<value>`) must be given before `-P`; options after `-P` are not seen by the script.
-This builds the sblib, the bootloader, the bootloader updater and every example with an Arm workflow preset
-(`build-arm-all`) in Release and Debug, one project after the other. An error stops the build and names the project
-and its log.
+This builds the sblib, the bootloader, the bootloader updater and every example with the workflow preset
+`build-arm-all` in Release and Debug, one project after the other; examples without CMake presets build in the IDE
+only. An error stops the build and names the project and its log.
 
 The script uses the first `arm-none-eabi-gcc` found in `-DARM_TOOLCHAIN_PATH=<dir>`, the environment variable
 `ARM_TOOLCHAIN_PATH` or `PATH`, and Ninja from `-DNINJA=<path>` or `PATH`. If one of them is missing, it downloads
 (versions as pinned in `script/tool-pins.txt`):
-- Arm GNU Toolchain 14.2.rel1 from [developer.arm.com](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads)
+- Arm GNU Toolchain 14.2.rel1 from [Arm](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads)
   (`mingw-w64-x86_64` on Windows, `x86_64` on Linux)
 - Ninja 1.12.1 from [ninja-build releases](https://github.com/ninja-build/ninja/releases/tag/v1.12.1)
-  (Linux only so far, on Windows install Ninja or pass `-DNINJA=`)
+  (`ninja-win.zip` on Windows, `ninja-linux.zip` on Linux)
 
 Version, URL, file name and SHA-256 of each download are pinned in `script/tool-pins.txt`. The files are
 extracted to `.toolchain/` in the checkout, nothing is installed elsewhere. `-DSB_NO_DOWNLOAD=ON` switches the
