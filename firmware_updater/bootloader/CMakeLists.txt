@@ -121,7 +121,7 @@ if(CMAKE_CROSSCOMPILING)
     set_target_properties(${TARGET_ARM} PROPERTIES LINK_DEPENDS "${linkerScript};${CMAKE_CURRENT_SOURCE_DIR}/../../lpc11xx/lpc11xx_app_sections.ld")
     # Release: the image must end before the boot descriptor block (BOOT_DESCRIPTOR_BLOCK_ADDRESS in
     # inc/boot_descriptor_block.h), 0x3000 - 0x100 = 0x2F00 (application behind the bootloader). The linker script
-    # checks it with ASSERT. Debug is not checked: the -O0 bootloader (about 46 kB) reaches beyond the application area anyway.
+    # checks it with ASSERT. Debug is not checked: the -O0 bootloader reaches beyond the application area anyway.
     target_link_options(${TARGET_ARM} PRIVATE
         "$<$<CONFIG:Release>:-Wl,--defsym=__bootloader_image_limit=0x2F00>")
     target_link_options(${TARGET_ARM} PRIVATE -Xlinker -Map=$<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.map)
