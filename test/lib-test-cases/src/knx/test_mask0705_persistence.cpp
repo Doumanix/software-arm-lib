@@ -234,7 +234,7 @@ TEST_CASE("MASK0705 write delay of a modified mirror", "[userEeprom][mask0705][n
     SECTION("modified: elapsed after the 50ms delay")
     {
         eeprom->modified(true);
-        REQUIRE(eeprom->writeUserEepromTime == 1050);
+        REQUIRE(eeprom->writeDelay.deadline == 1050);
         REQUIRE_FALSE(eeprom->writeDelayElapsed());
         setMillis(1049);
         REQUIRE_FALSE(eeprom->writeDelayElapsed());

@@ -10,6 +10,7 @@
 
 #include "sblib/eib/memory.h"
 #include "sblib/eib/userEepromBackend.h"
+#include "sblib/eib/writeDelay.h"
 #include "sblib/platform.h"
 
 
@@ -283,7 +284,7 @@ protected:
     bool userEepromModified = false;
     bool flushIsHeld = false; //!< see @ref flushHeld
     bool loadedLeft = false;  //!< see @ref leftLoaded
-    uint32_t writeUserEepromTime = 0;
+    WriteDelay writeDelay; //!< see @ref writeDelayElapsed
 
     const uint32_t userEepromFlashSize;
 

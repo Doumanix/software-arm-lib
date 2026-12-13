@@ -8,7 +8,6 @@
 #include "sblib/eib/userEeprom.h"
 #include "sblib/internal/iap.h"
 #include "sblib/interrupt.h"
-#include "sblib/timer.h"
 #include "sblib/bits.h"
 #include "sblib/utils.h"
 #include <cstring>
@@ -264,11 +263,7 @@ void UserEeprom::modified(const bool newModified)
     }
     if (userEepromModified)
     {
-        writeUserEepromTime = millis() + 50;
-    }
-    else
-    {
-        writeUserEepromTime = 0;
+        writeDelay.start();
     }
 }
 
@@ -278,8 +273,7 @@ bool UserEeprom::writeDelayElapsed() const
     {
         return false;
     }
-    const uint32_t timeSinceDeadline = millis() - writeUserEepromTime;
-    return userEepromModified && timeSinceDeadline != 0 && timeSinceDeadline < 0x80000000u;
+    return userEepromModified && writeDelay.elapsed();
 }
 
 bool UserEeprom::isModified() const
