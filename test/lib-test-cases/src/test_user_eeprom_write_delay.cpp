@@ -36,7 +36,7 @@ TEST_CASE("EEPROM write delay elapses only after more than 50 ms", "[eeprom-dela
     eeprom.modified(false);
     CHECK_FALSE(eeprom.isModified());
     observe(eeprom, "cleared", 152, false);
-    delete[] eeprom.userEepromData;
+    delete[] eeprom.mirror();
 }
 
 TEST_CASE("EEPROM delay renewed by every modification", "[eeprom-delay]")
@@ -51,7 +51,7 @@ TEST_CASE("EEPROM delay renewed by every modification", "[eeprom-delay]")
     observe(eeprom, "renewed-49ms", 198, false);
     observe(eeprom, "renewed-50ms", 199, false);
     observe(eeprom, "renewed-51ms", 200, true);
-    delete[] eeprom.userEepromData;
+    delete[] eeprom.mirror();
 }
 
 TEST_CASE("EEPROM delay across unsigned and signed boundaries", "[eeprom-delay]")
@@ -68,7 +68,7 @@ TEST_CASE("EEPROM delay across unsigned and signed boundaries", "[eeprom-delay]"
         observe(eeprom, "boundary-50ms", start + 50, false);
         observe(eeprom, "boundary-51ms", start + 51, true);
         observe(eeprom, "boundary-100ms", start + 100, true);
-        delete[] eeprom.userEepromData;
+        delete[] eeprom.mirror();
     }
 }
 
@@ -84,5 +84,5 @@ TEST_CASE("Explicit EEPROM write bypasses delay", "[eeprom-delay]")
     CHECK(iap_calls[I_RAM2FLASH] > callsBefore);
     CHECK_FALSE(eeprom.isModified());
     observe(eeprom, "explicit-after-write", 100, false);
-    delete[] eeprom.userEepromData;
+    delete[] eeprom.mirror();
 }

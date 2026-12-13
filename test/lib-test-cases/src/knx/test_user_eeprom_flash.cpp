@@ -61,12 +61,12 @@ public:
 
     void read(const uint32_t offset, uint8_t* buffer, const uint32_t length) const override
     {
-        memcpy(buffer, eeprom->userEepromData + offset, length);
+        memcpy(buffer, eeprom->mirror() + offset, length);
     }
 
     bool write(const uint32_t offset, const uint8_t* buffer, const uint32_t length) override
     {
-        const bool changed = memcmp(eeprom->userEepromData + offset, buffer, length) != 0;
+        const bool changed = memcmp(eeprom->mirror() + offset, buffer, length) != 0;
         REQUIRE(eeprom->write(offset, buffer, length));
         return changed;
     }

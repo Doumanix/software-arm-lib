@@ -24,27 +24,35 @@ namespace
     /// Largest value of the 1 octet count of the address table
     constexpr int LargestCount = 0xff;
 
+    /// BCU1 user EEPROM with a mirror beyond the real 256 bytes: a read past the table is observable without UB
+    class PaddedUserEepromBCU1 final : public UserEepromBCU1
+    {
+    public:
+        PaddedUserEepromBCU1()
+        {
+            delete[] userEepromData;
+            userEepromData = new uint8_t[PaddedEepromSize]();
+        }
+
+        ~PaddedUserEepromBCU1() override
+        {
+            delete[] userEepromData;
+        }
+    };
+
     struct AddressFixture
     {
-        UserEepromBCU1 userEeprom;
+        PaddedUserEepromBCU1 userEeprom;
         AddrTablesBCU1 table;
 
         AddressFixture() : table(&userEeprom)
         {
-            // Backing beyond the real 256 byte EEPROM makes a read past the table observable without UB
-            delete[] userEeprom.userEepromData;
-            userEeprom.userEepromData = new uint8_t[PaddedEepromSize]();
             REQUIRE(userEeprom.setOwnAddressInAddrTable(0x1165));
-        }
-
-        ~AddressFixture()
-        {
-            delete[] userEeprom.userEepromData;
         }
 
         void address(const int index, const int value)
         {
-            uint8_t* entry = &userEeprom.userEepromData[UserEepromBCU1::addrTabOffset + 2 * index];
+            uint8_t* entry = &userEeprom.mirror()[UserEepromBCU1::addrTabOffset + 2 * index];
             entry[0] = value >> 8;
             entry[1] = value & 255;
         }
@@ -129,7 +137,7 @@ TEST_CASE("BCU1 address table reads stop in front of the checksum of the EEPROM"
     AddressFixture fixture;
     fixture.userEeprom.setUInt8(fixture.userEeprom.startAddr() + UserEepromBCU1::addrTabSizeOffset, LargestCount);
     fixture.address(BeyondIndex, 0x55aa);
-    fixture.userEeprom.userEepromData[LastByteInFrontOfChecksum] = 0x42;
+    fixture.userEeprom.mirror()[LastByteInFrontOfChecksum] = 0x42;
 
     uint16_t length = 0;
     REQUIRE(fixture.table.tableLength(length));

@@ -30,7 +30,7 @@
  * @note By default the bytes are kept in a fixed mirror of the whole user EEPROM in RAM, persisted in the last flash
  *       sector, without virtual calls (the only choice of the BCU1). The user EEPROM of BCU2 and the masks derived
  *       from it can take a @ref UserEepromBackend instead, chosen at runtime. The pointer interfaces
- *       (@ref operator[], @ref userEepromData) only work with the mirror.
+ *       (@ref operator[], @ref mirror) only work with the mirror.
  */
 class UserEeprom : public Memory
 {
@@ -61,13 +61,12 @@ public:
     UserEeprom(uint32_t start, uint32_t size, UserEepromBackend* backend);
 
     /**
-     * The RAM mirror of the user EEPROM, @c nullptr with a @ref UserEepromBackend.
-     *
-     * @warning Use new accesses only through getUInt8/16/32, read, setUInt8/16/32, write and fill.
+     * @return The RAM mirror of the user EEPROM, @c nullptr with a @ref UserEepromBackend.
+     * @details Only for accesses that need a pointer into the user EEPROM, e.g. property values
+     *          (@ref PropertyDef::valuePointer). Other accesses go through getUInt8/16/32, read, setUInt8/16/32,
+     *          write and fill.
      */
-    ///\todo Enable deprecation warning after making userEepromData private
-    //[[deprecated("Use getUInt8, getUInt16, getUInt32 or the [] operator.")]]
-    alignas(FLASH_RAM_BUFFER_ALIGNMENT) uint8_t* userEepromData; // must be word aligned, otherwise iapProgram will fail
+    [[nodiscard]] uint8_t* mirror() const { return userEepromData; }
 
     /** @return The backend that keeps the bytes, @c nullptr with the RAM mirror. */
     [[nodiscard]] UserEepromBackend* backend() const { return storage; }
@@ -277,6 +276,9 @@ protected:
      * @details Read byte by byte, so @p offset may be odd.
      */
     [[nodiscard]] uint16_t field16(uint32_t offset) const;
+
+    /** The RAM mirror, see @ref mirror */
+    alignas(FLASH_RAM_BUFFER_ALIGNMENT) uint8_t* userEepromData; // must be word aligned, otherwise iapProgram will fail
 
     bool userEepromModified = false;
     bool flushIsHeld = false; //!< see @ref flushHeld

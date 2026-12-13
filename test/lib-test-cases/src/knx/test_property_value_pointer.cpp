@@ -32,6 +32,6 @@ TEST_CASE("Property values have no pointer into a user EEPROM without the RAM mi
     CHECK_NOTHROW(constantValue.valuePointer(&bcu));
 
     MASK0701 mirrorBcu;
-    CHECK(eepromValue.valuePointer(&mirrorBcu) == mirrorBcu.userEeprom->userEepromData + EEPROM_OFFSET);
+    CHECK(eepromValue.valuePointer(&mirrorBcu) == mirrorBcu.userEeprom->mirror() + EEPROM_OFFSET);
 }
 #endif
