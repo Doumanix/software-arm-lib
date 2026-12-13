@@ -29,32 +29,32 @@ namespace
 
         REQUIRE(memory.write(address, Bytes.data(), 4));
 
-        REQUIRE(memory.template read<uint8_t>(address, ByteOrder::littleEndian) == 0x12);
-        REQUIRE(memory.template read<uint8_t>(address, ByteOrder::bigEndian) == 0x12);
-        REQUIRE(memory.template read<uint16_t>(address, ByteOrder::littleEndian) == 0x3412);
-        REQUIRE(memory.template read<uint16_t>(address, ByteOrder::bigEndian) == 0x1234);
-        REQUIRE(memory.template read<uint32_t>(address, ByteOrder::littleEndian) == 0x78563412);
-        REQUIRE(memory.template read<uint32_t>(address, ByteOrder::bigEndian) == 0x12345678);
+        REQUIRE(memory.template read<uint8_t>(address, ByteOrder::LittleEndian) == 0x12);
+        REQUIRE(memory.template read<uint8_t>(address, ByteOrder::BigEndian) == 0x12);
+        REQUIRE(memory.template read<uint16_t>(address, ByteOrder::LittleEndian) == 0x3412);
+        REQUIRE(memory.template read<uint16_t>(address, ByteOrder::BigEndian) == 0x1234);
+        REQUIRE(memory.template read<uint32_t>(address, ByteOrder::LittleEndian) == 0x78563412);
+        REQUIRE(memory.template read<uint32_t>(address, ByteOrder::BigEndian) == 0x12345678);
 
-        REQUIRE(memory.template write<uint32_t>(address, 0xA1B2C3D4, ByteOrder::bigEndian));
+        REQUIRE(memory.template write<uint32_t>(address, 0xA1B2C3D4, ByteOrder::BigEndian));
         REQUIRE(memory.read(address, buffer.data(), 4));
         REQUIRE(buffer == Data {0xA1, 0xB2, 0xC3, 0xD4});
 
-        REQUIRE(memory.template write<uint32_t>(address, 0xA1B2C3D4, ByteOrder::littleEndian));
+        REQUIRE(memory.template write<uint32_t>(address, 0xA1B2C3D4, ByteOrder::LittleEndian));
         REQUIRE(memory.read(address, buffer.data(), 4));
         REQUIRE(buffer == Data {0xD4, 0xC3, 0xB2, 0xA1});
 
-        REQUIRE(memory.template write<uint16_t>(address, 0xE5F6, ByteOrder::bigEndian));
+        REQUIRE(memory.template write<uint16_t>(address, 0xE5F6, ByteOrder::BigEndian));
         REQUIRE(memory.read(address, buffer.data(), 2));
         REQUIRE(buffer[0] == 0xE5);
         REQUIRE(buffer[1] == 0xF6);
 
-        REQUIRE(memory.template write<uint16_t>(address, 0xE5F6, ByteOrder::littleEndian));
+        REQUIRE(memory.template write<uint16_t>(address, 0xE5F6, ByteOrder::LittleEndian));
         REQUIRE(memory.read(address, buffer.data(), 2));
         REQUIRE(buffer[0] == 0xF6);
         REQUIRE(buffer[1] == 0xE5);
 
-        REQUIRE(memory.template write<uint8_t>(address, 0x7A, ByteOrder::bigEndian));
+        REQUIRE(memory.template write<uint8_t>(address, 0x7A, ByteOrder::BigEndian));
         REQUIRE(memory.read(address, buffer.data(), 1));
         REQUIRE(buffer[0] == 0x7A);
     }
@@ -108,8 +108,8 @@ namespace
 
         SECTION("typed access outside of the memory")
         {
-            REQUIRE(memory.template read<uint32_t>(last - 1, ByteOrder::bigEndian) == 0);
-            REQUIRE_FALSE(memory.template write<uint32_t>(last - 1, 1, ByteOrder::bigEndian));
+            REQUIRE(memory.template read<uint32_t>(last - 1, ByteOrder::BigEndian) == 0);
+            REQUIRE_FALSE(memory.template write<uint32_t>(last - 1, 1, ByteOrder::BigEndian));
         }
     }
 }
@@ -132,8 +132,8 @@ TEST_CASE("Memory access methods on the user EEPROM", "[memory_api][no_eeprom_po
     SECTION("read is possible over a const reference")
     {
         const UserEeprom& constEeprom = eeprom;
-        REQUIRE(eeprom.write<uint8_t>(EepromAddress, 0x5A, ByteOrder::littleEndian));
-        REQUIRE(constEeprom.read<uint8_t>(EepromAddress, ByteOrder::littleEndian) == 0x5A);
+        REQUIRE(eeprom.write<uint8_t>(EepromAddress, 0x5A, ByteOrder::LittleEndian));
+        REQUIRE(constEeprom.read<uint8_t>(EepromAddress, ByteOrder::LittleEndian) == 0x5A);
     }
 
     SECTION("only a successful write that changes a byte marks the mirror as modified")
@@ -157,7 +157,7 @@ TEST_CASE("Memory access methods on the user EEPROM", "[memory_api][no_eeprom_po
         // the same content again keeps the flash untouched
         eeprom.modified(false);
         REQUIRE(eeprom.write(EepromAddress, &value, 1));
-        REQUIRE(eeprom.write<uint8_t>(EepromAddress, value, ByteOrder::littleEndian));
+        REQUIRE(eeprom.write<uint8_t>(EepromAddress, value, ByteOrder::LittleEndian));
         REQUIRE_FALSE(eeprom.isModified());
     }
 
@@ -191,10 +191,10 @@ TEST_CASE("Memory access methods on the user RAM", "[memory_api][no_eeprom_point
     SECTION("the status address works, also behind the user RAM range")
     {
         ram.status() = 0x5A;
-        REQUIRE(ram.read<uint8_t>(0x60, ByteOrder::littleEndian) == 0x5A);
-        REQUIRE(ram.write<uint8_t>(0x60, 0xA5, ByteOrder::littleEndian));
+        REQUIRE(ram.read<uint8_t>(0x60, ByteOrder::LittleEndian) == 0x5A);
+        REQUIRE(ram.write<uint8_t>(0x60, 0xA5, ByteOrder::LittleEndian));
         REQUIRE(ram.status() == 0xA5);
-        REQUIRE(ram.read<uint16_t>(0x60, ByteOrder::littleEndian) == 0);
+        REQUIRE(ram.read<uint16_t>(0x60, ByteOrder::LittleEndian) == 0);
     }
 }
 
@@ -206,25 +206,25 @@ TEST_CASE("Memory access methods agree with the named getters", "[memory_api][no
 
     SECTION("table pointers are little endian")
     {
-        REQUIRE(eeprom.read<uint16_t>(F::ADDR_TAB_ADDR, ByteOrder::littleEndian)
+        REQUIRE(eeprom.read<uint16_t>(F::ADDR_TAB_ADDR, ByteOrder::LittleEndian)
                 == f.bcu->userEeprom->addrTabAddr());
-        REQUIRE(eeprom.read<uint16_t>(F::ASSOC_TAB_ADDR, ByteOrder::littleEndian)
+        REQUIRE(eeprom.read<uint16_t>(F::ASSOC_TAB_ADDR, ByteOrder::LittleEndian)
                 == f.bcu->userEeprom->assocTabAddr());
-        REQUIRE(eeprom.read<uint16_t>(F::COMMS_TAB_ADDR, ByteOrder::littleEndian) == f.bcu->userEeprom->commsTabAddr());
+        REQUIRE(eeprom.read<uint16_t>(F::COMMS_TAB_ADDR, ByteOrder::LittleEndian) == f.bcu->userEeprom->commsTabAddr());
     }
 
     SECTION("pointers inside of the com object table are big endian")
     {
-        REQUIRE(eeprom.read<uint16_t>(F::COM_TABLE + 1, ByteOrder::bigEndian) == F::FLAGS_TABLE);
-        REQUIRE(eeprom.read<uint16_t>(F::COM_TABLE + 3, ByteOrder::bigEndian) == F::OBJECT_RAM);
+        REQUIRE(eeprom.read<uint16_t>(F::COM_TABLE + 1, ByteOrder::BigEndian) == F::FLAGS_TABLE);
+        REQUIRE(eeprom.read<uint16_t>(F::COM_TABLE + 3, ByteOrder::BigEndian) == F::OBJECT_RAM);
     }
 
     SECTION("getUInt8() and getUInt16() are the same as read()")
     {
         for (const uint32_t address : {F::USER_EEPROM_FIRST, uint32_t {F::ADDR_TABLE}, F::USER_EEPROM_LAST - 1})
         {
-            REQUIRE(eeprom.read<uint8_t>(address, ByteOrder::bigEndian) == eeprom.getUInt8(address));
-            REQUIRE(eeprom.read<uint16_t>(address, ByteOrder::bigEndian) == eeprom.getUInt16(address));
+            REQUIRE(eeprom.read<uint8_t>(address, ByteOrder::BigEndian) == eeprom.getUInt8(address));
+            REQUIRE(eeprom.read<uint16_t>(address, ByteOrder::BigEndian) == eeprom.getUInt16(address));
         }
     }
 

@@ -234,15 +234,15 @@ TEST_CASE("MASK0705 load control and load state addresses", "[memory][mask0705][
     SECTION("load state address reads the load state bytes")
     {
         constexpr uint32_t LOAD_STATE_ADDRESS = 0xB6E9;
-        for (uint8_t i = 0; i < INTERFACE_OBJECT_COUNT; i++)
+        for (uint8_t i = 0; i < InterfaceObjectCount; i++)
         {
             REQUIRE(f.bcu->userEeprom->setLoadState(i, static_cast<uint8_t>(0x10 + i)));
         }
-        for (uint8_t i = 0; i < INTERFACE_OBJECT_COUNT; i++)
+        for (uint8_t i = 0; i < InterfaceObjectCount; i++)
         {
             REQUIRE(f.memoryRead(LOAD_STATE_ADDRESS + i, 1).data == Data {static_cast<uint8_t>(0x10 + i)});
         }
-        REQUIRE(f.memoryRead(LOAD_STATE_ADDRESS + INTERFACE_OBJECT_COUNT, 1).count == 0);
+        REQUIRE(f.memoryRead(LOAD_STATE_ADDRESS + InterfaceObjectCount, 1).count == 0);
     }
 
     SECTION("load state address cannot be written")

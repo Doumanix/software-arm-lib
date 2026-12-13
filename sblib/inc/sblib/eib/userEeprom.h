@@ -8,9 +8,9 @@
 #ifndef SBLIB_KNX_USEREEPROM_H_
 #define SBLIB_KNX_USEREEPROM_H_
 
-#include <sblib/eib/memory.h>
-#include <sblib/eib/userEepromBackend.h>
-#include <sblib/platform.h>
+#include "sblib/eib/memory.h"
+#include "sblib/eib/userEepromBackend.h"
+#include "sblib/platform.h"
 
 
 /**

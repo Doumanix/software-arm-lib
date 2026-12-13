@@ -16,7 +16,7 @@
 #include "sblib/bits.h"
 #include <cstring>
 
-static_assert(UserEepromBCU2::LOAD_STATE_ERROR == LS_ERROR, "the user EEPROM keeps LS_ERROR in RAM");
+static_assert(UserEepromBCU2::LoadStateError == LS_ERROR, "the user EEPROM keeps LS_ERROR in RAM");
 
 void BCU2::setOwnAddress(const uint16_t addr)
 {

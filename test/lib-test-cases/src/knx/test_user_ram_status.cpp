@@ -120,10 +120,10 @@ namespace
     void statusSingleByte()
     {
         ram().status() = 0x5A;
-        CHECK(ram().read<uint8_t>(StatusAddress, ByteOrder::littleEndian) == 0x5A);
+        CHECK(ram().read<uint8_t>(StatusAddress, ByteOrder::LittleEndian) == 0x5A);
         CHECK(ram().getUInt8(StatusAddress) == 0x5A);
 
-        CHECK(ram().write<uint8_t>(StatusAddress, 0xA5, ByteOrder::littleEndian));
+        CHECK(ram().write<uint8_t>(StatusAddress, 0xA5, ByteOrder::LittleEndian));
         CHECK(ram().status() == 0xA5);
 
         const uint8_t value = 0x3C;
@@ -203,9 +203,9 @@ namespace
         ramByte(hiddenAddress) = 0x11;
         ram().status() = 0x5A;
 
-        CHECK(ram().read<uint8_t>(hiddenAddress, ByteOrder::littleEndian) == 0x11);
+        CHECK(ram().read<uint8_t>(hiddenAddress, ByteOrder::LittleEndian) == 0x11);
         CHECK(memoryRead(hiddenAddress, 1) == Data {0x11});
-        CHECK(ram().write<uint8_t>(hiddenAddress, 0x22, ByteOrder::littleEndian));
+        CHECK(ram().write<uint8_t>(hiddenAddress, 0x22, ByteOrder::LittleEndian));
         CHECK(ramByte(hiddenAddress) == 0x22);
         CHECK(ram().status() == 0x5A);
 

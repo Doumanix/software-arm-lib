@@ -9,7 +9,7 @@
 #define SBLIB_KNX_USERRAM_H_
 
 #include <cstdint>
-#include <sblib/eib/memory.h>
+#include "sblib/eib/memory.h"
 
 /**
  * Device control flags, for @ref deviceControl()

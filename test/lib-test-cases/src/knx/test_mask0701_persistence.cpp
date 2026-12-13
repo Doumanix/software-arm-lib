@@ -31,7 +31,7 @@ TEST_CASE("MASK0701 load state machine", "[mask0701][loadstate][no_eeprom_pointe
 
     SECTION("empty device is unloaded and the application doesn't run")
     {
-        for (int i = 0; i < INTERFACE_OBJECT_COUNT; i++)
+        for (int i = 0; i < InterfaceObjectCount; i++)
         {
             REQUIRE(loadState(i) == LS_UNLOADED);
         }

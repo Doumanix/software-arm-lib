@@ -239,15 +239,15 @@ TEST_CASE("MASK0701 load control and load state addresses", "[mask0701][memory][
     SECTION("load state address reads the load state bytes")
     {
         constexpr uint32_t LOAD_STATE_ADDRESS = 0xB6E9;
-        for (uint8_t i = 0; i < INTERFACE_OBJECT_COUNT; i++)
+        for (uint8_t i = 0; i < InterfaceObjectCount; i++)
         {
             REQUIRE(f.bcu->userEeprom->setLoadState(i, static_cast<uint8_t>(0x10 + i)));
         }
-        for (uint8_t i = 0; i < INTERFACE_OBJECT_COUNT; i++)
+        for (uint8_t i = 0; i < InterfaceObjectCount; i++)
         {
             REQUIRE(f.memoryRead(LOAD_STATE_ADDRESS + i, 1).data == Data {static_cast<uint8_t>(0x10 + i)});
         }
-        REQUIRE(f.memoryRead(LOAD_STATE_ADDRESS + INTERFACE_OBJECT_COUNT, 1).count == 0);
+        REQUIRE(f.memoryRead(LOAD_STATE_ADDRESS + InterfaceObjectCount, 1).count == 0);
 
         // length is not limited, so this reads behind the load states into the table pointers
         f.bcu->userEeprom->setAddrTabAddr(0x4000);
@@ -265,7 +265,7 @@ TEST_CASE("MASK0701 load control and load state addresses", "[mask0701][memory][
     SECTION("load control of an unknown object is refused, the failed write is answered with number 0")
     {
         f.bcu->userRam->deviceControl() = DEVCTRL_MEM_AUTO_RESPONSE;
-        REQUIRE(f.loadControlMem(INTERFACE_OBJECT_COUNT, LC_START_LOADING) == true);
+        REQUIRE(f.loadControlMem(InterfaceObjectCount, LC_START_LOADING) == true);
         REQUIRE(f.loadControlMem(OT_ADDR_TABLE, LC_START_LOADING) == true);
     }
 }
@@ -283,7 +283,7 @@ namespace
 TEST_CASE("Load states are read inside the user EEPROM only", "[mask0701][memory][no_eeprom_pointer]")
 {
     LoadStatesAtTheEnd eeprom;
-    for (uint8_t i = 0; i < INTERFACE_OBJECT_COUNT; i++)
+    for (uint8_t i = 0; i < InterfaceObjectCount; i++)
     {
         REQUIRE(eeprom.setLoadState(i, static_cast<uint8_t>(0x10 + i)));
     }
@@ -291,16 +291,16 @@ TEST_CASE("Load states are read inside the user EEPROM only", "[mask0701][memory
 
     SECTION("up to the last byte")
     {
-        REQUIRE(eeprom.readLoadStates(0, buffer.data(), INTERFACE_OBJECT_COUNT));
+        REQUIRE(eeprom.readLoadStates(0, buffer.data(), InterfaceObjectCount));
         REQUIRE(buffer[0] == 0x10);
-        REQUIRE(buffer[INTERFACE_OBJECT_COUNT - 1] == 0x17);
-        REQUIRE(buffer[INTERFACE_OBJECT_COUNT] == 0xEE);
+        REQUIRE(buffer[InterfaceObjectCount - 1] == 0x17);
+        REQUIRE(buffer[InterfaceObjectCount] == 0xEE);
     }
 
     SECTION("a length behind the end is refused and nothing is copied")
     {
-        REQUIRE_FALSE(eeprom.readLoadStates(0, buffer.data(), INTERFACE_OBJECT_COUNT + 1));
-        REQUIRE_FALSE(eeprom.readLoadStates(INTERFACE_OBJECT_COUNT - 1, buffer.data(), 63));
+        REQUIRE_FALSE(eeprom.readLoadStates(0, buffer.data(), InterfaceObjectCount + 1));
+        REQUIRE_FALSE(eeprom.readLoadStates(InterfaceObjectCount - 1, buffer.data(), 63));
         REQUIRE(buffer == Data(63, 0xEE));
     }
 }

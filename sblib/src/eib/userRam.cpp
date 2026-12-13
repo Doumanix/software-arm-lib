@@ -18,8 +18,8 @@
  published by the Free Software Foundation.
  ---------------------------------------------------------------------------*/
 #include <cstdint>
-#include <sblib/eib/userRam.h>
-#include <sblib/bits.h>
+#include "sblib/eib/userRam.h"
+#include "sblib/bits.h"
 #include <cstring>
 
 UserRam::UserRam(const uint32_t start, const uint32_t size) :

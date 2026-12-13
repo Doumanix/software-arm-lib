@@ -26,7 +26,7 @@ namespace
 
     /**
      * A byte of the application in the user EEPROM. On the page of the load states (offset 0x370 - 0x300,
-     * userEepromBCU2.h loadStateOffset, userEepromMASK0701.h fieldsShiftMask0701; pages of FLASH_PAGE_SIZE,
+     * userEepromBCU2.h loadStateOffset, userEepromMASK0701.h FieldsShiftMask0701; pages of FLASH_PAGE_SIZE,
      * platform.h): UserEepromFlash keeps one page in its cache and can't change the page while a flush fails.
      */
     constexpr uint32_t PARAMETER = Fixture::USER_EEPROM_FIRST + 0x20;

@@ -21,7 +21,7 @@
 #define DEFAULT_KNX_ADDRESS (0xFFFF) // default individual address 15.15.255
 
 #define PID_ERROR_CODE_TEST (0x1C)
-#define LOAD_STATE_ERROR (0x03)
+#define LoadStateError (0x03)
 #define ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY (0x06)
 
 // The reset of the device is observed by the callback that the BCU calls directly before the reset
@@ -159,7 +159,7 @@ static void checkResetUnchanged([[maybe_unused]] void* state, [[maybe_unused]] u
     CHECK(snap.ownAddress == OWN_KNX_ADDRESS);
     CHECK(snap.iaInEeprom[0] == (OWN_KNX_ADDRESS >> 8));
     CHECK(snap.iaInEeprom[1] == (OWN_KNX_ADDRESS & 0xFF));
-    const uint8_t startLoadState[5] = {1, 1, 1, 1, LOAD_STATE_ERROR};
+    const uint8_t startLoadState[5] = {1, 1, 1, 1, LoadStateError};
     const uint8_t startErrorCode[5] = {0, 0, 0, 0, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY};
     const uint32_t startTableAddr[5] = {0x3710, 0x3718, 0x3700, 0, 0};
     const uint32_t startMcbSize[5] = {8, 8, 16, 0, 0};
@@ -243,10 +243,10 @@ static void checkOwnAddress([[maybe_unused]] void* state, unsigned int expectedA
 #define TEL_SETUP \
     TEL_CONNECT, \
     TEL_LOAD_AP1(0), \
-    TEL_START_LOADING(25, 5), TEL_ALLOC(26, 5, 0x09, 0x00, 0x00, 0x00, LOAD_STATE_ERROR), \
+    TEL_START_LOADING(25, 5), TEL_ALLOC(26, 5, 0x09, 0x00, 0x00, 0x00, LoadStateError), \
     TEL_ERROR_CODE(27, 5, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY), \
     TEL_LOAD_STATE(28, 1, 0x01), TEL_LOAD_STATE(29, 2, 0x01), TEL_LOAD_STATE(30, 3, 0x01), \
-    TEL_LOAD_STATE(31, 4, 0x01), TEL_LOAD_STATE(32, 5, LOAD_STATE_ERROR), \
+    TEL_LOAD_STATE(31, 4, 0x01), TEL_LOAD_STATE(32, 5, LoadStateError), \
     TEL_TABLE_REFERENCE(33, 3, 0x37, 0x00), TEL_TABLE_REFERENCE(34, 1, 0x37, 0x10), \
     TEL_TABLE_REFERENCE(35, 2, 0x37, 0x18), \
     TEL_MEMORY_READ_8(36, 0x05, 0x10, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17), \
@@ -260,7 +260,7 @@ static void checkOwnAddress([[maybe_unused]] void* state, unsigned int expectedA
 #define TEL_CHECK_NOTHING_RESET_N 24
 #define TEL_CHECK_NOTHING_RESET(s) \
     TEL_LOAD_STATE((s) + 0, 1, 0x01), TEL_LOAD_STATE((s) + 1, 2, 0x01), TEL_LOAD_STATE((s) + 2, 3, 0x01), \
-    TEL_LOAD_STATE((s) + 3, 4, 0x01), TEL_LOAD_STATE((s) + 4, 5, LOAD_STATE_ERROR), \
+    TEL_LOAD_STATE((s) + 3, 4, 0x01), TEL_LOAD_STATE((s) + 4, 5, LoadStateError), \
     TEL_ERROR_CODE((s) + 5, 1, 0x00), TEL_ERROR_CODE((s) + 6, 2, 0x00), TEL_ERROR_CODE((s) + 7, 3, 0x00), \
     TEL_ERROR_CODE((s) + 8, 4, 0x00), TEL_ERROR_CODE((s) + 9, 5, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY), \
     TEL_TABLE_REFERENCE((s) + 10, 1, 0x37, 0x10), TEL_TABLE_REFERENCE((s) + 11, 2, 0x37, 0x18), \
