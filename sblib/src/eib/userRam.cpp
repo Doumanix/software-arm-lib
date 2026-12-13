@@ -51,9 +51,10 @@ uint8_t& UserRam::peiType() const
 
 bool UserRam::isStatusAddress(const uint32_t address) const
 {
-    // The status is at the absolute address 0060h for every mask, also in front of the user RAM of a MASK0701/0705
-    // (KNX 3/5/1 4.26.3.2 p.304: "location of curr_prog_mode shall be the memory address 0060h",
-    // KNX 9/4/1 3.1.10.2.1.2 p.12 and 5.1.2.12.3 p.44). System B uses PID_PROGMODE instead (KNX 6 Profiles 4.4.1.1).
+    // The status is at the absolute address 0060h. KNX 3/5/1 4.26.3 p.303 names the masks 0012h, 0020h, 0021h and
+    // 0701h, 4.26.3.2 p.304: "location of curr_prog_mode shall be the memory address 0060h" (also KNX 9/4/1
+    // 3.1.10.2.1.2 p.12 and 5.1.2.12.3 p.44). MASK0705 and System B keep the address as a choice of this library,
+    // System B uses PID_PROGMODE instead (KNX 6 Profiles 4.4.1.1).
     return (address == statusOffset());
 }
 

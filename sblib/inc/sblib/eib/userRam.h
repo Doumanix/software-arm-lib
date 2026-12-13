@@ -63,7 +63,8 @@ public:
     /**
      * @brief Run state of the application program
      * @details 0 = halted, 1 = running, 2 = ready, 3 = terminated (KNX 3/5/1 4.24.2.3 Table 95). The spec stores
-     *          it in RAM without a memory address (KNX 3/5/1 4.24.3), so it is a shadow byte behind the user RAM.
+     *          it in volatile memory (KNX 3/5/1 4.24.2.2) and doesn't specify a memory mapped run state (4.24.3).
+     *          That it is a shadow byte behind the user RAM, without a memory address, is a choice of this library.
      *
      * @return Reference to the run state byte
      */
@@ -97,9 +98,10 @@ public:
 
     /**
      * @brief Checks, if @p address is the address of the system status
-     * @details One rule for single bytes and blocks: the status is at the absolute address 0060h for every mask
-     *          (KNX 3/5/1 4.26.3.2), for a MASK0701/0705 and System B in front of the user RAM. There, the RAM byte at
-     *          offset 60h is a normal byte.
+     * @details One rule for single bytes and blocks: the status is at the absolute address 0060h, for a
+     *          MASK0701/0705 and System B in front of the user RAM. There, the RAM byte at offset 60h is a normal byte.
+     *          KNX 3/5/1 4.26.3 names 0060h for the masks 0012h, 0020h, 0021h and 0701h; for MASK0705 and System B
+     *          the same address is a choice of this library.
      * @param address Absolute address
      * @return True if @p address is the address of the system status
      */
