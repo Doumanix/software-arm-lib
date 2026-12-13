@@ -311,7 +311,6 @@ uint32_t Serial::write(const uint8_t ch)
     {
         writeQueued++;
     }
-    writeTotal++;
 
 #ifdef IAP_EMULATION
     // for unit testing only
