@@ -8,9 +8,9 @@
 #ifndef SBLIB_KNX_USEREEPROM_H_
 #define SBLIB_KNX_USEREEPROM_H_
 
-#include <sblib/eib/memory.h>
-#include <sblib/eib/userEepromBackend.h>
-#include <sblib/platform.h>
+#include "sblib/eib/memory.h"
+#include "sblib/eib/userEepromBackend.h"
+#include "sblib/platform.h"
 
 
 /**
@@ -51,8 +51,12 @@ public:
     /**
      * User EEPROM with the given backend instead of the RAM mirror.
      *
+     * @details With a backend every named getter is a read of the backend, @ref field16 two of them (one transfer
+     *          each with the SPI EEPROM).
+     *
      * @param backend Keeps the bytes, its @ref UserEepromBackend::size must be @p size. It has to live as long as the
-     *                user EEPROM and isn't deleted with it, like the RAM mirror.
+     *                user EEPROM and isn't deleted with it, like the RAM mirror. @c nullptr or another size ends in
+     *                @ref fatalError().
      */
     UserEeprom(uint32_t start, uint32_t size, UserEepromBackend* backend);
 
@@ -221,6 +225,8 @@ public:
     /**
      * @return true if the user EEPROM is modified, the write delay after the last modification elapsed and the
      *         backend (if any) isn't busy (@ref UserEepromBackend::busy).
+     * @note The deadline is compared without sign, so the wrap around of millis() works. A flush that stays held
+     *       (@ref holdFlush) for more than 2^31 ms (24.8 days) is reported as not elapsed for another 24.8 days.
      */
     [[nodiscard]] bool writeDelayElapsed() const;
 
@@ -242,7 +248,9 @@ protected:
     /**
      * Finds the last valid page in the flash sector.
      *
-     * @details The search is done backwards from the end of the mcu flash in  @ref FLASH_SECTOR_SIZE steps.
+     * @details The search is done backwards from the end of the mcu flash in  @ref FLASH_SECTOR_SIZE steps. A page is
+     *          valid if its last byte is @ref PageInUseMark, with all bits programmed. A program that fails leaves
+     *          this byte erased or with only a part of its bits programmed, so a part of a copy isn't valid.
      *
      * @return If successful: number of the last valid flash page, otherwise 0
      */
@@ -321,8 +329,16 @@ protected:
     const uint32_t userEepromFlashSize;
 
 private:
-    /** Writes the RAM mirror into the next free page of the flash sector, false if erasing or programming failed. */
+    static constexpr uint8_t PageInUseMark = 0; //!< last byte of a page with a valid copy, see @ref findValidPage
+
+    /**
+     * Writes the RAM mirror into the next erased page behind the valid one, false if erasing or programming failed.
+     * Without such a page it erases the flash sector and starts with its first page.
+     */
     bool writeMirror();
+
+    /** @return true if all bytes of a copy of the RAM mirror at @p page are erased (0xff) */
+    [[nodiscard]] bool pageErased(const uint8_t* page) const;
 
     UserEepromBackend* const storage; //!< keeps the bytes instead of the RAM mirror, @c nullptr for the mirror
 };

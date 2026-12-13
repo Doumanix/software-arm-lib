@@ -1,8 +1,8 @@
 #ifndef SBLIB_KNX_USEREEPROM_BCU1_H_
 #define SBLIB_KNX_USEREEPROM_BCU1_H_
 
-#include <sblib/eib/userEeprom.h>
-#include <sblib/bits.h>
+#include "sblib/eib/userEeprom.h"
+#include "sblib/bits.h"
 
 
 /**

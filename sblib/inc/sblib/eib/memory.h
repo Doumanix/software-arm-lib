@@ -29,8 +29,8 @@
  */
 enum class ByteOrder : uint8_t
 {
-    littleEndian, //!< Lowest address holds the least significant byte
-    bigEndian     //!< Lowest address holds the most significant byte
+    LittleEndian, //!< Lowest address holds the least significant byte
+    BigEndian     //!< Lowest address holds the most significant byte
 };
 
 /**
@@ -177,9 +177,8 @@ public:
     /**
      * Sets @ref count bytes of the memory at given @ref address to @ref value
      *
-     * @details The range is checked once, then written with @ref writeBlock() in pieces of up to
-     *          @ref fillChunkSize bytes from a small buffer on the stack. A single byte is passed to
-     *          @ref writeBlock() without a range check here, so it can reach the status address 0x60 of the user RAM.
+     * @details The range is checked once with @ref blockAccessible(), then written with @ref writeBlock() in pieces
+     *          of up to @ref FillChunkSize bytes from a small buffer on the stack.
      *
      * @param address   Address of the first byte to set
      * @param count     Number of bytes to set
@@ -239,6 +238,15 @@ protected:
     [[nodiscard]] bool rangeValid(uint32_t address, uint32_t count) const;
 
     /**
+     * Checks, if @p count bytes starting at @p address can be read and written
+     *
+     * @param address   Address of the first byte (absolute)
+     * @param count     Number of bytes
+     * @return          @ref rangeValid() here; a memory with an accessible address outside of its range extends it
+     */
+    [[nodiscard]] virtual bool blockAccessible(uint32_t address, uint32_t count) const;
+
+    /**
      * Copies a block of bytes out of the memory, the primitive of all read functions
      *
      * @param address   Address of the first byte
@@ -273,7 +281,7 @@ protected:
 
 private:
     /** Size of the stack buffer in bytes, with which @ref fill() calls @ref writeBlock() */
-    static constexpr uint32_t fillChunkSize = 16;
+    static constexpr uint32_t FillChunkSize = 16;
 
     template <typename T>
     static constexpr bool isSupportedValueType =
@@ -295,7 +303,7 @@ T Memory::read(const uint32_t address, const ByteOrder byteOrder) const
     for (uint32_t i = 0; i < sizeof(T); i++)
     {
         uint32_t index = sizeof(T) - 1 - i;
-        if (byteOrder == ByteOrder::bigEndian)
+        if (byteOrder == ByteOrder::BigEndian)
         {
             index = i;
         }
@@ -314,7 +322,7 @@ bool Memory::write(const uint32_t address, const T value, const ByteOrder byteOr
     for (uint32_t i = 0; i < sizeof(T); i++)
     {
         uint32_t index = sizeof(T) - 1 - i;
-        if (byteOrder == ByteOrder::littleEndian)
+        if (byteOrder == ByteOrder::LittleEndian)
         {
             index = i;
         }

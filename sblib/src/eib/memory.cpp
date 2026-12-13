@@ -19,7 +19,7 @@
  published by the Free Software Foundation.
  ---------------------------------------------------------------------------*/
 
-#include <sblib/eib/memory.h>
+#include "sblib/eib/memory.h"
 
 Memory::Memory(const uint32_t start, const uint32_t size):
     startAddress(start),
@@ -47,27 +47,30 @@ bool Memory::rangeValid(const uint32_t address, const uint32_t count) const
     {
         return (true);
     }
-    if (address < startAddress)
-    {
-        return (false);
-    }
+    // An address in front of the start wraps the offset around to 2^32 - startAddress or more, that is sizeTotal or
+    // more as the memory ends below 2^32
     const uint32_t offset = address - startAddress;
     return ((offset < sizeTotal) && (count <= (sizeTotal - offset)));
 }
 
+bool Memory::blockAccessible(const uint32_t address, const uint32_t count) const
+{
+    return rangeValid(address, count);
+}
+
 uint8_t Memory::getUInt8(const uint32_t address) const
 {
-    return read<uint8_t>(address, ByteOrder::bigEndian);
+    return read<uint8_t>(address, ByteOrder::BigEndian);
 }
 
 uint16_t Memory::getUInt16(const uint32_t address) const
 {
-    return read<uint16_t>(address, ByteOrder::bigEndian);
+    return read<uint16_t>(address, ByteOrder::BigEndian);
 }
 
 uint32_t Memory::getUInt32(const uint32_t address) const
 {
-    return read<uint32_t>(address, ByteOrder::bigEndian);
+    return read<uint32_t>(address, ByteOrder::BigEndian);
 }
 
 bool Memory::read(const uint32_t address, uint8_t* dst, const uint32_t count) const
@@ -77,17 +80,17 @@ bool Memory::read(const uint32_t address, uint8_t* dst, const uint32_t count) co
 
 bool Memory::setUInt8(const uint32_t address, const uint8_t value)
 {
-    return write<uint8_t>(address, value, ByteOrder::bigEndian);
+    return write<uint8_t>(address, value, ByteOrder::BigEndian);
 }
 
 bool Memory::setUInt16(const uint32_t address, const uint16_t value)
 {
-    return write<uint16_t>(address, value, ByteOrder::bigEndian);
+    return write<uint16_t>(address, value, ByteOrder::BigEndian);
 }
 
 bool Memory::setUInt32(const uint32_t address, const uint32_t value)
 {
-    return write<uint32_t>(address, value, ByteOrder::bigEndian);
+    return write<uint32_t>(address, value, ByteOrder::BigEndian);
 }
 
 bool Memory::write(const uint32_t address, const uint8_t* src, const uint32_t count)
@@ -97,13 +100,12 @@ bool Memory::write(const uint32_t address, const uint8_t* src, const uint32_t co
 
 bool Memory::fill(const uint32_t address, const uint32_t count, const uint8_t value)
 {
-    // writeBlock() checks a single byte itself, like the status of the UserRam in front of its range
-    if ((count > 1) && !rangeValid(address, count))
+    if (!blockAccessible(address, count))
     {
         return false;
     }
-    uint8_t buffer[fillChunkSize];
-    for (uint32_t i = 0; i < fillChunkSize; i++)
+    uint8_t buffer[FillChunkSize];
+    for (uint32_t i = 0; i < FillChunkSize; i++)
     {
         buffer[i] = value;
     }
@@ -111,9 +113,9 @@ bool Memory::fill(const uint32_t address, const uint32_t count, const uint8_t va
     while (done < count)
     {
         uint32_t chunk = count - done;
-        if (chunk > fillChunkSize)
+        if (chunk > FillChunkSize)
         {
-            chunk = fillChunkSize;
+            chunk = FillChunkSize;
         }
         if (!writeBlock(address + done, buffer, chunk))
         {

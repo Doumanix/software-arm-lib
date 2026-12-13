@@ -10,7 +10,7 @@
 
 bool UserEepromBCU2::setLoadState(const uint32_t objectIdx, const uint8_t value)
 {
-    if ((value != LOAD_STATE_LOADED) && (loadState(objectIdx) == LOAD_STATE_LOADED))
+    if ((value != LoadStateLoaded) && (loadState(objectIdx) == LoadStateLoaded))
     {
         loadedLeft = true;
     }
@@ -25,7 +25,7 @@ bool UserEepromBCU2::setLoadState(const uint32_t objectIdx, const uint8_t value)
         errorsInRam &= static_cast<uint8_t>(~bit);
         return true;
     }
-    if (value != LOAD_STATE_ERROR)
+    if (value != LoadStateError)
     {
         return false;
     }

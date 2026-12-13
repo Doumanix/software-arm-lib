@@ -9,7 +9,7 @@
 #define SBLIB_KNX_USERRAM_BCU2_H_
 
 #include <cstdint>
-#include <sblib/eib/userRamBCU1.h>
+#include "sblib/eib/userRamBCU1.h"
 
 /**
  * The BCU 2 user RAM

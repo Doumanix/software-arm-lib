@@ -25,9 +25,9 @@
 #define PID_MANUFACTURER_ID_TEST (0x0C)
 #define PID_ERROR_CODE_TEST (0x1C)
 #define LOAD_STATE_UNLOADED (0x00)
-#define LOAD_STATE_LOADED (0x01)
+#define LoadStateLoaded (0x01)
 #define LOAD_STATE_LOADING (0x02)
-#define LOAD_STATE_ERROR (0x03)
+#define LoadStateError (0x03)
 #define ERROR_CODE_UNDEFINED_LOAD_COMMAND (0x0E)
 
 static void tc_setup(Telegram* tel, uint16_t telCount)
@@ -65,7 +65,7 @@ static Telegram applicationProgram1Telegrams[] =
     TEL_TABLE_REFERENCE(8, 5, 0x00, 0x00), TEL_PEI_TYPE(9, 5, 0x00),
     TEL_PROGRAM_VERSION(10, 5, 0x00, 0x00, 0x00, 0x00, 0x00),
     // Load Completed: the record does not stop the object from reaching Loaded
-    TEL_LOAD_EVENT(11, 4, 0x02, LOAD_STATE_LOADED),
+    TEL_LOAD_EVENT(11, 4, 0x02, LoadStateLoaded),
     {END, 0, 0, 0, nullptr, {0}}
 };
 
@@ -110,8 +110,8 @@ static Telegram groupObjectTableTelegrams[] =
 {
     TEL_CONNECT,
     TEL_START_LOADING(0, 3),
-    TEL_RECORD(1, 3, 0x37, 0x00, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LOAD_STATE_ERROR),
-    TEL_LOAD_STATE(2, 3, LOAD_STATE_ERROR), TEL_ERROR_CODE(3, 3, ERROR_CODE_UNDEFINED_LOAD_COMMAND),
+    TEL_RECORD(1, 3, 0x37, 0x00, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LoadStateError),
+    TEL_LOAD_STATE(2, 3, LoadStateError), TEL_ERROR_CODE(3, 3, ERROR_CODE_UNDEFINED_LOAD_COMMAND),
     TEL_TABLE_REFERENCE(4, 3, 0x00, 0x00),
     TEL_PEI_TYPE(5, 4, 0x00), TEL_PROGRAM_VERSION(6, 4, 0x00, 0x00, 0x00, 0x00, 0x00),
     TEL_DEVICE_MANUFACTURER(7),
@@ -126,12 +126,12 @@ static Telegram loadStateTelegrams[] =
     TEL_CONNECT,
     TEL_RECORD(0, 4, 0x37, 0x00, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LOAD_STATE_UNLOADED),
     TEL_TABLE_REFERENCE(1, 4, 0x00, 0x00), TEL_PEI_TYPE(2, 4, 0x00),
-    TEL_START_LOADING(3, 4), TEL_LOAD_EVENT(4, 4, 0x02, LOAD_STATE_LOADED),
-    TEL_RECORD(5, 4, 0x37, 0x00, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LOAD_STATE_ERROR),
+    TEL_START_LOADING(3, 4), TEL_LOAD_EVENT(4, 4, 0x02, LoadStateLoaded),
+    TEL_RECORD(5, 4, 0x37, 0x00, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LoadStateError),
     TEL_ERROR_CODE(6, 4, ERROR_CODE_UNDEFINED_LOAD_COMMAND),
     TEL_TABLE_REFERENCE(7, 4, 0x00, 0x00), TEL_PEI_TYPE(8, 4, 0x00),
     TEL_START_LOADING(9, 0),
-    TEL_RECORD(10, 0, 0x37, 0x00, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LOAD_STATE_ERROR),
+    TEL_RECORD(10, 0, 0x37, 0x00, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LoadStateError),
     TEL_DEVICE_MANUFACTURER(11),
     {END, 0, 0, 0, nullptr, {0}}
 };

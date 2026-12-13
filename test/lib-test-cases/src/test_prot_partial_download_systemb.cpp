@@ -327,12 +327,12 @@ static Telegram allocBelowRangeTelegrams[] =
 // 3.5.1.2: "In any other case the reference pointer shall be set to zero") and the MCB size is 0. The next segment gets
 // the start of the range 0x3700. The Unload leads out of Error to Unloaded with the error code 0 (4.2.28).
 #define PID_ERROR_CODE_TEST (0x1C)
-#define LOAD_STATE_ERROR (0x03)
+#define LoadStateError (0x03)
 #define ERROR_CODE_ALLOCATION_SIZE_ZERO (0x08)
 static Telegram allocSizeZeroTelegrams[] =
 {
     TEL_CONNECT,
-    TEL_START_LOADING(0, 1), TEL_ALLOC(1, 1, 0x00, 0x00, 0x00, 0x00, LOAD_STATE_ERROR),
+    TEL_START_LOADING(0, 1), TEL_ALLOC(1, 1, 0x00, 0x00, 0x00, 0x00, LoadStateError),
     TEL_VALUE_READ(2, 1, PID_ERROR_CODE_TEST),
     TEL_VALUE_RESPONSE_1(2, 1, PID_ERROR_CODE_TEST, ERROR_CODE_ALLOCATION_SIZE_ZERO),
     TEL_TABLE_REFERENCE(3, 1, 0x00, 0x00),
@@ -340,7 +340,7 @@ static Telegram allocSizeZeroTelegrams[] =
     TEL_START_LOADING(5, 3), TEL_ALLOC(6, 3, 0x00, 0x10, 0x00, 0x00, 0x02),
     TEL_TABLE_REFERENCE(7, 3, 0x37, 0x00),
     TEL_TABLE_REFERENCE(8, 1, 0x00, 0x00),
-    TEL_LOAD_STATE(9, 1, LOAD_STATE_ERROR),
+    TEL_LOAD_STATE(9, 1, LoadStateError),
     TEL_UNLOAD(10, 1),
     TEL_LOAD_STATE(11, 1, 0x00),
     TEL_VALUE_READ(12, 1, PID_ERROR_CODE_TEST), TEL_VALUE_RESPONSE_1(12, 1, PID_ERROR_CODE_TEST, 0x00),

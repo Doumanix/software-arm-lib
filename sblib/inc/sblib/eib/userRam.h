@@ -9,7 +9,7 @@
 #define SBLIB_KNX_USERRAM_H_
 
 #include <cstdint>
-#include <sblib/eib/memory.h>
+#include "sblib/eib/memory.h"
 
 /**
  * Device control flags, for @ref deviceControl()
@@ -63,7 +63,8 @@ public:
     /**
      * @brief Run state of the application program
      * @details 0 = halted, 1 = running, 2 = ready, 3 = terminated (KNX 3/5/1 4.24.2.3 Table 95). The spec stores
-     *          it in RAM without a memory address (KNX 3/5/1 4.24.3), so it is a shadow byte behind the user RAM.
+     *          it in volatile memory (KNX 3/5/1 4.24.2.2) and doesn't specify a memory mapped run state (4.24.3).
+     *          That it is a shadow byte behind the user RAM, without a memory address, is a choice of this library.
      *
      * @return Reference to the run state byte
      */
@@ -95,14 +96,12 @@ public:
     uint8_t& operator[](uint32_t address) const override;
     uint8_t& operator[](uint32_t address) override;
 
-    void cpyFromUserRam(uint32_t address, unsigned char* buffer, uint32_t count) const;
-    void cpyToUserRam(uint32_t address, const unsigned char* buffer, uint32_t count);
-
     /**
      * @brief Checks, if @p address is the address of the system status
-     * @details One rule for single bytes and blocks: the status is at the absolute address 0060h for every mask
-     *          (KNX 3/5/1 4.26.3.2), for a MASK0701/0705 and System B in front of the user RAM. There, the RAM byte at
-     *          offset 60h is a normal byte.
+     * @details One rule for single bytes and blocks: the status is at the absolute address 0060h, for a
+     *          MASK0701/0705 and System B in front of the user RAM. There, the RAM byte at offset 60h is a normal byte.
+     *          KNX 3/5/1 4.26.3 names 0060h for the masks 0012h, 0020h, 0021h and 0701h; for MASK0705 and System B
+     *          the same address is a choice of this library.
      * @param address Absolute address
      * @return True if @p address is the address of the system status
      */
@@ -133,9 +132,15 @@ protected:
      */
     [[nodiscard]] bool writeBlock(uint32_t address, const uint8_t* src, uint32_t count) override;
 
-private:
     /** @return True if a block is accessible, inside of the user RAM range or just the status address */
-    [[nodiscard]] bool blockAccessible(uint32_t address, uint32_t count) const;
+    [[nodiscard]] bool blockAccessible(uint32_t address, uint32_t count) const override;
+
+private:
+    /** Copies a block that @ref blockAccessible accepts out of the user RAM, without a check of its own */
+    void cpyFromUserRam(uint32_t address, unsigned char* buffer, uint32_t count) const;
+
+    /** Copies a block that @ref blockAccessible accepts into the user RAM, without a check of its own */
+    void cpyToUserRam(uint32_t address, const unsigned char* buffer, uint32_t count);
 };
 
 

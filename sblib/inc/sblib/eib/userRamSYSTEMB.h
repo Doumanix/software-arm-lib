@@ -9,7 +9,7 @@
 #define SBLIB_KNX_USERRAM_SYSTEMB_H_
 
 #include <cstdint>
-#include <sblib/eib/userRamMASK0701.h>
+#include "sblib/eib/userRamMASK0701.h"
 
 /**
  * The SYSTEM B user RAM

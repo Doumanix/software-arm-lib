@@ -9,7 +9,7 @@
 #define SBLIB_KNX_USERRAM_MASK0701_H_
 
 #include <cstdint>
-#include <sblib/eib/userRamBCU2.h>
+#include "sblib/eib/userRamBCU2.h"
 
 /**
  * The mask version 0x0701 user RAM
