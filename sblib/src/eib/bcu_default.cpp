@@ -469,9 +469,19 @@ bool BcuDefault::processApciMemoryOperation(unsigned int addressStart, uint8_t* 
         {
             // start & end are in UserRAM
             if (readMem)
-                userRam->cpyFromUserRam(addressStart, &payLoad[0], addressEnd - addressStart + 1);
+            {
+                if (!userRam->read(addressStart, &payLoad[0], addressEnd - addressStart + 1))
+                {
+                    return (false);
+                }
+            }
             else
-                userRam->cpyToUserRam(addressStart, &payLoad[0], addressEnd - addressStart + 1);
+            {
+                if (!userRam->write(addressStart, &payLoad[0], addressEnd - addressStart + 1))
+                {
+                    return (false);
+                }
+            }
             DB_MEM_OPS(serial.println(" -> UserRAM ", addressEnd - addressStart + 1, DEC));
             return (true);
         }
@@ -480,9 +490,19 @@ bool BcuDefault::processApciMemoryOperation(unsigned int addressStart, uint8_t* 
             // start is in UserRAM, but payLoad is too long, we need to cut it down to fit
             const int copyCount = userRam->endAddr() - addressStart + 1;
             if (readMem)
-                userRam->cpyFromUserRam(addressStart, &payLoad[0], copyCount);
+            {
+                if (!userRam->read(addressStart, &payLoad[0], copyCount))
+                {
+                    return (false);
+                }
+            }
             else
-                userRam->cpyToUserRam(addressStart, &payLoad[0], copyCount);
+            {
+                if (!userRam->write(addressStart, &payLoad[0], copyCount))
+                {
+                    return (false);
+                }
+            }
             addressStart += copyCount;
             payLoad += copyCount;
             startNotFound = false;

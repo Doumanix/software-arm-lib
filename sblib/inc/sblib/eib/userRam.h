@@ -95,9 +95,6 @@ public:
     uint8_t& operator[](uint32_t address) const override;
     uint8_t& operator[](uint32_t address) override;
 
-    void cpyFromUserRam(uint32_t address, unsigned char* buffer, uint32_t count) const;
-    void cpyToUserRam(uint32_t address, const unsigned char* buffer, uint32_t count);
-
     /**
      * @brief Checks, if @p address is the address of the system status
      * @details One rule for single bytes and blocks: the status is at the absolute address 0060h for every mask
@@ -136,6 +133,12 @@ protected:
 private:
     /** @return True if a block is accessible, inside of the user RAM range or just the status address */
     [[nodiscard]] bool blockAccessible(uint32_t address, uint32_t count) const;
+
+    /** Copies a block that @ref blockAccessible accepts out of the user RAM, without a check of its own */
+    void cpyFromUserRam(uint32_t address, unsigned char* buffer, uint32_t count) const;
+
+    /** Copies a block that @ref blockAccessible accepts into the user RAM, without a check of its own */
+    void cpyToUserRam(uint32_t address, const unsigned char* buffer, uint32_t count);
 };
 
 
