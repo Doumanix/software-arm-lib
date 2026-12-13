@@ -142,9 +142,11 @@ accessProfile::Counters accessProfile::persistentTotal()
     return total;
 }
 
+// The hooks have the parameter types of the built-in declarations of GCC (sanitizer.def): with any -fsanitize option,
+// as -fsanitize=alignment of the test target, GCC declares them and rejects a definition with other types.
 #define ACCESS_PROFILE_HOOKS(size)                                                    \
-    void __asan_load##size##_noabort(const void* address) { count(address, size, false); } \
-    void __asan_store##size##_noabort(const void* address) { count(address, size, true); }
+    void __asan_load##size##_noabort(void* address) { count(address, size, false); } \
+    void __asan_store##size##_noabort(void* address) { count(address, size, true); }
 
 extern "C"
 {
@@ -154,10 +156,10 @@ extern "C"
     ACCESS_PROFILE_HOOKS(8)
     ACCESS_PROFILE_HOOKS(16)
 
-    void __asan_loadN_noabort(const void* address, const size_t size) { count(address, size, false); }
-    void __asan_storeN_noabort(const void* address, const size_t size) { count(address, size, true); }
+    void __asan_loadN_noabort(void* address, const intptr_t size) { count(address, static_cast<size_t>(size), false); }
+    void __asan_storeN_noabort(void* address, const intptr_t size) { count(address, static_cast<size_t>(size), true); }
     void __asan_handle_no_return() {}
-    void __asan_before_dynamic_init(const char*) {}
+    void __asan_before_dynamic_init(const void*) {}
     void __asan_after_dynamic_init() {}
 
     void* __real_memcpy(void* destination, const void* source, size_t size);
