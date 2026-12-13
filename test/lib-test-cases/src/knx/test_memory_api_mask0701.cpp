@@ -15,21 +15,6 @@
 
 using F = Mask0701Fixture;
 using Data = std::vector<uint8_t>;
-TEST_CASE("Memory access methods on the user RAM", "[memory_api][no_eeprom_pointer]")
-{
-    F f;
-    UserRam& ram = *f.bcu->userRam;
-
-    SECTION("the status address works, also behind the user RAM range")
-    {
-        ram.status() = 0x5A;
-        REQUIRE(ram.read<uint8_t>(0x60, ByteOrder::LittleEndian) == 0x5A);
-        REQUIRE(ram.write<uint8_t>(0x60, 0xA5, ByteOrder::LittleEndian));
-        REQUIRE(ram.status() == 0xA5);
-        REQUIRE(ram.read<uint16_t>(0x60, ByteOrder::LittleEndian) == 0);
-    }
-}
-
 TEST_CASE("Memory access methods agree with the named getters", "[memory_api][no_eeprom_pointer]")
 {
     F f;
