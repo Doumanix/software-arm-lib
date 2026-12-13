@@ -211,3 +211,54 @@ TEST_CASE("Serial:: write(ch) and write(data, count) mixed with an idle transmit
     CHECK(model.stalls == 0);
     CHECK(Serial::testGetSentBytes() == expected);
 }
+
+TEST_CASE("Serial:: write(data, count) of more than the transmit buffer into a partly filled ring", "[serial]")
+{
+    TransmitterModel model;
+    const std::vector<uint8_t> first = testBytes(40, 10);
+    const std::vector<uint8_t> data = testBytes(200, 100);
+
+    CHECK(serial.write(first.data(), static_cast<uint32_t>(first.size())) == first.size());
+    CHECK(serial.write(data.data(), static_cast<uint32_t>(data.size())) == data.size());
+    model.runInterrupts();
+
+    std::vector<uint8_t> expected = first;
+    expected.insert(expected.end(), data.begin(), data.end());
+    CHECK(model.stalls == 0);
+    CHECK(Serial::testGetSentBytes() == expected);
+}
+
+TEST_CASE("Serial:: two write(data, count) of more than the transmit buffer in a row", "[serial]")
+{
+    TransmitterModel model;
+    const std::vector<uint8_t> first = testBytes(TransmitBufferBytes + 80, 20);
+    const std::vector<uint8_t> second = testBytes(TransmitBufferBytes + 80, 150);
+
+    CHECK(serial.write(first.data(), static_cast<uint32_t>(first.size())) == first.size());
+    CHECK(serial.write(second.data(), static_cast<uint32_t>(second.size())) == second.size());
+    model.runInterrupts();
+
+    std::vector<uint8_t> expected = first;
+    expected.insert(expected.end(), second.begin(), second.end());
+    CHECK(model.stalls == 0);
+    CHECK(Serial::testGetSentBytes() == expected);
+}
+
+TEST_CASE("Serial:: write(data, count) with a count of zero writes nothing", "[serial]")
+{
+    TransmitterModel model;
+    const std::vector<uint8_t> data = testBytes(8, 50);
+
+    CHECK(serial.write(data.data(), 0) == 0);
+    CHECK((NVIC->ISPR[0] & UartIrqBit) == 0); // does not start the transmitter
+    model.runInterrupts();
+    CHECK(Serial::testGetSentBytes().empty());
+
+    CHECK(serial.write('a') == 1);
+    model.runInterrupts();
+    CHECK(serial.write(data.data(), 0) == 0);
+    model.runInterrupts();
+
+    CHECK(model.stalls == 0);
+    CHECK(Serial::testGetSentBytes() == std::vector<uint8_t>{'a'});
+}
