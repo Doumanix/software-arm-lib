@@ -228,11 +228,6 @@ uint8_t& UserEeprom::directAccess_8(const uint32_t index) const
     return this->userEepromData[index];
 }
 
-uint16_t& UserEeprom::directAccess_16(const uint32_t index) const
-{
-    return reinterpret_cast<uint16_t&>(directAccess_8(index));
-}
-
 uint8_t UserEeprom::field8(const uint32_t offset) const
 {
     if (storage == nullptr)
