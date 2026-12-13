@@ -51,8 +51,12 @@ public:
     /**
      * User EEPROM with the given backend instead of the RAM mirror.
      *
+     * @details With a backend every named getter is a read of the backend, @ref field16 two of them (one transfer
+     *          each with the SPI EEPROM).
+     *
      * @param backend Keeps the bytes, its @ref UserEepromBackend::size must be @p size. It has to live as long as the
-     *                user EEPROM and isn't deleted with it, like the RAM mirror.
+     *                user EEPROM and isn't deleted with it, like the RAM mirror. @c nullptr or another size ends in
+     *                @ref fatalError().
      */
     UserEeprom(uint32_t start, uint32_t size, UserEepromBackend* backend);
 
@@ -221,6 +225,8 @@ public:
     /**
      * @return true if the user EEPROM is modified, the write delay after the last modification elapsed and the
      *         backend (if any) isn't busy (@ref UserEepromBackend::busy).
+     * @note The deadline is compared without sign, so the wrap around of millis() works. A flush that stays held
+     *       (@ref holdFlush) for more than 2^31 ms (24.8 days) is reported as not elapsed for another 24.8 days.
      */
     [[nodiscard]] bool writeDelayElapsed() const;
 

@@ -166,7 +166,7 @@ UserEeprom::UserEeprom(const uint32_t start, const uint32_t size, UserEepromBack
     userEepromFlashSize(0),
     storage(backend)
 {
-    if (backend->size() != size)
+    if ((backend == nullptr) || (backend->size() != size))
     {
         fatalError();
     }
