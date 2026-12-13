@@ -10,6 +10,7 @@
 #include "probe_backend.h"
 #include <iap_emu.h>
 #include <sblib/eib/userEepromBackend.h>
+#include <sblib/eib/writeDelay.h>
 #include <sblib/timer.h>
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
@@ -22,10 +23,9 @@ namespace
 
     constexpr uint32_t TestOffset = 0x10;                       //!< a byte of the user EEPROM, as an offset
     constexpr uint32_t TestAddress = EepromStart + TestOffset; //!< the same byte, as an address
-    constexpr uint8_t TestValue = 0x5a;
+    constexpr uint8_t TestValue = 0x5A;
 
     constexpr uint32_t ModifiedAt = 100;  //!< millis() of the change
-    constexpr uint32_t WriteDelayMs = 50; //!< UserEeprom::modified() delays the write by it (userEeprom.cpp)
 }
 
 TEST_CASE("A failed flush of the backend keeps the user EEPROM modified", "[userEeprom][backend]")
@@ -61,7 +61,7 @@ TEST_CASE("A busy backend delays the write of the user EEPROM", "[userEeprom][ba
     TestUserEeprom eeprom(EepromStart, EepromSize, backend);
     setMillis(ModifiedAt);
     eeprom.modified(true);
-    setMillis(ModifiedAt + WriteDelayMs + 1);
+    setMillis(ModifiedAt + WriteDelay::DELAY_MS + 1);
 
     backend->isBusy = true;
     CHECK_FALSE(eeprom.writeDelayElapsed());

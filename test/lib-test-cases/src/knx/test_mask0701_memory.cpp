@@ -466,8 +466,9 @@ TEST_CASE("MASK0701 A_Memory_Read reads the user EEPROM like read()", "[mask0701
     Mask0701Fixture f;
     f.downloadTables();
     const UserEeprom& eeprom = *f.bcu->userEeprom;
-    for (uint32_t address = Mask0701Fixture::USER_EEPROM_FIRST; address + BlockSize <= Mask0701Fixture::USER_EEPROM_LAST;
-         address += BlockSize)
+    constexpr uint32_t First = Mask0701Fixture::USER_EEPROM_FIRST;
+    constexpr uint32_t Last = Mask0701Fixture::USER_EEPROM_LAST;
+    for (uint32_t address = First; address + BlockSize <= Last; address += BlockSize)
     {
         Data buffer(BlockSize);
         REQUIRE(eeprom.read(address, buffer.data(), BlockSize));

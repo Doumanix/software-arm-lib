@@ -140,7 +140,7 @@ TEST_CASE("UserEeprom write delay starts again with every change", "[userEeprom]
     REQUIRE(eeprom.setUInt8(TestAddress, TestValue));
     const uint32_t secondChange = ModifiedAt + WriteDelay::DELAY_MS - 1;
     setMillis(secondChange);
-    REQUIRE(eeprom.setUInt8(TestAddress, TestValue + 1));
+    REQUIRE(eeprom.setUInt8(TestAddress, static_cast<uint8_t>(TestValue + 1)));
 
     setMillis(ModifiedAt + WriteDelay::DELAY_MS + 1);
     CHECK_FALSE(eeprom.writeDelayElapsed());
@@ -209,7 +209,8 @@ TEST_CASE("A failed flash write of the RAM mirror keeps the user EEPROM modified
     CHECK(restarted.getUInt8(TestAddress) == TestValue);
 }
 
-TEST_CASE("UserEeprom with a backend of the wrong size or without a backend calls fatalError()", "[userEeprom][backend]")
+TEST_CASE("UserEeprom with a backend of the wrong size or without a backend calls fatalError()",
+          "[userEeprom][backend]")
 {
     // UserEeprom::UserEeprom(start, size, backend), userEeprom.cpp
     SECTION("backend smaller than the user EEPROM")
