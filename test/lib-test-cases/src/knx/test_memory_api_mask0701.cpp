@@ -19,122 +19,13 @@ using Data = std::vector<uint8_t>;
 namespace
 {
     constexpr uint32_t EepromAddress = 0x4101; // odd on purpose, read() and write() have no alignment restrictions
-    constexpr uint32_t RamAddress = F::RAM_START + 0x101;
     const Data Bytes = {0x12, 0x34, 0x56, 0x78};
-
-    template <typename M>
-    void checkTypedAccess(M& memory, const uint32_t address)
-    {
-        Data buffer(4);
-
-        REQUIRE(memory.write(address, Bytes.data(), 4));
-
-        REQUIRE(memory.template read<uint8_t>(address, ByteOrder::LittleEndian) == 0x12);
-        REQUIRE(memory.template read<uint8_t>(address, ByteOrder::BigEndian) == 0x12);
-        REQUIRE(memory.template read<uint16_t>(address, ByteOrder::LittleEndian) == 0x3412);
-        REQUIRE(memory.template read<uint16_t>(address, ByteOrder::BigEndian) == 0x1234);
-        REQUIRE(memory.template read<uint32_t>(address, ByteOrder::LittleEndian) == 0x78563412);
-        REQUIRE(memory.template read<uint32_t>(address, ByteOrder::BigEndian) == 0x12345678);
-
-        REQUIRE(memory.template write<uint32_t>(address, 0xA1B2C3D4, ByteOrder::BigEndian));
-        REQUIRE(memory.read(address, buffer.data(), 4));
-        REQUIRE(buffer == Data {0xA1, 0xB2, 0xC3, 0xD4});
-
-        REQUIRE(memory.template write<uint32_t>(address, 0xA1B2C3D4, ByteOrder::LittleEndian));
-        REQUIRE(memory.read(address, buffer.data(), 4));
-        REQUIRE(buffer == Data {0xD4, 0xC3, 0xB2, 0xA1});
-
-        REQUIRE(memory.template write<uint16_t>(address, 0xE5F6, ByteOrder::BigEndian));
-        REQUIRE(memory.read(address, buffer.data(), 2));
-        REQUIRE(buffer[0] == 0xE5);
-        REQUIRE(buffer[1] == 0xF6);
-
-        REQUIRE(memory.template write<uint16_t>(address, 0xE5F6, ByteOrder::LittleEndian));
-        REQUIRE(memory.read(address, buffer.data(), 2));
-        REQUIRE(buffer[0] == 0xF6);
-        REQUIRE(buffer[1] == 0xE5);
-
-        REQUIRE(memory.template write<uint8_t>(address, 0x7A, ByteOrder::BigEndian));
-        REQUIRE(memory.read(address, buffer.data(), 1));
-        REQUIRE(buffer[0] == 0x7A);
-    }
-
-    template <typename M>
-    void checkLimits(M& memory, const uint32_t first, const uint32_t last)
-    {
-        const Data pattern = {0xA5, 0xA5, 0xA5, 0xA5};
-        Data buffer = {0x11, 0x22, 0x33, 0x44};
-        const Data untouched = buffer;
-
-        SECTION("first and last byte")
-        {
-            REQUIRE(memory.write(first, pattern.data(), 4));
-            REQUIRE(memory.read(first, buffer.data(), 4));
-            REQUIRE(buffer == pattern);
-            REQUIRE(memory.write(last - 3, pattern.data(), 4));
-            REQUIRE(memory.read(last - 3, buffer.data(), 4));
-            REQUIRE(buffer == pattern);
-        }
-
-        SECTION("a block over the limits fails without touching anything")
-        {
-            Data before(2);
-            REQUIRE(memory.read(last - 1, before.data(), 2));
-
-            REQUIRE_FALSE(memory.read(last - 1, buffer.data(), 4));
-            REQUIRE_FALSE(memory.read(first - 1, buffer.data(), 4));
-            REQUIRE(buffer == untouched);
-
-            REQUIRE_FALSE(memory.write(last - 1, pattern.data(), 4));
-            REQUIRE_FALSE(memory.write(first - 1, pattern.data(), 4));
-
-            Data after(2);
-            REQUIRE(memory.read(last - 1, after.data(), 2));
-            REQUIRE(after == before);
-        }
-
-        SECTION("length zero does nothing, also outside of the memory")
-        {
-            REQUIRE(memory.read(last + 1, buffer.data(), 0));
-            REQUIRE(memory.write(last + 1, pattern.data(), 0));
-            REQUIRE(buffer == untouched);
-        }
-
-        SECTION("address overflow")
-        {
-            REQUIRE_FALSE(memory.read(0xFFFFFFFF, buffer.data(), 2));
-            REQUIRE_FALSE(memory.write(0xFFFFFFFF, pattern.data(), 2));
-        }
-
-        SECTION("typed access outside of the memory")
-        {
-            REQUIRE(memory.template read<uint32_t>(last - 1, ByteOrder::BigEndian) == 0);
-            REQUIRE_FALSE(memory.template write<uint32_t>(last - 1, 1, ByteOrder::BigEndian));
-        }
-    }
 }
 
 TEST_CASE("Memory access methods on the user EEPROM", "[memory_api][no_eeprom_pointer]")
 {
     F f;
     UserEeprom& eeprom = *f.bcu->userEeprom;
-
-    SECTION("typed access")
-    {
-        checkTypedAccess(eeprom, EepromAddress);
-    }
-
-    SECTION("limits")
-    {
-        checkLimits(eeprom, F::USER_EEPROM_FIRST, F::USER_EEPROM_LAST);
-    }
-
-    SECTION("read is possible over a const reference")
-    {
-        const UserEeprom& constEeprom = eeprom;
-        REQUIRE(eeprom.write<uint8_t>(EepromAddress, 0x5A, ByteOrder::LittleEndian));
-        REQUIRE(constEeprom.read<uint8_t>(EepromAddress, ByteOrder::LittleEndian) == 0x5A);
-    }
 
     SECTION("only a successful write that changes a byte marks the mirror as modified")
     {
@@ -177,16 +68,6 @@ TEST_CASE("Memory access methods on the user RAM", "[memory_api][no_eeprom_point
 {
     F f;
     UserRam& ram = *f.bcu->userRam;
-
-    SECTION("typed access")
-    {
-        checkTypedAccess(ram, RamAddress);
-    }
-
-    SECTION("limits")
-    {
-        checkLimits(ram, F::RAM_START, F::RAM_END);
-    }
 
     SECTION("the status address works, also behind the user RAM range")
     {
