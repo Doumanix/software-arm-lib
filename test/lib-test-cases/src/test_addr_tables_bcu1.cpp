@@ -44,7 +44,7 @@ namespace
 
         void address(const int index, const int value)
         {
-            uint8_t* entry = userEeprom.addrTab() + 2 * index;
+            uint8_t* entry = &userEeprom.userEepromData[UserEepromBCU1::addrTabOffset + 2 * index];
             entry[0] = value >> 8;
             entry[1] = value & 255;
         }

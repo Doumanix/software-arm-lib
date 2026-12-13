@@ -30,7 +30,7 @@
  * @note By default the bytes are kept in a fixed mirror of the whole user EEPROM in RAM, persisted in the last flash
  *       sector, without virtual calls (the only choice of the BCU1). The user EEPROM of BCU2 and the masks derived
  *       from it can take a @ref UserEepromBackend instead, chosen at runtime. The pointer interfaces
- *       (@ref operator[], @ref userEepromData, @ref addrTab) only work with the mirror.
+ *       (@ref operator[], @ref userEepromData) only work with the mirror.
  */
 class UserEeprom : public Memory
 {
@@ -95,7 +95,6 @@ public:
     [[nodiscard]] virtual uint8_t usrProgPtr() const = 0;
 
     [[nodiscard]] virtual uint8_t addrTabSize() const = 0;
-    [[nodiscard]] virtual uint8_t* addrTab() const = 0;
 
     /**
      * @brief Own individual address, the first entry of the address table (high byte first).
