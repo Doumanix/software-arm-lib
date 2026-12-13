@@ -45,8 +45,9 @@ INCLUDE ../../../lpc11xx/lpc11xx_app_sections.ld
 /* Release image: it must end before the boot descriptor block, the flash page in front of the application
  * (BOOT_DESCRIPTOR_BLOCK_ADDRESS in inc/boot_descriptor_block.h; the updater erases it), i.e. 0x2F00 (application
  * at 0x3000). CMake and the MCUXpresso Release configurations pass the limit with
- * --defsym=__bootloader_image_limit=0x2F00. Debug is not checked (no limit passed): the -O0 bootloader
- * (about 46 kB) reaches beyond the application area anyway.
+ * --defsym=__bootloader_image_limit=0x2F00. Without it (Debug) the limit is the end of the flash: the -O0 bootloader
+ * reaches beyond the application area anyway.
  */
-ASSERT(DEFINED(__bootloader_image_limit) ? _image_end <= __bootloader_image_limit : 1,
+PROVIDE(__bootloader_image_limit = __top_MFlash64);
+ASSERT(_image_end <= __bootloader_image_limit,
        "Bootloader image reaches the boot descriptor block (__bootloader_image_limit, Release 0x2F00)")

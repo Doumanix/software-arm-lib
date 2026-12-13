@@ -315,19 +315,34 @@ function(t_tree kind pins out)
         t_build_project("${_root}/examples/a" [=[{"name": "leaf", "inherits": "mid"}]=])
         t_build_project("${_root}/examples/b" [=[{"name": "leaf", "inherits": "mid"}]=] build-other)
         file(MAKE_DIRECTORY "${_root}/examples/no-presets")
+    elseif(kind STREQUAL "build-step")
+        # The workflow of sblib is only the build step <step> (JSON, 4th argument), so the script stops in it or
+        # in the build (nothing configured). Hidden build presets: plain (no configuration), base (Release) and
+        # mid (inherits base)
+        set(_step "${ARGV3}")
+        string(JSON _name GET "${_step}" name)
+        string(CONFIGURE [=[{"version": 6,
+  "buildPresets": [{"name": "plain", "hidden": true, "targets": "one"},
+    {"name": "base", "hidden": true, "configuration": "Release"},
+    {"name": "mid", "hidden": true, "inherits": ["base"]}, @_step@],
+  "workflowPresets": [{"name": "build-arm-all", "steps": [{"type": "build", "name": "@_name@"}]}]}
+]=] _json @ONLY)
+        file(WRITE "${_root}/sblib/CMakePresets.json" "${_json}")
     endif()
     set(${out} "${_root}" PARENT_SCOPE)
 endfunction()
 
 set(T_STOP_TEXT "sblib/CMakePresets.json: no workflowPresets entry 'build-arm-all'")
 
-# t_case(<title> [TREE stop|step] [PINS <variable>] [PREPARE <step>] [ENV_ARM <dir>] [PATH <dir>] [RC 0|error]
+# t_case(<title> [TREE stop|step|build-step] [STEP <json>] [PINS <variable>] [PREPARE <step>] [ENV_ARM <dir>]
+#        [PATH <dir>] [RC 0|error]
 #        RUN <option>... TEXT <text>... NO_TEXT <text>... EXISTS <path>... MISSING <path>... SHA256 <path> <sha>...)
-# One case in a new test tree. Defaults: TREE stop, PINS T_PINS_DEFAULT, RC error. Paths are relative to the tree,
+# One case in a new test tree. Defaults: TREE stop, PINS T_PINS_DEFAULT, RC error. STEP: the build step of the tree
+# build-step. Paths are relative to the tree,
 # <stop> in a TEXT is T_STOP_TEXT, <root> the tree. PREPARE: wrong-archive or right-archive puts arm-top.zip with
 # wrong or right content into .toolchain/downloads/, earlier-download puts compiler and Ninja into .toolchain/.
 function(t_case title)
-    cmake_parse_arguments(PARSE_ARGV 1 _c "" "TREE;PINS;PREPARE;ENV_ARM;PATH;RC"
+    cmake_parse_arguments(PARSE_ARGV 1 _c "" "TREE;STEP;PINS;PREPARE;ENV_ARM;PATH;RC"
                           "RUN;TEXT;NO_TEXT;EXISTS;MISSING;SHA256")
     foreach(_pair "TREE;stop" "PINS;T_PINS_DEFAULT" "RC;error")
         list(GET _pair 0 _key)
@@ -336,7 +351,7 @@ function(t_case title)
         endif()
     endforeach()
     t_begin("${title}")
-    t_tree(${_c_TREE} "${${_c_PINS}}" _root)
+    t_tree(${_c_TREE} "${${_c_PINS}}" _root "${_c_STEP}")
     set(_downloads "${_root}/.toolchain/downloads")
     if(_c_PREPARE STREQUAL "wrong-archive")
         file(WRITE "${_downloads}/arm-top.zip" "old and broken\n")
@@ -532,6 +547,17 @@ t_case("presets: a missing workflow build-arm-all stops and names the file" RUN 
        TEXT "<root>/<stop>")
 t_case("presets: an unsupported workflow step type stops" TREE step RUN ${T_FAKE_ARM} ${T_FAKE_NINJA}
        TEXT "sblib: workflow step type 'package' is not supported")
+set(_text "<root>/sblib/CMakePresets.json: build preset 'bare' has no configuration")
+t_case("presets: a build preset without configuration stops" TREE build-step
+       STEP [=[{"name": "bare", "configurePreset": "cfg", "targets": "one"}]=] RUN ${T_FAKE_ARM} ${T_FAKE_NINJA}
+       TEXT "${_text}" NO_TEXT "sblib: build bare")
+t_case("presets: a build preset whose parent has no configuration either stops" TREE build-step
+       STEP [=[{"name": "bare", "inherits": ["plain"]}]=] RUN ${T_FAKE_ARM} ${T_FAKE_NINJA}
+       TEXT "${_text}" NO_TEXT "sblib: build bare")
+# The parents give the configuration: no stop, the build itself fails then (nothing configured)
+t_case("presets: a build preset with the configuration from its parents does not stop" TREE build-step
+       STEP [=[{"name": "leaf", "inherits": "mid"}]=] RUN ${T_FAKE_ARM} ${T_FAKE_NINJA}
+       TEXT "sblib: build leaf (Release)" "Build of sblib failed" NO_TEXT "has no configuration")
 
 # One run builds all projects. One row per case: title|expected text|summary rows that must be there (project,
 # config and one or two, split by ",")|summary rows that must not be there (project and one or two)
