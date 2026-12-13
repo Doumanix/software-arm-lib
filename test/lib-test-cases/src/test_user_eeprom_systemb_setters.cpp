@@ -30,23 +30,6 @@ TEST_CASE("SYSTEM B writes the table addresses at its own offsets", "[eeprom-set
     delete[] eeprom.mirror();
 }
 
-TEST_CASE("BCU2 writes the table addresses at the BCU2 offsets", "[eeprom-setters]")
-{
-    IAP_Init_Flash(0xff);
-    UserEepromBCU2 eeprom;
-
-    REQUIRE(eeprom.setAddrTabAddr(0x1234));
-    REQUIRE(eeprom.setAssocTabAddr(0x5678));
-
-    CHECK(eeprom[0x478] == 0x34);
-    CHECK(eeprom[0x479] == 0x12);
-    CHECK(eeprom[0x47A] == 0x78);
-    CHECK(eeprom[0x47B] == 0x56);
-    CHECK(eeprom.addrTabAddr() == 0x1234);
-    CHECK(eeprom.assocTabAddr() == 0x5678);
-    delete[] eeprom.mirror();
-}
-
 TEST_CASE("SYSTEM B writes size and CRC of the five MCBs", "[eeprom-setters]")
 {
     // element 1 of the MCBs in the MCB field (KNX 03_05_01 Table 12): size in the octets 0..3, CRC in 6..7

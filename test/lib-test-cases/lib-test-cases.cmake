@@ -83,6 +83,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_user_eeprom.cpp
         src/knx/test_user_eeprom_valid_page.cpp
         src/knx/test_user_eeprom_bcu1.cpp
+        src/knx/test_user_eeprom_bcu2.cpp
         src/knx/test_user_eeprom_backend.cpp
         src/knx/probe_backend.h
         src/knx/write_failure_reset.h
