@@ -1,5 +1,5 @@
 /*
- * Linker script for bootloaderupdater, application at 0x3000 (LPC1115/303)
+ * Linker script for bootloaderupdater, application at 0x3000 (LPC1115/303), CMake and MCUXpresso
  *
  * Defines the memory regions and the stack reserve of the updater. The sections (start-up code, heap, checksum of
  * the vectors 0..6, image symbols) are those of lpc11xx/lpc11xx_app_sections.ld, included below.
@@ -53,5 +53,8 @@ __IapRamSize = 0;
  */
 __StackSize = 0x1600;
 
-/* Sections of the library. The path is relative to the directory of this script, CMake passes it with -L. */
+/* Sections of the library. The path is relative to the directory of this script (CMake passes it with -L) and to the
+ * MCUXpresso build directory firmware_updater/bootloaderupdater/<configuration>; both are three levels below the
+ * library root.
+ */
 INCLUDE ../../../lpc11xx/lpc11xx_app_sections.ld
