@@ -211,7 +211,7 @@ namespace
     }
 }
 
-TEST_CASE("Memory getUInt16 and getUInt32 are big endian", "[memory]")
+TEST_CASE("Memory getUInt16 and getUInt32 are big endian", "[memory][no_eeprom_pointer]")
 {
     ArrayMemory memory;
     const uint32_t first = memory.startAddr();
@@ -226,7 +226,7 @@ TEST_CASE("Memory getUInt16 and getUInt32 are big endian", "[memory]")
     CHECK(memory.getUInt32(first + 4) == 0xFF008001);
 }
 
-TEST_CASE("Memory getters outside of the memory return 0", "[memory]")
+TEST_CASE("Memory getters outside of the memory return 0", "[memory][no_eeprom_pointer]")
 {
     ArrayMemory memory;
     fillPattern(memory);
@@ -242,7 +242,7 @@ TEST_CASE("Memory getters outside of the memory return 0", "[memory]")
     CHECK(memory.getUInt8(last + 1) == 0);
 }
 
-TEST_CASE("Memory read copies a range", "[memory]")
+TEST_CASE("Memory read copies a range", "[memory][no_eeprom_pointer]")
 {
     ArrayMemory memory;
     fillPattern(memory);
@@ -277,7 +277,7 @@ TEST_CASE("Memory read copies a range", "[memory]")
     }
 }
 
-TEST_CASE("Memory read over the limits copies nothing", "[memory]")
+TEST_CASE("Memory read over the limits copies nothing", "[memory][no_eeprom_pointer]")
 {
     ArrayMemory memory;
     fillPattern(memory);
@@ -294,7 +294,7 @@ TEST_CASE("Memory read over the limits copies nothing", "[memory]")
     CHECK(buffer == std::vector<uint8_t>(memory.size() + 1, Untouched));
 }
 
-TEST_CASE("Memory setUInt8, setUInt16 and setUInt32 are big endian", "[memory]")
+TEST_CASE("Memory setUInt8, setUInt16 and setUInt32 are big endian", "[memory][no_eeprom_pointer]")
 {
     ArrayMemory memory;
     fillPattern(memory);
@@ -309,7 +309,7 @@ TEST_CASE("Memory setUInt8, setUInt16 and setUInt32 are big endian", "[memory]")
     CHECK(bytes == std::vector<uint8_t> {0xA5, 0x12, 0x34, 0x89, 0xAB, 0xCD, 0xEF, patternByte(7)});
 }
 
-TEST_CASE("Memory write and fill change only their range", "[memory]")
+TEST_CASE("Memory write and fill change only their range", "[memory][no_eeprom_pointer]")
 {
     ArrayMemory memory;
     fillPattern(memory);
@@ -362,7 +362,7 @@ TEST_CASE("Memory write and fill change only their range", "[memory]")
     }
 }
 
-TEST_CASE("Memory write over the limits changes nothing", "[memory]")
+TEST_CASE("Memory write over the limits changes nothing", "[memory][no_eeprom_pointer]")
 {
     ArrayMemory memory;
     fillPattern(memory);
@@ -385,7 +385,7 @@ TEST_CASE("Memory write over the limits changes nothing", "[memory]")
     CHECK(patternUnchanged(memory));
 }
 
-TEST_CASE("Memory read and write of uint8_t, uint16_t and uint32_t in both byte orders", "[memory]")
+TEST_CASE("Memory read and write of uint8_t, uint16_t and uint32_t in both byte orders", "[memory][no_eeprom_pointer]")
 {
     ArrayMemory memory;
     const uint32_t address = memory.startAddr() + 1; // odd on purpose, there is no alignment restriction

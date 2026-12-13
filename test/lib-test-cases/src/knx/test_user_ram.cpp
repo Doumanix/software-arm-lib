@@ -25,7 +25,7 @@ namespace
     constexpr uint32_t StatusAddress = 0x0060; //!< Absolute address of the system status (userRamBCU1.h:38)
 }
 
-TEST_CASE("User RAM moved to a new start keeps its size", "[user_ram]")
+TEST_CASE("User RAM moved to a new start keeps its size", "[user_ram][no_eeprom_pointer]")
 {
     UserRamBCU1 ram;
     const uint32_t size = ram.size();
@@ -41,7 +41,7 @@ TEST_CASE("User RAM moved to a new start keeps its size", "[user_ram]")
     CHECK_FALSE(ram.read(MovedStart - 1, &value, 1));
 }
 
-TEMPLATE_TEST_CASE("User RAM status at 0060h as a single byte", "[user_ram]",
+TEMPLATE_TEST_CASE("User RAM status at 0060h as a single byte", "[user_ram][no_eeprom_pointer]",
                    UserRamBCU1, UserRamBCU2, UserRamMASK0701, UserRamMASK0705, UserRamSYSTEMB)
 {
     TestType ram;
@@ -58,7 +58,8 @@ TEMPLATE_TEST_CASE("User RAM status at 0060h as a single byte", "[user_ram]",
     CHECK(ram.status() == 0xC3);
 }
 
-TEMPLATE_TEST_CASE("User RAM status inside of a block of the user RAM", "[user_ram]", UserRamBCU1, UserRamBCU2)
+TEMPLATE_TEST_CASE("User RAM status inside of a block of the user RAM", "[user_ram][no_eeprom_pointer]",
+                   UserRamBCU1, UserRamBCU2)
 {
     // BCU 1 and BCU 2 (KNX 9/4/1 3.1.10.2.1.2, 5.1.2.12.3): the user RAM starts at 0, the status lies inside of it
     constexpr uint32_t BlockStart = StatusAddress - 2;
@@ -96,7 +97,7 @@ TEMPLATE_TEST_CASE("User RAM status inside of a block of the user RAM", "[user_r
     }
 }
 
-TEMPLATE_TEST_CASE("User RAM status in front of the user RAM", "[user_ram]",
+TEMPLATE_TEST_CASE("User RAM status in front of the user RAM", "[user_ram][no_eeprom_pointer]",
                    UserRamMASK0701, UserRamMASK0705, UserRamSYSTEMB)
 {
     // MASK07xx and System B: the user RAM starts behind 0060h, only a single byte reaches the status
@@ -110,7 +111,7 @@ TEMPLATE_TEST_CASE("User RAM status in front of the user RAM", "[user_ram]",
     CHECK(ram.status() == 0x5A);
 }
 
-TEMPLATE_TEST_CASE("User RAM byte at offset 60h is not the status", "[user_ram]",
+TEMPLATE_TEST_CASE("User RAM byte at offset 60h is not the status", "[user_ram][no_eeprom_pointer]",
                    UserRamMASK0701, UserRamMASK0705, UserRamSYSTEMB)
 {
     TestType ram;
