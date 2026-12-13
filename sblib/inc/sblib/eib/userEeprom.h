@@ -242,7 +242,9 @@ protected:
     /**
      * Finds the last valid page in the flash sector.
      *
-     * @details The search is done backwards from the end of the mcu flash in  @ref FLASH_SECTOR_SIZE steps.
+     * @details The search is done backwards from the end of the mcu flash in  @ref FLASH_SECTOR_SIZE steps. A page is
+     *          valid if its last byte is @ref PageInUseMark, with all bits programmed. A program that fails leaves
+     *          this byte erased or with only a part of its bits programmed, so a part of a copy isn't valid.
      *
      * @return If successful: number of the last valid flash page, otherwise 0
      */
@@ -321,8 +323,16 @@ protected:
     const uint32_t userEepromFlashSize;
 
 private:
-    /** Writes the RAM mirror into the next free page of the flash sector, false if erasing or programming failed. */
+    static constexpr uint8_t PageInUseMark = 0; //!< last byte of a page with a valid copy, see @ref findValidPage
+
+    /**
+     * Writes the RAM mirror into the next erased page behind the valid one, false if erasing or programming failed.
+     * Without such a page it erases the flash sector and starts with its first page.
+     */
     bool writeMirror();
+
+    /** @return true if all bytes of a copy of the RAM mirror at @p page are erased (0xff) */
+    [[nodiscard]] bool pageErased(const uint8_t* page) const;
 
     UserEepromBackend* const storage; //!< keeps the bytes instead of the RAM mirror, @c nullptr for the mirror
 };

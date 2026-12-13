@@ -21,7 +21,7 @@ namespace
 {
     /** In the user EEPROM from 0x0100 of both masks (userEepromBCU1.h:25, userEepromBCU2.h:27) */
     constexpr uint16_t Address = 0x01f0;
-    constexpr uint32_t WriteDelayMs = 50; //!< write delay after a change of the user EEPROM (userEeprom.cpp:272)
+    constexpr uint32_t WriteDelayMs = 50; //!< write delay after a change of the user EEPROM (UserEeprom::modified)
     constexpr uint32_t TargetPage = 2; //!< the failing copy is the third page of the sector, not its first one
     constexpr uint8_t OldValue = 0x22; //!< content of the valid page before the failing copy
     constexpr uint8_t NewValue = 0x6c; //!< content of the failing copy, not IAP_EMU_CUT_PATTERN_BYTE (iap_emu.h:97)
@@ -126,13 +126,13 @@ TEMPLATE_TEST_CASE("After a failed program of a copy in the middle of the sector
 // fails. IAP_Emu_PowerOn() without new objects lets the device run on, as after a short drop of the supply.
 
 TEMPLATE_TEST_CASE("After a partly programmed copy the next change doesn't take the same page",
-                   "[.][userEeprom][mirror-retry]", BCU1, BCU2)
+                   "[userEeprom][mirror-retry]", BCU1, BCU2)
 {
     auto bcu = startBeforeTargetPage<TestType>();
     UserEeprom& eeprom = *bcu->userEeprom;
 
     IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_HALF); // the first half of the page, without the mark in its last byte
-    changeAndFlush(*bcu, eeprom, NewValue);
+    FAILS_HARD_IN_DEBUG(changeAndFlush(*bcu, eeprom, NewValue));
     REQUIRE(IAP_Emu_PowerCutOccurred());
     CHECK(eeprom.isModified());
     CHECK(lastProgrammedPage(eeprom) == TargetPage);
@@ -141,18 +141,18 @@ TEMPLATE_TEST_CASE("After a partly programmed copy the next change doesn't take 
 
     changeAndFlush(*bcu, eeprom, NextValue);
     CHECK_FALSE(eeprom.isModified());
-    CHECK(IAP_Emu_GetProgramOnDirty() == dirty); // fails: the same page again, without erasing
+    CHECK(IAP_Emu_GetProgramOnDirty() == dirty); // not the same page again without erasing
     CHECK(valueAfterRestart(bcu) == NextValue);
 }
 
 TEMPLATE_TEST_CASE("A partly programmed copy with its mark doesn't become the valid copy",
-                   "[.][userEeprom][mirror-retry]", BCU1, BCU2)
+                   "[userEeprom][mirror-retry]", BCU1, BCU2)
 {
     auto bcu = startBeforeTargetPage<TestType>();
     UserEeprom& eeprom = *bcu->userEeprom;
 
     IAP_Emu_PowerCutAfter(1, IAP_EMU_CUT_PATTERN); // the whole page, also the mark, is neither erased nor programmed
-    changeAndFlush(*bcu, eeprom, NewValue);
+    FAILS_HARD_IN_DEBUG(changeAndFlush(*bcu, eeprom, NewValue));
     REQUIRE(IAP_Emu_PowerCutOccurred());
     CHECK(eeprom.isModified());
     CHECK(lastProgrammedPage(eeprom) == TargetPage);
@@ -168,6 +168,6 @@ TEMPLATE_TEST_CASE("A partly programmed copy with its mark doesn't become the va
 
     SECTION("a restart comes first")
     {
-        CHECK(valueAfterRestart(bcu) == OldValue); // fails: the page of the power cut is valid
+        CHECK(valueAfterRestart(bcu) == OldValue); // the page of the power cut isn't valid
     }
 }

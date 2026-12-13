@@ -40,13 +40,27 @@ uint8_t* UserEeprom::findValidPage() const
 
     while (page >= firstPage)
     {
-        if (page[size() - 1] != 0xff) ///\todo check more then  only one byte for 0xff (empty flash)
+        if (page[size() - 1] == PageInUseMark)
+        {
             return page;
+        }
 
         page -= userEepromFlashSize;
     }
 
     return nullptr; // no valid page found
+}
+
+bool UserEeprom::pageErased(const uint8_t* page) const
+{
+    for (uint32_t i = 0; i < size(); i++)
+    {
+        if (page[i] != 0xff)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool UserEeprom::writeUserEeprom()
@@ -78,14 +92,17 @@ bool UserEeprom::writeMirror()
 {
     noInterrupts();
 
+    // A failed program can leave a part of a copy behind the valid page, such a page is skipped
     uint8_t* page = findValidPage();
-    if (page == lastEepromPage())
+    if (page != nullptr)
     {
-        page = flashSectorAddress();
+        do
+        {
+            page += userEepromFlashSize;
+        }
+        while ((page <= lastEepromPage()) && !pageErased(page));
     }
-    else if (page)
-        page += userEepromFlashSize;
-    else
+    if ((page == nullptr) || (page > lastEepromPage()))
     {
         page = flashSectorAddress();
     }
@@ -102,7 +119,7 @@ bool UserEeprom::writeMirror()
         }
     }
 
-    userEepromData[size() - 1] = 0; // mark the page as in use
+    userEepromData[size() - 1] = PageInUseMark;
 
     for (uint32_t i = 0; i < size(); i += 1024)
     {

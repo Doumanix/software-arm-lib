@@ -31,7 +31,7 @@ using namespace mask07xx;
 
 namespace
 {
-    /** UserEeprom::modified(true) defers the flush from loop() by 50 ms (userEeprom.cpp:272), one more to be due */
+    /** UserEeprom::modified(true) defers the flush from loop() by 50 ms (UserEeprom::modified), one more to be due */
     constexpr uint32_t FLUSH_DELAY_MS = 51;
 
     /**
