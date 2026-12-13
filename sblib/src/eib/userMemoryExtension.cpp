@@ -8,7 +8,6 @@
 
 #include <sblib/eib/userMemoryExtension.h>
 #include <sblib/utils.h>
-#include <sblib/timer.h>
 
 UserMemoryExtension::UserMemoryExtension(const uint32_t start, const uint32_t size, UserEepromBackend* backend) :
     Memory(start, size),
@@ -62,7 +61,7 @@ bool UserMemoryExtension::writeBlock(uint32_t address, const uint8_t* src, const
     {
         modified = true; // only a change has to be flushed
         held = held && storage->failed(); // like UserEeprom::modified
-        flushTime = millis() + WRITE_DELAY_MS;
+        writeDelay.start();
     }
     return !storage->failed(); // like UserEeprom::writeBlock
 }
@@ -88,6 +87,5 @@ bool UserMemoryExtension::writeDelayElapsed() const
     {
         return false;
     }
-    const uint32_t timeSinceDeadline = millis() - flushTime;
-    return (timeSinceDeadline != 0) && (timeSinceDeadline < 0x80000000u);
+    return writeDelay.elapsed();
 }

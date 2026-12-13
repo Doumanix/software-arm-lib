@@ -125,13 +125,13 @@ TEMPLATE_TEST_CASE("User EEPROM setters through the interface are equal to the c
 
     REQUIRE(concrete.size() == other.size());
     const uint32_t size = concrete.size();
-    REQUIRE(std::memcmp(concrete.userEepromData, other.userEepromData, size) == 0);
+    REQUIRE(std::memcmp(concrete.mirror(), other.mirror(), size) == 0);
     std::vector<uint8_t> before(size);
 
     for (const auto& setter: setterCases<TestType>())
     {
         INFO(setter.name);
-        std::memcpy(before.data(), concrete.userEepromData, size);
+        std::memcpy(before.data(), concrete.mirror(), size);
         for (const auto& byte: setter.expected)
         {
             REQUIRE(before[byte.offset] != byte.value); // the setter really writes
@@ -153,11 +153,11 @@ TEMPLATE_TEST_CASE("User EEPROM setters through the interface are equal to the c
         concrete.modified(false);
         other.modified(false);
         CHECK(setter.viaInterface(viaInterface) == setter.viaConcrete(concrete));
-        CHECK(std::memcmp(other.userEepromData, concrete.userEepromData, size) == 0);
+        CHECK(std::memcmp(other.mirror(), concrete.mirror(), size) == 0);
         CHECK_FALSE(concrete.isModified());
         CHECK(other.isModified() == concrete.isModified());
     }
 
-    delete[] concrete.userEepromData;
-    delete[] other.userEepromData;
+    delete[] concrete.mirror();
+    delete[] other.mirror();
 }

@@ -34,7 +34,7 @@ TEST_CASE("A failed flush of the backend keeps the user EEPROM modified", "[user
     IAP_Init_Flash(0xff);
     auto* backend = new ProbeBackend(EepromSize);
     TestUserEeprom eeprom(EepromStart, EepromSize, backend);
-    CHECK(eeprom.userEepromData == nullptr);
+    CHECK(eeprom.mirror() == nullptr);
     CHECK(eeprom.setUInt8(TestAddress, TestValue));
     CHECK(eeprom.isModified());
     CHECK(eeprom.getUInt8(TestAddress) == TestValue);

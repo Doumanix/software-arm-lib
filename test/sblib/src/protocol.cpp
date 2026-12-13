@@ -342,7 +342,7 @@ void executeTestOnBcu(BcuDefault* currentBcu, Test_Case * tc)
     if(tc->eepromSetup) tc->eepromSetup();
 
     checkBcuEepromSettings(currentBcu, tc);
-    memcpy(FLASH_BASE_ADDRESS + iapFlashSize() - FLASH_SECTOR_SIZE, currentBcu->userEeprom->userEepromData, 0x100);
+    memcpy(FLASH_BASE_ADDRESS + iapFlashSize() - FLASH_SECTOR_SIZE, currentBcu->userEeprom->mirror(), 0x100);
     currentBcu->begin(tc->manufacturer, tc->deviceType, tc->version);
     checkBcuInitialisation(currentBcu, tc);
 

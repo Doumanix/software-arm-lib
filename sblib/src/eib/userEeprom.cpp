@@ -8,7 +8,6 @@
 #include "sblib/eib/userEeprom.h"
 #include "sblib/internal/iap.h"
 #include "sblib/interrupt.h"
-#include "sblib/timer.h"
 #include "sblib/bits.h"
 #include "sblib/utils.h"
 #include <cstring>
@@ -219,29 +218,15 @@ bool UserEeprom::writeBlock(uint32_t address, const uint8_t* src, const uint32_t
     return (storage == nullptr) || !storage->failed();
 }
 
-uint8_t& UserEeprom::directAccess_8(const uint32_t index) const
-{
-    if (!inRange(startAddr() + index) || (userEepromData == nullptr))
-    {
-        fatalError();
-    }
-    return this->userEepromData[index];
-}
-
-uint16_t& UserEeprom::directAccess_16(const uint32_t index) const
-{
-    return reinterpret_cast<uint16_t&>(directAccess_8(index));
-}
-
 uint8_t UserEeprom::field8(const uint32_t offset) const
 {
-    if (storage == nullptr)
-    {
-        return directAccess_8(offset);
-    }
     if (!inRange(startAddr() + offset))
     {
         fatalError();
+    }
+    if (storage == nullptr)
+    {
+        return userEepromData[offset];
     }
     uint8_t value;
     storage->read(offset, &value, 1);
@@ -278,11 +263,7 @@ void UserEeprom::modified(const bool newModified)
     }
     if (userEepromModified)
     {
-        writeUserEepromTime = millis() + 50;
-    }
-    else
-    {
-        writeUserEepromTime = 0;
+        writeDelay.start();
     }
 }
 
@@ -292,8 +273,7 @@ bool UserEeprom::writeDelayElapsed() const
     {
         return false;
     }
-    const uint32_t timeSinceDeadline = millis() - writeUserEepromTime;
-    return userEepromModified && timeSinceDeadline != 0 && timeSinceDeadline < 0x80000000u;
+    return userEepromModified && writeDelay.elapsed();
 }
 
 bool UserEeprom::isModified() const

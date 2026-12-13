@@ -10,6 +10,7 @@
 
 #include "sblib/eib/memory.h"
 #include "sblib/eib/userEepromBackend.h"
+#include "sblib/eib/writeDelay.h"
 #include "sblib/platform.h"
 
 
@@ -30,7 +31,7 @@
  * @note By default the bytes are kept in a fixed mirror of the whole user EEPROM in RAM, persisted in the last flash
  *       sector, without virtual calls (the only choice of the BCU1). The user EEPROM of BCU2 and the masks derived
  *       from it can take a @ref UserEepromBackend instead, chosen at runtime. The pointer interfaces
- *       (@ref operator[], @ref userEepromData, @ref addrTab) only work with the mirror.
+ *       (@ref operator[], @ref mirror) only work with the mirror.
  */
 class UserEeprom : public Memory
 {
@@ -61,13 +62,12 @@ public:
     UserEeprom(uint32_t start, uint32_t size, UserEepromBackend* backend);
 
     /**
-     * The RAM mirror of the user EEPROM, @c nullptr with a @ref UserEepromBackend.
-     *
-     * @warning Use new accesses only through getUInt8/16/32, read, setUInt8/16/32, write and fill.
+     * @return The RAM mirror of the user EEPROM, @c nullptr with a @ref UserEepromBackend.
+     * @details Only for accesses that need a pointer into the user EEPROM, e.g. property values
+     *          (@ref PropertyDef::valuePointer). Other accesses go through getUInt8/16/32, read, setUInt8/16/32,
+     *          write and fill.
      */
-    ///\todo Enable deprecation warning after making userEepromData private
-    //[[deprecated("Use getUInt8, getUInt16, getUInt32 or the [] operator.")]]
-    alignas(FLASH_RAM_BUFFER_ALIGNMENT) uint8_t* userEepromData; // must be word aligned, otherwise iapProgram will fail
+    [[nodiscard]] uint8_t* mirror() const { return userEepromData; }
 
     /** @return The backend that keeps the bytes, @c nullptr with the RAM mirror. */
     [[nodiscard]] UserEepromBackend* backend() const { return storage; }
@@ -95,7 +95,6 @@ public:
     [[nodiscard]] virtual uint8_t usrProgPtr() const = 0;
 
     [[nodiscard]] virtual uint8_t addrTabSize() const = 0;
-    [[nodiscard]] virtual uint8_t* addrTab() const = 0;
 
     /**
      * @brief Own individual address, the first entry of the address table (high byte first).
@@ -268,63 +267,24 @@ protected:
     [[nodiscard]] bool writeBlock(uint32_t address, const uint8_t* src, uint32_t count) override;
 
     /**
-     * @brief Access the internal @ref userEepromData array directly by raw index, without
-     *        any @ref startAddress offset subtraction.
-     *
-     * @param index  Zero-based index into @ref userEepromData. Must satisfy
-     *               <tt>startAddress + index</tt> within the valid array range,
-     *               otherwise @ref fatalError() is called.
-     * @return Reference to the byte at @ref userEepromData[index].
-     * @warning This method is intended for internal use only. Needs the RAM mirror (no backend), calls
-     *          @ref fatalError() otherwise.
-     */
-    [[nodiscard]] uint8_t& directAccess_8(uint32_t index) const;
-
-    /**
-     * @brief Access the internal @ref userEepromData array directly by raw index, without
-     *        any @ref startAddress offset subtraction.
-     *
-     * @note  Internally delegates to @ref directAccess_8() and reinterprets the result
-     *        as a 16-bit reference via @c reinterpret_cast (little-endian).
-     *
-     * @warning **Alignment is mandatory.**
-     *          The target platform (ARM Cortex-M0 / LPC11xx) does **not** support
-     *          unaligned multibyte memory accesses. Passing an odd @p index will
-     *          cause a **HardFault** at runtime, and is also Undefined Behavior
-     *          in C++ (strict aliasing / alignment rules).\n
-     *          Always verify the offset with a compile-time check before use, e.g.:
-     *          @code
-     *          static_assert(myOffset % 2 == 0, "myOffset must be 2-byte aligned");
-     *          @endcode
-     *          The base pointer @ref userEepromData is guaranteed to be aligned to
-     *          @ref FLASH_RAM_BUFFER_ALIGNMENT, so only @p index itself needs to be even.
-     *
-     * @param index  Zero-based, **even** index into @ref userEepromData pointing to the
-     *               low byte of the 16-bit value. Must satisfy
-     *               <tt>startAddress + index</tt> within the valid address range,
-     *               otherwise @ref fatalError() is called.
-     * @return       Reference to the two bytes at @ref userEepromData[index] interpreted
-     *               as @c uint16_t.
-     * @warning This method is intended for internal use only.
-     */
-    [[nodiscard]] uint16_t& directAccess_16(uint32_t index) const;
-
-    /**
      * @brief Value of a byte of the user EEPROM, by offset from its start (no @ref startAddress involved).
-     * @details Used by the named getters of the system fields. Pointer free replacement of @ref directAccess_8.
+     * @details Used by the named getters of the system fields. Calls @ref fatalError() if @p offset is out of range.
      */
     [[nodiscard]] uint8_t field8(uint32_t offset) const;
 
     /**
      * @brief Value of a 16 bit field of the user EEPROM, low byte first, by offset from its start.
-     * @details Read byte by byte, so @p offset may be odd. Pointer free replacement of @ref directAccess_16.
+     * @details Read byte by byte, so @p offset may be odd.
      */
     [[nodiscard]] uint16_t field16(uint32_t offset) const;
+
+    /** The RAM mirror, see @ref mirror */
+    alignas(FLASH_RAM_BUFFER_ALIGNMENT) uint8_t* userEepromData; // must be word aligned, otherwise iapProgram will fail
 
     bool userEepromModified = false;
     bool flushIsHeld = false; //!< see @ref flushHeld
     bool loadedLeft = false;  //!< see @ref leftLoaded
-    uint32_t writeUserEepromTime = 0;
+    WriteDelay writeDelay; //!< see @ref writeDelayElapsed
 
     const uint32_t userEepromFlashSize;
 

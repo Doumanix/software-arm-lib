@@ -27,7 +27,7 @@ TEST_CASE("SYSTEM B writes the table addresses at its own offsets", "[eeprom-set
     CHECK(eeprom.addrTabAddr() == 0x3A00);
     CHECK(eeprom.assocTabAddr() == 0x3B12);
     CHECK(eeprom.isModified());
-    delete[] eeprom.userEepromData;
+    delete[] eeprom.mirror();
 }
 
 TEST_CASE("BCU2 writes the table addresses at the BCU2 offsets", "[eeprom-setters]")
@@ -44,7 +44,7 @@ TEST_CASE("BCU2 writes the table addresses at the BCU2 offsets", "[eeprom-setter
     CHECK(eeprom[0x47B] == 0x56);
     CHECK(eeprom.addrTabAddr() == 0x1234);
     CHECK(eeprom.assocTabAddr() == 0x5678);
-    delete[] eeprom.userEepromData;
+    delete[] eeprom.mirror();
 }
 
 TEST_CASE("SYSTEM B writes size and CRC of the five MCBs", "[eeprom-setters]")
@@ -75,7 +75,7 @@ TEST_CASE("SYSTEM B writes size and CRC of the five MCBs", "[eeprom-setters]")
 
     CHECK_FALSE(eeprom.setMcbSize(5, 1));
     CHECK_FALSE(eeprom.setMcbCrc(5, 1));
-    delete[] eeprom.userEepromData;
+    delete[] eeprom.mirror();
 }
 
 TEST_CASE("SYSTEM B allocation area lies behind the reserved heads", "[eeprom-setters]")
@@ -87,7 +87,7 @@ TEST_CASE("SYSTEM B allocation area lies behind the reserved heads", "[eeprom-se
     UserEepromSYSTEMB eeprom;
     CHECK(eeprom.startAddr() == UserEepromSYSTEMB::eepromStart);
     CHECK(eeprom.size() == UserEepromSYSTEMB::eepromSize);
-    delete[] eeprom.userEepromData;
+    delete[] eeprom.mirror();
 }
 
 TEST_CASE("SYSTEM B reads back the MCB size and the table address by index", "[eeprom-setters]")
@@ -111,7 +111,7 @@ TEST_CASE("SYSTEM B reads back the MCB size and the table address by index", "[e
     CHECK(eeprom.mcbSize(5) == 0);
     CHECK(eeprom.tableAddr(5) == 0);
     CHECK_FALSE(eeprom.setTableAddr(5, 1));
-    delete[] eeprom.userEepromData;
+    delete[] eeprom.mirror();
 }
 
 TEST_CASE("SYSTEM B determines the end of the allocated segments", "[eeprom-setters]")
@@ -142,7 +142,7 @@ TEST_CASE("SYSTEM B determines the end of the allocated segments", "[eeprom-sett
     REQUIRE(eeprom.setTableAddr(1, 0xFFFF));
     REQUIRE(eeprom.setAllocationSize(1, 0xFFFFFFFF));
     CHECK(eeprom.allocatedEnd() == 0xFFFFFFFF);
-    delete[] eeprom.userEepromData;
+    delete[] eeprom.mirror();
 }
 
 TEST_CASE("SYSTEM B MCB field lies between the error codes and the BCU2 head", "[eeprom-setters][mcb]")
@@ -200,7 +200,7 @@ TEST_CASE("SYSTEM B MCB element keeps the byte order of Table 12", "[eeprom-sett
     CHECK(eeprom[0x33B5] == 0x32);
     CHECK(eeprom[0x33B6] == 0x01);
     CHECK(eeprom[0x33B7] == 0x02);
-    delete[] eeprom.userEepromData;
+    delete[] eeprom.mirror();
 }
 
 TEST_CASE("SYSTEM B MCB elements are limited per table", "[eeprom-setters][mcb]")
@@ -228,7 +228,7 @@ TEST_CASE("SYSTEM B MCB elements are limited per table", "[eeprom-setters][mcb]"
     // the last element of a table is followed by the first one of the next table
     CHECK(eeprom.mcbSize(3, 3) == 0x103);
     CHECK(eeprom.mcbSize(4, 1) == 0x104);
-    delete[] eeprom.userEepromData;
+    delete[] eeprom.mirror();
 }
 
 TEST_CASE("SYSTEM B MCB rejects an invalid table index", "[eeprom-setters][mcb]")
@@ -248,7 +248,7 @@ TEST_CASE("SYSTEM B MCB rejects an invalid table index", "[eeprom-setters][mcb]"
     CHECK(eeprom.errorCode(5) == 0);
     CHECK(eeprom[0x33C8] == before); // nothing written behind the field
     CHECK_FALSE(eeprom.isModified());
-    delete[] eeprom.userEepromData;
+    delete[] eeprom.mirror();
 }
 
 TEST_CASE("SYSTEM B allocation sizes lie behind the MCB field", "[eeprom-setters][mcb]")
@@ -279,7 +279,7 @@ TEST_CASE("SYSTEM B allocation sizes lie behind the MCB field", "[eeprom-setters
     CHECK(eeprom.allocationSize(5) == 0);
     CHECK_FALSE(eeprom.setAllocationSize(5, 1));
     CHECK(eeprom.getUInt8(0x33DC) == behind);
-    delete[] eeprom.userEepromData;
+    delete[] eeprom.mirror();
 }
 
 TEST_CASE("SYSTEM B allocation ignores the size in the MCB element 1", "[eeprom-setters][mcb]")
@@ -300,7 +300,7 @@ TEST_CASE("SYSTEM B allocation ignores the size in the MCB element 1", "[eeprom-
     REQUIRE(eeprom.setMcbSize(2, 0x40));
     CHECK(eeprom.allocatedEnd() == 0x3720);
     CHECK(eeprom.lowestFreeAddress(4, 0x08) == 0x3720);
-    delete[] eeprom.userEepromData;
+    delete[] eeprom.mirror();
 }
 
 TEST_CASE("SYSTEM B clearMcb clears all elements of a table", "[eeprom-setters][mcb]")
@@ -339,7 +339,7 @@ TEST_CASE("SYSTEM B clearMcb clears all elements of a table", "[eeprom-setters][
     CHECK(eeprom.mcbSize(4) == 0);
     CHECK(eeprom.mcbCrc(4) == 0);
     CHECK_FALSE(eeprom.clearMcb(5));
-    delete[] eeprom.userEepromData;
+    delete[] eeprom.mirror();
 }
 
 TEST_CASE("SYSTEM B MCB of the tables 0 to 2 gets the lowest access level", "[eeprom-setters][mcb]")
@@ -371,5 +371,5 @@ TEST_CASE("SYSTEM B MCB of the tables 0 to 2 gets the lowest access level", "[ee
     CHECK_FALSE(eeprom.setDefaultMcbAccess(5));
     CHECK_FALSE(eeprom.setMcbAccess(5, 0x33));
     CHECK_FALSE(eeprom.setMcbAccess(3, 0x33, 4));
-    delete[] eeprom.userEepromData;
+    delete[] eeprom.mirror();
 }

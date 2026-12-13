@@ -377,7 +377,6 @@ TEST_CASE("UserEeprom::writeDelayElapsed() waits for the write delay of a modifi
     SECTION("modified: elapsed after the 50ms delay")
     {
         eeprom->modified(true);
-        REQUIRE(eeprom->writeUserEepromTime == 1050);
         REQUIRE_FALSE(eeprom->writeDelayElapsed());
         setMillis(1049);
         REQUIRE_FALSE(eeprom->writeDelayElapsed());
