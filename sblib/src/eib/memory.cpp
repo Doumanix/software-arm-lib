@@ -47,10 +47,8 @@ bool Memory::rangeValid(const uint32_t address, const uint32_t count) const
     {
         return (true);
     }
-    if (address < startAddress)
-    {
-        return (false);
-    }
+    // An address in front of the start wraps the offset around to 2^32 - startAddress or more, that is sizeTotal or
+    // more as the memory ends below 2^32
     const uint32_t offset = address - startAddress;
     return ((offset < sizeTotal) && (count <= (sizeTotal - offset)));
 }
