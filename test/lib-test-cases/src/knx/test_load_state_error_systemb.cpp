@@ -374,15 +374,20 @@ namespace
         {}
     };
 
+    /** Erases the flash before the members of a derived fixture: the user EEPROM reads its RAM mirror from it */
+    struct ErasedFlash
+    {
+        ErasedFlash() { IAP_Init_Flash(0xff); }
+    };
+
     /** System B with a @ref RejectingUserEeprom; the address table is in Loading, the group object table Unloaded */
-    struct RejectingFixture
+    struct RejectingFixture : ErasedFlash
     {
         RejectingUserEeprom* const eeprom = new RejectingUserEeprom(); // the bcu deletes it
         RejectingSystemB bcu{eeprom};
 
         RejectingFixture()
         {
-            IAP_Init_Flash(0xff);
             bcu.begin(0x004c, 0x03f2, 0x10);
             REQUIRE(bcu.userEeprom->backend() == nullptr);
             REQUIRE(loadEvent(bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
