@@ -165,6 +165,23 @@ TEST_CASE("UserEeprom keeps a written block over a restart", "[userEeprom]")
     CHECK(buffer == bytes);
 }
 
+TEST_CASE("UserEeprom reads the last copy of a flash sector that is only partly written", "[userEeprom]")
+{
+    // every write of the RAM mirror takes the next erased page of the sector (UserEeprom::writeMirror)
+    constexpr uint8_t WrittenCopies = 3;
+    IAP_Init_Flash(0xFF);
+    TestUserEeprom eeprom(EepromStart, EepromSize, MirrorFlashSize);
+    REQUIRE(WrittenCopies < eeprom.numEepromPages()); // erased pages stay behind the copies
+    for (uint8_t value = 1; value <= WrittenCopies; value++)
+    {
+        REQUIRE(eeprom.setUInt8(TestAddress, value));
+        REQUIRE(eeprom.writeUserEeprom());
+    }
+
+    TestUserEeprom restarted(EepromStart, EepromSize, MirrorFlashSize); // reads the valid page of the flash
+    CHECK(restarted.getUInt8(TestAddress) == WrittenCopies);
+}
+
 TEST_CASE("UserEeprom write delay starts with a change", "[userEeprom]")
 {
     IAP_Init_Flash(0xFF);
@@ -303,4 +320,34 @@ TEST_CASE("UserEeprom with a backend calls fatalError() for a direct access", "[
     CHECK_THROWS_AS(constEeprom[TestAddress], std::logic_error);
     CHECK(eeprom.setUInt8(TestAddress, TestValue));
     CHECK(eeprom.getUInt8(TestAddress) == TestValue);
+}
+
+TEST_CASE("UserEeprom writes nothing into a failed backend", "[userEeprom][backend]")
+{
+    ProbeBackend backend(EepromSize);
+    TestUserEeprom eeprom(EepromStart, EepromSize, &backend);
+    backend.fail();
+
+    CHECK_FALSE(eeprom.setUInt8(TestAddress, TestValue));
+    CHECK(eeprom.getUInt8(TestAddress) == 0); // the content of the backend
+    CHECK_FALSE(eeprom.isModified());
+}
+
+TEST_CASE("UserEeprom keeps a held flush held after a change while the backend failed", "[userEeprom][backend]")
+{
+    ProbeBackend backend(EepromSize);
+    TestUserEeprom eeprom(EepromStart, EepromSize, &backend);
+    eeprom.holdFlush();
+
+    SECTION("failed backend")
+    {
+        backend.fail();
+        eeprom.modified(true);
+        CHECK(eeprom.flushHeld());
+    }
+    SECTION("working backend")
+    {
+        eeprom.modified(true);
+        CHECK_FALSE(eeprom.flushHeld());
+    }
 }

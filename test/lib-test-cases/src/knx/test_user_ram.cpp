@@ -171,3 +171,21 @@ TEMPLATE_TEST_CASE("User RAM byte at offset 60h is not the status", "[user_ram][
         CHECK(ram[hiddenAddress] == 0x11);
     }
 }
+
+TEMPLATE_TEST_CASE("User RAM run state, device control and PEI type are three bytes of their own",
+                   "[user_ram][no_eeprom_pointer]",
+                   UserRamBCU1, UserRamBCU2, UserRamMASK0701, UserRamMASK0705, UserRamSYSTEMB)
+{
+    // the three shadow bytes behind the user RAM (userRam.h:56-58)
+    constexpr uint8_t RunState = 0x21;
+    constexpr uint8_t DeviceControl = 0x42;
+    constexpr uint8_t PeiType = 0x63;
+    TestType ram;
+    ram.runState() = RunState;
+    ram.deviceControl() = DeviceControl;
+    ram.peiType() = PeiType;
+
+    CHECK(ram.runState() == RunState);
+    CHECK(ram.deviceControl() == DeviceControl);
+    CHECK(ram.peiType() == PeiType);
+}
