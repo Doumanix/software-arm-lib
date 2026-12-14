@@ -171,13 +171,14 @@ SGP4xResult SGP4xClass::measureRawSignal(const float relativeHumidity, const flo
 
     if (useCompensation)
     {
-        const uint16_t relativeHumidityTicks = relativeHumidity * 65535 / 100;
-        const uint16_t temperatureTicks = (temperature + 45.f) * 65535 / 175;
+        // The ticks are rounded to the nearest integer (+ 0.5f before the conversion, which truncates)
+        const uint16_t relativeHumidityTicks = relativeHumidity * 65535 / 100 + 0.5f;
+        const uint16_t temperatureTicks = (temperature + 45.f) * 65535 / 175 + 0.5f;
         // set provided relative humidity and temperature in command parameters
         // 2 bytes of data with most significant bit first!
         // 1 byte crc8 checksum
-        // e.g. 50% relative humidity => bytes 0x80 0x00 0xA2
-        //      25 degree celsius     => bytes 0x66 0x66 0x93
+        // e.g. 50% relative humidity => 32767.5 ticks, rounded 0x8000 => bytes 0x80 0x00 0xA2
+        //      25 degree celsius     => 26214 ticks, 0x6666           => bytes 0x66 0x66 0x93
         cmdBuffer[2] = highByte(relativeHumidityTicks);
         cmdBuffer[3] = lowByte(relativeHumidityTicks);
         cmdBuffer[4] = crc8(&cmdBuffer[2], 2);
