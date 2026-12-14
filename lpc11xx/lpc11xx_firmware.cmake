@@ -31,8 +31,9 @@
 #
 # The check script check_lpc_image.cmake is taken from the directory of this file.
 
-# Keeps NMI_Handler and HardFault_Handler global with LTO (the linker flags of the LPC11xx toolchain files do it,
-# too).
+# Keeps NMI_Handler and HardFault_Handler global with LTO. sb_lpc11xx_firmware() calls it, too: the linker flags
+# of the LPC11xx toolchain files have the same options, but a build folder configured before them keeps the old
+# flags in its cache.
 #   target: executable target
 function(sb_lpc11xx_keep_handlers target)
     target_link_options(${target} PRIVATE
@@ -143,6 +144,7 @@ function(sb_lpc11xx_firmware target flashEnd)
     )
     set_property(TARGET ${target} APPEND PROPERTY
         LINK_DEPENDS "${_linkerScript}" "${SB_LPC11XX_DIR}/lpc11xx_app_sections.ld")
+    sb_lpc11xx_keep_handlers(${target})
     target_link_options(${target} PRIVATE
         -T "${_linkerScript}"
         -Xlinker -Map=$<TARGET_FILE_DIR:${target}>/${_name}.map
