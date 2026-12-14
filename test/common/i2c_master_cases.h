@@ -223,6 +223,10 @@ namespace i2c_master_cases
     constexpr const char* SrcRetry = "driver decision, i2c_master.h: Timeout/BusError -> recoverBus() once, one more "
                                      "attempt";
     constexpr const char* SrcRetryNak = "driver decision, i2c_master.h: AddressNak/DataNak no further attempt";
+    constexpr const char* SrcRecovery = "UM10398 15.10.6.4, Fig 60; UM10204 3.1.16: up to nine pulses; then a STOP "
+                                        "(UM10204 3.1.4): driver decision, i2c_master.h";
+    constexpr const char* SrcRecoveryNoStop = "UM10204 3.1.16: SDA low after nine pulses; SCL held: UM10398 15.10.6.4; "
+                                              "no STOP, BusError/Timeout: driver decision, i2c_master.h";
 
     constexpr const char* SrcArbitrationLpc = "UM10204 3.1.8; UM10398 Table 236/237 0x38: bus released, no STOP -> "
                                               "ArbitrationLost";
@@ -334,6 +338,34 @@ namespace i2c_master_cases
         Case("not initialized: writeWithRetry").write(1).retry().notInitialized().expect(NotInitialized),
         Case("not initialized: readWithRetry").read(1).retry().notInitialized().expect(NotInitialized),
         Case("not initialized: writeReadWithRetry").writeRead(1, 1).retry().notInitialized().expect(NotInitialized),
+
+        // ---- bus recovery ----
+        Case("recovery: SDA free").recoverBus().bus(Bus::None).expect(Expect(R::Ok, SrcRecovery).withStop()),
+        Case("recovery: SDA released after 1 pulse").recoverBus().bus(Bus::None).sdaHeldFor(1)
+                .expect(Expect(R::Ok, SrcRecovery).clockPulses(1).withStop()),
+        Case("recovery: SDA released after 9 pulses").recoverBus().bus(Bus::None).sdaHeldFor(9)
+                .expect(Expect(R::Ok, SrcRecovery).clockPulses(9).withStop()),
+        Case("recovery: SDA released after 10 pulses").recoverBus().bus(Bus::None).sdaHeldFor(10)
+                .expect(Expect(R::BusError, SrcRecoveryNoStop).clockPulses(9)),
+        Case("recovery: SDA never released").recoverBus().bus(Bus::None).sdaHeldFor(Never)
+                .expect(Expect(R::BusError, SrcRecoveryNoStop).clockPulses(9)),
+        Case("recovery: SCL held").recoverBus().limit(5).bus(Bus::None).sdaHeldFor(Never).sclHeldLow()
+                .timeoutAtLimit().expect(Expect(R::Timeout, SrcRecoveryNoStop)),
+
+        // ---- error handling with recovery ----
+        Case("retry: Timeout, recovery, then Ok").write(1).retry().limit(Limit)
+                .bus(Bus::SclStretched, Bus::Ack, Bus::Ack).sdaHeldFor(1)
+                .expect(Expect(R::Ok, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(1).withStop()),
+        Case("retry: Timeout twice, no third attempt").read(2).retry().limit(Limit)
+                .bus(Bus::SclStretched, Bus::SclStretched, Bus::Ack).sdaHeldFor(Never)
+                .expect(Expect(R::Timeout, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(9)),
+        Case("retry: writeRead Timeout in the read, recovery, then Ok").writeRead(1, 2).retry().limit(Limit)
+                .bus(Bus::SclStretchedRead, Bus::Ack, Bus::Ack).sdaHeldFor(2)
+                .expect(Expect(R::Ok, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(2).withStop()
+                                .withRepeatedStart()),
+        Case("retry: bus error, recovery, then Ok").write(1).retry().bus(Bus::BusError, Bus::Ack, Bus::Ack)
+                .sdaHeldFor(1)
+                .expect(Expect(R::Ok, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(1).withStop()),
     };
 
     /// What an adapter observed in its model for one case

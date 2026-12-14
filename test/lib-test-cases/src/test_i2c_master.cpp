@@ -5,7 +5,8 @@
  * The shared cases (test/common/i2c_master_cases.h) run against the model. The adapter turns each case into status
  * codes (UM10398 Table 236/237/242) and checks, besides the shared expectation, the bus actions and the control
  * register writes of the LPC111x. The other cases check what no shared case shows: init(), a status code outside the
- * master tables, the time limit of the header and the forced access without a START.
+ * master tables, the time limit of the header, the forced access without a START, and the pins and the controller
+ * around the bus recovery (cpu-emu/i2c_line_model.h).
  *
  * @par
  * This program is free software; you can redistribute it and/or modify
@@ -17,6 +18,7 @@
 #include "sblib/platform.h"
 #include "sblib/timer.h"
 #include "i2c_bus_model.h"
+#include "i2c_line_model.h"
 #include "system_time_simulator.h"
 #include "wait_hook.h"
 #include "../../common/i2c_master_cases.h"
@@ -381,8 +383,19 @@ namespace
         observed.resetAtEnd = (LPC_I2C->CONCLR == (ConAa | ConSi | ConSta | ConI2en)) && (LPC_I2C->CONSET == ConI2en);
     }
 
+    /// After the recovery: pins back to I2C as inputs, controller enabled (i2c_master.h, recoverBus())
+    void requirePinsBackToI2c()
+    {
+        REQUIRE((LPC_IOCON->PIO0_4 & IoconFuncMask) == IoconFuncI2c);
+        REQUIRE((LPC_IOCON->PIO0_5 & IoconFuncMask) == IoconFuncI2c);
+        REQUIRE((LPC_GPIO0->DIR & (PinScl | PinSda)) == 0);
+        REQUIRE(LPC_I2C->CONSET == ConI2en);
+    }
+
     /**
-     * @brief Run a shared case against the model of the controller.
+     * @brief Run a shared case against the models. The model of the lines (cpu-emu/i2c_line_model.h) holds SDA as the
+     *        case says (sdaReleasedAfter, over all recovery runs of the call) and SCL if sclHeld is set; it counts the
+     *        recovery runs, the clock pulses and the STOP of recoverBus().
      */
     cases::Observed runLpcCase(const cases::Case& c, const cases::Expect& e)
     {
@@ -398,9 +411,36 @@ namespace
             I2cBusModel::resetRegisters();
         }
 
+        const I2cLineModel lines(c.sdaReleasedAfter, c.sclHeld);
+
         uint8_t rx[sizeof(cases::RxBytes)]{};
         cases::Observed observed{};
-        runTransfer(*master, c, e, rx, observed);
+        if (c.call == cases::Call::RecoverBus)
+        {
+            std::unique_ptr<WaitHook> time;
+            if (c.sclHeld)
+            {
+                time = runTime([]() { return true; });
+            }
+            const uint32_t start = millis();
+            observed.result = cases::callMaster(*master, c, rx);
+            const uint32_t duration = millis() - start;
+            time.reset();
+            // The time runs freely here: after the limit, and at most once the limit later
+            observed.endedAtLimit = (duration > c.timeoutMs) && (duration <= ((2 * c.timeoutMs) + 1));
+            observed.stop = lines.stops() > 0;
+            if (e.result != I2cMasterResult::InvalidParameter)
+            {
+                // Every way out of a recovery: Ok, BusError, Timeout
+                requirePinsBackToI2c();
+            }
+        }
+        else
+        {
+            runTransfer(*master, c, e, rx, observed);
+        }
+        observed.recoveries = lines.recoveries();
+        observed.pulses = lines.pulses();
         observed.received = cases::receivedAll(rx, c.rxLength);
         return observed;
     }
@@ -437,4 +477,45 @@ TEST_CASE("I2C master forced access without a START", "[i2c][i2c_master]")
     REQUIRE(model.busActions() == std::vector<std::string>{"S", "FORCE"});
     REQUIRE(LPC_I2C->CONCLR == (ConAa | ConSi | ConSta | ConI2en));
     REQUIRE(LPC_I2C->CONSET == ConI2en);
+}
+
+TEST_CASE("I2C master bus recovery: pins and controller", "[i2c][i2c_master]")
+{
+    // Result, pulses, STOP and the pins of each way out: shared cases "recovery: ..." (test/common/i2c_master_cases.h).
+    // Here the controller while the pins are GPIOs and a slave that holds SDA again after the STOP.
+    initMaster();
+
+    SECTION("SDA free: controller off while the pins are GPIOs, no START, pins back to I2C")
+    {
+        const I2cLineModel lines(0);
+        LPC_I2C->CONCLR = 0; // init() wrote I2EN, the recovery has to write it again
+        bool gpioSeen = false;
+        uint32_t conclrWhileGpio = 0;
+        const WaitHook observer(
+                [&](bool)
+                {
+                    if ((LPC_IOCON->PIO0_4 & IoconFuncMask) == IoconFuncGpio)
+                    {
+                        gpioSeen = true;
+                        conclrWhileGpio |= LPC_I2C->CONCLR;
+                    }
+                    return false;
+                });
+        REQUIRE(i2cMaster.recoverBus() == I2cMasterResult::Ok);
+        REQUIRE(gpioSeen);
+        REQUIRE((conclrWhileGpio & ConI2en) != 0);
+        REQUIRE(lines.starts() == 0);
+        requirePinsBackToI2c();
+    }
+
+    SECTION("SDA low again after the STOP: BusError after a STOP, pins back to I2C")
+    {
+        // A slave that takes the clock of the STOP as one more bit still blocks the bus
+        I2cLineModel lines(1);
+        lines.holdSdaAfterStop();
+        REQUIRE(i2cMaster.recoverBus() == I2cMasterResult::BusError);
+        REQUIRE(lines.pulses() == 1);
+        REQUIRE(lines.stops() == 1);
+        requirePinsBackToI2c();
+    }
 }
