@@ -7,9 +7,9 @@
  * published by the Free Software Foundation.
  */
 
-#include <protocol.h> // grants access to private and protected members of the bcu classes
+// Without protocol.h: the cases see only the public members of the bcu classes
 #include "mask0701_fixture.h"
-#include "mask07xx_test_helpers.h"
+#include "mask07xx_memory_helpers.h"
 
 #include <iap_emu.h>
 #include <sblib/eib/apci.h>
@@ -23,7 +23,8 @@ using namespace mask07xx;
 
 namespace
 {
-    constexpr uint32_t LOAD_STATES = 8; //!< the load state bytes 0x3f70-0x3f77
+    constexpr uint32_t LoadStateCount = 8; //!< the load state bytes 0x3f70-0x3f77
+    constexpr uint32_t LoadStateReadAddress = 0xB6E9; //!< address of the load states for A_Memory_Read (mask0701.h:68)
 
     /** Ends the failures of the flash and the SPI chip also when a REQUIRE ends the test early */
     struct FailureReset
@@ -36,11 +37,17 @@ namespace
         }
     };
 
+    /** Writes the user EEPROM to its backend or to the flash, like BcuDefault::loop() after the write delay */
+    void writeUserEeprom(const F& f)
+    {
+        REQUIRE(f.bcu->userEeprom->writeUserEeprom());
+    }
+
     /** The load states as the backend (or the RAM mirror) reads them */
     Data storedLoadStates(const F& f)
     {
-        Data bytes(LOAD_STATES);
-        REQUIRE(f.bcu->userEeprom->readBlock(F::LOAD_STATE, bytes.data(), LOAD_STATES));
+        Data bytes(LoadStateCount);
+        REQUIRE(f.bcu->userEeprom->read(F::LOAD_STATE, bytes.data(), LoadStateCount));
         return bytes;
     }
 
@@ -48,7 +55,7 @@ namespace
     Data loadStates(const F& f)
     {
         Data states;
-        for (uint32_t objectIdx = 0; objectIdx < LOAD_STATES; objectIdx++)
+        for (uint32_t objectIdx = 0; objectIdx < LoadStateCount; objectIdx++)
         {
             states.push_back(f.bcu->userEeprom->loadState(objectIdx));
         }
@@ -59,7 +66,7 @@ namespace
     void downloadAndFlush(F& f)
     {
         f.downloadTables();
-        flush(f);
+        writeUserEeprom(f);
         REQUIRE(f.bcu->applicationRunning());
         REQUIRE(loadStates(f) == storedLoadStates(f));
     }
@@ -69,9 +76,29 @@ namespace
     {
         return memoryWriteResponseCount(f, address, data) == data.size();
     }
+
+    /** A flushed change of a load state survives a restart */
+    void restartKeepsAFlushedChange(F& f)
+    {
+        REQUIRE(f.bcu->userEeprom->setLoadState(OT_ASSOC_TABLE, LS_LOADING));
+        writeUserEeprom(f);
+        f.restart();
+        CHECK(f.bcu->userEeprom->loadState(OT_ASSOC_TABLE) == LS_LOADING);
+        CHECK(loadStates(f) == storedLoadStates(f));
+        CHECK_FALSE(f.bcu->applicationRunning());
+    }
+
+    /** A restart starts a failed backend again, the application runs with the stored load states */
+    void restartStartsTheBackendAgain(F& f)
+    {
+        f.restart(); // begin() starts the backend again
+        REQUIRE_FALSE(f.bcu->userEeprom->backend()->failed());
+        CHECK(f.bcu->applicationRunning());
+        CHECK(loadStates(f) == storedLoadStates(f));
+    }
 } // namespace
 
-TEST_CASE("Load state copy: a Memory_Write to the load states, also in part", "[userEeprom][loadStateCopy]")
+TEST_CASE("Load state copy: a Memory_Write to the load states, also in part", "[mask0701][loadStateCopy]")
 {
     const char* const name = GENERATE("mirror", "flash", "spi", "store");
     BackendChoice backend(name);
@@ -92,8 +119,8 @@ TEST_CASE("Load state copy: a Memory_Write to the load states, also in part", "[
 
     // the second byte of the block lies behind them, in the pointer of the address table
     const uint8_t behind = f.memoryRead(F::ADDR_TAB_ADDR, 1).data[0];
-    CHECK(memoryWritten(f, F::LOAD_STATE + LOAD_STATES - 1, {LS_LOADING, behind}));
-    CHECK(f.bcu->userEeprom->loadState(LOAD_STATES - 1) == LS_LOADING);
+    CHECK(memoryWritten(f, F::LOAD_STATE + LoadStateCount - 1, {LS_LOADING, behind}));
+    CHECK(f.bcu->userEeprom->loadState(LoadStateCount - 1) == LS_LOADING);
     CHECK(loadStates(f) == storedLoadStates(f));
 
     CHECK(memoryWritten(f, F::LOAD_STATE + OT_ASSOC_TABLE, {LS_LOADED}));
@@ -102,7 +129,7 @@ TEST_CASE("Load state copy: a Memory_Write to the load states, also in part", "[
 }
 
 TEST_CASE("Load state copy: load events over LOAD_CONTROL_ADDR and PID_LOAD_STATE_CONTROL, unload and master reset",
-          "[userEeprom][loadStateCopy]")
+          "[mask0701][loadStateCopy]")
 {
     const char* const name = GENERATE("mirror", "flash", "spi", "store");
     BackendChoice backend(name);
@@ -114,7 +141,7 @@ TEST_CASE("Load state copy: load events over LOAD_CONTROL_ADDR and PID_LOAD_STAT
     {
         f.loadControlMem(OT_APPLICATION, LC_UNLOAD);
         CHECK(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_UNLOADED);
-        CHECK(f.memoryRead(MASK0701::LOAD_STATE_ADDR + OT_APPLICATION, 1).data == Data {LS_UNLOADED});
+        CHECK(f.memoryRead(LoadStateReadAddress + OT_APPLICATION, 1).data == Data {LS_UNLOADED});
         CHECK_FALSE(f.bcu->applicationRunning());
         f.loadControlMem(OT_APPLICATION, LC_START_LOADING);
         CHECK(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_LOADING);
@@ -140,9 +167,9 @@ TEST_CASE("Load state copy: load events over LOAD_CONTROL_ADDR and PID_LOAD_STAT
     CHECK(loadStates(f) == storedLoadStates(f));
 }
 
-TEST_CASE("Load state copy: a restart", "[userEeprom][loadStateCopy]")
+TEST_CASE("Load state copy: a restart loses a change that is not flushed", "[mask0701][loadStateCopy]")
 {
-    const char* const name = GENERATE("mirror", "flash", "spi", "store");
+    const char* const name = GENERATE("mirror", "flash", "store");
     BackendChoice backend(name);
     CAPTURE(name);
     F f;
@@ -151,64 +178,68 @@ TEST_CASE("Load state copy: a restart", "[userEeprom][loadStateCopy]")
     REQUIRE(f.bcu->userEeprom->setLoadState(OT_APPLICATION, LS_UNLOADED)); // not flushed
     CHECK_FALSE(f.bcu->applicationRunning());
     f.restart();
+    CHECK(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_LOADED); // the change in RAM is lost
     CHECK(loadStates(f) == storedLoadStates(f));
-    if (F::spiBackend())
-    {
-        CHECK(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_UNLOADED); // the chip took the write directly
-    }
-    else
-    {
-        CHECK(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_LOADED); // the change in RAM is lost
-    }
 
-    REQUIRE(f.bcu->userEeprom->setLoadState(OT_ASSOC_TABLE, LS_LOADING));
-    flush(f);
-    f.restart();
-    CHECK(f.bcu->userEeprom->loadState(OT_ASSOC_TABLE) == LS_LOADING);
-    CHECK(loadStates(f) == storedLoadStates(f));
-    CHECK_FALSE(f.bcu->applicationRunning());
+    restartKeepsAFlushedChange(f);
 }
 
-TEST_CASE("Load state copy: a failed backend is read directly until a restart", "[userEeprom][loadStateCopy]")
+TEST_CASE("Load state copy: a restart keeps a change that the SPI chip took directly", "[mask0701][loadStateCopy]")
 {
-    const FailureReset reset;
-    const char* const name = GENERATE("spi", "store");
-    BackendChoice backend(name);
-    CAPTURE(name);
+    BackendChoice backend("spi");
     F f;
     downloadAndFlush(f);
 
-    if (F::spiBackend())
-    {
-        F::spiChip().ignoreWriteEnable = true;
-        CHECK_FALSE(f.bcu->userEeprom->setUInt8(F::USER_EEPROM_FIRST + 0x30, 0x5A));
-        F::spiChip().ignoreWriteEnable = false;
-        REQUIRE(f.bcu->userEeprom->backend()->failed());
-        const uint64_t transactions = F::spiChip().transactions;
-        CHECK(loadStates(f) == Data(LOAD_STATES, 0)); // a failed chip reads 0 without a transfer
-        CHECK_FALSE(f.bcu->applicationRunning());
-        CHECK(F::spiChip().transactions == transactions);
-    }
-    else
-    {
-        // In State::Fail the store reads its content further, the application keeps running
-        CHECK(memoryWritten(f, F::USER_EEPROM_FIRST + 0x30, {0x5A}));
-        iap_fail_all = true;
-        CHECK_FALSE(f.bcu->flushUserMemory(UsrCallbackType::flash));
-        iap_fail_all = false;
-        REQUIRE(f.bcu->userEeprom->backend()->failed());
-        CHECK(f.bcu->applicationRunning());
-    }
+    REQUIRE(f.bcu->userEeprom->setLoadState(OT_APPLICATION, LS_UNLOADED)); // not flushed
+    CHECK_FALSE(f.bcu->applicationRunning());
+    f.restart();
+    CHECK(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_UNLOADED);
     CHECK(loadStates(f) == storedLoadStates(f));
 
-    f.restart(); // begin() starts the backend again
-    REQUIRE_FALSE(f.bcu->userEeprom->backend()->failed());
+    restartKeepsAFlushedChange(f);
+}
+
+TEST_CASE("Load state copy: a failed SPI chip reads 0 until a restart", "[mask0701][loadStateCopy]")
+{
+    const FailureReset reset;
+    BackendChoice backend("spi");
+    F f;
+    downloadAndFlush(f);
+
+    F::spiChip().ignoreWriteEnable = true;
+    CHECK_FALSE(f.bcu->userEeprom->setUInt8(F::USER_EEPROM_FIRST + 0x30, 0x5A));
+    F::spiChip().ignoreWriteEnable = false;
+    REQUIRE(f.bcu->userEeprom->backend()->failed());
+    const uint64_t transactions = F::spiChip().transactions;
+    CHECK(loadStates(f) == Data(LoadStateCount, 0)); // a failed chip reads 0 without a transfer
+    CHECK_FALSE(f.bcu->applicationRunning());
+    CHECK(F::spiChip().transactions == transactions);
+    CHECK(loadStates(f) == storedLoadStates(f));
+
+    restartStartsTheBackendAgain(f);
+}
+
+TEST_CASE("Load state copy: a failed store reads its content until a restart", "[mask0701][loadStateCopy]")
+{
+    const FailureReset reset;
+    BackendChoice backend("store");
+    F f;
+    downloadAndFlush(f);
+
+    // In State::Fail the store reads its content further, the application keeps running
+    CHECK(memoryWritten(f, F::USER_EEPROM_FIRST + 0x30, {0x5A}));
+    iap_fail_all = true;
+    CHECK_FALSE(f.bcu->userEeprom->writeUserEeprom());
+    iap_fail_all = false;
+    REQUIRE(f.bcu->userEeprom->backend()->failed());
     CHECK(f.bcu->applicationRunning());
     CHECK(loadStates(f) == storedLoadStates(f));
+
+    restartStartsTheBackendAgain(f);
 }
 
 TEST_CASE("Load state copy: an SPI chip that fails in flush() without a write of the user EEPROM reads 0",
-          "[userEeprom][loadStateCopy]")
+          "[mask0701][loadStateCopy]")
 {
     const FailureReset reset;
     BackendChoice backend("spi");
@@ -225,13 +256,13 @@ TEST_CASE("Load state copy: an SPI chip that fails in flush() without a write of
     CHECK_FALSE(f.bcu->userEeprom->writeUserEeprom());
     F::spiChip().stuckInWriteCycle = false;
     REQUIRE(f.bcu->userEeprom->backend()->failed());
-    CHECK(loadStates(f) == Data(LOAD_STATES, 0));
+    CHECK(loadStates(f) == Data(LoadStateCount, 0));
     CHECK(loadStates(f) == storedLoadStates(f));
     CHECK_FALSE(f.bcu->applicationRunning());
 }
 
 TEST_CASE("Load state copy: the loop of a running application doesn't read the SPI chip",
-          "[userEeprom][loadStateCopy]")
+          "[mask0701][loadStateCopy]")
 {
     BackendChoice backend("spi");
     F f;
@@ -241,9 +272,9 @@ TEST_CASE("Load state copy: the loop of a running application doesn't read the S
         f.bcu->loop(); // settles anything left from the download
     }
 
-    // like main(): bcu->loop() (BcuDefault::loop() asks applicationRunning() with sendGrpTelEnabled), then
+    // like main() with group telegrams enabled: bcu->loop() (BcuDefault::loop() asks applicationRunning()), then
     // applicationRunning() again
-    REQUIRE(f.bcu->sendGrpTelEnabled);
+    f.bcu->enableGroupTelSend(true);
     const uint64_t transactions = F::spiChip().transactions;
     const uint64_t busBytes = F::spiChip().busBytes;
     int running = 0;
@@ -261,7 +292,7 @@ TEST_CASE("Load state copy: the loop of a running application doesn't read the S
 }
 
 TEST_CASE("Load state copy: before begin() an SPI chip reads 0, after begin() the stored load states",
-          "[userEeprom][loadStateCopy]")
+          "[mask0701][loadStateCopy]")
 {
     {
         BackendChoice backend("spi");

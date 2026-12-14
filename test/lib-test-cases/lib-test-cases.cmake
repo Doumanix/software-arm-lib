@@ -30,11 +30,9 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_eeprom.cpp
         src/eeprom_store_region.cpp
         src/test_eeprom_page_store.cpp
-        src/test_user_eeprom_write_delay.cpp
         src/test_write_delay.cpp
         src/test_user_eeprom_systemb_setters.cpp
         src/test_systemb_table_addr_bytes.cpp
-        src/test_user_eeprom_interface_setters.cpp
         src/test_hashing.cpp
         src/test_i2c_master.cpp
         src/test_iap.cpp
@@ -77,13 +75,13 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_hashing_testcases.h
         src/knx/test_memory.h
         src/knx/test_memory.cpp
-        src/knx/test_memory_api.cpp
-        src/knx/test_memory_api_mask0701.cpp
         src/knx/test_user_ram.cpp
-        src/knx/test_user_ram_status.cpp
-        src/knx/test_user_ram_run_state.cpp
+        src/knx/test_bcu_user_ram.cpp
         src/knx/test_user_eeprom.h
         src/knx/test_user_eeprom.cpp
+        src/knx/test_user_eeprom_valid_page.cpp
+        src/knx/test_user_eeprom_bcu1.cpp
+        src/knx/test_user_eeprom_bcu2.cpp
         src/knx/test_user_eeprom_backend.cpp
         src/knx/probe_backend.h
         src/knx/write_failure_reset.h
@@ -113,7 +111,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_user_eeprom_spi.cpp
         src/knx/test_mask0701_spi_backend.cpp
         src/knx/test_user_eeprom_store.cpp
-        src/knx/test_user_eeprom_load_states.cpp
+        src/knx/test_mask0701_load_states.cpp
         src/knx/test_user_memory_extension.cpp
         src/test_spi_eeprom.cpp
 )
