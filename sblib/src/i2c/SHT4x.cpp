@@ -111,7 +111,18 @@ float SHT4xClass::convertTicksToCelsius(const uint16_t ticks)
 
 float SHT4xClass::convertTicksToPercentRH(const uint16_t ticks)
 {
-    return static_cast<float>(ticks * 125.0f / 65535.0f - 6.0f);
+    const float humidity = ticks * 125.0f / 65535.0f - 6.0f;
+
+    // SHT4x data sheet, section 4.6: values below 0 %RH and above 100 %RH are not physical, limit them
+    if (humidity < 0.0f)
+    {
+        return 0.0f;
+    }
+    if (humidity > 100.0f)
+    {
+        return 100.0f;
+    }
+    return humidity;
 }
 
 float SHT4xClass::getHumidity() const
