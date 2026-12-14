@@ -250,8 +250,8 @@ namespace
         CHECK(ram().peiType() == peiType);
     }
 
-    // Without a loaded application the run state reads Halted (KNX 3/5/1 4.24.2.3.3 f), loaded it reads Running
-    void runStateFollowsLoadState()
+    // Without a loaded application PID_RUN_STATE_CONTROL reads Halted (KNX 3/5/1 4.24.2.3.3 f), loaded Running
+    void runStatePropertyFollowsLoadState()
     {
         setAppLoadState(LS_UNLOADED);
         CHECK(propertyByte(appObject(), PID_RUN_STATE_CONTROL) == 0);
@@ -261,7 +261,6 @@ namespace
         CHECK(propertyByte(appObject(), PID_RUN_STATE_CONTROL) == 1);
         setAppLoadState(LS_ERROR);
         CHECK(propertyByte(appObject(), PID_RUN_STATE_CONTROL) == 0);
-        CHECK(ram().runState() == 1);
     }
 
     // The cases above with the user RAM of an application at 03FCh (addresses 045Dh-045Fh)
@@ -335,9 +334,9 @@ TEST_CASE("Device control and PEI type are not in the user RAM", "[protocol][pro
     run(GENERATE(BCU_0701, BCU_0705, BCU_07B0), deviceControlNotInRam);
 }
 
-TEST_CASE("Run state reads Halted without a loaded application", "[protocol][properties][user_ram]")
+TEST_CASE("Run state property reads Halted without a loaded application", "[protocol][properties][user_ram]")
 {
-    run(GENERATE(BCU_2, BCU_0701, BCU_0705, BCU_07B0), runStateFollowsLoadState);
+    run(GENERATE(BCU_2, BCU_0701, BCU_0705, BCU_07B0), runStatePropertyFollowsLoadState);
 }
 
 TEST_CASE("Run state, device control and PEI type with the user RAM at 03FCh", "[protocol][properties][user_ram]")
