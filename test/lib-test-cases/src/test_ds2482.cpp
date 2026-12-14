@@ -1,9 +1,9 @@
 /**
  * Unit tests of the error paths of OneWireDS2482 (sblib/src/i2c/ds2482.cpp) with the host model of the I2C controller
  *
- * waitOnBusy() reads the status until the busy bit is clear. A failed I2C access gives a defined value and
- * DS2482_ERROR_I2C in getError(). The failures are played by the model: the address is not acknowledged
- * (Table 236 0x20) or the access stalls (SCL held, time limit).
+ * A failed I2C access gives a defined value and DS2482_ERROR_I2C in getError(), and waitOnBusy() ends at the first
+ * failed access (with the retry of the I2C master) instead of reading the status up to 1000 times. The failures are
+ * played by the model: the address is not acknowledged (Table 236 0x20) or the access stalls (SCL held, time limit).
  *
  * Simulated time: the model advances millis() before each presented state (setMillisPerState) and when it stalls
  * (setMillisPerStall). The time the driver sees depends on the scenario only.
@@ -169,6 +169,57 @@ TEST_CASE("I2C DS2482 read gives 0xFF and DS2482_ERROR_I2C if the access stalls"
     REQUIRE(r.result == 0xFF);
     REQUIRE(r.error == DS2482_ERROR_I2C);
     REQUIRE(r.stepsUsed == StallSteps.size());
+    REQUIRE_FALSE(r.overrun);
+}
+
+TEST_CASE("I2C DS2482 waitOnBusy ends at the first access that is not acknowledged", "[i2c][ds2482]")
+{
+    // The failed access, then more status reads that a loop going on would use
+    std::vector<I2cModelStep> steps = NakSteps;
+    append(steps, statusRead(DS2482_STATUS_BUSY), 5);
+
+    const Run r = run(steps, Call::WaitOnBusy);
+
+    // No flag set: neither presence nor short nor a bit read
+    REQUIRE(r.result == 0x00);
+    REQUIRE(r.error == DS2482_ERROR_I2C);
+    REQUIRE(r.stepsUsed == NakSteps.size());
+    REQUIRE_FALSE(r.overrun);
+    REQUIRE(r.bus == NakBus);
+    // Two states (START, NOT ACK) of 1 ms each
+    REQUIRE(r.elapsedMs == 2);
+}
+
+TEST_CASE("I2C DS2482 waitOnBusy ends at the first access that stalls", "[i2c][ds2482]")
+{
+    // The access that stalls twice (time limit, bus recovery, time limit), then more status reads
+    std::vector<I2cModelStep> steps = StallSteps;
+    append(steps, statusRead(DS2482_STATUS_BUSY), 5);
+
+    const Run r = run(steps, Call::WaitOnBusy);
+
+    REQUIRE(r.result == 0x00);
+    REQUIRE(r.error == DS2482_ERROR_I2C);
+    REQUIRE(r.stepsUsed == StallSteps.size());
+    REQUIRE_FALSE(r.overrun);
+    // Each of the two accesses takes 1 ms (START) + StallMs, the bus recovery takes no time (SDA free)
+    REQUIRE(r.elapsedMs == 2 * (1 + StallMs));
+    REQUIRE(r.elapsedMs <= FailedAccessUpperBoundMs);
+}
+
+TEST_CASE("I2C DS2482 waitOnBusy ends at an error after busy reads", "[i2c][ds2482]")
+{
+    // Two reads with busy, then the access that is not acknowledged, then a read that would end the loop
+    std::vector<I2cModelStep> steps = statusRead(DS2482_STATUS_BUSY);
+    append(steps, statusRead(DS2482_STATUS_BUSY));
+    append(steps, NakSteps);
+    append(steps, statusRead(0x00));
+
+    const Run r = run(steps, Call::WaitOnBusy);
+
+    REQUIRE(r.result == 0x00);
+    REQUIRE(r.error == DS2482_ERROR_I2C);
+    REQUIRE(r.stepsUsed == 2 * 7 + NakSteps.size());
     REQUIRE_FALSE(r.overrun);
 }
 
