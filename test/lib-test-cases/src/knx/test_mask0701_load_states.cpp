@@ -7,9 +7,9 @@
  * published by the Free Software Foundation.
  */
 
-#include <protocol.h> // grants access to private and protected members of the bcu classes
+// Without protocol.h: the cases see only the public members of the bcu classes
 #include "mask0701_fixture.h"
-#include "mask07xx_test_helpers.h"
+#include "mask07xx_memory_helpers.h"
 
 #include <iap_emu.h>
 #include <sblib/eib/apci.h>
@@ -24,6 +24,7 @@ using namespace mask07xx;
 namespace
 {
     constexpr uint32_t LoadStateCount = 8; //!< the load state bytes 0x3f70-0x3f77
+    constexpr uint32_t LoadStateReadAddress = 0xB6E9; //!< address of the load states for A_Memory_Read (mask0701.h:68)
 
     /** Ends the failures of the flash and the SPI chip also when a REQUIRE ends the test early */
     struct FailureReset
@@ -35,6 +36,12 @@ namespace
             F::spiChip().stuckInWriteCycle = false;
         }
     };
+
+    /** Writes the user EEPROM to its backend or to the flash, like BcuDefault::loop() after the write delay */
+    void writeUserEeprom(const F& f)
+    {
+        REQUIRE(f.bcu->userEeprom->writeUserEeprom());
+    }
 
     /** The load states as the backend (or the RAM mirror) reads them */
     Data storedLoadStates(const F& f)
@@ -59,7 +66,7 @@ namespace
     void downloadAndFlush(F& f)
     {
         f.downloadTables();
-        flush(f);
+        writeUserEeprom(f);
         REQUIRE(f.bcu->applicationRunning());
         REQUIRE(loadStates(f) == storedLoadStates(f));
     }
@@ -74,7 +81,7 @@ namespace
     void restartKeepsAFlushedChange(F& f)
     {
         REQUIRE(f.bcu->userEeprom->setLoadState(OT_ASSOC_TABLE, LS_LOADING));
-        flush(f);
+        writeUserEeprom(f);
         f.restart();
         CHECK(f.bcu->userEeprom->loadState(OT_ASSOC_TABLE) == LS_LOADING);
         CHECK(loadStates(f) == storedLoadStates(f));
@@ -134,7 +141,7 @@ TEST_CASE("Load state copy: load events over LOAD_CONTROL_ADDR and PID_LOAD_STAT
     {
         f.loadControlMem(OT_APPLICATION, LC_UNLOAD);
         CHECK(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_UNLOADED);
-        CHECK(f.memoryRead(MASK0701::LOAD_STATE_ADDR + OT_APPLICATION, 1).data == Data {LS_UNLOADED});
+        CHECK(f.memoryRead(LoadStateReadAddress + OT_APPLICATION, 1).data == Data {LS_UNLOADED});
         CHECK_FALSE(f.bcu->applicationRunning());
         f.loadControlMem(OT_APPLICATION, LC_START_LOADING);
         CHECK(f.bcu->userEeprom->loadState(OT_APPLICATION) == LS_LOADING);
@@ -265,9 +272,9 @@ TEST_CASE("Load state copy: the loop of a running application doesn't read the S
         f.bcu->loop(); // settles anything left from the download
     }
 
-    // like main(): bcu->loop() (BcuDefault::loop() asks applicationRunning() with sendGrpTelEnabled), then
+    // like main() with group telegrams enabled: bcu->loop() (BcuDefault::loop() asks applicationRunning()), then
     // applicationRunning() again
-    REQUIRE(f.bcu->sendGrpTelEnabled);
+    f.bcu->enableGroupTelSend(true);
     const uint64_t transactions = F::spiChip().transactions;
     const uint64_t busBytes = F::spiChip().busBytes;
     int running = 0;
