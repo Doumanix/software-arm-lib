@@ -6,9 +6,12 @@
  * published by the Free Software Foundation.
  */
 
+#include "probe_backend.h"
+
 #include <cstdint>
 #include <iap_emu.h>
 #include <sblib/eib/userEepromBCU2.h>
+#include <sblib/eib/userEepromMASK0701.h>
 #include <vector>
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
@@ -34,4 +37,20 @@ TEST_CASE("UserEepromBCU2 writes the table addresses at the BCU2 addresses", "[u
     CHECK(bytes == std::vector<uint8_t> {0x34, 0x12, 0x78, 0x56});
     CHECK(eeprom.addrTabAddr() == 0x1234);
     CHECK(eeprom.assocTabAddr() == 0x5678);
+}
+
+TEST_CASE("UserEepromBCU2 with a backend reads a load state from index 8 on from the backend",
+          "[userEepromBCU2][backend]")
+{
+    // MASK0701 takes a backend; index 8 is the byte behind the load states (userEepromBCU2.h:143)
+    constexpr uint32_t IndexBehind = UserEepromBCU2::LOAD_STATE_COUNT;
+    constexpr uint8_t ByteBehind = 0xA5;
+    ProbeBackend backend(UserEepromMASK0701::SIZE);
+    UserEepromMASK0701 eeprom(&backend);
+    REQUIRE(eeprom.setLoadState(IndexBehind, ByteBehind));
+
+    CHECK(eeprom.loadState(IndexBehind) == ByteBehind);
+    std::vector<uint8_t> bytes(1);
+    REQUIRE(eeprom.readLoadStates(IndexBehind, bytes.data(), 1));
+    CHECK(bytes[0] == ByteBehind);
 }
