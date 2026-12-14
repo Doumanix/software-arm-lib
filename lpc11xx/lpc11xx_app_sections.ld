@@ -1,13 +1,11 @@
 /*
- * Sections of the linker scripts of the LPC1115/303 apps with own start-up code (CMake and MCUXpresso).
+ * Sections of the linker scripts of LPC1115/303 firmware with own start-up code.
  *
- * Included at the end of the script that defines MEMORY (MFlash64, RamLoc8), the symbols __base_* / __top_*
- * and __StackSize:
- * - CMake: lpc11xx_app.ld.in (sb_lpc11xx_firmware() in lpc11xx_firmware.cmake)
- * - MCUXpresso: lpc11xx_mcux_<layout>.ld in this directory (INCLUDE lpc11xx_app_sections.ld, found through
- *   -L "${workspace_loc:/${ProjName}/src/lpc11xx}", the linked folder of the project); bootloader,
- *   bootloaderupdater and example-serial-soft_uart have their
- *   own scripts and include it with a path relative to the build directory.
+ * Included at the end of a script that defines MEMORY (MFlash64, RamLoc8), the symbols __base_* / __top_*
+ * and __StackSize: by lpc11xx_app.ld.in (sb_lpc11xx_firmware() in lpc11xx_firmware.cmake) with an absolute path,
+ * by the scripts of bootloader, bootloaderupdater and example-serial-soft_uart with a path relative to their own
+ * directory (CMake passes that directory with -L), by the MCUXpresso scripts lpc11xx_mcux_<layout>.ld in this
+ * directory (found through -L "${workspace_loc:/${ProjName}/src/lpc11xx}", the linked folder of the project).
  *
  * Start-up code: startup_lpc11xx.cpp (symbols __data_load__, __data_start__, __bss_start__ ...),
  * heap (up to __StackLimit) and abort(): libc_stubs.cpp (no NXP run-time library)
@@ -91,7 +89,6 @@ SECTIONS
     } > MFlash64
 
     _etext = .;
-    __etext = .;
 
     /* MAIN DATA SECTION */
     .uninit_RESERVED (NOLOAD) : ALIGN(4)

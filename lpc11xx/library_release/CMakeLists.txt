@@ -1,8 +1,9 @@
 # Release instance <library>_release of the static library SB_LPC11XX_RELEASE_LIBRARY, added by
 # sb_lpc11xx_add_release_library() in ../lpc11xx_firmware.cmake (one binary directory per library).
-# MCUXpresso links some Debug configurations with sblib/Release, CMSIS_CORE_LPC11xx/Release or logger/Release. In a multi-config
-# build a target links the libraries of its own configuration, so this directory compiles the same sources again with the
-# Release flags of the toolchain file also in the Debug configuration:
+# MCUXpresso links some Debug configurations with sblib/Release, CMSIS_CORE_LPC11xx/Release or logger/Release, because
+# the image with the Debug libraries does not fit into the flash. In a multi-config build a target links the libraries
+# of its own configuration, so this directory compiles the same sources again with the Release flags of the toolchain
+# file also in the Debug configuration:
 #   - CMAKE_<LANG>_FLAGS_DEBUG are the Release flags in this directory only (directory scope),
 #   - sources, include directories, definitions, options and language standards are those of the library target
 #     (a property set on the library is taken over with its value, also OFF, e.g. CXX_EXTENSIONS OFF),
@@ -74,7 +75,8 @@ foreach(_property LINK_LIBRARIES INTERFACE_LINK_LIBRARIES)
     set(_releaseValues "")
     foreach(_value IN LISTS _values)
         if(NOT TARGET "${_value}")
-            message(FATAL_ERROR "sb_lpc11xx_add_release_library(): ${_library} links ${_value}, only library targets are supported")
+            message(FATAL_ERROR "sb_lpc11xx_add_release_library(): ${_library} links ${_value},"
+                " only library targets are supported")
         endif()
         sb_lpc11xx_add_release_library(${_value})
         list(APPEND _releaseValues "${_value}_release")

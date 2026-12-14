@@ -1,40 +1,38 @@
-# Own start-up code, C library hooks and linker script for the LPC1115 apps built with CMake
-# (no NXP start-up code, no NXP run-time library).
+# CMake building blocks for LPC111x firmware.
+# MCUXpresso projects link this directory as src/lpc11xx and include lpc11xx_app_sections.ld from their own
+# linker script (lpc11xx_mcux_*.ld).
 #
-# CMake uses this file and lpc11xx_app.ld.in, which sets MEMORY, the memory symbols and __StackSize and includes
-# the sections from lpc11xx_app_sections.ld. MCUXpresso projects link this directory as src/lpc11xx and include
-# the same lpc11xx_app_sections.ld from their own linker script.
-#
-# Usage in the CMakeLists.txt of an app, after add_executable(<target> ...) without cr_startup_lpc11xx.cpp
-# and cr_cpp_config.cpp:
-#   include(${SBLIB_PATH}/../lpc11xx/lpc11xx_firmware.cmake)
+# Firmware with the memory layout of the Selfbus apps, after add_executable(<target> ...) without start-up code:
+#   include(<path to>/lpc11xx/lpc11xx_firmware.cmake)
 #   sb_lpc11xx_firmware(<target> <flashEnd> [FLASH_START <address>] [STACK_SIZE <bytes>])
+# It adds startup_lpc11xx.cpp and libc_stubs.cpp, generates the linker script from lpc11xx_app.ld.in (sections from
+# lpc11xx_app_sections.ld) and checks the image.
 #
-# Or one call per build variant (MCUXpresso build configuration without Debug/Release), which also creates the target:
+# One firmware target per build variant of an app, named <project>[_Flashstart_<address>][_<variant>]:
 #   sb_lpc11xx_add_app_variant(<variant> FLASH_END <address> SOURCES <files...>
 #       [INCLUDE_DIRECTORIES <dirs...>] [DEFINES <defines...>] [LIBRARIES <targets...>]
 #       [FLASH_START <address> [CONFIGURATIONS <configs...>]] [VERSION <version>] [STACK_SIZE <bytes>]
 #       [DEBUG_OPTIMIZATION <option>] [RELEASE_LIBRARIES <targets...>])
 #
-# Apps that link the MCUXpresso project "logger" (-llogger) create the library logger_arm once and link it before sblib_arm:
+# Apps that link the MCUXpresso project "logger" (-llogger) create the library logger_arm once and link it
+# before sblib_arm:
 #   sb_lpc11xx_add_logger()
 #   sb_lpc11xx_add_app_variant(... LIBRARIES CMSIS_CORE_LPC11xx_arm logger_arm sblib_arm)
 #
-# A Debug configuration that links the Release builds of libraries in MCUXpresso (e.g. sblib/Release) names them in
-# RELEASE_LIBRARIES; the Debug build then links their release instances <library>_release (sb_lpc11xx_add_release_library()):
+# A Debug configuration that links the Release builds of libraries in MCUXpresso (e.g. sblib/Release), because the
+# image with the Debug libraries does not fit into the flash, names them in RELEASE_LIBRARIES; the Debug build then
+# links their release instances <library>_release (sb_lpc11xx_add_release_library()):
 #   sb_lpc11xx_add_app_variant(... LIBRARIES CMSIS_CORE_LPC11xx_arm sblib_arm RELEASE_LIBRARIES sblib_arm)
 #
-# Projects with their own linker script, output names or post-build steps (bootloader, bootloaderupdater, some
-# examples) do not call sb_lpc11xx_firmware(), they use the two building blocks it is made of:
+# Firmware with its own linker script (bootloader, bootloaderupdater, example-serial-soft_uart) keeps the handlers
+# and checks the image after the POST_BUILD command that creates the .bin image:
 #   sb_lpc11xx_keep_handlers(<target>)
 #   sb_lpc11xx_check_image(<target> <binFile> [FLASH_START <address>])
 #
-# The image check script (check_lpc_image.cmake, in this directory) and the logger (logging) are taken from the
-# sblib repository that contains this directory.
+# The check script check_lpc_image.cmake is taken from the directory of this file.
 
-set(SB_LPC11XX_DIR "${CMAKE_CURRENT_LIST_DIR}")
-
-# Keeps NMI_Handler and HardFault_Handler global with LTO (sb_lpc11xx_firmware() does it, too).
+# Keeps NMI_Handler and HardFault_Handler global with LTO (the linker flags of the LPC11xx toolchain files do it,
+# too).
 #   target: executable target
 function(sb_lpc11xx_keep_handlers target)
     target_link_options(${target} PRIVATE
@@ -59,14 +57,14 @@ function(sb_lpc11xx_check_image target binFile)
     if(_arg_KEYWORDS_MISSING_VALUES)
         message(FATAL_ERROR "sb_lpc11xx_check_image(): ${_arg_KEYWORDS_MISSING_VALUES} needs a value")
     endif()
-    set(_crpScript "${SB_LPC11XX_DIR}/check_lpc_image.cmake")
     if(DEFINED _arg_FLASH_START)
         set(_checkFlashStart -DFLASH_START=${_arg_FLASH_START})
     else()
         set(_checkFlashStart "")
     endif()
     add_custom_command(TARGET ${target} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -DIMAGE=${binFile} ${_checkFlashStart} -P ${_crpScript}
+        COMMAND ${CMAKE_COMMAND} -DIMAGE=${binFile} ${_checkFlashStart}
+                -P ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/check_lpc_image.cmake
         VERBATIM
     )
 endfunction()
@@ -91,6 +89,7 @@ function(sb_lpc11xx_firmware target flashEnd)
     if(_arg_KEYWORDS_MISSING_VALUES)
         message(FATAL_ERROR "sb_lpc11xx_firmware(): ${_arg_KEYWORDS_MISSING_VALUES} needs a value")
     endif()
+    set(SB_LPC11XX_DIR "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
     set(SB_LPC11XX_STACK_SIZE "0x800")
     if(DEFINED _arg_STACK_SIZE)
         if(NOT _arg_STACK_SIZE MATCHES "^(0x[0-9A-Fa-f]+|[0-9]+)$")
@@ -106,13 +105,15 @@ function(sb_lpc11xx_firmware target flashEnd)
         math(EXPR _flashStart "${_arg_FLASH_START}")
         math(EXPR _flashEnd "${flashEnd}")
         if(_flashStart LESS_EQUAL 0 OR _flashStart GREATER_EQUAL _flashEnd)
-            message(FATAL_ERROR "sb_lpc11xx_firmware(): FLASH_START ${_arg_FLASH_START} must be > 0x0 and < flashEnd ${flashEnd}")
+            message(FATAL_ERROR
+                "sb_lpc11xx_firmware(): FLASH_START ${_arg_FLASH_START} must be > 0x0 and < flashEnd ${flashEnd}")
         endif()
         # Flash is erased per sector: an image that does not start at a sector boundary shares its first sector
         # with the bootloader
         math(EXPR _sectorOffset "${_flashStart} % 0x1000")
         if(NOT _sectorOffset EQUAL 0)
-            message(FATAL_ERROR "sb_lpc11xx_firmware(): FLASH_START ${_arg_FLASH_START} must be a multiple of the flash sector size 0x1000")
+            message(FATAL_ERROR "sb_lpc11xx_firmware(): FLASH_START ${_arg_FLASH_START}"
+                " must be a multiple of the flash sector size 0x1000")
         endif()
     endif()
 
@@ -140,8 +141,8 @@ function(sb_lpc11xx_firmware target flashEnd)
         ${SB_LPC11XX_DIR}/libc_stubs.cpp
         ${SB_LPC11XX_DIR}/startup_lpc11xx.cpp
     )
-    set_target_properties(${target} PROPERTIES LINK_DEPENDS "${_linkerScript};${SB_LPC11XX_DIR}/lpc11xx_app_sections.ld")
-    sb_lpc11xx_keep_handlers(${target})
+    set_property(TARGET ${target} APPEND PROPERTY
+        LINK_DEPENDS "${_linkerScript}" "${SB_LPC11XX_DIR}/lpc11xx_app_sections.ld")
     target_link_options(${target} PRIVATE
         -T "${_linkerScript}"
         -Xlinker -Map=$<TARGET_FILE_DIR:${target}>/${_name}.map
@@ -163,7 +164,7 @@ function(sb_lpc11xx_firmware target flashEnd)
     endif()
 endfunction()
 
-# Adds the firmware target of one build variant with the artifact names of the MCUXpresso projects:
+# Adds the firmware target of one build variant, project and variant named as in the MCUXpresso project:
 #   <project>[_Flashstart_<address>][_<variant>]_v<version>.axf (+ .map, .hex, .bin), <project> = PROJECT_NAME.
 #   variant:     variant name as in the MCUXpresso build configuration without Debug/Release, e.g. "o8_4t_bf_ha";
 #                "" for an app with only the configurations Debug and Release
@@ -184,7 +185,8 @@ endfunction()
 # Standalone targets (from 0x0) are part of "all" and of <project>_all.
 # Bootloader variants (FLASH_START) are not part of "all". Most of them are Release only in MCUXpresso, Debug images
 # mostly do not fit between the bootloader and the UserEeprom sector. A bootloader variant with the configuration
-# Release is part of <project>_flashstart, with the configuration Debug of <project>_flashstart_debug (for the Debug presets).
+# Release is part of <project>_flashstart, with the configuration Debug of <project>_flashstart_debug
+# (for the Debug presets).
 function(sb_lpc11xx_add_app_variant variant)
     cmake_parse_arguments(PARSE_ARGV 1 _arg "" "FLASH_END;FLASH_START;VERSION;STACK_SIZE;DEBUG_OPTIMIZATION"
         "SOURCES;INCLUDE_DIRECTORIES;DEFINES;LIBRARIES;CONFIGURATIONS;RELEASE_LIBRARIES")
@@ -204,7 +206,8 @@ function(sb_lpc11xx_add_app_variant variant)
         endif()
         foreach(_config IN LISTS _arg_CONFIGURATIONS)
             if(NOT _config MATCHES "^(Debug|Release)$")
-                message(FATAL_ERROR "sb_lpc11xx_add_app_variant(): CONFIGURATIONS must be Debug and/or Release, not '${_config}'")
+                message(FATAL_ERROR "sb_lpc11xx_add_app_variant(): CONFIGURATIONS must be Debug and/or Release,"
+                    " not '${_config}'")
             endif()
         endforeach()
         set(_configurations "${_arg_CONFIGURATIONS}")
@@ -212,7 +215,8 @@ function(sb_lpc11xx_add_app_variant variant)
     set(_debugOptimization "-O0")
     if(DEFINED _arg_DEBUG_OPTIMIZATION)
         if(NOT _arg_DEBUG_OPTIMIZATION MATCHES "^-O([0-3gsz]|fast)?$")
-            message(FATAL_ERROR "sb_lpc11xx_add_app_variant(): DEBUG_OPTIMIZATION must be -O<level>, not '${_arg_DEBUG_OPTIMIZATION}'")
+            message(FATAL_ERROR "sb_lpc11xx_add_app_variant(): DEBUG_OPTIMIZATION must be -O<level>,"
+                " not '${_arg_DEBUG_OPTIMIZATION}'")
         endif()
         set(_debugOptimization "${_arg_DEBUG_OPTIMIZATION}")
     endif()
@@ -285,14 +289,15 @@ function(sb_lpc11xx_add_app_variant variant)
 endfunction()
 
 # Adds the static library logger_arm with serPrintf() from the logging directory of the sblib repository, as the
-# MCUXpresso project "logger" that apps link with -llogger. Definitions as in that project (NDEBUG in all configurations).
+# MCUXpresso project "logger" that apps link with -llogger. Definitions as in that project (NDEBUG in all
+# configurations).
 # The sblib option SBLIB_LOGGING is not used: it adds logger.cpp to every target linking sblib_arm, also to Release.
 # Call after add_subdirectory(${SBLIB_PATH} sblib_arm); further calls do nothing.
 function(sb_lpc11xx_add_logger)
     if(TARGET logger_arm)
         return()
     endif()
-    set(_loggingDir "${SB_LPC11XX_DIR}/../logging")
+    set(_loggingDir "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../logging")
     if(NOT EXISTS "${_loggingDir}/logging.cmake")
         message(FATAL_ERROR "logging directory not found (${_loggingDir})")
     endif()
@@ -310,11 +315,10 @@ endfunction()
 
 # Adds <library>_release, the release instance of the static library target <library>: the same sources (taken from the
 # target, not copied), include directories, definitions and options, compiled with the Release flags and definitions
-# also in Debug. For MCUXpresso Debug configurations that link sblib/Release, CMSIS_CORE_LPC11xx/Release or logger/Release,
-# see RELEASE_LIBRARIES of sb_lpc11xx_add_app_variant(). Libraries that <library> links get their release instance, too.
-# Each instance has its own binary directory <library>_release (library_release/CMakeLists.txt), because the flags of
-# a configuration (CMAKE_<LANG>_FLAGS_DEBUG) can only be changed per directory. It is not part of "all".
-# Further calls for the same library do nothing.
+# also in Debug, see RELEASE_LIBRARIES of sb_lpc11xx_add_app_variant(). Libraries that <library> links get their
+# release instance, too. Each instance has its own binary directory <library>_release (library_release/CMakeLists.txt),
+# because the flags of a configuration (CMAKE_<LANG>_FLAGS_DEBUG) can only be changed per directory. It is not part
+# of "all". Further calls for the same library do nothing.
 function(sb_lpc11xx_add_release_library library)
     if(TARGET ${library}_release)
         return()
@@ -323,5 +327,6 @@ function(sb_lpc11xx_add_release_library library)
         message(FATAL_ERROR "sb_lpc11xx_add_release_library(): ${library} is not a target")
     endif()
     set(SB_LPC11XX_RELEASE_LIBRARY "${library}")
-    add_subdirectory(${SB_LPC11XX_DIR}/library_release ${CMAKE_BINARY_DIR}/${library}_release EXCLUDE_FROM_ALL)
+    add_subdirectory(${CMAKE_CURRENT_FUNCTION_LIST_DIR}/library_release ${CMAKE_BINARY_DIR}/${library}_release
+        EXCLUDE_FROM_ALL)
 endfunction()
