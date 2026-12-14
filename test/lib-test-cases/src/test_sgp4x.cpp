@@ -112,3 +112,53 @@ TEST_CASE("I2C SGP4x measureRawSignal converts the compensation parameters to ti
 
     REQUIRE(measure(c.relativeHumidity, c.temperature, true) == c.expected);
 }
+
+TEST_CASE("I2C SGP4x measureRawSignal limits the compensation parameters before the conversion", "[i2c][sgp4x]")
+{
+    struct Case
+    {
+        float relativeHumidity;
+        float temperature;
+        const char* expected;
+    };
+
+    // Without the limit the conversion of a float outside of 0...65535 to uint16_t is undefined; on x64 it wraps
+    // around (e.g. -6 %RH gives 0xF0A4, 119 %RH gives 0x30A2, -50 degree celsius gives 0xF8B0, 150 degree celsius
+    // gives 0x1D40)
+    const Case c = GENERATE(
+        // The SHT4x gives -6 ... 119 %RH
+        Case{-6.f, 25.f, "26 19 00 00 81 66 66 93"}, Case{119.f, 25.f, "26 19 FF FF AC 66 66 93"},
+        Case{50.f, -50.f, "26 19 80 00 A2 00 00 81"}, Case{50.f, 150.f, "26 19 80 00 A2 FF FF AC"},
+        Case{-6.f, -50.f, "26 19 00 00 81 00 00 81"}, Case{119.f, 150.f, "26 19 FF FF AC FF FF AC"});
+    CAPTURE(c.relativeHumidity, c.temperature);
+
+    REQUIRE(measure(c.relativeHumidity, c.temperature, true) == c.expected);
+}
+
+TEST_CASE("I2C SGP4x measureRawSignal limits NaN and infinity of the compensation parameters", "[i2c][sgp4x]")
+{
+    struct Case
+    {
+        float relativeHumidity;
+        float temperature;
+        const char* expected;
+    };
+
+    constexpr float nan = std::numeric_limits<float>::quiet_NaN();
+    constexpr float inf = std::numeric_limits<float>::infinity();
+
+    // The driver gives NaN the lower limit (0 %RH, -45 degree celsius: 0x0000 with CRC 0x81) and +-infinity the
+    // nearest limit (+infinity: 0xFFFF with CRC 0xAC). All comparisons with NaN are false, so a limit written as
+    // "if (x < min)" would let NaN through to the undefined conversion to uint16_t.
+    const Case c = GENERATE(
+        // The other value is in the normal range (50 %RH: 0x8000, 25 degree celsius: 0x6666)
+        Case{nan, 25.f, "26 19 00 00 81 66 66 93"}, Case{-inf, 25.f, "26 19 00 00 81 66 66 93"},
+        Case{inf, 25.f, "26 19 FF FF AC 66 66 93"}, Case{50.f, nan, "26 19 80 00 A2 00 00 81"},
+        Case{50.f, -inf, "26 19 80 00 A2 00 00 81"}, Case{50.f, inf, "26 19 80 00 A2 FF FF AC"},
+        // Both values are not usable
+        Case{nan, nan, "26 19 00 00 81 00 00 81"}, Case{-inf, inf, "26 19 00 00 81 FF FF AC"},
+        Case{inf, -inf, "26 19 FF FF AC 00 00 81"});
+    CAPTURE(c.relativeHumidity, c.temperature);
+
+    REQUIRE(measure(c.relativeHumidity, c.temperature, true) == c.expected);
+}
