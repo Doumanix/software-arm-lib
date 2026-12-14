@@ -33,6 +33,16 @@ namespace
     // delayMicroseconds(). The CCS811 data sheet is not at hand: the default of the I2C master is an assumption.
     constexpr uint32_t I2cTimeoutMs = I2cMaster::DefaultTimeoutMs;
 
+    // Values of the read functions if the I2C access failed. The data sheet is not at hand, the bits are those the
+    // driver uses: STATUS bit 7 FW_MODE, bit 4 APP_VALID, bit 3 DATA_READY, bit 0 ERROR.
+    // readStatus(): no bit set, so no caller sees a valid application, the firmware mode or new data (begin() ends
+    // with false, the data ready test of the RTR sensor is false).
+    constexpr uint8_t StatusI2cError = 0x00;
+    // getBaseline(): 0, which the MultiSensorAktor takes as "no baseline" and does not write back with setBaseline()
+    constexpr uint16_t BaselineI2cError = 0;
+    // readErrorID(): all bits set, the value is not an ERROR_ID the driver produces (0 means no error)
+    constexpr uint8_t ErrorIdI2cError = 0xFF;
+
     void initI2cMaster()
     {
         // Keep a bit rate the application has chosen
@@ -108,7 +118,10 @@ char CCS811Class::readStatus(void) const
     _digitalWrite(_WAKE_PIN, false);
     delayMicroseconds(50); // recommended 50us delay after asserting WAKE pin
     uint8_t status;        // = STATUS;
-    i2cMaster.writeReadWithRetry(_I2C_ADDR, &STATUS, 1, &status, 1, I2cTimeoutMs);
+    if (i2cMaster.writeReadWithRetry(_I2C_ADDR, &STATUS, 1, &status, 1, I2cTimeoutMs) != I2cMasterResult::Ok)
+    {
+        status = StatusI2cError;
+    }
     digitalWrite(_WAKE_PIN, true);
     return status;
 }
@@ -138,13 +151,16 @@ uint16_t CCS811Class::getBaseline(void) const
     _digitalWrite(_WAKE_PIN, false);
     delayMicroseconds(50); // recommended 50us delay after asserting WAKE pin
     uint8_t buffer[2];
-    i2cMaster.writeReadWithRetry(_I2C_ADDR, &BASELINE_REG, 1, buffer, 2, I2cTimeoutMs); // read BASELINE register
-
-    const uint16_t baseline = ((uint8_t)buffer[0] << 8) + buffer[1];
+    // read BASELINE register
+    const I2cMasterResult result = i2cMaster.writeReadWithRetry(_I2C_ADDR, &BASELINE_REG, 1, buffer, 2, I2cTimeoutMs);
 
     digitalWrite(_WAKE_PIN, true);
 
-    return baseline;
+    if (result != I2cMasterResult::Ok)
+    {
+        return BaselineI2cError;
+    }
+    return ((uint8_t)buffer[0] << 8) + buffer[1];
 }
 
 // set the baseline from before reading to the CCS811
@@ -162,7 +178,10 @@ char CCS811Class::readErrorID(const char _status) const
     _digitalWrite(_WAKE_PIN, false);
     delayMicroseconds(50); // recommended 50us delay after asserting WAKE pin
     uint8_t error_id;      // = ERROR_ID;
-    i2cMaster.writeReadWithRetry(_I2C_ADDR, &ERROR_ID, 1, &error_id, 1, I2cTimeoutMs);
+    if (i2cMaster.writeReadWithRetry(_I2C_ADDR, &ERROR_ID, 1, &error_id, 1, I2cTimeoutMs) != I2cMasterResult::Ok)
+    {
+        error_id = ErrorIdI2cError;
+    }
     digitalWrite(_WAKE_PIN, true);
     uint8_t bit = (_status & 1) != 0; // black magic to read ERROR bit from STATUS register
     if (bit)

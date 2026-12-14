@@ -1,8 +1,9 @@
 /**
- * Unit tests of the register reads of CCS811Class (sblib/src/i2c/CCS811.cpp) with the host model of the I2C
- * controller
+ * Unit tests of the error paths of CCS811Class (sblib/src/i2c/CCS811.cpp) with the host model of the I2C controller
  *
- * readStatus(), getBaseline() and readErrorID() read their register; the tests check the bus sequence and the value.
+ * readStatus(), getBaseline() and readErrorID() give a defined value after a failed I2C access (the status 0, the
+ * baseline 0, the error ID 0xFF) and the bus sequence of the successful access is fixed. The failures are played by
+ * the model: the address is not acknowledged (Table 236 0x20) or the access stalls (SCL held, time limit).
  *
  * Simulated time: the model advances millis() before each presented state (setMillisPerState) and when it stalls
  * (setMillisPerStall). The time the driver sees depends on the scenario only.
@@ -47,6 +48,16 @@ namespace
         GetBaseline,
         ReadErrorId,
     };
+
+    // Value after a failed access: status 0, baseline 0, error ID 0xFF
+    uint16_t expectedAfterError(const Call call)
+    {
+        if (call == Call::ReadErrorId)
+        {
+            return 0xFF;
+        }
+        return 0;
+    }
 
     struct Run
     {
@@ -135,4 +146,32 @@ TEST_CASE("I2C CCS811 readErrorID reads the ERROR_ID register", "[i2c][ccs811]")
     REQUIRE(r.stepsUsed == steps.size());
     REQUIRE_FALSE(r.overrun);
     REQUIRE(r.bus == std::vector<std::string>{"S", "08:ADDR B4", "18:TX E0", "28:Sr", "10:ADDR B5", "40:NACK", "58:P"});
+}
+
+TEST_CASE("I2C CCS811 reads give the defined value if the address is not acknowledged", "[i2c][ccs811]")
+{
+    const Call call = GENERATE(Call::ReadStatus, Call::GetBaseline, Call::ReadErrorId);
+    const uint16_t expected = expectedAfterError(call);
+
+    const Run r = run(NakSteps, call);
+
+    REQUIRE(r.result == expected);
+    REQUIRE(r.stepsUsed == NakSteps.size());
+    REQUIRE_FALSE(r.overrun);
+    REQUIRE(r.bus == NakBus);
+}
+
+TEST_CASE("I2C CCS811 reads give the defined value if the access stalls", "[i2c][ccs811]")
+{
+    const Call call = GENERATE(Call::ReadStatus, Call::GetBaseline, Call::ReadErrorId);
+    const uint16_t expected = expectedAfterError(call);
+
+    const Run r = run(StallSteps, call);
+
+    REQUIRE(r.result == expected);
+    REQUIRE(r.stepsUsed == StallSteps.size());
+    REQUIRE_FALSE(r.overrun);
+    // Each of the two accesses takes 1 ms (START) + StallMs, the bus recovery takes no time (SDA free)
+    REQUIRE(r.elapsedMs == 2 * (1 + StallMs));
+    REQUIRE(r.elapsedMs <= FailedAccessUpperBoundMs);
 }
