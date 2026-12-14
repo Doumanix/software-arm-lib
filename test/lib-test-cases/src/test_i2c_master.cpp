@@ -1,0 +1,440 @@
+/**
+ * Unit tests of the I2C master driver (sblib/src/i2c_master.cpp with the transport sblib/src/lpc11xx/i2c_master.cpp)
+ * with the host model of the I2C controller (cpu-emu/i2c_bus_model.h)
+ *
+ * The shared cases (test/common/i2c_master_cases.h) run against the model. The adapter turns each case into status
+ * codes (UM10398 Table 236/237/242) and checks, besides the shared expectation, the bus actions and the control
+ * register writes of the LPC111x. The other cases check what no shared case shows: init(), a status code outside the
+ * master tables, the time limit of the header and the forced access without a START.
+ *
+ * @par
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 3 as
+ * published by the Free Software Foundation.
+ */
+
+#include "sblib/i2c_master.h"
+#include "sblib/platform.h"
+#include "sblib/timer.h"
+#include "i2c_bus_model.h"
+#include "system_time_simulator.h"
+#include "wait_hook.h"
+#include "../../common/i2c_master_cases.h"
+#include <catch.hpp>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace
+{
+    namespace cases = i2c_master_cases;
+
+    constexpr uint32_t ConAa = 1u << 2;
+    constexpr uint32_t ConSi = 1u << 3;
+    constexpr uint32_t ConSto = 1u << 4;
+    constexpr uint32_t ConSta = 1u << 5;
+    constexpr uint32_t ConI2en = 1u << 6;
+    constexpr uint32_t PinScl = 1u << 4;
+    constexpr uint32_t PinSda = 1u << 5;
+    constexpr uint32_t IoconFuncMask = 0x7;               // FUNC, bits 2:0 (UM10398 Table 116/117)
+    constexpr uint32_t IoconFuncGpio = 0x0;               // FUNC 0x0: PIO0_4/PIO0_5 as GPIO
+    constexpr uint32_t IoconFuncI2c = 0x1;                // FUNC 0x1: SCL/SDA
+    constexpr uint32_t IoconI2cModeMask = 0x3u << 8;      // I2CMODE, bits 9:8 (Table 116/117)
+    constexpr uint32_t IoconI2cModeStandardFast = 0;      // I2CMODE 0x0: Standard mode/Fast-mode I2C
+    constexpr uint32_t IoconI2cModeFastPlus = 0x2u << 8;  // I2CMODE 0x2: Fast-mode Plus I2C
+
+    void initMaster(const I2cMasterSpeed speed = I2cMasterSpeed::Standard100kHz)
+    {
+        I2cBusModel::resetRegisters();
+        LPC_GPIO0->DATA = PinScl | PinSda; // both lines high (pull-ups)
+        LPC_GPIO0->DIR = 0;
+        i2cMaster.init(speed);
+    }
+} // namespace
+
+TEST_CASE("I2C master init: pins, clock and controller", "[i2c][i2c_master]")
+{
+    SECTION("100 kHz")
+    {
+        initMaster(I2cMasterSpeed::Standard100kHz);
+        REQUIRE((LPC_IOCON->PIO0_4 & 0x307) == IoconFuncI2c); // FUNC = SCL, I2CMODE = Standard/Fast-mode
+        REQUIRE((LPC_IOCON->PIO0_5 & 0x307) == IoconFuncI2c); // FUNC = SDA
+        REQUIRE((LPC_SYSCON->SYSAHBCLKCTRL & (1u << 5)) != 0);
+        REQUIRE((LPC_SYSCON->PRESETCTRL & (1u << 1)) != 0);
+        // 48 MHz / 100 kHz = 480 = SCLH + SCLL (Table 226)
+        REQUIRE(LPC_I2C->SCLH == 240);
+        REQUIRE(LPC_I2C->SCLL == 240);
+        REQUIRE(LPC_I2C->CONCLR == (ConAa | ConSi | ConSta | ConI2en));
+        REQUIRE(LPC_I2C->CONSET == ConI2en);
+    }
+
+    SECTION("400 kHz")
+    {
+        initMaster(I2cMasterSpeed::Fast400kHz);
+        // 48 MHz / 400 kHz = 120, LOW period longer than HIGH period
+        REQUIRE(LPC_I2C->SCLH == 40);
+        REQUIRE(LPC_I2C->SCLL == 80);
+    }
+
+    SECTION("I2CMODE Fast-mode Plus before: Standard mode/Fast-mode after init()")
+    {
+        // The driver has 100 kHz and 400 kHz only (I2cMasterSpeed): I2CMODE 0x0 (Table 116/117)
+        I2cBusModel::resetRegisters();
+        LPC_IOCON->PIO0_4 = IoconI2cModeFastPlus;
+        LPC_IOCON->PIO0_5 = IoconI2cModeFastPlus;
+        i2cMaster.init(I2cMasterSpeed::Standard100kHz);
+        REQUIRE((LPC_IOCON->PIO0_4 & IoconI2cModeMask) == IoconI2cModeStandardFast);
+        REQUIRE((LPC_IOCON->PIO0_5 & IoconI2cModeMask) == IoconI2cModeStandardFast);
+    }
+}
+
+TEST_CASE("I2C master status code outside Table 236 and 237", "[i2c][i2c_master]")
+{
+    // 0x68 is a slave receiver state (Table 240), no master state; i2c_master.h: BusError for an unexpected state
+    constexpr uint8_t StatusSlaveAddressedAfterArbitration = 0x68;
+    initMaster();
+    I2cBusModel model({{0x08, 0}, {StatusSlaveAddressedAfterArbitration, 0}});
+    model.start();
+    REQUIRE(i2cMaster.write(cases::SlaveAddress, cases::TxBytes, 1) == I2cMasterResult::BusError);
+}
+
+TEST_CASE("I2C master time limit of 1 ms", "[i2c][i2c_master]")
+{
+    // i2c_master.h: InvalidParameter for a time limit below 2 ms. The shared cases take the limit from MinTimeoutMs,
+    // this case the value of the header. The time runs, so a call taken as valid ends with Timeout.
+    initMaster();
+    SystemTimeSimulator time(1);
+    time.start();
+    REQUIRE(i2cMaster.write(cases::SlaveAddress, cases::TxBytes, 1, 1) == I2cMasterResult::InvalidParameter);
+}
+
+namespace
+{
+    /// Simulated time of a shared case: one millisecond per wait of the driver whenever tick() is true
+    std::unique_ptr<WaitHook> runTime(std::function<bool()> tick)
+    {
+        return std::make_unique<WaitHook>(
+                [tick = std::move(tick)](bool)
+                {
+                    if (tick())
+                    {
+                        setMillis(millis() + 1);
+                    }
+                    return false;
+                });
+    }
+
+    /// Status codes of the receive part: Table 237 0x40, 0x50 for every byte but the last, 0x58 for the last
+    void appendRead(std::vector<I2cModelStep>& steps, const uint32_t length, const cases::Bus bus)
+    {
+        if (bus == cases::Bus::ReadAddressNak)
+        {
+            steps.push_back({0x48, 0});
+            return;
+        }
+        steps.push_back({0x40, 0});
+        if (bus == cases::Bus::SclStretchedRead)
+        {
+            steps.push_back({I2cModelStall, 0});
+            return;
+        }
+        for (uint32_t i = 0; i < length; ++i)
+        {
+            uint8_t status = 0x58;
+            if ((i + 1) < length)
+            {
+                status = 0x50;
+            }
+            steps.push_back({status, cases::RxBytes[i]});
+        }
+    }
+
+    /// Status codes of one transfer attempt (Table 236/237/242)
+    void appendAttempt(std::vector<I2cModelStep>& steps, const cases::Case& c, const cases::Bus bus)
+    {
+        if (bus == cases::Bus::BusBusy)
+        {
+            // No START until the forced access (15.10.6.3), then the transfer
+            steps.push_back({I2cModelBusBusy, 0});
+            appendAttempt(steps, c, cases::Bus::Ack);
+            return;
+        }
+        steps.push_back({0x08, 0});
+        if (bus == cases::Bus::AddressNak)
+        {
+            if (c.call == cases::Call::Read)
+            {
+                steps.push_back({0x48, 0});
+            }
+            else
+            {
+                steps.push_back({0x20, 0});
+            }
+            return;
+        }
+        if (bus == cases::Bus::SclStretched)
+        {
+            steps.push_back({I2cModelStall, 0});
+            return;
+        }
+        if (bus == cases::Bus::ArbitrationLost)
+        {
+            steps.push_back({0x38, 0});
+            return;
+        }
+        if (bus == cases::Bus::BusError)
+        {
+            steps.push_back({0x00, 0});
+            return;
+        }
+        if (c.call == cases::Call::Read)
+        {
+            appendRead(steps, c.rxLength, bus);
+            return;
+        }
+        steps.push_back({0x18, 0});
+        if (bus == cases::Bus::DataNak)
+        {
+            for (uint32_t i = 0; i < c.nakAt; ++i)
+            {
+                steps.push_back({0x28, 0});
+            }
+            steps.push_back({0x30, 0});
+            return;
+        }
+        for (uint32_t i = 0; i < c.txLength; ++i)
+        {
+            steps.push_back({0x28, 0});
+        }
+        if (c.call == cases::Call::WriteRead)
+        {
+            steps.push_back({0x10, 0});
+            appendRead(steps, c.rxLength, bus);
+        }
+    }
+
+    /**
+     * @brief Bus actions of the LPC111x per shared case (notation of I2cBusModel::busActions()): the action the driver
+     *        takes in each state of Table 236 (master transmitter), Table 237 (master receiver) and Table 242.
+     */
+    const std::map<std::string, std::string> LpcBus{
+        {"write two bytes", "S, 08:ADDR 46, 18:TX 01, 28:TX 10, 28:P"},
+        {"read two bytes", "S, 08:ADDR 47, 40:ACK, 50:NACK, 58:P"},
+        {"read one byte", "S, 08:ADDR 47, 40:NACK, 58:P"},
+        {"writeRead with repeated START", "S, 08:ADDR 46, 18:TX 01, 28:Sr, 10:ADDR 47, 40:ACK, 50:NACK, 58:P"},
+        {"write to the highest address", "S, 08:ADDR FE, 18:TX 01, 28:P"},
+        {"write: address NAK", "S, 08:ADDR 46, 20:P"},
+        {"read: address NAK", "S, 08:ADDR 47, 48:P"},
+        {"writeRead: address NAK on SLA+W", "S, 08:ADDR 46, 20:P"},
+        {"writeRead: address NAK on SLA+R", "S, 08:ADDR 46, 18:TX 01, 28:Sr, 10:ADDR 47, 48:P"},
+        {"write: data NAK on the second byte", "S, 08:ADDR 46, 18:TX 01, 28:TX 10, 30:P"},
+        {"write: data NAK on the first byte", "S, 08:ADDR 46, 18:TX 01, 30:P"},
+        {"writeRead: data NAK, no read", "S, 08:ADDR 46, 18:TX 01, 30:P"},
+        {"write: SCL stretched beyond the limit", "S, 08:ADDR 46"},
+        {"write: SCL stretched, smallest limit", "S, 08:ADDR 46"},
+        {"read: SCL stretched beyond the limit", "S, 08:ADDR 47"},
+        {"writeRead: SCL stretched in the read", "S, 08:ADDR 46, 18:TX 01, 28:Sr, 10:ADDR 47, 40:ACK"},
+        {"write: bus error", "S, 08:ADDR 46, 00:P"},
+        {"write: arbitration lost", "S, 08:ADDR 46, 38:REL"},
+        {"write: busy bus, forced access", "S, FORCE, 08:ADDR 46, 18:TX 01, 28:P"},
+        {"retry: Ok, one attempt", "S, 08:ADDR 46, 18:TX 01, 28:TX 10, 28:P"},
+        {"retry: Timeout, recovery, then Ok", "S, 08:ADDR 46, S, 08:ADDR 46, 18:TX 01, 28:P"},
+        {"retry: Timeout twice, no third attempt", "S, 08:ADDR 47, S, 08:ADDR 47"},
+        {"retry: writeRead Timeout in the read, recovery, then Ok",
+         "S, 08:ADDR 46, 18:TX 01, 28:Sr, 10:ADDR 47, 40:ACK, S, 08:ADDR 46, 18:TX 01, 28:Sr, 10:ADDR 47, 40:ACK, "
+         "50:NACK, 58:P"},
+        {"retry: bus error, recovery, then Ok", "S, 08:ADDR 46, 00:P, S, 08:ADDR 46, 18:TX 01, 28:P"},
+        {"retry: arbitration lost, then Ok", "S, 08:ADDR 46, 38:REL, S, 08:ADDR 46, 18:TX 01, 28:P"},
+        {"retry: arbitration lost twice, no third attempt", "S, 08:ADDR 46, 38:REL, S, 08:ADDR 46, 38:REL"},
+        {"retry: address NAK, no further attempt", "S, 08:ADDR 47, 48:P"},
+        {"retry: writeRead address NAK on SLA+R, no further attempt",
+         "S, 08:ADDR 46, 18:TX 01, 28:Sr, 10:ADDR 47, 48:P"},
+        {"retry: data NAK, no further attempt", "S, 08:ADDR 46, 18:TX 01, 28:TX 10, 30:P"},
+    };
+
+    bool endsWith(const std::string& text, const std::string& end)
+    {
+        return (text.size() >= end.size()) && (text.compare(text.size() - end.size(), end.size(), end) == 0);
+    }
+
+    /**
+     * @brief Check the control register writes of a transfer: before each START request CONCLR clears STA, SI and AA
+     *        (master mode, 15.8.1, Table 232); CONCLR bit 4 is reserved and never written (Table 227).
+     */
+    void requireControlWrites(const std::vector<I2cModelRecord>& records)
+    {
+        constexpr uint32_t MasterModeCleared = ConSta | ConSi | ConAa;
+        for (const auto& record: records)
+        {
+            if ((record.status == I2cModelNoState) && !record.forced)
+            {
+                REQUIRE((record.conclr & MasterModeCleared) == MasterModeCleared);
+            }
+            REQUIRE((record.conclr & ConSto) == 0);
+        }
+    }
+
+    /**
+     * @brief Run a transfer case against the model of the controller.
+     *
+     * @details The model advances the time by the time limit when it stalls; one wait later the time runs one more
+     *          millisecond. A driver that keeps the limit (elapsed() > limit) sees the limit itself once and ends 1 ms
+     *          after it. While the bus is busy the time runs freely until the forced access.
+     */
+    void runTransfer(I2cMaster& master, const cases::Case& c, const cases::Expect& e, uint8_t* rx,
+                     cases::Observed& observed)
+    {
+        std::vector<I2cModelStep> steps;
+        for (const cases::Bus bus: c.attempts)
+        {
+            if (bus == cases::Bus::None)
+            {
+                break;
+            }
+            appendAttempt(steps, c, bus);
+        }
+        I2cBusModel model(steps);
+        model.setMillisPerStall(c.timeoutMs);
+        size_t stallSeenAt = 0;
+        size_t tickedAt = 0;
+        LPC_I2C->CONCLR = 0; // init() wrote these bits, each START request has to write them again
+        model.start();
+        auto time = runTime(
+                [&]()
+                {
+                    const size_t used = model.stepsUsed();
+                    if ((used == 0) || (used > steps.size()))
+                    {
+                        return false;
+                    }
+                    const uint8_t status = steps[used - 1].status;
+                    if (status == I2cModelBusBusy)
+                    {
+                        return true;
+                    }
+                    if ((status != I2cModelStall) || (used == tickedAt))
+                    {
+                        return false;
+                    }
+                    if (used != stallSeenAt)
+                    {
+                        stallSeenAt = used; // the wait in which the stall began: the driver sees the limit itself
+                        return false;
+                    }
+                    tickedAt = used;
+                    return true;
+                });
+        const uint32_t start = millis();
+        observed.result = cases::callMaster(master, c, rx);
+        const uint32_t duration = millis() - start;
+        time.reset();
+        // i2c_master.h: Ok, AddressNak and DataNak return with the STOP sent; the hardware clears STO when the STOP
+        // has been sent (15.7.1). A driver that waited for it leaves the model nothing to do.
+        const size_t recordsAtReturn = model.records().size();
+        const bool idle = model.waitIdle();
+        model.stop();
+        REQUIRE(idle);
+        REQUIRE_FALSE(model.overrun());
+        if (e.stop == cases::Stop::Yes)
+        {
+            REQUIRE(model.records().size() == recordsAtReturn);
+        }
+        requireControlWrites(model.records());
+
+        std::string actions;
+        for (const auto& action: model.busActions())
+        {
+            if (action == "S")
+            {
+                ++observed.attempts;
+            }
+            if (endsWith(action, ":Sr"))
+            {
+                observed.repeatedStart = true;
+            }
+            if (!actions.empty())
+            {
+                actions += ", ";
+            }
+            actions += action;
+        }
+        if (observed.attempts > 0)
+        {
+            const auto expected = LpcBus.find(c.name);
+            INFO("case \"" << c.name << "\": bus " << actions);
+            REQUIRE(expected != LpcBus.end());
+            REQUIRE(actions == expected->second);
+        }
+        // A STOP on the bus: STO in a state other than 0x00 (Table 242: STO there sends no STOP)
+        observed.stop = endsWith(actions, ":P") && !endsWith(actions, "00:P");
+        observed.endedAtLimit = (duration == (c.timeoutMs + 1));
+        if (c.attempts[0] == cases::Bus::BusBusy)
+        {
+            // i2c_master.h: forced access if no START is possible within half the time limit (millis() in 1 ms steps)
+            REQUIRE(duration >= (c.timeoutMs / 2));
+            REQUIRE(duration <= ((c.timeoutMs / 2) + 1));
+        }
+        // resetController() writes CONCLR and CONSET last; every other end of a transfer leaves the model's CONSET
+        // value (with its marker bit) or another driver value
+        observed.resetAtEnd = (LPC_I2C->CONCLR == (ConAa | ConSi | ConSta | ConI2en)) && (LPC_I2C->CONSET == ConI2en);
+    }
+
+    /**
+     * @brief Run a shared case against the model of the controller.
+     */
+    cases::Observed runLpcCase(const cases::Case& c, const cases::Expect& e)
+    {
+        I2cMaster fresh;
+        I2cMaster* master = &fresh;
+        initMaster();
+        if (c.initialized)
+        {
+            master = &i2cMaster;
+        }
+        else
+        {
+            I2cBusModel::resetRegisters();
+        }
+
+        uint8_t rx[sizeof(cases::RxBytes)]{};
+        cases::Observed observed{};
+        runTransfer(*master, c, e, rx, observed);
+        observed.received = cases::receivedAll(rx, c.rxLength);
+        return observed;
+    }
+} // namespace
+
+TEST_CASE("I2C master shared cases on the LPC111x model", "[i2c][i2c_master][i2c_shared]")
+{
+    for (const auto& c: i2c_master_cases::Cases)
+    {
+        DYNAMIC_SECTION(c.name)
+        {
+            if (!c.lpc().mapped)
+            {
+                // The catalog gives the reason why the model cannot show the case
+                INFO("case \"" << c.name << "\": " << c.lpc().source);
+                REQUIRE(std::string(c.lpc().source).rfind("not mappable: ", 0) == 0);
+            }
+            else
+            {
+                i2c_master_cases::requireExpected(c, c.lpc(), runLpcCase(c, c.lpc()));
+            }
+        }
+    }
+}
+
+TEST_CASE("I2C master forced access without a START", "[i2c][i2c_master]")
+{
+    // 15.10.6.3: the bus stays busy after the forced access as well; i2c_master.h: Timeout, controller reset to idle
+    initMaster();
+    I2cBusModel model({{I2cModelBusBusy, 0}, {I2cModelStall, 0}});
+    model.start();
+    const auto time = runTime([]() { return true; });
+    REQUIRE(i2cMaster.write(cases::SlaveAddress, cases::TxBytes, 1, cases::Limit) == I2cMasterResult::Timeout);
+    REQUIRE(model.busActions() == std::vector<std::string>{"S", "FORCE"});
+    REQUIRE(LPC_I2C->CONCLR == (ConAa | ConSi | ConSta | ConI2en));
+    REQUIRE(LPC_I2C->CONSET == ConI2en);
+}
