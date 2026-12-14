@@ -41,6 +41,32 @@ TEST_CASE("User RAM moved to a new start keeps its size", "[user_ram][no_eeprom_
     CHECK_FALSE(ram.read(MovedStart - 1, &value, 1));
 }
 
+TEMPLATE_TEST_CASE("User RAM read, write and fill over its limits change nothing", "[user_ram][no_eeprom_pointer]",
+                   UserRamBCU1, UserRamBCU2, UserRamMASK0701, UserRamMASK0705, UserRamSYSTEMB)
+{
+    constexpr uint8_t Untouched = 0xEE;
+    constexpr uint8_t LastByte = 0x5A;
+    TestType ram;
+    const uint32_t first = ram.startAddr();
+    const uint32_t last = ram.endAddr();
+    REQUIRE(ram.setUInt8(last, LastByte));
+    const Bytes source(4, 0x11);
+    Bytes buffer(4, Untouched);
+
+    CHECK_FALSE(ram.read(last - 1, buffer.data(), 4));
+    CHECK_FALSE(ram.write(last - 1, source.data(), 4));
+    CHECK_FALSE(ram.fill(last, 2, 0x11));
+    CHECK_FALSE(ram.read(first - 1, buffer.data(), 2));
+    CHECK_FALSE(ram.write(first - 1, source.data(), 2));
+    CHECK_FALSE(ram.read(UINT32_MAX, buffer.data(), 2));
+    CHECK_FALSE(ram.write(UINT32_MAX, source.data(), 2));
+    CHECK(ram.read(last + 1, buffer.data(), 0));
+
+    CHECK(buffer == Bytes(4, Untouched));
+    CHECK(ram.getUInt8(last) == LastByte);
+    CHECK(ram.getUInt8(last - 1) == 0);
+}
+
 TEMPLATE_TEST_CASE("User RAM status at 0060h as a single byte", "[user_ram][no_eeprom_pointer]",
                    UserRamBCU1, UserRamBCU2, UserRamMASK0701, UserRamMASK0705, UserRamSYSTEMB)
 {

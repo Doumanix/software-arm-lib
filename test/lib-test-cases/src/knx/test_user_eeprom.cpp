@@ -100,6 +100,55 @@ TEST_CASE("UserEeprom marks modified only if a byte changes", "[userEeprom]")
     }
 }
 
+namespace
+{
+    constexpr uint8_t Untouched = 0xEE; //!< every byte of a buffer before an access
+
+    /** Read, write and fill over the limits of @p eeprom fail and change nothing */
+    void checkAccessOverTheLimits(TestUserEeprom& eeprom)
+    {
+        const uint32_t first = eeprom.startAddr();
+        const uint32_t last = eeprom.endAddr();
+        REQUIRE(eeprom.setUInt8(first, TestValue));
+        REQUIRE(eeprom.setUInt8(last, TestValue));
+        eeprom.modified(false);
+        const std::vector<uint8_t> source(4, 0x11);
+        std::vector<uint8_t> buffer(4, Untouched);
+
+        CHECK_FALSE(eeprom.read(last - 1, buffer.data(), 4));
+        CHECK_FALSE(eeprom.write(last - 1, source.data(), 4));
+        CHECK_FALSE(eeprom.fill(last, 2, 0x11));
+        CHECK_FALSE(eeprom.read(first - 1, buffer.data(), 2));
+        CHECK_FALSE(eeprom.write(first - 1, source.data(), 2));
+        CHECK_FALSE(eeprom.read(UINT32_MAX, buffer.data(), 2));
+        CHECK_FALSE(eeprom.write(UINT32_MAX, source.data(), 2));
+        CHECK(eeprom.read(last + 1, buffer.data(), 0));
+
+        CHECK(buffer == std::vector<uint8_t>(4, Untouched));
+        CHECK_FALSE(eeprom.isModified());
+        CHECK(eeprom.getUInt8(first) == TestValue);
+        CHECK(eeprom.getUInt8(last - 1) == 0);
+        CHECK(eeprom.getUInt8(last) == TestValue);
+    }
+}
+
+TEST_CASE("UserEeprom read, write and fill over its limits change nothing", "[userEeprom]")
+{
+    IAP_Init_Flash(0xFF);
+
+    SECTION("RAM mirror")
+    {
+        TestUserEeprom eeprom(EepromStart, EepromSize, MirrorFlashSize);
+        checkAccessOverTheLimits(eeprom);
+    }
+    SECTION("backend")
+    {
+        ProbeBackend backend(EepromSize);
+        TestUserEeprom eeprom(EepromStart, EepromSize, &backend);
+        checkAccessOverTheLimits(eeprom);
+    }
+}
+
 TEST_CASE("UserEeprom keeps a written block over a restart", "[userEeprom]")
 {
     IAP_Init_Flash(0xFF);
