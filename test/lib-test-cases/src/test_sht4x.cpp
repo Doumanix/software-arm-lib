@@ -1,0 +1,133 @@
+/**
+ * Unit tests of the measurement conversion of SHT4xClass::measureHighPrecision() (sblib/src/i2c/SHT4x.cpp) with the
+ * host model of the I2C controller
+ *
+ * measureHighPrecision() writes the command 0xFD and reads 6 bytes: temperature ticks, CRC, humidity ticks, CRC
+ * (SHT4x data sheet, section 4.5). The test plays the answer and checks getTemperature() and getHumidity().
+ *
+ * Simulated time: delay() advances millis() through __WFI() (wfiSystemTimeInc = 1).
+ *
+ * @par
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 3 as
+ * published by the Free Software Foundation.
+ */
+
+#include "sblib/i2c/SHT4x.h"
+#include "sblib/i2c_master.h"
+#include "sblib/platform.h"
+#include "sblib/timer.h"
+#include "i2c_bus_model.h"
+#include <catch.hpp>
+#include <vector>
+
+extern unsigned int wfiSystemTimeInc;
+
+namespace
+{
+    constexpr uint32_t PinScl = 1u << 4;
+    constexpr uint32_t PinSda = 1u << 5;
+
+    // Temperature ticks of all cases: 0x6666 = 25 degree celsius (175 * 26214 / 65535 - 45 = 25.0)
+    constexpr uint16_t TemperatureTicks = 0x6666;
+
+    // CRC-8 of the data sheet (polynomial 0x31, initial value 0xFF), independent of the driver; 0xBE 0xEF gives 0x92
+    uint8_t crc(const uint8_t high, const uint8_t low)
+    {
+        uint8_t value = 0xFF;
+        const uint8_t data[2] = {high, low};
+        for (const uint8_t byte : data)
+        {
+            value ^= byte;
+            for (int bit = 0; bit < 8; ++bit)
+            {
+                if (value & 0x80)
+                {
+                    value = static_cast<uint8_t>((value << 1) ^ 0x31);
+                }
+                else
+                {
+                    value = static_cast<uint8_t>(value << 1);
+                }
+            }
+        }
+        return value;
+    }
+
+    // measureHighPrecision: write the command byte (address 0x44: 0x88), then read 6 bytes (address 0x44: 0x89)
+    std::vector<I2cModelStep> measureSteps(const uint16_t humidityTicks, const bool validCrc)
+    {
+        const uint8_t th = TemperatureTicks >> 8;
+        const uint8_t tl = TemperatureTicks & 0xFF;
+        const uint8_t hh = humidityTicks >> 8;
+        const uint8_t hl = humidityTicks & 0xFF;
+        uint8_t humidityCrc = crc(hh, hl);
+        if (!validCrc)
+        {
+            humidityCrc ^= 0x01;
+        }
+        return {{0x08, 0}, {0x18, 0}, {0x28, 0}, {0x40, 0},        {0x50, th}, {0x50, tl},
+                {0x50, crc(th, tl)},  {0x50, hh}, {0x50, hl}, {0x58, humidityCrc}};
+    }
+
+    bool measure(SHT4xClass& sensor, const uint16_t humidityTicks, const bool validCrc = true)
+    {
+        I2cBusModel::resetRegisters();
+        LPC_GPIO0->DATA = PinScl | PinSda;
+        LPC_GPIO0->DIR = 0;
+        i2cMaster.init();
+
+        const std::vector<I2cModelStep> steps = measureSteps(humidityTicks, validCrc);
+        I2cBusModel model(steps);
+        setMillis(1000);
+        wfiSystemTimeInc = 1;
+        model.start();
+        const bool result = sensor.measureHighPrecision();
+        const bool idle = model.waitIdle();
+        model.stop();
+        wfiSystemTimeInc = 0;
+        REQUIRE(idle);
+        REQUIRE(model.stepsUsed() == steps.size());
+        return result;
+    }
+} // namespace
+
+TEST_CASE("I2C SHT4x CRC of the test model", "[i2c][sht4x]")
+{
+    REQUIRE(crc(0xBE, 0xEF) == 0x92);
+}
+
+TEST_CASE("I2C SHT4x measureHighPrecision converts the ticks within the limits", "[i2c][sht4x]")
+{
+    struct Case
+    {
+        uint16_t humidityTicks;
+        float humidity;
+    };
+
+    // Humidity = 125 * ticks / 65535 - 6 (SHT4x data sheet, section 4.6)
+    const Case c = GENERATE(
+        // The middle: 0x8000 = 32768 -> 56.5010 %RH
+        Case{0x8000, 56.5010f},
+        // 0x4000 = 16384 -> 25.2505 %RH
+        Case{0x4000, 25.2505f},
+        // Just below 100 %RH: 0xD900 = 55552 -> 99.9586 %RH
+        Case{0xD900, 99.9586f});
+    CAPTURE(c.humidityTicks);
+
+    SHT4xClass sensor;
+    REQUIRE(measure(sensor, c.humidityTicks));
+    REQUIRE(sensor.getHumidity() == Approx(c.humidity).margin(0.001));
+    REQUIRE(sensor.getTemperature() == Approx(25.f).margin(0.001));
+}
+
+TEST_CASE("I2C SHT4x measureHighPrecision with a wrong CRC fails and clears the values", "[i2c][sht4x]")
+{
+    SHT4xClass sensor;
+    REQUIRE(measure(sensor, 0x8000));
+    REQUIRE(sensor.getHumidity() > 0.f);
+
+    REQUIRE_FALSE(measure(sensor, 0x8000, false));
+    REQUIRE(sensor.getHumidity() == 0.f);
+    REQUIRE(sensor.getTemperature() == 0.f);
+}
