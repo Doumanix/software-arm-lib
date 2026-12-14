@@ -44,6 +44,16 @@ namespace
     constexpr uint32_t ApduCountIndex = 7;          //!< octet count of an A_Memory_Read/Write/Response
     constexpr uint32_t ApduDataIndex = 10;          //!< first data octet of an A_Memory_Write/Response
     constexpr size_t BufferSize = 32;
+    // A_PropertyValue_Write of one element at start index 1 (KNX 3/3/7 3.4.4.2, like mask0701_fixture.cpp:245-250)
+    constexpr uint32_t PropertyObjectIndex = 8;     //!< octet of the object index
+    constexpr uint32_t PropertyIdIndex = 9;         //!< octet of the property id
+    constexpr uint32_t PropertyCountIndex = 10;     //!< octet with the number of elements in its high nibble
+    constexpr uint32_t PropertyStartIndex = 11;     //!< octet with the low byte of the start index
+    constexpr uint32_t PropertyDataIndex = 12;      //!< first data octet
+    constexpr uint8_t OneElement = 1 << 4;          //!< one element in the high nibble of the octet count
+    constexpr uint8_t FirstElement = 1;
+    constexpr uint8_t RunStateReady = 2;            //!< KNX 3/5/1 4.24.2.3 Table 95
+    constexpr uint8_t RunStateTerminated = 3;       //!< KNX 3/5/1 4.24.2.3 Table 95
 
     void (*scenario)() = nullptr; //!< test steps that run on the initialized BCU under test
 
@@ -117,6 +127,29 @@ namespace
         PropertiesBCU2* properties = static_cast<BCU2*>(bcuUnderTest)->properties;
         REQUIRE(properties->propertyValueReadTelegram(objectIdx, propertyId, 1, 1, sendBuffer));
         return sendBuffer[telegramTpciIndex(sendBuffer) + 6];
+    }
+
+    /**
+     * @brief A_PropertyValue_Write of a one octet property over processApci() like a received standard frame.
+     * @details The property takes the value out of the receive buffer of the bus, the telegram goes there as well.
+     */
+    void propertyWriteByte(const int objectIdx, const PropertyID propertyId, const uint8_t value)
+    {
+        uint8_t telegram[BufferSize] = {};
+        uint8_t sendBuffer[BufferSize] = {};
+        initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD);
+        initLpdu(sendBuffer, PRIORITY_LOW, false, FRAME_STANDARD);
+        telegram[PropertyObjectIndex] = static_cast<uint8_t>(objectIdx);
+        telegram[PropertyIdIndex] = propertyId;
+        telegram[PropertyCountIndex] = OneElement;
+        telegram[PropertyStartIndex] = FirstElement;
+        telegram[PropertyDataIndex] = value;
+        // the telegram length includes the checksum, like the one of a received telegram
+        constexpr auto length = static_cast<TelegramLength>(PropertyDataIndex + 2);
+        std::copy(telegram, telegram + length, bcuUnderTest->bus->telegram);
+        bcuUnderTest->bus->telegramLen = length;
+        REQUIRE(bcuUnderTest->processApci(APCI_PROPERTY_VALUE_WRITE_PDU, telegram, length, sendBuffer));
+        bcuUnderTest->bus->telegramLen = 0;
     }
 
     /**
@@ -263,6 +296,25 @@ namespace
         CHECK(propertyByte(appObject(), PID_RUN_STATE_CONTROL) == 0);
     }
 
+    // With a loaded application PID_RUN_STATE_CONTROL reads also the run states Ready and Terminated
+    void runStatesReadyAndTerminated()
+    {
+        setAppLoadState(LS_LOADED);
+        ram().runState() = RunStateReady;
+        CHECK(propertyByte(appObject(), PID_RUN_STATE_CONTROL) == RunStateReady);
+        ram().runState() = RunStateTerminated;
+        CHECK(propertyByte(appObject(), PID_RUN_STATE_CONTROL) == RunStateTerminated);
+    }
+
+    // PID_DEVICE_CONTROL is writable and reaches the device control (KNX 3/5/1 4.2.14)
+    void deviceControlWrite()
+    {
+        REQUIRE(propertyByte(DeviceObject, PID_DEVICE_CONTROL) != DEVCTRL_MEM_AUTO_RESPONSE);
+        propertyWriteByte(DeviceObject, PID_DEVICE_CONTROL, DEVCTRL_MEM_AUTO_RESPONSE);
+        CHECK(propertyByte(DeviceObject, PID_DEVICE_CONTROL) == DEVCTRL_MEM_AUTO_RESPONSE);
+        CHECK(ram().deviceControl() == DEVCTRL_MEM_AUTO_RESPONSE);
+    }
+
     // The cases above with the user RAM of an application at 03FCh (addresses 045Dh-045Fh)
     void movedUserRam()
     {
@@ -342,4 +394,15 @@ TEST_CASE("Run state property reads Halted without a loaded application", "[prot
 TEST_CASE("Run state, device control and PEI type with the user RAM at 03FCh", "[protocol][properties][user_ram]")
 {
     run(GENERATE(BCU_0701, BCU_0705, BCU_07B0), movedUserRam);
+}
+
+TEST_CASE("Run state property reads Ready and Terminated", "[protocol][properties][user_ram]")
+{
+    run(GENERATE(BCU_2, BCU_0701, BCU_0705, BCU_07B0), runStatesReadyAndTerminated);
+}
+
+TEST_CASE("Device control property writes the device control", "[protocol][properties][user_ram]")
+{
+    // mask 0705h: test_mask0705_properties.cpp, "device control is writable by property and read back"
+    run(GENERATE(BCU_0701, BCU_07B0), deviceControlWrite);
 }
