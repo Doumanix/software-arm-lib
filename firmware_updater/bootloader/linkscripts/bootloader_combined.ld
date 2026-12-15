@@ -1,5 +1,5 @@
 /*
- * Linker script for bootloader (LPC1115/303)
+ * Linker script for bootloader (LPC1115/303), CMake and MCUXpresso
  *
  * Defines the memory regions, the stack reserve and the size check of the bootloader. The sections (start-up code,
  * heap, checksum of the vectors 0..6, image symbols) are those of lpc11xx/lpc11xx_app_sections.ld, included below.
@@ -35,12 +35,14 @@ MEMORY
  */
 __StackSize = 0x800;
 
-/* Sections of the library. The path is relative to the directory of this script, CMake passes it with -L. */
+/* Sections of the library. The path is relative to the directory of this script (CMake passes it with -L) and to the
+ * build directory firmware_updater/bootloader/<configuration> of MCUXpresso; both are three levels below the library.
+ */
 INCLUDE ../../../lpc11xx/lpc11xx_app_sections.ld
 
 /* The Release image must end before the boot descriptor block, the flash page in front of the application
- * (bootDescriptorBlockAddress() in inc/boot_descriptor_block.h; the updater erases it). CMake passes
- * --defsym=__bootloader_image_limit=0x2F00 for Release; without it the limit is the end of the flash.
+ * (bootDescriptorBlockAddress() in inc/boot_descriptor_block.h; the updater erases it). CMake and the MCUXpresso
+ * Release configurations pass --defsym=__bootloader_image_limit=0x2F00; without it the limit is the end of the flash.
  */
 PROVIDE(__bootloader_image_limit = __top_MFlash64);
 ASSERT(_image_end <= __bootloader_image_limit,
