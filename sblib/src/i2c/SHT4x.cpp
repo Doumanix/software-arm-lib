@@ -39,16 +39,28 @@
  */
 
 #include <sblib/i2c/SHT4x.h>
-#include <sblib/i2c.h>
+#include <sblib/i2c_master.h>
 #include <sblib/timer.h>
 
 
 #define WATER_VAPOR         (17.62f) //!< constant for water vapor
 #define BAROMETRIC_PRESSURE (243.5f) //!< constant for barometric pressure
 
+namespace
+{
+    // Time limit of each I2C access. SHT4x data sheet (version 6, February 2023), section 4.1: no clock stretching;
+    // a read header during the measurement is not acknowledged. Table 5: a measurement takes at most 6.9 ms (high
+    // repeatability); readSensor() polls for it with AddressNak.
+    constexpr uint32_t I2cTimeoutMs = 10;
+} // namespace
+
 bool SHT4xClass::init()
 {
-    i2c_lpcopen_init();
+    // Keep a bit rate the application has chosen
+    if (!i2cMaster.isInitialized())
+    {
+        i2cMaster.init();
+    }
 
     const bool initialized = writeCommand(Sht4xCommand::softReset);
     delay(1);
@@ -99,7 +111,18 @@ float SHT4xClass::convertTicksToCelsius(const uint16_t ticks)
 
 float SHT4xClass::convertTicksToPercentRH(const uint16_t ticks)
 {
-    return static_cast<float>(ticks * 125.0f / 65535.0f - 6.0f);
+    const float humidity = ticks * 125.0f / 65535.0f - 6.0f;
+
+    // SHT4x data sheet, section 4.6: values below 0 %RH and above 100 %RH are not physical, limit them
+    if (humidity < 0.0f)
+    {
+        return 0.0f;
+    }
+    if (humidity > 100.0f)
+    {
+        return 100.0f;
+    }
+    return humidity;
 }
 
 float SHT4xClass::getHumidity() const
@@ -149,12 +172,12 @@ uint32_t SHT4xClass::getSerialnumber()
 bool SHT4xClass::writeCommand(Sht4xCommand command)
 {
     const auto cmd = (uint8_t)command;
-    return Chip_I2C_MasterSend(I2C0, eSHT4xAddress, &cmd, sizeof(cmd)) == sizeof(cmd);
+    return i2cMaster.writeWithRetry(eSHT4xAddress, &cmd, sizeof(cmd), I2cTimeoutMs) == I2cMasterResult::Ok;
 }
 
 bool SHT4xClass::readSensor(const Sht4xCommand command, uint8_t* buffer, uint8_t bufferLength)
 {
-    uint8_t resultLength;
+    I2cMasterResult result;
 
     // each response is 6 bytes in size, so if buffer is smaller we can't process the response
     // as the crc would be incomplete
@@ -174,18 +197,16 @@ bool SHT4xClass::readSensor(const Sht4xCommand command, uint8_t* buffer, uint8_t
     {
         if (millis() > timeout)
         {
-            i2c_lpcopen_init();
             return false;
         }
         delay(1);
-        resultLength = Chip_I2C_MasterRead(I2C0, eSHT4xAddress, buffer, 6);
+        // AddressNak while the sensor measures
+        result = i2cMaster.readWithRetry(eSHT4xAddress, buffer, 6, I2cTimeoutMs);
     }
-    while (resultLength == 0);
+    while (result != I2cMasterResult::Ok);
 
     // check if CRC of measure result is valid
-    return resultLength == 6 &&
-           buffer[2] == crc8(buffer, 2) &&
-           buffer[5] == crc8(buffer + 3, 2);
+    return buffer[2] == crc8(buffer, 2) && buffer[5] == crc8(buffer + 3, 2);
 }
 
 uint8_t SHT4xClass::crc8(const uint8_t* data, int len)

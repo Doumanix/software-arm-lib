@@ -113,6 +113,13 @@ foreach(target ${TARGET_X86} ${TARGET_X64})
     )
 endforeach()
 
+# Every elapsed() of the code under test runs the wait hooks: the peripheral models and the simulated time advance in
+# the waiting thread, see test/sblib/cpu-emu/wait_hook.h
+foreach(target ${TARGET_X86} ${TARGET_X64})
+    target_sources(${target} PRIVATE src/elapsed_wait_hook.cpp)
+    target_link_options(${target} PRIVATE -Wl,--wrap=_Z7elapsedj)
+endforeach()
+
 # Check if building for 32bit architecture
 if(SBLIB_ARCHITECTURE STREQUAL "x86")
     message(NOTICE "Configuring ${PROJECT_NAME} for x86 architecture.")
@@ -152,3 +159,9 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
 else()
     message(FATAL_ERROR "Unknown architecture ${SBLIB_ARCHITECTURE}. (project ${PROJECT_NAME})")
 endif()
+
+# Time limit of each CTest test, a net for a loop of the code under test that runs no wait hook: the I2C bus model
+# ends a call with too many waits itself, with the test case in its message (cpu-emu/i2c_bus_model.h). 300 s leave
+# room for a slow runner and end a hang well before the default of 1500 s.
+get_directory_property(SUITE_TESTS TESTS)
+set_tests_properties(${SUITE_TESTS} PROPERTIES TIMEOUT 300)

@@ -2,6 +2,7 @@
 #include <string.h>
 #include "iap_emu.h"
 #include "sblib/platform.h"
+#include "wait_hook.h"
 
 SCB_Type           _SCB;
 SysTick_Type       _SysTick;
@@ -19,7 +20,6 @@ LPC_PMU_TypeDef    _LPC_PMU;
 LPC_FLASHCTRL_Type _LPC_FLASHCTRL;
 LPC_SSP_TypeDef    _LPC_SSP0;
 LPC_SSP_TypeDef    _LPC_SSP1;
-LPC_CAN_TypeDef    _LPC_CAN;
 LPC_IOCON_TypeDef  _LPC_IOCON;
 LPC_SYSCON_TypeDef _LPC_SYSCON;
 LPC_GPIO_TypeDef   _LPC_GPIO0;
@@ -164,5 +164,13 @@ extern void setMillis(unsigned int newSystemTime);
 
 void _test_wfi(void)
 {
+    // delay() waits here: the models and the simulated time advance in the waiting thread (wait_hook.h)
+    runWaitHooks();
     setMillis(millis() + wfiSystemTimeInc);
+}
+
+void _test_delay_microseconds(void)
+{
+    // delayMicroseconds() waits here: the models act, the simulated time stays (a few microseconds are no millisecond)
+    runWaitHooks();
 }

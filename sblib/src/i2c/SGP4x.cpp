@@ -12,9 +12,17 @@
 
 #include <cstdint>
 #include <sblib/i2c/SGP4x.h>
-#include <sblib/i2c.h>
+#include <sblib/i2c_master.h>
 #include <sblib/timer.h>
 #include <sblib/bits.h>
+
+namespace
+{
+    // Time limit of each I2C access. SGP40 data sheet (version 1.2, February 2022), section 4.5 and Table 8: the
+    // sensor does not acknowledge while it measures; the driver waits the processing time with delay() before it
+    // reads. The driver uses no clock stretching.
+    constexpr uint32_t I2cTimeoutMs = 10;
+} // namespace
 
 typedef enum
 {
@@ -45,10 +53,8 @@ SGP4xResult SGP4xClass::readSensor(Sgp4xCommand command, uint8_t* commandBuffer,
     commandBuffer[0] = highByte((uint16_t)command);
     commandBuffer[1] = lowByte((uint16_t)command);
 
-    int32_t bytesProcessed = Chip_I2C_MasterSend(I2C0, eSGP4xAddress, commandBuffer, commandBufferSize);
-    if (bytesProcessed != commandBufferSize)
+    if (i2cMaster.writeWithRetry(eSGP4xAddress, commandBuffer, commandBufferSize, I2cTimeoutMs) != I2cMasterResult::Ok)
     {
-        i2c_lpcopen_init();
         return SGP4xResult::sendError;
     }
 
@@ -63,12 +69,11 @@ SGP4xResult SGP4xClass::readSensor(Sgp4xCommand command, uint8_t* commandBuffer,
         return SGP4xResult::success;
     }
 
-    bytesProcessed = Chip_I2C_MasterRead(I2C0, eSGP4xAddress, readBuffer, readBufferSize);
-    if (bytesProcessed != readBufferSize)
+    if (i2cMaster.readWithRetry(eSGP4xAddress, readBuffer, readBufferSize, I2cTimeoutMs) != I2cMasterResult::Ok)
     {
-        i2c_lpcopen_init();
         return SGP4xResult::readError;
     }
+    const uint8_t bytesProcessed = readBufferSize;
 
     // crc8 checksum is transmitted after every word (2 bytes)
     // including the checksum we have to receive a multiple of 3 bytes
@@ -90,7 +95,11 @@ SGP4xResult SGP4xClass::readSensor(Sgp4xCommand command, uint8_t* commandBuffer,
 
 SGP4xResult SGP4xClass::init(const uint32_t samplingIntervalMs)
 {
-    i2c_lpcopen_init();
+    // Keep a bit rate the application has chosen
+    if (!i2cMaster.isInitialized())
+    {
+        i2cMaster.init();
+    }
     rawVocTics = 0;
     rawNoxTics = 0;
     vocIndexValue = -1;
@@ -162,13 +171,38 @@ SGP4xResult SGP4xClass::measureRawSignal(const float relativeHumidity, const flo
 
     if (useCompensation)
     {
-        const uint16_t relativeHumidityTicks = relativeHumidity * 65535 / 100;
-        const uint16_t temperatureTicks = (temperature + 45.f) * 65535 / 175;
+        // SGP40 data sheet (version 1.2, February 2022), Table 10: 0 %RH and -45 degree celsius are 0x0000, 100 %RH
+        // and 130 degree celsius are 0xFFFF. Limit the values before the conversion, the conversion of a float
+        // outside of the range of uint16_t is undefined. A value that is not a number (comparison false) gets the
+        // lower limit.
+        float limitedHumidity = relativeHumidity;
+        if (!(limitedHumidity >= 0.f))
+        {
+            limitedHumidity = 0.f;
+        }
+        if (limitedHumidity > 100.f)
+        {
+            limitedHumidity = 100.f;
+        }
+        float limitedTemperature = temperature;
+        if (!(limitedTemperature >= -45.f))
+        {
+            limitedTemperature = -45.f;
+        }
+        if (limitedTemperature > 130.f)
+        {
+            limitedTemperature = 130.f;
+        }
+
+        // The ticks are rounded to the nearest integer (+ 0.5f before the conversion, which truncates). The limits
+        // give 65535.5 at most, so the ticks stay within 0x0000...0xFFFF.
+        const uint16_t relativeHumidityTicks = limitedHumidity * 65535 / 100 + 0.5f;
+        const uint16_t temperatureTicks = (limitedTemperature + 45.f) * 65535 / 175 + 0.5f;
         // set provided relative humidity and temperature in command parameters
         // 2 bytes of data with most significant bit first!
         // 1 byte crc8 checksum
-        // e.g. 50% relative humidity => bytes 0x80 0x00 0xA2
-        //      25 degree celsius     => bytes 0x66 0x66 0x93
+        // e.g. 50% relative humidity => 32767.5 ticks, rounded 0x8000 => bytes 0x80 0x00 0xA2
+        //      25 degree celsius     => 26214 ticks, 0x6666           => bytes 0x66 0x66 0x93
         cmdBuffer[2] = highByte(relativeHumidityTicks);
         cmdBuffer[3] = lowByte(relativeHumidityTicks);
         cmdBuffer[4] = crc8(&cmdBuffer[2], 2);

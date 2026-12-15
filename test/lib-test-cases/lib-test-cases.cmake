@@ -14,6 +14,13 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_digital_pin.cpp
         src/test_eeprom.cpp
         src/test_hashing.cpp
+        src/test_i2c_master.cpp
+        src/test_ccs811.cpp
+        src/test_ds2482.cpp
+        src/test_ds3231.cpp
+        src/test_sgp4x.cpp
+        src/test_sht2x.cpp
+        src/test_sht4x.cpp
         src/test_ioports.cpp
         src/test_ioports_get_pin_function_number.cpp
         src/test_knx_lpdu.cpp
@@ -23,6 +30,8 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_ring_buffer.cpp
         src/test_soft_uart.cpp
         src/test_stream.cpp
+        src/test_system_time_simulator.cpp
+        src/test_wait_hook.cpp
         src/test_buffered_stream.cpp
         src/test_prot_apci.cpp
         src/test_prot_app_program.cpp
