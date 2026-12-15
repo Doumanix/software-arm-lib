@@ -1,5 +1,9 @@
 /*
- * GENERATED FILE - DO NOT EDIT
+ * Linker script for bootloaderupdater, application at 0x3000 (LPC1115/303)
+ *
+ * Defines the memory regions and the stack reserve of the updater. The sections (start-up code, heap, checksum of
+ * the vectors 0..6, image symbols) are those of lpc11xx/lpc11xx_app_sections.ld, included below.
+ *
  * Copyright 2008-2013 Code Red Technologies Ltd,
  * Copyright 2013-2026 NXP
  * SPDX-License-Identifier: BSD-3-Clause
@@ -8,18 +12,6 @@
  * Using Freemarker v2.3.30
  * MCUXpresso IDE v25.6 [Build 136] [2025-06-27] on 21.04.2026, 03:20:31
  */
-
-GROUP (
-  "libgcc.a"
-  "libc_nano.a"
-  "libstdc++_nano.a"
-  "libm.a"
-  "libcr_newlib_nohost.a"
-  "crti.o"
-  "crtn.o"
-  "crtbegin.o"
-  "crtend.o"
-)
 
 MEMORY
 {
@@ -50,160 +42,16 @@ MEMORY
       __top_RamLoc8 = 0x100000d4 + 0x1f00 - 0xd4;
       __top_RAM = 0x100000d4 + 0x1f00 - 0xd4;
 
-ENTRY(ResetISR)
+/* RamLoc8 of this script ends 256 bytes below the end of the RAM (0x10001f00), so the IAP RAM
+ * (0x10001fe0 - 0x10001fff) is not touched and needs no deduction from __top_RamLoc8
+ */
+__IapRamSize = 0;
 
-SECTIONS
-{
-     /* MAIN TEXT SECTION */
-    .text : ALIGN(4)
-    {
-        FILL(0xff)
-        __vectors_start__ = ABSOLUTE(.) ;
-        KEEP(*(.isr_vector))
-        /* Global Section Table */
-        . = ALIGN(4) ;
-        __section_table_start = .;
-        __data_section_table = .;
-        LONG(LOADADDR(.data));
-        LONG(    ADDR(.data));
-        LONG(  SIZEOF(.data));
-        __data_section_table_end = .;
-        __bss_section_table = .;
-        LONG(    ADDR(.bss));
-        LONG(  SIZEOF(.bss));
-        __bss_section_table_end = .;
-        __section_table_end = . ;
-        /* End of Global Section Table */
+/* Stack reserve, _sbrk() keeps the heap below __StackLimit.
+ * 5.5 KB: main() keeps a 4 KB buffer on the stack, the rest is for its call chain and the interrupt
+ * handlers; the heap gets the rest of the RAM.
+ */
+__StackSize = 0x1600;
 
-        *(.after_vectors*)
-
-       *(.text*)
-       *(.rodata .rodata.* .constdata .constdata.*)
-       . = ALIGN(4);
-            /* C++ constructors etc */
-            . = ALIGN(4);
-            KEEP(*(.init))
-            
-            . = ALIGN(4);
-            __preinit_array_start = .;
-            KEEP (*(.preinit_array))
-            __preinit_array_end = .;
-            
-            . = ALIGN(4);
-            __init_array_start = .;
-            KEEP (*(SORT(.init_array.*)))
-            KEEP (*(.init_array))
-            __init_array_end = .;
-            
-            KEEP(*(.fini));
-            
-            . = ALIGN(4);
-            KEEP (*crtbegin.o(.ctors))
-            KEEP (*(EXCLUDE_FILE (*crtend.o) .ctors))
-            KEEP (*(SORT(.ctors.*)))
-            KEEP (*crtend.o(.ctors))
-            
-            . = ALIGN(4);
-            KEEP (*crtbegin.o(.dtors))
-            KEEP (*(EXCLUDE_FILE (*crtend.o) .dtors))
-            KEEP (*(SORT(.dtors.*)))
-            KEEP (*crtend.o(.dtors))
-            . = ALIGN(4);
-            /* End C++ */
-    } > MFlash64
-    /*
-     * for exception handling/unwind - some Newlib functions (in common
-     * with C++ and STDC++) use this.
-     */
-    .ARM.extab : ALIGN(4)
-    {
-        *(.ARM.extab* .gnu.linkonce.armextab.*)
-    } > MFlash64
-
-    .ARM.exidx : ALIGN(4)
-    {
-        __exidx_start = .;
-        *(.ARM.exidx* .gnu.linkonce.armexidx.*)
-        __exidx_end = .;
-    } > MFlash64
- 
-    _etext = .;
-        
-    /* MAIN DATA SECTION */
-    .uninit_RESERVED (NOLOAD) : ALIGN(4)
-    {
-        _start_uninit_RESERVED = .;
-        KEEP(*(.bss.$RESERVED*))
-       . = ALIGN(4) ;
-        _end_uninit_RESERVED = .;
-    } > RamLoc8 AT> RamLoc8
-
-    /* Main DATA section (RamLoc8) */
-    .data : ALIGN(4)
-    {
-       FILL(0xff)
-       _data = . ;
-       PROVIDE(__start_data_RAM = .) ;
-       PROVIDE(__start_data_RamLoc8 = .) ;
-       *(vtable)
-       *(.ramfunc*)
-       KEEP(*(CodeQuickAccess))
-       KEEP(*(DataQuickAccess))
-       *(RamFunction)
-       *(.data*)
-       . = ALIGN(4) ;
-       _edata = . ;
-       PROVIDE(__end_data_RAM = .) ;
-       PROVIDE(__end_data_RamLoc8 = .) ;
-    } > RamLoc8 AT>MFlash64
-
-    /* MAIN BSS SECTION */
-    .bss (NOLOAD) : ALIGN(4)
-    {
-        _bss = .;
-        PROVIDE(__start_bss_RAM = .) ;
-        PROVIDE(__start_bss_RamLoc8 = .) ;
-        *(.bss*)
-        *(COMMON)
-        . = ALIGN(4) ;
-        _ebss = .;
-        PROVIDE(__end_bss_RAM = .) ;
-        PROVIDE(__end_bss_RamLoc8 = .) ;
-        PROVIDE(end = .);
-    } > RamLoc8 AT> RamLoc8
-
-    /* DEFAULT NOINIT SECTION */
-    .noinit (NOLOAD): ALIGN(4)
-    {
-        _noinit = .;
-        PROVIDE(__start_noinit_RAM = .) ;
-        PROVIDE(__start_noinit_RamLoc8 = .) ;
-        *(.noinit*)
-         . = ALIGN(4) ;
-        _end_noinit = .;
-       PROVIDE(__end_noinit_RAM = .) ;
-       PROVIDE(__end_noinit_RamLoc8 = .) ;        
-    } > RamLoc8 AT> RamLoc8
-
-    PROVIDE(_pvHeapStart = DEFINED(__user_heap_base) ? __user_heap_base : .);
-
-    PROVIDE(_vStackTop = DEFINED(__user_stack_top) ? __user_stack_top : __top_RamLoc8 - 0);
-
-    /* ## Create checksum value (used in startup) ## */
-    PROVIDE(__valid_user_code_checksum = 0 - 
-                                         (_vStackTop 
-                                         + (ResetISR + 1) 
-                                         + (( DEFINED(NMI_Handler) ? NMI_Handler : M0_NMI_Handler ) + 1) 
-                                         + (( DEFINED(HardFault_Handler) ? HardFault_Handler : M0_HardFault_Handler ) + 1) 
-                                         )
-           );
-
-    /* Provide basic symbols giving location and size of main text
-     * block, including initial values of RW data sections. Note that
-     * these will need extending to give a complete picture with
-     * complex images (e.g multiple Flash banks).
-     */
-    _image_start = LOADADDR(.text);
-    _image_end = LOADADDR(.data) + SIZEOF(.data);
-    _image_size = _image_end - _image_start;
-}
+/* Sections of the library. The path is relative to the directory of this script, CMake passes it with -L. */
+INCLUDE ../../../lpc11xx/lpc11xx_app_sections.ld

@@ -90,7 +90,12 @@ if(CMAKE_CROSSCOMPILING)
         $<$<CONFIG:Release>: -Os>
     )
 
-    target_link_options(${TARGET_ARM} PRIVATE -T ${CMAKE_CURRENT_SOURCE_DIR}/linkscripts/bootloaderupdater_Flashstart_0x3000_combined.ld)
+    set(linkerScript ${CMAKE_CURRENT_SOURCE_DIR}/linkscripts/bootloaderupdater_Flashstart_0x3000_combined.ld)
+    # -L: the INCLUDE of the library sections in the linker script is relative to the directory of the script
+    target_link_options(${TARGET_ARM} PRIVATE -L ${CMAKE_CURRENT_SOURCE_DIR}/linkscripts -T ${linkerScript})
+    # Relink when the linker scripts change, the build system does not track files passed with -T or included by them
+    set_property(TARGET ${TARGET_ARM} APPEND PROPERTY
+        LINK_DEPENDS "${linkerScript}" "${CMAKE_CURRENT_SOURCE_DIR}/../../lpc11xx/lpc11xx_app_sections.ld")
     target_link_options(${TARGET_ARM} PRIVATE -Xlinker -Map=$<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.map)
     add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
         COMMAND ${CMAKE_OBJCOPY} -O ihex $<TARGET_FILE:${TARGET_ARM}> $<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.hex
@@ -100,11 +105,8 @@ if(CMAKE_CROSSCOMPILING)
     )
     # Stop if the vector table checksum is wrong: then the linker did not fill in __valid_user_code_checksum.
     # The image starts at 0x3000 (flash origin of the linker script), so the word at 0x2FC is not checked.
-    add_custom_command(TARGET ${TARGET_ARM} POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -DIMAGE=$<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.bin -DFLASH_START=0x3000
-                -P ${CMAKE_CURRENT_SOURCE_DIR}/../../lpc11xx/check_lpc_image.cmake
-        VERBATIM
-    )
+    include(${CMAKE_CURRENT_SOURCE_DIR}/../../lpc11xx/lpc11xx_firmware.cmake)
+    sb_lpc11xx_check_image(${TARGET_ARM} $<TARGET_FILE_DIR:${TARGET_ARM}>/${TARGET_ARM}.bin FLASH_START 0x3000)
 else()
     message(FATAL_ERROR "Unknown architecture. Only cross-compiling for ARM is supported.")
 endif()
