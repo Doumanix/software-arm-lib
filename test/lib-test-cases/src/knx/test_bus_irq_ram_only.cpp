@@ -403,7 +403,56 @@ namespace
         MapperOrder(const MapperOrder&) = delete;
         MapperOrder& operator=(const MapperOrder&) = delete;
     };
+
+    /** Sets the extension of the fixtures booted during the lifetime of the object before begin() if @p before */
+    class ExtensionOrder
+    {
+    public:
+        explicit ExtensionOrder(const bool before) { F::extensionBeforeBegin = before; }
+        ~ExtensionOrder() { F::extensionBeforeBegin = false; }
+        ExtensionOrder(const ExtensionOrder&) = delete;
+        ExtensionOrder& operator=(const ExtensionOrder&) = delete;
+    };
+
+    /** Checks that neither the user EEPROM nor the extension in the SPI chip of @p f was read before its begin() */
+    void checkNoEarlyReads(const F& f)
+    {
+        REQUIRE(f.spiUserEeprom != nullptr);
+        REQUIRE(f.extension != nullptr);
+        CHECK(f.spiUserEeprom->earlyReads() == 0);
+        CHECK(static_cast<const UserEepromSpi*>(f.extension->backend())->earlyReads() == 0);
+    }
 } // namespace
+
+/*
+ * The user EEPROM and an extension in the SPI EEPROM, the extension set before or after bcu.begin(): nothing is read
+ * from the chip before its begin(). The bus interrupt finds the group addresses of a table in the extension in the
+ * RAM copy, also after a restart, when bcu.begin() reads the table from the extension.
+ */
+TEST_CASE("Bus interrupt with the RAM copy: a table in an extension set before or after begin() is found",
+          "[.][bus][busIrqRam][bus-irq-extension-order]")
+{
+    const bool beforeBegin = GENERATE(false, true);
+    CAPTURE(beforeBegin);
+    BackendChoice spi("spi"); // the range of the MemMapper becomes an extension in the chip
+    const ExtensionOrder order(beforeBegin);
+    F f;
+    checkNoEarlyReads(f);
+    downloadAndFlush(f);
+    loadAddressTable(f, F::addressTableBytes(), F::MAPPER_START);
+    mask07xx::flush(f);
+
+    f.restart();
+    checkNoEarlyReads(f);
+    REQUIRE(f.bcu->userEeprom->addrTabAddr() == F::MAPPER_START);
+    REQUIRE(copyActive(f));
+    const uint64_t transactions = F::spiChip().transactions;
+    const uint64_t busBytes = F::spiChip().busBytes;
+    CHECK(receiveInInterrupt(f, F::GROUP_ADDRESS_1, true).accepted);
+    CHECK(receiveInInterrupt(f, F::GROUP_ADDRESS_2, true).accepted);
+    CHECK_FALSE(receiveInInterrupt(f, UNKNOWN_GROUP_ADDRESS, true).accepted);
+    checkBackendUntouched(f, transactions, busBytes);
+}
 
 TEST_CASE("Bus interrupt with a MemMapper: a table in the MemMapper is found without reading it",
           "[bus][busIrqRam][no_eeprom_pointer]")

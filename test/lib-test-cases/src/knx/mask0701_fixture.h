@@ -143,6 +143,9 @@ public:
     /** true: the fixtures booted from now on set the MemMapper before begin(), false (default): after it. */
     static bool memMapperBeforeBegin;
 
+    /** true: the fixtures booted from now on set the @ref extension before begin(), false (default): after it. */
+    static bool extensionBeforeBegin;
+
     /** The emulated SPI chip, it keeps its memory over @ref restart and is erased (0xff) by the constructor. */
     static SpiEepromEmulator& spiChip();
 
