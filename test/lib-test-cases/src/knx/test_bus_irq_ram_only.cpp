@@ -16,9 +16,9 @@
 #include <protocol.h> // grants access to private and protected members of the bcu classes
 #include "mask0701_fixture.h"
 #include "mask07xx_test_helpers.h"
+#include "group_address_helpers.h"
 
 #include <bus_irq_probe.h>
-#include <sblib/eib/addr_tablesBCU2.h>
 #include <sblib/eib/userEepromStore.h>
 
 #include <cstdint>
@@ -30,6 +30,7 @@
 using F = Mask0701Fixture;
 using Data = std::vector<uint8_t>;
 using namespace mask07xx;
+using namespace group_addresses;
 
 namespace
 {
@@ -43,32 +44,6 @@ namespace
         Data table = F::addressTableBytes();
         table[0] = 0;
         return table;
-    }
-
-    /** Loads the address table @p table at @p address over the load state machine, like F::downloadTables */
-    void loadAddressTable(F& f, const Data& table, const uint16_t address = F::ADDR_TABLE)
-    {
-        f.loadControlMem(OT_ADDR_TABLE, LC_START_LOADING);
-        f.allocTaskSegmentMem(OT_ADDR_TABLE, address);
-        f.memoryWriteChunked(address, table);
-        f.loadControlMem(OT_ADDR_TABLE, LC_LOAD_COMPLETED);
-        REQUIRE(f.bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED);
-        REQUIRE(f.bcu->userEeprom->addrTabAddr() == address);
-    }
-
-    /** Download of the three tables, written to the backend, ready to receive group telegrams */
-    void downloadAndFlush(F& f)
-    {
-        f.downloadTables();
-        flush(f);
-        REQUIRE(f.bcu->applicationRunning());
-        f.bcu->layerStatus() |= BCU_STATUS_LINK_LAYER | BCU_STATUS_TRANSPORT_LAYER;
-    }
-
-    /** @return true if the bcu uses the RAM copy of the group addresses */
-    bool copyActive(const F& f)
-    {
-        return static_cast<AddrTablesBCU2*>(f.bcu->addrTables)->groupAddresses != nullptr;
     }
 } // namespace
 
