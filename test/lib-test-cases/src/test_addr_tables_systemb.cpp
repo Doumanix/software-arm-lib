@@ -69,9 +69,19 @@ namespace
         UserMemoryExtension extension{ExtensionStart, ExtensionSize, &backend};
         TestAddrTablesSYSTEMB table; //!< destroyed first, the extension has to live as long as the bcu
 
-        SystemBWithSpiExtension()
+        /** The extension counts from begin() of the bcu on, set before it if @p beforeBegin, else after it */
+        explicit SystemBWithSpiExtension(const bool beforeBegin)
         {
-            table.bcu.setUserMemoryExtension(&extension);
+            if (beforeBegin)
+            {
+                table.bcu.setUserMemoryExtension(&extension);
+            }
+            table.bcu.begin(0x004c, 0x03f2, 0x10);
+            if (!beforeBegin)
+            {
+                table.bcu.setUserMemoryExtension(&extension);
+            }
+            table.place(TestAddrTablesSYSTEMB::TableAddress);
             REQUIRE_FALSE(backend.readableInInterrupt());
         }
 
@@ -153,7 +163,9 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_
 
 TEST_CASE("SYSTEMB with an extension the bus interrupt can't read keeps no RAM copy", "[addr_tables_systemb]")
 {
-    SystemBWithSpiExtension f;
+    const bool beforeBegin = GENERATE(false, true);
+    CAPTURE(beforeBegin);
+    SystemBWithSpiExtension f(beforeBegin);
     TestAddrTablesSYSTEMB& table = f.table;
 
     SECTION("a change of the table counts at once, without a refresh")
@@ -190,7 +202,9 @@ TEST_CASE("SYSTEMB with an extension the bus interrupt can't read keeps no RAM c
 TEST_CASE("SYSTEMB with an extension the bus interrupt can't read searches only the user EEPROM",
           "[addr_tables_systemb]")
 {
-    SystemBWithSpiExtension f;
+    const bool beforeBegin = GENERATE(false, true);
+    CAPTURE(beforeBegin);
+    SystemBWithSpiExtension f(beforeBegin);
     TestAddrTablesSYSTEMB& table = f.table;
     constexpr uint16_t FirstAddress = 0x2000;
 
