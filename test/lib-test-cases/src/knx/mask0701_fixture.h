@@ -14,6 +14,7 @@
 
 #include <sblib/eib/mask0701.h>
 #include <sblib/eib/userEepromSpi.h>
+#include <sblib/eib/userEepromStore.h>
 #include <sblib/eib/userMemoryExtension.h>
 
 #include <sblib/mem_mapper.h>
@@ -148,6 +149,8 @@ public:
     UserEepromSpi* spiUserEeprom = nullptr; //!< the backend if @ref spiBackend
     /** Calls of the store in the emulated bus interrupt if @ref storeBackend, else nullptr (bus_irq_probe.h) */
     const BackendCalls* irqBackendCalls = nullptr;
+    /** The store if @ref storeBackend, else nullptr: a test can let the bus interrupt come in between its reads */
+    BusIrqBackend<UserEepromStore>* irqStore = nullptr;
     /** Calls of the MemMapper in the emulated bus interrupt if there is one, else nullptr (bus_irq_probe.h) */
     const MapperCalls* irqMapperCalls = nullptr;
     /**

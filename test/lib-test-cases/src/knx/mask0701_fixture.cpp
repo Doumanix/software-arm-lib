@@ -125,6 +125,7 @@ void Mask0701Fixture::boot()
         // The copy of the RAM mirror of MASK0701 is a whole sector, the store takes it over on the first start.
         auto* store = new BusIrqBackend<UserEepromStore>(UserEepromMASK0701::SIZE, FLASH_SECTOR_SIZE);
         irqBackendCalls = &store->irqCalls;
+        irqStore = store;
         bcu = new MASK0701(store);
         // The MemMapper range stays in the flash, where the MemMapper keeps it, with a cache of its own
         REQUIRE(mapperRanges.size() <= 1);
@@ -157,6 +158,7 @@ void Mask0701Fixture::boot()
 void Mask0701Fixture::shutdown()
 {
     irqBackendCalls = nullptr;
+    irqStore = nullptr;
     irqMapperCalls = nullptr;
     bcuUnderTest = nullptr;
     delete bcu;

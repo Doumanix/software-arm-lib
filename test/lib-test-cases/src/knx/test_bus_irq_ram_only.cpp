@@ -300,6 +300,63 @@ TEST_CASE("Bus interrupt with the RAM copy: the end of a transmission reads only
     checkBackendUntouched(f, transactions, busBytes);
 }
 
+namespace
+{
+    constexpr uint16_t NEW_GROUP_ADDRESS = 0x0901; //!< only in the address table loaded again
+
+    /** Which of the group addresses of the old and the new address table the bus interrupt accepts */
+    std::vector<bool> acceptedGroupAddresses(const F& f)
+    {
+        return {receiveInInterrupt(f, F::GROUP_ADDRESS_1, true).accepted,
+                receiveInInterrupt(f, F::GROUP_ADDRESS_2, true).accepted,
+                receiveInInterrupt(f, NEW_GROUP_ADDRESS, true).accepted,
+                receiveInInterrupt(f, UNKNOWN_GROUP_ADDRESS, true).accepted};
+    }
+} // namespace
+
+/*
+ * The copy of the group addresses is renewed when the load of the address table completes
+ * (AddrTablesBCU2::refreshGroupAddresses()). The foreground reads the new table from the backend for it, the bus
+ * interrupt can come at each of these reads. It sees the old table or the new one, never the new length with old
+ * addresses, and reads only RAM.
+ */
+TEST_CASE("Bus interrupt with the RAM copy: while the copy is renewed it sees the old or the new table",
+          "[bus][busIrqRam][no_eeprom_pointer]")
+{
+    BackendChoice store("store"); // the store lets the interrupt come in between its reads
+    F f;
+    downloadAndFlush(f);
+    REQUIRE(copyActive(f));
+    REQUIRE(f.irqStore != nullptr);
+
+    // The new table has one group address, the old one two
+    const Data newTable = {2, HIGH_BYTE(F::OWN_ADDRESS), lowByte(F::OWN_ADDRESS), HIGH_BYTE(NEW_GROUP_ADDRESS),
+                           lowByte(NEW_GROUP_ADDRESS)};
+    f.loadControlMem(OT_ADDR_TABLE, LC_START_LOADING);
+    f.allocTaskSegmentMem(OT_ADDR_TABLE, F::ADDR_TABLE);
+    f.memoryWriteChunked(F::ADDR_TABLE, newTable);
+    const std::vector<bool> oldTable = acceptedGroupAddresses(f);
+    CHECK(oldTable == std::vector<bool>{true, true, false, false});
+
+    std::vector<std::vector<bool>> duringRenewal;
+    f.irqStore->beforeForegroundRead = [&f, &duringRenewal]()
+    {
+        duringRenewal.push_back(acceptedGroupAddresses(f));
+    };
+    f.loadControlMem(OT_ADDR_TABLE, LC_LOAD_COMPLETED);
+    f.irqStore->beforeForegroundRead = nullptr;
+    REQUIRE(f.bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED);
+
+    const std::vector<bool> renewed = acceptedGroupAddresses(f);
+    CHECK(renewed == std::vector<bool>{false, false, true, false});
+    REQUIRE_FALSE(duringRenewal.empty());
+    for (const std::vector<bool>& accepted : duringRenewal)
+    {
+        CHECK(((accepted == oldTable) || (accepted == renewed)));
+    }
+    CHECK(f.irqBackendCalls->total() == 0);
+}
+
 /*
  * Known gap: BCU2::setUserMemoryExtension() (bcu2.cpp) sets the extension, calls its begin() and only then switches
  * on the copy of the group addresses. A bus interrupt in between, with the bus running since bcu.begin(), reads the

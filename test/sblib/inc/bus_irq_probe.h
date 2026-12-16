@@ -32,6 +32,7 @@
 #include <sblib/mem_mapper.h>
 
 #include <cstdint>
+#include <functional>
 #include <utility>
 
 /** Marks the emulated bus interrupt for its lifetime, also nested */
@@ -102,6 +103,7 @@ public:
     void read(const uint32_t offset, uint8_t* buffer, const uint32_t length) const override
     {
         count(irqCalls.read);
+        interruptForegroundRead();
         Backend::read(offset, buffer, length);
     }
 
@@ -131,7 +133,26 @@ public:
 
     mutable BackendCalls irqCalls; //!< calls inside the emulated bus interrupt
 
+    /**
+     * Called by each read() outside of a BusIrqScope, before the backend reads: a test lets the bus interrupt come
+     * in between, e.g. while the foreground reads the address table for its RAM copy. Not called again while it runs.
+     */
+    std::function<void()> beforeForegroundRead;
+
 private:
+    void interruptForegroundRead() const
+    {
+        if (BusIrqScope::active() || !beforeForegroundRead || interrupting)
+        {
+            return;
+        }
+        interrupting = true;
+        beforeForegroundRead();
+        interrupting = false;
+    }
+
+    mutable bool interrupting = false; //!< beforeForegroundRead runs
+
     static void count(uint32_t& calls)
     {
         if (BusIrqScope::active())
