@@ -163,9 +163,9 @@ void profile(const uint16_t objects)
 
     // move the bus out of its INIT state, so telegrams can be sent
     _LPC_TMR16B1.IR = 4;
-    f.bcu->bus->timerInterruptHandler();
+    busTimerInterrupt(*f.bcu->bus);
     _LPC_TMR16B1.IR = 4;
-    f.bcu->bus->timerInterruptHandler();
+    busTimerInterrupt(*f.bcu->bus);
 
     const Watch watch(f, tables.comTable);
     ComObjects* com = f.bcu->comObjects;

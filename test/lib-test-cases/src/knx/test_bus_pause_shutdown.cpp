@@ -35,8 +35,8 @@ namespace
     constexpr uint32_t FLUSH_DELAY_MS = 51;
 
     /**
-     * Waits until the test gives up. Bus::pause() checks canPause() before its first WFI (bus.cpp:238, the WFI at
-     * :252), a pausable bus returns without any. Every further wait needs a bus interrupt the host doesn't emulate,
+     * Waits until the test gives up. Bus::pause() checks canPause() before its first WFI (waitForInterruptMasked()),
+     * a pausable bus returns without any. Every further wait needs a bus interrupt the host doesn't emulate,
      * so one wait already means waiting forever; eight show it's the loop of pause().
      */
     constexpr unsigned int WAIT_LIMIT = 8;
