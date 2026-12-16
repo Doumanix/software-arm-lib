@@ -9,6 +9,7 @@
  */
 
 #include "protocol.h"
+#include <bus_irq_probe.h>
 #include <sblib/main.h>
 #include <sblib/eib/knx_npdu.h>
 #include <sblib/internal/iap.h>
@@ -114,7 +115,7 @@ static void _handleBusSendingInterrupt(BcuDefault* currentBcu)
      {
         _LPC_TMR16B1.TC += 10;
         currentBcu->bus->state = Bus::SEND_END_OF_TX;
-        currentBcu->bus->timerInterruptHandler();
+        busTimerInterrupt(*currentBcu->bus);
         if (currentBcu->bus->state == Bus::SEND_WAIT_FOR_RX_ACK_WINDOW)  // device request an ACK -> so inject one
         {
             currentBcu->bus->telegram[0]  = currentBcu->bus->currentByte = SB_BUS_ACK;
@@ -123,7 +124,7 @@ static void _handleBusSendingInterrupt(BcuDefault* currentBcu)
             currentBcu->bus->nextByteIndex = 1;
             currentBcu->bus->parity        = 1;
             _LPC_TMR16B1.IR  = 0;
-            currentBcu->bus->timerInterruptHandler ();
+            busTimerInterrupt(*currentBcu->bus);
             currentBcu->bus->telegramLen = 0;
             LPC_TMR16B1->IR = 0x00;
         }
@@ -203,7 +204,7 @@ static void _handleTx(BcuDefault* currentBcu, Test_Case * tc, Telegram * tel, un
 {
     if (currentBcu->bus->state == Bus::WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE)
     {
-        currentBcu->bus->timerInterruptHandler();
+        busTimerInterrupt(*currentBcu->bus);
     }
 
     /*
@@ -245,7 +246,7 @@ static void _handleTime(BcuDefault* currentBcu, [[maybe_unused]] Test_Case * tc,
         char received[TextBufferSize] = { 0 };
         char temp[MessageBufferSize];
 
-        currentBcu->bus->timerInterruptHandler();
+        busTimerInterrupt(*currentBcu->bus);
         snprintf(msg, sizeof(msg), "Unexpected telegram\n");
         for (i = 0; i < currentBcu->bus->sendTelegramLen - 1; i++)
         {
@@ -348,9 +349,9 @@ void executeTestOnBcu(BcuDefault* currentBcu, Test_Case * tc)
 
     // move the ISR out of INIT state
     _LPC_TMR16B1.IR = 4;
-    currentBcu->bus->timerInterruptHandler();
+    busTimerInterrupt(*currentBcu->bus);
     _LPC_TMR16B1.IR = 4;
-    currentBcu->bus->timerInterruptHandler();
+    busTimerInterrupt(*currentBcu->bus);
     REQUIRE(currentBcu->bus->state == Bus::IDLE);
 
     setMillis(0);

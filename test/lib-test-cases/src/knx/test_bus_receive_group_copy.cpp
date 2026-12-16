@@ -67,6 +67,7 @@ namespace
         bus->telegramLen = 0;
         memcpy(bus->rx_telegram, frame, sizeof(frame));
         bus->nextByteIndex = sizeof(frame);
+        const BusIrqScope interrupt; // the bus interrupt: the calls of a BusIrqBackend count
         bus->handleTelegram(true);
         const bool taken = (bus->telegramLen != 0);
         bus->telegramLen = 0;
