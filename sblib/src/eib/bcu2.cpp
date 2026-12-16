@@ -38,6 +38,10 @@ inline void BCU2::begin(const int manufacturer, const int deviceType, const int 
     {
         backend->begin(); // before the first access to the user EEPROM; the bus starts later in _begin()
     }
+    if (memoryExtension != nullptr)
+    {
+        memoryExtension->backend()->begin(); // set before begin(), see setUserMemoryExtension()
+    }
 
     BcuDefault::begin(manufacturer, deviceType, version);
 
@@ -105,6 +109,10 @@ inline void BCU2::begin(const int manufacturer, const int deviceType, const int 
     {
         static_cast<AddrTablesBCU2*>(addrTables)->enableGroupAddressCache();
     }
+    if ((memoryExtension != nullptr) && !memoryExtension->backend()->readableInInterrupt())
+    {
+        static_cast<AddrTablesBCU2*>(addrTables)->extensionUnreadableInInterrupt(); // see setUserMemoryExtension()
+    }
     if (memMapper != nullptr)
     {
         static_cast<AddrTablesBCU2*>(addrTables)->memMapperUnreadableInInterrupt(); // see setMemMapper()
@@ -114,6 +122,10 @@ inline void BCU2::begin(const int manufacturer, const int deviceType, const int 
     if (backend != nullptr)
     {
         backend->setFlashGuard(&flashGuard); // only now the bus can be paused, begin() needs no pause
+    }
+    if (memoryExtension != nullptr)
+    {
+        memoryExtension->backend()->setFlashGuard(&flashGuard);
     }
     static_cast<ComObjectsBCU2*>(this->comObjects)->printObjectConfigTable();
 }
@@ -238,15 +250,16 @@ void BCU2::BusFlashGuard::resumeAfterFlash()
 void BCU2::setUserMemoryExtension(UserMemoryExtension* extension)
 {
     memoryExtension = extension;
-    if (extension != nullptr)
+    if ((extension == nullptr) || !enabled)
     {
-        extension->backend()->begin();
-        extension->backend()->setFlashGuard(&flashGuard);
-        if (!extension->backend()->readableInInterrupt())
-        {
-            // A defective address table could run into the extension, the bus interrupt mustn't read it then
-            static_cast<AddrTablesBCU2*>(addrTables)->extensionUnreadableInInterrupt();
-        }
+        return; // before begin() nothing is ready to be read yet, begin() starts the extension then
+    }
+    extension->backend()->begin();
+    extension->backend()->setFlashGuard(&flashGuard);
+    if (!extension->backend()->readableInInterrupt())
+    {
+        // A defective address table could run into the extension, the bus interrupt mustn't read it then
+        static_cast<AddrTablesBCU2*>(addrTables)->extensionUnreadableInInterrupt();
     }
 }
 

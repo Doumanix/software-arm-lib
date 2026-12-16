@@ -371,8 +371,6 @@ TEST_CASE("Bus interrupt with the RAM copy: while the copy is renewed it sees th
  * running, a bus interrupt in between reads the address table from the backend of the extension. The case pins
  * this behaviour down: the interrupt during begin() of the store reads it. It fails as soon as the copy
  * covers this window, then the expectation becomes 0.
- * Set before bcu.begin() with the SPI EEPROM as user EEPROM, setUserMemoryExtension() reads the user EEPROM before
- * its begin() for the copy (UserEepromSpi::earlyReads(), zeros); bcu.begin() reads the copy again.
  */
 TEST_CASE("Bus interrupt with the RAM copy: an extension set after bcu.begin() is read in the interrupt, set it before",
           "[bus][busIrqRam][bus-irq-late-extension]")
@@ -430,7 +428,7 @@ namespace
  * RAM copy, also after a restart, when bcu.begin() reads the table from the extension.
  */
 TEST_CASE("Bus interrupt with the RAM copy: a table in an extension set before or after begin() is found",
-          "[.][bus][busIrqRam][bus-irq-extension-order]")
+          "[bus][busIrqRam][bus-irq-extension-order]")
 {
     const bool beforeBegin = GENERATE(false, true);
     CAPTURE(beforeBegin);
