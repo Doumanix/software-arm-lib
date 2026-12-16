@@ -366,15 +366,12 @@ TEST_CASE("Bus interrupt with the RAM copy: while the copy is renewed it sees th
 }
 
 /*
- * Known limit: set an extension before bcu.begin(). BCU2::setUserMemoryExtension() (bcu2.cpp) sets the extension,
- * calls its begin() and only then switches on the copy of the group addresses. Set after bcu.begin(), with the bus
- * running, a bus interrupt in between reads the address table from the backend of the extension. The case pins
- * this behaviour down: the interrupt during begin() of the store reads it. It fails as soon as the copy
- * covers this window, then the expectation becomes 0.
- * Set before bcu.begin() with the SPI EEPROM as user EEPROM, setUserMemoryExtension() reads the user EEPROM before
- * its begin() for the copy (UserEepromSpi::earlyReads(), zeros); bcu.begin() reads the copy again.
+ * An extension set after bcu.begin(), with the bus running: BCU2::setUserMemoryExtension() makes it visible only
+ * after its begin() and after the copy of the group addresses is on, then reads the copy again with the table in the
+ * extension. A bus interrupt during begin() of the store and before each read of the foreground reads nothing from
+ * the store.
  */
-TEST_CASE("Bus interrupt with the RAM copy: an extension set after bcu.begin() is read in the interrupt, set it before",
+TEST_CASE("Bus interrupt with the RAM copy: an extension set after bcu.begin() isn't read in the interrupt",
           "[bus][busIrqRam][bus-irq-late-extension]")
 {
     BackendChoice mirror("mirror");
@@ -384,12 +381,23 @@ TEST_CASE("Bus interrupt with the RAM copy: an extension set after bcu.begin() i
     // The address table outside of the user EEPROM, in the range the extension brings
     loadAddressTable(f, {}, OUTSIDE_USER_MEMORY);
     auto* store = new InterruptedStore(f); // lives as long as the test program, like the bcu
+    unsigned int foregroundReads = 0;
+    store->beforeForegroundRead = [&f, &foregroundReads]()
+    {
+        foregroundReads++;
+        receiveInInterrupt(f, F::GROUP_ADDRESS_1, true);
+    };
     f.bcu->setUserMemoryExtension(new UserMemoryExtension(OUTSIDE_USER_MEMORY, UserEepromStore::PageSize, store));
+    store->beforeForegroundRead = nullptr;
     REQUIRE(store->interrupted);
-    // The erased store has a table of length 255: its length, its last byte, 16 chunks of up to 16 addresses for the
-    // search and the length again for an unknown group address (AddrTables::indexOfAddr(), Bus::handleTelegram())
-    CHECK(store->irqCalls.read == 19);
-    CHECK(store->irqCalls.total() == 19);
+    REQUIRE(foregroundReads > 0);
+    REQUIRE(copyActive(f));
+    // The started store has a table of length 0, it accepts every group address: the copy has the table now
+    uint8_t length = 0xff;
+    REQUIRE(f.bcu->readUserMemory(OUTSIDE_USER_MEMORY, &length, 1));
+    REQUIRE(length == 0);
+    CHECK(receiveInInterrupt(f, UNKNOWN_GROUP_ADDRESS, true).accepted);
+    CHECK(store->irqCalls.total() == 0);
 }
 
 namespace
@@ -403,7 +411,56 @@ namespace
         MapperOrder(const MapperOrder&) = delete;
         MapperOrder& operator=(const MapperOrder&) = delete;
     };
+
+    /** Sets the extension of the fixtures booted during the lifetime of the object before begin() if @p before */
+    class ExtensionOrder
+    {
+    public:
+        explicit ExtensionOrder(const bool before) { F::extensionBeforeBegin = before; }
+        ~ExtensionOrder() { F::extensionBeforeBegin = false; }
+        ExtensionOrder(const ExtensionOrder&) = delete;
+        ExtensionOrder& operator=(const ExtensionOrder&) = delete;
+    };
+
+    /** Checks that neither the user EEPROM nor the extension in the SPI chip of @p f was read before its begin() */
+    void checkNoEarlyReads(const F& f)
+    {
+        REQUIRE(f.spiUserEeprom != nullptr);
+        REQUIRE(f.extension != nullptr);
+        CHECK(f.spiUserEeprom->earlyReads() == 0);
+        CHECK(static_cast<const UserEepromSpi*>(f.extension->backend())->earlyReads() == 0);
+    }
 } // namespace
+
+/*
+ * The user EEPROM and an extension in the SPI EEPROM, the extension set before or after bcu.begin(): nothing is read
+ * from the chip before its begin(). The bus interrupt finds the group addresses of a table in the extension in the
+ * RAM copy, also after a restart, when bcu.begin() reads the table from the extension.
+ */
+TEST_CASE("Bus interrupt with the RAM copy: a table in an extension set before or after begin() is found",
+          "[bus][busIrqRam][bus-irq-extension-order]")
+{
+    const bool beforeBegin = GENERATE(false, true);
+    CAPTURE(beforeBegin);
+    BackendChoice spi("spi"); // the range of the MemMapper becomes an extension in the chip
+    const ExtensionOrder order(beforeBegin);
+    F f;
+    checkNoEarlyReads(f);
+    downloadAndFlush(f);
+    loadAddressTable(f, F::addressTableBytes(), F::MAPPER_START);
+    mask07xx::flush(f);
+
+    f.restart();
+    checkNoEarlyReads(f);
+    REQUIRE(f.bcu->userEeprom->addrTabAddr() == F::MAPPER_START);
+    REQUIRE(copyActive(f));
+    const uint64_t transactions = F::spiChip().transactions;
+    const uint64_t busBytes = F::spiChip().busBytes;
+    CHECK(receiveInInterrupt(f, F::GROUP_ADDRESS_1, true).accepted);
+    CHECK(receiveInInterrupt(f, F::GROUP_ADDRESS_2, true).accepted);
+    CHECK_FALSE(receiveInInterrupt(f, UNKNOWN_GROUP_ADDRESS, true).accepted);
+    checkBackendUntouched(f, transactions, busBytes);
+}
 
 TEST_CASE("Bus interrupt with a MemMapper: a table in the MemMapper is found without reading it",
           "[bus][busIrqRam][no_eeprom_pointer]")

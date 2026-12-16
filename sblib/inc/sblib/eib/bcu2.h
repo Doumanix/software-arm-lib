@@ -113,8 +113,12 @@ public:
     /**
      * A further range of configuration memory beside the user EEPROM, e.g. instead of a @ref MemMapper range when the
      * user EEPROM is in an external EEPROM. Memory telegrams and @ref readUserMemory / @ref writeUserMemory reach it,
-     * @ref flushUserMemory and @ref storeLoadState make it persistent before the user EEPROM. Calls the begin() of
-     * its backend, so it can be set before or after @ref begin.
+     * @ref flushUserMemory and @ref storeLoadState make it persistent before the user EEPROM.
+     * It can be set before or after @ref begin. Before, nothing is read here: @ref begin calls the begin() of its
+     * backend together with the one of the user EEPROM and enables the copy of the group addresses (see the note)
+     * before the bus starts. After, this calls the begin() of its backend and enables the copy first; the extension
+     * counts, also for memory telegrams, only after that, and the copy is read again with it. So the bus interrupt
+     * never reads a backend that can't be read in an interrupt, also not during its begin().
      * A change of the extension alone is flushed by @ref loop after the same delay as the user EEPROM
      * (@ref UserMemoryExtension::writeDelayElapsed); after a failed flush it waits for a change like the user EEPROM
      * (@ref flushUserMemoryFromLoop).

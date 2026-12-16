@@ -51,6 +51,7 @@ bool isBackend(const char* name)
 
 const char* Mask0701Fixture::backendOverride = nullptr;
 bool Mask0701Fixture::memMapperBeforeBegin = false;
+bool Mask0701Fixture::extensionBeforeBegin = false;
 
 Mask0701Fixture::Mask0701Fixture(std::vector<Range> ranges, const bool mask0705) :
     mapperRanges(std::move(ranges)),
@@ -144,12 +145,16 @@ void Mask0701Fixture::boot()
     {
         bcu->setMemMapper(memMapper);
     }
+    if (extensionBeforeBegin && (extension != nullptr))
+    {
+        bcu->setUserMemoryExtension(extension);
+    }
     bcu->begin(MANUFACTURER, DEVICE_TYPE, VERSION);
     if (!memMapperBeforeBegin)
     {
         bcu->setMemMapper(memMapper);
     }
-    if (extension != nullptr)
+    if (!extensionBeforeBegin && (extension != nullptr))
     {
         bcu->setUserMemoryExtension(extension);
     }
