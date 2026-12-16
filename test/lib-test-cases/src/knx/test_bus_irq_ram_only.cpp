@@ -19,7 +19,10 @@
 #include "group_address_helpers.h"
 
 #include <bus_irq_probe.h>
+#include <sblib/eib/bcu1.h>
+#include <sblib/eib/userEepromBCU1.h>
 #include <sblib/eib/userEepromStore.h>
+#include <sblib/eib/userMemoryExtension.h>
 
 #include <cstdint>
 #include <cstring>
@@ -73,7 +76,7 @@ namespace
      * (address type bit 7 of the NPDU control byte, knx_npdu.h). The interrupt comes at the end of the telegram
      * (RECV_WAIT_FOR_STARTBIT_OR_TELEND in bus.cpp) and calls handleTelegram().
      */
-    Reception receiveInInterrupt(const F& f, const uint16_t destination, const bool group)
+    Reception receiveInInterrupt(Bus& bus, const uint16_t destination, const bool group)
     {
         uint8_t frame[] = {0xBC, 0x12, 0x01,
                            static_cast<uint8_t>(destination >> 8), static_cast<uint8_t>(destination & 255),
@@ -89,7 +92,6 @@ namespace
         }
         frame[sizeof(frame) - 1] = checksum;
 
-        Bus& bus = *f.bcu->bus;
         bus.telegramLen = 0;
         memcpy(bus.rx_telegram, frame, sizeof(frame));
         bus.nextByteIndex = sizeof(frame);
@@ -101,6 +103,12 @@ namespace
         const Reception result{bus.telegramLen != 0, bus.sendAck};
         bus.telegramLen = 0;
         return result;
+    }
+
+    /** @ref receiveInInterrupt on the bus of the fixture @p f */
+    Reception receiveInInterrupt(const F& f, const uint16_t destination, const bool group)
+    {
+        return receiveInInterrupt(*f.bcu->bus, destination, group);
     }
 
     /**
@@ -470,4 +478,122 @@ TEST_CASE("Bus interrupt with a MemMapper: a table over the end of the user EEPR
     CHECK_FALSE(receiveInInterrupt(f, UNKNOWN_GROUP_ADDRESS, true).accepted);
     CHECK(receiveInInterrupt(f, BROADCAST, true).accepted);
     CHECK(f.irqMapperCalls->total() == 0);
+}
+
+namespace
+{
+    constexpr uint16_t OTHER_OWN_ADDRESS = 0x1105; //!< own address of the BCU1 and the SYSTEMB below
+
+    /** Lets the bus interrupt of @p bcu receive a group value write to @p destination, @return true if taken */
+    bool receiveGroupInInterrupt(BcuDefault& bcu, const uint16_t destination)
+    {
+        return receiveInInterrupt(*bcu.bus, destination, true).accepted;
+    }
+
+    /** Boots @p bcu with an address table of the count @p count (with the own address), the group addresses of F */
+    void setupBcu1(BCU1& bcu, const uint8_t count)
+    {
+        bcu.begin(0x0004, 0x2060, 0x01);
+        bcu.setOwnAddress(OTHER_OWN_ADDRESS);
+        const Data table = {count, HIGH_BYTE(OTHER_OWN_ADDRESS), lowByte(OTHER_OWN_ADDRESS),
+                            HIGH_BYTE(F::GROUP_ADDRESS_1), lowByte(F::GROUP_ADDRESS_1),
+                            HIGH_BYTE(F::GROUP_ADDRESS_2), lowByte(F::GROUP_ADDRESS_2)};
+        REQUIRE(bcu.userEeprom->write(bcu.userEeprom->startAddr() + UserEepromBCU1::addrTableOffset(), table.data(),
+                                      table.size()));
+        bcu.layerStatus() |= BCU_STATUS_LINK_LAYER | BCU_STATUS_TRANSPORT_LAYER;
+    }
+} // namespace
+
+/*
+ * The BCU1 searches its address table in the RAM mirror of the user EEPROM, it has no copy. Over the bus handler,
+ * like the bus interrupt does, it doesn't call the MemMapper either.
+ */
+TEST_CASE("Bus interrupt of a BCU1: group telegrams over the bus handler read neither backend nor MemMapper",
+          "[bus][busIrqRam]")
+{
+    const uint8_t count = GENERATE(as<uint8_t>(), 0, 1, 3);
+    CAPTURE(count);
+    IAP_Init_Flash(0xff);
+    BCU1 bcu;
+    setupBcu1(bcu, count);
+    REQUIRE(bcu.userEeprom->backend() == nullptr); // the RAM mirror
+    BusIrqMapper mapper(F::MAPPER_FLASH, 0x1000, false);
+    REQUIRE(mapper.addRange(F::MAPPER_START, F::MAPPER_END - F::MAPPER_START + 1) == MemMapper::Error::Success);
+    bcu.setMemMapper(&mapper);
+
+    // Count 0 accepts every group address, count 1 holds only the own address (KNX 03_05_01 4.16.3.3.1)
+    CHECK(receiveGroupInInterrupt(bcu, BROADCAST));
+    CHECK(receiveGroupInInterrupt(bcu, F::GROUP_ADDRESS_1) == (count != 1));
+    CHECK(receiveGroupInInterrupt(bcu, F::GROUP_ADDRESS_2) == (count != 1));
+    CHECK(receiveGroupInInterrupt(bcu, UNKNOWN_GROUP_ADDRESS) == (count == 0));
+    CHECK(mapper.irqCalls.total() == 0);
+    bcu.setMemMapper(nullptr); // the MemMapper of the test ends before the bcu
+}
+
+namespace
+{
+    constexpr uint16_t SYSTEMB_TABLE = 0x3400;      //!< inside the user EEPROM 0x3300..0x3eff (userEepromSYSTEMB.h)
+    constexpr uint32_t SYSTEMB_EXTENSION = 0x3f00;  //!< right behind the user EEPROM
+    constexpr uint32_t SYSTEMB_MAPPER_FLASH = 0xe000;
+    constexpr uint16_t SYSTEMB_MAPPER_START = 0x6000; //!< neither in the user EEPROM nor in the user RAM
+
+    /** Address table of SYSTEMB: a count of 2 octets, high octet first, no own address (addr_tablesSYSTEMB.h) */
+    Data systembAddressTable(const uint16_t count, const std::vector<uint16_t>& groupAddresses)
+    {
+        Data table = {static_cast<uint8_t>(count >> 8), static_cast<uint8_t>(count & 255)};
+        for (const uint16_t address : groupAddresses)
+        {
+            table.push_back(static_cast<uint8_t>(address >> 8));
+            table.push_back(static_cast<uint8_t>(address & 255));
+        }
+        return table;
+    }
+} // namespace
+
+/*
+ * The SYSTEMB keeps no copy of the group addresses, the bus interrupt searches the user EEPROM. Over the bus handler
+ * it calls neither the MemMapper nor an extension in the store, also with a count over 255.
+ */
+TEST_CASE("Bus interrupt of a SYSTEMB: group telegrams over the bus handler read neither MemMapper nor extension",
+          "[bus][systemb][busIrqRam]")
+{
+    const uint16_t count = GENERATE(as<uint16_t>(), 0, 1, 2, 300);
+    CAPTURE(count);
+    IAP_Init_Flash(0xff);
+    SYSTEMB bcu;
+    std::vector<uint16_t> groupAddresses;
+    if (count > 0)
+    {
+        groupAddresses.push_back(F::GROUP_ADDRESS_1);
+    }
+    for (uint16_t index = 2; index < count; index++)
+    {
+        groupAddresses.push_back(0x2000 + index);
+    }
+    if (count > 1)
+    {
+        groupAddresses.push_back(F::GROUP_ADDRESS_2); // the last entry
+    }
+    const Data table = systembAddressTable(count, groupAddresses);
+    bcu.begin(0x0004, 0x0001, 0x01);
+    bcu.setOwnAddress(OTHER_OWN_ADDRESS);
+    REQUIRE(bcu.userEeprom->setAddrTabAddr(SYSTEMB_TABLE));
+    REQUIRE(bcu.userEeprom->write(SYSTEMB_TABLE, table.data(), table.size()));
+    bcu.layerStatus() |= BCU_STATUS_LINK_LAYER | BCU_STATUS_TRANSPORT_LAYER;
+    BusIrqMapper mapper(SYSTEMB_MAPPER_FLASH, 0x1000, false);
+    REQUIRE(mapper.addRange(SYSTEMB_MAPPER_START, FLASH_PAGE_SIZE) == MemMapper::Error::Success);
+    bcu.setMemMapper(&mapper);
+    auto* store = new BusIrqBackend<UserEepromStore>(UserEepromStore::PageSize, 0); // lives as long as the program
+    UserMemoryExtension extension(SYSTEMB_EXTENSION, UserEepromStore::PageSize, store);
+    bcu.setUserMemoryExtension(&extension);
+
+    // Length 0 accepts every group address, the table of SYSTEMB has no own address (KNX 03_05_01 4.16.8.2.4)
+    CHECK(receiveGroupInInterrupt(bcu, BROADCAST));
+    CHECK(receiveGroupInInterrupt(bcu, F::GROUP_ADDRESS_1));
+    CHECK(receiveGroupInInterrupt(bcu, F::GROUP_ADDRESS_2) == (count != 1));
+    CHECK(receiveGroupInInterrupt(bcu, UNKNOWN_GROUP_ADDRESS) == (count == 0));
+    CHECK(mapper.irqCalls.total() == 0);
+    CHECK(store->irqCalls.total() == 0);
+    bcu.setUserMemoryExtension(nullptr);
+    bcu.setMemMapper(nullptr); // the MemMapper of the test ends before the bcu
 }
