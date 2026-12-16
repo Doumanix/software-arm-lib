@@ -366,13 +366,12 @@ TEST_CASE("Bus interrupt with the RAM copy: while the copy is renewed it sees th
 }
 
 /*
- * Known limit: set an extension before bcu.begin(). BCU2::setUserMemoryExtension() (bcu2.cpp) sets the extension,
- * calls its begin() and only then switches on the copy of the group addresses. Set after bcu.begin(), with the bus
- * running, a bus interrupt in between reads the address table from the backend of the extension. The case pins
- * this behaviour down: the interrupt during begin() of the store reads it. It fails as soon as the copy
- * covers this window, then the expectation becomes 0.
+ * An extension set after bcu.begin(), with the bus running: BCU2::setUserMemoryExtension() makes it visible only
+ * after its begin() and after the copy of the group addresses is on, then reads the copy again with the table in the
+ * extension. A bus interrupt during begin() of the store and before each read of the foreground reads nothing from
+ * the store.
  */
-TEST_CASE("Bus interrupt with the RAM copy: an extension set after bcu.begin() is read in the interrupt, set it before",
+TEST_CASE("Bus interrupt with the RAM copy: an extension set after bcu.begin() isn't read in the interrupt",
           "[bus][busIrqRam][bus-irq-late-extension]")
 {
     BackendChoice mirror("mirror");
@@ -382,12 +381,23 @@ TEST_CASE("Bus interrupt with the RAM copy: an extension set after bcu.begin() i
     // The address table outside of the user EEPROM, in the range the extension brings
     loadAddressTable(f, {}, OUTSIDE_USER_MEMORY);
     auto* store = new InterruptedStore(f); // lives as long as the test program, like the bcu
+    unsigned int foregroundReads = 0;
+    store->beforeForegroundRead = [&f, &foregroundReads]()
+    {
+        foregroundReads++;
+        receiveInInterrupt(f, F::GROUP_ADDRESS_1, true);
+    };
     f.bcu->setUserMemoryExtension(new UserMemoryExtension(OUTSIDE_USER_MEMORY, UserEepromStore::PageSize, store));
+    store->beforeForegroundRead = nullptr;
     REQUIRE(store->interrupted);
-    // The erased store has a table of length 255: its length, its last byte, 16 chunks of up to 16 addresses for the
-    // search and the length again for an unknown group address (AddrTables::indexOfAddr(), Bus::handleTelegram())
-    CHECK(store->irqCalls.read == 19);
-    CHECK(store->irqCalls.total() == 19);
+    REQUIRE(foregroundReads > 0);
+    REQUIRE(copyActive(f));
+    // The started store has a table of length 0, it accepts every group address: the copy has the table now
+    uint8_t length = 0xff;
+    REQUIRE(f.bcu->readUserMemory(OUTSIDE_USER_MEMORY, &length, 1));
+    REQUIRE(length == 0);
+    CHECK(receiveInInterrupt(f, UNKNOWN_GROUP_ADDRESS, true).accepted);
+    CHECK(store->irqCalls.total() == 0);
 }
 
 namespace

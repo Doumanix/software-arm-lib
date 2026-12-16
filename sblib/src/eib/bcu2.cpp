@@ -14,6 +14,7 @@
 #include "sblib/eib/serial_number.h"
 #include "sblib/internal/iap.h"
 #include "sblib/bits.h"
+#include <atomic>
 #include <cstring>
 
 static_assert(UserEepromBCU2::LoadStateError == LS_ERROR, "the user EEPROM keeps LS_ERROR in RAM");
@@ -249,17 +250,28 @@ void BCU2::BusFlashGuard::resumeAfterFlash()
 
 void BCU2::setUserMemoryExtension(UserMemoryExtension* extension)
 {
-    memoryExtension = extension;
     if ((extension == nullptr) || !enabled)
     {
-        return; // before begin() nothing is ready to be read yet, begin() starts the extension then
+        memoryExtension = extension; // before begin() nothing is ready to be read yet, begin() starts the extension
+        return;
     }
+
+    // The bus runs: its interrupt reads the address table through readUserMemory(). The extension becomes visible
+    // only after its begin() and, if the interrupt can't read it, after the copy of the group addresses is on.
     extension->backend()->begin();
     extension->backend()->setFlashGuard(&flashGuard);
-    if (!extension->backend()->readableInInterrupt())
+    const bool unreadable = !extension->backend()->readableInInterrupt();
+    if (unreadable)
     {
         // A defective address table could run into the extension, the bus interrupt mustn't read it then
         static_cast<AddrTablesBCU2*>(addrTables)->extensionUnreadableInInterrupt();
+    }
+    std::atomic_signal_fence(std::memory_order_seq_cst); // the interrupt sees the extension only after all of this
+    memoryExtension = extension;
+    if (unreadable)
+    {
+        // The copy was read without the extension, now with a table in it
+        static_cast<AddrTablesBCU2*>(addrTables)->refreshGroupAddresses();
     }
 }
 
