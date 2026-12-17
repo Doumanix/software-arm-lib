@@ -256,3 +256,65 @@ TEST_CASE("Bus from outside: a sent group telegram is decoded as expected",
     CHECK_FALSE(bus.sendingFrame());
     line.checkBackendUntouched();
 }
+
+namespace
+{
+    /** @p sent as a repetition: repeat flag cleared (bit 5 of the control field), checksum renewed */
+    Data repeated(const Data& sent)
+    {
+        Data repetition(sent.begin(), sent.end() - 1);
+        repetition[0] &= ~SB_TEL_REPEAT_FLAG;
+        return BusLineModel::withChecksum(repetition);
+    }
+} // namespace
+
+/*
+ * A received telegram waits in the receive buffer until the upper layers take it. Its repetition is acknowledged
+ * and not taken again; any other telegram for us finds the buffer full and gets no acknowledge, so its sender
+ * repeats it later (KNX 03_02_02 2.4.2). A repetition that comes after the buffer was emptied is acknowledged and
+ * not taken again either.
+ */
+TEST_CASE("Bus from outside: a repetition and a full receive buffer", "[bus][busLine][busIrqRam][no_eeprom_pointer]")
+{
+    const char* const name = GENERATE("spi", "store");
+    BackendChoice backend(name);
+    CAPTURE(name);
+    F f;
+    download(f);
+    Bus& bus = *f.bcu->bus;
+    Line line(f);
+    REQUIRE(line.runUntilQuiet());
+
+    // The first telegram is acknowledged and waits in the buffer
+    const Data first = groupWrite(F::GROUP_ADDRESS_1);
+    line.transmit(first);
+    CHECK(hex(acknowledges(*line)) == hex({SB_BUS_ACK}));
+    REQUIRE(hex(receiveBuffer(bus)) == hex(first));
+
+    // Its repetition: acknowledged, the buffer keeps the first one
+    line.transmit(repeated(first));
+    CHECK(hex(acknowledges(*line)) == hex({SB_BUS_ACK}));
+    CHECK(hex(receiveBuffer(bus)) == hex(first));
+
+    // Another telegram for us, also as a repetition: no acknowledge, the buffer keeps the first one
+    const Data other = groupWrite(F::GROUP_ADDRESS_2);
+    for (const Data& sent: {other, repeated(other)})
+    {
+        CAPTURE(hex(sent));
+        line.transmit(sent);
+        CHECK(line->sent().empty());
+        CHECK(hex(receiveBuffer(bus)) == hex(first));
+    }
+
+    // The upper layers took the first telegram: a late repetition of it is acknowledged and not taken again
+    bus.discardReceivedTelegram();
+    line.transmit(repeated(first));
+    CHECK(hex(acknowledges(*line)) == hex({SB_BUS_ACK}));
+    CHECK_FALSE(bus.telegramReceived());
+
+    // The other telegram finds the buffer empty now
+    line.transmit(other);
+    CHECK(hex(acknowledges(*line)) == hex({SB_BUS_ACK}));
+    CHECK(hex(receiveBuffer(bus)) == hex(other));
+    line.checkBackendUntouched();
+}
