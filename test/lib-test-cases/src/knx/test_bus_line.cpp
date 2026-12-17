@@ -353,3 +353,175 @@ TEST_CASE("Bus from outside: an acknowledged telegram is not repeated", "[bus][b
     CHECK_FALSE(bus.sendingFrame());
     line.checkBackendUntouched();
 }
+
+namespace
+{
+    constexpr size_t LINK_REPETITIONS = 3;          //!< of a frame without acknowledge (KNX 03_02_02 2.4.2)
+    constexpr uint64_t NO_ACK_REPEAT_GAP = 15 + 50; //!< bit times from a frame to its repetition (2.4.2, A.7)
+    constexpr uint64_t RANDOM_DELAY_MAX = 3 + 1;    //!< bit times the bus adds at random, and a margin (bus.cpp)
+
+    /** The end of the last character of @p sent, its stop bit included */
+    uint64_t endOf(const BusLineModel::Frame& sent)
+    {
+        return sent.start + ((sent.bytes.size() - 1) * 13 + 11) * BIT;
+    }
+
+    /** Checks that each frame of @p frames from @p first on starts the time of a repetition after the one before */
+    void checkRepetitionGaps(const std::vector<BusLineModel::Frame>& frames, const size_t first)
+    {
+        for (size_t i = first; i < frames.size(); i++)
+        {
+            CAPTURE(i);
+            const uint64_t gap = frames[i].start - endOf(frames[i - 1]);
+            CHECK(gap >= NO_ACK_REPEAT_GAP * BIT);
+            CHECK(gap <= (NO_ACK_REPEAT_GAP + RANDOM_DELAY_MAX) * BIT);
+        }
+    }
+
+    /** @p sent with the repeat flag set (not repeated), checksum renewed */
+    Data notRepeated(const Data& sent)
+    {
+        Data first(sent.begin(), sent.end() - 1);
+        first[0] |= SB_TEL_REPEAT_FLAG;
+        return BusLineModel::withChecksum(first);
+    }
+
+    /** The T_ACK of sequence number 0 to REMOTE_ADDRESS, as the bus sends it first */
+    Data transportAck()
+    {
+        // Connection control in system priority, not repeated; individual address, hop count 6, length 0
+        return frame(0xB0, F::OWN_ADDRESS, REMOTE_ADDRESS, {0x60, 0xC2});
+    }
+
+    /**
+     * REMOTE_ADDRESS opens a connection (T_Connect) and sends A_DeviceDescriptor_Read with sequence number 0
+     * (T_Data_Connected); the loop of the bcu takes the telegrams. Returns when the bus sends the T_ACK of it.
+     */
+    void connectAndRead(F& f, Line& line)
+    {
+        line.transmit(frame(0xB0, REMOTE_ADDRESS, F::OWN_ADDRESS, {0x60, 0x80}));
+        CHECK(hex(acknowledges(*line)) == hex({SB_BUS_ACK}));
+        for (int i = 0; i < 50 && f.bcu->bus->telegramReceived(); i++)
+        {
+            f.bcu->loop();
+            line.run(1000);
+        }
+        REQUIRE_FALSE(f.bcu->bus->sendingFrame());
+        line.transmit(frame(0xBC, REMOTE_ADDRESS, F::OWN_ADDRESS, {0x61, 0x43, 0x00}));
+        CHECK(hex(acknowledges(*line)) == hex({SB_BUS_ACK}));
+        line->clearSent();
+        REQUIRE(line.loopUntilSending());
+    }
+} // namespace
+
+/*
+ * Nobody acknowledges: the bus repeats the frame three times, the repetitions with the repeat flag cleared, each
+ * 15 + 50 bit times after the frame before (bus.cpp, KNX 03_02_02 2.4.2 and A.7). Then the bus is free. A group
+ * telegram has no repetition of the transport layer, and no public report of the failure (the status check in
+ * ComObjects::sendNextGroupTelegram() is commented out).
+ */
+TEST_CASE("Bus from outside: without an acknowledge a group telegram is repeated three times",
+          "[bus][busLine][busIrqRam][no_eeprom_pointer]")
+{
+    const char* const name = GENERATE("spi", "store");
+    BackendChoice backend(name);
+    CAPTURE(name);
+    F f;
+    download(f);
+    Bus& bus = *f.bcu->bus;
+    Line line(f);
+    REQUIRE(line.runUntilQuiet());
+
+    f.bcu->comObjects->objectWrite(1, 0x42);
+    REQUIRE(line.loopUntilSending());
+    REQUIRE(line.runUntilQuiet());
+    CHECK_FALSE(bus.sendingFrame());
+    const std::vector<Data> frames = dataFrames(*line);
+    REQUIRE(frames.size() == 1 + LINK_REPETITIONS);
+    CHECK(hex(frames[0]) == hex(object1Write(0x42)));
+    for (size_t i = 1; i < frames.size(); i++)
+    {
+        CAPTURE(i);
+        CHECK(hex(frames[i]) == hex(repeated(object1Write(0x42))));
+    }
+    checkRepetitionGaps(line->sent(), 1);
+    for (const BusLineModel::Frame& sent: line->sent())
+    {
+        CHECK(sent.parityOk);
+    }
+    line.checkBackendUntouched();
+}
+
+/*
+ * The bus reports the failure of a connection control telegram to the transport layer
+ * (CallbackBus::finishedSendingTelegram()), which sends it again right away, up to TL4_MAX_REPETITION_COUNT times
+ * (TLayer4::finishedSendingTelegram()). Each of them gets the repetitions of the bus. The repeat flag of the
+ * transmissions of the transport layer is checked in the hidden case below.
+ * Current behaviour, beyond KNX 03_03_04 5.4 (a negative confirmation of a T_ACK_PDU needs no action): the case pins
+ * down what the lib does today, not a requirement of the specification.
+ */
+TEST_CASE("Bus from outside: without an acknowledge the transport layer sends a T_ACK again",
+          "[bus][busLine][busIrqRam][no_eeprom_pointer]")
+{
+    const char* const name = GENERATE("spi", "store");
+    BackendChoice backend(name);
+    CAPTURE(name);
+    F f;
+    download(f);
+    Bus& bus = *f.bcu->bus;
+    Line line(f);
+    REQUIRE(line.runUntilQuiet());
+    connectAndRead(f, line);
+    REQUIRE(line.runUntilQuiet()); // only the bus interrupt runs: the response to the read waits for the loop
+    CHECK_FALSE(bus.sendingFrame());
+
+    const std::vector<Data> frames = dataFrames(*line);
+    REQUIRE(frames.size() == (1 + TL4_MAX_REPETITION_COUNT) * (1 + LINK_REPETITIONS));
+    CHECK(hex(frames[0]) == hex(transportAck()));
+    for (size_t i = 1; i < frames.size(); i++)
+    {
+        CAPTURE(i);
+        if (i % (1 + LINK_REPETITIONS) == 0)
+        {
+            CHECK(hex(notRepeated(frames[i])) == hex(transportAck())); // the repeat flag: see the hidden case
+        }
+        else
+        {
+            CHECK(hex(frames[i]) == hex(repeated(transportAck())));
+        }
+    }
+    checkRepetitionGaps(line->sent(), 1);
+    line.checkBackendUntouched();
+}
+
+/*
+ * Found: a repetition of the transport layer is a new transmission and should start with the repeat flag set; only
+ * the repetitions of the data link layer are marked (KNX 03_02_02 2.4.2). The bus clears the flag in its send buffer
+ * for its own repetitions (Bus::timerInterruptHandler(), WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE) and the
+ * transport layer sends the same buffer again, so its transmissions go out marked as repeated.
+ * The damage is mainly in the repetition of a T_Data_Connected after the acknowledge timer of the transport layer:
+ * a partner that received the frame before drops it as a repetition on the data link layer (2.4.2) and sends no
+ * T_ACK. The T_ACK here is only the case that the line model reaches; that the transport layer sends it again at all
+ * is current behaviour (see the case above), so the check takes the first frame of each series of 1 + 3, however
+ * many series there are.
+ */
+TEST_CASE("Bus from outside: a repetition of the transport layer is a new transmission", "[.][busLineTransportRepeat]")
+{
+    BackendChoice backend("store");
+    F f;
+    download(f);
+    Line line(f);
+    REQUIRE(line.runUntilQuiet());
+    connectAndRead(f, line);
+    REQUIRE(line.runUntilQuiet());
+
+    const std::vector<Data> frames = dataFrames(*line);
+    REQUIRE_FALSE(frames.empty());
+    REQUIRE(frames.size() % (1 + LINK_REPETITIONS) == 0);
+    for (size_t i = 0; i < frames.size(); i += 1 + LINK_REPETITIONS)
+    {
+        CAPTURE(i);
+        CHECK(hex(frames[i]) == hex(transportAck()));
+    }
+    line.checkBackendUntouched();
+}
