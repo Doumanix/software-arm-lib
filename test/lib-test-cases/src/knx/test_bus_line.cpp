@@ -318,3 +318,38 @@ TEST_CASE("Bus from outside: a repetition and a full receive buffer", "[bus][bus
     CHECK(hex(receiveBuffer(bus)) == hex(other));
     line.checkBackendUntouched();
 }
+
+/*
+ * The other device acknowledges the first transmission: the bus does not repeat it and is free for the next
+ * telegram at once.
+ */
+TEST_CASE("Bus from outside: an acknowledged telegram is not repeated", "[bus][busLine][busIrqRam][no_eeprom_pointer]")
+{
+    const char* const name = GENERATE("spi", "store");
+    BackendChoice backend(name);
+    CAPTURE(name);
+    F f;
+    download(f);
+    Bus& bus = *f.bcu->bus;
+    Line line(f);
+    REQUIRE(line.runUntilQuiet());
+    line->answerWith(SB_BUS_ACK);
+
+    f.bcu->comObjects->objectWrite(1, 0x42);
+    REQUIRE(line.loopUntilSending());
+    REQUIRE(line.runUntilQuiet());
+    CHECK_FALSE(bus.sendingFrame());
+    std::vector<Data> frames = dataFrames(*line);
+    REQUIRE(frames.size() == 1);
+    CHECK(hex(frames[0]) == hex(object1Write(0x42)));
+
+    // The next telegram goes out as a new one, not as a repetition
+    f.bcu->comObjects->objectWrite(1, 0x43);
+    REQUIRE(line.loopUntilSending());
+    REQUIRE(line.runUntilQuiet());
+    frames = dataFrames(*line);
+    REQUIRE(frames.size() == 2);
+    CHECK(hex(frames[1]) == hex(object1Write(0x43)));
+    CHECK_FALSE(bus.sendingFrame());
+    line.checkBackendUntouched();
+}
