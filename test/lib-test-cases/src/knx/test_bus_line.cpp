@@ -378,14 +378,6 @@ namespace
         }
     }
 
-    /** @p sent with the repeat flag set (not repeated), checksum renewed */
-    Data notRepeated(const Data& sent)
-    {
-        Data first(sent.begin(), sent.end() - 1);
-        first[0] |= SB_TEL_REPEAT_FLAG;
-        return BusLineModel::withChecksum(first);
-    }
-
     /** The T_ACK of sequence number 0 to REMOTE_ADDRESS, as the bus sends it first */
     Data transportAck()
     {
@@ -455,8 +447,8 @@ TEST_CASE("Bus from outside: without an acknowledge a group telegram is repeated
 /*
  * The bus reports the failure of a connection control telegram to the transport layer
  * (CallbackBus::finishedSendingTelegram()), which sends it again right away, up to TL4_MAX_REPETITION_COUNT times
- * (TLayer4::finishedSendingTelegram()). Each of them gets the repetitions of the bus. The repeat flag of the
- * transmissions of the transport layer is checked in the hidden case below.
+ * (TLayer4::finishedSendingTelegram()). Each of them gets the repetitions of the bus and starts with the repeat
+ * flag set (see the case below).
  * Current behaviour, beyond KNX 03_03_04 5.4 (a negative confirmation of a T_ACK_PDU needs no action): the case pins
  * down what the lib does today, not a requirement of the specification.
  */
@@ -483,7 +475,7 @@ TEST_CASE("Bus from outside: without an acknowledge the transport layer sends a 
         CAPTURE(i);
         if (i % (1 + LINK_REPETITIONS) == 0)
         {
-            CHECK(hex(notRepeated(frames[i])) == hex(transportAck())); // the repeat flag: see the hidden case
+            CHECK(hex(frames[i]) == hex(transportAck()));
         }
         else
         {
@@ -495,17 +487,17 @@ TEST_CASE("Bus from outside: without an acknowledge the transport layer sends a 
 }
 
 /*
- * Found: a repetition of the transport layer is a new transmission and should start with the repeat flag set; only
- * the repetitions of the data link layer are marked (KNX 03_02_02 2.4.2). The bus clears the flag in its send buffer
- * for its own repetitions (Bus::timerInterruptHandler(), WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE) and the
- * transport layer sends the same buffer again, so its transmissions go out marked as repeated.
- * The damage is mainly in the repetition of a T_Data_Connected after the acknowledge timer of the transport layer:
- * a partner that received the frame before drops it as a repetition on the data link layer (2.4.2) and sends no
- * T_ACK. The T_ACK here is only the case that the line model reaches; that the transport layer sends it again at all
- * is current behaviour (see the case above), so the check takes the first frame of each series of 1 + 3, however
- * many series there are.
+ * A repetition of the transport layer is a new transmission and starts with the repeat flag set; only the
+ * repetitions of the data link layer are marked (KNX 03_02_02 2.2.2 and 2.4.2). The bus clears the flag in the
+ * buffer of the caller for its own repetitions, and the transport layer sends the same buffer again
+ * (TLayer4::finishedSendingTelegram(), actionA09RepeatMessage()). A frame marked as repeated would be dropped by a
+ * partner that received the frame before (2.4.2), e.g. the repetition of a T_Data_Connected after the acknowledge
+ * timer. The T_ACK here is the case that the line model reaches; that the transport layer sends it again at all is
+ * current behaviour (see the case above), so the check takes the first frame of each series of 1 + 3, however many
+ * series there are.
  */
-TEST_CASE("Bus from outside: a repetition of the transport layer is a new transmission", "[.][busLineTransportRepeat]")
+TEST_CASE("Bus from outside: a repetition of the transport layer is a new transmission",
+          "[bus][busLine][busIrqRam][no_eeprom_pointer][busLineTransportRepeat]")
 {
     BackendChoice backend("store");
     F f;
