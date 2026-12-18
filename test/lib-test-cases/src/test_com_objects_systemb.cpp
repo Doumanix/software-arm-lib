@@ -836,3 +836,27 @@ TEST_CASE("SYSTEMB values of group objects of different sizes over the chunks of
         checkValueAddresses(f, DescriptorsInEeprom + 3, DescriptorsInEeprom);
     }
 }
+
+TEST_CASE("SYSTEMB value of a 1 bit object above 6 bit does not change the APCI of the sent group value", "[com_objects_systemb]")
+{
+    // the value of an object up to 6 bit is sent in the 6 lower bits of the second APCI octet, bits 7 and 6 are
+    // the APCI of A_GroupValue_Write (KNX 03_03_07 Figure 7 p. 16;
+    // A_GroupValue_Response, Figure 5 p. 14, is built the same way)
+    IAP_Init_Flash(0xff);
+    Fixture f;
+
+    f.setAddressCount(1);
+    f.putAddress(1, 0x0801);
+    f.setObjects(1);
+    f.setObjectType(0, BIT_1);
+    f.setAssocCount(1);
+    f.putAssoc(0, 1, 1);
+
+    f.bcu.comObjects->objectWrite(0, 0xC1);
+
+    REQUIRE(f.bcu.comObjects->sendNextGroupTelegram());
+    uint8_t* telegram = f.bcu.bus->sendCurTelegram;
+    CHECK(apciCommand(telegram) == (APCI_GROUP_VALUE_WRITE_PDU | 0x01));
+    CHECK((telegram[telegramTpciIndex(telegram) + 1] & 0xC0) == 0x80);
+    CHECK((telegram[telegramTpciIndex(telegram) + 1] & 0x3F) == 0x01);
+}
