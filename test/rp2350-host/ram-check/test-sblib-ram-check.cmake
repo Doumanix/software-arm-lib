@@ -11,7 +11,8 @@
 # functions of the address table and those behind it, which are entries by a pattern of their names. A program with
 # the bus must have a function for every pattern, so each fixture with Bus::timerInterruptHandler() has one (at
 # 0x20002b00 and on if the case doesn't need it elsewhere). These fixtures stand for a BCU1: without a function of
-# UserEepromBCU2 the pattern of addrTabAddr() need not match.
+# UserEepromBCU2 (or AddrTablesBCU2) the two patterns of UserEepromBCU2, readBlock() and addrTabAddr(), need not match;
+# likewise the pattern of UserEepromSYSTEMB::addrTabAddr() without a function of UserEepromSYSTEMB or AddrTablesSYSTEMB.
 #   ram-path-clean.dis              the path calls a ROM function; main() calls iapProgram() in flash, not reached
 #   ram-path-to-flash.dis           Bus::handleTelegram() calls iapProgram() in flash through a linker veneer in RAM
 #   ram-path-callback-to-flash.dis  the bus callback calls iapProgram() in flash through the veneer
