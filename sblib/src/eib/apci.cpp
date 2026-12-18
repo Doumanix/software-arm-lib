@@ -43,7 +43,10 @@ void setApciCommand(unsigned char* telegram, const ApciCommand newApciCommand, c
 {
     telegram[telegramTpciIndex(telegram)] = HIGH_BYTE(newApciCommand);
     telegram[telegramTpciIndex(telegram) + 1] = lowByte(newApciCommand);
-    telegram[telegramTpciIndex(telegram) + 1] |= additionalData;
+    // The additional data are the 6 lower bits of the second APCI octet, the bits 7 and 6 belong to the APCI
+    // (KNX 03_03_07: A_GroupValue_Response Figure 5 p. 14, A_GroupValue_Write Figure 7 p. 16,
+    // A_ADC_Response Figure 73 p. 107, A_Memory_Response Figure 75 p. 109).
+    telegram[telegramTpciIndex(telegram) + 1] |= additionalData & 0x3f;
 }
 
 /** @}*/
