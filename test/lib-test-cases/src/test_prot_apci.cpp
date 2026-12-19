@@ -1376,6 +1376,7 @@ TEST_CASE("setApciCommand keeps the APCI when the additional data exceeds 6 bit"
     CHECK((apciCommand(telegram) & ~APCI_ADDITIONAL_DATA_Msk) == (command & ~APCI_ADDITIONAL_DATA_Msk));
     CHECK((apciCommand(telegram) & APCI_ADDITIONAL_DATA_Msk) == (additionalData & APCI_ADDITIONAL_DATA_Msk));
     CHECK((telegram[tpci + 1] & APCI_ADDITIONAL_DATA_Msk) == (additionalData & APCI_ADDITIONAL_DATA_Msk));
-    CHECK((telegram[tpci + 1] & ~APCI_ADDITIONAL_DATA_Msk) == (static_cast<uint8_t>(command) & ~APCI_ADDITIONAL_DATA_Msk));
+    CHECK((telegram[tpci + 1] & ~APCI_ADDITIONAL_DATA_Msk) ==
+          (static_cast<uint8_t>(command) & ~APCI_ADDITIONAL_DATA_Msk));
     CHECK((telegram[tpci] & 0x03) == (HIGH_BYTE(command) & 0x03));
 }
