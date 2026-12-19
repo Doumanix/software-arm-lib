@@ -337,7 +337,8 @@ jobs:
           fi
           cd "$dir"
           cmake --preset x64
-          cmake --build cmake-build/x64 --config Debug --target out8-bcu1-test_x64
+          # builds every program of the test project (ctest runs every program of the test project)
+          cmake --build cmake-build/x64 --config Debug
           ctest --test-dir cmake-build/x64 -C Debug --output-on-failure --no-tests=error --output-junit "$junit/ctest.xml"
           exe=cmake-build/x64/Debug/out8-bcu1-test_x64
           if [ ! -x "$exe" ]; then echo "out8-bcu1-test: $exe MISSING" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
@@ -425,7 +426,8 @@ jobs:
           fi
           cd "$dir"
           cmake --preset x64
-          cmake --build cmake-build/x64 --config Debug --target scenario-test_x64
+          # builds every program of the test project (ctest runs every program of the test project)
+          cmake --build cmake-build/x64 --config Debug
           ctest --test-dir cmake-build/x64 -C Debug --output-on-failure --no-tests=error --output-junit "$junit/ctest.xml"
           exe=cmake-build/x64/Debug/scenario-test_x64
           if [ ! -x "$exe" ]; then echo "scenario-test: $exe MISSING" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
@@ -454,7 +456,8 @@ jobs:
           fi
           cd "$dir"
           cmake --preset x64
-          cmake --build cmake-build/x64 --config Debug --target in16-bim112-test_x64
+          # builds every program of the test project (ctest runs every program of the test project)
+          cmake --build cmake-build/x64 --config Debug
           ctest --test-dir cmake-build/x64 -C Debug --output-on-failure --no-tests=error --output-junit "$junit/ctest.xml"
           exe=cmake-build/x64/Debug/in16-bim112-test_x64
           if [ ! -x "$exe" ]; then echo "in16-bim112-test: $exe MISSING" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
@@ -510,7 +513,8 @@ jobs:
           fi
           cd "$dir"
           cmake --preset x64
-          cmake --build cmake-build/x64 --config Debug --target in8-bcu1-test_x64
+          # builds every program of the test project (ctest runs every program of the test project)
+          cmake --build cmake-build/x64 --config Debug
           ctest --test-dir cmake-build/x64 -C Debug --output-on-failure --no-tests=error --output-junit "$junit/ctest.xml"
           exe=cmake-build/x64/Debug/in8-bcu1-test_x64
           if [ ! -x "$exe" ]; then echo "in8-bcu1-test: $exe MISSING" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
