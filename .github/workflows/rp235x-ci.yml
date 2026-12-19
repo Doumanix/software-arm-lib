@@ -17,6 +17,13 @@
 # second source: release asset from ARM_GNU_MIRROR_REPO/ARM_GNU_MIRROR_TAG (empty = off, same hash, gh with github.token).
 # Host tests of the MultiSensorAktor (misc/MultiSensorAktor/test of the app ref): workflow presets test-x64 and
 # test-x64-spi against the sblib checkout, count rule as rp2350-host; a missing suite or preset is a warning, not red.
+# Host tests of the apps (test projects of the app ref, CTest plus Catch2 test case lists, x64 Debug, built against the sblib checkout):
+# out8-bcu1-test (catalogue [katalog]~[out8-abweichung] must pass, deviations [out8-abweichung] only counted in the summary),
+# out8-rp-mono-test (plain CMake/CTest, end marker OUT8_MONO_HOST_PASS required), tests/common/scenario-test (self test of the
+# common test base) and in16-bim112-test (catalogue [katalog]~[in16-abweichung] must pass, deviations only counted).
+# Red: ctest error, no registered test, no listed test case, catalogue red. A test project missing on the app ref (Selfbus refs) is a
+# ::warning:: and "skipped" in the summary, not red. JUnit as the artifacts out8-hosttest-junit, common-hosttest-junit and
+# in16-hosttest-junit (out8-rp-mono-test writes none). The out8 busfail probes need GNU ld --wrap, which ubuntu-24.04 has.
 # The job is skipped in private repositories, which bring their own CI.
 # Job lpc (LPC1115 images against the baseline) with scripts/lpc_check.py of the CI repository CI_REPO
 # (selfbus-rp235x-ci of the same owner) at the fixed commit CI_REPO_REF; anything but a full commit SHA (also the placeholder
@@ -315,6 +322,202 @@ jobs:
           if [ "$ran" -eq 0 ]; then
             echo "::warning::MultiSensorAktor: neither test-x64 nor test-x64-spi on app ref ${APP_REF}, suite not tested"
           fi
+      - name: Host tests (app, out8-bcu1-test x64)
+        shell: bash
+        run: |
+          # CTest cases; if the app ref has [katalog] cases, the catalogue without [out8-abweichung] must pass;
+          # the deviations [out8-abweichung] only report their counts. A ref without the test project is no error.
+          dir=apps/tests/actuators/outputs/out8-bcu1-test
+          junit="$RUNNER_TEMP/out8-hosttest-junit"
+          mkdir -p "$junit"
+          if [ ! -f "$dir/CMakeLists.txt" ]; then
+            echo "::warning::out8-bcu1-test: no test project on app ref ${APP_REF} ($dir/CMakeLists.txt missing), not tested"
+            echo "out8-bcu1-test: no test project on app ref ${APP_REF} ($dir/CMakeLists.txt missing), skipped (warning)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cd "$dir"
+          cmake --preset x64
+          cmake --build cmake-build/x64 --config Debug --target out8-bcu1-test_x64
+          ctest --test-dir cmake-build/x64 -C Debug --output-on-failure --no-tests=error --output-junit "$junit/ctest.xml"
+          exe=cmake-build/x64/Debug/out8-bcu1-test_x64
+          if [ ! -x "$exe" ]; then echo "out8-bcu1-test: $exe MISSING" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          # Catch 2 exits with min(number of listed cases, 255); any other exit code is an error of the test program
+          count() {
+            local out rc=0 n
+            out=$("$exe" --list-test-names-only "$@") || rc=$?
+            n=$(printf '%s\n' "$out" | tr -d '\r' | awk 'NF { n++ } END { print n + 0 }')
+            local exp=$n
+            if [ "$n" -gt 255 ]; then exp=255; fi
+            if [ "$rc" -ne "$exp" ]; then
+              echo "out8-bcu1-test: listing ${*:-(all)} FAILED (exit $rc, $n names)" | tee -a "$GITHUB_STEP_SUMMARY" >&2
+              return 1
+            fi
+            echo "$n"
+          }
+          all=$(count)
+          if [ "$all" -eq 0 ]; then echo "out8-bcu1-test: $exe lists no test cases" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          katalog=$(count "[katalog]")
+          if [ "$katalog" -eq 0 ]; then
+            echo "out8-bcu1-test: CTest passed, no [katalog] cases on this app ref" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          "$exe" "[katalog]~[out8-abweichung]" --order decl --reporter junit --out "$junit/katalog.xml" || {
+            echo "out8-bcu1-test: [katalog]~[out8-abweichung] FAILED (JUnit in artifact out8-hosttest-junit)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+          passed=$(count "[katalog]~[out8-abweichung]")
+          echo "out8-bcu1-test: CTest passed, [katalog]~[out8-abweichung] passed ($passed cases)" | tee -a "$GITHUB_STEP_SUMMARY"
+          deviations=$(count "[out8-abweichung]")
+          failed=0
+          if [ "$deviations" -gt 0 ]; then
+            "$exe" "[out8-abweichung]" --order decl --reporter junit --out "$junit/abweichung.xml" || true
+            out=$("$exe" "[out8-abweichung]" --order decl | tr -d '\r') || true
+            # no recognisable Catch summary (crash, empty output, other format) = unknown, never 0
+            failed=$(printf '%s\n' "$out" | sed -n -e 's/^test cases:.*| *\([0-9][0-9]*\) failed.*/\1/p' -e 's/^All tests passed.*/0/p' | tail -1)
+            failed=${failed:-unknown}
+          fi
+          echo "out8-bcu1-test: [out8-abweichung] ${deviations} cases, ${failed} failing (reported only)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Host tests (app, out8-rp-mono-test x64)
+        shell: bash
+        run: |
+          # Plain CMake project without presets. The end marker is printed by the test program; CTest shows it only with -V (or on failure).
+          # Red: exit <> 0, 0 CTest tests, end marker missing. A ref without the test project (older refs) is no error.
+          dir=apps/tests/actuators/outputs/out8-rp-mono-test
+          marker=OUT8_MONO_HOST_PASS
+          if [ ! -f "$dir/CMakeLists.txt" ]; then
+            echo "::warning::out8-rp-mono-test: no test project on app ref ${APP_REF} ($dir/CMakeLists.txt missing), not tested"
+            echo "out8-rp-mono-test: no test project on app ref ${APP_REF} ($dir/CMakeLists.txt missing), skipped (warning)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          set -o pipefail
+          log="${RUNNER_TEMP:-/tmp}/out8-rp-mono-ctest.log"
+          cd "$dir"
+          cmake -S . -B cmake-build-host -G Ninja
+          cmake --build cmake-build-host
+          rc=0
+          ctest --test-dir cmake-build-host --output-on-failure --no-tests=error -V 2>&1 | tr -d '\r' | tee "$log" || rc=$?
+          total=$(sed -n 's/.*tests passed, [0-9]* tests failed out of \([0-9]*\).*/\1/p' "$log" | tail -1)
+          if [ "$rc" -ne 0 ]; then
+            echo "out8-rp-mono-test: FAILED (ctest exit $rc)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if [ -z "$total" ] || [ "$total" -lt 1 ]; then
+            echo "out8-rp-mono-test: FAILED (CTest reports 0 tests)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if ! grep -q "^\([0-9]*: \)\?${marker}:" "$log"; then
+            echo "out8-rp-mono-test: FAILED (end marker ${marker} missing)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "out8-rp-mono-test: ${total} CTest tests passed, $(grep -m1 "${marker}" "$log" | sed 's/^[0-9]*: //')" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Host tests (app, tests/common/scenario-test x64)
+        shell: bash
+        run: |
+          # self test of the common base tests/common (ScenarioDevice, Catch2); a failure here means the base is broken.
+          # A ref without the test project (older refs, forks) is no error.
+          dir=apps/tests/common/scenario-test
+          junit="$RUNNER_TEMP/common-hosttest-junit"
+          mkdir -p "$junit"
+          if [ ! -f "$dir/CMakeLists.txt" ]; then
+            echo "::warning::scenario-test: no test project on app ref ${APP_REF} ($dir/CMakeLists.txt missing), not tested"
+            echo "scenario-test: no test project on app ref ${APP_REF} ($dir/CMakeLists.txt missing), skipped (warning)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cd "$dir"
+          cmake --preset x64
+          cmake --build cmake-build/x64 --config Debug --target scenario-test_x64
+          ctest --test-dir cmake-build/x64 -C Debug --output-on-failure --no-tests=error --output-junit "$junit/ctest.xml"
+          exe=cmake-build/x64/Debug/scenario-test_x64
+          if [ ! -x "$exe" ]; then echo "scenario-test: $exe MISSING" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          # Catch 2 exits with min(number of listed cases, 255); any other exit code is an error of the test program
+          rc=0
+          out=$("$exe" --list-test-names-only) || rc=$?
+          n=$(printf '%s\n' "$out" | tr -d '\r' | awk 'NF { n++ } END { print n + 0 }')
+          exp=$n
+          if [ "$n" -gt 255 ]; then exp=255; fi
+          if [ "$rc" -ne "$exp" ]; then echo "scenario-test: listing FAILED (exit $rc, $n names)" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          if [ "$n" -eq 0 ]; then echo "scenario-test: $exe lists no test cases" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          echo "scenario-test: CTest passed, $n test cases" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Host tests (app, in16-bim112-test x64)
+        shell: bash
+        run: |
+          # as out8-bcu1-test. CTest cases; if the app ref has [katalog] cases, the catalogue without [in16-abweichung] must pass;
+          # the deviations [in16-abweichung] (hidden in CTest) only report their counts. A ref without the test project
+          # (RP235x-compatibility until the in16 catalogue is merged) is no error.
+          dir=apps/tests/sensors/binary-input/in16-bim112-test
+          junit="$RUNNER_TEMP/in16-hosttest-junit"
+          mkdir -p "$junit"
+          if [ ! -f "$dir/CMakeLists.txt" ]; then
+            echo "::warning::in16-bim112-test: no test project on app ref ${APP_REF} ($dir/CMakeLists.txt missing), not tested"
+            echo "in16-bim112-test: no test project on app ref ${APP_REF} ($dir/CMakeLists.txt missing), skipped (warning)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cd "$dir"
+          cmake --preset x64
+          cmake --build cmake-build/x64 --config Debug --target in16-bim112-test_x64
+          ctest --test-dir cmake-build/x64 -C Debug --output-on-failure --no-tests=error --output-junit "$junit/ctest.xml"
+          exe=cmake-build/x64/Debug/in16-bim112-test_x64
+          if [ ! -x "$exe" ]; then echo "in16-bim112-test: $exe MISSING" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          # Catch 2 exits with min(number of listed cases, 255); any other exit code is an error of the test program
+          count() {
+            local out rc=0 n
+            out=$("$exe" --list-test-names-only "$@") || rc=$?
+            n=$(printf '%s\n' "$out" | tr -d '\r' | awk 'NF { n++ } END { print n + 0 }')
+            local exp=$n
+            if [ "$n" -gt 255 ]; then exp=255; fi
+            if [ "$rc" -ne "$exp" ]; then
+              echo "in16-bim112-test: listing ${*:-(all)} FAILED (exit $rc, $n names)" | tee -a "$GITHUB_STEP_SUMMARY" >&2
+              return 1
+            fi
+            echo "$n"
+          }
+          all=$(count)
+          if [ "$all" -eq 0 ]; then echo "in16-bim112-test: $exe lists no test cases" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          katalog=$(count "[katalog]")
+          if [ "$katalog" -eq 0 ]; then
+            echo "in16-bim112-test: CTest passed, no [katalog] cases on this app ref" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          "$exe" "[katalog]~[in16-abweichung]" --order decl --reporter junit --out "$junit/katalog.xml" || {
+            echo "in16-bim112-test: [katalog]~[in16-abweichung] FAILED (JUnit in artifact in16-hosttest-junit)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          }
+          passed=$(count "[katalog]~[in16-abweichung]")
+          echo "in16-bim112-test: CTest passed, [katalog]~[in16-abweichung] passed ($passed cases)" | tee -a "$GITHUB_STEP_SUMMARY"
+          deviations=$(count "[in16-abweichung]")
+          failed=0
+          if [ "$deviations" -gt 0 ]; then
+            "$exe" "[in16-abweichung]" --order decl --reporter junit --out "$junit/abweichung.xml" || true
+            out=$("$exe" "[in16-abweichung]" --order decl | tr -d '\r') || true
+            # no recognisable Catch summary (crash, empty output, other format) = unknown, never 0
+            failed=$(printf '%s\n' "$out" | sed -n -e 's/^test cases:.*| *\([0-9][0-9]*\) failed.*/\1/p' -e 's/^All tests passed.*/0/p' | tail -1)
+            failed=${failed:-unknown}
+          fi
+          echo "in16-bim112-test: [in16-abweichung] ${deviations} cases, ${failed} failing (reported only)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Upload out8 host test JUnit
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: out8-hosttest-junit
+          path: ${{ runner.temp }}/out8-hosttest-junit
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Upload common host test JUnit
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: common-hosttest-junit
+          path: ${{ runner.temp }}/common-hosttest-junit
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Upload in16 host test JUnit
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: in16-hosttest-junit
+          path: ${{ runner.temp }}/in16-hosttest-junit
+          retention-days: 14
+          if-no-files-found: ignore
 
       - name: RP2350 examples
         run: |
