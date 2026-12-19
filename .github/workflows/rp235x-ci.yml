@@ -15,6 +15,8 @@
 # (misaligned access = abort, as the HardFault on the Cortex-M0), right after x64; same step in both files.
 # Toolchain download: curl with retries, SHA-256 against ARM_GNU_SHA256 (from Arm's .sha256asc), only then unpacked; optional
 # second source: release asset from ARM_GNU_MIRROR_REPO/ARM_GNU_MIRROR_TAG (empty = off, same hash, gh with github.token).
+# Host tests of the MultiSensorAktor (misc/MultiSensorAktor/test of the app ref): workflow presets test-x64 and
+# test-x64-spi against the sblib checkout, count rule as rp2350-host; a missing suite or preset is a warning, not red.
 # The job is skipped in private repositories, which bring their own CI.
 name: rp235x-ci
 
@@ -283,6 +285,81 @@ jobs:
             echo "rp2350-host: FAILED (ctest exit $rc, ${progs:-0} programs)" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1
           fi
           echo "rp2350-host: ${progs} programs, all passed" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Host tests (MultiSensorAktor)
+        shell: bash
+        run: |
+          # MultiSensorAktor host suite (misc/MultiSensorAktor/test of the app ref, CPU emulation
+          # test/sblib and Catch of the lib checkout via SB_PATH_TO_SBLIB_REPO of the workflow), once per workflow preset test-x64 and
+          # test-x64-spi (configure, build and test presets as in that workflow preset; ctest -V for the Catch lines). Count rule as
+          # rp2350-host: ctest error, no registered test, a program that is not Passed or with 0 test cases = red. A missing suite or
+          # preset (Selfbus refs) is a ::warning::, not red; a presets file cmake cannot read is red.
+          set -o pipefail
+          dir=apps/misc/MultiSensorAktor/test
+          if [ ! -f "$dir/CMakeLists.txt" ]; then
+            echo "::warning::MultiSensorAktor: no host test suite on app ref ${APP_REF} ($dir/CMakeLists.txt missing), not tested"
+            echo "MultiSensorAktor: no host test suite on app ref ${APP_REF}, skipped (warning)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cd "$dir"
+          presets=""
+          if [ -f CMakePresets.json ] && ! presets=$(cmake --list-presets=workflow 2>&1); then
+            echo "$presets" | tail -5
+            echo "::error::MultiSensorAktor: cmake cannot read $dir/CMakePresets.json of app ref ${APP_REF}"
+            echo "MultiSensorAktor: FAILED (CMakePresets.json unreadable)" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1
+          fi
+          ran=0; failed=0
+          for wf in test-x64 test-x64-spi; do
+            case "$wf" in
+              test-x64) cfg=x64; build=debug-x64; test=test-debug-x64 ;;
+              test-x64-spi) cfg=x64-spi; build=debug-x64-spi; test=test-debug-x64-spi ;;
+            esac
+            if ! grep -q "\"$wf\"" <<< "$presets"; then
+              echo "::warning::MultiSensorAktor: workflow preset $wf missing in $dir/CMakePresets.json of app ref ${APP_REF}, not tested"
+              echo "MultiSensorAktor $wf: preset missing on app ref ${APP_REF}, skipped (warning)" | tee -a "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            ran=$((ran + 1))
+            rc=0
+            { cmake --preset "$cfg" && cmake --build --preset "$build"; } || rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "MultiSensorAktor $wf: FAILED (configure or build, exit $rc)" | tee -a "$GITHUB_STEP_SUMMARY"; failed=1; continue
+            fi
+            log="$RUNNER_TEMP/msa-$wf-ctest.log"
+            ctest --preset "$test" --output-on-failure --no-tests=error -V 2>&1 | tr -d '\r' | tee "$log" || rc=$?
+            # same evaluation as rp2350-host (the offline test keeps both awk programs identical)
+            report=$(awk '
+              /^ *[0-9]+: All tests passed \(.* in [0-9]+ test cases?\)/ { s = $0; sub(/^ */, "", s); i = s; sub(/:.*/, "", i); sub(/.* in /, "", s); sub(/ test case.*/, "", s); cases[i] = s }
+              /^ *[0-9]+: No tests ran/ { i = $0; sub(/^ */, "", i); sub(/:.*/, "", i); cases[i] = 0 }
+              /^ *[0-9]+\/[0-9]+ +Test +#[0-9]+: / {
+                i = $0; sub(/.*Test +#/, "", i); sub(/:.*/, "", i); n = $0; sub(/.*Test +#[0-9]+: /, "", n); rest = n
+                sub(/ \.\..*$/, "", n); sub(/^.*[^.]  *\.\.+/, "", rest)
+                st = "Failed"; if (rest ~ /Passed/) st = "Passed"; else if (rest ~ /Not Run/) st = "Not Run"; else if (rest ~ /Skipped/) st = "Skipped"
+                names[++k] = n; idx[k] = i; stat[k] = st
+              }
+              /tests passed, [0-9]+ tests failed out of [0-9]+/ { m = $0; sub(/.*out of /, "", m); total = m + 0 }
+              END {
+                for (j = 1; j <= k; j++) {
+                  c = cases[idx[j]]; msg = names[j] ": " stat[j]
+                  if (stat[j] == "Passed" && c + 0 > 0) msg = msg ", " c " test cases"
+                  else if (stat[j] == "Passed") { msg = msg ", 0 test cases = FAILED"; bad = 1 } else bad = 1
+                  print msg
+                }
+                if (k != total) { print "program count " k " <> CTest total " total; bad = 1 }
+                print "PROGRAMS " k; print "BAD " bad + 0
+              }' "$log")
+            { echo "$report" | grep -v -e '^PROGRAMS ' -e '^BAD ' || true; } | sed "s/^/MultiSensorAktor $wf: /" | tee -a "$GITHUB_STEP_SUMMARY"
+            progs=$(echo "$report" | sed -n 's/^PROGRAMS //p'); bad=$(echo "$report" | sed -n 's/^BAD //p')
+            cases=$(echo "$report" | sed -n 's/.*: Passed, \([0-9][0-9]*\) test cases$/\1/p' | awk '{ s += $1 } END { print s + 0 }')
+            if [ "$rc" -ne 0 ] || [ "${progs:-0}" -lt 1 ] || [ "${bad:-1}" -ne 0 ]; then
+              echo "MultiSensorAktor $wf: FAILED (ctest exit $rc, ${progs:-0} programs)" | tee -a "$GITHUB_STEP_SUMMARY"; failed=1; continue
+            fi
+            echo "MultiSensorAktor $wf: ${progs} programs, ${cases} test cases, all passed" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          if [ "$failed" -ne 0 ]; then exit 1; fi
+          if [ "$ran" -eq 0 ]; then
+            echo "::warning::MultiSensorAktor: neither test-x64 nor test-x64-spi on app ref ${APP_REF}, suite not tested"
+          fi
 
       - name: RP2350 examples
         run: |
