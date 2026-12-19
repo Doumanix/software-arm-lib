@@ -840,8 +840,8 @@ TEST_CASE("SYSTEMB values of group objects of different sizes over the chunks of
 TEST_CASE("SYSTEMB value of a 1 bit object above 6 bit does not change the APCI of the sent group value", "[com_objects_systemb]")
 {
     // the value of an object up to 6 bit is sent in the 6 lower bits of the second APCI octet, bits 7 and 6 are
-    // the APCI of A_GroupValue_Write (KNX 03_03_07 Figure 7 p. 16;
-    // A_GroupValue_Response, Figure 5 p. 14, is built the same way)
+    // the APCI of A_GroupValue_Write (KNX 03_03_07 v02.01.01: A_GroupValue_Write 3.1.3 Figure 8 p. 17 (6 bit or less);
+    // A_GroupValue_Response 3.1.2 Figure 6 p. 14 (6 bit or less) is built the same way)
     IAP_Init_Flash(0xff);
     Fixture f;
 

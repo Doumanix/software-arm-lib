@@ -1359,8 +1359,9 @@ TEST_CASE("APCI services ignore a frame shorter than their PDU", "[protocol][APC
 TEST_CASE("setApciCommand keeps the APCI when the additional data exceeds 6 bit", "[protocol][APCI][apci-additional-data]")
 {
     // the additional data are the 6 lower bits of the second APCI octet, higher bits belong to the APCI
-    // (KNX 03_03_07: A_GroupValue_Response Figure 5 p. 14, A_GroupValue_Write Figure 7 p. 16,
-    // A_ADC_Response Figure 73 p. 107, A_Memory_Response Figure 75 p. 109)
+    // (KNX 03_03_07 v02.01.01: A_GroupValue_Response 3.1.2 Figure 6 p. 14 (6 bit or less), A_GroupValue_Write
+    // 3.1.3 Figure 8 p. 17 (6 bit or less), A_ADC_Response 3.5.2 Figure 73 p. 107 (Channel_nr), A_Memory_Response
+    // 3.5.3 Figure 75 p. 109 (number))
     uint8_t telegram[SBLIB_MAX_APDU_LENGTH + 16] = {0};
     initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD);
     const auto tpci = telegramTpciIndex(telegram);
