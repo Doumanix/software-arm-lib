@@ -20,6 +20,7 @@
  ---------------------------------------------------------------------------*/
 
 #include <sblib/eib/apci.h>
+#include <sblib/utils.h>
 #include <sblib/internal/bootloader_commands.h>
 #include <protocol.h>
 #include "prot_systemb_telegrams.h"
@@ -1372,9 +1373,9 @@ TEST_CASE("setApciCommand keeps the APCI when the additional data exceeds 6 bit"
     setApciCommand(telegram, command, additionalData);
 
     // for these commands apciCommand() contains the 6 data bits, so compare the command and the data separately
-    CHECK((apciCommand(telegram) & ~0x3F) == (command & ~0x3F));
-    CHECK((apciCommand(telegram) & 0x3F) == (additionalData & 0x3F));
-    CHECK((telegram[tpci + 1] & 0x3F) == (additionalData & 0x3F));
-    CHECK((telegram[tpci + 1] & 0xC0) == (command & 0xC0));
-    CHECK((telegram[tpci] & 0x03) == ((command >> 8) & 0x03));
+    CHECK((apciCommand(telegram) & ~ApciAdditionalData_Msk) == (command & ~ApciAdditionalData_Msk));
+    CHECK((apciCommand(telegram) & ApciAdditionalData_Msk) == (additionalData & ApciAdditionalData_Msk));
+    CHECK((telegram[tpci + 1] & ApciAdditionalData_Msk) == (additionalData & ApciAdditionalData_Msk));
+    CHECK((telegram[tpci + 1] & ~ApciAdditionalData_Msk) == (static_cast<uint8_t>(command) & ~ApciAdditionalData_Msk));
+    CHECK((telegram[tpci] & 0x03) == (HIGH_BYTE(command) & 0x03));
 }

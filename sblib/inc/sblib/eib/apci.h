@@ -17,6 +17,13 @@
 #define APCI_HIGH_BYTE       (6)
 #define APCI_LOW_BYTE        (7)
 
+// Additional data (e.g. 6 bit or less group value, ADC channel number, memory number) in the lower 6 bits of the
+// second APCI octet, the bits 7 and 6 of that octet belong to the APCI
+// (KNX 03_03_07 v02.01.01: A_GroupValue_Response 3.1.2 Figure 6 p. 14, A_GroupValue_Write 3.1.3 Figure 8 p. 17,
+// A_ADC_Response 3.5.2 Figure 73 p. 107, A_Memory_Response 3.5.3 Figure 75 p. 109).
+constexpr uint8_t ApciAdditionalData_Pos = 0;
+constexpr uint8_t ApciAdditionalData_Msk = 0x3f << ApciAdditionalData_Pos;
+
 /**
  * Application Layer commands (APCI)
  * @details <br>see KNX spec 2.1 3/3/7 page 8 ff.</b>
