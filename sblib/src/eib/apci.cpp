@@ -47,7 +47,7 @@ void setApciCommand(unsigned char* telegram, const ApciCommand newApciCommand, c
     // (KNX 03_03_07 v02.01.01: A_GroupValue_Response 3.1.2 Figure 6 p. 14 (6 bit or less), A_GroupValue_Write
     // 3.1.3 Figure 8 p. 17 (6 bit or less), A_ADC_Response 3.5.2 Figure 73 p. 107 (Channel_nr), A_Memory_Response
     // 3.5.3 Figure 75 p. 109 (number)).
-    telegram[telegramTpciIndex(telegram) + 1] |= additionalData & 0x3f;
+    telegram[telegramTpciIndex(telegram) + 1] |= additionalData & ApciAdditionalData_Msk;
 }
 
 /** @}*/
