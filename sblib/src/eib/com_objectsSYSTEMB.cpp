@@ -253,7 +253,7 @@ int ComObjectsSYSTEMB::firstObjectAddr(const int objno) const
 
 uint8_t* ComObjectsSYSTEMB::objectConfigTable()
 {
-    return ((BcuDefault*)bcu)->userMemoryPtr(((SYSTEMB*)bcu)->userEeprom->commsTabAddr());
+    return static_cast<BcuDefault*>(bcu)->userMemoryPtr(static_cast<SYSTEMB*>(bcu)->userEeprom->commsTabAddr());
 }
 
 uint8_t* ComObjectsSYSTEMB::objectFlagsTable()
@@ -272,7 +272,7 @@ uint8_t* ComObjectsSYSTEMB::objectFlagsTable()
     {
         return nullptr;
     }
-    return ((BcuDefault*)bcu)->userMemoryPtr(flagsAddr);
+    return static_cast<BcuDefault*>(bcu)->userMemoryPtr(flagsAddr);
 }
 
 ComConfig ComObjectsSYSTEMB::objectConfig(const int objno)
@@ -311,5 +311,6 @@ void ComObjectsSYSTEMB::requestValueReadOnInit()
 
 bool ComObjectsSYSTEMB::readObjectConfigTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
-    return ((BcuDefault*)bcu)->readUserMemory(((SYSTEMB*)bcu)->userEeprom->commsTabAddr() + offset, buffer, length);
+    return static_cast<BcuDefault*>(bcu)->readUserMemory(
+        static_cast<SYSTEMB*>(bcu)->userEeprom->commsTabAddr() + offset, buffer, length);
 }

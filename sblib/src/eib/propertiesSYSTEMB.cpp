@@ -481,12 +481,14 @@ LoadState PropertiesSYSTEMB::handleLoadStateMachine(const int objectIdx, const u
         }
         default:
         {
-            DB_PROPERTIES(printObjectIdx(objectIdx); serial.println(" unknown loadcontrol=0x", data[0], HEX, 2); serial.println(););
+            DB_PROPERTIES(printObjectIdx(objectIdx); serial.println(" unknown loadcontrol=0x", data[0], HEX, 2);
+                          serial.println(););
             break;
         }
     }
 
-    DB_PROPERTIES(serial.print("handleLoadStateMachine: "); printObjectIdx(objectIdx); serial.print(" "); printLoadState(newLoadState);serial.println(); serial.flush(););
+    DB_PROPERTIES(serial.print("handleLoadStateMachine: "); printObjectIdx(objectIdx); serial.print(" ");
+                  printLoadState(newLoadState); serial.println(); serial.flush(););
     return newLoadState;
 }
 
@@ -978,10 +980,12 @@ bool PropertiesSYSTEMB::readMcbElements(const int objectIdx, const int first, co
     return bcu->userEeprom->read(address, dst, count * UserEepromSYSTEMB::mcbElementSize);
 }
 
-bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const PropertyID propertyId, const int index, uint8_t* sendBuffer)
+bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const PropertyID propertyId, const int index,
+                                                 uint8_t* sendBuffer)
 {
-    // the base class sends PDT_VERSION and PDT_BITSET8 as PDT_GENERIC_02 and PDT_GENERIC_01, because PropertyDef::control
-    // has no room for them, and the access byte F1h/50h for all properties instead of the levels of Vol 6 Profiles A.2
+    // the base class sends PDT_VERSION and PDT_BITSET8 as PDT_GENERIC_02 and PDT_GENERIC_01, because
+    // PropertyDef::control has no room for them, and the access byte F1h/50h for all properties instead of the levels
+    // of Vol 6 Profiles A.2
     const bool found = PropertiesMASK0701::propertyDescReadTelegram(objectIdx, propertyId, index, sendBuffer);
     if (!found)
     {
@@ -1134,7 +1138,9 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
     {
         // the 4 byte value is backed by a 16 bit address in the EEPROM, the upper 16 bit are 0 (KNX 03_05_01 4.2.7)
         if ((start != 0) || (count != 1))
+        {
             return false; // only one element
+        }
 
         sendBuffer[telegramTpciIndex(sendBuffer) + 6] = 0;
         sendBuffer[telegramTpciIndex(sendBuffer) + 7] = 0;

@@ -161,7 +161,8 @@ private:
     static constexpr PropertyDef deviceObjectProps[17] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_DEVICE},
-        {PID_DEVICE_CONTROL, PDT_GENERIC_01 | PC_WRITABLE | PC_POINTER, PPT_USER_RAM_SHADOW + UserRam::DeviceControlShadowIndex},
+        {PID_DEVICE_CONTROL, PDT_GENERIC_01 | PC_WRITABLE | PC_POINTER,
+         PPT_USER_RAM_SHADOW + UserRam::DeviceControlShadowIndex},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + OT_DEVICE)},
         {PID_SERVICE_CONTROL, PDT_UNSIGNED_INT | PC_WRITABLE | PC_POINTER,
@@ -182,11 +183,12 @@ private:
         {PID_VERSION, PDT_GENERIC_02, ((VERSION_DPT217 & 0xFF) << 8) | (VERSION_DPT217 >> 8)},
         // stored at 010Eh and 010Fh like in a BCU, the property format differs from the stored one for
         // PID_MAX_RETRY_COUNT, see propertyValueReadTelegram() and propertyValueWriteTelegram()
-        {PID_ROUTING_COUNT, PDT_UNSIGNED_CHAR | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(routeCntOffset)},
+        {PID_ROUTING_COUNT, PDT_UNSIGNED_CHAR | PC_WRITABLE | PC_POINTER,
+         PD_USER_EEPROM_SYSTEMB_OFFSET(routeCntOffset)},
         {PID_MAX_RETRY_COUNT, PDT_GENERIC_01 | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_SYSTEMB_OFFSET(maxRetransmitOffset)},
-        // not stored, bit 0 is the programming mode of the BCU, see propertyValueReadTelegram(). PDT_BITSET8 does not fit
-        // into PropertyDef::control (bit 5 is PC_POINTER), so PDT_GENERIC_01 is used.
+        // not stored, bit 0 is the programming mode of the BCU, see propertyValueReadTelegram(). PDT_BITSET8 does
+        // not fit into PropertyDef::control (bit 5 is PC_POINTER), so PDT_GENERIC_01 is used.
         {PID_PROGMODE, PDT_GENERIC_01 | PC_WRITABLE, 0},
         PROPERTY_DEF_TABLE_END
     };
@@ -237,7 +239,8 @@ private:
     static constexpr PropertyDef GROUP_OBJECT_TAB_PROPS[6] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_GROUP_OBJECT_TABLE},
-        {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 3)},
+        {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
+         PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 3)},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(commsTabAddrOffset)},
         {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE, PD_USER_EEPROM_SYSTEMB_OFFSET(commsTabMcbOffset)},
         {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(ERROR_CODE_OFFSET + 2)},
@@ -254,7 +257,8 @@ private:
     static constexpr PropertyDef APP_PROGRAM1_PROPS[9] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_APPLICATION},
-        {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 4)},
+        {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
+         PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 4)},
         {PID_RUN_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
          PPT_USER_RAM_SHADOW + UserRam::RunStateShadowIndex},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(eibObjAddrOffset)},
@@ -270,7 +274,8 @@ private:
     static constexpr PropertyDef APP_PROGRAM2_PROPS[8] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_INTERFACE_PROGRAM},
-        {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 5)},
+        {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
+         PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 5)},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(commsSeg0AddrOffset)},
         {PID_PROGRAM_VERSION, PDT_GENERIC_05 | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_SYSTEMB_OFFSET(commsSeg0VerOffset)},

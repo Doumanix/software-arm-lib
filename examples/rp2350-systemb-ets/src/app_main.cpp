@@ -103,7 +103,8 @@ static void setupMemMapper()
 static void printAddress(const uint16_t address)
 {
     std::printf("physical address %u.%u.%u\n", address >> PHYSICAL_ADDRESS_AREA_Pos,
-                (address >> PHYSICAL_ADDRESS_LINE_Pos) & PHYSICAL_ADDRESS_LINE_Msk, address & PHYSICAL_ADDRESS_DEVICE_Msk);
+                (address >> PHYSICAL_ADDRESS_LINE_Pos) & PHYSICAL_ADDRESS_LINE_Msk,
+                address & PHYSICAL_ADDRESS_DEVICE_Msk);
 }
 
 /**

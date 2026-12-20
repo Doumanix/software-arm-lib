@@ -26,13 +26,13 @@ public:
      */
     static constexpr uint32_t ALLOCATION_OFFSET = 0x400;
     static constexpr uint32_t ALLOCATION_START = USER_EEPROM_START + ALLOCATION_OFFSET; //!< 0x3700
-    static constexpr uint32_t ALLOCATION_END = USER_EEPROM_START + USER_EEPROM_SIZE;         //!< 0x3F00, behind the last address
+    static constexpr uint32_t ALLOCATION_END = USER_EEPROM_START + USER_EEPROM_SIZE; //!< 0x3F00, behind the last octet
 
     /**
      * The memory control blocks (PID_MCB_TABLE, KNX 03_05_01 4.2.27, Table 12) of the five tables lie one behind the
-     * other in [MCB_FIELD_START, MCB_FIELD_END), each table with mcbElements() elements of mcbElementSize octets: segment
-     * size (4 octets, big endian), CRC control byte, read access (bit 7..4) and write access (bit 3..0), CRC (2 octets,
-     * big endian). The MCBs at 0x334D-0x3374 of former versions are not used any more.
+     * other in [MCB_FIELD_START, MCB_FIELD_END), each table with mcbElements() elements of mcbElementSize octets:
+     * segment size (4 octets, big endian), CRC control byte, read access (bit 7..4) and write access (bit 3..0), CRC
+     * (2 octets, big endian). The MCBs at 0x334D-0x3374 of former versions are not used any more.
      */
     static constexpr uint32_t MCB_FIELD_START = USER_EEPROM_START + 0x90; //!< 0x3390
     static constexpr uint32_t MCB_FIELD_END = USER_EEPROM_START + 0xC8;   //!< 0x33C8, behind the last element
@@ -308,7 +308,8 @@ public:
         return getUInt8(startAddr() + ERROR_CODE_OFFSET + tableIdx);
     }
 
-    /// Sets the error code of the table through the Memory API, false if @p tableIdx is invalid or the write is rejected
+    /// Sets the error code of the table through the Memory API, false if @p tableIdx is invalid or the write is
+    /// rejected
     bool setErrorCode(const uint32_t tableIdx, const uint8_t code)
     {
         if (tableIdx >= MCB_COUNT)
@@ -324,8 +325,8 @@ public:
     }
 
     /**
-     * Upper end of the segments of the tables in use (address and allocationSize() != 0), at least ALLOCATION_START. The
-     * table @p exceptIdx is not counted, so that its segment is free for a new allocation.
+     * Upper end of the segments of the tables in use (address and allocationSize() != 0), at least ALLOCATION_START.
+     * The table @p exceptIdx is not counted, so that its segment is free for a new allocation.
      *
      * @param exceptIdx table to ignore, a value >= 5 ignores none
      * @return first address behind the topmost segment
@@ -480,7 +481,8 @@ private:
 
     static_assert(commsSeg0McbOffset + MCB_ELEMENT_COUNTS[4] * mcbElementSize == MCB_FIELD_END - USER_EEPROM_START,
                   "the MCB field must end at MCB_FIELD_END");
-    static_assert(MCB_FIELD_END <= USER_EEPROM_START + BCU2_HEAD_OFFSET, "the MCB field must end before the head inherited from BCU2");
+    static_assert(MCB_FIELD_END <= USER_EEPROM_START + BCU2_HEAD_OFFSET,
+                  "the MCB field must end before the head inherited from BCU2");
     static_assert((MCB_ELEMENT_COUNTS[0] <= MCB_MAX_ELEMENTS) && (MCB_ELEMENT_COUNTS[1] <= MCB_MAX_ELEMENTS) &&
                   (MCB_ELEMENT_COUNTS[2] <= MCB_MAX_ELEMENTS) && (MCB_ELEMENT_COUNTS[3] <= MCB_MAX_ELEMENTS) &&
                   (MCB_ELEMENT_COUNTS[4] <= MCB_MAX_ELEMENTS), "clearMcb() needs room for the elements of each table");
