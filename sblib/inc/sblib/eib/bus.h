@@ -10,6 +10,28 @@
 #ifndef SBLIB_KNX_BUS_H_
 #define SBLIB_KNX_BUS_H_
 
+#ifdef SBLIB_BUS_MONITOR
+#include <sblib/libconfig.h>
+#include <sblib/platform_detect.h>
+
+#ifndef SBLIB_PLATFORM_RP2350
+#error "SBLIB_BUS_MONITOR needs the RP2350: the time of the start bit comes from its edge capture"
+#endif
+#ifdef BUSMONITOR
+#error "SBLIB_BUS_MONITOR and the serial debug mode BUSMONITOR exclude each other"
+#endif
+
+#include <atomic>
+
+#ifndef SBLIB_BUS_MONITOR_DEPTH
+#define SBLIB_BUS_MONITOR_DEPTH 16
+#endif
+// The ring index is the free running count masked with the depth
+static_assert(SBLIB_BUS_MONITOR_DEPTH >= 1 && SBLIB_BUS_MONITOR_DEPTH <= 256 &&
+                      (SBLIB_BUS_MONITOR_DEPTH & (SBLIB_BUS_MONITOR_DEPTH - 1)) == 0,
+              "SBLIB_BUS_MONITOR_DEPTH must be a power of 2 from 1 to 256");
+#endif
+
 #include <sblib/timer.h>
 #include <sblib/eib/addr_tables.h>
 #include <sblib/eib/bcu_const.h>
@@ -258,6 +280,68 @@ public:
     [[nodiscard]] uint16_t extraAddress(uint8_t index) const;
 #endif
 
+#ifdef SBLIB_BUS_MONITOR
+    /** A frame or acknowledge seen on the bus, as read by @ref monitorRead */
+    struct MonitorFrame
+    {
+        uint32_t startUs;           //!< System time in us (time_us_32()) of the first falling edge of the frame
+        uint8_t status;             //!< Bits MONITOR_*_Msk of bus_const.h, 0 if the frame is without error
+        TelegramLength len;         //!< Number of octets in data, including the checksum
+        uint8_t data[TelegramBufferSize]; //!< The octets as received, with the checksum
+    };
+
+    /**
+     * @brief Switch the bus monitor on or off and empty its ring.
+     *
+     * @details With the monitor on, every frame that ends on the bus is stored in a ring for @ref monitorRead: data
+     *          frames (correct or not, to us or to anyone), the one-octet acknowledges (ACK, NAK, BUSY) and
+     *          frames that are cut off. Off, the bus interrupt only reads the switch. Every call empties the ring and
+     *          sets both counters to 0, also when the state does not change. Callable from the main program while
+     *          the bus runs, without disabling interrupts (see the comment in bus.cpp).
+     *          The monitor does not change the receive path (@ref telegram, @ref telegramReceived) and does not
+     *          stop the acknowledges of the library: for a passive monitor the application clears
+     *          BCU_STATUS_LINK_LAYER in the layer status of its CallbackBus.
+     *          Not seen: frames and acknowledges that this device sends (it does not read them back) and edges
+     *          shorter than 3 us (filtered as spikes). Only when a frame of this device collides with another one,
+     *          the library goes on receiving it: the octets sent up to the collision and the rest of the frame
+     *          that continues are stored as one frame that starts with the start bit of this device.
+     *          The status bits are listed in bus_const.h. A frame of more than TelegramBufferSize octets is stored
+     *          with its first TelegramBufferSize octets, MONITOR_TRUNCATED_Msk and MONITOR_FRAME_ERROR_Msk.
+     *
+     * @param on - True to store the frames of the bus, false to store nothing.
+     */
+    void monitorMode(bool on);
+
+    /**
+     * @brief Take the oldest frame out of the monitor ring.
+     *
+     * @details Call from the main program (one reader). The ring holds SBLIB_BUS_MONITOR_DEPTH frames; the bus
+     *          interrupt is the only writer. A frame that finds the ring full is dropped (the older ones stay) and
+     *          counted by @ref monitorLost.
+     *
+     * @param frame - Receives the frame. Only frame.len octets of frame.data are written.
+     * @return True if a frame was taken, false if the ring is empty (frame is not changed).
+     */
+    bool monitorRead(MonitorFrame& frame);
+
+    /**
+     * @brief Number of frames that were dropped because the ring was full, since the last @ref monitorMode.
+     *
+     * @return The count, 32 bit, wraps around.
+     */
+    [[nodiscard]] uint32_t monitorLost() const;
+
+    /**
+     * @brief Number of all frames seen since the last @ref monitorMode, the dropped ones included.
+     *
+     * @details The difference of two readings minus the difference of @ref monitorLost is the number of frames that
+     *          were stored in between. Both counters are single 32 bit reads; two reads one after the other may
+     *          differ by a frame that ended in between.
+     * @return The count, 32 bit, wraps around.
+     */
+    [[nodiscard]] uint32_t monitorSeen() const;
+#endif
+
     /**
      * The received telegram.
      * The higher layer process should not change the telegram data in the buffer!
@@ -411,6 +495,18 @@ private:
 
     /** Count one ended sending process with the given result */
     void recordSendResult(SendResult result);
+#endif
+#ifdef SBLIB_BUS_MONITOR
+    /** Store the frame in rx_telegram in the monitor ring. Only called in the bus interrupt. */
+    void monitorStore();
+
+    volatile bool monitorOn = false;            //!< Frames are stored. Written by the main program.
+    uint32_t monitorStartUs = 0;                //!< Time of the first falling edge of the frame being received
+    volatile uint32_t monitorSeenCount = 0;     //!< All frames seen. Written by the bus interrupt or the main program
+    volatile uint32_t monitorLostCount = 0;     //!< Frames dropped. Written by the bus interrupt or the main program
+    std::atomic<uint32_t> monitorHead{0};       //!< Frames stored, free running. Written by the bus interrupt
+    std::atomic<uint32_t> monitorTail{0};       //!< Frames taken, free running. Written by the main program
+    MonitorFrame monitorRing[SBLIB_BUS_MONITOR_DEPTH];
 #endif
 };
 

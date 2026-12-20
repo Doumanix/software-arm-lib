@@ -62,6 +62,24 @@ transport layer of the library knows only the own address. Without the option th
 images do not change. The option changes the layout of `Bus`: the library and the application must be built with the
 same setting (the CMake targets of the sblib pass it on to the application). See `bus.h` for the details.
 
+## Bus monitor (option `SBLIB_BUS_MONITOR`)
+
+The CMake option `SBLIB_BUS_MONITOR` (default OFF, RP2350 only; on the LPC11xx the build stops with an `#error`, and it
+excludes the serial debug mode `BUSMONITOR`) lets the application read every frame that ends on the bus: correct and
+faulty data frames, to us or to anyone, and the one-octet acknowledges (ACK, NAK, BUSY). `Bus::monitorMode(on)` switches
+the monitor on or off and empties the ring, `Bus::monitorRead(frame)` takes the oldest entry out of the main program:
+the raw octets with the checksum, a status and the system time in us of the first falling edge of the frame (the time
+of the edge capture of the RP2350, not of the interrupt). The status has the bits frame error (stop bit, length,
+preamble), bit error (timing), parity error and truncated (more octets than the telegram buffer holds); a checksum error
+is no bit, the reader calculates it. The ring is written by the bus interrupt and read by the main program without
+disabling interrupts (one writer, one reader, see `bus.cpp`); it holds `SBLIB_BUS_MONITOR_DEPTH` frames (a power of 2,
+default 16). A frame that finds it full is dropped and counted: `monitorLost()` counts the dropped frames,
+`monitorSeen()` all frames since the last `monitorMode()`. Frames and acknowledges that the device sends itself are not
+stored. The monitor does not change the receive path and does not stop the acknowledges: for a passive device the
+application clears `BCU_STATUS_LINK_LAYER` in the layer status. Without the option the library is built as before and
+the images do not change. The option changes the layout of `Bus` and `Timer`: the library and the application must be
+built with the same setting (the CMake targets of the sblib pass it on to the application). See `bus.h` for the details.
+
 ## Interface to upper layers
 See `bus.h` for details.
 

@@ -527,6 +527,14 @@ void Bus::handleTelegram(const bool valid)
         }
     );
 
+#ifdef SBLIB_BUS_MONITOR
+    // Every frame that ended, also an acknowledge or a faulty one, before the processing below changes rx_error
+    if (monitorOn && nextByteIndex != 0)
+    {
+        monitorStore();
+    }
+#endif
+
     sendAck = 0;                                              // clear any pending ACK TX
     int time = SEND_WAIT_TIME - PRE_SEND_TIME;                // default wait time after bus action
     state = Bus::WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE; // default next state is wait for 50 bit times for pending tx or new rx
@@ -939,6 +947,12 @@ STATE_SWITCH:
             checksum = 0xff;
             sendAck = 0;
             valid = true;
+#ifdef SBLIB_BUS_MONITOR
+            if (monitorOn)
+            {
+                monitorStartUs = timer.captureTimeUs(captureChannel); // the falling edge of the start bit
+            }
+#endif
 
             //todo if timer was  disabled for power saving and enable in this state
             // no break here as we have received a capture event - falling edge of the start bit
@@ -1252,6 +1266,15 @@ STATE_SWITCH:
             {
                 const auto captureTime = timer.capture(captureChannel);
                 const auto pwmTime = timer.match(pwmChannel);
+
+#ifdef SBLIB_BUS_MONITOR
+                // The start of our own frame, if it ends in a collision and is then received as a frame. An edge
+                // that is too early starts a received frame below and replaces this time.
+                if (monitorOn && nextByteIndex == 0)
+                {
+                    monitorStartUs = timer.captureTimeUs(captureChannel);
+                }
+#endif
 
                 // If it's too early, we can either ignore it or switch to RX. Obviously, ignoring
                 // actually means to lose a telegram (which would need to be repeated by the sender
@@ -1716,6 +1739,104 @@ uint16_t Bus::extraAddress(const uint8_t index) const
         return 0;
     }
     return extraAddresses[index];
+}
+#endif
+
+#ifdef SBLIB_BUS_MONITOR
+/*
+ * Ring of the bus monitor: one writer (the bus interrupt, monitorStore()) and one reader (the main program,
+ * monitorRead()) on the same core. monitorHead and monitorTail count the frames stored and taken and are never
+ * reset while the monitor runs, so head - tail is the fill level (0 to the depth) and a full ring is told from an
+ * empty one without a spare slot. Each counter has one writer. The writer stores the frame in the slot first and
+ * publishes it with a release store of monitorHead; the reader sees the slot after an acquire load of monitorHead,
+ * copies it and only then gives the slot back with a release store of monitorTail. The writer uses a slot only when
+ * the acquire load of monitorTail shows it given back. So a slot is never read and written at the same time, and
+ * neither side waits for the other or disables interrupts. The interrupt cannot be interrupted by the main program,
+ * so monitorStore() runs as a whole between two instructions of the main program.
+ * monitorMode() first stops the writer (monitorOn = false: an interrupt after that store stores nothing, one before
+ * it has finished), then empties the ring by tail = head and clears the counters, then sets monitorOn.
+ */
+namespace
+{
+    constexpr uint16_t MONITOR_RX_FRAME_ERRORS = RX_STOPBIT_ERROR | RX_LENGTH_ERROR | RX_PREAMBLE_ERROR;
+    constexpr uint16_t MONITOR_RX_BIT_ERRORS = RX_TIMING_ERROR | RX_TIMING_ERROR_SPIKE;
+    constexpr uint32_t MONITOR_RING_MASK = SBLIB_BUS_MONITOR_DEPTH - 1;
+
+    uint8_t monitorStatus(const uint16_t rxError)
+    {
+        uint8_t status = 0;
+        if (rxError & MONITOR_RX_FRAME_ERRORS)
+        {
+            status |= MONITOR_FRAME_ERROR_Msk;
+        }
+        if (rxError & MONITOR_RX_BIT_ERRORS)
+        {
+            status |= MONITOR_BIT_ERROR_Msk;
+        }
+        if (rxError & RX_PARITY_ERROR)
+        {
+            status |= MONITOR_PARITY_ERROR_Msk;
+        }
+        if (rxError & RX_LENGTH_ERROR)
+        {
+            status |= MONITOR_TRUNCATED_Msk;
+        }
+        return status;
+    }
+} // namespace
+
+void Bus::monitorStore()
+{
+    monitorSeenCount = monitorSeenCount + 1;
+    const uint32_t head = monitorHead.load(std::memory_order_relaxed);
+    if (head - monitorTail.load(std::memory_order_acquire) > MONITOR_RING_MASK)
+    {
+        monitorLostCount = monitorLostCount + 1; // ring full: the older frames stay
+        return;
+    }
+
+    MonitorFrame& entry = monitorRing[head & MONITOR_RING_MASK];
+    entry.startUs = monitorStartUs;
+    entry.status = monitorStatus(rx_error);
+    entry.len = nextByteIndex;
+    memcpy(entry.data, rx_telegram, nextByteIndex);
+    monitorHead.store(head + 1, std::memory_order_release);
+}
+
+void Bus::monitorMode(const bool on)
+{
+    monitorOn = false;
+    monitorTail.store(monitorHead.load(std::memory_order_relaxed), std::memory_order_release);
+    monitorSeenCount = 0;
+    monitorLostCount = 0;
+    monitorOn = on;
+}
+
+bool Bus::monitorRead(MonitorFrame& frame)
+{
+    const uint32_t tail = monitorTail.load(std::memory_order_relaxed);
+    if (monitorHead.load(std::memory_order_acquire) == tail)
+    {
+        return false;
+    }
+
+    const MonitorFrame& entry = monitorRing[tail & MONITOR_RING_MASK];
+    frame.startUs = entry.startUs;
+    frame.status = entry.status;
+    frame.len = entry.len;
+    memcpy(frame.data, entry.data, entry.len);
+    monitorTail.store(tail + 1, std::memory_order_release);
+    return true;
+}
+
+uint32_t Bus::monitorLost() const
+{
+    return monitorLostCount;
+}
+
+uint32_t Bus::monitorSeen() const
+{
+    return monitorSeenCount;
 }
 #endif
 

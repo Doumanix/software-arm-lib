@@ -40,6 +40,15 @@ if(NOT SBLIB_BUS_EXTRA_ADDRESSES MATCHES "^[0-9]+$" OR SBLIB_BUS_EXTRA_ADDRESSES
     message(FATAL_ERROR "SBLIB_BUS_EXTRA_ADDRESSES (${SBLIB_BUS_EXTRA_ADDRESSES}) must be a number from 0 to 255")
 endif()
 
+# Bus monitor hook: every frame on the bus (also faulty ones and acknowledges) with its status and the time of its start
+# bit, Bus::monitorMode(), Bus::monitorRead(). RP2350 only (the time comes from its edge capture).
+# OFF is the default: the library is built as before. The ring holds SBLIB_BUS_MONITOR_DEPTH entries (a power of 2).
+option(SBLIB_BUS_MONITOR "Enable the bus monitor hook of Bus (RP2350 only)." OFF)
+set(SBLIB_BUS_MONITOR_DEPTH 16 CACHE STRING "Number of frames of the bus monitor ring (power of 2, 1..256)")
+if(SBLIB_BUS_MONITOR AND NOT SBLIB_BUS_MONITOR_DEPTH MATCHES "^(1|2|4|8|16|32|64|128|256)$")
+    message(FATAL_ERROR "SBLIB_BUS_MONITOR_DEPTH (${SBLIB_BUS_MONITOR_DEPTH}) must be a power of 2 from 1 to 256")
+endif()
+
 if(SBLIB_MCU STREQUAL "RP2350")
     enable_language(C ASM)
     if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -73,6 +82,8 @@ if(SBLIB_MCU STREQUAL "RP2350")
         $<$<BOOL:${SBLIB_BUS_SEND_RESULT}>:SBLIB_BUS_SEND_RESULT>
         $<$<BOOL:${SBLIB_BUS_SEND_KEEP_SOURCE}>:SBLIB_BUS_SEND_KEEP_SOURCE>
         $<$<NOT:$<STREQUAL:${SBLIB_BUS_EXTRA_ADDRESSES},0>>:SBLIB_BUS_EXTRA_ADDRESSES=${SBLIB_BUS_EXTRA_ADDRESSES}>
+        $<$<BOOL:${SBLIB_BUS_MONITOR}>:SBLIB_BUS_MONITOR>
+        $<$<BOOL:${SBLIB_BUS_MONITOR}>:SBLIB_BUS_MONITOR_DEPTH=${SBLIB_BUS_MONITOR_DEPTH}>
     )
     target_link_libraries(sblib_rp2350 PUBLIC
         hardware_clocks
@@ -196,6 +207,10 @@ foreach(target ${TARGET_ARM} ${TARGET_ARM_OG} ${TARGET_X86} ${TARGET_X64})
     target_compile_definitions(${target} PUBLIC $<$<BOOL:${SBLIB_BUS_SEND_KEEP_SOURCE}>:SBLIB_BUS_SEND_KEEP_SOURCE>)
     target_compile_definitions(${target} PUBLIC
         $<$<NOT:$<STREQUAL:${SBLIB_BUS_EXTRA_ADDRESSES},0>>:SBLIB_BUS_EXTRA_ADDRESSES=${SBLIB_BUS_EXTRA_ADDRESSES}>)
+    # The LPC targets stop with an #error in bus.h when the option is on
+    target_compile_definitions(${target} PUBLIC
+        $<$<BOOL:${SBLIB_BUS_MONITOR}>:SBLIB_BUS_MONITOR>
+        $<$<BOOL:${SBLIB_BUS_MONITOR}>:SBLIB_BUS_MONITOR_DEPTH=${SBLIB_BUS_MONITOR_DEPTH}>)
 endforeach()
 
 # ARM includes

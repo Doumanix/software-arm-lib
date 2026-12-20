@@ -68,6 +68,9 @@ namespace timer_emulation
         uint32_t pulseStartUs = 0; // bus PWM: actual start of the pulse (TX HIGH)
 
         uint32_t captureValue[CaptureChannels] = {};
+#ifdef SBLIB_BUS_MONITOR
+        uint32_t captureTimeUs[CaptureChannels] = {}; // system time of the edge of the last capture
+#endif
         int captureModeValue[CaptureChannels] = {};
         // Last restart of the counter (RESET, value(), restart()): capture of an edge before it
         uint32_t cycleChangeUs = 0; // system time from which startUs is valid

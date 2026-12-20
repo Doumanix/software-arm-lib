@@ -1019,6 +1019,13 @@ unsigned int Timer::capture(const int channel) const
     return timers[timerNum].captureValue[channel];
 }
 
+#ifdef SBLIB_BUS_MONITOR
+uint32_t Timer::captureTimeUs(const int channel) const
+{
+    return timers[timerNum].captureTimeUs[channel];
+}
+#endif
+
 void Timer::pwmEnable(const int channel) const
 {
     // PWM is emulated only for the bus: MAT0 of the bus timer starts the pulse on PIN_EIB_TX

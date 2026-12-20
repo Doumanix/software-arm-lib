@@ -169,4 +169,19 @@ enum TxErrorCode : uint16_t
 
 #define PRE_SEND_TIME       BIT_TIMES_DELAY(1) //!< Time to listen for bus activity before sending starts: BIT_TIME * 1
 
+#ifdef SBLIB_BUS_MONITOR
+/**
+ * Status bits of a frame of the bus monitor (Bus::MonitorFrame::status). A checksum error has no bit: the receiver
+ * of the frame calculates it from the octets.
+ */
+constexpr uint8_t MONITOR_FRAME_ERROR_Pos = 0;                                       //!< Stop bit, length or preamble
+constexpr uint8_t MONITOR_FRAME_ERROR_Msk = static_cast<uint8_t>(1u << MONITOR_FRAME_ERROR_Pos);
+constexpr uint8_t MONITOR_BIT_ERROR_Pos = 1;                                         //!< Bit timing, spike
+constexpr uint8_t MONITOR_BIT_ERROR_Msk = static_cast<uint8_t>(1u << MONITOR_BIT_ERROR_Pos);
+constexpr uint8_t MONITOR_PARITY_ERROR_Pos = 2;                                      //!< Parity of an octet
+constexpr uint8_t MONITOR_PARITY_ERROR_Msk = static_cast<uint8_t>(1u << MONITOR_PARITY_ERROR_Pos);
+constexpr uint8_t MONITOR_TRUNCATED_Pos = 3;                                         //!< Octets after the buffer lost
+constexpr uint8_t MONITOR_TRUNCATED_Msk = static_cast<uint8_t>(1u << MONITOR_TRUNCATED_Pos);
+#endif
+
 #endif /* SBLIB_KNX_BUS_CONST_H_ */
