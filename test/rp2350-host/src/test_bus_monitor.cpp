@@ -763,3 +763,93 @@ TEST_CASE("bus monitor: a frame of this device that ends in a collision is store
     CHECK(offsetUs >= 0);
     CHECK(offsetUs <= START_TOLERANCE_US);
 }
+
+namespace
+{
+
+    constexpr size_t SWITCH_AFTER_CHARS = 3; // the monitor is switched in the middle of a frame, after this many characters
+
+    // The other device sends the frames at the given times (us after the call); `switches` calls monitorMode() at the
+    // given times, from the main program as the hardware simulation runs. Returns what the monitor holds at the end.
+    struct Switch
+    {
+        uint64_t atUs;
+        bool on;
+    };
+
+    Outcome playWithSwitches(const std::vector<Item>& items, const std::vector<Switch>& switches)
+    {
+        startBus();
+        Consumer consumer;
+        const uint64_t t0 = sim::now();
+        Outcome o;
+        uint64_t end = 0;
+        for (const auto& item: items)
+        {
+            remoteSend(t0 + item.atUs, item.bytes);
+            o.starts.push_back(t0 + item.atUs);
+            end = std::max(end, item.atUs + item.bytes.size() * RemoteCharUs);
+        }
+        for (const auto& s: switches)
+        {
+            sim::atHardware(t0 + s.atUs, [on = s.on]() { bus->monitorMode(on); });
+        }
+        runMain(consumer, end + SETTLE_US);
+        o.frames = readAll();
+        o.seen = bus->monitorSeen();
+        o.lost = bus->monitorLost();
+        return o;
+    }
+
+} // namespace
+
+TEST_CASE("bus monitor: switched on in the middle of a frame, that frame is not stored, the next one is",
+          "[rp2350][bus][monitor]")
+{
+    const auto running = toGroup(GroupAddress, 1);
+    const auto next = toGroup(GroupAddress, 2);
+    const uint64_t nextAt = FIRST_FRAME_US + running.size() * RemoteCharUs + AFTER_FRAME_US;
+    const Outcome o = playWithSwitches({{FIRST_FRAME_US, running, {}}, {nextAt, next, {}}},
+                                       {{FIRST_FRAME_US + SWITCH_AFTER_CHARS * RemoteCharUs, true}});
+    REQUIRE(o.frames.size() == 1);
+    CHECK(octets(o.frames[0]) == next);
+    CHECK(o.frames[0].status == 0);
+    CHECK(o.frames[0].startUs == static_cast<uint32_t>(o.starts[1]));
+    CHECK(o.seen == 1);
+    CHECK(o.lost == 0);
+}
+
+TEST_CASE("bus monitor: switched on between a frame and its acknowledge, the acknowledge is stored",
+          "[rp2350][bus][monitor]")
+{
+    const auto frame = toIndividual(FOREIGN_ADDRESS);
+    const uint64_t frameEnd = FIRST_FRAME_US + (frame.size() - 1) * RemoteCharUs + StopEndUs;
+    const uint64_t ackAt = frameEnd + AckDelayUs;
+    constexpr uint64_t SWITCH_BEFORE_ACK_US = 500;
+    const Outcome o = playWithSwitches({{FIRST_FRAME_US, frame, {}}, {ackAt, {SB_BUS_ACK}, {}}},
+                                       {{ackAt - SWITCH_BEFORE_ACK_US, true}});
+    REQUIRE(o.frames.size() == 1);
+    CHECK(octets(o.frames[0]) == std::vector<uint8_t>{SB_BUS_ACK});
+    CHECK(o.frames[0].status == 0);
+    CHECK(o.frames[0].startUs == static_cast<uint32_t>(o.starts[1]));
+    CHECK(o.seen == 1);
+}
+
+TEST_CASE("bus monitor: switched off in the middle of a frame and on again at once, that frame is not stored",
+          "[rp2350][bus][monitor]")
+{
+    const auto running = toGroup(GroupAddress, 1);
+    const auto next = toGroup(GroupAddress, 2);
+    const uint64_t nextAt = FIRST_FRAME_US + running.size() * RemoteCharUs + AFTER_FRAME_US;
+    const uint64_t switchAt = FIRST_FRAME_US + SWITCH_AFTER_CHARS * RemoteCharUs;
+    // on from the start (first switch at 0), then off and on in the middle of the first frame
+    const Outcome o = playWithSwitches({{FIRST_FRAME_US, running, {}}, {nextAt, next, {}}},
+                                       {{0, true}, {switchAt, false}, {switchAt, true}});
+    REQUIRE(o.frames.size() == 1);
+    CHECK(octets(o.frames[0]) == next);
+    CHECK(o.frames[0].startUs == static_cast<uint32_t>(o.starts[1]));
+    CHECK(o.seen == 1);
+    // counter-check: without the switching both frames are stored
+    const Outcome both = playWithSwitches({{FIRST_FRAME_US, running, {}}, {nextAt, next, {}}}, {{0, true}});
+    CHECK(both.frames.size() == 2);
+}
