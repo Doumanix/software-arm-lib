@@ -860,3 +860,142 @@ TEST_CASE("SYSTEMB value of a 1 bit object above 6 bit does not change the APCI 
     CHECK((telegram[telegramTpciIndex(telegram) + 1] & 0xC0) == 0x80);
     CHECK((telegram[telegramTpciIndex(telegram) + 1] & 0x3F) == 0x01);
 }
+
+namespace
+{
+    constexpr uint8_t ERASED_FLASH = 0xff;
+
+    // KNX spec v2.1 3/5/1 section 4.12.5.2.4.1.4: type 14 has 14 octets, types 21 to 254 have type - 6 octets,
+    // type 255 has 252 octets
+    constexpr uint8_t TYPE_WITH_14_OCTETS = MAXDATA;
+    constexpr uint8_t TYPE_WITH_15_OCTETS = 21;
+    constexpr uint8_t TYPE_WITH_17_OCTETS = 23;
+    constexpr uint8_t TYPE_WITH_252_OCTETS = 255;
+    constexpr int OCTETS_OF_LARGEST_TYPE = 252;
+
+    /// The values of the first three objects of the largest type fill the user RAM up to 14 octets before its end
+    constexpr int OBJECTS_BEFORE_END_OF_RAM = 3;
+    constexpr int OCTETS_FREE = 14;
+    constexpr int VALUE_OBJECT = OBJECTS_BEFORE_END_OF_RAM;
+
+    /// Octets that a value of the shadow bytes size reaches behind the user RAM
+    constexpr uint32_t OCTETS_BEHIND_END_OF_RAM = UserRam::ShadowSize;
+
+    constexpr uint8_t RUN_STATE_MARKER = 0x11;
+    constexpr uint8_t DEVICE_CONTROL_MARKER = 0x22;
+    constexpr uint8_t PEI_TYPE_MARKER = 0x33;
+    constexpr unsigned int WRITTEN_INTEGER = 0xFFFFFFFFu;
+    constexpr uint8_t WRITTEN_OCTET = 0xFF;
+
+    /// Object 3 has the type @p type, the objects before it have the largest type
+    void setObjectsBeforeEndOfRam(Fixture& f, const uint8_t type)
+    {
+        f.setObjects(VALUE_OBJECT + 1);
+        for (int objno = 0; objno < VALUE_OBJECT; ++objno)
+        {
+            f.setObjectType(objno, TYPE_WITH_252_OCTETS);
+        }
+        f.setObjectType(VALUE_OBJECT, type);
+    }
+
+    void setMarkers(Fixture& f)
+    {
+        f.bcu.userRam->runState() = RUN_STATE_MARKER;
+        f.bcu.userRam->deviceControl() = DEVICE_CONTROL_MARKER;
+        f.bcu.userRam->peiType() = PEI_TYPE_MARKER;
+    }
+
+    void checkMarkers(Fixture& f)
+    {
+        CHECK(f.bcu.userRam->runState() == RUN_STATE_MARKER);
+        CHECK(f.bcu.userRam->deviceControl() == DEVICE_CONTROL_MARKER);
+        CHECK(f.bcu.userRam->peiType() == PEI_TYPE_MARKER);
+    }
+} // namespace
+
+TEST_CASE("SYSTEMB value pointer of a group object is null if the value does not fit into the user RAM",
+          "[com_objects_systemb]")
+{
+    IAP_Init_Flash(ERASED_FLASH);
+    Fixture f;
+    const uint32_t valueStart = f.bcu.userRam->startAddr() + 2 + OBJECTS_BEFORE_END_OF_RAM * OCTETS_OF_LARGEST_TYPE;
+    REQUIRE(f.bcu.userRam->endAddr() + 1 - valueStart == OCTETS_FREE);
+
+    SECTION("a value that ends at the last octet of the user RAM is valid")
+    {
+        setObjectsBeforeEndOfRam(f, TYPE_WITH_14_OCTETS);
+        REQUIRE(f.bcu.comObjects->objectSize(VALUE_OBJECT) == OCTETS_FREE);
+        CHECK(f.bcu.comObjects->objectValuePtr(VALUE_OBJECT) == &(*f.bcu.userRam)[valueStart]);
+    }
+
+    SECTION("a value that ends one octet behind the user RAM has no pointer")
+    {
+        setObjectsBeforeEndOfRam(f, TYPE_WITH_15_OCTETS);
+        REQUIRE(f.bcu.comObjects->objectSize(VALUE_OBJECT) == OCTETS_FREE + 1);
+        CHECK(f.bcu.comObjects->objectValuePtr(VALUE_OBJECT) == nullptr);
+    }
+
+    SECTION("a value that starts in the user RAM and ends far behind it has no pointer")
+    {
+        setObjectsBeforeEndOfRam(f, TYPE_WITH_252_OCTETS);
+        CHECK(f.bcu.comObjects->objectValuePtr(VALUE_OBJECT) == nullptr);
+    }
+
+    SECTION("the values in front of it are valid")
+    {
+        setObjectsBeforeEndOfRam(f, TYPE_WITH_252_OCTETS);
+        for (int objno = 0; objno < VALUE_OBJECT; ++objno)
+        {
+            INFO("group object " << objno);
+            CHECK(f.bcu.comObjects->objectValuePtr(objno) ==
+                  &(*f.bcu.userRam)[f.bcu.userRam->startAddr() + 2 + objno * OCTETS_OF_LARGEST_TYPE]);
+        }
+    }
+
+    SECTION("a value that starts in the user EEPROM has no pointer")
+    {
+        // the 51st object of the largest type starts at 0x3736, behind the user RAM and in the user EEPROM
+        constexpr int OBJECTS_UP_TO_EEPROM = 51;
+        f.setObjects(OBJECTS_UP_TO_EEPROM);
+        for (int objno = 0; objno < OBJECTS_UP_TO_EEPROM; ++objno)
+        {
+            f.setObjectType(objno, TYPE_WITH_252_OCTETS);
+        }
+        const uint32_t lastValue = f.bcu.userRam->startAddr() + 2 + (OBJECTS_UP_TO_EEPROM - 1) * OCTETS_OF_LARGEST_TYPE;
+        REQUIRE(f.bcu.userEeprom->inRange(lastValue));
+        CHECK(f.bcu.comObjects->objectValuePtr(OBJECTS_UP_TO_EEPROM - 1) == nullptr);
+    }
+}
+
+TEST_CASE("SYSTEMB writing a group object over the end of the user RAM changes no shadow octets",
+          "[com_objects_systemb]")
+{
+    IAP_Init_Flash(ERASED_FLASH);
+    Fixture f;
+    // the value ends three octets behind the user RAM, that is on the shadow octets and not on the heap
+    setObjectsBeforeEndOfRam(f, TYPE_WITH_17_OCTETS);
+    REQUIRE(f.bcu.comObjects->objectSize(VALUE_OBJECT) == OCTETS_FREE + OCTETS_BEHIND_END_OF_RAM);
+    setMarkers(f);
+
+    SECTION("objectWrite() with an integer")
+    {
+        f.bcu.comObjects->objectWrite(VALUE_OBJECT, WRITTEN_INTEGER);
+        checkMarkers(f);
+        CHECK(f.bcu.comObjects->objectRead(VALUE_OBJECT) == 0);
+    }
+
+    SECTION("objectWrite() with octets")
+    {
+        const std::vector<uint8_t> value(OCTETS_FREE + OCTETS_BEHIND_END_OF_RAM, WRITTEN_OCTET);
+        f.bcu.comObjects->objectWrite(VALUE_OBJECT, value.data());
+        checkMarkers(f);
+        CHECK(f.bcu.comObjects->objectRead(VALUE_OBJECT) == 0);
+    }
+
+    SECTION("the object in front of it is written as before")
+    {
+        f.bcu.comObjects->objectWrite(VALUE_OBJECT - 1, WRITTEN_INTEGER);
+        checkMarkers(f);
+        CHECK(f.bcu.comObjects->objectRead(VALUE_OBJECT - 1) == WRITTEN_INTEGER);
+    }
+}

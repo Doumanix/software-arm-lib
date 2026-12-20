@@ -267,8 +267,13 @@ void ComObjects::setObjectFlags(const int objno, const int flags)
 
 unsigned int ComObjects::objectRead(const int objno)
 {
+    const uint8_t* valuePtr = objectValuePtr(objno);
+    if (valuePtr == nullptr)
+    {
+        return 0; // the value is not in the user memory
+    }
     int sz = objectSize(objno);
-    const uint8_t* ptr = objectValuePtr(objno) + sz;
+    const uint8_t* ptr = valuePtr + sz;
     unsigned int value = *--ptr;
 
     while (--sz > 0)
@@ -309,6 +314,10 @@ void ComObjects::_objectWrite(const int objno, unsigned int value, const int fla
 void ComObjects::_objectWriteBytes(const int objno, const uint8_t* value, const int flags)
 {
     uint8_t* ptr = objectValuePtr(objno);
+    if (ptr == nullptr)
+    {
+        return; // the value is not in the user memory: nothing is written, no flags are set
+    }
     int sz = objectSize(objno);
 
     for (; sz > 0; --sz)
@@ -416,6 +425,12 @@ void ComObjects::sendGroupWriteTelegram(const int objno, const int addr, const b
     const int objSize = telegramObjectSize(objno);
     uint8_t addData = 0;
     ApciCommand cmd;
+
+    // A value outside of the user memory cannot be sent: the send buffer is not acquired, nothing is sent.
+    if (valuePtr == nullptr)
+    {
+        return;
+    }
 
     // The APDU is the APCI octet and the value. If it is longer than SBLIB_MAX_APDU_LENGTH, it does not fit
     // into the frame and the telegram buffer (KNX 3/2/2 2.2.5): the send buffer is not acquired, nothing is sent.

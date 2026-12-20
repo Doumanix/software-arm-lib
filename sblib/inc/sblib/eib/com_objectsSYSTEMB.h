@@ -78,6 +78,7 @@ protected:
     uint32_t objectValueAddr(int objno);
 
     int objectSize(int objno) override;
+    /// @return the value of the group object, nullptr if it is not completely in the user RAM
     uint8_t* objectValuePtr(int objno) override;
     void processGroupTelegram(uint16_t addr, int apci, uint8_t* tel, int trg_objno) override;
     int firstObjectAddr(int objno) const override;
