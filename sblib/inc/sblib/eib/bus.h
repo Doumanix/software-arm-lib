@@ -220,6 +220,38 @@ public:
     [[nodiscard]] bool idle() const;
 #endif
 
+#ifdef SBLIB_BUS_EXTRA_ADDRESSES
+    /**
+     * @brief Set one of the additional physical addresses of the bus.
+     *
+     * @details A frame to a physical address that is set here is handled like a frame to the own address: it is
+     *          taken, passed to the upper layer in @ref telegram and acknowledged (ACK, BUSY or NAK as for the own
+     *          address). Group and broadcast frames are not affected. The own address and the sender address of
+     *          frames to be sent are not affected either.
+     *          The places are numbered from 0 to SBLIB_BUS_EXTRA_ADDRESSES - 1. A place holds 0 when it is free; a
+     *          free place matches no address, also not the destination 0.0.0.
+     *          Callable from the main program while the bus runs, without disabling interrupts: the address is
+     *          one aligned 16-bit store and the bus interrupt reads each place once, so it sees the old or the new
+     *          address, never a mix. A frame that is being received while the address changes may be handled with
+     *          either one.
+     *          The transport layer of the library (@ref TLayer4) knows only the own address; with
+     *          it enabled, a frame to an additional address is acknowledged but not processed by it.
+     *
+     * @param index   - The place, 0 to SBLIB_BUS_EXTRA_ADDRESSES - 1.
+     * @param address - The physical address, 0 to free the place.
+     * @return True if the place was set, false if the index is out of range (nothing is changed).
+     */
+    bool setExtraAddress(uint8_t index, uint16_t address);
+
+    /**
+     * @brief The address of a place.
+     *
+     * @param index - The place, 0 to SBLIB_BUS_EXTRA_ADDRESSES - 1.
+     * @return The physical address, 0 if the place is free or the index is out of range.
+     */
+    [[nodiscard]] uint16_t extraAddress(uint8_t index) const;
+#endif
+
     /**
      * The received telegram.
      * The higher layer process should not change the telegram data in the buffer!
@@ -310,6 +342,11 @@ private:
     TimerMatch timeChannel;      //!< The timer channel for timeouts
     CallbackBus* callBack;       //!< Callback instance to inform bcu of events, e.g. telegram sending finished
     uint16_t ownAddress;         //!< The physical KNX address to use for bus communication
+#ifdef SBLIB_BUS_EXTRA_ADDRESSES
+    /** The additional physical addresses that are acknowledged, 0 = free. Written by the main program, read by the
+     *  bus interrupt. */
+    volatile uint16_t extraAddresses[SBLIB_BUS_EXTRA_ADDRESSES] = {};
+#endif
     // End of members initialized in the constructor
 
     /** The states of the telegram sending/receiving state machine */

@@ -48,6 +48,20 @@ read with one access, nothing is called back from the interrupt. Without the opt
 the images do not change. The option changes the layout of `Bus`: the library and the application must be built with the
 same setting (the CMake targets of the sblib pass it on to the application). See `bus.h` for the details.
 
+## Additional addresses (option `SBLIB_BUS_EXTRA_ADDRESSES`)
+
+The CMake cache variable `SBLIB_BUS_EXTRA_ADDRESSES` (number of places, default 0 = off) lets the bus take and
+acknowledge frames to additional physical addresses, for a device that has more than one address (e.g. one per tunnel of
+a KNXnet/IP tunnelling server, KNX 03_08_04 Tunnelling v01.07.01, 2.2.2). `Bus::setExtraAddress(index, address)` sets a
+place (0 frees it, an index outside the places is refused and returns false); it may be called from the main program
+while the bus runs, the bus interrupt reads each place once. A frame to a set address is handled like a frame to the own
+address: passed up in `Bus::telegram`, acknowledged, with the same answer when the receive buffer is occupied (none) or
+the frame is faulty (NAK). A free place matches no address, also not the destination 0.0.0. Group and broadcast frames
+and frames to other addresses are handled as before. The sender address of frames to be sent is not changed, and the
+transport layer of the library knows only the own address. Without the option the library is built as before and the
+images do not change. The option changes the layout of `Bus`: the library and the application must be built with the
+same setting (the CMake targets of the sblib pass it on to the application). See `bus.h` for the details.
+
 ## Interface to upper layers
 See `bus.h` for details.
 

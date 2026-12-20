@@ -33,6 +33,13 @@ option(SBLIB_BUS_SEND_RESULT "Enable Bus::sendStatus() and Bus::idle() for the a
 # OFF is the default: the library is built as before.
 option(SBLIB_BUS_SEND_KEEP_SOURCE "Enable Bus::sendTelegramKeepSource() for the application." OFF)
 
+# Number of additional physical addresses that the bus acknowledges like the own address, Bus::setExtraAddress().
+# 0 is the default: the library is built as before.
+set(SBLIB_BUS_EXTRA_ADDRESSES 0 CACHE STRING "Number of additional physical addresses of the bus (0..255, 0: none)")
+if(NOT SBLIB_BUS_EXTRA_ADDRESSES MATCHES "^[0-9]+$" OR SBLIB_BUS_EXTRA_ADDRESSES GREATER 255)
+    message(FATAL_ERROR "SBLIB_BUS_EXTRA_ADDRESSES (${SBLIB_BUS_EXTRA_ADDRESSES}) must be a number from 0 to 255")
+endif()
+
 if(SBLIB_MCU STREQUAL "RP2350")
     enable_language(C ASM)
     if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -65,6 +72,7 @@ if(SBLIB_MCU STREQUAL "RP2350")
         SBLIB_MAX_APDU_LENGTH=${SBLIB_MAX_APDU_LENGTH}
         $<$<BOOL:${SBLIB_BUS_SEND_RESULT}>:SBLIB_BUS_SEND_RESULT>
         $<$<BOOL:${SBLIB_BUS_SEND_KEEP_SOURCE}>:SBLIB_BUS_SEND_KEEP_SOURCE>
+        $<$<NOT:$<STREQUAL:${SBLIB_BUS_EXTRA_ADDRESSES},0>>:SBLIB_BUS_EXTRA_ADDRESSES=${SBLIB_BUS_EXTRA_ADDRESSES}>
     )
     target_link_libraries(sblib_rp2350 PUBLIC
         hardware_clocks
@@ -186,6 +194,8 @@ foreach(target ${TARGET_ARM} ${TARGET_ARM_OG} ${TARGET_X86} ${TARGET_X64})
     target_compile_definitions(${target} PUBLIC SBLIB_MAX_APDU_LENGTH=${SBLIB_MAX_APDU_LENGTH})
     target_compile_definitions(${target} PUBLIC $<$<BOOL:${SBLIB_BUS_SEND_RESULT}>:SBLIB_BUS_SEND_RESULT>)
     target_compile_definitions(${target} PUBLIC $<$<BOOL:${SBLIB_BUS_SEND_KEEP_SOURCE}>:SBLIB_BUS_SEND_KEEP_SOURCE>)
+    target_compile_definitions(${target} PUBLIC
+        $<$<NOT:$<STREQUAL:${SBLIB_BUS_EXTRA_ADDRESSES},0>>:SBLIB_BUS_EXTRA_ADDRESSES=${SBLIB_BUS_EXTRA_ADDRESSES}>)
 endforeach()
 
 # ARM includes

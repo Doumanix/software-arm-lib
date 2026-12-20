@@ -591,6 +591,22 @@ void Bus::handleTelegram(const bool valid)
         {
             processTel = true;
         }
+#ifdef SBLIB_BUS_EXTRA_ADDRESSES
+        else
+        {
+            // An additional address is handled like the own one. A free place (0) matches nothing, also not 0.0.0.
+            // Each place is read once, the main program may change it meanwhile.
+            for (uint8_t i = 0; i < SBLIB_BUS_EXTRA_ADDRESSES; i++)
+            {
+                const uint16_t extra = extraAddresses[i];
+                if ((extra != 0) && (extra == destAddr))
+                {
+                    processTel = true;
+                    break;
+                }
+            }
+        }
+#endif
 
         // only a telegram addressed to us is acknowledged (KNX 03_02_02 2.4.2), also with disabled TL
         const bool ackTel = processTel;
@@ -1681,6 +1697,27 @@ void Bus::setAddressTable(AddrTables* newAddressTable)
 {
     addressTable = newAddressTable;
 }
+
+#ifdef SBLIB_BUS_EXTRA_ADDRESSES
+bool Bus::setExtraAddress(const uint8_t index, const uint16_t address)
+{
+    if (index >= SBLIB_BUS_EXTRA_ADDRESSES)
+    {
+        return false;
+    }
+    extraAddresses[index] = address; // one 16-bit store, atomic for the bus interrupt
+    return true;
+}
+
+uint16_t Bus::extraAddress(const uint8_t index) const
+{
+    if (index >= SBLIB_BUS_EXTRA_ADDRESSES)
+    {
+        return 0;
+    }
+    return extraAddresses[index];
+}
+#endif
 
 #ifdef SBLIB_BUS_SEND_RESULT
 void Bus::recordSendResult(const SendResult result)
