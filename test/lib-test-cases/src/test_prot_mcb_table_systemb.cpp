@@ -41,7 +41,10 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
 
 // The application program 1 in Loading: every element is written and read alone. The element 1 keeps the size of
 // the segment (0x20), the elements 2 and 3 are stored with all their octets. Element 0 holds 3, element 4 does not
-// exist, and the three elements together (24 octets) do not fit into a standard frame (03_03_07 3.4.4.1).
+// exist, and the three elements together (24 octets) do not fit into a standard frame (03_03_07 3.4.4.1). Nothing
+// here is an interpretation: in Loading no CRC is calculated, so the sizes of the elements 2 and 3 (larger than the
+// segment) are only stored. Their effect on the CRC on Loaded is the open point of the test cases "subsegments
+// outside of the segment" below.
 static Telegram singleElementTelegrams[] =
 {
     TEL_CONNECT,
@@ -284,6 +287,7 @@ MCB_TEST_CASE(testCaseSegmentControlRecord, "SYSTEM B PID_MCB_TABLE segment of a
 
 TEST_CASE("SYSTEM B PID_MCB_TABLE", "[protocol][mcb-table]")
 {
+    executeTest(BCU_07B0, &testCaseSingleElement);
     executeTest(BCU_07B0, &testCaseOneElement);
     executeTest(BCU_07B0, &testCaseOutsideLoading);
     executeTest(BCU_07B0, &testCaseLength);
@@ -301,7 +305,6 @@ TEST_CASE("SYSTEM B PID_MCB_TABLE", "[protocol][mcb-table]")
 TEST_CASE("SYSTEM B PID_MCB_TABLE current behaviour: subsegments outside of the segment",
           "[protocol][mcb-table][systemB][interpretation]")
 {
-    executeTest(BCU_07B0, &testCaseSingleElement);
     executeTest(BCU_07B0, &testCaseSubsegmentBeyond);
     executeTest(BCU_07B0, &testCaseSegmentControlRecord);
 }
