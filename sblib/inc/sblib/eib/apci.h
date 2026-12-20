@@ -12,6 +12,7 @@
 
 #include <sblib/types.h>
 #include "sblib/bits.h"
+#include "sblib/eib/knx_lpdu.h"
 
 #define APCI_HIGH_BYTE       (6)
 #define APCI_LOW_BYTE        (7)
@@ -22,12 +23,6 @@
 // A_ADC_Response 3.5.2 Figure 73 p. 107, A_Memory_Response 3.5.3 Figure 75 p. 109).
 constexpr uint8_t APCI_ADDITIONAL_DATA_Pos = 0;
 constexpr uint8_t APCI_ADDITIONAL_DATA_Msk = 0x3f << APCI_ADDITIONAL_DATA_Pos;
-
-/**
- * Maximum APDU length of a standard frame, the length field of the NPDU has 4 bits
- * @details <br>see KNX spec 2.1 3/5/1 4.3.7 (Max APDU length 15..254)</b>
- */
-constexpr uint8_t APDU_MAX_LENGTH_STANDARD_FRAME = 15;
 
 /**
  * A_Memory_Read-PDU, A_Memory_Response-PDU and A_Memory_Write-PDU: octets and limits,
@@ -46,7 +41,7 @@ constexpr uint8_t APCI_MEMORY_HEADER_LENGTH = APCI_MEMORY_DATA_OFFSET - APCI_LOW
 /**
  * Largest number that fits into a standard frame
  */
-constexpr uint8_t APCI_MEMORY_MAX_NUMBER = APDU_MAX_LENGTH_STANDARD_FRAME - APCI_MEMORY_HEADER_LENGTH;
+constexpr uint8_t APCI_MEMORY_MAX_NUMBER = LPDU_STANDARD_MAX_APDU_LENGTH - APCI_MEMORY_HEADER_LENGTH;
 
 /**
  * Application Layer commands (APCI)
