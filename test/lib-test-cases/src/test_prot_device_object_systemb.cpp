@@ -84,19 +84,19 @@ inline void checkProgrammingMode([[maybe_unused]] void* state, unsigned int valu
 
 // A_PropertyValue_Write with 0 elements, 2 elements and the start index 0: the octets behind the APDU must not be used
 #define TEL_WRITE_COUNT_0(seq, obj, pid) \
-    {TEL_RX, 12, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x00, 0x01, 0xFF}}, \
+    {TEL_RX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x00, 0x01, 0xFF}}, \
     TEL_ACK_TX(seq)
 #define TEL_WRITE_COUNT_2(seq, obj, pid) \
-    {TEL_RX, 14, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x20, 0x01, 0xFF, 0xFF}}, \
+    {TEL_RX, 14, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x20, 0x01, 0xFF, 0xFF}}, \
     TEL_ACK_TX(seq)
 #define TEL_WRITE_START_0(seq, obj, pid) \
-    {TEL_RX, 13, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x10, 0x00, 0xFF}}, \
+    {TEL_RX, 13, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x10, 0x00, 0xFF}}, \
     TEL_ACK_TX(seq)
 
 // negative response of a property value service: no elements, the given start index
 #define TEL_VALUE_NEGATIVE(seq, obj, pid) TEL_VALUE_NEGATIVE_START(seq, obj, pid, 0x01)
 #define TEL_VALUE_NEGATIVE_START(seq, obj, pid, start) \
-    {TEL_TX, 12, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, TPCI_DATA(seq), 0xD6, obj, pid, 0x00, start}}, \
+    {TEL_TX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, TPCI_DATA(seq), 0xD6, obj, pid, 0x00, start}}, \
     TEL_ACK_RX(seq)
 // all properties of the device object, the first twelve ones are the ones the object had before
 static Telegram descriptionTelegrams[] =
@@ -120,13 +120,13 @@ static Telegram descriptionTelegrams[] =
     TEL_DESC_READ(14, 0, 0x34), TEL_DESC_RESPONSE(14, 0, 0x34, 0x91, 1, ACCESS_RW), // PID_MAX_RETRY_COUNT
     TEL_DESC_READ(15, 0, 0x36), TEL_DESC_RESPONSE(15, 0, 0x36, 0xB3, 1, ACCESS_RW), // PID_PROGMODE
     // selected by the index, the property id is sent by the device
-    {TEL_RX, 11, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(16), 0xD8, 0x00, 0x00, 15}},
+    {TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(16), 0xD8, 0x00, 0x00, 15}},
     TEL_ACK_TX(16),
-    {TEL_TX, 15, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(16), 0xD9, 0x00, 0x36, 15, 0xB3, 0x00, 0x01, ACCESS_RW}},
+    {TEL_TX, 15, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(16), 0xD9, 0x00, 0x36, 15, 0xB3, 0x00, 0x01, ACCESS_RW}},
     TEL_ACK_RX(16),
-    {TEL_RX, 11, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(17), 0xD8, 0x00, 0x00, 12}},
+    {TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(17), 0xD8, 0x00, 0x00, 12}},
     TEL_ACK_TX(17),
-    {TEL_TX, 15, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(17), 0xD9, 0x00, 0x19, 12, 0x30, 0x00, 0x01, ACCESS_RO}},
+    {TEL_TX, 15, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(17), 0xD9, 0x00, 0x19, 12, 0x30, 0x00, 0x01, ACCESS_RO}},
     TEL_ACK_RX(17),
     // the group address table object has the access byte of Vol 6 A.2.4 (see test_prot_table_objects_systemb.cpp)
     TEL_DESC_READ(18, 1, 0x05), TEL_DESC_RESPONSE(18, 1, 0x05, 0x80, 1, ACCESS_RW),
@@ -140,7 +140,7 @@ static Telegram versionTelegrams[] =
 {
     TEL_CONNECT,
     TEL_VALUE_READ(0, 0, 0x19),
-    {TEL_TX, 14, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, TPCI_DATA(0), 0xD6, 0x00, 0x19, 0x10, 0x01,
+    {TEL_TX, 14, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, TPCI_DATA(0), 0xD6, 0x00, 0x19, 0x10, 0x01,
                               (SBLIB_VERSION_DPT217) >> 8, (SBLIB_VERSION_DPT217) & 0xFF}},
     TEL_ACK_RX(0),
     {END, 0, 0, 0, nullptr, {0}}
@@ -247,7 +247,7 @@ static Telegram progModeNoPinTelegrams[] =
 };
 
 #define DEVICE_OBJECT_TEST_CASE(NAME, TITLE, SETUP, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, NULL, SETUP, NULL, NULL, NULL, TELEGRAMS}
+    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, SETUP, nullptr, nullptr, nullptr, TELEGRAMS}
 DEVICE_OBJECT_TEST_CASE(testCaseDescription, "SYSTEM B device object property descriptions", tc_setup,
                         descriptionTelegrams);
 DEVICE_OBJECT_TEST_CASE(testCaseVersion, "SYSTEM B device object PID_VERSION", tc_setup, versionTelegrams);

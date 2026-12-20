@@ -42,7 +42,7 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
     TEL_DESC_RESPONSE(seq, obj, PID_ERROR_CODE_TEST, PDT_ENUM8_RO, 1, ACCESS_ERROR_CODE_RO)
 // negative response of a property value service: no elements, start index 1
 #define TEL_VALUE_NEGATIVE(seq, obj, pid) \
-    {TEL_TX, 12, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, TPCI_DATA(seq), 0xD6, obj, pid, 0x00, 0x01}}, \
+    {TEL_TX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, TPCI_DATA(seq), 0xD6, obj, pid, 0x00, 0x01}}, \
     TEL_ACK_RX(seq)
 
 // description and the default after start: no error in all five objects
@@ -285,7 +285,7 @@ static Telegram deviceObjectNoCodeTelegrams[] =
 };
 
 #define ERROR_CODE_TEST_CASE(NAME, TITLE, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, NULL, tc_setup, NULL, NULL, NULL, TELEGRAMS}
+    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, TELEGRAMS}
 ERROR_CODE_TEST_CASE(testCaseDescription, "SYSTEM B PID_ERROR_CODE description and default", descriptionTelegrams);
 ERROR_CODE_TEST_CASE(testCaseOverflow, "SYSTEM B PID_ERROR_CODE allocation overflow and reset", overflowTelegrams);
 ERROR_CODE_TEST_CASE(testCaseOverflowOtherObjects, "SYSTEM B PID_ERROR_CODE per object",
