@@ -507,7 +507,8 @@ bool BcuDefault::processApci(ApciCommand apciCmd, unsigned char* telegram, const
                 }
 
                 // send a APCI_MEMORY_RESPONSE_PDU response
-                sendBuffer[5] = 0x60 + count + 3; // routing count in high nibble + response length in low nibble
+                // routing count in high nibble + response length in low nibble
+                sendBuffer[5] = 0x60 + count + APCI_MEMORY_HEADER_LENGTH;
                 setApciCommand(sendBuffer, APCI_MEMORY_RESPONSE_PDU, count);
                 setApciMemoryAddress(sendBuffer, address);
                 return (true);
