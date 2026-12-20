@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <type_traits>
 #include <vector>
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
@@ -38,6 +39,22 @@ TEST_CASE("System B keeps the RAM mirror of the user EEPROM", "[userEeprom][back
 
 namespace
 {
+    /** BCU2 with the protected processApci() made public, the tests call it like the transport layer does */
+    class Bcu2Test : public BCU2
+    {
+    public:
+        using BCU2::processApci;
+    };
+
+    /** System B with the protected members that the tests call made public */
+    class SystemBTest : public SYSTEMB
+    {
+    public:
+        using SYSTEMB::flushUserMemory;
+        using SYSTEMB::flushUserMemoryFromLoop;
+        using SYSTEMB::processApci;
+    };
+
     /** Memory_Write of one byte to @p address, without the transport layer */
     bool memoryWrite(BcuDefault& bcu, const int address, uint8_t value)
     {
@@ -45,7 +62,8 @@ namespace
     }
 
     /** A_PropertyValue_Write like Mask0701Fixture::propertyWrite(), for any BCU2 (one element at start index 1) */
-    Mask0701Fixture::ReadResult propertyWrite(BCU2& bcu, const uint8_t objectIdx, const uint8_t propertyId,
+    template <class Bcu>
+    Mask0701Fixture::ReadResult propertyWrite(Bcu& bcu, const uint8_t objectIdx, const uint8_t propertyId,
                                               const std::vector<uint8_t>& data)
     {
         uint8_t telegram[32] = {};
@@ -69,7 +87,8 @@ namespace
     }
 
     /** Load state in the response to a load event (DMP_LoadStateMachineWrite_RCo_IO) */
-    int loadEvent(BCU2& bcu, const uint8_t objectIdx, const std::vector<uint8_t>& data)
+    template <class Bcu>
+    int loadEvent(Bcu& bcu, const uint8_t objectIdx, const std::vector<uint8_t>& data)
     {
         const Mask0701Fixture::ReadResult response = propertyWrite(bcu, objectIdx, PID_LOAD_STATE_CONTROL, data);
         REQUIRE(response.count == 1);
@@ -88,7 +107,8 @@ namespace
     }
 
     /** Download of the table @p objectIdx at @p table like ETS, every step succeeds */
-    void download(BCU2& bcu, const uint8_t objectIdx, const uint16_t table)
+    template <class Bcu>
+    void download(Bcu& bcu, const uint8_t objectIdx, const uint16_t table)
     {
         CHECK(loadEvent(bcu, objectIdx, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
         CHECK(loadEvent(bcu, objectIdx, taskSegmentIo(table)) == LS_LOADING);
@@ -97,36 +117,71 @@ namespace
     }
 }
 
+namespace
+{
+    /** Thrown by @ref ResetStop */
+    struct ResetReached
+    {
+    };
+
+    /**
+     * Stops the device at the reset of the Master Reset: BcuDefault::flushUserMemory() calls the callback with
+     * UsrCallbackType::reset directly before the reset, the host test can't run the reset itself
+     */
+    class ResetStop : public UsrCallback
+    {
+    public:
+        void Notify(const UsrCallbackType type) override
+        {
+            if (type == UsrCallbackType::reset)
+            {
+                throw ResetReached();
+            }
+        }
+    };
+
+    /** The load states in the RAM mirror after a load event and, for System B, after the Master Reset */
+    template <class Bcu>
+    void checkLoadStateCopy()
+    {
+        Bcu bcu;
+        bcu.begin(0x004c, 0x03f2, 0x10);
+        REQUIRE(bcu.userEeprom->backend() == nullptr);
+        const auto table = static_cast<uint16_t>(bcu.userEeprom->startAddr() + 0x40);
+        const uint32_t loadState = bcu.userEeprom->startAddr() + bcu.userEeprom->fieldOffset(0x370) + OT_ADDR_TABLE;
+
+        download(bcu, OT_ADDR_TABLE, table);
+        CHECK(bcu.userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED);
+        CHECK(loadEvent(bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_UNLOAD)) == LS_UNLOADED);
+        CHECK(bcu.userEeprom->loadState(OT_ADDR_TABLE) == LS_UNLOADED);
+        CHECK((*bcu.userEeprom)[loadState] == LS_UNLOADED);
+        if constexpr (std::is_base_of_v<SYSTEMB, Bcu>)
+        {
+            download(bcu, OT_ADDR_TABLE, table);
+            // the Master Reset resets the tables in softSystemReset(), the callback stops it before the reset itself
+            ResetStop resetStop;
+            bcu.setUsrCallback(&resetStop);
+            REQUIRE(bcu.masterResetErase(T_MASTERRESET_FACTORY_WO_IA, 0) == T_RESTART_NO_ERROR);
+            CHECK_THROWS_AS(bcu.softSystemReset(), ResetReached);
+            bcu.setUsrCallback(nullptr);
+            CHECK(bcu.userEeprom->loadState(OT_ADDR_TABLE) == LS_UNLOADED);
+            CHECK((*bcu.userEeprom)[loadState] == LS_UNLOADED);
+        }
+    }
+}
+
 TEST_CASE("BCU2 and SYSTEM B read the load states from the RAM mirror, also after a load event and a reset",
           "[userEeprom][loadStateCopy]")
 {
     IAP_Init_Flash(0xff);
     const bool systemB = GENERATE(false, true);
-    std::unique_ptr<BCU2> bcu;
     if (systemB)
     {
-        bcu = std::make_unique<SYSTEMB>();
+        checkLoadStateCopy<SystemBTest>();
     }
     else
     {
-        bcu = std::make_unique<BCU2>();
-    }
-    bcu->begin(0x004c, 0x03f2, 0x10);
-    REQUIRE(bcu->userEeprom->backend() == nullptr);
-    const auto table = static_cast<uint16_t>(bcu->userEeprom->startAddr() + 0x40);
-    const uint32_t loadState = bcu->userEeprom->startAddr() + bcu->userEeprom->fieldOffset(0x370) + OT_ADDR_TABLE;
-
-    download(*bcu, OT_ADDR_TABLE, table);
-    CHECK(bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED);
-    CHECK(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_UNLOAD)) == LS_UNLOADED);
-    CHECK(bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_UNLOADED);
-    CHECK((*bcu->userEeprom)[loadState] == LS_UNLOADED);
-    if (systemB)
-    {
-        download(*bcu, OT_ADDR_TABLE, table);
-        static_cast<SYSTEMB*>(bcu.get())->resetToDefaultState(); // the master reset
-        CHECK(bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_UNLOADED);
-        CHECK((*bcu->userEeprom)[loadState] == LS_UNLOADED);
+        checkLoadStateCopy<Bcu2Test>();
     }
 }
 
@@ -144,7 +199,8 @@ namespace
      * PID_ERROR_CODE (KNX 03_05_01 4.2.28) of an interface object with A_PropertyValue_Read, like a management client;
      * the telegram as in Mask0701Fixture::propertyRead()
      */
-    uint8_t readErrorCode(BCU2& bcu, const uint8_t objectIdx)
+    template <class Bcu>
+    uint8_t readErrorCode(Bcu& bcu, const uint8_t objectIdx)
     {
         uint8_t telegram[32] = {};
         uint8_t sendBuffer[32] = {};
@@ -160,9 +216,9 @@ namespace
     }
 
     /** A System B with the user EEPROM in RAM and the flash (no backend, see the test case above) */
-    std::unique_ptr<SYSTEMB> startSystemB()
+    std::unique_ptr<SystemBTest> startSystemB()
     {
-        auto bcu = std::make_unique<SYSTEMB>();
+        auto bcu = std::make_unique<SystemBTest>();
         bcu->begin(0x004c, 0x03f2, 0x10);
         REQUIRE(bcu->userEeprom->backend() == nullptr);
         return bcu;
@@ -176,7 +232,7 @@ TEST_CASE("SYSTEM B: a failed flush while loading sets PID_ERROR_CODE 1", "[user
 {
     const WriteFailureReset reset;
     IAP_Init_Flash(0xff);
-    std::unique_ptr<SYSTEMB> bcu = startSystemB();
+    std::unique_ptr<SystemBTest> bcu = startSystemB();
     download(*bcu, OT_ADDR_TABLE, SYSTEMB_TABLE);
     REQUIRE(loadEvent(*bcu, OT_ASSOC_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
 
@@ -199,9 +255,12 @@ TEST_CASE("SYSTEM B: a failed flush while loading sets PID_ERROR_CODE 1", "[user
 
 namespace
 {
+    /** Address of the management control of DMP_LoadStateMachineWrite_RCo_Mem (KNX 03_05_02 v02.01.02 3.31.2) */
+    constexpr uint16_t LOAD_CONTROL_ADDR = 0x0104;
+
     /**
-     * Load event of DMP_LoadStateMachineWrite_RCo_Mem (KNX 03_05_02 3.28.2): Memory_Write to
-     * MASK0701::LOAD_CONTROL_ADDR, the way to BCU2::storeLoadState() for System B (mask0701.cpp,
+     * Load event of DMP_LoadStateMachineWrite_RCo_Mem (KNX 03_05_02 3.31.2): Memory_Write to
+     * LOAD_CONTROL_ADDR, the way to BCU2::storeLoadState() for System B (mask0701.cpp,
      * processApciMemoryWritePDU)
      *
      * @return the load state afterwards
@@ -210,7 +269,7 @@ namespace
     {
         uint8_t data[DMP_LOADSTATE_MACHINE_WRITE_RCO_MEM_LENGTH] = {};
         data[0] = static_cast<uint8_t>((objectIdx << 4) | loadControl);
-        REQUIRE(bcu.processApciMemoryWritePDU(MASK0701::LOAD_CONTROL_ADDR, data, sizeof(data)));
+        REQUIRE(bcu.processApciMemoryWritePDU(LOAD_CONTROL_ADDR, data, sizeof(data)));
         return bcu.userEeprom->loadState(objectIdx);
     }
 }
@@ -224,7 +283,7 @@ TEST_CASE("SYSTEM B: a load event that can't be stored sets PID_ERROR_CODE 1, Un
     IAP_Init_Flash(0xff);
     ProbeBackend backend(SYSTEMB_EXTENSION_SIZE);
     UserMemoryExtension extension(SYSTEMB_EXTENSION_START, SYSTEMB_EXTENSION_SIZE, &backend); // outlives the bcu
-    std::unique_ptr<SYSTEMB> bcu = startSystemB();
+    std::unique_ptr<SystemBTest> bcu = startSystemB();
     bcu->setUserMemoryExtension(&extension);
     constexpr uint8_t EXTENSION_VALUE = 0x5A;
 
@@ -255,7 +314,7 @@ TEST_CASE("SYSTEM B: a load event that can't be stored sets PID_ERROR_CODE 1, Un
     CHECK(readErrorCode(*bcu, OT_ADDR_TABLE) == ERROR_CODE_NO_FAULT);
 }
 
-// DMP_LoadStateMachineWrite_RCo_IO (KNX 03_05_02 3.28.3) is stored by BCU2::storeLoadState() like RCo_Mem above
+// DMP_LoadStateMachineWrite_RCo_IO (KNX 03_05_02 3.31.3) is stored by BCU2::storeLoadState() like RCo_Mem above
 // (propertiesSYSTEMB.cpp, propertyValueWriteTelegram); the response holds the stored state (03_03_07 3.4.4.2).
 TEST_CASE("SYSTEM B: a load event over PID_LOAD_STATE_CONTROL that can't be stored is answered with Error",
           "[userEeprom][loadStateError][systemB]")
@@ -263,7 +322,7 @@ TEST_CASE("SYSTEM B: a load event over PID_LOAD_STATE_CONTROL that can't be stor
     IAP_Init_Flash(0xff);
     ProbeBackend backend(SYSTEMB_EXTENSION_SIZE);
     UserMemoryExtension extension(SYSTEMB_EXTENSION_START, SYSTEMB_EXTENSION_SIZE, &backend); // outlives the bcu
-    std::unique_ptr<SYSTEMB> bcu = startSystemB();
+    std::unique_ptr<SystemBTest> bcu = startSystemB();
     bcu->setUserMemoryExtension(&extension);
     constexpr uint8_t EXTENSION_VALUE = 0x5A;
     const uint8_t assocTableState = bcu->userEeprom->loadState(OT_ASSOC_TABLE);
@@ -306,7 +365,7 @@ TEST_CASE("SYSTEM B: Load Completed over PID_LOAD_STATE_CONTROL stores the exten
     IAP_Init_Flash(0xff);
     ProbeBackend backend(SYSTEMB_EXTENSION_SIZE);
     UserMemoryExtension extension(SYSTEMB_EXTENSION_START, SYSTEMB_EXTENSION_SIZE, &backend); // outlives the bcu
-    std::unique_ptr<SYSTEMB> bcu = startSystemB();
+    std::unique_ptr<SystemBTest> bcu = startSystemB();
     bcu->setUserMemoryExtension(&extension);
     constexpr uint8_t EXTENSION_VALUE = 0x5A;
     constexpr uint16_t GROUP_ADDRESS = 0x0901;
@@ -368,6 +427,8 @@ namespace
     class RejectingSystemB final : public SYSTEMB
     {
     public:
+        using SYSTEMB::processApci;
+
         explicit RejectingSystemB(RejectingUserEeprom* eeprom) :
             SYSTEMB(new UserRamSYSTEMB(), eeprom, new ComObjectsSYSTEMB(this), new AddrTablesSYSTEMB(this),
                     new PropertiesSYSTEMB(this))

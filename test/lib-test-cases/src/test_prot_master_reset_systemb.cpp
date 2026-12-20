@@ -90,7 +90,7 @@ static ResetCallback resetCallback;
 static void tc_setup(Telegram* tel, uint16_t telCount)
 {
     resetCallback.resetCount = 0;
-    bcuUnderTest->usrCallback = &resetCallback;
+    bcuUnderTest->setUsrCallback(&resetCallback);
     bcuUnderTest->setOwnAddress(OWN_KNX_ADDRESS);
     telegramPreparation(bcuUnderTest, tel, telCount);
     bcuUnderTest->userRam->deviceControl() |= DEVCTRL_MEM_AUTO_RESPONSE;
