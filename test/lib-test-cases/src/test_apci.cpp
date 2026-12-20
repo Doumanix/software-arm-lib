@@ -94,8 +94,8 @@ TEST_CASE("APCI memory address", "[SBLIB][KNX][APCI]")
     std::fill(std::begin(telegram), std::end(telegram), fill);
     uint8_t expected[TEST_TELEGRAM_SIZE];
     std::fill(std::begin(expected), std::end(expected), fill);
-    expected[SPEC_ADDRESS_HIGH_OCTET] = static_cast<uint8_t>(address >> 8);
-    expected[SPEC_ADDRESS_LOW_OCTET] = static_cast<uint8_t>(address);
+    expected[SPEC_ADDRESS_HIGH_OCTET] = highByte(address);
+    expected[SPEC_ADDRESS_LOW_OCTET] = lowByte(address);
 
     setApciMemoryAddress(telegram, address);
 
