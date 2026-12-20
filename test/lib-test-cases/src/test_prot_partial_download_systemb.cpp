@@ -251,7 +251,8 @@ static Telegram partialDownloadTelegrams[] =
 // Behind the tables (0x3B20) only 0x3E0 octets are left of the range, so the allocation does not move the segment but
 // fails: the load state is Error and the base pointer is 0, not the old one (0x3700). The compare step of the ETS
 // cannot succeed and the ETS aborts (03_05_03 3.9.3.6 page 81: it expects the load state Error after an unsuccessful
-// allocation). The case of a new base pointer behind the tables is testCaseAllocBehindTables (allocBehindTablesTelegrams).
+// allocation). The case of a new base pointer behind the tables is testCaseAllocBehindTables
+// (allocBehindTablesTelegrams).
 static Telegram partialDownloadTooLargeTelegrams[] =
 {
     TEL_CONNECT,
