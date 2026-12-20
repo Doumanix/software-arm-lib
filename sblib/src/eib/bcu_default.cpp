@@ -19,6 +19,10 @@
 #   include <sblib/serial.h>
 #endif
 
+// Mask versions up to 0x001F (System 1, BCU 1) have no Verify Mode; Verify Mode Control is used by the masks 0020h,
+// 0021h, 0701h, 0705h, System B and System 300 (KNX 03_05_01 v01.10.01 4.2.14.7.2 p. 36, mask versions 4.1 p. 25)
+constexpr uint16_t MASK_VERSION_MAX_WITHOUT_VERIFY_MODE = 0x001F;
+
 BcuDefault::BcuDefault(UserRam* userRam, UserEeprom* userEeprom, ComObjects* comObjects, AddrTables* addrTables) :
     BcuBase(userRam, addrTables),
     userEeprom(userEeprom),
@@ -475,8 +479,8 @@ bool BcuDefault::processApci(ApciCommand apciCmd, unsigned char* telegram, const
                 const bool written = processApciMemoryWritePDU(address, apciMemoryData(telegram), count);
                 // after the write: the written data can switch the Verify Mode in Device Control
                 ///\todo dirty workaround, should be done in subclasses BCU1, MASKVERSION701, MASKVERSION705...
-                const bool verifyMode =
-                        (getMaskVersion() > 0x1F) && (userRam->deviceControl() & DEVCTRL_MEM_AUTO_RESPONSE);
+                const bool verifyMode = (getMaskVersion() > MASK_VERSION_MAX_WITHOUT_VERIFY_MODE) &&
+                                        (userRam->deviceControl() & DEVCTRL_MEM_AUTO_RESPONSE);
                 if (!verifyMode)
                 {
                     return (false);
