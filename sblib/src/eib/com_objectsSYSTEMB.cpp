@@ -88,7 +88,20 @@ uint32_t ComObjectsSYSTEMB::objectValueAddr(const int objno)
 
 uint8_t* ComObjectsSYSTEMB::objectValuePtr(const int objno)
 {
-    return ((BcuDefault*)bcu)->userMemoryPtr(objectValueAddr(objno));
+    const uint32_t valueAddr = objectValueAddr(objno);
+
+    // The whole value must be in the user RAM. The last octet is not calculated as valueAddr + size - 1,
+    // the octets left from valueAddr to the end of the user RAM are compared with the size of the value.
+    if (!bcu->userRam->inRange(valueAddr))
+    {
+        return nullptr;
+    }
+    const uint32_t octetsLeft = bcu->userRam->endAddr() - valueAddr + 1;
+    if (static_cast<uint32_t>(objectSize(objno)) > octetsLeft)
+    {
+        return nullptr;
+    }
+    return static_cast<BcuDefault*>(bcu)->userMemoryPtr(valueAddr);
 }
 
 /*
