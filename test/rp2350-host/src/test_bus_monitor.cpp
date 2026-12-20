@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <ios>
 #include <vector>
 
 #include <hardware/gpio.h> // simulation: sim::
@@ -57,6 +58,18 @@ namespace
     constexpr uint8_t APCI_GROUP_WRITE_VALUE = 0x80;    // GroupValueWrite, the value is in the lower bits
     constexpr uint8_t FILL_OCTET = 0x55;                // content of the octets of the long frames
     constexpr uint8_t CHECKSUM_FAULT = 0x01;            // bit that is flipped in the check octet
+
+    // Octets of a standard frame to an individual address, KNX 03_02_02 2.2.2 to 2.2.4: control field, source address,
+    // destination address, length octet, TPCI octet
+    constexpr size_t CONTROL_OCTET = 0;
+    constexpr size_t SOURCE_HIGH_OCTET = 1;
+    constexpr size_t SOURCE_LOW_OCTET = 2;
+    constexpr size_t DESTINATION_HIGH_OCTET = 3;
+    constexpr size_t DESTINATION_LOW_OCTET = 4;
+    constexpr size_t TPCI_OCTET = 6;
+    constexpr uint8_t LAST_VALUE = 0x3f;                // value of the last frame of the ring test (6 bit)
+    constexpr uint32_t FRAMES_SENT = 2;                 // frames of the switching test
+    constexpr uint64_t COLLISION_RUN_US = 100000;       // the collision, the repetition and the acknowledge
 
     constexpr uint64_t FIRST_FRAME_US = 1000;     // the first frame starts this long after the call
     constexpr uint64_t AFTER_FRAME_US = 10000;    // end of a frame to the next one: acknowledge slot and 50 bit times
@@ -333,7 +346,7 @@ TEST_CASE("bus monitor: the status of a faulty frame, one fault each", "[rp2350]
     }
     SECTION("parity of a character: parity error")
     {
-        for (const size_t n: {size_t{1}, size_t{6}, frame.size() - 1}) // a 0 and a 1 parity bit among them
+        for (const size_t n: {SOURCE_HIGH_OCTET, TPCI_OCTET, frame.size() - 1}) // a 0 and a 1 parity bit among them
         {
             INFO("character " << n);
             auto items = inOrder({frame});
@@ -344,13 +357,13 @@ TEST_CASE("bus monitor: the status of a faulty frame, one fault each", "[rp2350]
     SECTION("stop bit: frame error")
     {
         auto items = inOrder({frame});
-        items[0].fault = stopBitError(2);
+        items[0].fault = stopBitError(SOURCE_LOW_OCTET);
         checkEntry(play(items, true), 0, frame, MONITOR_FRAME_ERROR_Msk);
     }
     SECTION("preamble of the control field: frame error")
     {
         auto faulty = frame;
-        faulty[0] |= CTRL_PREAMBLE_FAULT;
+        faulty[CONTROL_OCTET] |= CTRL_PREAMBLE_FAULT;
         faulty.back() ^= CTRL_PREAMBLE_FAULT; // the check octet matches the changed octet
         checkEntry(playFrames({faulty}), 0, faulty, MONITOR_FRAME_ERROR_Msk);
     }
@@ -380,7 +393,7 @@ TEST_CASE("bus monitor: the status of a faulty frame, one fault each", "[rp2350]
     SECTION("two faults add their bits")
     {
         auto items = inOrder({frame});
-        items[0].fault = both(parityError(frame, 3), stopBitError(4));
+        items[0].fault = both(parityError(frame, DESTINATION_HIGH_OCTET), stopBitError(DESTINATION_LOW_OCTET));
         const Outcome o = play(items, true);
         checkEntry(o, 0, frame, MONITOR_PARITY_ERROR_Msk | MONITOR_FRAME_ERROR_Msk);
     }
@@ -476,7 +489,12 @@ TEST_CASE("bus monitor: frames to our own, a foreign, a group and an additional 
         const auto set = [] { REQUIRE(bus->setExtraAddress(0, EXTRA_ADDRESS)); };
         for (const bool isSet: {false, true})
         {
-            Outcome o = play(inOrder(frames), true, TL_ON, true, isSet ? set : std::function<void()>());
+            std::function<void()> setup;
+            if (isSet)
+            {
+                setup = set;
+            }
+            const Outcome o = play(inOrder(frames), true, TL_ON, true, setup);
             REQUIRE(o.frames.size() == frames.size());
             checkEntry(o, frames.size() - 1, frames.back(), 0);
         }
@@ -567,7 +585,7 @@ TEST_CASE("bus monitor: a full ring drops the newer frames and counts them, then
     CHECK_FALSE(bus->monitorRead(none));
 
     // taken out: the ring has room again
-    const auto after = toGroup(GroupAddress, 0x3f);
+    const auto after = toGroup(GroupAddress, LAST_VALUE);
     remoteSend(sim::now() + FIRST_FRAME_US, after);
     runMain(consumer, after.size() * RemoteCharUs + SETTLE_US);
     const auto next = readAll();
@@ -582,15 +600,15 @@ TEST_CASE("bus monitor: switching empties the ring and the counters", "[rp2350][
     const auto frame = toGroup(GroupAddress, 1);
     for (const bool to: {true, false})
     {
-        DYNAMIC_SECTION("switch " << (to ? "on" : "off") << " while the ring holds frames")
+        DYNAMIC_SECTION("switch to " << std::boolalpha << to << " while the ring holds frames")
         {
             startBus();
             bus->monitorMode(true);
             Consumer consumer;
             remoteSend(sim::now() + FIRST_FRAME_US, frame);
             remoteSend(sim::now() + FIRST_FRAME_US + frame.size() * RemoteCharUs + AFTER_FRAME_US, frame);
-            runMain(consumer, 2 * (frame.size() * RemoteCharUs + AFTER_FRAME_US) + SETTLE_US);
-            CHECK(bus->monitorSeen() == 2);
+            runMain(consumer, FRAMES_SENT * (frame.size() * RemoteCharUs + AFTER_FRAME_US) + SETTLE_US);
+            CHECK(bus->monitorSeen() == FRAMES_SENT);
             bus->monitorMode(to);
             Bus::MonitorFrame none{};
             CHECK_FALSE(bus->monitorRead(none));
@@ -659,7 +677,7 @@ TEST_CASE("bus monitor: the monitor does not change the normal receive path", "[
     {
         for (const bool consume: {true, false})
         {
-            DYNAMIC_SECTION("layer status " << static_cast<int>(layerStatus) << (consume ? ", taken" : ", not taken"))
+            DYNAMIC_SECTION("layer status " << static_cast<int>(layerStatus) << ", taken " << std::boolalpha << consume)
             {
                 const Outcome off = playFrames(frames, false, layerStatus, consume);
                 const Outcome on = playFrames(frames, true, layerStatus, consume);
@@ -732,7 +750,7 @@ TEST_CASE("bus monitor: a frame of this device that ends in a collision is store
     peer.collideWith.push_back(other);
     Consumer consumer;
     send(groupWrite());
-    runMain(consumer, SETTLE_US * 5);
+    runMain(consumer, COLLISION_RUN_US);
 
     const auto data = peer.dataFrames();
     REQUIRE_FALSE(data.empty());
