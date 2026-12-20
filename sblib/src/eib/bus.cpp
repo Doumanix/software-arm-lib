@@ -951,6 +951,7 @@ STATE_SWITCH:
             if (monitorOn)
             {
                 monitorStartUs = timer.captureTimeUs(captureChannel); // the falling edge of the start bit
+                monitorStartValid = true;
             }
 #endif
 
@@ -1273,6 +1274,7 @@ STATE_SWITCH:
                 if (monitorOn && nextByteIndex == 0)
                 {
                     monitorStartUs = timer.captureTimeUs(captureChannel);
+                    monitorStartValid = true;
                 }
 #endif
 
@@ -1754,7 +1756,12 @@ uint16_t Bus::extraAddress(const uint8_t index) const
  * neither side waits for the other or disables interrupts. The interrupt cannot be interrupted by the main program,
  * so monitorStore() runs as a whole between two instructions of the main program.
  * monitorMode() first stops the writer (monitorOn = false: an interrupt after that store stores nothing, one before
- * it has finished), then empties the ring by tail = head and clears the counters, then sets monitorOn.
+ * it has finished), then drops the start time (monitorStartValid), empties the ring by tail = head and clears the
+ * counters, then sets monitorOn. The start time is valid only if the start bit of the frame was seen with the monitor
+ * on: the interrupt sets monitorStartValid with monitorStartUs and monitorStore() takes it away. A frame that is
+ * running when the monitor is switched on, or that is running while it is switched off and on again, finds no valid
+ * start time and is neither stored nor counted. The flag is cleared while monitorOn is false, when the interrupt does not
+ * set it, so the interrupt cannot set it again between the clearing and the switch-on.
  */
 namespace
 {
@@ -1787,6 +1794,14 @@ namespace
 
 void Bus::monitorStore()
 {
+    // A frame whose start bit was not seen with the monitor on (switched on in the middle of it) has no start time:
+    // nothing is stored or counted. The next frame starts with a new start bit.
+    if (!monitorStartValid)
+    {
+        return;
+    }
+    monitorStartValid = false;
+
     monitorSeenCount = monitorSeenCount + 1;
     const uint32_t head = monitorHead.load(std::memory_order_relaxed);
     if (head - monitorTail.load(std::memory_order_acquire) > MONITOR_RING_MASK)
@@ -1806,6 +1821,7 @@ void Bus::monitorStore()
 void Bus::monitorMode(const bool on)
 {
     monitorOn = false;
+    monitorStartValid = false;
     monitorTail.store(monitorHead.load(std::memory_order_relaxed), std::memory_order_release);
     monitorSeenCount = 0;
     monitorLostCount = 0;

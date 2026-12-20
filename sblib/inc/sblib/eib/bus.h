@@ -293,7 +293,7 @@ public:
     /**
      * @brief Switch the bus monitor on or off and empty its ring.
      *
-     * @details With the monitor on, every frame that ends on the bus is stored in a ring for @ref monitorRead: data
+     * @details With the monitor on, the frames that end on the bus are stored in a ring for @ref monitorRead: data
      *          frames (correct or not, to us or to anyone), the one-octet acknowledges (ACK, NAK, BUSY) and
      *          frames that are cut off. Off, the bus interrupt only reads the switch. Every call empties the ring and
      *          sets both counters to 0, also when the state does not change. Callable from the main program while
@@ -301,10 +301,16 @@ public:
      *          The monitor does not change the receive path (@ref telegram, @ref telegramReceived) and does not
      *          stop the acknowledges of the library: for a passive monitor the application clears
      *          BCU_STATUS_LINK_LAYER in the layer status of its CallbackBus.
-     *          Not seen: frames and acknowledges that this device sends (it does not read them back) and edges
-     *          shorter than 3 us (filtered as spikes). Only when a frame of this device collides with another one,
+     *          Not seen: frames and acknowledges that this device sends (it does not read them back), edges
+     *          shorter than 3 us (filtered as spikes), a frame that is running when the monitor is switched on (it
+     *          has no start time seen by the monitor; the next frame is stored), and a frame that the library breaks
+     *          off: a collision of its own frame with an edge outside the bit grid ends in initState() and is neither
+     *          stored nor counted. Only when a frame of this device collides with another one,
      *          the library goes on receiving it: the octets sent up to the collision and the rest of the frame
      *          that continues are stored as one frame that starts with the start bit of this device.
+     *          The start time is that of the last edge seen before the interrupt ran: after an interrupt latency of
+     *          more than about 100 us (e.g. flash writing) only the last edge counts, as for the capture of the bus.
+     *          The main program and the bus interrupt must run on the same core (see the comment in bus.cpp).
      *          The status bits are listed in bus_const.h. A frame of more than TelegramBufferSize octets is stored
      *          with its first TelegramBufferSize octets, MONITOR_TRUNCATED_Msk and MONITOR_FRAME_ERROR_Msk.
      *
@@ -502,6 +508,7 @@ private:
 
     volatile bool monitorOn = false;            //!< Frames are stored. Written by the main program.
     uint32_t monitorStartUs = 0;                //!< Time of the first falling edge of the frame being received
+    volatile bool monitorStartValid = false;    //!< monitorStartUs belongs to the frame being received
     volatile uint32_t monitorSeenCount = 0;     //!< All frames seen. Written by the bus interrupt or the main program
     volatile uint32_t monitorLostCount = 0;     //!< Frames dropped. Written by the bus interrupt or the main program
     std::atomic<uint32_t> monitorHead{0};       //!< Frames stored, free running. Written by the bus interrupt
