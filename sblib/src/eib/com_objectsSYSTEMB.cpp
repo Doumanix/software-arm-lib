@@ -29,6 +29,14 @@ namespace
     /// The second octet of a group object descriptor is the type, see ComObjectsSYSTEMB::objectConfig()
     constexpr uint32_t DESCRIPTOR_TYPE_OCTET = 1;
 
+    /// Types from BIT_7 up to OBJECT_TYPE_TABLE_END (exclusive) have their size in OBJECT_TYPE_SIZES, the following
+    /// ones up to OBJECT_TYPE_ESCAPE (exclusive) have the size of the type minus OBJECT_TYPE_SIZE_OFFSET,
+    /// OBJECT_TYPE_ESCAPE has OBJECT_TYPE_ESCAPE_SIZE octets (KNX 03_05_01 4.12.5.2.4.1.4)
+    constexpr int OBJECT_TYPE_TABLE_END = 21;
+    constexpr int OBJECT_TYPE_ESCAPE = 255;
+    constexpr int OBJECT_TYPE_SIZE_OFFSET = 6;
+    constexpr int OBJECT_TYPE_ESCAPE_SIZE = 252;
+
     /**
      * @param type SYSTEM B object type from the group object descriptor
      * @return the size of the value of a group object of this type in octets
@@ -37,21 +45,22 @@ namespace
     {
         // KNX spec v2.1 3/5/1 p. 178 (section 4.12.5.2.4.1.4)
         // The size of the object types 6...20 in bytes
-        static constexpr uint8_t OBJECT_TYPE_SIZES[15] = {1, 1, 2, 3, 4, 6, 8, 10, 14, 5, 7, 9, 11, 12, 13};
+        static constexpr uint8_t OBJECT_TYPE_SIZES[OBJECT_TYPE_TABLE_END - BIT_7] =
+            {1, 1, 2, 3, 4, 6, 8, 10, 14, 5, 7, 9, 11, 12, 13};
 
         if (type < BIT_7)
         {
             return 1;
         }
-        if (type < 21)
+        if (type < OBJECT_TYPE_TABLE_END)
         {
             return OBJECT_TYPE_SIZES[type - BIT_7];
         }
-        if (type < 255)
+        if (type < OBJECT_TYPE_ESCAPE)
         {
-            return type - 6;
+            return type - OBJECT_TYPE_SIZE_OFFSET;
         }
-        return 252;
+        return OBJECT_TYPE_ESCAPE_SIZE;
     }
 } // namespace
 

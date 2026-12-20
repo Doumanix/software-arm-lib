@@ -56,6 +56,14 @@ constexpr int OBJ_OUTPUT2 = 3; //!< sends the value of OBJ_INPUT2
 constexpr uint32_t FIRST_LOAD_STATE_OBJECT = 1; //!< first interface object whose load state is printed
 constexpr uint32_t LOAD_STATE_OBJECT_COUNT = 5; //!< interface objects 1 to 5
 
+// Fields of the physical address: area (4 bit), line (4 bit), device (8 bit)
+constexpr unsigned int PHYSICAL_ADDRESS_AREA_Pos = 12;
+constexpr unsigned int PHYSICAL_ADDRESS_LINE_Pos = 8;
+constexpr unsigned int PHYSICAL_ADDRESS_LINE_Msk = 0x0F;
+constexpr unsigned int PHYSICAL_ADDRESS_DEVICE_Msk = 0xFF;
+
+constexpr unsigned int OBJECT_VALUE_Msk = 0x01; //!< the objects are 1 bit objects
+
 SYSTEMB bcu = SYSTEMB();
 
 static Timeout blinkTimeout;
@@ -94,7 +102,8 @@ static void setupMemMapper()
  */
 static void printAddress(const uint16_t address)
 {
-    std::printf("physical address %u.%u.%u\n", address >> 12, (address >> 8) & 0x0f, address & 0xff);
+    std::printf("physical address %u.%u.%u\n", address >> PHYSICAL_ADDRESS_AREA_Pos,
+                (address >> PHYSICAL_ADDRESS_LINE_Pos) & PHYSICAL_ADDRESS_LINE_Msk, address & PHYSICAL_ADDRESS_DEVICE_Msk);
 }
 
 /**
@@ -156,7 +165,7 @@ static void blinkAndReport(const unsigned int periodMs)
  */
 static void echo(const int input, const int output)
 {
-    const unsigned int value = bcu.comObjects->objectRead(input) & 0x01;
+    const unsigned int value = bcu.comObjects->objectRead(input) & OBJECT_VALUE_Msk;
     bcu.comObjects->objectWrite(output, value);
     std::printf("object %d = %u, sent on object %d\n", input, value, output);
 }

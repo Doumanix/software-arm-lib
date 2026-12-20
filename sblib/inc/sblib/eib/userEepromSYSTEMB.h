@@ -15,6 +15,7 @@ public:
     ///\todo check start of 0x3300, SYSTEM B has typically dynamic memory allocation
     static constexpr uint32_t USER_EEPROM_START = 0x3300; //!< 0x3300-0x3EFF
     static constexpr uint32_t USER_EEPROM_SIZE = 3072;
+    static constexpr uint32_t USER_EEPROM_FLASH_SIZE = 4096; //!< size of the flash copy of the user EEPROM
 
     /**
      * The data relative allocation (KNX 03_05_03 3.5.1.2) hands out [ALLOCATION_START, ALLOCATION_END) ascending.
@@ -56,7 +57,7 @@ public:
     static constexpr uint8_t MCB_ACCESS_LOWEST_LEVEL = 0x33;
     static constexpr uint32_t CHECKSUM_ONLY_TABLES = 3; //!< the tables 0 to 2 use the checksum of the MCB only
 
-    explicit UserEepromSYSTEMB() : UserEepromSYSTEMB(USER_EEPROM_START, USER_EEPROM_SIZE, 4096) {}
+    explicit UserEepromSYSTEMB() : UserEepromSYSTEMB(USER_EEPROM_START, USER_EEPROM_SIZE, USER_EEPROM_FLASH_SIZE) {}
 
     /// The table addresses lie at odd offsets, so they are read byte by byte with field16() and not as uint16_t.
     [[nodiscard]] uint16_t addrTabAddr() const override { return field16(addrTabAddrOffset); }
@@ -474,15 +475,18 @@ private:
     static constexpr uint32_t COMMS_SEG0_PEI_TYPE_OFFSET = 0x7F; //!< 0x337F Application program 2 PEI type
     static constexpr uint32_t ERROR_CODE_OFFSET = 0x80;        //!< 0x3380-0x3384 error codes of the five tables
 
+    /// Offset of the head that SYSTEMB inherits from BCU2 (load states, table addresses, serial number, ...), 0x3670
+    static constexpr uint32_t BCU2_HEAD_OFFSET = 0x370;
+
     static_assert(commsSeg0McbOffset + MCB_ELEMENT_COUNTS[4] * mcbElementSize == MCB_FIELD_END - USER_EEPROM_START,
                   "the MCB field must end at MCB_FIELD_END");
-    static_assert(MCB_FIELD_END <= USER_EEPROM_START + 0x370, "the MCB field must end before the head inherited from BCU2");
+    static_assert(MCB_FIELD_END <= USER_EEPROM_START + BCU2_HEAD_OFFSET, "the MCB field must end before the head inherited from BCU2");
     static_assert((MCB_ELEMENT_COUNTS[0] <= MCB_MAX_ELEMENTS) && (MCB_ELEMENT_COUNTS[1] <= MCB_MAX_ELEMENTS) &&
                   (MCB_ELEMENT_COUNTS[2] <= MCB_MAX_ELEMENTS) && (MCB_ELEMENT_COUNTS[3] <= MCB_MAX_ELEMENTS) &&
                   (MCB_ELEMENT_COUNTS[4] <= MCB_MAX_ELEMENTS), "clearMcb() needs room for the elements of each table");
     static_assert(ALLOCATION_SIZE_FIELD_START + MCB_COUNT * ALLOCATION_SIZE_LENGTH == ALLOCATION_SIZE_FIELD_END,
                   "the allocation sizes must end at ALLOCATION_SIZE_FIELD_END");
-    static_assert(ALLOCATION_SIZE_FIELD_END <= USER_EEPROM_START + 0x370,
+    static_assert(ALLOCATION_SIZE_FIELD_END <= USER_EEPROM_START + BCU2_HEAD_OFFSET,
                   "the allocation sizes must end before the head inherited from BCU2");
 };
 

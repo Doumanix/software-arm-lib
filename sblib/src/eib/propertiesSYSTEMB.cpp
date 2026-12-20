@@ -33,6 +33,11 @@ static constexpr uint8_t RUN_STATE_TERMINATED = 3;
 static constexpr uint8_t RUN_EVENT_RESTART = 1;
 static constexpr uint8_t RUN_EVENT_STOP = 2;
 
+// PID_LOAD_STATE_CONTROL: the load command is in the lower nibble of the first octet (LoadControl)
+static constexpr uint8_t LOAD_CONTROL_Msk = 0x0F;
+// PID_PROGMODE: bit 0 is the programming mode (KNX 03_05_01 4.3.5)
+static constexpr uint8_t PROGMODE_Msk = 0x01;
+
 // segment control record (AllocAbsTaskSeg): start address, PEI type, application ID / table ID and version
 static constexpr int SEGMENT_CONTROL_RECORD_LENGTH = 8;
 static constexpr int SEGMENT_CONTROL_PEI_TYPE = 2;
@@ -430,7 +435,7 @@ LoadState PropertiesSYSTEMB::handleLoadStateMachine(const int objectIdx, const u
     }
 
     LoadState newLoadState = currentState;
-    const auto loadControl = LoadControl(data[0] & 0x0F);
+    const auto loadControl = LoadControl(data[0] & LOAD_CONTROL_Msk);
     switch (loadControl)
     {
         case LC_NO_OPERATION:
@@ -777,7 +782,7 @@ static bool writeConvertedDeviceValue(SYSTEMB* bcu, const PropertyDef* def, cons
             break;
 
         case PID_PROGMODE: // same as the programming button, setting the parity bit and the LED
-            return bcu->setProgrammingMode((value & 0x01) != 0);
+            return bcu->setProgrammingMode((value & PROGMODE_Msk) != 0);
 
         default:
             return false;
@@ -801,6 +806,7 @@ static constexpr uint8_t ACCESS_WRITE_LEVEL_1 = 0x01;
 static constexpr uint8_t PD_TYPE_WRITE_ENABLE = 0x80; // bit 7 of the type octet of the property description
 static constexpr uint8_t MAX_NR_OF_ELEM_HIGH_MASK = 0x0F; // max_nr_of_elem has 12 bit, octet 6 holds the upper 4
 static constexpr int NR_OF_ELEM_SHIFT = 4; // nr_of_elem is the upper nibble of the octet in front of the start index
+static constexpr uint32_t MAX_NR_OF_ELEM_LIMIT = 0xFFF; // max_nr_of_elem of PID_TABLE has 12 bit
 
 // PID_TABLE of the association table object in format 1 (KNX 03_05_01 4.17.5.2.5, Table 82), layout see
 // TABLE_LENGTH_FIELD_SIZE and ASSOCIATION_TABLE_ENTRY_SIZE. The maximum length of PID_TABLE is fixed in the device
@@ -809,7 +815,7 @@ static constexpr int NR_OF_ELEM_SHIFT = 4; // nr_of_elem is the upper nibble of 
 static constexpr uint32_t ASSOCIATION_MAX_ELEMENTS =
     (UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START - TABLE_LENGTH_FIELD_SIZE) /
     ASSOCIATION_TABLE_ENTRY_SIZE;
-static_assert(ASSOCIATION_MAX_ELEMENTS <= 0xFFF, "max_nr_of_elem of PID_TABLE has 12 bit");
+static_assert(ASSOCIATION_MAX_ELEMENTS <= MAX_NR_OF_ELEM_LIMIT, "max_nr_of_elem of PID_TABLE has 12 bit");
 
 /**
  * Write access level of a property of the interface objects 1 to 5 (KNX Spec 06 Profiles A.2.4 to A.2.8, column 07B0h).

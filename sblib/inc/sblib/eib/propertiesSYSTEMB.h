@@ -137,13 +137,22 @@ private:
      */
     bool readMcbElements(int objectIdx, int first, int count, uint8_t* dst) const;
 
+    static constexpr int SBLIB_VERSION_MAJOR_Pos = 8;         //!< high byte of SBLIB_VERSION
+    static constexpr uint16_t SBLIB_VERSION_MINOR_Msk = 0xFF; //!< low byte of SBLIB_VERSION
+    static constexpr int DPT217_VERSION_Pos = 6;              //!< the version number lies above the revision number
+    static constexpr uint16_t DPT217_VERSION_MAX = 31;        //!< the version number has 5 bit
+    static constexpr uint16_t DPT217_REVISION_MAX = 63;       //!< the revision number has 6 bit
+
     /**
      * PID_VERSION of the device object: sblib version as DPT_Version (217.001, U5U5U6, KNX Spec 03_07_02 3.42),
      * magic number 0, version number = high byte and revision number = low byte of SBLIB_VERSION
      */
-    static constexpr uint16_t VERSION_DPT217 = ((SBLIB_VERSION >> 8) << 6) | (SBLIB_VERSION & 0xFF);
-    static_assert((SBLIB_VERSION >> 8) <= 31, "the high byte of SBLIB_VERSION must fit into the 5 bit version number");
-    static_assert((SBLIB_VERSION & 0xFF) <= 63, "the low byte of SBLIB_VERSION must fit into the 6 bit revision number");
+    static constexpr uint16_t VERSION_DPT217 =
+        ((SBLIB_VERSION >> SBLIB_VERSION_MAJOR_Pos) << DPT217_VERSION_Pos) | (SBLIB_VERSION & SBLIB_VERSION_MINOR_Msk);
+    static_assert((SBLIB_VERSION >> SBLIB_VERSION_MAJOR_Pos) <= DPT217_VERSION_MAX,
+                  "the high byte of SBLIB_VERSION must fit into the 5 bit version number");
+    static_assert((SBLIB_VERSION & SBLIB_VERSION_MINOR_Msk) <= DPT217_REVISION_MAX,
+                  "the low byte of SBLIB_VERSION must fit into the 6 bit revision number");
 
     /**
      * The properties of the device object (index 0)
