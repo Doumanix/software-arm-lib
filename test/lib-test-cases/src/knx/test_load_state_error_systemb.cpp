@@ -7,7 +7,7 @@
  * published by the Free Software Foundation.
  */
 
-#include <protocol.h> // grants access to private and protected members of the bcu classes
+#include <protocol.h> // private and protected members of Bus and BcuDefault that mask07xx_test_helpers.h uses
 #include "mask0701_fixture.h"
 #include "mask07xx_test_helpers.h"
 #include "probe_backend.h"
@@ -32,9 +32,9 @@ TEST_CASE("System B keeps the RAM mirror of the user EEPROM", "[userEeprom][back
     IAP_Init_Flash(0xff);
     UserEepromSYSTEMB eeprom;
     CHECK(eeprom.backend() == nullptr);
-    REQUIRE(eeprom.userEepromData != nullptr);
+    REQUIRE(eeprom.mirror() != nullptr);
     REQUIRE(eeprom.setUInt8(eeprom.startAddr() + 0x10, 0x5a));
-    CHECK(eeprom.userEepromData[0x10] == 0x5a); // the pointer interface of System B works
+    CHECK(eeprom.mirror()[0x10] == 0x5a); // the pointer interface of System B works
 }
 
 namespace

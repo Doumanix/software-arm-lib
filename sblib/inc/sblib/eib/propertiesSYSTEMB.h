@@ -292,10 +292,10 @@ private:
      */
     static constexpr const PropertyDef* PROPERTIES_TAB_SYSTEMB[NUM_PROP_OBJECTS] =
     {
-        deviceObjectProps,    //!> Interface Object 0, device (own table, hides the one of PropertiesBCU2)
+        deviceObjectProps,      //!> Interface Object 0, device (own table, hides the one of PropertiesBCU2)
         ADDR_TAB_PROPS,         //!> Interface Object 1, address table
         ASSOC_TAB_PROPS,        //!> Interface Object 2, association table
-        GROUP_OBJECT_TAB_PROPS,  //!> Interface Object 3, group object table
+        GROUP_OBJECT_TAB_PROPS, //!> Interface Object 3, group object table
         APP_PROGRAM1_PROPS,     //!> Interface Object 4, application program 1
         APP_PROGRAM2_PROPS      //!> Interface Object 5, application program 2
     };
