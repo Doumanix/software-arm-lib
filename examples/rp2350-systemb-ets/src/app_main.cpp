@@ -44,28 +44,28 @@
 #   error "SYSTEMB_ETS_MANUFACTURER, SYSTEMB_ETS_DEVICE_TYPE and SYSTEMB_ETS_APP_VERSION must be defined"
 #endif
 
-constexpr int Manufacturer = SYSTEMB_ETS_MANUFACTURER;
-constexpr int DeviceType = SYSTEMB_ETS_DEVICE_TYPE;
-constexpr int AppVersion = SYSTEMB_ETS_APP_VERSION;
+constexpr int MANUFACTURER = SYSTEMB_ETS_MANUFACTURER;
+constexpr int DEVICE_TYPE = SYSTEMB_ETS_DEVICE_TYPE;
+constexpr int APP_VERSION = SYSTEMB_ETS_APP_VERSION;
 
-constexpr int ObjInput1 = 0;  //!< receives, echoed on ObjOutput1
-constexpr int ObjInput2 = 1;  //!< receives, echoed on ObjOutput2
-constexpr int ObjOutput1 = 2; //!< sends the value of ObjInput1
-constexpr int ObjOutput2 = 3; //!< sends the value of ObjInput2
+constexpr int OBJ_INPUT1 = 0;  //!< receives, echoed on OBJ_OUTPUT1
+constexpr int OBJ_INPUT2 = 1;  //!< receives, echoed on OBJ_OUTPUT2
+constexpr int OBJ_OUTPUT1 = 2; //!< sends the value of OBJ_INPUT1
+constexpr int OBJ_OUTPUT2 = 3; //!< sends the value of OBJ_INPUT2
 
-constexpr uint32_t FirstLoadStateObject = 1; //!< first interface object whose load state is printed
-constexpr uint32_t LoadStateObjectCount = 5; //!< interface objects 1 to 5
+constexpr uint32_t FIRST_LOAD_STATE_OBJECT = 1; //!< first interface object whose load state is printed
+constexpr uint32_t LOAD_STATE_OBJECT_COUNT = 5; //!< interface objects 1 to 5
 
 SYSTEMB bcu = SYSTEMB();
 
 static Timeout blinkTimeout;
 static uint16_t lastAddress = 0;
-static uint8_t lastLoadStates[LoadStateObjectCount] = {};
+static uint8_t lastLoadStates[LOAD_STATE_OBJECT_COUNT] = {};
 
 // Persistent storage, defined in linker/rp2350_storage.ld
 extern "C" uint8_t __sblib_storage_start[];
 
-constexpr uint32_t MappedSize = 0x300; // bytes mapped behind the UserEeprom range
+constexpr uint32_t MAPPED_SIZE = 0x300; // bytes mapped behind the UserEeprom range
 
 /**
  * @brief Set up a MemMapper in the persistent storage in front of the region of the EepromPageStore.
@@ -82,7 +82,7 @@ static void setupMemMapper()
     static MemMapper memMapper(base, static_cast<uint32_t>(storeRegion.start - __sblib_storage_start));
     bcu.setMemMapper(&memMapper);
     const uint32_t mappedStart = bcu.userEeprom->startAddr() + bcu.userEeprom->size();
-    if (memMapper.addRange(mappedStart, MappedSize) != MemMapper::Error::Success)
+    if (memMapper.addRange(mappedStart, MAPPED_SIZE) != MemMapper::Error::Success)
     {
         fatalError();
     }
@@ -113,9 +113,9 @@ static void printLoadStates()
 static bool updateLoadStates()
 {
     bool changed = false;
-    for (uint32_t i = 0; i < LoadStateObjectCount; ++i)
+    for (uint32_t i = 0; i < LOAD_STATE_OBJECT_COUNT; ++i)
     {
-        const uint8_t state = bcu.userEeprom->loadState(FirstLoadStateObject + i);
+        const uint8_t state = bcu.userEeprom->loadState(FIRST_LOAD_STATE_OBJECT + i);
         if (state != lastLoadStates[i])
         {
             lastLoadStates[i] = state;
@@ -165,10 +165,10 @@ BcuBase* setup()
 {
     stdio_init_all();
     std::printf("rp2350-systemb-ets: sblib %x, mask 0x%04x, manufacturer 0x%04x, device type 0x%04x, version %d\n",
-                SBLIB_VERSION, bcu.getMaskVersion(), Manufacturer, DeviceType, AppVersion);
+                SBLIB_VERSION, bcu.getMaskVersion(), MANUFACTURER, DEVICE_TYPE, APP_VERSION);
 
     pinMode(PIN_RUN, OUTPUT);
-    bcu.begin(Manufacturer, DeviceType, AppVersion);
+    bcu.begin(MANUFACTURER, DEVICE_TYPE, APP_VERSION);
     setupMemMapper();
 
     lastAddress = bcu.ownAddress();
@@ -185,13 +185,13 @@ void loop()
     int objno;
     while ((objno = bcu.comObjects->nextUpdatedObject()) >= 0)
     {
-        if (objno == ObjInput1)
+        if (objno == OBJ_INPUT1)
         {
-            echo(ObjInput1, ObjOutput1);
+            echo(OBJ_INPUT1, OBJ_OUTPUT1);
         }
-        else if (objno == ObjInput2)
+        else if (objno == OBJ_INPUT2)
         {
-            echo(ObjInput2, ObjOutput2);
+            echo(OBJ_INPUT2, OBJ_OUTPUT2);
         }
     }
 

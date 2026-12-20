@@ -95,9 +95,9 @@ static Telegram overflowOtherObjectsTelegrams[] =
 };
 
 // The limits come from UserEepromSYSTEMB. The sizes and addresses of the telegrams are 16 bit values here.
-static constexpr uint32_t ALLOC_START = UserEepromSYSTEMB::allocationStart;
-static constexpr uint32_t ALLOC_RANGE = UserEepromSYSTEMB::allocationEnd - UserEepromSYSTEMB::allocationStart;
-static_assert(UserEepromSYSTEMB::allocationEnd <= 0xFFFF, "addresses of the test do not fit into 16 bit");
+static constexpr uint32_t ALLOC_START = UserEepromSYSTEMB::ALLOCATION_START;
+static constexpr uint32_t ALLOC_RANGE = UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START;
+static_assert(UserEepromSYSTEMB::ALLOCATION_END <= 0xFFFF, "addresses of the test do not fit into 16 bit");
 #define SIZE_H(n) (((n) >> 8) & 0xFF)
 #define SIZE_L(n) ((n) & 0xFF)
 // the first segment of the layout of the tests below: the object 1 at the start of the allocation range
@@ -130,7 +130,7 @@ static Telegram reallocationOverflowTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
-// (a) A larger size of the topmost segment fits at its base up to allocationEnd: the object 3 keeps its base, no code.
+// (a) A larger size of the topmost segment fits at its base up to ALLOCATION_END: the object 3 keeps its base, no code.
 static constexpr uint32_t REALLOC_SIZE_UP_TO_END = ALLOC_RANGE - SEGMENT_FIRST;
 static Telegram reallocationTopmostLargerTelegrams[] =
 {
@@ -159,7 +159,7 @@ static Telegram reallocationSameOrSmallerTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
-// Limit of the range: behind the segment of the object 1 the object 3 gets the rest up to allocationEnd. "Fits exactly"
+// Limit of the range: behind the segment of the object 1 the object 3 gets the rest up to ALLOCATION_END. "Fits exactly"
 // is a success without an error code, the table is at the end of the first segment. One octet more is an error.
 static constexpr uint32_t SIZE_FITS_EXACTLY = ALLOC_RANGE - SEGMENT_FIRST;
 static Telegram boundaryFitsTelegrams[] =

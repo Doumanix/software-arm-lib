@@ -22,8 +22,8 @@ int AddrTablesSYSTEMB::indexOfAddr(const int addr)
             return -1;
         }
 
-        const uint32_t tableEnd = bcu->userEeprom->addrTabAddr() + TableLengthFieldSize +
-                                  AddressTableEntrySize * length; // behind the last entry
+        const uint32_t tableEnd = bcu->userEeprom->addrTabAddr() + TABLE_LENGTH_FIELD_SIZE +
+                                  ADDRESS_TABLE_ENTRY_SIZE * length; // behind the last entry
         if (!bcu->userEeprom->read(tableEnd - 1, &lastByte, 1))
         {
             return -1;
@@ -38,8 +38,8 @@ bool AddrTablesSYSTEMB::tableLength(uint16_t& length)
     {
         return AddrTablesBCU2::tableLength(length);
     }
-    uint8_t count[TableLengthFieldSize];
-    if (!bcu->userEeprom->read(bcu->userEeprom->addrTabAddr(), count, TableLengthFieldSize))
+    uint8_t count[TABLE_LENGTH_FIELD_SIZE];
+    if (!bcu->userEeprom->read(bcu->userEeprom->addrTabAddr(), count, TABLE_LENGTH_FIELD_SIZE))
     {
         return false;
     }
@@ -54,12 +54,12 @@ void AddrTablesSYSTEMB::extensionUnreadableInInterrupt()
 
 bool AddrTablesSYSTEMB::readAssocTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
-    return readTable(bcu->userEeprom->assocTabAddr(), AssociationTableEntrySize, offset, buffer, length);
+    return readTable(bcu->userEeprom->assocTabAddr(), ASSOCIATION_TABLE_ENTRY_SIZE, offset, buffer, length);
 }
 
 bool AddrTablesSYSTEMB::readAddrTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
-    return readTable(bcu->userEeprom->addrTabAddr(), AddressTableEntrySize, offset, buffer, length);
+    return readTable(bcu->userEeprom->addrTabAddr(), ADDRESS_TABLE_ENTRY_SIZE, offset, buffer, length);
 }
 
 bool AddrTablesSYSTEMB::readTable(const uint16_t tableStart, const uint32_t entrySize, const uint32_t offset,
@@ -70,13 +70,13 @@ bool AddrTablesSYSTEMB::readTable(const uint16_t tableStart, const uint32_t entr
         return false; // no table
     }
 
-    uint8_t count[TableLengthFieldSize];
-    if (!readMemory(tableStart, count, TableLengthFieldSize))
+    uint8_t count[TABLE_LENGTH_FIELD_SIZE];
+    if (!readMemory(tableStart, count, TABLE_LENGTH_FIELD_SIZE))
     {
         return false;
     }
 
-    const uint32_t tableSize = TableLengthFieldSize + entrySize * makeWord(count[0], count[1]);
+    const uint32_t tableSize = TABLE_LENGTH_FIELD_SIZE + entrySize * makeWord(count[0], count[1]);
     if ((offset > tableSize) || (length > tableSize - offset))
     {
         return false;

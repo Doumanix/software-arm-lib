@@ -29,7 +29,6 @@ static constexpr uint8_t ERROR_CLASS_MEMORY_ALLOCATION_SIZE_ZERO = 8;
 static constexpr uint8_t ERROR_CLASS_UNDEFINED_LOAD_COMMAND = 14;
 
 // PID_RUN_STATE_CONTROL: run states (KNX 03_05_01 4.24.2.3.1 Table 95) and run state events (4.24.2.3.2 Table 96)
-static constexpr uint8_t RUN_STATE_RUNNING = 1;
 static constexpr uint8_t RUN_STATE_TERMINATED = 3;
 static constexpr uint8_t RUN_EVENT_RESTART = 1;
 static constexpr uint8_t RUN_EVENT_STOP = 2;
@@ -53,7 +52,7 @@ void PropertiesSYSTEMB::setWriteFailedErrorCode(const int objectIdx) const
 {
     const auto tableIdx = static_cast<uint32_t>(objectIdx - 1);
     UserEepromSYSTEMB* const userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
-    if ((tableIdx >= UserEepromSYSTEMB::mcbCount) || (userEeprom->errorCode(tableIdx) != ERROR_CLASS_NO_FAULT))
+    if ((tableIdx >= UserEepromSYSTEMB::MCB_COUNT) || (userEeprom->errorCode(tableIdx) != ERROR_CLASS_NO_FAULT))
     {
         // no error code, or the cause of the load event that set Error: neither a write failure while that event
         // cleans up nor a later error in Error replaces it
@@ -209,9 +208,9 @@ LoadState PropertiesSYSTEMB::handleAllocAbsTaskSegment(const int objectIdx, cons
     // payLoad[0..1] : start address        (SSSS)
     // payLoad[2]    : PEI type
     // payLoad[3..7] : application ID / table ID and version (MM MM TT TT VV)
-    const bool tableObject = (objectIdx == ObjectIdxAddressTable) || (objectIdx == ObjectIdxAssociationTable);
+    const bool tableObject = (objectIdx == OBJECT_IDX_ADDRESS_TABLE) || (objectIdx == OBJECT_IDX_ASSOCIATION_TABLE);
     const bool applicationObject =
-            (objectIdx == ObjectIdxApplicationProgram1) || (objectIdx == ObjectIdxApplicationProgram2);
+            (objectIdx == OBJECT_IDX_APPLICATION_PROGRAM1) || (objectIdx == OBJECT_IDX_APPLICATION_PROGRAM2);
     if ((len < SEGMENT_CONTROL_RECORD_LENGTH) || (!tableObject && !applicationObject))
     {
         DB_PROPERTIES(serial.print("handleAllocAbsTaskSegment rejected "); printObjectIdx(objectIdx);
@@ -227,15 +226,15 @@ LoadState PropertiesSYSTEMB::handleAllocAbsTaskSegment(const int objectIdx, cons
     const uint32_t tableIdx = objectIdx - 1;
     const uint8_t* applicationId = payLoad + SEGMENT_CONTROL_APPLICATION_ID;
     bool written = userEeprom->setTableAddr(tableIdx, makeWord(payLoad[0], payLoad[1]));
-    if (objectIdx == ObjectIdxApplicationProgram1)
+    if (objectIdx == OBJECT_IDX_APPLICATION_PROGRAM1)
     {
         written = userEeprom->setAppPeiType(payLoad[SEGMENT_CONTROL_PEI_TYPE]) && written;
         written = userEeprom->write(userEeprom->startAddr() + UserEepromSYSTEMB::eibObjVerOffset, applicationId,
                                     SEGMENT_CONTROL_APPLICATION_ID_LENGTH) && written;
     }
-    else if (objectIdx == ObjectIdxApplicationProgram2)
+    else if (objectIdx == OBJECT_IDX_APPLICATION_PROGRAM2)
     {
-        written = userEeprom->setUInt8(userEeprom->startAddr() + UserEepromSYSTEMB::commsSeg0PeiTypeOffset,
+        written = userEeprom->setUInt8(userEeprom->startAddr() + UserEepromSYSTEMB::COMMS_SEG0_PEI_TYPE_OFFSET,
                                        payLoad[SEGMENT_CONTROL_PEI_TYPE]) && written;
         written = userEeprom->write(userEeprom->startAddr() + UserEepromSYSTEMB::commsSeg0VerOffset, applicationId,
                                     SEGMENT_CONTROL_APPLICATION_ID_LENGTH) && written;
@@ -269,9 +268,9 @@ static bool setAllocation(UserEepromSYSTEMB* userEeprom, const uint32_t tableIdx
 /**
  * Additional Load Control: LoadEvent: DataRelativeAllocation (segment type 0x0B), KNX 03_05_03 3.5.1.2
  *
- * The segment is allocated ascending in [UserEepromSYSTEMB::allocationStart, UserEepromSYSTEMB::allocationEnd),
+ * The segment is allocated ascending in [UserEepromSYSTEMB::ALLOCATION_START, UserEepromSYSTEMB::ALLOCATION_END),
  * the first one at the start, the following ones behind the segments in use. A table with a segment is allocated
- * again at its base (03_05_03 3.5.1.2) if the new size fits up to the next segment or up to allocationEnd; otherwise
+ * again at its base (03_05_03 3.5.1.2) if the new size fits up to the next segment or up to ALLOCATION_END; otherwise
  * the allocation fails, the segment is never moved. A table without a segment (never loaded or unloaded) gets the
  * lowest gap between the segments of the other tables that is large enough (see
  * UserEepromSYSTEMB::lowestFreeAddress()), so that the segment of a partial download returns to its base. If the
@@ -320,7 +319,7 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
     UserEepromSYSTEMB* userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
 
     const uint32_t tableIdx = objectIdx - 1;
-    if (tableIdx >= UserEepromSYSTEMB::mcbCount)
+    if (tableIdx >= UserEepromSYSTEMB::MCB_COUNT)
     {
         // no error code: the object (e.g. the device object) has no PID_ERROR_CODE and no place in the EEPROM for it
         return LS_ERROR;
@@ -341,10 +340,10 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
     uint32_t newAddress;
     bool fits;
     const uint32_t oldAddress = userEeprom->tableAddr(tableIdx);
-    if ((oldAddress >= UserEepromSYSTEMB::allocationStart) && (oldAddress < UserEepromSYSTEMB::allocationEnd))
+    if ((oldAddress >= UserEepromSYSTEMB::ALLOCATION_START) && (oldAddress < UserEepromSYSTEMB::ALLOCATION_END))
     {
         // KNX 03_05_03 3.5.1.2: a segment that has a base is allocated again at the original base. The new size fits
-        // up to the next segment of another table or up to allocationEnd, otherwise the allocation fails and the base
+        // up to the next segment of another table or up to ALLOCATION_END, otherwise the allocation fails and the base
         // is set to 0. The segment is not moved: the load procedures of the ETS for 07B0h unload the object before
         // they allocate it, so only a client that allocates again without an Unload gets here.
         newAddress = oldAddress;
@@ -358,8 +357,8 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
         // enough is the place the segment had, as long as the segments of the other tables did not move. Without
         // other segments or gaps the result is the end of the topmost segment, like before.
         newAddress = userEeprom->lowestFreeAddress(tableIdx, reqMemSize);
-        fits = (newAddress <= UserEepromSYSTEMB::allocationEnd) &&
-               (reqMemSize <= UserEepromSYSTEMB::allocationEnd - newAddress);
+        fits = (newAddress <= UserEepromSYSTEMB::ALLOCATION_END) &&
+               (reqMemSize <= UserEepromSYSTEMB::ALLOCATION_END - newAddress);
     }
 
     if (!fits)
@@ -626,7 +625,7 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
         // the error code is set to 0 (no error) when the load state changes from Error to a different state, the
         // only way out of Error is Unload (KNX 03_05_01 4.2.28 and Table 94)
         userEeprom->setErrorCode(objectIdx - 1, ERROR_CLASS_NO_FAULT);
-        if (objectIdx == ObjectIdxApplicationProgram1)
+        if (objectIdx == OBJECT_IDX_APPLICATION_PROGRAM1)
         {
             // Unload takes a Terminated application to Halted, so it runs again when it is loaded (KNX 03_05_01
             // Table 97, Figure 65). Halted is read from the load state, see PropertyDef::valuePointer().
@@ -804,12 +803,12 @@ static constexpr uint8_t MAX_NR_OF_ELEM_HIGH_MASK = 0x0F; // max_nr_of_elem has 
 static constexpr int NR_OF_ELEM_SHIFT = 4; // nr_of_elem is the upper nibble of the octet in front of the start index
 
 // PID_TABLE of the association table object in format 1 (KNX 03_05_01 4.17.5.2.5, Table 82), layout see
-// TableLengthFieldSize and AssociationTableEntrySize. The maximum length of PID_TABLE is fixed in the device
+// TABLE_LENGTH_FIELD_SIZE and ASSOCIATION_TABLE_ENTRY_SIZE. The maximum length of PID_TABLE is fixed in the device
 // (KNX 03_05_01 4.17.5.2.5): the associations that fit into the whole range of the data relative allocation,
 // independent of the segment allocated at the moment
 static constexpr uint32_t ASSOCIATION_MAX_ELEMENTS =
-    (UserEepromSYSTEMB::allocationEnd - UserEepromSYSTEMB::allocationStart - TableLengthFieldSize) /
-    AssociationTableEntrySize;
+    (UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START - TABLE_LENGTH_FIELD_SIZE) /
+    ASSOCIATION_TABLE_ENTRY_SIZE;
 static_assert(ASSOCIATION_MAX_ELEMENTS <= 0xFFF, "max_nr_of_elem of PID_TABLE has 12 bit");
 
 /**
@@ -864,7 +863,7 @@ static void correctTableObjectDescription(const int objectIdx, uint8_t* sendBuff
 
     const PropertyAccessLevel* levels = ACCESS_TABLE_OBJECTS;
     size_t count = sizeof(ACCESS_TABLE_OBJECTS) / sizeof(ACCESS_TABLE_OBJECTS[0]);
-    if (objectIdx >= ObjectIdxApplicationProgram1)
+    if (objectIdx >= OBJECT_IDX_APPLICATION_PROGRAM1)
     {
         levels = ACCESS_APPLICATION_OBJECTS;
         count = sizeof(ACCESS_APPLICATION_OBJECTS) / sizeof(ACCESS_APPLICATION_OBJECTS[0]);
@@ -896,7 +895,7 @@ int PropertiesSYSTEMB::propertyElements(const int objectIdx, const PropertyID pr
         return static_cast<int>(UserEepromSYSTEMB::mcbElements(objectIdx - 1));
     }
 
-    if ((propertyId == PID_TABLE) && (objectIdx == ObjectIdxAssociationTable))
+    if ((propertyId == PID_TABLE) && (objectIdx == OBJECT_IDX_ASSOCIATION_TABLE))
     {
         // also without an allocated segment, the management client reads it before the unload (KNX 03_05_01
         // 4.17.5.3.1) and 0 indicates a problem (KNX 03_03_07 3.4.3.1)
@@ -908,20 +907,20 @@ int PropertiesSYSTEMB::propertyElements(const int objectIdx, const PropertyID pr
 uint32_t PropertiesSYSTEMB::allocatedAssociations() const
 {
     const UserEepromSYSTEMB* const userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
-    const uint32_t size = userEeprom->allocationSize(ObjectIdxAssociationTable - 1);
-    if (size < TableLengthFieldSize)
+    const uint32_t size = userEeprom->allocationSize(OBJECT_IDX_ASSOCIATION_TABLE - 1);
+    if (size < TABLE_LENGTH_FIELD_SIZE)
     {
         return 0;
     }
-    return (size - TableLengthFieldSize) / AssociationTableEntrySize;
+    return (size - TABLE_LENGTH_FIELD_SIZE) / ASSOCIATION_TABLE_ENTRY_SIZE;
 }
 
 uint32_t PropertiesSYSTEMB::associationCount() const
 {
-    uint8_t length[TableLengthFieldSize];
-    if ((bcu->userEeprom->loadState(ObjectIdxAssociationTable) != LS_LOADED) ||
-        (static_cast<UserEepromSYSTEMB*>(bcu->userEeprom)->tableAddr(ObjectIdxAssociationTable - 1) == 0) ||
-        !bcu->addrTables->readAssocTable(0, length, TableLengthFieldSize))
+    uint8_t length[TABLE_LENGTH_FIELD_SIZE];
+    if ((bcu->userEeprom->loadState(OBJECT_IDX_ASSOCIATION_TABLE) != LS_LOADED) ||
+        (static_cast<UserEepromSYSTEMB*>(bcu->userEeprom)->tableAddr(OBJECT_IDX_ASSOCIATION_TABLE - 1) == 0) ||
+        !bcu->addrTables->readAssocTable(0, length, TABLE_LENGTH_FIELD_SIZE))
     {
         return 0;
     }
@@ -948,13 +947,13 @@ bool PropertiesSYSTEMB::associationTableReadTelegram(const int count, const int 
         return true;
     }
 
-    const int len = count * static_cast<int>(AssociationTableEntrySize);
+    const int len = count * static_cast<int>(ASSOCIATION_TABLE_ENTRY_SIZE);
     if ((count < 1) || (static_cast<uint32_t>(start + count - 1) > associations) || (len > PROPERTY_MAX_VALUE_LENGTH))
     {
         return false; // elements out of range or length error
     }
 
-    const uint32_t offset = TableLengthFieldSize + (start - 1) * AssociationTableEntrySize;
+    const uint32_t offset = TABLE_LENGTH_FIELD_SIZE + (start - 1) * ASSOCIATION_TABLE_ENTRY_SIZE;
     if (!bcu->addrTables->readAssocTable(offset, sendBuffer + (tpciIndex + 6), len))
     {
         return false;
@@ -985,7 +984,7 @@ bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const Prop
 
     if (objectIdx != OT_DEVICE)
     {
-        if (static_cast<uint32_t>(objectIdx) <= UserEepromSYSTEMB::mcbCount) // the interface objects 1 to 5
+        if (static_cast<uint32_t>(objectIdx) <= UserEepromSYSTEMB::MCB_COUNT) // the interface objects 1 to 5
         {
             correctTableObjectDescription(objectIdx, sendBuffer);
 
@@ -1077,7 +1076,7 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
     if (!def)
         return false; // not found
 
-    if ((objectIdx == ObjectIdxAssociationTable) && (propertyId == PID_TABLE))
+    if ((objectIdx == OBJECT_IDX_ASSOCIATION_TABLE) && (propertyId == PID_TABLE))
     {
         return associationTableReadTelegram(count, start, sendBuffer); // read from the table, not from the def
     }

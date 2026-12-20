@@ -698,7 +698,7 @@ namespace
     /// The association table reaches into the third chunk: two octets count, four octets per entry
     constexpr int AssociationsToTheEnd = 2 * AddrTables::TableReadChunk + 1;
     constexpr int AssociationTableSize = 2 + 4 * AssociationsToTheEnd;
-    constexpr uint16_t LastEepromByte = UserEepromSYSTEMB::allocationEnd - 1;
+    constexpr uint16_t LastEepromByte = UserEepromSYSTEMB::ALLOCATION_END - 1;
     constexpr uint16_t AssociationTableToTheEnd = LastEepromByte + 1 - AssociationTableSize;
 
     /**
@@ -770,14 +770,14 @@ namespace
     constexpr int MixedObjectKinds = sizeof(MixedObjects) / sizeof(MixedObjects[0]);
 
     /// The group objects reach into the third chunk of descriptors
-    constexpr int ObjectsOverChunks = 2 * ComObjectsSYSTEMB::DescriptorReadChunk + 3;
+    constexpr int ObjectsOverChunks = 2 * ComObjectsSYSTEMB::DESCRIPTOR_READ_CHUNK + 3;
 
     /// A descriptor that can't be read has the type 0, its value has one octet (ComObjectsSYSTEMB::objectConfig())
     constexpr int UnreadableDescriptorSize = 1;
 
     /// Group object table at the end of the user EEPROM, with room for the descriptors of the first two chunks
-    constexpr int DescriptorsInEeprom = ComObjectsSYSTEMB::DescriptorReadChunk + 4;
-    constexpr uint16_t ObjectTableToTheEnd = UserEepromSYSTEMB::allocationEnd - 2 - 2 * DescriptorsInEeprom;
+    constexpr int DescriptorsInEeprom = ComObjectsSYSTEMB::DESCRIPTOR_READ_CHUNK + 4;
+    constexpr uint16_t ObjectTableToTheEnd = UserEepromSYSTEMB::ALLOCATION_END - 2 - 2 * DescriptorsInEeprom;
 
     /// Group object table at @p tableAddress with @p count objects of the MixedObjects, descriptors behind the user
     /// EEPROM are not written
@@ -787,7 +787,7 @@ namespace
         f.putWord(f.memory(tableAddress), count);
         for (int objno = 0; objno < count; ++objno)
         {
-            if (tableAddress + 2 + 2 * (objno + 1) > static_cast<int>(UserEepromSYSTEMB::allocationEnd))
+            if (tableAddress + 2 + 2 * (objno + 1) > static_cast<int>(UserEepromSYSTEMB::ALLOCATION_END))
             {
                 break;
             }

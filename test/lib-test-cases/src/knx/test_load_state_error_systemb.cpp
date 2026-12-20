@@ -137,7 +137,7 @@ namespace
     constexpr uint8_t ERROR_CODE_GENERAL_DEVICE_FAULT = 1;
     constexpr uint16_t SYSTEMB_EXTENSION_START = 0x7000; //!< behind the user EEPROM of System B (0x3300-0x3EFF)
     constexpr uint16_t SYSTEMB_EXTENSION_SIZE = 0x100;
-    /** A table in the allocation range of System B (UserEepromSYSTEMB::allocationStart, 0x3700) */
+    /** A table in the allocation range of System B (UserEepromSYSTEMB::ALLOCATION_START, 0x3700) */
     constexpr uint16_t SYSTEMB_TABLE = 0x3700;
 
     /**
@@ -391,7 +391,7 @@ namespace
             bcu.begin(0x004c, 0x03f2, 0x10);
             REQUIRE(bcu.userEeprom->backend() == nullptr);
             REQUIRE(loadEvent(bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
-            REQUIRE(bcu.userEeprom->loadState(ObjectIdxGroupObjectTable) == LS_UNLOADED);
+            REQUIRE(bcu.userEeprom->loadState(OBJECT_IDX_GROUP_OBJECT_TABLE) == LS_UNLOADED);
         }
 
         /** Address of the value of a property in the user EEPROM */
@@ -417,8 +417,8 @@ namespace
             CHECK(readErrorCode(bcu, objectIdx) == code);
             CHECK(bcu.userEeprom->loadState(OT_ADDR_TABLE) == LS_ERROR);
             CHECK(readErrorCode(bcu, OT_ADDR_TABLE) == ERROR_CODE_GENERAL_DEVICE_FAULT);
-            CHECK(bcu.userEeprom->loadState(ObjectIdxGroupObjectTable) == LS_UNLOADED);
-            CHECK(readErrorCode(bcu, ObjectIdxGroupObjectTable) == ERROR_CODE_NO_FAULT);
+            CHECK(bcu.userEeprom->loadState(OBJECT_IDX_GROUP_OBJECT_TABLE) == LS_UNLOADED);
+            CHECK(readErrorCode(bcu, OBJECT_IDX_GROUP_OBJECT_TABLE) == ERROR_CODE_NO_FAULT);
         }
     };
 
@@ -466,7 +466,7 @@ TEST_CASE("SYSTEM B: a failed write of the data relative allocation sets the loa
     SECTION("fill byte")
     {
         // the first segment starts at the begin of the allocation range
-        f.eeprom->rejectWrites(UserEepromSYSTEMB::allocationStart, 1);
+        f.eeprom->rejectWrites(UserEepromSYSTEMB::ALLOCATION_START, 1);
     }
 
     // The size 0 and a segment that doesn't fit end in Error with their own code (03_05_01 4.2.28), the table
@@ -481,7 +481,7 @@ TEST_CASE("SYSTEM B: a failed write of the data relative allocation sets the loa
 
     SECTION("table reference set to 0 after a segment that doesn't fit")
     {
-        size = UserEepromSYSTEMB::allocationEnd - UserEepromSYSTEMB::allocationStart + 1;
+        size = UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START + 1;
         code = ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY;
         f.eeprom->rejectWrites(f.propertyAddress(OT_ASSOC_TABLE, PID_TABLE_REFERENCE), 2);
     }
@@ -511,14 +511,14 @@ TEST_CASE("SYSTEM B: a failed write of a property while loading sets the load st
 
     SECTION("PID_PROGRAM_VERSION, an array")
     {
-        objectIdx = ObjectIdxApplicationProgram1;
+        objectIdx = OBJECT_IDX_APPLICATION_PROGRAM1;
         propertyId = PID_PROGRAM_VERSION;
         value = {0x00, 0x4C, 0x12, 0x34, 0x56};
     }
 
     SECTION("PID_PEI_TYPE, a number")
     {
-        objectIdx = ObjectIdxApplicationProgram1;
+        objectIdx = OBJECT_IDX_APPLICATION_PROGRAM1;
         propertyId = PID_PEI_TYPE;
         value = {0x02};
     }
@@ -543,7 +543,7 @@ TEST_CASE("SYSTEM B: a failed write of the segment control record sets the load 
           "[userEeprom][loadStateError][systemB]")
 {
     RejectingFixture f;
-    constexpr uint8_t OBJECT = ObjectIdxApplicationProgram1;
+    constexpr uint8_t OBJECT = OBJECT_IDX_APPLICATION_PROGRAM1;
     constexpr uint8_t PEI_TYPE = 0x02;
     const std::vector<uint8_t> applicationId = {0x00, 0x4C, 0x12, 0x34, 0x56}; // MM MM TT TT VV
     std::vector<uint8_t> record = taskSegmentIo(SYSTEMB_TABLE);
@@ -574,9 +574,9 @@ TEST_CASE("SYSTEM B: a failed write of the segment control record sets the load 
 
     SECTION("allocation size")
     {
-        f.eeprom->rejectWrites(UserEepromSYSTEMB::allocationSizeFieldStart +
-                               (OBJECT - 1) * UserEepromSYSTEMB::allocationSizeLength,
-                               UserEepromSYSTEMB::allocationSizeLength);
+        f.eeprom->rejectWrites(UserEepromSYSTEMB::ALLOCATION_SIZE_FIELD_START +
+                               (OBJECT - 1) * UserEepromSYSTEMB::ALLOCATION_SIZE_LENGTH,
+                               UserEepromSYSTEMB::ALLOCATION_SIZE_LENGTH);
     }
 
     CHECK(FAILS_HARD_IN_DEBUG(loadEvent(f.bcu, OBJECT, record)) == LS_ERROR);

@@ -132,7 +132,7 @@ private:
     /** Erase Code 02h or 07h remembered by masterResetErase(), executed in softSystemReset(), 0 for none */
     uint8_t pendingEraseCode = 0;
 
-    static constexpr uint8_t accessLevelCount = 4; //!< Number of access levels of System B, 0 to 3
+    static constexpr uint8_t ACCESS_LEVEL_COUNT = 4; //!< Number of access levels of System B, 0 to 3
 
     /** Set by begin(), the reads of "Value Read on initialisation" are requested once in the next loop() */
     bool valueReadInitPending = false;
