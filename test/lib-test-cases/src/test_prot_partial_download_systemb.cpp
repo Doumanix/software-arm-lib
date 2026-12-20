@@ -251,7 +251,7 @@ static Telegram partialDownloadTelegrams[] =
 // Behind the tables (0x3B20) only 0x3E0 octets are left of the range, so the allocation does not move the segment but
 // fails: the load state is Error and the base pointer is 0, not the old one (0x3700). The compare step of the ETS
 // cannot succeed and the ETS aborts (03_05_03 3.9.3.6 page 81: it expects the load state Error after an unsuccessful
-// allocation).
+// allocation). The case of a new base pointer behind the tables is testCaseAllocBehindTables (allocBehindTablesTelegrams).
 static Telegram partialDownloadTooLargeTelegrams[] =
 {
     TEL_CONNECT,
@@ -360,6 +360,23 @@ static Telegram allocSizeZeroTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
+// A segment that does not fit into the gap of the old one is allocated behind the other segments (KNX 03_05_03 3.5.1.2,
+// data relative allocation ascending): the application program 1 (0x20 octets at 0x3700) is followed by the group
+// object table (0x10 octets at 0x3720). After the Unload of the object 4 a request of 0x28 octets does not fit into the
+// gap of 0x20 octets and gets the base pointer 0x3730 behind the table. Complements the failed allocation of
+// partialDownloadTooLargeTelegrams, where no room is left behind the tables.
+static Telegram allocBehindTablesTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_START_LOADING(0, 4), TEL_ALLOC(1, 4, 0x00, 0x20, 0x00, 0x00, 0x02),
+    TEL_START_LOADING(2, 3), TEL_ALLOC(3, 3, 0x00, 0x10, 0x00, 0x00, 0x02),
+    TEL_TABLE_REFERENCE(4, 4, 0x37, 0x00), TEL_TABLE_REFERENCE(5, 3, 0x37, 0x20),
+    TEL_UNLOAD(6, 4),
+    TEL_START_LOADING(7, 4), TEL_ALLOC(8, 4, 0x00, 0x28, 0x00, 0x00, 0x02),
+    TEL_TABLE_REFERENCE(9, 4, 0x37, 0x30),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 #define PROCEDURE_TEST_CASE(NAME, TITLE, TELEGRAMS) \
     static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, NULL, tc_setup, NULL, NULL, NULL, TELEGRAMS}
 PROCEDURE_TEST_CASE(testCaseLoadAp1McbWrites, "SYSTEM B procedure Load ap1 with MCB writes",
@@ -374,6 +391,8 @@ static Test_Case testCaseAllocOverlapsStart = {"SYSTEM B allocation, segment cov
 static Test_Case testCaseAllocBelowRange = {"SYSTEM B allocation, segment below the range", MANUFACTURER,
     DEVICE, VERSION, 0, NULL, tc_setupTable1BelowRange, NULL, NULL, NULL, allocBelowRangeTelegrams};
 PROCEDURE_TEST_CASE(testCaseAllocSizeZero, "SYSTEM B allocation of 0 octets", allocSizeZeroTelegrams);
+PROCEDURE_TEST_CASE(testCaseAllocBehindTables, "SYSTEM B allocation, segment behind the tables",
+                    allocBehindTablesTelegrams);
 
 TEST_CASE("SYSTEM B partial download", "[protocol][partial-download][systemB]")
 {
@@ -383,6 +402,7 @@ TEST_CASE("SYSTEM B partial download", "[protocol][partial-download][systemB]")
     executeTest(BCU_07B0, &testCaseAllocOverlapsStart);
     executeTest(BCU_07B0, &testCaseAllocBelowRange);
     executeTest(BCU_07B0, &testCaseAllocSizeZero);
+    executeTest(BCU_07B0, &testCaseAllocBehindTables);
 }
 
 // The MCB elements 2 and 3 get the CRC of their subsegments when the segment is as large as the ETS allocates it
