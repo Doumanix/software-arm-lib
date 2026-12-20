@@ -16,7 +16,7 @@
 int ComObjectsSYSTEMB::objectCount()
 {
     // Spec: Resources 4.18.6 Group Object Table - Realization Type 7, the number of group objects has 2 octets
-    uint8_t count[TableLengthFieldSize];
+    uint8_t count[TABLE_LENGTH_FIELD_SIZE];
     if (!readObjectConfigTable(0, count, sizeof(count)))
     {
         return 0;
@@ -27,7 +27,15 @@ int ComObjectsSYSTEMB::objectCount()
 namespace
 {
     /// The second octet of a group object descriptor is the type, see ComObjectsSYSTEMB::objectConfig()
-    constexpr uint32_t DescriptorTypeOctet = 1;
+    constexpr uint32_t DESCRIPTOR_TYPE_OCTET = 1;
+
+    /// Types from BIT_7 up to OBJECT_TYPE_TABLE_END (exclusive) have their size in OBJECT_TYPE_SIZES, the following
+    /// ones up to OBJECT_TYPE_ESCAPE (exclusive) have the size of the type minus OBJECT_TYPE_SIZE_OFFSET,
+    /// OBJECT_TYPE_ESCAPE has OBJECT_TYPE_ESCAPE_SIZE octets (KNX 03_05_01 4.12.5.2.4.1.4)
+    constexpr int OBJECT_TYPE_TABLE_END = 21;
+    constexpr int OBJECT_TYPE_ESCAPE = 255;
+    constexpr int OBJECT_TYPE_SIZE_OFFSET = 6;
+    constexpr int OBJECT_TYPE_ESCAPE_SIZE = 252;
 
     /**
      * @param type SYSTEM B object type from the group object descriptor
@@ -37,21 +45,22 @@ namespace
     {
         // KNX spec v2.1 3/5/1 p. 178 (section 4.12.5.2.4.1.4)
         // The size of the object types 6...20 in bytes
-        static constexpr uint8_t objectTypeSizes[15] = {1, 1, 2, 3, 4, 6, 8, 10, 14, 5, 7, 9, 11, 12, 13};
+        static constexpr uint8_t OBJECT_TYPE_SIZES[OBJECT_TYPE_TABLE_END - BIT_7] =
+            {1, 1, 2, 3, 4, 6, 8, 10, 14, 5, 7, 9, 11, 12, 13};
 
         if (type < BIT_7)
         {
             return 1;
         }
-        if (type < 21)
+        if (type < OBJECT_TYPE_TABLE_END)
         {
-            return objectTypeSizes[type - BIT_7];
+            return OBJECT_TYPE_SIZES[type - BIT_7];
         }
-        if (type < 255)
+        if (type < OBJECT_TYPE_ESCAPE)
         {
-            return type - 6;
+            return type - OBJECT_TYPE_SIZE_OFFSET;
         }
-        return 252;
+        return OBJECT_TYPE_ESCAPE_SIZE;
     }
 } // namespace
 
@@ -64,11 +73,11 @@ uint32_t ComObjectsSYSTEMB::objectValueAddr(const int objno)
 {
     // The values of the group objects follow each other in the user RAM, there are no value pointers in the table
     uint32_t ramAddr = bcu->userRam->startAddr() + 2;
-    uint8_t chunk[sizeof(ComConfigSYSTEMB) * DescriptorReadChunk];
-    for (int first = 0; first < objno; first += DescriptorReadChunk)
+    uint8_t chunk[sizeof(ComConfigSYSTEMB) * DESCRIPTOR_READ_CHUNK];
+    for (int first = 0; first < objno; first += DESCRIPTOR_READ_CHUNK)
     {
-        const int count = std::min(DescriptorReadChunk, objno - first);
-        if (!readObjectConfigTable(TableLengthFieldSize + first * sizeof(ComConfigSYSTEMB), chunk,
+        const int count = std::min(DESCRIPTOR_READ_CHUNK, objno - first);
+        if (!readObjectConfigTable(TABLE_LENGTH_FIELD_SIZE + first * sizeof(ComConfigSYSTEMB), chunk,
                                    count * sizeof(ComConfigSYSTEMB)))
         {
             // e.g. the chunk reaches behind the user EEPROM: the descriptors in it are read one by one
@@ -80,7 +89,7 @@ uint32_t ComObjectsSYSTEMB::objectValueAddr(const int objno)
         }
         for (int i = 0; i < count; ++i)
         {
-            ramAddr += typeSize(chunk[sizeof(ComConfigSYSTEMB) * i + DescriptorTypeOctet]);
+            ramAddr += typeSize(chunk[sizeof(ComConfigSYSTEMB) * i + DESCRIPTOR_TYPE_OCTET]);
         }
     }
     return ramAddr;
@@ -132,27 +141,27 @@ void ComObjectsSYSTEMB::processGroupTelegram(const uint16_t addr, const int apci
     if (gapos < 0)
         return;
 
-    // the association table of SYSTEM B, see TableLengthFieldSize and AssociationTableEntrySize
+    // the association table of SYSTEM B, see TABLE_LENGTH_FIELD_SIZE and ASSOCIATION_TABLE_ENTRY_SIZE
     int assocCount = 0;
-    if (!readAssocCount(TableLengthFieldSize, AssociationTableEntrySize, assocCount))
+    if (!readAssocCount(TABLE_LENGTH_FIELD_SIZE, ASSOCIATION_TABLE_ENTRY_SIZE, assocCount))
     {
         return;
     }
 
     // Loop over all entries in the association table, as one group address
     // could be assigned to multiple com-objects. The table is read in chunks, entry i starts behind the length field.
-    uint8_t chunk[AssociationTableEntrySize * AddrTables::TableReadChunk];
+    uint8_t chunk[ASSOCIATION_TABLE_ENTRY_SIZE * AddrTables::TableReadChunk];
     for (int first = 0; first < assocCount; first += AddrTables::TableReadChunk)
     {
         const int entries = std::min(AddrTables::TableReadChunk, assocCount - first);
-        if (!bcu->addrTables->readAssocTable(TableLengthFieldSize + AssociationTableEntrySize * first, chunk,
-                                             AssociationTableEntrySize * entries))
+        if (!bcu->addrTables->readAssocTable(TABLE_LENGTH_FIELD_SIZE + ASSOCIATION_TABLE_ENTRY_SIZE * first, chunk,
+                                             ASSOCIATION_TABLE_ENTRY_SIZE * entries))
         {
             return;
         }
         for (int entry = 0; entry < entries; ++entry)
         {
-            const uint8_t* assoc = chunk + AssociationTableEntrySize * entry;
+            const uint8_t* assoc = chunk + ASSOCIATION_TABLE_ENTRY_SIZE * entry;
             // Check if grp-address index in assoc table matches the dest grp address index
             if (gapos != makeWord(assoc[0], assoc[1]))
             {
@@ -191,7 +200,7 @@ void ComObjectsSYSTEMB::processGroupTelegram(const uint16_t addr, const int apci
 int ComObjectsSYSTEMB::firstObjectAddr(const int objno) const
 {
     // Spec: Resources 4.11.4 Group Object Association Table - Realization Type 6
-    uint8_t count[TableLengthFieldSize];
+    uint8_t count[TABLE_LENGTH_FIELD_SIZE];
     if (!bcu->addrTables->readAssocTable(0, count, sizeof(count)))
     {
         return 0;
@@ -204,18 +213,18 @@ int ComObjectsSYSTEMB::firstObjectAddr(const int objno) const
     }
 
     // The association table is read in chunks, entry i starts behind the length field
-    uint8_t chunk[AssociationTableEntrySize * AddrTables::TableReadChunk];
+    uint8_t chunk[ASSOCIATION_TABLE_ENTRY_SIZE * AddrTables::TableReadChunk];
     for (int first = 0; first < assocCount; first += AddrTables::TableReadChunk)
     {
         const int entries = std::min(AddrTables::TableReadChunk, assocCount - first);
-        if (!bcu->addrTables->readAssocTable(TableLengthFieldSize + AssociationTableEntrySize * first, chunk,
-                                             AssociationTableEntrySize * entries))
+        if (!bcu->addrTables->readAssocTable(TABLE_LENGTH_FIELD_SIZE + ASSOCIATION_TABLE_ENTRY_SIZE * first, chunk,
+                                             ASSOCIATION_TABLE_ENTRY_SIZE * entries))
         {
             return 0;
         }
         for (int entry = 0; entry < entries; ++entry)
         {
-            const uint8_t* assoc = chunk + AssociationTableEntrySize * entry;
+            const uint8_t* assoc = chunk + ASSOCIATION_TABLE_ENTRY_SIZE * entry;
             // The association table holds the ASAP, which starts at 1, the object number of the application at 0
             if (makeWord(assoc[2], assoc[3]) != objno + 1)
             {
@@ -230,8 +239,8 @@ int ComObjectsSYSTEMB::firstObjectAddr(const int objno) const
                 continue;
             }
 
-            uint8_t addr[AddressTableEntrySize];
-            const uint32_t addrOffset = TableLengthFieldSize + AddressTableEntrySize * (addressTablePos - 1);
+            uint8_t addr[ADDRESS_TABLE_ENTRY_SIZE];
+            const uint32_t addrOffset = TABLE_LENGTH_FIELD_SIZE + ADDRESS_TABLE_ENTRY_SIZE * (addressTablePos - 1);
             if (!bcu->addrTables->readAddrTable(addrOffset, addr, sizeof(addr)))
             {
                 return 0;
@@ -244,7 +253,7 @@ int ComObjectsSYSTEMB::firstObjectAddr(const int objno) const
 
 uint8_t* ComObjectsSYSTEMB::objectConfigTable()
 {
-    return ((BcuDefault*)bcu)->userMemoryPtr(((SYSTEMB*)bcu)->userEeprom->commsTabAddr());
+    return static_cast<BcuDefault*>(bcu)->userMemoryPtr(static_cast<SYSTEMB*>(bcu)->userEeprom->commsTabAddr());
 }
 
 uint8_t* ComObjectsSYSTEMB::objectFlagsTable()
@@ -263,7 +272,7 @@ uint8_t* ComObjectsSYSTEMB::objectFlagsTable()
     {
         return nullptr;
     }
-    return ((BcuDefault*)bcu)->userMemoryPtr(flagsAddr);
+    return static_cast<BcuDefault*>(bcu)->userMemoryPtr(flagsAddr);
 }
 
 ComConfig ComObjectsSYSTEMB::objectConfig(const int objno)
@@ -271,7 +280,7 @@ ComConfig ComObjectsSYSTEMB::objectConfig(const int objno)
     // the descriptors follow the number of group objects, 2 octets each: the flags, then the type
     ComConfig config {0, 0};
     uint8_t bytes[sizeof(ComConfigSYSTEMB)];
-    if (readObjectConfigTable(TableLengthFieldSize + objno * sizeof(ComConfigSYSTEMB), bytes, sizeof(bytes)))
+    if (readObjectConfigTable(TABLE_LENGTH_FIELD_SIZE + objno * sizeof(ComConfigSYSTEMB), bytes, sizeof(bytes)))
     {
         config.config = bytes[0];
         config.type = bytes[1];
@@ -302,5 +311,6 @@ void ComObjectsSYSTEMB::requestValueReadOnInit()
 
 bool ComObjectsSYSTEMB::readObjectConfigTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
-    return ((BcuDefault*)bcu)->readUserMemory(((SYSTEMB*)bcu)->userEeprom->commsTabAddr() + offset, buffer, length);
+    return static_cast<BcuDefault*>(bcu)->readUserMemory(
+        static_cast<SYSTEMB*>(bcu)->userEeprom->commsTabAddr() + offset, buffer, length);
 }

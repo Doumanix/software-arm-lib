@@ -35,7 +35,7 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
 // element 0 holds the current number of elements (03_03_07 3.4.4.1)
 #define TEL_MCB_ELEMENTS(seq, obj, count) \
     TEL_VALUE_READ_AT(seq, obj, PID_MCB, 1, 0x00), \
-    {TEL_TX, 14, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, TPCI_DATA(seq), 0xD6, obj, PID_MCB, 0x10, 0x00, \
+    {TEL_TX, 14, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, TPCI_DATA(seq), 0xD6, obj, PID_MCB, 0x10, 0x00, \
                               0x00, count}}, \
     TEL_ACK_RX(seq)
 
@@ -122,7 +122,7 @@ static Telegram outsideLoadingTelegrams[] =
 // The data of a write are exactly count elements of 8 octets (03_03_07 3.4.4.2): 7, 9 and 10 octets with count 1
 // are rejected in Loading, the element is unchanged. Count 0 and start index 0 are rejected, too.
 #define TEL_MCB_WRITE_N(seq, obj, start, n, ...) \
-    {TEL_RX, 12 + (n), 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, PID_MCB, 0x10, \
+    {TEL_RX, 12 + (n), 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, PID_MCB, 0x10, \
                                     start, __VA_ARGS__}}, \
     TEL_ACK_TX(seq), TEL_VALUE_RESPONSE_NEG(seq, obj, PID_MCB, start)
 
@@ -133,7 +133,7 @@ static Telegram lengthTelegrams[] =
     TEL_MCB_WRITE_N(2, 4, 0x02, 7, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07),
     TEL_MCB_WRITE_N(3, 4, 0x02, 9, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09),
     TEL_MCB_WRITE_N(4, 4, 0x01, 10, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x32, 0x00, 0x00, 0x00, 0x00),
-    {TEL_RX, 20, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(5), 0xD7, 0x04, PID_MCB, 0x00, 0x02,
+    {TEL_RX, 20, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(5), 0xD7, 0x04, PID_MCB, 0x00, 0x02,
                               0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}},
     TEL_ACK_TX(5), TEL_VALUE_RESPONSE_NEG(5, 4, PID_MCB, 0x02),
     TEL_MCB_WRITE_REJECTED(6, 4, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08),
@@ -148,7 +148,7 @@ static Telegram elementCountTelegrams[] =
 {
     TEL_CONNECT,
     TEL_VALUE_READ_AT(0, 4, PID_MCB, 3, 0x00),
-    {TEL_TX, 14, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, TPCI_DATA(0), 0xD6, 0x04, PID_MCB, 0x10, 0x00,
+    {TEL_TX, 14, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, TPCI_DATA(0), 0xD6, 0x04, PID_MCB, 0x10, 0x00,
                               0x00, 0x03}},
     TEL_ACK_RX(0),
     {END, 0, 0, 0, nullptr, {0}}
@@ -268,7 +268,8 @@ static Telegram segmentControlRecordTelegrams[] =
 };
 
 #define MCB_TEST_CASE(NAME, TITLE, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, NULL, tc_setup, NULL, NULL, NULL, TELEGRAMS}
+    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, \
+                             TELEGRAMS}
 MCB_TEST_CASE(testCaseSingleElement, "SYSTEM B PID_MCB_TABLE single elements of the application program 1",
               singleElementTelegrams);
 MCB_TEST_CASE(testCaseOneElement, "SYSTEM B PID_MCB_TABLE objects with one element", oneElementTelegrams);

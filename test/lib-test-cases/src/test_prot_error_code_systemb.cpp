@@ -42,7 +42,7 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
     TEL_DESC_RESPONSE(seq, obj, PID_ERROR_CODE_TEST, PDT_ENUM8_RO, 1, ACCESS_ERROR_CODE_RO)
 // negative response of a property value service: no elements, start index 1
 #define TEL_VALUE_NEGATIVE(seq, obj, pid) \
-    {TEL_TX, 12, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, TPCI_DATA(seq), 0xD6, obj, pid, 0x00, 0x01}}, \
+    {TEL_TX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, TPCI_DATA(seq), 0xD6, obj, pid, 0x00, 0x01}}, \
     TEL_ACK_RX(seq)
 
 // description and the default after start: no error in all five objects
@@ -95,9 +95,9 @@ static Telegram overflowOtherObjectsTelegrams[] =
 };
 
 // The limits come from UserEepromSYSTEMB. The sizes and addresses of the telegrams are 16 bit values here.
-static constexpr uint32_t ALLOC_START = UserEepromSYSTEMB::allocationStart;
-static constexpr uint32_t ALLOC_RANGE = UserEepromSYSTEMB::allocationEnd - UserEepromSYSTEMB::allocationStart;
-static_assert(UserEepromSYSTEMB::allocationEnd <= 0xFFFF, "addresses of the test do not fit into 16 bit");
+static constexpr uint32_t ALLOC_START = UserEepromSYSTEMB::ALLOCATION_START;
+static constexpr uint32_t ALLOC_RANGE = UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START;
+static_assert(UserEepromSYSTEMB::ALLOCATION_END <= 0xFFFF, "addresses of the test do not fit into 16 bit");
 #define SIZE_H(n) (((n) >> 8) & 0xFF)
 #define SIZE_L(n) ((n) & 0xFF)
 // the first segment of the layout of the tests below: the object 1 at the start of the allocation range
@@ -130,7 +130,7 @@ static Telegram reallocationOverflowTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
-// (a) A larger size of the topmost segment fits at its base up to allocationEnd: the object 3 keeps its base, no code.
+// (a) A larger size of the topmost segment fits at its base up to ALLOCATION_END: the object 3 keeps its base, no code.
 static constexpr uint32_t REALLOC_SIZE_UP_TO_END = ALLOC_RANGE - SEGMENT_FIRST;
 static Telegram reallocationTopmostLargerTelegrams[] =
 {
@@ -159,8 +159,9 @@ static Telegram reallocationSameOrSmallerTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
-// Limit of the range: behind the segment of the object 1 the object 3 gets the rest up to allocationEnd. "Fits exactly"
-// is a success without an error code, the table is at the end of the first segment. One octet more is an error.
+// Limit of the range: behind the segment of the object 1 the object 3 gets the rest up to ALLOCATION_END. "Fits
+// exactly" is a success without an error code, the table is at the end of the first segment. One octet more is an
+// error.
 static constexpr uint32_t SIZE_FITS_EXACTLY = ALLOC_RANGE - SEGMENT_FIRST;
 static Telegram boundaryFitsTelegrams[] =
 {
@@ -285,7 +286,8 @@ static Telegram deviceObjectNoCodeTelegrams[] =
 };
 
 #define ERROR_CODE_TEST_CASE(NAME, TITLE, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, NULL, tc_setup, NULL, NULL, NULL, TELEGRAMS}
+    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, \
+                             TELEGRAMS}
 ERROR_CODE_TEST_CASE(testCaseDescription, "SYSTEM B PID_ERROR_CODE description and default", descriptionTelegrams);
 ERROR_CODE_TEST_CASE(testCaseOverflow, "SYSTEM B PID_ERROR_CODE allocation overflow and reset", overflowTelegrams);
 ERROR_CODE_TEST_CASE(testCaseOverflowOtherObjects, "SYSTEM B PID_ERROR_CODE per object",

@@ -15,19 +15,22 @@
 
 // Fixed interface object indexes of SYSTEM B (KNX 03_05_03 3.9.3.3). The index of the table in UserEepromSYSTEMB
 // (MCB, table address, error code) is one less.
-constexpr int ObjectIdxAddressTable = 1;
-constexpr int ObjectIdxAssociationTable = 2;
-constexpr int ObjectIdxGroupObjectTable = 3;
-constexpr int ObjectIdxApplicationProgram1 = 4;
-constexpr int ObjectIdxApplicationProgram2 = 5;
+constexpr int OBJECT_IDX_ADDRESS_TABLE = 1;
+constexpr int OBJECT_IDX_ASSOCIATION_TABLE = 2;
+constexpr int OBJECT_IDX_GROUP_OBJECT_TABLE = 3;
+constexpr int OBJECT_IDX_APPLICATION_PROGRAM1 = 4;
+constexpr int OBJECT_IDX_APPLICATION_PROGRAM2 = 5;
+
+// Run State "running" of PID_RUN_STATE_CONTROL (KNX 03_05_01 4.24.2.3 Table 95)
+constexpr uint8_t RUN_STATE_RUNNING = 1;
 
 // Layout of the address table (GrAT, KNX 03_05_01 4.16.1) and the association table (GrOAT, 4.17.1, format 1 in
 // 4.17.5.2.5 Table 82) of SYSTEM B: a length field with the number of entries (2 octets, big endian), then the
 // entries. An entry of the address table is a group address, an entry of the association table the TSAP and the
 // ASAP with 2 octets each.
-constexpr uint32_t TableLengthFieldSize = 2;
-constexpr uint32_t AddressTableEntrySize = 2;
-constexpr uint32_t AssociationTableEntrySize = 4;
+constexpr uint32_t TABLE_LENGTH_FIELD_SIZE = 2;
+constexpr uint32_t ADDRESS_TABLE_ENTRY_SIZE = 2;
+constexpr uint32_t ASSOCIATION_TABLE_ENTRY_SIZE = 4;
 
 /**
  * A communication object configuration.

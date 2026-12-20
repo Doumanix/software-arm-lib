@@ -11,12 +11,10 @@
 #include <sblib/eib/systemb.h>
 #include <sblib/eib/typesSYSTEMB.h>
 
-// Run State "running" of PID_RUN_STATE_CONTROL (KNX 03_05_01 4.24.2.3 Table 95)
-static constexpr uint8_t RunStateRunning = 1;
 // A_Key_Write-PDU: level (1 octet) and key (4 octets) behind the APCI (A_Key_Write service, KNX 03_03_07 3.5.8)
-static constexpr int KeyWritePayloadLength = 5;
+static constexpr int KEY_WRITE_PAYLOAD_LENGTH = 5;
 // level FFh of the A_Key_Response-PDU: the key is not written (KNX 03_03_07 3.5.8)
-static constexpr uint8_t KeyResponseLevelFailed = 0xFF;
+static constexpr uint8_t KEY_RESPONSE_LEVEL_FAILED = 0xFF;
 
 SYSTEMB::SYSTEMB() : SYSTEMB(new UserRamSYSTEMB(), new UserEepromSYSTEMB(), new ComObjectsSYSTEMB(this), new AddrTablesSYSTEMB(this), new PropertiesSYSTEMB(this))
 {}
@@ -34,16 +32,16 @@ bool SYSTEMB::applicationRunning() const
 
     // the load states are indexed by the interface object index, the application program 2 (object 5) is not part of
     // the load procedure "Load ap1"
-    return (userRam->runState() == RunStateRunning) &&
-           (userEeprom->loadState(ObjectIdxAddressTable) == LS_LOADED) &&
-           (userEeprom->loadState(ObjectIdxAssociationTable) == LS_LOADED) &&
-           (userEeprom->loadState(ObjectIdxGroupObjectTable) == LS_LOADED) &&
-           (userEeprom->loadState(ObjectIdxApplicationProgram1) == LS_LOADED);
+    return (userRam->runState() == RUN_STATE_RUNNING) &&
+           (userEeprom->loadState(OBJECT_IDX_ADDRESS_TABLE) == LS_LOADED) &&
+           (userEeprom->loadState(OBJECT_IDX_ASSOCIATION_TABLE) == LS_LOADED) &&
+           (userEeprom->loadState(OBJECT_IDX_GROUP_OBJECT_TABLE) == LS_LOADED) &&
+           (userEeprom->loadState(OBJECT_IDX_APPLICATION_PROGRAM1) == LS_LOADED);
 }
 
 bool SYSTEMB::applicationLoaded() const
 {
-    return userEeprom->loadState(ObjectIdxApplicationProgram1) == LS_LOADED;
+    return userEeprom->loadState(OBJECT_IDX_APPLICATION_PROGRAM1) == LS_LOADED;
 }
 
 void SYSTEMB::begin(const int manufacturer, const int deviceType, const int version,
@@ -78,7 +76,7 @@ bool SYSTEMB::processApci(const ApciCommand apciCmd, unsigned char* telegram, co
 
     // telLength includes the checksum
     const int payloadLength = telLength - (telegramTpciIndex(telegram) + 2) - 1;
-    if (payloadLength != KeyWritePayloadLength)
+    if (payloadLength != KEY_WRITE_PAYLOAD_LENGTH)
     {
         return false;
     }
@@ -86,13 +84,13 @@ bool SYSTEMB::processApci(const ApciCommand apciCmd, unsigned char* telegram, co
     const uint8_t level = telegram[telegramTpciIndex(telegram) + 2];
     telegramSetApduLength(sendBuffer, 2);
     setApciCommand(sendBuffer, APCI_KEY_RESPONSE, 0);
-    if (level < accessLevelCount)
+    if (level < ACCESS_LEVEL_COUNT)
     {
         sendBuffer[telegramTpciIndex(sendBuffer) + 2] = level;
     }
     else
     {
-        sendBuffer[telegramTpciIndex(sendBuffer) + 2] = KeyResponseLevelFailed;
+        sendBuffer[telegramTpciIndex(sendBuffer) + 2] = KEY_RESPONSE_LEVEL_FAILED;
     }
     return true;
 }
@@ -125,7 +123,7 @@ void SYSTEMB::resetToDefaultState()
     UserEepromSYSTEMB* eeprom = static_cast<UserEepromSYSTEMB*>(userEeprom);
 
     // the tables are cleared with the size of their allocated segment, so do this before the size is cleared
-    for (uint32_t objectIdx = ObjectIdxAddressTable; objectIdx <= ObjectIdxAssociationTable; objectIdx++)
+    for (uint32_t objectIdx = OBJECT_IDX_ADDRESS_TABLE; objectIdx <= OBJECT_IDX_ASSOCIATION_TABLE; objectIdx++)
     {
         const uint32_t addr = eeprom->tableAddr(objectIdx - 1);
         const uint32_t size = eeprom->allocationSize(objectIdx - 1);
@@ -136,7 +134,7 @@ void SYSTEMB::resetToDefaultState()
     }
 
     // the load states are indexed by the interface object index, the table index is one less
-    for (uint32_t objectIdx = ObjectIdxAddressTable; objectIdx <= ObjectIdxApplicationProgram2; objectIdx++)
+    for (uint32_t objectIdx = OBJECT_IDX_ADDRESS_TABLE; objectIdx <= OBJECT_IDX_APPLICATION_PROGRAM2; objectIdx++)
     {
         eeprom->setTableAddr(objectIdx - 1, 0); // like an Unload, no memory is allocated
         eeprom->setAllocationSize(objectIdx - 1, 0);

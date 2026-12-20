@@ -137,7 +137,8 @@ static Telegram loadStateTelegrams[] =
 };
 
 #define RECORD_TEST_CASE(NAME, TITLE, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, NULL, tc_setup, NULL, NULL, NULL, TELEGRAMS}
+    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, \
+                             TELEGRAMS}
 RECORD_TEST_CASE(testCaseApplicationProgram1, "SYSTEM B segment control record, application program 1",
                  applicationProgram1Telegrams);
 RECORD_TEST_CASE(testCaseApplicationProgram2, "SYSTEM B segment control record, application program 2",

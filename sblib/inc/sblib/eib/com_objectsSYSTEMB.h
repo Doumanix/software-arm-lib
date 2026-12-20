@@ -42,7 +42,7 @@ public:
     explicit ComObjectsSYSTEMB(BcuDefault* bcuInstance) : ComObjectsMASK0701(bcuInstance) {}
 
     /// Number of group object descriptors that objectValueAddr() reads at once, 2 octets each on the stack
-    static constexpr int DescriptorReadChunk = 16;
+    static constexpr int DESCRIPTOR_READ_CHUNK = 16;
 
     ComConfig objectConfig(int objno) override;
 
@@ -69,7 +69,7 @@ protected:
      * @details The group object table of SYSTEM B has no value pointers, the values of the group objects follow each
      *          other in the user RAM behind its first two octets, each with objectSize() octets. The RAM flags lie
      *          behind the value of the last object (objectFlagsTable()). The descriptors are read in chunks of
-     *          DescriptorReadChunk; a chunk that can't be read is read per object like in objectSize().
+     *          DESCRIPTOR_READ_CHUNK; a chunk that can't be read is read per object like in objectSize().
      *
      * @param objno Number of the group object, the first object is 0; the number of objects gives the address
      *              behind the last value

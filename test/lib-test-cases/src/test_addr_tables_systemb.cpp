@@ -26,7 +26,7 @@ namespace
      */
     struct TestAddrTablesSYSTEMB
     {
-        static constexpr uint16_t TableAddress = 0x3400;
+        static constexpr uint16_t TABLE_ADDRESS = 0x3400;
 
         SYSTEMB bcu;
         uint8_t* rawAddressTableData = nullptr;
@@ -34,7 +34,7 @@ namespace
         TestAddrTablesSYSTEMB()
         {
             IAP_Init_Flash(0xff);
-            place(TableAddress);
+            place(TABLE_ADDRESS);
         }
 
         void place(const uint16_t address)
@@ -59,14 +59,14 @@ namespace
      */
     struct SystemBWithSpiExtension
     {
-        static constexpr uint32_t ExtensionStart = 0x3f00;
-        static constexpr uint32_t ExtensionSize = 256;
-        static constexpr uint32_t WriteTimeUs = 50; //!< short write cycles keep the tests fast
+        static constexpr uint32_t EXTENSION_START = 0x3f00;
+        static constexpr uint32_t EXTENSION_SIZE = 256;
+        static constexpr uint32_t WRITE_TIME_US = 50; //!< short write cycles keep the tests fast
 
-        SpiEepromEmulator chip{SPI_EEPROM_M95512R, WriteTimeUs};
+        SpiEepromEmulator chip{SPI_EEPROM_M95512R, WRITE_TIME_US};
         SpiEeprom eeprom{chip, SPI_EEPROM_M95512R};
-        UserEepromSpi backend{eeprom, ExtensionSize};
-        UserMemoryExtension extension{ExtensionStart, ExtensionSize, &backend};
+        UserEepromSpi backend{eeprom, EXTENSION_SIZE};
+        UserMemoryExtension extension{EXTENSION_START, EXTENSION_SIZE, &backend};
         TestAddrTablesSYSTEMB table; //!< destroyed first, the extension has to live as long as the bcu
 
         /** The extension counts from begin() of the bcu on, set before it if @p beforeBegin, else after it */
@@ -81,7 +81,7 @@ namespace
             {
                 table.bcu.setUserMemoryExtension(&extension);
             }
-            table.place(TestAddrTablesSYSTEMB::TableAddress);
+            table.place(TestAddrTablesSYSTEMB::TABLE_ADDRESS);
             REQUIRE_FALSE(backend.readableInInterrupt());
         }
 
@@ -121,33 +121,33 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_
 
     // The user EEPROM ends at 0x3eff (userEepromSYSTEMB.h): behind the 2 octets count at 0x3e00 there is room for
     // 127 group addresses
-    constexpr uint16_t NearEnd = 0x3e00;
-    constexpr int MaxCount = 127;
+    constexpr uint16_t NEAR_END = 0x3e00;
+    constexpr int MAX_COUNT = 127;
 
     SECTION("the largest table in the user memory finds its last entry")
     {
-        table.place(NearEnd);
-        table.rawAddressTableData[0] = MaxCount >> 8;
-        table.rawAddressTableData[1] = MaxCount & 255;
-        for (int i = 0; i < MaxCount; ++i)
+        table.place(NEAR_END);
+        table.rawAddressTableData[0] = MAX_COUNT >> 8;
+        table.rawAddressTableData[1] = MAX_COUNT & 255;
+        for (int i = 0; i < MAX_COUNT; ++i)
         {
             putAddress(table.rawAddressTableData + 2, i, 0x2000 + i);
         }
         CHECK(table.indexOfAddr(0x2000) == 1);
-        CHECK(table.indexOfAddr(0x2000 + MaxCount - 1) == MaxCount);
+        CHECK(table.indexOfAddr(0x2000 + MAX_COUNT - 1) == MAX_COUNT);
     }
 
     SECTION("a table over the end of the user memory finds nothing, also in the first chunk")
     {
-        table.place(NearEnd);
-        table.rawAddressTableData[0] = (MaxCount + 1) >> 8;
-        table.rawAddressTableData[1] = (MaxCount + 1) & 255;
-        for (int i = 0; i < MaxCount; ++i)
+        table.place(NEAR_END);
+        table.rawAddressTableData[0] = (MAX_COUNT + 1) >> 8;
+        table.rawAddressTableData[1] = (MAX_COUNT + 1) & 255;
+        for (int i = 0; i < MAX_COUNT; ++i)
         {
             putAddress(table.rawAddressTableData + 2, i, 0x2000 + i);
         }
         CHECK(table.indexOfAddr(0x2000) == -1);
-        CHECK(table.indexOfAddr(0x2000 + MaxCount - 1) == -1);
+        CHECK(table.indexOfAddr(0x2000 + MAX_COUNT - 1) == -1);
     }
 
     SECTION("address count is the big endian 16 bit value")
@@ -187,7 +187,7 @@ TEST_CASE("SYSTEMB with an extension the bus interrupt can't read keeps no RAM c
     SECTION("a new load state of the address table reads nothing, also not a table in the extension")
     {
         // A copy would be read again here (BCU2::storeLoadState(), AddrTablesBCU2::refreshGroupAddresses())
-        const uint16_t tableAddress = SystemBWithSpiExtension::ExtensionStart;
+        const uint16_t tableAddress = SystemBWithSpiExtension::EXTENSION_START;
         REQUIRE(table.bcu.userEeprom->setAddrTabAddr(tableAddress));
         const uint8_t count[2] = {0, 1};
         REQUIRE(f.extension.write(tableAddress, count, sizeof(count)));
@@ -206,97 +206,97 @@ TEST_CASE("SYSTEMB with an extension the bus interrupt can't read searches only 
     CAPTURE(beforeBegin);
     SystemBWithSpiExtension f(beforeBegin);
     TestAddrTablesSYSTEMB& table = f.table;
-    constexpr uint16_t FirstAddress = 0x2000;
+    constexpr uint16_t FIRST_ADDRESS = 0x2000;
 
     SECTION("a table completely in the user EEPROM is found")
     {
         // The largest table: behind the count at 0x3e00 there is room for 127 group addresses
-        constexpr int MaxCount = 127;
+        constexpr int MAX_COUNT = 127;
         table.place(0x3e00);
         table.rawAddressTableData[0] = 0;
-        table.rawAddressTableData[1] = MaxCount;
-        for (int i = 0; i < MaxCount; ++i)
+        table.rawAddressTableData[1] = MAX_COUNT;
+        for (int i = 0; i < MAX_COUNT; ++i)
         {
-            putAddress(table.rawAddressTableData + 2, i, FirstAddress + i);
+            putAddress(table.rawAddressTableData + 2, i, FIRST_ADDRESS + i);
         }
         const auto busBytes = f.chip.busBytes;
-        CHECK(table.indexOfAddr(FirstAddress) == 1);
-        CHECK(table.indexOfAddr(FirstAddress + MaxCount - 1) == MaxCount);
-        CHECK(table.indexOfAddr(FirstAddress + MaxCount) == -1);
-        CHECK(table.tableLength() == MaxCount);
+        CHECK(table.indexOfAddr(FIRST_ADDRESS) == 1);
+        CHECK(table.indexOfAddr(FIRST_ADDRESS + MAX_COUNT - 1) == MAX_COUNT);
+        CHECK(table.indexOfAddr(FIRST_ADDRESS + MAX_COUNT) == -1);
+        CHECK(table.tableLength() == MAX_COUNT);
         CHECK(f.chip.busBytes == busBytes);
     }
 
     SECTION("a table whose last byte is the first byte of the extension finds nothing")
     {
-        // Count at 0x3e01, the last group address takes 0x3eff and 0x3f00
-        constexpr int Count = 127;
-        constexpr uint16_t TableAddress = 0x3e01;
-        constexpr uint16_t LastAddress = FirstAddress + Count - 1;
-        table.place(TableAddress);
+        // COUNT at 0x3e01, the last group address takes 0x3eff and 0x3f00
+        constexpr int COUNT = 127;
+        constexpr uint16_t TABLE_ADDRESS = 0x3e01;
+        constexpr uint16_t LAST_ADDRESS = FIRST_ADDRESS + COUNT - 1;
+        table.place(TABLE_ADDRESS);
         table.rawAddressTableData[0] = 0;
-        table.rawAddressTableData[1] = Count;
-        for (int i = 0; i < Count - 1; ++i)
+        table.rawAddressTableData[1] = COUNT;
+        for (int i = 0; i < COUNT - 1; ++i)
         {
-            putAddress(table.rawAddressTableData + 2, i, FirstAddress + i);
+            putAddress(table.rawAddressTableData + 2, i, FIRST_ADDRESS + i);
         }
-        table.rawAddressTableData[2 * Count] = static_cast<uint8_t>(LastAddress >> 8);
-        const uint8_t lowByte = static_cast<uint8_t>(LastAddress);
-        REQUIRE(f.extension.write(SystemBWithSpiExtension::ExtensionStart, &lowByte, 1));
+        table.rawAddressTableData[2 * COUNT] = static_cast<uint8_t>(LAST_ADDRESS >> 8);
+        const uint8_t lowByte = static_cast<uint8_t>(LAST_ADDRESS);
+        REQUIRE(f.extension.write(SystemBWithSpiExtension::EXTENSION_START, &lowByte, 1));
         REQUIRE(f.extension.flush());
 
         const auto busBytes = f.chip.busBytes;
-        CHECK(table.indexOfAddr(FirstAddress) == -1);
-        CHECK(table.indexOfAddr(LastAddress) == -1);
-        CHECK(table.tableLength() == Count);
+        CHECK(table.indexOfAddr(FIRST_ADDRESS) == -1);
+        CHECK(table.indexOfAddr(LAST_ADDRESS) == -1);
+        CHECK(table.tableLength() == COUNT);
         CHECK(f.chip.busBytes == busBytes);
     }
 
     SECTION("a table that runs into the extension finds nothing and reads nothing from the chip")
     {
         // The first chunk of 16 group addresses ends with the user EEPROM, the second one is in the extension
-        constexpr int Count = 2 * AddrTables::TableReadChunk;
-        constexpr int InUserEeprom = AddrTables::TableReadChunk;
-        constexpr uint16_t TableAddress = SystemBWithSpiExtension::ExtensionStart - 2 - 2 * InUserEeprom;
-        table.place(TableAddress);
+        constexpr int COUNT = 2 * AddrTables::TableReadChunk;
+        constexpr int IN_USER_EEPROM = AddrTables::TableReadChunk;
+        constexpr uint16_t TABLE_ADDRESS = SystemBWithSpiExtension::EXTENSION_START - 2 - 2 * IN_USER_EEPROM;
+        table.place(TABLE_ADDRESS);
         table.rawAddressTableData[0] = 0;
-        table.rawAddressTableData[1] = Count;
-        for (int i = 0; i < InUserEeprom; ++i)
+        table.rawAddressTableData[1] = COUNT;
+        for (int i = 0; i < IN_USER_EEPROM; ++i)
         {
-            putAddress(table.rawAddressTableData + 2, i, FirstAddress + i);
+            putAddress(table.rawAddressTableData + 2, i, FIRST_ADDRESS + i);
         }
-        for (int index = InUserEeprom + 1; index <= Count; ++index)
+        for (int index = IN_USER_EEPROM + 1; index <= COUNT; ++index)
         {
-            f.putAddressInExtension(TableAddress, index, FirstAddress + index - 1);
+            f.putAddressInExtension(TABLE_ADDRESS, index, FIRST_ADDRESS + index - 1);
         }
         REQUIRE(f.extension.flush());
 
         const auto busBytes = f.chip.busBytes;
-        CHECK(table.indexOfAddr(FirstAddress) == -1);
-        CHECK(table.indexOfAddr(FirstAddress + InUserEeprom) == -1);
-        CHECK(table.tableLength() == Count); // the count is in the user EEPROM
+        CHECK(table.indexOfAddr(FIRST_ADDRESS) == -1);
+        CHECK(table.indexOfAddr(FIRST_ADDRESS + IN_USER_EEPROM) == -1);
+        CHECK(table.tableLength() == COUNT); // the count is in the user EEPROM
         CHECK(f.chip.busBytes == busBytes);
 
         // Reading the table outside of the search still reaches the extension
         uint8_t entry[2] = {};
-        CHECK(table.bcu.addrTables->readAddrTable(2 * (InUserEeprom + 1), entry, sizeof(entry)));
-        CHECK(makeWord(entry[0], entry[1]) == FirstAddress + InUserEeprom);
+        CHECK(table.bcu.addrTables->readAddrTable(2 * (IN_USER_EEPROM + 1), entry, sizeof(entry)));
+        CHECK(makeWord(entry[0], entry[1]) == FIRST_ADDRESS + IN_USER_EEPROM);
         CHECK(f.chip.busBytes > busBytes);
     }
 
     SECTION("a count in the extension is no table")
     {
-        constexpr uint16_t TableAddress = SystemBWithSpiExtension::ExtensionStart;
-        REQUIRE(table.bcu.userEeprom->setAddrTabAddr(TableAddress));
+        constexpr uint16_t TABLE_ADDRESS = SystemBWithSpiExtension::EXTENSION_START;
+        REQUIRE(table.bcu.userEeprom->setAddrTabAddr(TABLE_ADDRESS));
         const uint8_t count[2] = {0, 1};
-        REQUIRE(f.extension.write(TableAddress, count, sizeof(count)));
-        f.putAddressInExtension(TableAddress, 1, FirstAddress);
+        REQUIRE(f.extension.write(TABLE_ADDRESS, count, sizeof(count)));
+        f.putAddressInExtension(TABLE_ADDRESS, 1, FIRST_ADDRESS);
         REQUIRE(f.extension.flush());
 
         const auto busBytes = f.chip.busBytes;
         uint16_t length = 0;
         CHECK_FALSE(table.bcu.addrTables->tableLength(length));
-        CHECK(table.indexOfAddr(FirstAddress) == -1);
+        CHECK(table.indexOfAddr(FIRST_ADDRESS) == -1);
         CHECK(f.chip.busBytes == busBytes);
     }
 }
@@ -306,22 +306,22 @@ TEST_CASE("SYSTEMB address table with the table address 0 has no table", "[addr_
     // The table address 0 means that no memory is allocated (KNX 03_05_03 3.5.1.2 p. 40, 03_05_01 4.20.3.3.6), it is
     // set by the Unload and by an allocation of 0 octets. Here the MemMapper holds a valid table at the address 0
     // (flash offset and size like in mask0701_fixture.cpp), the address table must not read it.
-    constexpr uint32_t MapperFlashBase = 0xe000;
-    constexpr uint32_t MapperFlashSize = 0x1000;
-    constexpr uint16_t NoTable = 0;
-    constexpr uint16_t GroupAddress = 0x1401;
+    constexpr uint32_t MAPPER_FLASH_BASE = 0xe000;
+    constexpr uint32_t MAPPER_FLASH_SIZE = 0x1000;
+    constexpr uint16_t NO_TABLE = 0;
+    constexpr uint16_t GROUP_ADDRESS = 0x1401;
     // count 1 and one group address (KNX 03_05_01 4.16.8.2.4 Table 78)
-    uint8_t tableAtZero[4] = {0x00, 0x01, GroupAddress >> 8, GroupAddress & 255};
+    uint8_t tableAtZero[4] = {0x00, 0x01, GROUP_ADDRESS >> 8, GROUP_ADDRESS & 255};
 
     TestAddrTablesSYSTEMB table;
-    MemMapper mapper(MapperFlashBase, MapperFlashSize, false);
-    REQUIRE(mapper.addRange(NoTable, FLASH_PAGE_SIZE) == MemMapper::Error::Success);
-    REQUIRE(mapper.writeMemPtr(NoTable, tableAtZero, sizeof(tableAtZero)) == MemMapper::Error::Success);
+    MemMapper mapper(MAPPER_FLASH_BASE, MAPPER_FLASH_SIZE, false);
+    REQUIRE(mapper.addRange(NO_TABLE, FLASH_PAGE_SIZE) == MemMapper::Error::Success);
+    REQUIRE(mapper.writeMemPtr(NO_TABLE, tableAtZero, sizeof(tableAtZero)) == MemMapper::Error::Success);
     table.bcu.setMemMapper(&mapper);
-    REQUIRE(table.bcu.userEeprom->setAddrTabAddr(NoTable));
+    REQUIRE(table.bcu.userEeprom->setAddrTabAddr(NO_TABLE));
 
     uint16_t length = 0;
     CHECK_FALSE(table.bcu.addrTables->tableLength(length));
-    CHECK(table.indexOfAddr(GroupAddress) == -1);
+    CHECK(table.indexOfAddr(GROUP_ADDRESS) == -1);
     table.bcu.setMemMapper(nullptr);
 }

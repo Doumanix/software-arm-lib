@@ -100,7 +100,7 @@ static Telegram loadAp1Telegrams[] =
     TEL_LOAD_AP1(0),
     TEL_CHECK_LOADED_AP1(TEL_SEQ_LOADED_AP1),
     // A_Restart ends the procedure, it is confirmed with a T_ACK
-    {TEL_RX, 8, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(TEL_SEQ_CHECKED_AP1), 0x80}},
+    {TEL_RX, 8, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(TEL_SEQ_CHECKED_AP1), 0x80}},
     TEL_ACK_TX(TEL_SEQ_CHECKED_AP1),
     TEL_CHECK_APPLICATION_RUNNING(1),
     {END, 0, 0, 0, nullptr, {0}}
@@ -128,7 +128,8 @@ static Telegram loadAp1TwiceTelegrams[] =
 };
 
 #define PROCEDURE_TEST_CASE(NAME, TITLE, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, NULL, tc_setup, NULL, NULL, NULL, TELEGRAMS}
+    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, \
+                             TELEGRAMS}
 PROCEDURE_TEST_CASE(testCaseLoadAp1, "SYSTEM B procedure Load ap1", loadAp1Telegrams);
 PROCEDURE_TEST_CASE(testCaseUnloadAll, "SYSTEM B procedure Unload all", unloadAllTelegrams);
 PROCEDURE_TEST_CASE(testCaseLoadAp1Twice, "SYSTEM B procedure Load ap1 twice", loadAp1TwiceTelegrams);
@@ -150,26 +151,27 @@ TEST_CASE("SYSTEM B load procedures", "[protocol][load-procedure]")
     TEL_VALUE_WRITE_1(seq, 4, 0x06, event), TEL_VALUE_RESPONSE_1(seq, 4, 0x06, state)
 // a write with count and start index that is rejected: the response has no elements
 #define TEL_RUN_EVENT_REJECTED(seq, count, start, event) \
-    {TEL_RX, 13, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, 4, 0x06, (count) << 4, start, \
+    {TEL_RX, 13, 0, 0, nullptr, \
+     {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, 4, 0x06, (count) << 4, start, \
                               event}}, \
     TEL_ACK_TX(seq), \
     TEL_VALUE_RESPONSE_NEG(seq, 4, 0x06, start)
 
 // a write of one element without the data octet, it is rejected: the response has no elements
 #define TEL_RUN_EVENT_NO_DATA(seq) \
-    {TEL_RX, 12, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x65, TPCI_DATA(seq), 0xD7, 4, 0x06, 0x10, 0x01}}, \
+    {TEL_RX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x65, TPCI_DATA(seq), 0xD7, 4, 0x06, 0x10, 0x01}}, \
     TEL_ACK_TX(seq), \
     TEL_VALUE_RESPONSE_NEG(seq, 4, 0x06, 1)
 // element 0 of the property: the number of elements is 1
 #define TEL_RUN_ELEMENTS(seq) \
-    {TEL_RX, 12, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x65, TPCI_DATA(seq), 0xD5, 4, 0x06, 0x10, 0x00}}, \
+    {TEL_RX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x65, TPCI_DATA(seq), 0xD5, 4, 0x06, 0x10, 0x00}}, \
     TEL_ACK_TX(seq), \
-    {TEL_TX, 14, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, TPCI_DATA(seq), 0xD6, 4, 0x06, 0x10, 0x00, \
+    {TEL_TX, 14, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, TPCI_DATA(seq), 0xD6, 4, 0x06, 0x10, 0x00, \
                               0x00, 0x01}}, \
     TEL_ACK_RX(seq)
 // a write of 10 octets, the event in the first octet
 #define TEL_RUN_EVENT_10(seq, event, state) \
-    {TEL_RX, 22, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x6F, TPCI_DATA(seq), 0xD7, 4, 0x06, 0x10, 0x01, event, \
+    {TEL_RX, 22, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x6F, TPCI_DATA(seq), 0xD7, 4, 0x06, 0x10, 0x01, event, \
                               0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}}, \
     TEL_ACK_TX(seq), \
     TEL_VALUE_RESPONSE_1(seq, 4, 0x06, state)

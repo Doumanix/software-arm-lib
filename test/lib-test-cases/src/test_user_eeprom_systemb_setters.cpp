@@ -64,12 +64,12 @@ TEST_CASE("SYSTEM B writes size and CRC of the five MCBs", "[eeprom-setters]")
 TEST_CASE("SYSTEM B allocation area lies behind the reserved heads", "[eeprom-setters]")
 {
     // own head 0x3300-0x337F and inherited BCU2 head 0x3670-0x36D5 are not part of the area
-    static_assert(UserEepromSYSTEMB::allocationStart > 0x36D5, "the area starts behind the BCU2 head");
+    static_assert(UserEepromSYSTEMB::ALLOCATION_START > 0x36D5, "the area starts behind the BCU2 head");
 
     IAP_Init_Flash(0xff);
     UserEepromSYSTEMB eeprom;
-    CHECK(eeprom.startAddr() == UserEepromSYSTEMB::eepromStart);
-    CHECK(eeprom.size() == UserEepromSYSTEMB::eepromSize);
+    CHECK(eeprom.startAddr() == UserEepromSYSTEMB::USER_EEPROM_START);
+    CHECK(eeprom.size() == UserEepromSYSTEMB::USER_EEPROM_SIZE);
     delete[] eeprom.mirror();
 }
 
@@ -132,8 +132,8 @@ TEST_CASE("SYSTEM B MCB field lies between the error codes and the BCU2 head", "
 {
     // KNX 03_05_01 4.2.27 Table 12: 8 octets per element; elements 1, 1, 1, 3, 1 one behind the other
     static_assert(UserEepromSYSTEMB::mcbElementSize == 8, "an element of PID_MCB_TABLE has 8 octets");
-    static_assert(UserEepromSYSTEMB::mcbFieldStart > 0x3384, "the field lies behind the error codes");
-    static_assert(UserEepromSYSTEMB::mcbFieldEnd < 0x3670, "the field ends in front of the BCU2 head at 0x3670");
+    static_assert(UserEepromSYSTEMB::MCB_FIELD_START > 0x3384, "the field lies behind the error codes");
+    static_assert(UserEepromSYSTEMB::MCB_FIELD_END < 0x3670, "the field ends in front of the BCU2 head at 0x3670");
 
     const uint32_t elements[] = {1, 1, 1, 3, 1};
     const uint32_t first[] = {0x3390, 0x3398, 0x33A0, 0x33A8, 0x33C0};
@@ -145,13 +145,13 @@ TEST_CASE("SYSTEM B MCB field lies between the error codes and the BCU2 head", "
         CHECK(UserEepromSYSTEMB::mcbElementAddress(idx, 1) == first[idx]);
         total += elements[idx];
     }
-    CHECK(UserEepromSYSTEMB::mcbFieldStart + total * UserEepromSYSTEMB::mcbElementSize ==
-          UserEepromSYSTEMB::mcbFieldEnd);
+    CHECK(UserEepromSYSTEMB::MCB_FIELD_START + total * UserEepromSYSTEMB::mcbElementSize ==
+          UserEepromSYSTEMB::MCB_FIELD_END);
     CHECK(UserEepromSYSTEMB::mcbElementAddress(3, 2) == 0x33B0);
     CHECK(UserEepromSYSTEMB::mcbElementAddress(3, 3) == 0x33B8);
     CHECK(UserEepromSYSTEMB::mcbElementAddress(4, 1) + UserEepromSYSTEMB::mcbElementSize ==
-          UserEepromSYSTEMB::mcbFieldEnd);
-    CHECK(UserEepromSYSTEMB::mcbFieldEnd <= UserEepromSYSTEMB::allocationStart);
+          UserEepromSYSTEMB::MCB_FIELD_END);
+    CHECK(UserEepromSYSTEMB::MCB_FIELD_END <= UserEepromSYSTEMB::ALLOCATION_START);
 }
 
 TEST_CASE("SYSTEM B MCB element keeps the byte order of Table 12", "[eeprom-setters][mcb]")
@@ -238,9 +238,9 @@ TEST_CASE("SYSTEM B allocation sizes lie behind the MCB field", "[eeprom-setters
 {
     // one size of 4 octets per table from 0x33C8 (checked below at the addresses), the range up to 0x366F stays free
     // in front of the BCU2 head
-    static_assert(UserEepromSYSTEMB::allocationSizeFieldStart >= UserEepromSYSTEMB::mcbFieldEnd,
+    static_assert(UserEepromSYSTEMB::ALLOCATION_SIZE_FIELD_START >= UserEepromSYSTEMB::MCB_FIELD_END,
                   "the sizes do not overlap the MCB field");
-    static_assert(UserEepromSYSTEMB::allocationSizeFieldEnd < 0x3670, "the sizes end in front of the BCU2 head");
+    static_assert(UserEepromSYSTEMB::ALLOCATION_SIZE_FIELD_END < 0x3670, "the sizes end in front of the BCU2 head");
 
     IAP_Init_Flash(0xff);
     UserEepromSYSTEMB eeprom;
@@ -291,19 +291,19 @@ TEST_CASE("SYSTEM B clearMcb clears all elements of a table", "[eeprom-setters][
     IAP_Init_Flash(0xff);
     UserEepromSYSTEMB eeprom;
 
-    uint8_t pattern[UserEepromSYSTEMB::mcbFieldEnd - UserEepromSYSTEMB::mcbFieldStart];
+    uint8_t pattern[UserEepromSYSTEMB::MCB_FIELD_END - UserEepromSYSTEMB::MCB_FIELD_START];
     for (uint32_t i = 0; i < sizeof(pattern); i++)
     {
         pattern[i] = static_cast<uint8_t>(0x80 + i);
     }
-    REQUIRE(eeprom.write(UserEepromSYSTEMB::mcbFieldStart, pattern, sizeof(pattern)));
+    REQUIRE(eeprom.write(UserEepromSYSTEMB::MCB_FIELD_START, pattern, sizeof(pattern)));
     REQUIRE(eeprom.setAllocationSize(3, 0x20));
 
     // the three elements of the application program 1, its neighbours and the allocation size stay
     REQUIRE(eeprom.clearMcb(3));
     uint8_t field[sizeof(pattern)] = {};
-    REQUIRE(eeprom.read(UserEepromSYSTEMB::mcbFieldStart, field, sizeof(field)));
-    const uint32_t first = UserEepromSYSTEMB::mcbElementAddress(3, 1) - UserEepromSYSTEMB::mcbFieldStart;
+    REQUIRE(eeprom.read(UserEepromSYSTEMB::MCB_FIELD_START, field, sizeof(field)));
+    const uint32_t first = UserEepromSYSTEMB::mcbElementAddress(3, 1) - UserEepromSYSTEMB::MCB_FIELD_START;
     for (uint32_t i = 0; i < sizeof(field); i++)
     {
         INFO("octet " << i);
@@ -331,7 +331,7 @@ TEST_CASE("SYSTEM B MCB of the tables 0 to 2 gets the lowest access level", "[ee
     UserEepromSYSTEMB eeprom;
 
     // read level 3 in bit 7..4, write level 3 in bit 3..0 (KNX 03_05_01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5)
-    CHECK(UserEepromSYSTEMB::mcbAccessLowestLevel == 0x33);
+    CHECK(UserEepromSYSTEMB::MCB_ACCESS_LOWEST_LEVEL == 0x33);
     for (uint32_t idx = 0; idx < 5; idx++)
     {
         INFO("table " << idx);

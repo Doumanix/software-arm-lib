@@ -27,16 +27,16 @@
 
 namespace
 {
-    constexpr uint16_t AddrTableAddress = 0x3400;
-    constexpr uint16_t AssocTableAddress = 0x3800;
-    constexpr uint16_t ObjectTableAddress = 0x3900;
+    constexpr uint16_t ADDR_TABLE_ADDRESS = 0x3400;
+    constexpr uint16_t ASSOC_TABLE_ADDRESS = 0x3800;
+    constexpr uint16_t OBJECT_TABLE_ADDRESS = 0x3900;
 
     // group addresses 1/0/1 and 1/0/2, the objects 1 and 2 (objno 0 and 1) are associated with them
-    constexpr uint16_t GroupAddress1 = 0x0801;
-    constexpr uint16_t GroupAddress2 = 0x0802;
+    constexpr uint16_t GROUP_ADDRESS1 = 0x0801;
+    constexpr uint16_t GROUP_ADDRESS2 = 0x0802;
 
-    constexpr uint8_t Enabled = COMCONF_TRANS | COMCONF_COMM | COMCONF_WRITE | COMCONF_PRIO_LOW;
-    constexpr uint8_t ValueRead = COMCONF_SYSTEMB_VALUE_READ_INIT;
+    constexpr uint8_t ENABLED = COMCONF_TRANS | COMCONF_COMM | COMCONF_WRITE | COMCONF_PRIO_LOW;
+    constexpr uint8_t VALUE_READ = COMCONF_SYSTEMB_VALUE_READ_INIT;
 
     // the descriptors (upper octet) of the two objects and the load state of the group object table (object 3)
     struct Scenario
@@ -45,7 +45,7 @@ namespace
         uint8_t config2;
         uint8_t loadStateGroupObjectTable;
     };
-    Scenario scenario = {Enabled, Enabled, LS_LOADED};
+    Scenario scenario = {ENABLED, ENABLED, LS_LOADED};
 
     uint8_t* memory(const uint16_t address)
     {
@@ -62,21 +62,21 @@ namespace
     void eepromSetup()
     {
         auto* userEeprom = static_cast<SYSTEMB*>(bcuUnderTest)->userEeprom;
-        REQUIRE(userEeprom->setAddrTabAddr(AddrTableAddress));
-        REQUIRE(userEeprom->setAssocTabAddr(AssocTableAddress));
-        userEeprom->setCommsTabAddr(ObjectTableAddress);
+        REQUIRE(userEeprom->setAddrTabAddr(ADDR_TABLE_ADDRESS));
+        REQUIRE(userEeprom->setAssocTabAddr(ASSOC_TABLE_ADDRESS));
+        userEeprom->setCommsTabAddr(OBJECT_TABLE_ADDRESS);
 
-        putWord(memory(AddrTableAddress), 2);
-        putWord(memory(AddrTableAddress) + 2, GroupAddress1);
-        putWord(memory(AddrTableAddress) + 4, GroupAddress2);
+        putWord(memory(ADDR_TABLE_ADDRESS), 2);
+        putWord(memory(ADDR_TABLE_ADDRESS) + 2, GROUP_ADDRESS1);
+        putWord(memory(ADDR_TABLE_ADDRESS) + 4, GROUP_ADDRESS2);
 
-        putWord(memory(AssocTableAddress), 2);
-        putWord(memory(AssocTableAddress) + 2, 1);
-        putWord(memory(AssocTableAddress) + 4, 1);
-        putWord(memory(AssocTableAddress) + 6, 2);
-        putWord(memory(AssocTableAddress) + 8, 2);
+        putWord(memory(ASSOC_TABLE_ADDRESS), 2);
+        putWord(memory(ASSOC_TABLE_ADDRESS) + 2, 1);
+        putWord(memory(ASSOC_TABLE_ADDRESS) + 4, 1);
+        putWord(memory(ASSOC_TABLE_ADDRESS) + 6, 2);
+        putWord(memory(ASSOC_TABLE_ADDRESS) + 8, 2);
 
-        uint8_t* objects = memory(ObjectTableAddress);
+        uint8_t* objects = memory(OBJECT_TABLE_ADDRESS);
         putWord(objects, 2);
         objects[2] = scenario.config1;
         objects[3] = BYTE_1;
@@ -112,15 +112,15 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
 
 static Telegram oneObjectTelegrams[] =
 {
-    TEL_PAUSE, TEL_LOOP, TEL_GROUP_READ_TX(GroupAddress1),
+    TEL_PAUSE, TEL_LOOP, TEL_GROUP_READ_TX(GROUP_ADDRESS1),
     TEL_NOTHING_MORE,
     {END, 0, 0, 0, nullptr, {0}}
 };
 
 static Telegram twoObjectsTelegrams[] =
 {
-    TEL_PAUSE, TEL_LOOP, TEL_GROUP_READ_TX(GroupAddress1),
-    TEL_PAUSE, TEL_LOOP, TEL_GROUP_READ_TX(GroupAddress2),
+    TEL_PAUSE, TEL_LOOP, TEL_GROUP_READ_TX(GROUP_ADDRESS1),
+    TEL_PAUSE, TEL_LOOP, TEL_GROUP_READ_TX(GROUP_ADDRESS2),
     TEL_NOTHING_MORE,
     {END, 0, 0, 0, nullptr, {0}}
 };
@@ -159,20 +159,20 @@ TEST_CASE("SYSTEM B value read on initialisation sends one read",
           "[protocol][value-read-init][systemB][interpretation]")
 {
     // object 1 with the flag, object 2 without
-    scenario = {static_cast<uint8_t>(Enabled | ValueRead), Enabled, LS_LOADED};
+    scenario = {static_cast<uint8_t>(ENABLED | VALUE_READ), ENABLED, LS_LOADED};
     executeTest(BCU_07B0, &testCaseReadInit);
 }
 
 TEST_CASE("SYSTEM B value read on initialisation of two objects",
           "[protocol][value-read-init][systemB][interpretation]")
 {
-    scenario = {static_cast<uint8_t>(Enabled | ValueRead), static_cast<uint8_t>(Enabled | ValueRead), LS_LOADED};
+    scenario = {static_cast<uint8_t>(ENABLED | VALUE_READ), static_cast<uint8_t>(ENABLED | VALUE_READ), LS_LOADED};
     executeTest(BCU_07B0, &testCaseReadInitTwo);
 }
 
 TEST_CASE("SYSTEM B no value read without the flag", "[protocol][value-read-init]")
 {
-    scenario = {Enabled, Enabled, LS_LOADED};
+    scenario = {ENABLED, ENABLED, LS_LOADED};
     executeTest(BCU_07B0, &testCaseNoRead);
 }
 
@@ -180,9 +180,9 @@ TEST_CASE("SYSTEM B no value read without communication or transmit enable",
           "[protocol][value-read-init][systemB][interpretation]")
 {
     // the objects have the flag, but the common send path needs communication enable and transmit enable
-    const uint8_t noCommunication = Enabled & ~COMCONF_COMM;
-    const uint8_t noTransmit = Enabled & ~COMCONF_TRANS;
-    scenario = {static_cast<uint8_t>(noCommunication | ValueRead), static_cast<uint8_t>(noTransmit | ValueRead),
+    const uint8_t noCommunication = ENABLED & ~COMCONF_COMM;
+    const uint8_t noTransmit = ENABLED & ~COMCONF_TRANS;
+    scenario = {static_cast<uint8_t>(noCommunication | VALUE_READ), static_cast<uint8_t>(noTransmit | VALUE_READ),
                 LS_LOADED};
     executeTest(BCU_07B0, &testCaseNoRead);
 }
@@ -190,13 +190,13 @@ TEST_CASE("SYSTEM B no value read without communication or transmit enable",
 TEST_CASE("SYSTEM B no value read if the application is not loaded",
           "[protocol][value-read-init][systemB][interpretation]")
 {
-    scenario = {static_cast<uint8_t>(Enabled | ValueRead), static_cast<uint8_t>(Enabled | ValueRead), LS_UNLOADED};
+    scenario = {static_cast<uint8_t>(ENABLED | VALUE_READ), static_cast<uint8_t>(ENABLED | VALUE_READ), LS_UNLOADED};
     executeTest(BCU_07B0, &testCaseNoRead);
 }
 
 TEST_CASE("SYSTEM B no value read if the application is loaded later without a reset",
           "[protocol][value-read-init][systemB][interpretation]")
 {
-    scenario = {static_cast<uint8_t>(Enabled | ValueRead), static_cast<uint8_t>(Enabled | ValueRead), LS_UNLOADED};
+    scenario = {static_cast<uint8_t>(ENABLED | VALUE_READ), static_cast<uint8_t>(ENABLED | VALUE_READ), LS_UNLOADED};
     executeTest(BCU_07B0, &testCaseLoadedLater);
 }

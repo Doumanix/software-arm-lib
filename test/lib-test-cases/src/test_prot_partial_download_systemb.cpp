@@ -241,7 +241,7 @@ static Telegram partialDownloadTelegrams[] =
     // The procedure ends with a confirmed restart (Master Reset, Erase Code 01h, 03_05_03 3.9.3.6 page 81). The test
     // simplifies this to the plain A_Restart like test_prot_load_procedure_systemb.cpp (the host test
     // cannot run the reset).
-    {TEL_RX, 8, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(TEL_PAR_N + TEL_PARTIAL_N), 0x80}},
+    {TEL_RX, 8, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(TEL_PAR_N + TEL_PARTIAL_N), 0x80}},
     TEL_ACK_TX(TEL_PAR_N + TEL_PARTIAL_N),
     TEL_CHECK_APPLICATION_RUNNING(1),
     {END, 0, 0, 0, nullptr, {0}}
@@ -270,9 +270,11 @@ static Telegram partialDownloadTooLargeTelegrams[] =
 
 // A_Memory_Write of 4 octets, same addressing and verify mode as TEL_MEMORY_WRITE_8
 #define TEL_MEMORY_WRITE_4(seq, hi, lo, d0, d1, d2, d3) \
-    {TEL_RX, 14, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x67, TPCI_DATA(seq) - 1, 0x84, hi, lo, d0, d1, d2, d3}}, \
+    {TEL_RX, 14, 0, 0, nullptr, \
+     {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x67, TPCI_DATA(seq) - 1, 0x84, hi, lo, d0, d1, d2, d3}}, \
     TEL_ACK_TX(seq), \
-    {TEL_TX, 14, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, TPCI_DATA(seq) - 1, 0x44, hi, lo, d0, d1, d2, d3}}, \
+    {TEL_TX, 14, 0, 0, nullptr, \
+     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, TPCI_DATA(seq) - 1, 0x44, hi, lo, d0, d1, d2, d3}}, \
     TEL_ACK_RX(seq)
 
 // Load ap1 with the segment that the ETS allocates on the bus for the application program 1 of the product: 0x400
@@ -379,7 +381,8 @@ static Telegram allocBehindTablesTelegrams[] =
 };
 
 #define PROCEDURE_TEST_CASE(NAME, TITLE, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, NULL, tc_setup, NULL, NULL, NULL, TELEGRAMS}
+    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, \
+                             TELEGRAMS}
 PROCEDURE_TEST_CASE(testCaseLoadAp1McbWrites, "SYSTEM B procedure Load ap1 with MCB writes",
                     loadAp1McbWritesTelegrams);
 PROCEDURE_TEST_CASE(testCaseLoadAp1BusSegment, "SYSTEM B procedure Load ap1 with the segment of the ETS",
@@ -388,9 +391,9 @@ PROCEDURE_TEST_CASE(testCasePartialDownload, "SYSTEM B procedure par", partialDo
 PROCEDURE_TEST_CASE(testCasePartialDownloadTooLarge, "SYSTEM B procedure par, segment too large",
                     partialDownloadTooLargeTelegrams);
 static Test_Case testCaseAllocOverlapsStart = {"SYSTEM B allocation, segment covers the range start", MANUFACTURER,
-    DEVICE, VERSION, 0, NULL, tc_setupTable1Overlaps, NULL, NULL, NULL, allocOverlapsStartTelegrams};
+    DEVICE, VERSION, 0, nullptr, tc_setupTable1Overlaps, nullptr, nullptr, nullptr, allocOverlapsStartTelegrams};
 static Test_Case testCaseAllocBelowRange = {"SYSTEM B allocation, segment below the range", MANUFACTURER,
-    DEVICE, VERSION, 0, NULL, tc_setupTable1BelowRange, NULL, NULL, NULL, allocBelowRangeTelegrams};
+    DEVICE, VERSION, 0, nullptr, tc_setupTable1BelowRange, nullptr, nullptr, nullptr, allocBelowRangeTelegrams};
 PROCEDURE_TEST_CASE(testCaseAllocSizeZero, "SYSTEM B allocation of 0 octets", allocSizeZeroTelegrams);
 PROCEDURE_TEST_CASE(testCaseAllocBehindTables, "SYSTEM B allocation, segment behind the tables",
                     allocBehindTablesTelegrams);
