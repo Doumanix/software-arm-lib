@@ -1,73 +1,32 @@
 /*
- * Linker script for bootloaderupdater, application at 0x3000 (LPC1115/303), MCUXpresso and CMake
+ * Linker script of the bootloaderupdater at 0x3000 (LPC1115), CMake and the MCUXpresso configurations
+ * "Flashstart 0x3000 ...": memory layout, stack reserve and size check of the embedded bootloader.
+ * Sections and symbols are in lpc11xx/lpc11xx_app_sections.ld of the library.
+ * bootloaderupdater_Flashstart_0x7000_debug.ld differs in the flash start and the size check only; change both
+ * together.
  *
- * Defines the memory regions, the stack reserve and the size check of the updater. The sections (start-up code,
- * heap, checksum of the vectors 0..6, image symbols) are those of the applications:
- * lpc11xx/lpc11xx_app_sections.ld of the library, included below. The embedded bootloader (incbin_bl_start,
- * incbin_bl_end) comes from src/bootloader_bin.s.
- *
- * bootloaderupdater_Flashstart_0x7000_debug.ld (MCUXpresso "Flashstart 0x7000 Debug") differs only in the flash origin
- * and length and in the size check; change both when the memory layout or the stack reserve changes.
- *
- * Copyright 2008-2013 Code Red Technologies Ltd,
- * Copyright 2013-2026 NXP
- * SPDX-License-Identifier: BSD-3-Clause
- * Generated linker script file for LPC1115/303
- * Created from linkscript.ldt by FMCreateLinkLibraries
- * Using Freemarker v2.3.30
- * MCUXpresso IDE v25.6 [Build 136] [2025-06-27] on 21.04.2026, 03:20:31
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 3 as
+ * published by the Free Software Foundation.
  */
 
+/* The RAM ends 256 bytes below the end of the on-chip RAM, so the IAP RAM at the top stays free anyway */
 MEMORY
 {
-    /* Define each memory region */
-    /******************************************************************
-     * Selfbus Flash configuration using build config: Flashstart 0x3000 Debug *
-    /******************************************************************/
-    MFlash64 (rx) : ORIGIN = 0x3000, LENGTH = 0x10000 - 0x3000
-    /****************************************************************
-     * Selfbus RAM configuration using build config: Flashstart 0x3000 Debug *
-    /****************************************************************/
-    RamLoc8 (rwx) : ORIGIN = 0x100000d4, LENGTH = 0x1f00 - 0xd4
+    flash (rx) : ORIGIN = 0x3000, LENGTH = 0x10000 - 0x3000
+    ram (rwx) : ORIGIN = 0x100000D4, LENGTH = 0x1F00 - 0xD4
 }
-
-      /* Define a symbol for the top of each memory region */
-      /******************************************************************
-       * Selfbus Flash configuration using build config: Flashstart 0x3000 Debug *
-      /******************************************************************/
-      __base_MFlash64 = 0x3000; /* MFlash64 */
-      __base_Flash = 0x3000; /* Flash */
-      __top_MFlash64 = 0x10000 - 0x3000;
-      __top_Flash = 0x10000 - 0x3000;
-      /****************************************************************
-       * Selfbus RAM configuration using build config: Flashstart 0x3000 Debug *
-      /****************************************************************/
-      __base_RamLoc8 = 0x100000d4; /* RamLoc8 */
-      __base_RAM = 0x100000d4; /* RAM */
-      __top_RamLoc8 = 0x100000d4 + 0x1f00 - 0xd4;
-      __top_RAM = 0x100000d4 + 0x1f00 - 0xd4;
-
-/* RamLoc8 of this script ends 256 bytes below the end of the RAM (0x10001f00), so the IAP RAM
- * (0x10001fe0 - 0x10001fff) is not touched and needs no deduction from __top_RamLoc8
- */
 __IapRamSize = 0;
 
-/* Stack reserve, _sbrk() keeps the heap below __StackLimit.
- * 5.5 KB: main() keeps a 4 KB buffer on the stack, the rest is for its call chain and the interrupt
- * handlers; the heap gets the rest of the RAM.
- */
+/* 5.5 KB: main() has a 4 KB buffer on the stack, the rest is for its calls and the interrupt handlers */
 __StackSize = 0x1600;
 
-/* Sections of the library. The path is relative to the build directory firmware_updater/bootloaderupdater/<configuration>
- * (MCUXpresso) and to the directory of this script (CMake passes it with -L); both are three levels below the
- * library root.
- */
+/* MCUXpresso resolves the path from the build folder firmware_updater/bootloaderupdater/<configuration>, CMake from
+ * the folder of this script (-L); both are three levels below the root of the library. */
 INCLUDE ../../../lpc11xx/lpc11xx_app_sections.ld
 
-/* The updater erases the flash below its own start and writes the embedded bootloader there, so the
- * bootloader must end below the updater. A Debug bootloader (> 0x3000) does not fit. The MCUXpresso
- * configurations set --defsym=__blu_bootloader_size_check=1; CMake does not, so the CMake Debug build
- * of the updater with the Debug bootloader still links.
- */
-ASSERT(DEFINED(__blu_bootloader_size_check) ? incbin_bl_end - incbin_bl_start <= ORIGIN(MFlash64) : 1,
+/* The updater writes the embedded bootloader (incbin_bl_start to incbin_bl_end, src/bootloader_bin.s) below its own
+ * start. The MCUXpresso configurations check the size with --defsym=__blu_bootloader_size_check=1; CMake does not,
+ * so that the CMake Debug updater links with the Debug bootloader. */
+ASSERT(!DEFINED(__blu_bootloader_size_check) || incbin_bl_end - incbin_bl_start <= ORIGIN(flash),
        "Embedded bootloader does not fit below the updater (Debug bootloader with Flashstart 0x3000?)")
