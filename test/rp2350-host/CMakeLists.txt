@@ -142,9 +142,9 @@ foreach(variant 15 56 only)
     add_test(NAME rp2350_bus_tests_keepsource${variant} COMMAND rp2350_bus_tests_keepsource${variant})
 endforeach()
 
-# Additional physical addresses of the bus (CMake option SBLIB_BUS_EXTRA_ADDRESSES of the sblib, here with 3 places): the
-# bus tests above, built with the option, plus the cases of src/test_bus_extraaddr.cpp. The variant with 56 adds the
-# extended frame.
+# Additional physical addresses of the bus (CMake option SBLIB_BUS_EXTRA_ADDRESSES of the sblib, here with 3
+# places): the bus tests above, built with the option, plus the cases of src/test_bus_extraaddr.cpp. The variant
+# with 56 adds the extended frame.
 foreach(length 15 56)
     get_target_property(_sources rp2350_bus_tests SOURCES)
     get_target_property(_includes rp2350_bus_tests INCLUDE_DIRECTORIES)
