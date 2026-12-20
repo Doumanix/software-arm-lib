@@ -128,7 +128,8 @@ static Telegram loadAp1TwiceTelegrams[] =
 };
 
 #define PROCEDURE_TEST_CASE(NAME, TITLE, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, TELEGRAMS}
+    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, \
+                             TELEGRAMS}
 PROCEDURE_TEST_CASE(testCaseLoadAp1, "SYSTEM B procedure Load ap1", loadAp1Telegrams);
 PROCEDURE_TEST_CASE(testCaseUnloadAll, "SYSTEM B procedure Unload all", unloadAllTelegrams);
 PROCEDURE_TEST_CASE(testCaseLoadAp1Twice, "SYSTEM B procedure Load ap1 twice", loadAp1TwiceTelegrams);
@@ -150,7 +151,8 @@ TEST_CASE("SYSTEM B load procedures", "[protocol][load-procedure]")
     TEL_VALUE_WRITE_1(seq, 4, 0x06, event), TEL_VALUE_RESPONSE_1(seq, 4, 0x06, state)
 // a write with count and start index that is rejected: the response has no elements
 #define TEL_RUN_EVENT_REJECTED(seq, count, start, event) \
-    {TEL_RX, 13, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, 4, 0x06, (count) << 4, start, \
+    {TEL_RX, 13, 0, 0, nullptr, \
+     {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, 4, 0x06, (count) << 4, start, \
                               event}}, \
     TEL_ACK_TX(seq), \
     TEL_VALUE_RESPONSE_NEG(seq, 4, 0x06, start)

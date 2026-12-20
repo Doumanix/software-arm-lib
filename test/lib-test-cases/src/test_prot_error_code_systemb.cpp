@@ -159,8 +159,9 @@ static Telegram reallocationSameOrSmallerTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
-// Limit of the range: behind the segment of the object 1 the object 3 gets the rest up to ALLOCATION_END. "Fits exactly"
-// is a success without an error code, the table is at the end of the first segment. One octet more is an error.
+// Limit of the range: behind the segment of the object 1 the object 3 gets the rest up to ALLOCATION_END. "Fits
+// exactly" is a success without an error code, the table is at the end of the first segment. One octet more is an
+// error.
 static constexpr uint32_t SIZE_FITS_EXACTLY = ALLOC_RANGE - SEGMENT_FIRST;
 static Telegram boundaryFitsTelegrams[] =
 {
@@ -285,7 +286,8 @@ static Telegram deviceObjectNoCodeTelegrams[] =
 };
 
 #define ERROR_CODE_TEST_CASE(NAME, TITLE, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, TELEGRAMS}
+    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, \
+                             TELEGRAMS}
 ERROR_CODE_TEST_CASE(testCaseDescription, "SYSTEM B PID_ERROR_CODE description and default", descriptionTelegrams);
 ERROR_CODE_TEST_CASE(testCaseOverflow, "SYSTEM B PID_ERROR_CODE allocation overflow and reset", overflowTelegrams);
 ERROR_CODE_TEST_CASE(testCaseOverflowOtherObjects, "SYSTEM B PID_ERROR_CODE per object",

@@ -268,7 +268,8 @@ static Telegram segmentControlRecordTelegrams[] =
 };
 
 #define MCB_TEST_CASE(NAME, TITLE, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, TELEGRAMS}
+    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, \
+                             TELEGRAMS}
 MCB_TEST_CASE(testCaseSingleElement, "SYSTEM B PID_MCB_TABLE single elements of the application program 1",
               singleElementTelegrams);
 MCB_TEST_CASE(testCaseOneElement, "SYSTEM B PID_MCB_TABLE objects with one element", oneElementTelegrams);

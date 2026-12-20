@@ -10,11 +10,11 @@
 
 namespace
 {
-    constexpr int Manufacturer = 0x0004;
-    constexpr int DeviceType = 0x0001;
-    constexpr int Version = 0x01;
+    constexpr int MANUFACTURER = 0x0004;
+    constexpr int DEVICE_TYPE = 0x0001;
+    constexpr int VERSION = 0x01;
 
-    constexpr uint16_t AddrTableAddressSYSTEMB = 0x3400; // inside the SYSTEMB UserEeprom
+    constexpr uint16_t ADDR_TABLE_ADDRESS_SYSTEMB = 0x3400; // inside the SYSTEMB UserEeprom
 
     template<class Bcu, uint16_t AddrTableAddress>
     struct Fixture
@@ -43,7 +43,7 @@ namespace
 TEST_CASE("SYSTEMB keeps the loading address table when the individual address is set", "[systemb]")
 {
     IAP_Init_Flash(0xff);
-    Fixture<SYSTEMB, AddrTableAddressSYSTEMB> fixture;
+    Fixture<SYSTEMB, ADDR_TABLE_ADDRESS_SYSTEMB> fixture;
     fixture.fillTable();
 
     SECTION("setOwnAddress leaves the table unchanged")
@@ -64,7 +64,7 @@ TEST_CASE("SYSTEMB keeps the loading address table when the individual address i
     SECTION("begin does not take a group address as individual address")
     {
         fixture.bcu.setOwnAddress(0x1101);
-        fixture.bcu.begin(Manufacturer, DeviceType, Version);
+        fixture.bcu.begin(MANUFACTURER, DEVICE_TYPE, VERSION);
 
         CHECK(fixture.bcu.ownAddress() == 0x1101);
         uint16_t length = 0;

@@ -84,13 +84,16 @@ inline void checkProgrammingMode([[maybe_unused]] void* state, unsigned int valu
 
 // A_PropertyValue_Write with 0 elements, 2 elements and the start index 0: the octets behind the APDU must not be used
 #define TEL_WRITE_COUNT_0(seq, obj, pid) \
-    {TEL_RX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x00, 0x01, 0xFF}}, \
+    {TEL_RX, 12, 0, 0, nullptr, \
+     {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x00, 0x01, 0xFF}}, \
     TEL_ACK_TX(seq)
 #define TEL_WRITE_COUNT_2(seq, obj, pid) \
-    {TEL_RX, 14, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x20, 0x01, 0xFF, 0xFF}}, \
+    {TEL_RX, 14, 0, 0, nullptr, \
+     {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x20, 0x01, 0xFF, 0xFF}}, \
     TEL_ACK_TX(seq)
 #define TEL_WRITE_START_0(seq, obj, pid) \
-    {TEL_RX, 13, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x10, 0x00, 0xFF}}, \
+    {TEL_RX, 13, 0, 0, nullptr, \
+     {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x10, 0x00, 0xFF}}, \
     TEL_ACK_TX(seq)
 
 // negative response of a property value service: no elements, the given start index
@@ -122,11 +125,13 @@ static Telegram descriptionTelegrams[] =
     // selected by the index, the property id is sent by the device
     {TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(16), 0xD8, 0x00, 0x00, 15}},
     TEL_ACK_TX(16),
-    {TEL_TX, 15, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(16), 0xD9, 0x00, 0x36, 15, 0xB3, 0x00, 0x01, ACCESS_RW}},
+    {TEL_TX, 15, 0, 0, nullptr,
+     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(16), 0xD9, 0x00, 0x36, 15, 0xB3, 0x00, 0x01, ACCESS_RW}},
     TEL_ACK_RX(16),
     {TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(17), 0xD8, 0x00, 0x00, 12}},
     TEL_ACK_TX(17),
-    {TEL_TX, 15, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(17), 0xD9, 0x00, 0x19, 12, 0x30, 0x00, 0x01, ACCESS_RO}},
+    {TEL_TX, 15, 0, 0, nullptr,
+     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(17), 0xD9, 0x00, 0x19, 12, 0x30, 0x00, 0x01, ACCESS_RO}},
     TEL_ACK_RX(17),
     // the group address table object has the access byte of Vol 6 A.2.4 (see test_prot_table_objects_systemb.cpp)
     TEL_DESC_READ(18, 1, 0x05), TEL_DESC_RESPONSE(18, 1, 0x05, 0x80, 1, ACCESS_RW),
@@ -247,7 +252,8 @@ static Telegram progModeNoPinTelegrams[] =
 };
 
 #define DEVICE_OBJECT_TEST_CASE(NAME, TITLE, SETUP, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, SETUP, nullptr, nullptr, nullptr, TELEGRAMS}
+    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, SETUP, nullptr, nullptr, nullptr, \
+                             TELEGRAMS}
 DEVICE_OBJECT_TEST_CASE(testCaseDescription, "SYSTEM B device object property descriptions", tc_setup,
                         descriptionTelegrams);
 DEVICE_OBJECT_TEST_CASE(testCaseVersion, "SYSTEM B device object PID_VERSION", tc_setup, versionTelegrams);

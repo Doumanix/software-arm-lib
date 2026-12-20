@@ -8,7 +8,8 @@
 #ifndef PROT_SYSTEMB_TELEGRAMS_H_
 #define PROT_SYSTEMB_TELEGRAMS_H_
 
-// SYSTEM B: building blocks for one connected property exchange (request, T_ACK, response, T_ACK) with sequence number seq
+// SYSTEM B: building blocks for one connected property exchange (request, T_ACK, response, T_ACK) with
+// sequence number seq
 // the sequence number has 4 bit
 #define TPCI_DATA(seq) (0x43 + 4 * ((seq) & 0x0F))
 #define TPCI_ACK(seq) (0xC2 + 4 * ((seq) & 0x0F))
@@ -21,7 +22,8 @@
     {TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD8, obj, pid, 0x00}}, \
     TEL_ACK_TX(seq)
 #define TEL_DESC_RESPONSE(seq, obj, pid, type, elems, access) \
-    {TEL_TX, 15, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(seq), 0xD9, obj, pid, 0x00, type, 0x00, elems, access}}, \
+    {TEL_TX, 15, 0, 0, nullptr, \
+     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(seq), 0xD9, obj, pid, 0x00, type, 0x00, elems, access}}, \
     TEL_ACK_RX(seq)
 
 #define TEL_VALUE_READ(seq, obj, pid) \
@@ -31,20 +33,28 @@
     {TEL_RX, 13, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x10, 0x01, d0}}, \
     TEL_ACK_TX(seq)
 #define TEL_VALUE_WRITE_5(seq, obj, pid, d0, d1, d2, d3, d4) \
-    {TEL_RX, 17, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x10, 0x01, d0, d1, d2, d3, d4}}, \
+    {TEL_RX, 17, 0, 0, nullptr, \
+     {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x10, 0x01, d0, d1, d2, d3, d4}}, \
     TEL_ACK_TX(seq)
-#define TEL_VALUE_WRITE_10(seq, obj, pid, d0, d1, d2, d3, d4, d5, d6, d7, d8, d9)     {TEL_RX, 22, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x10, 0x01, d0, d1, d2, d3, d4, d5, d6, d7, d8, d9}},     TEL_ACK_TX(seq)
+#define TEL_VALUE_WRITE_10(seq, obj, pid, d0, d1, d2, d3, d4, d5, d6, d7, d8, d9) \
+    {TEL_RX, 22, 0, 0, nullptr, \
+     {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x10, 0x01, \
+      d0, d1, d2, d3, d4, d5, d6, d7, d8, d9}}, \
+    TEL_ACK_TX(seq)
 #define TEL_VALUE_RESPONSE_1(seq, obj, pid, d0) \
     {TEL_TX, 13, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x66, TPCI_DATA(seq), 0xD6, obj, pid, 0x10, 0x01, d0}}, \
     TEL_ACK_RX(seq)
 #define TEL_VALUE_RESPONSE_2(seq, obj, pid, d0, d1) \
-    {TEL_TX, 14, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, TPCI_DATA(seq), 0xD6, obj, pid, 0x10, 0x01, d0, d1}}, \
+    {TEL_TX, 14, 0, 0, nullptr, \
+     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, TPCI_DATA(seq), 0xD6, obj, pid, 0x10, 0x01, d0, d1}}, \
     TEL_ACK_RX(seq)
 #define TEL_VALUE_RESPONSE_4(seq, obj, pid, d0, d1, d2, d3) \
-    {TEL_TX, 16, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x69, TPCI_DATA(seq), 0xD6, obj, pid, 0x10, 0x01, d0, d1, d2, d3}}, \
+    {TEL_TX, 16, 0, 0, nullptr, \
+     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x69, TPCI_DATA(seq), 0xD6, obj, pid, 0x10, 0x01, d0, d1, d2, d3}}, \
     TEL_ACK_RX(seq)
 #define TEL_VALUE_RESPONSE_5(seq, obj, pid, d0, d1, d2, d3, d4) \
-    {TEL_TX, 17, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6A, TPCI_DATA(seq), 0xD6, obj, pid, 0x10, 0x01, d0, d1, d2, d3, d4}}, \
+    {TEL_TX, 17, 0, 0, nullptr, \
+     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6A, TPCI_DATA(seq), 0xD6, obj, pid, 0x10, 0x01, d0, d1, d2, d3, d4}}, \
     TEL_ACK_RX(seq)
 
 // Property access with count and start index: the count is the upper nibble of the octet behind the property id. A
@@ -66,9 +76,13 @@
     TEL_ACK_RX(seq)
 
 // PID_LOAD_STATE_CONTROL (05h): write the load event, the response holds the new load state
-#define TEL_LOAD_EVENT(seq, obj, event, state)     TEL_VALUE_WRITE_10(seq, obj, 0x05, event, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),     TEL_VALUE_RESPONSE_1(seq, obj, 0x05, state)
+#define TEL_LOAD_EVENT(seq, obj, event, state) \
+    TEL_VALUE_WRITE_10(seq, obj, 0x05, event, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00), \
+    TEL_VALUE_RESPONSE_1(seq, obj, 0x05, state)
 // Additional Load Controls with the segment type 0Bh (data relative allocation), requested size 0x10
-#define TEL_LOAD_ADDITIONAL(seq, obj, state)     TEL_VALUE_WRITE_10(seq, obj, 0x05, 0x03, 0x0B, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00),     TEL_VALUE_RESPONSE_1(seq, obj, 0x05, state)
+#define TEL_LOAD_ADDITIONAL(seq, obj, state) \
+    TEL_VALUE_WRITE_10(seq, obj, 0x05, 0x03, 0x0B, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00), \
+    TEL_VALUE_RESPONSE_1(seq, obj, 0x05, state)
 
 // Data relative allocation (segment type 0Bh), the size is 16 bit here: size 4 octets, mode, fill, 2 reserved
 #define TEL_START_LOADING(seq, obj) TEL_LOAD_EVENT(seq, obj, 0x01, 0x02)

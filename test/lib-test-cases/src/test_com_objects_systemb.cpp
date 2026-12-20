@@ -15,9 +15,9 @@
 
 namespace
 {
-    constexpr uint16_t AddrTableAddress = 0x3400;
-    constexpr uint16_t AssocTableAddress = 0x3800;
-    constexpr uint16_t ObjectTableAddress = 0x3900;
+    constexpr uint16_t ADDR_TABLE_ADDRESS = 0x3400;
+    constexpr uint16_t ASSOC_TABLE_ADDRESS = 0x3800;
+    constexpr uint16_t OBJECT_TABLE_ADDRESS = 0x3900;
 
     class ComObjectsProbe final : public ComObjectsSYSTEMB
     {
@@ -45,9 +45,9 @@ namespace
 
         Fixture()
         {
-            REQUIRE(bcu.userEeprom->setAddrTabAddr(AddrTableAddress));
-            REQUIRE(bcu.userEeprom->setAssocTabAddr(AssocTableAddress));
-            bcu.userEeprom->setCommsTabAddr(ObjectTableAddress);
+            REQUIRE(bcu.userEeprom->setAddrTabAddr(ADDR_TABLE_ADDRESS));
+            REQUIRE(bcu.userEeprom->setAssocTabAddr(ASSOC_TABLE_ADDRESS));
+            bcu.userEeprom->setCommsTabAddr(OBJECT_TABLE_ADDRESS);
         }
 
         uint8_t* memory(const uint16_t address)
@@ -61,21 +61,21 @@ namespace
             ptr[1] = value & 255;
         }
 
-        void setAddressCount(const int count) { putWord(memory(AddrTableAddress), count); }
+        void setAddressCount(const int count) { putWord(memory(ADDR_TABLE_ADDRESS), count); }
 
         // index 1 is the first group address
-        void putAddress(const int index, const int value) { putWord(memory(AddrTableAddress) + index * 2, value); }
+        void putAddress(const int index, const int value) { putWord(memory(ADDR_TABLE_ADDRESS) + index * 2, value); }
 
-        void setAssocCount(const int count) { putWord(memory(AssocTableAddress), count); }
+        void setAssocCount(const int count) { putWord(memory(ASSOC_TABLE_ADDRESS), count); }
 
         void putAssoc(const int entry, const int addressIndex, const int objno)
         {
-            uint8_t* ptr = memory(AssocTableAddress) + 2 + entry * 4;
+            uint8_t* ptr = memory(ASSOC_TABLE_ADDRESS) + 2 + entry * 4;
             putWord(ptr, addressIndex);
             putWord(ptr + 2, objno);
         }
 
-        void setObjectCount(const int count) { putWord(memory(ObjectTableAddress), count); }
+        void setObjectCount(const int count) { putWord(memory(OBJECT_TABLE_ADDRESS), count); }
 
         int objectCount() { return static_cast<ComObjectsProbe*>(bcu.comObjects)->objectCount(); }
 
@@ -85,13 +85,13 @@ namespace
             setObjectCount(count);
             for (int i = 0; i < count; ++i)
             {
-                memory(ObjectTableAddress)[2 + i * 2] = COMCONF_TRANS | COMCONF_WRITE_COMM;
-                memory(ObjectTableAddress)[3 + i * 2] = BYTE_1;
+                memory(OBJECT_TABLE_ADDRESS)[2 + i * 2] = COMCONF_TRANS | COMCONF_WRITE_COMM;
+                memory(OBJECT_TABLE_ADDRESS)[3 + i * 2] = BYTE_1;
             }
         }
 
         // SYSTEM B object type, the value size follows from it (ComObjectsSYSTEMB::objectSize())
-        void setObjectType(const int objno, const uint8_t type) { memory(ObjectTableAddress)[3 + objno * 2] = type; }
+        void setObjectType(const int objno, const uint8_t type) { memory(OBJECT_TABLE_ADDRESS)[3 + objno * 2] = type; }
 
         void receiveWrite(const int addr, const int value)
         {
@@ -140,26 +140,26 @@ namespace
     };
 
     // values above 14 octets need an APDU above 15 octets, that is an extended frame
-    constexpr LongObject LongObjects[] = {{21, 15}, {30, 24}};
-    constexpr int LongObjectCount = sizeof(LongObjects) / sizeof(LongObjects[0]);
+    constexpr LongObject LONG_OBJECTS[] = {{21, 15}, {30, 24}};
+    constexpr int LONG_OBJECT_COUNT = sizeof(LONG_OBJECTS) / sizeof(LONG_OBJECTS[0]);
 
     // object n has the group address 0x0801 + n
     void setLongObjects(Fixture& f)
     {
-        f.setAddressCount(LongObjectCount);
-        f.setObjects(LongObjectCount);
-        f.setAssocCount(LongObjectCount);
-        for (int i = 0; i < LongObjectCount; ++i)
+        f.setAddressCount(LONG_OBJECT_COUNT);
+        f.setObjects(LONG_OBJECT_COUNT);
+        f.setAssocCount(LONG_OBJECT_COUNT);
+        for (int i = 0; i < LONG_OBJECT_COUNT; ++i)
         {
             f.putAddress(i + 1, 0x0801 + i);
-            f.setObjectType(i, LongObjects[i].type);
+            f.setObjectType(i, LONG_OBJECTS[i].type);
             f.putAssoc(i, i + 1, i + 1);
         }
     }
 
     std::vector<uint8_t> longValue(const int objno)
     {
-        std::vector<uint8_t> value(LongObjects[objno].size);
+        std::vector<uint8_t> value(LONG_OBJECTS[objno].size);
         for (size_t i = 0; i < value.size(); ++i)
         {
             value[i] = static_cast<uint8_t>(0x40 * objno + i + 1);
@@ -210,25 +210,25 @@ TEST_CASE("SYSTEMB first group address of a com object", "[com_objects_systemb]"
 
     SECTION("256 and more group addresses")
     {
-        constexpr int n = 300;
-        f.setAddressCount(n);
-        for (int i = 1; i <= n; ++i)
+        constexpr int ADDRESS_COUNT = 300;
+        f.setAddressCount(ADDRESS_COUNT);
+        for (int i = 1; i <= ADDRESS_COUNT; ++i)
         {
             f.putAddress(i, 0x2000 + i);
         }
-        f.putAddress(n + 1, 0xa55a); // behind the table
+        f.putAddress(ADDRESS_COUNT + 1, 0xa55a); // behind the table
         f.setAssocCount(4);
         f.putAssoc(0, 1, 2);
         f.putAssoc(1, 257, 0x0103);
-        f.putAssoc(2, n, 9);
-        f.putAssoc(3, n + 1, 10); // association behind the address table
+        f.putAssoc(2, ADDRESS_COUNT, 9);
+        f.putAssoc(3, ADDRESS_COUNT + 1, 10); // association behind the address table
 
         uint16_t length = 0;
         REQUIRE(f.bcu.addrTables->tableLength(length));
-        CHECK(length == n);
+        CHECK(length == ADDRESS_COUNT);
         CHECK(f.firstObjectAddr(1) == 0x2001);
         CHECK(f.firstObjectAddr(0x0102) == 0x2000 + 257);
-        CHECK(f.firstObjectAddr(8) == 0x2000 + n);
+        CHECK(f.firstObjectAddr(8) == 0x2000 + ADDRESS_COUNT);
         CHECK(f.firstObjectAddr(9) == 0);
     }
 
@@ -450,9 +450,9 @@ TEST_CASE("SYSTEMB RAM flags of the group objects", "[com_objects_systemb]")
 
 TEST_CASE("SYSTEMB group object values above 14 octets are sent only in an extended frame", "[com_objects_systemb]")
 {
-    for (int objno = 0; objno < LongObjectCount; ++objno)
+    for (int objno = 0; objno < LONG_OBJECT_COUNT; ++objno)
     {
-        const int size = LongObjects[objno].size;
+        const int size = LONG_OBJECTS[objno].size;
         INFO("objno " << objno << ", " << size << " octets");
         IAP_Init_Flash(0xff);
         Fixture f;
@@ -499,7 +499,7 @@ TEST_CASE("SYSTEMB group object values above 14 octets need the exact APDU lengt
     // receive a telegram with the given APDU length and check value and update flag of the object
     const auto receive = [](const int objno, const int apduLength, const bool updated)
     {
-        const int size = LongObjects[objno].size;
+        const int size = LONG_OBJECTS[objno].size;
         INFO("objno " << objno << ", " << size << " octets, APDU length " << apduLength);
         IAP_Init_Flash(0xff);
         Fixture f;
@@ -534,7 +534,7 @@ TEST_CASE("SYSTEMB group object values above 14 octets need the exact APDU lengt
 
     SECTION("a standard frame changes neither value nor update flag")
     {
-        for (int objno = 0; objno < LongObjectCount; ++objno)
+        for (int objno = 0; objno < LONG_OBJECT_COUNT; ++objno)
         {
             receive(objno, 15, false);
         }
@@ -543,25 +543,25 @@ TEST_CASE("SYSTEMB group object values above 14 octets need the exact APDU lengt
 #if SBLIB_MAX_APDU_LENGTH > 15
     SECTION("an extended frame one octet too short changes neither value nor update flag")
     {
-        for (int objno = 0; objno < LongObjectCount; ++objno)
+        for (int objno = 0; objno < LONG_OBJECT_COUNT; ++objno)
         {
-            receive(objno, LongObjects[objno].size, false);
+            receive(objno, LONG_OBJECTS[objno].size, false);
         }
     }
 
     SECTION("an extended frame with the whole value updates the object")
     {
-        for (int objno = 0; objno < LongObjectCount; ++objno)
+        for (int objno = 0; objno < LONG_OBJECT_COUNT; ++objno)
         {
-            receive(objno, LongObjects[objno].size + 1, true);
+            receive(objno, LONG_OBJECTS[objno].size + 1, true);
         }
     }
 
     SECTION("an extended frame one octet too long changes neither value nor update flag")
     {
-        for (int objno = 0; objno < LongObjectCount; ++objno)
+        for (int objno = 0; objno < LONG_OBJECT_COUNT; ++objno)
         {
-            receive(objno, LongObjects[objno].size + 2, false);
+            receive(objno, LONG_OBJECTS[objno].size + 2, false);
         }
     }
 #endif
@@ -609,7 +609,7 @@ TEST_CASE("SYSTEMB group object value is not read behind the received octets", "
     // behind them in the buffer; the length field matches the object, the value octets are 0x5a.
     const auto receive = [](const uint8_t type, const int receivedValueOctets, const bool updated)
     {
-        constexpr uint8_t Pattern = 0xa5;
+        constexpr uint8_t PATTERN = 0xa5;
         IAP_Init_Flash(0xff);
         Fixture f;
         setLongObjects(f);
@@ -638,7 +638,7 @@ TEST_CASE("SYSTEMB group object value is not read behind the received octets", "
 
         Bus* bus = f.bcu.bus;
         REQUIRE(frame.size() <= TelegramBufferSize);
-        memset(bus->telegram, Pattern, TelegramBufferSize);
+        memset(bus->telegram, PATTERN, TelegramBufferSize);
         memcpy(bus->telegram, frame.data(), frame.size());
         bus->telegramLen = static_cast<TelegramLength>(frame.size());
         f.bcu.processTelegram(bus->telegram, bus->telegramLen);
@@ -696,10 +696,10 @@ TEST_CASE("SYSTEMB group object value is not read behind the received octets", "
 namespace
 {
     /// The association table reaches into the third chunk: two octets count, four octets per entry
-    constexpr int AssociationsToTheEnd = 2 * AddrTables::TableReadChunk + 1;
-    constexpr int AssociationTableSize = 2 + 4 * AssociationsToTheEnd;
-    constexpr uint16_t LastEepromByte = UserEepromSYSTEMB::ALLOCATION_END - 1;
-    constexpr uint16_t AssociationTableToTheEnd = LastEepromByte + 1 - AssociationTableSize;
+    constexpr int ASSOCIATIONS_TO_THE_END = 2 * AddrTables::TableReadChunk + 1;
+    constexpr int ASSOCIATION_TABLE_SIZE = 2 + 4 * ASSOCIATIONS_TO_THE_END;
+    constexpr uint16_t LAST_EEPROM_BYTE = UserEepromSYSTEMB::ALLOCATION_END - 1;
+    constexpr uint16_t ASSOCIATION_TABLE_TO_THE_END = LAST_EEPROM_BYTE + 1 - ASSOCIATION_TABLE_SIZE;
 
     /**
      * Association table at @p tableAddress: entry 0 connects group address 1 with object 0, the others no group
@@ -709,10 +709,10 @@ namespace
     {
         REQUIRE(f.bcu.userEeprom->setAssocTabAddr(tableAddress));
         uint8_t* table = f.memory(tableAddress);
-        f.putWord(table, AssociationsToTheEnd);
-        for (int entry = 0; entry < AssociationsToTheEnd; ++entry)
+        f.putWord(table, ASSOCIATIONS_TO_THE_END);
+        for (int entry = 0; entry < ASSOCIATIONS_TO_THE_END; ++entry)
         {
-            if (tableAddress + 2 + 4 * (entry + 1) > LastEepromByte + 1)
+            if (tableAddress + 2 + 4 * (entry + 1) > LAST_EEPROM_BYTE + 1)
             {
                 break;
             }
@@ -740,14 +740,14 @@ TEST_CASE("SYSTEMB association table over the end of the EEPROM updates no objec
 
     SECTION("the table ends at the last byte of the EEPROM")
     {
-        putAssociationTableAt(f, AssociationTableToTheEnd);
+        putAssociationTableAt(f, ASSOCIATION_TABLE_TO_THE_END);
         f.receiveWrite(0x0801, 0x11);
         CHECK(f.bcu.comObjects->objectRead(0) == 0x11);
     }
 
     SECTION("the table ends one byte behind the EEPROM, the first chunk is not processed either")
     {
-        putAssociationTableAt(f, AssociationTableToTheEnd + 1);
+        putAssociationTableAt(f, ASSOCIATION_TABLE_TO_THE_END + 1);
         f.receiveWrite(0x0801, 0x11);
         CHECK(f.bcu.comObjects->objectRead(0) == 0);
     }
@@ -766,20 +766,20 @@ namespace
         int size;     // value size in octets
     };
 
-    constexpr SizedObject MixedObjects[] = {{BIT_1, 1}, {BYTE_2, 2}, {BYTE_4, 4}};
-    constexpr int MixedObjectKinds = sizeof(MixedObjects) / sizeof(MixedObjects[0]);
+    constexpr SizedObject MIXED_OBJECTS[] = {{BIT_1, 1}, {BYTE_2, 2}, {BYTE_4, 4}};
+    constexpr int MIXED_OBJECT_KINDS = sizeof(MIXED_OBJECTS) / sizeof(MIXED_OBJECTS[0]);
 
     /// The group objects reach into the third chunk of descriptors
-    constexpr int ObjectsOverChunks = 2 * ComObjectsSYSTEMB::DESCRIPTOR_READ_CHUNK + 3;
+    constexpr int OBJECTS_OVER_CHUNKS = 2 * ComObjectsSYSTEMB::DESCRIPTOR_READ_CHUNK + 3;
 
     /// A descriptor that can't be read has the type 0, its value has one octet (ComObjectsSYSTEMB::objectConfig())
-    constexpr int UnreadableDescriptorSize = 1;
+    constexpr int UNREADABLE_DESCRIPTOR_SIZE = 1;
 
     /// Group object table at the end of the user EEPROM, with room for the descriptors of the first two chunks
-    constexpr int DescriptorsInEeprom = ComObjectsSYSTEMB::DESCRIPTOR_READ_CHUNK + 4;
-    constexpr uint16_t ObjectTableToTheEnd = UserEepromSYSTEMB::ALLOCATION_END - 2 - 2 * DescriptorsInEeprom;
+    constexpr int DESCRIPTORS_IN_EEPROM = ComObjectsSYSTEMB::DESCRIPTOR_READ_CHUNK + 4;
+    constexpr uint16_t OBJECT_TABLE_TO_THE_END = UserEepromSYSTEMB::ALLOCATION_END - 2 - 2 * DESCRIPTORS_IN_EEPROM;
 
-    /// Group object table at @p tableAddress with @p count objects of the MixedObjects, descriptors behind the user
+    /// Group object table at @p tableAddress with @p count objects of the MIXED_OBJECTS, descriptors behind the user
     /// EEPROM are not written
     void putMixedObjectsAt(Fixture& f, const uint16_t tableAddress, const int count)
     {
@@ -792,7 +792,7 @@ namespace
                 break;
             }
             f.memory(tableAddress)[2 + objno * 2] = COMCONF_TRANS | COMCONF_WRITE_COMM;
-            f.memory(tableAddress)[3 + objno * 2] = MixedObjects[objno % MixedObjectKinds].type;
+            f.memory(tableAddress)[3 + objno * 2] = MIXED_OBJECTS[objno % MIXED_OBJECT_KINDS].type;
         }
     }
 
@@ -806,11 +806,11 @@ namespace
             CHECK(f.bcu.comObjects->objectValuePtr(objno) == &(*f.bcu.userRam)[address]);
             if (objno < readableDescriptors)
             {
-                address += MixedObjects[objno % MixedObjectKinds].size;
+                address += MIXED_OBJECTS[objno % MIXED_OBJECT_KINDS].size;
             }
             else
             {
-                address += UnreadableDescriptorSize;
+                address += UNREADABLE_DESCRIPTOR_SIZE;
             }
         }
         // the RAM flags follow the value of the last object
@@ -826,18 +826,19 @@ TEST_CASE("SYSTEMB values of group objects of different sizes over the chunks of
 
     SECTION("all descriptors in the user EEPROM")
     {
-        putMixedObjectsAt(f, ObjectTableAddress, ObjectsOverChunks);
-        checkValueAddresses(f, ObjectsOverChunks, ObjectsOverChunks);
+        putMixedObjectsAt(f, OBJECT_TABLE_ADDRESS, OBJECTS_OVER_CHUNKS);
+        checkValueAddresses(f, OBJECTS_OVER_CHUNKS, OBJECTS_OVER_CHUNKS);
     }
 
     SECTION("the second chunk of descriptors reaches behind the user EEPROM")
     {
-        putMixedObjectsAt(f, ObjectTableToTheEnd, DescriptorsInEeprom + 3);
-        checkValueAddresses(f, DescriptorsInEeprom + 3, DescriptorsInEeprom);
+        putMixedObjectsAt(f, OBJECT_TABLE_TO_THE_END, DESCRIPTORS_IN_EEPROM + 3);
+        checkValueAddresses(f, DESCRIPTORS_IN_EEPROM + 3, DESCRIPTORS_IN_EEPROM);
     }
 }
 
-TEST_CASE("SYSTEMB value of a 1 bit object above 6 bit does not change the APCI of the sent group value", "[com_objects_systemb]")
+TEST_CASE("SYSTEMB value of a 1 bit object above 6 bit does not change the APCI of the sent group value",
+          "[com_objects_systemb]")
 {
     // the value of an object up to 6 bit is sent in the 6 lower bits of the second APCI octet, bits 7 and 6 are
     // the APCI of A_GroupValue_Write (KNX 03_03_07 v02.01.01: A_GroupValue_Write 3.1.3 Figure 8 p. 17 (6 bit or less);
