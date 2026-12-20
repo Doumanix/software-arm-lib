@@ -1760,8 +1760,8 @@ uint16_t Bus::extraAddress(const uint8_t index) const
  * counters, then sets monitorOn. The start time is valid only if the start bit of the frame was seen with the monitor
  * on: the interrupt sets monitorStartValid with monitorStartUs and monitorStore() takes it away. A frame that is
  * running when the monitor is switched on, or that is running while it is switched off and on again, finds no valid
- * start time and is neither stored nor counted. The flag is cleared while monitorOn is false, when the interrupt does not
- * set it, so the interrupt cannot set it again between the clearing and the switch-on.
+ * start time and is neither stored nor counted. The flag is cleared while monitorOn is false, when the interrupt does
+ * not set it, so the interrupt cannot set it again between the clearing and the switch-on.
  */
 namespace
 {
