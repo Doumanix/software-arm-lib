@@ -14,6 +14,7 @@
 
 #include "sblib/eib/bus.h"
 #include "sblib/eib/bus_const.h"
+#include "sblib/eib/knx_tpdu.h"
 #include "sblib/io_pin_names.h"
 
 #include <cstdint>
@@ -34,13 +35,30 @@ static_assert(SBLIB_BUS_EXTRA_ADDRESSES == 3, "the cases are written for three p
 namespace
 {
 
-    constexpr uint16_t Extra0 = 0x1181;       // 1.1.129
-    constexpr uint16_t Extra1 = 0x1182;       // 1.1.130
-    constexpr uint16_t Extra2 = 0x1283;       // 1.2.131
-    constexpr uint16_t Unset = 0x1184;        // 1.1.132, no place holds it
-    constexpr uint16_t Broadcast = 0x0000;    // 0.0.0
-    constexpr uint8_t Tpci = 0x80;            // T_Connect
-    constexpr uint8_t TpciOther = 0x81;       // another content, so two frames differ
+    constexpr uint16_t EXTRA_0 = 0x1181;           // 1.1.129
+    constexpr uint16_t EXTRA_1 = 0x1182;           // 1.1.130
+    constexpr uint16_t EXTRA_2 = 0x1283;           // 1.2.131
+    constexpr uint16_t UNSET = 0x1184;             // 1.1.132, no place holds it
+    constexpr uint16_t BROADCAST = 0x0000;         // 0.0.0
+    constexpr uint16_t FOREIGN_ADDRESS = 0x1201;   // 1.2.1, no device of ours
+    constexpr uint16_t CHANGED_OWN_ADDRESS = 0x1234;
+    constexpr uint16_t SENDER = 0x1102;            // 1.1.2, the other device
+    constexpr uint8_t TPCI = T_CONNECT_PDU;        // content of the frames
+    constexpr uint8_t TPCI_OTHER = T_DISCONNECT_PDU; // another content, so two frames differ
+
+    // Control field (octet 0) and the octet with address type, hop count and length (octet 5; octet 6 of an extended
+    // frame), KNX 03_02_02 2.2.2 (control field), 2.2.3 to 2.2.5 (address type, hop count, length), as used in
+    // test_bus_receive.cpp. Bit 7 of the length octet is the address type: 0 individual, 1 group.
+    constexpr uint8_t CTRL_STANDARD_SYSTEM = 0xB0;      // standard frame, system priority, not repeated
+    constexpr uint8_t CTRL_STANDARD_LOW = 0xBC;         // standard frame, low priority, not repeated
+    constexpr uint8_t CTRL_EXTENDED_LOW = 0x3C;         // extended frame, low priority, not repeated
+    constexpr uint8_t LENGTH_INDIVIDUAL_HOP6 = 0x60;    // individual address, hop count 6, no APDU octets
+    constexpr uint8_t EXT_FLAGS_INDIVIDUAL_HOP6 = 0x60; // extended frame octet 1: individual address, hop count 6
+    constexpr uint8_t EXT_LENGTH_0 = 0x00;              // extended frame: no APDU octets after the TPCI octet
+    constexpr uint8_t LENGTH_GROUP_HOP6_1 = 0xE1;       // group address, hop count 6, one APDU octet
+    constexpr uint8_t APCI_GROUP_WRITE_HIGH = 0x00;     // GroupValueWrite, upper bits
+    constexpr uint8_t APCI_GROUP_WRITE_VALUE_1 = 0x81;  // GroupValueWrite, value 1 in the lower bits
+    constexpr uint8_t CHECKSUM_FAULT = 0x01;            // bit that is flipped in the check octet
 
     enum class Answer
     {
@@ -58,22 +76,24 @@ namespace
     };
 
     // Frame of 1.1.2 to an individual address (standard frame), with checksum
-    std::vector<uint8_t> toIndividual(const uint16_t address, const uint8_t tpci = Tpci)
+    std::vector<uint8_t> toIndividual(const uint16_t address, const uint8_t tpci = TPCI)
     {
-        return withChecksum({0xB0, 0x11, 0x02, static_cast<uint8_t>(address >> 8), static_cast<uint8_t>(address & 0xff),
-                             0x60, tpci});
+        return withChecksum({CTRL_STANDARD_SYSTEM, static_cast<uint8_t>(SENDER >> 8),
+                             static_cast<uint8_t>(SENDER & 0xff), static_cast<uint8_t>(address >> 8),
+                             static_cast<uint8_t>(address & 0xff), LENGTH_INDIVIDUAL_HOP6, tpci});
     }
 
     // Frame of 1.1.2 to a group address or broadcast, with checksum
     std::vector<uint8_t> toGroup(const uint16_t address)
     {
-        return withChecksum({0xBC, 0x11, 0x02, static_cast<uint8_t>(address >> 8), static_cast<uint8_t>(address & 0xff),
-                             0xE1, 0x00, 0x81});
+        return withChecksum({CTRL_STANDARD_LOW, static_cast<uint8_t>(SENDER >> 8), static_cast<uint8_t>(SENDER & 0xff),
+                             static_cast<uint8_t>(address >> 8), static_cast<uint8_t>(address & 0xff),
+                             LENGTH_GROUP_HOP6_1, APCI_GROUP_WRITE_HIGH, APCI_GROUP_WRITE_VALUE_1});
     }
 
     std::vector<uint8_t> checksumError(std::vector<uint8_t> frame)
     {
-        frame.back() ^= 0x01;
+        frame.back() ^= CHECKSUM_FAULT;
         return frame;
     }
 
@@ -113,12 +133,12 @@ namespace
         }
     }
 
-    // The three places hold Extra0, Extra1 and Extra2
+    // The three places hold EXTRA_0, EXTRA_1 and EXTRA_2
     void setAll()
     {
-        REQUIRE(bus->setExtraAddress(0, Extra0));
-        REQUIRE(bus->setExtraAddress(1, Extra1));
-        REQUIRE(bus->setExtraAddress(2, Extra2));
+        REQUIRE(bus->setExtraAddress(0, EXTRA_0));
+        REQUIRE(bus->setExtraAddress(1, EXTRA_1));
+        REQUIRE(bus->setExtraAddress(2, EXTRA_2));
     }
 
     // Peer sends the frames one after the other, the application takes nothing. Returns the answers to each
@@ -129,10 +149,10 @@ namespace
         Reaction last;
     };
 
-    constexpr uint8_t TlOn = BCU_STATUS_LINK_LAYER | BCU_STATUS_TRANSPORT_LAYER;
-    constexpr uint8_t TlOff = BCU_STATUS_LINK_LAYER;
+    constexpr uint8_t TL_ON = BCU_STATUS_LINK_LAYER | BCU_STATUS_TRANSPORT_LAYER;
+    constexpr uint8_t TL_OFF = BCU_STATUS_LINK_LAYER;
 
-    Run sendFrames(const std::vector<std::vector<uint8_t>>& frames, const uint8_t layerStatus = TlOn,
+    Run sendFrames(const std::vector<std::vector<uint8_t>>& frames, const uint8_t layerStatus = TL_ON,
                    const bool consume = true)
     {
         callback.layerStatus = layerStatus;
@@ -158,7 +178,14 @@ namespace
         {
             run.answers.push_back(answerOf(peer.acknowledgeOf(s)));
         }
-        run.last.taken = consume ? !consumer.received.empty() : bus->telegramReceived();
+        if (consume)
+        {
+            run.last.taken = !consumer.received.empty();
+        }
+        else
+        {
+            run.last.taken = bus->telegramReceived();
+        }
         if (consume && !consumer.received.empty())
         {
             run.last.bytes = consumer.received.back();
@@ -172,7 +199,7 @@ namespace
 
     // One frame on a fresh bus; the places are set by setup()
     template<class Setup>
-    Reaction answerTo(const std::vector<uint8_t>& frame, Setup setup, const uint8_t layerStatus = TlOn)
+    Reaction answerTo(const std::vector<uint8_t>& frame, Setup setup, const uint8_t layerStatus = TL_ON)
     {
         startBus();
         setup();
@@ -193,7 +220,7 @@ namespace
 
 TEST_CASE("bus extra addresses: a frame to each set address is taken and acknowledged", "[rp2350][bus][extraaddr]")
 {
-    for (const uint16_t address: {Extra0, Extra1, Extra2})
+    for (const uint16_t address: {EXTRA_0, EXTRA_1, EXTRA_2})
     {
         DYNAMIC_SECTION("address " << std::hex << address)
         {
@@ -210,7 +237,7 @@ TEST_CASE("bus extra addresses: a frame to each set address is taken and acknowl
 TEST_CASE("bus extra addresses: each place works alone", "[rp2350][bus][extraaddr]")
 {
     // a place is neither mixed up with another one nor left out of the loop: only the place that is set matches
-    const std::vector<uint16_t> addresses = {Extra0, Extra1, Extra2};
+    const std::vector<uint16_t> addresses = {EXTRA_0, EXTRA_1, EXTRA_2};
     for (uint8_t place = 0; place < 3; ++place)
     {
         DYNAMIC_SECTION("only place " << static_cast<int>(place))
@@ -237,13 +264,13 @@ TEST_CASE("bus extra addresses: an address that is not set is not taken and not 
 {
     // transport layer on: not taken. Transport layer off: taken for the application, but not acknowledged
     // (KNX 03_02_02 2.4.2: only an addressed frame is acknowledged)
-    check(answerTo(toIndividual(Unset), setAll), Answer::None, false);
-    check(answerTo(toIndividual(Unset), setAll, TlOff), Answer::None, true);
+    check(answerTo(toIndividual(UNSET), setAll), Answer::None, false);
+    check(answerTo(toIndividual(UNSET), setAll, TL_OFF), Answer::None, true);
     // counter-check: the same with the address set
-    check(answerTo(toIndividual(Unset), [] { setAll(); REQUIRE(bus->setExtraAddress(1, Unset)); }), Answer::Ack,
+    check(answerTo(toIndividual(UNSET), [] { setAll(); REQUIRE(bus->setExtraAddress(1, UNSET)); }), Answer::Ack,
           true);
-    check(answerTo(toIndividual(Unset), [] { setAll(); REQUIRE(bus->setExtraAddress(1, Unset)); },
-                   TlOff),
+    check(answerTo(toIndividual(UNSET), [] { setAll(); REQUIRE(bus->setExtraAddress(1, UNSET)); },
+                   TL_OFF),
           Answer::Ack, true);
 }
 
@@ -251,40 +278,40 @@ TEST_CASE("bus extra addresses: freeing a place takes effect", "[rp2350][bus][ex
 {
     startBus();
     setAll();
-    const auto frame = toIndividual(Extra1);
+    const auto frame = toIndividual(EXTRA_1);
     Run run = sendFrames({frame});
     CHECK(run.answers[0] == Answer::Ack);
-    CHECK(bus->extraAddress(1) == Extra1);
+    CHECK(bus->extraAddress(1) == EXTRA_1);
 
     CHECK(bus->setExtraAddress(1, 0));
     CHECK(bus->extraAddress(1) == 0);
     sim::advance(30000);
-    run = sendFrames({toIndividual(Extra1, TpciOther)});
+    run = sendFrames({toIndividual(EXTRA_1, TPCI_OTHER)});
     CHECK(run.answers[0] == Answer::None);
     CHECK_FALSE(run.last.taken);
 
     // the other places are untouched
-    run = sendFrames({toIndividual(Extra0, TpciOther)});
+    run = sendFrames({toIndividual(EXTRA_0, TPCI_OTHER)});
     CHECK(run.answers[0] == Answer::Ack);
-    run = sendFrames({toIndividual(Extra2, TpciOther)});
+    run = sendFrames({toIndividual(EXTRA_2, TPCI_OTHER)});
     CHECK(run.answers[0] == Answer::Ack);
 
     // a place can be set again, also to another address
-    CHECK(bus->setExtraAddress(1, Unset));
-    run = sendFrames({toIndividual(Unset, TpciOther)});
+    CHECK(bus->setExtraAddress(1, UNSET));
+    run = sendFrames({toIndividual(UNSET, TPCI_OTHER)});
     CHECK(run.answers[0] == Answer::Ack);
-    run = sendFrames({toIndividual(Extra1, Tpci)});
+    run = sendFrames({toIndividual(EXTRA_1, TPCI)});
     CHECK(run.answers[0] == Answer::None);
 }
 
 TEST_CASE("bus extra addresses: a free place does not match the destination 0.0.0", "[rp2350][bus][extraaddr]")
 {
     // all places are free at the start. Frame to the destination 0.0.0 as an individual frame (octet 5 bit 7 = 0)
-    const auto toZero = toIndividual(Broadcast);
+    const auto toZero = toIndividual(BROADCAST);
     check(answerTo(toZero, [] {}), Answer::None, false);
-    check(answerTo(toZero, [] {}, TlOff), Answer::None, true);
+    check(answerTo(toZero, [] {}, TL_OFF), Answer::None, true);
     // one place set, the others free
-    check(answerTo(toZero, [] { REQUIRE(bus->setExtraAddress(1, Extra1)); }), Answer::None, false);
+    check(answerTo(toZero, [] { REQUIRE(bus->setExtraAddress(1, EXTRA_1)); }), Answer::None, false);
     // a place freed again
     check(answerTo(toZero, [] { setAll(); REQUIRE(bus->setExtraAddress(0, 0)); REQUIRE(bus->setExtraAddress(1, 0)); }),
           Answer::None, false);
@@ -308,19 +335,19 @@ TEST_CASE("bus extra addresses: own address, group and broadcast as without the 
     }
     SECTION("group address with the number of an additional address is not an individual address")
     {
-        // the frame is a group frame (octet 5 bit 7): the value of Extra0 as group address is not known
-        check(answerTo(toGroup(Extra0), setAll), Answer::None, false);
-        check(answerTo(toGroup(Extra0), setAll, TlOff), Answer::None, true);
+        // the frame is a group frame (octet 5 bit 7): the value of EXTRA_0 as group address is not known
+        check(answerTo(toGroup(EXTRA_0), setAll), Answer::None, false);
+        check(answerTo(toGroup(EXTRA_0), setAll, TL_OFF), Answer::None, true);
     }
     SECTION("broadcast")
     {
-        check(answerTo(toGroup(Broadcast), setAll), Answer::Ack, true);
-        check(answerTo(toGroup(Broadcast), [] {}), Answer::Ack, true);
+        check(answerTo(toGroup(BROADCAST), setAll), Answer::Ack, true);
+        check(answerTo(toGroup(BROADCAST), [] {}), Answer::Ack, true);
     }
     SECTION("a frame to another address")
     {
-        check(answerTo(toIndividual(0x1201), setAll), Answer::None, false);
-        check(answerTo(toIndividual(0x1201), setAll, TlOff), Answer::None, true);
+        check(answerTo(toIndividual(FOREIGN_ADDRESS), setAll), Answer::None, false);
+        check(answerTo(toIndividual(FOREIGN_ADDRESS), setAll, TL_OFF), Answer::None, true);
     }
 }
 
@@ -330,15 +357,15 @@ TEST_CASE("bus extra addresses: the receive buffer in use gives the same answer 
     // The buffer holds a frame to the own address that nobody has taken. Bus::handleTelegram(): the next frame gets no
     // answer and is not taken (no LL_BUSY, see the comment there), its repetition is only acknowledged if it is the
     // frame in the buffer.
-    for (const uint16_t target: {OwnAddress, Extra0, Extra2})
+    for (const uint16_t target: {OwnAddress, EXTRA_0, EXTRA_2})
     {
         DYNAMIC_SECTION("target " << std::hex << target)
         {
             startBus();
             setAll();
-            const auto first = toIndividual(OwnAddress, Tpci);
-            const auto next = toIndividual(target, TpciOther);
-            const Run run = sendFrames({first, next}, TlOn, false);
+            const auto first = toIndividual(OwnAddress, TPCI);
+            const auto next = toIndividual(target, TPCI_OTHER);
+            const Run run = sendFrames({first, next}, TL_ON, false);
             CHECK(run.answers[0] == Answer::Ack);
             CHECK(run.answers[1] == Answer::None);
             CHECK(run.last.bytes == first); // the buffer is unchanged
@@ -348,9 +375,9 @@ TEST_CASE("bus extra addresses: the receive buffer in use gives the same answer 
     {
         startBus();
         setAll();
-        const auto first = toIndividual(Extra1, Tpci);
-        const Run run = sendFrames({first, repeated(first), repeated(toIndividual(Extra1, TpciOther))},
-                                   TlOn, false);
+        const auto first = toIndividual(EXTRA_1, TPCI);
+        const Run run = sendFrames({first, repeated(first), repeated(toIndividual(EXTRA_1, TPCI_OTHER))},
+                                   TL_ON, false);
         CHECK(run.answers[0] == Answer::Ack);
         CHECK(run.answers[1] == Answer::Ack);  // the repetition of the frame in the buffer
         CHECK(run.answers[2] == Answer::None); // another frame
@@ -363,18 +390,18 @@ TEST_CASE("bus extra addresses: a faulty frame to an additional address gets a N
 {
     // KNX 03_02_02 2.4.2 p. 39: a frame that is not correct gets a NAK from the addressed device, also with the
     // transport layer off; the faulty frame is not passed up
-    for (const uint16_t target: {OwnAddress, Extra0, Extra1, Extra2})
+    for (const uint16_t target: {OwnAddress, EXTRA_0, EXTRA_1, EXTRA_2})
     {
         DYNAMIC_SECTION("check octet, target " << std::hex << target)
         {
             check(answerTo(checksumError(toIndividual(target)), setAll), Answer::Nak, false);
-            check(answerTo(checksumError(toIndividual(target)), setAll, TlOff), Answer::Nak, false);
+            check(answerTo(checksumError(toIndividual(target)), setAll, TL_OFF), Answer::Nak, false);
         }
     }
     SECTION("an address that is not set gets no NAK")
     {
-        check(answerTo(checksumError(toIndividual(Unset)), setAll), Answer::None, false);
-        check(answerTo(checksumError(toIndividual(Broadcast)), [] {}), Answer::None, false);
+        check(answerTo(checksumError(toIndividual(UNSET)), setAll), Answer::None, false);
+        check(answerTo(checksumError(toIndividual(BROADCAST)), [] {}), Answer::None, false);
     }
 }
 
@@ -383,21 +410,21 @@ TEST_CASE("bus extra addresses: an index outside the places is refused", "[rp235
     // The call returns false and changes nothing; extraAddress() of such an index is 0
     startBus();
     setAll();
-    CHECK_FALSE(bus->setExtraAddress(SBLIB_BUS_EXTRA_ADDRESSES, Unset));
-    CHECK_FALSE(bus->setExtraAddress(SBLIB_BUS_EXTRA_ADDRESSES + 1, Unset));
-    CHECK_FALSE(bus->setExtraAddress(255, Unset));
-    CHECK(bus->extraAddress(0) == Extra0);
-    CHECK(bus->extraAddress(1) == Extra1);
-    CHECK(bus->extraAddress(2) == Extra2);
+    CHECK_FALSE(bus->setExtraAddress(SBLIB_BUS_EXTRA_ADDRESSES, UNSET));
+    CHECK_FALSE(bus->setExtraAddress(SBLIB_BUS_EXTRA_ADDRESSES + 1, UNSET));
+    CHECK_FALSE(bus->setExtraAddress(255, UNSET));
+    CHECK(bus->extraAddress(0) == EXTRA_0);
+    CHECK(bus->extraAddress(1) == EXTRA_1);
+    CHECK(bus->extraAddress(2) == EXTRA_2);
     CHECK(bus->extraAddress(SBLIB_BUS_EXTRA_ADDRESSES) == 0);
     CHECK(bus->extraAddress(255) == 0);
-    CHECK(bus->setExtraAddress(SBLIB_BUS_EXTRA_ADDRESSES - 1, Unset)); // the last place is valid
+    CHECK(bus->setExtraAddress(SBLIB_BUS_EXTRA_ADDRESSES - 1, UNSET)); // the last place is valid
 
     // the refused address is not acknowledged, the address of the last place is
-    const Run run = sendFrames({toIndividual(Unset), toIndividual(Extra2, TpciOther)});
-    CHECK(run.answers[0] == Answer::Ack);  // the last place now holds Unset
-    CHECK(run.answers[1] == Answer::None); // and no longer Extra2
-    CHECK(bus->setExtraAddress(0, Extra0));
+    const Run run = sendFrames({toIndividual(UNSET), toIndividual(EXTRA_2, TPCI_OTHER)});
+    CHECK(run.answers[0] == Answer::Ack);  // the last place now holds UNSET
+    CHECK(run.answers[1] == Answer::None); // and no longer EXTRA_2
+    CHECK(bus->setExtraAddress(0, EXTRA_0));
     // counter-check: the own address
     check(answerTo(toIndividual(OwnAddress), [] {}), Answer::Ack, true);
 }
@@ -406,9 +433,10 @@ TEST_CASE("bus extra addresses: setting the own address does not change the plac
 {
     startBus();
     setAll();
-    bus->setOwnAddress(0x1234);
-    CHECK(bus->extraAddress(0) == Extra0);
-    const Run run = sendFrames({toIndividual(Extra0), toIndividual(0x1234, TpciOther), toIndividual(OwnAddress)});
+    bus->setOwnAddress(CHANGED_OWN_ADDRESS);
+    CHECK(bus->extraAddress(0) == EXTRA_0);
+    const Run run = sendFrames(
+            {toIndividual(EXTRA_0), toIndividual(CHANGED_OWN_ADDRESS, TPCI_OTHER), toIndividual(OwnAddress)});
     CHECK(run.answers[0] == Answer::Ack);
     CHECK(run.answers[1] == Answer::Ack);
     CHECK(run.answers[2] == Answer::None); // the old own address is not ours any more
@@ -420,13 +448,14 @@ TEST_CASE("bus extra addresses: an extended frame to an additional address", "[r
     // L_Data_Extended (KNX 03_02_02 2.2.5): destination in octets 4 and 5, the address type is octet 1 bit 7
     const auto extendedTo = [](const uint16_t address)
     {
-        return withChecksum({0x3C, 0x60, 0x11, 0x02, static_cast<uint8_t>(address >> 8),
-                             static_cast<uint8_t>(address & 0xff), 0x00, 0x80});
+        return withChecksum({CTRL_EXTENDED_LOW, EXT_FLAGS_INDIVIDUAL_HOP6, static_cast<uint8_t>(SENDER >> 8),
+                             static_cast<uint8_t>(SENDER & 0xff), static_cast<uint8_t>(address >> 8),
+                             static_cast<uint8_t>(address & 0xff), EXT_LENGTH_0, TPCI});
     };
-    check(answerTo(extendedTo(Extra2), setAll), Answer::Ack, true);
-    check(answerTo(extendedTo(Unset), setAll), Answer::None, false);
-    check(answerTo(extendedTo(Broadcast), [] {}), Answer::None, false);
-    check(answerTo(checksumError(extendedTo(Extra0)), setAll), Answer::Nak, false);
+    check(answerTo(extendedTo(EXTRA_2), setAll), Answer::Ack, true);
+    check(answerTo(extendedTo(UNSET), setAll), Answer::None, false);
+    check(answerTo(extendedTo(BROADCAST), [] {}), Answer::None, false);
+    check(answerTo(checksumError(extendedTo(EXTRA_0)), setAll), Answer::Nak, false);
     // counter-check: the own address
     check(answerTo(extendedTo(OwnAddress), setAll), Answer::Ack, true);
 }
