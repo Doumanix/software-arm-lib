@@ -16,6 +16,12 @@
 #include <sblib/eib/bus_const.h>
 #include <sblib/eib/callback_bus.h>
 
+#ifdef SBLIB_BUS_EXTRA_ADDRESSES
+// The index of a place is 8 bit wide
+static_assert(SBLIB_BUS_EXTRA_ADDRESSES >= 1 && SBLIB_BUS_EXTRA_ADDRESSES <= 255,
+              "SBLIB_BUS_EXTRA_ADDRESSES must be a number from 1 to 255");
+#endif
+
 /**
  * Low level class for EIB bus access.
  *
