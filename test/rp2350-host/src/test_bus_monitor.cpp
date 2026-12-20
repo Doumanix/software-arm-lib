@@ -767,7 +767,8 @@ TEST_CASE("bus monitor: a frame of this device that ends in a collision is store
 namespace
 {
 
-    constexpr size_t SWITCH_AFTER_CHARS = 3; // the monitor is switched in the middle of a frame, after this many characters
+    // the monitor is switched in the middle of a frame, after this many characters
+    constexpr size_t SWITCH_AFTER_CHARS = 3;
 
     // The other device sends the frames at the given times (us after the call); `switches` calls monitorMode() at the
     // given times, from the main program as the hardware simulation runs. Returns what the monitor holds at the end.
