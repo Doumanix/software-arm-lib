@@ -18,10 +18,7 @@ class AddrTablesSYSTEMB : public AddrTablesMASK0701
 {
 public:
     /** The address table has a length field of 2 octets and no individual address (KNX 03_05_01 4.16.8.2.4). */
-    explicit AddrTablesSYSTEMB(SYSTEMB* bcuInstance) :
-        AddrTablesMASK0701(reinterpret_cast<MASK0701*>(bcuInstance), 2, 0),
-        bcu(bcuInstance)
-    {}
+    explicit AddrTablesSYSTEMB(SYSTEMB* bcuInstance);
 
     /**
      * @brief Get the index of a group address in the address table, see @ref AddrTables::indexOfAddr.

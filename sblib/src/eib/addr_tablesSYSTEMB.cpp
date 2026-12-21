@@ -10,6 +10,11 @@
 #include <sblib/bits.h>
 #include <sblib/eib/typesSYSTEMB.h>
 
+AddrTablesSYSTEMB::AddrTablesSYSTEMB(SYSTEMB* bcuInstance) :
+    AddrTablesMASK0701(bcuInstance, TABLE_LENGTH_FIELD_SIZE, ADDRESS_TABLE_OWN_ADDRESS_ENTRIES),
+    bcu(bcuInstance)
+{}
+
 int AddrTablesSYSTEMB::indexOfAddr(const int addr)
 {
     if (searchUserEepromOnly)
