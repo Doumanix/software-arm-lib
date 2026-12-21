@@ -7,6 +7,7 @@
  * published by the Free Software Foundation.
  */
 
+#include "load_state_helpers.h"
 #include "mask0701_fixture.h"
 #include "mask07xx_memory_helpers.h"
 #include "probe_backend.h"
@@ -36,188 +37,14 @@ TEST_CASE("System B keeps the RAM mirror of the user EEPROM", "[userEeprom][back
     CHECK(eeprom.mirror()[0x10] == 0x5a); // the pointer interface of System B works
 }
 
-namespace
-{
-    /** BCU2 with the protected processApci() made public, the tests call it like the transport layer does */
-    class Bcu2Test : public BCU2
-    {
-    public:
-        using BCU2::processApci;
-    };
 
-    /** System B with the protected members that the tests call made public */
-    class SystemBTest : public SYSTEMB
-    {
-    public:
-        using SYSTEMB::flushUserMemory;
-        using SYSTEMB::flushUserMemoryFromLoop;
-        using SYSTEMB::processApci;
-    };
+using namespace loadStateHelpers;
 
-    /** Memory_Write of one byte to @p address, without the transport layer */
-    bool memoryWrite(BcuDefault& bcu, const int address, uint8_t value)
-    {
-        return bcu.processApciMemoryWritePDU(address, &value, 1);
-    }
-
-    /** A_PropertyValue_Write like Mask0701Fixture::propertyWrite(), for any BCU2 (one element at start index 1) */
-    template <class Bcu>
-    Mask0701Fixture::ReadResult propertyWrite(Bcu& bcu, const uint8_t objectIdx, const uint8_t propertyId,
-                                              const std::vector<uint8_t>& data)
-    {
-        uint8_t telegram[32] = {};
-        uint8_t sendBuffer[32] = {};
-        initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD);
-        initLpdu(sendBuffer, PRIORITY_LOW, false, FRAME_STANDARD);
-        telegram[8] = objectIdx;
-        telegram[9] = propertyId;
-        telegram[10] = 1 << 4;
-        telegram[11] = 1;
-        REQUIRE(13 + data.size() <= std::min<size_t>(sizeof(telegram), TelegramBufferSize));
-        std::copy(data.begin(), data.end(), &telegram[12]);
-        std::memcpy(const_cast<uint8_t*>(bcu.bus->telegram), telegram,
-                    std::min<size_t>(sizeof(telegram), TelegramBufferSize));
-        bcu.bus->telegramLen = static_cast<uint8_t>(13 + data.size());
-        REQUIRE(bcu.processApci(APCI_PROPERTY_VALUE_WRITE_PDU, telegram, bcu.bus->telegramLen, sendBuffer));
-        bcu.bus->telegramLen = 0;
-        const uint8_t dataLength = (sendBuffer[5] & 0x0f) - 5;
-        return {static_cast<uint8_t>(sendBuffer[10] >> 4),
-                std::vector<uint8_t>(&sendBuffer[12], &sendBuffer[12 + dataLength])};
-    }
-
-    /** Load state in the response to a load event (DMP_LoadStateMachineWrite_RCo_IO) */
-    template <class Bcu>
-    int loadEvent(Bcu& bcu, const uint8_t objectIdx, const std::vector<uint8_t>& data)
-    {
-        const Mask0701Fixture::ReadResult response = propertyWrite(bcu, objectIdx, PID_LOAD_STATE_CONTROL, data);
-        REQUIRE(response.count == 1);
-        REQUIRE(response.data.size() == 1);
-        return response.data[0];
-    }
-
-    /** Additional Load Control with the segment control record (AllocAbsTaskSeg) of a table at @p address */
-    std::vector<uint8_t> taskSegmentIo(const uint16_t address)
-    {
-        std::vector<uint8_t> data = mask07xx::loadControlIo(LC_ADDITIONAL_LOAD_CONTROLS);
-        data[1] = ST_ALLOC_ABS_TASK_SEG;
-        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 0] = HIGH_BYTE(address);
-        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 1] = lowByte(address);
-        return data;
-    }
-
-    /** Additional Load Control with the data relative allocation (KNX 03_05_03 3.5.1.2) of @p size octets */
-    std::vector<uint8_t> dataRelativeAllocationIo(const uint32_t size, const uint8_t mode, const uint8_t fill)
-    {
-        std::vector<uint8_t> data = mask07xx::loadControlIo(LC_ADDITIONAL_LOAD_CONTROLS);
-        data[1] = ST_DATA_RELATIVE_ALLOCATION;
-        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 0] = static_cast<uint8_t>(size >> 24);
-        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 1] = static_cast<uint8_t>(size >> 16);
-        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 2] = static_cast<uint8_t>(size >> 8);
-        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 3] = static_cast<uint8_t>(size);
-        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 4] = mode;
-        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 5] = fill;
-        return data;
-    }
-
-    /** Size of the segment the data relative allocation gets for a table of System B in the tests below */
-    constexpr uint32_t SYSTEMB_SEGMENT_SIZE = 0x10;
-    constexpr uint8_t ALLOCATION_KEEP_CONTENT = 0x00; //!< mode 00h of the allocation: keep the memory contents
-
-    /** Data relative allocation of a segment of SYSTEMB_SEGMENT_SIZE octets that keeps the memory contents */
-    std::vector<uint8_t> systemBSegmentIo()
-    {
-        return dataRelativeAllocationIo(SYSTEMB_SEGMENT_SIZE, ALLOCATION_KEEP_CONTENT, 0);
-    }
-
-    /**
-     * Download of the table @p objectIdx at @p table like ETS, every step succeeds. System B allocates the segment with
-     * the data relative allocation, its only Additional Load Control (KNX 03_05_03 3.5.1.2 Table 4); the first segment
-     * starts at UserEepromSYSTEMB::ALLOCATION_START. The other BCUs get the table address with the segment control
-     * record.
-     */
-    template <class Bcu>
-    void download(Bcu& bcu, const uint8_t objectIdx, const uint16_t table)
-    {
-        CHECK(loadEvent(bcu, objectIdx, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
-        if constexpr (std::is_base_of_v<SYSTEMB, Bcu>)
-        {
-            CHECK(loadEvent(bcu, objectIdx, systemBSegmentIo()) == LS_LOADING);
-        }
-        else
-        {
-            CHECK(loadEvent(bcu, objectIdx, taskSegmentIo(table)) == LS_LOADING);
-        }
-        CHECK(memoryWrite(bcu, table, 0x01));
-        CHECK(loadEvent(bcu, objectIdx, mask07xx::loadControlIo(LC_LOAD_COMPLETED)) == LS_LOADED);
-    }
-}
-
-namespace
-{
-    /** Thrown by @ref ResetStop */
-    struct ResetReached
-    {
-    };
-
-    /**
-     * Stops the device at the reset of the Master Reset: BcuDefault::flushUserMemory() calls the callback with
-     * UsrCallbackType::reset directly before the reset, the host test can't run the reset itself
-     */
-    class ResetStop : public UsrCallback
-    {
-    public:
-        void Notify(const UsrCallbackType type) override
-        {
-            if (type == UsrCallbackType::reset)
-            {
-                throw ResetReached();
-            }
-        }
-    };
-
-    /** The load states in the RAM mirror after a load event and, for System B, after the Master Reset */
-    template <class Bcu>
-    void checkLoadStateCopy()
-    {
-        Bcu bcu;
-        bcu.begin(0x004c, 0x03f2, 0x10);
-        REQUIRE(bcu.userEeprom->backend() == nullptr);
-        const auto table = static_cast<uint16_t>(bcu.userEeprom->startAddr() + 0x40);
-        const uint32_t loadState = bcu.userEeprom->startAddr() + bcu.userEeprom->fieldOffset(0x370) + OT_ADDR_TABLE;
-
-        download(bcu, OT_ADDR_TABLE, table);
-        CHECK(bcu.userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED);
-        CHECK(loadEvent(bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_UNLOAD)) == LS_UNLOADED);
-        CHECK(bcu.userEeprom->loadState(OT_ADDR_TABLE) == LS_UNLOADED);
-        CHECK((*bcu.userEeprom)[loadState] == LS_UNLOADED);
-        if constexpr (std::is_base_of_v<SYSTEMB, Bcu>)
-        {
-            download(bcu, OT_ADDR_TABLE, table);
-            // the Master Reset resets the tables in softSystemReset(), the callback stops it before the reset itself
-            ResetStop resetStop;
-            bcu.setUsrCallback(&resetStop);
-            REQUIRE(bcu.masterResetErase(T_MASTERRESET_FACTORY_WO_IA, 0) == T_RESTART_NO_ERROR);
-            CHECK_THROWS_AS(bcu.softSystemReset(), ResetReached);
-            bcu.setUsrCallback(nullptr);
-            CHECK(bcu.userEeprom->loadState(OT_ADDR_TABLE) == LS_UNLOADED);
-            CHECK((*bcu.userEeprom)[loadState] == LS_UNLOADED);
-        }
-    }
-}
-
-TEST_CASE("BCU2 and SYSTEM B read the load states from the RAM mirror, also after a load event and a reset",
+TEST_CASE("SYSTEM B reads the load states from the RAM mirror, also after a load event and a reset",
           "[userEeprom][loadStateCopy]")
 {
     IAP_Init_Flash(0xff);
-    const bool systemB = GENERATE(false, true);
-    if (systemB)
-    {
-        checkLoadStateCopy<SystemBTest>();
-    }
-    else
-    {
-        checkLoadStateCopy<Bcu2Test>();
-    }
+    checkLoadStateCopy<SystemBTest>();
 }
 
 namespace
@@ -237,17 +64,11 @@ namespace
     template <class Bcu>
     uint8_t readErrorCode(Bcu& bcu, const uint8_t objectIdx)
     {
-        uint8_t telegram[32] = {};
-        uint8_t sendBuffer[32] = {};
-        initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD);
-        initLpdu(sendBuffer, PRIORITY_LOW, false, FRAME_STANDARD);
-        telegram[8] = objectIdx;
-        telegram[9] = PID_ERROR_CODE;
-        telegram[10] = 1 << 4; // one element
-        telegram[11] = 1;      // start index
-        REQUIRE(bcu.processApci(APCI_PROPERTY_VALUE_READ_PDU, telegram, 12 + 1, sendBuffer));
-        REQUIRE((sendBuffer[5] & 0x0f) == 6); // the property header and one octet
-        return sendBuffer[12];
+        const Mask0701Fixture::ReadResult response =
+                propertyService(bcu, APCI_PROPERTY_VALUE_READ_PDU, objectIdx, PID_ERROR_CODE, {});
+        REQUIRE(response.count == 1);
+        REQUIRE(response.data.size() == 1);
+        return response.data[0];
     }
 
     /** A System B with the user EEPROM in RAM and the flash (no backend, see the test case above) */
@@ -258,37 +79,92 @@ namespace
         REQUIRE(bcu->userEeprom->backend() == nullptr);
         return bcu;
     }
+
+    /**
+     * What a scenario below checks: Spec the load states and the error codes the spec defines (KNX 03_05_01 4.23.2.3.2,
+     * 4.2.28), Interpretation the error code 1 the library sets for a failed write (03_07_02 20.011, the spec assigns
+     * no code to it).
+     */
+    enum class Expectation : uint8_t
+    {
+        Spec,
+        Interpretation
+    };
+
+    /** Checks the load state @p state (Spec) or the error code @p code (Interpretation) of the object @p objectIdx */
+    template <class Bcu>
+    void checkObject(Bcu& bcu, const uint8_t objectIdx, const Expectation expectation, const uint8_t state,
+                     const uint8_t code)
+    {
+        if (expectation == Expectation::Spec)
+        {
+            CHECK(bcu.userEeprom->loadState(objectIdx) == state);
+            return;
+        }
+        CHECK(readErrorCode(bcu, objectIdx) == code);
+    }
+
+    /** Checks the error code @p code the spec defines for the object @p objectIdx, only for Expectation::Spec */
+    template <class Bcu>
+    void checkSpecErrorCode(Bcu& bcu, const uint8_t objectIdx, const Expectation expectation, const uint8_t code)
+    {
+        if (expectation == Expectation::Spec)
+        {
+            CHECK(readErrorCode(bcu, objectIdx) == code);
+        }
+    }
+
+    /** Checks the load state @p actual in a response against @p expected, only for Expectation::Spec */
+    void checkSpecState(const Expectation expectation, const int actual, const int expected)
+    {
+        if (expectation == Expectation::Spec)
+        {
+            CHECK(actual == expected);
+        }
+    }
 }
 
-// KNX 03_05_01 4.23.2.3.2: a failed write during the load process is an error, the load state machines in Loading go
-// to Error (BCU2::userMemoryWriteFailed()). 4.2.28: PID_ERROR_CODE tells the reason; System B sets 1, general device
-// fault (03_07_02 20.011, interpretation, propertiesSYSTEMB.cpp). It is stored like the load state (4.23.1).
+namespace
+{
+    /**
+     * KNX 03_05_01 4.23.2.3.2: a failed write during the load process is an error, the load state machines in Loading
+     * go to Error (BCU2::userMemoryWriteFailed()), the others keep their state. 4.2.28: PID_ERROR_CODE tells the
+     * reason, it is stored like the load state (4.23.1), the next flush writes it.
+     */
+    void failedFlushWhileLoading(const Expectation expectation)
+    {
+        const WriteFailureReset reset;
+        IAP_Init_Flash(0xff);
+        std::unique_ptr<SystemBTest> bcu = startSystemB();
+        download(*bcu, OT_ADDR_TABLE, SYSTEMB_TABLE);
+        REQUIRE(loadEvent(*bcu, OT_ASSOC_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
+
+        iap_fail_all = true;
+        FAILS_HARD_IN_DEBUG(bcu->flushUserMemoryFromLoop(false));
+        iap_fail_all = false;
+        checkObject(*bcu, OT_ASSOC_TABLE, expectation, LS_ERROR, ERROR_CODE_GENERAL_DEVICE_FAULT);
+        checkObject(*bcu, OT_ADDR_TABLE, expectation, LS_LOADED, ERROR_CODE_NO_FAULT); // not loading: unchanged
+
+        // the state and the code were kept in RAM, the next flush stores them
+        REQUIRE(bcu->flushUserMemory(UsrCallbackType::flash));
+        bcu.reset();
+        bcu = startSystemB();
+        checkObject(*bcu, OT_ASSOC_TABLE, expectation, LS_ERROR, ERROR_CODE_GENERAL_DEVICE_FAULT);
+        checkObject(*bcu, OT_ADDR_TABLE, expectation, LS_LOADED, ERROR_CODE_NO_FAULT);
+    }
+}
+
+TEST_CASE("SYSTEM B: a failed flush while loading sets the load state Error", "[userEeprom][loadStateError][systemB]")
+{
+    failedFlushWhileLoading(Expectation::Spec);
+}
+
 // Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
-// fault (KNX 03_05_01 4.2.28, 03_07_02 20.011), and the case asserts it.
-TEST_CASE("SYSTEM B: a failed flush while loading sets PID_ERROR_CODE 1",
+// fault (KNX 03_05_01 4.2.28, 03_07_02 20.011, propertiesSYSTEMB.cpp), and the case asserts it.
+TEST_CASE("SYSTEM B current behaviour: a failed flush while loading sets PID_ERROR_CODE 1",
           "[userEeprom][loadStateError][systemB][interpretation]")
 {
-    const WriteFailureReset reset;
-    IAP_Init_Flash(0xff);
-    std::unique_ptr<SystemBTest> bcu = startSystemB();
-    download(*bcu, OT_ADDR_TABLE, SYSTEMB_TABLE);
-    REQUIRE(loadEvent(*bcu, OT_ASSOC_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
-
-    iap_fail_all = true;
-    FAILS_HARD_IN_DEBUG(bcu->flushUserMemoryFromLoop(false));
-    iap_fail_all = false;
-    CHECK(bcu->userEeprom->loadState(OT_ASSOC_TABLE) == LS_ERROR);
-    CHECK(readErrorCode(*bcu, OT_ASSOC_TABLE) == ERROR_CODE_GENERAL_DEVICE_FAULT);
-    CHECK(bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_LOADED); // not loading: unchanged
-    CHECK(readErrorCode(*bcu, OT_ADDR_TABLE) == ERROR_CODE_NO_FAULT);
-
-    // the code was kept in RAM, the next flush stores it with the load state
-    REQUIRE(bcu->flushUserMemory(UsrCallbackType::flash));
-    bcu.reset();
-    bcu = startSystemB();
-    CHECK(bcu->userEeprom->loadState(OT_ASSOC_TABLE) == LS_ERROR);
-    CHECK(readErrorCode(*bcu, OT_ASSOC_TABLE) == ERROR_CODE_GENERAL_DEVICE_FAULT);
-    CHECK(readErrorCode(*bcu, OT_ADDR_TABLE) == ERROR_CODE_NO_FAULT);
+    failedFlushWhileLoading(Expectation::Interpretation);
 }
 
 namespace
@@ -305,98 +181,134 @@ namespace
      */
     uint8_t loadEventMem(SYSTEMB& bcu, const uint8_t objectIdx, const uint8_t loadControl)
     {
+        // the first octet holds the object in the upper and the load event in the lower nibble
+        constexpr size_t LOAD_CONTROL_INDEX = 0;
+        constexpr uint8_t LOAD_CONTROL_OBJECT_Pos = 4;
         uint8_t data[DMP_LOADSTATE_MACHINE_WRITE_RCO_MEM_LENGTH] = {};
-        data[0] = static_cast<uint8_t>((objectIdx << 4) | loadControl);
+        data[LOAD_CONTROL_INDEX] = static_cast<uint8_t>((objectIdx << LOAD_CONTROL_OBJECT_Pos) | loadControl);
         REQUIRE(bcu.processApciMemoryWritePDU(LOAD_CONTROL_ADDR, data, sizeof(data)));
         return bcu.userEeprom->loadState(objectIdx);
     }
 }
 
-// BCU2::storeLoadState(): the user memory can't be written for a load event, the object goes to Error with the code 1;
-// only Unload leaves Error and clears the code (03_05_01 4.2.28, 4.23.2.3.3 Table 94). The extension of the user
-// memory is the part that fails (bcu2.cpp, storeLoadState), System B keeps the user EEPROM in RAM.
-// Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
-// fault (KNX 03_05_01 4.2.28, 03_07_02 20.011), and the case asserts it.
-TEST_CASE("SYSTEM B: a load event that can't be stored sets PID_ERROR_CODE 1, Unload clears it",
-          "[userEeprom][loadStateError][systemB][interpretation]")
+namespace
 {
-    IAP_Init_Flash(0xff);
-    ProbeBackend backend(SYSTEMB_EXTENSION_SIZE);
-    UserMemoryExtension extension(SYSTEMB_EXTENSION_START, SYSTEMB_EXTENSION_SIZE, &backend); // outlives the bcu
-    std::unique_ptr<SystemBTest> bcu = startSystemB();
-    bcu->setUserMemoryExtension(&extension);
-    constexpr uint8_t EXTENSION_VALUE = 0x5A;
-
-    SECTION("Load Completed of an object in Loading")
+    /**
+     * BCU2::storeLoadState(): the user memory can't be written for a load event of DMP_LoadStateMachineWrite_RCo_Mem,
+     * the object goes to Error; only Unload leaves Error and clears the code (03_05_01 4.2.28, 4.23.2.3.3 Table 94).
+     * The extension of the user memory is the part that fails (bcu2.cpp, storeLoadState), System B keeps the user
+     * EEPROM in RAM.
+     */
+    void loadEventMemNotStored(const Expectation expectation)
     {
-        REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
-        REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, systemBSegmentIo()) == LS_LOADING);
-        REQUIRE(memoryWrite(*bcu, SYSTEMB_TABLE, 0x01));
-        REQUIRE(extension.write(SYSTEMB_EXTENSION_START, &EXTENSION_VALUE, 1));
-        backend.failFlush = true;
-        CHECK(FAILS_HARD_IN_DEBUG(loadEventMem(*bcu, OT_ADDR_TABLE, LC_LOAD_COMPLETED)) == LS_ERROR);
+        IAP_Init_Flash(0xff);
+        ProbeBackend backend(SYSTEMB_EXTENSION_SIZE);
+        UserMemoryExtension extension(SYSTEMB_EXTENSION_START, SYSTEMB_EXTENSION_SIZE, &backend); // outlives the bcu
+        std::unique_ptr<SystemBTest> bcu = startSystemB();
+        bcu->setUserMemoryExtension(&extension);
+        constexpr uint8_t EXTENSION_VALUE = 0x5A;
+        int state = LS_UNLOADED;
+
+        SECTION("Load Completed of an object in Loading")
+        {
+            REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
+            REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, systemBSegmentIo()) == LS_LOADING);
+            REQUIRE(memoryWrite(*bcu, SYSTEMB_TABLE, 0x01));
+            REQUIRE(extension.write(SYSTEMB_EXTENSION_START, &EXTENSION_VALUE, 1));
+            backend.failFlush = true;
+            state = FAILS_HARD_IN_DEBUG(loadEventMem(*bcu, OT_ADDR_TABLE, LC_LOAD_COMPLETED));
+        }
+
+        SECTION("Start Loading of an object in Loaded")
+        {
+            // not in Loading: BCU2::userMemoryWriteFailed() doesn't touch it, SYSTEMB::loadStateWriteFailed() does
+            download(*bcu, OT_ADDR_TABLE, SYSTEMB_TABLE);
+            REQUIRE(extension.write(SYSTEMB_EXTENSION_START, &EXTENSION_VALUE, 1));
+            backend.failFlush = true;
+            state = FAILS_HARD_IN_DEBUG(loadEventMem(*bcu, OT_ADDR_TABLE, LC_START_LOADING));
+        }
+
+        checkSpecState(expectation, state, LS_ERROR);
+        checkObject(*bcu, OT_ADDR_TABLE, expectation, LS_ERROR, ERROR_CODE_GENERAL_DEVICE_FAULT);
+        checkObject(*bcu, OT_ASSOC_TABLE, expectation, LS_UNLOADED, ERROR_CODE_NO_FAULT);
+
+        backend.failFlush = false;
+        checkSpecState(expectation, loadEventMem(*bcu, OT_ADDR_TABLE, LC_UNLOAD), LS_UNLOADED);
+        checkSpecErrorCode(*bcu, OT_ADDR_TABLE, expectation, ERROR_CODE_NO_FAULT);
     }
-
-    SECTION("Start Loading of an object in Loaded")
-    {
-        // not in Loading: BCU2::userMemoryWriteFailed() doesn't touch it, SYSTEMB::loadStateWriteFailed() sets the code
-        download(*bcu, OT_ADDR_TABLE, SYSTEMB_TABLE);
-        REQUIRE(extension.write(SYSTEMB_EXTENSION_START, &EXTENSION_VALUE, 1));
-        backend.failFlush = true;
-        CHECK(FAILS_HARD_IN_DEBUG(loadEventMem(*bcu, OT_ADDR_TABLE, LC_START_LOADING)) == LS_ERROR);
-    }
-
-    CHECK(readErrorCode(*bcu, OT_ADDR_TABLE) == ERROR_CODE_GENERAL_DEVICE_FAULT);
-    CHECK(readErrorCode(*bcu, OT_ASSOC_TABLE) == ERROR_CODE_NO_FAULT);
-
-    backend.failFlush = false;
-    CHECK(loadEventMem(*bcu, OT_ADDR_TABLE, LC_UNLOAD) == LS_UNLOADED);
-    CHECK(readErrorCode(*bcu, OT_ADDR_TABLE) == ERROR_CODE_NO_FAULT);
 }
 
-// DMP_LoadStateMachineWrite_RCo_IO (KNX 03_05_02 3.31.3) is stored by BCU2::storeLoadState() like RCo_Mem above
-// (propertiesSYSTEMB.cpp, propertyValueWriteTelegram); the response holds the stored state (03_03_07 3.4.4.2).
+TEST_CASE("SYSTEM B: a load event that can't be stored sets the load state Error, Unload clears the code",
+          "[userEeprom][loadStateError][systemB]")
+{
+    loadEventMemNotStored(Expectation::Spec);
+}
+
 // Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
 // fault (KNX 03_05_01 4.2.28, 03_07_02 20.011), and the case asserts it.
-TEST_CASE("SYSTEM B: a load event over PID_LOAD_STATE_CONTROL that can't be stored is answered with Error",
+TEST_CASE("SYSTEM B current behaviour: a load event that can't be stored sets PID_ERROR_CODE 1",
           "[userEeprom][loadStateError][systemB][interpretation]")
 {
-    IAP_Init_Flash(0xff);
-    ProbeBackend backend(SYSTEMB_EXTENSION_SIZE);
-    UserMemoryExtension extension(SYSTEMB_EXTENSION_START, SYSTEMB_EXTENSION_SIZE, &backend); // outlives the bcu
-    std::unique_ptr<SystemBTest> bcu = startSystemB();
-    bcu->setUserMemoryExtension(&extension);
-    constexpr uint8_t EXTENSION_VALUE = 0x5A;
-    const uint8_t assocTableState = bcu->userEeprom->loadState(OT_ASSOC_TABLE);
+    loadEventMemNotStored(Expectation::Interpretation);
+}
 
-    SECTION("Load Completed of an object in Loading")
+namespace
+{
+    /**
+     * DMP_LoadStateMachineWrite_RCo_IO (KNX 03_05_02 3.31.3) is stored by BCU2::storeLoadState() like RCo_Mem above
+     * (propertiesSYSTEMB.cpp, propertyValueWriteTelegram); the response holds the stored state (03_03_07 3.4.4.2).
+     */
+    void loadEventIoNotStored(const Expectation expectation)
     {
-        REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
-        REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, systemBSegmentIo()) == LS_LOADING);
-        REQUIRE(memoryWrite(*bcu, SYSTEMB_TABLE, 0x01));
-        REQUIRE(extension.write(SYSTEMB_EXTENSION_START, &EXTENSION_VALUE, 1));
-        backend.failFlush = true;
-        CHECK(FAILS_HARD_IN_DEBUG(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_LOAD_COMPLETED)))
-              == LS_ERROR);
+        IAP_Init_Flash(0xff);
+        ProbeBackend backend(SYSTEMB_EXTENSION_SIZE);
+        UserMemoryExtension extension(SYSTEMB_EXTENSION_START, SYSTEMB_EXTENSION_SIZE, &backend); // outlives the bcu
+        std::unique_ptr<SystemBTest> bcu = startSystemB();
+        bcu->setUserMemoryExtension(&extension);
+        constexpr uint8_t EXTENSION_VALUE = 0x5A;
+        const uint8_t assocTableState = bcu->userEeprom->loadState(OT_ASSOC_TABLE);
+        int state = LS_UNLOADED;
+
+        SECTION("Load Completed of an object in Loading")
+        {
+            REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
+            REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, systemBSegmentIo()) == LS_LOADING);
+            REQUIRE(memoryWrite(*bcu, SYSTEMB_TABLE, 0x01));
+            REQUIRE(extension.write(SYSTEMB_EXTENSION_START, &EXTENSION_VALUE, 1));
+            backend.failFlush = true;
+            state = FAILS_HARD_IN_DEBUG(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_LOAD_COMPLETED)));
+        }
+
+        SECTION("Start Loading of an object in Loaded")
+        {
+            download(*bcu, OT_ADDR_TABLE, SYSTEMB_TABLE);
+            REQUIRE(extension.write(SYSTEMB_EXTENSION_START, &EXTENSION_VALUE, 1));
+            backend.failFlush = true;
+            state = FAILS_HARD_IN_DEBUG(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_START_LOADING)));
+        }
+
+        checkSpecState(expectation, state, LS_ERROR);
+        checkObject(*bcu, OT_ADDR_TABLE, expectation, LS_ERROR, ERROR_CODE_GENERAL_DEVICE_FAULT);
+        checkObject(*bcu, OT_ASSOC_TABLE, expectation, assocTableState, ERROR_CODE_NO_FAULT);
+
+        backend.failFlush = false;
+        checkSpecState(expectation, loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_UNLOAD)), LS_UNLOADED);
+        checkSpecErrorCode(*bcu, OT_ADDR_TABLE, expectation, ERROR_CODE_NO_FAULT);
     }
+}
 
-    SECTION("Start Loading of an object in Loaded")
-    {
-        download(*bcu, OT_ADDR_TABLE, SYSTEMB_TABLE);
-        REQUIRE(extension.write(SYSTEMB_EXTENSION_START, &EXTENSION_VALUE, 1));
-        backend.failFlush = true;
-        CHECK(FAILS_HARD_IN_DEBUG(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_START_LOADING)))
-              == LS_ERROR);
-    }
+TEST_CASE("SYSTEM B: a load event over PID_LOAD_STATE_CONTROL that can't be stored is answered with Error",
+          "[userEeprom][loadStateError][systemB]")
+{
+    loadEventIoNotStored(Expectation::Spec);
+}
 
-    CHECK(bcu->userEeprom->loadState(OT_ADDR_TABLE) == LS_ERROR);
-    CHECK(readErrorCode(*bcu, OT_ADDR_TABLE) == ERROR_CODE_GENERAL_DEVICE_FAULT);
-    CHECK(bcu->userEeprom->loadState(OT_ASSOC_TABLE) == assocTableState);
-    CHECK(readErrorCode(*bcu, OT_ASSOC_TABLE) == ERROR_CODE_NO_FAULT);
-
-    backend.failFlush = false;
-    CHECK(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_UNLOAD)) == LS_UNLOADED);
-    CHECK(readErrorCode(*bcu, OT_ADDR_TABLE) == ERROR_CODE_NO_FAULT);
+// Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
+// fault (KNX 03_05_01 4.2.28, 03_07_02 20.011), and the case asserts it.
+TEST_CASE("SYSTEM B current behaviour: a load event over PID_LOAD_STATE_CONTROL that can't be stored sets code 1",
+          "[userEeprom][loadStateError][systemB][interpretation]")
+{
+    loadEventIoNotStored(Expectation::Interpretation);
 }
 
 // BCU2::storeLoadState() makes the extension of the user memory persistent before the load state (bcu2.cpp), also for
@@ -508,58 +420,71 @@ namespace
 
         /**
          * KNX 03_05_01 4.23.2.3.2: the failed write is an error during the load process, the load state machines in
-         * Loading go to Error; 4.2.28 and 03_07_02 20.011: their PID_ERROR_CODE is 1 (an interpretation, general device
-         * fault, see propertiesSYSTEMB.cpp). An object that is not in Loading keeps its state and code.
-         *
-         * @param code PID_ERROR_CODE of @p objectIdx: 1, the failed write is the last error before Error (4.2.28)
+         * Loading go to Error (Expectation::Spec); 4.2.28 and 03_07_02 20.011: their PID_ERROR_CODE is 1 (an
+         * interpretation, general device fault, see propertiesSYSTEMB.cpp, Expectation::Interpretation). An object
+         * that is not in Loading keeps its state and code.
          */
-        void checkLoadingObjectsInError(const uint8_t objectIdx, const uint8_t code = ERROR_CODE_GENERAL_DEVICE_FAULT)
+        void checkLoadingObjectsInError(const uint8_t objectIdx, const Expectation expectation)
         {
             CHECK(eeprom->rejectedWrites > 0);
-            CHECK(bcu.userEeprom->loadState(objectIdx) == LS_ERROR);
-            CHECK(readErrorCode(bcu, objectIdx) == code);
-            CHECK(bcu.userEeprom->loadState(OT_ADDR_TABLE) == LS_ERROR);
-            CHECK(readErrorCode(bcu, OT_ADDR_TABLE) == ERROR_CODE_GENERAL_DEVICE_FAULT);
-            CHECK(bcu.userEeprom->loadState(OBJECT_IDX_GROUP_OBJECT_TABLE) == LS_UNLOADED);
-            CHECK(readErrorCode(bcu, OBJECT_IDX_GROUP_OBJECT_TABLE) == ERROR_CODE_NO_FAULT);
+            checkObject(bcu, objectIdx, expectation, LS_ERROR, ERROR_CODE_GENERAL_DEVICE_FAULT);
+            checkObject(bcu, OT_ADDR_TABLE, expectation, LS_ERROR, ERROR_CODE_GENERAL_DEVICE_FAULT);
+            checkObject(bcu, OBJECT_IDX_GROUP_OBJECT_TABLE, expectation, LS_UNLOADED, ERROR_CODE_NO_FAULT);
         }
     };
 }
 
-// KNX 03_05_03 3.5.1.2: the data relative allocation sets the table reference and the size of the segment, the mode 01h
-// fills it. A write of it that fails is an error during the load process (03_05_01 4.23.2.3.2): the response holds
-// Error.
+namespace
+{
+    /**
+     * KNX 03_05_03 3.5.1.2: the data relative allocation sets the table reference and the size of the segment, the
+     * mode 01h fills it. A write of it that fails is an error during the load process (03_05_01 4.23.2.3.2): the
+     * response holds Error.
+     */
+    void failedAllocationWrite(const Expectation expectation)
+    {
+        RejectingFixture f;
+        constexpr uint8_t FILL_MODE = 0x01;
+        constexpr uint8_t FILL_BYTE = 0xA5;
+        const uint32_t size = 0x10;
+        REQUIRE(loadEvent(f.bcu, OT_ASSOC_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
+
+        SECTION("table reference")
+        {
+            f.eeprom->rejectWrites(f.propertyAddress(OT_ASSOC_TABLE, PID_TABLE_REFERENCE), 2);
+        }
+
+        SECTION("MCB")
+        {
+            f.eeprom->rejectWrites(f.propertyAddress(OT_ASSOC_TABLE, PID_MCB_TABLE),
+                                   UserEepromSYSTEMB::MCB_ELEMENT_SIZE);
+        }
+
+        SECTION("fill byte")
+        {
+            // the first segment starts at the begin of the allocation range
+            f.eeprom->rejectWrites(UserEepromSYSTEMB::ALLOCATION_START, 1);
+        }
+
+        const std::vector<uint8_t> allocation = dataRelativeAllocationIo(size, FILL_MODE, FILL_BYTE);
+        const int state = FAILS_HARD_IN_DEBUG(loadEvent(f.bcu, OT_ASSOC_TABLE, allocation));
+        checkSpecState(expectation, state, LS_ERROR);
+        f.checkLoadingObjectsInError(OT_ASSOC_TABLE, expectation);
+    }
+}
+
+TEST_CASE("SYSTEM B: a failed write of the data relative allocation sets the load state Error",
+          "[userEeprom][loadStateError][systemB]")
+{
+    failedAllocationWrite(Expectation::Spec);
+}
+
 // Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
 // fault (KNX 03_05_01 4.2.28, 03_07_02 20.011), and the case asserts it.
-TEST_CASE("SYSTEM B: a failed write of the data relative allocation sets the load state Error",
+TEST_CASE("SYSTEM B current behaviour: a failed write of the data relative allocation sets PID_ERROR_CODE 1",
           "[userEeprom][loadStateError][systemB][interpretation]")
 {
-    RejectingFixture f;
-    constexpr uint8_t FILL_MODE = 0x01;
-    constexpr uint8_t FILL_BYTE = 0xA5;
-    const uint32_t size = 0x10;
-    const uint8_t code = ERROR_CODE_GENERAL_DEVICE_FAULT;
-    REQUIRE(loadEvent(f.bcu, OT_ASSOC_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
-
-    SECTION("table reference")
-    {
-        f.eeprom->rejectWrites(f.propertyAddress(OT_ASSOC_TABLE, PID_TABLE_REFERENCE), 2);
-    }
-
-    SECTION("MCB")
-    {
-        f.eeprom->rejectWrites(f.propertyAddress(OT_ASSOC_TABLE, PID_MCB_TABLE), UserEepromSYSTEMB::MCB_ELEMENT_SIZE);
-    }
-
-    SECTION("fill byte")
-    {
-        // the first segment starts at the begin of the allocation range
-        f.eeprom->rejectWrites(UserEepromSYSTEMB::ALLOCATION_START, 1);
-    }
-
-    CHECK(FAILS_HARD_IN_DEBUG(loadEvent(f.bcu, OT_ASSOC_TABLE, dataRelativeAllocationIo(size, FILL_MODE, FILL_BYTE)))
-          == LS_ERROR);
-    f.checkLoadingObjectsInError(OT_ASSOC_TABLE, code);
+    failedAllocationWrite(Expectation::Interpretation);
 }
 
 // KNX 03_05_01 4.2.28: PID_ERROR_CODE holds "the last error that occurred before the load state 'Error' is set". The
@@ -569,71 +494,85 @@ TEST_CASE("SYSTEM B: a failed write of the data relative allocation sets the loa
 TEST_CASE("SYSTEM B: a failed write while the load event cleans up sets the last error code",
           "[userEeprom][loadStateError][systemB]")
 {
+    // the size 0 and a segment that doesn't fit, both set the table reference to 0
+    static constexpr uint32_t SIZE_ZERO = 0;
+    static constexpr uint32_t SIZE_TOO_LARGE =
+            UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START + 1;
+    const uint32_t size = GENERATE(SIZE_ZERO, SIZE_TOO_LARGE);
+    CAPTURE(size);
     RejectingFixture f;
     constexpr uint8_t FILL_MODE = 0x01;
     constexpr uint8_t FILL_BYTE = 0xA5;
-    uint32_t size = 0;
     REQUIRE(loadEvent(f.bcu, OT_ASSOC_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
     f.eeprom->rejectWrites(f.propertyAddress(OT_ASSOC_TABLE, PID_TABLE_REFERENCE), 2);
 
-    SECTION("table reference set to 0 after the size 0")
-    {
-        size = 0;
-    }
-
-    SECTION("table reference set to 0 after a segment that doesn't fit")
-    {
-        size = UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START + 1;
-    }
-
     CHECK(FAILS_HARD_IN_DEBUG(loadEvent(f.bcu, OT_ASSOC_TABLE, dataRelativeAllocationIo(size, FILL_MODE, FILL_BYTE)))
           == LS_ERROR);
-    f.checkLoadingObjectsInError(OT_ASSOC_TABLE, ERROR_CODE_GENERAL_DEVICE_FAULT);
+    f.checkLoadingObjectsInError(OT_ASSOC_TABLE, Expectation::Spec);
+    // the last error before Error: the code of the failed write, not the 8 or 6 of the allocation
+    CHECK(readErrorCode(f.bcu, OT_ASSOC_TABLE) == ERROR_CODE_GENERAL_DEVICE_FAULT);
 }
 
-// KNX 03_03_07 3.4.4.2: A_PropertyValue_Write answers a write that fails with no elements (nr_of_elem 0). In the user
-// EEPROM a failed write during the load process is an error (03_05_01 4.23.2.3.2), like for the load events above.
+namespace
+{
+    /**
+     * KNX 03_03_07 3.4.4.2: A_PropertyValue_Write answers a write that fails with no elements (nr_of_elem 0). In the
+     * user EEPROM a failed write during the load process is an error (03_05_01 4.23.2.3.2), like for the load events
+     * above.
+     */
+    void failedPropertyWrite(const Expectation expectation)
+    {
+        RejectingFixture f;
+        REQUIRE(loadEvent(f.bcu, OT_ASSOC_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
+        uint8_t objectIdx = OT_DEVICE;
+        PropertyID propertyId = PID_ROUTING_COUNT;
+        std::vector<uint8_t> value;
+
+        SECTION("PID_MCB_TABLE, writable in Loading (4.2.27)")
+        {
+            objectIdx = OT_ASSOC_TABLE;
+            propertyId = PID_MCB_TABLE;
+            value = {0x00, 0x00, 0x00, 0x10, 0x00, 0x30, 0x00, 0x00}; // size 16, CRC control 0, access 30h, CRC 0
+        }
+
+        SECTION("PID_PROGRAM_VERSION, an array")
+        {
+            objectIdx = OBJECT_IDX_APPLICATION_PROGRAM1;
+            propertyId = PID_PROGRAM_VERSION;
+            value = {0x00, 0x4C, 0x12, 0x34, 0x56};
+        }
+
+        SECTION("PID_PEI_TYPE, a number")
+        {
+            objectIdx = OBJECT_IDX_APPLICATION_PROGRAM1;
+            propertyId = PID_PEI_TYPE;
+            value = {0x02};
+        }
+
+        SECTION("PID_ROUTING_COUNT of the device object, stored converted (4.3.2)")
+        {
+            value = {0x50};
+        }
+
+        f.eeprom->rejectWrites(f.propertyAddress(objectIdx, propertyId), static_cast<uint32_t>(value.size()));
+        const Mask0701Fixture::ReadResult response =
+                FAILS_HARD_IN_DEBUG(propertyWrite(f.bcu, objectIdx, propertyId, value));
+        checkSpecState(expectation, response.count, 0);
+        checkSpecState(expectation, static_cast<int>(response.data.size()), 0);
+        f.checkLoadingObjectsInError(OT_ASSOC_TABLE, expectation);
+    }
+}
+
+TEST_CASE("SYSTEM B: a failed write of a property while loading sets the load state Error",
+          "[userEeprom][loadStateError][systemB]")
+{
+    failedPropertyWrite(Expectation::Spec);
+}
+
 // Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
 // fault (KNX 03_05_01 4.2.28, 03_07_02 20.011), and the case asserts it.
-TEST_CASE("SYSTEM B: a failed write of a property while loading sets the load state Error",
+TEST_CASE("SYSTEM B current behaviour: a failed write of a property while loading sets PID_ERROR_CODE 1",
           "[userEeprom][loadStateError][systemB][interpretation]")
 {
-    RejectingFixture f;
-    REQUIRE(loadEvent(f.bcu, OT_ASSOC_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
-    uint8_t objectIdx = OT_DEVICE;
-    PropertyID propertyId = PID_ROUTING_COUNT;
-    std::vector<uint8_t> value;
-
-    SECTION("PID_MCB_TABLE, writable in Loading (4.2.27)")
-    {
-        objectIdx = OT_ASSOC_TABLE;
-        propertyId = PID_MCB_TABLE;
-        value = {0x00, 0x00, 0x00, 0x10, 0x00, 0x30, 0x00, 0x00}; // size 16, CRC control 0, access 30h, CRC 0
-    }
-
-    SECTION("PID_PROGRAM_VERSION, an array")
-    {
-        objectIdx = OBJECT_IDX_APPLICATION_PROGRAM1;
-        propertyId = PID_PROGRAM_VERSION;
-        value = {0x00, 0x4C, 0x12, 0x34, 0x56};
-    }
-
-    SECTION("PID_PEI_TYPE, a number")
-    {
-        objectIdx = OBJECT_IDX_APPLICATION_PROGRAM1;
-        propertyId = PID_PEI_TYPE;
-        value = {0x02};
-    }
-
-    SECTION("PID_ROUTING_COUNT of the device object, stored converted (4.3.2)")
-    {
-        value = {0x50};
-    }
-
-    f.eeprom->rejectWrites(f.propertyAddress(objectIdx, propertyId), static_cast<uint32_t>(value.size()));
-    const Mask0701Fixture::ReadResult response =
-            FAILS_HARD_IN_DEBUG(propertyWrite(f.bcu, objectIdx, propertyId, value));
-    CHECK(response.count == 0);
-    CHECK(response.data.empty());
-    f.checkLoadingObjectsInError(OT_ASSOC_TABLE);
+    failedPropertyWrite(Expectation::Interpretation);
 }

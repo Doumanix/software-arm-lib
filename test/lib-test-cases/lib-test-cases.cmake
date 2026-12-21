@@ -86,7 +86,9 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_user_eeprom_backend.cpp
         src/knx/probe_backend.h
         src/knx/write_failure_reset.h
+        src/knx/load_state_helpers.h
         src/knx/test_load_state_error_systemb.cpp
+        src/knx/test_load_state_copy_bcu2.cpp
         src/knx/test_load_state_error_mask0701.cpp
         src/knx/test_bcu_default_flush.cpp
         src/knx/test_property_value_pointer.cpp
