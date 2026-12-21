@@ -7,10 +7,11 @@
  * a BusIrqScope, a BusIrqMapper and a BusIrqBackend count their calls there (bus_irq_probe.h).
  */
 
-#include <protocol.h>
 #include <bus_irq_probe.h>
 #include <bus_line_model.h>
+#include <iap_emu.h>
 
+#include <sblib/eib/systemb.h>
 #include <sblib/eib/userEepromStore.h>
 #include <sblib/eib/userMemoryExtension.h>
 #include <sblib/mem_mapper.h>

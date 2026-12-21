@@ -9,12 +9,15 @@
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.
  */
-#include <protocol.h>
 #include <bus_line_model.h>
+#include <iap_emu.h>
 #include <sblib/eib/bus_const.h>
+#include <sblib/eib/systemb.h>
 #include <sblib/eib/typesSYSTEMB.h>
 #include <cstring>
 #include <vector>
+
+#include <catch.hpp> // If possible, include catch.hpp as last header
 
 namespace
 {
@@ -58,7 +61,7 @@ namespace
 
         uint8_t* memory(const uint16_t address)
         {
-            return &bcu.userEeprom->userEepromData[address - bcu.userEeprom->startAddr()];
+            return &bcu.userEeprom->mirror()[address - bcu.userEeprom->startAddr()];
         }
 
         void putWord(uint8_t* ptr, const int value)

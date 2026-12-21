@@ -3,7 +3,8 @@
  * UserEepromSYSTEMB::tableAddr() and AddrTablesSYSTEMB read them byte by byte, low byte first like the setters write.
  * A 16 bit load at an odd address faults on the Cortex-M0, so the getters return the value and no uint16_t reference.
  */
-#include <protocol.h>
+#include <iap_emu.h>
+#include <sblib/eib/systemb.h>
 #include <cstdint>
 #include <type_traits>
 
@@ -35,7 +36,7 @@ namespace
             REQUIRE(eeprom->setAssocTabAddr(ASSOC_TABLE_ADDRESS));
         }
 
-        uint8_t* memory(const uint16_t address) { return &eeprom->userEepromData[address - eeprom->startAddr()]; }
+        uint8_t* memory(const uint16_t address) { return &eeprom->mirror()[address - eeprom->startAddr()]; }
     };
 }
 
