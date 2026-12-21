@@ -103,19 +103,28 @@ static void checkScheduledRestart([[maybe_unused]] void* state, unsigned int exp
 }
 #define TEL_CHECK_RESTART(type) {LOOP, 0, 0, static_cast<unsigned int>(type), checkScheduledRestart, {0}}
 
-// The restart is executed after its timeout (250 ms): run the BCU until the callback stops it before the reset
+// Number of calls of loop() that the restart needs at most: the timeout has expired, the reset is the first action
+static constexpr int RESTART_LOOP_LIMIT = 4;
+
+// The restart is executed after its timeout (250 ms): run the BCU until the callback stops it before the reset.
+// Without the callback the reset would wait in Bus::end() for a state of the simulated bus that only its interrupts
+// reach, the test would hang. A stopped bus is paused already, so the loop returns and the test fails below instead.
 static void runUntilReset([[maybe_unused]] void* state, [[maybe_unused]] unsigned int var)
 {
+    bool resetReached = false;
+    bcuUnderTest->bus->stopImmediately();
     try
     {
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < RESTART_LOOP_LIMIT; i++)
         {
             bcuUnderTest->loop();
         }
     }
     catch (const ResetReached&)
     {
+        resetReached = true;
     }
+    CHECK(resetReached);
 }
 #define TEL_RESTART_TIMEOUT {TIMER_TICK, 300, 0, 0, nullptr, {}}, {LOOP, 0, 0, 0, runUntilReset, {0}}
 
