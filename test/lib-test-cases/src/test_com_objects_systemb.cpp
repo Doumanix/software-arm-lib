@@ -10,6 +10,7 @@
  * published by the Free Software Foundation.
  */
 #include <protocol.h>
+#include <sblib/eib/typesSYSTEMB.h>
 #include <cstring>
 #include <vector>
 
@@ -384,6 +385,108 @@ TEST_CASE("SYSTEMB group telegram is assigned to the object number ASAP minus on
         CHECK(f.bcu.comObjects->objectRead(0) == 0);
         CHECK(f.bcu.comObjects->objectRead(1) == 0);
         CHECK(f.bcu.comObjects->objectRead(2) == 0);
+    }
+}
+
+// KNX 03_05_01 4.17.5.2.5: with the length 0 of the loaded association table the standard association table is used,
+// the ASAP (object number + 1) is the TSAP (index in the group address table, the first group address is 1)
+TEST_CASE("SYSTEMB association table of length 0 is the standard association table", "[com_objects_systemb]")
+{
+    IAP_Init_Flash(0xff);
+    Fixture f;
+
+    f.setAddressCount(3);
+    f.putAddress(1, 0x0801);
+    f.putAddress(2, 0x0802);
+    f.putAddress(3, 0x0803);
+    f.setObjects(3);
+    f.setAssocCount(0);
+    f.bcu.userEeprom->setLoadState(OBJECT_IDX_ASSOCIATION_TABLE, LS_LOADED);
+
+    SECTION("a received group telegram updates the object with the number of the index")
+    {
+        f.receiveWrite(0x0802, 0x22);
+        CHECK(f.bcu.comObjects->objectRead(0) == 0);
+        CHECK(f.bcu.comObjects->objectRead(1) == 0x22);
+        CHECK(f.bcu.comObjects->objectRead(2) == 0);
+        f.receiveWrite(0x0803, 0x33);
+        CHECK(f.bcu.comObjects->objectRead(2) == 0x33);
+        f.receiveWrite(0x0801, 0x11);
+        CHECK(f.bcu.comObjects->objectRead(0) == 0x11);
+    }
+
+    SECTION("an object is sent to the group address with its index")
+    {
+        CHECK(f.firstObjectAddr(0) == 0x0801);
+        CHECK(f.firstObjectAddr(1) == 0x0802);
+        CHECK(f.firstObjectAddr(2) == 0x0803);
+        CHECK(f.firstObjectAddr(-1) == 0);
+    }
+
+    SECTION("more group addresses than group objects: the addresses behind the last object are ignored")
+    {
+        f.setAddressCount(4);
+        f.putAddress(4, 0x0804);
+        f.setObjects(2);
+        f.receiveWrite(0x0803, 0x33);
+        f.receiveWrite(0x0804, 0x44);
+        CHECK(f.bcu.comObjects->objectRead(0) == 0);
+        CHECK(f.bcu.comObjects->objectRead(1) == 0);
+        CHECK(f.bcu.comObjects->objectRead(2) == 0);
+        f.receiveWrite(0x0802, 0x22);
+        CHECK(f.bcu.comObjects->objectRead(1) == 0x22);
+    }
+
+    SECTION("more group objects than group addresses: the objects behind the last address have no address")
+    {
+        f.setAddressCount(2);
+        f.setObjects(4);
+        CHECK(f.firstObjectAddr(1) == 0x0802);
+        CHECK(f.firstObjectAddr(2) == 0);
+        CHECK(f.firstObjectAddr(3) == 0);
+        f.receiveWrite(0x0802, 0x22);
+        CHECK(f.bcu.comObjects->objectRead(1) == 0x22);
+        CHECK(f.bcu.comObjects->objectRead(2) == 0);
+    }
+
+    SECTION("an empty group address table gives no association")
+    {
+        f.setAddressCount(0);
+        CHECK(f.firstObjectAddr(0) == 0);
+        f.receiveWrite(0x0801, 0x11);
+        CHECK(f.bcu.comObjects->objectRead(0) == 0);
+    }
+
+    SECTION("not in the load state Loaded the content of the table is not valid")
+    {
+        const uint8_t notLoadedStates[] = {LS_UNLOADED, LS_LOADING, LS_ERROR};
+        for (const uint8_t state : notLoadedStates)
+        {
+            f.bcu.userEeprom->setLoadState(OBJECT_IDX_ASSOCIATION_TABLE, state);
+            f.receiveWrite(0x0801, 0x11);
+            CHECK(f.bcu.comObjects->objectRead(0) == 0);
+            CHECK(f.firstObjectAddr(0) == 0);
+        }
+    }
+
+    SECTION("without an allocated table there is no association")
+    {
+        REQUIRE(f.bcu.userEeprom->setAssocTabAddr(0));
+        f.receiveWrite(0x0801, 0x11);
+        CHECK(f.bcu.comObjects->objectRead(0) == 0);
+        CHECK(f.firstObjectAddr(0) == 0);
+    }
+
+    SECTION("a table with entries replaces the standard association table")
+    {
+        f.setAssocCount(1);
+        f.putAssoc(0, 3, 1); // the address 3 belongs to the object 0, the standard table is not used any more
+        f.receiveWrite(0x0801, 0x11);
+        CHECK(f.bcu.comObjects->objectRead(0) == 0);
+        f.receiveWrite(0x0803, 0x33);
+        CHECK(f.bcu.comObjects->objectRead(0) == 0x33);
+        CHECK(f.firstObjectAddr(0) == 0x0803);
+        CHECK(f.firstObjectAddr(1) == 0);
     }
 }
 

@@ -29,6 +29,10 @@ namespace
     /// The second octet of a group object descriptor is the type, see ComObjectsSYSTEMB::objectConfig()
     constexpr uint32_t DESCRIPTOR_TYPE_OCTET = 1;
 
+    /// The ASAP (group object number) and the TSAP (index in the group address table, which is the position of a
+    /// group address in it) start at 1, the object number of the application at 0 (KNX 03_05_01 4.17.5.2.5)
+    constexpr int ASAP_OFFSET = 1;
+
     /// Types from BIT_7 up to OBJECT_TYPE_TABLE_END (exclusive) have their size in OBJECT_TYPE_SIZES, the following
     /// ones up to OBJECT_TYPE_ESCAPE (exclusive) have the size of the type minus OBJECT_TYPE_SIZE_OFFSET,
     /// OBJECT_TYPE_ESCAPE has OBJECT_TYPE_ESCAPE_SIZE octets (KNX 03_05_01 4.12.5.2.4.1.4)
@@ -148,6 +152,17 @@ void ComObjectsSYSTEMB::processGroupTelegram(const uint16_t addr, const int apci
         return;
     }
 
+    if (assocCount == 0)
+    {
+        // The standard association table: the ASAP is the TSAP, which is the index in the group address table. The
+        // content of a table that is not loaded is not valid.
+        if (isStandardAssociationTable())
+        {
+            processAssociation(gapos - ASAP_OFFSET, numObjs, addr, apci, tel, trg_objno);
+        }
+        return;
+    }
+
     // Loop over all entries in the association table, as one group address
     // could be assigned to multiple com-objects. The table is read in chunks, entry i starts behind the length field.
     uint8_t chunk[ASSOCIATION_TABLE_ENTRY_SIZE * AddrTables::TableReadChunk];
@@ -169,32 +184,75 @@ void ComObjectsSYSTEMB::processGroupTelegram(const uint16_t addr, const int apci
             }
             // We found an association for our addr.
             // The association table holds the ASAP, which starts at 1, the object number of the application at 0
-            const int objno = makeWord(assoc[2], assoc[3]) - 1;
-            if ((objno < 0) || (objno >= numObjs))
-            {
-                continue; // ASAP not in the group object table
-            }
-            if (objno == trg_objno)
-                continue; // no update of the object triggered by the app
-
-            // same byte as the former configTab[objno] with configTab = &objectConfig(0), both entries have 2 bytes
-            const int objConf = objectConfig(objno).config;
-
-            if (apci == APCI_GROUP_VALUE_WRITE_PDU || apci == APCI_GROUP_VALUE_RESPONSE_PDU)
-            {
-                // Check if communication and write are enabled
-                if ((objConf & COMCONF_WRITE_COMM) == COMCONF_WRITE_COMM)
-                    processGroupWriteTelegram(objno, tel); // set update flag and update value of object
-            }
-            else if (apci == APCI_GROUP_VALUE_READ_PDU)
-            {
-                // Check if communication and read are enabled
-                if ((objConf & COMCONF_READ_COMM) == COMCONF_READ_COMM)
-                    // we received read-request from bus - so send response back and search for more associations
-                    sendGroupWriteTelegram(objno, addr, true);
-            }
+            const int objno = makeWord(assoc[2], assoc[3]) - ASAP_OFFSET;
+            processAssociation(objno, numObjs, addr, apci, tel, trg_objno);
         }
     }
+}
+
+bool ComObjectsSYSTEMB::isStandardAssociationTable() const
+{
+    // KNX 03_05_01 4.17.5.2.5: the content of PID_TABLE is valid in the load state Loaded only
+    return static_cast<SYSTEMB*>(bcu)->userEeprom->loadState(OBJECT_IDX_ASSOCIATION_TABLE) == LS_LOADED;
+}
+
+void ComObjectsSYSTEMB::processAssociation(const int objno, const int numObjs, const uint16_t addr, const int apci,
+                                           uint8_t* tel, const int trg_objno)
+{
+    if ((objno < 0) || (objno >= numObjs))
+    {
+        return; // ASAP not in the group object table
+    }
+    if (objno == trg_objno)
+    {
+        return; // no update of the object triggered by the app
+    }
+
+    // same byte as the former configTab[objno] with configTab = &objectConfig(0), both entries have 2 bytes
+    const int objConf = objectConfig(objno).config;
+
+    // Check if communication and write are enabled
+    const bool writeEnabled = (objConf & COMCONF_WRITE_COMM) == COMCONF_WRITE_COMM;
+    // Check if communication and read are enabled
+    const bool readEnabled = (objConf & COMCONF_READ_COMM) == COMCONF_READ_COMM;
+
+    if (((apci == APCI_GROUP_VALUE_WRITE_PDU) || (apci == APCI_GROUP_VALUE_RESPONSE_PDU)) && writeEnabled)
+    {
+        processGroupWriteTelegram(objno, tel); // set update flag and update value of object
+    }
+    else if ((apci == APCI_GROUP_VALUE_READ_PDU) && readEnabled)
+    {
+        // we received read-request from bus - so send response back and search for more associations
+        sendGroupWriteTelegram(objno, addr, true);
+    }
+}
+
+int ComObjectsSYSTEMB::standardGroupAddress(const int objno, const uint16_t addressCount) const
+{
+    if (!isStandardAssociationTable())
+    {
+        return 0;
+    }
+
+    // The ASAP is the TSAP, which is the index in the group address table. The objno is the number of a group object,
+    // so only the end of the group address table limits the mapping.
+    const int addressTablePos = objno + ASAP_OFFSET;
+    if ((addressTablePos < ASAP_OFFSET) || (addressTablePos > addressCount))
+    {
+        return 0;
+    }
+    return readGroupAddress(addressTablePos);
+}
+
+int ComObjectsSYSTEMB::readGroupAddress(const int addressTablePos) const
+{
+    uint8_t addr[ADDRESS_TABLE_ENTRY_SIZE];
+    const uint32_t addrOffset = TABLE_LENGTH_FIELD_SIZE + ADDRESS_TABLE_ENTRY_SIZE * (addressTablePos - ASAP_OFFSET);
+    if (!bcu->addrTables->readAddrTable(addrOffset, addr, sizeof(addr)))
+    {
+        return 0;
+    }
+    return makeWord(addr[0], addr[1]);
 }
 
 int ComObjectsSYSTEMB::firstObjectAddr(const int objno) const
@@ -210,6 +268,11 @@ int ComObjectsSYSTEMB::firstObjectAddr(const int objno) const
     if (!bcu->addrTables->tableLength(addressCount))
     {
         return 0;
+    }
+
+    if (assocCount == 0)
+    {
+        return standardGroupAddress(objno, addressCount);
     }
 
     // The association table is read in chunks, entry i starts behind the length field
@@ -239,13 +302,7 @@ int ComObjectsSYSTEMB::firstObjectAddr(const int objno) const
                 continue;
             }
 
-            uint8_t addr[ADDRESS_TABLE_ENTRY_SIZE];
-            const uint32_t addrOffset = TABLE_LENGTH_FIELD_SIZE + ADDRESS_TABLE_ENTRY_SIZE * (addressTablePos - 1);
-            if (!bcu->addrTables->readAddrTable(addrOffset, addr, sizeof(addr)))
-            {
-                return 0;
-            }
-            return makeWord(addr[0], addr[1]);
+            return readGroupAddress(addressTablePos);
         }
     }
     return 0;
