@@ -17,6 +17,8 @@
 #include <sblib/eib/typesSYSTEMB.h>
 #include "prot_systemb_telegrams.h"
 
+#include <initializer_list>
+
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
 namespace
@@ -46,10 +48,58 @@ namespace
         return &bcuUnderTest->userEeprom->mirror()[address - bcuUnderTest->userEeprom->startAddr()];
     }
 
-    void putWord(uint8_t* ptr, const int value)
+    /** Writes the 2 octets @p value high octet first at @p ptr and returns the place behind them */
+    uint8_t* putWord(uint8_t* ptr, const int value)
     {
         ptr[0] = value >> 8;
         ptr[1] = value & 255;
+        return ptr + sizeof(uint16_t);
+    }
+
+    /** Association (KNX 03_05_01 4.17.5.2.5, format 1): TSAP (index of the group address) and ASAP (group object) */
+    struct Association
+    {
+        uint16_t tsap;
+        uint16_t asap;
+    };
+
+    /** Descriptor of a group object of SYSTEM B (KNX 03_05_01 4.18.6.2.4.1.1): config octet and type octet */
+    struct GroupObject
+    {
+        uint8_t config;
+        uint8_t type;
+    };
+
+    /** Address table (KNX 03_05_01 4.16.8.2.4): the number of group addresses, then the group addresses */
+    void putAddressTable(const uint16_t address, const std::initializer_list<uint16_t> groupAddresses)
+    {
+        uint8_t* next = putWord(memory(address), static_cast<int>(groupAddresses.size()));
+        for (const uint16_t groupAddress: groupAddresses)
+        {
+            next = putWord(next, groupAddress);
+        }
+    }
+
+    /** Association table in format 1 (KNX 03_05_01 4.17.5.2.5): the number of associations, then the associations */
+    void putAssociationTable(const uint16_t address, const std::initializer_list<Association> associations)
+    {
+        uint8_t* next = putWord(memory(address), static_cast<int>(associations.size()));
+        for (const Association& association: associations)
+        {
+            next = putWord(next, association.tsap);
+            next = putWord(next, association.asap);
+        }
+    }
+
+    /** Group object table of SYSTEM B: the number of group objects, then their descriptors */
+    void putGroupObjectTable(const uint16_t address, const std::initializer_list<GroupObject> objects)
+    {
+        uint8_t* next = putWord(memory(address), static_cast<int>(objects.size()));
+        for (const GroupObject& object: objects)
+        {
+            *next++ = object.config;
+            *next++ = object.type;
+        }
     }
 
     // the application is running (run state 1 after begin) with the loaded tables
@@ -60,22 +110,10 @@ namespace
         REQUIRE(userEeprom->setAssocTabAddr(ASSOC_TABLE_ADDRESS));
         userEeprom->setCommsTabAddr(OBJECT_TABLE_ADDRESS);
 
-        putWord(memory(ADDR_TABLE_ADDRESS), 2);
-        putWord(memory(ADDR_TABLE_ADDRESS) + 2, GROUP_ADDRESS1);
-        putWord(memory(ADDR_TABLE_ADDRESS) + 4, GROUP_ADDRESS2);
-
-        putWord(memory(ASSOC_TABLE_ADDRESS), 2);
-        putWord(memory(ASSOC_TABLE_ADDRESS) + 2, 1);
-        putWord(memory(ASSOC_TABLE_ADDRESS) + 4, 1);
-        putWord(memory(ASSOC_TABLE_ADDRESS) + 6, 2);
-        putWord(memory(ASSOC_TABLE_ADDRESS) + 8, 2);
-
-        uint8_t* objects = memory(OBJECT_TABLE_ADDRESS);
-        putWord(objects, 2);
-        objects[2] = scenario.config1;
-        objects[3] = BYTE_1;
-        objects[4] = scenario.config2;
-        objects[5] = BYTE_1;
+        putAddressTable(ADDR_TABLE_ADDRESS, {GROUP_ADDRESS1, GROUP_ADDRESS2});
+        // the group address with the index 1 to the object 1, the index 2 to the object 2
+        putAssociationTable(ASSOC_TABLE_ADDRESS, {{1, 1}, {2, 2}});
+        putGroupObjectTable(OBJECT_TABLE_ADDRESS, {{scenario.config1, BYTE_1}, {scenario.config2, BYTE_1}});
 
         REQUIRE(userEeprom->setLoadState(1, LS_LOADED));
         REQUIRE(userEeprom->setLoadState(2, LS_LOADED));
