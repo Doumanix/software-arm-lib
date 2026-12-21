@@ -94,7 +94,8 @@ inline Test_Case makeSystemBTestCase(const char* name, Telegram* sequence, TestC
 }
 
 // SYSTEM B: building blocks for one connected property exchange (request, T_ACK, response, T_ACK) with
-// sequence number seq
+// sequence number seq. The SYSTEM B tests use the functions; the function-like macros next to them are kept for
+// test_prot_apci.cpp and test_prot_mask0701_offsets.cpp, whose tables of all masks are built from them.
 // the sequence number has 4 bit
 #define TPCI_DATA(seq) (0x43 + 4 * ((seq) & 0x0F))
 constexpr int tpciData(const int seq)
@@ -246,10 +247,6 @@ inline Telegrams telValueResponse5(const int seq, const int obj, const int pid, 
 
 // Property access with count and start index: the count is the upper nibble of the octet behind the property id. A
 // rejected request is answered with count 0 and the unchanged start index (negative response).
-#define TEL_VALUE_READ_AT(seq, obj, pid, count, start) \
-    {TEL_RX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD5, obj, pid, \
-                              (count) << 4, start}}, \
-    TEL_ACK_TX(seq)
 inline Telegrams telValueReadAt(const int seq, const int obj, const int pid, const int count, const int start)
 {
     return telegrams(
@@ -257,9 +254,6 @@ inline Telegrams telValueReadAt(const int seq, const int obj, const int pid, con
         (count) << 4, start}),
         telAckTx(seq));
 }
-#define TEL_VALUE_RESPONSE_NEG(seq, obj, pid, start) \
-    {TEL_TX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, TPCI_DATA(seq), 0xD6, obj, pid, 0x00, start}}, \
-    TEL_ACK_RX(seq)
 inline Telegrams telValueResponseNeg(const int seq, const int obj, const int pid, const int start)
 {
     return telegrams(
@@ -350,10 +344,6 @@ inline Telegrams telMcbSizeCrc(const int seq, const int obj, const int s0, const
 }
 // PID_MCB_TABLE: one element of 8 octets with start index start, the request and the response with the element read
 // back
-#define TEL_MCB_WRITE(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7) \
-    {TEL_RX, 20, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, 0x1B, 0x10, start, \
-                              d0, d1, d2, d3, d4, d5, d6, d7}}, \
-    TEL_ACK_TX(seq)
 inline Telegrams telMcbWrite(const int seq, const int obj, const int start, const int d0, const int d1, const int d2,
     const int d3, const int d4, const int d5, const int d6, const int d7)
 {
@@ -362,10 +352,6 @@ inline Telegrams telMcbWrite(const int seq, const int obj, const int start, cons
         d0, d1, d2, d3, d4, d5, d6, d7}),
         telAckTx(seq));
 }
-#define TEL_MCB_RESPONSE(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7) \
-    {TEL_TX, 20, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6D, TPCI_DATA(seq), 0xD6, obj, 0x1B, 0x10, start, \
-                              d0, d1, d2, d3, d4, d5, d6, d7}}, \
-    TEL_ACK_RX(seq)
 inline Telegrams telMcbResponse(const int seq, const int obj, const int start, const int d0, const int d1,
     const int d2, const int d3, const int d4, const int d5, const int d6, const int d7)
 {
@@ -374,9 +360,6 @@ inline Telegrams telMcbResponse(const int seq, const int obj, const int start, c
         d0, d1, d2, d3, d4, d5, d6, d7}),
         telAckRx(seq));
 }
-#define TEL_MCB_WRITE_ECHO(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7) \
-    TEL_MCB_WRITE(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7), \
-    TEL_MCB_RESPONSE(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7)
 inline Telegrams telMcbWriteEcho(const int seq, const int obj, const int start, const int d0, const int d1,
     const int d2, const int d3, const int d4, const int d5, const int d6, const int d7)
 {
@@ -384,8 +367,6 @@ inline Telegrams telMcbWriteEcho(const int seq, const int obj, const int start, 
         telMcbWrite(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7),
         telMcbResponse(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7));
 }
-#define TEL_MCB_READ(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7) \
-    TEL_VALUE_READ_AT(seq, obj, 0x1B, 1, start), TEL_MCB_RESPONSE(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7)
 inline Telegrams telMcbRead(const int seq, const int obj, const int start, const int d0, const int d1, const int d2,
     const int d3, const int d4, const int d5, const int d6, const int d7)
 {
@@ -473,13 +454,11 @@ inline Telegrams telMemoryRead8(const int seq, const int hi, const int lo, const
 }
 
 // Load event Unload (04h) and Load Completed (02h) with the new load state in the response
-#define TEL_UNLOAD(seq, obj) TEL_LOAD_EVENT(seq, obj, 0x04, 0x00)
 inline Telegrams telUnload(const int seq, const int obj)
 {
     return telegrams(
         telLoadEvent(seq, obj, 0x04, 0x00));
 }
-#define TEL_LOAD_COMPLETED(seq, obj) TEL_LOAD_EVENT(seq, obj, 0x02, 0x01)
 inline Telegrams telLoadCompleted(const int seq, const int obj)
 {
     return telegrams(
@@ -495,25 +474,6 @@ inline Telegrams telLoadCompleted(const int seq, const int obj)
 // running application does not evaluate it. The CRC16 of the segments (start value 1D0Fh, see test_prot_apci.cpp) are
 // 9A1Dh (object 1), 7CA4h (object 2) and C319h (object 3). Object 4 has no segment.
 #define TEL_LOAD_AP1_N 25
-#define TEL_LOAD_AP1(s) \
-    TEL_UNLOAD((s) + 0, 5), TEL_UNLOAD((s) + 1, 4), TEL_UNLOAD((s) + 2, 3), TEL_UNLOAD((s) + 3, 2), \
-    TEL_UNLOAD((s) + 4, 1), \
-    TEL_START_LOADING((s) + 5, 4), \
-    TEL_START_LOADING((s) + 6, 3), TEL_ALLOC((s) + 7, 3, 0x00, 0x10, 0x00, 0x00, 0x02), \
-    TEL_START_LOADING((s) + 8, 1), TEL_ALLOC((s) + 9, 1, 0x00, 0x08, 0x00, 0x00, 0x02), \
-    TEL_START_LOADING((s) + 10, 2), TEL_ALLOC((s) + 11, 2, 0x00, 0x08, 0x00, 0x00, 0x02), \
-    TEL_MEMORY_WRITE_8((s) + 12, 0x05, 0x00, 0x00, 0x00, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37), \
-    TEL_MEMORY_WRITE_8((s) + 13, 0x05, 0x08, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F), \
-    TEL_MEMORY_WRITE_8((s) + 14, 0x05, 0x18, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27), \
-    TEL_MEMORY_WRITE_8((s) + 15, 0x05, 0x10, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17), \
-    TEL_MEMORY_READ_8((s) + 16, 0x05, 0x00, 0x00, 0x00, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37), \
-    TEL_MEMORY_READ_8((s) + 17, 0x05, 0x08, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F), \
-    TEL_MEMORY_READ_8((s) + 18, 0x05, 0x18, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27), \
-    TEL_MEMORY_READ_8((s) + 19, 0x05, 0x10, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17), \
-    TEL_VALUE_WRITE_5((s) + 20, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01), \
-    TEL_VALUE_RESPONSE_5((s) + 20, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01), \
-    TEL_LOAD_COMPLETED((s) + 21, 4), TEL_LOAD_COMPLETED((s) + 22, 3), TEL_LOAD_COMPLETED((s) + 23, 2), \
-    TEL_LOAD_COMPLETED((s) + 24, 1)
 inline Telegrams telLoadAp1(const int s)
 {
     return telegrams(
