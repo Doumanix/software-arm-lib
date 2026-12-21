@@ -75,22 +75,22 @@ bool SYSTEMB::processApci(const ApciCommand apciCmd, unsigned char* telegram, co
     }
 
     // telLength includes the checksum
-    const int payloadLength = telLength - (telegramTpciIndex(telegram) + 2) - 1;
+    const int payloadLength = telLength - apciDataIndex(telegram) - 1;
     if (payloadLength != KEY_WRITE_PAYLOAD_LENGTH)
     {
         return false;
     }
 
-    const uint8_t level = telegram[telegramTpciIndex(telegram) + 2];
-    telegramSetApduLength(sendBuffer, 2);
+    const uint8_t level = telegram[apciDataIndex(telegram)];
+    telegramSetApduLength(sendBuffer, APCI_KEY_RESPONSE_APDU_LENGTH);
     setApciCommand(sendBuffer, APCI_KEY_RESPONSE, 0);
     if (level < ACCESS_LEVEL_COUNT)
     {
-        sendBuffer[telegramTpciIndex(sendBuffer) + 2] = level;
+        sendBuffer[apciDataIndex(sendBuffer)] = level;
     }
     else
     {
-        sendBuffer[telegramTpciIndex(sendBuffer) + 2] = KEY_RESPONSE_LEVEL_FAILED;
+        sendBuffer[apciDataIndex(sendBuffer)] = KEY_RESPONSE_LEVEL_FAILED;
     }
     return true;
 }
