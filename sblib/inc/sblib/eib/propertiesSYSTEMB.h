@@ -16,8 +16,16 @@
 class MASK0701;
 class SYSTEMB;
 
-/** Define a PropertyDef pointer to variable v in the userEeprom of SYSTEMB */
-#define PD_USER_EEPROM_SYSTEMB_OFFSET(v) (UserEepromSYSTEMB::v + PPT_USER_EEPROM)
+/**
+ * Value address of a PropertyDef that points to the offset in the userEeprom of SYSTEMB.
+ *
+ * @param offset  offset in the userEeprom, e.g. UserEepromSYSTEMB::addrTabAddrOffset
+ * @return the address with the pointer flag PPT_USER_EEPROM
+ */
+constexpr uint16_t userEepromSystembOffset(const uint32_t offset)
+{
+    return static_cast<uint16_t>(offset + PPT_USER_EEPROM);
+}
 
 class PropertiesSYSTEMB : public PropertiesMASK0701
 {
@@ -194,9 +202,9 @@ private:
         // stored at 010Eh and 010Fh like in a BCU, the property format differs from the stored one for
         // PID_MAX_RETRY_COUNT, see propertyValueReadTelegram() and propertyValueWriteTelegram()
         {PID_ROUTING_COUNT, PDT_UNSIGNED_CHAR | PC_WRITABLE | PC_POINTER,
-         PD_USER_EEPROM_SYSTEMB_OFFSET(routeCntOffset)},
+         userEepromSystembOffset(UserEepromSYSTEMB::routeCntOffset)},
         {PID_MAX_RETRY_COUNT, PDT_GENERIC_01 | PC_WRITABLE | PC_POINTER,
-         PD_USER_EEPROM_SYSTEMB_OFFSET(maxRetransmitOffset)},
+         userEepromSystembOffset(UserEepromSYSTEMB::maxRetransmitOffset)},
         // not stored, bit 0 is the programming mode of the BCU, see propertyValueReadTelegram(). PDT_BITSET8 does
         // not fit into PropertyDef::control (bit 5 is PC_POINTER), so PDT_GENERIC_01 is used.
         {PID_PROGMODE, PDT_GENERIC_01 | PC_WRITABLE, 0},
@@ -219,9 +227,12 @@ private:
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_ADDR_TABLE},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + OT_ADDR_TABLE)},
-        {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(addrTabAddrOffset)},
-        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE, PD_USER_EEPROM_SYSTEMB_OFFSET(addrTabMcbOffset)},
-        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(ERROR_CODE_OFFSET + 0)},
+        {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER,
+         userEepromSystembOffset(UserEepromSYSTEMB::addrTabAddrOffset)},
+        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE,
+         userEepromSystembOffset(UserEepromSYSTEMB::addrTabMcbOffset)},
+        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER,
+         userEepromSystembOffset(UserEepromSYSTEMB::ERROR_CODE_OFFSET + 0)},
         PROPERTY_DEF_TABLE_END
     };
 
@@ -238,10 +249,13 @@ private:
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_ASSOC_TABLE},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + OT_ASSOC_TABLE)},
-        {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(assocTabAddrOffset)},
+        {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER,
+         userEepromSystembOffset(UserEepromSYSTEMB::assocTabAddrOffset)},
         {PID_TABLE, PDT_GENERIC_04, 0},
-        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE, PD_USER_EEPROM_SYSTEMB_OFFSET(assocTabMcbOffset)},
-        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(ERROR_CODE_OFFSET + 1)},
+        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE,
+         userEepromSystembOffset(UserEepromSYSTEMB::assocTabMcbOffset)},
+        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER,
+         userEepromSystembOffset(UserEepromSYSTEMB::ERROR_CODE_OFFSET + 1)},
         PROPERTY_DEF_TABLE_END
     };
 
@@ -252,8 +266,10 @@ private:
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 3)},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(commsTabAddrOffset)},
-        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE, PD_USER_EEPROM_SYSTEMB_OFFSET(commsTabMcbOffset)},
-        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(ERROR_CODE_OFFSET + 2)},
+        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE,
+         userEepromSystembOffset(UserEepromSYSTEMB::commsTabMcbOffset)},
+        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER,
+         userEepromSystembOffset(UserEepromSYSTEMB::ERROR_CODE_OFFSET + 2)},
         PROPERTY_DEF_TABLE_END
     };
 
@@ -273,10 +289,12 @@ private:
          PPT_USER_RAM_SHADOW + UserRam::RunStateShadowIndex},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(eibObjAddrOffset)},
         {PID_PROGRAM_VERSION, PDT_GENERIC_05 | PC_WRITABLE | PC_POINTER,
-         PD_USER_EEPROM_SYSTEMB_OFFSET(eibObjVerOffset)},
+         userEepromSystembOffset(UserEepromSYSTEMB::eibObjVerOffset)},
         {PID_PEI_TYPE, PDT_UNSIGNED_CHAR | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_OFFSET(appPeiTypeOffset)},
-        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE, PD_USER_EEPROM_SYSTEMB_OFFSET(eibObjMcbOffset)},
-        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(ERROR_CODE_OFFSET + 3)},
+        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE,
+         userEepromSystembOffset(UserEepromSYSTEMB::eibObjMcbOffset)},
+        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER,
+         userEepromSystembOffset(UserEepromSYSTEMB::ERROR_CODE_OFFSET + 3)},
         PROPERTY_DEF_TABLE_END
     };
 
@@ -288,11 +306,13 @@ private:
          PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 5)},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(commsSeg0AddrOffset)},
         {PID_PROGRAM_VERSION, PDT_GENERIC_05 | PC_WRITABLE | PC_POINTER,
-         PD_USER_EEPROM_SYSTEMB_OFFSET(commsSeg0VerOffset)},
+         userEepromSystembOffset(UserEepromSYSTEMB::commsSeg0VerOffset)},
         {PID_PEI_TYPE, PDT_UNSIGNED_CHAR | PC_WRITABLE | PC_POINTER,
-         PD_USER_EEPROM_SYSTEMB_OFFSET(COMMS_SEG0_PEI_TYPE_OFFSET)},
-        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE, PD_USER_EEPROM_SYSTEMB_OFFSET(commsSeg0McbOffset)},
-        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(ERROR_CODE_OFFSET + 4)},
+         userEepromSystembOffset(UserEepromSYSTEMB::COMMS_SEG0_PEI_TYPE_OFFSET)},
+        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE,
+         userEepromSystembOffset(UserEepromSYSTEMB::commsSeg0McbOffset)},
+        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER,
+         userEepromSystembOffset(UserEepromSYSTEMB::ERROR_CODE_OFFSET + 4)},
         PROPERTY_DEF_TABLE_END
     };
 
