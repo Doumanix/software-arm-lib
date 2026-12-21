@@ -9,7 +9,6 @@
  * published by the Free Software Foundation.
  */
 #include <protocol.h>
-#include <sblib/eib/userEepromSYSTEMB.h>
 #include "prot_systemb_telegrams.h"
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
@@ -81,10 +80,13 @@ static Telegram overflowOtherObjectsTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
-// The limits come from UserEepromSYSTEMB. The sizes and addresses of the telegrams are 16 bit values here.
-static constexpr uint32_t ALLOC_START = UserEepromSYSTEMB::ALLOCATION_START;
-static constexpr uint32_t ALLOC_RANGE = UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START;
-static_assert(UserEepromSYSTEMB::ALLOCATION_END <= 0xFFFF, "addresses of the test do not fit into 16 bit");
+// The range of the data relative allocation of SYSTEM B is 3700h..3EFFh, the layout of the user EEPROM the library
+// chose (userEepromSYSTEMB.h, ALLOCATION_START and ALLOCATION_END); KNX 03_05_03 3.5.1.2 leaves it to the device.
+// The sizes and addresses of the telegrams are 16 bit values here.
+static constexpr uint32_t ALLOC_START = 0x3700;
+static constexpr uint32_t ALLOC_END = 0x3F00; // behind the last octet
+static constexpr uint32_t ALLOC_RANGE = ALLOC_END - ALLOC_START;
+static_assert(ALLOC_END <= UINT16_MAX, "addresses of the test do not fit into 16 bit");
 #define SIZE_H(n) (((n) >> 8) & 0xFF)
 #define SIZE_L(n) ((n) & 0xFF)
 // the first segment of the layout of the tests below: the object 1 at the start of the allocation range

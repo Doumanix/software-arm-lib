@@ -11,6 +11,20 @@
 #include <cstdint>
 #include <catch.hpp>
 
+namespace
+{
+    // Layout of the user EEPROM of SYSTEM B the library chose (userEepromSYSTEMB.h), the spec leaves it to the device:
+    // the address of the address table at 3321h..3322h and of the association table at 3323h..3324h, low octet first
+    // (addrTabAddrOffset, assocTabAddrOffset), and the range of the data relative allocation (KNX 03_05_03 3.5.1.2)
+    // 3700h..3EFFh (ALLOCATION_START, ALLOCATION_END)
+    constexpr uint32_t ADDR_TAB_ADDR_LOW = 0x3321;
+    constexpr uint32_t ADDR_TAB_ADDR_HIGH = 0x3322;
+    constexpr uint32_t ASSOC_TAB_ADDR_LOW = 0x3323;
+    constexpr uint32_t ASSOC_TAB_ADDR_HIGH = 0x3324;
+    constexpr uint32_t ALLOCATION_RANGE_START = 0x3700;
+    constexpr uint32_t ALLOCATION_RANGE_END = 0x3F00; //!< behind the last octet
+}
+
 TEST_CASE("SYSTEM B writes the table addresses at its own offsets", "[eeprom-setters]")
 {
     IAP_Init_Flash(0xff);
@@ -20,10 +34,10 @@ TEST_CASE("SYSTEM B writes the table addresses at its own offsets", "[eeprom-set
     REQUIRE(static_cast<UserEepromBCU2&>(eeprom).setAddrTabAddr(0x3A00));
     REQUIRE(static_cast<UserEepromBCU2&>(eeprom).setAssocTabAddr(0x3B12));
 
-    CHECK(base[0x3321] == 0x00);
-    CHECK(base[0x3322] == 0x3A);
-    CHECK(base[0x3323] == 0x12);
-    CHECK(base[0x3324] == 0x3B);
+    CHECK(base[ADDR_TAB_ADDR_LOW] == 0x00);
+    CHECK(base[ADDR_TAB_ADDR_HIGH] == 0x3A);
+    CHECK(base[ASSOC_TAB_ADDR_LOW] == 0x12);
+    CHECK(base[ASSOC_TAB_ADDR_HIGH] == 0x3B);
     CHECK(eeprom.addrTabAddr() == 0x3A00);
     CHECK(eeprom.assocTabAddr() == 0x3B12);
     CHECK(eeprom.isModified());
@@ -103,8 +117,8 @@ TEST_CASE("SYSTEM B determines the end of the allocated segments", "[eeprom-sett
     UserEepromSYSTEMB eeprom;
 
     // nothing allocated: the area starts at its beginning
-    CHECK(eeprom.allocatedEnd() == 0x3700);
-    CHECK(eeprom.nextSegmentStart(0x3700) == 0x3F00);
+    CHECK(eeprom.allocatedEnd() == ALLOCATION_RANGE_START);
+    CHECK(eeprom.nextSegmentStart(ALLOCATION_RANGE_START) == ALLOCATION_RANGE_END);
 
     // table 3 at 0x3700+0x40, table 2 at 0x3740+0x20, a table with size 0 does not occupy anything
     REQUIRE(eeprom.setTableAddr(3, 0x3700));
@@ -119,7 +133,7 @@ TEST_CASE("SYSTEM B determines the end of the allocated segments", "[eeprom-sett
 
     CHECK(eeprom.nextSegmentStart(0x3700) == 0x3700);
     CHECK(eeprom.nextSegmentStart(0x3700, 3) == 0x3740);
-    CHECK(eeprom.nextSegmentStart(0x3741) == 0x3F00);
+    CHECK(eeprom.nextSegmentStart(0x3741) == ALLOCATION_RANGE_END);
 
     // a segment at the end of the 16 bit address space with a huge size does not wrap around
     REQUIRE(eeprom.setTableAddr(1, 0xFFFF));
