@@ -1214,6 +1214,82 @@ static bool runStateWriteTelegram(SYSTEMB* bcu, const PropertyDef* def, const in
     return true;
 }
 
+/**
+ * A_PropertyValue_Write of a converted device object property (@p def) with the one octet value @p data[0]: the
+ * response holds the value read back.
+ *
+ * @return false if there is not exactly one element, no programming pin, the programming mode can not be set or the
+ *         write failed
+ */
+static bool convertedDeviceWriteTelegram(SYSTEMB* bcu, const PropertyDef* def, const int count, const uint8_t* data,
+                                         uint8_t* sendBuffer)
+{
+    if (count != 1)
+    {
+        return false; // the properties hold one octet, there is no data to write for count 0
+    }
+
+    if (!writeConvertedDeviceValue(bcu, def, data[0]))
+    {
+        return false;
+    }
+
+    return readConvertedDeviceValue(bcu, def, sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET]);
+}
+
+/**
+ * A_PropertyValue_Write of any other property (@p def): @p len octets from the offset @p offset of the value. The
+ * response holds the value read back.
+ *
+ * @return false if the write or reading back failed
+ */
+static bool standardWriteTelegram(SYSTEMB* bcu, const PropertyDef* def, const int offset, const uint8_t* data,
+                                  const int len, uint8_t* sendBuffer)
+{
+    const PropertyDataType type = def->type();
+
+    // numbers are stored reversed, byte arrays in telegram order, like in propertyValueReadTelegram()
+    uint8_t value[PROPERTY_MAX_VALUE_LENGTH];
+    if (type < PDT_CHAR_BLOCK)
+    {
+        reverseCopy(value, data, len);
+    }
+    else
+    {
+        memcpy(value, data, len);
+    }
+
+    if (!def->writeValue(bcu, offset, value, len))
+    {
+        return propertyWriteFailed(bcu, def->valueMemory(bcu));
+    }
+
+    // the response holds the value read back (03_03_07 3.4.4.2)
+    uint8_t* const response = sendBuffer + (telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET);
+    return copyValueToResponse(bcu, def, type, offset, len, response);
+}
+
+bool PropertiesSYSTEMB::mcbWriteTelegram(const int objectIdx, const int count, const int first, const uint8_t* data,
+                                         const int len, const int dataLen, uint8_t* sendBuffer)
+{
+    // KNX 03_05_01 4.2.27: writing the MCB has an effect in the load state Loading only. The data are exactly the
+    // count elements of 8 octets (03_03_07 3.4.4.2), other lengths are rejected.
+    if ((bcu->userEeprom->loadState(objectIdx) != LS_LOADING) || (count < 1) || (len != dataLen))
+    {
+        return false;
+    }
+
+    const uint32_t address = UserEepromSYSTEMB::mcbElementAddress(objectIdx - 1, first);
+    if (!bcu->userEeprom->write(address, data, len))
+    {
+        return propertyWriteFailed(bcu, bcu->userEeprom);
+    }
+
+    // the response holds the value read back (03_03_07 3.4.4.2)
+    return readMcbElements(objectIdx, first, count,
+                           sendBuffer + (telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET));
+}
+
 bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const PropertyID propertyId, const int count, int start, uint8_t* sendBuffer)
 {
     const PropertyDef* def = propertyDef(objectIdx, propertyId);
@@ -1232,110 +1308,64 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
         return runStateWriteTelegram(bcu, def, count, start, sendBuffer);
     }
 
-    const PropertyDataType type = def->type();
-    Memory* memory = def->valueMemory(bcu);
-
     // A_PropertyValue_Write has the TPCI in octet 6 of a standard and in octet 7 of an extended frame
     const int dataIndex = telegramTpciIndex(bcu->bus->telegram) + PROPERTY_VALUE_OFFSET;
     const uint8_t* data = bcu->bus->telegram + dataIndex;
-    int len;
+    const int dataLen = bcu->bus->telegramLen - (dataIndex + 1);
 
-    if (type == PDT_CONTROL)
+    if (def->type() == PDT_CONTROL)
     {
-        len = bcu->bus->telegramLen - (dataIndex + 1);
         // stored like DMP_LoadStateMachineWrite_RCo_Mem (MASK0701::processApciMemoryWritePDU), the response holds the
         // stored state, Error if the user memory can't be written
-        const uint8_t state = bcu->storeLoadState(objectIdx, loadProperty(objectIdx, data, len));
+        const uint8_t state = bcu->storeLoadState(objectIdx, loadProperty(objectIdx, data, dataLen));
         sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET] = state;
-        len = 1;
+        telegramAddApduLength(sendBuffer, 1);
+        return true;
+    }
+
+    const int numElements = propertyElements(objectIdx, propertyId);
+    if (start == 0)
+    {
+        return false; // writing element 0 would reset the number of elements, not supported
+    }
+
+    if (start + count - 1 > numElements)
+    {
+        return false; // elements out of range
+    }
+
+    --start;
+    const int size = def->size();
+    const int len = count * size;
+    if ((len > PROPERTY_MAX_VALUE_LENGTH) || (len > dataLen))
+    {
+        return false; // data does not fit into the telegram
+    }
+
+    DB_PROPERTIES(serial.print("propertyValueWriteTelegram: "); printObjectIdx(objectIdx); serial.print(" ");
+                  printPropertyID(propertyId); serial.println(););
+    bool written;
+    if (isConvertedDeviceProperty(objectIdx, propertyId))
+    {
+        written = convertedDeviceWriteTelegram(bcu, def, count, data, sendBuffer);
+    }
+    else if (propertyId == PID_MCB_TABLE)
+    {
+        written = mcbWriteTelegram(objectIdx, count, start + 1, data, len, dataLen, sendBuffer);
     }
     else
     {
-        const int numElements = propertyElements(objectIdx, propertyId);
-        if (start == 0)
-        {
-            return false; // writing element 0 would reset the number of elements, not supported
-        }
+        written = standardWriteTelegram(bcu, def, start * size, data, len, sendBuffer);
+    }
 
-        if (start + count - 1 > numElements)
-        {
-            return false; // elements out of range
-        }
+    if (!written)
+    {
+        return false;
+    }
 
-        --start;
-        const int size = def->size();
-        len = count * size;
-        if ((len > PROPERTY_MAX_VALUE_LENGTH) || (len > (bcu->bus->telegramLen - (dataIndex + 1))))
-        {
-            return false; // data does not fit into the telegram
-        }
-
-        DB_PROPERTIES(serial.print("propertyValueWriteTelegram: "); printObjectIdx(objectIdx); serial.print(" "); printPropertyID(propertyId); serial.println(););
-        if (isConvertedDeviceProperty(objectIdx, propertyId))
-        {
-            if (count != 1)
-            {
-                return false; // the properties hold one octet, there is no data to write for count 0
-            }
-
-            if (!writeConvertedDeviceValue(bcu, def, data[0]))
-            {
-                return false; // no programming pin, the programming mode can not be set, or the write failed
-            }
-            if (!readConvertedDeviceValue(bcu, def, sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET]))
-            {
-                return false;
-            }
-        }
-        else if (propertyId == PID_MCB_TABLE)
-        {
-            // KNX 03_05_01 4.2.27: writing the MCB has an effect in the load state Loading only. The data are exactly
-            // the count elements of 8 octets (03_03_07 3.4.4.2), other lengths are rejected.
-            if ((bcu->userEeprom->loadState(objectIdx) != LS_LOADING) || (count < 1) ||
-                (len != bcu->bus->telegramLen - (dataIndex + 1)))
-            {
-                return false;
-            }
-
-            const uint32_t address = UserEepromSYSTEMB::mcbElementAddress(objectIdx - 1, start + 1);
-            if (!bcu->userEeprom->write(address, data, len))
-            {
-                return propertyWriteFailed(bcu, bcu->userEeprom);
-            }
-
-            // the response holds the value read back (03_03_07 3.4.4.2)
-            if (!readMcbElements(objectIdx, start + 1, count,
-                                 sendBuffer + (telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET)))
-            {
-                return false;
-            }
-        }
-        else
-        {
-            // numbers are stored reversed, byte arrays in telegram order, like in propertyValueReadTelegram()
-            uint8_t value[PROPERTY_MAX_VALUE_LENGTH];
-            if (type < PDT_CHAR_BLOCK)
-            {
-                reverseCopy(value, data, len);
-            }
-            else
-            {
-                memcpy(value, data, len);
-            }
-            if (!def->writeValue(bcu, start * size, value, len))
-            {
-                return propertyWriteFailed(bcu, memory);
-            }
-
-            // the response holds the value read back (03_03_07 3.4.4.2)
-            uint8_t* const response = sendBuffer + (telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET);
-            if (!copyValueToResponse(bcu, def, type, start * size, len, response))
-            {
-                return false;
-            }
-        }
-        if (def->isEepromPointer())
-            bcu->userEeprom->modified(true);
+    if (def->isEepromPointer())
+    {
+        bcu->userEeprom->modified(true);
     }
 
     telegramAddApduLength(sendBuffer, len);

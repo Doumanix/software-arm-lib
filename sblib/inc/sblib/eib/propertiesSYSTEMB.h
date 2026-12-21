@@ -137,6 +137,16 @@ private:
      */
     bool readMcbElements(int objectIdx, int first, int count, uint8_t* dst) const;
 
+    /**
+     * A_PropertyValue_Write of PID_MCB_TABLE of the interface object @p objectIdx: @p len octets of the elements from
+     * the 1-based element @p first on, @p dataLen is the number of octets the telegram holds behind the value octet.
+     * The response holds the value read back.
+     *
+     * @return false if the load state is not Loading, @p len does not match @p dataLen, or the write failed
+     */
+    bool mcbWriteTelegram(int objectIdx, int count, int first, const uint8_t* data, int len, int dataLen,
+                          uint8_t* sendBuffer);
+
     static constexpr int SBLIB_VERSION_MAJOR_Pos = 8;         //!< high byte of SBLIB_VERSION
     static constexpr uint16_t SBLIB_VERSION_MINOR_Msk = 0xFF; //!< low byte of SBLIB_VERSION
     static constexpr int DPT217_VERSION_Pos = 6;              //!< the version number lies above the revision number
