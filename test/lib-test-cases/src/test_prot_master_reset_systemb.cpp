@@ -46,7 +46,31 @@ struct EepromSnapshot
     uint8_t table1[8];  // address table
     uint8_t table2[8];  // association table
     uint8_t table3[16]; // group object table
+    uint32_t allocationUsed; // the number of octets other than 00h in the whole memory of the allocation
 };
+
+// the number of octets other than 00h in the memory that the data relative allocation hands out (03_05_03 3.5.1.2)
+static uint32_t countAllocationUsed()
+{
+    static constexpr uint32_t READ_CHUNK_SIZE = 64;
+    static_assert((UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START) % READ_CHUNK_SIZE == 0,
+                  "the allocation is read in whole chunks");
+    uint32_t used = 0;
+    for (uint32_t address = UserEepromSYSTEMB::ALLOCATION_START; address < UserEepromSYSTEMB::ALLOCATION_END;
+         address += READ_CHUNK_SIZE)
+    {
+        uint8_t chunk[READ_CHUNK_SIZE];
+        REQUIRE(bcuUnderTest->readUserMemory(address, chunk, sizeof(chunk)));
+        for (const uint8_t octet : chunk)
+        {
+            if (octet != 0)
+            {
+                used++;
+            }
+        }
+    }
+    return used;
+}
 
 class ResetCallback : public UsrCallback
 {
@@ -77,6 +101,7 @@ public:
         memcpy(snapshot.table1, bcuUnderTest->userMemoryPtr(0x3710), sizeof(snapshot.table1));
         memcpy(snapshot.table2, bcuUnderTest->userMemoryPtr(0x3718), sizeof(snapshot.table2));
         memcpy(snapshot.table3, bcuUnderTest->userMemoryPtr(0x3700), sizeof(snapshot.table3));
+        snapshot.allocationUsed = countAllocationUsed();
         throw ResetReached();
     }
 
@@ -134,6 +159,11 @@ static const uint8_t startTable2[8] = {0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26,
 static const uint8_t startTable3[16] = {0x00, 0x00, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
                                         0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F};
 
+// the octets other than 00h of the three tables of the start state: all but the two 00h at the start of startTable3
+static constexpr uint32_t START_TABLE3_ZERO_OCTETS = 2;
+static constexpr uint32_t START_ALLOCATION_USED =
+    sizeof(startTable1) + sizeof(startTable2) + sizeof(startTable3) - START_TABLE3_ZERO_OCTETS;
+
 // step function to check the snapshot of a Factory Reset (variable = the individual address at the reset)
 static void checkResetImage([[maybe_unused]] void* state, unsigned int expectedAddress)
 {
@@ -153,10 +183,12 @@ static void checkResetImage([[maybe_unused]] void* state, unsigned int expectedA
         CHECK(snap.mcbAccess[i] == resetMcbAccess[i]); // the lowest access level for the objects 1 to 3
         CHECK(snap.tableAddr[i] == 0); // no memory allocated, like after an Unload (03_05_03 3.5.1.2 p. 40)
     }
-    const uint8_t zero[8] = {0};
-    CHECK(memcmp(snap.table1, zero, sizeof(zero)) == 0);
-    CHECK(memcmp(snap.table2, zero, sizeof(zero)) == 0);
-    CHECK(memcmp(snap.table3, startTable3, sizeof(startTable3)) == 0); // not erased
+    const uint8_t zero[sizeof(snap.table3)] = {0};
+    CHECK(memcmp(snap.table1, zero, sizeof(snap.table1)) == 0);
+    CHECK(memcmp(snap.table2, zero, sizeof(snap.table2)) == 0);
+    CHECK(memcmp(snap.table3, zero, sizeof(snap.table3)) == 0);
+    // the memory that is not allocated any more is set to 00h, whichever table used it (03_05_02 3.7.1.2.3.2.2)
+    CHECK(snap.allocationUsed == 0);
 }
 #define TEL_CHECK_RESET_IMAGE(address) {LOOP, 0, 0, address, checkResetImage, {0}}
 
@@ -183,6 +215,7 @@ static void checkResetUnchanged([[maybe_unused]] void* state, [[maybe_unused]] u
     CHECK(memcmp(snap.table1, startTable1, sizeof(startTable1)) == 0);
     CHECK(memcmp(snap.table2, startTable2, sizeof(startTable2)) == 0);
     CHECK(memcmp(snap.table3, startTable3, sizeof(startTable3)) == 0);
+    CHECK(snap.allocationUsed == START_ALLOCATION_USED);
 }
 #define TEL_CHECK_RESET_UNCHANGED {LOOP, 0, 0, 0, checkResetUnchanged, {0}}
 
@@ -192,6 +225,19 @@ static void checkNoReset([[maybe_unused]] void* state, [[maybe_unused]] unsigned
     CHECK(resetCallback.resetCount == 0);
 }
 #define TEL_CHECK_NO_RESET {LOOP, 0, 0, 0, checkNoReset, {0}}
+
+// step function to check the memory of the allocation now (variable = the number of octets other than 00h)
+static void checkAllocationUsed([[maybe_unused]] void* state, unsigned int expectedUsed)
+{
+    CHECK(countAllocationUsed() == expectedUsed);
+}
+
+// step function to check the snapshot of a Factory Reset: the memory of the allocation was set to 00h
+static void checkAllocationErased([[maybe_unused]] void* state, [[maybe_unused]] unsigned int var)
+{
+    CHECK(resetCallback.resetCount == 1);
+    CHECK(resetCallback.snapshot.allocationUsed == 0);
+}
 
 // step function to check the individual address of the device (variable = expected address)
 static void checkOwnAddress([[maybe_unused]] void* state, unsigned int expectedAddress)
@@ -346,6 +392,7 @@ static Telegram unsupportedEraseCodesTelegrams[] =
     TEL_CHECK_RESTART(RestartType::None),
     TEL_CHECK_NOTHING_RESET(49),
     TEL_CHECK_OWN_ADDRESS(OWN_KNX_ADDRESS),
+    {LOOP, 0, 0, START_ALLOCATION_USED, checkAllocationUsed, {0}},
     {END, 0, 0, 0, nullptr, {0}}
 };
 
@@ -369,6 +416,7 @@ static Telegram invalidChannelTelegrams[] =
     TEL_CHECK_NO_RESET,
     TEL_CHECK_NOTHING_RESET(46),
     TEL_CHECK_OWN_ADDRESS(OWN_KNX_ADDRESS),
+    {LOOP, 0, 0, START_ALLOCATION_USED, checkAllocationUsed, {0}},
     {END, 0, 0, 0, nullptr, {0}}
 };
 
@@ -433,6 +481,42 @@ static Telegram masterResetMcbTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
+// Factory Reset without IA after the Unload of all tables: the Unload keeps the data in the memory, so the old group
+// addresses are still there until the Master Reset sets the memory of the allocation to 00h (03_05_02 3.7.1.2.3.2.2)
+static Telegram factoryResetAfterUnloadTelegrams[] =
+{
+    TEL_SETUP,
+    TEL_UNLOAD(41, 5), TEL_UNLOAD(42, 4), TEL_UNLOAD(43, 3), TEL_UNLOAD(44, 2), TEL_UNLOAD(45, 1),
+    {LOOP, 0, 0, START_ALLOCATION_USED, checkAllocationUsed, {0}},
+    TEL_MASTER_RESET(46, 0x07, 0x00), TEL_MASTER_RESET_RESPONSE(46, 0x00, 0x00, 0x01),
+    TEL_CHECK_RESTART(RestartType::Master),
+    TEL_DEVICE_DISCONNECT,
+    TEL_RESTART_TIMEOUT,
+    {LOOP, 0, 0, 0, checkAllocationErased, {0}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// The tables 3 to 5 (group object table, application programs 1 and 2) hold data in their segments of 16 octets at
+// 0x3700, 0x3710 and 0x3720, 8 octets each. Factory Reset sets them to 00h as well.
+static constexpr uint32_t OBJECTS_3_TO_5_ALLOCATION_USED = 24;
+static Telegram factoryResetObjects3To5Telegrams[] =
+{
+    TEL_CONNECT,
+    TEL_START_LOADING(0, 3), TEL_ALLOC(1, 3, 0x00, 0x10, 0x00, 0x00, 0x02),
+    TEL_START_LOADING(2, 4), TEL_ALLOC(3, 4, 0x00, 0x10, 0x00, 0x00, 0x02),
+    TEL_START_LOADING(4, 5), TEL_ALLOC(5, 5, 0x00, 0x10, 0x00, 0x00, 0x02),
+    TEL_MEMORY_WRITE_8(6, 0x05, 0x00, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58),
+    TEL_MEMORY_WRITE_8(7, 0x05, 0x10, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68),
+    TEL_MEMORY_WRITE_8(8, 0x05, 0x20, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78),
+    {LOOP, 0, 0, OBJECTS_3_TO_5_ALLOCATION_USED, checkAllocationUsed, {0}},
+    TEL_MASTER_RESET(9, 0x02, 0x00), TEL_MASTER_RESET_RESPONSE(9, 0x00, 0x00, 0x01),
+    TEL_CHECK_RESTART(RestartType::Master),
+    TEL_DEVICE_DISCONNECT,
+    TEL_RESTART_TIMEOUT,
+    {LOOP, 0, 0, 0, checkAllocationErased, {0}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 // A_Key_Write: the response holds the level of the request for the 4 access levels, FFh for a level beyond them. A key
 // is not stored, A_Authorize_Request still gets the level 0 for any key.
 #define TEL_KEY_WRITE(seq, level, k0, k1, k2, k3) \
@@ -480,6 +564,10 @@ MASTER_RESET_TEST_CASE(testCaseInvalidChannel, "SYSTEM B Master Reset invalid Ch
                        invalidChannelTelegrams);
 MASTER_RESET_TEST_CASE(testCaseMcb, "SYSTEM B Master Reset 07h MCB of the application program 1",
                        masterResetMcbTelegrams);
+MASTER_RESET_TEST_CASE(testCaseAfterUnload, "SYSTEM B Master Reset 07h Memory after Unload",
+                       factoryResetAfterUnloadTelegrams);
+MASTER_RESET_TEST_CASE(testCaseObjects3To5, "SYSTEM B Master Reset 02h Memory of the objects 3 to 5",
+                       factoryResetObjects3To5Telegrams);
 MASTER_RESET_TEST_CASE(testCaseKeyWrite, "SYSTEM B A_Key_Write", keyWriteTelegrams);
 
 TEST_CASE("SYSTEM B Master Reset", "[protocol][master-reset][systemB]")
@@ -490,6 +578,8 @@ TEST_CASE("SYSTEM B Master Reset", "[protocol][master-reset][systemB]")
     executeTest(BCU_07B0, &testCaseUnsupportedEraseCodes);
     executeTest(BCU_07B0, &testCaseInvalidChannel);
     executeTest(BCU_07B0, &testCaseMcb);
+    executeTest(BCU_07B0, &testCaseAfterUnload);
+    executeTest(BCU_07B0, &testCaseObjects3To5);
 }
 
 TEST_CASE("SYSTEM B A_Key_Write", "[protocol][key-write]")
