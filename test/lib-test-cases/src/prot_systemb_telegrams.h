@@ -95,8 +95,8 @@ inline Test_Case makeSystemBTestCase(const char* name, Telegram* sequence, TestC
 }
 
 // SYSTEM B: building blocks for one connected property exchange (request, T_ACK, response, T_ACK) with
-// sequence number seq. The SYSTEM B tests use the functions; the function-like macros next to them are kept for
-// test_prot_apci.cpp and test_prot_mask0701_offsets.cpp, whose tables of all masks are built from them.
+// sequence number seq. The SYSTEM B tests use the functions; the few function-like macros next to them are kept for
+// test_prot_mask0701_offsets.cpp, whose tables are built from them.
 // the sequence number has 4 bit
 #define TPCI_DATA(seq) (0x43 + 4 * ((seq) & 0x0F))
 constexpr int tpciData(const int seq)
@@ -126,26 +126,18 @@ inline Telegrams telConnect()
     return telegrams(
         tel(TEL_RX, 7, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x80}));
 }
-#define TEL_DISCONNECT {TEL_RX, 7, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x81}}
 inline Telegrams telDisconnect()
 {
     return telegrams(
         tel(TEL_RX, 7, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x81}));
 }
 
-#define TEL_DESC_READ(seq, obj, pid) \
-    {TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD8, obj, pid, 0x00}}, \
-    TEL_ACK_TX(seq)
 inline Telegrams telDescRead(const int seq, const int obj, const int pid)
 {
     return telegrams(
         tel(TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, tpciData(seq), 0xD8, obj, pid, 0x00}),
         telAckTx(seq));
 }
-#define TEL_DESC_RESPONSE(seq, obj, pid, type, elems, access) \
-    {TEL_TX, 15, 0, 0, nullptr, \
-     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(seq), 0xD9, obj, pid, 0x00, type, 0x00, elems, access}}, \
-    TEL_ACK_RX(seq)
 inline Telegrams telDescResponse(const int seq, const int obj, const int pid, const int type, const int elems,
                                  const int access)
 {
@@ -155,18 +147,12 @@ inline Telegrams telDescResponse(const int seq, const int obj, const int pid, co
         telAckRx(seq));
 }
 
-#define TEL_VALUE_READ(seq, obj, pid) \
-    {TEL_RX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD5, obj, pid, 0x10, 0x01}}, \
-    TEL_ACK_TX(seq)
 inline Telegrams telValueRead(const int seq, const int obj, const int pid)
 {
     return telegrams(
         tel(TEL_RX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, tpciData(seq), 0xD5, obj, pid, 0x10, 0x01}),
         telAckTx(seq));
 }
-#define TEL_VALUE_WRITE_1(seq, obj, pid, d0) \
-    {TEL_RX, 13, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x10, 0x01, d0}}, \
-    TEL_ACK_TX(seq)
 inline Telegrams telValueWrite1(const int seq, const int obj, const int pid, const int d0)
 {
     return telegrams(
@@ -174,10 +160,6 @@ inline Telegrams telValueWrite1(const int seq, const int obj, const int pid, con
             d0}),
         telAckTx(seq));
 }
-#define TEL_VALUE_WRITE_5(seq, obj, pid, d0, d1, d2, d3, d4) \
-    {TEL_RX, 17, 0, 0, nullptr, \
-     {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x10, 0x01, d0, d1, d2, d3, d4}}, \
-    TEL_ACK_TX(seq)
 inline Telegrams telValueWrite5(const int seq, const int obj, const int pid, const int d0, const int d1, const int d2,
                                 const int d3, const int d4)
 {
@@ -186,11 +168,6 @@ inline Telegrams telValueWrite5(const int seq, const int obj, const int pid, con
         {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, tpciData(seq), 0xD7, obj, pid, 0x10, 0x01, d0, d1, d2, d3, d4}),
         telAckTx(seq));
 }
-#define TEL_VALUE_WRITE_10(seq, obj, pid, d0, d1, d2, d3, d4, d5, d6, d7, d8, d9) \
-    {TEL_RX, 22, 0, 0, nullptr, \
-     {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x10, 0x01, \
-      d0, d1, d2, d3, d4, d5, d6, d7, d8, d9}}, \
-    TEL_ACK_TX(seq)
 inline Telegrams telValueWrite10(const int seq, const int obj, const int pid, const int d0, const int d1, const int d2,
                                  const int d3, const int d4, const int d5, const int d6, const int d7, const int d8,
                                  const int d9)
@@ -201,9 +178,6 @@ inline Telegrams telValueWrite10(const int seq, const int obj, const int pid, co
         d0, d1, d2, d3, d4, d5, d6, d7, d8, d9}),
         telAckTx(seq));
 }
-#define TEL_VALUE_RESPONSE_1(seq, obj, pid, d0) \
-    {TEL_TX, 13, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x66, TPCI_DATA(seq), 0xD6, obj, pid, 0x10, 0x01, d0}}, \
-    TEL_ACK_RX(seq)
 inline Telegrams telValueResponse1(const int seq, const int obj, const int pid, const int d0)
 {
     return telegrams(
@@ -211,10 +185,6 @@ inline Telegrams telValueResponse1(const int seq, const int obj, const int pid, 
             d0}),
         telAckRx(seq));
 }
-#define TEL_VALUE_RESPONSE_2(seq, obj, pid, d0, d1) \
-    {TEL_TX, 14, 0, 0, nullptr, \
-     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, TPCI_DATA(seq), 0xD6, obj, pid, 0x10, 0x01, d0, d1}}, \
-    TEL_ACK_RX(seq)
 inline Telegrams telValueResponse2(const int seq, const int obj, const int pid, const int d0, const int d1)
 {
     return telegrams(
@@ -222,10 +192,6 @@ inline Telegrams telValueResponse2(const int seq, const int obj, const int pid, 
         {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, tpciData(seq), 0xD6, obj, pid, 0x10, 0x01, d0, d1}),
         telAckRx(seq));
 }
-#define TEL_VALUE_RESPONSE_4(seq, obj, pid, d0, d1, d2, d3) \
-    {TEL_TX, 16, 0, 0, nullptr, \
-     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x69, TPCI_DATA(seq), 0xD6, obj, pid, 0x10, 0x01, d0, d1, d2, d3}}, \
-    TEL_ACK_RX(seq)
 inline Telegrams telValueResponse4(const int seq, const int obj, const int pid, const int d0, const int d1,
                                    const int d2, const int d3)
 {
@@ -234,10 +200,6 @@ inline Telegrams telValueResponse4(const int seq, const int obj, const int pid, 
         {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x69, tpciData(seq), 0xD6, obj, pid, 0x10, 0x01, d0, d1, d2, d3}),
         telAckRx(seq));
 }
-#define TEL_VALUE_RESPONSE_5(seq, obj, pid, d0, d1, d2, d3, d4) \
-    {TEL_TX, 17, 0, 0, nullptr, \
-     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6A, TPCI_DATA(seq), 0xD6, obj, pid, 0x10, 0x01, d0, d1, d2, d3, d4}}, \
-    TEL_ACK_RX(seq)
 inline Telegrams telValueResponse5(const int seq, const int obj, const int pid, const int d0, const int d1,
                                    const int d2, const int d3, const int d4)
 {
@@ -265,9 +227,6 @@ inline Telegrams telValueResponseNeg(const int seq, const int obj, const int pid
 }
 
 // PID_LOAD_STATE_CONTROL (05h): write the load event, the response holds the new load state
-#define TEL_LOAD_EVENT(seq, obj, event, state) \
-    TEL_VALUE_WRITE_10(seq, obj, 0x05, event, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00), \
-    TEL_VALUE_RESPONSE_1(seq, obj, 0x05, state)
 inline Telegrams telLoadEvent(const int seq, const int obj, const int event, const int state)
 {
     return telegrams(
@@ -275,9 +234,6 @@ inline Telegrams telLoadEvent(const int seq, const int obj, const int event, con
         telValueResponse1(seq, obj, 0x05, state));
 }
 // Additional Load Controls with the segment type 0Bh (data relative allocation), requested size 0x10
-#define TEL_LOAD_ADDITIONAL(seq, obj, state) \
-    TEL_VALUE_WRITE_10(seq, obj, 0x05, 0x03, 0x0B, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00), \
-    TEL_VALUE_RESPONSE_1(seq, obj, 0x05, state)
 inline Telegrams telLoadAdditional(const int seq, const int obj, const int state)
 {
     return telegrams(
@@ -286,15 +242,11 @@ inline Telegrams telLoadAdditional(const int seq, const int obj, const int state
 }
 
 // Data relative allocation (segment type 0Bh), the size is 16 bit here: size 4 octets, mode, fill, 2 reserved
-#define TEL_START_LOADING(seq, obj) TEL_LOAD_EVENT(seq, obj, 0x01, 0x02)
 inline Telegrams telStartLoading(const int seq, const int obj)
 {
     return telegrams(
         telLoadEvent(seq, obj, 0x01, 0x02));
 }
-#define TEL_ALLOC(seq, obj, sizeH, sizeL, mode, fill, state) \
-    TEL_VALUE_WRITE_10(seq, obj, 0x05, 0x03, 0x0B, 0x00, 0x00, sizeH, sizeL, mode, fill, 0x00, 0x00), \
-    TEL_VALUE_RESPONSE_1(seq, obj, 0x05, state)
 inline Telegrams telAlloc(const int seq, const int obj, const int sizeH, const int sizeL, const int mode,
                           const int fill, const int state)
 {
@@ -302,14 +254,11 @@ inline Telegrams telAlloc(const int seq, const int obj, const int sizeH, const i
         telValueWrite10(seq, obj, 0x05, 0x03, 0x0B, 0x00, 0x00, sizeH, sizeL, mode, fill, 0x00, 0x00),
         telValueResponse1(seq, obj, 0x05, state));
 }
-#define TEL_TABLE_REFERENCE(seq, obj, a0, a1) \
-    TEL_VALUE_READ(seq, obj, 0x07), TEL_VALUE_RESPONSE_4(seq, obj, 0x07, 0x00, 0x00, a0, a1)
 inline Telegrams telTableReference(const int seq, const int obj, const int a0, const int a1)
 {
     return telegrams(
         telValueRead(seq, obj, 0x07), telValueResponse4(seq, obj, 0x07, 0x00, 0x00, a0, a1));
 }
-#define TEL_LOAD_STATE(seq, obj, state) TEL_VALUE_READ(seq, obj, 0x05), TEL_VALUE_RESPONSE_1(seq, obj, 0x05, state)
 inline Telegrams telLoadState(const int seq, const int obj, const int state)
 {
     return telegrams(
@@ -317,11 +266,6 @@ inline Telegrams telLoadState(const int seq, const int obj, const int state)
 }
 // PID_MCB_TABLE element 1 (KNX 03_05_01 Table 12): the size in the octets 0..3, CRC control byte and access 0, the
 // CRC in the octets 6..7 is still 0
-#define TEL_MCB_SIZE(seq, obj, s0, s1) \
-    TEL_VALUE_READ(seq, obj, 0x1B), \
-    {TEL_TX, 20, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6D, TPCI_DATA(seq), 0xD6, obj, 0x1B, 0x10, 0x01, \
-                              0x00, 0x00, s0, s1, 0x00, 0x00, 0x00, 0x00}}, \
-    TEL_ACK_RX(seq)
 inline Telegrams telMcbSize(const int seq, const int obj, const int s0, const int s1)
 {
     return telegrams(
@@ -331,11 +275,6 @@ inline Telegrams telMcbSize(const int seq, const int obj, const int s0, const in
         telAckRx(seq));
 }
 // PID_MCB_TABLE element 1 with the size in the octets 0..3 and the CRC16 of the segment in the octets 6..7
-#define TEL_MCB_SIZE_CRC(seq, obj, s0, s1, c0, c1) \
-    TEL_VALUE_READ(seq, obj, 0x1B), \
-    {TEL_TX, 20, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6D, TPCI_DATA(seq), 0xD6, obj, 0x1B, 0x10, 0x01, \
-                              0x00, 0x00, s0, s1, 0x00, 0x00, c0, c1}}, \
-    TEL_ACK_RX(seq)
 inline Telegrams telMcbSizeCrc(const int seq, const int obj, const int s0, const int s1, const int c0, const int c1)
 {
     return telegrams(
@@ -377,11 +316,6 @@ inline Telegrams telMcbRead(const int seq, const int obj, const int start, const
 }
 // The same for the objects 1 to 3: the read and write access of their MCB is the lowest access level 3 (33h, KNX
 // 03_05_01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5), set by the allocation, the Unload and the Master Reset
-#define TEL_TABLE_MCB_SIZE(seq, obj, s0, s1) \
-    TEL_VALUE_READ(seq, obj, 0x1B), \
-    {TEL_TX, 20, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6D, TPCI_DATA(seq), 0xD6, obj, 0x1B, 0x10, 0x01, \
-                              0x00, 0x00, s0, s1, 0x00, 0x33, 0x00, 0x00}}, \
-    TEL_ACK_RX(seq)
 inline Telegrams telTableMcbSize(const int seq, const int obj, const int s0, const int s1)
 {
     return telegrams(
@@ -390,11 +324,6 @@ inline Telegrams telTableMcbSize(const int seq, const int obj, const int s0, con
         0x00, 0x00, s0, s1, 0x00, 0x33, 0x00, 0x00}),
         telAckRx(seq));
 }
-#define TEL_TABLE_MCB_SIZE_CRC(seq, obj, s0, s1, c0, c1) \
-    TEL_VALUE_READ(seq, obj, 0x1B), \
-    {TEL_TX, 20, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6D, TPCI_DATA(seq), 0xD6, obj, 0x1B, 0x10, 0x01, \
-                              0x00, 0x00, s0, s1, 0x00, 0x33, c0, c1}}, \
-    TEL_ACK_RX(seq)
 inline Telegrams telTableMcbSizeCrc(const int seq, const int obj, const int s0, const int s1, const int c0,
                                     const int c1)
 {
@@ -405,11 +334,6 @@ inline Telegrams telTableMcbSizeCrc(const int seq, const int obj, const int s0, 
         telAckRx(seq));
 }
 // A_Memory_Read of 2 octets, the address is relative to the EEPROM start + 0x100 like for BCU1 (telegramPreparation())
-#define TEL_MEMORY_READ_2(seq, hi, lo, d0, d1) \
-    {TEL_RX, 10, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x63, TPCI_DATA(seq) - 1, 0x02, hi, lo}}, \
-    TEL_ACK_TX(seq), \
-    {TEL_TX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, TPCI_DATA(seq) - 1, 0x42, hi, lo, d0, d1}}, \
-    TEL_ACK_RX(seq)
 inline Telegrams telMemoryRead2(const int seq, const int hi, const int lo, const int d0, const int d1)
 {
     return telegrams(
@@ -505,7 +429,6 @@ inline void checkSystemBApplicationRunning([[maybe_unused]] void* state, unsigne
     CHECK(bcuUnderTest->applicationRunning() == (running != 0));
 }
 
-#define TEL_CHECK_APPLICATION_RUNNING(running) {LOOP, 0, 0, running, checkSystemBApplicationRunning, {0}}
 inline Telegrams telCheckApplicationRunning(const int running)
 {
     return telegrams(
