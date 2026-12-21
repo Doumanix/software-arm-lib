@@ -96,6 +96,38 @@ namespace loadStateHelpers
         return propertyService(bcu, APCI_PROPERTY_VALUE_WRITE_PDU, objectIdx, propertyId, data);
     }
 
+    /** A_Key_Write-PDU (KNX 03_03_07 3.5.8): the level in front of the key of 4 octets, high octet first */
+    constexpr uint8_t KEY_WRITE_LEVEL_INDEX = 0;
+    constexpr uint8_t KEY_WRITE_LEVEL_LENGTH = 1;
+    constexpr uint8_t KEY_WRITE_KEY_LENGTH = 4;
+    constexpr uint8_t BITS_PER_OCTET = 8;
+
+    /**
+     * A_Key_Write of @p key to the access level @p level, without the transport layer
+     *
+     * @return the level of the A_Key_Response-PDU
+     */
+    template<class Bcu>
+    uint8_t keyWrite(Bcu& bcu, const uint8_t level, const uint32_t key)
+    {
+        uint8_t telegram[PROPERTY_TELEGRAM_SIZE] = {};
+        uint8_t sendBuffer[PROPERTY_TELEGRAM_SIZE] = {};
+        initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD);
+        initLpdu(sendBuffer, PRIORITY_LOW, false, FRAME_STANDARD);
+        setApciCommand(telegram, APCI_KEY_WRITE_PDU, 0);
+        uint8_t* const data = &telegram[apciDataIndex(telegram)];
+        data[KEY_WRITE_LEVEL_INDEX] = level;
+        for (uint8_t octet = 0; octet < KEY_WRITE_KEY_LENGTH; octet++)
+        {
+            const uint8_t shift = (KEY_WRITE_KEY_LENGTH - 1 - octet) * BITS_PER_OCTET;
+            data[KEY_WRITE_LEVEL_LENGTH + octet] = static_cast<uint8_t>(key >> shift);
+        }
+        const auto length = static_cast<TelegramLength>(apciDataIndex(telegram) + KEY_WRITE_LEVEL_LENGTH +
+                                                        KEY_WRITE_KEY_LENGTH + CHECKSUM_LENGTH);
+        REQUIRE(bcu.processApci(APCI_KEY_WRITE_PDU, telegram, length, sendBuffer));
+        return sendBuffer[apciDataIndex(sendBuffer)];
+    }
+
     /** Load state in the response to a load event (DMP_LoadStateMachineWrite_RCo_IO) */
     template<class Bcu>
     int loadEvent(Bcu& bcu, const uint8_t objectIdx, const std::vector<uint8_t>& data)

@@ -89,6 +89,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/load_state_helpers.h
         src/knx/test_load_state_error_systemb.cpp
         src/knx/test_load_state_copy_bcu2.cpp
+        src/knx/test_key_table_systemb.cpp
         src/knx/test_load_state_error_mask0701.cpp
         src/knx/test_bcu_default_flush.cpp
         src/knx/test_property_value_pointer.cpp

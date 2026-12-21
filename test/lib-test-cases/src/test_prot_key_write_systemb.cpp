@@ -1,8 +1,11 @@
 /*
- * Protocol tests of A_Key_Write (KNX 03_03_07 3.5.8) at SYSTEM B (mask version 07B0h). The response holds the access
- * level of the request. SYSTEM B has no access protected areas, so A_Authorize_Request gets the level 0 for any key,
- * also after a key was written: "a device shall always allow - regardless of the attributed keys - access to the
- * highest level (0), including when receiving an illegal key" (06 Profiles 4.2, note 10 of the table of the features).
+ * Protocol tests of A_Key_Write (KNX 03_03_07 3.5.8) at SYSTEM B (mask version 07B0h). The device handles exactly one
+ * key per access level: the key is stored in the key table, FFFFFFFFh sets the entry invalid, and the response holds
+ * the level. SYSTEM B has 4 access levels (06 Profiles 4.2 row 12), the levels 0 to 2 have a key, the level 3 is the
+ * free access without a key (Figure 88). SYSTEM B has no access protected areas, so A_Authorize_Request gets the
+ * level 0 for any key, also for one that is not in the key table: "a device shall always allow - regardless of the
+ * attributed keys - access to the highest level (0), including when receiving an illegal key" (06 Profiles 4.2
+ * note 10).
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -22,7 +25,10 @@ namespace
     constexpr uint8_t KEY_WRITE_APCI = 0xD3;
     constexpr uint8_t KEY_RESPONSE_APCI = 0xD4;
     constexpr uint8_t KEY_RESPONSE_FAILED = 0xFF; //!< the key is not written (03_03_07 3.5.8)
-    constexpr uint32_t KEY = 0x12345678;
+    constexpr uint32_t KEY_LEVEL_0 = 0x12345678;
+    constexpr uint32_t KEY_LEVEL_1 = 0x9ABCDEF0;
+    constexpr uint32_t KEY_LEVEL_2 = 0x0F1E2D3C;
+    constexpr uint32_t KEY_NOT_IN_TABLE = 0x55AA55AA;
     constexpr uint32_t KEY_INVALID = 0xFFFFFFFF; //!< sets the key entry of the level invalid (03_03_07 3.5.8)
     constexpr uint8_t ACCESS_LEVEL_HIGHEST = 0;
 
@@ -43,31 +49,32 @@ namespace
     }
 } // namespace
 
-// The keys of the levels 0 to 2 are written and the response holds their level, the key FFFFFFFFh sets the entry of
-// the level 2 invalid. A_Authorize_Request gets the level 0 with the written key and with another one.
+// The keys of the levels 0 to 2 are written and the response holds their level, also for the key FFFFFFFFh that sets
+// the entry of the level 2 invalid (test_key_table_systemb.cpp checks the stored keys). A_Authorize_Request gets the
+// level 0 with a written key and with a key that is not in the table.
 static Telegrams keyWriteTelegrams = telegrams(
     telConnect(),
-    keyRequest(0, KEY_WRITE_APCI, 0, KEY), telAckTx(0), keyResponse(0, KEY_RESPONSE_APCI, 0), telAckRx(0),
-    keyRequest(1, KEY_WRITE_APCI, 1, KEY), telAckTx(1), keyResponse(1, KEY_RESPONSE_APCI, 1), telAckRx(1),
-    keyRequest(2, KEY_WRITE_APCI, 2, KEY), telAckTx(2), keyResponse(2, KEY_RESPONSE_APCI, 2), telAckRx(2),
+    keyRequest(0, KEY_WRITE_APCI, 0, KEY_LEVEL_0), telAckTx(0), keyResponse(0, KEY_RESPONSE_APCI, 0), telAckRx(0),
+    keyRequest(1, KEY_WRITE_APCI, 1, KEY_LEVEL_1), telAckTx(1), keyResponse(1, KEY_RESPONSE_APCI, 1), telAckRx(1),
+    keyRequest(2, KEY_WRITE_APCI, 2, KEY_LEVEL_2), telAckTx(2), keyResponse(2, KEY_RESPONSE_APCI, 2), telAckRx(2),
     keyRequest(3, KEY_WRITE_APCI, 2, KEY_INVALID), telAckTx(3), keyResponse(3, KEY_RESPONSE_APCI, 2), telAckRx(3),
-    keyRequest(4, AUTHORIZE_REQUEST_APCI, 0, KEY), telAckTx(4),
+    keyRequest(4, AUTHORIZE_REQUEST_APCI, 0, KEY_LEVEL_1), telAckTx(4),
     keyResponse(4, AUTHORIZE_RESPONSE_APCI, ACCESS_LEVEL_HIGHEST), telAckRx(4),
-    keyRequest(5, AUTHORIZE_REQUEST_APCI, 0, KEY_INVALID), telAckTx(5),
+    keyRequest(5, AUTHORIZE_REQUEST_APCI, 0, KEY_NOT_IN_TABLE), telAckTx(5),
     keyResponse(5, AUTHORIZE_RESPONSE_APCI, ACCESS_LEVEL_HIGHEST), telAckRx(5),
     tel(END, 0, 0, 0, nullptr, {0}));
 
-// Current behaviour, the spec leaves it open: SYSTEM B has 4 access levels (06 Profiles 4.2), 03_03_07 3.5.8 names
-// FFh only for a current access level above the requested one. The library answers the level 3 with 3, the levels 4
-// and 0Fh beyond the 4 levels with FFh.
+// Current behaviour, the spec leaves it open: 03_03_07 3.5.8 names FFh only for a current access level above the
+// requested one. The level 3 is the free access without a key (Figure 88) and the levels 4 and 0Fh don't exist at
+// SYSTEM B, there is no entry for their key: the library answers FFh.
 static Telegrams keyWriteOtherLevelsTelegrams = telegrams(
     telConnect(),
-    keyRequest(0, KEY_WRITE_APCI, 3, KEY), telAckTx(0), keyResponse(0, KEY_RESPONSE_APCI, 3), telAckRx(0),
-    keyRequest(1, KEY_WRITE_APCI, 3, KEY_INVALID), telAckTx(1), keyResponse(1, KEY_RESPONSE_APCI, 3), telAckRx(1),
-    keyRequest(2, KEY_WRITE_APCI, 4, KEY), telAckTx(2), keyResponse(2, KEY_RESPONSE_APCI, KEY_RESPONSE_FAILED),
-    telAckRx(2),
-    keyRequest(3, KEY_WRITE_APCI, 0x0F, KEY), telAckTx(3), keyResponse(3, KEY_RESPONSE_APCI, KEY_RESPONSE_FAILED),
-    telAckRx(3),
+    keyRequest(0, KEY_WRITE_APCI, 3, KEY_LEVEL_0), telAckTx(0), keyResponse(0, KEY_RESPONSE_APCI, KEY_RESPONSE_FAILED),
+    telAckRx(0),
+    keyRequest(1, KEY_WRITE_APCI, 4, KEY_LEVEL_0), telAckTx(1), keyResponse(1, KEY_RESPONSE_APCI, KEY_RESPONSE_FAILED),
+    telAckRx(1),
+    keyRequest(2, KEY_WRITE_APCI, 0x0F, KEY_LEVEL_0), telAckTx(2),
+    keyResponse(2, KEY_RESPONSE_APCI, KEY_RESPONSE_FAILED), telAckRx(2),
     tel(END, 0, 0, 0, nullptr, {0}));
 
 static Test_Case testCaseKeyWrite =

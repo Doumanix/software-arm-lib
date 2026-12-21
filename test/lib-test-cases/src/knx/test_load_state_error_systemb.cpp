@@ -576,3 +576,25 @@ TEST_CASE("SYSTEM B current behaviour: a failed write of a property while loadin
 {
     failedPropertyWrite(Expectation::Interpretation);
 }
+
+// KNX 03_03_07 3.5.8: the key is stored in the key table. If that write fails, nothing is stored. Interpretation, the
+// spec names FFh only for a current level above the requested one: the response is FFh like for a level without a
+// key, and a debug build stops (failHardInDebug()).
+TEST_CASE("SYSTEM B current behaviour: a failed write of a key is answered with FFh",
+          "[userEeprom][key-write][systemB][interpretation]")
+{
+    // the key of the level 1 at 33E0h in the key table (userEepromSYSTEMB.h)
+    constexpr uint32_t KEY_LEVEL_1_ADDRESS = 0x33E0;
+    constexpr uint32_t KEY_SIZE = 4;
+    constexpr uint8_t LEVEL_1 = 1;
+    constexpr uint32_t KEY = 0x9ABCDEF0;
+    constexpr uint8_t KEY_RESPONSE_FAILED = 0xFF;
+    RejectingFixture f;
+    const auto* const keys = static_cast<const UserEepromSYSTEMB*>(f.bcu.userEeprom);
+    const uint32_t keyBefore = keys->accessKey(LEVEL_1);
+    f.eeprom->rejectWrites(KEY_LEVEL_1_ADDRESS, KEY_SIZE);
+
+    CHECK(FAILS_HARD_IN_DEBUG(keyWrite(f.bcu, LEVEL_1, KEY)) == KEY_RESPONSE_FAILED);
+    CHECK(f.eeprom->rejectedWrites > 0);
+    CHECK(keys->accessKey(LEVEL_1) == keyBefore);
+}
