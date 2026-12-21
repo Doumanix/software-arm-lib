@@ -134,6 +134,8 @@ TEST_CASE("SYSTEM B MCB field lies between the error codes and the BCU2 head", "
     static_assert(UserEepromSYSTEMB::MCB_ELEMENT_SIZE == 8, "an element of PID_MCB_TABLE has 8 octets");
     static_assert(UserEepromSYSTEMB::MCB_FIELD_START > 0x3384, "the field lies behind the error codes");
     static_assert(UserEepromSYSTEMB::MCB_FIELD_END < 0x3670, "the field ends in front of the BCU2 head at 0x3670");
+    static_assert(UserEepromSYSTEMB::MCB_FIELD_END <= UserEepromSYSTEMB::ALLOCATION_START,
+                  "the field ends in front of the allocation range");
 
     const uint32_t elements[] = {1, 1, 1, 3, 1};
     const uint32_t first[] = {0x3390, 0x3398, 0x33A0, 0x33A8, 0x33C0};
@@ -143,7 +145,7 @@ TEST_CASE("SYSTEM B MCB field lies between the error codes and the BCU2 head", "
         INFO("table " << idx);
         CHECK(UserEepromSYSTEMB::mcbElements(idx) == elements[idx]);
         CHECK(UserEepromSYSTEMB::mcbElementAddress(idx, 1) == first[idx]);
-        total += elements[idx];
+        total += UserEepromSYSTEMB::mcbElements(idx);
     }
     CHECK(UserEepromSYSTEMB::MCB_FIELD_START + total * UserEepromSYSTEMB::MCB_ELEMENT_SIZE ==
           UserEepromSYSTEMB::MCB_FIELD_END);
@@ -151,7 +153,6 @@ TEST_CASE("SYSTEM B MCB field lies between the error codes and the BCU2 head", "
     CHECK(UserEepromSYSTEMB::mcbElementAddress(3, 3) == 0x33B8);
     CHECK(UserEepromSYSTEMB::mcbElementAddress(4, 1) + UserEepromSYSTEMB::MCB_ELEMENT_SIZE ==
           UserEepromSYSTEMB::MCB_FIELD_END);
-    CHECK(UserEepromSYSTEMB::MCB_FIELD_END <= UserEepromSYSTEMB::ALLOCATION_START);
 }
 
 TEST_CASE("SYSTEM B MCB element keeps the byte order of Table 12", "[eeprom-setters][mcb]")
@@ -331,7 +332,7 @@ TEST_CASE("SYSTEM B MCB of the tables 0 to 2 gets the lowest access level", "[ee
     UserEepromSYSTEMB eeprom;
 
     // read level 3 in bit 7..4, write level 3 in bit 3..0 (KNX 03_05_01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5)
-    CHECK(UserEepromSYSTEMB::MCB_ACCESS_LOWEST_LEVEL == 0x33);
+    static_assert(UserEepromSYSTEMB::MCB_ACCESS_LOWEST_LEVEL == 0x33, "read level 3 and write level 3");
     for (uint32_t idx = 0; idx < 5; idx++)
     {
         INFO("table " << idx);
