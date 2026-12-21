@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <sblib/eib/addr_tablesSYSTEMB.h>
 #include <sblib/bits.h>
+#include <sblib/eib/typesSYSTEMB.h>
 #include <sblib/eib/userEepromSpi.h>
 #include <sblib/eib/userMemoryExtension.h>
 #include <sblib/mem_mapper.h>
@@ -325,4 +326,63 @@ TEST_CASE("SYSTEMB address table with the table address 0 has no table", "[addr_
     CHECK_FALSE(table.bcu.addrTables->tableLength(length));
     CHECK(table.indexOfAddr(GROUP_ADDRESS) == -1);
     table.bcu.setMemMapper(nullptr);
+}
+
+TEST_CASE("SYSTEMB address table and association table read no further than their allocation",
+          "[addr_tables_systemb][systemB]")
+{
+    // A table head that names more entries than the allocated segment holds (e.g. after a wrong download) must not
+    // make the tables read the octets of the next table. The segment is the allocation size of the data relative
+    // allocation (KNX 03_05_03 3.5.1.2), counted from the 2 octet count of the table (03_05_01 4.16.8.2.4, 4.17.5.2.5).
+    constexpr uint32_t ADDRESS_TABLE_INDEX = 0;
+    constexpr uint32_t ASSOCIATION_TABLE_INDEX = 1;
+    constexpr uint16_t ASSOCIATION_TABLE_ADDRESS = 0x3500;
+    constexpr uint32_t ALLOCATED_ENTRIES = 3;
+    constexpr uint8_t NAMED_ENTRIES = 0x7F; // count in the head, far more than ALLOCATED_ENTRIES
+    constexpr uint32_t ADDRESS_ENTRY_SIZE = ADDRESS_TABLE_ENTRY_SIZE;
+    constexpr uint32_t ASSOCIATION_ENTRY_SIZE = ASSOCIATION_TABLE_ENTRY_SIZE;
+    constexpr uint32_t ADDRESS_SEGMENT_SIZE = TABLE_LENGTH_FIELD_SIZE + ALLOCATED_ENTRIES * ADDRESS_ENTRY_SIZE;
+    constexpr uint32_t ASSOCIATION_SEGMENT_SIZE = TABLE_LENGTH_FIELD_SIZE + ALLOCATED_ENTRIES * ASSOCIATION_ENTRY_SIZE;
+    uint8_t entry[ASSOCIATION_ENTRY_SIZE] = {};
+
+    TestAddrTablesSYSTEMB table;
+    UserEepromSYSTEMB* const userEeprom = static_cast<UserEepromSYSTEMB*>(table.bcu.userEeprom);
+    table.rawAddressTableData[0] = 0;
+    table.rawAddressTableData[1] = NAMED_ENTRIES;
+    REQUIRE(userEeprom->setAssocTabAddr(ASSOCIATION_TABLE_ADDRESS));
+    uint8_t* const rawAssociationTableData =
+        &userEeprom->mirror()[ASSOCIATION_TABLE_ADDRESS - userEeprom->startAddr()];
+    rawAssociationTableData[0] = 0;
+    rawAssociationTableData[1] = NAMED_ENTRIES;
+    REQUIRE(userEeprom->setAllocationSize(ADDRESS_TABLE_INDEX, ADDRESS_SEGMENT_SIZE));
+    REQUIRE(userEeprom->setAllocationSize(ASSOCIATION_TABLE_INDEX, ASSOCIATION_SEGMENT_SIZE));
+
+    SECTION("the last entry of the allocation is read")
+    {
+        CHECK(table.bcu.addrTables->readAddrTable(ADDRESS_SEGMENT_SIZE - ADDRESS_ENTRY_SIZE, entry,
+                                                  ADDRESS_ENTRY_SIZE));
+        CHECK(table.bcu.addrTables->readAssocTable(ASSOCIATION_SEGMENT_SIZE - ASSOCIATION_ENTRY_SIZE, entry,
+                                                   ASSOCIATION_ENTRY_SIZE));
+    }
+
+    SECTION("the first octet behind the allocation is not read")
+    {
+        CHECK_FALSE(table.bcu.addrTables->readAddrTable(ADDRESS_SEGMENT_SIZE, entry, 1));
+        CHECK_FALSE(table.bcu.addrTables->readAssocTable(ASSOCIATION_SEGMENT_SIZE, entry, 1));
+    }
+
+    SECTION("an entry that ends behind the allocation is not read")
+    {
+        CHECK_FALSE(table.bcu.addrTables->readAddrTable(ADDRESS_SEGMENT_SIZE - 1, entry, ADDRESS_ENTRY_SIZE));
+        CHECK_FALSE(table.bcu.addrTables->readAssocTable(ASSOCIATION_SEGMENT_SIZE - 1, entry,
+                                                         ASSOCIATION_ENTRY_SIZE));
+    }
+
+    SECTION("without an allocation size the head decides")
+    {
+        REQUIRE(userEeprom->setAllocationSize(ADDRESS_TABLE_INDEX, 0));
+        REQUIRE(userEeprom->setAllocationSize(ASSOCIATION_TABLE_INDEX, 0));
+        CHECK(table.bcu.addrTables->readAddrTable(ADDRESS_SEGMENT_SIZE, entry, ADDRESS_ENTRY_SIZE));
+        CHECK(table.bcu.addrTables->readAssocTable(ASSOCIATION_SEGMENT_SIZE, entry, ASSOCIATION_ENTRY_SIZE));
+    }
 }
