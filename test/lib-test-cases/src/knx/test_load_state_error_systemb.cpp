@@ -105,12 +105,48 @@ namespace
         return data;
     }
 
-    /** Download of the table @p objectIdx at @p table like ETS, every step succeeds */
+    /** Additional Load Control with the data relative allocation (KNX 03_05_03 3.5.1.2) of @p size octets */
+    std::vector<uint8_t> dataRelativeAllocationIo(const uint32_t size, const uint8_t mode, const uint8_t fill)
+    {
+        std::vector<uint8_t> data = mask07xx::loadControlIo(LC_ADDITIONAL_LOAD_CONTROLS);
+        data[1] = ST_DATA_RELATIVE_ALLOCATION;
+        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 0] = static_cast<uint8_t>(size >> 24);
+        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 1] = static_cast<uint8_t>(size >> 16);
+        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 2] = static_cast<uint8_t>(size >> 8);
+        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 3] = static_cast<uint8_t>(size);
+        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 4] = mode;
+        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 5] = fill;
+        return data;
+    }
+
+    /** Size of the segment the data relative allocation gets for a table of System B in the tests below */
+    constexpr uint32_t SYSTEMB_SEGMENT_SIZE = 0x10;
+    constexpr uint8_t ALLOCATION_KEEP_CONTENT = 0x00; //!< mode 00h of the allocation: keep the memory contents
+
+    /** Data relative allocation of a segment of SYSTEMB_SEGMENT_SIZE octets that keeps the memory contents */
+    std::vector<uint8_t> systemBSegmentIo()
+    {
+        return dataRelativeAllocationIo(SYSTEMB_SEGMENT_SIZE, ALLOCATION_KEEP_CONTENT, 0);
+    }
+
+    /**
+     * Download of the table @p objectIdx at @p table like ETS, every step succeeds. System B allocates the segment with
+     * the data relative allocation, its only Additional Load Control (KNX 03_05_03 3.5.1.2 Table 4); the first segment
+     * starts at UserEepromSYSTEMB::ALLOCATION_START. The other BCUs get the table address with the segment control
+     * record.
+     */
     template <class Bcu>
     void download(Bcu& bcu, const uint8_t objectIdx, const uint16_t table)
     {
         CHECK(loadEvent(bcu, objectIdx, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
-        CHECK(loadEvent(bcu, objectIdx, taskSegmentIo(table)) == LS_LOADING);
+        if constexpr (std::is_base_of_v<SYSTEMB, Bcu>)
+        {
+            CHECK(loadEvent(bcu, objectIdx, systemBSegmentIo()) == LS_LOADING);
+        }
+        else
+        {
+            CHECK(loadEvent(bcu, objectIdx, taskSegmentIo(table)) == LS_LOADING);
+        }
         CHECK(memoryWrite(bcu, table, 0x01));
         CHECK(loadEvent(bcu, objectIdx, mask07xx::loadControlIo(LC_LOAD_COMPLETED)) == LS_LOADED);
     }
@@ -294,7 +330,7 @@ TEST_CASE("SYSTEM B: a load event that can't be stored sets PID_ERROR_CODE 1, Un
     SECTION("Load Completed of an object in Loading")
     {
         REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
-        REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, taskSegmentIo(SYSTEMB_TABLE)) == LS_LOADING);
+        REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, systemBSegmentIo()) == LS_LOADING);
         REQUIRE(memoryWrite(*bcu, SYSTEMB_TABLE, 0x01));
         REQUIRE(extension.write(SYSTEMB_EXTENSION_START, &EXTENSION_VALUE, 1));
         backend.failFlush = true;
@@ -336,7 +372,7 @@ TEST_CASE("SYSTEM B: a load event over PID_LOAD_STATE_CONTROL that can't be stor
     SECTION("Load Completed of an object in Loading")
     {
         REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
-        REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, taskSegmentIo(SYSTEMB_TABLE)) == LS_LOADING);
+        REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, systemBSegmentIo()) == LS_LOADING);
         REQUIRE(memoryWrite(*bcu, SYSTEMB_TABLE, 0x01));
         REQUIRE(extension.write(SYSTEMB_EXTENSION_START, &EXTENSION_VALUE, 1));
         backend.failFlush = true;
@@ -380,7 +416,7 @@ TEST_CASE("SYSTEM B: Load Completed over PID_LOAD_STATE_CONTROL stores the exten
     const std::vector<uint8_t> addressTable = {0x00, 0x01, HIGH_BYTE(GROUP_ADDRESS), lowByte(GROUP_ADDRESS)};
 
     REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
-    REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, taskSegmentIo(SYSTEMB_TABLE)) == LS_LOADING);
+    REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, systemBSegmentIo()) == LS_LOADING);
     for (size_t i = 0; i < addressTable.size(); i++)
     {
         REQUIRE(memoryWrite(*bcu, static_cast<int>(SYSTEMB_TABLE + i), addressTable[i]));
@@ -488,20 +524,6 @@ namespace
             CHECK(readErrorCode(bcu, OBJECT_IDX_GROUP_OBJECT_TABLE) == ERROR_CODE_NO_FAULT);
         }
     };
-
-    /** Additional Load Control with the data relative allocation (KNX 03_05_03 3.5.1.2) of @p size octets */
-    std::vector<uint8_t> dataRelativeAllocationIo(const uint32_t size, const uint8_t mode, const uint8_t fill)
-    {
-        std::vector<uint8_t> data = mask07xx::loadControlIo(LC_ADDITIONAL_LOAD_CONTROLS);
-        data[1] = ST_DATA_RELATIVE_ALLOCATION;
-        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 0] = static_cast<uint8_t>(size >> 24);
-        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 1] = static_cast<uint8_t>(size >> 16);
-        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 2] = static_cast<uint8_t>(size >> 8);
-        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 3] = static_cast<uint8_t>(size);
-        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 4] = mode;
-        data[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 5] = fill;
-        return data;
-    }
 }
 
 // KNX 03_05_03 3.5.1.2: the data relative allocation sets the table reference and the size of the segment, the mode 01h
@@ -620,59 +642,4 @@ TEST_CASE("SYSTEM B: a failed write of a property while loading sets the load st
     CHECK(response.count == 0);
     CHECK(response.data.empty());
     f.checkLoadingObjectsInError(OT_ASSOC_TABLE);
-}
-
-// KNX 03_05_02 3.31.2: the segment control record sets start address, PEI type and application ID of the application
-// program. A write of it that fails is an error during the load process (03_05_01 4.23.2.3.2): the response holds
-// Error. The other fields are written all the same, no part of the record is skipped.
-// Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
-// fault (KNX 03_05_01 4.2.28, 03_07_02 20.011), and the case asserts it.
-TEST_CASE("SYSTEM B: a failed write of the segment control record sets the load state Error",
-          "[userEeprom][loadStateError][systemB][interpretation]")
-{
-    RejectingFixture f;
-    constexpr uint8_t OBJECT = OBJECT_IDX_APPLICATION_PROGRAM1;
-    constexpr uint8_t PEI_TYPE = 0x02;
-    const std::vector<uint8_t> applicationId = {0x00, 0x4C, 0x12, 0x34, 0x56}; // MM MM TT TT VV
-    std::vector<uint8_t> record = taskSegmentIo(SYSTEMB_TABLE);
-    record[DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 2] = PEI_TYPE;
-    std::copy(applicationId.begin(), applicationId.end(),
-              record.begin() + DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_PAYLOAD_OFFSET + 3);
-    REQUIRE(loadEvent(f.bcu, OBJECT, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
-    const uint32_t versionAddress = f.propertyAddress(OBJECT, PID_PROGRAM_VERSION);
-    const uint32_t peiTypeAddress = f.propertyAddress(OBJECT, PID_PEI_TYPE);
-    auto* const eeprom = static_cast<UserEepromSYSTEMB*>(f.bcu.userEeprom);
-    bool versionRejected = false;
-
-    SECTION("table reference")
-    {
-        f.eeprom->rejectWrites(f.propertyAddress(OBJECT, PID_TABLE_REFERENCE), 2);
-    }
-
-    SECTION("PEI type")
-    {
-        f.eeprom->rejectWrites(peiTypeAddress, 1);
-    }
-
-    SECTION("application ID")
-    {
-        f.eeprom->rejectWrites(versionAddress, static_cast<uint32_t>(applicationId.size()));
-        versionRejected = true;
-    }
-
-    SECTION("allocation size")
-    {
-        f.eeprom->rejectWrites(UserEepromSYSTEMB::ALLOCATION_SIZE_FIELD_START +
-                               (OBJECT - 1) * UserEepromSYSTEMB::ALLOCATION_SIZE_LENGTH,
-                               UserEepromSYSTEMB::ALLOCATION_SIZE_LENGTH);
-    }
-
-    CHECK(FAILS_HARD_IN_DEBUG(loadEvent(f.bcu, OBJECT, record)) == LS_ERROR);
-    f.checkLoadingObjectsInError(OBJECT);
-    if (!versionRejected)
-    {
-        std::vector<uint8_t> version(applicationId.size());
-        REQUIRE(eeprom->read(versionAddress, version.data(), static_cast<uint32_t>(version.size())));
-        CHECK(version == applicationId);
-    }
 }

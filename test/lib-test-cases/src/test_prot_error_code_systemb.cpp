@@ -23,7 +23,6 @@
 #define PID_ERROR_CODE_TEST (0x1C)
 #define LoadStateError (0x03)
 #define ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY (0x06)
-#define ERROR_CODE_CONFIGURATION_FAULT (0x03)
 #define ERROR_CODE_UNDEFINED_LOAD_COMMAND (0x0E)
 
 // the property is read only (3/x in Vol 6 A.2.4 to A.2.8: read level 3, write level 0) and a PDT_ENUM8 (4.2.28)
@@ -208,37 +207,9 @@ static Telegram boundaryWholeRangeTelegrams[] =
 // reserved
 #define SEGMENT_ABS_DATA (0x00)
 #define MEMORY_TYPE_EEPROM (0x03)
-#define MEMORY_TYPE_NOT_SUPPORTED (0x05)
 #define TEL_ABS_DATA(seq, obj, addr, length, memType, state) \
     TEL_ADDITIONAL(seq, obj, SEGMENT_ABS_DATA, SIZE_H(addr), SIZE_L(addr), SIZE_H(length), SIZE_L(length), 0x00, \
                    memType, 0x00, 0x00, state)
-// segment control record (type 02h): start address, PEI type, manufacturer, application id, version
-#define SEGMENT_CONTROL_RECORD (0x02)
-#define TEL_SEGMENT_CONTROL_RECORD(seq, obj, state) \
-    TEL_ADDITIONAL(seq, obj, SEGMENT_CONTROL_RECORD, 0x37, 0x00, 0x00, 0x00, 0x04, 0x20, 0x60, 0x01, state)
-
-// Allocate absolute data segment, invalid: the start (object 1, 0xF000 is neither RAM nor EEPROM), the end (object 4,
-// starts in the EEPROM and ends behind it) and the memory type (object 2, the memory itself is valid). The object 3
-// with a valid segment is the control: it loads and has no code. The code is 3 (configuration fault, current
-// behaviour, see the test case "codes the spec does not assign"), the codes of the other objects are not touched and
-// Unload resets it.
-#define ABS_DATA_INVALID_START (0xF000)
-static Telegram absDataSegmentTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_START_LOADING(0, 1), TEL_ABS_DATA(1, 1, ABS_DATA_INVALID_START, 0x10, MEMORY_TYPE_EEPROM, LoadStateError),
-    TEL_LOAD_STATE(2, 1, LoadStateError), TEL_ERROR_CODE(3, 1, ERROR_CODE_CONFIGURATION_FAULT),
-    TEL_START_LOADING(4, 2), TEL_ABS_DATA(5, 2, ALLOC_START, 0x10, MEMORY_TYPE_NOT_SUPPORTED, LoadStateError),
-    TEL_LOAD_STATE(6, 2, LoadStateError), TEL_ERROR_CODE(7, 2, ERROR_CODE_CONFIGURATION_FAULT),
-    TEL_START_LOADING(8, 3), TEL_ABS_DATA(9, 3, ALLOC_START, 0x10, MEMORY_TYPE_EEPROM, LOAD_STATE_LOADING),
-    TEL_LOAD_STATE(10, 3, LOAD_STATE_LOADING), TEL_ERROR_CODE(11, 3, 0x00),
-    TEL_START_LOADING(12, 4), TEL_ABS_DATA(13, 4, ALLOC_START, 0x1000, MEMORY_TYPE_EEPROM, LoadStateError),
-    TEL_ERROR_CODE(14, 4, ERROR_CODE_CONFIGURATION_FAULT), TEL_ERROR_CODE(15, 5, 0x00),
-    TEL_LOAD_EVENT(16, 1, LOAD_EVENT_UNLOAD, 0x00),
-    TEL_ERROR_CODE(17, 1, 0x00), TEL_ERROR_CODE(18, 2, ERROR_CODE_CONFIGURATION_FAULT),
-    TEL_ERROR_CODE(19, 4, ERROR_CODE_CONFIGURATION_FAULT),
-    {END, 0, 0, 0, nullptr, {0}}
-};
 
 // Additional Load Controls other than the data relative allocation end in Error in the load state Loaded (Table 94):
 // code 14 (undefined load command, current behaviour). Start Loading in Error keeps it, Unload resets it. Another
@@ -278,23 +249,6 @@ static Telegram allocationOutsideLoadingTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
-// The segment control record is defined for the address table, the association table and the application programs
-// (03_05_02 3.31.1), SYSTEM B has them at the fixed indexes 1, 2, 4 and 5 (03_05_03 3.9.3.3). The object 4 and the
-// object 1 accept it and stay without code. The group object table (object 3) has no such state machine, it ends in
-// Error with code 14 (undefined load command, current behaviour), Unload resets the code.
-static Telegram segmentControlRecordTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_START_LOADING(0, 4), TEL_SEGMENT_CONTROL_RECORD(1, 4, LOAD_STATE_LOADING),
-    TEL_LOAD_STATE(2, 4, LOAD_STATE_LOADING), TEL_ERROR_CODE(3, 4, 0x00),
-    TEL_START_LOADING(4, 1), TEL_SEGMENT_CONTROL_RECORD(5, 1, LOAD_STATE_LOADING),
-    TEL_ERROR_CODE(6, 1, 0x00),
-    TEL_START_LOADING(7, 3), TEL_SEGMENT_CONTROL_RECORD(8, 3, LoadStateError),
-    TEL_LOAD_STATE(9, 3, LoadStateError), TEL_ERROR_CODE(10, 3, ERROR_CODE_UNDEFINED_LOAD_COMMAND),
-    TEL_LOAD_EVENT(11, 3, LOAD_EVENT_UNLOAD, 0x00), TEL_ERROR_CODE(12, 3, 0x00),
-    {END, 0, 0, 0, nullptr, {0}}
-};
-
 // The device object (index 0) has the load state, but no PID_ERROR_CODE and no byte for it in the EEPROM: the failed
 // allocation puts it into Error and sets no code, the codes of the objects 1 to 5 stay 0.
 static Telegram deviceObjectNoCodeTelegrams[] =
@@ -327,14 +281,10 @@ ERROR_CODE_TEST_CASE(testCaseBoundaryOneTooMuch, "SYSTEM B PID_ERROR_CODE alloca
 ERROR_CODE_TEST_CASE(testCaseBoundaryWholeRange, "SYSTEM B PID_ERROR_CODE allocation of the whole range",
                      boundaryWholeRangeTelegrams);
 
-ERROR_CODE_TEST_CASE(testCaseAbsDataSegment, "SYSTEM B PID_ERROR_CODE invalid absolute data segment",
-                     absDataSegmentTelegrams);
 ERROR_CODE_TEST_CASE(testCaseAdditionalInLoaded, "SYSTEM B PID_ERROR_CODE additional load control in Loaded",
                      additionalInLoadedTelegrams);
 ERROR_CODE_TEST_CASE(testCaseAllocationOutsideLoading, "SYSTEM B data relative allocation outside of Loading",
                      allocationOutsideLoadingTelegrams);
-ERROR_CODE_TEST_CASE(testCaseSegmentControlRecord, "SYSTEM B PID_ERROR_CODE segment control record",
-                     segmentControlRecordTelegrams);
 ERROR_CODE_TEST_CASE(testCaseDeviceObjectNoCode, "SYSTEM B PID_ERROR_CODE device object has no code",
                      deviceObjectNoCodeTelegrams);
 
@@ -350,14 +300,11 @@ TEST_CASE("SYSTEM B PID_ERROR_CODE", "[protocol][error-code]")
 }
 
 // Current behaviour, the spec leaves it open: KNX 03_05_01 4.2.28 (p. 40) refers to the list of DPT_ErrorClass_System
-// and assigns no code to an invalid absolute data segment, to an Additional Load Control in Loaded or to a segment
-// control record of the group object table. The library sets the codes 3 and 14 here.
+// and assigns no code to an Additional Load Control in Loaded. The library sets the code 14 here.
 TEST_CASE("SYSTEM B PID_ERROR_CODE current behaviour: codes the spec does not assign",
           "[protocol][error-code][systemB][interpretation]")
 {
-    executeTest(BCU_07B0, &testCaseAbsDataSegment);
     executeTest(BCU_07B0, &testCaseAdditionalInLoaded);
-    executeTest(BCU_07B0, &testCaseSegmentControlRecord);
 }
 
 // KNX 03_05_03 3.5.1.2: the data relative allocation is ignored in every load state except Loading

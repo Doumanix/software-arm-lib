@@ -248,27 +248,6 @@ static Telegram accessTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
-// The segment control record sets the start address 0x3700 of the application program 1 without a size. The size
-// 0x40 of the allocation before (filled with AAh) does not count any more: on Loaded the segment is the sum 0x20 of the
-// MCB element sizes the ETS wrote in Loading, the CRCs are those of the subsegments (0E76h, 28D1h) and the next table
-// is allocated behind this segment at 0x3720 (current behaviour, the record holds no size)
-static Telegram segmentControlRecordTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_START_LOADING(0, 4), TEL_ALLOC(1, 4, 0x00, 0x40, 0x01, 0xAA, 0x02),
-    TEL_VALUE_WRITE_10(2, 4, 0x05, 0x03, 0x02, 0x37, 0x00, 0x00, 0x00, 0x04, 0x20, 0x60, 0x01),
-    TEL_VALUE_RESPONSE_1(2, 4, 0x05, 0x02),
-    TEL_TABLE_REFERENCE(3, 4, 0x37, 0x00),
-    TEL_MCB_WRITE_ECHO(4, 4, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x32, 0x00, 0x00),
-    TEL_MCB_WRITE_ECHO(5, 4, 0x02, 0x00, 0x00, 0x00, 0x16, 0x01, 0x32, 0x00, 0x00),
-    TEL_LOAD_EVENT(6, 4, 0x02, LoadStateLoaded),
-    TEL_MCB_READ(7, 4, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x32, 0x0E, 0x76),
-    TEL_MCB_READ(8, 4, 0x02, 0x00, 0x00, 0x00, 0x16, 0x01, 0x32, 0x28, 0xD1),
-    TEL_START_LOADING(9, 3), TEL_ALLOC(10, 3, 0x00, 0x10, 0x00, 0x00, 0x02),
-    TEL_TABLE_REFERENCE(11, 3, 0x37, 0x20),
-    {END, 0, 0, 0, nullptr, {0}}
-};
-
 #define MCB_TEST_CASE(NAME, TITLE, TELEGRAMS) \
     static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, \
                              TELEGRAMS}
@@ -285,8 +264,6 @@ MCB_TEST_CASE(testCaseSubsegmentCrc, "SYSTEM B PID_MCB_TABLE CRC of the subsegme
 MCB_TEST_CASE(testCaseSubsegmentBeyond, "SYSTEM B PID_MCB_TABLE subsegment beyond the segment",
               subsegmentBeyondTelegrams);
 MCB_TEST_CASE(testCaseAccess, "SYSTEM B PID_MCB_TABLE access of the tables", accessTelegrams);
-MCB_TEST_CASE(testCaseSegmentControlRecord, "SYSTEM B PID_MCB_TABLE segment of a segment control record",
-              segmentControlRecordTelegrams);
 
 TEST_CASE("SYSTEM B PID_MCB_TABLE", "[protocol][mcb-table]")
 {
@@ -301,14 +278,12 @@ TEST_CASE("SYSTEM B PID_MCB_TABLE", "[protocol][mcb-table]")
 }
 
 // Current behaviour, the spec leaves it open: KNX 03_05_01 4.2.27.1.2 (p. 39) calculates the CRC over the memory
-// content of the segment and says nothing about a subsegment that lies outside of it; the segment control record
-// (03_05_02 3.31, AllocAbsTaskSeg, segment type 2) holds a start address and no length. The library gives such a
-// subsegment the CRC 0 and takes the sum of the element sizes as the segment of a record. The case with the writes
-// outside of Loading is here too, because it reads that CRC 0 back in Loaded.
+// content of the segment and says nothing about a subsegment that lies outside of it. The library gives such a
+// subsegment the CRC 0. The case with the writes outside of Loading is here too, because it reads that CRC 0 back in
+// Loaded.
 TEST_CASE("SYSTEM B PID_MCB_TABLE current behaviour: subsegments outside of the segment",
           "[protocol][mcb-table][systemB][interpretation]")
 {
     executeTest(BCU_07B0, &testCaseOutsideLoading);
     executeTest(BCU_07B0, &testCaseSubsegmentBeyond);
-    executeTest(BCU_07B0, &testCaseSegmentControlRecord);
 }

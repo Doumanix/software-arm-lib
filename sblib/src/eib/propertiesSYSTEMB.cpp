@@ -23,7 +23,6 @@
 // PID_ERROR_CODE, DPT_ErrorClass_System (KNX 03_07_02 20.011)
 static constexpr uint8_t ERROR_CLASS_NO_FAULT = 0;
 static constexpr uint8_t ERROR_CLASS_GENERAL_DEVICE_FAULT = 1;
-static constexpr uint8_t ERROR_CLASS_CONFIGURATION_FAULT = 3;
 static constexpr uint8_t ERROR_CLASS_INSUFFICIENT_NON_VOLATILE_MEMORY = 6;
 static constexpr uint8_t ERROR_CLASS_MEMORY_ALLOCATION_SIZE_ZERO = 8;
 static constexpr uint8_t ERROR_CLASS_UNDEFINED_LOAD_COMMAND = 14;
@@ -39,12 +38,6 @@ static constexpr uint8_t LOAD_CONTROL_Msk = 0x0F;
 static constexpr int LOAD_CONTROL_SEGMENT_TYPE_INDEX = 1;
 // PID_PROGMODE: bit 0 is the programming mode (KNX 03_05_01 4.3.5)
 static constexpr uint8_t PROGMODE_Msk = 0x01;
-
-// segment control record (AllocAbsTaskSeg): start address, PEI type, application ID / table ID and version
-static constexpr int SEGMENT_CONTROL_RECORD_LENGTH = 8;
-static constexpr int SEGMENT_CONTROL_PEI_TYPE = 2;
-static constexpr int SEGMENT_CONTROL_APPLICATION_ID = 3; //!< MM MM TT TT VV, the format of PID_PROGRAM_VERSION
-static constexpr uint32_t SEGMENT_CONTROL_APPLICATION_ID_LENGTH = 5;
 
 /**
  * Sets the error code (PID_ERROR_CODE) of the interface object when its load state changes to Error. The device object
@@ -76,186 +69,6 @@ LoadState PropertiesSYSTEMB::downloadWriteFailed() const
     bcu->userMemoryWriteFailed(); // in Loading: Error and PID_ERROR_CODE 1
     failHardInDebug();
     return LS_ERROR;
-}
-
-/**
- * NOT IMPLEMENTED!
- * should handle Additional Load Control: LoadEvent: AllocAbsDataSeg (segment type 0) <LdCtrlAbsSegment>
- *
- * DMP_LoadStateMachineWrite_RCo_Mem (APCI_MEMORY_WRITE_PDU) See KNX Spec. 3/5/2 3.28.2 p.109  (deprecated) or
- * DMP_LoadStateMachineWrite_RCo_IO (ApciPropertyValueWrite) See KNX Spec. 3/5/2 3.28.3.4 p.114
- *
- * @param objectIdx - interface object index (ObjectType)
- * @param payLoad - the telegram data bytes
- * @param len - the length of the payLoad
- *
- * @return new LoadState of the interface object objectIdx
- */
-LoadState PropertiesSYSTEMB::handleAllocAbsDataSegment(const int objectIdx, const uint8_t* payLoad,
-    [[maybe_unused]] const int len)
-{
-    /*
-     *  from KNX Spec. 06 Profiles 4.2.9 RAM cleared
-     *  RAM to be cleared by the Management Client during download of an application program:
-     *
-     *  0x00CE-0x00DF   BCU1, RAM
-     *
-     *  0x00BD-0x00DF   BCU2, Zero-Page-RAM
-     *  0x0972-0x0989   BCU2, High RAM
-     *
-     *  0x0700-0x????   BIM112, RAM
-     *
-     *  //XXX sblib ignores this
-     */
-
-    // payLoad[0..1] : start address        (SSSS)
-    // payLoad[2..3] : length (LLLL)        (EEEE-SSSS+1) --> EEEE = SSSS+LLLL-1 // KNX Spec not really clear about that
-    // payLoad[4]    : access attributes    (bit 0-3 write access, bit 4-7 read access level)
-    // payLoad[5]    : memory type          (bit 0-2,  1=zero page RAM, 2=RAM, 3=EEPROM, bit 3-7 reserved)
-    // payLoad[6]    : memory attributes    (bit 0-6 reserved, bit 7=0: checksum control disabled
-    // payLoad[7]    : reserved
-    LoadState newLoadState = LS_ERROR;
-    const unsigned int absDataSegmentStartAddress = makeWord(payLoad[0], payLoad[1]);
-    const unsigned int absDataSegmentLength = makeWord(payLoad[2], payLoad[3]);
-    const unsigned int absDataSegmentEndAddress = absDataSegmentStartAddress + absDataSegmentLength - 1;
-    const auto memType = MemoryType(payLoad[5] & 0x07); // take only bits 0..2
-
-    DB_PROPERTIES(
-        serial.print("handleAllocAbsDataSegment only partly implemented! ");
-        printObjectIdx(objectIdx);
-        serial.print(" ");
-        printData(payLoad, len);
-        serial.println();
-        serial.print("  --> start: 0x", absDataSegmentStartAddress, HEX, 4);
-        serial.print(" length: 0x", absDataSegmentLength, HEX, 4);
-        serial.print(" end: 0x", absDataSegmentEndAddress, HEX, 4);
-        serial.print(" access: 0x", payLoad[4], HEX, 2);
-        serial.print(" memtype: 0x", payLoad[5], HEX, 2);
-        serial.print(" checksum: ", (payLoad[6] & 0x80) >> 7, DEC, 1);
-        serial.println(" attrib: 0x", (payLoad[6]), HEX, 2);
-    );
-
-    bool memStartValid = false;
-    bool memEndValid = false;
-
-    // FIXME this check should be done in class BCU, and if its not available it should be allocated
-    switch (memType)
-    {
-        // there is no real reason to differentiate between memory types,
-        // important is, that we can reach it.
-        case MT_ZERO_PAGE_RAM:
-        case MT_RAM:
-        case MT_EEPROM:
-        {
-            // check against user ram
-            memStartValid = bcu->userRam->inRange(absDataSegmentStartAddress);
-            memEndValid = bcu->userRam->inRange(absDataSegmentEndAddress);
-            // check against user EEPROM
-            memStartValid |= bcu->userEeprom->inRange(absDataSegmentStartAddress);
-            memEndValid |= bcu->userEeprom->inRange(absDataSegmentEndAddress);
-            // check against MemMapper
-            MemMapper* bcuMemMapper = bcu->getMemMapper();
-            memStartValid |= (bcuMemMapper != nullptr) && (bcuMemMapper->isMapped(absDataSegmentStartAddress));
-            memEndValid |= (bcuMemMapper != nullptr) && (bcuMemMapper->isMapped(absDataSegmentEndAddress));
-
-            newLoadState = LS_LOADING;
-            break;
-        }
-        default:
-        {
-            newLoadState = LS_ERROR;
-            break;
-        }
-    }
-
-    if (!memStartValid)
-    {
-        DB_PROPERTIES(serial.println("  ------> invalid start: 0x", absDataSegmentStartAddress, HEX, 4); serial.println(););
-        newLoadState = LS_ERROR;
-    }
-    if (!memEndValid)
-    {
-        DB_PROPERTIES(serial.println("  ------> invalid end: 0x", absDataSegmentEndAddress, HEX, 4); serial.println(););
-        newLoadState = LS_ERROR;
-    }
-    DB_PROPERTIES(serial.println(););
-    if (newLoadState == LS_ERROR)
-    {
-        // Interpretation: the spec assigns no error code to this case (03_05_01 4.2.28, 03_07_02 20.011). The load
-        // command is known, but its parameters name memory the device does not have (or a memory type it does not
-        // support), so code 3 (configuration fault). Not 14 (the command itself is defined), not 6 or 7 (they say that
-        // memory is too small, not that the address is invalid), not 12 (general protection fault is a fault of the
-        // device while it runs, here a load command names an address the device does not have).
-        setObjectErrorCode(bcu, objectIdx, ERROR_CLASS_CONFIGURATION_FAULT);
-    }
-    return newLoadState;
-}
-
-/**
- * Additional Load Control: LoadEvent: AllocAbsTaskSeg (segment type 02h), the segment control record
- * See KNX Spec 03_05_02 3.31.1 (Load State Machine types and their events, p. 134) and 3.31.2 / 3.31.3 (format,
- * p. 136 and p. 140 of v02.01.02)
- *
- * The record is defined for the state machines of the address table, the association table, the application program
- * and the PEI program. The base class compares the object index with object types, SYSTEM B has fixed object indexes
- * instead (03_05_03 3.9.3.3):
- *  - 1 address table, 2 association table: the start address is the table reference. The table ID and its version
- *    have no property in these objects and are ignored.
- *  - 4 application program 1, 5 application program 2 (the PEI program of 03_05_02): the start address is the table
- *    reference, the PEI type is PID_PEI_TYPE and application ID and version (MM MM TT TT VV) are PID_PROGRAM_VERSION
- *    of the object. The fields of the device object (PID_MANUFACTURER_ID) are not touched.
- *  - 3 group object table and any other index: 03_05_02 3.31.1 defines no state machine with this event for it, so
- *    the result is Error with the code 14 (interpretation), like for a record that is too short.
- * The MCB is not changed. The record has no size, so the allocation size of the table is set to 0 and taken from
- * the MCB on the transition to Loaded, see adoptMcbSegmentSize(). All fields are written before the result is
- * checked; if a write fails, the load state is Error (KNX 03_05_01 4.23.2.3.2, see downloadWriteFailed()).
- *
- * @return LS_LOADING if the record is accepted and written, LS_ERROR if not
- */
-LoadState PropertiesSYSTEMB::handleAllocAbsTaskSegment(const int objectIdx, const uint8_t* payLoad, const int len)
-{
-    // payLoad[0..1] : start address        (SSSS)
-    // payLoad[2]    : PEI type
-    // payLoad[3..7] : application ID / table ID and version (MM MM TT TT VV)
-    const bool tableObject = (objectIdx == OBJECT_IDX_ADDRESS_TABLE) || (objectIdx == OBJECT_IDX_ASSOCIATION_TABLE);
-    const bool applicationObject =
-            (objectIdx == OBJECT_IDX_APPLICATION_PROGRAM1) || (objectIdx == OBJECT_IDX_APPLICATION_PROGRAM2);
-    if ((len < SEGMENT_CONTROL_RECORD_LENGTH) || (!tableObject && !applicationObject))
-    {
-        DB_PROPERTIES(serial.print("handleAllocAbsTaskSegment rejected "); printObjectIdx(objectIdx);
-                      serial.println(););
-        // Interpretation: the record is not defined for this object (03_05_02 3.31.1), so the code is 14 (undefined
-        // load command), like for an unknown segment type.
-        setObjectErrorCode(bcu, objectIdx, ERROR_CLASS_UNDEFINED_LOAD_COMMAND);
-        return LS_ERROR;
-    }
-
-    // all fields are written before the result is checked, a failed write leaves no half written record without Error
-    UserEepromSYSTEMB* userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
-    const uint32_t tableIdx = objectIdx - 1;
-    const uint8_t* applicationId = payLoad + SEGMENT_CONTROL_APPLICATION_ID;
-    bool written = userEeprom->setTableAddr(tableIdx, makeWord(payLoad[0], payLoad[1]));
-    if (objectIdx == OBJECT_IDX_APPLICATION_PROGRAM1)
-    {
-        written = userEeprom->setAppPeiType(payLoad[SEGMENT_CONTROL_PEI_TYPE]) && written;
-        written = userEeprom->write(userEeprom->startAddr() + UserEepromSYSTEMB::eibObjVerOffset, applicationId,
-                                    SEGMENT_CONTROL_APPLICATION_ID_LENGTH) && written;
-    }
-    else if (objectIdx == OBJECT_IDX_APPLICATION_PROGRAM2)
-    {
-        written = userEeprom->setUInt8(userEeprom->startAddr() + UserEepromSYSTEMB::COMMS_SEG0_PEI_TYPE_OFFSET,
-                                       payLoad[SEGMENT_CONTROL_PEI_TYPE]) && written;
-        written = userEeprom->write(userEeprom->startAddr() + UserEepromSYSTEMB::commsSeg0VerOffset, applicationId,
-                                    SEGMENT_CONTROL_APPLICATION_ID_LENGTH) && written;
-    }
-    // the size of an earlier allocation does not belong to the segment at the new start address
-    written = userEeprom->setAllocationSize(tableIdx, 0) && written;
-
-    if (!written)
-    {
-        return downloadWriteFailed();
-    }
-    return LS_LOADING;
 }
 
 /**
@@ -530,28 +343,6 @@ uint16_t PropertiesSYSTEMB::crc16(const uint8_t* ptr, int len)
 }
 
 /**
- * Sets the allocation size of a table without one on the transition to Loaded: the size of the segment is the sum of
- * the sizes of all elements of its MCB.
- * Interpretation: the segment control record (AllocAbsTaskSeg) sets the start address of a segment, but the spec names
- * no size for it (03_05_02 3.31). The Management Client writes the sizes of the subsegments into the MCB in Loading
- * (03_05_01 4.2.27), so their sum is the segment. The allocation and the CRC use this size like an allocated one.
- */
-static void adoptMcbSegmentSize(UserEepromSYSTEMB* userEeprom, const uint32_t tableIdx)
-{
-    if ((userEeprom->tableAddr(tableIdx) == 0) || (userEeprom->allocationSize(tableIdx) != 0))
-    {
-        return;
-    }
-
-    uint64_t size = 0;
-    for (uint32_t element = 1; element <= UserEepromSYSTEMB::mcbElements(tableIdx); element++)
-    {
-        size += userEeprom->mcbSize(tableIdx, element);
-    }
-    userEeprom->setAllocationSize(tableIdx, static_cast<uint32_t>(std::min<uint64_t>(size, UINT32_MAX)));
-}
-
-/**
  * CRC16-CCITT of @p size octets from @p address, read through the Memory API in chunks.
  *
  * @return the CRC, 0 if the size is 0, the range is not in the user EEPROM or a read fails
@@ -624,7 +415,6 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
     if (newLoadState == LS_LOADED)
     {
         UserEepromSYSTEMB* userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
-        adoptMcbSegmentSize(userEeprom, objectIdx - 1);
         setSubsegmentCrcs(userEeprom, objectIdx - 1);
         return newLoadState;
     }
@@ -675,14 +465,8 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
 
     switch (segmentType)
     {
-        case ST_ALLOC_ABS_DATA_SEG: // Allocate absolute code/data segment (LdCtrlAbsSegment)
-            return handleAllocAbsDataSegment(objectIdx, payload, len);
-
         case ST_ALLOC_ABS_STACK_SEG: // ignored, Allocate absolute stack segment
             return handleAllocAbsStackSeg(objectIdx, payload, len);
-
-        case ST_ALLOC_ABS_TASK_SEG: // Segment control record (LdCtrlTaskSegment)
-            return handleAllocAbsTaskSegment(objectIdx, payload, len);
 
         case ST_TASK_PTR: // Task pointer (ignored)
             return handleTaskPtr(objectIdx, payload, len);
@@ -695,7 +479,9 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, in
 
         default:
             DB_PROPERTIES(serial.println(" FATAL ERROR."););
-            // Interpretation: the segment type is not defined, so code 14 (undefined load command received)
+            // The segment type is not defined, so code 14 "undefined load command received" (KNX 03_07_02 20.011).
+            // This is also the segment control record (absolute data segment 00h, absolute task segment 02h): KNX
+            // 03_05_03 3.5.1.2 Table 4 defines only the data relative allocation (0Bh) for System B.
             setObjectErrorCode(bcu, objectIdx, ERROR_CLASS_UNDEFINED_LOAD_COMMAND);
             IF_DEBUG(fatalError());
             return LS_ERROR; // reply: Error
