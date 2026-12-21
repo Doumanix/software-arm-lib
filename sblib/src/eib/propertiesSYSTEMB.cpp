@@ -864,9 +864,9 @@ static constexpr PropertyAccessLevel ACCESS_APPLICATION_OBJECTS[] =
 static void correctTableObjectDescription(const int objectIdx, uint8_t* sendBuffer)
 {
     const int tpciIndex = telegramTpciIndex(sendBuffer);
-    uint8_t& typeOctet = sendBuffer[tpciIndex + 5];
-    uint8_t& accessOctet = sendBuffer[tpciIndex + 8];
-    const uint8_t propertyId = sendBuffer[tpciIndex + 3];
+    uint8_t& typeOctet = sendBuffer[tpciIndex + PROPERTY_TYPE_OFFSET];
+    uint8_t& accessOctet = sendBuffer[tpciIndex + PROPERTY_ACCESS_OFFSET];
+    const uint8_t propertyId = sendBuffer[tpciIndex + PROPERTY_ID_OFFSET];
     const bool writable = (typeOctet & PD_TYPE_WRITE_ENABLE) != 0;
 
     const PropertyAccessLevel* levels = ACCESS_TABLE_OBJECTS;
@@ -947,10 +947,10 @@ bool PropertiesSYSTEMB::associationTableReadTelegram(const int count, const int 
         // (KNX 03_03_07 3.4.4.1)
         if (count > 1)
         {
-            sendBuffer[tpciIndex + 4] = 1 << NR_OF_ELEM_SHIFT; // nr_of_elem 1, start index 0
+            sendBuffer[tpciIndex + PROPERTY_NR_OF_ELEM_OFFSET] = 1 << NR_OF_ELEM_SHIFT; // nr_of_elem 1, start index 0
         }
-        sendBuffer[tpciIndex + 6] = HIGH_BYTE(associations);
-        sendBuffer[tpciIndex + 7] = lowByte(associations);
+        sendBuffer[tpciIndex + PROPERTY_VALUE_OFFSET] = HIGH_BYTE(associations);
+        sendBuffer[tpciIndex + PROPERTY_VALUE_LOW_OFFSET] = lowByte(associations);
         telegramAddApduLength(sendBuffer, 2);
         return true;
     }
@@ -962,7 +962,7 @@ bool PropertiesSYSTEMB::associationTableReadTelegram(const int count, const int 
     }
 
     const uint32_t offset = TABLE_LENGTH_FIELD_SIZE + (start - 1) * ASSOCIATION_TABLE_ENTRY_SIZE;
-    if (!bcu->addrTables->readAssocTable(offset, sendBuffer + (tpciIndex + 6), len))
+    if (!bcu->addrTables->readAssocTable(offset, sendBuffer + (tpciIndex + PROPERTY_VALUE_OFFSET), len))
     {
         return false;
     }
@@ -1000,19 +1000,21 @@ bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const Prop
 
             // max_nr_of_elem, the maximum length of PID_MCB_TABLE is read here (KNX 03_05_01 4.20.3.3.7)
             const int tpciIndex = telegramTpciIndex(sendBuffer);
-            const int elements = propertyElements(objectIdx, PropertyID(sendBuffer[tpciIndex + 3]));
-            sendBuffer[tpciIndex + 6] = HIGH_BYTE(elements) & MAX_NR_OF_ELEM_HIGH_MASK;
-            sendBuffer[tpciIndex + 7] = lowByte(elements);
+            const int elements = propertyElements(objectIdx, PropertyID(sendBuffer[tpciIndex + PROPERTY_ID_OFFSET]));
+            sendBuffer[tpciIndex + PROPERTY_MAX_NR_OF_ELEM_HIGH_OFFSET] =
+                    HIGH_BYTE(elements) & MAX_NR_OF_ELEM_HIGH_MASK;
+            sendBuffer[tpciIndex + PROPERTY_MAX_NR_OF_ELEM_LOW_OFFSET] = lowByte(elements);
         }
         return true;
     }
 
     const int tpciIndex = telegramTpciIndex(sendBuffer);
-    uint8_t& typeOctet = sendBuffer[tpciIndex + 5];
-    uint8_t& accessOctet = sendBuffer[tpciIndex + 8];
+    uint8_t& typeOctet = sendBuffer[tpciIndex + PROPERTY_TYPE_OFFSET];
+    uint8_t& accessOctet = sendBuffer[tpciIndex + PROPERTY_ACCESS_OFFSET];
     const bool writable = (typeOctet & PD_TYPE_WRITE_ENABLE) != 0;
 
-    switch (sendBuffer[tpciIndex + 3]) // the property id, propertyId is 0 if the property is selected by the index
+    // the property id, propertyId is 0 if the property is selected by the index
+    switch (sendBuffer[tpciIndex + PROPERTY_ID_OFFSET])
     {
         case PID_VERSION: // 03_05_01 4.2.25
             typeOctet = (typeOctet & PD_TYPE_WRITE_ENABLE) | PDT_VERSION;
@@ -1029,7 +1031,7 @@ bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const Prop
     accessOctet = ACCESS_READ_LEVEL_3;
     if (writable)
     {
-        if (sendBuffer[tpciIndex + 3] == PID_HARDWARE_TYPE)
+        if (sendBuffer[tpciIndex + PROPERTY_ID_OFFSET] == PID_HARDWARE_TYPE)
         {
             accessOctet |= ACCESS_WRITE_LEVEL_1;
         }
@@ -1100,10 +1102,11 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
         // (KNX 03_03_07 3.4.4.1)
         if (count > 1)
         {
-            sendBuffer[telegramTpciIndex(sendBuffer) + 4] = 1 << NR_OF_ELEM_SHIFT; // nr_of_elem 1, start index 0
+            // nr_of_elem 1, start index 0
+            sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_NR_OF_ELEM_OFFSET] = 1 << NR_OF_ELEM_SHIFT;
         }
-        sendBuffer[telegramTpciIndex(sendBuffer) + 6] = HIGH_BYTE(numElements);
-        sendBuffer[telegramTpciIndex(sendBuffer) + 7] = lowByte(numElements);
+        sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET] = HIGH_BYTE(numElements);
+        sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_LOW_OFFSET] = lowByte(numElements);
         telegramAddApduLength(sendBuffer, 2);
         return true;
     }
@@ -1121,7 +1124,7 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
 
     if (isConvertedDeviceProperty(objectIdx, propertyId))
     {
-        if (!readConvertedDeviceValue(bcu, def, sendBuffer[telegramTpciIndex(sendBuffer) + 6]))
+        if (!readConvertedDeviceValue(bcu, def, sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET]))
         {
             return false;
         }
@@ -1129,7 +1132,8 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
     else if (propertyId == PID_MCB_TABLE)
     {
         // the elements in the order of KNX 03_05_01 Table 12, through the Memory API
-        if (!readMcbElements(objectIdx, start + 1, count, sendBuffer + (telegramTpciIndex(sendBuffer) + 6)))
+        if (!readMcbElements(objectIdx, start + 1, count,
+                             sendBuffer + (telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET)))
         {
             return false;
         }
@@ -1142,15 +1146,18 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
             return false; // only one element
         }
 
-        sendBuffer[telegramTpciIndex(sendBuffer) + 6] = 0;
-        sendBuffer[telegramTpciIndex(sendBuffer) + 7] = 0;
+        sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET] = 0;
+        sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_LOW_OFFSET] = 0;
         // the 16 bit address is reversed like a number
-        if (!copyValueToResponse(bcu, def, PDT_UNSIGNED_INT, 0, 2, sendBuffer + (telegramTpciIndex(sendBuffer) + 8)))
+        uint8_t* const addressOctets =
+            sendBuffer + (telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET + sizeof(uint16_t));
+        if (!copyValueToResponse(bcu, def, PDT_UNSIGNED_INT, 0, 2, addressOctets))
         {
             return false;
         }
     }
-    else if (!copyValueToResponse(bcu, def, type, start * size, len, sendBuffer + (telegramTpciIndex(sendBuffer) + 6)))
+    else if (!copyValueToResponse(bcu, def, type, start * size, len,
+                                  sendBuffer + (telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET)))
     {
         return false;
     }
@@ -1170,7 +1177,7 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
 static bool runStateWriteTelegram(SYSTEMB* bcu, const PropertyDef* def, const int count, const int start,
                                   uint8_t* sendBuffer)
 {
-    const int dataIndex = telegramTpciIndex(bcu->bus->telegram) + 6;
+    const int dataIndex = telegramTpciIndex(bcu->bus->telegram) + PROPERTY_VALUE_OFFSET;
     if ((count != 1) || (start != 1) || (bcu->bus->telegramLen - (dataIndex + 1) < 1))
     {
         return false;
@@ -1198,7 +1205,8 @@ static bool runStateWriteTelegram(SYSTEMB* bcu, const PropertyDef* def, const in
             break;
     }
 
-    if (!copyValueToResponse(bcu, def, def->type(), 0, 1, sendBuffer + (telegramTpciIndex(sendBuffer) + 6)))
+    if (!copyValueToResponse(bcu, def, def->type(), 0, 1,
+                             sendBuffer + (telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET)))
     {
         return false;
     }
@@ -1228,7 +1236,7 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
     Memory* memory = def->valueMemory(bcu);
 
     // A_PropertyValue_Write has the TPCI in octet 6 of a standard and in octet 7 of an extended frame
-    const int dataIndex = telegramTpciIndex(bcu->bus->telegram) + 6;
+    const int dataIndex = telegramTpciIndex(bcu->bus->telegram) + PROPERTY_VALUE_OFFSET;
     const uint8_t* data = bcu->bus->telegram + dataIndex;
     int len;
 
@@ -1238,7 +1246,7 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
         // stored like DMP_LoadStateMachineWrite_RCo_Mem (MASK0701::processApciMemoryWritePDU), the response holds the
         // stored state, Error if the user memory can't be written
         const uint8_t state = bcu->storeLoadState(objectIdx, loadProperty(objectIdx, data, len));
-        sendBuffer[telegramTpciIndex(sendBuffer) + 6] = state;
+        sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET] = state;
         len = 1;
     }
     else
@@ -1274,7 +1282,7 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
             {
                 return false; // no programming pin, the programming mode can not be set, or the write failed
             }
-            if (!readConvertedDeviceValue(bcu, def, sendBuffer[telegramTpciIndex(sendBuffer) + 6]))
+            if (!readConvertedDeviceValue(bcu, def, sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET]))
             {
                 return false;
             }
@@ -1296,7 +1304,8 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
             }
 
             // the response holds the value read back (03_03_07 3.4.4.2)
-            if (!readMcbElements(objectIdx, start + 1, count, sendBuffer + (telegramTpciIndex(sendBuffer) + 6)))
+            if (!readMcbElements(objectIdx, start + 1, count,
+                                 sendBuffer + (telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET)))
             {
                 return false;
             }
@@ -1319,7 +1328,7 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
             }
 
             // the response holds the value read back (03_03_07 3.4.4.2)
-            uint8_t* const response = sendBuffer + (telegramTpciIndex(sendBuffer) + 6);
+            uint8_t* const response = sendBuffer + (telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET);
             if (!copyValueToResponse(bcu, def, type, start * size, len, response))
             {
                 return false;
