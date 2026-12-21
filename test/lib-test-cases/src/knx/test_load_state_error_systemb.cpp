@@ -227,7 +227,10 @@ namespace
 // KNX 03_05_01 4.23.2.3.2: a failed write during the load process is an error, the load state machines in Loading go
 // to Error (BCU2::userMemoryWriteFailed()). 4.2.28: PID_ERROR_CODE tells the reason; System B sets 1, general device
 // fault (03_07_02 20.011, interpretation, propertiesSYSTEMB.cpp). It is stored like the load state (4.23.1).
-TEST_CASE("SYSTEM B: a failed flush while loading sets PID_ERROR_CODE 1", "[userEeprom][loadStateError][systemB]")
+// Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
+// fault (KNX 03_05_01 4.2.28, 03_07_02 20.011), and the case asserts it.
+TEST_CASE("SYSTEM B: a failed flush while loading sets PID_ERROR_CODE 1",
+          "[userEeprom][loadStateError][systemB][interpretation]")
 {
     const WriteFailureReset reset;
     IAP_Init_Flash(0xff);
@@ -276,8 +279,10 @@ namespace
 // BCU2::storeLoadState(): the user memory can't be written for a load event, the object goes to Error with the code 1;
 // only Unload leaves Error and clears the code (03_05_01 4.2.28, 4.23.2.3.3 Table 94). The extension of the user
 // memory is the part that fails (bcu2.cpp, storeLoadState), System B keeps the user EEPROM in RAM.
+// Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
+// fault (KNX 03_05_01 4.2.28, 03_07_02 20.011), and the case asserts it.
 TEST_CASE("SYSTEM B: a load event that can't be stored sets PID_ERROR_CODE 1, Unload clears it",
-          "[userEeprom][loadStateError][systemB]")
+          "[userEeprom][loadStateError][systemB][interpretation]")
 {
     IAP_Init_Flash(0xff);
     ProbeBackend backend(SYSTEMB_EXTENSION_SIZE);
@@ -315,8 +320,10 @@ TEST_CASE("SYSTEM B: a load event that can't be stored sets PID_ERROR_CODE 1, Un
 
 // DMP_LoadStateMachineWrite_RCo_IO (KNX 03_05_02 3.31.3) is stored by BCU2::storeLoadState() like RCo_Mem above
 // (propertiesSYSTEMB.cpp, propertyValueWriteTelegram); the response holds the stored state (03_03_07 3.4.4.2).
+// Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
+// fault (KNX 03_05_01 4.2.28, 03_07_02 20.011), and the case asserts it.
 TEST_CASE("SYSTEM B: a load event over PID_LOAD_STATE_CONTROL that can't be stored is answered with Error",
-          "[userEeprom][loadStateError][systemB]")
+          "[userEeprom][loadStateError][systemB][interpretation]")
 {
     IAP_Init_Flash(0xff);
     ProbeBackend backend(SYSTEMB_EXTENSION_SIZE);
@@ -465,8 +472,8 @@ namespace
 
         /**
          * KNX 03_05_01 4.23.2.3.2: the failed write is an error during the load process, the load state machines in
-         * Loading go to Error; 4.2.28 and 03_07_02 20.011: their PID_ERROR_CODE is 1 (general device fault, see
-         * propertiesSYSTEMB.cpp). An object that is not in Loading keeps its state and code.
+         * Loading go to Error; 4.2.28 and 03_07_02 20.011: their PID_ERROR_CODE is 1 (an interpretation, general device
+         * fault, see propertiesSYSTEMB.cpp). An object that is not in Loading keeps its state and code.
          *
          * @param code PID_ERROR_CODE of @p objectIdx: 1, or the cause its load event set before the write failed
          */
@@ -500,8 +507,10 @@ namespace
 // KNX 03_05_03 3.5.1.2: the data relative allocation sets the table reference and the size of the segment, the mode 01h
 // fills it. A write of it that fails is an error during the load process (03_05_01 4.23.2.3.2): the response holds
 // Error.
+// Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
+// fault (KNX 03_05_01 4.2.28, 03_07_02 20.011), and the case asserts it.
 TEST_CASE("SYSTEM B: a failed write of the data relative allocation sets the load state Error",
-          "[userEeprom][loadStateError][systemB]")
+          "[userEeprom][loadStateError][systemB][interpretation]")
 {
     RejectingFixture f;
     constexpr uint8_t FILL_MODE = 0x01;
@@ -568,8 +577,10 @@ TEST_CASE("SYSTEM B: a failed write while the load event cleans up keeps the fir
 
 // KNX 03_03_07 3.4.4.2: A_PropertyValue_Write answers a write that fails with no elements (nr_of_elem 0). In the user
 // EEPROM a failed write during the load process is an error (03_05_01 4.23.2.3.2), like for MASK0701 above.
+// Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
+// fault (KNX 03_05_01 4.2.28, 03_07_02 20.011), and the case asserts it.
 TEST_CASE("SYSTEM B: a failed write of a property while loading sets the load state Error",
-          "[userEeprom][loadStateError][systemB]")
+          "[userEeprom][loadStateError][systemB][interpretation]")
 {
     RejectingFixture f;
     REQUIRE(loadEvent(f.bcu, OT_ASSOC_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
@@ -614,8 +625,10 @@ TEST_CASE("SYSTEM B: a failed write of a property while loading sets the load st
 // KNX 03_05_02 3.31.2: the segment control record sets start address, PEI type and application ID of the application
 // program. A write of it that fails is an error during the load process (03_05_01 4.23.2.3.2): the response holds
 // Error. The other fields are written all the same, no part of the record is skipped.
+// Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
+// fault (KNX 03_05_01 4.2.28, 03_07_02 20.011), and the case asserts it.
 TEST_CASE("SYSTEM B: a failed write of the segment control record sets the load state Error",
-          "[userEeprom][loadStateError][systemB]")
+          "[userEeprom][loadStateError][systemB][interpretation]")
 {
     RejectingFixture f;
     constexpr uint8_t OBJECT = OBJECT_IDX_APPLICATION_PROGRAM1;
