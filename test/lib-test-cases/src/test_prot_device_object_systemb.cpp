@@ -69,198 +69,220 @@ inline void checkProgrammingMode([[maybe_unused]] void* state, unsigned int valu
     CHECK((ones % 2) == 0);
 }
 
-#define TEL_SET_ROUTE_CNT(value) {LOOP, 0, 0, value, setRouteCnt, {0}}
-#define TEL_CHECK_ROUTE_CNT(value) {LOOP, 0, 0, value, checkRouteCnt, {0}}
-#define TEL_SET_MAX_RETRANSMIT(value) {LOOP, 0, 0, value, setMaxRetransmit, {0}}
-#define TEL_CHECK_MAX_RETRANSMIT(value) {LOOP, 0, 0, value, checkMaxRetransmit, {0}}
-#define TEL_CHECK_PROGRAMMING_MODE(value) {LOOP, 0, 0, value, checkProgrammingMode, {0}}
+static Telegrams telSetRouteCnt(const int value)
+{
+    return telegrams(
+        tel(LOOP, 0, 0, value, setRouteCnt, {0}));
+}
+static Telegrams telCheckRouteCnt(const int value)
+{
+    return telegrams(
+        tel(LOOP, 0, 0, value, checkRouteCnt, {0}));
+}
+static Telegrams telSetMaxRetransmit(const int value)
+{
+    return telegrams(
+        tel(LOOP, 0, 0, value, setMaxRetransmit, {0}));
+}
+static Telegrams telCheckMaxRetransmit(const int value)
+{
+    return telegrams(
+        tel(LOOP, 0, 0, value, checkMaxRetransmit, {0}));
+}
+static Telegrams telCheckProgrammingMode(const int value)
+{
+    return telegrams(
+        tel(LOOP, 0, 0, value, checkProgrammingMode, {0}));
+}
 
 // A_PropertyValue_Write with 0 elements, 2 elements and the start index 0: the octets behind the APDU must not be used
-#define TEL_WRITE_COUNT_0(seq, obj, pid) \
-    {TEL_RX, 12, 0, 0, nullptr, \
-     {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x00, 0x01, 0xFF}}, \
-    TEL_ACK_TX(seq)
-#define TEL_WRITE_COUNT_2(seq, obj, pid) \
-    {TEL_RX, 14, 0, 0, nullptr, \
-     {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x20, 0x01, 0xFF, 0xFF}}, \
-    TEL_ACK_TX(seq)
-#define TEL_WRITE_START_0(seq, obj, pid) \
-    {TEL_RX, 13, 0, 0, nullptr, \
-     {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x10, 0x00, 0xFF}}, \
-    TEL_ACK_TX(seq)
+static Telegrams telWriteCount0(const int seq, const int obj, const int pid)
+{
+    return telegrams(
+        tel(TEL_RX, 12, 0, 0, nullptr,
+        {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, tpciData(seq), 0xD7, obj, pid, 0x00, 0x01, 0xFF}),
+        telAckTx(seq));
+}
+static Telegrams telWriteCount2(const int seq, const int obj, const int pid)
+{
+    return telegrams(
+        tel(TEL_RX, 14, 0, 0, nullptr,
+        {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, tpciData(seq), 0xD7, obj, pid, 0x20, 0x01, 0xFF, 0xFF}),
+        telAckTx(seq));
+}
+static Telegrams telWriteStart0(const int seq, const int obj, const int pid)
+{
+    return telegrams(
+        tel(TEL_RX, 13, 0, 0, nullptr,
+        {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, tpciData(seq), 0xD7, obj, pid, 0x10, 0x00, 0xFF}),
+        telAckTx(seq));
+}
 
 // negative response of a property value service: no elements, the given start index
-#define TEL_VALUE_NEGATIVE(seq, obj, pid) TEL_VALUE_NEGATIVE_START(seq, obj, pid, 0x01)
-#define TEL_VALUE_NEGATIVE_START(seq, obj, pid, start) \
-    {TEL_TX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, TPCI_DATA(seq), 0xD6, obj, pid, 0x00, start}}, \
-    TEL_ACK_RX(seq)
-// all properties of the device object, the first twelve ones are the ones the object had before
-static Telegram descriptionTelegrams[] =
+static Telegrams telValueNegativeStart(const int seq, const int obj, const int pid, const int start)
 {
-    TEL_CONNECT,
-    TEL_DESC_READ(0, 0, 0x01), TEL_DESC_RESPONSE(0, 0, 0x01, 0x04, 1, ACCESS_RO),  // PID_OBJECT_TYPE
-    TEL_DESC_READ(1, 0, 0x0E), TEL_DESC_RESPONSE(1, 0, 0x0E, 0x91, 1, ACCESS_RW),  // PID_DEVICE_CONTROL
-    TEL_DESC_READ(2, 0, 0x05), TEL_DESC_RESPONSE(2, 0, 0x05, 0x80, 1, ACCESS_RW),  // PID_LOAD_STATE_CONTROL
-    TEL_DESC_READ(3, 0, 0x08), TEL_DESC_RESPONSE(3, 0, 0x08, 0x84, 1, ACCESS_RW),  // PID_SERVICE_CONTROL
-    TEL_DESC_READ(4, 0, 0x09), TEL_DESC_RESPONSE(4, 0, 0x09, 0x02, 1, ACCESS_RO),  // PID_FIRMWARE_REVISION
-    TEL_DESC_READ(5, 0, 0x0B), TEL_DESC_RESPONSE(5, 0, 0x0B, 0x16, 1, ACCESS_RO),  // PID_SERIAL_NUMBER
-    TEL_DESC_READ(6, 0, 0x0C), TEL_DESC_RESPONSE(6, 0, 0x0C, 0x12, 1, ACCESS_RO),  // PID_MANUFACTURER_ID
-    TEL_DESC_READ(7, 0, 0x0F), TEL_DESC_RESPONSE(7, 0, 0x0F, 0x1A, 1, ACCESS_RO),  // PID_ORDER_INFO
-    TEL_DESC_READ(8, 0, 0x10), TEL_DESC_RESPONSE(8, 0, 0x10, 0x02, 1, ACCESS_RO),  // PID_PEI_TYPE
-    TEL_DESC_READ(9, 0, 0x11), TEL_DESC_RESPONSE(9, 0, 0x11, 0x02, 1, ACCESS_RO),  // PID_PORT_CONFIGURATION
-    TEL_DESC_READ(10, 0, 0x4E), TEL_DESC_RESPONSE(10, 0, 0x4E, 0x96, 1, ACCESS_HW), // PID_HARDWARE_TYPE
-    TEL_DESC_READ(11, 0, 0x38), TEL_DESC_RESPONSE(11, 0, 0x38, 0x04, 1, ACCESS_RO), // PID_MAX_APDULENGTH
+    return telegrams(
+        tel(TEL_TX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, tpciData(seq), 0xD6, obj, pid, 0x00,
+            start}),
+        telAckRx(seq));
+}
+static Telegrams telValueNegative(const int seq, const int obj, const int pid)
+{
+    return telegrams(
+        telValueNegativeStart(seq, obj, pid, 0x01));
+}
+// all properties of the device object, the first twelve ones are the ones the object had before
+static Telegrams descriptionTelegrams = telegrams(
+    telConnect(),
+    telDescRead(0, 0, 0x01), telDescResponse(0, 0, 0x01, 0x04, 1, ACCESS_RO),  // PID_OBJECT_TYPE
+    telDescRead(1, 0, 0x0E), telDescResponse(1, 0, 0x0E, 0x91, 1, ACCESS_RW),  // PID_DEVICE_CONTROL
+    telDescRead(2, 0, 0x05), telDescResponse(2, 0, 0x05, 0x80, 1, ACCESS_RW),  // PID_LOAD_STATE_CONTROL
+    telDescRead(3, 0, 0x08), telDescResponse(3, 0, 0x08, 0x84, 1, ACCESS_RW),  // PID_SERVICE_CONTROL
+    telDescRead(4, 0, 0x09), telDescResponse(4, 0, 0x09, 0x02, 1, ACCESS_RO),  // PID_FIRMWARE_REVISION
+    telDescRead(5, 0, 0x0B), telDescResponse(5, 0, 0x0B, 0x16, 1, ACCESS_RO),  // PID_SERIAL_NUMBER
+    telDescRead(6, 0, 0x0C), telDescResponse(6, 0, 0x0C, 0x12, 1, ACCESS_RO),  // PID_MANUFACTURER_ID
+    telDescRead(7, 0, 0x0F), telDescResponse(7, 0, 0x0F, 0x1A, 1, ACCESS_RO),  // PID_ORDER_INFO
+    telDescRead(8, 0, 0x10), telDescResponse(8, 0, 0x10, 0x02, 1, ACCESS_RO),  // PID_PEI_TYPE
+    telDescRead(9, 0, 0x11), telDescResponse(9, 0, 0x11, 0x02, 1, ACCESS_RO),  // PID_PORT_CONFIGURATION
+    telDescRead(10, 0, 0x4E), telDescResponse(10, 0, 0x4E, 0x96, 1, ACCESS_HW), // PID_HARDWARE_TYPE
+    telDescRead(11, 0, 0x38), telDescResponse(11, 0, 0x38, 0x04, 1, ACCESS_RO), // PID_MAX_APDULENGTH
     // the new ones, PID_VERSION is PDT_VERSION, PID_PROGMODE is PDT_BITSET8 and writable
-    TEL_DESC_READ(12, 0, 0x19), TEL_DESC_RESPONSE(12, 0, 0x19, 0x30, 1, ACCESS_RO), // PID_VERSION
-    TEL_DESC_READ(13, 0, 0x33), TEL_DESC_RESPONSE(13, 0, 0x33, 0x82, 1, ACCESS_RW), // PID_ROUTING_COUNT
-    TEL_DESC_READ(14, 0, 0x34), TEL_DESC_RESPONSE(14, 0, 0x34, 0x91, 1, ACCESS_RW), // PID_MAX_RETRY_COUNT
-    TEL_DESC_READ(15, 0, 0x36), TEL_DESC_RESPONSE(15, 0, 0x36, 0xB3, 1, ACCESS_RW), // PID_PROGMODE
+    telDescRead(12, 0, 0x19), telDescResponse(12, 0, 0x19, 0x30, 1, ACCESS_RO), // PID_VERSION
+    telDescRead(13, 0, 0x33), telDescResponse(13, 0, 0x33, 0x82, 1, ACCESS_RW), // PID_ROUTING_COUNT
+    telDescRead(14, 0, 0x34), telDescResponse(14, 0, 0x34, 0x91, 1, ACCESS_RW), // PID_MAX_RETRY_COUNT
+    telDescRead(15, 0, 0x36), telDescResponse(15, 0, 0x36, 0xB3, 1, ACCESS_RW), // PID_PROGMODE
     // selected by the index, the property id is sent by the device
-    {TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(16), 0xD8, 0x00, 0x00, 15}},
-    TEL_ACK_TX(16),
-    {TEL_TX, 15, 0, 0, nullptr,
-     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(16), 0xD9, 0x00, 0x36, 15, 0xB3, 0x00, 0x01, ACCESS_RW}},
-    TEL_ACK_RX(16),
-    {TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(17), 0xD8, 0x00, 0x00, 12}},
-    TEL_ACK_TX(17),
-    {TEL_TX, 15, 0, 0, nullptr,
-     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(17), 0xD9, 0x00, 0x19, 12, 0x30, 0x00, 0x01, ACCESS_RO}},
-    TEL_ACK_RX(17),
+    tel(TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, tpciData(16), 0xD8, 0x00, 0x00, 15}),
+    telAckTx(16),
+    tel(TEL_TX, 15, 0, 0, nullptr,
+     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, tpciData(16), 0xD9, 0x00, 0x36, 15, 0xB3, 0x00, 0x01, ACCESS_RW}),
+    telAckRx(16),
+    tel(TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, tpciData(17), 0xD8, 0x00, 0x00, 12}),
+    telAckTx(17),
+    tel(TEL_TX, 15, 0, 0, nullptr,
+     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, tpciData(17), 0xD9, 0x00, 0x19, 12, 0x30, 0x00, 0x01, ACCESS_RO}),
+    telAckRx(17),
     // the group address table object has the access byte of Vol 6 A.2.4 (see test_prot_table_objects_systemb.cpp)
-    TEL_DESC_READ(18, 1, 0x05), TEL_DESC_RESPONSE(18, 1, 0x05, 0x80, 1, ACCESS_RW),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+    telDescRead(18, 1, 0x05), telDescResponse(18, 1, 0x05, 0x80, 1, ACCESS_RW),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // DPT_Version (U5U5U6) of SBLIB_VERSION: magic number 0, version number = high byte, revision number = low byte
 #define SBLIB_VERSION_DPT217 ((((SBLIB_VERSION) >> 8) << 6) | ((SBLIB_VERSION) & 0xFF))
 
-static Telegram versionTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_VALUE_READ(0, 0, 0x19),
-    {TEL_TX, 14, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, TPCI_DATA(0), 0xD6, 0x00, 0x19, 0x10, 0x01,
-                              (SBLIB_VERSION_DPT217) >> 8, (SBLIB_VERSION_DPT217) & 0xFF}},
-    TEL_ACK_RX(0),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams versionTelegrams = telegrams(
+    telConnect(),
+    telValueRead(0, 0, 0x19),
+    tel(TEL_TX, 14, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, tpciData(0), 0xD6, 0x00, 0x19, 0x10, 0x01,
+                              (SBLIB_VERSION_DPT217) >> 8, (SBLIB_VERSION_DPT217) & 0xFF}),
+    telAckRx(0),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // the value can not be written
-static Telegram versionWriteTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_VALUE_WRITE_5(0, 0, 0x19, 0x00, 0x00, 0x00, 0x00, 0x00),
-    TEL_VALUE_NEGATIVE(0, 0, 0x19),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams versionWriteTelegrams = telegrams(
+    telConnect(),
+    telValueWrite5(0, 0, 0x19, 0x00, 0x00, 0x00, 0x00, 0x00),
+    telValueNegative(0, 0, 0x19),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // PID_ROUTING_COUNT: bit 4..6 are the routing counter, the reserved bits are read as 0 and ignored on write, the
 // reserved bits of the stored byte are kept
-static Telegram routingCountTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_SET_ROUTE_CNT(0x6F),
-    TEL_VALUE_READ(0, 0, 0x33), TEL_VALUE_RESPONSE_1(0, 0, 0x33, 0x60),
-    TEL_VALUE_WRITE_1(1, 0, 0x33, 0x25), TEL_VALUE_RESPONSE_1(1, 0, 0x33, 0x20),
-    TEL_CHECK_ROUTE_CNT(0x2F),
-    TEL_VALUE_WRITE_1(2, 0, 0x33, 0xFF), TEL_VALUE_RESPONSE_1(2, 0, 0x33, 0x70),
-    TEL_CHECK_ROUTE_CNT(0x7F),
-    TEL_VALUE_WRITE_1(3, 0, 0x33, 0x00), TEL_VALUE_RESPONSE_1(3, 0, 0x33, 0x00),
-    TEL_CHECK_ROUTE_CNT(0x0F),
-    TEL_VALUE_READ(4, 0, 0x33), TEL_VALUE_RESPONSE_1(4, 0, 0x33, 0x00),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams routingCountTelegrams = telegrams(
+    telConnect(),
+    telSetRouteCnt(0x6F),
+    telValueRead(0, 0, 0x33), telValueResponse1(0, 0, 0x33, 0x60),
+    telValueWrite1(1, 0, 0x33, 0x25), telValueResponse1(1, 0, 0x33, 0x20),
+    telCheckRouteCnt(0x2F),
+    telValueWrite1(2, 0, 0x33, 0xFF), telValueResponse1(2, 0, 0x33, 0x70),
+    telCheckRouteCnt(0x7F),
+    telValueWrite1(3, 0, 0x33, 0x00), telValueResponse1(3, 0, 0x33, 0x00),
+    telCheckRouteCnt(0x0F),
+    telValueRead(4, 0, 0x33), telValueResponse1(4, 0, 0x33, 0x00),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // PID_MAX_RETRY_COUNT: busy_retry in bit 4..6 and nak_retry in bit 0..2 of the property, in bit 7..5 and 2..0 of the
 // stored byte, the default 33h of the property is 63h stored
-static Telegram maxRetryCountTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_SET_MAX_RETRANSMIT(0x63),
-    TEL_VALUE_READ(0, 0, 0x34), TEL_VALUE_RESPONSE_1(0, 0, 0x34, 0x33),
-    TEL_VALUE_WRITE_1(1, 0, 0x34, 0x52), TEL_VALUE_RESPONSE_1(1, 0, 0x34, 0x52),
-    TEL_CHECK_MAX_RETRANSMIT(0xA2),
-    TEL_VALUE_READ(2, 0, 0x34), TEL_VALUE_RESPONSE_1(2, 0, 0x34, 0x52),
+static Telegrams maxRetryCountTelegrams = telegrams(
+    telConnect(),
+    telSetMaxRetransmit(0x63),
+    telValueRead(0, 0, 0x34), telValueResponse1(0, 0, 0x34, 0x33),
+    telValueWrite1(1, 0, 0x34, 0x52), telValueResponse1(1, 0, 0x34, 0x52),
+    telCheckMaxRetransmit(0xA2),
+    telValueRead(2, 0, 0x34), telValueResponse1(2, 0, 0x34, 0x52),
     // reserved bits 3 and 7 are ignored
-    TEL_VALUE_WRITE_1(3, 0, 0x34, 0xFF), TEL_VALUE_RESPONSE_1(3, 0, 0x34, 0x77),
-    TEL_CHECK_MAX_RETRANSMIT(0xE7),
+    telValueWrite1(3, 0, 0x34, 0xFF), telValueResponse1(3, 0, 0x34, 0x77),
+    telCheckMaxRetransmit(0xE7),
     // the reserved bits 3 and 4 of the stored byte are kept
-    TEL_SET_MAX_RETRANSMIT(0x1A),
-    TEL_VALUE_READ(4, 0, 0x34), TEL_VALUE_RESPONSE_1(4, 0, 0x34, 0x02),
-    TEL_VALUE_WRITE_1(5, 0, 0x34, 0x31), TEL_VALUE_RESPONSE_1(5, 0, 0x34, 0x31),
-    TEL_CHECK_MAX_RETRANSMIT(0x79),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+    telSetMaxRetransmit(0x1A),
+    telValueRead(4, 0, 0x34), telValueResponse1(4, 0, 0x34, 0x02),
+    telValueWrite1(5, 0, 0x34, 0x31), telValueResponse1(5, 0, 0x34, 0x31),
+    telCheckMaxRetransmit(0x79),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // PID_PROGMODE: bit 0 is the programming mode, the default is 0 and the reserved bits are ignored on write
-static Telegram progModeTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_CHECK_PROGRAMMING_MODE(0),
-    TEL_VALUE_READ(0, 0, 0x36), TEL_VALUE_RESPONSE_1(0, 0, 0x36, 0x00),
-    TEL_VALUE_WRITE_1(1, 0, 0x36, 0x01), TEL_VALUE_RESPONSE_1(1, 0, 0x36, 0x01),
-    TEL_CHECK_PROGRAMMING_MODE(1),
-    TEL_VALUE_READ(2, 0, 0x36), TEL_VALUE_RESPONSE_1(2, 0, 0x36, 0x01),
-    TEL_VALUE_WRITE_1(3, 0, 0x36, 0xFE), TEL_VALUE_RESPONSE_1(3, 0, 0x36, 0x00),
-    TEL_CHECK_PROGRAMMING_MODE(0),
-    TEL_VALUE_WRITE_1(4, 0, 0x36, 0xFF), TEL_VALUE_RESPONSE_1(4, 0, 0x36, 0x01),
-    TEL_CHECK_PROGRAMMING_MODE(1),
-    TEL_VALUE_WRITE_1(5, 0, 0x36, 0x00), TEL_VALUE_RESPONSE_1(5, 0, 0x36, 0x00),
-    TEL_CHECK_PROGRAMMING_MODE(0),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams progModeTelegrams = telegrams(
+    telConnect(),
+    telCheckProgrammingMode(0),
+    telValueRead(0, 0, 0x36), telValueResponse1(0, 0, 0x36, 0x00),
+    telValueWrite1(1, 0, 0x36, 0x01), telValueResponse1(1, 0, 0x36, 0x01),
+    telCheckProgrammingMode(1),
+    telValueRead(2, 0, 0x36), telValueResponse1(2, 0, 0x36, 0x01),
+    telValueWrite1(3, 0, 0x36, 0xFE), telValueResponse1(3, 0, 0x36, 0x00),
+    telCheckProgrammingMode(0),
+    telValueWrite1(4, 0, 0x36, 0xFF), telValueResponse1(4, 0, 0x36, 0x01),
+    telCheckProgrammingMode(1),
+    telValueWrite1(5, 0, 0x36, 0x00), telValueResponse1(5, 0, 0x36, 0x00),
+    telCheckProgrammingMode(0),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // writes without exactly one element are answered negatively, the routing count, the retries and the programming mode
 // stay as they are
-static Telegram writeCountTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_SET_ROUTE_CNT(0x6F),
-    TEL_SET_MAX_RETRANSMIT(0x63),
-    TEL_WRITE_COUNT_0(0, 0, 0x33), TEL_VALUE_NEGATIVE(0, 0, 0x33),
-    TEL_WRITE_COUNT_2(1, 0, 0x33), TEL_VALUE_NEGATIVE(1, 0, 0x33),
-    TEL_WRITE_START_0(2, 0, 0x33), TEL_VALUE_NEGATIVE_START(2, 0, 0x33, 0x00),
-    TEL_WRITE_COUNT_0(3, 0, 0x34), TEL_VALUE_NEGATIVE(3, 0, 0x34),
-    TEL_WRITE_COUNT_2(4, 0, 0x34), TEL_VALUE_NEGATIVE(4, 0, 0x34),
-    TEL_WRITE_START_0(5, 0, 0x34), TEL_VALUE_NEGATIVE_START(5, 0, 0x34, 0x00),
-    TEL_CHECK_ROUTE_CNT(0x6F),
-    TEL_CHECK_MAX_RETRANSMIT(0x63),
-    TEL_VALUE_WRITE_1(6, 0, 0x36, 0x01), TEL_VALUE_RESPONSE_1(6, 0, 0x36, 0x01),
-    TEL_WRITE_COUNT_0(7, 0, 0x36), TEL_VALUE_NEGATIVE(7, 0, 0x36),
-    TEL_WRITE_COUNT_2(8, 0, 0x36), TEL_VALUE_NEGATIVE(8, 0, 0x36),
-    TEL_WRITE_START_0(9, 0, 0x36), TEL_VALUE_NEGATIVE_START(9, 0, 0x36, 0x00),
-    TEL_CHECK_PROGRAMMING_MODE(1),
-    TEL_VALUE_READ(10, 0, 0x36), TEL_VALUE_RESPONSE_1(10, 0, 0x36, 0x01),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams writeCountTelegrams = telegrams(
+    telConnect(),
+    telSetRouteCnt(0x6F),
+    telSetMaxRetransmit(0x63),
+    telWriteCount0(0, 0, 0x33), telValueNegative(0, 0, 0x33),
+    telWriteCount2(1, 0, 0x33), telValueNegative(1, 0, 0x33),
+    telWriteStart0(2, 0, 0x33), telValueNegativeStart(2, 0, 0x33, 0x00),
+    telWriteCount0(3, 0, 0x34), telValueNegative(3, 0, 0x34),
+    telWriteCount2(4, 0, 0x34), telValueNegative(4, 0, 0x34),
+    telWriteStart0(5, 0, 0x34), telValueNegativeStart(5, 0, 0x34, 0x00),
+    telCheckRouteCnt(0x6F),
+    telCheckMaxRetransmit(0x63),
+    telValueWrite1(6, 0, 0x36, 0x01), telValueResponse1(6, 0, 0x36, 0x01),
+    telWriteCount0(7, 0, 0x36), telValueNegative(7, 0, 0x36),
+    telWriteCount2(8, 0, 0x36), telValueNegative(8, 0, 0x36),
+    telWriteStart0(9, 0, 0x36), telValueNegativeStart(9, 0, 0x36, 0x00),
+    telCheckProgrammingMode(1),
+    telValueRead(10, 0, 0x36), telValueResponse1(10, 0, 0x36, 0x01),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // without a programming pin the mode can not be set, the write is answered negatively and the mode stays 0
-static Telegram progModeNoPinTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_VALUE_WRITE_1(0, 0, 0x36, 0x01),
-    TEL_VALUE_NEGATIVE(0, 0, 0x36),
-    TEL_CHECK_PROGRAMMING_MODE(0),
-    TEL_VALUE_READ(1, 0, 0x36), TEL_VALUE_RESPONSE_1(1, 0, 0x36, 0x00),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams progModeNoPinTelegrams = telegrams(
+    telConnect(),
+    telValueWrite1(0, 0, 0x36, 0x01),
+    telValueNegative(0, 0, 0x36),
+    telCheckProgrammingMode(0),
+    telValueRead(1, 0, 0x36), telValueResponse1(1, 0, 0x36, 0x00),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
-#define DEVICE_OBJECT_TEST_CASE(NAME, TITLE, SETUP, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, SYSTEMB_MANUFACTURER, SYSTEMB_DEVICE, SYSTEMB_VERSION, 0, nullptr, \
-                             SETUP, nullptr, nullptr, nullptr, TELEGRAMS}
-DEVICE_OBJECT_TEST_CASE(testCaseDescription, "SYSTEM B device object property descriptions", tc_setup,
-                        descriptionTelegrams);
-DEVICE_OBJECT_TEST_CASE(testCaseVersion, "SYSTEM B device object PID_VERSION", tc_setup, versionTelegrams);
-DEVICE_OBJECT_TEST_CASE(testCaseVersionWrite, "SYSTEM B device object PID_VERSION write", tc_setup,
-                        versionWriteTelegrams);
-DEVICE_OBJECT_TEST_CASE(testCaseRoutingCount, "SYSTEM B device object PID_ROUTING_COUNT", tc_setup,
-                        routingCountTelegrams);
-DEVICE_OBJECT_TEST_CASE(testCaseMaxRetryCount, "SYSTEM B device object PID_MAX_RETRY_COUNT", tc_setup,
-                        maxRetryCountTelegrams);
-DEVICE_OBJECT_TEST_CASE(testCaseWriteCount, "SYSTEM B device object write without one element", tc_setup,
-                        writeCountTelegrams);
-DEVICE_OBJECT_TEST_CASE(testCaseProgMode, "SYSTEM B device object PID_PROGMODE", tc_setup, progModeTelegrams);
-DEVICE_OBJECT_TEST_CASE(testCaseProgModeNoPin, "SYSTEM B device object PID_PROGMODE without programming pin",
-                        tc_setupNoProgPin, progModeNoPinTelegrams);
+static Test_Case testCaseDescription =
+    makeSystemBTestCase("SYSTEM B device object property descriptions", descriptionTelegrams.data(), tc_setup, nullptr);
+static Test_Case testCaseVersion =
+    makeSystemBTestCase("SYSTEM B device object PID_VERSION", versionTelegrams.data(), tc_setup, nullptr);
+static Test_Case testCaseVersionWrite =
+    makeSystemBTestCase("SYSTEM B device object PID_VERSION write", versionWriteTelegrams.data(), tc_setup, nullptr);
+static Test_Case testCaseRoutingCount =
+    makeSystemBTestCase("SYSTEM B device object PID_ROUTING_COUNT", routingCountTelegrams.data(), tc_setup, nullptr);
+static Test_Case testCaseMaxRetryCount =
+    makeSystemBTestCase("SYSTEM B device object PID_MAX_RETRY_COUNT", maxRetryCountTelegrams.data(), tc_setup, nullptr);
+static Test_Case testCaseWriteCount =
+    makeSystemBTestCase("SYSTEM B device object write without one element",
+                        writeCountTelegrams.data(), tc_setup, nullptr);
+static Test_Case testCaseProgMode =
+    makeSystemBTestCase("SYSTEM B device object PID_PROGMODE", progModeTelegrams.data(), tc_setup, nullptr);
+static Test_Case testCaseProgModeNoPin =
+    makeSystemBTestCase("SYSTEM B device object PID_PROGMODE without programming pin",
+                        progModeNoPinTelegrams.data(), tc_setupNoProgPin, nullptr);
 
 TEST_CASE("SYSTEM B device object", "[protocol][device-object]")
 {
