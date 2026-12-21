@@ -123,39 +123,55 @@ namespace
 }
 
 // A_GroupValue_Read to the group address, low priority, hop count 6, source is the own address
-#define TEL_GROUP_READ_TX(ga) \
-    {TEL_TX, 8, 0, 0, nullptr, {0xBC, 0xA0, 0x00, (ga) >> 8, (ga) & 0xFF, 0xE1, 0x00, 0x00}}
+static Telegrams telGroupReadTx(const int ga)
+{
+    return telegrams(
+        tel(TEL_TX, 8, 0, 0, nullptr, {0xBC, 0xA0, 0x00, (ga) >> 8, (ga) & 0xFF, 0xE1, 0x00, 0x00}));
+}
 
 // the group telegrams are limited to 28 per second, a pause of 100 ms lets one pass
-#define TEL_PAUSE {TIMER_TICK, 100, 0, 0, nullptr, {0}}
-#define TEL_PAUSE_LONG {TIMER_TICK, 2000, 0, 0, nullptr, {0}}
-#define TEL_LOOP {LOOP, 0, 1, 0, nullptr, {0}}
-#define TEL_NO_TELEGRAM {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {0}}
+static Telegrams telPause()
+{
+    return telegrams(
+        tel(TIMER_TICK, 100, 0, 0, nullptr, {0}));
+}
+static Telegrams telPauseLong()
+{
+    return telegrams(
+        tel(TIMER_TICK, 2000, 0, 0, nullptr, {0}));
+}
+static Telegrams telLoop()
+{
+    return telegrams(
+        tel(LOOP, 0, 1, 0, nullptr, {0}));
+}
+static Telegrams telNoTelegram()
+{
+    return telegrams(
+        tel(CHECK_TX_BUFFER, 0, 0, 0, nullptr, {0}));
+}
 
 // the first read starts with the first loop, the second one only after the next send pause and no read follows later
-#define TEL_NOTHING_MORE \
-    TEL_PAUSE, TEL_LOOP, TEL_LOOP, TEL_NO_TELEGRAM, TEL_PAUSE_LONG, TEL_LOOP, TEL_LOOP, TEL_NO_TELEGRAM
-
-static Telegram oneObjectTelegrams[] =
+static Telegrams telNothingMore()
 {
-    TEL_PAUSE, TEL_LOOP, TEL_GROUP_READ_TX(GROUP_ADDRESS1),
-    TEL_NOTHING_MORE,
-    {END, 0, 0, 0, nullptr, {0}}
-};
+    return telegrams(
+        telPause(), telLoop(), telLoop(), telNoTelegram(), telPauseLong(), telLoop(), telLoop(), telNoTelegram());
+}
 
-static Telegram twoObjectsTelegrams[] =
-{
-    TEL_PAUSE, TEL_LOOP, TEL_GROUP_READ_TX(GROUP_ADDRESS1),
-    TEL_PAUSE, TEL_LOOP, TEL_GROUP_READ_TX(GROUP_ADDRESS2),
-    TEL_NOTHING_MORE,
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams oneObjectTelegrams = telegrams(
+    telPause(), telLoop(), telGroupReadTx(GROUP_ADDRESS1),
+    telNothingMore(),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
-static Telegram noTelegramTelegrams[] =
-{
-    TEL_NOTHING_MORE,
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams twoObjectsTelegrams = telegrams(
+    telPause(), telLoop(), telGroupReadTx(GROUP_ADDRESS1),
+    telPause(), telLoop(), telGroupReadTx(GROUP_ADDRESS2),
+    telNothingMore(),
+    tel(END, 0, 0, 0, nullptr, {0}));
+
+static Telegrams noTelegramTelegrams = telegrams(
+    telNothingMore(),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // the group object table becomes loaded while the application runs, without a new begin()
 static void loadGroupObjectTable([[maybe_unused]] void* state, [[maybe_unused]] unsigned int variable)
@@ -165,22 +181,23 @@ static void loadGroupObjectTable([[maybe_unused]] void* state, [[maybe_unused]] 
 }
 
 // the start with the group object table not loaded reads nothing and the later change to loaded does not read either
-static Telegram loadedLaterTelegrams[] =
-{
-    TEL_PAUSE, TEL_LOOP, TEL_LOOP, TEL_LOOP, TEL_NO_TELEGRAM,
-    {LOOP, 0, 1, 0, loadGroupObjectTable, {0}},
-    TEL_NOTHING_MORE,
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams loadedLaterTelegrams = telegrams(
+    telPause(), telLoop(), telLoop(), telLoop(), telNoTelegram(),
+    tel(LOOP, 0, 1, 0, loadGroupObjectTable, {0}),
+    telNothingMore(),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
-#define READ_INIT_TEST_CASE(NAME, TITLE, TELEGRAMS) \
-    static Test_Case NAME = \
-        {TITLE, SYSTEMB_MANUFACTURER, SYSTEMB_DEVICE, SYSTEMB_VERSION, 0, eepromSetup, systemBSetup, nullptr, nullptr, \
-         nullptr, TELEGRAMS}
-READ_INIT_TEST_CASE(testCaseReadInit, "SYSTEM B value read on initialisation", oneObjectTelegrams);
-READ_INIT_TEST_CASE(testCaseReadInitTwo, "SYSTEM B value read on initialisation of two objects", twoObjectsTelegrams);
-READ_INIT_TEST_CASE(testCaseNoRead, "SYSTEM B no value read on initialisation", noTelegramTelegrams);
-READ_INIT_TEST_CASE(testCaseLoadedLater, "SYSTEM B no value read after a later change to loaded", loadedLaterTelegrams);
+static Test_Case testCaseReadInit =
+    makeSystemBTestCase("SYSTEM B value read on initialisation", oneObjectTelegrams.data(), systemBSetup, eepromSetup);
+static Test_Case testCaseReadInitTwo =
+    makeSystemBTestCase("SYSTEM B value read on initialisation of two objects",
+                        twoObjectsTelegrams.data(), systemBSetup, eepromSetup);
+static Test_Case testCaseNoRead =
+    makeSystemBTestCase("SYSTEM B no value read on initialisation",
+                        noTelegramTelegrams.data(), systemBSetup, eepromSetup);
+static Test_Case testCaseLoadedLater =
+    makeSystemBTestCase("SYSTEM B no value read after a later change to loaded",
+                        loadedLaterTelegrams.data(), systemBSetup, eepromSetup);
 
 TEST_CASE("SYSTEM B value read on initialisation sends one read",
           "[protocol][value-read-init][systemB]")
