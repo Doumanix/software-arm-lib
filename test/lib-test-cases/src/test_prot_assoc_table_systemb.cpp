@@ -23,132 +23,145 @@
 
 // the ETS writes the table with the verify mode, a write is answered with the written data
 // element 0: the current number of associations (2 octets)
-#define TEL_ASSOC_COUNT(seq, n) \
-    TEL_VALUE_READ_AT(seq, 2, PID_TABLE_TEST, 1, 0x00), \
-    {TEL_TX, 14, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, TPCI_DATA(seq), 0xD6, 0x02, PID_TABLE_TEST, 0x10, \
-                              0x00, 0x00, n}}, \
-    TEL_ACK_RX(seq)
+static Telegrams telAssocCount(const int seq, const int n)
+{
+    return telegrams(
+        telValueReadAt(seq, 2, PID_TABLE_TEST, 1, 0x00),
+        tel(TEL_TX, 14, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, tpciData(seq), 0xD6, 0x02, PID_TABLE_TEST,
+            0x10,
+        0x00, 0x00, n}),
+        telAckRx(seq));
+}
 // one association with the start index start
-#define TEL_ASSOC_READ(seq, start, t0, t1, a0, a1) \
-    TEL_VALUE_READ_AT(seq, 2, PID_TABLE_TEST, 1, start), \
-    {TEL_TX, 16, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x69, TPCI_DATA(seq), 0xD6, 0x02, PID_TABLE_TEST, 0x10, \
-                              start, t0, t1, a0, a1}}, \
-    TEL_ACK_RX(seq)
-#define TEL_ASSOC_READ_REJECTED(seq, count, start) \
-    TEL_VALUE_READ_AT(seq, 2, PID_TABLE_TEST, count, start), TEL_VALUE_RESPONSE_NEG(seq, 2, PID_TABLE_TEST, start)
+static Telegrams telAssocRead(const int seq, const int start, const int t0, const int t1, const int a0, const int a1)
+{
+    return telegrams(
+        telValueReadAt(seq, 2, PID_TABLE_TEST, 1, start),
+        tel(TEL_TX, 16, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x69, tpciData(seq), 0xD6, 0x02, PID_TABLE_TEST,
+            0x10,
+        start, t0, t1, a0, a1}),
+        telAckRx(seq));
+}
+static Telegrams telAssocReadRejected(const int seq, const int count, const int start)
+{
+    return telegrams(
+        telValueReadAt(seq, 2, PID_TABLE_TEST, count, start), telValueResponseNeg(seq, 2, PID_TABLE_TEST, start));
+}
 // the property description of PID_TABLE with the fixed maximum number of elements
-#define TEL_ASSOC_DESC(seq) \
-    TEL_DESC_READ(seq, 2, PID_TABLE_TEST), \
-    {TEL_TX, 15, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(seq), 0xD9, 0x02, PID_TABLE_TEST, 0x00, \
-                              PDT_GENERIC_04, ASSOC_MAX_HIGH, ASSOC_MAX_LOW, ACCESS_RO}}, \
-    TEL_ACK_RX(seq)
+static Telegrams telAssocDesc(const int seq)
+{
+    return telegrams(
+        telDescRead(seq, 2, PID_TABLE_TEST),
+        tel(TEL_TX, 15, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, tpciData(seq), 0xD9, 0x02, PID_TABLE_TEST,
+            0x00,
+        PDT_GENERIC_04, ASSOC_MAX_HIGH, ASSOC_MAX_LOW, ACCESS_RO}),
+        telAckRx(seq));
+}
 
 // The table of 3 associations (TSAP 1/ASAP 1, TSAP 2/ASAP 3, TSAP 1/ASAP 2) in a segment of 16 octets at 0x3700,
 // written with A_Memory_Write in Loading: the segment holds (16 - 2) / 4 = 3 elements
-#define TEL_LOAD_ASSOC_TABLE(s) \
-    TEL_START_LOADING((s) + 0, 2), TEL_ALLOC((s) + 1, 2, 0x00, 0x10, 0x00, 0x00, 0x02), \
-    TEL_TABLE_REFERENCE((s) + 2, 2, 0x37, 0x00), \
-    TEL_MEMORY_WRITE_8((s) + 3, 0x05, 0x00, 0x00, 0x03, 0x00, 0x01, 0x00, 0x01, 0x00, 0x02), \
-    TEL_MEMORY_WRITE_8((s) + 4, 0x05, 0x08, 0x00, 0x03, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00)
+static Telegrams telLoadAssocTable(const int s)
+{
+    return telegrams(
+        telStartLoading((s) + 0, 2), telAlloc((s) + 1, 2, 0x00, 0x10, 0x00, 0x00, 0x02),
+        telTableReference((s) + 2, 2, 0x37, 0x00),
+        telMemoryWrite8((s) + 3, 0x05, 0x00, 0x00, 0x03, 0x00, 0x01, 0x00, 0x01, 0x00, 0x02),
+        telMemoryWrite8((s) + 4, 0x05, 0x08, 0x00, 0x03, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00));
+}
 
 // Without a table PID_TABLE has no elements: element 0 is 0, element 1 does not exist. In Loading the content is not
 // valid yet, in Loaded the elements are read from the table. After the Unload the table has no elements any more. The
 // maximum number of elements does not change.
-static Telegram associationTableTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_ASSOC_COUNT(0, 0x00),
-    TEL_ASSOC_READ_REJECTED(1, 1, 0x01),
-    TEL_ASSOC_DESC(2),
-    TEL_LOAD_ASSOC_TABLE(3),
-    TEL_ASSOC_COUNT(8, 0x00),
-    TEL_ASSOC_READ_REJECTED(9, 1, 0x01),
-    TEL_ASSOC_DESC(10),
-    TEL_LOAD_EVENT(11, 2, 0x02, 0x01),
-    TEL_ASSOC_COUNT(12, 0x03),
-    TEL_ASSOC_READ(13, 0x01, 0x00, 0x01, 0x00, 0x01),
-    TEL_ASSOC_READ(14, 0x02, 0x00, 0x02, 0x00, 0x03),
-    TEL_ASSOC_READ(15, 0x03, 0x00, 0x01, 0x00, 0x02),
-    TEL_ASSOC_READ_REJECTED(16, 1, 0x04),
+static Telegrams associationTableTelegrams = telegrams(
+    telConnect(),
+    telAssocCount(0, 0x00),
+    telAssocReadRejected(1, 1, 0x01),
+    telAssocDesc(2),
+    telLoadAssocTable(3),
+    telAssocCount(8, 0x00),
+    telAssocReadRejected(9, 1, 0x01),
+    telAssocDesc(10),
+    telLoadEvent(11, 2, 0x02, 0x01),
+    telAssocCount(12, 0x03),
+    telAssocRead(13, 0x01, 0x00, 0x01, 0x00, 0x01),
+    telAssocRead(14, 0x02, 0x00, 0x02, 0x00, 0x03),
+    telAssocRead(15, 0x03, 0x00, 0x01, 0x00, 0x02),
+    telAssocReadRejected(16, 1, 0x04),
     // 2 elements (8 octets) fit into a standard frame
-    TEL_VALUE_READ_AT(17, 2, PID_TABLE_TEST, 2, 0x02),
-    {TEL_TX, 20, 0, 0, nullptr,
-     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6D, TPCI_DATA(17), 0xD6, 0x02, PID_TABLE_TEST, 0x20, 0x02,
-      0x00, 0x02, 0x00, 0x03, 0x00, 0x01, 0x00, 0x02}},
-    TEL_ACK_RX(17),
-    TEL_ASSOC_READ_REJECTED(18, 2, 0x03),
+    telValueReadAt(17, 2, PID_TABLE_TEST, 2, 0x02),
+    tel(TEL_TX, 20, 0, 0, nullptr,
+     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6D, tpciData(17), 0xD6, 0x02, PID_TABLE_TEST, 0x20, 0x02,
+      0x00, 0x02, 0x00, 0x03, 0x00, 0x01, 0x00, 0x02}),
+    telAckRx(17),
+    telAssocReadRejected(18, 2, 0x03),
 #if SBLIB_MAX_APDU_LENGTH == 15
-    TEL_ASSOC_READ_REJECTED(19, 3, 0x01), // 12 octets do not fit
+    telAssocReadRejected(19, 3, 0x01), // 12 octets do not fit
 #else
-    TEL_ASSOC_READ_REJECTED(19, 4, 0x01), // with long APDUs (test_prot_memory_lf.cpp) there are only 3 elements
+    telAssocReadRejected(19, 4, 0x01), // with long APDUs (test_prot_memory_lf.cpp) there are only 3 elements
 #endif
     // element 0 with count 3 is answered with count 1 (KNX 03_03_07 3.4.4.1)
-    TEL_VALUE_READ_AT(20, 2, PID_TABLE_TEST, 3, 0x00),
-    {TEL_TX, 14, 0, 0, nullptr,
-     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, TPCI_DATA(20), 0xD6, 0x02, PID_TABLE_TEST, 0x10, 0x00,
-      0x00, 0x03}},
-    TEL_ACK_RX(20),
+    telValueReadAt(20, 2, PID_TABLE_TEST, 3, 0x00),
+    tel(TEL_TX, 14, 0, 0, nullptr,
+     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, tpciData(20), 0xD6, 0x02, PID_TABLE_TEST, 0x10, 0x00,
+      0x00, 0x03}),
+    telAckRx(20),
     // read only: a write is rejected, the table is unchanged
-    {TEL_RX, 16, 0, 0, nullptr,
-     {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(21), 0xD7, 0x02, PID_TABLE_TEST, 0x10, 0x01,
-      0x00, 0x05, 0x00, 0x05}},
-    TEL_ACK_TX(21), TEL_VALUE_RESPONSE_NEG(21, 2, PID_TABLE_TEST, 0x01),
-    TEL_ASSOC_READ(22, 0x01, 0x00, 0x01, 0x00, 0x01),
-    TEL_LOAD_EVENT(23, 2, 0x04, 0x00),
-    TEL_ASSOC_COUNT(24, 0x00),
-    TEL_ASSOC_READ_REJECTED(25, 1, 0x01),
-    TEL_ASSOC_DESC(26),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+    tel(TEL_RX, 16, 0, 0, nullptr,
+     {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, tpciData(21), 0xD7, 0x02, PID_TABLE_TEST, 0x10, 0x01,
+      0x00, 0x05, 0x00, 0x05}),
+    telAckTx(21), telValueResponseNeg(21, 2, PID_TABLE_TEST, 0x01),
+    telAssocRead(22, 0x01, 0x00, 0x01, 0x00, 0x01),
+    telLoadEvent(23, 2, 0x04, 0x00),
+    telAssocCount(24, 0x00),
+    telAssocReadRejected(25, 1, 0x01),
+    telAssocDesc(26),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // A table head with 5 associations in a segment of 16 octets (at most 3): the number is limited to the segment, the
 // elements behind the segment are not read
-static Telegram inconsistentHeadTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_START_LOADING(0, 2), TEL_ALLOC(1, 2, 0x00, 0x10, 0x00, 0x00, 0x02),
-    TEL_MEMORY_WRITE_8(2, 0x05, 0x00, 0x00, 0x05, 0x00, 0x01, 0x00, 0x01, 0x00, 0x02),
-    TEL_MEMORY_WRITE_8(3, 0x05, 0x08, 0x00, 0x03, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00),
-    TEL_LOAD_EVENT(4, 2, 0x02, 0x01),
-    TEL_ASSOC_COUNT(5, 0x03),
-    TEL_ASSOC_READ(6, 0x03, 0x00, 0x01, 0x00, 0x02),
-    TEL_ASSOC_READ_REJECTED(7, 1, 0x04),
-    TEL_ASSOC_READ_REJECTED(8, 1, 0x05),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams inconsistentHeadTelegrams = telegrams(
+    telConnect(),
+    telStartLoading(0, 2), telAlloc(1, 2, 0x00, 0x10, 0x00, 0x00, 0x02),
+    telMemoryWrite8(2, 0x05, 0x00, 0x00, 0x05, 0x00, 0x01, 0x00, 0x01, 0x00, 0x02),
+    telMemoryWrite8(3, 0x05, 0x08, 0x00, 0x03, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00),
+    telLoadEvent(4, 2, 0x02, 0x01),
+    telAssocCount(5, 0x03),
+    telAssocRead(6, 0x03, 0x00, 0x01, 0x00, 0x02),
+    telAssocReadRejected(7, 1, 0x04),
+    telAssocReadRejected(8, 1, 0x05),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // An empty device without an allocated segment, read in the order of the ETS before a download: the description has
 // the fixed maximum (not 0, KNX 03_03_07 3.4.3.1), element 0 is 0 and the elements from 1 on do not exist
-static Telegram emptyDeviceTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_ASSOC_DESC(0),
-    TEL_ASSOC_COUNT(1, 0x00),
-    TEL_ASSOC_READ_REJECTED(2, 1, 0x01),
-    TEL_ASSOC_READ_REJECTED(3, 2, 0x01),
-    TEL_ASSOC_READ_REJECTED(4, 1, 0x02),
-    TEL_ASSOC_READ_REJECTED(5, 1, 0xFF),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams emptyDeviceTelegrams = telegrams(
+    telConnect(),
+    telAssocDesc(0),
+    telAssocCount(1, 0x00),
+    telAssocReadRejected(2, 1, 0x01),
+    telAssocReadRejected(3, 2, 0x01),
+    telAssocReadRejected(4, 1, 0x02),
+    telAssocReadRejected(5, 1, 0xFF),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // The other interface objects have no PID_TABLE
-static Telegram otherObjectsTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_VALUE_READ_AT(0, 1, PID_TABLE_TEST, 1, 0x00), TEL_VALUE_RESPONSE_NEG(0, 1, PID_TABLE_TEST, 0x00),
-    TEL_VALUE_READ_AT(1, 3, PID_TABLE_TEST, 1, 0x00), TEL_VALUE_RESPONSE_NEG(1, 3, PID_TABLE_TEST, 0x00),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams otherObjectsTelegrams = telegrams(
+    telConnect(),
+    telValueReadAt(0, 1, PID_TABLE_TEST, 1, 0x00), telValueResponseNeg(0, 1, PID_TABLE_TEST, 0x00),
+    telValueReadAt(1, 3, PID_TABLE_TEST, 1, 0x00), telValueResponseNeg(1, 3, PID_TABLE_TEST, 0x00),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
-#define ASSOC_TABLE_TEST_CASE(NAME, TITLE, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, SYSTEMB_MANUFACTURER, SYSTEMB_DEVICE, SYSTEMB_VERSION, 0, nullptr, \
-                             systemBSetupVerifyMode, nullptr, nullptr, nullptr, TELEGRAMS}
-ASSOC_TABLE_TEST_CASE(testCaseAssociationTable, "SYSTEM B PID_TABLE of the association table object",
-                      associationTableTelegrams);
-ASSOC_TABLE_TEST_CASE(testCaseOtherObjects, "SYSTEM B PID_TABLE of the other objects", otherObjectsTelegrams);
-ASSOC_TABLE_TEST_CASE(testCaseInconsistentHead, "SYSTEM B PID_TABLE with an inconsistent table head",
-                      inconsistentHeadTelegrams);
-ASSOC_TABLE_TEST_CASE(testCaseEmptyDevice, "SYSTEM B PID_TABLE of an empty device", emptyDeviceTelegrams);
+static Test_Case testCaseAssociationTable =
+    makeSystemBTestCase("SYSTEM B PID_TABLE of the association table object",
+                        associationTableTelegrams.data(), systemBSetupVerifyMode, nullptr);
+static Test_Case testCaseOtherObjects =
+    makeSystemBTestCase("SYSTEM B PID_TABLE of the other objects",
+                        otherObjectsTelegrams.data(), systemBSetupVerifyMode, nullptr);
+static Test_Case testCaseInconsistentHead =
+    makeSystemBTestCase("SYSTEM B PID_TABLE with an inconsistent table head",
+                        inconsistentHeadTelegrams.data(), systemBSetupVerifyMode, nullptr);
+static Test_Case testCaseEmptyDevice =
+    makeSystemBTestCase("SYSTEM B PID_TABLE of an empty device",
+                        emptyDeviceTelegrams.data(), systemBSetupVerifyMode, nullptr);
 
 TEST_CASE("SYSTEM B PID_TABLE", "[protocol][assoc-table]")
 {
