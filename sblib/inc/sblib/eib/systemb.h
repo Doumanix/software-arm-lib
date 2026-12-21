@@ -123,7 +123,8 @@ private:
      * default state, that is Unloaded and length 0. The table addresses of all five objects are set to 0 like after an
      * Unload, no memory is allocated (03_05_03 3.5.1.2 p. 40, 03_05_01 4.20.3.3.6). So the whole memory of the
      * allocation [UserEepromSYSTEMB::ALLOCATION_START, UserEepromSYSTEMB::ALLOCATION_END) is unused and set to 00h
-     * (03_05_02 3.7.1.2.3.2.2), whichever table held the data and also after an Unload. The Erase Codes 02h and 07h
+     * (03_05_02 3.7.1.2.3.2.2), whichever table held the data and also after an Unload. All Authorisation Keys get
+     * their default FFFFFFFFh (03_05_02 3.7.1.2.3.2.3, see keyWrite()). The Erase Codes 02h and 07h
      * reset the device to its ex-factory state, which Resources are reset is implementation dependent (03_05_02
      * 3.7.1.2.3.1 Table 4 p. 82).
      */

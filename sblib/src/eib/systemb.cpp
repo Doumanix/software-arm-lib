@@ -161,6 +161,14 @@ void SYSTEMB::resetToDefaultState()
         eeprom->setLoadState(objectIdx, LS_UNLOADED);
         eeprom->setErrorCode(objectIdx - 1, 0);
     }
+
+    // The Authorisation Keys of the level of the Management Client and of the higher levels get their default
+    // (03_05_02 3.7.1.2.3.2.3, Erase Codes 02h and 07h). The client always has the level 0 (06 Profiles 4.2 note 10),
+    // so all keys are set to FFFFFFFFh, the ex-factory value (note 15).
+    for (uint32_t level = 0; level < UserEepromSYSTEMB::KEY_LEVELS; level++)
+    {
+        eeprom->setAccessKey(level, UserEepromSYSTEMB::KEY_INVALID);
+    }
 }
 
 void SYSTEMB::userMemoryWriteFailed() const

@@ -1,6 +1,6 @@
 /*
  * Tests of the key table of System B with the user EEPROM in RAM: the keys of A_Key_Write (KNX 03_03_07 3.5.8) stay
- * after a restart.
+ * after a restart, and the Master Reset sets them to their default as 03_05_02 3.7.1.2.3.2.3 demands.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -73,4 +73,35 @@ TEST_CASE("SYSTEM B keeps the keys of A_Key_Write after a restart", "[userEeprom
     bcu.reset();
     bcu = startSystemB();
     checkKeys(*bcu, KEYS);
+}
+
+// KNX 03_05_02 3.7.1.2.3.2.3: the Confirmed Restart (01h) does not change the keys. "Reset to default" (02h) and "Reset
+// to default without IA" (07h) set the keys of the level of the Management Client and of the higher levels to their
+// default; the client always has the level 0 at System B (06 Profiles 4.2 note 10), so all keys get FFFFFFFFh.
+TEST_CASE("SYSTEM B Master Reset and the keys of A_Key_Write", "[userEeprom][key-write][master-reset][systemB]")
+{
+    IAP_Init_Flash(0xff);
+    std::unique_ptr<SystemBTest> bcu = startSystemB();
+    writeKeys(*bcu);
+    // the Master Reset resets the keys in softSystemReset(), the callback stops it before the reset itself
+    ResetStop resetStop;
+    bcu->setUsrCallback(&resetStop);
+
+    SECTION("01h Confirmed Restart")
+    {
+        REQUIRE(bcu->masterResetErase(T_MASTERRESET_CONFIRMED_RESTART, 0) == T_RESTART_NO_ERROR);
+        CHECK_THROWS_AS(bcu->softSystemReset(), ResetReached);
+        checkKeys(*bcu, KEYS);
+    }
+
+    SECTION("02h Reset to default and 07h Reset to default without IA")
+    {
+        const uint8_t eraseCode = GENERATE(T_MASTERRESET_FACTORY_RESET, T_MASTERRESET_FACTORY_WO_IA);
+        CAPTURE(eraseCode);
+        REQUIRE(bcu->masterResetErase(eraseCode, 0) == T_RESTART_NO_ERROR);
+        CHECK_THROWS_AS(bcu->softSystemReset(), ResetReached);
+        checkKeys(*bcu, DEFAULT_KEYS);
+    }
+
+    bcu->setUsrCallback(nullptr);
 }
