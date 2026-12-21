@@ -3,11 +3,11 @@
  * its descriptor (bit 13, KNX Spec 03_05_01 4.18.6.2.4.1.1 Table 87) sends an A_GroupValue_Read to its group address
  * after the reset of the application (03_05_01 4.18.6.2.4.1.3).
  *
- * Current behaviour, the spec leaves it open: 03_05_01 4.18.6.2.4.1.3 (p. 271) only says that the value shall be
- * updated after the reset. The library sends the read once after the start if the application is running, one telegram
- * per loop through the normal send queue. Communication enable and transmit enable of the object are conditions, like
- * for every other transmission. A change to loaded without a reset does not trigger a read. The test cases that rely
- * on this have the tag [interpretation].
+ * 03_05_01 4.18.6.2.4.1.3 (p. 271): "the RAM-flags of the Group Object shall be set after reset of the application and
+ * consequently an A_GroupValue_Read shall be issued". The library sets them once after the start if the application
+ * is running and sends one telegram per loop through the normal send queue, so communication enable and transmit
+ * enable of the object are conditions like for every other transmission. A change to loaded without a reset is no
+ * reset of the application and does not trigger a read.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -156,7 +156,7 @@ READ_INIT_TEST_CASE(testCaseNoRead, "SYSTEM B no value read on initialisation", 
 READ_INIT_TEST_CASE(testCaseLoadedLater, "SYSTEM B no value read after a later change to loaded", loadedLaterTelegrams);
 
 TEST_CASE("SYSTEM B value read on initialisation sends one read",
-          "[protocol][value-read-init][systemB][interpretation]")
+          "[protocol][value-read-init][systemB]")
 {
     // object 1 with the flag, object 2 without
     scenario = {static_cast<uint8_t>(ENABLED | VALUE_READ), ENABLED, LS_LOADED};
@@ -164,7 +164,7 @@ TEST_CASE("SYSTEM B value read on initialisation sends one read",
 }
 
 TEST_CASE("SYSTEM B value read on initialisation of two objects",
-          "[protocol][value-read-init][systemB][interpretation]")
+          "[protocol][value-read-init][systemB]")
 {
     scenario = {static_cast<uint8_t>(ENABLED | VALUE_READ), static_cast<uint8_t>(ENABLED | VALUE_READ), LS_LOADED};
     executeTest(BCU_07B0, &testCaseReadInitTwo);
@@ -177,7 +177,7 @@ TEST_CASE("SYSTEM B no value read without the flag", "[protocol][value-read-init
 }
 
 TEST_CASE("SYSTEM B no value read without communication or transmit enable",
-          "[protocol][value-read-init][systemB][interpretation]")
+          "[protocol][value-read-init][systemB]")
 {
     // the objects have the flag, but the common send path needs communication enable and transmit enable
     const uint8_t noCommunication = ENABLED & ~COMCONF_COMM;
@@ -188,14 +188,14 @@ TEST_CASE("SYSTEM B no value read without communication or transmit enable",
 }
 
 TEST_CASE("SYSTEM B no value read if the application is not loaded",
-          "[protocol][value-read-init][systemB][interpretation]")
+          "[protocol][value-read-init][systemB]")
 {
     scenario = {static_cast<uint8_t>(ENABLED | VALUE_READ), static_cast<uint8_t>(ENABLED | VALUE_READ), LS_UNLOADED};
     executeTest(BCU_07B0, &testCaseNoRead);
 }
 
 TEST_CASE("SYSTEM B no value read if the application is loaded later without a reset",
-          "[protocol][value-read-init][systemB][interpretation]")
+          "[protocol][value-read-init][systemB]")
 {
     scenario = {static_cast<uint8_t>(ENABLED | VALUE_READ), static_cast<uint8_t>(ENABLED | VALUE_READ), LS_UNLOADED};
     executeTest(BCU_07B0, &testCaseLoadedLater);
