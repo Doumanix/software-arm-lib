@@ -494,8 +494,8 @@ bool PropertiesBCU2::propertyValueReadTelegram(const int objectIdx, const Proper
     if (start == 0)
     {
         // element 0 holds the current number of elements
-        sendBuffer[telegramTpciIndex(sendBuffer) + 6] = HIGH_BYTE(numElements);
-        sendBuffer[telegramTpciIndex(sendBuffer) + 7] = lowByte(numElements);
+        sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET] = HIGH_BYTE(numElements);
+        sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_LOW_OFFSET] = lowByte(numElements);
         telegramAddApduLength(sendBuffer, 2);
         return true;
     }
@@ -519,11 +519,11 @@ bool PropertiesBCU2::propertyValueReadTelegram(const int objectIdx, const Proper
 
     if (type < PDT_CHAR_BLOCK)
     {
-        reverseCopy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), value, len);
+        reverseCopy(sendBuffer + (telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET), value, len);
     }
     else
     {
-        memcpy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), value, len);
+        memcpy(sendBuffer + (telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET), value, len);
     }
 
     telegramAddApduLength(sendBuffer, len);
@@ -546,14 +546,14 @@ bool PropertiesBCU2::propertyValueWriteTelegram(const int objectIdx, const Prope
     const PropertyDataType type = def->type();
 
     // A_PropertyValue_Write has the TPCI in octet 6 of a standard and in octet 7 of an extended frame
-    const int dataIndex = telegramTpciIndex(bcu->bus->telegram) + 6;
+    const int dataIndex = telegramTpciIndex(bcu->bus->telegram) + PROPERTY_VALUE_OFFSET;
     const uint8_t* data = bcu->bus->telegram + dataIndex;
     int len;
     if (type == PDT_CONTROL)
     {
         len = bcu->bus->telegramLen - (dataIndex + 1);
         const uint8_t state = bcu->storeLoadState(objectIdx, loadProperty(objectIdx, data, len));
-        sendBuffer[telegramTpciIndex(sendBuffer) + 6] = state;
+        sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET] = state;
         len = 1;
     }
     else
@@ -604,11 +604,11 @@ bool PropertiesBCU2::propertyValueWriteTelegram(const int objectIdx, const Prope
         }
         if (type < PDT_CHAR_BLOCK)
         {
-            reverseCopy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), value, len);
+            reverseCopy(sendBuffer + (telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET), value, len);
         }
         else
         {
-            memcpy(sendBuffer + (telegramTpciIndex(sendBuffer) + 6), value, len);
+            memcpy(sendBuffer + (telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET), value, len);
         }
         if (def->isEepromPointer())
             bcu->userEeprom->modified(true);
@@ -627,15 +627,15 @@ bool PropertiesBCU2::propertyDescReadTelegram(const int objectIdx, const Propert
     else
         def = &propertiesTab()[objectIdx][index];
 
-    sendBuffer[telegramTpciIndex(sendBuffer) + 4] = index;
+    sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_INDEX_OFFSET] = index;
 
     if (!def || !def->id)
     {
-        sendBuffer[telegramTpciIndex(sendBuffer) + 3] = propertyId;
-        sendBuffer[telegramTpciIndex(sendBuffer) + 5] = 0;
-        sendBuffer[telegramTpciIndex(sendBuffer) + 6] = 0;
-        sendBuffer[telegramTpciIndex(sendBuffer) + 7] = 0;
-        sendBuffer[telegramTpciIndex(sendBuffer) + 8] = 0;
+        sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_ID_OFFSET] = propertyId;
+        sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_TYPE_OFFSET] = 0;
+        sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_MAX_NR_OF_ELEM_HIGH_OFFSET] = 0;
+        sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_MAX_NR_OF_ELEM_LOW_OFFSET] = 0;
+        sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_ACCESS_OFFSET] = 0;
         return false; // not found
     }
 
@@ -655,11 +655,12 @@ bool PropertiesBCU2::propertyDescReadTelegram(const int objectIdx, const Propert
     else
         numElems = 1;
 
-    sendBuffer[telegramTpciIndex(sendBuffer) + 3] = def->id;
-    sendBuffer[telegramTpciIndex(sendBuffer) + 5] = def->control & (PC_TYPE_MASK | PC_WRITABLE);
-    sendBuffer[telegramTpciIndex(sendBuffer) + 6] = (numElems >> 8) & 15;
-    sendBuffer[telegramTpciIndex(sendBuffer) + 7] = numElems;
-    sendBuffer[telegramTpciIndex(sendBuffer) + 8] = def->control & PC_WRITABLE ? 0xf1 : 0x50; // wild guess from bus traces
+    sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_ID_OFFSET] = def->id;
+    sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_TYPE_OFFSET] = def->control & (PC_TYPE_MASK | PC_WRITABLE);
+    sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_MAX_NR_OF_ELEM_HIGH_OFFSET] = (numElems >> 8) & 15;
+    sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_MAX_NR_OF_ELEM_LOW_OFFSET] = numElems;
+    sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_ACCESS_OFFSET] =
+        def->control & PC_WRITABLE ? 0xf1 : 0x50; // wild guess from bus traces
 
     return true;
 }
