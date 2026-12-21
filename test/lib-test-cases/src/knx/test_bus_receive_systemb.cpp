@@ -11,6 +11,8 @@
 #include <bus_line_model.h>
 #include <iap_emu.h>
 
+#include <sblib/eib/apci.h>
+#include <sblib/eib/knx_lpdu.h>
 #include <sblib/eib/systemb.h>
 #include <sblib/eib/userEepromStore.h>
 #include <sblib/eib/userMemoryExtension.h>
@@ -26,6 +28,11 @@ namespace
     constexpr int MANUFACTURER = 0x0004;
     constexpr int DEVICE_TYPE = 0x0001;
     constexpr int VERSION = 0x01;
+
+    constexpr uint16_t SOURCE_ADDRESS = 0x1201;      // 1.2.1, the other device
+    constexpr uint8_t GROUP_VALUE_APDU_LENGTH = 1;   // the octet with the APCI and the 1 bit value
+    constexpr uint8_t GROUP_VALUE = 1;               // the value in the lower bits of the APCI octet
+    constexpr unsigned int FRAME_LENGTH = 8;         // control, addresses, length, TPCI, APCI, without the checksum
 
     constexpr uint16_t OWN_ADDRESS = 0x1105;          // 1.1.5
     constexpr uint16_t GROUP_ADDRESS = 0x0801;        // 1/0/1
@@ -77,10 +84,11 @@ namespace
          */
         bool receive(const uint16_t destination)
         {
-            const std::vector<uint8_t> frame = BusLineModel::withChecksum(
-                {0xBC, 0x12, 0x01, static_cast<uint8_t>(destination >> 8), static_cast<uint8_t>(destination & 255), 0xE1,
-                 0x00, 0x81});
-            model.transmit(frame);
+            uint8_t frame[FRAME_LENGTH] = {};
+            lpduInitStandardFrame(frame, PRIORITY_LOW, SOURCE_ADDRESS, destination, true, LPDU_HOP_COUNT_DEFAULT,
+                                  GROUP_VALUE_APDU_LENGTH);
+            setApciCommand(frame, APCI_GROUP_VALUE_WRITE_PDU, GROUP_VALUE);
+            model.transmit(BusLineModel::withChecksum(BusLineModel::Bytes(frame, frame + FRAME_LENGTH)));
             REQUIRE(model.runUntilQuiet(LINE_LIMIT));
             const bool taken = bus.telegramReceived();
             bus.discardReceivedTelegram();

@@ -12,6 +12,7 @@
 #include <bus_line_model.h>
 #include <iap_emu.h>
 #include <sblib/eib/bus_const.h>
+#include <sblib/eib/knx_lpdu.h>
 #include <sblib/eib/systemb.h>
 #include <sblib/eib/typesSYSTEMB.h>
 #include <cstring>
@@ -21,6 +22,7 @@
 
 namespace
 {
+    constexpr uint16_t FIRST_GROUP_ADDRESS = 0x0801; // 1/0/1, the address of the first object
     constexpr uint16_t OWN_ADDRESS = 0x1101; // 1.1.1, the source of the frames the bus sends
     constexpr uint64_t LINE_LIMIT = 2000000; // the longest time the line runs until it is quiet, in microseconds
 
@@ -161,7 +163,7 @@ namespace
             for (const BusLineModel::Frame& sent: model.sent())
             {
                 CHECK(sent.parityOk);
-                if (sent.bytes[0] & SB_TEL_ACK_FRAME_FLAG)
+                if (sent.bytes.front() & SB_TEL_ACK_FRAME_FLAG)
                 {
                     frames.push_back(sent.bytes);
                 }
@@ -570,8 +572,7 @@ TEST_CASE("SYSTEMB RAM flags of the group objects", "[com_objects_systemb]")
         CHECK((flags[0] & COMFLAG_TRANS_MASK) == COMFLAG_ERROR);
         const std::vector<BusLineModel::Bytes> sent = line.sentFrames();
         REQUIRE(sent.size() == 1);
-        CHECK(sent[0][3] == 0x08);
-        CHECK(sent[0][4] == 0x01);
+        CHECK(lpduDestinationAddress(sent[0].data()) == FIRST_GROUP_ADDRESS);
     }
 
     SECTION("the odd object uses the high nibble")
@@ -1011,7 +1012,7 @@ TEST_CASE("SYSTEMB value of a 1 bit object above 6 bit does not change the APCI 
     REQUIRE(f.bcu.comObjects->sendNextGroupTelegram());
     const std::vector<BusLineModel::Bytes> sent = line.sentFrames();
     REQUIRE(sent.size() == 1);
-    BusLineModel::Bytes frame = sent[0];
+    BusLineModel::Bytes frame = sent.front();
     uint8_t* telegram = frame.data();
     CHECK(apciCommand(telegram) == (APCI_GROUP_VALUE_WRITE_PDU | 0x01));
     CHECK((telegram[telegramTpciIndex(telegram) + 1] & 0xC0) == 0x80);
