@@ -70,15 +70,13 @@ public:
      *
      * @details The code is 1, "general device fault (e.g. RAM, EEPROM, UI, watchdog, ...)" of DPT_ErrorClass_System
      *          (KNX 03_07_02 20.011): writing the non-volatile memory failed, not its size (that is 6). KNX 03_05_01
-     *          4.2.28 assigns no code to a cause, so this is an interpretation. The code is the cause of the load
-     *          event that set Error. Deliberate deviation (interpretation): 4.2.28 speaks of the last error before the
-     *          transition to Error, here the first one stays, because a write failure while the load event cleans up
-     *          (e.g. after the code 6 or 8 of the data relative allocation) or stores its Error would hide the
-     *          actual cause. Later errors in Error don't change the code either (4.2.28). Between load events outside
-     *          of Error the code is 0, so a code that is not 0 is kept. The
-     *          code is in the user EEPROM like the load state: if the flush fails, it stays in the RAM mirror until the
-     *          next flush. Unload sets it to 0. The device object and other indexes have no error code and are
-     *          ignored.
+     *          4.2.28 assigns no code to a cause, so this is an interpretation. The property holds "the last error
+     *          that occurred before the load state 'Error' is set" (4.2.28): a write failure while the load event
+     *          cleans up (e.g. after the code 6 or 8 of the data relative allocation) replaces the code of the load
+     *          event. Both callers only reach objects that change to Error with this load event, an object that is in
+     *          Error already keeps its code. The code is in the user EEPROM like the load state: if the flush fails, it
+     *          stays in the RAM mirror until the next flush. Unload sets it to 0. The device object and other indexes
+     *          have no error code and are ignored.
      */
     void setWriteFailedErrorCode(int objectIdx) const;
 

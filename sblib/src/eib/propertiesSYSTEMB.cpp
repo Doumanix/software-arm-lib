@@ -51,17 +51,9 @@ static void setObjectErrorCode(SYSTEMB* bcu, const int objectIdx, const uint8_t 
 
 void PropertiesSYSTEMB::setWriteFailedErrorCode(const int objectIdx) const
 {
-    const auto tableIdx = static_cast<uint32_t>(objectIdx - 1);
-    UserEepromSYSTEMB* const userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
-    if ((tableIdx >= UserEepromSYSTEMB::MCB_COUNT) || (userEeprom->errorCode(tableIdx) != ERROR_CLASS_NO_FAULT))
-    {
-        // No error code, or the cause of the load event that set Error: neither a write failure while that event
-        // cleans up nor a later error in Error replaces it. Deliberate deviation (interpretation): 03_05_01 4.2.28
-        // speaks of the last error before the transition to Error, here the first one stays, because a write failure
-        // while cleaning up would hide the actual cause.
-        return;
-    }
-    // interpretation: writing the non-volatile memory failed (03_05_01 4.2.28, 03_07_02 20.011)
+    // the last error before the transition to Error counts (03_05_01 4.2.28), the code replaces one the load event set
+    // before; interpretation: writing the non-volatile memory failed (03_07_02 20.011). setObjectErrorCode() ignores
+    // the device object.
     setObjectErrorCode(bcu, objectIdx, ERROR_CLASS_GENERAL_DEVICE_FAULT);
 }
 
@@ -107,7 +99,8 @@ static bool setAllocation(UserEepromSYSTEMB* userEeprom, const uint32_t tableIdx
  * the allocation size and the MCB size are 0 as well.
  *
  * If a write of the allocation or of the fill byte fails, the load state is Error: an error during the load process
- * (KNX 03_05_01 4.23.2.3.2), see downloadWriteFailed(). The code 8 or 6 is set before, it stays.
+ * (KNX 03_05_01 4.23.2.3.2), see downloadWriteFailed(). Its code 1 replaces the code 8 or 6 set before, the last
+ * error before the transition to Error counts (4.2.28).
  *
  * DMP_LoadStateMachineWrite_RCo_Mem (APCI_MEMORY_WRITE_PDU) See KNX Spec. 3/5/2 3.28.2 p.109  (deprecated) or
  * DMP_LoadStateMachineWrite_RCo_IO (ApciPropertyValueWrite) See KNX Spec. 3/5/2 3.28.3.4 p.116
