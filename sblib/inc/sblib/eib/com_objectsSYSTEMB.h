@@ -85,6 +85,43 @@ protected:
     uint8_t* objectConfigTable() override;
     [[nodiscard]] bool readObjectConfigTable(uint32_t offset, uint8_t* buffer, uint32_t length) override;
     uint8_t* objectFlagsTable() override;
+
+private:
+    /**
+     * @brief Tells whether an association table of length 0 stands for the standard association table.
+     * @details A loaded association table with the length 0 is the standard association table, the ASAP is the TSAP
+     *          (KNX 03_05_01 4.17.5.2.5). The content of PID_TABLE is valid in the load state Loaded only.
+     * @return true if the association table is loaded
+     */
+    [[nodiscard]] bool isStandardAssociationTable() const;
+
+    /**
+     * @brief Handles a group telegram for the group object of one association.
+     * @param objno     Number of the group object, the first object is 0; an object that is not in the group object
+     *                  table is ignored
+     * @param numObjs   Number of group objects
+     * @param addr      Group address of the telegram
+     * @param apci      APCI of the telegram
+     * @param tel       The telegram
+     * @param trg_objno Number of the object that triggered the telegram, which is not updated; -1 for a telegram
+     *                  from the bus
+     */
+    void processAssociation(int objno, int numObjs, uint16_t addr, int apci, uint8_t* tel, int trg_objno);
+
+    /**
+     * @brief Group address of an object for the standard association table, see isStandardAssociationTable().
+     * @param objno        Number of the group object, the first object is 0
+     * @param addressCount Number of group addresses in the group address table
+     * @return the group address with the index objno + 1 in the group address table, 0 if the standard association
+     *         table does not apply or the address table has no such index
+     */
+    [[nodiscard]] int standardGroupAddress(int objno, uint16_t addressCount) const;
+
+    /**
+     * @param addressTablePos Index in the group address table, the first group address is 1
+     * @return the group address, 0 if it can't be read
+     */
+    [[nodiscard]] int readGroupAddress(int addressTablePos) const;
 };
 
 #endif /* SBLIB_KNX_COM_OBJECTS_SYSTEMB_H_ */

@@ -122,16 +122,12 @@ void SYSTEMB::resetToDefaultState()
 {
     UserEepromSYSTEMB* eeprom = static_cast<UserEepromSYSTEMB*>(userEeprom);
 
-    // the tables are cleared with the size of their allocated segment, so do this before the size is cleared
-    for (uint32_t objectIdx = OBJECT_IDX_ADDRESS_TABLE; objectIdx <= OBJECT_IDX_ASSOCIATION_TABLE; objectIdx++)
-    {
-        const uint32_t addr = eeprom->tableAddr(objectIdx - 1);
-        const uint32_t size = eeprom->allocationSize(objectIdx - 1);
-        if ((addr != 0) && (size != 0))
-        {
-            eeprom->fill(addr, size, 0);
-        }
-    }
+    // No memory is allocated after the reset, so all memory of the allocation is unused and set to 00h: what the
+    // tables 1 to 5 hold now, and what an Unload left (03_05_02 3.7.1.2.3.2.2). A write error is handled like the
+    // errors of the writes below: the result is not evaluated, a failed user EEPROM is found when it is flushed
+    // (BcuDefault::flushUserMemoryBeforeStop()).
+    constexpr uint32_t ALLOCATION_SIZE = UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START;
+    eeprom->fill(UserEepromSYSTEMB::ALLOCATION_START, ALLOCATION_SIZE, 0);
 
     // the load states are indexed by the interface object index, the table index is one less
     for (uint32_t objectIdx = OBJECT_IDX_ADDRESS_TABLE; objectIdx <= OBJECT_IDX_APPLICATION_PROGRAM2; objectIdx++)
