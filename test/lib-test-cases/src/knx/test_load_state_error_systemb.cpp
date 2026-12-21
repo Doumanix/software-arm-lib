@@ -506,11 +506,8 @@ TEST_CASE("SYSTEM B: a failed write of the data relative allocation sets the loa
     RejectingFixture f;
     constexpr uint8_t FILL_MODE = 0x01;
     constexpr uint8_t FILL_BYTE = 0xA5;
-    // DPT_ErrorClass_System (KNX 03_07_02 20.011)
-    constexpr uint8_t ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY = 6;
-    constexpr uint8_t ERROR_CODE_MEMORY_ALLOCATION_SIZE_ZERO = 8;
-    uint32_t size = 0x10;
-    uint8_t code = ERROR_CODE_GENERAL_DEVICE_FAULT;
+    const uint32_t size = 0x10;
+    const uint8_t code = ERROR_CODE_GENERAL_DEVICE_FAULT;
     REQUIRE(loadEvent(f.bcu, OT_ASSOC_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
 
     SECTION("table reference")
@@ -529,21 +526,39 @@ TEST_CASE("SYSTEM B: a failed write of the data relative allocation sets the loa
         f.eeprom->rejectWrites(UserEepromSYSTEMB::ALLOCATION_START, 1);
     }
 
-    // The size 0 and a segment that doesn't fit end in Error with their own code (03_05_01 4.2.28), the table
-    // reference is set to 0 (03_05_03 3.5.1.2). That write fails afterwards, while the load event cleans up: the code
-    // of the load event stays.
+    CHECK(FAILS_HARD_IN_DEBUG(loadEvent(f.bcu, OT_ASSOC_TABLE, dataRelativeAllocationIo(size, FILL_MODE, FILL_BYTE)))
+          == LS_ERROR);
+    f.checkLoadingObjectsInError(OT_ASSOC_TABLE, code);
+}
+
+// Interpretation, the spec is read two ways: KNX 03_05_01 4.2.28 speaks of the last error before the transition to
+// Error. If the load event cleans up after the size 0 or a segment that doesn't fit (the table reference is set to 0,
+// 03_05_03 3.5.1.2) and that write fails too, the library keeps the code of the first error, the cause of the load
+// event, because a write error while cleaning up would hide it.
+TEST_CASE("SYSTEM B: a failed write while the load event cleans up keeps the first error code",
+          "[userEeprom][loadStateError][systemB][interpretation]")
+{
+    RejectingFixture f;
+    constexpr uint8_t FILL_MODE = 0x01;
+    constexpr uint8_t FILL_BYTE = 0xA5;
+    // DPT_ErrorClass_System (KNX 03_07_02 20.011)
+    constexpr uint8_t ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY = 6;
+    constexpr uint8_t ERROR_CODE_MEMORY_ALLOCATION_SIZE_ZERO = 8;
+    uint32_t size = 0;
+    uint8_t code = ERROR_CODE_MEMORY_ALLOCATION_SIZE_ZERO;
+    REQUIRE(loadEvent(f.bcu, OT_ASSOC_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
+    f.eeprom->rejectWrites(f.propertyAddress(OT_ASSOC_TABLE, PID_TABLE_REFERENCE), 2);
+
     SECTION("table reference set to 0 after the size 0")
     {
         size = 0;
         code = ERROR_CODE_MEMORY_ALLOCATION_SIZE_ZERO;
-        f.eeprom->rejectWrites(f.propertyAddress(OT_ASSOC_TABLE, PID_TABLE_REFERENCE), 2);
     }
 
     SECTION("table reference set to 0 after a segment that doesn't fit")
     {
         size = UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START + 1;
         code = ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY;
-        f.eeprom->rejectWrites(f.propertyAddress(OT_ASSOC_TABLE, PID_TABLE_REFERENCE), 2);
     }
 
     CHECK(FAILS_HARD_IN_DEBUG(loadEvent(f.bcu, OT_ASSOC_TABLE, dataRelativeAllocationIo(size, FILL_MODE, FILL_BYTE)))
