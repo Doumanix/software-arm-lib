@@ -121,12 +121,24 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
     bcuUnderTest->userRam->deviceControl() |= DEVCTRL_MEM_AUTO_RESPONSE;
 }
 
-// step function to check the restart scheduled by the Master Reset (variable = expected RestartType)
-static void checkScheduledRestart([[maybe_unused]] void* state, unsigned int expectedType)
+// The restart of the BCU is observed by its effect: a scheduled restart makes loop() send the T_Disconnect of the
+// direct connection before the restart (03_05_02 3.7.1.1), the device is connected in these tests. So after loop() a
+// frame waits to be sent if the Master Reset scheduled a restart, and none waits if it did not.
+// step function (variable = 1: a restart is scheduled, 0: none)
+static void checkScheduledRestart([[maybe_unused]] void* state, unsigned int restartScheduled)
 {
-    CHECK(static_cast<unsigned int>(bcuUnderTest->restartType) == expectedType);
+    if (restartScheduled != 0)
+    {
+        CHECK(bcuUnderTest->bus->sendingFrame());
+    }
+    else
+    {
+        CHECK_FALSE(bcuUnderTest->bus->sendingFrame());
+    }
 }
-#define TEL_CHECK_RESTART(type) {LOOP, 0, 0, static_cast<unsigned int>(type), checkScheduledRestart, {0}}
+static constexpr unsigned int NO_RESTART = 0;
+static constexpr unsigned int RESTART_SCHEDULED = 1;
+#define TEL_CHECK_RESTART(scheduled) {LOOP, 0, 1, scheduled, checkScheduledRestart, {0}}
 
 // Number of calls of loop() that the restart needs at most: the timeout has expired, the reset is the first action
 static constexpr int RESTART_LOOP_LIMIT = 4;
@@ -259,7 +271,7 @@ static void checkOwnAddress([[maybe_unused]] void* state, unsigned int expectedA
     TEL_ACK_RX(seq)
 #define TEL_ERROR_UNSUPPORTED_ERASE_CODE(seq, eraseCode) \
     TEL_MASTER_RESET(seq, eraseCode, 0x00), TEL_MASTER_RESET_RESPONSE(seq, 0x02, 0x00, 0x00), \
-    TEL_CHECK_RESTART(RestartType::None)
+    TEL_CHECK_RESTART(NO_RESTART)
 // the device disconnects before the restart (3.7.1.1)
 #define TEL_DEVICE_DISCONNECT {TEL_TX, 7, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0x81}}
 
@@ -336,7 +348,7 @@ static Telegram confirmedRestartTelegrams[] =
 {
     TEL_SETUP,
     TEL_MASTER_RESET(41, 0x01, 0x00), TEL_MASTER_RESET_RESPONSE(41, 0x00, 0x00, 0x01),
-    TEL_CHECK_RESTART(RestartType::Master),
+    TEL_CHECK_RESTART(RESTART_SCHEDULED),
     TEL_DEVICE_DISCONNECT,
     TEL_CONNECT,
     TEL_CHECK_NOTHING_RESET(0),
@@ -351,7 +363,7 @@ static Telegram factoryResetWithoutIaTelegrams[] =
 {
     TEL_SETUP,
     TEL_MASTER_RESET(41, 0x07, 0x00), TEL_MASTER_RESET_RESPONSE(41, 0x00, 0x00, 0x01),
-    TEL_CHECK_RESTART(RestartType::Master),
+    TEL_CHECK_RESTART(RESTART_SCHEDULED),
     TEL_DEVICE_DISCONNECT,
     TEL_CONNECT,
     TEL_CHECK_NOTHING_RESET(0),
@@ -365,7 +377,7 @@ static Telegram factoryResetTelegrams[] =
 {
     TEL_SETUP,
     TEL_MASTER_RESET(41, 0x02, 0x00), TEL_MASTER_RESET_RESPONSE(41, 0x00, 0x00, 0x01),
-    TEL_CHECK_RESTART(RestartType::Master),
+    TEL_CHECK_RESTART(RESTART_SCHEDULED),
     TEL_DEVICE_DISCONNECT,
     TEL_CONNECT,
     TEL_CHECK_NOTHING_RESET(0),
@@ -389,7 +401,7 @@ static Telegram unsupportedEraseCodesTelegrams[] =
     TEL_ERROR_UNSUPPORTED_ERASE_CODE(48, 0x00),
     {TIMER_TICK, 300, 4, 0, nullptr, {}},
     TEL_CHECK_NO_RESET,
-    TEL_CHECK_RESTART(RestartType::None),
+    TEL_CHECK_RESTART(NO_RESTART),
     TEL_CHECK_NOTHING_RESET(49),
     TEL_CHECK_OWN_ADDRESS(OWN_KNX_ADDRESS),
     {LOOP, 0, 0, START_ALLOCATION_USED, checkAllocationUsed, {0}},
@@ -403,15 +415,15 @@ static Telegram invalidChannelTelegrams[] =
 {
     TEL_SETUP,
     TEL_MASTER_RESET(41, 0x02, 0x01), TEL_MASTER_RESET_RESPONSE(41, 0x03, 0x00, 0x00),
-    TEL_CHECK_RESTART(RestartType::None),
+    TEL_CHECK_RESTART(NO_RESTART),
     TEL_MASTER_RESET(42, 0x07, 0x01), TEL_MASTER_RESET_RESPONSE(42, 0x03, 0x00, 0x00),
-    TEL_CHECK_RESTART(RestartType::None),
+    TEL_CHECK_RESTART(NO_RESTART),
     TEL_MASTER_RESET(43, 0x07, 0xFE), TEL_MASTER_RESET_RESPONSE(43, 0x03, 0x00, 0x00),
-    TEL_CHECK_RESTART(RestartType::None),
+    TEL_CHECK_RESTART(NO_RESTART),
     TEL_MASTER_RESET(44, 0x01, 0x01), TEL_MASTER_RESET_RESPONSE(44, 0x03, 0x00, 0x00),
-    TEL_CHECK_RESTART(RestartType::None),
+    TEL_CHECK_RESTART(NO_RESTART),
     TEL_MASTER_RESET(45, 0x03, 0x01), TEL_MASTER_RESET_RESPONSE(45, 0x02, 0x00, 0x00),
-    TEL_CHECK_RESTART(RestartType::None),
+    TEL_CHECK_RESTART(NO_RESTART),
     {TIMER_TICK, 300, 4, 0, nullptr, {}},
     TEL_CHECK_NO_RESET,
     TEL_CHECK_NOTHING_RESET(46),
@@ -474,7 +486,7 @@ static Telegram masterResetMcbTelegrams[] =
     TEL_MCB_WRITE_ECHO(3, 4, 0x03, 0x00, 0x00, 0x01, 0x24, 0x01, 0x32, 0x33, 0x44),
     TEL_CHECK_MCB_WRITTEN,
     TEL_MASTER_RESET(4, 0x07, 0x00), TEL_MASTER_RESET_RESPONSE(4, 0x00, 0x00, 0x01),
-    TEL_CHECK_RESTART(RestartType::Master),
+    TEL_CHECK_RESTART(RESTART_SCHEDULED),
     TEL_DEVICE_DISCONNECT,
     TEL_RESTART_TIMEOUT,
     TEL_CHECK_MCB_AFTER_RESET,
@@ -489,7 +501,7 @@ static Telegram factoryResetAfterUnloadTelegrams[] =
     TEL_UNLOAD(41, 5), TEL_UNLOAD(42, 4), TEL_UNLOAD(43, 3), TEL_UNLOAD(44, 2), TEL_UNLOAD(45, 1),
     {LOOP, 0, 0, START_ALLOCATION_USED, checkAllocationUsed, {0}},
     TEL_MASTER_RESET(46, 0x07, 0x00), TEL_MASTER_RESET_RESPONSE(46, 0x00, 0x00, 0x01),
-    TEL_CHECK_RESTART(RestartType::Master),
+    TEL_CHECK_RESTART(RESTART_SCHEDULED),
     TEL_DEVICE_DISCONNECT,
     TEL_RESTART_TIMEOUT,
     {LOOP, 0, 0, 0, checkAllocationErased, {0}},
@@ -510,7 +522,7 @@ static Telegram factoryResetObjects3To5Telegrams[] =
     TEL_MEMORY_WRITE_8(8, 0x05, 0x20, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78),
     {LOOP, 0, 0, OBJECTS_3_TO_5_ALLOCATION_USED, checkAllocationUsed, {0}},
     TEL_MASTER_RESET(9, 0x02, 0x00), TEL_MASTER_RESET_RESPONSE(9, 0x00, 0x00, 0x01),
-    TEL_CHECK_RESTART(RestartType::Master),
+    TEL_CHECK_RESTART(RESTART_SCHEDULED),
     TEL_DEVICE_DISCONNECT,
     TEL_RESTART_TIMEOUT,
     {LOOP, 0, 0, 0, checkAllocationErased, {0}},
