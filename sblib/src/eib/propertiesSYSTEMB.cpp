@@ -59,8 +59,10 @@ void PropertiesSYSTEMB::setWriteFailedErrorCode(const int objectIdx) const
     UserEepromSYSTEMB* const userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
     if ((tableIdx >= UserEepromSYSTEMB::MCB_COUNT) || (userEeprom->errorCode(tableIdx) != ERROR_CLASS_NO_FAULT))
     {
-        // no error code, or the cause of the load event that set Error: neither a write failure while that event
-        // cleans up nor a later error in Error replaces it
+        // No error code, or the cause of the load event that set Error: neither a write failure while that event
+        // cleans up nor a later error in Error replaces it. Deliberate deviation (interpretation): 03_05_01 4.2.28
+        // speaks of the last error before the transition to Error, here the first one stays, because a write failure
+        // while cleaning up would hide the actual cause.
         return;
     }
     // interpretation: writing the non-volatile memory failed (03_05_01 4.2.28, 03_07_02 20.011)
@@ -977,7 +979,7 @@ bool PropertiesSYSTEMB::readMcbElements(const int objectIdx, const int first, co
     {
         return false;
     }
-    return bcu->userEeprom->read(address, dst, count * UserEepromSYSTEMB::mcbElementSize);
+    return bcu->userEeprom->read(address, dst, count * UserEepromSYSTEMB::MCB_ELEMENT_SIZE);
 }
 
 bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const PropertyID propertyId, const int index,

@@ -10,6 +10,11 @@
 #include <sblib/bits.h>
 #include <sblib/eib/typesSYSTEMB.h>
 
+AddrTablesSYSTEMB::AddrTablesSYSTEMB(SYSTEMB* bcuInstance) :
+    AddrTablesMASK0701(bcuInstance, TABLE_LENGTH_FIELD_SIZE, ADDRESS_TABLE_OWN_ADDRESS_ENTRIES),
+    bcu(bcuInstance)
+{}
+
 int AddrTablesSYSTEMB::indexOfAddr(const int addr)
 {
     if (searchUserEepromOnly)
@@ -54,16 +59,20 @@ void AddrTablesSYSTEMB::extensionUnreadableInInterrupt()
 
 bool AddrTablesSYSTEMB::readAssocTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
-    return readTable(bcu->userEeprom->assocTabAddr(), ASSOCIATION_TABLE_ENTRY_SIZE, offset, buffer, length);
+    const auto* const userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
+    return readTable(userEeprom->assocTabAddr(), userEeprom->allocationSize(OBJECT_IDX_ASSOCIATION_TABLE - 1),
+                     ASSOCIATION_TABLE_ENTRY_SIZE, offset, buffer, length);
 }
 
 bool AddrTablesSYSTEMB::readAddrTable(const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
-    return readTable(bcu->userEeprom->addrTabAddr(), ADDRESS_TABLE_ENTRY_SIZE, offset, buffer, length);
+    const auto* const userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
+    return readTable(userEeprom->addrTabAddr(), userEeprom->allocationSize(OBJECT_IDX_ADDRESS_TABLE - 1),
+                     ADDRESS_TABLE_ENTRY_SIZE, offset, buffer, length);
 }
 
-bool AddrTablesSYSTEMB::readTable(const uint16_t tableStart, const uint32_t entrySize, const uint32_t offset,
-                                  uint8_t* buffer, const uint32_t length)
+bool AddrTablesSYSTEMB::readTable(const uint16_t tableStart, const uint32_t allocationSize, const uint32_t entrySize,
+                                  const uint32_t offset, uint8_t* buffer, const uint32_t length)
 {
     if (tableStart == 0)
     {
@@ -76,7 +85,11 @@ bool AddrTablesSYSTEMB::readTable(const uint16_t tableStart, const uint32_t entr
         return false;
     }
 
-    const uint32_t tableSize = TABLE_LENGTH_FIELD_SIZE + entrySize * makeWord(count[0], count[1]);
+    uint32_t tableSize = TABLE_LENGTH_FIELD_SIZE + entrySize * makeWord(count[0], count[1]);
+    if ((allocationSize != 0) && (tableSize > allocationSize))
+    {
+        tableSize = allocationSize; // the head names more entries than the segment holds
+    }
     if ((offset > tableSize) || (length > tableSize - offset))
     {
         return false;

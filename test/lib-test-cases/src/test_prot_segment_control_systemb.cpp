@@ -153,6 +153,15 @@ TEST_CASE("SYSTEM B segment control record", "[protocol][segment-control]")
     executeTest(BCU_07B0, &testCaseApplicationProgram1);
     executeTest(BCU_07B0, &testCaseApplicationProgram2);
     executeTest(BCU_07B0, &testCaseTables);
+}
+
+// Current behaviour, the spec leaves it open: in Loaded the state machines end in Error for an Additional Load
+// Control (KNX 03_05_01 Table 94), but 4.2.28 (p. 40) assigns no error code to the record in Loaded, and 03_05_02
+// 3.31.1 defines no state machine for the device object (index 0). The library sets the code 14 for the record in
+// Loaded and no code for the device object.
+TEST_CASE("SYSTEM B segment control record current behaviour: load states",
+          "[protocol][segment-control][systemB][interpretation]")
+{
     executeTest(BCU_07B0, &testCaseLoadState);
 }
 

@@ -41,10 +41,10 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
 
 // The application program 1 in Loading: every element is written and read alone. The element 1 keeps the size of
 // the segment (0x20), the elements 2 and 3 are stored with all their octets. Element 0 holds 3, element 4 does not
-// exist, and the three elements together (24 octets) do not fit into a standard frame (03_03_07 3.4.4.1). Nothing
-// here is an interpretation: in Loading no CRC is calculated, so the sizes of the elements 2 and 3 (larger than the
-// segment) are only stored. Their effect on the CRC on Loaded is the open point of the test cases "subsegments
-// outside of the segment" below.
+// exist. The three elements together (24 octets) do not fit into a frame with an APDU of 15 octets (03_03_07
+// 3.4.4.1), with long APDUs they do (test_prot_memory_lf.cpp). Nothing here is an interpretation: in Loading no CRC
+// is calculated, so the sizes of the elements 2 and 3 (larger than the segment) are only stored. Their effect on the
+// CRC on Loaded is the interpretation in the test case "current behaviour: subsegments outside of the segment" below.
 static Telegram singleElementTelegrams[] =
 {
     TEL_CONNECT,
@@ -290,7 +290,6 @@ TEST_CASE("SYSTEM B PID_MCB_TABLE", "[protocol][mcb-table]")
 {
     executeTest(BCU_07B0, &testCaseSingleElement);
     executeTest(BCU_07B0, &testCaseOneElement);
-    executeTest(BCU_07B0, &testCaseOutsideLoading);
     executeTest(BCU_07B0, &testCaseLength);
     executeTest(BCU_07B0, &testCaseElementCount);
     executeTest(BCU_07B0, &testCaseSubsegmentSize);
@@ -302,10 +301,12 @@ TEST_CASE("SYSTEM B PID_MCB_TABLE", "[protocol][mcb-table]")
 // Current behaviour, the spec leaves it open: KNX 03_05_01 4.2.27.1.2 (p. 39) calculates the CRC over the memory
 // content of the segment and says nothing about a subsegment that lies outside of it; the segment control record
 // (03_05_02 3.31, AllocAbsTaskSeg, segment type 2) holds a start address and no length. The library gives such a
-// subsegment the CRC 0 and takes the sum of the element sizes as the segment of a record.
+// subsegment the CRC 0 and takes the sum of the element sizes as the segment of a record. The case with the writes
+// outside of Loading is here too, because it reads that CRC 0 back in Loaded.
 TEST_CASE("SYSTEM B PID_MCB_TABLE current behaviour: subsegments outside of the segment",
           "[protocol][mcb-table][systemB][interpretation]")
 {
+    executeTest(BCU_07B0, &testCaseOutsideLoading);
     executeTest(BCU_07B0, &testCaseSubsegmentBeyond);
     executeTest(BCU_07B0, &testCaseSegmentControlRecord);
 }

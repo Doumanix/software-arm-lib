@@ -31,6 +31,8 @@ constexpr uint8_t RUN_STATE_RUNNING = 1;
 constexpr uint32_t TABLE_LENGTH_FIELD_SIZE = 2;
 constexpr uint32_t ADDRESS_TABLE_ENTRY_SIZE = 2;
 constexpr uint32_t ASSOCIATION_TABLE_ENTRY_SIZE = 4;
+// The address table of SYSTEM B has no entry for the individual address (03_05_01 4.16.8.2.4).
+constexpr uint8_t ADDRESS_TABLE_OWN_ADDRESS_ENTRIES = 0;
 
 /**
  * A communication object configuration.

@@ -11,6 +11,7 @@
 #define SBLIB_KNX_APCI_H_
 
 #include <sblib/types.h>
+#include <sblib/eib/knx_npdu.h>
 
 // Octets of the APCI in a standard frame only, telegramTpciIndex() works for both frame formats.
 // Send buffers are always standard frames.
@@ -23,6 +24,23 @@
 // A_ADC_Response 3.5.2 Figure 73 p. 107, A_Memory_Response 3.5.3 Figure 75 p. 109).
 constexpr uint8_t APCI_ADDITIONAL_DATA_Pos = 0;
 constexpr uint8_t APCI_ADDITIONAL_DATA_Msk = 0x3f << APCI_ADDITIONAL_DATA_Pos;
+
+// First octet behind the 10 bit APCI, counted from the TPCI octet (telegramTpciIndex()): the APCI takes the octets 0
+// and 1, the data start at the octet 2 (KNX 03_03_07 v02.01.01: A_Key_Write 3.5.8 and A_Key_Response 3.5.8, the level).
+constexpr uint8_t APCI_FIRST_DATA_OFFSET = 2;
+
+// APDU length (octets behind the TPCI octet, see telegramSetApduLength()) of A_Key_Response: the level is the only
+// octet behind the APCI (KNX 03_03_07 v02.01.01: A_Key_Response 3.5.8).
+constexpr uint8_t APCI_KEY_RESPONSE_APDU_LENGTH = APCI_FIRST_DATA_OFFSET;
+
+/**
+ * Get the index of the first octet behind the APCI of a received standard or extended frame or of a send buffer, see
+ * telegramTpciIndex().
+ */
+[[nodiscard]] constexpr uint8_t apciDataIndex(const uint8_t* telegram)
+{
+    return static_cast<uint8_t>(telegramTpciIndex(telegram) + APCI_FIRST_DATA_OFFSET);
+}
 
 /**
  * Application Layer commands (APCI)
