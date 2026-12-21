@@ -143,7 +143,7 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
 // A new connection, the sequence numbers start at 0 again
 #define TEL_RECONNECT TEL_DISCONNECT, TEL_CONNECT
 
-// Partial Download "par" (load procedure "par"), uses 28 sequence numbers.
+// Partial Download "par" (load procedure "par"), uses 30 sequence numbers (TEL_PAR_N).
 // Steps in the order of the procedure: read the base pointers of the objects 4 and 5 (LoadImageProp), unload 5 and 4,
 // load 5 (merge 3 of the application is empty), compare the base pointer of the object 5, load 4, merge 2 of the
 // application ("par": allocation with mode 0, the PID_MCB_TABLE writes), compare the base pointer of the object 4,

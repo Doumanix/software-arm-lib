@@ -391,7 +391,7 @@ TEST_CASE("SYSTEM B: Load Completed over PID_LOAD_STATE_CONTROL stores the exten
     CHECK(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_LOAD_COMPLETED)) == LS_LOADED);
     CHECK_FALSE(extension.isModified());
     CHECK(backend.flushes == 1);
-    // secures the behaviour, not the fix: AddrTablesSYSTEMB::indexOfAddr() reads the user memory, there is no RAM copy
+    // AddrTablesSYSTEMB::indexOfAddr() reads the user memory of the loaded table, there is no RAM copy
     CHECK(bcu->addrTables->indexOfAddr(GROUP_ADDRESS) == 1);
 }
 
@@ -576,7 +576,7 @@ TEST_CASE("SYSTEM B: a failed write while the load event cleans up keeps the fir
 }
 
 // KNX 03_03_07 3.4.4.2: A_PropertyValue_Write answers a write that fails with no elements (nr_of_elem 0). In the user
-// EEPROM a failed write during the load process is an error (03_05_01 4.23.2.3.2), like for MASK0701 above.
+// EEPROM a failed write during the load process is an error (03_05_01 4.23.2.3.2), like for the load events above.
 // Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
 // fault (KNX 03_05_01 4.2.28, 03_07_02 20.011), and the case asserts it.
 TEST_CASE("SYSTEM B: a failed write of a property while loading sets the load state Error",
