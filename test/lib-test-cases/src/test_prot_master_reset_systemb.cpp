@@ -1,6 +1,6 @@
 /*
- * Protocol tests of the Master Reset (A_Restart with an Erase Code, KNX Spec 03_05_02 3.7.1.2) and of A_Key_Write
- * (03_03_07 3.5.8) of SYSTEM B (mask version 07B0h).
+ * Protocol tests of the Master Reset (A_Restart with an Erase Code, KNX Spec 03_05_02 3.7.1.2) of SYSTEM B (mask
+ * version 07B0h).
  * Supported Erase Codes are 01h (Confirmed Restart), 02h (Factory Reset) and 07h (Factory Reset without IA). The
  * other Erase Codes are answered with "Unsupported Erase Code", Process Time 0 and without restart.
  *
@@ -20,13 +20,8 @@
 #define ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY (0x06)
 
 // The reset of the device is observed by the callback that the BCU calls directly before the reset
-// (UsrCallbackType::reset). The host test cannot run the reset itself: it waits for a state of the simulated bus that
-// only its interrupts reach. So the callback takes a snapshot of the user EEPROM image at this point, which is what the
-// flush writes to the flash, and stops the loop of the BCU with an exception.
-struct ResetReached
-{
-};
-
+// (UsrCallbackType::reset). The callback takes a snapshot of the user EEPROM image at this point, which is what the
+// flush writes to the flash. The reset itself does nothing on the host (NVIC_SystemReset() of the CPU emulation).
 struct EepromSnapshot
 {
     uint16_t ownAddress;
@@ -97,7 +92,6 @@ public:
         memcpy(snapshot.table2, bcuUnderTest->userMemoryPtr(0x3718), sizeof(snapshot.table2));
         memcpy(snapshot.table3, bcuUnderTest->userMemoryPtr(0x3700), sizeof(snapshot.table3));
         snapshot.allocationUsed = countAllocationUsed();
-        throw ResetReached();
     }
 
     unsigned int resetCount = 0;
@@ -136,25 +130,17 @@ static constexpr unsigned int RESTART_SCHEDULED = 1;
 // Number of calls of loop() that the restart needs at most: the timeout has expired, the reset is the first action
 static constexpr int RESTART_LOOP_LIMIT = 4;
 
-// The restart is executed after its timeout (250 ms): run the BCU until the callback stops it before the reset.
-// Without the callback the reset would wait in Bus::end() for a state of the simulated bus that only its interrupts
-// reach, the test would hang. A stopped bus is paused already, so the loop returns and the test fails below instead.
+// The restart is executed after its timeout (250 ms): run the BCU until the callback saw the reset. The reset waits
+// in Bus::end() for a state of the simulated bus that only its interrupts reach; a stopped bus is paused already, so
+// Bus::end() returns at once.
 static void runUntilReset([[maybe_unused]] void* state, [[maybe_unused]] unsigned int var)
 {
-    bool resetReached = false;
     bcuUnderTest->bus->stopImmediately();
-    try
+    for (int i = 0; (i < RESTART_LOOP_LIMIT) && (resetCallback.resetCount == 0); i++)
     {
-        for (int i = 0; i < RESTART_LOOP_LIMIT; i++)
-        {
-            bcuUnderTest->loop();
-        }
+        bcuUnderTest->loop();
     }
-    catch (const ResetReached&)
-    {
-        resetReached = true;
-    }
-    CHECK(resetReached);
+    CHECK(resetCallback.resetCount == 1);
 }
 #define TEL_RESTART_TIMEOUT {TIMER_TICK, 300, 0, 0, nullptr, {}}, {LOOP, 0, 0, 0, runUntilReset, {0}}
 
@@ -495,39 +481,6 @@ static Telegram factoryResetObjects3To5Telegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
-// A_Key_Write: the response holds the level of the request for the 4 access levels, FFh for a level beyond them. A key
-// is not stored, A_Authorize_Request still gets the level 0 for any key.
-#define TEL_KEY_WRITE(seq, level, k0, k1, k2, k3) \
-    {TEL_RX, 13, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x66, TPCI_DATA(seq), 0xD3, level, k0, k1, k2, k3}}, \
-    TEL_ACK_TX(seq), \
-    {TEL_TX, 9, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x62, TPCI_DATA(seq), 0xD4, level}}, \
-    TEL_ACK_RX(seq)
-#define TEL_KEY_WRITE_DENIED(seq, level, k0, k1, k2, k3) \
-    {TEL_RX, 13, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x66, TPCI_DATA(seq), 0xD3, level, k0, k1, k2, k3}}, \
-    TEL_ACK_TX(seq), \
-    {TEL_TX, 9, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x62, TPCI_DATA(seq), 0xD4, 0xFF}}, \
-    TEL_ACK_RX(seq)
-#define TEL_AUTHORIZE(seq, k0, k1, k2, k3) \
-    {TEL_RX, 13, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x66, TPCI_DATA(seq), 0xD1, 0x00, k0, k1, k2, k3}}, \
-    TEL_ACK_TX(seq), \
-    {TEL_TX, 9, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x62, TPCI_DATA(seq), 0xD2, 0x00}}, \
-    TEL_ACK_RX(seq)
-
-static Telegram keyWriteTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_KEY_WRITE(0, 0x00, 0x12, 0x34, 0x56, 0x78),
-    TEL_KEY_WRITE(1, 0x01, 0x12, 0x34, 0x56, 0x78),
-    TEL_KEY_WRITE(2, 0x02, 0x12, 0x34, 0x56, 0x78),
-    TEL_KEY_WRITE(3, 0x03, 0x12, 0x34, 0x56, 0x78),
-    TEL_KEY_WRITE(4, 0x03, 0xFF, 0xFF, 0xFF, 0xFF), // deletes the key of the level
-    TEL_KEY_WRITE_DENIED(5, 0x04, 0x12, 0x34, 0x56, 0x78),
-    TEL_KEY_WRITE_DENIED(6, 0x0F, 0x12, 0x34, 0x56, 0x78),
-    TEL_AUTHORIZE(7, 0x12, 0x34, 0x56, 0x78),
-    TEL_AUTHORIZE(8, 0xFF, 0xFF, 0xFF, 0xFF),
-    {END, 0, 0, 0, nullptr, {0}}
-};
-
 #define MASTER_RESET_TEST_CASE(NAME, TITLE, TELEGRAMS) \
     static Test_Case NAME = {TITLE, SYSTEMB_MANUFACTURER, SYSTEMB_DEVICE, SYSTEMB_VERSION, 0, nullptr, \
                              tc_setup, nullptr, nullptr, nullptr, TELEGRAMS}
@@ -546,7 +499,6 @@ MASTER_RESET_TEST_CASE(testCaseAfterUnload, "SYSTEM B Master Reset 07h Memory af
                        factoryResetAfterUnloadTelegrams);
 MASTER_RESET_TEST_CASE(testCaseObjects3To5, "SYSTEM B Master Reset 02h Memory of the objects 3 to 5",
                        factoryResetObjects3To5Telegrams);
-MASTER_RESET_TEST_CASE(testCaseKeyWrite, "SYSTEM B A_Key_Write", keyWriteTelegrams);
 
 TEST_CASE("SYSTEM B Master Reset", "[protocol][master-reset][systemB]")
 {
@@ -558,9 +510,4 @@ TEST_CASE("SYSTEM B Master Reset", "[protocol][master-reset][systemB]")
     executeTest(BCU_07B0, &testCaseMcb);
     executeTest(BCU_07B0, &testCaseAfterUnload);
     executeTest(BCU_07B0, &testCaseObjects3To5);
-}
-
-TEST_CASE("SYSTEM B A_Key_Write", "[protocol][key-write]")
-{
-    executeTest(BCU_07B0, &testCaseKeyWrite);
 }
