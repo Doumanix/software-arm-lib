@@ -10,12 +10,17 @@
  * published by the Free Software Foundation.
  */
 #include <protocol.h>
+#include <bus_line_model.h>
+#include <sblib/eib/bus_const.h>
 #include <sblib/eib/typesSYSTEMB.h>
 #include <cstring>
 #include <vector>
 
 namespace
 {
+    constexpr uint16_t OWN_ADDRESS = 0x1101; // 1.1.1, the source of the frames the bus sends
+    constexpr uint64_t LINE_LIMIT = 2000000; // the longest time the line runs until it is quiet, in microseconds
+
     constexpr uint16_t ADDR_TABLE_ADDRESS = 0x3400;
     constexpr uint16_t ASSOC_TABLE_ADDRESS = 0x3800;
     constexpr uint16_t OBJECT_TABLE_ADDRESS = 0x3900;
@@ -132,6 +137,43 @@ namespace
         {
             return static_cast<ComObjectsProbe*>(bcu.comObjects)->firstObjectAddr(objno);
         }
+    };
+
+    /** The bus of the fixture on a line with another device that acknowledges every frame the bus sends */
+    class SendLine
+    {
+    public:
+        explicit SendLine(Fixture& f) :
+            model(startBus(f))
+        {
+            REQUIRE(model.runUntilQuiet(LINE_LIMIT)); // the bus waits for a quiet line after begin()
+            model.answerWith(SB_BUS_ACK);
+        }
+
+        /** Runs the line until it is quiet. @return the frames the bus sent without the acknowledges */
+        std::vector<BusLineModel::Bytes> sentFrames()
+        {
+            REQUIRE(model.runUntilQuiet(LINE_LIMIT));
+            std::vector<BusLineModel::Bytes> frames;
+            for (const BusLineModel::Frame& sent: model.sent())
+            {
+                CHECK(sent.parityOk);
+                if (sent.bytes[0] & SB_TEL_ACK_FRAME_FLAG)
+                {
+                    frames.push_back(sent.bytes);
+                }
+            }
+            return frames;
+        }
+
+    private:
+        static Bus& startBus(Fixture& f)
+        {
+            f.bcu.bus->begin(OWN_ADDRESS);
+            return *f.bcu.bus;
+        }
+
+        BusLineModel model;
     };
 
     struct LongObject
@@ -516,14 +558,17 @@ TEST_CASE("SYSTEMB RAM flags of the group objects", "[com_objects_systemb]")
 
     SECTION("objectWrite sets the transmit request and the first group address is sent")
     {
+        SendLine line(f);
         f.bcu.comObjects->objectWrite(0, 0x5a);
         CHECK((flags[0] & 0x0f) == COMFLAG_TRANSREQ);
         CHECK((flags[0] & 0xf0) == 0);
 
         CHECK(f.bcu.comObjects->sendNextGroupTelegram());
-        CHECK(f.bcu.bus->sendCurTelegram[3] == 0x08);
-        CHECK(f.bcu.bus->sendCurTelegram[4] == 0x01);
         CHECK((flags[0] & COMFLAG_TRANS_MASK) == COMFLAG_ERROR);
+        const std::vector<BusLineModel::Bytes> sent = line.sentFrames();
+        REQUIRE(sent.size() == 1);
+        CHECK(sent[0][3] == 0x08);
+        CHECK(sent[0][4] == 0x01);
     }
 
     SECTION("the odd object uses the high nibble")
@@ -570,9 +615,10 @@ TEST_CASE("SYSTEMB group object values above 14 octets are sent only in an exten
         const std::vector<uint8_t> value = longValue(objno);
         f.bcu.comObjects->objectWrite(objno, value.data());
         CHECK(f.bcu.comObjects->sendNextGroupTelegram());
-        const uint8_t* sent = f.bcu.bus->sendCurTelegram;
 #if SBLIB_MAX_APDU_LENGTH > 15
-        REQUIRE(sent != nullptr);
+        // BusLineModel decodes standard frames only: the extended frame is read from the send buffer the bus sends from
+        REQUIRE(f.bcu.bus->sendingFrame());
+        const uint8_t* sent = sendBuffer;
         CHECK(sent[0] == 0x30); // extended frame, priority system
         CHECK(sent[1] == 0xE0); // group address, hop count 6
         CHECK(sent[4] == 0x08);
@@ -587,7 +633,7 @@ TEST_CASE("SYSTEMB group object values above 14 octets are sent only in an exten
         }
 #else
         // the APDU does not fit into a standard frame: nothing is written into the send buffer and nothing is sent
-        CHECK(sent == nullptr);
+        CHECK_FALSE(f.bcu.bus->sendingFrame());
         for (int i = 0; i < TelegramBufferSize; ++i)
         {
             INFO("octet " << i);
@@ -956,10 +1002,14 @@ TEST_CASE("SYSTEMB value of a 1 bit object above 6 bit does not change the APCI 
     f.setAssocCount(1);
     f.putAssoc(0, 1, 1);
 
+    SendLine line(f);
     f.bcu.comObjects->objectWrite(0, 0xC1);
 
     REQUIRE(f.bcu.comObjects->sendNextGroupTelegram());
-    uint8_t* telegram = f.bcu.bus->sendCurTelegram;
+    const std::vector<BusLineModel::Bytes> sent = line.sentFrames();
+    REQUIRE(sent.size() == 1);
+    BusLineModel::Bytes frame = sent[0];
+    uint8_t* telegram = frame.data();
     CHECK(apciCommand(telegram) == (APCI_GROUP_VALUE_WRITE_PDU | 0x01));
     CHECK((telegram[telegramTpciIndex(telegram) + 1] & 0xC0) == 0x80);
     CHECK((telegram[telegramTpciIndex(telegram) + 1] & 0x3F) == 0x01);
