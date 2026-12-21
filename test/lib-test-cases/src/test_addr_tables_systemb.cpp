@@ -305,6 +305,96 @@ TEST_CASE("SYSTEMB with an extension the bus interrupt can't read searches only 
     }
 }
 
+namespace
+{
+    /**
+     * Writes the association @p entry (from 0) of the association table @p table of SYSTEM B in format 1 (KNX 03_05_01
+     * 4.17.5.2.5): the index of the group address in the address table and the object, 2 octets each, high octet first
+     */
+    void putAssociation(uint8_t* table, const int entry, const int addressIndex, const int objno)
+    {
+        uint8_t* const association = table + TABLE_LENGTH_FIELD_SIZE + ASSOCIATION_TABLE_ENTRY_SIZE * entry;
+        putTableCount(association, addressIndex);
+        putTableCount(association + sizeof(uint16_t), objno);
+    }
+} // namespace
+
+TEST_CASE("SYSTEMB tables are read without pointers in the SYSTEM B layout", "[addr_tables_systemb]")
+{
+    constexpr uint16_t ASSOCIATION_TABLE_ADDRESS = 0x3800;
+    TestAddrTablesSYSTEMB table;
+    REQUIRE(table.bcu.userEeprom->setAssocTabAddr(ASSOCIATION_TABLE_ADDRESS));
+    uint8_t* const associations =
+        &table.bcu.userEeprom->mirror()[ASSOCIATION_TABLE_ADDRESS - table.bcu.userEeprom->startAddr()];
+    // SYSTEMB derives from MASK0701, the reads must reach the SYSTEM B tables also through these base classes
+    AddrTables* tables = table.bcu.addrTables;
+    auto* tablesBCU2 = static_cast<AddrTablesBCU2*>(table.bcu.addrTables);
+    uint8_t buffer[8] = {};
+
+    table.setCount(3);
+    table.setAddress(0, 0x0801);
+    table.setAddress(1, 0x0802);
+    table.setAddress(2, 0x0803);
+    table.setAddress(3, 0xa55a); // behind the table
+    putTableCount(associations, 2);
+    putAssociation(associations, 0, 2, 5);
+    putAssociation(associations, 1, 0x0102, 0x0304);
+    putAssociation(associations, 2, 3, 6); // behind the table
+
+    SECTION("address table: 2 octets count, then 2 octets per group address")
+    {
+        REQUIRE(tablesBCU2->readAddrTable(0, buffer, 2));
+        CHECK(buffer[0] == 0x00);
+        CHECK(buffer[1] == 0x03);
+        REQUIRE(tablesBCU2->readAddrTable(2 * 3, buffer, 2));
+        CHECK(buffer[0] == 0x08);
+        CHECK(buffer[1] == 0x03);
+        REQUIRE(tablesBCU2->readAddrTable(2, buffer, 6));
+        CHECK(buffer[0] == 0x08);
+        CHECK(buffer[5] == 0x03);
+    }
+
+    SECTION("association table: 2 octets count, then 4 octets per entry")
+    {
+        REQUIRE(tables->readAssocTable(0, buffer, 2));
+        CHECK(buffer[0] == 0x00);
+        CHECK(buffer[1] == 0x02);
+        REQUIRE(tables->readAssocTable(2 + 4 * 1, buffer, 4));
+        CHECK(buffer[0] == 0x01);
+        CHECK(buffer[1] == 0x02);
+        CHECK(buffer[2] == 0x03);
+        CHECK(buffer[3] == 0x04);
+    }
+
+    SECTION("bytes behind the last entry are not read")
+    {
+        CHECK_FALSE(tablesBCU2->readAddrTable(2 * 4, buffer, 2));
+        CHECK_FALSE(tablesBCU2->readAddrTable(2 * 3, buffer, 3));
+        CHECK_FALSE(tables->readAssocTable(2 + 4 * 2, buffer, 4));
+        CHECK_FALSE(tables->readAssocTable(2 + 4 * 1, buffer, 5));
+        CHECK(tables->readAssocTable(2 + 4 * 2, buffer, 0));
+    }
+
+    SECTION("256 and more entries use both octets of the count")
+    {
+        table.setCount(0x0102);
+        putTableCount(associations, 0x0304);
+        CHECK(tablesBCU2->readAddrTable(2 * 0x0102, buffer, 2));
+        CHECK_FALSE(tablesBCU2->readAddrTable(2 * 0x0103, buffer, 2));
+        REQUIRE(tables->readAssocTable(0, buffer, 2));
+        CHECK(buffer[0] == 0x03);
+        CHECK(buffer[1] == 0x04);
+    }
+
+    SECTION("table outside of the user memory is not read")
+    {
+        REQUIRE(table.bcu.userEeprom->setAddrTabAddr(0x0100));
+        REQUIRE(table.bcu.userEeprom->setAssocTabAddr(0x0100));
+        CHECK_FALSE(tablesBCU2->readAddrTable(0, buffer, 2));
+        CHECK_FALSE(tables->readAssocTable(0, buffer, 2));
+    }
+}
+
 TEST_CASE("SYSTEMB address table with the table address 0 has no table", "[addr_tables_systemb][systemB]")
 {
     // The table address 0 means that no memory is allocated (KNX 03_05_03 3.5.1.2 p. 40, 03_05_01 4.20.3.3.6), it is
