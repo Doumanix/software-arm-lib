@@ -49,7 +49,7 @@ namespace
 
     uint8_t* memory(const uint16_t address)
     {
-        return &bcuUnderTest->userEeprom->userEepromData[address - bcuUnderTest->userEeprom->startAddr()];
+        return &bcuUnderTest->userEeprom->mirror()[address - bcuUnderTest->userEeprom->startAddr()];
     }
 
     void putWord(uint8_t* ptr, const int value)
