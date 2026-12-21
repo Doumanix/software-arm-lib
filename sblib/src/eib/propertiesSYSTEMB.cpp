@@ -28,6 +28,7 @@ static constexpr uint8_t ERROR_CLASS_MEMORY_ALLOCATION_SIZE_ZERO = 8;
 static constexpr uint8_t ERROR_CLASS_UNDEFINED_LOAD_COMMAND = 14;
 
 // PID_RUN_STATE_CONTROL: run states (KNX 03_05_01 4.24.2.3.1 Table 95) and run state events (4.24.2.3.2 Table 96)
+static constexpr uint8_t RUN_STATE_HALTED = 0;
 static constexpr uint8_t RUN_STATE_TERMINATED = 3;
 static constexpr uint8_t RUN_EVENT_RESTART = 1;
 static constexpr uint8_t RUN_EVENT_STOP = 2;
@@ -864,6 +865,20 @@ static bool copyValueToResponse(BcuBase* bcu, const PropertyDef* def, const Prop
     return true;
 }
 
+/**
+ * PID_RUN_STATE_CONTROL of the application program 2 (interface program, 06 Profiles A.2.7) in the minimum
+ * implementation (KNX 03_05_01 4.24.2.1): the executable part can only run if its load state is Loaded (4.24.2.3.4),
+ * so the run state is Running in Loaded and Halted, "halted or not loaded" (Table 95), in every other load state.
+ */
+static uint8_t interfaceProgramRunState(const SYSTEMB* bcu)
+{
+    if (bcu->userEeprom->loadState(OBJECT_IDX_APPLICATION_PROGRAM2) == LS_LOADED)
+    {
+        return RUN_STATE_RUNNING;
+    }
+    return RUN_STATE_HALTED;
+}
+
 /** Gets the value of a converted property of the device object (isConvertedDeviceProperty()) through the read API */
 static bool readConvertedDeviceValue(BcuBase* bcu, const PropertyDef* def, uint8_t& value)
 {
@@ -923,6 +938,10 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
         {
             return false;
         }
+    }
+    else if ((objectIdx == OBJECT_IDX_APPLICATION_PROGRAM2) && (propertyId == PID_RUN_STATE_CONTROL))
+    {
+        sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET] = interfaceProgramRunState(bcu);
     }
     else if (propertyId == PID_MCB_TABLE)
     {

@@ -309,6 +309,44 @@ static Telegram runRejectedTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
+// PID_RUN_STATE_CONTROL of the application program 2 (interface program, 06 Profiles A.2.7, column 07B0h "3/(3)") in
+// the minimum implementation of KNX 03_05_01 4.24.2.1: read only, it shows the current state. The executable part can
+// only run if it is Loaded (4.24.2.3.4): Running in Loaded, Halted ("halted or not loaded", Table 95) in Unloaded,
+// Loading and Error. A write is rejected like for every read only property, the response has no elements. The
+// application program 1 does not follow the object 5, it stays Halted while it is not loaded.
+static constexpr uint8_t INTERFACE_PROGRAM = 5;
+static constexpr uint8_t RUN_STATE_HALTED_TABLE_95 = 0x00;
+static constexpr uint8_t RUN_STATE_RUNNING_TABLE_95 = 0x01;
+static constexpr uint8_t RUN_EVENT_STOP_TABLE_96 = 0x02;
+static constexpr uint8_t START_INDEX = 1;
+static constexpr uint8_t LOAD_STATE_ERROR = 0x03;
+static Telegram interfaceProgramRunStateTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_VALUE_READ(0, INTERFACE_PROGRAM, PID_RUN_STATE_CONTROL),
+    TEL_VALUE_RESPONSE_1(0, INTERFACE_PROGRAM, PID_RUN_STATE_CONTROL, RUN_STATE_HALTED_TABLE_95),
+    TEL_START_LOADING(1, INTERFACE_PROGRAM),
+    TEL_VALUE_READ(2, INTERFACE_PROGRAM, PID_RUN_STATE_CONTROL),
+    TEL_VALUE_RESPONSE_1(2, INTERFACE_PROGRAM, PID_RUN_STATE_CONTROL, RUN_STATE_HALTED_TABLE_95),
+    TEL_LOAD_COMPLETED(3, INTERFACE_PROGRAM),
+    TEL_VALUE_READ(4, INTERFACE_PROGRAM, PID_RUN_STATE_CONTROL),
+    TEL_VALUE_RESPONSE_1(4, INTERFACE_PROGRAM, PID_RUN_STATE_CONTROL, RUN_STATE_RUNNING_TABLE_95),
+    TEL_RUN_STATE(5, RUN_STATE_HALTED_TABLE_95),
+    TEL_VALUE_WRITE_1(6, INTERFACE_PROGRAM, PID_RUN_STATE_CONTROL, RUN_EVENT_STOP_TABLE_96),
+    TEL_VALUE_RESPONSE_NEG(6, INTERFACE_PROGRAM, PID_RUN_STATE_CONTROL, START_INDEX),
+    TEL_VALUE_READ(7, INTERFACE_PROGRAM, PID_RUN_STATE_CONTROL),
+    TEL_VALUE_RESPONSE_1(7, INTERFACE_PROGRAM, PID_RUN_STATE_CONTROL, RUN_STATE_RUNNING_TABLE_95),
+    TEL_UNLOAD(8, INTERFACE_PROGRAM),
+    TEL_VALUE_READ(9, INTERFACE_PROGRAM, PID_RUN_STATE_CONTROL),
+    TEL_VALUE_RESPONSE_1(9, INTERFACE_PROGRAM, PID_RUN_STATE_CONTROL, RUN_STATE_HALTED_TABLE_95),
+    // Error: a data relative allocation of size 0 (03_07_02 20.011, code 8)
+    TEL_START_LOADING(10, INTERFACE_PROGRAM),
+    TEL_ALLOC(11, INTERFACE_PROGRAM, 0x00, 0x00, 0x00, 0x00, LOAD_STATE_ERROR),
+    TEL_VALUE_READ(12, INTERFACE_PROGRAM, PID_RUN_STATE_CONTROL),
+    TEL_VALUE_RESPONSE_1(12, INTERFACE_PROGRAM, PID_RUN_STATE_CONTROL, RUN_STATE_HALTED_TABLE_95),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 PROCEDURE_TEST_CASE(testCaseRunStop, "SYSTEM B run state event Stop", runStopTelegrams);
 PROCEDURE_TEST_CASE(testCaseRunRestart, "SYSTEM B run state event Restart", runRestartTelegrams);
 PROCEDURE_TEST_CASE(testCaseRunNoOperation, "SYSTEM B run state events No Operation and unknown",
@@ -318,6 +356,8 @@ PROCEDURE_TEST_CASE(testCaseRunStopReload, "SYSTEM B run state after Stop and Lo
 PROCEDURE_TEST_CASE(testCaseRunRejected, "SYSTEM B run state write rejected", runRejectedTelegrams);
 PROCEDURE_TEST_CASE(testCaseRunNoData, "SYSTEM B run state write without data", runNoDataTelegrams);
 PROCEDURE_TEST_CASE(testCaseRunFormat, "SYSTEM B run state format PDT_CONTROL", runFormatTelegrams);
+PROCEDURE_TEST_CASE(testCaseInterfaceProgramRunState, "SYSTEM B run state of the application program 2",
+                    interfaceProgramRunStateTelegrams);
 
 TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: Stop", "[protocol][run-state][systemB]")
 {
@@ -353,4 +393,10 @@ TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write without data octet", "[protocol]
 TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL format PDT_CONTROL", "[protocol][run-state][systemB]")
 {
     executeTest(BCU_07B0, &testCaseRunFormat);
+}
+
+// 06 Profiles A.2.7 and KNX 03_05_01 4.24.2.1, 4.24.2.3.4: the run state of the object 5 follows its load state
+TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL of the application program 2", "[protocol][run-state][systemB]")
+{
+    executeTest(BCU_07B0, &testCaseInterfaceProgramRunState);
 }

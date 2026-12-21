@@ -298,12 +298,19 @@ private:
         PROPERTY_DEF_TABLE_END
     };
 
-    /** The properties of the application program 2 (interface program) object (index 5) */
-    static constexpr PropertyDef APP_PROGRAM2_PROPS[8] =
+    /**
+     * The properties of the application program 2 (interface program) object (index 5)
+     *
+     * PID_RUN_STATE_CONTROL is "3/(3)" (06 Profiles A.2.7, column 07B0h). It has the minimum implementation of KNX
+     * 03_05_01 4.24.2.1: read only, it shows the current state only. The run state is not stored but read from the
+     * load state of the object, see propertyValueReadTelegram().
+     */
+    static constexpr PropertyDef APP_PROGRAM2_PROPS[9] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_INTERFACE_PROGRAM},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 5)},
+        {PID_RUN_STATE_CONTROL, PDT_CONTROL, 0},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(commsSeg0AddrOffset)},
         {PID_PROGRAM_VERSION, PDT_GENERIC_05 | PC_WRITABLE | PC_POINTER,
          userEepromSystembOffset(UserEepromSYSTEMB::commsSeg0VerOffset)},
