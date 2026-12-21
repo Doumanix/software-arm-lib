@@ -176,12 +176,24 @@ TEST_CASE("SYSTEM B load procedures", "[protocol][load-procedure]")
     TEL_ACK_TX(seq), \
     TEL_VALUE_RESPONSE_1(seq, 4, 0x06, state)
 
-// step function to check the restart scheduled by the event Restart (variable = expected RestartType)
-static void checkScheduledRestart([[maybe_unused]] void* state, unsigned int expectedType)
+// The restart of the BCU is observed by its effect: a scheduled restart makes loop() send the T_Disconnect of the
+// direct connection before the restart (03_05_02 3.7.1.1), the device is connected in these tests. So after loop() a
+// frame waits to be sent if the event Restart scheduled a restart, and none waits if it did not.
+// step function (variable = 1: a restart is scheduled, 0: none)
+static void checkScheduledRestart([[maybe_unused]] void* state, unsigned int restartScheduled)
 {
-    CHECK(static_cast<unsigned int>(bcuUnderTest->restartType) == expectedType);
+    if (restartScheduled != 0)
+    {
+        CHECK(bcuUnderTest->bus->sendingFrame());
+    }
+    else
+    {
+        CHECK_FALSE(bcuUnderTest->bus->sendingFrame());
+    }
 }
-#define TEL_CHECK_RESTART(type) {LOOP, 0, 0, static_cast<unsigned int>(type), checkScheduledRestart, {0}}
+static constexpr unsigned int NO_RESTART = 0;
+static constexpr unsigned int RESTART_SCHEDULED = 1;
+#define TEL_CHECK_RESTART(scheduled) {LOOP, 0, 1, scheduled, checkScheduledRestart, {0}}
 // the device disconnects before the restart like with A_Restart (03_05_02 3.7.1.1)
 #define TEL_DEVICE_DISCONNECT {TEL_TX, 7, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0x81}}
 
@@ -197,7 +209,7 @@ static Telegram runStopTelegrams[] =
     TEL_RUN_EVENT(TEL_SEQ_LOADED_AP1 + 3, 0x02, 0x03),
     TEL_RUN_EVENT(TEL_SEQ_LOADED_AP1 + 4, 0x00, 0x03),
     TEL_CHECK_APPLICATION_RUNNING(0),
-    TEL_CHECK_RESTART(RestartType::None),
+    TEL_CHECK_RESTART(NO_RESTART),
     {END, 0, 0, 0, nullptr, {0}}
 };
 
@@ -209,7 +221,7 @@ static Telegram runRestartTelegrams[] =
     TEL_RUN_EVENT(TEL_SEQ_LOADED_AP1, 0x02, 0x03),
     TEL_RUN_EVENT(TEL_SEQ_LOADED_AP1 + 1, 0x01, 0x01),
     TEL_CHECK_APPLICATION_RUNNING(1),
-    TEL_CHECK_RESTART(RestartType::Basic),
+    TEL_CHECK_RESTART(RESTART_SCHEDULED),
     {LOOP, 0, 1, 0, nullptr, {0}},
     TEL_DEVICE_DISCONNECT,
     {END, 0, 0, 0, nullptr, {0}}
@@ -224,7 +236,7 @@ static Telegram runNoOperationTelegrams[] =
     TEL_RUN_EVENT(TEL_SEQ_LOADED_AP1 + 1, 0x03, 0x01),
     TEL_RUN_EVENT(TEL_SEQ_LOADED_AP1 + 2, 0xFF, 0x01),
     TEL_CHECK_APPLICATION_RUNNING(1),
-    TEL_CHECK_RESTART(RestartType::None),
+    TEL_CHECK_RESTART(NO_RESTART),
     {END, 0, 0, 0, nullptr, {0}}
 };
 
@@ -237,7 +249,7 @@ static Telegram runNotLoadedTelegrams[] =
     TEL_RUN_EVENT(1, 0x02, 0x00),
     TEL_RUN_EVENT(2, 0x01, 0x00),
     TEL_RUN_EVENT(3, 0x00, 0x00),
-    TEL_CHECK_RESTART(RestartType::None),
+    TEL_CHECK_RESTART(NO_RESTART),
     TEL_LOAD_AP1(4),
     TEL_RUN_STATE(4 + TEL_LOAD_AP1_N, 0x01),
     TEL_CHECK_APPLICATION_RUNNING(1),
@@ -264,7 +276,7 @@ static Telegram runNoDataTelegrams[] =
     TEL_RUN_EVENT_NO_DATA(TEL_SEQ_LOADED_AP1),
     TEL_RUN_STATE(TEL_SEQ_LOADED_AP1 + 1, 0x01),
     TEL_CHECK_APPLICATION_RUNNING(1),
-    TEL_CHECK_RESTART(RestartType::None),
+    TEL_CHECK_RESTART(NO_RESTART),
     {END, 0, 0, 0, nullptr, {0}}
 };
 
@@ -279,7 +291,7 @@ static Telegram runFormatTelegrams[] =
     TEL_CHECK_APPLICATION_RUNNING(0),
     TEL_RUN_EVENT_10(TEL_SEQ_LOADED_AP1 + 3, 0x00, 0x03),
     TEL_RUN_EVENT(TEL_SEQ_LOADED_AP1 + 4, 0x01, 0x01),
-    TEL_CHECK_RESTART(RestartType::Basic),
+    TEL_CHECK_RESTART(RESTART_SCHEDULED),
     {END, 0, 0, 0, nullptr, {0}}
 };
 

@@ -7,9 +7,8 @@
  * published by the Free Software Foundation.
  */
 
-#include <protocol.h> // private and protected members of Bus and BcuDefault that mask07xx_test_helpers.h uses
 #include "mask0701_fixture.h"
-#include "mask07xx_test_helpers.h"
+#include "mask07xx_memory_helpers.h"
 #include "probe_backend.h"
 #include "write_failure_reset.h"
 #include "../fatal_error_throws.h"

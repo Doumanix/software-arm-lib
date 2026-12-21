@@ -4,7 +4,8 @@
  *
  * SYSTEMB has a 2 octet count and group addresses only, so its address table must stay untouched.
  */
-#include <protocol.h>
+#include <iap_emu.h>
+#include <sblib/eib/systemb.h>
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
@@ -27,7 +28,7 @@ namespace
             REQUIRE(bcu.userEeprom->setLoadState(OT_ADDR_TABLE, LS_LOADING));
         }
 
-        uint8_t* table() { return &bcu.userEeprom->userEepromData[AddrTableAddress - bcu.userEeprom->startAddr()]; }
+        uint8_t* table() { return &bcu.userEeprom->mirror()[AddrTableAddress - bcu.userEeprom->startAddr()]; }
 
         void fillTable()
         {

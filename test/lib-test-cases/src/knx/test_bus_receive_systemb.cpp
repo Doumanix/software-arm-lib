@@ -7,15 +7,18 @@
  * a BusIrqScope, a BusIrqMapper and a BusIrqBackend count their calls there (bus_irq_probe.h).
  */
 
-#include <protocol.h>
 #include <bus_irq_probe.h>
+#include <bus_line_model.h>
+#include <iap_emu.h>
 
+#include <sblib/eib/apci.h>
+#include <sblib/eib/knx_lpdu.h>
+#include <sblib/eib/systemb.h>
 #include <sblib/eib/userEepromStore.h>
 #include <sblib/eib/userMemoryExtension.h>
 #include <sblib/mem_mapper.h>
 
 #include <cstdint>
-#include <cstring>
 #include <vector>
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
@@ -26,9 +29,16 @@ namespace
     constexpr int DEVICE_TYPE = 0x0001;
     constexpr int VERSION = 0x01;
 
+    constexpr uint16_t SOURCE_ADDRESS = 0x1201;      // 1.2.1, the other device
+    constexpr uint8_t GROUP_VALUE_APDU_LENGTH = 1;   // the octet with the APCI and the 1 bit value
+    constexpr uint8_t GROUP_VALUE = 1;               // the value in the lower bits of the APCI octet
+    constexpr unsigned int FRAME_LENGTH = 8;         // control, addresses, length, TPCI, APCI, without the checksum
+
     constexpr uint16_t OWN_ADDRESS = 0x1105;          // 1.1.5
     constexpr uint16_t GROUP_ADDRESS = 0x0801;        // 1/0/1
     constexpr uint16_t UNKNOWN_GROUP_ADDRESS = 0x0803; // 1/0/3
+
+    constexpr uint64_t LINE_LIMIT = 2000000; // the longest time the line runs until it is quiet, in microseconds
 
     constexpr uint16_t TABLE_ADDRESS = 0x3400; // inside the user EEPROM 0x3300..0x3eff (userEepromSYSTEMB.h)
 
@@ -55,30 +65,40 @@ namespace
     }
 
     /**
-     * @brief Lets the bus interrupt receive a group value write to @p destination.
-     * @return true if the bus takes the telegram for the upper layers.
+     * @brief The other device on the line of the bus of a SYSTEMB: it sends group value writes, the bus interrupt
+     * receives them. The BusLineModel runs the interrupts, each in a BusIrqScope (bus_irq_probe.h).
      */
-    bool receive(SYSTEMB& bcu, const uint16_t destination)
+    class Line
     {
-        uint8_t frame[] = {0xBC, 0x12, 0x01, static_cast<uint8_t>(destination >> 8),
-                           static_cast<uint8_t>(destination & 255), 0xE1, 0x00, 0x81, 0x00};
-        uint8_t checksum = 0xff;
-        for (unsigned int i = 0; i < sizeof(frame) - 1; ++i)
+    public:
+        explicit Line(SYSTEMB& bcu) :
+            bus(*bcu.bus),
+            model(bus)
         {
-            checksum ^= frame[i];
+            REQUIRE(model.runUntilQuiet(LINE_LIMIT)); // the bus waits for a quiet line after begin()
         }
-        frame[sizeof(frame) - 1] = checksum;
 
-        Bus* bus = bcu.bus;
-        bus->telegramLen = 0;
-        memcpy(bus->rx_telegram, frame, sizeof(frame));
-        bus->nextByteIndex = sizeof(frame);
-        const BusIrqScope interrupt; // the calls of a BusIrqMapper or a BusIrqBackend count
-        bus->handleTelegram(true);
-        const bool taken = (bus->telegramLen != 0);
-        bus->telegramLen = 0;
-        return taken;
-    }
+        /**
+         * @brief The other device sends a group value write to @p destination.
+         * @return true if the bus takes the telegram for the upper layers.
+         */
+        bool receive(const uint16_t destination)
+        {
+            uint8_t frame[FRAME_LENGTH] = {};
+            lpduInitStandardFrame(frame, PRIORITY_LOW, SOURCE_ADDRESS, destination, true, LPDU_HOP_COUNT_DEFAULT,
+                                  GROUP_VALUE_APDU_LENGTH);
+            setApciCommand(frame, APCI_GROUP_VALUE_WRITE_PDU, GROUP_VALUE);
+            model.transmit(BusLineModel::withChecksum(BusLineModel::Bytes(frame, frame + FRAME_LENGTH)));
+            REQUIRE(model.runUntilQuiet(LINE_LIMIT));
+            const bool taken = bus.telegramReceived();
+            bus.discardReceivedTelegram();
+            return taken;
+        }
+
+    private:
+        Bus& bus;
+        BusLineModel model;
+    };
 } // namespace
 
 TEST_CASE("SYSTEMB bus interrupt accepts all group addresses with an address table of length 0", "[bus][systemb]")
@@ -89,15 +109,17 @@ TEST_CASE("SYSTEMB bus interrupt accepts all group addresses with an address tab
     SECTION("length 0 accepts an unknown group address")
     {
         setup(bcu, addressTable(0, {}));
-        CHECK(receive(bcu, UNKNOWN_GROUP_ADDRESS));
+        Line line(bcu);
+        CHECK(line.receive(UNKNOWN_GROUP_ADDRESS));
     }
 
     SECTION("length 1 accepts its group address and no unknown one")
     {
         // The first octet of the count is 0, the length is the count of both octets
         setup(bcu, addressTable(1, {GROUP_ADDRESS}));
-        CHECK(receive(bcu, GROUP_ADDRESS));
-        CHECK_FALSE(receive(bcu, UNKNOWN_GROUP_ADDRESS));
+        Line line(bcu);
+        CHECK(line.receive(GROUP_ADDRESS));
+        CHECK_FALSE(line.receive(UNKNOWN_GROUP_ADDRESS));
     }
 }
 
@@ -135,8 +157,9 @@ TEST_CASE("SYSTEMB bus interrupt finds a table in the MemMapper without reading 
     // The table address changes with the load state machine, then the load state of the table
     REQUIRE(bcu.userEeprom->setAddrTabAddr(MAPPER_TABLE_ADDRESS));
     REQUIRE(bcu.storeLoadState(OT_ADDR_TABLE, LS_LOADED) == LS_LOADED);
-    CHECK(receive(bcu, GROUP_ADDRESS));
-    CHECK_FALSE(receive(bcu, UNKNOWN_GROUP_ADDRESS));
+    Line line(bcu);
+    CHECK(line.receive(GROUP_ADDRESS));
+    CHECK_FALSE(line.receive(UNKNOWN_GROUP_ADDRESS));
     CHECK(mapper.irqCalls.total() == 0);
     bcu.setMemMapper(nullptr); // the MemMapper ends before the bcu
 }
@@ -149,12 +172,13 @@ TEST_CASE("SYSTEMB bus interrupt with a MemMapper searches a table in the user E
     REQUIRE(mapper.addRange(MAPPER_TABLE_ADDRESS, FLASH_PAGE_SIZE) == MemMapper::Error::Success);
     setup(bcu, addressTable(1, {GROUP_ADDRESS}));
     bcu.setMemMapper(&mapper);
-    CHECK(receive(bcu, GROUP_ADDRESS));
-    CHECK_FALSE(receive(bcu, UNKNOWN_GROUP_ADDRESS));
+    Line line(bcu);
+    CHECK(line.receive(GROUP_ADDRESS));
+    CHECK_FALSE(line.receive(UNKNOWN_GROUP_ADDRESS));
 
     // A change without load control counts at once, like without a MemMapper
     REQUIRE(bcu.userEeprom->write(TABLE_ADDRESS, addressTable(0, {}).data(), 2));
-    CHECK(receive(bcu, UNKNOWN_GROUP_ADDRESS));
+    CHECK(line.receive(UNKNOWN_GROUP_ADDRESS));
     CHECK(mapper.irqCalls.total() == 0);
     bcu.setMemMapper(nullptr);
 }
@@ -167,8 +191,9 @@ TEST_CASE("SYSTEMB bus interrupt doesn't read an extension in the store", "[bus]
     UserMemoryExtension extension(EXTENSION_START, EXTENSION_SIZE, store);
     setup(bcu, addressTable(1, {GROUP_ADDRESS}));
     bcu.setUserMemoryExtension(&extension);
-    CHECK(receive(bcu, GROUP_ADDRESS));
-    CHECK_FALSE(receive(bcu, UNKNOWN_GROUP_ADDRESS));
+    Line line(bcu);
+    CHECK(line.receive(GROUP_ADDRESS));
+    CHECK_FALSE(line.receive(UNKNOWN_GROUP_ADDRESS));
     CHECK(store->irqCalls.total() == 0);
     bcu.setUserMemoryExtension(nullptr);
 }

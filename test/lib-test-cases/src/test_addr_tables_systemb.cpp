@@ -4,7 +4,8 @@
 
 #include "addr_table_entries.h"
 
-#include <protocol.h>
+#include <iap_emu.h>
+#include <sblib/eib/systemb.h>
 
 #include <cstdint>
 #include <sblib/eib/addr_tablesSYSTEMB.h>
@@ -40,7 +41,7 @@ namespace
         void place(const uint16_t address)
         {
             REQUIRE(bcu.userEeprom->setAddrTabAddr(address));
-            rawAddressTableData = &bcu.userEeprom->userEepromData[address - bcu.userEeprom->startAddr()];
+            rawAddressTableData = &bcu.userEeprom->mirror()[address - bcu.userEeprom->startAddr()];
         }
 
         int indexOfAddr(const int addr) { return bcu.addrTables->indexOfAddr(addr); }
