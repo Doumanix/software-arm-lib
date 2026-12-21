@@ -19,6 +19,7 @@
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
 using addrTableEntries::putAddress;
+using addrTableEntries::putTableCount;
 
 namespace
 {
@@ -43,6 +44,15 @@ namespace
         {
             REQUIRE(bcu.userEeprom->setAddrTabAddr(address));
             rawAddressTableData = &bcu.userEeprom->mirror()[address - bcu.userEeprom->startAddr()];
+        }
+
+        /** Writes the number of group addresses into the head of the table */
+        void setCount(const int count) { putTableCount(rawAddressTableData, count); }
+
+        /** Writes @p address as the group address with the index @p index (from 0) behind the head */
+        void setAddress(const int index, const int address)
+        {
+            putAddress(rawAddressTableData + TABLE_LENGTH_FIELD_SIZE, index, address);
         }
 
         int indexOfAddr(const int addr) { return bcu.addrTables->indexOfAddr(addr); }
@@ -104,19 +114,17 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_
     // The bus accepts them in Bus::handleTelegram()
     SECTION("count zero has no index")
     {
-        table.rawAddressTableData[0] = 0;
-        table.rawAddressTableData[1] = 0;
-        putAddress(table.rawAddressTableData + 2, 0, 0x1401);
+        table.setCount(0);
+        table.setAddress(0, 0x1401);
         CHECK(table.indexOfAddr(0x1401) == -1);
         CHECK(table.indexOfAddr(0x0064) == -1);
     }
 
     SECTION("count one holds one group address")
     {
-        table.rawAddressTableData[0] = 0;
-        table.rawAddressTableData[1] = 1;
-        putAddress(table.rawAddressTableData + 2, 0, 0x0064);
-        putAddress(table.rawAddressTableData + 2, 1, 0x1401);
+        table.setCount(1);
+        table.setAddress(0, 0x0064);
+        table.setAddress(1, 0x1401);
         CHECK(table.indexOfAddr(0x0064) == 1);
         CHECK(table.indexOfAddr(0x1401) == -1);
     }
@@ -129,11 +137,10 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_
     SECTION("the largest table in the user memory finds its last entry")
     {
         table.place(NEAR_END);
-        table.rawAddressTableData[0] = MAX_COUNT >> 8;
-        table.rawAddressTableData[1] = MAX_COUNT & 255;
+        table.setCount(MAX_COUNT);
         for (int i = 0; i < MAX_COUNT; ++i)
         {
-            putAddress(table.rawAddressTableData + 2, i, 0x2000 + i);
+            table.setAddress(i, 0x2000 + i);
         }
         CHECK(table.indexOfAddr(0x2000) == 1);
         CHECK(table.indexOfAddr(0x2000 + MAX_COUNT - 1) == MAX_COUNT);
@@ -142,11 +149,10 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_
     SECTION("a table over the end of the user memory finds nothing, also in the first chunk")
     {
         table.place(NEAR_END);
-        table.rawAddressTableData[0] = (MAX_COUNT + 1) >> 8;
-        table.rawAddressTableData[1] = (MAX_COUNT + 1) & 255;
+        table.setCount(MAX_COUNT + 1);
         for (int i = 0; i < MAX_COUNT; ++i)
         {
-            putAddress(table.rawAddressTableData + 2, i, 0x2000 + i);
+            table.setAddress(i, 0x2000 + i);
         }
         CHECK(table.indexOfAddr(0x2000) == -1);
         CHECK(table.indexOfAddr(0x2000 + MAX_COUNT - 1) == -1);
@@ -154,11 +160,9 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_
 
     SECTION("address count is the big endian 16 bit value")
     {
-        table.rawAddressTableData[0] = 0x00;
-        table.rawAddressTableData[1] = 0x03;
+        table.setCount(3);
         CHECK(table.tableLength() == 3);
-        table.rawAddressTableData[0] = 0x01;
-        table.rawAddressTableData[1] = 0x02;
+        table.setCount(0x0102);
         CHECK(table.tableLength() == 0x0102);
     }
 }
@@ -172,14 +176,13 @@ TEST_CASE("SYSTEMB with an extension the bus interrupt can't read keeps no RAM c
 
     SECTION("a change of the table counts at once, without a refresh")
     {
-        table.rawAddressTableData[0] = 0;
-        table.rawAddressTableData[1] = 1;
-        putAddress(table.rawAddressTableData + 2, 0, 0x0064);
+        table.setCount(1);
+        table.setAddress(0, 0x0064);
         REQUIRE(table.indexOfAddr(0x0064) == 1);
 
-        putAddress(table.rawAddressTableData + 2, 0, 0x1401);
-        table.rawAddressTableData[1] = 2;
-        putAddress(table.rawAddressTableData + 2, 1, 0x1402);
+        table.setAddress(0, 0x1401);
+        table.setCount(2);
+        table.setAddress(1, 0x1402);
         CHECK(table.indexOfAddr(0x0064) == -1);
         CHECK(table.indexOfAddr(0x1401) == 1);
         CHECK(table.indexOfAddr(0x1402) == 2);
@@ -215,11 +218,10 @@ TEST_CASE("SYSTEMB with an extension the bus interrupt can't read searches only 
         // The largest table: behind the count at 0x3e00 there is room for 127 group addresses
         constexpr int MAX_COUNT = 127;
         table.place(0x3e00);
-        table.rawAddressTableData[0] = 0;
-        table.rawAddressTableData[1] = MAX_COUNT;
+        table.setCount(MAX_COUNT);
         for (int i = 0; i < MAX_COUNT; ++i)
         {
-            putAddress(table.rawAddressTableData + 2, i, FIRST_ADDRESS + i);
+            table.setAddress(i, FIRST_ADDRESS + i);
         }
         const auto busBytes = f.chip.busBytes;
         CHECK(table.indexOfAddr(FIRST_ADDRESS) == 1);
@@ -236,13 +238,14 @@ TEST_CASE("SYSTEMB with an extension the bus interrupt can't read searches only 
         constexpr uint16_t TABLE_ADDRESS = 0x3e01;
         constexpr uint16_t LAST_ADDRESS = FIRST_ADDRESS + COUNT - 1;
         table.place(TABLE_ADDRESS);
-        table.rawAddressTableData[0] = 0;
-        table.rawAddressTableData[1] = COUNT;
+        table.setCount(COUNT);
         for (int i = 0; i < COUNT - 1; ++i)
         {
-            putAddress(table.rawAddressTableData + 2, i, FIRST_ADDRESS + i);
+            table.setAddress(i, FIRST_ADDRESS + i);
         }
-        table.rawAddressTableData[2 * COUNT] = static_cast<uint8_t>(LAST_ADDRESS >> 8);
+        // the high octet of the last entry
+        constexpr int LAST_ENTRY = TABLE_LENGTH_FIELD_SIZE + ADDRESS_TABLE_ENTRY_SIZE * (COUNT - 1);
+        table.rawAddressTableData[LAST_ENTRY] = static_cast<uint8_t>(LAST_ADDRESS >> 8);
         const uint8_t lowByte = static_cast<uint8_t>(LAST_ADDRESS);
         REQUIRE(f.extension.write(SystemBWithSpiExtension::EXTENSION_START, &lowByte, 1));
         REQUIRE(f.extension.flush());
@@ -261,11 +264,10 @@ TEST_CASE("SYSTEMB with an extension the bus interrupt can't read searches only 
         constexpr int IN_USER_EEPROM = AddrTables::TableReadChunk;
         constexpr uint16_t TABLE_ADDRESS = SystemBWithSpiExtension::EXTENSION_START - 2 - 2 * IN_USER_EEPROM;
         table.place(TABLE_ADDRESS);
-        table.rawAddressTableData[0] = 0;
-        table.rawAddressTableData[1] = COUNT;
+        table.setCount(COUNT);
         for (int i = 0; i < IN_USER_EEPROM; ++i)
         {
-            putAddress(table.rawAddressTableData + 2, i, FIRST_ADDRESS + i);
+            table.setAddress(i, FIRST_ADDRESS + i);
         }
         for (int index = IN_USER_EEPROM + 1; index <= COUNT; ++index)
         {
@@ -300,6 +302,96 @@ TEST_CASE("SYSTEMB with an extension the bus interrupt can't read searches only 
         CHECK_FALSE(table.bcu.addrTables->tableLength(length));
         CHECK(table.indexOfAddr(FIRST_ADDRESS) == -1);
         CHECK(f.chip.busBytes == busBytes);
+    }
+}
+
+namespace
+{
+    /**
+     * Writes the association @p entry (from 0) of the association table @p table of SYSTEM B in format 1 (KNX 03_05_01
+     * 4.17.5.2.5): the index of the group address in the address table and the object, 2 octets each, high octet first
+     */
+    void putAssociation(uint8_t* table, const int entry, const int addressIndex, const int objno)
+    {
+        uint8_t* const association = table + TABLE_LENGTH_FIELD_SIZE + ASSOCIATION_TABLE_ENTRY_SIZE * entry;
+        putTableCount(association, addressIndex);
+        putTableCount(association + sizeof(uint16_t), objno);
+    }
+} // namespace
+
+TEST_CASE("SYSTEMB tables are read without pointers in the SYSTEM B layout", "[addr_tables_systemb]")
+{
+    constexpr uint16_t ASSOCIATION_TABLE_ADDRESS = 0x3800;
+    TestAddrTablesSYSTEMB table;
+    REQUIRE(table.bcu.userEeprom->setAssocTabAddr(ASSOCIATION_TABLE_ADDRESS));
+    uint8_t* const associations =
+            &table.bcu.userEeprom->mirror()[ASSOCIATION_TABLE_ADDRESS - table.bcu.userEeprom->startAddr()];
+    // SYSTEMB derives from MASK0701, the reads must reach the SYSTEM B tables also through these base classes
+    AddrTables* tables = table.bcu.addrTables;
+    auto* tablesBCU2 = static_cast<AddrTablesBCU2*>(table.bcu.addrTables);
+    uint8_t buffer[8] = {};
+
+    table.setCount(3);
+    table.setAddress(0, 0x0801);
+    table.setAddress(1, 0x0802);
+    table.setAddress(2, 0x0803);
+    table.setAddress(3, 0xa55a); // behind the table
+    putTableCount(associations, 2);
+    putAssociation(associations, 0, 2, 5);
+    putAssociation(associations, 1, 0x0102, 0x0304);
+    putAssociation(associations, 2, 3, 6); // behind the table
+
+    SECTION("address table: 2 octets count, then 2 octets per group address")
+    {
+        REQUIRE(tablesBCU2->readAddrTable(0, buffer, 2));
+        CHECK(buffer[0] == 0x00);
+        CHECK(buffer[1] == 0x03);
+        REQUIRE(tablesBCU2->readAddrTable(2 * 3, buffer, 2));
+        CHECK(buffer[0] == 0x08);
+        CHECK(buffer[1] == 0x03);
+        REQUIRE(tablesBCU2->readAddrTable(2, buffer, 6));
+        CHECK(buffer[0] == 0x08);
+        CHECK(buffer[5] == 0x03);
+    }
+
+    SECTION("association table: 2 octets count, then 4 octets per entry")
+    {
+        REQUIRE(tables->readAssocTable(0, buffer, 2));
+        CHECK(buffer[0] == 0x00);
+        CHECK(buffer[1] == 0x02);
+        REQUIRE(tables->readAssocTable(2 + 4 * 1, buffer, 4));
+        CHECK(buffer[0] == 0x01);
+        CHECK(buffer[1] == 0x02);
+        CHECK(buffer[2] == 0x03);
+        CHECK(buffer[3] == 0x04);
+    }
+
+    SECTION("bytes behind the last entry are not read")
+    {
+        CHECK_FALSE(tablesBCU2->readAddrTable(2 * 4, buffer, 2));
+        CHECK_FALSE(tablesBCU2->readAddrTable(2 * 3, buffer, 3));
+        CHECK_FALSE(tables->readAssocTable(2 + 4 * 2, buffer, 4));
+        CHECK_FALSE(tables->readAssocTable(2 + 4 * 1, buffer, 5));
+        CHECK(tables->readAssocTable(2 + 4 * 2, buffer, 0));
+    }
+
+    SECTION("256 and more entries use both octets of the count")
+    {
+        table.setCount(0x0102);
+        putTableCount(associations, 0x0304);
+        CHECK(tablesBCU2->readAddrTable(2 * 0x0102, buffer, 2));
+        CHECK_FALSE(tablesBCU2->readAddrTable(2 * 0x0103, buffer, 2));
+        REQUIRE(tables->readAssocTable(0, buffer, 2));
+        CHECK(buffer[0] == 0x03);
+        CHECK(buffer[1] == 0x04);
+    }
+
+    SECTION("table outside of the user memory is not read")
+    {
+        REQUIRE(table.bcu.userEeprom->setAddrTabAddr(0x0100));
+        REQUIRE(table.bcu.userEeprom->setAssocTabAddr(0x0100));
+        CHECK_FALSE(tablesBCU2->readAddrTable(0, buffer, 2));
+        CHECK_FALSE(tables->readAssocTable(0, buffer, 2));
     }
 }
 
@@ -347,13 +439,11 @@ TEST_CASE("SYSTEMB address table and association table read no further than thei
 
     TestAddrTablesSYSTEMB table;
     UserEepromSYSTEMB* const userEeprom = static_cast<UserEepromSYSTEMB*>(table.bcu.userEeprom);
-    table.rawAddressTableData[0] = 0;
-    table.rawAddressTableData[1] = NAMED_ENTRIES;
+    table.setCount(NAMED_ENTRIES);
     REQUIRE(userEeprom->setAssocTabAddr(ASSOCIATION_TABLE_ADDRESS));
     uint8_t* const rawAssociationTableData =
         &userEeprom->mirror()[ASSOCIATION_TABLE_ADDRESS - userEeprom->startAddr()];
-    rawAssociationTableData[0] = 0;
-    rawAssociationTableData[1] = NAMED_ENTRIES;
+    putTableCount(rawAssociationTableData, NAMED_ENTRIES);
     REQUIRE(userEeprom->setAllocationSize(ADDRESS_TABLE_INDEX, ADDRESS_SEGMENT_SIZE));
     REQUIRE(userEeprom->setAllocationSize(ASSOCIATION_TABLE_INDEX, ASSOCIATION_SEGMENT_SIZE));
 

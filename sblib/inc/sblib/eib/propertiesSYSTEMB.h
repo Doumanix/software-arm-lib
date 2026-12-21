@@ -32,8 +32,6 @@ class PropertiesSYSTEMB : public PropertiesMASK0701
 public:
     explicit PropertiesSYSTEMB(SYSTEMB* bcuInstance) : PropertiesMASK0701((MASK0701*)bcuInstance), bcu(bcuInstance) {}
 
-    LoadState handleAllocAbsDataSegment(const int objectIdx, const uint8_t* payLoad, const int len) override;
-    LoadState handleAllocAbsTaskSegment(const int objectIdx, const uint8_t* payLoad, const int len) override;
     LoadState handleDataRelativeAllocation(const int objectIdx, const uint8_t* payLoad, const int len) override;
     LoadState handleLoadStateMachine(const int objectIdx, const uint8_t* data, const int len) override;
     virtual uint16_t crc16(const uint8_t* ptr, int len);
@@ -72,15 +70,13 @@ public:
      *
      * @details The code is 1, "general device fault (e.g. RAM, EEPROM, UI, watchdog, ...)" of DPT_ErrorClass_System
      *          (KNX 03_07_02 20.011): writing the non-volatile memory failed, not its size (that is 6). KNX 03_05_01
-     *          4.2.28 assigns no code to a cause, so this is an interpretation. The code is the cause of the load
-     *          event that set Error. Deliberate deviation (interpretation): 4.2.28 speaks of the last error before the
-     *          transition to Error, here the first one stays, because a write failure while the load event cleans up
-     *          (e.g. after the code 6 or 8 of the data relative allocation) or stores its Error would hide the
-     *          actual cause. Later errors in Error don't change the code either (4.2.28). Between load events outside
-     *          of Error the code is 0, so a code that is not 0 is kept. The
-     *          code is in the user EEPROM like the load state: if the flush fails, it stays in the RAM mirror until the
-     *          next flush. Unload sets it to 0. The device object and other indexes have no error code and are
-     *          ignored.
+     *          4.2.28 assigns no code to a cause, so this is an interpretation. The property holds "the last error
+     *          that occurred before the load state 'Error' is set" (4.2.28): a write failure while the load event
+     *          cleans up (e.g. after the code 6 or 8 of the data relative allocation) replaces the code of the load
+     *          event. Both callers only reach objects that change to Error with this load event, an object that is in
+     *          Error already keeps its code. The code is in the user EEPROM like the load state: if the flush fails, it
+     *          stays in the RAM mirror until the next flush. Unload sets it to 0. The device object and other indexes
+     *          have no error code and are ignored.
      */
     void setWriteFailedErrorCode(int objectIdx) const;
 
@@ -300,12 +296,19 @@ private:
         PROPERTY_DEF_TABLE_END
     };
 
-    /** The properties of the application program 2 (interface program) object (index 5) */
-    static constexpr PropertyDef APP_PROGRAM2_PROPS[8] =
+    /**
+     * The properties of the application program 2 (interface program) object (index 5)
+     *
+     * PID_RUN_STATE_CONTROL is "3/(3)" (06 Profiles A.2.7, column 07B0h). It has the minimum implementation of KNX
+     * 03_05_01 4.24.2.1: read only, it shows the current state only. The run state is not stored but read from the
+     * load state of the object, see propertyValueReadTelegram().
+     */
+    static constexpr PropertyDef APP_PROGRAM2_PROPS[9] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_INTERFACE_PROGRAM},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 5)},
+        {PID_RUN_STATE_CONTROL, PDT_CONTROL, 0},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(commsSeg0AddrOffset)},
         {PID_PROGRAM_VERSION, PDT_GENERIC_05 | PC_WRITABLE | PC_POINTER,
          userEepromSystembOffset(UserEepromSYSTEMB::commsSeg0VerOffset)},

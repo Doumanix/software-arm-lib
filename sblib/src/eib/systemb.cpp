@@ -15,6 +15,10 @@
 static constexpr int KEY_WRITE_PAYLOAD_LENGTH = 5;
 // level FFh of the A_Key_Response-PDU: the key is not written (KNX 03_03_07 3.5.8)
 static constexpr uint8_t KEY_RESPONSE_LEVEL_FAILED = 0xFF;
+// the A_Key_Write-PDU holds the level in front of the key
+static constexpr uint32_t KEY_WRITE_LEVEL_INDEX = 0;
+static constexpr uint32_t KEY_WRITE_LEVEL_LENGTH = 1;
+static constexpr uint32_t BITS_PER_OCTET = 8;
 
 SYSTEMB::SYSTEMB() : SYSTEMB(new UserRamSYSTEMB(), new UserEepromSYSTEMB(), new ComObjectsSYSTEMB(this), new AddrTablesSYSTEMB(this), new PropertiesSYSTEMB(this))
 {}
@@ -81,18 +85,36 @@ bool SYSTEMB::processApci(const ApciCommand apciCmd, unsigned char* telegram, co
         return false;
     }
 
-    const uint8_t level = telegram[apciDataIndex(telegram)];
+    const uint8_t* const payload = telegram + apciDataIndex(telegram);
+    uint32_t key = 0;
+    for (uint32_t octet = 0; octet < UserEepromSYSTEMB::KEY_SIZE; octet++)
+    {
+        key = (key << BITS_PER_OCTET) | payload[KEY_WRITE_LEVEL_LENGTH + octet]; // big endian
+    }
     telegramSetApduLength(sendBuffer, APCI_KEY_RESPONSE_APDU_LENGTH);
     setApciCommand(sendBuffer, APCI_KEY_RESPONSE, 0);
-    if (level < ACCESS_LEVEL_COUNT)
-    {
-        sendBuffer[apciDataIndex(sendBuffer)] = level;
-    }
-    else
-    {
-        sendBuffer[apciDataIndex(sendBuffer)] = KEY_RESPONSE_LEVEL_FAILED;
-    }
+    sendBuffer[apciDataIndex(sendBuffer)] = keyWrite(payload[KEY_WRITE_LEVEL_INDEX], key);
     return true;
+}
+
+uint8_t SYSTEMB::keyWrite(const uint8_t level, const uint32_t key) const
+{
+    // the level 3 is the free access without a key (03_03_07 3.5.8 Figure 88), a level beyond the 4 levels of System B
+    // does not exist (06 Profiles 4.2 row 12): there is no entry for the key (interpretation, 3.5.8 names FFh for a
+    // current level above the requested one only). The current level is always 0, A_Authorize grants the level 0 for
+    // every key (06 Profiles 4.2 note 10), so it is never above the requested one.
+    if (level >= UserEepromSYSTEMB::KEY_LEVELS)
+    {
+        return KEY_RESPONSE_LEVEL_FAILED;
+    }
+
+    // FFFFFFFFh sets the entry invalid, any other key is stored (3.5.8); a write that fails stores nothing
+    if (!static_cast<UserEepromSYSTEMB*>(userEeprom)->setAccessKey(level, key))
+    {
+        failHardInDebug();
+        return KEY_RESPONSE_LEVEL_FAILED;
+    }
+    return level;
 }
 
 RestartPDUErrorcode SYSTEMB::masterResetErase(const uint8_t eraseCode, const uint8_t channelNumber)
@@ -138,6 +160,14 @@ void SYSTEMB::resetToDefaultState()
         eeprom->setDefaultMcbAccess(objectIdx - 1); // the lowest access level for the tables 0 to 2
         eeprom->setLoadState(objectIdx, LS_UNLOADED);
         eeprom->setErrorCode(objectIdx - 1, 0);
+    }
+
+    // The Authorisation Keys of the level of the Management Client and of the higher levels get their default
+    // (03_05_02 3.7.1.2.3.2.3, Erase Codes 02h and 07h). The client always has the level 0 (06 Profiles 4.2 note 10),
+    // so all keys are set to FFFFFFFFh, the ex-factory value (note 15).
+    for (uint32_t level = 0; level < UserEepromSYSTEMB::KEY_LEVELS; level++)
+    {
+        eeprom->setAccessKey(level, UserEepromSYSTEMB::KEY_INVALID);
     }
 }
 

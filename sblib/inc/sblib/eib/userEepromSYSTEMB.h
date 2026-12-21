@@ -49,6 +49,22 @@ public:
     static constexpr uint32_t ALLOCATION_SIZE_FIELD_END = USER_EEPROM_START + 0xDC; //!< 0x33DC, behind the last size
 
     /**
+     * The table of the authorization keys (KNX 03_03_07 3.5.8, Figure 88): one key of KEY_SIZE octets, big endian, per
+     * access level with a key, the level 0 first. SYSTEM B has ACCESS_LEVELS access levels (06 Profiles 4.2 row 12),
+     * the highest number is the free access without a key, so the levels 0 to 2 have a key. A key FFFFFFFFh is no key
+     * (3.5.8) and the ex-factory value (03_05_02 3.7.1.2.3.2.3 note 15). The keys are stored inverted: the user EEPROM
+     * of a new device is filled with 00h (UserEeprom), so a new device has no key, like after a Master Reset. The
+     * table lies in the unused range behind the allocation sizes, in front of the head inherited from BCU2 at 0x3670;
+     * no load procedure of the mask 07B0h writes there, they only write properties and the allocated segments.
+     */
+    static constexpr uint32_t ACCESS_LEVELS = 4;
+    static constexpr uint32_t KEY_LEVELS = ACCESS_LEVELS - 1;
+    static constexpr uint32_t KEY_SIZE = 4;
+    static constexpr uint32_t KEY_INVALID = 0xFFFFFFFF;
+    static constexpr uint32_t KEY_TABLE_START = ALLOCATION_SIZE_FIELD_END;             //!< 0x33DC
+    static constexpr uint32_t KEY_TABLE_END = KEY_TABLE_START + KEY_LEVELS * KEY_SIZE; //!< 0x33E8, behind the last key
+
+    /**
      * Access byte of the MCB of the address table, the association table and the group object table: read and write
      * access at the lowest access level (KNX 03_05_01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5). The read level is in bit
      * 7..4, the write level in bit 3..0 (Table 12). SYSTEM B has 4 access levels (06 Profiles 4.2, feature 12), level 0
@@ -322,6 +338,32 @@ public:
             return true; // no write cycle for an unchanged value
         }
         return write(startAddr() + ERROR_CODE_OFFSET + tableIdx, &code, 1);
+    }
+
+    /// The key of the access level @p level (03_03_07 3.5.8), KEY_INVALID for a level without a key
+    [[nodiscard]] uint32_t accessKey(const uint32_t level) const
+    {
+        if (level >= KEY_LEVELS)
+        {
+            return KEY_INVALID;
+        }
+        return ~getUInt32(KEY_TABLE_START + level * KEY_SIZE); // stored inverted, see KEY_TABLE_START
+    }
+
+    /// Sets the key of the access level @p level through the Memory API, KEY_INVALID removes it; false if the level has
+    /// no key or the write is rejected
+    bool setAccessKey(const uint32_t level, const uint32_t key)
+    {
+        if (level >= KEY_LEVELS)
+        {
+            return false;
+        }
+
+        if (accessKey(level) == key)
+        {
+            return true; // no write cycle for an unchanged value
+        }
+        return setUInt32(KEY_TABLE_START + level * KEY_SIZE, ~key); // stored inverted, see KEY_TABLE_START
     }
 
     /**
