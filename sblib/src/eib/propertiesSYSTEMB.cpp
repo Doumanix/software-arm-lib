@@ -35,6 +35,8 @@ static constexpr uint8_t RUN_EVENT_STOP = 2;
 
 // PID_LOAD_STATE_CONTROL: the load command is in the lower nibble of the first octet (LoadControl)
 static constexpr uint8_t LOAD_CONTROL_Msk = 0x0F;
+// PID_LOAD_STATE_CONTROL: the segment type of the Additional Load Controls is the second octet (KNX 03_05_02 3.31.3)
+static constexpr int LOAD_CONTROL_SEGMENT_TYPE_INDEX = 1;
 // PID_PROGMODE: bit 0 is the programming mode (KNX 03_05_01 4.3.5)
 static constexpr uint8_t PROGMODE_Msk = 0x01;
 
@@ -412,8 +414,9 @@ LoadState PropertiesSYSTEMB::handleDataRelativeAllocation(const int objectIdx, c
  *  Additional (03h)      Unloaded  Error    Loading  Error    (Loading, if the segment is accepted)
  *  Unload (04h)          Unloaded  Unloaded Unloaded Unloaded
  *
- * Unknown load events (03_05_01 4.23.2.3.2) and too short data leave the state unchanged, the response holds the
- * unchanged state. Additional Load Controls in the state Loading return LS_LOADCOMPLETING, loadProperty()
+ * A Data Relative Allocation (Additional, segment type 0Bh) in Loaded is ignored and the state stays Loaded (03_05_03
+ * 3.5.1.2). Unknown load events (03_05_01 4.23.2.3.2) and too short data leave the state unchanged, the response holds
+ * the unchanged state. Additional Load Controls in the state Loading return LS_LOADCOMPLETING, loadProperty()
  * evaluates the segment.
  *
  * @param objectIdx - interface object index
@@ -462,15 +465,19 @@ LoadState PropertiesSYSTEMB::handleLoadStateMachine(const int objectIdx, const u
         }
         case LC_ADDITIONAL_LOAD_CONTROLS:
         {
+            // KNX 03_05_03 3.5.1.2: an allocation occurs in Loading only, "In all other states the memory allocation
+            // shall be ignored": state, table reference and error code stay. This rule of System B goes before the
+            // transition to Error of Table 94.
+            const bool allocation = (data[LOAD_CONTROL_SEGMENT_TYPE_INDEX] == ST_DATA_RELATIVE_ALLOCATION);
             if (currentState == LS_LOADING)
             {
                 newLoadState = LS_LOADCOMPLETING; // internal value for loadProperty(), the segment is evaluated there
             }
-            else if (currentState == LS_LOADED)
+            else if ((currentState == LS_LOADED) && !allocation)
             {
                 newLoadState = LS_ERROR;
-                // Interpretation: Table 94 lets Additional Load Controls in the state Loaded end in Error, the spec
-                // names no code. The command is not defined in this state, so code 14 (undefined load command
+                // Interpretation: Table 94 lets the other Additional Load Controls in the state Loaded end in Error,
+                // the spec names no code. The command is not defined in this state, so code 14 (undefined load command
                 // received). Not 3: the data of the command are not the problem.
                 setObjectErrorCode(bcu, objectIdx, ERROR_CLASS_UNDEFINED_LOAD_COMMAND);
             }

@@ -240,19 +240,41 @@ static Telegram absDataSegmentTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
-// Additional Load Controls in the load state Loaded end in Error (Table 94): code 14 (undefined load command, current
-// behaviour). Start Loading in Error keeps it, Unload resets it. Another object is not touched.
+// Additional Load Controls other than the data relative allocation end in Error in the load state Loaded (Table 94):
+// code 14 (undefined load command, current behaviour). Start Loading in Error keeps it, Unload resets it. Another
+// object is not touched.
 static Telegram additionalInLoadedTelegrams[] =
 {
     TEL_CONNECT,
     TEL_START_LOADING(0, 4), TEL_ALLOC_SIZE(1, 4, SEGMENT_FIRST, LOAD_STATE_LOADING),
     TEL_LOAD_EVENT(2, 4, LOAD_EVENT_LOAD_COMPLETED, LoadStateLoaded),
     TEL_ERROR_CODE(3, 4, 0x00),
-    TEL_ALLOC_SIZE(4, 4, SEGMENT_FIRST, LoadStateError),
+    TEL_ABS_DATA(4, 4, ALLOC_START, SEGMENT_FIRST, MEMORY_TYPE_EEPROM, LoadStateError),
     TEL_LOAD_STATE(5, 4, LoadStateError), TEL_ERROR_CODE(6, 4, ERROR_CODE_UNDEFINED_LOAD_COMMAND),
     TEL_ERROR_CODE(7, 1, 0x00),
     TEL_LOAD_EVENT(8, 4, 0x01, LoadStateError), TEL_ERROR_CODE(9, 4, ERROR_CODE_UNDEFINED_LOAD_COMMAND),
     TEL_LOAD_EVENT(10, 4, LOAD_EVENT_UNLOAD, 0x00), TEL_ERROR_CODE(11, 4, 0x00),
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// KNX 03_05_03 3.5.1.2: "An allocation (if necessary) shall occur if a segment is in the state Loading. In all other
+// states the memory allocation shall be ignored." The data relative allocation leaves the load state, the table
+// reference and the error code unchanged in Unloaded (object 4 before loading), in Loaded (object 4 with its segment)
+// and in Error (object 1 after an allocation that does not fit, code 6).
+static constexpr uint8_t LOAD_STATE_UNLOADED = 0x00;
+static Telegram allocationOutsideLoadingTelegrams[] =
+{
+    TEL_CONNECT,
+    TEL_ALLOC_SIZE(0, 4, SEGMENT_FIRST, LOAD_STATE_UNLOADED),
+    TEL_LOAD_STATE(1, 4, LOAD_STATE_UNLOADED), TEL_TABLE_REFERENCE_AT(2, 4, 0), TEL_ERROR_CODE(3, 4, 0x00),
+    TEL_START_LOADING(4, 4), TEL_ALLOC_SIZE(5, 4, SEGMENT_FIRST, LOAD_STATE_LOADING),
+    TEL_LOAD_EVENT(6, 4, LOAD_EVENT_LOAD_COMPLETED, LoadStateLoaded),
+    TEL_ALLOC_SIZE(7, 4, ALLOC_RANGE, LoadStateLoaded),
+    TEL_LOAD_STATE(8, 4, LoadStateLoaded), TEL_TABLE_REFERENCE_AT(9, 4, ALLOC_START), TEL_ERROR_CODE(10, 4, 0x00),
+    TEL_START_LOADING(11, 1), TEL_ALLOC_SIZE(12, 1, ALLOC_RANGE, LoadStateError),
+    TEL_ALLOC_SIZE(13, 1, SEGMENT_FIRST, LoadStateError),
+    TEL_LOAD_STATE(14, 1, LoadStateError), TEL_TABLE_REFERENCE_AT(15, 1, 0),
+    TEL_ERROR_CODE(16, 1, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY),
     {END, 0, 0, 0, nullptr, {0}}
 };
 
@@ -309,6 +331,8 @@ ERROR_CODE_TEST_CASE(testCaseAbsDataSegment, "SYSTEM B PID_ERROR_CODE invalid ab
                      absDataSegmentTelegrams);
 ERROR_CODE_TEST_CASE(testCaseAdditionalInLoaded, "SYSTEM B PID_ERROR_CODE additional load control in Loaded",
                      additionalInLoadedTelegrams);
+ERROR_CODE_TEST_CASE(testCaseAllocationOutsideLoading, "SYSTEM B data relative allocation outside of Loading",
+                     allocationOutsideLoadingTelegrams);
 ERROR_CODE_TEST_CASE(testCaseSegmentControlRecord, "SYSTEM B PID_ERROR_CODE segment control record",
                      segmentControlRecordTelegrams);
 ERROR_CODE_TEST_CASE(testCaseDeviceObjectNoCode, "SYSTEM B PID_ERROR_CODE device object has no code",
@@ -334,6 +358,12 @@ TEST_CASE("SYSTEM B PID_ERROR_CODE current behaviour: codes the spec does not as
     executeTest(BCU_07B0, &testCaseAbsDataSegment);
     executeTest(BCU_07B0, &testCaseAdditionalInLoaded);
     executeTest(BCU_07B0, &testCaseSegmentControlRecord);
+}
+
+// KNX 03_05_03 3.5.1.2: the data relative allocation is ignored in every load state except Loading
+TEST_CASE("SYSTEM B data relative allocation outside of Loading is ignored", "[protocol][error-code][systemB]")
+{
+    executeTest(BCU_07B0, &testCaseAllocationOutsideLoading);
 }
 
 // KNX 03_05_03 3.5.1.2: a segment with a base is allocated again at the original base or the base is set to 0

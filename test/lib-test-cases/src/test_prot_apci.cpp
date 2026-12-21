@@ -390,15 +390,16 @@ static Telegram apciPropertyValueWriteTelegrams_SystemB[] =
 
 // load events: 00h No Operation, 01h Start Loading, 02h Load Completed, 03h Additional Load Controls, 04h Unload
 // load states: 0 Unloaded, 1 Loaded, 2 Loading, 3 Error
-// ways to reach a state, seq is the next sequence number, Error is reached by Additional Load Controls in Loaded
+// ways to reach a state, seq is the next sequence number, Error is reached by a data relative allocation of size 0 in
+// Loading (KNX 03_05_03 3.5.1.2 ignores it in Loaded)
 #define TEL_REACH_UNLOADED(seq, obj) TEL_LOAD_EVENT(seq, obj, 0x04, 0x00)
 #define TEL_REACH_LOADING(seq, obj) TEL_REACH_UNLOADED(seq, obj), TEL_LOAD_EVENT(seq + 1, obj, 0x01, 0x02)
 #define TEL_REACH_LOADED(seq, obj) TEL_REACH_LOADING(seq, obj), TEL_LOAD_EVENT(seq + 2, obj, 0x02, 0x01)
-#define TEL_REACH_ERROR(seq, obj) TEL_REACH_LOADED(seq, obj), TEL_LOAD_ADDITIONAL(seq + 3, obj, 0x03)
+#define TEL_REACH_ERROR(seq, obj) TEL_REACH_LOADING(seq, obj), TEL_ALLOC(seq + 2, obj, 0x00, 0x00, 0x00, 0x00, 0x03)
 #define TEL_REACH_UNLOADED_N 1
 #define TEL_REACH_LOADING_N 2
 #define TEL_REACH_LOADED_N 3
-#define TEL_REACH_ERROR_N 4
+#define TEL_REACH_ERROR_N 3
 
 // one transition: connect, reach the state, send the event, the response and the read back value hold the new state
 #define TEL_LOAD_TRANSITION(obj, state, event, expected)     TEL_CONNECT,     TEL_REACH_##state(0, obj),     TEL_LOAD_EVENT(TEL_REACH_##state##_N, obj, event, expected),     TEL_VALUE_READ(TEL_REACH_##state##_N + 1, obj, 0x05),     TEL_VALUE_RESPONSE_1(TEL_REACH_##state##_N + 1, obj, 0x05, expected), TEL_DISCONNECT
@@ -409,8 +410,23 @@ static Telegram apciPropertyValueWriteTelegrams_SystemB[] =
 // too short data (5 octets instead of 10) leave the state unchanged
 #define TEL_LOAD_SHORT(obj, state, event, expected)     TEL_CONNECT,     TEL_REACH_##state(0, obj),     TEL_VALUE_WRITE_5(TEL_REACH_##state##_N, obj, 0x05, event, 0x00, 0x00, 0x00, 0x00),     TEL_VALUE_RESPONSE_1(TEL_REACH_##state##_N, obj, 0x05, expected), TEL_DISCONNECT
 
-// Table 94: all events from all states, an unknown event (09h) and too short data
-#define TEL_LOAD_STATE_SEQUENCE(obj)     TEL_LOAD_TRANSITION(obj, UNLOADED, 0x00, 0x00), TEL_LOAD_TRANSITION(obj, UNLOADED, 0x01, 0x02),     TEL_LOAD_TRANSITION(obj, UNLOADED, 0x02, 0x00), TEL_LOAD_TRANSITION_SEGMENT(obj, UNLOADED, 0x00),     TEL_LOAD_TRANSITION(obj, UNLOADED, 0x04, 0x00), TEL_LOAD_TRANSITION(obj, UNLOADED, 0x09, 0x00),     TEL_LOAD_TRANSITION(obj, LOADED, 0x00, 0x01), TEL_LOAD_TRANSITION(obj, LOADED, 0x01, 0x02),     TEL_LOAD_TRANSITION(obj, LOADED, 0x02, 0x01), TEL_LOAD_TRANSITION_SEGMENT(obj, LOADED, 0x03),     TEL_LOAD_TRANSITION(obj, LOADED, 0x04, 0x00), TEL_LOAD_TRANSITION(obj, LOADED, 0x09, 0x01),     TEL_LOAD_TRANSITION(obj, LOADING, 0x00, 0x02), TEL_LOAD_TRANSITION(obj, LOADING, 0x01, 0x02),     TEL_LOAD_TRANSITION(obj, LOADING, 0x02, 0x01), TEL_LOAD_TRANSITION_SEGMENT(obj, LOADING, 0x02),     TEL_LOAD_TRANSITION(obj, LOADING, 0x04, 0x00), TEL_LOAD_TRANSITION(obj, LOADING, 0x09, 0x02),     TEL_LOAD_TRANSITION(obj, ERROR, 0x00, 0x03), TEL_LOAD_TRANSITION(obj, ERROR, 0x01, 0x03),     TEL_LOAD_TRANSITION(obj, ERROR, 0x02, 0x03), TEL_LOAD_TRANSITION_SEGMENT(obj, ERROR, 0x03),     TEL_LOAD_TRANSITION(obj, ERROR, 0x04, 0x00), TEL_LOAD_TRANSITION(obj, ERROR, 0x09, 0x03),     TEL_LOAD_SHORT(obj, LOADING, 0x04, 0x02), TEL_LOAD_SHORT(obj, UNLOADED, 0x01, 0x00),     TEL_LOAD_SHORT(obj, ERROR, 0x04, 0x03)
+// Table 94: all events from all states, an unknown event (09h) and too short data. The data relative allocation in
+// Loaded is ignored (KNX 03_05_03 3.5.1.2).
+#define TEL_LOAD_STATE_SEQUENCE(obj) \
+    TEL_LOAD_TRANSITION(obj, UNLOADED, 0x00, 0x00), TEL_LOAD_TRANSITION(obj, UNLOADED, 0x01, 0x02), \
+    TEL_LOAD_TRANSITION(obj, UNLOADED, 0x02, 0x00), TEL_LOAD_TRANSITION_SEGMENT(obj, UNLOADED, 0x00), \
+    TEL_LOAD_TRANSITION(obj, UNLOADED, 0x04, 0x00), TEL_LOAD_TRANSITION(obj, UNLOADED, 0x09, 0x00), \
+    TEL_LOAD_TRANSITION(obj, LOADED, 0x00, 0x01), TEL_LOAD_TRANSITION(obj, LOADED, 0x01, 0x02), \
+    TEL_LOAD_TRANSITION(obj, LOADED, 0x02, 0x01), TEL_LOAD_TRANSITION_SEGMENT(obj, LOADED, 0x01), \
+    TEL_LOAD_TRANSITION(obj, LOADED, 0x04, 0x00), TEL_LOAD_TRANSITION(obj, LOADED, 0x09, 0x01), \
+    TEL_LOAD_TRANSITION(obj, LOADING, 0x00, 0x02), TEL_LOAD_TRANSITION(obj, LOADING, 0x01, 0x02), \
+    TEL_LOAD_TRANSITION(obj, LOADING, 0x02, 0x01), TEL_LOAD_TRANSITION_SEGMENT(obj, LOADING, 0x02), \
+    TEL_LOAD_TRANSITION(obj, LOADING, 0x04, 0x00), TEL_LOAD_TRANSITION(obj, LOADING, 0x09, 0x02), \
+    TEL_LOAD_TRANSITION(obj, ERROR, 0x00, 0x03), TEL_LOAD_TRANSITION(obj, ERROR, 0x01, 0x03), \
+    TEL_LOAD_TRANSITION(obj, ERROR, 0x02, 0x03), TEL_LOAD_TRANSITION_SEGMENT(obj, ERROR, 0x03), \
+    TEL_LOAD_TRANSITION(obj, ERROR, 0x04, 0x00), TEL_LOAD_TRANSITION(obj, ERROR, 0x09, 0x03), \
+    TEL_LOAD_SHORT(obj, LOADING, 0x04, 0x02), TEL_LOAD_SHORT(obj, UNLOADED, 0x01, 0x00), \
+    TEL_LOAD_SHORT(obj, ERROR, 0x04, 0x03)
 
 static void setSystemBTableAddresses([[maybe_unused]] void* state, [[maybe_unused]] unsigned int var)
 {
