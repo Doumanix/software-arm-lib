@@ -28,7 +28,7 @@
 // the last two parameters of the _ELEMS variants are max_nr_of_elem (upper 4 bit, lower octet), the other properties
 // have 1 element
 static Telegrams telDescByIdElems(const int seq, const int obj, const int pid, const int type, const int access,
-    const int elemsHigh, const int elems)
+                                  const int elemsHigh, const int elems)
 {
     return telegrams(
         telDescRead(seq, obj, pid),
@@ -43,7 +43,7 @@ static Telegrams telDescById(const int seq, const int obj, const int pid, const 
 }
 // selected by the index, the property id is sent by the device (property id 0 in the request)
 static Telegrams telDescByIndexElems(const int seq, const int obj, const int pid, const int index, const int type,
-    const int access, const int elemsHigh, const int elems)
+                                     const int access, const int elemsHigh, const int elems)
 {
     return telegrams(
         tel(TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, tpciData(seq), 0xD8, obj, 0x00, index}),
@@ -53,7 +53,7 @@ static Telegrams telDescByIndexElems(const int seq, const int obj, const int pid
         telAckRx(seq));
 }
 static Telegrams telDescByIndex(const int seq, const int obj, const int pid, const int index, const int type,
-    const int access)
+                                const int access)
 {
     return telegrams(
         telDescByIndexElems(seq, obj, pid, index, type, access, 0x00, 0x01));

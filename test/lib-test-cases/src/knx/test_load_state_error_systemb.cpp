@@ -61,7 +61,7 @@ namespace
      * PID_ERROR_CODE (KNX 03_05_01 4.2.28) of an interface object with A_PropertyValue_Read, like a management client;
      * the telegram as in Mask0701Fixture::propertyRead()
      */
-    template <class Bcu>
+    template<class Bcu>
     uint8_t readErrorCode(Bcu& bcu, const uint8_t objectIdx)
     {
         const Mask0701Fixture::ReadResult response =
@@ -92,7 +92,7 @@ namespace
     };
 
     /** Checks the load state @p state (Spec) or the error code @p code (Interpretation) of the object @p objectIdx */
-    template <class Bcu>
+    template<class Bcu>
     void checkObject(Bcu& bcu, const uint8_t objectIdx, const Expectation expectation, const uint8_t state,
                      const uint8_t code)
     {
@@ -105,7 +105,7 @@ namespace
     }
 
     /** Checks the error code @p code the spec defines for the object @p objectIdx, only for Expectation::Spec */
-    template <class Bcu>
+    template<class Bcu>
     void checkSpecErrorCode(Bcu& bcu, const uint8_t objectIdx, const Expectation expectation, const uint8_t code)
     {
         if (expectation == Expectation::Spec)
@@ -122,7 +122,7 @@ namespace
             CHECK(actual == expected);
         }
     }
-}
+} // namespace
 
 namespace
 {
@@ -152,7 +152,7 @@ namespace
         checkObject(*bcu, OT_ASSOC_TABLE, expectation, LS_ERROR, ERROR_CODE_GENERAL_DEVICE_FAULT);
         checkObject(*bcu, OT_ADDR_TABLE, expectation, LS_LOADED, ERROR_CODE_NO_FAULT);
     }
-}
+} // namespace
 
 TEST_CASE("SYSTEM B: a failed flush while loading sets the load state Error", "[userEeprom][loadStateError][systemB]")
 {
@@ -236,7 +236,7 @@ namespace
         checkSpecState(expectation, loadEventMem(*bcu, OT_ADDR_TABLE, LC_UNLOAD), LS_UNLOADED);
         checkSpecErrorCode(*bcu, OT_ADDR_TABLE, expectation, ERROR_CODE_NO_FAULT);
     }
-}
+} // namespace
 
 TEST_CASE("SYSTEM B: a load event that can't be stored sets the load state Error, Unload clears the code",
           "[userEeprom][loadStateError][systemB]")
@@ -295,7 +295,7 @@ namespace
         checkSpecState(expectation, loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_UNLOAD)), LS_UNLOADED);
         checkSpecErrorCode(*bcu, OT_ADDR_TABLE, expectation, ERROR_CODE_NO_FAULT);
     }
-}
+} // namespace
 
 TEST_CASE("SYSTEM B: a load event over PID_LOAD_STATE_CONTROL that can't be stored is answered with Error",
           "[userEeprom][loadStateError][systemB]")
@@ -471,7 +471,7 @@ namespace
         checkSpecState(expectation, state, LS_ERROR);
         f.checkLoadingObjectsInError(OT_ASSOC_TABLE, expectation);
     }
-}
+} // namespace
 
 TEST_CASE("SYSTEM B: a failed write of the data relative allocation sets the load state Error",
           "[userEeprom][loadStateError][systemB]")
@@ -561,7 +561,7 @@ namespace
         checkSpecState(expectation, static_cast<int>(response.data.size()), 0);
         f.checkLoadingObjectsInError(OT_ASSOC_TABLE, expectation);
     }
-}
+} // namespace
 
 TEST_CASE("SYSTEM B: a failed write of a property while loading sets the load state Error",
           "[userEeprom][loadStateError][systemB]")

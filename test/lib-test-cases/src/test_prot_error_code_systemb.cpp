@@ -197,7 +197,7 @@ static Telegrams boundaryWholeRangeTelegrams = telegrams(
 
 // Additional Load Controls (event 03h) with a segment type and the 8 octets of the segment
 static Telegrams telAdditional(const int seq, const int obj, const int type, const int d0, const int d1, const int d2,
-    const int d3, const int d4, const int d5, const int d6, const int d7, const int state)
+                               const int d3, const int d4, const int d5, const int d6, const int d7, const int state)
 {
     return telegrams(
         telValueWrite10(seq, obj, 0x05, 0x03, type, d0, d1, d2, d3, d4, d5, d6, d7),
@@ -212,7 +212,7 @@ static Telegrams telAdditional(const int seq, const int obj, const int type, con
 #define SEGMENT_ABS_DATA (0x00)
 #define MEMORY_TYPE_EEPROM (0x03)
 static Telegrams telAbsData(const int seq, const int obj, const int addr, const int length, const int memType,
-    const int state)
+                            const int state)
 {
     return telegrams(
         telAdditional(seq, obj, SEGMENT_ABS_DATA, sizeH(addr), sizeL(addr), sizeH(length), sizeL(length), 0x00,

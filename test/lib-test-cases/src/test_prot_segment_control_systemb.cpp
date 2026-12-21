@@ -26,7 +26,7 @@
 
 // Load event 03h with the segment control record: start address, PEI type, manufacturer, application id, version
 static Telegrams telRecord(const int seq, const int obj, const int a0, const int a1, const int pei, const int m0,
-    const int m1, const int t0, const int t1, const int v, const int state)
+                           const int m1, const int t0, const int t1, const int v, const int state)
 {
     return telegrams(
         telValueWrite10(seq, obj, 0x05, 0x03, 0x02, a0, a1, pei, m0, m1, t0, t1, v),
@@ -44,8 +44,8 @@ static Telegrams telPeiType(const int seq, const int obj, const int pei)
         telValueRead(seq, obj, PID_PEI_TYPE_TEST),
         telValueResponse1(seq, obj, PID_PEI_TYPE_TEST, pei));
 }
-static Telegrams telProgramVersion(const int seq, const int obj, const int m0, const int m1, const int t0,
-    const int t1, const int v)
+static Telegrams telProgramVersion(const int seq, const int obj, const int m0, const int m1, const int t0, const int t1,
+                                   const int v)
 {
     return telegrams(
         telValueRead(seq, obj, PID_PROGRAM_VERSION_TEST),

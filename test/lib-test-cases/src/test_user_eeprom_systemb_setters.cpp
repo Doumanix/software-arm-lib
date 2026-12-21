@@ -23,7 +23,7 @@ namespace
     constexpr uint32_t ASSOC_TAB_ADDR_HIGH = 0x3324;
     constexpr uint32_t ALLOCATION_RANGE_START = 0x3700;
     constexpr uint32_t ALLOCATION_RANGE_END = 0x3F00; //!< behind the last octet
-}
+} // namespace
 
 TEST_CASE("SYSTEM B writes the table addresses at its own offsets", "[eeprom-setters]")
 {

@@ -37,7 +37,7 @@ namespace
     struct Fixture
     {
         SYSTEMB bcu;
-        int objectsInTable = 0; //!< the number of group objects the test wrote into the group object table
+        int objectsInTable = 0;         //!< the number of group objects the test wrote into the group object table
         std::unique_ptr<SendLine> line; //!< the line of sentAddress(), started on its first call
 
         Fixture()

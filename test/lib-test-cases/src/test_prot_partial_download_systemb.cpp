@@ -71,9 +71,9 @@ constexpr int APP_MCB_WRITES_N = 3; // the sequence numbers of telAppMcbWrites()
 #define TEL_LOAD_AP1_FULL_MCB_N (TEL_LOAD_AP1_FULL_N + APP_MCB_WRITES_N)
 static Telegrams telLoadAp1Full(const int s, const bool mcbWrites)
 {
-    Telegrams sequence = telegrams(
-        telUnload(s + 0, 5), telUnload(s + 1, 4), telUnload(s + 2, 3), telUnload(s + 3, 2), telUnload(s + 4, 1),
-        telStartLoading(s + 5, 4), telAlloc(s + 6, 4, 0x04, 0x00, 0x01, 0xFF, 0x02));
+    Telegrams sequence =
+            telegrams(telUnload(s + 0, 5), telUnload(s + 1, 4), telUnload(s + 2, 3), telUnload(s + 3, 2),
+                      telUnload(s + 4, 1), telStartLoading(s + 5, 4), telAlloc(s + 6, 4, 0x04, 0x00, 0x01, 0xFF, 0x02));
     int next = s + 7; // the sequence number of the next step
     if (mcbWrites)
     {
@@ -257,7 +257,7 @@ static Telegrams partialDownloadTooLargeTelegrams = telegrams(
 
 // A_Memory_Write of 4 octets, same addressing and verify mode as TEL_MEMORY_WRITE_8
 static Telegrams telMemoryWrite4(const int seq, const int hi, const int lo, const int d0, const int d1, const int d2,
-    const int d3)
+                                 const int d3)
 {
     return telegrams(
         tel(TEL_RX, 14, 0, 0, nullptr,

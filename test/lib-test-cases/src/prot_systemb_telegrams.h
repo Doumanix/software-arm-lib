@@ -53,23 +53,24 @@ inline Telegram tel(const TelegramType type, const int length, const unsigned in
     return telegram;
 }
 
-template <class... Parts>
+template<class... Parts>
 void appendTelegrams(Telegrams& sequence, const Telegram& telegram, const Parts&... parts);
-template <class... Parts>
+template<class... Parts>
 void appendTelegrams(Telegrams& sequence, const Telegrams& part, const Parts&... parts);
 
 /** The end of the recursion of appendTelegrams() */
-inline void appendTelegrams([[maybe_unused]] Telegrams& sequence) {}
+inline void appendTelegrams([[maybe_unused]] Telegrams& sequence)
+{}
 
 /** Appends the single telegrams and the sequences @p parts to @p sequence in their order */
-template <class... Parts>
+template<class... Parts>
 void appendTelegrams(Telegrams& sequence, const Telegram& telegram, const Parts&... parts)
 {
     sequence.push_back(telegram);
     appendTelegrams(sequence, parts...);
 }
 
-template <class... Parts>
+template<class... Parts>
 void appendTelegrams(Telegrams& sequence, const Telegrams& part, const Parts&... parts)
 {
     sequence.insert(sequence.end(), part.begin(), part.end());
@@ -77,7 +78,7 @@ void appendTelegrams(Telegrams& sequence, const Telegrams& part, const Parts&...
 }
 
 /** The sequence of the single telegrams and the sequences @p parts */
-template <class... Parts>
+template<class... Parts>
 Telegrams telegrams(const Parts&... parts)
 {
     Telegrams sequence;
@@ -146,7 +147,7 @@ inline Telegrams telDescRead(const int seq, const int obj, const int pid)
      {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, TPCI_DATA(seq), 0xD9, obj, pid, 0x00, type, 0x00, elems, access}}, \
     TEL_ACK_RX(seq)
 inline Telegrams telDescResponse(const int seq, const int obj, const int pid, const int type, const int elems,
-    const int access)
+                                 const int access)
 {
     return telegrams(
         tel(TEL_TX, 15, 0, 0, nullptr,
@@ -178,7 +179,7 @@ inline Telegrams telValueWrite1(const int seq, const int obj, const int pid, con
      {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x10, 0x01, d0, d1, d2, d3, d4}}, \
     TEL_ACK_TX(seq)
 inline Telegrams telValueWrite5(const int seq, const int obj, const int pid, const int d0, const int d1, const int d2,
-    const int d3, const int d4)
+                                const int d3, const int d4)
 {
     return telegrams(
         tel(TEL_RX, 17, 0, 0, nullptr,
@@ -190,8 +191,9 @@ inline Telegrams telValueWrite5(const int seq, const int obj, const int pid, con
      {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x10, 0x01, \
       d0, d1, d2, d3, d4, d5, d6, d7, d8, d9}}, \
     TEL_ACK_TX(seq)
-inline Telegrams telValueWrite10(const int seq, const int obj, const int pid, const int d0, const int d1,
-    const int d2, const int d3, const int d4, const int d5, const int d6, const int d7, const int d8, const int d9)
+inline Telegrams telValueWrite10(const int seq, const int obj, const int pid, const int d0, const int d1, const int d2,
+                                 const int d3, const int d4, const int d5, const int d6, const int d7, const int d8,
+                                 const int d9)
 {
     return telegrams(
         tel(TEL_RX, 22, 0, 0, nullptr,
@@ -225,7 +227,7 @@ inline Telegrams telValueResponse2(const int seq, const int obj, const int pid, 
      {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x69, TPCI_DATA(seq), 0xD6, obj, pid, 0x10, 0x01, d0, d1, d2, d3}}, \
     TEL_ACK_RX(seq)
 inline Telegrams telValueResponse4(const int seq, const int obj, const int pid, const int d0, const int d1,
-    const int d2, const int d3)
+                                   const int d2, const int d3)
 {
     return telegrams(
         tel(TEL_TX, 16, 0, 0, nullptr,
@@ -237,7 +239,7 @@ inline Telegrams telValueResponse4(const int seq, const int obj, const int pid, 
      {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6A, TPCI_DATA(seq), 0xD6, obj, pid, 0x10, 0x01, d0, d1, d2, d3, d4}}, \
     TEL_ACK_RX(seq)
 inline Telegrams telValueResponse5(const int seq, const int obj, const int pid, const int d0, const int d1,
-    const int d2, const int d3, const int d4)
+                                   const int d2, const int d3, const int d4)
 {
     return telegrams(
         tel(TEL_TX, 17, 0, 0, nullptr,
@@ -294,7 +296,7 @@ inline Telegrams telStartLoading(const int seq, const int obj)
     TEL_VALUE_WRITE_10(seq, obj, 0x05, 0x03, 0x0B, 0x00, 0x00, sizeH, sizeL, mode, fill, 0x00, 0x00), \
     TEL_VALUE_RESPONSE_1(seq, obj, 0x05, state)
 inline Telegrams telAlloc(const int seq, const int obj, const int sizeH, const int sizeL, const int mode,
-    const int fill, const int state)
+                          const int fill, const int state)
 {
     return telegrams(
         telValueWrite10(seq, obj, 0x05, 0x03, 0x0B, 0x00, 0x00, sizeH, sizeL, mode, fill, 0x00, 0x00),
@@ -345,15 +347,15 @@ inline Telegrams telMcbSizeCrc(const int seq, const int obj, const int s0, const
 // PID_MCB_TABLE: one element of 8 octets with start index start, the request and the response with the element read
 // back
 inline Telegrams telMcbWrite(const int seq, const int obj, const int start, const int d0, const int d1, const int d2,
-    const int d3, const int d4, const int d5, const int d6, const int d7)
+                             const int d3, const int d4, const int d5, const int d6, const int d7)
 {
     return telegrams(
         tel(TEL_RX, 20, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, tpciData(seq), 0xD7, obj, 0x1B, 0x10, start,
         d0, d1, d2, d3, d4, d5, d6, d7}),
         telAckTx(seq));
 }
-inline Telegrams telMcbResponse(const int seq, const int obj, const int start, const int d0, const int d1,
-    const int d2, const int d3, const int d4, const int d5, const int d6, const int d7)
+inline Telegrams telMcbResponse(const int seq, const int obj, const int start, const int d0, const int d1, const int d2,
+                                const int d3, const int d4, const int d5, const int d6, const int d7)
 {
     return telegrams(
         tel(TEL_TX, 20, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6D, tpciData(seq), 0xD6, obj, 0x1B, 0x10, start,
@@ -361,14 +363,14 @@ inline Telegrams telMcbResponse(const int seq, const int obj, const int start, c
         telAckRx(seq));
 }
 inline Telegrams telMcbWriteEcho(const int seq, const int obj, const int start, const int d0, const int d1,
-    const int d2, const int d3, const int d4, const int d5, const int d6, const int d7)
+                                 const int d2, const int d3, const int d4, const int d5, const int d6, const int d7)
 {
     return telegrams(
         telMcbWrite(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7),
         telMcbResponse(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7));
 }
 inline Telegrams telMcbRead(const int seq, const int obj, const int start, const int d0, const int d1, const int d2,
-    const int d3, const int d4, const int d5, const int d6, const int d7)
+                            const int d3, const int d4, const int d5, const int d6, const int d7)
 {
     return telegrams(
         telValueReadAt(seq, obj, 0x1B, 1, start), telMcbResponse(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7));
@@ -394,7 +396,7 @@ inline Telegrams telTableMcbSize(const int seq, const int obj, const int s0, con
                               0x00, 0x00, s0, s1, 0x00, 0x33, c0, c1}}, \
     TEL_ACK_RX(seq)
 inline Telegrams telTableMcbSizeCrc(const int seq, const int obj, const int s0, const int s1, const int c0,
-    const int c1)
+                                    const int c1)
 {
     return telegrams(
         telValueRead(seq, obj, 0x1B),
@@ -426,7 +428,7 @@ inline Telegrams telMemoryRead2(const int seq, const int hi, const int lo, const
                               d0, d1, d2, d3, d4, d5, d6, d7}}, \
     TEL_ACK_RX(seq)
 inline Telegrams telMemoryWrite8(const int seq, const int hi, const int lo, const int d0, const int d1, const int d2,
-    const int d3, const int d4, const int d5, const int d6, const int d7)
+                                 const int d3, const int d4, const int d5, const int d6, const int d7)
 {
     return telegrams(
         tel(TEL_RX, 18, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x6B, tpciData(seq) - 1, 0x88, hi, lo,
@@ -443,7 +445,7 @@ inline Telegrams telMemoryWrite8(const int seq, const int hi, const int lo, cons
                               d0, d1, d2, d3, d4, d5, d6, d7}}, \
     TEL_ACK_RX(seq)
 inline Telegrams telMemoryRead8(const int seq, const int hi, const int lo, const int d0, const int d1, const int d2,
-    const int d3, const int d4, const int d5, const int d6, const int d7)
+                                const int d3, const int d4, const int d5, const int d6, const int d7)
 {
     return telegrams(
         tel(TEL_RX, 10, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x63, tpciData(seq) - 1, 0x08, hi, lo}),

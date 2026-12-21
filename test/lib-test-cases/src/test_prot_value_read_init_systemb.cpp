@@ -199,16 +199,14 @@ static Test_Case testCaseLoadedLater =
     makeSystemBTestCase("SYSTEM B no value read after a later change to loaded",
                         loadedLaterTelegrams.data(), systemBSetup, eepromSetup);
 
-TEST_CASE("SYSTEM B value read on initialisation sends one read",
-          "[protocol][value-read-init][systemB]")
+TEST_CASE("SYSTEM B value read on initialisation sends one read", "[protocol][value-read-init][systemB]")
 {
     // object 1 with the flag, object 2 without
     scenario = {static_cast<uint8_t>(ENABLED | VALUE_READ), ENABLED, LS_LOADED};
     executeTest(BCU_07B0, &testCaseReadInit);
 }
 
-TEST_CASE("SYSTEM B value read on initialisation of two objects",
-          "[protocol][value-read-init][systemB]")
+TEST_CASE("SYSTEM B value read on initialisation of two objects", "[protocol][value-read-init][systemB]")
 {
     scenario = {static_cast<uint8_t>(ENABLED | VALUE_READ), static_cast<uint8_t>(ENABLED | VALUE_READ), LS_LOADED};
     executeTest(BCU_07B0, &testCaseReadInitTwo);
@@ -220,8 +218,7 @@ TEST_CASE("SYSTEM B no value read without the flag", "[protocol][value-read-init
     executeTest(BCU_07B0, &testCaseNoRead);
 }
 
-TEST_CASE("SYSTEM B no value read without communication or transmit enable",
-          "[protocol][value-read-init][systemB]")
+TEST_CASE("SYSTEM B no value read without communication or transmit enable", "[protocol][value-read-init][systemB]")
 {
     // the objects have the flag, but the common send path needs communication enable and transmit enable
     const uint8_t noCommunication = ENABLED & ~COMCONF_COMM;
@@ -231,8 +228,7 @@ TEST_CASE("SYSTEM B no value read without communication or transmit enable",
     executeTest(BCU_07B0, &testCaseNoRead);
 }
 
-TEST_CASE("SYSTEM B no value read if the application is not loaded",
-          "[protocol][value-read-init][systemB]")
+TEST_CASE("SYSTEM B no value read if the application is not loaded", "[protocol][value-read-init][systemB]")
 {
     scenario = {static_cast<uint8_t>(ENABLED | VALUE_READ), static_cast<uint8_t>(ENABLED | VALUE_READ), LS_UNLOADED};
     executeTest(BCU_07B0, &testCaseNoRead);

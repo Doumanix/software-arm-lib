@@ -325,7 +325,7 @@ TEST_CASE("SYSTEMB tables are read without pointers in the SYSTEM B layout", "[a
     TestAddrTablesSYSTEMB table;
     REQUIRE(table.bcu.userEeprom->setAssocTabAddr(ASSOCIATION_TABLE_ADDRESS));
     uint8_t* const associations =
-        &table.bcu.userEeprom->mirror()[ASSOCIATION_TABLE_ADDRESS - table.bcu.userEeprom->startAddr()];
+            &table.bcu.userEeprom->mirror()[ASSOCIATION_TABLE_ADDRESS - table.bcu.userEeprom->startAddr()];
     // SYSTEMB derives from MASK0701, the reads must reach the SYSTEM B tables also through these base classes
     AddrTables* tables = table.bcu.addrTables;
     auto* tablesBCU2 = static_cast<AddrTablesBCU2*>(table.bcu.addrTables);

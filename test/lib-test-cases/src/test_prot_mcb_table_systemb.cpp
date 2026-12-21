@@ -19,7 +19,7 @@
 #define LoadStateError (0x03)
 
 static Telegrams telMcbWriteRejected(const int seq, const int obj, const int start, const int d0, const int d1,
-    const int d2, const int d3, const int d4, const int d5, const int d6, const int d7)
+                                     const int d2, const int d3, const int d4, const int d5, const int d6, const int d7)
 {
     return telegrams(
         telMcbWrite(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7), telValueResponseNeg(seq, obj, PID_MCB, start));

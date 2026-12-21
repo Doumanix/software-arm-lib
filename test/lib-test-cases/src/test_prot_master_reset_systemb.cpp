@@ -297,7 +297,6 @@ static Telegrams telDeviceDisconnect()
 }
 
 
-
 // Start state, 41 sequence numbers: Load ap1, then the allocation of 2304 octets for the object 5 does not fit into
 // the 2048 octets. The object 5 is in the load state Error with the error code 6, the other objects are loaded.
 #define TEL_SETUP_N 41

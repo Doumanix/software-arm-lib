@@ -59,7 +59,7 @@ namespace loadStateHelpers
      *
      * @return nr_of_elem and the value of the response
      */
-    template <class Bcu>
+    template<class Bcu>
     Mask0701Fixture::ReadResult propertyService(Bcu& bcu, const ApciCommand apci, const uint8_t objectIdx,
                                                 const uint8_t propertyId, const std::vector<uint8_t>& data)
     {
@@ -89,7 +89,7 @@ namespace loadStateHelpers
     }
 
     /** A_PropertyValue_Write of one element at the start index 1 (propertyService()) */
-    template <class Bcu>
+    template<class Bcu>
     Mask0701Fixture::ReadResult propertyWrite(Bcu& bcu, const uint8_t objectIdx, const uint8_t propertyId,
                                               const std::vector<uint8_t>& data)
     {
@@ -97,7 +97,7 @@ namespace loadStateHelpers
     }
 
     /** Load state in the response to a load event (DMP_LoadStateMachineWrite_RCo_IO) */
-    template <class Bcu>
+    template<class Bcu>
     int loadEvent(Bcu& bcu, const uint8_t objectIdx, const std::vector<uint8_t>& data)
     {
         const Mask0701Fixture::ReadResult response = propertyWrite(bcu, objectIdx, PID_LOAD_STATE_CONTROL, data);
@@ -149,7 +149,7 @@ namespace loadStateHelpers
      * starts at UserEepromSYSTEMB::ALLOCATION_START. The other BCUs get the table address with the segment control
      * record.
      */
-    template <class Bcu>
+    template<class Bcu>
     void download(Bcu& bcu, const uint8_t objectIdx, const uint16_t table)
     {
         CHECK(loadEvent(bcu, objectIdx, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
@@ -167,8 +167,7 @@ namespace loadStateHelpers
 
     /** Thrown by @ref ResetStop */
     struct ResetReached
-    {
-    };
+    {};
 
     /**
      * Stops the device at the reset of the Master Reset: BcuDefault::flushUserMemory() calls the callback with
@@ -187,7 +186,7 @@ namespace loadStateHelpers
     };
 
     /** The load states in the RAM mirror after a load event and, for System B, after the Master Reset */
-    template <class Bcu>
+    template<class Bcu>
     void checkLoadStateCopy()
     {
         Bcu bcu;
