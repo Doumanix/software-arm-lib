@@ -14,12 +14,6 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
-#define MANUFACTURER (0x0004)
-#define DEVICE       (0x2060)
-#define VERSION      (0x01)
-
-#define OWN_KNX_ADDRESS (0xA000) // own address 10.0.0
-
 #define PROG_PIN_TEST (PIO2_0) // a valid pin, BcuBase treats pin value 0 as "no programming pin"
 
 // access byte of the property description of the device object (KNX Spec 06 Profiles A.2.3, column 07B0h): read level
@@ -30,14 +24,13 @@
 
 static void tc_setup(Telegram* tel, uint16_t telCount)
 {
-    bcuUnderTest->setOwnAddress(OWN_KNX_ADDRESS);
     bcuUnderTest->progPin = PROG_PIN_TEST;
-    telegramPreparation(bcuUnderTest, tel, telCount);
+    systemBSetup(tel, telCount);
 }
 
 static void tc_setupNoProgPin(Telegram* tel, uint16_t telCount)
 {
-    tc_setup(tel, telCount);
+    systemBSetup(tel, telCount);
     bcuUnderTest->progPin = 0;
 }
 
@@ -252,8 +245,8 @@ static Telegram progModeNoPinTelegrams[] =
 };
 
 #define DEVICE_OBJECT_TEST_CASE(NAME, TITLE, SETUP, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, SETUP, nullptr, nullptr, nullptr, \
-                             TELEGRAMS}
+    static Test_Case NAME = {TITLE, SYSTEMB_MANUFACTURER, SYSTEMB_DEVICE, SYSTEMB_VERSION, 0, nullptr, \
+                             SETUP, nullptr, nullptr, nullptr, TELEGRAMS}
 DEVICE_OBJECT_TEST_CASE(testCaseDescription, "SYSTEM B device object property descriptions", tc_setup,
                         descriptionTelegrams);
 DEVICE_OBJECT_TEST_CASE(testCaseVersion, "SYSTEM B device object PID_VERSION", tc_setup, versionTelegrams);

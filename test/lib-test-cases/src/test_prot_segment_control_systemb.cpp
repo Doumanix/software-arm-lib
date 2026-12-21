@@ -15,12 +15,6 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
-#define MANUFACTURER (0x0004)
-#define DEVICE       (0x2060)
-#define VERSION      (0x01)
-
-#define OWN_KNX_ADDRESS (0xA000) // own address 10.0.0
-
 #define PID_PROGRAM_VERSION_TEST (0x0D)
 #define PID_PEI_TYPE_TEST (0x10)
 #define PID_MANUFACTURER_ID_TEST (0x0C)
@@ -29,12 +23,6 @@
 #define LoadStateLoaded (0x01)
 #define LoadStateError (0x03)
 #define ERROR_CODE_UNDEFINED_LOAD_COMMAND (0x0E)
-
-static void tc_setup(Telegram* tel, uint16_t telCount)
-{
-    bcuUnderTest->setOwnAddress(OWN_KNX_ADDRESS);
-    telegramPreparation(bcuUnderTest, tel, telCount);
-}
 
 // Load event 03h with the segment control record: start address, PEI type, manufacturer, application id, version
 #define TEL_RECORD(seq, obj, a0, a1, pei, m0, m1, t0, t1, v, state) \
@@ -106,8 +94,8 @@ static Telegram loadedTelegrams[] =
 static constexpr int LOADED_RECORDS_IN_LOADING = 1; // the record of the device object
 
 #define RECORD_TEST_CASE(NAME, TITLE, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, \
-                             TELEGRAMS}
+    static Test_Case NAME = {TITLE, SYSTEMB_MANUFACTURER, SYSTEMB_DEVICE, SYSTEMB_VERSION, 0, nullptr, \
+                             systemBSetup, nullptr, nullptr, nullptr, TELEGRAMS}
 RECORD_TEST_CASE(testCaseRejected, "SYSTEM B segment control record rejected", rejectedTelegrams);
 RECORD_TEST_CASE(testCaseLoaded, "SYSTEM B segment control record in Loaded", loadedTelegrams);
 

@@ -14,12 +14,6 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
-#define MANUFACTURER (0x0004)
-#define DEVICE       (0x2060)
-#define VERSION      (0x01)
-
-#define OWN_KNX_ADDRESS (0xA000) // own address 10.0.0
-
 // bit 7 of the type octet: the property can be written
 #define WRITE_ENABLE (0x80)
 // access byte: read level in the high nibble, write level in the low nibble. All properties have the read level 3.
@@ -30,12 +24,6 @@
 // PID_RUN_STATE_CONTROL of the application program 1 is "(3/3)" in column 07B0h (A.2.6, p. 146): optional, and if
 // implemented, it must be writable, recommended write level 3 (Table 3 does not allow "read only" for "(m/n)").
 // Its type is PDT_CONTROL, PDT_UNSIGNED_CHAR is for the masks 0020h and 0701h only (KNX 03_05_01 4.24.2.1 note 94).
-
-static void tc_setup(Telegram* tel, uint16_t telCount)
-{
-    bcuUnderTest->setOwnAddress(OWN_KNX_ADDRESS);
-    telegramPreparation(bcuUnderTest, tel, telCount);
-}
 
 // the last two parameters of the _ELEMS variants are max_nr_of_elem (upper 4 bit, lower octet), the other properties
 // have 1 element
@@ -159,8 +147,8 @@ static Telegram descriptionObject5Telegrams[] =
 };
 
 #define DESCRIPTION_TEST_CASE(NAME, TITLE, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, \
-                             TELEGRAMS}
+    static Test_Case NAME = {TITLE, SYSTEMB_MANUFACTURER, SYSTEMB_DEVICE, SYSTEMB_VERSION, 0, nullptr, \
+                             systemBSetup, nullptr, nullptr, nullptr, TELEGRAMS}
 DESCRIPTION_TEST_CASE(testCaseObject1, "SYSTEM B description of the address table object", descriptionObject1Telegrams);
 DESCRIPTION_TEST_CASE(testCaseObject2, "SYSTEM B description of the association table object",
                       descriptionObject2Telegrams);

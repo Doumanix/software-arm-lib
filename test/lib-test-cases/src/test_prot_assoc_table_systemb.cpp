@@ -15,12 +15,6 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
-#define MANUFACTURER (0x0004)
-#define DEVICE       (0x2060)
-#define VERSION      (0x01)
-
-#define OWN_KNX_ADDRESS (0xA000) // own address 10.0.0
-
 #define PID_TABLE_TEST (0x17)
 #define ACCESS_RO (0x30)
 // max_nr_of_elem of PID_TABLE: the associations in the whole allocation range 0x3700-0x3EFF, (2048 - 2) / 4 = 511
@@ -28,13 +22,6 @@
 #define ASSOC_MAX_LOW (0xFF)
 
 // the ETS writes the table with the verify mode, a write is answered with the written data
-static void tc_setup(Telegram* tel, uint16_t telCount)
-{
-    bcuUnderTest->setOwnAddress(OWN_KNX_ADDRESS);
-    telegramPreparation(bcuUnderTest, tel, telCount);
-    bcuUnderTest->userRam->deviceControl() |= DEVCTRL_MEM_AUTO_RESPONSE;
-}
-
 // element 0: the current number of associations (2 octets)
 #define TEL_ASSOC_COUNT(seq, n) \
     TEL_VALUE_READ_AT(seq, 2, PID_TABLE_TEST, 1, 0x00), \
@@ -154,8 +141,8 @@ static Telegram otherObjectsTelegrams[] =
 };
 
 #define ASSOC_TABLE_TEST_CASE(NAME, TITLE, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, \
-                             TELEGRAMS}
+    static Test_Case NAME = {TITLE, SYSTEMB_MANUFACTURER, SYSTEMB_DEVICE, SYSTEMB_VERSION, 0, nullptr, \
+                             systemBSetupVerifyMode, nullptr, nullptr, nullptr, TELEGRAMS}
 ASSOC_TABLE_TEST_CASE(testCaseAssociationTable, "SYSTEM B PID_TABLE of the association table object",
                       associationTableTelegrams);
 ASSOC_TABLE_TEST_CASE(testCaseOtherObjects, "SYSTEM B PID_TABLE of the other objects", otherObjectsTelegrams);

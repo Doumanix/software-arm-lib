@@ -19,12 +19,6 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
-#define MANUFACTURER (0x0004)
-#define DEVICE       (0x2060)
-#define VERSION      (0x01)
-
-#define OWN_KNX_ADDRESS (0xA000) // own address 10.0.0
-
 namespace
 {
     constexpr uint16_t ADDR_TABLE_ADDRESS = 0x3400;
@@ -90,12 +84,6 @@ namespace
     }
 }
 
-static void tc_setup(Telegram* tel, uint16_t telCount)
-{
-    bcuUnderTest->setOwnAddress(OWN_KNX_ADDRESS);
-    telegramPreparation(bcuUnderTest, tel, telCount);
-}
-
 // A_GroupValue_Read to the group address, low priority, hop count 6, source is the own address
 #define TEL_GROUP_READ_TX(ga) \
     {TEL_TX, 8, 0, 0, nullptr, {0xBC, 0xA0, 0x00, (ga) >> 8, (ga) & 0xFF, 0xE1, 0x00, 0x00}}
@@ -149,7 +137,8 @@ static Telegram loadedLaterTelegrams[] =
 
 #define READ_INIT_TEST_CASE(NAME, TITLE, TELEGRAMS) \
     static Test_Case NAME = \
-        {TITLE, MANUFACTURER, DEVICE, VERSION, 0, eepromSetup, tc_setup, nullptr, nullptr, nullptr, TELEGRAMS}
+        {TITLE, SYSTEMB_MANUFACTURER, SYSTEMB_DEVICE, SYSTEMB_VERSION, 0, eepromSetup, systemBSetup, nullptr, nullptr, \
+         nullptr, TELEGRAMS}
 READ_INIT_TEST_CASE(testCaseReadInit, "SYSTEM B value read on initialisation", oneObjectTelegrams);
 READ_INIT_TEST_CASE(testCaseReadInitTwo, "SYSTEM B value read on initialisation of two objects", twoObjectsTelegrams);
 READ_INIT_TEST_CASE(testCaseNoRead, "SYSTEM B no value read on initialisation", noTelegramTelegrams);

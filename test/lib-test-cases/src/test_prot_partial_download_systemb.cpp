@@ -1,7 +1,7 @@
 /*
  * Protocol tests of the ETS load procedure "par" (Partial Download of the parameters) of SYSTEM B (mask version 07B0h).
  * The telegram sequence follows the procedures "ap1" and "par" of the mask version in the knx_master.xml of the
- * product database and the load procedures (merge parts 2, 4 and 7) of the application program of the product.
+ * product database and the load procedures of the application program of the product.
  * See KNX 03_05_03 3.9.3.6 for "par" and 3.5.1.2 for the data relative allocation.
  *
  * The application program of the product allocates the application program 1 (object 4) with 295 390 octets, which
@@ -18,24 +18,7 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
-#define MANUFACTURER (0x0004)
-#define DEVICE       (0x2060)
-#define VERSION      (0x01)
-
-#define OWN_KNX_ADDRESS (0xA000) // own address 10.0.0
-
 #define LoadStateError (0x03)
-
-// the ETS writes the tables with the verify mode, a write is answered with the written data
-static void tc_setup(Telegram* tel, uint16_t telCount)
-{
-    bcuUnderTest->setOwnAddress(OWN_KNX_ADDRESS);
-    telegramPreparation(bcuUnderTest, tel, telCount);
-    bcuUnderTest->userRam->deviceControl() |= DEVCTRL_MEM_AUTO_RESPONSE;
-}
-
-#define TEL_UNLOAD(seq, obj) TEL_LOAD_EVENT(seq, obj, 0x04, 0x00)
-#define TEL_LOAD_COMPLETED(seq, obj) TEL_LOAD_EVENT(seq, obj, 0x02, 0x01)
 
 // Memory layout of the test: the segments are allocated ascending from 0x3700 (A_Memory_Write address 0x0500, relative
 // to the start of the allocation range). The object 4 (application program 1) gets 0x400 octets at 0x3700, the object
@@ -305,7 +288,7 @@ static Telegram loadAp1BusSegmentTelegrams[] =
 // Prepared head of the user EEPROM: the segments of the tables are set directly, like after inconsistent writes
 static void tc_setupTable1Overlaps(Telegram* tel, uint16_t telCount)
 {
-    tc_setup(tel, telCount);
+    systemBSetupVerifyMode(tel, telCount);
     auto* userEeprom = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom);
     userEeprom->setTableAddr(0, 0x36F0); // address table 0x36F0..0x370F reaches into the allocation range
     userEeprom->setAllocationSize(0, 0x20);
@@ -313,7 +296,7 @@ static void tc_setupTable1Overlaps(Telegram* tel, uint16_t telCount)
 
 static void tc_setupTable1BelowRange(Telegram* tel, uint16_t telCount)
 {
-    tc_setup(tel, telCount);
+    systemBSetupVerifyMode(tel, telCount);
     auto* userEeprom = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom);
     userEeprom->setTableAddr(0, 0x3400); // address table below the allocation range
     userEeprom->setAllocationSize(0, 0x08);
@@ -381,8 +364,8 @@ static Telegram allocBehindTablesTelegrams[] =
 };
 
 #define PROCEDURE_TEST_CASE(NAME, TITLE, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, \
-                             TELEGRAMS}
+    static Test_Case NAME = {TITLE, SYSTEMB_MANUFACTURER, SYSTEMB_DEVICE, SYSTEMB_VERSION, 0, nullptr, \
+                             systemBSetupVerifyMode, nullptr, nullptr, nullptr, TELEGRAMS}
 PROCEDURE_TEST_CASE(testCaseLoadAp1McbWrites, "SYSTEM B procedure Load ap1 with MCB writes",
                     loadAp1McbWritesTelegrams);
 PROCEDURE_TEST_CASE(testCaseLoadAp1BusSegment, "SYSTEM B procedure Load ap1 with the segment of the ETS",
@@ -390,10 +373,12 @@ PROCEDURE_TEST_CASE(testCaseLoadAp1BusSegment, "SYSTEM B procedure Load ap1 with
 PROCEDURE_TEST_CASE(testCasePartialDownload, "SYSTEM B procedure par", partialDownloadTelegrams);
 PROCEDURE_TEST_CASE(testCasePartialDownloadTooLarge, "SYSTEM B procedure par, segment too large",
                     partialDownloadTooLargeTelegrams);
-static Test_Case testCaseAllocOverlapsStart = {"SYSTEM B allocation, segment covers the range start", MANUFACTURER,
-    DEVICE, VERSION, 0, nullptr, tc_setupTable1Overlaps, nullptr, nullptr, nullptr, allocOverlapsStartTelegrams};
-static Test_Case testCaseAllocBelowRange = {"SYSTEM B allocation, segment below the range", MANUFACTURER,
-    DEVICE, VERSION, 0, nullptr, tc_setupTable1BelowRange, nullptr, nullptr, nullptr, allocBelowRangeTelegrams};
+static Test_Case testCaseAllocOverlapsStart = {"SYSTEM B allocation, segment covers the range start",
+    SYSTEMB_MANUFACTURER, SYSTEMB_DEVICE, SYSTEMB_VERSION, 0, nullptr, tc_setupTable1Overlaps, nullptr, nullptr,
+    nullptr, allocOverlapsStartTelegrams};
+static Test_Case testCaseAllocBelowRange = {"SYSTEM B allocation, segment below the range", SYSTEMB_MANUFACTURER,
+    SYSTEMB_DEVICE, SYSTEMB_VERSION, 0, nullptr, tc_setupTable1BelowRange, nullptr, nullptr, nullptr,
+    allocBelowRangeTelegrams};
 PROCEDURE_TEST_CASE(testCaseAllocSizeZero, "SYSTEM B allocation of 0 octets", allocSizeZeroTelegrams);
 PROCEDURE_TEST_CASE(testCaseAllocBehindTables, "SYSTEM B allocation, segment behind the tables",
                     allocBehindTablesTelegrams);

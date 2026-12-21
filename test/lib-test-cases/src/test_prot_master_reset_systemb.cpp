@@ -13,11 +13,6 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
-#define MANUFACTURER (0x0004)
-#define DEVICE       (0x2060)
-#define VERSION      (0x01)
-
-#define OWN_KNX_ADDRESS (0xA000) // own address 10.0.0
 #define DEFAULT_KNX_ADDRESS (0xFFFF) // default individual address 15.15.255
 
 #define PID_ERROR_CODE_TEST (0x1C)
@@ -116,9 +111,7 @@ static void tc_setup(Telegram* tel, uint16_t telCount)
 {
     resetCallback.resetCount = 0;
     bcuUnderTest->setUsrCallback(&resetCallback);
-    bcuUnderTest->setOwnAddress(OWN_KNX_ADDRESS);
-    telegramPreparation(bcuUnderTest, tel, telCount);
-    bcuUnderTest->userRam->deviceControl() |= DEVCTRL_MEM_AUTO_RESPONSE;
+    systemBSetupVerifyMode(tel, telCount);
 }
 
 // The restart of the BCU is observed by its effect: a scheduled restart makes loop() send the T_Disconnect of the
@@ -209,9 +202,9 @@ static void checkResetUnchanged([[maybe_unused]] void* state, [[maybe_unused]] u
 {
     const EepromSnapshot& snap = resetCallback.snapshot;
     CHECK(resetCallback.resetCount == 1);
-    CHECK(snap.ownAddress == OWN_KNX_ADDRESS);
-    CHECK(snap.iaInEeprom[0] == (OWN_KNX_ADDRESS >> 8));
-    CHECK(snap.iaInEeprom[1] == (OWN_KNX_ADDRESS & 0xFF));
+    CHECK(snap.ownAddress == SYSTEMB_OWN_ADDRESS);
+    CHECK(snap.iaInEeprom[0] == (SYSTEMB_OWN_ADDRESS >> 8));
+    CHECK(snap.iaInEeprom[1] == (SYSTEMB_OWN_ADDRESS & 0xFF));
     const uint8_t startLoadState[5] = {1, 1, 1, 1, LoadStateError};
     const uint8_t startErrorCode[5] = {0, 0, 0, 0, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY};
     const uint32_t startTableAddr[5] = {0x3710, 0x3718, 0x3700, 0, 0};
@@ -275,34 +268,7 @@ static void checkOwnAddress([[maybe_unused]] void* state, unsigned int expectedA
 // the device disconnects before the restart (3.7.1.1)
 #define TEL_DEVICE_DISCONNECT {TEL_TX, 7, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0x81}}
 
-#define TEL_UNLOAD(seq, obj) TEL_LOAD_EVENT(seq, obj, 0x04, 0x00)
-#define TEL_LOAD_COMPLETED(seq, obj) TEL_LOAD_EVENT(seq, obj, 0x02, 0x01)
 
-// Load ap1 (load procedure "ap1") with 25 sequence numbers, see test_prot_load_procedure_systemb.cpp: the tables 3, 1
-// and 2 (sizes 16, 8 and 8 octets) are allocated at 0x3700, 0x3710 and 0x3718 and hold the octets 00h, 00h, 32h..3Fh,
-// 10h..17h and 20h..27h. The group object table (object 3) starts with the number of group objects 0000h, so the
-// running application does not evaluate it. The CRC16 of the segments are 9A1Dh (object 1), 7CA4h (object 2) and
-// C319h (object 3).
-#define TEL_LOAD_AP1_N 25
-#define TEL_LOAD_AP1(s) \
-    TEL_UNLOAD((s) + 0, 5), TEL_UNLOAD((s) + 1, 4), TEL_UNLOAD((s) + 2, 3), TEL_UNLOAD((s) + 3, 2), \
-    TEL_UNLOAD((s) + 4, 1), \
-    TEL_START_LOADING((s) + 5, 4), \
-    TEL_START_LOADING((s) + 6, 3), TEL_ALLOC((s) + 7, 3, 0x00, 0x10, 0x00, 0x00, 0x02), \
-    TEL_START_LOADING((s) + 8, 1), TEL_ALLOC((s) + 9, 1, 0x00, 0x08, 0x00, 0x00, 0x02), \
-    TEL_START_LOADING((s) + 10, 2), TEL_ALLOC((s) + 11, 2, 0x00, 0x08, 0x00, 0x00, 0x02), \
-    TEL_MEMORY_WRITE_8((s) + 12, 0x05, 0x00, 0x00, 0x00, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37), \
-    TEL_MEMORY_WRITE_8((s) + 13, 0x05, 0x08, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F), \
-    TEL_MEMORY_WRITE_8((s) + 14, 0x05, 0x18, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27), \
-    TEL_MEMORY_WRITE_8((s) + 15, 0x05, 0x10, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17), \
-    TEL_MEMORY_READ_8((s) + 16, 0x05, 0x00, 0x00, 0x00, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37), \
-    TEL_MEMORY_READ_8((s) + 17, 0x05, 0x08, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F), \
-    TEL_MEMORY_READ_8((s) + 18, 0x05, 0x18, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27), \
-    TEL_MEMORY_READ_8((s) + 19, 0x05, 0x10, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17), \
-    TEL_VALUE_WRITE_5((s) + 20, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01), \
-    TEL_VALUE_RESPONSE_5((s) + 20, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01), \
-    TEL_LOAD_COMPLETED((s) + 21, 4), TEL_LOAD_COMPLETED((s) + 22, 3), TEL_LOAD_COMPLETED((s) + 23, 2), \
-    TEL_LOAD_COMPLETED((s) + 24, 1)
 
 // Start state, 41 sequence numbers: Load ap1, then the allocation of 2304 octets for the object 5 does not fit into
 // the 2048 octets. The object 5 is in the load state Error with the error code 6, the other objects are loaded.
@@ -368,7 +334,7 @@ static Telegram factoryResetWithoutIaTelegrams[] =
     TEL_CONNECT,
     TEL_CHECK_NOTHING_RESET(0),
     TEL_RESTART_TIMEOUT,
-    TEL_CHECK_RESET_IMAGE(OWN_KNX_ADDRESS),
+    TEL_CHECK_RESET_IMAGE(SYSTEMB_OWN_ADDRESS),
     {END, 0, 0, 0, nullptr, {0}}
 };
 
@@ -403,7 +369,7 @@ static Telegram unsupportedEraseCodesTelegrams[] =
     TEL_CHECK_NO_RESET,
     TEL_CHECK_RESTART(NO_RESTART),
     TEL_CHECK_NOTHING_RESET(49),
-    TEL_CHECK_OWN_ADDRESS(OWN_KNX_ADDRESS),
+    TEL_CHECK_OWN_ADDRESS(SYSTEMB_OWN_ADDRESS),
     {LOOP, 0, 0, START_ALLOCATION_USED, checkAllocationUsed, {0}},
     {END, 0, 0, 0, nullptr, {0}}
 };
@@ -427,7 +393,7 @@ static Telegram invalidChannelTelegrams[] =
     {TIMER_TICK, 300, 4, 0, nullptr, {}},
     TEL_CHECK_NO_RESET,
     TEL_CHECK_NOTHING_RESET(46),
-    TEL_CHECK_OWN_ADDRESS(OWN_KNX_ADDRESS),
+    TEL_CHECK_OWN_ADDRESS(SYSTEMB_OWN_ADDRESS),
     {LOOP, 0, 0, START_ALLOCATION_USED, checkAllocationUsed, {0}},
     {END, 0, 0, 0, nullptr, {0}}
 };
@@ -563,8 +529,8 @@ static Telegram keyWriteTelegrams[] =
 };
 
 #define MASTER_RESET_TEST_CASE(NAME, TITLE, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, \
-                             TELEGRAMS}
+    static Test_Case NAME = {TITLE, SYSTEMB_MANUFACTURER, SYSTEMB_DEVICE, SYSTEMB_VERSION, 0, nullptr, \
+                             tc_setup, nullptr, nullptr, nullptr, TELEGRAMS}
 MASTER_RESET_TEST_CASE(testCaseConfirmedRestart, "SYSTEM B Master Reset 01h Confirmed Restart",
                        confirmedRestartTelegrams);
 MASTER_RESET_TEST_CASE(testCaseFactoryResetWithoutIa, "SYSTEM B Master Reset 07h Factory Reset without IA",

@@ -14,21 +14,9 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
-#define MANUFACTURER (0x0004)
-#define DEVICE       (0x2060)
-#define VERSION      (0x01)
-
-#define OWN_KNX_ADDRESS (0xA000) // own address 10.0.0
-
 #define PID_MCB (0x1B)
 #define LoadStateLoaded (0x01)
 #define LoadStateError (0x03)
-
-static void tc_setup(Telegram* tel, uint16_t telCount)
-{
-    bcuUnderTest->setOwnAddress(OWN_KNX_ADDRESS);
-    telegramPreparation(bcuUnderTest, tel, telCount);
-}
 
 #define TEL_MCB_WRITE_REJECTED(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7) \
     TEL_MCB_WRITE(seq, obj, start, d0, d1, d2, d3, d4, d5, d6, d7), TEL_VALUE_RESPONSE_NEG(seq, obj, PID_MCB, start)
@@ -249,8 +237,8 @@ static Telegram accessTelegrams[] =
 };
 
 #define MCB_TEST_CASE(NAME, TITLE, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, \
-                             TELEGRAMS}
+    static Test_Case NAME = {TITLE, SYSTEMB_MANUFACTURER, SYSTEMB_DEVICE, SYSTEMB_VERSION, 0, nullptr, \
+                             systemBSetup, nullptr, nullptr, nullptr, TELEGRAMS}
 MCB_TEST_CASE(testCaseSingleElement, "SYSTEM B PID_MCB_TABLE single elements of the application program 1",
               singleElementTelegrams);
 MCB_TEST_CASE(testCaseOneElement, "SYSTEM B PID_MCB_TABLE objects with one element", oneElementTelegrams);

@@ -14,12 +14,6 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
-#define MANUFACTURER (0x0004)
-#define DEVICE       (0x2060)
-#define VERSION      (0x01)
-
-#define OWN_KNX_ADDRESS (0xA000) // own address 10.0.0
-
 #define PID_ERROR_CODE_TEST (0x1C)
 #define LoadStateError (0x03)
 #define ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY (0x06)
@@ -28,12 +22,6 @@
 // the property is read only (3/x in Vol 6 A.2.4 to A.2.8: read level 3, write level 0) and a PDT_ENUM8 (4.2.28)
 #define PDT_ENUM8_RO (0x35)
 #define ACCESS_ERROR_CODE_RO (0x30)
-
-static void tc_setup(Telegram* tel, uint16_t telCount)
-{
-    bcuUnderTest->setOwnAddress(OWN_KNX_ADDRESS);
-    telegramPreparation(bcuUnderTest, tel, telCount);
-}
 
 #define TEL_ERROR_CODE(seq, obj, code) TEL_VALUE_READ(seq, obj, PID_ERROR_CODE_TEST), \
     TEL_VALUE_RESPONSE_1(seq, obj, PID_ERROR_CODE_TEST, code)
@@ -262,8 +250,8 @@ static Telegram deviceObjectNoCodeTelegrams[] =
 };
 
 #define ERROR_CODE_TEST_CASE(NAME, TITLE, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup, nullptr, nullptr, nullptr, \
-                             TELEGRAMS}
+    static Test_Case NAME = {TITLE, SYSTEMB_MANUFACTURER, SYSTEMB_DEVICE, SYSTEMB_VERSION, 0, nullptr, \
+                             systemBSetup, nullptr, nullptr, nullptr, TELEGRAMS}
 ERROR_CODE_TEST_CASE(testCaseDescription, "SYSTEM B PID_ERROR_CODE description and default", descriptionTelegrams);
 ERROR_CODE_TEST_CASE(testCaseOverflow, "SYSTEM B PID_ERROR_CODE allocation overflow and reset", overflowTelegrams);
 ERROR_CODE_TEST_CASE(testCaseOverflowOtherObjects, "SYSTEM B PID_ERROR_CODE per object",

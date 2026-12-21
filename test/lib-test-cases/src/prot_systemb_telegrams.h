@@ -8,6 +8,30 @@
 #ifndef PROT_SYSTEMB_TELEGRAMS_H_
 #define PROT_SYSTEMB_TELEGRAMS_H_
 
+// The device of the protocol tests of SYSTEM B: manufacturer, device type and version of the application (Test_Case,
+// BcuDefault::begin()) and the own address 10.0.0
+constexpr int SYSTEMB_MANUFACTURER = 0x0004;
+constexpr int SYSTEMB_DEVICE = 0x2060;
+constexpr int SYSTEMB_VERSION = 0x01;
+constexpr uint16_t SYSTEMB_OWN_ADDRESS = 0xA000;
+
+/** Setup of a protocol test case of SYSTEM B: the own address and the telegram preparation */
+inline void systemBSetup(Telegram* tel, const uint16_t telCount)
+{
+    bcuUnderTest->setOwnAddress(SYSTEMB_OWN_ADDRESS);
+    telegramPreparation(bcuUnderTest, tel, telCount);
+}
+
+/**
+ * systemBSetup() with the verify mode: the ETS writes the tables with it, a write is answered with the written data
+ * (DEVCTRL_MEM_AUTO_RESPONSE)
+ */
+inline void systemBSetupVerifyMode(Telegram* tel, const uint16_t telCount)
+{
+    systemBSetup(tel, telCount);
+    bcuUnderTest->userRam->deviceControl() |= DEVCTRL_MEM_AUTO_RESPONSE;
+}
+
 // SYSTEM B: building blocks for one connected property exchange (request, T_ACK, response, T_ACK) with
 // sequence number seq
 // the sequence number has 4 bit
@@ -63,14 +87,6 @@
     {TEL_RX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD5, obj, pid, \
                               (count) << 4, start}}, \
     TEL_ACK_TX(seq)
-#define TEL_VALUE_WRITE_10_AT(seq, obj, pid, start, d0, d1, d2, d3, d4, d5, d6, d7, d8, d9) \
-    {TEL_RX, 22, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(seq), 0xD7, obj, pid, 0x10, start, \
-                              d0, d1, d2, d3, d4, d5, d6, d7, d8, d9}}, \
-    TEL_ACK_TX(seq)
-#define TEL_VALUE_RESPONSE_8(seq, obj, pid, d0, d1, d2, d3, d4, d5, d6, d7) \
-    {TEL_TX, 20, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6D, TPCI_DATA(seq), 0xD6, obj, pid, 0x10, 0x01, \
-                              d0, d1, d2, d3, d4, d5, d6, d7}}, \
-    TEL_ACK_RX(seq)
 #define TEL_VALUE_RESPONSE_NEG(seq, obj, pid, start) \
     {TEL_TX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, TPCI_DATA(seq), 0xD6, obj, pid, 0x00, start}}, \
     TEL_ACK_RX(seq)
@@ -153,6 +169,39 @@
     {TEL_TX, 18, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6B, TPCI_DATA(seq) - 1, 0x48, hi, lo, \
                               d0, d1, d2, d3, d4, d5, d6, d7}}, \
     TEL_ACK_RX(seq)
+
+// Load event Unload (04h) and Load Completed (02h) with the new load state in the response
+#define TEL_UNLOAD(seq, obj) TEL_LOAD_EVENT(seq, obj, 0x04, 0x00)
+#define TEL_LOAD_COMPLETED(seq, obj) TEL_LOAD_EVENT(seq, obj, 0x02, 0x01)
+
+// Load ap1 (load procedure "ap1" of mask 07B0h), s is the sequence number of the first telegram, the procedure uses
+// 25 numbers: unload the objects 5 to 1, start loading object 4, the objects 3, 1 and 2 with their data relative
+// segments (sizes 16, 8 and 8 octets, allocated ascending from 0x3700), write the tables 3, 2 and 1 (the memory
+// addresses 0x0500, 0x0518 and 0x0510 are 0x3700, 0x3718 and 0x3710) and read them back, write the version of the
+// application program, load completed 4 to 1. The tables hold the octets 00h, 00h, 32h..3Fh (object 3), 20h..27h
+// (object 2) and 10h..17h (object 1). The group object table starts with the number of group objects 0000h, so the
+// running application does not evaluate it. The CRC16 of the segments (start value 1D0Fh, see test_prot_apci.cpp) are
+// 9A1Dh (object 1), 7CA4h (object 2) and C319h (object 3). Object 4 has no segment.
+#define TEL_LOAD_AP1_N 25
+#define TEL_LOAD_AP1(s) \
+    TEL_UNLOAD((s) + 0, 5), TEL_UNLOAD((s) + 1, 4), TEL_UNLOAD((s) + 2, 3), TEL_UNLOAD((s) + 3, 2), \
+    TEL_UNLOAD((s) + 4, 1), \
+    TEL_START_LOADING((s) + 5, 4), \
+    TEL_START_LOADING((s) + 6, 3), TEL_ALLOC((s) + 7, 3, 0x00, 0x10, 0x00, 0x00, 0x02), \
+    TEL_START_LOADING((s) + 8, 1), TEL_ALLOC((s) + 9, 1, 0x00, 0x08, 0x00, 0x00, 0x02), \
+    TEL_START_LOADING((s) + 10, 2), TEL_ALLOC((s) + 11, 2, 0x00, 0x08, 0x00, 0x00, 0x02), \
+    TEL_MEMORY_WRITE_8((s) + 12, 0x05, 0x00, 0x00, 0x00, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37), \
+    TEL_MEMORY_WRITE_8((s) + 13, 0x05, 0x08, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F), \
+    TEL_MEMORY_WRITE_8((s) + 14, 0x05, 0x18, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27), \
+    TEL_MEMORY_WRITE_8((s) + 15, 0x05, 0x10, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17), \
+    TEL_MEMORY_READ_8((s) + 16, 0x05, 0x00, 0x00, 0x00, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37), \
+    TEL_MEMORY_READ_8((s) + 17, 0x05, 0x08, 0x38, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, 0x3F), \
+    TEL_MEMORY_READ_8((s) + 18, 0x05, 0x18, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27), \
+    TEL_MEMORY_READ_8((s) + 19, 0x05, 0x10, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17), \
+    TEL_VALUE_WRITE_5((s) + 20, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01), \
+    TEL_VALUE_RESPONSE_5((s) + 20, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01), \
+    TEL_LOAD_COMPLETED((s) + 21, 4), TEL_LOAD_COMPLETED((s) + 22, 3), TEL_LOAD_COMPLETED((s) + 23, 2), \
+    TEL_LOAD_COMPLETED((s) + 24, 1)
 
 // step function to check applicationRunning() of the SYSTEM B under test
 inline void checkSystemBApplicationRunning([[maybe_unused]] void* state, unsigned int running)
