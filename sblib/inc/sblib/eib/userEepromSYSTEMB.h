@@ -30,13 +30,13 @@ public:
 
     /**
      * The memory control blocks (PID_MCB_TABLE, KNX 03_05_01 4.2.27, Table 12) of the five tables lie one behind the
-     * other in [MCB_FIELD_START, MCB_FIELD_END), each table with mcbElements() elements of mcbElementSize octets:
+     * other in [MCB_FIELD_START, MCB_FIELD_END), each table with mcbElements() elements of MCB_ELEMENT_SIZE octets:
      * segment size (4 octets, big endian), CRC control byte, read access (bit 7..4) and write access (bit 3..0), CRC
      * (2 octets, big endian). The MCBs at 0x334D-0x3374 of former versions are not used any more.
      */
     static constexpr uint32_t MCB_FIELD_START = USER_EEPROM_START + 0x90; //!< 0x3390
     static constexpr uint32_t MCB_FIELD_END = USER_EEPROM_START + 0xC8;   //!< 0x33C8, behind the last element
-    static constexpr uint32_t mcbElementSize = 8;
+    static constexpr uint32_t MCB_ELEMENT_SIZE = 8;
 
     /**
      * The sizes of the segments that the data relative allocation (KNX 03_05_03 3.5.1.2) handed out lie one behind the
@@ -99,7 +99,7 @@ public:
         {
             return 0;
         }
-        return USER_EEPROM_START + MCB_OFFSETS[tableIdx] + (element - 1) * mcbElementSize;
+        return USER_EEPROM_START + MCB_OFFSETS[tableIdx] + (element - 1) * MCB_ELEMENT_SIZE;
     }
 
     /**
@@ -179,8 +179,8 @@ public:
             return false;
         }
 
-        const uint8_t zero[MCB_MAX_ELEMENTS * mcbElementSize] = {};
-        return write(address, zero, mcbElements(tableIdx) * mcbElementSize);
+        const uint8_t zero[MCB_MAX_ELEMENTS * MCB_ELEMENT_SIZE] = {};
+        return write(address, zero, mcbElements(tableIdx) * MCB_ELEMENT_SIZE);
     }
 
     /// Segment size of an element of the MCB, 0 if @p tableIdx or @p element is invalid
@@ -458,10 +458,10 @@ private:
 
     // element 1 of the MCB of each table in the MCB field, the elements of a table follow each other
     static constexpr uint32_t addrTabMcbOffset = MCB_FIELD_START - USER_EEPROM_START;            //!< 0x3390-0x3397
-    static constexpr uint32_t assocTabMcbOffset = addrTabMcbOffset + 1 * mcbElementSize; //!< 0x3398-0x339F
-    static constexpr uint32_t commsTabMcbOffset = assocTabMcbOffset + 1 * mcbElementSize; //!< 0x33A0-0x33A7
-    static constexpr uint32_t eibObjMcbOffset = commsTabMcbOffset + 1 * mcbElementSize;  //!< 0x33A8-0x33BF
-    static constexpr uint32_t commsSeg0McbOffset = eibObjMcbOffset + 3 * mcbElementSize; //!< 0x33C0-0x33C7
+    static constexpr uint32_t assocTabMcbOffset = addrTabMcbOffset + 1 * MCB_ELEMENT_SIZE; //!< 0x3398-0x339F
+    static constexpr uint32_t commsTabMcbOffset = assocTabMcbOffset + 1 * MCB_ELEMENT_SIZE; //!< 0x33A0-0x33A7
+    static constexpr uint32_t eibObjMcbOffset = commsTabMcbOffset + 1 * MCB_ELEMENT_SIZE;  //!< 0x33A8-0x33BF
+    static constexpr uint32_t commsSeg0McbOffset = eibObjMcbOffset + 3 * MCB_ELEMENT_SIZE; //!< 0x33C0-0x33C7
     static constexpr uint32_t MCB_OFFSETS[MCB_COUNT] = {addrTabMcbOffset, assocTabMcbOffset, commsTabMcbOffset,
                                                       eibObjMcbOffset, commsSeg0McbOffset};
 
@@ -479,7 +479,7 @@ private:
     /// Offset of the head that SYSTEMB inherits from BCU2 (load states, table addresses, serial number, ...), 0x3670
     static constexpr uint32_t BCU2_HEAD_OFFSET = 0x370;
 
-    static_assert(commsSeg0McbOffset + MCB_ELEMENT_COUNTS[4] * mcbElementSize == MCB_FIELD_END - USER_EEPROM_START,
+    static_assert(commsSeg0McbOffset + MCB_ELEMENT_COUNTS[4] * MCB_ELEMENT_SIZE == MCB_FIELD_END - USER_EEPROM_START,
                   "the MCB field must end at MCB_FIELD_END");
     static_assert(MCB_FIELD_END <= USER_EEPROM_START + BCU2_HEAD_OFFSET,
                   "the MCB field must end before the head inherited from BCU2");

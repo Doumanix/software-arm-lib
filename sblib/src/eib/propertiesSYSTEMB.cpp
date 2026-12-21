@@ -977,7 +977,7 @@ bool PropertiesSYSTEMB::readMcbElements(const int objectIdx, const int first, co
     {
         return false;
     }
-    return bcu->userEeprom->read(address, dst, count * UserEepromSYSTEMB::mcbElementSize);
+    return bcu->userEeprom->read(address, dst, count * UserEepromSYSTEMB::MCB_ELEMENT_SIZE);
 }
 
 bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const PropertyID propertyId, const int index,

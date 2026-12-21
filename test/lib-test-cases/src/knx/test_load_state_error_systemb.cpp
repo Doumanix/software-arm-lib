@@ -520,7 +520,7 @@ TEST_CASE("SYSTEM B: a failed write of the data relative allocation sets the loa
 
     SECTION("MCB")
     {
-        f.eeprom->rejectWrites(f.propertyAddress(OT_ASSOC_TABLE, PID_MCB_TABLE), UserEepromSYSTEMB::mcbElementSize);
+        f.eeprom->rejectWrites(f.propertyAddress(OT_ASSOC_TABLE, PID_MCB_TABLE), UserEepromSYSTEMB::MCB_ELEMENT_SIZE);
     }
 
     SECTION("fill byte")

@@ -131,7 +131,7 @@ TEST_CASE("SYSTEM B determines the end of the allocated segments", "[eeprom-sett
 TEST_CASE("SYSTEM B MCB field lies between the error codes and the BCU2 head", "[eeprom-setters][mcb]")
 {
     // KNX 03_05_01 4.2.27 Table 12: 8 octets per element; elements 1, 1, 1, 3, 1 one behind the other
-    static_assert(UserEepromSYSTEMB::mcbElementSize == 8, "an element of PID_MCB_TABLE has 8 octets");
+    static_assert(UserEepromSYSTEMB::MCB_ELEMENT_SIZE == 8, "an element of PID_MCB_TABLE has 8 octets");
     static_assert(UserEepromSYSTEMB::MCB_FIELD_START > 0x3384, "the field lies behind the error codes");
     static_assert(UserEepromSYSTEMB::MCB_FIELD_END < 0x3670, "the field ends in front of the BCU2 head at 0x3670");
 
@@ -145,11 +145,11 @@ TEST_CASE("SYSTEM B MCB field lies between the error codes and the BCU2 head", "
         CHECK(UserEepromSYSTEMB::mcbElementAddress(idx, 1) == first[idx]);
         total += elements[idx];
     }
-    CHECK(UserEepromSYSTEMB::MCB_FIELD_START + total * UserEepromSYSTEMB::mcbElementSize ==
+    CHECK(UserEepromSYSTEMB::MCB_FIELD_START + total * UserEepromSYSTEMB::MCB_ELEMENT_SIZE ==
           UserEepromSYSTEMB::MCB_FIELD_END);
     CHECK(UserEepromSYSTEMB::mcbElementAddress(3, 2) == 0x33B0);
     CHECK(UserEepromSYSTEMB::mcbElementAddress(3, 3) == 0x33B8);
-    CHECK(UserEepromSYSTEMB::mcbElementAddress(4, 1) + UserEepromSYSTEMB::mcbElementSize ==
+    CHECK(UserEepromSYSTEMB::mcbElementAddress(4, 1) + UserEepromSYSTEMB::MCB_ELEMENT_SIZE ==
           UserEepromSYSTEMB::MCB_FIELD_END);
     CHECK(UserEepromSYSTEMB::MCB_FIELD_END <= UserEepromSYSTEMB::ALLOCATION_START);
 }
@@ -307,7 +307,7 @@ TEST_CASE("SYSTEM B clearMcb clears all elements of a table", "[eeprom-setters][
     for (uint32_t i = 0; i < sizeof(field); i++)
     {
         INFO("octet " << i);
-        if ((i >= first) && (i < first + 3 * UserEepromSYSTEMB::mcbElementSize))
+        if ((i >= first) && (i < first + 3 * UserEepromSYSTEMB::MCB_ELEMENT_SIZE))
         {
             CHECK(field[i] == 0);
         }

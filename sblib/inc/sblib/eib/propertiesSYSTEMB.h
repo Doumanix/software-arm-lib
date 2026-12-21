@@ -168,7 +168,7 @@ private:
      * The properties of the device object (index 0)
      * See KNX Spec 06 Profiles/Annex A.2 (07B0h)
      */
-    static constexpr PropertyDef deviceObjectProps[17] =
+    static constexpr PropertyDef DEVICE_OBJECT_PROPS[17] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_DEVICE},
         {PID_DEVICE_CONTROL, PDT_GENERIC_01 | PC_WRITABLE | PC_POINTER,
@@ -302,7 +302,7 @@ private:
      */
     static constexpr const PropertyDef* PROPERTIES_TAB_SYSTEMB[NUM_PROP_OBJECTS] =
     {
-        deviceObjectProps,      //!> Interface Object 0, device (own table, hides the one of PropertiesBCU2)
+        DEVICE_OBJECT_PROPS,    //!> Interface Object 0, device (own table, hides the one of PropertiesBCU2)
         ADDR_TAB_PROPS,         //!> Interface Object 1, address table
         ASSOC_TAB_PROPS,        //!> Interface Object 2, association table
         GROUP_OBJECT_TAB_PROPS, //!> Interface Object 3, group object table
