@@ -30,7 +30,7 @@ namespace
     constexpr Telegram keyRequest(const int seq, const uint8_t apci, const uint8_t level, const uint32_t key)
     {
         return {TEL_RX, 13, 0, 0, nullptr,
-                {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x66, static_cast<uint8_t>(TPCI_DATA(seq)), apci, level,
+                {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x66, static_cast<uint8_t>(tpciData(seq)), apci, level,
                  static_cast<uint8_t>(key >> 24), static_cast<uint8_t>(key >> 16), static_cast<uint8_t>(key >> 8),
                  static_cast<uint8_t>(key)}};
     }
@@ -39,46 +39,42 @@ namespace
     constexpr Telegram keyResponse(const int seq, const uint8_t apci, const uint8_t level)
     {
         return {TEL_TX, 9, 0, 0, nullptr,
-                {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x62, static_cast<uint8_t>(TPCI_DATA(seq)), apci, level}};
+                {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x62, static_cast<uint8_t>(tpciData(seq)), apci, level}};
     }
 } // namespace
 
 // The keys of the levels 0 to 2 are written and the response holds their level, the key FFFFFFFFh sets the entry of
 // the level 2 invalid. A_Authorize_Request gets the level 0 with the written key and with another one.
-static Telegram keyWriteTelegrams[] =
-{
-    TEL_CONNECT,
-    keyRequest(0, KEY_WRITE_APCI, 0, KEY), TEL_ACK_TX(0), keyResponse(0, KEY_RESPONSE_APCI, 0), TEL_ACK_RX(0),
-    keyRequest(1, KEY_WRITE_APCI, 1, KEY), TEL_ACK_TX(1), keyResponse(1, KEY_RESPONSE_APCI, 1), TEL_ACK_RX(1),
-    keyRequest(2, KEY_WRITE_APCI, 2, KEY), TEL_ACK_TX(2), keyResponse(2, KEY_RESPONSE_APCI, 2), TEL_ACK_RX(2),
-    keyRequest(3, KEY_WRITE_APCI, 2, KEY_INVALID), TEL_ACK_TX(3), keyResponse(3, KEY_RESPONSE_APCI, 2), TEL_ACK_RX(3),
-    keyRequest(4, AUTHORIZE_REQUEST_APCI, 0, KEY), TEL_ACK_TX(4),
-    keyResponse(4, AUTHORIZE_RESPONSE_APCI, ACCESS_LEVEL_HIGHEST), TEL_ACK_RX(4),
-    keyRequest(5, AUTHORIZE_REQUEST_APCI, 0, KEY_INVALID), TEL_ACK_TX(5),
-    keyResponse(5, AUTHORIZE_RESPONSE_APCI, ACCESS_LEVEL_HIGHEST), TEL_ACK_RX(5),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams keyWriteTelegrams = telegrams(
+    telConnect(),
+    keyRequest(0, KEY_WRITE_APCI, 0, KEY), telAckTx(0), keyResponse(0, KEY_RESPONSE_APCI, 0), telAckRx(0),
+    keyRequest(1, KEY_WRITE_APCI, 1, KEY), telAckTx(1), keyResponse(1, KEY_RESPONSE_APCI, 1), telAckRx(1),
+    keyRequest(2, KEY_WRITE_APCI, 2, KEY), telAckTx(2), keyResponse(2, KEY_RESPONSE_APCI, 2), telAckRx(2),
+    keyRequest(3, KEY_WRITE_APCI, 2, KEY_INVALID), telAckTx(3), keyResponse(3, KEY_RESPONSE_APCI, 2), telAckRx(3),
+    keyRequest(4, AUTHORIZE_REQUEST_APCI, 0, KEY), telAckTx(4),
+    keyResponse(4, AUTHORIZE_RESPONSE_APCI, ACCESS_LEVEL_HIGHEST), telAckRx(4),
+    keyRequest(5, AUTHORIZE_REQUEST_APCI, 0, KEY_INVALID), telAckTx(5),
+    keyResponse(5, AUTHORIZE_RESPONSE_APCI, ACCESS_LEVEL_HIGHEST), telAckRx(5),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // Current behaviour, the spec leaves it open: SYSTEM B has 4 access levels (06 Profiles 4.2), 03_03_07 3.5.8 names
 // FFh only for a current access level above the requested one. The library answers the level 3 with 3, the levels 4
 // and 0Fh beyond the 4 levels with FFh.
-static Telegram keyWriteOtherLevelsTelegrams[] =
-{
-    TEL_CONNECT,
-    keyRequest(0, KEY_WRITE_APCI, 3, KEY), TEL_ACK_TX(0), keyResponse(0, KEY_RESPONSE_APCI, 3), TEL_ACK_RX(0),
-    keyRequest(1, KEY_WRITE_APCI, 3, KEY_INVALID), TEL_ACK_TX(1), keyResponse(1, KEY_RESPONSE_APCI, 3), TEL_ACK_RX(1),
-    keyRequest(2, KEY_WRITE_APCI, 4, KEY), TEL_ACK_TX(2), keyResponse(2, KEY_RESPONSE_APCI, KEY_RESPONSE_FAILED),
-    TEL_ACK_RX(2),
-    keyRequest(3, KEY_WRITE_APCI, 0x0F, KEY), TEL_ACK_TX(3), keyResponse(3, KEY_RESPONSE_APCI, KEY_RESPONSE_FAILED),
-    TEL_ACK_RX(3),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams keyWriteOtherLevelsTelegrams = telegrams(
+    telConnect(),
+    keyRequest(0, KEY_WRITE_APCI, 3, KEY), telAckTx(0), keyResponse(0, KEY_RESPONSE_APCI, 3), telAckRx(0),
+    keyRequest(1, KEY_WRITE_APCI, 3, KEY_INVALID), telAckTx(1), keyResponse(1, KEY_RESPONSE_APCI, 3), telAckRx(1),
+    keyRequest(2, KEY_WRITE_APCI, 4, KEY), telAckTx(2), keyResponse(2, KEY_RESPONSE_APCI, KEY_RESPONSE_FAILED),
+    telAckRx(2),
+    keyRequest(3, KEY_WRITE_APCI, 0x0F, KEY), telAckTx(3), keyResponse(3, KEY_RESPONSE_APCI, KEY_RESPONSE_FAILED),
+    telAckRx(3),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
-static Test_Case testCaseKeyWrite = {"SYSTEM B A_Key_Write", SYSTEMB_MANUFACTURER, SYSTEMB_DEVICE, SYSTEMB_VERSION, 0,
-                                     nullptr, systemBSetup, nullptr, nullptr, nullptr, keyWriteTelegrams};
-static Test_Case testCaseKeyWriteOtherLevels = {"SYSTEM B A_Key_Write level 3 and beyond", SYSTEMB_MANUFACTURER,
-                                                SYSTEMB_DEVICE, SYSTEMB_VERSION, 0, nullptr, systemBSetup, nullptr,
-                                                nullptr, nullptr, keyWriteOtherLevelsTelegrams};
+static Test_Case testCaseKeyWrite =
+    makeSystemBTestCase("SYSTEM B A_Key_Write", keyWriteTelegrams.data(), systemBSetup, nullptr);
+static Test_Case testCaseKeyWriteOtherLevels = makeSystemBTestCase("SYSTEM B A_Key_Write level 3 and beyond",
+                                                                   keyWriteOtherLevelsTelegrams.data(), systemBSetup,
+                                                                   nullptr);
 
 // KNX 03_03_07 3.5.8 and 06 Profiles 4.2 note 10
 TEST_CASE("SYSTEM B A_Key_Write", "[protocol][key-write][systemB]")
