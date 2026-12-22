@@ -2,12 +2,17 @@
 #define SBLIB_KNX_USEREEPROM_SYSTEMB_H_
 
 #include <sblib/eib/userEepromMASK0701.h>
+#include <sblib/eib/systemb/layout.h>
+#include <sblib/eib/systemb/persist.h>
+#include <sblib/eib/systemb/store.h>
 #include <sblib/utils.h>
-#include <algorithm>
 #include <cstdint>
 
 /**
  * The BCU SYSTEM B user EEPROM
+ * @details The head and the allocation range are kept by a @ref SystemBStore on the RAM mirror (@ref store), with the
+ *          layout @ref LAYOUT. Its writes go through the Memory API of this user EEPROM, so they are flushed like
+ *          all other writes.
  */
 class UserEepromSYSTEMB : public UserEepromMASK0701
 {
@@ -36,7 +41,7 @@ public:
      */
     static constexpr uint32_t MCB_FIELD_START = USER_EEPROM_START + 0x90; //!< 0x3390
     static constexpr uint32_t MCB_FIELD_END = USER_EEPROM_START + 0xC8;   //!< 0x33C8, behind the last element
-    static constexpr uint32_t MCB_ELEMENT_SIZE = 8;
+    static constexpr uint32_t MCB_ELEMENT_SIZE = SystemBLayout::MCB_ELEMENT_SIZE;
 
     /**
      * The sizes of the segments that the data relative allocation (KNX 03_05_03 3.5.1.2) handed out lie one behind the
@@ -45,7 +50,7 @@ public:
      * Management Client writes with the sizes of subsegments (03_05_01 4.2.27, 4.20.3.3.7).
      */
     static constexpr uint32_t ALLOCATION_SIZE_FIELD_START = MCB_FIELD_END; //!< 0x33C8
-    static constexpr uint32_t ALLOCATION_SIZE_LENGTH = 4;
+    static constexpr uint32_t ALLOCATION_SIZE_LENGTH = SystemBLayout::ALLOCATION_SIZE_LENGTH;
     static constexpr uint32_t ALLOCATION_SIZE_FIELD_END = USER_EEPROM_START + 0xDC; //!< 0x33DC, behind the last size
 
     /**
@@ -59,8 +64,8 @@ public:
      */
     static constexpr uint32_t ACCESS_LEVELS = 4;
     static constexpr uint32_t KEY_LEVELS = ACCESS_LEVELS - 1;
-    static constexpr uint32_t KEY_SIZE = 4;
-    static constexpr uint32_t KEY_INVALID = 0xFFFFFFFF;
+    static constexpr uint32_t KEY_SIZE = SystemBLayout::KEY_SIZE;
+    static constexpr uint32_t KEY_INVALID = SystemBStore::KEY_INVALID;
     static constexpr uint32_t KEY_TABLE_START = ALLOCATION_SIZE_FIELD_END;             //!< 0x33DC
     static constexpr uint32_t KEY_TABLE_END = KEY_TABLE_START + KEY_LEVELS * KEY_SIZE; //!< 0x33E8, behind the last key
 
@@ -75,13 +80,17 @@ public:
 
     explicit UserEepromSYSTEMB() : UserEepromSYSTEMB(USER_EEPROM_START, USER_EEPROM_SIZE, USER_EEPROM_FLASH_SIZE) {}
 
-    /// The table addresses lie at odd offsets, so they are read byte by byte with field16() and not as uint16_t.
-    [[nodiscard]] uint16_t addrTabAddr() const override { return field16(addrTabAddrOffset); }
-    [[nodiscard]] uint16_t assocTabAddr() const override { return field16(assocTabAddrOffset); }
+    /// The store that keeps the head and the allocation range of this user EEPROM, for the System B core
+    [[nodiscard]] SystemBStore& store() { return systemBStore; }
+    [[nodiscard]] const SystemBStore& store() const { return systemBStore; }
+
+    /// The table addresses lie at odd offsets, so they are read byte by byte and not as uint16_t.
+    [[nodiscard]] uint16_t addrTabAddr() const override { return static_cast<uint16_t>(systemBStore.tableAddr(0)); }
+    [[nodiscard]] uint16_t assocTabAddr() const override { return static_cast<uint16_t>(systemBStore.tableAddr(1)); }
 
     /// Setters for the table addresses, they write at the SYSTEM B offsets through the Memory API
-    bool setAddrTabAddr(const uint16_t value) override { return setShadow16(addrTabAddrOffset, value); }
-    bool setAssocTabAddr(const uint16_t value) override { return setShadow16(assocTabAddrOffset, value); }
+    bool setAddrTabAddr(const uint16_t value) override { return systemBStore.setTableAddr(0, value); }
+    bool setAssocTabAddr(const uint16_t value) override { return systemBStore.setTableAddr(1, value); }
 
     /**
      * Number of elements of the MCB of a table. The address table, the association table and the group object table
@@ -100,22 +109,23 @@ public:
         {
             return 0;
         }
-        return MCB_ELEMENT_COUNTS[tableIdx];
+        return LAYOUT.mcbElementCounts[tableIdx];
     }
 
     /**
-     * Address of an element of the MCB of a table.
+     * Address of an element of the MCB of a table, from the layout of the store.
      *
      * @param element  1 to mcbElements(), like the start index of PID_MCB_TABLE
      * @return the address of the first octet of the element, 0 if @p tableIdx or @p element is invalid
      */
     [[nodiscard]] static constexpr uint32_t mcbElementAddress(const uint32_t tableIdx, const uint32_t element)
     {
-        if ((element == 0) || (element > mcbElements(tableIdx)))
+        const uint32_t offset = LAYOUT.mcbElementOffset(tableIdx, element);
+        if (offset == 0)
         {
             return 0;
         }
-        return USER_EEPROM_START + MCB_OFFSETS[tableIdx] + (element - 1) * MCB_ELEMENT_SIZE;
+        return USER_EEPROM_START + offset;
     }
 
     /**
@@ -128,37 +138,17 @@ public:
      */
     bool setMcbSize(const uint32_t tableIdx, const uint32_t size, const uint32_t element = 1)
     {
-        const uint32_t address = mcbElementAddress(tableIdx, element);
-        if (address == 0)
-        {
-            return false;
-        }
-
-        const uint8_t bytes[4] = {static_cast<uint8_t>(size >> 24), static_cast<uint8_t>(size >> 16),
-                                  static_cast<uint8_t>(size >> 8), static_cast<uint8_t>(size)};
-        return write(address + MCB_SIZE_OFFSET, bytes, 4);
+        return systemBStore.setMcbSize(tableIdx, size, element);
     }
 
     bool setMcbCrc(const uint32_t tableIdx, const uint16_t crc, const uint32_t element = 1)
     {
-        const uint32_t address = mcbElementAddress(tableIdx, element);
-        if (address == 0)
-        {
-            return false;
-        }
-
-        const uint8_t bytes[2] = {static_cast<uint8_t>(crc >> 8), static_cast<uint8_t>(crc)};
-        return write(address + MCB_CRC_OFFSET, bytes, 2);
+        return systemBStore.setMcbCrc(tableIdx, crc, element);
     }
 
     bool setMcbAccess(const uint32_t tableIdx, const uint8_t access, const uint32_t element = 1)
     {
-        const uint32_t address = mcbElementAddress(tableIdx, element);
-        if (address == 0)
-        {
-            return false;
-        }
-        return write(address + MCB_ACCESS_OFFSET, &access, 1);
+        return systemBStore.setMcbAccess(tableIdx, access, element);
     }
 
     /**
@@ -187,123 +177,51 @@ public:
      * @param tableIdx  see mcbElements()
      * @return false if @p tableIdx is invalid or the write is rejected
      */
-    bool clearMcb(const uint32_t tableIdx)
-    {
-        const uint32_t address = mcbElementAddress(tableIdx, 1);
-        if (address == 0)
-        {
-            return false;
-        }
-
-        const uint8_t zero[MCB_MAX_ELEMENTS * MCB_ELEMENT_SIZE] = {};
-        return write(address, zero, mcbElements(tableIdx) * MCB_ELEMENT_SIZE);
-    }
+    bool clearMcb(const uint32_t tableIdx) { return systemBStore.clearMcb(tableIdx); }
 
     /// Segment size of an element of the MCB, 0 if @p tableIdx or @p element is invalid
     [[nodiscard]] uint32_t mcbSize(const uint32_t tableIdx, const uint32_t element = 1) const
     {
-        const uint32_t address = mcbElementAddress(tableIdx, element);
-        if (address == 0)
-        {
-            return 0;
-        }
-        return getUInt32(address + MCB_SIZE_OFFSET);
+        return systemBStore.mcbSize(tableIdx, element);
     }
 
     /// CRC control byte of an element of the MCB (03_05_01 4.2.27.1.1), 0 if @p tableIdx or @p element is invalid
     [[nodiscard]] uint8_t mcbCrcControl(const uint32_t tableIdx, const uint32_t element = 1) const
     {
-        const uint32_t address = mcbElementAddress(tableIdx, element);
-        if (address == 0)
-        {
-            return 0;
-        }
-        return getUInt8(address + MCB_CRC_CONTROL_OFFSET);
+        return systemBStore.mcbCrcControl(tableIdx, element);
     }
 
     /// Read access (bit 7..4) and write access (bit 3..0) of an element of the MCB, 0 if it is invalid
     [[nodiscard]] uint8_t mcbAccess(const uint32_t tableIdx, const uint32_t element = 1) const
     {
-        const uint32_t address = mcbElementAddress(tableIdx, element);
-        if (address == 0)
-        {
-            return 0;
-        }
-        return getUInt8(address + MCB_ACCESS_OFFSET);
+        return systemBStore.mcbAccess(tableIdx, element);
     }
 
     /// CRC of an element of the MCB (03_05_01 4.2.27.1.2), 0 if @p tableIdx or @p element is invalid
     [[nodiscard]] uint16_t mcbCrc(const uint32_t tableIdx, const uint32_t element = 1) const
     {
-        const uint32_t address = mcbElementAddress(tableIdx, element);
-        if (address == 0)
-        {
-            return 0;
-        }
-        return getUInt16(address + MCB_CRC_OFFSET);
+        return systemBStore.mcbCrc(tableIdx, element);
     }
 
     /// Size of the allocated segment of the table, 0 if it has none or @p tableIdx is invalid
     [[nodiscard]] uint32_t allocationSize(const uint32_t tableIdx) const
     {
-        if (tableIdx >= MCB_COUNT)
-        {
-            return 0;
-        }
-        return getUInt32(ALLOCATION_SIZE_FIELD_START + tableIdx * ALLOCATION_SIZE_LENGTH);
+        return systemBStore.allocationSize(tableIdx);
     }
 
     /// Sets the size of the allocated segment through the Memory API, false if @p tableIdx is invalid or not written
     bool setAllocationSize(const uint32_t tableIdx, const uint32_t size)
     {
-        if (tableIdx >= MCB_COUNT)
-        {
-            return false;
-        }
-
-        const uint8_t bytes[4] = {static_cast<uint8_t>(size >> 24), static_cast<uint8_t>(size >> 16),
-                                  static_cast<uint8_t>(size >> 8), static_cast<uint8_t>(size)};
-        return write(ALLOCATION_SIZE_FIELD_START + tableIdx * ALLOCATION_SIZE_LENGTH, bytes, ALLOCATION_SIZE_LENGTH);
+        return systemBStore.setAllocationSize(tableIdx, size);
     }
 
     /// Address of the table, 0 if it is not allocated or @p tableIdx is invalid
-    [[nodiscard]] uint32_t tableAddr(const uint32_t tableIdx) const
-    {
-        switch (tableIdx)
-        {
-            case 0:
-                return addrTabAddr();
-            case 1:
-                return assocTabAddr();
-            case 2:
-                return commsTabAddr();
-            case 3:
-                return eibObjAddr();
-            case 4:
-                return commsSeg0Addr();
-            default:
-                return 0;
-        }
-    }
+    [[nodiscard]] uint32_t tableAddr(const uint32_t tableIdx) const { return systemBStore.tableAddr(tableIdx); }
 
-    /// Sets the address of the table through the setters, false if @p tableIdx is invalid or the write is rejected
+    /// Sets the address of the table through the Memory API, false if @p tableIdx is invalid or the write is rejected
     bool setTableAddr(const uint32_t tableIdx, const uint16_t value)
     {
-        switch (tableIdx)
-        {
-            case 0:
-                return setAddrTabAddr(value);
-            case 1:
-                return setAssocTabAddr(value);
-            case 2:
-                return setCommsTabAddr(value);
-            case 3:
-                return setEibObjAddr(value);
-            case 4:
-                return setCommsSeg0Addr(value);
-            default:
-                return false;
-        }
+        return systemBStore.setTableAddr(tableIdx, value);
     }
 
     /**
@@ -314,57 +232,18 @@ public:
      *                  3 EIB object table, 4 communication objects segment 0
      * @return the error code, 0 (no error) if @p tableIdx is invalid
      */
-    [[nodiscard]] uint8_t errorCode(const uint32_t tableIdx) const
-    {
-        if (tableIdx >= MCB_COUNT)
-        {
-            return 0;
-        }
-
-        return getUInt8(startAddr() + ERROR_CODE_OFFSET + tableIdx);
-    }
+    [[nodiscard]] uint8_t errorCode(const uint32_t tableIdx) const { return systemBStore.errorCode(tableIdx); }
 
     /// Sets the error code of the table through the Memory API, false if @p tableIdx is invalid or the write is
     /// rejected
-    bool setErrorCode(const uint32_t tableIdx, const uint8_t code)
-    {
-        if (tableIdx >= MCB_COUNT)
-        {
-            return false;
-        }
-
-        if (errorCode(tableIdx) == code)
-        {
-            return true; // no write cycle for an unchanged value
-        }
-        return write(startAddr() + ERROR_CODE_OFFSET + tableIdx, &code, 1);
-    }
+    bool setErrorCode(const uint32_t tableIdx, const uint8_t code) { return systemBStore.setErrorCode(tableIdx, code); }
 
     /// The key of the access level @p level (03_03_07 3.5.8), KEY_INVALID for a level without a key
-    [[nodiscard]] uint32_t accessKey(const uint32_t level) const
-    {
-        if (level >= KEY_LEVELS)
-        {
-            return KEY_INVALID;
-        }
-        return ~getUInt32(KEY_TABLE_START + level * KEY_SIZE); // stored inverted, see KEY_TABLE_START
-    }
+    [[nodiscard]] uint32_t accessKey(const uint32_t level) const { return systemBStore.accessKey(level); }
 
     /// Sets the key of the access level @p level through the Memory API, KEY_INVALID removes it; false if the level has
     /// no key or the write is rejected
-    bool setAccessKey(const uint32_t level, const uint32_t key)
-    {
-        if (level >= KEY_LEVELS)
-        {
-            return false;
-        }
-
-        if (accessKey(level) == key)
-        {
-            return true; // no write cycle for an unchanged value
-        }
-        return setUInt32(KEY_TABLE_START + level * KEY_SIZE, ~key); // stored inverted, see KEY_TABLE_START
-    }
+    bool setAccessKey(const uint32_t level, const uint32_t key) { return systemBStore.setAccessKey(level, key); }
 
     /**
      * Upper end of the segments of the tables in use (address and allocationSize() != 0), at least ALLOCATION_START.
@@ -375,23 +254,7 @@ public:
      */
     [[nodiscard]] uint32_t allocatedEnd(const uint32_t exceptIdx = MCB_COUNT) const
     {
-        uint32_t end = ALLOCATION_START;
-        for (uint32_t idx = 0; idx < MCB_COUNT; idx++)
-        {
-            const uint32_t addr = tableAddr(idx);
-            const uint32_t size = allocationSize(idx);
-            if ((idx == exceptIdx) || (addr == 0) || (size == 0))
-            {
-                continue;
-            }
-
-            const uint64_t segmentEnd = static_cast<uint64_t>(addr) + size;
-            if (segmentEnd > end)
-            {
-                end = static_cast<uint32_t>(std::min<uint64_t>(segmentEnd, UINT32_MAX));
-            }
-        }
-        return end;
+        return systemBStore.allocatedEnd(exceptIdx);
     }
 
     /**
@@ -402,23 +265,12 @@ public:
      */
     [[nodiscard]] uint32_t nextSegmentStart(const uint32_t address, const uint32_t exceptIdx = MCB_COUNT) const
     {
-        uint32_t next = ALLOCATION_END;
-        for (uint32_t idx = 0; idx < MCB_COUNT; idx++)
-        {
-            const uint32_t addr = tableAddr(idx);
-            if ((idx != exceptIdx) && (addr != 0) && (allocationSize(idx) != 0) && (addr >= address) && (addr < next))
-            {
-                next = addr;
-            }
-        }
-        return next;
+        return systemBStore.nextSegmentStart(address, exceptIdx);
     }
 
     /**
      * Lowest address in the allocation range where a segment of @p size octets fits between the segments of the
-     * other tables. Only segments inside [ALLOCATION_START, ALLOCATION_END) are candidates and limits, the segment of
-     * the table @p tableIdx is free. The result is never below ALLOCATION_START, and a candidate fits only if the
-     * segment ends at ALLOCATION_END at the latest.
+     * other tables, see SystemBStore::lowestFreeAddress().
      *
      * @param tableIdx  table whose segment is free, a value >= 5 frees none
      * @param size      size of the segment in octets
@@ -427,50 +279,7 @@ public:
      */
     [[nodiscard]] uint32_t lowestFreeAddress(const uint32_t tableIdx, const uint32_t size) const
     {
-        // a candidate fits if it lies in the range, no other segment covers it and the gap up to the next segment
-        // (at most up to ALLOCATION_END) is large enough
-        const auto fits = [this, tableIdx, size](const uint32_t candidate)
-        {
-            if ((candidate < ALLOCATION_START) || (candidate > ALLOCATION_END) || (size > ALLOCATION_END - candidate))
-            {
-                return false;
-            }
-
-            for (uint32_t idx = 0; idx < MCB_COUNT; idx++)
-            {
-                const uint64_t segmentStart = tableAddr(idx);
-                const uint64_t segmentEnd = segmentStart + allocationSize(idx);
-                if ((idx != tableIdx) && (segmentStart != 0) && (segmentEnd != segmentStart) &&
-                    (segmentStart < candidate) && (segmentEnd > candidate))
-                {
-                    return false;
-                }
-            }
-            return size <= nextSegmentStart(candidate, tableIdx) - candidate;
-        };
-
-        // a segment starts at the start of the allocation range or directly behind another segment
-        uint32_t lowest = allocatedEnd(tableIdx);
-        if (fits(ALLOCATION_START))
-        {
-            return ALLOCATION_START;
-        }
-
-        for (uint32_t idx = 0; idx < MCB_COUNT; idx++)
-        {
-            const uint64_t segmentEnd = static_cast<uint64_t>(tableAddr(idx)) + allocationSize(idx);
-            if ((idx == tableIdx) || (tableAddr(idx) < ALLOCATION_START) || (allocationSize(idx) == 0) ||
-                (segmentEnd >= lowest))
-            {
-                continue; // not in the range, free, or not below the best candidate
-            }
-
-            if (fits(static_cast<uint32_t>(segmentEnd)))
-            {
-                lowest = static_cast<uint32_t>(segmentEnd);
-            }
-        }
-        return lowest;
+        return systemBStore.lowestFreeAddress(tableIdx, size);
     }
 
 protected:
@@ -491,12 +300,35 @@ protected:
 private:
     friend class PropertiesSYSTEMB;
 
+    /**
+     * Persist of the store: its writes go through the Memory API of the user EEPROM (and so through writeBlock() of
+     * a derived class), saving is the flush of the user EEPROM. The constructor of UserEeprom loaded the mirror.
+     */
+    class EepromPersist final : public SystemBPersist
+    {
+    public:
+        explicit EepromPersist(UserEepromSYSTEMB& eeprom) :
+            eeprom(eeprom)
+        {}
+
+        bool load(uint8_t* /* mirror */, const uint32_t /* size */) override { return true; }
+
+        bool write(uint8_t* /* mirror */, const uint32_t offset, const uint8_t* src, const uint32_t count) override
+        {
+            return eeprom.write(eeprom.startAddr() + offset, src, count);
+        }
+
+        bool save(const uint8_t* /* mirror */, const uint32_t /* size */) override { return eeprom.writeUserEeprom(); }
+
+    private:
+        UserEepromSYSTEMB& eeprom;
+    };
+
     static constexpr uint32_t addrTabAddrOffset = 0x21;  //!< 0x3321-0x3322
     static constexpr uint32_t assocTabAddrOffset = 0x23; //!< 0x3323-0x3324
 
-    static constexpr uint32_t MCB_COUNT = 5;
+    static constexpr uint32_t MCB_COUNT = SystemBLayout::TABLE_COUNT;
     static constexpr uint32_t MCB_ELEMENT_COUNTS[MCB_COUNT] = {1, 1, 1, 3, 1}; //!< see mcbElements()
-    static constexpr uint32_t MCB_MAX_ELEMENTS = 3; //!< the largest of MCB_ELEMENT_COUNTS
 
     // element 1 of the MCB of each table in the MCB field, the elements of a table follow each other
     static constexpr uint32_t addrTabMcbOffset = MCB_FIELD_START - USER_EEPROM_START;            //!< 0x3390-0x3397
@@ -504,14 +336,6 @@ private:
     static constexpr uint32_t commsTabMcbOffset = assocTabMcbOffset + 1 * MCB_ELEMENT_SIZE; //!< 0x33A0-0x33A7
     static constexpr uint32_t eibObjMcbOffset = commsTabMcbOffset + 1 * MCB_ELEMENT_SIZE;  //!< 0x33A8-0x33BF
     static constexpr uint32_t commsSeg0McbOffset = eibObjMcbOffset + 3 * MCB_ELEMENT_SIZE; //!< 0x33C0-0x33C7
-    static constexpr uint32_t MCB_OFFSETS[MCB_COUNT] = {addrTabMcbOffset, assocTabMcbOffset, commsTabMcbOffset,
-                                                      eibObjMcbOffset, commsSeg0McbOffset};
-
-    // octets of an MCB element (03_05_01 Table 12)
-    static constexpr uint32_t MCB_SIZE_OFFSET = 0;       //!< segment size, 4 octets big endian
-    static constexpr uint32_t MCB_CRC_CONTROL_OFFSET = 4; //!< CRC control byte
-    static constexpr uint32_t MCB_ACCESS_OFFSET = 5;     //!< read access bit 7..4, write access bit 3..0
-    static constexpr uint32_t MCB_CRC_OFFSET = 6;        //!< CRC16-CCITT, 2 octets big endian
 
     static constexpr uint32_t eibObjVerOffset = 0x75;    //!< 0x3375-0x3379 Application program 1 version
     static constexpr uint32_t commsSeg0VerOffset = 0x7A; //!< 0x337A-0x337E Application program 2 version
@@ -521,17 +345,62 @@ private:
     /// Offset of the head that SYSTEMB inherits from BCU2 (load states, table addresses, serial number, ...), 0x3670
     static constexpr uint32_t BCU2_HEAD_OFFSET = 0x370;
 
+    /// The fields of the head inherited from BCU2 (UserEepromBCU2, shift 0) that the store keeps: the load states first
+    static constexpr uint32_t LOAD_STATE_OFFSET = BCU2_HEAD_OFFSET;             //!< 0x3670-0x3677
+    static constexpr uint32_t COMMS_TAB_ADDR_OFFSET = BCU2_HEAD_OFFSET + 0x0C;  //!< 0x367C-0x367D
+    static constexpr uint32_t COMMS_SEG0_ADDR_OFFSET = BCU2_HEAD_OFFSET + 0x0E; //!< 0x367E-0x367F
+    static constexpr uint32_t EIB_OBJ_ADDR_OFFSET = BCU2_HEAD_OFFSET + 0x12;    //!< 0x3682-0x3683
+
+    /// Layout of the store, the octets of the user EEPROM as before the store
+    static constexpr SystemBLayout LAYOUT = {
+            USER_EEPROM_START,
+            USER_EEPROM_SIZE,
+            ALLOCATION_START,
+            ALLOCATION_END,
+            LOAD_STATE_OFFSET,
+            LOAD_STATE_COUNT,
+            {addrTabAddrOffset, assocTabAddrOffset, COMMS_TAB_ADDR_OFFSET, EIB_OBJ_ADDR_OFFSET, COMMS_SEG0_ADDR_OFFSET},
+            addrTabMcbOffset,
+            {MCB_ELEMENT_COUNTS[0], MCB_ELEMENT_COUNTS[1], MCB_ELEMENT_COUNTS[2], MCB_ELEMENT_COUNTS[3],
+             MCB_ELEMENT_COUNTS[4]},
+            ALLOCATION_SIZE_FIELD_START - USER_EEPROM_START,
+            ERROR_CODE_OFFSET,
+            KEY_TABLE_START - USER_EEPROM_START,
+            KEY_LEVELS};
+
+    EepromPersist persist{*this};
+    SystemBStore systemBStore{LAYOUT, userEepromData, &persist};
+
     static_assert(commsSeg0McbOffset + MCB_ELEMENT_COUNTS[4] * MCB_ELEMENT_SIZE == MCB_FIELD_END - USER_EEPROM_START,
                   "the MCB field must end at MCB_FIELD_END");
     static_assert(MCB_FIELD_END <= USER_EEPROM_START + BCU2_HEAD_OFFSET,
                   "the MCB field must end before the head inherited from BCU2");
-    static_assert((MCB_ELEMENT_COUNTS[0] <= MCB_MAX_ELEMENTS) && (MCB_ELEMENT_COUNTS[1] <= MCB_MAX_ELEMENTS) &&
-                  (MCB_ELEMENT_COUNTS[2] <= MCB_MAX_ELEMENTS) && (MCB_ELEMENT_COUNTS[3] <= MCB_MAX_ELEMENTS) &&
-                  (MCB_ELEMENT_COUNTS[4] <= MCB_MAX_ELEMENTS), "clearMcb() needs room for the elements of each table");
+    static_assert((MCB_ELEMENT_COUNTS[0] <= SystemBStore::MCB_MAX_ELEMENTS) &&
+                          (MCB_ELEMENT_COUNTS[1] <= SystemBStore::MCB_MAX_ELEMENTS) &&
+                          (MCB_ELEMENT_COUNTS[2] <= SystemBStore::MCB_MAX_ELEMENTS) &&
+                          (MCB_ELEMENT_COUNTS[3] <= SystemBStore::MCB_MAX_ELEMENTS) &&
+                          (MCB_ELEMENT_COUNTS[4] <= SystemBStore::MCB_MAX_ELEMENTS),
+                  "clearMcb() needs room for the elements of each table");
     static_assert(ALLOCATION_SIZE_FIELD_START + MCB_COUNT * ALLOCATION_SIZE_LENGTH == ALLOCATION_SIZE_FIELD_END,
                   "the allocation sizes must end at ALLOCATION_SIZE_FIELD_END");
     static_assert(ALLOCATION_SIZE_FIELD_END <= USER_EEPROM_START + BCU2_HEAD_OFFSET,
                   "the allocation sizes must end before the head inherited from BCU2");
+
+    // the store and mcbElementAddress() find the MCBs where the properties (friend PropertiesSYSTEMB) expect them
+    static_assert(LAYOUT.mcbElementOffset(0, 1) == addrTabMcbOffset, "MCB of the address table moved");
+    static_assert(LAYOUT.mcbElementOffset(1, 1) == assocTabMcbOffset, "MCB of the association table moved");
+    static_assert(LAYOUT.mcbElementOffset(2, 1) == commsTabMcbOffset, "MCB of the group object table moved");
+    static_assert(LAYOUT.mcbElementOffset(3, 1) == eibObjMcbOffset, "MCB of the application program 1 moved");
+    static_assert(LAYOUT.mcbElementOffset(3, 3) == eibObjMcbOffset + 2 * MCB_ELEMENT_SIZE, "MCB element 3 moved");
+    static_assert(LAYOUT.mcbElementOffset(4, 1) == commsSeg0McbOffset, "MCB of the application program 2 moved");
+    static_assert(LAYOUT.mcbFieldEndOffset() == MCB_FIELD_END - USER_EEPROM_START, "the MCB field must end there");
+    static_assert(LAYOUT.allocationSizeOffset + MCB_COUNT * ALLOCATION_SIZE_LENGTH ==
+                          ALLOCATION_SIZE_FIELD_END - USER_EEPROM_START,
+                  "the allocation sizes moved");
+    static_assert(LAYOUT.keyTableOffset + LAYOUT.keyLevels * KEY_SIZE == KEY_TABLE_END - USER_EEPROM_START,
+                  "the keys moved");
+    static_assert(LAYOUT.keyTableOffset + LAYOUT.keyLevels * KEY_SIZE <= LOAD_STATE_OFFSET,
+                  "the keys must end before the head inherited from BCU2");
 };
 
 #endif /* SBLIB_KNX_USEREEPROM_SYSTEMB_H_ */

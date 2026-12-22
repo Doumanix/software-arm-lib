@@ -33,6 +33,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_write_delay.cpp
         src/test_user_eeprom_systemb_setters.cpp
         src/test_systemb_store.cpp
+        src/test_user_eeprom_systemb_store.cpp
         src/test_systemb_table_addr_bytes.cpp
         src/test_hashing.cpp
         src/test_i2c_master.cpp

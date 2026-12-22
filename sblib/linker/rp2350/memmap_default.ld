@@ -17,7 +17,8 @@
  *   timer_pio_tx.cpp, timer_pio_rx.cpp), millis(), the bus callbacks of the
  *   BCU (CallbackBcu, BcuBase, BcuDefault, TLayer4), user RAM/EEPROM and memory access,
  *   address tables, fatalError() and pinMode() of the error path, and the objects of the BCU
- *   types, which hold the inline functions of the user EEPROM classes (e.g. addrTabSize())
+ *   types, which hold the inline functions of the user EEPROM classes (e.g. addrTabSize()), and the
+ *   System B store (systemb/systemb_store.cpp: table addresses and segment sizes of the address table)
  * - Pico SDK: hardware_timer (time_us_64), hardware_gpio (error path)
  * - newlib: memcpy, memcmp, memset, memmove (the SDK pattern lib_a-mem*.o does not match the
  *   member names libc_a-mem*.o of the Arm GNU toolchain 13; with nosys.specs they come from libg.a)
@@ -105,7 +106,8 @@ SECTIONS
                       *libsblib_rp2350.a:knx_lpdu.cpp.o* *libsblib_rp2350.a:utils.cpp.o*
                       *libsblib_rp2350.a:digital_pin.cpp.o*
                       *libsblib_rp2350.a:bcu1.cpp.o* *libsblib_rp2350.a:bcu2.cpp.o*
-                      *libsblib_rp2350.a:mask070*.cpp.o* *libsblib_rp2350.a:systemb.cpp.o*) .text*)
+                      *libsblib_rp2350.a:mask070*.cpp.o* *libsblib_rp2350.a:systemb.cpp.o*
+                      *libsblib_rp2350.a:systemb_store.cpp.o*) .text*)
         *(.fini)
         /* Pull all c'tors into .text */
         *crtbegin.o(.ctors)
@@ -179,7 +181,8 @@ SECTIONS
                       *libsblib_rp2350.a:knx_lpdu.cpp.o* *libsblib_rp2350.a:utils.cpp.o*
                       *libsblib_rp2350.a:digital_pin.cpp.o*
                       *libsblib_rp2350.a:bcu1.cpp.o* *libsblib_rp2350.a:bcu2.cpp.o*
-                      *libsblib_rp2350.a:mask070*.cpp.o* *libsblib_rp2350.a:systemb.cpp.o*) .rodata*)
+                      *libsblib_rp2350.a:mask070*.cpp.o* *libsblib_rp2350.a:systemb.cpp.o*
+                      *libsblib_rp2350.a:systemb_store.cpp.o*) .rodata*)
         *(.srodata*)
         . = ALIGN(4);
         *(SORT_BY_ALIGNMENT(SORT_BY_NAME(.flashdata*)))
