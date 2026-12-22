@@ -11,6 +11,8 @@
 # (lib-test-cases x64, test/rp2350-host), RP2350 examples, out8-bcu1 RP2350 variants.
 # Host tests of lib-test-cases also with the preset x64_rp (MemMapper large indices, SBLIB_MEMMAPPER_LARGE_INDICES=ON as on the
 # RP2350); a lib ref without that preset fails the step.
+# Host tests of lib-test-cases also with the preset x64_bus_options (KNX-IP bus hooks: send result, keep source, 3 extra addresses),
+# right after x64_rp; a lib ref without that preset fails the step.
 # Host tests of lib-test-cases x64 once more in an own build folder with -fsanitize=alignment -fsanitize-undefined-trap-on-error
 # (misaligned access = abort, as the HardFault on the Cortex-M0), right after x64; same step in both files.
 # Toolchain download: curl with retries, SHA-256 against ARM_GNU_SHA256 (from Arm's .sha256asc), only then unpacked; optional
@@ -206,6 +208,33 @@ jobs:
             exit 1
           fi
           echo "lib-test-cases x64_rp (MemMapper large indices): ${total} CTest cases, all passed" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Host tests (lib-test-cases x64_bus_options, KNX-IP bus hooks)
+        working-directory: software-arm-lib/test/lib-test-cases
+        shell: bash
+        run: |
+          # x64_bus_options = x64 with the optional bus hooks on (send result, kept sender address, 3 extra addresses). The preset is
+          # mandatory: a lib ref without it fails here instead of passing silently (test_bus_options.cpp is empty without the options).
+          presets=$(cmake --list-presets 2>&1) || true
+          if ! grep -q '"x64_bus_options"' <<< "$presets"; then
+            echo "::error::Preset x64_bus_options is missing in test/lib-test-cases/CMakePresets.json of the lib ref ${LIB_REF}; the KNX-IP bus hooks are not tested"
+            echo "lib-test-cases x64_bus_options: FAILED (preset x64_bus_options missing in the lib ref)" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "$presets" | tail -5
+            exit 1
+          fi
+          cmake --preset x64_bus_options
+          cmake --build --preset debug-x64-bus-options
+          log="${RUNNER_TEMP:-/tmp}/ctest-x64-bus-options.log"
+          if ! ctest --preset test-debug-x64-bus-options --output-on-failure --no-tests=error 2>&1 | tee "$log"; then
+            detail=$(sed -n 's/.*tests passed, \([0-9]*\) tests failed out of \([0-9]*\).*/\1 of \2 CTest cases failed/p' "$log" | tail -1)
+            echo "lib-test-cases x64_bus_options (KNX-IP bus hooks): FAILED, ${detail:-ctest error or no CTest case found}" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          total=$(sed -n 's/.*tests passed, 0 tests failed out of \([0-9]*\).*/\1/p' "$log" | tail -1)
+          if [ -z "$total" ] || [ "$total" -lt 1 ]; then
+            echo "lib-test-cases x64_bus_options (KNX-IP bus hooks): FAILED, no CTest case counted" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          echo "lib-test-cases x64_bus_options (KNX-IP bus hooks): ${total} CTest cases, all passed" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Host tests (RP2350 port, test/rp2350-host)
         working-directory: software-arm-lib/test/rp2350-host
         shell: bash
