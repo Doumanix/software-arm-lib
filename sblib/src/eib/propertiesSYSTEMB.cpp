@@ -326,6 +326,15 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
     const auto type = (PropertyDataType)(def->control & PC_TYPE_MASK);
     const uint8_t* valuePtr = def->valuePointer(bcu);
 
+    if (start == 0)
+    {
+        return numberOfElementsTelegram(count, sendBuffer);
+    }
+    if (!elementsExist(start, count))
+    {
+        return false;
+    }
+
     --start;
     const int size = def->size();
     const int len = count * size;
@@ -389,6 +398,10 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
     }
     else
     {
+        if (!elementsExist(start, count))
+        {
+            return false;
+        }
         --start;
         const int size = def->size();
         len = count * size;

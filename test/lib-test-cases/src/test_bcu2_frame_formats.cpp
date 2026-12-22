@@ -158,33 +158,24 @@ TEST_CASE("BCU2: A_PropertyValue_Response of 15 octets in a standard frame", "[S
     CHECK(apduLength(sent.data()) == LPDU_STANDARD_MAX_APDU_LENGTH);
 }
 
-TEST_CASE("BCU2: A_PropertyValue_Response longer than a standard frame", "[SBLIB][KNX][BCU2]")
+TEST_CASE("BCU2: A_PropertyValue_Read of two elements of a property with one element", "[SBLIB][KNX][BCU2]")
 {
-    // PID_ORDER_INFO, two elements of 10 octets: an APDU of 25 octets. The base does not check the start index against
-    // the number of elements, the second element are the 10 octets after the order info.
-    // With extended frames in the buffers the response is an L_Data_Extended frame; without, the value does not fit
-    // and the response carries no elements and no value (KNX 03_03_07 v02.01.01 3.4.4.1).
+    // PID_ORDER_INFO has one element of 10 octets. Element 2 does not exist, the response carries no elements and no
+    // value with both buffer sizes (KNX 03_04_01 4.3.5, KNX 03_03_07 v02.01.01 3.4.4.1); nothing behind the order
+    // info is read.
     const bool extended = GENERATE(false, true);
     INFO("extended request " << extended);
 
     BcuOnLine<BCU2> t;
-    const Frame value = orderInfoPattern(t, 2 * ORDER_INFO_SIZE);
+    orderInfoPattern(t, 2 * ORDER_INFO_SIZE);
     REQUIRE(t.receive(readDeviceProperty(extended, PID_ORDER_INFO, TWO_ELEMENTS_HIGH)));
     const Frame sent = t.sentFrame();
-    if (PROPERTY_VALUE_HEADER_OCTETS + value.size() <= bufferMaxApduLength())
-    {
-        REQUIRE(sent == deviceResponse(PID_ORDER_INFO, TWO_ELEMENTS_HIGH, value));
-        CHECK(frameType(sent.data()) == FRAME_EXTENDED);
-        CHECK(apduLength(sent.data()) == PROPERTY_VALUE_HEADER_OCTETS + 2 * ORDER_INFO_SIZE);
-    }
-    else
-    {
-        REQUIRE(sent == deviceResponse(PID_ORDER_INFO, NO_ELEMENT_HIGH, {}));
-        CHECK(frameType(sent.data()) == FRAME_STANDARD);
-    }
+    REQUIRE(sent == deviceResponse(PID_ORDER_INFO, NO_ELEMENT_HIGH, {}));
+    CHECK(frameType(sent.data()) == FRAME_STANDARD);
 }
 
-TEST_CASE("BCU2: A_PropertyValue_Response longer than a standard frame, connection-oriented", "[SBLIB][KNX][BCU2]")
+TEST_CASE("BCU2: A_PropertyValue_Read of two elements of a property with one element, connection-oriented",
+          "[SBLIB][KNX][BCU2]")
 {
     // As above over a connection (T_Connect, T_Data_Connected, T_Ack): the BCU sets the destination and the sequence
     // number in the format of the response (KNX 03_03_04 v01.02.03 2, Figure 3, p. 6)
@@ -193,24 +184,14 @@ TEST_CASE("BCU2: A_PropertyValue_Response longer than a standard frame, connecti
     constexpr uint8_t T_ACK = 0xC2;
 
     BcuOnLine<BCU2> t;
-    const Frame value = orderInfoPattern(t, 2 * ORDER_INFO_SIZE);
+    orderInfoPattern(t, 2 * ORDER_INFO_SIZE);
     REQUIRE(t.receive(request(false, false, {T_CONNECT})));
     REQUIRE(t.receive(request(false, true,
                               {T_DATA_CONNECTED | PROPERTY_APCI_HIGH, PROPERTY_VALUE_READ, DEVICE_OBJECT,
                                PID_ORDER_INFO, TWO_ELEMENTS_HIGH, START_INDEX_1})));
     REQUIRE(t.sentFrame() == response(false, {T_ACK}));
-
-    Frame tpdu = {T_DATA_CONNECTED | PROPERTY_APCI_HIGH, PROPERTY_VALUE_RESPONSE, DEVICE_OBJECT, PID_ORDER_INFO};
-    if (PROPERTY_VALUE_HEADER_OCTETS + value.size() <= bufferMaxApduLength())
-    {
-        tpdu.insert(tpdu.end(), {TWO_ELEMENTS_HIGH, START_INDEX_1});
-        tpdu.insert(tpdu.end(), value.begin(), value.end());
-    }
-    else
-    {
-        tpdu.insert(tpdu.end(), {NO_ELEMENT_HIGH, START_INDEX_1});
-    }
-    REQUIRE(t.sentFrame() == responseFrame(tpdu));
+    REQUIRE(t.sentFrame() == responseFrame({T_DATA_CONNECTED | PROPERTY_APCI_HIGH, PROPERTY_VALUE_RESPONSE,
+                                            DEVICE_OBJECT, PID_ORDER_INFO, NO_ELEMENT_HIGH, START_INDEX_1}));
     REQUIRE(t.receive(request(false, false, {T_ACK})));
     REQUIRE(t.sentFrame().empty());
 }
