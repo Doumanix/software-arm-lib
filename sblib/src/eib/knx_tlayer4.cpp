@@ -264,13 +264,15 @@ void TLayer4::_begin()
     repeatedT_ACKcount = 0;
 }
 
-void TLayer4::processTelegram(unsigned char* telegram, const uint8_t telLength)
+void TLayer4::processTelegram(unsigned char* telegram, const uint16_t telLength)
 {
-    // The transport layer handles standard frames only. An L_Data_Extended frame has its fields at other octets,
-    // it is discarded.
-    if (frameType(telegram) == FRAME_STANDARD)
+    // The data link layer does not check the length field (KNX 03_02_02 v01.03.03 2.4.2, p. 38). A frame whose
+    // length field exceeds the received octets is discarded.
+    if (telegramSize(telegram) + LPDU_CHECKSUM_LENGTH <= telLength)
     {
-        processTelegramInternal(telegram, telLength);
+        // The length is passed on as uint8_t, cut to 8 bits for a frame of more than 255 octets.
+        // The library reads the APDU length from the length field, see apduLength().
+        processTelegramInternal(telegram, static_cast<uint8_t>(telLength));
     }
     discardReceivedTelegram();
 }
