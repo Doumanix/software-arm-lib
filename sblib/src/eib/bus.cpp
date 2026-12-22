@@ -1373,11 +1373,16 @@ STATE_SWITCH:
                 }
                 // dump previous tx-telegram and repeat counter and busy retry
                 DB_TELEGRAM(
-                    for (int i =0; i < sendTelegramLen; i++)
+                    // an extended frame can be longer than the dump buffer
+                    txtelLength = sendTelegramLen;
+                    if (txtelLength > sizeof(txtelBuffer))
+                    {
+                        txtelLength = sizeof(txtelBuffer);
+                    }
+                    for (uint32_t i = 0; i < txtelLength; i++)
                     {
                         txtelBuffer[i] = sendCurTelegram[i];
                     }
-                    txtelLength = sendTelegramLen;
                     tx_rep_count = sendRetries;
                     tx_busy_rep_count = sendBusyRetries;
                     tx_telrxerror = tx_error;
