@@ -35,7 +35,7 @@ using namespace bustest;
 namespace
 {
 
-    constexpr uint16_t FOREIGN_SOURCE = 0x11EF; // a sender address that is not the own address
+    constexpr uint16_t FOREIGN_SOURCE = 0x11EF;      // a sender address that is not the own address
     constexpr size_t BUFFER_SIZE = 300;
     constexpr uint16_t CHANGED_OWN_ADDRESS = 0x1234; // another own address
 
@@ -43,8 +43,15 @@ namespace
     constexpr size_t EXT_CONTROL2_OCTET = 1;
     constexpr size_t EXT_SOURCE_HIGH_OCTET = 2;
     constexpr size_t EXT_SOURCE_LOW_OCTET = 3;
-    constexpr uint8_t EXT_CONTROL2_VALUE = 0xE0; // group address, hop count 6, extended frame format 0
-    constexpr size_t EXT_HEADER_LENGTH = 8;       // octets before the data of an extended frame
+    constexpr uint8_t EXT_CONTROL2_VALUE = 0xE0;     // group address, hop count 6, extended frame format 0
+    constexpr uint8_t EXT_CONTROL1_VALUE = 0x3C;     // extended frame, low priority, no repetition
+    constexpr uint16_t EXT_APDU_LENGTH = 20;         // APDU octets after the TPCI octet in the extended frame tests
+    constexpr uint8_t EXT_DESTINATION_HIGH = 0x00;   // destination address 0/0/100 of the frame, high octet
+    constexpr uint8_t TPCI_DATA = 0x00;              // TPCI octet of a group value write
+    constexpr uint8_t APDU_FIRST_VALUE = 0x80;       // value of the first APDU octet, then counting up
+    constexpr unsigned BITS_PER_OCTET = 8;
+    constexpr uint16_t OCTET_MASK = 0xff;
+    constexpr size_t EXT_HEADER_LENGTH = 8;          // octets before the data of an extended frame
 
     std::vector<uint8_t> keepBuffer;
 
@@ -52,8 +59,8 @@ namespace
     std::vector<uint8_t> frameFrom(const uint16_t source)
     {
         std::vector<uint8_t> tel = groupWrite();
-        tel[SOURCE_HIGH_OCTET] = static_cast<uint8_t>(source >> 8);
-        tel[SOURCE_LOW_OCTET] = static_cast<uint8_t>(source & 0xff);
+        tel[SOURCE_HIGH_OCTET] = static_cast<uint8_t>(source >> BITS_PER_OCTET);
+        tel[SOURCE_LOW_OCTET] = static_cast<uint8_t>(source & OCTET_MASK);
         return tel;
     }
 
@@ -100,8 +107,8 @@ TEST_CASE("bus keep source: the sender address of the frame stays, the checksum 
     sim::advance(FRAME_AND_ACK_DONE_US);
     REQUIRE(peer.dataFrames().size() == 1);
     checkBytes(peer.dataFrames()[0].bytes(), expected);
-    CHECK(peer.dataFrames()[0].bytes()[SOURCE_HIGH_OCTET] == (FOREIGN_SOURCE >> 8));
-    CHECK(peer.dataFrames()[0].bytes()[SOURCE_LOW_OCTET] == (FOREIGN_SOURCE & 0xff));
+    CHECK(peer.dataFrames()[0].bytes()[SOURCE_HIGH_OCTET] == (FOREIGN_SOURCE >> BITS_PER_OCTET));
+    CHECK(peer.dataFrames()[0].bytes()[SOURCE_LOW_OCTET] == (FOREIGN_SOURCE & OCTET_MASK));
 #ifdef SBLIB_BUS_SEND_RESULT
     checkStatus(1, Bus::SendResult::Acknowledged);
 #endif
@@ -112,8 +119,8 @@ TEST_CASE("bus keep source: the sender address of the frame stays, the checksum 
     send(frameFrom(FOREIGN_SOURCE));
     sim::advance(FRAME_AND_ACK_DONE_US);
     REQUIRE(peer.dataFrames().size() == 2);
-    CHECK(peer.dataFrames()[1].bytes()[SOURCE_HIGH_OCTET] == (OwnAddress >> 8));
-    CHECK(peer.dataFrames()[1].bytes()[SOURCE_LOW_OCTET] == (OwnAddress & 0xff));
+    CHECK(peer.dataFrames()[1].bytes()[SOURCE_HIGH_OCTET] == (OwnAddress >> BITS_PER_OCTET));
+    CHECK(peer.dataFrames()[1].bytes()[SOURCE_LOW_OCTET] == (OwnAddress & OCTET_MASK));
 }
 
 TEST_CASE("bus keep source: the source 0000h is not replaced", "[rp2350][bus][keepsource]")
@@ -132,8 +139,8 @@ TEST_CASE("bus keep source: the source 0000h is not replaced", "[rp2350][bus][ke
     checkBytes(send(frameFrom(0)), withChecksum(frameFrom(OwnAddress)));
     sim::advance(FRAME_AND_ACK_DONE_US);
     REQUIRE(peer.dataFrames().size() == 2);
-    CHECK(peer.dataFrames()[1].bytes()[SOURCE_HIGH_OCTET] == (OwnAddress >> 8));
-    CHECK(peer.dataFrames()[1].bytes()[SOURCE_LOW_OCTET] == (OwnAddress & 0xff));
+    CHECK(peer.dataFrames()[1].bytes()[SOURCE_HIGH_OCTET] == (OwnAddress >> BITS_PER_OCTET));
+    CHECK(peer.dataFrames()[1].bytes()[SOURCE_LOW_OCTET] == (OwnAddress & OCTET_MASK));
 }
 
 TEST_CASE("bus keep source: every repetition without acknowledge carries the source", "[rp2350][bus][keepsource]")
@@ -269,8 +276,8 @@ TEST_CASE("bus keep source: both entries one after another", "[rp2350][bus][keep
     checkBytes(peer.dataFrames()[0].bytes(), first);
     checkBytes(peer.dataFrames()[1].bytes(), second); // the own address
     checkBytes(peer.dataFrames()[2].bytes(), third);
-    CHECK(peer.dataFrames()[1].bytes()[SOURCE_LOW_OCTET] == (OwnAddress & 0xff));
-    CHECK(peer.dataFrames()[2].bytes()[SOURCE_LOW_OCTET] == (FOREIGN_SOURCE & 0xff));
+    CHECK(peer.dataFrames()[1].bytes()[SOURCE_LOW_OCTET] == (OwnAddress & OCTET_MASK));
+    CHECK(peer.dataFrames()[2].bytes()[SOURCE_LOW_OCTET] == (FOREIGN_SOURCE & OCTET_MASK));
 #ifdef SBLIB_BUS_SEND_RESULT
     checkStatus(3, Bus::SendResult::Acknowledged);
 #endif
@@ -292,8 +299,8 @@ TEST_CASE("bus keep source: the own address of the bus does not change the frame
     send(frameFrom(FOREIGN_SOURCE));
     sim::advance(FRAME_AND_ACK_DONE_US);
     REQUIRE(peer.dataFrames().size() == 2);
-    CHECK(peer.dataFrames()[1].bytes()[SOURCE_HIGH_OCTET] == (CHANGED_OWN_ADDRESS >> 8));
-    CHECK(peer.dataFrames()[1].bytes()[SOURCE_LOW_OCTET] == (CHANGED_OWN_ADDRESS & 0xff));
+    CHECK(peer.dataFrames()[1].bytes()[SOURCE_HIGH_OCTET] == (CHANGED_OWN_ADDRESS >> BITS_PER_OCTET));
+    CHECK(peer.dataFrames()[1].bytes()[SOURCE_LOW_OCTET] == (CHANGED_OWN_ADDRESS & OCTET_MASK));
 }
 
 #if SBLIB_MAX_APDU_LENGTH > 15
@@ -303,17 +310,17 @@ namespace
     // without checksum
     std::vector<uint8_t> extendedFrameFrom(const uint16_t source, const uint16_t apduLength)
     {
-        std::vector<uint8_t> tel = {0x3C,
+        std::vector<uint8_t> tel = {EXT_CONTROL1_VALUE,
                                     EXT_CONTROL2_VALUE,
-                                    static_cast<uint8_t>(source >> 8),
-                                    static_cast<uint8_t>(source & 0xff),
-                                    0x00,
+                                    static_cast<uint8_t>(source >> BITS_PER_OCTET),
+                                    static_cast<uint8_t>(source & OCTET_MASK),
+                                    EXT_DESTINATION_HIGH,
                                     GroupAddress,
                                     static_cast<uint8_t>(apduLength),
-                                    0x00};
+                                    TPCI_DATA};
         for (uint16_t i = 0; i < apduLength; ++i)
         {
-            tel.push_back(static_cast<uint8_t>(0x80 + i));
+            tel.push_back(static_cast<uint8_t>(APDU_FIRST_VALUE + i));
         }
         return tel;
     }
@@ -324,25 +331,25 @@ TEST_CASE("bus keep source: extended frame keeps the source in octets 2 and 3", 
     startBus();
     Peer peer;
     runReplies(peer, {Reply::Ack, Reply::Ack});
-    const auto expected = sendKeep(extendedFrameFrom(FOREIGN_SOURCE, 20));
+    const auto expected = sendKeep(extendedFrameFrom(FOREIGN_SOURCE, EXT_APDU_LENGTH));
     sim::advance(EXTENDED_FRAME_DONE_US);
     REQUIRE(peer.dataFrames().size() == 1);
     checkBytes(peer.dataFrames()[0].bytes(), expected);
-    CHECK(peer.dataFrames()[0].bytes()[EXT_SOURCE_HIGH_OCTET] == (FOREIGN_SOURCE >> 8));
-    CHECK(peer.dataFrames()[0].bytes()[EXT_SOURCE_LOW_OCTET] == (FOREIGN_SOURCE & 0xff));
+    CHECK(peer.dataFrames()[0].bytes()[EXT_SOURCE_HIGH_OCTET] == (FOREIGN_SOURCE >> BITS_PER_OCTET));
+    CHECK(peer.dataFrames()[0].bytes()[EXT_SOURCE_LOW_OCTET] == (FOREIGN_SOURCE & OCTET_MASK));
     CHECK(peer.dataFrames()[0].bytes()[EXT_CONTROL2_OCTET] == EXT_CONTROL2_VALUE); // octet 1 is not the sender
 #ifdef SBLIB_BUS_SEND_RESULT
     checkStatus(1, Bus::SendResult::Acknowledged);
 #endif
 
     // counter-check: Bus::sendTelegram() sets the own address in octets 2 and 3
-    keepBuffer = extendedFrameFrom(FOREIGN_SOURCE, 20);
+    keepBuffer = extendedFrameFrom(FOREIGN_SOURCE, EXT_APDU_LENGTH);
     keepBuffer.resize(BUFFER_SIZE, 0);
-    bus->sendTelegram(keepBuffer.data(), static_cast<uint16_t>(EXT_HEADER_LENGTH + 20));
+    bus->sendTelegram(keepBuffer.data(), static_cast<uint16_t>(EXT_HEADER_LENGTH + EXT_APDU_LENGTH));
     sim::advance(EXTENDED_FRAME_DONE_US);
     REQUIRE(peer.dataFrames().size() == 2);
-    CHECK(peer.dataFrames()[1].bytes()[EXT_SOURCE_HIGH_OCTET] == (OwnAddress >> 8));
-    CHECK(peer.dataFrames()[1].bytes()[EXT_SOURCE_LOW_OCTET] == (OwnAddress & 0xff));
+    CHECK(peer.dataFrames()[1].bytes()[EXT_SOURCE_HIGH_OCTET] == (OwnAddress >> BITS_PER_OCTET));
+    CHECK(peer.dataFrames()[1].bytes()[EXT_SOURCE_LOW_OCTET] == (OwnAddress & OCTET_MASK));
 }
 
 TEST_CASE("bus keep source: a frame above the buffer size is rejected", "[rp2350][bus][keepsource]")

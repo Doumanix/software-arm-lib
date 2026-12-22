@@ -180,26 +180,26 @@ namespace bustest
     constexpr size_t DESTINATION_HIGH_OCTET = 3;
     constexpr size_t DESTINATION_LOW_OCTET = 4;
     constexpr size_t TPCI_OCTET = 6;
-    constexpr uint8_t CONTROL_STANDARD_LOW = 0xBC;    // standard frame, low priority, no repetition
+    constexpr uint8_t CONTROL_STANDARD_LOW = 0xBC;         // standard frame, low priority, no repetition
 
     // Spans of simulated time that the tests run (a standard frame takes about 11 ms on the bus, 42 + 50 bit times
     // after begin() the bus is idle)
-    constexpr uint64_t REMOTE_START_DELAY_US = 1000;      // a remote frame starts this long after "now"
-    constexpr uint64_t LATE_ACK_US = 300;                // a little later: the repetition is not started yet
-    constexpr uint64_t ACK_MARGIN_US = 500;              // margin after the start of an acknowledge
-    constexpr uint64_t FRAME_START_MARGIN_US = 2000;      // the frame of the bus has started after this
-    constexpr uint64_t IN_FRAME_US = 3000;               // inside the first frame the bus sends
-    constexpr uint64_t FIRST_FRAME_DONE_US = 15000;       // the first frame is out, nothing has ended
-    constexpr uint64_t ACK_WINDOW_DONE_US = 16000;        // the acknowledge window after the first frame is over
-    constexpr uint64_t BUS_IDLE_US = 20000;              // begin(): INIT and the wait until IDLE
-    constexpr uint64_t CHANGE_SETTLE_US = 30000;               // after a change of the bus: the frames before are over
-    constexpr uint64_t AFTER_FRAME_MARGIN_US = 20000;     // margin for the answer after the last frame of a series
-    constexpr uint64_t FIRST_REPETITIONS_US = 50000;     // the first repetitions of a frame without acknowledge
+    constexpr uint64_t REMOTE_START_DELAY_US = 1000;       // a remote frame starts this long after "now"
+    constexpr uint64_t LATE_ACK_US = 300;                  // a little later: the repetition is not started yet
+    constexpr uint64_t ACK_MARGIN_US = 500;                // margin after the start of an acknowledge
+    constexpr uint64_t FRAME_START_MARGIN_US = 2000;       // the frame of the bus has started after this
+    constexpr uint64_t IN_FRAME_US = 3000;                 // inside the first frame the bus sends
+    constexpr uint64_t FIRST_FRAME_DONE_US = 15000;        // the first frame is out, nothing has ended
+    constexpr uint64_t ACK_WINDOW_DONE_US = 16000;         // the acknowledge window after the first frame is over
+    constexpr uint64_t BUS_IDLE_US = 20000;                // begin(): INIT and the wait until IDLE
+    constexpr uint64_t CHANGE_SETTLE_US = 30000;           // after a change of the bus: the frames before are over
+    constexpr uint64_t AFTER_FRAME_MARGIN_US = 20000;      // margin for the answer after the last frame of a series
+    constexpr uint64_t FIRST_REPETITIONS_US = 50000;       // the first repetitions of a frame without acknowledge
     constexpr uint64_t FRAME_AND_ACK_DONE_US = 100000;     // a frame, its acknowledge and the wait after it
-    constexpr uint64_t EXTENDED_FRAME_DONE_US = 200000;   // an extended frame, its acknowledge and the wait after it
-    constexpr uint64_t REPETITIONS_REST_US = 300000;     // the repetitions after the first frame are over
-    constexpr uint64_t REPETITIONS_DONE_US = 400000;     // a frame without acknowledge and its 3 repetitions
-    constexpr uint64_t COLLISIONS_DONE_US = 600000;      // frames that collide, repetitions and the wait after them
+    constexpr uint64_t EXTENDED_FRAME_DONE_US = 200000;    // an extended frame, its acknowledge and the wait after it
+    constexpr uint64_t REPETITIONS_REST_US = 300000;       // the repetitions after the first frame are over
+    constexpr uint64_t REPETITIONS_DONE_US = 400000;       // a frame without acknowledge and its 3 repetitions
+    constexpr uint64_t COLLISIONS_DONE_US = 600000;        // frames that collide, repetitions and the wait after them
     constexpr uint64_t BUSY_REPETITIONS_DONE_US = 2000000; // BUSY answers up to the end of the repetitions
 
     // Offset in us of bit k (0 start bit, 1..8 data bits, 9 parity bit) of remote character n
