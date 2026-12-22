@@ -267,6 +267,9 @@ public:
      *          either one.
      *          The transport layer of the library (@ref TLayer4) knows only the own address; with
      *          it enabled, a frame to an additional address is acknowledged but not processed by it.
+     *          The acknowledge is required by the specification: a KNXnet/IP server creates the layer 2
+     *          acknowledges for the additionally accepted individual addresses, each tunnelling connection appears
+     *          as a device of its own (KNX 03_08_04 Tunnelling 2.2.2).
      *
      * @param index   - The place, 0 to SBLIB_BUS_EXTRA_ADDRESSES - 1.
      * @param address - The physical address, 0 to free the place.
