@@ -98,41 +98,60 @@ private:
 
     /**
      * Maximum number of elements of a property of the property tables: the elements of the MCB for PID_MCB_TABLE of
-     * the interface objects 1 to 5 (UserEepromSYSTEMB::mcbElements()), the associations that fit into the whole
-     * range of the data relative allocation [UserEepromSYSTEMB::ALLOCATION_START, UserEepromSYSTEMB::ALLOCATION_END)
-     * for PID_TABLE of the association table object, 1 for all other properties. The maximum of PID_TABLE is fixed in
-     * the device and does not depend on the allocated segment, so it is never 0. The other arrays have a fixed length,
-     * so the current number is the maximum number.
+     * the interface objects 1 to 5 (UserEepromSYSTEMB::mcbElements()), the entries that fit into the whole range of
+     * the data relative allocation [UserEepromSYSTEMB::ALLOCATION_START, UserEepromSYSTEMB::ALLOCATION_END) for
+     * PID_TABLE of the table objects (see tableEntrySize()), 1 for all other properties. The maximum of PID_TABLE is
+     * fixed in the device and does not depend on the allocated segment, so it is never 0. The other arrays have a
+     * fixed length, so the current number is the maximum number.
      *
      * @return the number of elements
      */
     int propertyElements(int objectIdx, PropertyID propertyId) const;
 
     /**
-     * Number of associations that fit into the segment allocated for the association table at the moment
+     * Size of an entry of PID_TABLE of the table object @p objectIdx: a group address of the address table (KNX
+     * 03_05_01 4.16.8.2.4, Table 78), an association of the association table (4.17.5.2.5, Table 82), a group
+     * object descriptor of the group object table (4.18.6.2.4.1.1, Table 86).
+     *
+     * @return the size in octets, 0 if the object has no PID_TABLE
+     */
+    [[nodiscard]] static uint32_t tableEntrySize(int objectIdx);
+
+    /**
+     * Read a part of the table of PID_TABLE of the table object @p objectIdx: AddrTables::readAddrTable() for the
+     * address table, AddrTables::readAssocTable() for the association table, ComObjects::readObjectConfigTable() for
+     * the group object table.
+     *
+     * @param offset  offset of the first octet, 0 is the length field
+     * @return false if the octets are not readable or the object has no PID_TABLE
+     */
+    [[nodiscard]] bool readTable(int objectIdx, uint32_t offset, uint8_t* buffer, uint32_t length) const;
+
+    /**
+     * Number of entries that fit into the segment allocated for the table object @p objectIdx at the moment
      * (UserEepromSYSTEMB::allocationSize()), 0 without an allocation. It limits the reading of PID_TABLE to the
      * segment.
      *
-     * @return the number of associations
+     * @return the number of entries
      */
-    uint32_t allocatedAssociations() const;
+    [[nodiscard]] uint32_t allocatedTableEntries(int objectIdx) const;
 
     /**
-     * Current number of associations of PID_TABLE of the association table object, the length at the start of the
-     * table read through AddrTables::readAssocTable(). The content is valid in the load state Loaded only (KNX
-     * 03_05_01 4.17.5.2.5), so the number is 0 in the other load states and without a table. It is at most the
-     * number of associations in the allocated segment (see allocatedAssociations()).
+     * Current number of entries of PID_TABLE of the table object @p objectIdx, the length at the start of the table
+     * (see readTable()). The content is valid in the load state Loaded only (KNX 03_05_01 4.16.8.2.4, 4.17.5.2.5,
+     * 4.18.6.2.4.1.1), so the number is 0 in the other load states and without a table. It is at most the number of
+     * entries in the allocated segment (see allocatedTableEntries()).
      */
-    uint32_t associationCount() const;
+    [[nodiscard]] uint32_t tableEntryCount(int objectIdx) const;
 
     /**
-     * Response to A_PropertyValue_Read of PID_TABLE of the association table object (KNX 03_05_01 4.17.5.2.5, format
-     * 1): element 0 holds the current number of associations, the element n the n-th association (TSAP and ASAP, 2
-     * octets each), read through AddrTables::readAssocTable().
+     * Response to A_PropertyValue_Read of PID_TABLE of the table object @p objectIdx (KNX 03_05_01 4.16.8.2.4,
+     * 4.17.5.2.5, 4.18.6.2.4.1.1): element 0 holds the current number of entries, the element n the n-th entry of
+     * tableEntrySize() octets, read through readTable().
      *
      * @return false if the elements are not readable or do not fit into the response
      */
-    bool associationTableReadTelegram(int count, int start, uint8_t* sendBuffer);
+    bool tableReadTelegram(int objectIdx, int count, int start, uint8_t* sendBuffer);
 
     /**
      * Read @p count elements of PID_MCB_TABLE of the interface object @p objectIdx through the Memory API.
@@ -219,14 +238,19 @@ private:
      *
      * PID_TABLE_REFERENCE is a PDT_UNSIGNED_LONG (20 bit address, upper bits 0, KNX 03_05_01 4.2.7), but the EEPROM
      * only holds the 16 bit address, see propertyValueReadTelegram().
+     *
+     * PID_TABLE (3/(3), 06 Profiles A.2.4, column 07B0h) is read only. Its PDT_UNSIGNED_INT holds a group address
+     * (KNX 03_05_01 4.16.8.2.4, Table 77 and Table 78). The value is read from the table at the table reference, see
+     * tableReadTelegram(). The maximum number of elements is fixed, see propertyElements().
      */
-    static constexpr PropertyDef ADDR_TAB_PROPS[6] =
+    static constexpr PropertyDef ADDR_TAB_PROPS[7] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_ADDR_TABLE},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + OT_ADDR_TABLE)},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER,
          userEepromSystembOffset(UserEepromSYSTEMB::addrTabAddrOffset)},
+        {PID_TABLE, PDT_UNSIGNED_INT, 0},
         {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE,
          userEepromSystembOffset(UserEepromSYSTEMB::addrTabMcbOffset)},
         {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER,
@@ -239,7 +263,7 @@ private:
      *
      * PID_TABLE (3/(3), 06 Profiles A.2.5, column 07B0h) is read only. Its PDT_GENERIC_04 shows the format 1 of the
      * table (KNX 03_05_01 4.17.5.2.5, Table 82). The value is not stored at a fixed place but read from the table at
-     * the table reference, see associationTableReadTelegram(). The maximum number of elements is fixed, see
+     * the table reference, see tableReadTelegram(). The maximum number of elements is fixed, see
      * propertyElements().
      */
     static constexpr PropertyDef ASSOC_TAB_PROPS[7] =
@@ -257,13 +281,21 @@ private:
         PROPERTY_DEF_TABLE_END
     };
 
-    /** The properties of the group object table object (index 3) */
-    static constexpr PropertyDef GROUP_OBJECT_TAB_PROPS[6] =
+    /**
+     * The properties of the group object table object (index 3)
+     *
+     * PID_TABLE (3/(3), 06 Profiles A.2.8, column 07B0h) is read only. Its PDT_GENERIC_02 holds a group object
+     * descriptor of the format 1 (KNX 03_05_01 4.18.6.2.4.1.1, Table 85 to Table 87). The value is read from the table
+     * at the table reference, see tableReadTelegram(). The maximum number of elements is fixed, see
+     * propertyElements().
+     */
+    static constexpr PropertyDef GROUP_OBJECT_TAB_PROPS[7] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_GROUP_OBJECT_TABLE},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 3)},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(commsTabAddrOffset)},
+        {PID_TABLE, PDT_GENERIC_02, 0},
         {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE,
          userEepromSystembOffset(UserEepromSYSTEMB::commsTabMcbOffset)},
         {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER,
