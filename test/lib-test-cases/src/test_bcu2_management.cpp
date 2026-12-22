@@ -86,12 +86,36 @@ namespace
     constexpr uint8_t MAX_APDU_LENGTH_TYPE = PDT_UNSIGNED_INT;
     constexpr uint8_t NO_PROPERTY = 0;
 
+    // Property indices without a property behind the end of the device object table, the first one and the largest
+    // value of the 8-bit field (Figure 29)
+    constexpr uint8_t BEHIND_TABLE_END_INDEX = TABLE_END_INDEX + 1;
+    constexpr uint8_t LAST_PROPERTY_INDEX = 0xFF;
+
+    // Object indices without an interface object: PropertiesBCU2 has the interface objects 0 to 5, the largest value
+    // of the 8-bit field
+    constexpr uint8_t FIRST_MISSING_OBJECT = 6;
+    constexpr uint8_t LAST_OBJECT_INDEX = 0xFF;
+
+    /** @return The A_PropertyDescription_Read of the property with the ID or at the index of the object */
+    Frame objectDescriptionRead(const bool extended, const uint8_t objectIndex, const uint8_t propertyId,
+                                const uint8_t propertyIndex)
+    {
+        return request(extended, true,
+                       {T_DATA_INDIVIDUAL | PROPERTY_APCI_HIGH, PROPERTY_DESCRIPTION_READ, objectIndex, propertyId,
+                        propertyIndex});
+    }
+
     /** @return The A_PropertyDescription_Read of the property at the index of the device object */
     Frame descriptionRead(const bool extended, const uint8_t propertyIndex)
     {
-        return request(extended, true,
-                       {T_DATA_INDIVIDUAL | PROPERTY_APCI_HIGH, PROPERTY_DESCRIPTION_READ, DEVICE_OBJECT,
-                        BY_PROPERTY_INDEX, propertyIndex});
+        return objectDescriptionRead(extended, DEVICE_OBJECT, BY_PROPERTY_INDEX, propertyIndex);
+    }
+
+    /** @return The A_PropertyDescription_Response of a property that does not exist, a standard frame */
+    Frame missingDescriptionResponse(const uint8_t objectIndex, const uint8_t propertyId, const uint8_t propertyIndex)
+    {
+        return response(true, {T_DATA_INDIVIDUAL | PROPERTY_APCI_HIGH, PROPERTY_DESCRIPTION_RESPONSE, objectIndex,
+                               propertyId, propertyIndex, NO_PROPERTY, NO_PROPERTY, NO_PROPERTY, NO_PROPERTY});
     }
 
     /** @return The A_PropertyDescription_Response of the device object, a standard frame */
@@ -145,4 +169,31 @@ TEMPLATE_TEST_CASE("BCU2: A_PropertyDescription_Read addresses the property by i
     REQUIRE(t.receive(descriptionRead(extended, TABLE_END_INDEX)));
     REQUIRE(t.sentFrame() == descriptionResponse(BY_PROPERTY_INDEX, TABLE_END_INDEX, NO_PROPERTY, NO_PROPERTY,
                                                  NO_PROPERTY, NO_PROPERTY));
+}
+
+TEMPLATE_TEST_CASE("BCU2: A_PropertyDescription_Read of a property or object that does not exist",
+                   "[SBLIB][KNX][BCU2][SYSTEMB]", BCU2, MASK0701, MASK0705, SYSTEMB)
+{
+    // A missing interface object or property: the response carries object_index, property_id and property_index of
+    // the request, write_enable, type, max_nr_of_elem and access are 0 (KNX 03_03_07 v02.01.01 3.4.3.1, p. 56)
+    const bool extended = GENERATE(false, true);
+    INFO("extended " << extended);
+
+    BcuOnLine<TestType> t;
+    for (const uint8_t propertyIndex: {BEHIND_TABLE_END_INDEX, LAST_PROPERTY_INDEX})
+    {
+        INFO("property index " << static_cast<uint32_t>(propertyIndex));
+        REQUIRE(t.receive(descriptionRead(extended, propertyIndex)));
+        REQUIRE(t.sentFrame() == missingDescriptionResponse(DEVICE_OBJECT, BY_PROPERTY_INDEX, propertyIndex));
+    }
+
+    for (const uint8_t objectIndex: {FIRST_MISSING_OBJECT, LAST_OBJECT_INDEX})
+    {
+        INFO("object index " << static_cast<uint32_t>(objectIndex));
+        REQUIRE(t.receive(objectDescriptionRead(extended, objectIndex, BY_PROPERTY_INDEX, DEVICE_CONTROL_INDEX)));
+        REQUIRE(t.sentFrame() == missingDescriptionResponse(objectIndex, BY_PROPERTY_INDEX, DEVICE_CONTROL_INDEX));
+
+        REQUIRE(t.receive(objectDescriptionRead(extended, objectIndex, PID_OBJECT_TYPE, DEVICE_CONTROL_INDEX)));
+        REQUIRE(t.sentFrame() == missingDescriptionResponse(objectIndex, PID_OBJECT_TYPE, DEVICE_CONTROL_INDEX));
+    }
 }
