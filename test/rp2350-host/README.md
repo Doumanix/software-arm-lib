@@ -35,6 +35,10 @@ Files and test programs (the test programs are a fixed list of the CI):
 | `src/test_page_store.cpp` | `rp2350_store_tests` | `EepromPageStore` on `rp2350/iap.cpp` |
 | `src/test_bus.cpp`, `src/test_bus_collision.cpp`, `src/test_bus_receive.cpp`, `src/test_bus_repetition.cpp`, `src/test_bus_lf.cpp` | `rp2350_bus_tests`, `_lf254`, `_lf56` | `eib/bus.cpp` on the timer emulation |
 | `src/bus_test_support.h/.cpp` | `rp2350_bus_tests`, `_lf254`, `_lf56` | helpers of the bus tests, model `Peer` of a second device |
+| `src/test_bus_sendresult.cpp` | `rp2350_bus_tests_sendresult15`, `_sendresult56` | `Bus::sendStatus()` and `Bus::idle()` (option `SBLIB_BUS_SEND_RESULT`): the bus tests above built with the option, plus these cases |
+| `src/test_bus_keepsource.cpp` | `rp2350_bus_tests_keepsource15`, `_keepsource56`, `_keepsourceonly` | `Bus::sendTelegramKeepSource()` (option `SBLIB_BUS_SEND_KEEP_SOURCE`): the sender address of the frame stays, checksum, repetitions, result and counter as with `sendTelegram()`; the bus tests above built with the option |
+| `src/test_bus_extraaddr.cpp` | `rp2350_bus_tests_extraaddr15`, `_extraaddr56` | Additional physical addresses of the bus (option `SBLIB_BUS_EXTRA_ADDRESSES`, 3 places): a frame to a set address is taken and acknowledged like one to the own address; the bus tests above built with the option |
+| `src/test_bus_monitor.cpp` | `rp2350_bus_tests_monitor15`, `_monitor56`, `_monitoronly` | Bus monitor (option `SBLIB_BUS_MONITOR`, ring of 16): every frame with status and start time, acknowledges as entries, ring full, switching, normal receive path unchanged; the bus tests above built with the option (15 and 56 with 3 additional addresses) |
 | `src/test_bus.h` | `rp2350_bus_tests`, `_lf254`, `_lf56` | test class `TestBus`, lifts `rx_error` |
 | `ram-check/test-sblib-ram-check.cmake`, `ram-check/fixtures/` | `rp2350_ram_check_tests` (CMake script) | `cmake/rp2350/sblib_ram_check.cmake` on shortened `objdump -d` outputs |
 

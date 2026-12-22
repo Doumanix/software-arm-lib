@@ -99,6 +99,92 @@ foreach(length 254 56)
     add_test(NAME rp2350_bus_tests_lf${length} COMMAND rp2350_bus_tests_lf${length})
 endforeach()
 
+# Bus::sendStatus() and Bus::idle() (CMake option SBLIB_BUS_SEND_RESULT of the sblib): the bus tests above, built with
+# the option, plus the cases of src/test_bus_sendresult.cpp. The existing targets stay without the option (the library
+# as it is by default), the existing cases are not changed. The variant with 56 adds the frame above the buffer size.
+foreach(length 15 56)
+    get_target_property(_sources rp2350_bus_tests SOURCES)
+    get_target_property(_includes rp2350_bus_tests INCLUDE_DIRECTORIES)
+    get_target_property(_definitions rp2350_bus_tests COMPILE_DEFINITIONS)
+    if(length EQUAL 56)
+        list(REMOVE_ITEM _sources src/test_bus_collision.cpp src/test_bus_receive.cpp src/test_bus_repetition.cpp)
+    endif()
+    add_executable(rp2350_bus_tests_sendresult${length} ${_sources} src/test_bus_sendresult.cpp)
+    target_include_directories(rp2350_bus_tests_sendresult${length} PRIVATE ${_includes})
+    target_compile_definitions(rp2350_bus_tests_sendresult${length} PRIVATE ${_definitions} SBLIB_BUS_SEND_RESULT
+        SBLIB_MAX_APDU_LENGTH=${length})
+    target_compile_options(rp2350_bus_tests_sendresult${length} PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    add_test(NAME rp2350_bus_tests_sendresult${length} COMMAND rp2350_bus_tests_sendresult${length})
+endforeach()
+
+# Bus::sendTelegramKeepSource() (CMake option SBLIB_BUS_SEND_KEEP_SOURCE of the sblib): the bus tests above, built with
+# the option and with SBLIB_BUS_SEND_RESULT, plus the cases of src/test_bus_keepsource.cpp. The variant with 56 adds the
+# extended frame and the frame above the buffer size; "only" is built with the option alone, without the send result.
+foreach(variant 15 56 only)
+    get_target_property(_sources rp2350_bus_tests SOURCES)
+    get_target_property(_includes rp2350_bus_tests INCLUDE_DIRECTORIES)
+    get_target_property(_definitions rp2350_bus_tests COMPILE_DEFINITIONS)
+    set(_extra SBLIB_BUS_SEND_KEEP_SOURCE)
+    if(variant STREQUAL "only")
+        set(_length 15)
+    else()
+        set(_length ${variant})
+        list(APPEND _extra SBLIB_BUS_SEND_RESULT)
+    endif()
+    if(variant EQUAL 56)
+        list(REMOVE_ITEM _sources src/test_bus_collision.cpp src/test_bus_receive.cpp src/test_bus_repetition.cpp)
+    endif()
+    add_executable(rp2350_bus_tests_keepsource${variant} ${_sources} src/test_bus_keepsource.cpp)
+    target_include_directories(rp2350_bus_tests_keepsource${variant} PRIVATE ${_includes})
+    target_compile_definitions(rp2350_bus_tests_keepsource${variant} PRIVATE ${_definitions} ${_extra}
+        SBLIB_MAX_APDU_LENGTH=${_length})
+    target_compile_options(rp2350_bus_tests_keepsource${variant} PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    add_test(NAME rp2350_bus_tests_keepsource${variant} COMMAND rp2350_bus_tests_keepsource${variant})
+endforeach()
+
+# Additional physical addresses of the bus (CMake option SBLIB_BUS_EXTRA_ADDRESSES of the sblib, here with 3
+# places): the bus tests above, built with the option, plus the cases of src/test_bus_extraaddr.cpp. The variant
+# with 56 adds the extended frame.
+foreach(length 15 56)
+    get_target_property(_sources rp2350_bus_tests SOURCES)
+    get_target_property(_includes rp2350_bus_tests INCLUDE_DIRECTORIES)
+    get_target_property(_definitions rp2350_bus_tests COMPILE_DEFINITIONS)
+    if(length EQUAL 56)
+        list(REMOVE_ITEM _sources src/test_bus_collision.cpp src/test_bus_receive.cpp src/test_bus_repetition.cpp)
+    endif()
+    add_executable(rp2350_bus_tests_extraaddr${length} ${_sources} src/test_bus_extraaddr.cpp)
+    target_include_directories(rp2350_bus_tests_extraaddr${length} PRIVATE ${_includes})
+    target_compile_definitions(rp2350_bus_tests_extraaddr${length} PRIVATE ${_definitions}
+        SBLIB_BUS_EXTRA_ADDRESSES=3 SBLIB_MAX_APDU_LENGTH=${length})
+    target_compile_options(rp2350_bus_tests_extraaddr${length} PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    add_test(NAME rp2350_bus_tests_extraaddr${length} COMMAND rp2350_bus_tests_extraaddr${length})
+endforeach()
+
+# Bus monitor (CMake option SBLIB_BUS_MONITOR of the sblib, ring of 16 frames): the bus tests above, built with the
+# option, plus the cases of src/test_bus_monitor.cpp. The variants 15 and 56 are built with 3 additional addresses
+# (SBLIB_BUS_EXTRA_ADDRESSES), the variant 56 adds the extended frame, "only" has the monitor alone.
+foreach(variant 15 56 only)
+    get_target_property(_sources rp2350_bus_tests SOURCES)
+    get_target_property(_includes rp2350_bus_tests INCLUDE_DIRECTORIES)
+    get_target_property(_definitions rp2350_bus_tests COMPILE_DEFINITIONS)
+    set(_extra SBLIB_BUS_MONITOR SBLIB_BUS_MONITOR_DEPTH=16)
+    if(variant STREQUAL "only")
+        set(_length 15)
+    else()
+        set(_length ${variant})
+        list(APPEND _extra SBLIB_BUS_EXTRA_ADDRESSES=3)
+    endif()
+    if(variant EQUAL 56)
+        list(REMOVE_ITEM _sources src/test_bus_collision.cpp src/test_bus_receive.cpp src/test_bus_repetition.cpp)
+    endif()
+    add_executable(rp2350_bus_tests_monitor${variant} ${_sources} src/test_bus_monitor.cpp)
+    target_include_directories(rp2350_bus_tests_monitor${variant} PRIVATE ${_includes})
+    target_compile_definitions(rp2350_bus_tests_monitor${variant} PRIVATE ${_definitions} ${_extra}
+        SBLIB_MAX_APDU_LENGTH=${_length})
+    target_compile_options(rp2350_bus_tests_monitor${variant} PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    add_test(NAME rp2350_bus_tests_monitor${variant} COMMAND rp2350_bus_tests_monitor${variant})
+endforeach()
+
 # Flash (rp2350/iap.cpp) and pin (rp2350/digital_pin.cpp) modules, linked against the SDK simulation
 foreach(module iap pin)
     add_executable(rp2350_${module}_tests src/main.cpp src/test_${module}.cpp sim/pico_sim.cpp)

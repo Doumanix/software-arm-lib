@@ -757,6 +757,16 @@ public:
     void captureMode(int channel, int mode) const;
     int captureMode(int channel) const;
     unsigned int capture(int channel) const;
+#ifdef SBLIB_BUS_MONITOR
+    /**
+     * System time of the edge of the last capture of a channel.
+     *
+     * @param channel - the capture channel, CAP0 or CAP1.
+     * @return The system time in microseconds (32 bit, the time base of time_us_32()) of the last captured falling
+     *         edge. Valid after the first capture of the channel.
+     */
+    uint32_t captureTimeUs(int channel) const;
+#endif
     void pwmEnable(int channel) const;
     void pwmDisable(int channel) const;
     void counterMode(int mode, int clearMode) const;

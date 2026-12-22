@@ -24,6 +24,31 @@ if(NOT SBLIB_MAX_APDU_LENGTH MATCHES "^[0-9]+$" OR SBLIB_MAX_APDU_LENGTH LESS 15
     message(FATAL_ERROR "SBLIB_MAX_APDU_LENGTH (${SBLIB_MAX_APDU_LENGTH}) must be a number from 15 to 254")
 endif()
 
+# Result of the last sending process and "bus at rest" for the application (Bus::sendStatus(), Bus::idle()).
+# OFF is the default: the library is built as before.
+option(SBLIB_BUS_SEND_RESULT "Enable Bus::sendStatus() and Bus::idle() for the application." OFF)
+
+# Second entry for sending a frame, Bus::sendTelegramKeepSource(): the sender address of the frame stays as the
+# caller wrote it.
+# OFF is the default: the library is built as before.
+option(SBLIB_BUS_SEND_KEEP_SOURCE "Enable Bus::sendTelegramKeepSource() for the application." OFF)
+
+# Number of additional physical addresses that the bus acknowledges like the own address, Bus::setExtraAddress().
+# 0 is the default: the library is built as before.
+set(SBLIB_BUS_EXTRA_ADDRESSES 0 CACHE STRING "Number of additional physical addresses of the bus (0..255, 0: none)")
+if(NOT SBLIB_BUS_EXTRA_ADDRESSES MATCHES "^[0-9]+$" OR SBLIB_BUS_EXTRA_ADDRESSES GREATER 255)
+    message(FATAL_ERROR "SBLIB_BUS_EXTRA_ADDRESSES (${SBLIB_BUS_EXTRA_ADDRESSES}) must be a number from 0 to 255")
+endif()
+
+# Bus monitor hook: every frame on the bus (also faulty ones and acknowledges) with its status and the time of its start
+# bit, Bus::monitorMode(), Bus::monitorRead(). RP2350 only (the time comes from its edge capture).
+# OFF is the default: the library is built as before. The ring holds SBLIB_BUS_MONITOR_DEPTH entries (a power of 2).
+option(SBLIB_BUS_MONITOR "Enable the bus monitor hook of Bus (RP2350 only)." OFF)
+set(SBLIB_BUS_MONITOR_DEPTH 16 CACHE STRING "Number of frames of the bus monitor ring (power of 2, 1..256)")
+if(SBLIB_BUS_MONITOR AND NOT SBLIB_BUS_MONITOR_DEPTH MATCHES "^(1|2|4|8|16|32|64|128|256)$")
+    message(FATAL_ERROR "SBLIB_BUS_MONITOR_DEPTH (${SBLIB_BUS_MONITOR_DEPTH}) must be a power of 2 from 1 to 256")
+endif()
+
 if(SBLIB_MCU STREQUAL "RP2350")
     enable_language(C ASM)
     if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -54,6 +79,11 @@ if(SBLIB_MCU STREQUAL "RP2350")
         $<$<CONFIG:Release>:NDEBUG>
         $<$<CONFIG:Debug>:DEBUG>
         SBLIB_MAX_APDU_LENGTH=${SBLIB_MAX_APDU_LENGTH}
+        $<$<BOOL:${SBLIB_BUS_SEND_RESULT}>:SBLIB_BUS_SEND_RESULT>
+        $<$<BOOL:${SBLIB_BUS_SEND_KEEP_SOURCE}>:SBLIB_BUS_SEND_KEEP_SOURCE>
+        $<$<NOT:$<STREQUAL:${SBLIB_BUS_EXTRA_ADDRESSES},0>>:SBLIB_BUS_EXTRA_ADDRESSES=${SBLIB_BUS_EXTRA_ADDRESSES}>
+        $<$<BOOL:${SBLIB_BUS_MONITOR}>:SBLIB_BUS_MONITOR>
+        $<$<BOOL:${SBLIB_BUS_MONITOR}>:SBLIB_BUS_MONITOR_DEPTH=${SBLIB_BUS_MONITOR_DEPTH}>
     )
     target_link_libraries(sblib_rp2350 PUBLIC
         hardware_clocks
@@ -173,6 +203,14 @@ foreach(target ${TARGET_ARM} ${TARGET_ARM_OG} ${TARGET_X86} ${TARGET_X64})
     target_include_directories(${target} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/inc)
     # The telegram buffer size depends on it, so the application needs the same value
     target_compile_definitions(${target} PUBLIC SBLIB_MAX_APDU_LENGTH=${SBLIB_MAX_APDU_LENGTH})
+    target_compile_definitions(${target} PUBLIC $<$<BOOL:${SBLIB_BUS_SEND_RESULT}>:SBLIB_BUS_SEND_RESULT>)
+    target_compile_definitions(${target} PUBLIC $<$<BOOL:${SBLIB_BUS_SEND_KEEP_SOURCE}>:SBLIB_BUS_SEND_KEEP_SOURCE>)
+    target_compile_definitions(${target} PUBLIC
+        $<$<NOT:$<STREQUAL:${SBLIB_BUS_EXTRA_ADDRESSES},0>>:SBLIB_BUS_EXTRA_ADDRESSES=${SBLIB_BUS_EXTRA_ADDRESSES}>)
+    # The LPC targets stop with an #error in bus.h when the option is on
+    target_compile_definitions(${target} PUBLIC
+        $<$<BOOL:${SBLIB_BUS_MONITOR}>:SBLIB_BUS_MONITOR>
+        $<$<BOOL:${SBLIB_BUS_MONITOR}>:SBLIB_BUS_MONITOR_DEPTH=${SBLIB_BUS_MONITOR_DEPTH}>)
 endforeach()
 
 # ARM includes

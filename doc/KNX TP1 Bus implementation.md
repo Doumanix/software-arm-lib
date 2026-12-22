@@ -39,6 +39,53 @@ APDU length of the library:
 The buffers are allocated once per bus object, the RAM use grows with the value of the switch. The frame
 layout and the limits are in KNX 3/2/2 2.2.5, they are not repeated here.
 
+## Send result and bus at rest (option `SBLIB_BUS_SEND_RESULT`)
+
+The CMake option `SBLIB_BUS_SEND_RESULT` (default OFF) adds two read-only queries to `Bus`: `sendStatus()` returns the
+result of the last ended sending process of a data frame (acknowledged, not acknowledged, not sent, aborted, rejected)
+together with the number of ended sending processes, `idle()` tells whether the bus is at rest. Count and result are
+read with one access, nothing is called back from the interrupt. Without the option the library is built as before and
+the images do not change. The option changes the layout of `Bus`: the library and the application must be built with the
+same setting (the CMake targets of the sblib pass it on to the application). See `bus.h` for the details.
+
+## Additional addresses (option `SBLIB_BUS_EXTRA_ADDRESSES`)
+
+The CMake cache variable `SBLIB_BUS_EXTRA_ADDRESSES` (number of places, default 0 = off) lets the bus take and
+acknowledge frames to additional physical addresses, for a device that has more than one address (e.g. one per tunnel of
+a KNXnet/IP tunnelling server, KNX 03_08_04 Tunnelling v01.07.01, 2.2.2). `Bus::setExtraAddress(index, address)` sets a
+place (0 frees it, an index outside the places is refused and returns false); it may be called from the main program
+while the bus runs, the bus interrupt reads each place once. A frame to a set address is handled like a frame to the own
+address: passed up in `Bus::telegram`, acknowledged, with the same answer when the receive buffer is occupied (none) or
+the frame is faulty (NAK). A free place matches no address, also not the destination 0.0.0. Group and broadcast frames
+and frames to other addresses are handled as before. The sender address of frames to be sent is not changed, and the
+transport layer of the library knows only the own address. Without the option the library is built as before and the
+images do not change. The option changes the layout of `Bus`: the library and the application must be built with the
+same setting (the CMake targets of the sblib pass it on to the application). See `bus.h` for the details.
+
+## Bus monitor (option `SBLIB_BUS_MONITOR`)
+
+The CMake option `SBLIB_BUS_MONITOR` (default OFF, RP2350 only; on the LPC11xx the build stops with an `#error`,
+and it excludes the serial debug mode `BUSMONITOR`) lets the application read every frame that ends on the
+bus: correct and faulty data frames, to us or to anyone, and the one-octet acknowledges (ACK, NAK, BUSY), as
+far as the library receives them. `Bus::monitorMode(on)` switches the monitor on or off and empties the ring,
+`Bus::monitorRead(frame)` takes the oldest entry out of the main program: the raw octets with the checksum,
+a status and the system time in us of the first falling edge of the frame (the time of the edge capture of
+the RP2350, not of the interrupt). The status has the bits frame error (stop bit, length, preamble), bit error
+(timing), parity error and truncated (more octets than the telegram buffer holds); a checksum error is no bit,
+the reader calculates it. The ring is written by the bus interrupt and read by the main program without disabling
+interrupts (one writer, one reader, see `bus.cpp`); it holds `SBLIB_BUS_MONITOR_DEPTH` frames (a power of 2,
+default 16). A frame that finds it full is dropped and counted: `monitorLost()` counts the dropped frames,
+`monitorSeen()` all frames since the last `monitorMode()`. Not stored are: frames and acknowledges that the device
+sends itself; a frame that is running when the monitor is switched on (it has no start time, the next frame is
+stored); a frame that the library breaks off (a collision of its own frame with an edge outside the bit grid,
+`initState()`); edges shorter than 3 us. The start time is that of the last edge before the interrupt: after an
+interrupt latency of more than about 100 us only the last edge counts. The main program and the bus interrupt
+must run on the same core. The monitor does not change the receive path and does not stop the acknowledges:
+for a passive device the application clears `BCU_STATUS_LINK_LAYER` in the layer status. Without the option the
+library is built as before and the images do not change. The option changes the layout of `Bus` and `Timer`:
+the library and the application must be
+built with the same setting (the CMake targets of the sblib pass it on to the application). See `bus.h` for the details.
+
 ## Interface to upper layers
 See `bus.h` for details.
 

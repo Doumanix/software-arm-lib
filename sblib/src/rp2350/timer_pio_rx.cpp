@@ -57,6 +57,9 @@ namespace
         }
 
         st.captureValue[ch] = captureValueAt(timerNum, edgeUs);
+#ifdef SBLIB_BUS_MONITOR
+        st.captureTimeUs[ch] = edgeUs;
+#endif
         if (st.captureModeValue[ch] & INTERRUPT)
         {
             st.flags |= Timer::flagMask(static_cast<TimerCapture>(ch));

@@ -93,6 +93,14 @@ void Bus::begin(const uint16_t physicalAddress)
     telegramLen = 0;
     rx_error = RX_OK;
     tx_error = TX_OK;
+#ifdef SBLIB_BUS_SEND_RESULT
+    if (sendCurTelegram != nullptr)
+    {
+        noInterrupts();
+        recordSendResult(SendResult::Aborted);
+        interrupts();
+    }
+#endif
     sendCurTelegram = nullptr;
     stopped = false;
     prepareForSending();
@@ -209,6 +217,12 @@ void Bus::stopImmediately()
     timer.clearPendingInterrupt();
     state = INIT;
     sendAck = 0;
+#ifdef SBLIB_BUS_SEND_RESULT
+    if (sendCurTelegram != nullptr)
+    {
+        recordSendResult(SendResult::Aborted);
+    }
+#endif
     sendCurTelegram = nullptr; // begin() prepares the next sending
     stopped = true;
     interrupts();
@@ -283,6 +297,11 @@ void Bus::sendTelegram(uint8_t* telegram, const uint16_t length)
     // The frame and its checksum must fit into the telegram buffers (KNX 3/2/2 2.2.5)
     if (length + 1 > TelegramBufferSize)
     {
+#ifdef SBLIB_BUS_SEND_RESULT
+        noInterrupts();
+        recordSendResult(SendResult::Rejected);
+        interrupts();
+#endif
         IF_DEBUG(fatalError());
         callBack->finishedSendingTelegram(false);
         return;
@@ -325,6 +344,70 @@ void Bus::sendTelegram(uint8_t* telegram, const uint16_t length)
     }
     interrupts();
 }
+
+#ifdef SBLIB_BUS_SEND_KEEP_SOURCE
+void Bus::sendTelegramKeepSource(uint8_t* telegram, const uint16_t length)
+{
+#if SBLIB_MAX_APDU_LENGTH > 15
+    // The frame and its checksum must fit into the telegram buffers (KNX 3/2/2 2.2.5)
+    if (length + 1 > TelegramBufferSize)
+    {
+#ifdef SBLIB_BUS_SEND_RESULT
+        noInterrupts();
+        recordSendResult(SendResult::Rejected);
+        interrupts();
+#endif
+        IF_DEBUG(fatalError());
+        callBack->finishedSendingTelegram(false);
+        return;
+    }
+#endif
+
+    // A new transmission is not a repetition of the data link layer, even if the caller sends the same buffer
+    // again after an earlier one was repeated (KNX 03_02_02 2.2.2: only repeated frames have the repeat flag
+    // set to zero). Same bit in a standard and an extended frame.
+    telegram[0] |= SB_TEL_REPEAT_FLAG;
+
+    // Calculate the checksum, the sender address stays as it is
+    uint8_t checksum = 0xff;
+    for (uint16_t i = 0; i < length; ++i)
+    {
+        checksum ^= telegram[i];
+    }
+    telegram[length] = checksum;
+
+    // Wait until there is space in the sending queue
+    while (sendCurTelegram != nullptr)
+    {
+        // ReSharper disable once CppRedundantEmptyStatement
+        ;
+    }
+
+    sendCurTelegram = telegram;
+
+    DB_TELEGRAM(
+        const unsigned int t = ttimer.value();
+        serial.print("QUE: (", t, DEC, 8); // queued to send
+        serial.print(") ");
+        for (uint16_t i = 0; i <= length; ++i)
+        {
+            if (i != 0)
+                serial.print(" ");
+            serial.print(telegram[i], HEX, 2);
+        }
+        serial.println();
+    );
+
+    // Start sending if the bus is idle or sending will be triggered in WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE
+    // after finishing current TX/RX
+    noInterrupts();
+    if (state == IDLE)
+    {
+        startSendingImmediately();
+    }
+    interrupts();
+}
+#endif
 
 void Bus::initState()
 {
@@ -387,6 +470,9 @@ void Bus::prepareForSending()
     tx_error = TX_OK;
     collisions = 0;
     sendRetries = 0;
+#ifdef SBLIB_BUS_SEND_RESULT
+    frameSentOnce = false;
+#endif
     sendBusyRetries = 0;
     sendTelegramLen = 0;
     wait_for_ack_from_remote = false;
@@ -453,6 +539,14 @@ void Bus::handleTelegram(const bool valid)
         }
     );
 
+#ifdef SBLIB_BUS_MONITOR
+    // Every frame that ended, also an acknowledge or a faulty one, before the processing below changes rx_error
+    if (monitorOn && nextByteIndex != 0)
+    {
+        monitorStore();
+    }
+#endif
+
     sendAck = 0;                                              // clear any pending ACK TX
     int time = SEND_WAIT_TIME - PRE_SEND_TIME;                // default wait time after bus action
     state = Bus::WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE; // default next state is wait for 50 bit times for pending tx or new rx
@@ -517,6 +611,22 @@ void Bus::handleTelegram(const bool valid)
         {
             processTel = true;
         }
+#ifdef SBLIB_BUS_EXTRA_ADDRESSES
+        else
+        {
+            // An additional address is handled like the own one. A free place (0) matches nothing, also not 0.0.0.
+            // Each place is read once, the main program may change it meanwhile.
+            for (uint8_t i = 0; i < SBLIB_BUS_EXTRA_ADDRESSES; i++)
+            {
+                const uint16_t extra = extraAddresses[i];
+                if ((extra != 0) && (extra == destAddr))
+                {
+                    processTel = true;
+                    break;
+                }
+            }
+        }
+#endif
 
         // only a telegram addressed to us is acknowledged (KNX 03_02_02 2.4.2), also with disabled TL
         const bool ackTel = processTel;
@@ -699,6 +809,20 @@ void Bus::finishSendingTelegram()
 {
     if (sendCurTelegram != nullptr)
     {
+#ifdef SBLIB_BUS_SEND_RESULT
+        if (!(tx_error & TX_RETRY_ERROR))
+        {
+            recordSendResult(SendResult::Acknowledged);
+        }
+        else if (frameSentOnce)
+        {
+            recordSendResult(SendResult::NotAcknowledged);
+        }
+        else
+        {
+            recordSendResult(SendResult::NotSent);
+        }
+#endif
         sendCurTelegram = nullptr;
         callBack->finishedSendingTelegram(!(tx_error & TX_RETRY_ERROR));
     }
@@ -835,6 +959,13 @@ STATE_SWITCH:
             checksum = 0xff;
             sendAck = 0;
             valid = true;
+#ifdef SBLIB_BUS_MONITOR
+            if (monitorOn)
+            {
+                monitorStartUs = timer.captureTimeUs(captureChannel); // the falling edge of the start bit
+                monitorStartValid = true;
+            }
+#endif
 
             //todo if timer was  disabled for power saving and enable in this state
             // no break here as we have received a capture event - falling edge of the start bit
@@ -1149,6 +1280,16 @@ STATE_SWITCH:
                 const auto captureTime = timer.capture(captureChannel);
                 const auto pwmTime = timer.match(pwmChannel);
 
+#ifdef SBLIB_BUS_MONITOR
+                // The start of our own frame, if it ends in a collision and is then received as a frame. An edge
+                // that is too early starts a received frame below and replaces this time.
+                if (monitorOn && nextByteIndex == 0)
+                {
+                    monitorStartUs = timer.captureTimeUs(captureChannel);
+                    monitorStartValid = true;
+                }
+#endif
+
                 // If it's too early, we can either ignore it or switch to RX. Obviously, ignoring
                 // actually means to lose a telegram (which would need to be repeated by the sender
                 // if addressed to us), so always switching to RX makes more sense in practice.
@@ -1462,6 +1603,9 @@ STATE_SWITCH:
 
                 // normal data frame,  L2 need to wait for ACK from remote for our telegram
                 wait_for_ack_from_remote = true; // default for data layer: acknowledge each telegram
+#ifdef SBLIB_BUS_SEND_RESULT
+                frameSentOnce = true;
+#endif
                 time = ACK_WAIT_TIME_MIN;        // we wait 15BT-margin for ack rx window, capture interrupt disabled
                 state = Bus::SEND_WAIT_FOR_RX_ACK_WINDOW;
                 timer.matchMode(timeChannel, INTERRUPT); // no timer reset after timeout
@@ -1590,3 +1734,174 @@ void Bus::setAddressTable(AddrTables* newAddressTable)
 {
     addressTable = newAddressTable;
 }
+
+#ifdef SBLIB_BUS_EXTRA_ADDRESSES
+bool Bus::setExtraAddress(const uint8_t index, const uint16_t address)
+{
+    if (index >= SBLIB_BUS_EXTRA_ADDRESSES)
+    {
+        return false;
+    }
+    extraAddresses[index] = address; // one 16-bit store, atomic for the bus interrupt
+    return true;
+}
+
+uint16_t Bus::extraAddress(const uint8_t index) const
+{
+    if (index >= SBLIB_BUS_EXTRA_ADDRESSES)
+    {
+        return 0;
+    }
+    return extraAddresses[index];
+}
+#endif
+
+#ifdef SBLIB_BUS_MONITOR
+/*
+ * Ring of the bus monitor: one writer (the bus interrupt, monitorStore()) and one reader (the main program,
+ * monitorRead()) on the same core. monitorHead and monitorTail count the frames stored and taken and are never
+ * reset while the monitor runs, so head - tail is the fill level (0 to the depth) and a full ring is told from an
+ * empty one without a spare slot. Each counter has one writer. The writer stores the frame in the slot first and
+ * publishes it with a release store of monitorHead; the reader sees the slot after an acquire load of monitorHead,
+ * copies it and only then gives the slot back with a release store of monitorTail. The writer uses a slot only when
+ * the acquire load of monitorTail shows it given back. So a slot is never read and written at the same time, and
+ * neither side waits for the other or disables interrupts. The interrupt cannot be interrupted by the main program,
+ * so monitorStore() runs as a whole between two instructions of the main program.
+ * monitorMode() first stops the writer (monitorOn = false: an interrupt after that store stores nothing, one before
+ * it has finished), then drops the start time (monitorStartValid), empties the ring by tail = head and clears the
+ * counters, then sets monitorOn. The start time is valid only if the start bit of the frame was seen with the monitor
+ * on: the interrupt sets monitorStartValid with monitorStartUs and monitorStore() takes it away. A frame that is
+ * running when the monitor is switched on, or that is running while it is switched off and on again, finds no valid
+ * start time and is neither stored nor counted. The flag is cleared while monitorOn is false, when the interrupt does
+ * not set it, so the interrupt cannot set it again between the clearing and the switch-on.
+ */
+namespace
+{
+    constexpr uint16_t MONITOR_RX_FRAME_ERRORS = RX_STOPBIT_ERROR | RX_LENGTH_ERROR | RX_PREAMBLE_ERROR;
+    constexpr uint16_t MONITOR_RX_BIT_ERRORS = RX_TIMING_ERROR | RX_TIMING_ERROR_SPIKE;
+    constexpr uint32_t MONITOR_RING_MASK = SBLIB_BUS_MONITOR_DEPTH - 1;
+
+    uint8_t monitorStatus(const uint16_t rxError)
+    {
+        uint8_t status = 0;
+        if (rxError & MONITOR_RX_FRAME_ERRORS)
+        {
+            status |= MONITOR_FRAME_ERROR_Msk;
+        }
+        if (rxError & MONITOR_RX_BIT_ERRORS)
+        {
+            status |= MONITOR_BIT_ERROR_Msk;
+        }
+        if (rxError & RX_PARITY_ERROR)
+        {
+            status |= MONITOR_PARITY_ERROR_Msk;
+        }
+        if (rxError & RX_LENGTH_ERROR)
+        {
+            status |= MONITOR_TRUNCATED_Msk;
+        }
+        return status;
+    }
+} // namespace
+
+void Bus::monitorStore()
+{
+    // A frame whose start bit was not seen with the monitor on (switched on in the middle of it) has no start time:
+    // nothing is stored or counted. The next frame starts with a new start bit.
+    if (!monitorStartValid)
+    {
+        return;
+    }
+    monitorStartValid = false;
+
+    monitorSeenCount = monitorSeenCount + 1;
+    const uint32_t head = monitorHead.load(std::memory_order_relaxed);
+    if (head - monitorTail.load(std::memory_order_acquire) > MONITOR_RING_MASK)
+    {
+        monitorLostCount = monitorLostCount + 1; // ring full: the older frames stay
+        return;
+    }
+
+    MonitorFrame& entry = monitorRing[head & MONITOR_RING_MASK];
+    entry.startUs = monitorStartUs;
+    entry.status = monitorStatus(rx_error);
+    entry.len = nextByteIndex;
+    memcpy(entry.data, rx_telegram, nextByteIndex);
+    monitorHead.store(head + 1, std::memory_order_release);
+}
+
+void Bus::monitorMode(const bool on)
+{
+    monitorOn = false;
+    monitorStartValid = false;
+    monitorTail.store(monitorHead.load(std::memory_order_relaxed), std::memory_order_release);
+    monitorSeenCount = 0;
+    monitorLostCount = 0;
+    monitorOn = on;
+}
+
+bool Bus::monitorRead(MonitorFrame& frame)
+{
+    const uint32_t tail = monitorTail.load(std::memory_order_relaxed);
+    if (monitorHead.load(std::memory_order_acquire) == tail)
+    {
+        return false;
+    }
+
+    const MonitorFrame& entry = monitorRing[tail & MONITOR_RING_MASK];
+    frame.startUs = entry.startUs;
+    frame.status = entry.status;
+    frame.len = entry.len;
+    memcpy(frame.data, entry.data, entry.len);
+    monitorTail.store(tail + 1, std::memory_order_release);
+    return true;
+}
+
+uint32_t Bus::monitorLost() const
+{
+    return monitorLostCount;
+}
+
+uint32_t Bus::monitorSeen() const
+{
+    return monitorSeenCount;
+}
+#endif
+
+#ifdef SBLIB_BUS_SEND_RESULT
+namespace
+{
+    // Layout of Bus::sendStatusWord: the count of the ended sending processes above the result
+    constexpr uint32_t SEND_STATUS_COUNT_Pos = 8;
+    constexpr uint32_t SEND_STATUS_COUNT_Msk = 0xffffffu;
+    constexpr uint32_t SEND_STATUS_RESULT_Msk = 0xffu;
+} // namespace
+
+void Bus::recordSendResult(const SendResult result)
+{
+    const uint32_t count = ((sendStatusWord >> SEND_STATUS_COUNT_Pos) + 1) & SEND_STATUS_COUNT_Msk;
+    sendStatusWord = (count << SEND_STATUS_COUNT_Pos) | static_cast<uint32_t>(result);
+}
+
+Bus::SendStatus Bus::sendStatus() const
+{
+    const uint32_t word = sendStatusWord; // one read, so count and result belong together
+    return {word >> SEND_STATUS_COUNT_Pos, static_cast<SendResult>(word & SEND_STATUS_RESULT_Msk)};
+}
+
+bool Bus::idle() const
+{
+    // The state and the queue are changed by the bus interrupt, so read them from memory
+    if (static_cast<const volatile bool&>(stopped))
+    {
+        return false;
+    }
+    if (static_cast<const volatile State&>(state) != IDLE)
+    {
+        return false;
+    }
+    // A frame queued by sendTelegram() is in sendCurTelegram before the state leaves IDLE
+    return static_cast<uint8_t* const volatile&>(sendCurTelegram) == nullptr &&
+           static_cast<const volatile uint8_t&>(sendAck) == 0;
+}
+#endif

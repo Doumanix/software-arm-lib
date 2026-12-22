@@ -10,11 +10,39 @@
 #ifndef SBLIB_KNX_BUS_H_
 #define SBLIB_KNX_BUS_H_
 
+#ifdef SBLIB_BUS_MONITOR
+#include <sblib/libconfig.h>
+#include <sblib/platform_detect.h>
+
+#ifndef SBLIB_PLATFORM_RP2350
+#error "SBLIB_BUS_MONITOR needs the RP2350: the time of the start bit comes from its edge capture"
+#endif
+#ifdef BUSMONITOR
+#error "SBLIB_BUS_MONITOR and the serial debug mode BUSMONITOR exclude each other"
+#endif
+
+#include <atomic>
+
+#ifndef SBLIB_BUS_MONITOR_DEPTH
+#define SBLIB_BUS_MONITOR_DEPTH 16
+#endif
+// The ring index is the free running count masked with the depth
+static_assert(SBLIB_BUS_MONITOR_DEPTH >= 1 && SBLIB_BUS_MONITOR_DEPTH <= 256 &&
+                      (SBLIB_BUS_MONITOR_DEPTH & (SBLIB_BUS_MONITOR_DEPTH - 1)) == 0,
+              "SBLIB_BUS_MONITOR_DEPTH must be a power of 2 from 1 to 256");
+#endif
+
 #include <sblib/timer.h>
 #include <sblib/eib/addr_tables.h>
 #include <sblib/eib/bcu_const.h>
 #include <sblib/eib/bus_const.h>
 #include <sblib/eib/callback_bus.h>
+
+#ifdef SBLIB_BUS_EXTRA_ADDRESSES
+// The index of a place is 8 bit wide
+static_assert(SBLIB_BUS_EXTRA_ADDRESSES >= 1 && SBLIB_BUS_EXTRA_ADDRESSES <= 255,
+              "SBLIB_BUS_EXTRA_ADDRESSES must be a number from 1 to 255");
+#endif
 
 /**
  * Low level class for EIB bus access.
@@ -115,6 +143,22 @@ public:
      */
     void sendTelegram(unsigned char* telegram, unsigned short length);
 
+#ifdef SBLIB_BUS_SEND_KEEP_SOURCE
+    /**
+     * Send a telegram with the sender address that the caller wrote into it.
+     *
+     * @details Works as @ref sendTelegram (length check, checksum at telegram[length], queue, start, result of
+     *          @ref sendStatus), but the sender address of the telegram is not replaced by the own address: standard
+     *          frame octets 1 and 2, extended frame octets 2 and 3. The caller must write it. The library does
+     *          not check it; every address is sent. The repetitions of the frame carry the same sender address.
+     *          Nothing else in the library depends on the sender address of a frame that is sent.
+     *
+     * @param telegram - the telegram to be sent, with the sender address.
+     * @param length - the length of the telegram in telegram[], without the checksum
+     */
+    void sendTelegramKeepSource(unsigned char* telegram, unsigned short length);
+#endif
+
     /**
      * This method is called by the timer interrupt handler.
      * Consider it to be a private method and do not call it.
@@ -158,6 +202,151 @@ public:
     void setOwnAddress(uint16_t newAddress);
 
     void setAddressTable(AddrTables* newAddressTable);
+
+#ifdef SBLIB_BUS_SEND_RESULT
+    /** How the last ended sending process of a data frame ended */
+    enum class SendResult : uint8_t
+    {
+        None,            //!< No sending process has ended yet
+        Acknowledged,    //!< The frame was sent and acknowledged (ACK)
+        NotAcknowledged, //!< The frame was sent, but no ACK after all repetitions (NACK, BUSY or no acknowledge)
+        NotSent,         //!< The frame never was sent completely: too many collisions
+        Aborted,         //!< The frame was discarded by @ref stopImmediately or @ref begin
+        Rejected         //!< The frame was not accepted by @ref sendTelegram (too long)
+    };
+
+    /** Result and number of the ended sending processes, read together by @ref sendStatus */
+    struct SendStatus
+    {
+        uint32_t count;    //!< Number of ended sending processes, modulo 2^24, 0 before the first one
+        SendResult result; //!< Result of the sending process that made @ref count
+    };
+
+    /**
+     * @brief Result of the last ended sending process of a data frame.
+     *
+     * @details Every data frame given to @ref sendTelegram ends exactly once, and every ending counts once. Frames of
+     *          the library itself (acknowledge frames) are not counted. The count and the result are read with one
+     *          access, so they always belong together, also when an interrupt ends the next sending process meanwhile.
+     *          Only reads, safe to call from the main program and from interrupts.
+     *          To find the ending of an own frame: ask @ref sendingFrame (false) and read the count before
+     *          @ref sendTelegram; the next count is the ending of that frame.
+     *          Compare with (count - before) & 0xffffff: 1 is the ending of that frame, more than 1 means the result
+     *          belongs to a later frame, the result of that frame is not known.
+     * @return The count and the result
+     */
+    [[nodiscard]] SendStatus sendStatus() const;
+
+    /**
+     * @brief Test if the bus is at rest.
+     *
+     * @details True if the bus is not stopped (@ref stopImmediately), no frame is queued or sent, nothing is received
+     *          or waited for (acknowledge, repetition, wait time after a frame) and the bus was quiet for at least
+     *          50 bit times (state IDLE). A received telegram in @ref telegram does not matter. Only reads.
+     * @return True if the bus is at rest
+     */
+    [[nodiscard]] bool idle() const;
+#endif
+
+#ifdef SBLIB_BUS_EXTRA_ADDRESSES
+    /**
+     * @brief Set one of the additional physical addresses of the bus.
+     *
+     * @details A frame to a physical address that is set here is handled like a frame to the own address: it is
+     *          taken, passed to the upper layer in @ref telegram and acknowledged (ACK, BUSY or NAK as for the own
+     *          address). Group and broadcast frames are not affected. The own address and the sender address of
+     *          frames to be sent are not affected either.
+     *          The places are numbered from 0 to SBLIB_BUS_EXTRA_ADDRESSES - 1. A place holds 0 when it is free; a
+     *          free place matches no address, also not the destination 0.0.0.
+     *          Callable from the main program while the bus runs, without disabling interrupts: the address is
+     *          one aligned 16-bit store and the bus interrupt reads each place once, so it sees the old or the new
+     *          address, never a mix. A frame that is being received while the address changes may be handled with
+     *          either one.
+     *          The transport layer of the library (@ref TLayer4) knows only the own address; with
+     *          it enabled, a frame to an additional address is acknowledged but not processed by it.
+     *
+     * @param index   - The place, 0 to SBLIB_BUS_EXTRA_ADDRESSES - 1.
+     * @param address - The physical address, 0 to free the place.
+     * @return True if the place was set, false if the index is out of range (nothing is changed).
+     */
+    bool setExtraAddress(uint8_t index, uint16_t address);
+
+    /**
+     * @brief The address of a place.
+     *
+     * @param index - The place, 0 to SBLIB_BUS_EXTRA_ADDRESSES - 1.
+     * @return The physical address, 0 if the place is free or the index is out of range.
+     */
+    [[nodiscard]] uint16_t extraAddress(uint8_t index) const;
+#endif
+
+#ifdef SBLIB_BUS_MONITOR
+    /** A frame or acknowledge seen on the bus, as read by @ref monitorRead */
+    struct MonitorFrame
+    {
+        uint32_t startUs;           //!< System time in us (time_us_32()) of the first falling edge of the frame
+        uint8_t status;             //!< Bits MONITOR_*_Msk of bus_const.h, 0 if the frame is without error
+        TelegramLength len;         //!< Number of octets in data, including the checksum
+        uint8_t data[TelegramBufferSize]; //!< The octets as received, with the checksum
+    };
+
+    /**
+     * @brief Switch the bus monitor on or off and empty its ring.
+     *
+     * @details With the monitor on, the frames that end on the bus are stored in a ring for @ref monitorRead: data
+     *          frames (correct or not, to us or to anyone), the one-octet acknowledges (ACK, NAK, BUSY) and
+     *          frames that are cut off. Off, the bus interrupt only reads the switch. Every call empties the ring and
+     *          sets both counters to 0, also when the state does not change. Callable from the main program while
+     *          the bus runs, without disabling interrupts (see the comment in bus.cpp).
+     *          The monitor does not change the receive path (@ref telegram, @ref telegramReceived) and does not
+     *          stop the acknowledges of the library: for a passive monitor the application clears
+     *          BCU_STATUS_LINK_LAYER in the layer status of its CallbackBus.
+     *          Not seen: frames and acknowledges that this device sends (it does not read them back), edges
+     *          shorter than 3 us (filtered as spikes), a frame that is running when the monitor is switched on (it
+     *          has no start time seen by the monitor; the next frame is stored), and a frame that the library breaks
+     *          off: a collision of its own frame with an edge outside the bit grid ends in initState() and is neither
+     *          stored nor counted. Only when a frame of this device collides with another one,
+     *          the library goes on receiving it: the octets sent up to the collision and the rest of the frame
+     *          that continues are stored as one frame that starts with the start bit of this device.
+     *          The start time is that of the last edge seen before the interrupt ran: after an interrupt latency of
+     *          more than about 100 us (e.g. flash writing) only the last edge counts, as for the capture of the bus.
+     *          The main program and the bus interrupt must run on the same core (see the comment in bus.cpp).
+     *          The status bits are listed in bus_const.h. A frame of more than TelegramBufferSize octets is stored
+     *          with its first TelegramBufferSize octets, MONITOR_TRUNCATED_Msk and MONITOR_FRAME_ERROR_Msk.
+     *
+     * @param on - True to store the frames of the bus, false to store nothing.
+     */
+    void monitorMode(bool on);
+
+    /**
+     * @brief Take the oldest frame out of the monitor ring.
+     *
+     * @details Call from the main program (one reader). The ring holds SBLIB_BUS_MONITOR_DEPTH frames; the bus
+     *          interrupt is the only writer. A frame that finds the ring full is dropped (the older ones stay) and
+     *          counted by @ref monitorLost.
+     *
+     * @param frame - Receives the frame. Only frame.len octets of frame.data are written.
+     * @return True if a frame was taken, false if the ring is empty (frame is not changed).
+     */
+    bool monitorRead(MonitorFrame& frame);
+
+    /**
+     * @brief Number of frames that were dropped because the ring was full, since the last @ref monitorMode.
+     *
+     * @return The count, 32 bit, wraps around.
+     */
+    [[nodiscard]] uint32_t monitorLost() const;
+
+    /**
+     * @brief Number of all frames seen since the last @ref monitorMode, the dropped ones included.
+     *
+     * @details The difference of two readings minus the difference of @ref monitorLost is the number of frames that
+     *          were stored in between. Both counters are single 32 bit reads; two reads one after the other may
+     *          differ by a frame that ended in between.
+     * @return The count, 32 bit, wraps around.
+     */
+    [[nodiscard]] uint32_t monitorSeen() const;
+#endif
 
     /**
      * The received telegram.
@@ -249,6 +438,11 @@ private:
     TimerMatch timeChannel;      //!< The timer channel for timeouts
     CallbackBus* callBack;       //!< Callback instance to inform bcu of events, e.g. telegram sending finished
     uint16_t ownAddress;         //!< The physical KNX address to use for bus communication
+#ifdef SBLIB_BUS_EXTRA_ADDRESSES
+    /** The additional physical addresses that are acknowledged, 0 = free. Written by the main program, read by the
+     *  bus interrupt. */
+    volatile uint16_t extraAddresses[SBLIB_BUS_EXTRA_ADDRESSES] = {};
+#endif
     // End of members initialized in the constructor
 
     /** The states of the telegram sending/receiving state machine */
@@ -297,6 +491,30 @@ private:
     bool repeatTelegram = false;            //!< need to repeat last telegram sent
     uint8_t collisions = 0;                 //!< Number of collisions when sending @ref sendCurTelegram
     bool stopped = false;                   //!< Stopped by @ref stopImmediately until @ref begin
+#ifdef SBLIB_BUS_SEND_RESULT
+    /**
+     * Count of the ended sending processes (bits 8..31) and their last result (bits 0..7), one word so a read is
+     * atomic. Written only in the bus interrupt or with interrupts disabled.
+     */
+    volatile uint32_t sendStatusWord = 0;
+    bool frameSentOnce = false; //!< The current frame was sent completely at least once
+
+    /** Count one ended sending process with the given result */
+    void recordSendResult(SendResult result);
+#endif
+#ifdef SBLIB_BUS_MONITOR
+    /** Store the frame in rx_telegram in the monitor ring. Only called in the bus interrupt. */
+    void monitorStore();
+
+    volatile bool monitorOn = false;            //!< Frames are stored. Written by the main program.
+    uint32_t monitorStartUs = 0;                //!< Time of the first falling edge of the frame being received
+    volatile bool monitorStartValid = false;    //!< monitorStartUs belongs to the frame being received
+    volatile uint32_t monitorSeenCount = 0;     //!< All frames seen. Written by the bus interrupt or the main program
+    volatile uint32_t monitorLostCount = 0;     //!< Frames dropped. Written by the bus interrupt or the main program
+    std::atomic<uint32_t> monitorHead{0};       //!< Frames stored, free running. Written by the bus interrupt
+    std::atomic<uint32_t> monitorTail{0};       //!< Frames taken, free running. Written by the main program
+    MonitorFrame monitorRing[SBLIB_BUS_MONITOR_DEPTH];
+#endif
 };
 
 
