@@ -1,8 +1,8 @@
 /**
  * Unit tests of the element checks of A_PropertyValue_Read and A_PropertyValue_Write of BCU2 and SYSTEM B on the
  * emulated line, with requests in standard and L_Data_Extended frames: start index 0, elements behind the last one and
- * the length of the value. Every property of the property tables holds one element. Only the public interface of the
- * BCU is used.
+ * the length of the value, and the 12 bit start index handed to the properties. Every property of the property tables
+ * holds one element. Only the public interface of the BCU and of its properties is used.
  *
  * @par
  * This program is free software; you can redistribute it and/or modify
@@ -12,6 +12,7 @@
 
 #include "test_bcu_line.h"
 #include <sblib/eib/bcu2.h>
+#include <sblib/eib/propertiesBCU2.h>
 #include <sblib/eib/systemb.h>
 #include <sblib/eib/property_types.h>
 #include <catch.hpp> // If possible, include catch.hpp as last header
@@ -40,6 +41,13 @@ namespace
     // Start index 102h: bits 11..8 in the lower 4 bits of the octet with the number of elements, then bits 7..0
     constexpr uint8_t START_INDEX_102H_HIGH = 0x01;
     constexpr uint8_t START_INDEX_102H_LOW = 0x02;
+
+    // Start indices with bits 11..8 set: 102h as above, FFFh the largest one
+    constexpr uint16_t START_INDEX_102H = 0x102;
+    constexpr uint16_t START_INDEX_FFFH = 0xFFF;
+
+    // Start index of StartIndexProperties before a request
+    constexpr int NO_START_INDEX = -1;
 
     // Element 0 of every property of the tables: the current number of elements, 1 (KNX 03_04_01 4.3.2.3)
     constexpr uint16_t CURRENT_NUMBER_OF_ELEMENTS = 1;
@@ -91,6 +99,52 @@ namespace
             t.device.userEeprom->order()[i] = static_cast<uint8_t>(0xB0 + i);
         }
     }
+
+    /**
+     * Properties of BCU2 that keep the start index the BCU hands over with A_PropertyValue_Read and
+     * A_PropertyValue_Write and answer like PropertiesBCU2
+     */
+    class StartIndexProperties : public PropertiesBCU2
+    {
+    public:
+        explicit StartIndexProperties(BCU2* bcuInstance) :
+            PropertiesBCU2(bcuInstance)
+        {}
+
+        bool propertyValueReadTelegram(const int objectIdx, const PropertyID propertyId, const int count,
+                                       const int start, uint8_t* sendBuffer) override
+        {
+            startIndex = start;
+            return PropertiesBCU2::propertyValueReadTelegram(objectIdx, propertyId, count, start, sendBuffer);
+        }
+
+        bool propertyValueWriteTelegram(const int objectIdx, const PropertyID propertyId, const int count,
+                                        const int start, uint8_t* sendBuffer) override
+        {
+            startIndex = start;
+            return PropertiesBCU2::propertyValueWriteTelegram(objectIdx, propertyId, count, start, sendBuffer);
+        }
+
+        int startIndex = NO_START_INDEX; //!< Start index of the last request
+    };
+
+    /** A BCU2 with StartIndexProperties, built like BCU2::BCU2() */
+    class StartIndexBcu : public BCU2
+    {
+    public:
+        StartIndexBcu() :
+            StartIndexBcu(new StartIndexProperties(this))
+        {}
+
+        StartIndexProperties* startIndexProperties; //!< The properties of the BCU
+
+    private:
+        explicit StartIndexBcu(StartIndexProperties* properties) :
+            BCU2(new UserRamBCU2(), new UserEepromBCU2(), new ComObjectsBCU2(this), new AddrTablesBCU2(this),
+                 properties),
+            startIndexProperties(properties)
+        {}
+    };
 
     /** @return A value of the given length, different from the pattern of fillOrder() */
     Frame newValue(const uint8_t length)
@@ -146,6 +200,29 @@ TEMPLATE_TEST_CASE("Property elements: read behind the last element", "[SBLIB][K
     // start index 1 and two elements: the second one does not exist
     REQUIRE(t.receive(propertyRequest(extended, PROPERTY_VALUE_READ, DEVICE_OBJECT, PID_ORDER_INFO, TWO_ELEMENTS, 1)));
     REQUIRE(t.sentFrame() == propertyResponse(DEVICE_OBJECT, PID_ORDER_INFO, NO_ELEMENT, 1));
+}
+
+TEST_CASE("Property elements: BCU2 hands the 12 bit start index to the properties", "[SBLIB][KNX][BCU2]")
+{
+    // The start index has 12 bit: bits 11..8 in the lower 4 bits of the octet with the number of elements, bits 7..0
+    // in the next octet (KNX 03_03_07 v02.01.01 3.4.4.1, Figure 46, p. 63, and 3.4.4.2, Figure 48, p. 66). The element
+    // does not exist (KNX 03_04_01 4.3.5): number of elements 0, no value, the start index stays.
+    const uint16_t startIndex = GENERATE(START_INDEX_102H, START_INDEX_FFFH);
+    const uint8_t apci = GENERATE(PROPERTY_VALUE_READ, PROPERTY_VALUE_WRITE);
+    const bool extended = GENERATE(false, true);
+    INFO("start index " << startIndex << ", APCI " << static_cast<int>(apci) << ", extended request " << extended);
+
+    BcuOnLine<StartIndexBcu> t;
+    Frame value;
+    if (apci == PROPERTY_VALUE_WRITE)
+    {
+        value = newValue(HARDWARE_TYPE_SIZE);
+    }
+    REQUIRE(t.receive(propertyRequest(extended, apci, DEVICE_OBJECT, PID_HARDWARE_TYPE,
+                                      ONE_ELEMENT | highByte(startIndex), lowByte(startIndex), value)));
+    REQUIRE(t.sentFrame() ==
+            propertyResponse(DEVICE_OBJECT, PID_HARDWARE_TYPE, NO_ELEMENT | highByte(startIndex), lowByte(startIndex)));
+    CHECK(t.device.startIndexProperties->startIndex == startIndex);
 }
 
 TEMPLATE_TEST_CASE("Property elements: write start index 0 or behind the last element", "[SBLIB][KNX][BCU2][SYSTEMB]",
