@@ -249,6 +249,16 @@ void Bus::prepareTelegram(uint8_t* telegram, const uint16_t length) const
  */
 void Bus::sendTelegram(uint8_t* telegram, const uint16_t length)
 {
+    // A frame with a length field of 255 or more is not sent, it is confirmed with not_ok
+    // (KNX 03_02_02 v01.03.03 2.4.2, p. 38). The frame and its check octet must fit into the telegram buffer:
+    // prepareTelegram() writes the check octet behind the given length, the bus sends telegramSize() + 1 octets.
+    if ((length + LPDU_CHECKSUM_LENGTH > TelegramBufferSize) ||
+        (telegramSize(telegram) + LPDU_CHECKSUM_LENGTH > TelegramBufferSize))
+    {
+        callBack->finishedSendingTelegram(false);
+        return;
+    }
+
     prepareTelegram(telegram, length);
 
     // Wait until there is space in the sending queue
