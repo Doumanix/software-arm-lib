@@ -51,7 +51,7 @@ namespace
     // Time limit of each I2C access. SHT4x data sheet (version 6, February 2023), section 4.1: no clock stretching;
     // a read header during the measurement is not acknowledged. Table 5: a measurement takes at most 6.9 ms (high
     // repeatability); readSensor() polls for it with AddressNak.
-    constexpr uint32_t I2cTimeoutMs = 10;
+    constexpr uint32_t I2C_TIMEOUT_MS = 10;
 } // namespace
 
 bool SHT4xClass::init()
@@ -172,7 +172,7 @@ uint32_t SHT4xClass::getSerialnumber()
 bool SHT4xClass::writeCommand(Sht4xCommand command)
 {
     const auto cmd = (uint8_t)command;
-    return i2cMaster.writeWithRetry(eSHT4xAddress, &cmd, sizeof(cmd), I2cTimeoutMs) == I2cMasterResult::Ok;
+    return i2cMaster.writeWithRetry(eSHT4xAddress, &cmd, sizeof(cmd), I2C_TIMEOUT_MS) == I2cMasterResult::Ok;
 }
 
 bool SHT4xClass::readSensor(const Sht4xCommand command, uint8_t* buffer, uint8_t bufferLength)
@@ -201,7 +201,7 @@ bool SHT4xClass::readSensor(const Sht4xCommand command, uint8_t* buffer, uint8_t
         }
         delay(1);
         // AddressNak while the sensor measures
-        result = i2cMaster.readWithRetry(eSHT4xAddress, buffer, 6, I2cTimeoutMs);
+        result = i2cMaster.readWithRetry(eSHT4xAddress, buffer, 6, I2C_TIMEOUT_MS);
     }
     while (result != I2cMasterResult::Ok);
 

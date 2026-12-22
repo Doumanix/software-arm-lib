@@ -21,7 +21,7 @@ namespace
     // Time limit of each I2C access. SGP40 data sheet (version 1.2, February 2022), section 4.5 and Table 8: the
     // sensor does not acknowledge while it measures; the driver waits the processing time with delay() before it
     // reads. The driver uses no clock stretching.
-    constexpr uint32_t I2cTimeoutMs = 10;
+    constexpr uint32_t I2C_TIMEOUT_MS = 10;
 } // namespace
 
 typedef enum
@@ -53,7 +53,8 @@ SGP4xResult SGP4xClass::readSensor(Sgp4xCommand command, uint8_t* commandBuffer,
     commandBuffer[0] = highByte((uint16_t)command);
     commandBuffer[1] = lowByte((uint16_t)command);
 
-    if (i2cMaster.writeWithRetry(eSGP4xAddress, commandBuffer, commandBufferSize, I2cTimeoutMs) != I2cMasterResult::Ok)
+    if (i2cMaster.writeWithRetry(eSGP4xAddress, commandBuffer, commandBufferSize, I2C_TIMEOUT_MS) !=
+        I2cMasterResult::Ok)
     {
         return SGP4xResult::sendError;
     }
@@ -69,7 +70,7 @@ SGP4xResult SGP4xClass::readSensor(Sgp4xCommand command, uint8_t* commandBuffer,
         return SGP4xResult::success;
     }
 
-    if (i2cMaster.readWithRetry(eSGP4xAddress, readBuffer, readBufferSize, I2cTimeoutMs) != I2cMasterResult::Ok)
+    if (i2cMaster.readWithRetry(eSGP4xAddress, readBuffer, readBufferSize, I2C_TIMEOUT_MS) != I2cMasterResult::Ok)
     {
         return SGP4xResult::readError;
     }
