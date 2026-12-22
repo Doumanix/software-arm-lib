@@ -349,6 +349,9 @@ void Bus::sendTelegram(uint8_t* telegram, const uint16_t length)
 }
 
 #ifdef SBLIB_BUS_SEND_KEEP_SOURCE
+// Follows sendTelegram() step by step, only the sender address stays as the caller wrote it. It is a separate copy on
+// purpose: sharing the code with sendTelegram() would change the code of builds without this option, which must stay
+// byte-identical. Change both functions together.
 void Bus::sendTelegramKeepSource(uint8_t* telegram, const uint16_t length)
 {
 #if SBLIB_MAX_APDU_LENGTH > 15
