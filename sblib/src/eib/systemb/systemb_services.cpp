@@ -99,6 +99,10 @@ namespace
     /// The largest value of an A_PropertyValue_Response
     constexpr uint8_t PROPERTY_VALUE_CAPACITY = SBLIB_MAX_APDU_LENGTH - PROPERTY_VALUE_RESPONSE_LENGTH;
 
+    // the device object holds PID_MAX_RETRY_COUNT (KNX 03_05_01 4.3.3), element 1 is the first one
+    constexpr uint8_t DEVICE_OBJECT_IDX = 0;
+    constexpr uint16_t FIRST_ELEMENT = 1;
+
     /// The load event of DMP_LoadStateMachineWrite_RCo_Mem names the interface object in bit 7..4 (03_05_02 3.28.2)
     constexpr uint8_t LOAD_CONTROL_OBJECT_Pos = 4;
     /// Load state Unloaded (KNX 03_05_01 4.23.2.3.1 Table 92)
@@ -125,6 +129,11 @@ SystemBServices::SystemBServices(SystemBStore& store, SystemBProperties& propert
     host(host),
     maskVersion(maskVersion)
 {}
+
+void SystemBServices::begin()
+{
+    setMaxRetry();
+}
 
 SystemBServiceResult SystemBServices::processApci(const ApciCommand apciCmd, const uint8_t* apdu,
                                                   const uint8_t apduLength, uint8_t* response, uint8_t& responseLength)
@@ -429,6 +438,11 @@ SystemBServiceResult SystemBServices::propertyValue(const ApciCommand apciCmd, c
         value.count = 0;
         value.length = 0;
     }
+    // a written PID_MAX_RETRY_COUNT of the device object goes to the host, it applies from the next frame on
+    if (found && !read && (objectIdx == DEVICE_OBJECT_IDX) && (id == Pid::MaxRetryCount))
+    {
+        setMaxRetry();
+    }
     response[PROPERTY_NR_OF_ELEM_INDEX] =
             static_cast<uint8_t>((value.count << PROPERTY_NR_OF_ELEM_Pos) | (countAndStart & PROPERTY_START_HIGH_Msk));
     responseLength = static_cast<uint8_t>(PROPERTY_VALUE_RESPONSE_LENGTH + value.length);
@@ -471,6 +485,22 @@ SystemBServiceResult SystemBServices::propertyDescription(const uint8_t* apdu, c
     response[PROPERTY_MAX_ELEM_LOW_INDEX] = static_cast<uint8_t>(description.maxElements);
     response[PROPERTY_ACCESS_INDEX] = description.access;
     return SystemBServiceResult::Response;
+}
+
+void SystemBServices::setMaxRetry()
+{
+    uint8_t maxRetryCount = 0;
+    PropertyResponse value{&maxRetryCount, sizeof(maxRetryCount), 0, 1};
+    if (!objects.valueRead(DEVICE_OBJECT_IDX, Pid::MaxRetryCount, 1, FIRST_ELEMENT, value) ||
+        (value.length != sizeof(maxRetryCount)))
+    {
+        return; // the device keeps its repetitions
+    }
+    const auto busy = static_cast<uint8_t>((maxRetryCount & SystemBProperties::MAX_RETRY_BUSY_Msk) >>
+                                           SystemBProperties::MAX_RETRY_BUSY_Pos);
+    const auto nak = static_cast<uint8_t>((maxRetryCount & SystemBProperties::MAX_RETRY_NAK_Msk) >>
+                                          SystemBProperties::MAX_RETRY_NAK_Pos);
+    host.setMaxRetry(busy, nak);
 }
 
 void SystemBServices::resetToDefaultState()

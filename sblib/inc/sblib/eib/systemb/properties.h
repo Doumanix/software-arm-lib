@@ -108,6 +108,13 @@ public:
     static constexpr uint16_t DPT217_VERSION_MAX = 31;        //!< the version number has 5 bit
     static constexpr uint16_t DPT217_REVISION_MAX = 63;       //!< the revision number has 6 bit
 
+    // PID_MAX_RETRY_COUNT: busy_retry in bit 6..4 and nak_retry in bit 2..0, bit 7 and bit 3 are 0 (KNX 03_05_01
+    // 4.3.3)
+    static constexpr uint8_t MAX_RETRY_BUSY_Pos = 4; //!< busy_retry, repetitions after a BUSY
+    static constexpr uint8_t MAX_RETRY_BUSY_Msk = 0x07 << MAX_RETRY_BUSY_Pos;
+    static constexpr uint8_t MAX_RETRY_NAK_Pos = 0; //!< nak_retry, repetitions after a NACK or no acknowledge
+    static constexpr uint8_t MAX_RETRY_NAK_Msk = 0x07 << MAX_RETRY_NAK_Pos;
+
     /**
      * PID_VERSION of the device object: sblib version as DPT_Version (217.001, U5U5U6, KNX Spec 03_07_02 3.42),
      * magic number 0, version number = high byte and revision number = low byte of SBLIB_VERSION

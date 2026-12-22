@@ -64,6 +64,12 @@ public:
     SystemBServices& operator=(const SystemBServices&) = delete;
 
     /**
+     * @brief Start of the device: hands the stored PID_MAX_RETRY_COUNT to the host (@ref SystemBHost::setMaxRetry).
+     * @details A successful A_PropertyValue_Write of the property hands it over again.
+     */
+    void begin();
+
+    /**
      * @brief Processes a request of a point-to-point connection or connectionless (KNX 03_03_07 3.4, 3.5):
      *        A_Memory_Read and A_Memory_Write with verify, A_DeviceDescriptor_Read, A_Restart (basic restart and
      *        Master Reset), A_Authorize_Request, A_Key_Write, A_PropertyValue_Read, A_PropertyValue_Write and
@@ -129,6 +135,8 @@ private:
     /// A_PropertyDescription_Read (KNX 03_03_07 3.4.3)
     SystemBServiceResult propertyDescription(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                              uint8_t& responseLength);
+    /// Hands busy_retry and nak_retry of PID_MAX_RETRY_COUNT to the host
+    void setMaxRetry();
 
     /**
      * @brief Reset to default state: all five interface objects get the load state Unloaded (the application is

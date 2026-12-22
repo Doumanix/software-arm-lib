@@ -54,15 +54,21 @@ public:
 
     /**
      * Start of the application, BCU2::begin() does not call the virtual _begin(), so the reset of the application
-     * is marked here for the reads of "Value Read on initialisation".
+     * is marked here for the reads of "Value Read on initialisation". The bus takes the repetitions of the stored
+     * PID_MAX_RETRY_COUNT (SystemBServices::begin()).
      */
     void begin(int manufacturer, int deviceType, int version, uint16_t readOnlyCommObjectTableAddress) override;
 
     /**
      * Requests the reads of the group objects with "Value Read on initialisation" once after the start of the
-     * application (Spec: 03_05_01 Resources 4.18.6.2.4.1.3), then runs the BCU loop.
+     * application (Spec: 03_05_01 Resources 4.18.6.2.4.1.3), hands new repetitions to the bus when it doesn't send
+     * (applyMaxRetry()), then runs the BCU loop.
      */
     void loop() override;
+
+    /// The bus repeats a frame at most 3 times: the receivers are made for the third repetition (KNX 03_02_02
+    /// v01.03.03 2.4.2 note 15), and 3 is the default of the bus
+    static constexpr uint8_t MAX_BUS_RETRIES = 3;
 
     /**
      * Master Reset of SYSTEM B, see SystemBServices::masterResetErase(): the function only checks the request and
@@ -114,8 +120,19 @@ protected:
     bool ownAddressInAddrTable() const override { return false; }
 
 private:
+    /**
+     * Hands the repetitions of Host::setMaxRetry() to the bus if it doesn't send a frame, so a frame that is being
+     * sent keeps the repetitions it started with; otherwise loop() tries again. The bus starts a frame only from the
+     * foreground, so no frame starts between the check and the setters.
+     */
+    void applyMaxRetry();
+
     /** Set by begin(), the reads of "Value Read on initialisation" are requested once in the next loop() */
     bool valueReadInitPending = false;
+
+    bool maxRetryPending = false;   //!< Host::setMaxRetry() set repetitions that the bus doesn't have yet
+    uint8_t pendingBusyRetries = 0; //!< repetitions after a BUSY for the bus, see maxRetryPending
+    uint8_t pendingNakRetries = 0;  //!< repetitions after a NACK or no acknowledge for the bus
 
     /**
      * The @ref SystemBHost of the System B core: it reaches the load states, the programming mode, the restart, the
@@ -147,6 +164,8 @@ private:
         /// See readMemory(), BCU2::processApciMemoryWritePDU()
         bool writeMemory(uint32_t address, const uint8_t* src, uint32_t count) override;
         void setOwnAddress(uint16_t address) override;
+        /// Each value at most MAX_BUS_RETRIES for the bus, which takes them in applyMaxRetry()
+        void setMaxRetry(uint8_t busy, uint8_t nak) override;
 
     private:
         SYSTEMB& owner;

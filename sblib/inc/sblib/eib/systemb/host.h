@@ -40,9 +40,9 @@ enum class SystemBRamValue : uint8_t
  * @details The interface objects of the core keep their data in a @ref SystemBStore. Everything else they need goes
  *          through this interface: the load states with what the device keeps in RAM, the programming mode, a
  *          restart, the volatile values, the tables of the group communication and the handling of a failed write
- *          of the non-volatile memory. The services of the core (@ref SystemBServices) add the memory of the device
- *          and the individual address; these methods do nothing without an override, so a device implements only
- *          what it has.
+ *          of the non-volatile memory. The services of the core (@ref SystemBServices) add the memory of the device,
+ *          the individual address and the repetitions; these methods do nothing without an override, so a device
+ *          implements only what it has.
  */
 class SystemBHost
 {
@@ -115,6 +115,15 @@ public:
 
     /// Sets the individual address of the device; without an override the device keeps its address
     virtual void setOwnAddress(uint16_t /* address */) {}
+
+    /**
+     * @brief Sets the repetitions of a frame that is not acknowledged: @p busy after a BUSY, @p nak after a NACK, an
+     *        invalid acknowledge or none (PID_MAX_RETRY_COUNT, KNX 03_05_01 4.3.3, 03_02_02 2.4.2).
+     * @details Each value is 0 to 7 as in the property; a device limits them to what its link layer supports. The
+     *          new values apply from the next frame on, never to a frame that is being sent. Without an override the
+     *          device keeps its repetitions.
+     */
+    virtual void setMaxRetry(uint8_t /* busy */, uint8_t /* nak */) {}
 
 protected:
     ~SystemBHost() = default;

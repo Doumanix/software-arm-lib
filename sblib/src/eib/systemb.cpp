@@ -10,6 +10,7 @@
 
 #include <sblib/eib/systemb.h>
 #include <sblib/eib/typesSYSTEMB.h>
+#include <algorithm>
 
 // the length of a received telegram includes the TPCI octet in front of the APDU length and the checksum behind it
 static constexpr int TPCI_AND_CHECKSUM_OCTETS = 2;
@@ -47,6 +48,7 @@ void SYSTEMB::begin(const int manufacturer, const int deviceType, const int vers
 {
     MASK0701::begin(manufacturer, deviceType, version, readOnlyCommObjectTableAddress);
     valueReadInitPending = true;
+    services.begin(); // the stored repetitions, the bus started and sends nothing yet
 }
 
 void SYSTEMB::loop()
@@ -61,7 +63,19 @@ void SYSTEMB::loop()
             static_cast<ComObjectsSYSTEMB*>(comObjects)->requestValueReadOnInit();
         }
     }
+    applyMaxRetry();
     MASK0701::loop();
+}
+
+void SYSTEMB::applyMaxRetry()
+{
+    if (!maxRetryPending || bus->sendingFrame())
+    {
+        return;
+    }
+    bus->maxSendRetries(pendingNakRetries);
+    bus->maxSendBusyRetries(pendingBusyRetries);
+    maxRetryPending = false;
 }
 
 bool SYSTEMB::processApci(const ApciCommand apciCmd, unsigned char* telegram, const TelegramLength telLength,
@@ -207,6 +221,14 @@ bool SYSTEMB::Host::writeMemory(const uint32_t address, const uint8_t* src, cons
 void SYSTEMB::Host::setOwnAddress(const uint16_t address)
 {
     owner.setOwnAddress(address);
+}
+
+void SYSTEMB::Host::setMaxRetry(const uint8_t busy, const uint8_t nak)
+{
+    owner.pendingBusyRetries = std::min(busy, MAX_BUS_RETRIES);
+    owner.pendingNakRetries = std::min(nak, MAX_BUS_RETRIES);
+    owner.maxRetryPending = true;
+    owner.applyMaxRetry();
 }
 
 void SYSTEMB::loadStateWriteFailed(const uint8_t objectIdx) const
