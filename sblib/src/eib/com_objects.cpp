@@ -543,7 +543,14 @@ void ComObjects::processGroupWriteTelegram(const int objno, const uint8_t* tel)
         return;
     }
 
-    int count = telegramObjectSize(objno);
+    const int count = telegramObjectSize(objno);
+
+    // The APDU holds the APCI and the value, a value of another length is discarded
+    // (KNX 08_03_07 v01.07.04 1.4.1.4, p. 20). Types below 7 bit are in the APCI octet, length 1.
+    if (apduLength(tel) != count + 1)
+    {
+        return;
+    }
 
     if (count > 0)
         reverseCopy(valuePtr, apciGroupValueData(tel), count);
