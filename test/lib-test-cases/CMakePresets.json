@@ -65,6 +65,20 @@
             }
         },
         {
+            "name": "x64_bus_options",
+            "displayName": "x64 bus options Target",
+            "description": "x64 with the optional bus hooks on: send result, kept sender address, 3 extra addresses",
+            "hidden": false,
+            "inherits": [
+                "x64"
+            ],
+            "cacheVariables": {
+                "SBLIB_BUS_SEND_RESULT": "ON",
+                "SBLIB_BUS_SEND_KEEP_SOURCE": "ON",
+                "SBLIB_BUS_EXTRA_ADDRESSES": "3"
+            }
+        },
+        {
             "name": "x64_profile",
             "displayName": "x64 access profile Target",
             "description": "Counts all memory accesses of the sblib, see test/sblib/inc/access_profile.h",
@@ -174,6 +188,18 @@
             "configuration": "Debug",
             "displayName": "x64 RP MemMapper Target Debug Build",
             "description": "Build the x64 RP MemMapper target in Debug configuration",
+            "hidden": false,
+            "verbose": true,
+            "targets": [
+                "lib-test-cases_x64"
+            ]
+        },
+        {
+            "name": "debug-x64-bus-options",
+            "configurePreset": "x64_bus_options",
+            "configuration": "Debug",
+            "displayName": "x64 bus options Debug Build",
+            "description": "Build the x64 target with the optional bus hooks in Debug configuration",
             "hidden": false,
             "verbose": true,
             "targets": [
@@ -293,6 +319,17 @@
             "configuration": "Debug",
             "displayName": "x64 RP MemMapper Target Debug Test",
             "description": "Run tests for the x64 RP MemMapper target in Debug configuration",
+            "hidden": false,
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "test-debug-x64-bus-options",
+            "configurePreset": "x64_bus_options",
+            "configuration": "Debug",
+            "displayName": "x64 bus options Debug Test",
+            "description": "Run tests for the x64 target with the optional bus hooks in Debug configuration",
             "hidden": false,
             "output": {
                 "outputOnFailure": true

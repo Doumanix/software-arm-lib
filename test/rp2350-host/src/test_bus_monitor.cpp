@@ -59,14 +59,6 @@ namespace
     constexpr uint8_t FILL_OCTET = 0x55;                // content of the octets of the long frames
     constexpr uint8_t CHECKSUM_FAULT = 0x01;            // bit that is flipped in the check octet
 
-    // Octets of a standard frame to an individual address, KNX 03_02_02 2.2.2 to 2.2.4: control field, source address,
-    // destination address, length octet, TPCI octet
-    constexpr size_t CONTROL_OCTET = 0;
-    constexpr size_t SOURCE_HIGH_OCTET = 1;
-    constexpr size_t SOURCE_LOW_OCTET = 2;
-    constexpr size_t DESTINATION_HIGH_OCTET = 3;
-    constexpr size_t DESTINATION_LOW_OCTET = 4;
-    constexpr size_t TPCI_OCTET = 6;
     constexpr uint8_t LAST_VALUE = 0x3f;                // value of the last frame of the ring test (6 bit)
     constexpr uint32_t FRAMES_SENT = 2;                 // frames of the switching test
     constexpr uint64_t COLLISION_RUN_US = 100000;       // the collision, the repetition and the acknowledge
@@ -74,6 +66,8 @@ namespace
     constexpr uint64_t FIRST_FRAME_US = 1000;     // the first frame starts this long after the call
     constexpr uint64_t AFTER_FRAME_US = 10000;    // end of a frame to the next one: acknowledge slot and 50 bit times
     constexpr uint64_t SETTLE_US = 20000;         // time to run after the last frame
+    constexpr uint64_t SMALL_SHIFT_US = 77;       // a start that is a little later (not a multiple of a bit time)
+    constexpr uint64_t LARGE_SHIFT_US = 12345;    // a start that is much later
     constexpr int LATE_BIT_US = 40;               // data bits this late are marked as a timing error (jitter tests)
     constexpr uint32_t EXTENDED_APDU_LENGTH = 40; // APDU octets of the extended frame, fits the long build
     constexpr uint32_t ONE_OCTET = 1;
@@ -116,14 +110,14 @@ namespace
 
     // Parity bit of character n inverted, the data bits as sent: a 0 parity bit is left out, a 1 parity bit
     // becomes a 0 bit (extra pulse)
-    Fault parityError(const std::vector<uint8_t>& frame, const size_t n)
+    Fault parityError(const std::vector<uint8_t>& frame, const size_t character)
     {
-        const auto zeros = zeroBits(frame[n]);
+        const auto zeros = zeroBits(frame[character]);
         if (std::find(zeros.begin(), zeros.end(), 9u) != zeros.end())
         {
-            return {[n](const size_t c, const uint32_t k)
+            return {[character](const size_t c, const uint32_t k)
                     {
-                        if (c == n && k == 9)
+                        if (c == character && k == 9)
                         {
                             return OmitBit;
                         }
@@ -131,29 +125,31 @@ namespace
                     },
                     {}};
         }
-        return {noOffset, [n](const uint64_t t0) { sim::remoteLow(t0 + n * RemoteCharUs + 9 * BitTime, PulseTime); }};
+        return {noOffset,
+                [character](const uint64_t t0)
+                { sim::remoteLow(t0 + character * RemoteCharUs + 9 * BitTime, PulseTime); }};
     }
 
     // A 0 bit inside the stop bit of character n (framing error)
-    Fault stopBitError(const size_t n)
+    Fault stopBitError(const size_t character)
     {
-        return {noOffset, [n](const uint64_t t0)
+        return {noOffset, [character](const uint64_t t0)
                 {
-                    sim::remoteLow(t0 + n * RemoteCharUs + STOP_BIT * BitTime + STOP_BIT_FAULT_US, PulseTime);
+                    sim::remoteLow(t0 + character * RemoteCharUs + STOP_BIT * BitTime + STOP_BIT_FAULT_US, PulseTime);
                 }};
     }
 
     // Both faults in one frame
     Fault both(const Fault& a, const Fault& b)
     {
-        return {[a, b](const size_t n, const uint32_t k)
+        return {[a, b](const size_t character, const uint32_t k)
                 {
-                    const int first = a.offset(n, k);
+                    const int first = a.offset(character, k);
                     if (first == OmitBit)
                     {
                         return OmitBit;
                     }
-                    return first + b.offset(n, k);
+                    return first + b.offset(character, k);
                 },
                 [a, b](const uint64_t t0)
                 {
@@ -195,10 +191,10 @@ namespace
     {
         std::vector<Item> items;
         uint64_t at = FIRST_FRAME_US;
-        for (const auto& f: frames)
+        for (const auto& frame: frames)
         {
-            items.push_back({at, f, {}});
-            at += f.size() * RemoteCharUs + AFTER_FRAME_US;
+            items.push_back({at, frame, {}});
+            at += frame.size() * RemoteCharUs + AFTER_FRAME_US;
         }
         return items;
     }
@@ -213,18 +209,18 @@ namespace
         uint32_t seen = 0;
     };
 
-    std::vector<uint8_t> octets(const Bus::MonitorFrame& f)
+    std::vector<uint8_t> octets(const Bus::MonitorFrame& frame)
     {
-        return {f.data, f.data + f.len};
+        return {frame.data, frame.data + frame.len};
     }
 
     std::vector<Bus::MonitorFrame> readAll()
     {
         std::vector<Bus::MonitorFrame> frames;
-        Bus::MonitorFrame f{};
-        while (bus->monitorRead(f))
+        Bus::MonitorFrame monitored{};
+        while (bus->monitorRead(monitored))
         {
-            frames.push_back(f);
+            frames.push_back(monitored);
         }
         return frames;
     }
@@ -271,9 +267,9 @@ namespace
         {
             o.taken.emplace_back(bus->telegram, bus->telegram + bus->telegramLen);
         }
-        for (const auto& f: peer.ours)
+        for (const auto& ours: peer.ours)
         {
-            o.ownFrames.push_back(f.bytes());
+            o.ownFrames.push_back(ours.bytes());
         }
         o.lost = bus->monitorLost();
         o.seen = bus->monitorSeen();
@@ -346,11 +342,12 @@ TEST_CASE("bus monitor: the status of a faulty frame, one fault each", "[rp2350]
     }
     SECTION("parity of a character: parity error")
     {
-        for (const size_t n: {SOURCE_HIGH_OCTET, TPCI_OCTET, frame.size() - 1}) // a 0 and a 1 parity bit among them
+        // a 0 and a 1 parity bit among them
+        for (const size_t character: {SOURCE_HIGH_OCTET, TPCI_OCTET, frame.size() - 1})
         {
-            INFO("character " << n);
+            INFO("character " << character);
             auto items = inOrder({frame});
-            items[0].fault = parityError(frame, n);
+            items[0].fault = parityError(frame, character);
             checkEntry(play(items, true), 0, frame, MONITOR_PARITY_ERROR_Msk);
         }
     }
@@ -526,7 +523,7 @@ TEST_CASE("bus monitor: the start time is the first falling edge of the frame", 
 {
     const auto frame = toGroup(GroupAddress, 3);
     // different positions of the frame on the time axis, also with a start bit that is not the first edge seen
-    for (const uint64_t delay: {FIRST_FRAME_US, FIRST_FRAME_US + 77, FIRST_FRAME_US + 12345})
+    for (const uint64_t delay: {FIRST_FRAME_US, FIRST_FRAME_US + SMALL_SHIFT_US, FIRST_FRAME_US + LARGE_SHIFT_US})
     {
         DYNAMIC_SECTION("frame starts " << delay << " us after the start of the run")
         {
@@ -756,7 +753,7 @@ TEST_CASE("bus monitor: a frame of this device that ends in a collision is store
     REQUIRE_FALSE(data.empty());
     CHECK(data[0].collided);
     const auto frames = readAll();
-    REQUIRE(frames.size() >= 1);
+    REQUIRE_FALSE(frames.empty());
     CHECK(octets(frames[0]) == other);
     CHECK(frames[0].status == 0);
     const int64_t offsetUs = static_cast<int64_t>(frames[0].startUs) - static_cast<int64_t>(data[0].startUs());

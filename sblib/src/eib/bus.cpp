@@ -94,14 +94,17 @@ void Bus::begin(const uint16_t physicalAddress)
     rx_error = RX_OK;
     tx_error = TX_OK;
 #ifdef SBLIB_BUS_SEND_RESULT
+    // The interrupt may end the sending at any time: check, count and discard under one lock, as stopImmediately()
+    noInterrupts();
     if (sendCurTelegram != nullptr)
     {
-        noInterrupts();
         recordSendResult(SendResult::Aborted);
-        interrupts();
     }
-#endif
     sendCurTelegram = nullptr;
+    interrupts();
+#else
+    sendCurTelegram = nullptr;
+#endif
     stopped = false;
     prepareForSending();
     //initialize bus-timer( e.g. defined as 16bit timer1)
@@ -346,6 +349,9 @@ void Bus::sendTelegram(uint8_t* telegram, const uint16_t length)
 }
 
 #ifdef SBLIB_BUS_SEND_KEEP_SOURCE
+// Follows sendTelegram() step by step, only the sender address stays as the caller wrote it. It is a separate copy on
+// purpose: sharing the code with sendTelegram() would change the code of builds without this option, which must stay
+// byte-identical. Change both functions together.
 void Bus::sendTelegramKeepSource(uint8_t* telegram, const uint16_t length)
 {
 #if SBLIB_MAX_APDU_LENGTH > 15
@@ -1745,15 +1751,6 @@ bool Bus::setExtraAddress(const uint8_t index, const uint16_t address)
     extraAddresses[index] = address; // one 16-bit store, atomic for the bus interrupt
     return true;
 }
-
-uint16_t Bus::extraAddress(const uint8_t index) const
-{
-    if (index >= SBLIB_BUS_EXTRA_ADDRESSES)
-    {
-        return 0;
-    }
-    return extraAddresses[index];
-}
 #endif
 
 #ifdef SBLIB_BUS_MONITOR
@@ -1873,13 +1870,12 @@ namespace
 {
     // Layout of Bus::sendStatusWord: the count of the ended sending processes above the result
     constexpr uint32_t SEND_STATUS_COUNT_Pos = 8;
-    constexpr uint32_t SEND_STATUS_COUNT_Msk = 0xffffffu;
     constexpr uint32_t SEND_STATUS_RESULT_Msk = 0xffu;
 } // namespace
 
 void Bus::recordSendResult(const SendResult result)
 {
-    const uint32_t count = ((sendStatusWord >> SEND_STATUS_COUNT_Pos) + 1) & SEND_STATUS_COUNT_Msk;
+    const uint32_t count = ((sendStatusWord >> SEND_STATUS_COUNT_Pos) + 1) & SEND_COUNT_Msk;
     sendStatusWord = (count << SEND_STATUS_COUNT_Pos) | static_cast<uint32_t>(result);
 }
 

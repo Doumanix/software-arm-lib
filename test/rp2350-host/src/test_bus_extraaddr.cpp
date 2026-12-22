@@ -40,6 +40,7 @@ namespace
     constexpr uint16_t EXTRA_2 = 0x1283;           // 1.2.131
     constexpr uint16_t UNSET = 0x1184;             // 1.1.132, no place holds it
     constexpr uint16_t BROADCAST = 0x0000;         // 0.0.0
+    constexpr uint64_t FRAME_SPACING_US = 20000;   // from one remote frame to the next
     constexpr uint16_t FOREIGN_ADDRESS = 0x1201;   // 1.2.1, no device of ours
     constexpr uint16_t CHANGED_OWN_ADDRESS = 0x1234;
     constexpr uint16_t SENDER = 0x1102;            // 1.1.2, the other device
@@ -159,19 +160,19 @@ namespace
         Peer peer;
         peer.attach();
         Consumer consumer;
-        uint64_t t = sim::now() + 1000;
-        for (const auto& f: frames)
+        uint64_t t = sim::now() + REMOTE_START_DELAY_US;
+        for (const auto& frame: frames)
         {
-            peer.send(t, f);
-            t += 20000;
+            peer.send(t, frame);
+            t += FRAME_SPACING_US;
         }
         if (consume)
         {
-            runMain(consumer, t - sim::now() + 20000);
+            runMain(consumer, t - sim::now() + AFTER_FRAME_MARGIN_US);
         }
         else
         {
-            sim::advance(t - sim::now() + 20000);
+            sim::advance(t - sim::now() + AFTER_FRAME_MARGIN_US);
         }
         Run run;
         for (const auto& s: peer.sent)
@@ -281,11 +282,9 @@ TEST_CASE("bus extra addresses: freeing a place takes effect", "[rp2350][bus][ex
     const auto frame = toIndividual(EXTRA_1);
     Run run = sendFrames({frame});
     CHECK(run.answers[0] == Answer::Ack);
-    CHECK(bus->extraAddress(1) == EXTRA_1);
 
     CHECK(bus->setExtraAddress(1, 0));
-    CHECK(bus->extraAddress(1) == 0);
-    sim::advance(30000);
+    sim::advance(CHANGE_SETTLE_US);
     run = sendFrames({toIndividual(EXTRA_1, TPCI_OTHER)});
     CHECK(run.answers[0] == Answer::None);
     CHECK_FALSE(run.last.taken);
@@ -407,17 +406,18 @@ TEST_CASE("bus extra addresses: a faulty frame to an additional address gets a N
 
 TEST_CASE("bus extra addresses: an index outside the places is refused", "[rp2350][bus][extraaddr]")
 {
-    // The call returns false and changes nothing; extraAddress() of such an index is 0
+    // The call returns false and changes nothing
     startBus();
     setAll();
     CHECK_FALSE(bus->setExtraAddress(SBLIB_BUS_EXTRA_ADDRESSES, UNSET));
     CHECK_FALSE(bus->setExtraAddress(SBLIB_BUS_EXTRA_ADDRESSES + 1, UNSET));
     CHECK_FALSE(bus->setExtraAddress(255, UNSET));
-    CHECK(bus->extraAddress(0) == EXTRA_0);
-    CHECK(bus->extraAddress(1) == EXTRA_1);
-    CHECK(bus->extraAddress(2) == EXTRA_2);
-    CHECK(bus->extraAddress(SBLIB_BUS_EXTRA_ADDRESSES) == 0);
-    CHECK(bus->extraAddress(255) == 0);
+    // the places keep their addresses
+    const Run kept = sendFrames(
+            {toIndividual(EXTRA_0), toIndividual(EXTRA_1, TPCI_OTHER), toIndividual(EXTRA_2, TPCI_OTHER)});
+    CHECK(kept.answers[0] == Answer::Ack);
+    CHECK(kept.answers[1] == Answer::Ack);
+    CHECK(kept.answers[2] == Answer::Ack);
     CHECK(bus->setExtraAddress(SBLIB_BUS_EXTRA_ADDRESSES - 1, UNSET)); // the last place is valid
 
     // the refused address is not acknowledged, the address of the last place is
@@ -434,7 +434,6 @@ TEST_CASE("bus extra addresses: setting the own address does not change the plac
     startBus();
     setAll();
     bus->setOwnAddress(CHANGED_OWN_ADDRESS);
-    CHECK(bus->extraAddress(0) == EXTRA_0);
     const Run run = sendFrames(
             {toIndividual(EXTRA_0), toIndividual(CHANGED_OWN_ADDRESS, TPCI_OTHER), toIndividual(OwnAddress)});
     CHECK(run.answers[0] == Answer::Ack);

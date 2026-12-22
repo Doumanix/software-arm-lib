@@ -123,7 +123,7 @@ public:
     void loop();
 
     /**
-     * Interface to upper layer for sending a telegram
+     * @brief Interface to upper layer for sending a telegram.
      *
      * Is called from within the BCU-loop method. Is blocking if there is no free buffer pointer.
      *
@@ -141,11 +141,11 @@ public:
      * @param telegram - the telegram to be sent.
      * @param length - the length of the telegram in sbSendTelegram[], without the checksum
      */
-    void sendTelegram(unsigned char* telegram, unsigned short length);
+    void sendTelegram(uint8_t* telegram, uint16_t length);
 
 #ifdef SBLIB_BUS_SEND_KEEP_SOURCE
     /**
-     * Send a telegram with the sender address that the caller wrote into it.
+     * @brief Send a telegram with the sender address that the caller wrote into it.
      *
      * @details Works as @ref sendTelegram (length check, checksum at telegram[length], queue, start, result of
      *          @ref sendStatus), but the sender address of the telegram is not replaced by the own address: standard
@@ -156,7 +156,7 @@ public:
      * @param telegram - the telegram to be sent, with the sender address.
      * @param length - the length of the telegram in telegram[], without the checksum
      */
-    void sendTelegramKeepSource(unsigned char* telegram, unsigned short length);
+    void sendTelegramKeepSource(uint8_t* telegram, uint16_t length);
 #endif
 
     /**
@@ -215,10 +215,13 @@ public:
         Rejected         //!< The frame was not accepted by @ref sendTelegram (too long)
     };
 
+    /** Mask of the count of the ended sending processes: the count runs modulo 2^24 (SEND_COUNT_Msk + 1) */
+    static constexpr uint32_t SEND_COUNT_Msk = 0xffffffu;
+
     /** Result and number of the ended sending processes, read together by @ref sendStatus */
     struct SendStatus
     {
-        uint32_t count;    //!< Number of ended sending processes, modulo 2^24, 0 before the first one
+        uint32_t count;    //!< Number of ended sending processes, modulo 2^24 (SEND_COUNT_Msk), 0 before the first one
         SendResult result; //!< Result of the sending process that made @ref count
     };
 
@@ -231,8 +234,8 @@ public:
      *          Only reads, safe to call from the main program and from interrupts.
      *          To find the ending of an own frame: ask @ref sendingFrame (false) and read the count before
      *          @ref sendTelegram; the next count is the ending of that frame.
-     *          Compare with (count - before) & 0xffffff: 1 is the ending of that frame, more than 1 means the result
-     *          belongs to a later frame, the result of that frame is not known.
+     *          Compare with (count - before) & @ref SEND_COUNT_Msk: 1 is the ending of that frame, more than 1
+     *          means the result belongs to a later frame, the result of that frame is not known.
      * @return The count and the result
      */
     [[nodiscard]] SendStatus sendStatus() const;
@@ -264,20 +267,15 @@ public:
      *          either one.
      *          The transport layer of the library (@ref TLayer4) knows only the own address; with
      *          it enabled, a frame to an additional address is acknowledged but not processed by it.
+     *          The acknowledge is required by the specification: a KNXnet/IP server creates the layer 2
+     *          acknowledges for the additionally accepted individual addresses, each tunnelling connection appears
+     *          as a device of its own (KNX 03_08_04 Tunnelling 2.2.2).
      *
      * @param index   - The place, 0 to SBLIB_BUS_EXTRA_ADDRESSES - 1.
      * @param address - The physical address, 0 to free the place.
      * @return True if the place was set, false if the index is out of range (nothing is changed).
      */
     bool setExtraAddress(uint8_t index, uint16_t address);
-
-    /**
-     * @brief The address of a place.
-     *
-     * @param index - The place, 0 to SBLIB_BUS_EXTRA_ADDRESSES - 1.
-     * @return The physical address, 0 if the place is free or the index is out of range.
-     */
-    [[nodiscard]] uint16_t extraAddress(uint8_t index) const;
 #endif
 
 #ifdef SBLIB_BUS_MONITOR

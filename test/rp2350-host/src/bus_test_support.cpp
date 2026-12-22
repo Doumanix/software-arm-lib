@@ -150,7 +150,7 @@ namespace bustest
         bus = std::make_unique<TestBus>(&addrTables, timer16_1, PIN_EIB_RX, PIN_EIB_TX, CAP0, TIMER_MATCH_MAT0,
                                         &callback);
         bus->begin(OwnAddress);
-        sim::advance(20000); // 42 bit times INIT + 50 bit times wait -> IDLE
+        sim::advance(BUS_IDLE_US); // 42 bit times INIT + 50 bit times wait -> IDLE
     }
 
     uint32_t handlerBeforeUs = 0;
