@@ -1,7 +1,7 @@
 /**
  * Unit tests of the application layer services of BcuDefault with requests in standard and L_Data_Extended frames on
- * the emulated line: A_Memory_Read and A_Memory_Write as T_Data_Individual. The responses are standard
- * frames. Only the public interface of the BCU is used.
+ * the emulated line: A_Memory_Read and A_Memory_Write as T_Data_Individual, A_ADC_Read over a connection. The
+ * responses are standard frames. Only the public interface of the BCU is used.
  *
  * @par
  * This program is free software; you can redistribute it and/or modify
@@ -34,6 +34,27 @@ namespace
 
     // User RAM of a BCU1 below the system RAM from 0060h on (UserRamBCU1)
     constexpr uint16_t RAM_ADDRESS = 0x0010;
+
+    // T_Connect, T_Data_Connected with sequence number 0 and T_Ack (KNX 03_03_04 v01.02.03 2, Figure 3, p. 6)
+    constexpr uint8_t T_CONNECT = 0x80;
+    constexpr uint8_t T_DATA_CONNECTED = 0x40;
+    constexpr uint8_t T_ACK = 0xC2;
+
+    // A_ADC_Read and A_ADC_Response with the channel number in bits 0..5 of the second APCI octet, then the read
+    // count (KNX 03_03_07 v02.01.01 3.5.2, Figures 72 and 73, p. 106)
+    constexpr uint8_t ADC_APCI_HIGH = 0x01;
+    constexpr uint8_t ADC_READ = 0x80;
+    constexpr uint8_t ADC_RESPONSE = 0xC0;
+    constexpr uint8_t READ_COUNT = 8;
+
+    // Channels with bit 4 or 5 of the channel number set
+    constexpr uint8_t CHANNEL_10H = 0x10;
+    constexpr uint8_t CHANNEL_2AH = 0x2A;
+    constexpr uint8_t CHANNEL_3FH = 0x3F;
+
+    // The TPCI octet and the second APCI octet of a standard frame (KNX 03_02_02 v01.03.03 2.2.4.1, p. 27)
+    constexpr size_t TPCI_OCTET = 6;
+    constexpr size_t APCI_LOW_OCTET = 7;
 } // namespace
 
 TEST_CASE("BcuDefault: A_Memory_Read in a standard and an extended frame", "[SBLIB][KNX][BcuDefault]")
@@ -78,4 +99,23 @@ TEST_CASE("BcuDefault: A_Memory_Write in a standard and an extended frame", "[SB
         REQUIRE(ram[i] == data[i]);
     }
     REQUIRE(t.sentFrame().empty()); // a BCU1 sends no response to A_Memory_Write
+}
+
+TEST_CASE("BcuDefault: A_ADC_Response carries the 6 bit channel of the request", "[SBLIB][KNX][BcuDefault]")
+{
+    // The response carries the channel of the request (KNX 03_03_07 v02.01.01 3.5.2, Figure 73, p. 106). Only the
+    // APCI octets are checked, read count and sum of the response are not part of this test.
+    const uint8_t channel = GENERATE(CHANNEL_10H, CHANNEL_2AH, CHANNEL_3FH);
+    const bool extended = GENERATE(false, true);
+    INFO("channel " << static_cast<int>(channel) << ", extended " << extended);
+
+    BcuOnLine<BCU1> t;
+    REQUIRE(t.receive(request(false, false, {T_CONNECT})));
+    const uint8_t adcRead = static_cast<uint8_t>(ADC_READ | channel);
+    REQUIRE(t.receive(request(extended, true, {T_DATA_CONNECTED | ADC_APCI_HIGH, adcRead, READ_COUNT})));
+    REQUIRE(t.sentFrame() == response(false, {T_ACK}));
+    const Frame sent = t.sentFrame();
+    REQUIRE(sent.size() > APCI_LOW_OCTET);
+    CHECK(sent.at(TPCI_OCTET) == (T_DATA_CONNECTED | ADC_APCI_HIGH));
+    CHECK(sent.at(APCI_LOW_OCTET) == (ADC_RESPONSE | channel));
 }
