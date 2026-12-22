@@ -505,15 +505,16 @@ bool BcuDefault::processApci(ApciCommand apciCmd, unsigned char* telegram, const
                     count = 0;
                 }
 
+                // the length of the response decides its frame format, so it is set before the data are read
+                initNpdu(sendBuffer, APCI_MEMORY_HEADER_LENGTH + count);
                 if (!processApciMemoryReadPDU(address, apciMemoryData(sendBuffer), count))
                 {
-                    // address space unreachable, need to respond with count 0
+                    // address space unreachable, need to respond with count 0 and no data
                     count = 0;
+                    initNpdu(sendBuffer, APCI_MEMORY_HEADER_LENGTH);
                 }
 
                 // send a APCI_MEMORY_RESPONSE_PDU response
-                // routing count in high nibble + response length in low nibble
-                sendBuffer[5] = 0x60 + count + APCI_MEMORY_HEADER_LENGTH;
                 setApciCommand(sendBuffer, APCI_MEMORY_RESPONSE_PDU, count);
                 setApciMemoryAddress(sendBuffer, address);
                 return (true);
