@@ -286,7 +286,7 @@ void TLayer4::processTelegramInternal(unsigned char* telegram, const uint8_t tel
         processBroadCastTelegram(apciCmd, telegram, telLength);
         return;
     }
-    else if ((telegram[5] & T_GROUP_ADDRESS_FLAG_Msk)) ///\todo function for this in knx_tpdu.h
+    else if (isGroupAddress(telegram))
     {
         // a group address telegram
         processGroupAddressTelegram(apciCmd, destAddr, telegram, telLength);
@@ -299,11 +299,11 @@ void TLayer4::processTelegramInternal(unsigned char* telegram, const uint8_t tel
     }
 
     ///\todo function to get tpciCommand in knx_tpdu.h
-    unsigned char tpci = telegram[6] & 0xc3; //0b11000011 Transport control field (see KNX 3/3/4 p.6 TPDU)
+    const uint8_t tpci = tpciCommand(telegram);
     const uint16_t senderAddr = senderAddress(telegram);
 
     dump2(telegramCount++;);
-    dumpTelegramInfo(telegram, senderAddr, telegram[6], false, state);
+    dumpTelegramInfo(telegram, senderAddr, telegram[tpciIndex(telegram)], false, state);
 
     if (tpci & T_CONNECTION_CTRL_COMMAND_Msk) // A connection control command
     {
@@ -561,7 +561,7 @@ void TLayer4::sendConControlTelegram(const TPDU cmd, const uint16_t address, con
     // sender address will be set by bus.sendTelegram()
     setDestinationAddress(sendBuffer, address);
     sendBuffer[5] = (uint8_t)0x60; ///\todo set correct routing counter
-    sendBuffer[6] = (uint8_t)cmd;
+    sendBuffer[tpciIndex(sendBuffer)] = static_cast<uint8_t>(cmd);
     if (cmd & T_SEQUENCED_COMMAND) // Add the sequence number if the command shall contain it
     {
         setSequenceNumber(sendBuffer, senderSeqNo);
@@ -612,7 +612,7 @@ void TLayer4::finishedSendingTelegram(const bool successful)
 {
     sendTelegramBufferState = TELEGRAM_FREE;
 
-    const auto tpci = sendTelegram[6] & 0xc3;                                       //0b11000011 Transport control field (see KNX 3/3/4 p.6 TPDU)
+    const auto tpci = tpciCommand(sendTelegram);
     const auto isConnectionControlCommand = (tpci & T_CONNECTION_CTRL_COMMAND_Msk); // A connection control command
 
     if (isConnectionControlCommand)
@@ -640,8 +640,7 @@ void TLayer4::processDirectTelegram(const ApciCommand apciCmd, unsigned char* te
     const uint16_t senderAddr = senderAddress(telegram);
 
     ///\todo function to check for individual_pdu in knx_tpdu.h
-    unsigned char tpci = telegram[6] & 0xfc; //0b11111100 Transport control field (see KNX 3/3/4 p.6 TPDU)
-    if (tpci == 0)
+    if (isUnnumberedDataPdu(telegram))
     {
         // T_Data_Individual-PDU: Allow implementations to overwrite fields (priority, destination)
         const auto sendBuffer = acquireSendBuffer();
@@ -857,7 +856,8 @@ void TLayer4::actionA07SendDirectTelegram()
 
     dump2(
         telegramCount++;
-        dumpTelegramInfo(sendConnectedTelegram, connectedAddr, sendConnectedTelegram[6], true, state);
+        dumpTelegramInfo(sendConnectedTelegram, connectedAddr, sendConnectedTelegram[tpciIndex(sendConnectedTelegram)],
+                         true, state);
         serial.print("sendDirectT");
         serial.print(LOG_SEP);
         serial.print("A07SendTelegram");
