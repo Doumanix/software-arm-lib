@@ -1862,16 +1862,24 @@ uint32_t Bus::monitorSeen() const
 #endif
 
 #ifdef SBLIB_BUS_SEND_RESULT
+namespace
+{
+    // Layout of Bus::sendStatusWord: the count of the ended sending processes above the result
+    constexpr uint32_t SEND_STATUS_COUNT_Pos = 8;
+    constexpr uint32_t SEND_STATUS_COUNT_Msk = 0xffffffu;
+    constexpr uint32_t SEND_STATUS_RESULT_Msk = 0xffu;
+} // namespace
+
 void Bus::recordSendResult(const SendResult result)
 {
-    const uint32_t count = ((sendStatusWord >> 8) + 1) & 0xffffff;
-    sendStatusWord = (count << 8) | static_cast<uint32_t>(result);
+    const uint32_t count = ((sendStatusWord >> SEND_STATUS_COUNT_Pos) + 1) & SEND_STATUS_COUNT_Msk;
+    sendStatusWord = (count << SEND_STATUS_COUNT_Pos) | static_cast<uint32_t>(result);
 }
 
 Bus::SendStatus Bus::sendStatus() const
 {
     const uint32_t word = sendStatusWord; // one read, so count and result belong together
-    return {word >> 8, static_cast<SendResult>(word & 0xff)};
+    return {word >> SEND_STATUS_COUNT_Pos, static_cast<SendResult>(word & SEND_STATUS_RESULT_Msk)};
 }
 
 bool Bus::idle() const
