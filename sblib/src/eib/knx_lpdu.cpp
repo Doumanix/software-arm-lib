@@ -163,6 +163,24 @@ uint16_t telegramSize(const uint8_t* telegram)
     return LPDU_STANDARD_HEADER_LENGTH + (telegram[NPDU_CONTROL_BYTE] & MASK_STANDARD_LENGTH);
 }
 
+uint8_t tpciIndex(const uint8_t* telegram)
+{
+    if (frameType(telegram) == FRAME_EXTENDED)
+    {
+        return LPDU_EXTENDED_HEADER_LENGTH - 1;
+    }
+    return LPDU_STANDARD_HEADER_LENGTH - 1;
+}
+
+uint8_t apduLength(const uint8_t* telegram)
+{
+    if (frameType(telegram) == FRAME_EXTENDED)
+    {
+        return telegram[LPDU_EXTENDED_LENGTH_BYTE];
+    }
+    return telegram[NPDU_CONTROL_BYTE] & MASK_STANDARD_LENGTH;
+}
+
 void setFrameType(uint8_t* telegram, const KNXFrameType newFrameType)
 {
     if (newFrameType == FRAME_EXTENDED)
