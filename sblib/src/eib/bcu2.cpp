@@ -129,11 +129,7 @@ bool BCU2::processApci(const ApciCommand apciCmd, unsigned char* telegram, const
             index = apciPropertyObjectIndex(telegram, tpciOctet);
             id = apciPropertyId(telegram, tpciOctet);
             count = apciPropertyCount(telegram, tpciOctet);
-            address = ((telegram[apduOctetIndex(tpciOctet, APCI_PROPERTY_COUNT_BYTE)] &
-                        APCI_PROPERTY_START_INDEX_HIGH_Msk)
-                       << 4);
-            address = static_cast<uint16_t>(address |
-                                            telegram[apduOctetIndex(tpciOctet, APCI_PROPERTY_START_INDEX_LOW_BYTE)]);
+            address = apciPropertyStartIndex(telegram, tpciOctet);
 
             // The properties set the length of the response, and with it its frame format, before they write the
             // value (PropertiesBCU2::propertyValueReadTelegram()); the octets before the value follow here
@@ -153,7 +149,7 @@ bool BCU2::processApci(const ApciCommand apciCmd, unsigned char* telegram, const
             setApciCommand(sendBuffer, APCI_PROPERTY_VALUE_RESPONSE_PDU, 0);
             setApciPropertyObjectIndex(sendBuffer, responseTpciOctet, index);
             setApciPropertyId(sendBuffer, responseTpciOctet, id);
-            setApciPropertyStartIndex(sendBuffer, responseTpciOctet, apciPropertyStartIndex(telegram, tpciOctet));
+            setApciPropertyStartIndex(sendBuffer, responseTpciOctet, address);
             setApciPropertyCount(sendBuffer, responseTpciOctet, count);
             return (true);
 
