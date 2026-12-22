@@ -12,6 +12,7 @@
 
 #include <sblib/types.h>
 #include "sblib/bits.h"
+#include "sblib/eib/bcu_const.h"
 #include "sblib/eib/knx_lpdu.h"
 
 #define APCI_HIGH_BYTE       (6)
@@ -52,6 +53,34 @@ constexpr uint8_t APCI_MEMORY_HEADER_LENGTH = APCI_MEMORY_DATA_OFFSET - APCI_LOW
  * Largest number that fits into a standard frame
  */
 constexpr uint8_t APCI_MEMORY_MAX_NUMBER = LPDU_STANDARD_MAX_APDU_LENGTH - APCI_MEMORY_HEADER_LENGTH;
+
+/**
+ * Largest number the 6 bit field of an A_Memory-PDU holds
+ * (KNX 03_03_07 v02.01.01 3.5.3, p. 109, and 3.5.4, p. 111: 1 to 63 octets)
+ */
+constexpr uint8_t APCI_MEMORY_MAX_FIELD_NUMBER = APCI_ADDITIONAL_DATA_Msk >> APCI_ADDITIONAL_DATA_Pos;
+
+/**
+ * @brief Largest number of an A_Memory-PDU for a longest APDU
+ * @details The number shall not exceed the maximum APDU length - 3 (KNX 03_03_07 v02.01.01 3.5.3, p. 111, and 3.5.4,
+ *          p. 113) and the 6 bit field.
+ * @param maxApduLength Longest APDU, 15..254
+ * @return The largest number, 12 for 15, 63 from 66 on
+ */
+[[nodiscard]] constexpr uint8_t apciMemoryMaxNumber(const uint8_t maxApduLength)
+{
+    if (maxApduLength - APCI_MEMORY_HEADER_LENGTH > APCI_MEMORY_MAX_FIELD_NUMBER)
+    {
+        return APCI_MEMORY_MAX_FIELD_NUMBER;
+    }
+    return static_cast<uint8_t>(maxApduLength - APCI_MEMORY_HEADER_LENGTH);
+}
+
+/**
+ * Largest number of an A_Memory_Response-PDU the telegram buffers hold (see TelegramBufferSize):
+ * 12 with SBLIB_MAX_APDU_LENGTH 15, 63 with 254
+ */
+constexpr uint8_t APCI_MEMORY_MAX_BUFFER_NUMBER = apciMemoryMaxNumber(SBLIB_MAX_APDU_LENGTH);
 
 /**
  * A_PropertyValue_Read-PDU, A_PropertyValue_Response-PDU and A_PropertyValue_Write-PDU: octets and fields

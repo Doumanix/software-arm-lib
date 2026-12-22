@@ -499,7 +499,7 @@ bool BcuDefault::processApci(ApciCommand apciCmd, unsigned char* telegram, const
 
             if (apciCmd == APCI_MEMORY_READ_PDU)
             {
-                if (count > APCI_MEMORY_MAX_NUMBER)
+                if (count > APCI_MEMORY_MAX_BUFFER_NUMBER)
                 {
                     // does not fit into the response, respond with number 0
                     count = 0;

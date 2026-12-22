@@ -411,8 +411,9 @@ static void setupVerifyMode(Telegram* tel, uint16_t telCount)
     bcuUnderTest->userRam->deviceControl() |= DEVCTRL_MEM_AUTO_RESPONSE;
 }
 
-// A_Memory_Read with number > 12 does not fit into the response (maximum APDU length 15 - 3, KNX 03_03_07 3.5.3):
-// response with number 0 and the requested address
+// A_Memory_Read with a number above the maximum APDU length - 3 (KNX 03_03_07 3.5.3) does not fit into the response:
+// response with number 0 and the requested address. With telegram buffers for standard frames only the maximum APDU
+// length is 15, so 13 and more do not fit.
 static void executeMemoryReadTooMany(const BcuType bcuType, const uint8_t number)
 {
     INFO("A_Memory_Read number " << static_cast<int>(number));
@@ -427,6 +428,21 @@ static void executeMemoryReadTooMany(const BcuType bcuType, const uint8_t number
     Test_Case testCase = {"testCaseMemoryReadTooMany", MANUFACTURER, DEVICE, VERSION, 0, nullptr, tc_setup,
                           nullptr, nullptr, nullptr, telegrams};
     executeTest(bcuType, &testCase);
+}
+
+// The numbers 13 to 63 of executeMemoryReadTooMany(): only with telegram buffers for standard frames, the long
+// responses of the extended frames are tested in test_bcu_default_memory_long.cpp
+static void executeMemoryReadTooManyNumbers(const BcuType bcuType)
+{
+    const bool standardFramesOnly = TelegramBufferSize == telegramBufferSize(LPDU_STANDARD_MAX_APDU_LENGTH);
+    if (!standardFramesOnly)
+    {
+        return;
+    }
+    for (const uint8_t number: {13, 14, 15, 16, 17, 63})
+    {
+        executeMemoryReadTooMany(bcuType, number);
+    }
 }
 
 static Telegram apciMemoryNumber12Telegrams[] =
@@ -666,10 +682,7 @@ TEST_CASE("APCI memory services check number", "[protocol][APCI]")
     }
 
     // number is 6 bit wide (KNX 03_03_07 3.5.3), 16..63 must not be masked to 0..15
-    for (const uint8_t number : {13, 14, 15, 16, 17, 63})
-    {
-        executeMemoryReadTooMany(bcuTypeToTest, number);
-    }
+    executeMemoryReadTooManyNumbers(bcuTypeToTest);
     executeMemoryTest(bcuTypeToTest, "testCaseMemoryNumber12", tc_setup, apciMemoryNumber12Telegrams);
     executeMemoryTest(bcuTypeToTest, "testCaseMemoryWriteTooShort", tc_setup, apciMemoryWriteTooShortTelegrams);
     executeMemoryTest(bcuTypeToTest, "testCaseMemoryWriteTooLong", tc_setup, apciMemoryWriteTooLongTelegrams);
