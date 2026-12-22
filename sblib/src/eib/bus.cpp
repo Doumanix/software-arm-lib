@@ -391,7 +391,8 @@ void Bus::sendTelegramKeepSource(uint8_t* telegram, const uint16_t length)
         serial.println();
     );
 
-    // Start sending if the bus is idle or sending will be triggered in WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE after finishing current TX/RX
+    // Start sending if the bus is idle or sending will be triggered in WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE
+    // after finishing current TX/RX
     noInterrupts();
     if (state == IDLE)
     {
