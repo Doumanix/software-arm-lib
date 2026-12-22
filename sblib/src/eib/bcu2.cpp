@@ -119,6 +119,7 @@ bool BCU2::processApci(const ApciCommand apciCmd, unsigned char* telegram, const
     uint8_t index;
     bool found;
     uint8_t id;
+    uint8_t responseTpciOctet;
     const uint8_t tpciOctet = tpciIndex(telegram);
 
     switch (apciCmd)
@@ -134,20 +135,26 @@ bool BCU2::processApci(const ApciCommand apciCmd, unsigned char* telegram, const
             address = static_cast<uint16_t>(address |
                                             telegram[apduOctetIndex(tpciOctet, APCI_PROPERTY_START_INDEX_LOW_BYTE)]);
 
-            sendBuffer[5] = 0x60 + 5; // routing count in high nibble + response length in low nibble
-            setApciCommand(sendBuffer, APCI_PROPERTY_VALUE_RESPONSE_PDU, 0);
-            sendBuffer[8] = index;
-            sendBuffer[9] = id;
-            sendBuffer[APCI_PROPERTY_COUNT_BYTE] = telegram[apduOctetIndex(tpciOctet, APCI_PROPERTY_COUNT_BYTE)];
-            sendBuffer[APCI_PROPERTY_START_INDEX_LOW_BYTE] =
-                    telegram[apduOctetIndex(tpciOctet, APCI_PROPERTY_START_INDEX_LOW_BYTE)];
-
+            // The properties set the length of the response, and with it its frame format, before they write the
+            // value (PropertiesBCU2::propertyValueReadTelegram()); the octets before the value follow here
             if (apciCmd == APCI_PROPERTY_VALUE_READ_PDU)
                 found = properties->propertyValueReadTelegram(index, (PropertyID)id, count, address, sendBuffer);
             else
                 found = properties->propertyValueWriteTelegram(index, (PropertyID)id, count, address, sendBuffer);
             if (!found)
-                sendBuffer[10] = 0;
+            {
+                // the response carries no elements and no value, the start index is unchanged
+                // (KNX 03_03_07 v02.01.01 3.4.4.1)
+                initNpdu(sendBuffer, PROPERTY_VALUE_HEADER_LENGTH);
+                count = 0;
+            }
+
+            responseTpciOctet = tpciIndex(sendBuffer);
+            setApciCommand(sendBuffer, APCI_PROPERTY_VALUE_RESPONSE_PDU, 0);
+            setApciPropertyObjectIndex(sendBuffer, responseTpciOctet, index);
+            setApciPropertyId(sendBuffer, responseTpciOctet, id);
+            setApciPropertyStartIndex(sendBuffer, responseTpciOctet, apciPropertyStartIndex(telegram, tpciOctet));
+            setApciPropertyCount(sendBuffer, responseTpciOctet, count);
             return (true);
 
         case APCI_PROPERTY_DESCRIPTION_READ_PDU:
