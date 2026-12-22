@@ -112,6 +112,12 @@ public:
     bool setMcbAccess(uint32_t tableIdx, uint8_t access, uint32_t element);
     /// Sets all octets of all elements of the MCB of the table to 0, false if it is invalid or the write is rejected
     bool clearMcb(uint32_t tableIdx);
+    /**
+     * @brief Sets the access byte of the MCB element 1 of the tables 0 to CHECKSUM_ONLY_TABLES - 1 to
+     *        MCB_ACCESS_LOWEST_LEVEL; the access of the application programs is not fixed by the spec and stays.
+     * @return false if @p tableIdx is invalid or the write is rejected
+     */
+    bool setDefaultMcbAccess(uint32_t tableIdx);
 
     /// Error code of the table (PID_ERROR_CODE, KNX 03_05_01 4.2.28), 0 (no error) if @p tableIdx is invalid
     [[nodiscard]] uint8_t errorCode(uint32_t tableIdx) const;
@@ -144,6 +150,21 @@ public:
 
     static constexpr uint32_t KEY_INVALID = 0xFFFFFFFF; //!< no key (KNX 03_03_07 3.5.8)
     static constexpr uint32_t MCB_MAX_ELEMENTS = 3;     //!< most elements of an MCB that clearMcb() clears
+
+    /// The address table, the association table and the group object table use the checksum of the MCB only
+    /// (KNX 03_05_01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5), they are the tables 0 to 2
+    static constexpr uint32_t CHECKSUM_ONLY_TABLES = 3;
+
+    /**
+     * Access byte of the MCB of the tables that use the checksum only: read and write access at the lowest access
+     * level (KNX 03_05_01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5). The read level is in bit 7..4, the write level in bit
+     * 3..0 (Table 12). SYSTEM B has 4 access levels (06 Profiles 4.2, feature 12), level 0 has the maximum and level
+     * 3 the minimum access rights (03_03_07 3.5.7), so the lowest level is 3.
+     */
+    static constexpr uint8_t MCB_ACCESS_LOWEST_LEVEL = 0x33;
+
+    /// @return the layout of the memory
+    [[nodiscard]] const SystemBLayout& memoryLayout() const { return layout; }
 
 private:
     /// @return true if [address, address + count) lies inside the memory

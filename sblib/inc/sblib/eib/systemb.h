@@ -17,6 +17,8 @@
 #include <sblib/eib/addr_tablesSYSTEMB.h>
 #include <sblib/eib/propertiesSYSTEMB.h>
 #include <sblib/eib/systemb/host.h>
+#include <sblib/eib/systemb/properties.h>
+#include <sblib/eib/systemb/property_object_list.h>
 
 /**
  * Class for controlling all BCU related things.
@@ -85,10 +87,16 @@ public:
     /// The @ref SystemBHost of the System B core, see Host
     [[nodiscard]] SystemBHost& systemBHost() { return host; }
 
+    /// The interface objects 0 to 5 of the System B core with their handler
+    [[nodiscard]] SystemBProperties& systemBProperties() { return coreProperties; }
+
+    /// The list of the interface objects, PropertiesSYSTEMB hands the property services to it
+    [[nodiscard]] const PropertyObjectList& propertyObjects() const { return objectList; }
+
     /**
      * BCU2::userMemoryWriteFailed(): every load state machine in Loading goes to Error. Before, each of the objects 1
      * to 5 in Loading gets the error code 1 (PID_ERROR_CODE, KNX 03_05_01 4.2.28, see
-     * PropertiesSYSTEMB::setWriteFailedErrorCode()). The objects in Loaded, Unloaded or Error keep their code.
+     * SystemBProperties::setWriteFailedErrorCode()). The objects in Loaded, Unloaded or Error keep their code.
      */
     void userMemoryWriteFailed() const override;
 
@@ -96,7 +104,7 @@ protected:
     /**
      * The load state of @p objectIdx went to Error in BCU2::storeLoadState() because the user memory couldn't be
      * written: the object gets the error code 1 (PID_ERROR_CODE, KNX 03_05_01 4.2.28, see
-     * PropertiesSYSTEMB::setWriteFailedErrorCode()).
+     * SystemBProperties::setWriteFailedErrorCode()).
      */
     void loadStateWriteFailed(uint8_t objectIdx) const override;
 
@@ -174,6 +182,12 @@ private:
     };
 
     Host host{*this}; //!< see systemBHost()
+
+    /// see systemBProperties(), on the store of the user EEPROM
+    SystemBProperties coreProperties{static_cast<UserEepromSYSTEMB*>(userEeprom)->store(), host,
+                                     PropertiesSYSTEMB::VALUE_OFFSETS};
+
+    PropertyObjectList objectList{coreProperties.objects(), SystemBProperties::OBJECT_COUNT}; //!< see propertyObjects()
 };
 
 #endif /* SBLIB_KNX_SYSTEMB_H_ */

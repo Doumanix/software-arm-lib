@@ -182,13 +182,12 @@ void SYSTEMB::resetToDefaultState()
 
 void SYSTEMB::userMemoryWriteFailed() const
 {
-    const PropertiesSYSTEMB* const systemBProperties = static_cast<PropertiesSYSTEMB*>(properties);
     // before BCU2 sets the load states from Loading to Error; only the objects 1 to 5 have an error code
     for (uint8_t objectIdx = 0; objectIdx < UserEepromBCU2::LOAD_STATE_COUNT; objectIdx++)
     {
         if (userEeprom->loadState(objectIdx) == LS_LOADING)
         {
-            systemBProperties->setWriteFailedErrorCode(objectIdx);
+            coreProperties.setWriteFailedErrorCode(objectIdx);
         }
     }
     MASK0701::userMemoryWriteFailed();
@@ -283,7 +282,7 @@ bool SYSTEMB::Host::readTable(const uint8_t objectIdx, const uint32_t offset, ui
 
 void SYSTEMB::loadStateWriteFailed(const uint8_t objectIdx) const
 {
-    static_cast<PropertiesSYSTEMB*>(properties)->setWriteFailedErrorCode(objectIdx);
+    coreProperties.setWriteFailedErrorCode(objectIdx);
 }
 
 void SYSTEMB::softSystemReset()

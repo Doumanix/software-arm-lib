@@ -263,6 +263,19 @@ bool SystemBStore::setMcbAccess(const uint32_t tableIdx, const uint8_t access, c
     return writeOffset(offset + SystemBLayout::MCB_ACCESS_OFFSET, &access, 1);
 }
 
+bool SystemBStore::setDefaultMcbAccess(const uint32_t tableIdx)
+{
+    if (tableIdx >= SystemBLayout::TABLE_COUNT)
+    {
+        return false;
+    }
+    if (tableIdx >= CHECKSUM_ONLY_TABLES)
+    {
+        return true;
+    }
+    return setMcbAccess(tableIdx, MCB_ACCESS_LOWEST_LEVEL, 1);
+}
+
 bool SystemBStore::clearMcb(const uint32_t tableIdx)
 {
     const uint32_t offset = layout.mcbElementOffset(tableIdx, 1);

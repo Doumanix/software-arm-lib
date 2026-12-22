@@ -12,6 +12,8 @@
 
 #include <sblib/eib/propertiesMASK0701.h>
 #include <sblib/eib/userEepromSYSTEMB.h>
+#include <sblib/eib/systemb/properties.h>
+#include <sblib/eib/systemb/property_object_list.h>
 
 class MASK0701;
 class SYSTEMB;
@@ -27,39 +29,61 @@ constexpr uint16_t userEepromSystembOffset(const uint32_t offset)
     return static_cast<uint16_t>(offset + PPT_USER_EEPROM);
 }
 
+/**
+ * @brief Checks that a property table of the BCU (@p defs, ends with PROPERTY_DEF_TABLE_END) lists the properties of
+ *        the interface object @p object of the System B core in the same order, with the same write enable flag and,
+ *        for a value of the store, at the same offset.
+ */
+constexpr bool sameSystemBProperties(const PropertyDef* defs, const PropertyObject& object,
+                                     const SystemBValueOffsets& offsets)
+{
+    for (uint8_t idx = 0; idx < object.propertyCount; idx++)
+    {
+        const PropertyEntry& entry = object.properties[idx];
+        const bool sameId = (defs[idx].id == static_cast<uint8_t>(entry.id));
+        const bool sameWritable = (((defs[idx].control & PC_WRITABLE) != 0) == entry.writable());
+        bool sameOffset = true;
+        if (entry.handlerControl() == static_cast<uint8_t>(SystemBSource::Store))
+        {
+            sameOffset = ((defs[idx].valAddr & PPT_OFFSET_MASK) ==
+                          offsets.offset(static_cast<SystemBValue>(entry.value)));
+        }
+        if (!sameId || !sameWritable || !sameOffset)
+        {
+            return false;
+        }
+    }
+    return defs[object.propertyCount].id == 0;
+}
+
+/**
+ * The properties of SYSTEM B in the BCU hierarchy: the interface objects 0 to 5 are those of the System B core
+ * (@ref SystemBProperties), the property services go to its list (SYSTEMB::propertyObjects()).
+ */
 class PropertiesSYSTEMB : public PropertiesMASK0701
 {
 public:
     explicit PropertiesSYSTEMB(SYSTEMB* bcuInstance) : PropertiesMASK0701((MASK0701*)bcuInstance), bcu(bcuInstance) {}
 
-    LoadState handleDataRelativeAllocation(const int objectIdx, const uint8_t* payLoad, const int len) override;
-    LoadState handleLoadStateMachine(const int objectIdx, const uint8_t* data, const int len) override;
-    virtual uint16_t crc16(const uint8_t* ptr, int len);
+    /**
+     * A load event of DMP_LoadStateMachineWrite_RCo_IO or _RCo_Mem (KNX 03_05_02 3.28.2, 3.28.3), see
+     * SystemBProperties::loadEvent().
+     */
     int loadProperty(int objectIdx, const uint8_t* data, int len) override;
+
+    /// CRC16-CCITT (KNX 03_05_01 4.2.27.1.2), see SystemBProperties::crc16()
+    virtual uint16_t crc16(const uint8_t* ptr, int len);
+
+    /// A_PropertyDescription_Read through the list of the core, see PropertyObjectList::descriptionRead()
     bool propertyDescReadTelegram(int objectIdx, PropertyID propertyId, int index, uint8_t* sendBuffer) override;
+
+    /// A_PropertyValue_Read through the list of the core, see PropertyObjectList::valueRead()
     bool propertyValueReadTelegram(int objectIdx, PropertyID propertyId, int count, int start, uint8_t* sendBuffer) override;
 
     /**
-     * Processes an A_PropertyValue_Write like PropertiesBCU2::propertyValueWriteTelegram().
-     *
-     * @details A write of PID_LOAD_STATE_CONTROL is a load event of DMP_LoadStateMachineWrite_RCo_IO (KNX 03_05_02
-     *          3.28.3). Like a load event of DMP_LoadStateMachineWrite_RCo_Mem (3.28.2,
-     *          MASK0701::processApciMemoryWritePDU()) it is stored by BCU2::storeLoadState(): MemMapper and extension
-     *          of the user memory first, Error and PID_ERROR_CODE 1 (KNX 03_05_01 4.2.28,
-     *          SYSTEMB::loadStateWriteFailed()) if the user memory can't be written. The response holds the stored load
-     *          state. SYSTEMB keeps no RAM copy of the group addresses except with a MemMapper, for a table outside of
-     *          the user EEPROM and the user RAM (AddrTablesBCU2::memMapperUnreadableInInterrupt());
-     *          AddrTablesSYSTEMB::indexOfAddr() reads the user memory otherwise.
-     *          A write of PID_RUN_STATE_CONTROL of the application program 1 is a run state event (KNX 03_05_01
-     *          4.24.2.3.2 Table 96, transitions Table 97). The property has the type PDT_CONTROL (4.24.2.1), it
-     *          is read as the run state of one octet (Table 95), a write holds the event in its first octet:
-     *          - 00h No Operation and unknown events (4.24.2.3.3): no change.
-     *          - 01h Restart: if the object is loaded, the device restarts after the response like with A_Restart
-     *            (BcuBase::scheduleRestart()), so the application starts again over Halted and Ready to Running.
-     *            Not loaded, it stays Halted and starts when it is loaded.
-     *          - 02h Stop: Terminated if the object is loaded (Figure 65 note c), SYSTEMB::applicationRunning() is
-     *            false until a Restart, an Unload or a reset. Not loaded, it stays Halted.
-     *          The response holds the run state read back, Halted while the object is not loaded.
+     * A_PropertyValue_Write through the list of the core with the value of the request (setWriteRequest()), see
+     * PropertyObjectList::valueWrite() and SystemBProperties::write(). A successful write of a property in the user
+     * EEPROM marks the user EEPROM as modified, like PropertiesBCU2::propertyValueWriteTelegram().
      */
     bool propertyValueWriteTelegram(int objectIdx, PropertyID propertyId, int count, int start, uint8_t* sendBuffer) override;
 
@@ -72,22 +96,21 @@ public:
      */
     void setWriteRequest(const uint8_t* telegram, int telegramLength);
 
-    /**
-     * Sets PID_ERROR_CODE of the interface object @p objectIdx (1 to 5) when a failed write of the user memory takes
-     * its load state to Error: SYSTEMB::userMemoryWriteFailed() for the objects in Loading,
-     * SYSTEMB::loadStateWriteFailed() for the object BCU2::storeLoadState() couldn't store.
-     *
-     * @details The code is 1, "general device fault (e.g. RAM, EEPROM, UI, watchdog, ...)" of DPT_ErrorClass_System
-     *          (KNX 03_07_02 20.011): writing the non-volatile memory failed, not its size (that is 6). KNX 03_05_01
-     *          4.2.28 assigns no code to a cause, so this is an interpretation. The property holds "the last error
-     *          that occurred before the load state 'Error' is set" (4.2.28): a write failure while the load event
-     *          cleans up (e.g. after the code 6 or 8 of the data relative allocation) replaces the code of the load
-     *          event. Both callers only reach objects that change to Error with this load event, an object that is in
-     *          Error already keeps its code. The code is in the user EEPROM like the load state: if the flush fails, it
-     *          stays in the RAM mirror until the next flush. Unload sets it to 0. The device object and other indexes
-     *          have no error code and are ignored.
-     */
-    void setWriteFailedErrorCode(int objectIdx) const;
+    /// Places of the values of the interface objects 0 to 5 in the user EEPROM, for SystemBProperties
+    static constexpr SystemBValueOffsets VALUE_OFFSETS = {{
+        UserEepromBCU2::manufacturerHOffset,
+        UserEepromBCU2::portADDROffset,
+        UserEepromSYSTEMB::routeCntOffset,
+        UserEepromSYSTEMB::maxRetransmitOffset,
+        UserEepromBCU2::serviceControlOffset,
+        UserEepromBCU2::serialOffset,
+        UserEepromBCU2::orderOffset,
+        UserEepromBCU2::orderInfoOffset,
+        UserEepromSYSTEMB::eibObjVerOffset,
+        UserEepromBCU2::appPeiTypeOffset,
+        UserEepromSYSTEMB::commsSeg0VerOffset,
+        UserEepromSYSTEMB::COMMS_SEG0_PEI_TYPE_OFFSET,
+    }};
 
 protected:
     const PropertyDef* const* propertiesTab() const override { return PROPERTIES_TAB_SYSTEMB; }
@@ -97,108 +120,23 @@ private:
     const uint8_t* writeData = nullptr; //!< value of the A_PropertyValue_Write, see setWriteRequest()
     int writeDataLength = 0;            //!< octets of writeData
 
-    /**
-     * A write of the user memory failed during the load process: like the failed write of a property in
-     * PropertiesBCU2::propertyValueWriteTelegram(), every load state machine in Loading goes to Error with
-     * PID_ERROR_CODE 1 (KNX 03_05_01 4.23.2.3.2, SYSTEMB::userMemoryWriteFailed()). A debug build stops then
-     * (failHardInDebug()).
-     *
-     * @return LS_ERROR, the result of the load event
-     */
-    LoadState downloadWriteFailed() const;
+    // max_nr_of_elem of PID_TABLE has 12 bit (KNX 03_03_07 3.4.3.2)
+    static constexpr uint32_t MAX_NR_OF_ELEM_LIMIT = 0xFFF;
+    static_assert(SystemBProperties::tableMaxElements(UserEepromSYSTEMB::LAYOUT, ADDRESS_TABLE_ENTRY_SIZE) <=
+                          MAX_NR_OF_ELEM_LIMIT,
+                  "max_nr_of_elem of PID_TABLE has 12 bit");
+    static_assert(SystemBProperties::tableMaxElements(UserEepromSYSTEMB::LAYOUT, ASSOCIATION_TABLE_ENTRY_SIZE) <=
+                          MAX_NR_OF_ELEM_LIMIT,
+                  "max_nr_of_elem of PID_TABLE has 12 bit");
+    static_assert(SystemBProperties::tableMaxElements(UserEepromSYSTEMB::LAYOUT, GROUP_OBJECT_TABLE_ENTRY_SIZE) <=
+                          MAX_NR_OF_ELEM_LIMIT,
+                  "max_nr_of_elem of PID_TABLE has 12 bit");
 
-    /**
-     * Maximum number of elements of a property of the property tables: the elements of the MCB for PID_MCB_TABLE of
-     * the interface objects 1 to 5 (UserEepromSYSTEMB::mcbElements()), the entries that fit into the whole range of
-     * the data relative allocation [UserEepromSYSTEMB::ALLOCATION_START, UserEepromSYSTEMB::ALLOCATION_END) for
-     * PID_TABLE of the table objects (see tableEntrySize()), 1 for all other properties. The maximum of PID_TABLE is
-     * fixed in the device and does not depend on the allocated segment, so it is never 0. The other arrays have a
-     * fixed length, so the current number is the maximum number.
-     *
-     * @return the number of elements
+    /*
+     * The property tables below are the view of the BCU on the interface objects 0 to 5: propertyDef() finds the
+     * value of a property in the user EEPROM or the user RAM through them. The values and the property services come
+     * from the System B core, the static_asserts behind the tables bind both to the same properties.
      */
-    int propertyElements(int objectIdx, PropertyID propertyId) const;
-
-    /**
-     * Size of an entry of PID_TABLE of the table object @p objectIdx: a group address of the address table (KNX
-     * 03_05_01 4.16.8.2.4, Table 78), an association of the association table (4.17.5.2.5, Table 82), a group
-     * object descriptor of the group object table (4.18.6.2.4.1.1, Table 86).
-     *
-     * @return the size in octets, 0 if the object has no PID_TABLE
-     */
-    [[nodiscard]] static uint32_t tableEntrySize(int objectIdx);
-
-    /**
-     * Read a part of the table of PID_TABLE of the table object @p objectIdx: AddrTables::readAddrTable() for the
-     * address table, AddrTables::readAssocTable() for the association table, ComObjects::readObjectConfigTable() for
-     * the group object table.
-     *
-     * @param offset  offset of the first octet, 0 is the length field
-     * @return false if the octets are not readable or the object has no PID_TABLE
-     */
-    [[nodiscard]] bool readTable(int objectIdx, uint32_t offset, uint8_t* buffer, uint32_t length) const;
-
-    /**
-     * Number of entries that fit into the segment allocated for the table object @p objectIdx at the moment
-     * (UserEepromSYSTEMB::allocationSize()), 0 without an allocation. It limits the reading of PID_TABLE to the
-     * segment.
-     *
-     * @return the number of entries
-     */
-    [[nodiscard]] uint32_t allocatedTableEntries(int objectIdx) const;
-
-    /**
-     * Current number of entries of PID_TABLE of the table object @p objectIdx, the length at the start of the table
-     * (see readTable()). The content is valid in the load state Loaded only (KNX 03_05_01 4.16.8.2.4, 4.17.5.2.5,
-     * 4.18.6.2.4.1.1), so the number is 0 in the other load states and without a table. It is at most the number of
-     * entries in the allocated segment (see allocatedTableEntries()).
-     */
-    [[nodiscard]] uint32_t tableEntryCount(int objectIdx) const;
-
-    /**
-     * Response to A_PropertyValue_Read of PID_TABLE of the table object @p objectIdx (KNX 03_05_01 4.16.8.2.4,
-     * 4.17.5.2.5, 4.18.6.2.4.1.1): element 0 holds the current number of entries, the element n the n-th entry of
-     * tableEntrySize() octets, read through readTable().
-     *
-     * @return false if the elements are not readable or do not fit into the response
-     */
-    bool tableReadTelegram(int objectIdx, int count, int start, uint8_t* sendBuffer);
-
-    /**
-     * Read @p count elements of PID_MCB_TABLE of the interface object @p objectIdx through the Memory API.
-     *
-     * @param first  first element, 1 to UserEepromSYSTEMB::mcbElements()
-     * @param dst    buffer for count * 8 octets
-     * @return false if the elements are not readable
-     */
-    bool readMcbElements(int objectIdx, int first, int count, uint8_t* dst) const;
-
-    /**
-     * A_PropertyValue_Write of PID_MCB_TABLE of the interface object @p objectIdx: @p len octets of the elements from
-     * the 1-based element @p first on, @p dataLen is the number of octets the telegram holds behind the value octet.
-     * The response holds the value read back.
-     *
-     * @return false if the load state is not Loading, @p len does not match @p dataLen, or the write failed
-     */
-    bool mcbWriteTelegram(int objectIdx, int count, int first, const uint8_t* data, int len, int dataLen,
-                          uint8_t* sendBuffer);
-
-    static constexpr int SBLIB_VERSION_MAJOR_Pos = 8;         //!< high byte of SBLIB_VERSION
-    static constexpr uint16_t SBLIB_VERSION_MINOR_Msk = 0xFF; //!< low byte of SBLIB_VERSION
-    static constexpr int DPT217_VERSION_Pos = 6;              //!< the version number lies above the revision number
-    static constexpr uint16_t DPT217_VERSION_MAX = 31;        //!< the version number has 5 bit
-    static constexpr uint16_t DPT217_REVISION_MAX = 63;       //!< the revision number has 6 bit
-
-    /**
-     * PID_VERSION of the device object: sblib version as DPT_Version (217.001, U5U5U6, KNX Spec 03_07_02 3.42),
-     * magic number 0, version number = high byte and revision number = low byte of SBLIB_VERSION
-     */
-    static constexpr uint16_t VERSION_DPT217 =
-        ((SBLIB_VERSION >> SBLIB_VERSION_MAJOR_Pos) << DPT217_VERSION_Pos) | (SBLIB_VERSION & SBLIB_VERSION_MINOR_Msk);
-    static_assert((SBLIB_VERSION >> SBLIB_VERSION_MAJOR_Pos) <= DPT217_VERSION_MAX,
-                  "the high byte of SBLIB_VERSION must fit into the 5 bit version number");
-    static_assert((SBLIB_VERSION & SBLIB_VERSION_MINOR_Msk) <= DPT217_REVISION_MAX,
-                  "the low byte of SBLIB_VERSION must fit into the 6 bit revision number");
 
     /**
      * The properties of the device object (index 0)
@@ -226,14 +164,15 @@ private:
         {PID_MAX_APDULENGTH, PDT_UNSIGNED_INT, SBLIB_MAX_APDU_LENGTH},
         // PDT_VERSION does not fit into PropertyDef::control (bit 5 is PC_POINTER), so PDT_GENERIC_02 is used (alt. in
         // 03_05_01 4.2.25). Bytes of PDT_GENERIC_02 are sent as stored, so the constant is stored byte swapped.
-        {PID_VERSION, PDT_GENERIC_02, ((VERSION_DPT217 & 0xFF) << 8) | (VERSION_DPT217 >> 8)},
+        {PID_VERSION, PDT_GENERIC_02,
+         ((SystemBProperties::VERSION_DPT217 & 0xFF) << 8) | (SystemBProperties::VERSION_DPT217 >> 8)},
         // stored at 010Eh and 010Fh like in a BCU, the property format differs from the stored one for
-        // PID_MAX_RETRY_COUNT, see propertyValueReadTelegram() and propertyValueWriteTelegram()
+        // PID_MAX_RETRY_COUNT, see SystemBProperties
         {PID_ROUTING_COUNT, PDT_UNSIGNED_CHAR | PC_WRITABLE | PC_POINTER,
          userEepromSystembOffset(UserEepromSYSTEMB::routeCntOffset)},
         {PID_MAX_RETRY_COUNT, PDT_GENERIC_01 | PC_WRITABLE | PC_POINTER,
          userEepromSystembOffset(UserEepromSYSTEMB::maxRetransmitOffset)},
-        // not stored, bit 0 is the programming mode of the BCU, see propertyValueReadTelegram(). PDT_BITSET8 does
+        // not stored, bit 0 is the programming mode of the BCU, see SystemBProperties. PDT_BITSET8 does
         // not fit into PropertyDef::control (bit 5 is PC_POINTER), so PDT_GENERIC_01 is used.
         {PID_PROGMODE, PDT_GENERIC_01 | PC_WRITABLE, 0},
         PROPERTY_DEF_TABLE_END
@@ -248,11 +187,11 @@ private:
      * used. The value is the DPT_ErrorClass_System (20.011) stored in the EEPROM, see UserEepromSYSTEMB::errorCode().
      *
      * PID_TABLE_REFERENCE is a PDT_UNSIGNED_LONG (20 bit address, upper bits 0, KNX 03_05_01 4.2.7), but the EEPROM
-     * only holds the 16 bit address, see propertyValueReadTelegram().
+     * only holds the 16 bit address, see SystemBProperties::read().
      *
      * PID_TABLE (3/(3), 06 Profiles A.2.4, column 07B0h) is read only. Its PDT_UNSIGNED_INT holds a group address
      * (KNX 03_05_01 4.16.8.2.4, Table 77 and Table 78). The value is read from the table at the table reference, see
-     * tableReadTelegram(). The maximum number of elements is fixed, see propertyElements().
+     * SystemBProperties::read(). The maximum number of elements is fixed, see SystemBProperties::maxElements().
      */
     static constexpr PropertyDef ADDR_TAB_PROPS[7] =
     {
@@ -274,8 +213,8 @@ private:
      *
      * PID_TABLE (3/(3), 06 Profiles A.2.5, column 07B0h) is read only. Its PDT_GENERIC_04 shows the format 1 of the
      * table (KNX 03_05_01 4.17.5.2.5, Table 82). The value is not stored at a fixed place but read from the table at
-     * the table reference, see tableReadTelegram(). The maximum number of elements is fixed, see
-     * propertyElements().
+     * the table reference, see SystemBProperties::read(). The maximum number of elements is fixed, see
+     * SystemBProperties::maxElements().
      */
     static constexpr PropertyDef ASSOC_TAB_PROPS[7] =
     {
@@ -297,8 +236,8 @@ private:
      *
      * PID_TABLE (3/(3), 06 Profiles A.2.8, column 07B0h) is read only. Its PDT_GENERIC_02 holds a group object
      * descriptor of the format 1 (KNX 03_05_01 4.18.6.2.4.1.1, Table 85 to Table 87). The value is read from the table
-     * at the table reference, see tableReadTelegram(). The maximum number of elements is fixed, see
-     * propertyElements().
+     * at the table reference, see SystemBProperties::read(). The maximum number of elements is fixed, see
+     * SystemBProperties::maxElements().
      */
     static constexpr PropertyDef GROUP_OBJECT_TAB_PROPS[7] =
     {
@@ -318,7 +257,7 @@ private:
      * The properties of the application program 1 object (index 4)
      *
      * PID_RUN_STATE_CONTROL is "(3/3)" (06 Profiles A.2.6, column 07B0h): optional, if implemented it must be
-     * writable. A write is a run state event (KNX 03_05_01 4.24.2.3.2), see propertyValueWriteTelegram().
+     * writable. A write is a run state event (KNX 03_05_01 4.24.2.3.2), see SystemBProperties::write().
      * The type is PDT_CONTROL, PDT_UNSIGNED_CHAR is for the masks 0020h and 0701h only (KNX 03_05_01 note 94).
      */
     static constexpr PropertyDef APP_PROGRAM1_PROPS[9] =
@@ -344,7 +283,7 @@ private:
      *
      * PID_RUN_STATE_CONTROL is "3/(3)" (06 Profiles A.2.7, column 07B0h). It has the minimum implementation of KNX
      * 03_05_01 4.24.2.1: read only, it shows the current state only. The run state is not stored but read from the
-     * load state of the object, see propertyValueReadTelegram().
+     * load state of the object, see SystemBProperties::read().
      */
     static constexpr PropertyDef APP_PROGRAM2_PROPS[9] =
     {
@@ -377,5 +316,23 @@ private:
         APP_PROGRAM1_PROPS,     //!> Interface Object 4, application program 1
         APP_PROGRAM2_PROPS      //!> Interface Object 5, application program 2
     };
+
+    static_assert(sameSystemBProperties(DEVICE_OBJECT_PROPS, SystemBProperties::OBJECTS[OT_DEVICE], VALUE_OFFSETS),
+                  "the device object of the BCU and of the core differ");
+    static_assert(sameSystemBProperties(ADDR_TAB_PROPS, SystemBProperties::OBJECTS[OBJECT_IDX_ADDRESS_TABLE],
+                                        VALUE_OFFSETS),
+                  "the address table object of the BCU and of the core differ");
+    static_assert(sameSystemBProperties(ASSOC_TAB_PROPS, SystemBProperties::OBJECTS[OBJECT_IDX_ASSOCIATION_TABLE],
+                                        VALUE_OFFSETS),
+                  "the association table object of the BCU and of the core differ");
+    static_assert(sameSystemBProperties(GROUP_OBJECT_TAB_PROPS,
+                                        SystemBProperties::OBJECTS[OBJECT_IDX_GROUP_OBJECT_TABLE], VALUE_OFFSETS),
+                  "the group object table object of the BCU and of the core differ");
+    static_assert(sameSystemBProperties(APP_PROGRAM1_PROPS,
+                                        SystemBProperties::OBJECTS[OBJECT_IDX_APPLICATION_PROGRAM1], VALUE_OFFSETS),
+                  "the application program 1 object of the BCU and of the core differ");
+    static_assert(sameSystemBProperties(APP_PROGRAM2_PROPS,
+                                        SystemBProperties::OBJECTS[OBJECT_IDX_APPLICATION_PROGRAM2], VALUE_OFFSETS),
+                  "the application program 2 object of the BCU and of the core differ");
 };
 #endif /* SBLIB_KNX_PROPERTIES_SYSTEMB_H_ */

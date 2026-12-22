@@ -69,14 +69,10 @@ public:
     static constexpr uint32_t KEY_TABLE_START = ALLOCATION_SIZE_FIELD_END;             //!< 0x33DC
     static constexpr uint32_t KEY_TABLE_END = KEY_TABLE_START + KEY_LEVELS * KEY_SIZE; //!< 0x33E8, behind the last key
 
-    /**
-     * Access byte of the MCB of the address table, the association table and the group object table: read and write
-     * access at the lowest access level (KNX 03_05_01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5). The read level is in bit
-     * 7..4, the write level in bit 3..0 (Table 12). SYSTEM B has 4 access levels (06 Profiles 4.2, feature 12), level 0
-     * has the maximum and level 3 the minimum access rights (03_03_07 3.5.7), so the lowest level is 3.
-     */
-    static constexpr uint8_t MCB_ACCESS_LOWEST_LEVEL = 0x33;
-    static constexpr uint32_t CHECKSUM_ONLY_TABLES = 3; //!< the tables 0 to 2 use the checksum of the MCB only
+    /// Access byte of the MCB of the tables 0 to 2, see SystemBStore::MCB_ACCESS_LOWEST_LEVEL
+    static constexpr uint8_t MCB_ACCESS_LOWEST_LEVEL = SystemBStore::MCB_ACCESS_LOWEST_LEVEL;
+    /// The tables 0 to 2 use the checksum of the MCB only, see SystemBStore::CHECKSUM_ONLY_TABLES
+    static constexpr uint32_t CHECKSUM_ONLY_TABLES = SystemBStore::CHECKSUM_ONLY_TABLES;
 
     explicit UserEepromSYSTEMB() : UserEepromSYSTEMB(USER_EEPROM_START, USER_EEPROM_SIZE, USER_EEPROM_FLASH_SIZE) {}
 
@@ -157,19 +153,7 @@ public:
      *
      * @return false if @p tableIdx is invalid or the write is rejected
      */
-    bool setDefaultMcbAccess(const uint32_t tableIdx)
-    {
-        if (tableIdx >= MCB_COUNT)
-        {
-            return false;
-        }
-
-        if (tableIdx >= CHECKSUM_ONLY_TABLES)
-        {
-            return true;
-        }
-        return setMcbAccess(tableIdx, MCB_ACCESS_LOWEST_LEVEL);
-    }
+    bool setDefaultMcbAccess(const uint32_t tableIdx) { return systemBStore.setDefaultMcbAccess(tableIdx); }
 
     /**
      * Sets all octets of all elements of the MCB of a table to 0 through the Memory API.
