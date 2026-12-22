@@ -94,14 +94,17 @@ void Bus::begin(const uint16_t physicalAddress)
     rx_error = RX_OK;
     tx_error = TX_OK;
 #ifdef SBLIB_BUS_SEND_RESULT
+    // The interrupt may end the sending at any time: check, count and discard under one lock, as stopImmediately()
+    noInterrupts();
     if (sendCurTelegram != nullptr)
     {
-        noInterrupts();
         recordSendResult(SendResult::Aborted);
-        interrupts();
     }
-#endif
     sendCurTelegram = nullptr;
+    interrupts();
+#else
+    sendCurTelegram = nullptr;
+#endif
     stopped = false;
     prepareForSending();
     //initialize bus-timer( e.g. defined as 16bit timer1)

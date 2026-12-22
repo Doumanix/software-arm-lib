@@ -281,6 +281,39 @@ TEST_CASE("bus send result: begin() while a frame is queued discards it, visible
     CHECK(callback.finished == 0);
 }
 
+TEST_CASE("bus send result: the sending ends in begin() before the interrupts are locked, counted once",
+          "[rp2350][bus][result]")
+{
+    // The acknowledge arrives (interrupt) after begin() looked at the queued frame and before it locks the interrupts:
+    // the frame ended with Acknowledged and must not be counted a second time as Aborted
+    startBus();
+    Peer peer;
+    runReplies(peer, {Reply::Ack});
+    send(groupWrite());
+    sim::advance(3000);
+    REQUIRE(bus->sendingFrame());
+    bool injected = false;
+    sim::setInterruptBoundaryHook(
+            [&injected](const sim::InterruptBoundary boundary)
+            {
+                if (!injected && boundary == sim::InterruptBoundary::BeforeDisable)
+                {
+                    injected = true;
+                    sim::advance(100000);
+                }
+            });
+    bus->begin(OwnAddress);
+    sim::setInterruptBoundaryHook({});
+    CHECK(injected);
+    checkStatus(1, Result::Acknowledged);
+    CHECK_FALSE(bus->sendingFrame());
+
+    // counter-check: begin() with a frame still queued counts it as Aborted (case above)
+    send(groupWrite());
+    bus->begin(OwnAddress);
+    checkStatus(2, Result::Aborted);
+}
+
 TEST_CASE("bus send result: given up after lost arbitrations is NotSent", "[rp2350][bus][result]")
 {
     // The frame never was sent completely (collision in byte 2 on every attempt, see test_bus_collision.cpp)
