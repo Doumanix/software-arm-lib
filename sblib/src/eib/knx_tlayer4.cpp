@@ -286,7 +286,7 @@ void TLayer4::processTelegramInternal(unsigned char* telegram, const uint8_t tel
         processBroadCastTelegram(apciCmd, telegram, telLength);
         return;
     }
-    else if ((telegram[5] & T_GROUP_ADDRESS_FLAG_Msk)) ///\todo function for this in knx_tpdu.h
+    else if (isGroupAddress(telegram))
     {
         // a group address telegram
         processGroupAddressTelegram(apciCmd, destAddr, telegram, telLength);
@@ -299,23 +299,25 @@ void TLayer4::processTelegramInternal(unsigned char* telegram, const uint8_t tel
     }
 
     ///\todo function to get tpciCommand in knx_tpdu.h
-    unsigned char tpci = telegram[6] & 0xc3; //0b11000011 Transport control field (see KNX 3/3/4 p.6 TPDU)
+    const uint8_t tpciOctet = tpciIndex(telegram);
+    const uint8_t tpci = tpciCommand(telegram, tpciOctet);
     const uint16_t senderAddr = senderAddress(telegram);
 
     dump2(telegramCount++;);
-    dumpTelegramInfo(telegram, senderAddr, telegram[6], false, state);
+    dumpTelegramInfo(telegram, senderAddr, telegram[tpciOctet], false, state);
 
     if (tpci & T_CONNECTION_CTRL_COMMAND_Msk) // A connection control command
     {
-        processConControlTelegram(senderAddr, (TPDU)tpci, telegram, telLength);
+        processConControlTelegram(senderAddr, (TPDU)tpci, telegram, telLength, tpciOctet);
     }
     else
     {
-        processDirectTelegram(apciCmd, telegram, telLength);
+        processDirectTelegram(apciCmd, telegram, telLength, tpciOctet);
     }
 }
 
-void TLayer4::processConControlTelegram(const uint16_t& senderAddr, const TPDU& tpci, unsigned char* telegram, const uint8_t& telLength)
+void TLayer4::processConControlTelegram(const uint16_t& senderAddr, const TPDU& tpci, unsigned char* telegram,
+                                        const uint8_t& telLength, const uint8_t tpciOctet)
 {
     bool result = false;
     switch (tpci)
@@ -329,7 +331,7 @@ void TLayer4::processConControlTelegram(const uint16_t& senderAddr, const TPDU& 
             break;
 
         default:
-            result = processConControlAcknowledgmentPDU(senderAddr, tpci, telegram, telLength);
+            result = processConControlAcknowledgmentPDU(senderAddr, tpci, telegram, telLength, tpciOctet);
             break;
     }
 
@@ -425,7 +427,8 @@ bool TLayer4::processConControlDisconnectPDU(const uint16_t senderAddr)
     return (true);
 }
 
-bool TLayer4::processConControlAcknowledgmentPDU(const uint16_t senderAddr, const TPDU& tpci, unsigned char* telegram, const uint8_t telLength)
+bool TLayer4::processConControlAcknowledgmentPDU(const uint16_t senderAddr, const TPDU& tpci, unsigned char* telegram,
+                                                 const uint8_t telLength, const uint8_t tpciOctet)
 {
     if (!(tpci & T_ACKNOWLEDGE_Msk))
     {
@@ -471,7 +474,7 @@ bool TLayer4::processConControlAcknowledgmentPDU(const uint16_t senderAddr, cons
             return (false);
         }
 
-        const uint8_t curSeqNo = sequenceNumber(telegram);
+        const uint8_t curSeqNo = sequenceNumber(telegram, tpciOctet);
         // check if we got correct sequence number
         if (curSeqNo != seqNoSend)
         {
@@ -506,7 +509,7 @@ bool TLayer4::processConControlAcknowledgmentPDU(const uint16_t senderAddr, cons
         );
 
         // check CLOSED state for events E11, E12, E13, E14
-        const uint8_t curSeqNo = sequenceNumber(telegram);
+        const uint8_t curSeqNo = sequenceNumber(telegram, tpciOctet);
         if ((state == CLOSED) || (curSeqNo != seqNoSend) || (connectedAddr != senderAddr))
         {
             dump2(
@@ -558,14 +561,16 @@ void TLayer4::sendConControlTelegram(const TPDU cmd, const uint16_t address, con
     const auto sendBuffer = acquireSendBuffer();
 
     initLpdu(sendBuffer, PRIORITY_SYSTEM, false, FRAME_STANDARD); // connection control commands always in system priority
+    // The TPCI is written right after initLpdu(), while the frame type is known
+    uint8_t tpci = static_cast<uint8_t>(cmd);
+    if ((cmd & T_SEQUENCED_COMMAND) != 0) // Add the sequence number if the command shall contain it
+    {
+        tpci = sequencedTpci(tpci, senderSeqNo);
+    }
+    sendBuffer[tpciIndex(sendBuffer)] = tpci;
     // sender address will be set by bus.sendTelegram()
     setDestinationAddress(sendBuffer, address);
     sendBuffer[5] = (uint8_t)0x60; ///\todo set correct routing counter
-    sendBuffer[6] = (uint8_t)cmd;
-    if (cmd & T_SEQUENCED_COMMAND) // Add the sequence number if the command shall contain it
-    {
-        setSequenceNumber(sendBuffer, senderSeqNo);
-    }
 
     dump2(
         telegramCount++;
@@ -612,7 +617,7 @@ void TLayer4::finishedSendingTelegram(const bool successful)
 {
     sendTelegramBufferState = TELEGRAM_FREE;
 
-    const auto tpci = sendTelegram[6] & 0xc3;                                       //0b11000011 Transport control field (see KNX 3/3/4 p.6 TPDU)
+    const auto tpci = tpciCommand(sendTelegram);
     const auto isConnectionControlCommand = (tpci & T_CONNECTION_CTRL_COMMAND_Msk); // A connection control command
 
     if (isConnectionControlCommand)
@@ -630,7 +635,8 @@ void TLayer4::finishedSendingTelegram(const bool successful)
     }
 }
 
-void TLayer4::processDirectTelegram(const ApciCommand apciCmd, unsigned char* telegram, const uint8_t telLength)
+void TLayer4::processDirectTelegram(const ApciCommand apciCmd, unsigned char* telegram, const uint8_t telLength,
+                                    const uint8_t tpciOctet)
 {
     dump2(
         serial.print("DirectTele");
@@ -640,8 +646,7 @@ void TLayer4::processDirectTelegram(const ApciCommand apciCmd, unsigned char* te
     const uint16_t senderAddr = senderAddress(telegram);
 
     ///\todo function to check for individual_pdu in knx_tpdu.h
-    unsigned char tpci = telegram[6] & 0xfc; //0b11111100 Transport control field (see KNX 3/3/4 p.6 TPDU)
-    if (tpci == 0)
+    if (isUnnumberedDataPdu(telegram, tpciOctet))
     {
         // T_Data_Individual-PDU: Allow implementations to overwrite fields (priority, destination)
         const auto sendBuffer = acquireSendBuffer();
@@ -658,7 +663,7 @@ void TLayer4::processDirectTelegram(const ApciCommand apciCmd, unsigned char* te
         return;
     }
 
-    const uint8_t seqNo = sequenceNumber(telegram);
+    const uint8_t seqNo = sequenceNumber(telegram, tpciOctet);
 
     // check for event E07 or CLOSED state of events E04, E05, E06
     if ((connectedAddr != senderAddr) || (state == CLOSED))
@@ -857,7 +862,8 @@ void TLayer4::actionA07SendDirectTelegram()
 
     dump2(
         telegramCount++;
-        dumpTelegramInfo(sendConnectedTelegram, connectedAddr, sendConnectedTelegram[6], true, state);
+        dumpTelegramInfo(sendConnectedTelegram, connectedAddr, sendConnectedTelegram[tpciIndex(sendConnectedTelegram)],
+                         true, state);
         serial.print("sendDirectT");
         serial.print(LOG_SEP);
         serial.print("A07SendTelegram");
