@@ -650,12 +650,13 @@ void TLayer4::processDirectTelegram(const ApciCommand apciCmd, unsigned char* te
     ///\todo function to check for individual_pdu in knx_tpdu.h
     if (isUnnumberedDataPdu(telegram, tpciOctet))
     {
-        // T_Data_Individual-PDU: Allow implementations to overwrite fields (priority, destination)
+        // T_Data_Individual-PDU: Allow implementations to overwrite the priority. processApci() may choose an
+        // extended frame for a long response (initNpdu()), so the destination is set afterwards in its format.
         const auto sendBuffer = acquireSendBuffer();
         initLpdu(sendBuffer, priority(telegram), false, FRAME_STANDARD); // same priority as received
-        setDestinationAddress(sendBuffer, senderAddr);
         if (processApci(apciCmd, telegram, telLength, sendBuffer))
         {
+            setDestinationAddress(sendBuffer, senderAddr);
             sendPreparedTelegram();
         }
         else
@@ -792,7 +793,8 @@ void TLayer4::actionA02sendAckPduAndProcessApci(const ApciCommand apciCmd, const
     // messages lingering in the buffer. The message will not be sent prematurely as the sending is
     // triggered in loop(), which can only execute after this function returns.
     *sendBufferState = TELEGRAM_ACQUIRED;
-    // The application layer writes the APDU relative to the TPCI octet, so the header is set before
+    // The application layer writes the APDU relative to the TPCI octet, so the header is set before. processApci()
+    // may choose an extended frame for a long response (initNpdu()), the destination follows in its format.
     initLpdu(sendBuffer, priority(telegram), false, FRAME_STANDARD);
     const auto sendResponse = processApci(apciCmd, telegram, telLength, sendBuffer);
     if (sendResponse)

@@ -226,6 +226,20 @@ uint8_t tpciIndex(const uint8_t* telegram);
 uint8_t apduLength(const uint8_t* telegram);
 
 /**
+ * Set the frame format, the address type, the hop count and the length field of a telegram to an individual address
+ * for an APDU of the given length. An APDU of up to 15 octets is sent in a standard frame, a longer one in an
+ * L_Data_Extended frame with EFF 0000b.
+ * @details Octet 5 of a standard frame, CTRLE (octet 1) and the length field (octet 6) of an extended frame
+ *          (KNX 03_02_02 v01.03.03 2.2.4.1, p. 27, 2.2.5.1, p. 29, and 2.2.5.3, p. 29), hop count 6
+ *          (KNX 03_03_07 v02.01.01 hop_count_type "standard NL hop count").
+ *          Call it after initLpdu() and before the addresses, the TPCI and the APDU are written: their positions
+ *          depend on the frame format (see tpciIndex()). Nothing in the buffer is moved.
+ * @param telegram   Pointer to the telegram buffer
+ * @param apduLength The APDU length, the number of octets after the TPCI octet, 0..254
+ */
+void initNpdu(uint8_t* telegram, uint8_t apduLength);
+
+/**
  * Return the area number of a given physical KNX address
  * @param address Individual KNX address
  * @return The area number of the individual address
