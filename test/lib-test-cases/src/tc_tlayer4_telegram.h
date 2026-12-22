@@ -552,5 +552,16 @@ static Telegram testCaseTelegrams_42[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
+static Telegram testCaseTelegrams_ExtendedFrame[] =
+{
+    // 1. L_Data_Extended frame (KNX 03_02_02 v01.03.03 2.2.5.1, Figure 33, p. 29) with T_CONNECT_PDU (0x80)
+    //    from sourceAddr=10.0.1 to destAddr=10.0.0. Octet 6 is the length field (0x80), not the TPCI as in a
+    //    standard frame. The transport layer handles standard frames only, the state stays CLOSED.
+    {TEL_RX, 8, 0, 0, disconnectClosed, {0x30, 0x60, 0xA0, 0x01, 0xA0, 0x00, 0x80, 0x80}},
+    // 2. Check for empty TX-Response
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 #endif /* TC_TELEGRAM_H_ */
 /** @}*/

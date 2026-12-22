@@ -579,6 +579,19 @@ static Test_Case testCaseTelegramSequence_42 =
     testCaseTelegrams_42
 };
 
+static Test_Case testCaseTelegramSequenceExtendedFrame =
+{
+    "TelSeq L_Data_Extended frame with T_CONNECT with initial state CLOSED",
+    MANUFACTURER, DEVICE, VERSION,
+    0,
+    nullptr,
+    tc_setup,
+    reinterpret_cast<StateFunction*>(gatherProtocolState_01),
+    reinterpret_cast<TestCaseState*>(&protoState[0]),
+    reinterpret_cast<TestCaseState*>(&protoState[1]),
+    testCaseTelegrams_ExtendedFrame
+};
+
 
 void runTL4TestsOnBcu(BcuType testBcuType, std::string sectionName)
 {
@@ -620,6 +633,7 @@ void runTL4TestsOnBcu(BcuType testBcuType, std::string sectionName)
         executeTest(testBcuType, &testCaseTelegramSequence_40);
         executeTest(testBcuType, &testCaseTelegramSequence_41);
         executeTest(testBcuType, &testCaseTelegramSequence_42);
+        executeTest(testBcuType, &testCaseTelegramSequenceExtendedFrame);
     }
 }
 
