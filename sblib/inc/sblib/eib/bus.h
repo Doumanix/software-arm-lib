@@ -123,7 +123,7 @@ public:
     void loop();
 
     /**
-     * Interface to upper layer for sending a telegram
+     * @brief Interface to upper layer for sending a telegram.
      *
      * Is called from within the BCU-loop method. Is blocking if there is no free buffer pointer.
      *
@@ -141,11 +141,11 @@ public:
      * @param telegram - the telegram to be sent.
      * @param length - the length of the telegram in sbSendTelegram[], without the checksum
      */
-    void sendTelegram(unsigned char* telegram, unsigned short length);
+    void sendTelegram(uint8_t* telegram, uint16_t length);
 
 #ifdef SBLIB_BUS_SEND_KEEP_SOURCE
     /**
-     * Send a telegram with the sender address that the caller wrote into it.
+     * @brief Send a telegram with the sender address that the caller wrote into it.
      *
      * @details Works as @ref sendTelegram (length check, checksum at telegram[length], queue, start, result of
      *          @ref sendStatus), but the sender address of the telegram is not replaced by the own address: standard
@@ -156,7 +156,7 @@ public:
      * @param telegram - the telegram to be sent, with the sender address.
      * @param length - the length of the telegram in telegram[], without the checksum
      */
-    void sendTelegramKeepSource(unsigned char* telegram, unsigned short length);
+    void sendTelegramKeepSource(uint8_t* telegram, uint16_t length);
 #endif
 
     /**
