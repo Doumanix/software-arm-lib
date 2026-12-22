@@ -1748,15 +1748,6 @@ bool Bus::setExtraAddress(const uint8_t index, const uint16_t address)
     extraAddresses[index] = address; // one 16-bit store, atomic for the bus interrupt
     return true;
 }
-
-uint16_t Bus::extraAddress(const uint8_t index) const
-{
-    if (index >= SBLIB_BUS_EXTRA_ADDRESSES)
-    {
-        return 0;
-    }
-    return extraAddresses[index];
-}
 #endif
 
 #ifdef SBLIB_BUS_MONITOR

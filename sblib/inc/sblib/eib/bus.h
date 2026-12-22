@@ -270,14 +270,6 @@ public:
      * @return True if the place was set, false if the index is out of range (nothing is changed).
      */
     bool setExtraAddress(uint8_t index, uint16_t address);
-
-    /**
-     * @brief The address of a place.
-     *
-     * @param index - The place, 0 to SBLIB_BUS_EXTRA_ADDRESSES - 1.
-     * @return The physical address, 0 if the place is free or the index is out of range.
-     */
-    [[nodiscard]] uint16_t extraAddress(uint8_t index) const;
 #endif
 
 #ifdef SBLIB_BUS_MONITOR

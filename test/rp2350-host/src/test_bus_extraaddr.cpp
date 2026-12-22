@@ -281,10 +281,8 @@ TEST_CASE("bus extra addresses: freeing a place takes effect", "[rp2350][bus][ex
     const auto frame = toIndividual(EXTRA_1);
     Run run = sendFrames({frame});
     CHECK(run.answers[0] == Answer::Ack);
-    CHECK(bus->extraAddress(1) == EXTRA_1);
 
     CHECK(bus->setExtraAddress(1, 0));
-    CHECK(bus->extraAddress(1) == 0);
     sim::advance(30000);
     run = sendFrames({toIndividual(EXTRA_1, TPCI_OTHER)});
     CHECK(run.answers[0] == Answer::None);
@@ -407,17 +405,18 @@ TEST_CASE("bus extra addresses: a faulty frame to an additional address gets a N
 
 TEST_CASE("bus extra addresses: an index outside the places is refused", "[rp2350][bus][extraaddr]")
 {
-    // The call returns false and changes nothing; extraAddress() of such an index is 0
+    // The call returns false and changes nothing
     startBus();
     setAll();
     CHECK_FALSE(bus->setExtraAddress(SBLIB_BUS_EXTRA_ADDRESSES, UNSET));
     CHECK_FALSE(bus->setExtraAddress(SBLIB_BUS_EXTRA_ADDRESSES + 1, UNSET));
     CHECK_FALSE(bus->setExtraAddress(255, UNSET));
-    CHECK(bus->extraAddress(0) == EXTRA_0);
-    CHECK(bus->extraAddress(1) == EXTRA_1);
-    CHECK(bus->extraAddress(2) == EXTRA_2);
-    CHECK(bus->extraAddress(SBLIB_BUS_EXTRA_ADDRESSES) == 0);
-    CHECK(bus->extraAddress(255) == 0);
+    // the places keep their addresses
+    const Run kept = sendFrames(
+            {toIndividual(EXTRA_0), toIndividual(EXTRA_1, TPCI_OTHER), toIndividual(EXTRA_2, TPCI_OTHER)});
+    CHECK(kept.answers[0] == Answer::Ack);
+    CHECK(kept.answers[1] == Answer::Ack);
+    CHECK(kept.answers[2] == Answer::Ack);
     CHECK(bus->setExtraAddress(SBLIB_BUS_EXTRA_ADDRESSES - 1, UNSET)); // the last place is valid
 
     // the refused address is not acknowledged, the address of the last place is
@@ -434,7 +433,6 @@ TEST_CASE("bus extra addresses: setting the own address does not change the plac
     startBus();
     setAll();
     bus->setOwnAddress(CHANGED_OWN_ADDRESS);
-    CHECK(bus->extraAddress(0) == EXTRA_0);
     const Run run = sendFrames(
             {toIndividual(EXTRA_0), toIndividual(CHANGED_OWN_ADDRESS, TPCI_OTHER), toIndividual(OwnAddress)});
     CHECK(run.answers[0] == Answer::Ack);
