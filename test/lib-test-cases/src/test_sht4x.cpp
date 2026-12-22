@@ -25,11 +25,13 @@ extern unsigned int wfiSystemTimeInc;
 
 namespace
 {
-    constexpr uint32_t PinScl = 1u << 4;
-    constexpr uint32_t PinSda = 1u << 5;
+    constexpr uint32_t PIN_SCL_Pos = 4;
+    constexpr uint32_t PIN_SCL_Msk = 1u << PIN_SCL_Pos;
+    constexpr uint32_t PIN_SDA_Pos = 5;
+    constexpr uint32_t PIN_SDA_Msk = 1u << PIN_SDA_Pos;
 
     // Temperature ticks of all cases: 0x6666 = 25 degree celsius (175 * 26214 / 65535 - 45 = 25.0)
-    constexpr uint16_t TemperatureTicks = 0x6666;
+    constexpr uint16_t TEMPERATURE_TICKS = 0x6666;
 
     // CRC-8 of the data sheet (polynomial 0x31, initial value 0xFF), independent of the driver; 0xBE 0xEF gives 0x92
     uint8_t crc(const uint8_t high, const uint8_t low)
@@ -57,8 +59,8 @@ namespace
     // measureHighPrecision: write the command byte (address 0x44: 0x88), then read 6 bytes (address 0x44: 0x89)
     std::vector<I2cModelStep> measureSteps(const uint16_t humidityTicks, const bool validCrc)
     {
-        const uint8_t th = TemperatureTicks >> 8;
-        const uint8_t tl = TemperatureTicks & 0xFF;
+        const uint8_t th = TEMPERATURE_TICKS >> 8;
+        const uint8_t tl = TEMPERATURE_TICKS & 0xFF;
         const uint8_t hh = humidityTicks >> 8;
         const uint8_t hl = humidityTicks & 0xFF;
         uint8_t humidityCrc = crc(hh, hl);
@@ -73,7 +75,7 @@ namespace
     bool measure(SHT4xClass& sensor, const uint16_t humidityTicks, const bool validCrc = true)
     {
         I2cBusModel::resetRegisters();
-        LPC_GPIO0->DATA = PinScl | PinSda;
+        LPC_GPIO0->DATA = PIN_SCL_Msk | PIN_SDA_Msk;
         LPC_GPIO0->DIR = 0;
         i2cMaster.init();
 
