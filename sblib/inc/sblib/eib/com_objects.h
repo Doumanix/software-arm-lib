@@ -349,6 +349,14 @@ protected:
      * @param isResponse - true if response telegram, false if write telegram
      */
     void sendGroupWriteTelegram(int objno, int addr, bool isResponse);
+
+    /**
+     * Copy the value of a received A_GroupValue_Write or A_GroupValue_Response into a communication object and set
+     * its update flag. A value whose length does not match the size of the object is discarded.
+     *
+     * @param objno - the ID of the communication object
+     * @param tel - the telegram, standard or extended frame
+     */
     void processGroupWriteTelegram(int objno, const uint8_t* tel);
 
     BcuBase* bcu;
