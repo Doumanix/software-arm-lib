@@ -1,0 +1,161 @@
+name: Long frames parts on Linux
+
+on:
+  push:
+    branches: ['ci/lf-schnitt-linux']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    name: ${{ matrix.head.name }} ${{ matrix.preset }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        head:
+          - { name: part0, sha: c312c0a010f141e64241fcfc67952fcc15a93a66 }
+          - { name: part1, sha: eaefc855252531b1a9f2e5b6d2b9f98523197c46 }
+          - { name: part2, sha: 648f6cf52bf9120a57df39fe98762791e12c95ae }
+          - { name: part3, sha: cd2ec8b25895cf2e96238f7a484ee707b9bc77e6 }
+          - { name: part4, sha: 62d7ed3183d6fc68d795ee1ef15e9d7d9957f4ed }
+          - { name: part5, sha: e435a55d674c413d45afb896d0a4990efbba9cdf }
+        preset: [x64, x64_lf254]
+    env:
+      HEAD_NAME: ${{ matrix.head.name }}
+      HEAD_SHA: ${{ matrix.head.sha }}
+      PRESET: ${{ matrix.preset }}
+      LOG_DIR: ${{ github.workspace }}/logs
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++
+
+      - name: Check out ${{ matrix.head.name }}
+        run: |
+          git checkout --detach "$HEAD_SHA"
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          mkdir -p "$LOG_DIR"
+          {
+            g++ --version | sed -n 1p
+            cmake --version | sed -n 1p
+            echo "ninja $(ninja --version)"
+          } > "$LOG_DIR/tools.log"
+          cat "$LOG_DIR/tools.log"
+
+      - name: Configure
+        working-directory: test/lib-test-cases
+        run: |
+          log="$LOG_DIR/$HEAD_NAME-$PRESET-configure.log"
+          if ! cmake --preset "$PRESET" > "$log" 2>&1; then
+            tail -n 40 "$log"
+            exit 1
+          fi
+
+      - name: Build and test Debug and Release
+        working-directory: test/lib-test-cases
+        run: |
+          bin="cmake-build/$PRESET"
+          rc=0
+          for cfg in Debug Release; do
+            log="$LOG_DIR/$HEAD_NAME-$PRESET-$cfg"
+            status=ok
+            if ! cmake --build "$bin" --config "$cfg" \
+                --target lib-test-cases_x64 > "$log-build.log" 2>&1; then
+              status=build_failed
+              grep -m 10 'error' "$log-build.log" || true
+            elif ! ctest --test-dir "$bin" -C "$cfg" --no-tests=error \
+                --output-on-failure > "$log-ctest.log" 2>&1; then
+              status=ctest_failed
+              tail -n 40 "$log-ctest.log"
+            fi
+            exe=$(find "$bin" -type f -name lib-test-cases_x64 \
+              -path "*/$cfg/*" -print -quit 2> /dev/null || true)
+            if [ "$status" != build_failed ] && [ -z "$exe" ]; then
+              status=exe_missing
+            fi
+            if [ "$status" != build_failed ] && [ -n "$exe" ]; then
+              xml="$(dirname "$exe")/lib-test-cases_x64_result.xml"
+              if [ -f "$xml" ]; then
+                cp "$xml" "$log-junit.xml"
+              fi
+              if ! "$exe" -w NoTests > "$log-catch.log" 2>&1; then
+                if [ "$status" = ok ]; then
+                  status=catch_failed
+                fi
+              fi
+              tail -n 2 "$log-catch.log"
+              line=$(grep -m 1 '^All tests passed' "$log-catch.log" || true)
+              if [ -n "$line" ]; then
+                re='s/.*\(([0-9]+) assertions? in ([0-9]+) test cases?\).*/'
+                cases=$(echo "$line" | sed -E "${re}\2/")
+              else
+                cases=$(grep -m 1 '^test cases:' "$log-catch.log" \
+                  | sed -E 's/^test cases: *([0-9]+).*/\1/' || true)
+              fi
+              if [ -z "$cases" ] || [ "$cases" = 0 ]; then
+                status=no_tests
+              fi
+            fi
+            echo "$cfg $status" >> "$LOG_DIR/status.txt"
+            echo "$HEAD_NAME $PRESET $cfg: $status"
+            if [ "$status" != ok ]; then
+              rc=1
+            fi
+          done
+          exit "$rc"
+
+      - name: Summary
+        if: always()
+        run: |
+          compiler=$(head -n 1 "$LOG_DIR/tools.log" 2>/dev/null || true)
+          {
+            echo "### $HEAD_NAME ($HEAD_SHA), preset $PRESET"
+            echo
+            echo "Compiler: \`${compiler:-unknown}\`"
+            echo
+            echo "| Configuration | Result | Test cases | Assertions | Warnings |"
+            echo "|---|---|---|---|---|"
+            for cfg in Debug Release; do
+              log="$LOG_DIR/$HEAD_NAME-$PRESET-$cfg"
+              status=$(awk -v c="$cfg" '$1 == c { print $2 }' \
+                "$LOG_DIR/status.txt" 2>/dev/null || true)
+              cases=""
+              asserts=""
+              line=$(grep -m 1 '^All tests passed' "$log-catch.log" \
+                2>/dev/null || true)
+              if [ -n "$line" ]; then
+                re='s/.*\(([0-9]+) assertions? in ([0-9]+) test cases?\).*/'
+                asserts=$(echo "$line" | sed -E "${re}\1/")
+                cases=$(echo "$line" | sed -E "${re}\2/")
+              else
+                cases=$(grep -m 1 '^test cases:' "$log-catch.log" \
+                  2>/dev/null | sed -E 's/^test cases: *([0-9]+).*/\1/' || true)
+                asserts=$(grep -m 1 '^assertions:' "$log-catch.log" \
+                  2>/dev/null | sed -E 's/^assertions: *([0-9]+).*/\1/' || true)
+              fi
+              warnings=$(grep -c 'warning:' "$log-build.log" 2>/dev/null || true)
+              echo "| $cfg | ${status:-not run} | ${cases:--} | ${asserts:--} | ${warnings:--} |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lf-linux-${{ matrix.head.name }}-${{ matrix.preset }}
+          path: logs/
+          if-no-files-found: warn
