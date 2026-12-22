@@ -36,6 +36,12 @@ constexpr uint8_t LPDU_STANDARD_MAX_APDU_LENGTH = 15;  //!< Longest APDU of a st
 constexpr uint8_t LPDU_EXTENDED_MAX_APDU_LENGTH = 254; //!< Longest APDU of an extended frame
 
 /**
+ * Extended frame format (EFF) 0000b: an L_Data_Extended frame with the addresses of a standard frame
+ * (KNX 03_02_02 v01.03.03 2.2.5.3, p. 29, and 2.2.5.5, p. 30)
+ */
+constexpr uint8_t LPDU_EXTENDED_FRAME_FORMAT_STANDARD = 0;
+
+/**
  * Default physical address 15.15.255
  */
 constexpr uint16_t PHY_ADDR_DEFAULT = 0xffff;
@@ -80,6 +86,16 @@ void initLpdu(uint8_t* telegram, KNXPriority newPriority, bool newRepeated, KNXF
  * @return The control byte value
  */
 uint8_t controlByte(const uint8_t* telegram);
+
+/**
+ * @brief Check whether the control field of a telegram is that of an L_Data frame.
+ * @details An L_Data frame of both formats has bit 6 (poll data frame) and bits 0..1 of the control field cleared
+ *          and bit 4 set; the frame type, the repeat flag and the priority are not checked
+ *          (KNX 03_02_02 v01.03.03 2.2.2, Figure 28, p. 26).
+ * @param telegram Pointer to the telegram buffer
+ * @return true for a standard or an extended data frame, false otherwise
+ */
+bool isDataFrame(const uint8_t* telegram);
 
 /**
  * Check if a telegram is repeated

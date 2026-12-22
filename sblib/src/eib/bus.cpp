@@ -20,6 +20,50 @@
 #include <sblib/eib/bus_debug.h>
 #include <sblib/eib/bcu_const.h>
 
+namespace
+{
+    // Number of octets of a frame including the check octet: 8..23 for a standard frame, 9..263 for an
+    // L_Data_Extended frame (KNX 03_02_02 v01.03.03 2.4.2, p. 38)
+    constexpr uint16_t STANDARD_FRAME_MIN_LENGTH = LPDU_STANDARD_HEADER_LENGTH + LPDU_CHECKSUM_LENGTH;
+    constexpr uint16_t STANDARD_FRAME_MAX_LENGTH =
+            LPDU_STANDARD_HEADER_LENGTH + LPDU_STANDARD_MAX_APDU_LENGTH + LPDU_CHECKSUM_LENGTH;
+    constexpr uint16_t EXTENDED_FRAME_MIN_LENGTH = LPDU_EXTENDED_HEADER_LENGTH + LPDU_CHECKSUM_LENGTH;
+
+    /**
+     * @brief Check whether a received frame is a correct L_Data frame (KNX 03_02_02 v01.03.03 2.4.2, p. 38).
+     * @details Parity and check octet (2.5.3, p. 43) are checked by the caller. Here the control field and the
+     *          number of octets: 8..23 for a standard frame, at least 9 for an L_Data_Extended frame. The length
+     *          field is not checked (2.4.2, Example 1, p. 38). A frame with more octets than the buffer holds
+     *          (RX_LENGTH_ERROR) exceeds the reception capabilities: no acknowledge, not passed on (2.4.2, p. 39).
+     *          An extended frame format other than 0000b is an unknown frame format, the frame is ignored
+     *          (KNX 03_03_02 v01.03.02 2.2.4, p. 10).
+     * @param telegram The received octets
+     * @param length   Number of received octets including the check octet
+     * @param rxError  Error flags of the reception
+     * @return True if the frame is a correct L_Data frame that fits into the buffer
+     */
+    bool isCorrectDataFrame(const uint8_t* telegram, const uint16_t length, const uint16_t rxError)
+    {
+        if (length < STANDARD_FRAME_MIN_LENGTH || (rxError & RX_LENGTH_ERROR))
+        {
+            return false;
+        }
+
+        if (!isDataFrame(telegram))
+        {
+            return false;
+        }
+
+        if (frameType(telegram) == FRAME_STANDARD)
+        {
+            return length <= STANDARD_FRAME_MAX_LENGTH;
+        }
+
+        return length >= EXTENDED_FRAME_MIN_LENGTH &&
+               extendedFrameFormat(telegram) == LPDU_EXTENDED_FRAME_FORMAT_STANDARD;
+    }
+} // namespace
+
 
 // constructor for Bus object. Initialize basic interface parameter to bus and set SM to IDLE
 Bus::Bus(AddrTables* addrTable, Timer& aTimer, const uint32_t& aRxPin, const uint32_t& aTxPin,
@@ -373,16 +417,15 @@ void Bus::handleTelegram(const bool valid)
 
 #ifndef BUSMONITOR // no processing if we are in monitor mode
 
-    // Received a valid telegram with correct checksum and valid control byte (normal data frame with preamble bits)?
-    //todo extended tel, check tel len, give upper layer error info
-    if (nextByteIndex >= 8 && valid && ((rx_telegram[0] & VALID_DATA_FRAME_TYPE_MASK) == VALID_DATA_FRAME_TYPE_VALUE)
-        && nextByteIndex <= TelegramBufferSize)
+    // Received a correct standard or extended frame with correct parity and checksum?
+    //todo give upper layer error info
+    if (valid && isCorrectDataFrame(rx_telegram, nextByteIndex, rx_error))
     {
-        const int destAddr = (rx_telegram[3] << 8) | rx_telegram[4];
+        const uint16_t destAddr = destinationAddress(rx_telegram);
         bool processTel = false;
 
         // Only process the telegram if it is for us
-        if (rx_telegram[5] & 0x80) // group address or physical address
+        if (isGroupAddress(rx_telegram)) // group address or physical address
         {
             processTel = (destAddr == 0);                                                          // broadcast
             processTel |= (addressTable != nullptr) && (addressTable->indexOfAddr(destAddr) >= 0); // known group address

@@ -7,6 +7,7 @@
 #include "sblib/eib/knx_lpdu.h"
 #include "sblib/eib/knx_npdu.h"
 #include "sblib/eib/knx_tpdu.h"
+#include "sblib/eib/bus_const.h"
 #include "sblib/bits.h"
 #include "sblib/utils.h"
 
@@ -55,6 +56,14 @@ void initLpdu(uint8_t* telegram, const KNXPriority newPriority, const bool newRe
 uint8_t controlByte(const uint8_t* telegram)
 {
     return telegram[LPDU_CONTROL_BYTE];
+}
+
+bool isDataFrame(const uint8_t* telegram)
+{
+    // both frame types: the frame type flag in bit 7 is not part of the check
+    constexpr uint8_t DATA_FRAME_CONTROL_Msk = VALID_DATA_FRAME_TYPE_MASK & ~SB_TEL_LONG_FRAME_FLAG;
+    constexpr uint8_t DATA_FRAME_CONTROL_VALUE = VALID_DATA_FRAME_TYPE_VALUE & ~SB_TEL_LONG_FRAME_FLAG;
+    return (controlByte(telegram) & DATA_FRAME_CONTROL_Msk) == DATA_FRAME_CONTROL_VALUE;
 }
 
 bool isRepeated(const uint8_t* telegram)
