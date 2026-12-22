@@ -13,7 +13,7 @@ namespace
     // Time limit of each I2C access. The driver uses no clock stretching, it polls the busy bit in the status
     // register between the accesses (waitOnBusy()). The DS2482 data sheet is not at hand: the default of the I2C
     // master is an assumption.
-    constexpr uint32_t I2cTimeoutMs = I2cMaster::DefaultTimeoutMs;
+    constexpr uint32_t I2cTimeoutMs = I2cMaster::DEFAULT_TIMEOUT_MS;
     // Value of setReadPointerAndRead() (and so of readStatus(), readData() and readConfig()) if the I2C access failed.
     // 0xFF is chosen so that no caller reads a failure as a good value: as status it is busy with all flags set (the
     // loop in waitOnBusy() does not use it), as configuration it never equals a value written (the configuration

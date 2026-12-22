@@ -31,7 +31,7 @@ namespace
 {
     // Time limit of each I2C access. The driver uses no clock stretching, it waits with delay() and
     // delayMicroseconds(). The CCS811 data sheet is not at hand: the default of the I2C master is an assumption.
-    constexpr uint32_t I2cTimeoutMs = I2cMaster::DefaultTimeoutMs;
+    constexpr uint32_t I2cTimeoutMs = I2cMaster::DEFAULT_TIMEOUT_MS;
 
     // Values of the read functions if the I2C access failed. The data sheet is not at hand, the bits are those the
     // driver uses: STATUS bit 7 FW_MODE, bit 4 APP_VALID, bit 3 DATA_READY, bit 0 ERROR.

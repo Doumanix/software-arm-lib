@@ -68,20 +68,20 @@ class I2cMaster
 {
 public:
     /// Default time limit of a call in milliseconds
-    static constexpr uint32_t DefaultTimeoutMs = 10;
+    static constexpr uint32_t DEFAULT_TIMEOUT_MS = 10;
 
     /// Smallest time limit in milliseconds. millis() counts in steps of 1 ms, so a limit of 1 ms can end after
     /// almost 0 ms, and the forced access after half the limit would start at once.
-    static constexpr uint32_t MinTimeoutMs = 2;
+    static constexpr uint32_t MIN_TIMEOUT_MS = 2;
 
     /// Highest 7-bit slave address
-    static constexpr uint8_t AddressMax = 0x7F;
+    static constexpr uint8_t ADDRESS_MAX = 0x7F;
 
     /// Most clock pulses of recoverBus() (UM10398 15.10.6.4, RP2350 datasheet 12.2.13.1, UM10204 3.1.16)
-    static constexpr uint32_t RecoveryPulsesMax = 9;
+    static constexpr uint32_t RECOVERY_PULSES_MAX = 9;
 
     /// Half a clock period of recoverBus() in microseconds, for 100 kHz
-    static constexpr uint32_t RecoveryHalfPeriodUs = 5;
+    static constexpr uint32_t RECOVERY_HALF_PERIOD_US = 5;
 
     /**
      * @brief Configure the pins, the clock and the bit rate and enable the controller as master.
@@ -104,10 +104,11 @@ public:
      * @param address   7-bit slave address.
      * @param data      Bytes to send.
      * @param length    Length of data, at least 1.
-     * @param timeoutMs Time limit for the whole transfer in milliseconds, at least MinTimeoutMs.
+     * @param timeoutMs Time limit for the whole transfer in milliseconds, at least MIN_TIMEOUT_MS.
      * @return Result of the transfer.
      */
-    I2cMasterResult write(uint8_t address, const uint8_t* data, uint32_t length, uint32_t timeoutMs = DefaultTimeoutMs);
+    I2cMasterResult write(uint8_t address, const uint8_t* data, uint32_t length,
+                          uint32_t timeoutMs = DEFAULT_TIMEOUT_MS);
 
     /**
      * @brief Receive bytes from a slave: START, SLA+R, data (the last byte without acknowledge), STOP.
@@ -115,10 +116,10 @@ public:
      * @param address   7-bit slave address.
      * @param data      Buffer for the received bytes.
      * @param length    Length of data, at least 1.
-     * @param timeoutMs Time limit for the whole transfer in milliseconds, at least MinTimeoutMs.
+     * @param timeoutMs Time limit for the whole transfer in milliseconds, at least MIN_TIMEOUT_MS.
      * @return Result of the transfer.
      */
-    I2cMasterResult read(uint8_t address, uint8_t* data, uint32_t length, uint32_t timeoutMs = DefaultTimeoutMs);
+    I2cMasterResult read(uint8_t address, uint8_t* data, uint32_t length, uint32_t timeoutMs = DEFAULT_TIMEOUT_MS);
 
     /**
      * @brief Send bytes and receive bytes after a repeated START: START, SLA+W, txData, Sr, SLA+R, rxData, STOP.
@@ -128,11 +129,11 @@ public:
      * @param txLength  Length of txData, at least 1.
      * @param rxData    Buffer for the received bytes.
      * @param rxLength  Length of rxData, at least 1.
-     * @param timeoutMs Time limit for the whole transfer in milliseconds, at least MinTimeoutMs.
+     * @param timeoutMs Time limit for the whole transfer in milliseconds, at least MIN_TIMEOUT_MS.
      * @return Result of the transfer.
      */
     I2cMasterResult writeRead(uint8_t address, const uint8_t* txData, uint32_t txLength, uint8_t* rxData,
-                              uint32_t rxLength, uint32_t timeoutMs = DefaultTimeoutMs);
+                              uint32_t rxLength, uint32_t timeoutMs = DEFAULT_TIMEOUT_MS);
 
     /**
      * @brief Free a bus that a slave blocks with SDA held low (UM10398 15.10.6.4, Fig 60; RP2350 datasheet
@@ -142,11 +143,11 @@ public:
      *          SDA, then a STOP (SDA rises while SCL is high). Then the pins return to I2C and the controller is
      *          enabled again; the START of the next transfer synchronizes the slaves.
      *
-     * @param timeoutMs Time limit in milliseconds for SCL to go high (a slave can hold SCL), at least MinTimeoutMs.
+     * @param timeoutMs Time limit in milliseconds for SCL to go high (a slave can hold SCL), at least MIN_TIMEOUT_MS.
      * @return Ok if SDA is high, BusError if SDA is still low after 9 pulses or if SDA is still low after the STOP,
-     *         Timeout if SCL stays low, InvalidParameter if not initialized or the time limit is below MinTimeoutMs.
+     *         Timeout if SCL stays low, InvalidParameter if not initialized or the time limit is below MIN_TIMEOUT_MS.
      */
-    I2cMasterResult recoverBus(uint32_t timeoutMs = DefaultTimeoutMs);
+    I2cMasterResult recoverBus(uint32_t timeoutMs = DEFAULT_TIMEOUT_MS);
 
     /**
      * @brief write() with the error handling for sensor drivers (see the file comment).
@@ -155,7 +156,7 @@ public:
      * @return Result of the last attempt.
      */
     I2cMasterResult writeWithRetry(uint8_t address, const uint8_t* data, uint32_t length,
-                                   uint32_t timeoutMs = DefaultTimeoutMs);
+                                   uint32_t timeoutMs = DEFAULT_TIMEOUT_MS);
 
     /**
      * @brief read() with the error handling for sensor drivers (see the file comment).
@@ -164,7 +165,7 @@ public:
      * @return Result of the last attempt.
      */
     I2cMasterResult readWithRetry(uint8_t address, uint8_t* data, uint32_t length,
-                                  uint32_t timeoutMs = DefaultTimeoutMs);
+                                  uint32_t timeoutMs = DEFAULT_TIMEOUT_MS);
 
     /**
      * @brief writeRead() with the error handling for sensor drivers (see the file comment).
@@ -173,7 +174,7 @@ public:
      * @return Result of the last attempt.
      */
     I2cMasterResult writeReadWithRetry(uint8_t address, const uint8_t* txData, uint32_t txLength, uint8_t* rxData,
-                                       uint32_t rxLength, uint32_t timeoutMs = DefaultTimeoutMs);
+                                       uint32_t rxLength, uint32_t timeoutMs = DEFAULT_TIMEOUT_MS);
 
 private:
     I2cMasterResult transferWithRetry(uint8_t address, const uint8_t* txData, uint32_t txLength, uint8_t* rxData,
@@ -187,13 +188,13 @@ private:
 
     /**
      * @brief Parameter check of transfer() and recoverBus(), the same for all MCUs: init() called, time limit at
-     *        least MinTimeoutMs, address at most AddressMax.
+     *        least MIN_TIMEOUT_MS, address at most ADDRESS_MAX.
      *
      * @return true if the call may access the bus.
      */
     bool parametersValid(const uint32_t timeoutMs, const uint8_t address = 0) const
     {
-        return initialized && (timeoutMs >= MinTimeoutMs) && (address <= AddressMax);
+        return initialized && (timeoutMs >= MIN_TIMEOUT_MS) && (address <= ADDRESS_MAX);
     }
 
     bool initialized = false; //!< init() was called

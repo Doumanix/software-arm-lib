@@ -137,7 +137,7 @@ namespace i2c_master_cases
         uint32_t rxLength = 0;
         bool txNull = false;                               //!< nullptr instead of the bytes to send
         bool rxNull = false;                               //!< nullptr instead of the receive buffer
-        uint32_t timeoutMs = I2cMaster::DefaultTimeoutMs;
+        uint32_t timeoutMs = I2cMaster::DEFAULT_TIMEOUT_MS;
         Bus attempts[MaxAttempts]{};                       //!< bus per transfer attempt, Bus::None after the last one
         uint32_t nakAt = 0;                                //!< Bus::DataNak: index of the byte that is not acknowledged
         uint32_t sdaReleasedAfter = 0;                     //!< the slave holds SDA low until this many recovery pulses
@@ -250,7 +250,7 @@ namespace i2c_master_cases
     constexpr const char* SrcAddressMax = "UM10204 3.1.10: 7-bit address; reserved addresses (3.1.12) not checked: "
                                           "driver decision, i2c_master.h";
     constexpr const char* SrcInvalid = "driver decision, i2c_master.h: InvalidParameter for address, buffer, length 0 "
-                                       "and limit below MinTimeoutMs";
+                                       "and limit below MIN_TIMEOUT_MS";
     constexpr const char* SrcNotInitialized = "driver decision, i2c_master.h: InvalidParameter if not initialized";
     constexpr const char* SrcRetry = "driver decision, i2c_master.h: Timeout/BusError -> recoverBus() once, one more "
                                      "attempt";
@@ -284,7 +284,7 @@ namespace i2c_master_cases
     // Expectations of the invalid calls
     constexpr Expect Invalid{R::InvalidParameter, SrcInvalid};
     constexpr Expect NotInitialized{R::InvalidParameter, SrcNotInitialized};
-    constexpr uint32_t BelowMin = I2cMaster::MinTimeoutMs - 1; //!< the largest limit that is too small
+    constexpr uint32_t BelowMin = I2cMaster::MIN_TIMEOUT_MS - 1; //!< the largest limit that is too small
 
     /// The shared cases
     inline const Case Cases[]{
@@ -316,7 +316,7 @@ namespace i2c_master_cases
         // ---- time limit ----
         Case("write: SCL stretched beyond the limit").write(1).limit(Limit).bus(Bus::SclStretched).timeoutAtLimit()
                 .expect(Expect(R::Timeout, SrcTimeout).transfers(1)),
-        Case("write: SCL stretched, smallest limit").write(1).limit(I2cMaster::MinTimeoutMs).bus(Bus::SclStretched)
+        Case("write: SCL stretched, smallest limit").write(1).limit(I2cMaster::MIN_TIMEOUT_MS).bus(Bus::SclStretched)
                 .timeoutAtLimit().expect(Expect(R::Timeout, SrcTimeout).transfers(1)),
         Case("read: SCL stretched beyond the limit").read(2).limit(Limit).bus(Bus::SclStretched).timeoutAtLimit()
                 .expect(Expect(R::Timeout, SrcTimeout).transfers(1)),

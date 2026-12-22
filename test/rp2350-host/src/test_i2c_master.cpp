@@ -49,7 +49,7 @@ namespace
     constexpr uint32_t ValueLength = 2;
 
     /// Short time limit of the cases with a time limit, the smallest one allowed
-    constexpr uint32_t ShortLimitMs = I2cMaster::MinTimeoutMs;
+    constexpr uint32_t ShortLimitMs = I2cMaster::MIN_TIMEOUT_MS;
 
     /**
      * Lengths for the time limit in the model: a byte takes 9 bit times (sim/i2c_sim.cpp), 10 us at 100 kHz, and the
@@ -61,7 +61,7 @@ namespace
     constexpr uint32_t LongerThanHalfLimitLength = 15;
     constexpr uint32_t LongerThanLimitLength = 40;
 
-    /// Recovery clock pulses until the slave releases SDA, fewer than RecoveryPulsesMax
+    /// Recovery clock pulses until the slave releases SDA, fewer than RECOVERY_PULSES_MAX
     constexpr uint32_t ReleasePulses = 3;
 
     /// SDA held by the slave and never released

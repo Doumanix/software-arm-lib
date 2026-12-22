@@ -21,7 +21,7 @@ namespace
     // Time limit of each I2C access. The driver uses no clock stretching, it waits for the measurement in software
     // (delay() and measurementReady()). The BH1750 data sheet is not at hand: the default of the I2C master is an
     // assumption.
-    constexpr uint32_t I2cTimeoutMs = I2cMaster::DefaultTimeoutMs;
+    constexpr uint32_t I2cTimeoutMs = I2cMaster::DEFAULT_TIMEOUT_MS;
 
     void initI2cMaster()
     {

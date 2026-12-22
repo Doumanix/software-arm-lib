@@ -29,7 +29,7 @@ namespace
     constexpr uint32_t PinSda = 1u << 5;
 
     // A stall advances the time by one millisecond more than the time limit of the access, so it times out at once
-    constexpr uint32_t StallMs = I2cMaster::DefaultTimeoutMs + 1;
+    constexpr uint32_t StallMs = I2cMaster::DEFAULT_TIMEOUT_MS + 1;
 
     // One access with retry takes at most 3 * (10 + 1) ms (access, bus recovery, access)
     constexpr uint32_t FailedAccessUpperBoundMs = 33;

@@ -30,7 +30,7 @@ namespace
 
     // Time limit of the accesses in ds2482.cpp (I2cTimeoutMs); a stall advances the time by one millisecond more, so
     // the access times out at the first check
-    constexpr uint32_t I2cTimeoutMs = I2cMaster::DefaultTimeoutMs;
+    constexpr uint32_t I2cTimeoutMs = I2cMaster::DEFAULT_TIMEOUT_MS;
     constexpr uint32_t StallMs = I2cTimeoutMs + 1;
 
     // Upper bound of waitOnBusy() after the start of a failed access, given in ds2482.cpp: 3 * (10 + 1) ms

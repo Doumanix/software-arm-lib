@@ -16,7 +16,7 @@ namespace
     // Time limit of each I2C access. The driver uses no clock stretching; the register address is sent first and the
     // registers are read in a second transfer, as before. The DS3231 data sheet is not at hand: the default of the
     // I2C master is an assumption.
-    constexpr uint32_t I2cTimeoutMs = I2cMaster::DefaultTimeoutMs;
+    constexpr uint32_t I2cTimeoutMs = I2cMaster::DEFAULT_TIMEOUT_MS;
 } // namespace
 
 /*****************************************************************************

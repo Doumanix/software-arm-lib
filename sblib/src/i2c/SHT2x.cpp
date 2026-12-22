@@ -39,7 +39,7 @@ namespace
     // user register (Table 8). 100 ms cover the longest measurement and the transfer.
     constexpr uint32_t MeasurementTimeoutMs = 100;
     // Other accesses (user register): no clock stretching
-    constexpr uint32_t I2cTimeoutMs = I2cMaster::DefaultTimeoutMs;
+    constexpr uint32_t I2cTimeoutMs = I2cMaster::DEFAULT_TIMEOUT_MS;
     // Time limit of readSensor() for all attempts of a measurement. It is checked before each attempt, so an attempt
     // that starts just before the limit still runs to its end. One attempt with the retry of the I2C master takes at
     // most 3 * (MeasurementTimeoutMs + 1) ms (access, bus recovery, access; the recovery pulses take less than 1 ms),

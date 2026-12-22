@@ -104,7 +104,7 @@ TEST_CASE("I2C master status code outside Table 236 and 237", "[i2c][i2c_master]
 
 TEST_CASE("I2C master time limit of 1 ms", "[i2c][i2c_master]")
 {
-    // i2c_master.h: InvalidParameter for a time limit below 2 ms. The shared cases take the limit from MinTimeoutMs,
+    // i2c_master.h: InvalidParameter for a time limit below 2 ms. The shared cases take the limit from MIN_TIMEOUT_MS,
     // this case the value of the header. The time runs, so a call taken as valid ends with Timeout.
     initMaster();
     SystemTimeSimulator time(1);
