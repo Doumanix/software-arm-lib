@@ -35,6 +35,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_tlayer4_frame_formats.cpp
         src/test_bcu_base_frame_formats.cpp
         src/test_bcu_default_frame_formats.cpp
+        src/test_bcu_default_memory_long.cpp
         src/test_bcu2_frame_formats.cpp
         src/test_com_objects_frame_formats.cpp
         src/test_property_elements.cpp
