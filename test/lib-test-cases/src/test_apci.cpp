@@ -34,7 +34,13 @@ namespace
     constexpr uint8_t SPEC_FIRST_DATA_OCTET = 10;
     // number <= maximum APDU length - 3, the maximum APDU length of a standard frame is 15 (KNX spec 2.1 3/5/1 4.3.7)
     constexpr uint8_t SPEC_MAX_NUMBER_STANDARD_FRAME = 12;
-}
+    // the number field holds 1 to 63 octets (KNX 03_03_07 v02.01.01 3.5.3, p. 109), the longest APDU of an extended
+    // frame is 254 (KNX 03_02_02 v01.03.03 2.2.5.1, p. 29)
+    constexpr uint8_t SPEC_MAX_FIELD_NUMBER = 63;
+    constexpr uint8_t SPEC_MAX_APDU_LENGTH_STANDARD_FRAME = 15;
+    constexpr uint8_t SPEC_MAX_APDU_LENGTH_EXTENDED_FRAME = 254;
+    constexpr uint8_t SPEC_MEMORY_HEADER_OCTETS = 3;
+} // namespace
 
 TEST_CASE("APCI memory constants", "[SBLIB][KNX][APCI]")
 {
@@ -44,6 +50,17 @@ TEST_CASE("APCI memory constants", "[SBLIB][KNX][APCI]")
     REQUIRE(APCI_MEMORY_ADDRESS_LOW_BYTE == SPEC_ADDRESS_LOW_OCTET);
     REQUIRE(APCI_MEMORY_DATA_OFFSET == SPEC_FIRST_DATA_OCTET);
     REQUIRE(APCI_MEMORY_MAX_NUMBER == SPEC_MAX_NUMBER_STANDARD_FRAME);
+}
+
+TEST_CASE("APCI memory number limit of the buffers", "[SBLIB][KNX][APCI]")
+{
+    // number <= maximum APDU length - 3 and <= 63: 12 for 15, 63 from 66 on (KNX 03_03_07 v02.01.01 3.5.3, p. 111)
+    REQUIRE(APCI_MEMORY_MAX_FIELD_NUMBER == SPEC_MAX_FIELD_NUMBER);
+    REQUIRE(apciMemoryMaxNumber(SPEC_MAX_APDU_LENGTH_STANDARD_FRAME) == SPEC_MAX_NUMBER_STANDARD_FRAME);
+    REQUIRE(apciMemoryMaxNumber(SPEC_MAX_APDU_LENGTH_STANDARD_FRAME + 1) == SPEC_MAX_NUMBER_STANDARD_FRAME + 1);
+    REQUIRE(apciMemoryMaxNumber(SPEC_MAX_FIELD_NUMBER + SPEC_MEMORY_HEADER_OCTETS) == SPEC_MAX_FIELD_NUMBER);
+    REQUIRE(apciMemoryMaxNumber(SPEC_MAX_FIELD_NUMBER + SPEC_MEMORY_HEADER_OCTETS + 1) == SPEC_MAX_FIELD_NUMBER);
+    REQUIRE(apciMemoryMaxNumber(SPEC_MAX_APDU_LENGTH_EXTENDED_FRAME) == SPEC_MAX_FIELD_NUMBER);
 }
 
 TEST_CASE("APCI memory number", "[SBLIB][KNX][APCI]")
