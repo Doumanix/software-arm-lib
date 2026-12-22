@@ -344,6 +344,9 @@ protected:
      * In order to avoid overwriting a telegram in the send buffer while the bus is still sending the last telegram
      * we wait for a free buffer
      *
+     * A value of more than 14 octets is sent in an L_Data_Extended frame. A value that does not fit into the
+     * telegram buffer (SBLIB_MAX_APDU_LENGTH) is not sent, and no send buffer is acquired.
+     *
      * @param objno - the ID of the communication object
      * @param addr - the destination group address
      * @param isResponse - true if response telegram, false if write telegram
