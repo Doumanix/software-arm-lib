@@ -247,9 +247,24 @@ void dumpFrameTiming(int delta)
     {
         serial.print(" fre"); // frame early
         serial.print(" ", delta);
-        if (telLength >= 3)
+        // senderAddress() does not take the volatile dump buffer, so the start of the frame is copied
+        uint8_t frameStart[LPDU_EXTENDED_HEADER_LENGTH] = {};
+        for (uint32_t i = 0; i < telLength && i < sizeof(frameStart); ++i)
         {
-            const uint16_t senderAddr = makeWord(telBuffer[1], telBuffer[2]);
+            frameStart[i] = telBuffer[i];
+        }
+
+        // control field and sender address, an extended frame has one more header octet, its extended control
+        // field, in between
+        uint32_t senderEnd = LPDU_CONTROL_FIELD_LENGTH + LPDU_ADDRESS_LENGTH;
+        if (frameType(frameStart) == FRAME_EXTENDED)
+        {
+            senderEnd += LPDU_EXTENDED_HEADER_LENGTH - LPDU_STANDARD_HEADER_LENGTH;
+        }
+
+        if (telLength >= senderEnd)
+        {
+            const uint16_t senderAddr = senderAddress(frameStart);
             serial.print(" (");
             dumpKNXAddress(senderAddr);
             serial.print(")");

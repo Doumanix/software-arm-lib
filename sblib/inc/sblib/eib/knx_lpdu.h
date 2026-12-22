@@ -32,6 +32,8 @@
 constexpr uint8_t LPDU_STANDARD_HEADER_LENGTH = 7;     //!< Octets of a standard frame up to and including TPCI
 constexpr uint8_t LPDU_EXTENDED_HEADER_LENGTH = 8;     //!< Octets of an extended frame up to and including TPCI
 constexpr uint8_t LPDU_CHECKSUM_LENGTH = 1;            //!< Check octet at the end of a frame
+constexpr uint8_t LPDU_CONTROL_FIELD_LENGTH = 1;       //!< Control field, the first octet of both formats
+constexpr uint8_t LPDU_ADDRESS_LENGTH = 2;             //!< Sender or destination address
 constexpr uint8_t LPDU_STANDARD_MAX_APDU_LENGTH = 15;  //!< Longest APDU of a standard frame
 constexpr uint8_t LPDU_EXTENDED_MAX_APDU_LENGTH = 254; //!< Longest APDU of an extended frame
 
