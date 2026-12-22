@@ -96,7 +96,9 @@ void Bus::begin(const uint16_t physicalAddress)
 #ifdef SBLIB_BUS_SEND_RESULT
     if (sendCurTelegram != nullptr)
     {
+        noInterrupts();
         recordSendResult(SendResult::Aborted);
+        interrupts();
     }
 #endif
     sendCurTelegram = nullptr;
