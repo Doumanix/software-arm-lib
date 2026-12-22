@@ -15,6 +15,7 @@
 #include <sblib/version.h>
 #include <sblib/libconfig.h>
 
+#include "sblib/eib/apci.h"
 #include <sblib/eib/property_types.h>
 #ifdef DUMP_PROPERTIES
 #   include <sblib/serial.h>
@@ -29,6 +30,12 @@
  * @note KNX Spec 3.0 3/5/1 4.2.5 p.30
  */
 constexpr uint8_t PID_LOAD_STATE_CONTROL_LENGTH = 10;
+
+/**
+ * Octets of an A_PropertyValue_Response after the TPCI octet and before the value: APCI, object index, property ID,
+ * number of elements and start index (KNX 03_03_07 v02.01.01 3.4.4.1, Figure 47, p. 63).
+ */
+constexpr uint8_t PROPERTY_VALUE_HEADER_LENGTH = APCI_PROPERTY_DATA_OFFSET - APCI_LOW_BYTE;
 
 #define DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_LENGTH  10           //!> Data length of a valid DMP_LoadStateMachineWrite_RCo_IO telegram
 #define DMP_LOADSTATE_MACHINE_WRITE_RCO_MEM_LENGTH  11          //!> Data length of a valid DMP_LoadStateMachineWrite_RCo_Mem telegram (deprecated)

@@ -448,14 +448,15 @@ bool BcuDefault::processApci(ApciCommand apciCmd, unsigned char* telegram, const
     uint8_t count;
     uint16_t address;
     uint8_t index;
+    const uint8_t tpciOctet = tpciIndex(telegram);
 
     switch (apciCmd)
     {
         case APCI_ADC_READ_PDU:         ///\todo implement ADC service for bus voltage and PEI,
                             //!> Estimation of the current bus via the AD-converter channel 1 and the AdcRead-service.
                             //!  The value read can be converted to a voltage value by using the following formula: Voltage = ADC_Value * 0,15V
-            index = telegram[7] & 0x3f; // ADC channel
-            count = telegram[8];        // number of samples
+            index = apciAdditionalData(telegram, tpciOctet); // ADC channel
+            count = apciAdcReadCount(telegram, tpciOctet); // number of samples
             sendBuffer[5] = 0x60 + 4;   // routing count in high nibble + response length in low nibble
             setApciCommand(sendBuffer, APCI_ADC_RESPONSE_PDU, index);
             sendBuffer[8] = count; // read count
@@ -470,7 +471,7 @@ bool BcuDefault::processApci(ApciCommand apciCmd, unsigned char* telegram, const
 
             if (apciCmd == APCI_MEMORY_WRITE_PDU)
             {
-                if (telLength != APCI_MEMORY_DATA_OFFSET + count + LPDU_CHECKSUM_LENGTH)
+                if (telLength != apduOctetIndex(telegram, APCI_MEMORY_DATA_OFFSET) + count + LPDU_CHECKSUM_LENGTH)
                 {
                     // number does not match the received data octets, ignore the telegram
                     return (false);
@@ -520,10 +521,11 @@ bool BcuDefault::processApci(ApciCommand apciCmd, unsigned char* telegram, const
             break;
 
         case APCI_DEVICEDESCRIPTOR_READ_PDU:
-            return (processDeviceDescriptorReadTelegram(sendBuffer, telegram[7] & 0x3f));
+            return (processDeviceDescriptorReadTelegram(sendBuffer, apciAdditionalData(telegram, tpciOctet)));
 
         case APCI_MASTER_RESET_PDU:
-            return (processApciMasterResetPDU(sendBuffer, telegram[8], telegram[9]));
+            return (processApciMasterResetPDU(sendBuffer, apciRestartEraseCode(telegram, tpciOctet),
+                                              apciRestartChannelNumber(telegram, tpciOctet)));
 
         case APCI_AUTHORIZE_REQUEST_PDU:
             sendBuffer[5] = 0x60 + 2; // routing count in high nibble + response length in low nibble

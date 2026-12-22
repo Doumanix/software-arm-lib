@@ -119,23 +119,28 @@ bool BCU2::processApci(const ApciCommand apciCmd, unsigned char* telegram, const
     uint8_t index;
     bool found;
     uint8_t id;
+    const uint8_t tpciOctet = tpciIndex(telegram);
 
     switch (apciCmd)
     {
         case APCI_PROPERTY_VALUE_READ_PDU:
         case APCI_PROPERTY_VALUE_WRITE_PDU:
-            index = telegram[8];
-            id = telegram[9];
-            count = telegram[10] >> 4;
-            address = ((telegram[10] & 0x0f) << 4);
-            address = (uint16_t)(address | (telegram[11]));
+            index = apciPropertyObjectIndex(telegram, tpciOctet);
+            id = apciPropertyId(telegram, tpciOctet);
+            count = apciPropertyCount(telegram, tpciOctet);
+            address = ((telegram[apduOctetIndex(tpciOctet, APCI_PROPERTY_COUNT_BYTE)] &
+                        APCI_PROPERTY_START_INDEX_HIGH_Msk)
+                       << 4);
+            address = static_cast<uint16_t>(address |
+                                            telegram[apduOctetIndex(tpciOctet, APCI_PROPERTY_START_INDEX_LOW_BYTE)]);
 
             sendBuffer[5] = 0x60 + 5; // routing count in high nibble + response length in low nibble
             setApciCommand(sendBuffer, APCI_PROPERTY_VALUE_RESPONSE_PDU, 0);
             sendBuffer[8] = index;
             sendBuffer[9] = id;
-            sendBuffer[10] = telegram[10];
-            sendBuffer[11] = telegram[11];
+            sendBuffer[APCI_PROPERTY_COUNT_BYTE] = telegram[apduOctetIndex(tpciOctet, APCI_PROPERTY_COUNT_BYTE)];
+            sendBuffer[APCI_PROPERTY_START_INDEX_LOW_BYTE] =
+                    telegram[apduOctetIndex(tpciOctet, APCI_PROPERTY_START_INDEX_LOW_BYTE)];
 
             if (apciCmd == APCI_PROPERTY_VALUE_READ_PDU)
                 found = properties->propertyValueReadTelegram(index, (PropertyID)id, count, address, sendBuffer);
@@ -146,9 +151,9 @@ bool BCU2::processApci(const ApciCommand apciCmd, unsigned char* telegram, const
             return (true);
 
         case APCI_PROPERTY_DESCRIPTION_READ_PDU:
-            index = telegram[8];
-            id = telegram[9];
-            address = telegram[10];
+            index = apciPropertyObjectIndex(telegram, tpciOctet);
+            id = apciPropertyId(telegram, tpciOctet);
+            address = apciPropertyDescriptionIndex(telegram, tpciOctet);
             sendBuffer[5] = 0x60 + 8; // routing count in high nibble + response length in low nibble
             setApciCommand(sendBuffer, APCI_PROPERTY_DESCRIPTION_RESPONSE_PDU, 0);
             sendBuffer[8] = index;
@@ -178,16 +183,18 @@ void BCU2::setHardwareType(const uint8_t* hardwareType, uint8_t size)
 
 bool BCU2::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* telegram, const uint8_t telLength)
 {
+    const uint8_t tpciOctet = tpciIndex(telegram);
+
     switch (apciCmd)
     {
         case APCI_INDIVIDUALADDRESS_SERIALNUMBER_WRITE_PDU:
-            // telegram[8-13] contains serial number to check, telegram[14-15] = new physical address
-            if (memcmp(&telegram[8], &userEeprom->serial()[0], userEeprom->serialSize()) != 0)
+            // the serial number to check, then the new physical address
+            if (memcmp(apciSerialNumber(telegram, tpciOctet), userEeprom->serial(), userEeprom->serialSize()) != 0)
             {
                 return (false);
             }
 
-            setOwnAddress(makeWord(telegram[14], telegram[15]));
+            setOwnAddress(apciSerialNumberNewAddress(telegram, tpciOctet));
             if (userEeprom->isModified())
             {
                 while (bus->sendingFrame()) // ensure L2 ack is sent, before calling noInterrupts()
@@ -197,8 +204,8 @@ bool BCU2::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* te
             break;
 
         case APCI_INDIVIDUALADDRESS_SERIALNUMBER_READ_PDU:
-            // telegram[8-13] contains serial number to check
-            if (memcmp(&telegram[8], &userEeprom->serial()[0], userEeprom->serialSize()) != 0)
+            // the serial number to check
+            if (memcmp(apciSerialNumber(telegram, tpciOctet), userEeprom->serial(), userEeprom->serialSize()) != 0)
             {
                 return (false);
             }

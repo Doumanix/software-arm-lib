@@ -56,6 +56,9 @@ TEST_CASE("APCI memory number", "[SBLIB][KNX][APCI]")
     std::fill(std::begin(telegram), std::end(telegram), fill);
     uint8_t expected[TEST_TELEGRAM_SIZE];
     std::fill(std::begin(expected), std::end(expected), fill);
+    // the octets of the A_Memory-PDUs are counted in a standard frame
+    setFrameType(telegram, FRAME_STANDARD);
+    setFrameType(expected, FRAME_STANDARD);
     // the APCI bits 7..6 in the same octet are kept
     expected[SPEC_NUMBER_OCTET] = static_cast<uint8_t>((fill & ~SPEC_NUMBER_MASK) | number);
 
@@ -76,6 +79,9 @@ TEST_CASE("APCI memory number outside the 6 bit", "[SBLIB][KNX][APCI]")
     std::fill(std::begin(telegram), std::end(telegram), fill);
     uint8_t expected[TEST_TELEGRAM_SIZE];
     std::fill(std::begin(expected), std::end(expected), fill);
+    // the octets of the A_Memory-PDUs are counted in a standard frame
+    setFrameType(telegram, FRAME_STANDARD);
+    setFrameType(expected, FRAME_STANDARD);
     expected[SPEC_NUMBER_OCTET] = static_cast<uint8_t>((fill & ~SPEC_NUMBER_MASK) | expectedNumber);
 
     setApciMemoryNumber(telegram, number);
@@ -94,6 +100,9 @@ TEST_CASE("APCI memory address", "[SBLIB][KNX][APCI]")
     std::fill(std::begin(telegram), std::end(telegram), fill);
     uint8_t expected[TEST_TELEGRAM_SIZE];
     std::fill(std::begin(expected), std::end(expected), fill);
+    // the octets of the A_Memory-PDUs are counted in a standard frame
+    setFrameType(telegram, FRAME_STANDARD);
+    setFrameType(expected, FRAME_STANDARD);
     expected[SPEC_ADDRESS_HIGH_OCTET] = highByte(address);
     expected[SPEC_ADDRESS_LOW_OCTET] = lowByte(address);
 
@@ -106,6 +115,7 @@ TEST_CASE("APCI memory address", "[SBLIB][KNX][APCI]")
 TEST_CASE("APCI memory data", "[SBLIB][KNX][APCI]")
 {
     uint8_t telegram[TEST_TELEGRAM_SIZE] = {};
+    setFrameType(telegram, FRAME_STANDARD);
 
     REQUIRE(apciMemoryData(telegram) == &telegram[SPEC_FIRST_DATA_OCTET]);
 }

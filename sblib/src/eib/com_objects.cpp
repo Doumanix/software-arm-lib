@@ -546,9 +546,9 @@ void ComObjects::processGroupWriteTelegram(const int objno, const uint8_t* tel)
     int count = telegramObjectSize(objno);
 
     if (count > 0)
-        reverseCopy(valuePtr, tel + 8, count);
+        reverseCopy(valuePtr, apciGroupValueData(tel), count);
     else
-        *valuePtr = tel[7] & 0x3f;
+        *valuePtr = apciAdditionalData(tel);
 
     addObjectFlags(objno, COMFLAG_UPDATE);
 }

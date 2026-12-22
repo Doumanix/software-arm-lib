@@ -161,7 +161,7 @@ bool BcuBase::handleIndividualAddressBroadcast(const ApciCommand apciCmd, const 
     switch (apciCmd)
     {
         case APCI_INDIVIDUAL_ADDRESS_WRITE_PDU:
-            setOwnAddress(makeWord(telegram[8], telegram[9]));
+            setOwnAddress(makeWord(telegram[tpciIndex(telegram) + 2], telegram[tpciIndex(telegram) + 3]));
             break;
 
         case APCI_INDIVIDUAL_ADDRESS_READ_PDU:
