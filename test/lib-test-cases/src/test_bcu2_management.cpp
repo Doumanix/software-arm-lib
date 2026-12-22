@@ -1,7 +1,7 @@
 /**
  * Unit tests of management services of BCU2 and the masks derived from it on the emulated line:
- * A_IndividualAddressSerialNumber_Write as T_Data_Broadcast in standard and L_Data_Extended frames. Only the public
- * interface of the BCU is used.
+ * A_IndividualAddressSerialNumber_Write as T_Data_Broadcast and A_PropertyDescription_Read as T_Data_Individual, with
+ * requests in standard and L_Data_Extended frames. Only the public interface of the BCU is used.
  *
  * @par
  * This program is free software; you can redistribute it and/or modify
@@ -15,6 +15,7 @@
 #include <sblib/eib/bcu2.h>
 #include <sblib/eib/mask0701.h>
 #include <sblib/eib/mask0705.h>
+#include <sblib/eib/property_types.h>
 #include <sblib/eib/serial_number.h>
 #include <sblib/eib/systemb.h>
 #include <catch.hpp> // If possible, include catch.hpp as last header
@@ -51,6 +52,55 @@ namespace
         tpdu.insert(tpdu.end(), SERIAL_NUMBER_WRITE_RESERVED_OCTETS, 0);
         return frame(extended, false, REMOTE_ADDRESS, BROADCAST, true, tpdu);
     }
+
+    // T_Data_Individual, TPCI 00h (KNX 03_03_04 v01.02.03 2, Figure 3, p. 6)
+    constexpr uint8_t T_DATA_INDIVIDUAL = 0x00;
+
+    // A_PropertyDescription_Read: object index, property ID and property index after the APCI. The response adds
+    // write_enable in bit 7 and the type in bits 0..5, max_nr_of_elem in bits 0..11 of the next two octets and the
+    // access levels (KNX 03_03_07 v02.01.01 3.4.3.1, Figures 29 and 43, p. 56)
+    constexpr uint8_t PROPERTY_APCI_HIGH = 0x03;
+    constexpr uint8_t PROPERTY_DESCRIPTION_READ = 0xD8;
+    constexpr uint8_t PROPERTY_DESCRIPTION_RESPONSE = 0xD9;
+    constexpr uint8_t DEVICE_OBJECT = 0;
+    constexpr uint8_t BY_PROPERTY_INDEX = 0; // property ID 0: the property index addresses the property (p. 55)
+
+    // Property indices of the device object table of PropertiesBCU2 (deviceObjectProps): PID_DEVICE_CONTROL,
+    // PID_MAX_APDULENGTH and the end of the table behind it
+    constexpr uint8_t DEVICE_CONTROL_INDEX = 1;
+    constexpr uint8_t MAX_APDU_LENGTH_INDEX = 11;
+    constexpr uint8_t TABLE_END_INDEX = 12;
+
+    // max_nr_of_elem 1: bits 11..8 in the first octet, bits 7..0 in the second one
+    constexpr uint8_t ONE_ELEMENT_HIGH = 0x00;
+    constexpr uint8_t ONE_ELEMENT_LOW = 0x01;
+
+    // Access octet of PropertiesBCU2 for writable and read-only properties: read level in bits 4..7, write level in
+    // bits 0..3 (Figure 43)
+    constexpr uint8_t ACCESS_WRITABLE = 0xF1;
+    constexpr uint8_t ACCESS_READ_ONLY = 0x50;
+
+    // Octet of write_enable and type of PID_DEVICE_CONTROL (writable, PDT_GENERIC_01) and PID_MAX_APDULENGTH
+    // (PDT_UNSIGNED_INT); all fields 0 if the property does not exist (p. 56)
+    constexpr uint8_t DEVICE_CONTROL_TYPE = PC_WRITABLE | PDT_GENERIC_01;
+    constexpr uint8_t MAX_APDU_LENGTH_TYPE = PDT_UNSIGNED_INT;
+    constexpr uint8_t NO_PROPERTY = 0;
+
+    /** @return The A_PropertyDescription_Read of the property at the index of the device object */
+    Frame descriptionRead(const bool extended, const uint8_t propertyIndex)
+    {
+        return request(extended, true,
+                       {T_DATA_INDIVIDUAL | PROPERTY_APCI_HIGH, PROPERTY_DESCRIPTION_READ, DEVICE_OBJECT,
+                        BY_PROPERTY_INDEX, propertyIndex});
+    }
+
+    /** @return The A_PropertyDescription_Response of the device object, a standard frame */
+    Frame descriptionResponse(const uint8_t propertyId, const uint8_t propertyIndex, const uint8_t type,
+                              const uint8_t elementsHigh, const uint8_t elementsLow, const uint8_t access)
+    {
+        return response(true, {T_DATA_INDIVIDUAL | PROPERTY_APCI_HIGH, PROPERTY_DESCRIPTION_RESPONSE, DEVICE_OBJECT,
+                               propertyId, propertyIndex, type, elementsHigh, elementsLow, access});
+    }
 } // namespace
 
 TEMPLATE_TEST_CASE("BCU2: A_IndividualAddressSerialNumber_Write sets the address of the device with the serial number",
@@ -72,4 +122,27 @@ TEMPLATE_TEST_CASE("BCU2: A_IndividualAddressSerialNumber_Write sets the address
     REQUIRE(t.receive(serialNumberWrite(extended, DEVICE_SERIAL_NUMBER)));
     CHECK(t.device.ownAddress() == NEW_ADDRESS);
     REQUIRE(t.sentFrame().empty());
+}
+
+TEMPLATE_TEST_CASE("BCU2: A_PropertyDescription_Read addresses the property by its index",
+                   "[SBLIB][KNX][BCU2][SYSTEMB]", BCU2, MASK0701, MASK0705, SYSTEMB)
+{
+    // Property ID 0: the property index addresses the property, the response carries the property index of the request
+    // (KNX 03_03_07 v02.01.01 3.4.3.1, p. 55 and 56)
+    const bool extended = GENERATE(false, true);
+    INFO("extended " << extended);
+
+    BcuOnLine<TestType> t;
+    REQUIRE(t.receive(descriptionRead(extended, DEVICE_CONTROL_INDEX)));
+    REQUIRE(t.sentFrame() == descriptionResponse(PID_DEVICE_CONTROL, DEVICE_CONTROL_INDEX, DEVICE_CONTROL_TYPE,
+                                                 ONE_ELEMENT_HIGH, ONE_ELEMENT_LOW, ACCESS_WRITABLE));
+
+    REQUIRE(t.receive(descriptionRead(extended, MAX_APDU_LENGTH_INDEX)));
+    REQUIRE(t.sentFrame() == descriptionResponse(PID_MAX_APDULENGTH, MAX_APDU_LENGTH_INDEX, MAX_APDU_LENGTH_TYPE,
+                                                 ONE_ELEMENT_HIGH, ONE_ELEMENT_LOW, ACCESS_READ_ONLY));
+
+    // no property at the index: write_enable, type, max_nr_of_elem and access 0
+    REQUIRE(t.receive(descriptionRead(extended, TABLE_END_INDEX)));
+    REQUIRE(t.sentFrame() == descriptionResponse(BY_PROPERTY_INDEX, TABLE_END_INDEX, NO_PROPERTY, NO_PROPERTY,
+                                                 NO_PROPERTY, NO_PROPERTY));
 }
