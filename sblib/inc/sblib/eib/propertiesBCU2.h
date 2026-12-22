@@ -44,6 +44,11 @@ constexpr uint8_t PROPERTY_VALUE_HEADER_LENGTH = APCI_PROPERTY_DATA_OFFSET - APC
  */
 constexpr uint8_t PROPERTY_MAX_VALUE_LENGTH = SBLIB_MAX_APDU_LENGTH - PROPERTY_VALUE_HEADER_LENGTH;
 
+/**
+ * Number of elements of each property of the property tables: they hold one element each.
+ */
+constexpr uint16_t PROPERTY_NUMBER_OF_ELEMENTS = 1;
+
 #define DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_LENGTH  10           //!> Data length of a valid DMP_LoadStateMachineWrite_RCo_IO telegram
 #define DMP_LOADSTATE_MACHINE_WRITE_RCO_MEM_LENGTH  11          //!> Data length of a valid DMP_LoadStateMachineWrite_RCo_Mem telegram (deprecated)
 
@@ -409,14 +414,18 @@ public:
      * @details Sets the APDU length of the response, and with it the frame format (initNpdu()), before the value is
      *          written relative to the TPCI octet. The caller writes the APCI and the octets before the value
      *          afterwards. Nothing is written if false is returned.
-     * @return false if the property does not exist or the value does not fit into the response
+     *          Start index 0 reads the current number of elements.
+     * @return false if the property does not exist, the elements do not exist or the value does not fit into the
+     *         response
      */
     virtual bool propertyValueReadTelegram(int objectIdx, PropertyID propertyId, int count, int start, uint8_t* sendBuffer);
 
     /**
      * Write a property value and put the new value into an A_PropertyValue_Response.
      * @details As propertyValueReadTelegram(): the APDU length of the response is set before its value is written.
-     * @return false if the property does not exist, is not writable or the value does not fit into the response
+     *          Start index 0, the number of elements, is not written: the properties have a fixed number of elements.
+     * @return false if the property does not exist, is not writable, the elements do not exist or the value does
+     *         not fit into the response
      */
     virtual bool propertyValueWriteTelegram(int objectIdx, PropertyID propertyId, int count, int start, uint8_t* sendBuffer);
 
@@ -463,6 +472,24 @@ public:
 
 protected:
     virtual const PropertyDef* const* propertiesTab() const;
+
+    /**
+     * Check the start index and the number of elements of an A_PropertyValue_Read or _Write against the elements of
+     * the property (KNX 03_04_01 4.3.2.3 and 4.3.5). Every property of the property tables holds one element.
+     * @param start - the start index, 1 for the first element; 0 (the current number of elements) is not a value
+     * @param count - the number of elements
+     * @return true if the elements start .. start + count - 1 exist
+     */
+    static bool elementsExist(int start, int count);
+
+    /**
+     * Put the current number of elements of a property, element 0, into an A_PropertyValue_Response: an unsigned
+     * 16 bit value (KNX 03_04_01 4.3.2.3). Sets the APDU length before the value is written.
+     * @param count - the requested number of elements, must be 1
+     * @param sendBuffer - the response
+     * @return false if count is not 1, nothing is written then
+     */
+    static bool numberOfElementsTelegram(int count, uint8_t* sendBuffer);
 
 private:
     BCU2* bcu;

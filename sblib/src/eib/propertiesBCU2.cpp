@@ -486,6 +486,15 @@ bool PropertiesBCU2::propertyValueReadTelegram(const int objectIdx, const Proper
     const auto type = (PropertyDataType)(def->control & PC_TYPE_MASK);
     const uint8_t* valuePtr = def->valuePointer(bcu);
 
+    if (start == 0)
+    {
+        return numberOfElementsTelegram(count, sendBuffer);
+    }
+    if (!elementsExist(start, count))
+    {
+        return false;
+    }
+
     --start;
     const int size = def->size();
     const int len = count * size;
@@ -539,6 +548,10 @@ bool PropertiesBCU2::propertyValueWriteTelegram(const int objectIdx, const Prope
     }
     else
     {
+        if (!elementsExist(start, count))
+        {
+            return false;
+        }
         --start;
         const int size = def->size();
         len = count * size;
@@ -555,6 +568,30 @@ bool PropertiesBCU2::propertyValueWriteTelegram(const int objectIdx, const Prope
             bcu->userEeprom->modified(true);
     }
 
+    return true;
+}
+
+bool PropertiesBCU2::elementsExist(const int start, const int count)
+{
+    // Start index 0 is the current number of elements, not a value; the last element must exist (4.3.5)
+    if ((start < 1) || (start > PROPERTY_NUMBER_OF_ELEMENTS))
+    {
+        return false;
+    }
+    return start + count - 1 <= PROPERTY_NUMBER_OF_ELEMENTS;
+}
+
+bool PropertiesBCU2::numberOfElementsTelegram(const int count, uint8_t* sendBuffer)
+{
+    // Element 0 holds the current number of elements, read as one element (KNX 03_04_01 4.3.2.3)
+    if (count != 1)
+    {
+        return false;
+    }
+    initNpdu(sendBuffer, PROPERTY_VALUE_HEADER_LENGTH + sizeof(PROPERTY_NUMBER_OF_ELEMENTS));
+    uint8_t* responseValue = apciPropertyData(sendBuffer);
+    *responseValue++ = HIGH_BYTE(PROPERTY_NUMBER_OF_ELEMENTS);
+    *responseValue = lowByte(PROPERTY_NUMBER_OF_ELEMENTS);
     return true;
 }
 
