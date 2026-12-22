@@ -258,3 +258,30 @@ TEST_CASE("SYSTEM B: A_PropertyValue_Response of 15 octets in a standard frame",
     REQUIRE(sent == propertyResponse(DEVICE_OBJECT, PID_ORDER_INFO, ONE_ELEMENT, 1, value));
     CHECK(frameType(sent.data()) == FRAME_STANDARD);
 }
+
+TEMPLATE_TEST_CASE("Property elements: two elements of a short property", "[SBLIB][KNX][BCU2][SYSTEMB]", BCU2, SYSTEMB)
+{
+    // PID_MANUFACTURER_ID (2 octets, read) and PID_SERVICE_CONTROL (2 octets, writable): two elements are 4 octets
+    // and fit into a standard frame, so only the number of elements rejects them (KNX 03_04_01 4.3.5), with both
+    // buffer sizes. Nothing is written, not at the value and not behind it.
+    constexpr uint8_t SHORT_SIZE = 2;
+    const bool extended = GENERATE(false, true);
+    INFO("extended request " << extended);
+
+    BcuOnLine<TestType> t;
+    REQUIRE(t.receive(
+            propertyRequest(extended, PROPERTY_VALUE_READ, DEVICE_OBJECT, PID_MANUFACTURER_ID, TWO_ELEMENTS, 1)));
+    REQUIRE(t.sentFrame() == propertyResponse(DEVICE_OBJECT, PID_MANUFACTURER_ID, NO_ELEMENT, 1));
+
+    uint8_t* serviceControl =
+            t.device.properties->propertyDef(DEVICE_OBJECT, PID_SERVICE_CONTROL)->valuePointer(&t.device);
+    const Frame found(serviceControl, serviceControl + 2 * SHORT_SIZE);
+    REQUIRE(t.receive(propertyRequest(extended, PROPERTY_VALUE_WRITE, DEVICE_OBJECT, PID_SERVICE_CONTROL, TWO_ELEMENTS,
+                                      1, newValue(2 * SHORT_SIZE))));
+    REQUIRE(t.sentFrame() == propertyResponse(DEVICE_OBJECT, PID_SERVICE_CONTROL, NO_ELEMENT, 1));
+    REQUIRE(Frame(serviceControl, serviceControl + 2 * SHORT_SIZE) == found);
+
+    REQUIRE(t.receive(
+            propertyRequest(extended, PROPERTY_VALUE_READ, DEVICE_OBJECT, PID_SERVICE_CONTROL, TWO_ELEMENTS, 1)));
+    REQUIRE(t.sentFrame() == propertyResponse(DEVICE_OBJECT, PID_SERVICE_CONTROL, NO_ELEMENT, 1));
+}
