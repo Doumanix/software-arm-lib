@@ -538,7 +538,7 @@ static Telegram testCaseTelegrams_42[] =
 {
     // KNX Spec. 8/3/4 2.5.1 p.49/50
     // 1. T_DATA_CONNECTED from sourceAddr=10.0.1 to destAddr=10.0.0
-    {TEL_RX, 7, 0, 0, disconnectClosed, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x43, 0x00}}, // T_DATA_CONNECTED
+    {TEL_RX, 8, 0, 0, disconnectClosed, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x43, 0x00}}, // T_DATA_CONNECTED
     // 2. Style 2/3 - BDUT sends no Disconnect on the bus.
     {CHECK_TX_BUFFER, 0, 0, 0, NULL, {}},
     // 3. T_ACK from sourceAddr=10.0.1 to destAddr=10.0.0
