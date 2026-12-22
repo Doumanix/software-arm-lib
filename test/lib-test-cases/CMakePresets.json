@@ -67,7 +67,7 @@
         {
             "name": "x64_bus_options",
             "displayName": "x64 bus options Target",
-            "description": "x64 with the optional bus hooks on: send result, sender address kept, 3 additional physical addresses",
+            "description": "x64 with the optional bus hooks on: send result, kept sender address, 3 extra addresses",
             "hidden": false,
             "inherits": [
                 "x64"
