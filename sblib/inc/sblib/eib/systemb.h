@@ -16,6 +16,9 @@
 #include <sblib/eib/com_objectsSYSTEMB.h>
 #include <sblib/eib/addr_tablesSYSTEMB.h>
 #include <sblib/eib/propertiesSYSTEMB.h>
+#include <sblib/eib/systemb/host.h>
+#include <sblib/eib/systemb/properties.h>
+#include <sblib/eib/systemb/property_object_list.h>
 
 /**
  * Class for controlling all BCU related things.
@@ -81,16 +84,19 @@ public:
      */
     void softSystemReset() override;
 
-    /** Needed by PropertiesSYSTEMB to set the programming mode with PID_PROGMODE (KNX Spec 03_05_01 4.3.5) */
-    using BcuBase::setProgrammingMode;
+    /// The @ref SystemBHost of the System B core, see Host
+    [[nodiscard]] SystemBHost& systemBHost() { return host; }
 
-    /** Needed by PropertiesSYSTEMB to restart the device with the event Restart of PID_RUN_STATE_CONTROL */
-    using BcuBase::scheduleRestart;
+    /// The interface objects 0 to 5 of the System B core with their handler
+    [[nodiscard]] SystemBProperties& systemBProperties() { return coreProperties; }
+
+    /// The list of the interface objects, PropertiesSYSTEMB hands the property services to it
+    [[nodiscard]] const PropertyObjectList& propertyObjects() const { return objectList; }
 
     /**
      * BCU2::userMemoryWriteFailed(): every load state machine in Loading goes to Error. Before, each of the objects 1
      * to 5 in Loading gets the error code 1 (PID_ERROR_CODE, KNX 03_05_01 4.2.28, see
-     * PropertiesSYSTEMB::setWriteFailedErrorCode()). The objects in Loaded, Unloaded or Error keep their code.
+     * SystemBProperties::setWriteFailedErrorCode()). The objects in Loaded, Unloaded or Error keep their code.
      */
     void userMemoryWriteFailed() const override;
 
@@ -98,12 +104,15 @@ protected:
     /**
      * The load state of @p objectIdx went to Error in BCU2::storeLoadState() because the user memory couldn't be
      * written: the object gets the error code 1 (PID_ERROR_CODE, KNX 03_05_01 4.2.28, see
-     * PropertiesSYSTEMB::setWriteFailedErrorCode()).
+     * SystemBProperties::setWriteFailedErrorCode()).
      */
     void loadStateWriteFailed(uint8_t objectIdx) const override;
 
     /**
      * Processes @ref APCI_KEY_WRITE_PDU, all other telegrams are processed by BCU2::processApci().
+     *
+     * An A_PropertyValue_Write hands its request to the properties first (PropertiesSYSTEMB::setWriteRequest()), so
+     * the property write takes the value out of the request and not out of the receive buffer of the bus.
      *
      * A_Key_Write stores the key of the level in the key table (03_03_07 3.5.8, see keyWrite()). The device has no
      * access protected areas, so it grants the access level 0 whatever key is used (Vol 6 Profiles 4.2 note 10, see
@@ -143,6 +152,42 @@ private:
 
     /** Set by begin(), the reads of "Value Read on initialisation" are requested once in the next loop() */
     bool valueReadInitPending = false;
+
+    /**
+     * The @ref SystemBHost of the System B core: it reaches the load states, the programming mode, the restart, the
+     * user RAM and the tables through the methods of BcuBase, BCU2 and SYSTEMB. A member and not a base class of
+     * SYSTEMB, so the class keeps a single inheritance (a second base class costs RTTI code for multiple
+     * inheritance on platforms with RTTI).
+     */
+    class Host final : public SystemBHost
+    {
+    public:
+        explicit Host(SYSTEMB& owner) :
+            owner(owner)
+        {}
+
+        [[nodiscard]] uint8_t loadState(uint8_t objectIdx) const override;
+        uint8_t storeLoadState(uint8_t objectIdx, uint8_t state) override;
+        [[nodiscard]] bool applicationLoaded() const override;
+        void userMemoryWriteFailed() const override;
+        [[nodiscard]] bool programmingMode() override;
+        bool setProgrammingMode(bool newMode) override;
+        void requestRestart(RestartType type) override;
+        [[nodiscard]] uint8_t ramValue(SystemBRamValue value) const override;
+        void setRamValue(SystemBRamValue value, uint8_t octet) override;
+        [[nodiscard]] bool readTable(uint8_t objectIdx, uint32_t offset, uint8_t* buffer, uint32_t length) override;
+
+    private:
+        SYSTEMB& owner;
+    };
+
+    Host host{*this}; //!< see systemBHost()
+
+    /// see systemBProperties(), on the store of the user EEPROM
+    SystemBProperties coreProperties{static_cast<UserEepromSYSTEMB*>(userEeprom)->store(), host,
+                                     PropertiesSYSTEMB::VALUE_OFFSETS};
+
+    PropertyObjectList objectList{coreProperties.objects(), SystemBProperties::OBJECT_COUNT}; //!< see propertyObjects()
 };
 
 #endif /* SBLIB_KNX_SYSTEMB_H_ */

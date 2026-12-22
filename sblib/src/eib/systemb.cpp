@@ -73,6 +73,15 @@ void SYSTEMB::loop()
 bool SYSTEMB::processApci(const ApciCommand apciCmd, unsigned char* telegram, const TelegramLength telLength,
                           uint8_t* sendBuffer)
 {
+    if (apciCmd == APCI_PROPERTY_VALUE_WRITE_PDU)
+    {
+        PropertiesSYSTEMB* const systemBProperties = static_cast<PropertiesSYSTEMB*>(properties);
+        systemBProperties->setWriteRequest(telegram, telLength);
+        const bool processed = MASK0701::processApci(apciCmd, telegram, telLength, sendBuffer);
+        systemBProperties->setWriteRequest(nullptr, 0);
+        return processed;
+    }
+
     if (apciCmd != APCI_KEY_WRITE_PDU)
     {
         return MASK0701::processApci(apciCmd, telegram, telLength, sendBuffer);
@@ -173,21 +182,107 @@ void SYSTEMB::resetToDefaultState()
 
 void SYSTEMB::userMemoryWriteFailed() const
 {
-    const PropertiesSYSTEMB* const systemBProperties = static_cast<PropertiesSYSTEMB*>(properties);
     // before BCU2 sets the load states from Loading to Error; only the objects 1 to 5 have an error code
     for (uint8_t objectIdx = 0; objectIdx < UserEepromBCU2::LOAD_STATE_COUNT; objectIdx++)
     {
         if (userEeprom->loadState(objectIdx) == LS_LOADING)
         {
-            systemBProperties->setWriteFailedErrorCode(objectIdx);
+            coreProperties.setWriteFailedErrorCode(objectIdx);
         }
     }
     MASK0701::userMemoryWriteFailed();
 }
 
+uint8_t SYSTEMB::Host::loadState(const uint8_t objectIdx) const
+{
+    return owner.userEeprom->loadState(objectIdx); // with the Error kept in RAM (UserEepromBCU2::setLoadState())
+}
+
+uint8_t SYSTEMB::Host::storeLoadState(const uint8_t objectIdx, const uint8_t state)
+{
+    return owner.storeLoadState(objectIdx, state);
+}
+
+bool SYSTEMB::Host::applicationLoaded() const
+{
+    return owner.applicationLoaded();
+}
+
+void SYSTEMB::Host::userMemoryWriteFailed() const
+{
+    owner.userMemoryWriteFailed();
+}
+
+bool SYSTEMB::Host::programmingMode()
+{
+    return owner.programmingMode();
+}
+
+bool SYSTEMB::Host::setProgrammingMode(const bool newMode)
+{
+    return owner.setProgrammingMode(newMode);
+}
+
+void SYSTEMB::Host::requestRestart(const RestartType type)
+{
+    owner.scheduleRestart(type);
+}
+
+uint8_t SYSTEMB::Host::ramValue(const SystemBRamValue value) const
+{
+    switch (value)
+    {
+        case SystemBRamValue::RunState:
+            return owner.userRam->runState();
+
+        case SystemBRamValue::DeviceControl:
+            return owner.userRam->deviceControl();
+
+        case SystemBRamValue::PeiType:
+            return owner.userRam->peiType();
+    }
+    return 0;
+}
+
+void SYSTEMB::Host::setRamValue(const SystemBRamValue value, const uint8_t octet)
+{
+    switch (value)
+    {
+        case SystemBRamValue::RunState:
+            owner.userRam->runState() = octet;
+            break;
+
+        case SystemBRamValue::DeviceControl:
+            owner.userRam->deviceControl() = octet;
+            break;
+
+        case SystemBRamValue::PeiType:
+            owner.userRam->peiType() = octet;
+            break;
+    }
+}
+
+bool SYSTEMB::Host::readTable(const uint8_t objectIdx, const uint32_t offset, uint8_t* buffer, const uint32_t length)
+{
+    switch (objectIdx)
+    {
+        case OBJECT_IDX_ADDRESS_TABLE:
+            return owner.addrTables->readAddrTable(offset, buffer, length);
+
+        case OBJECT_IDX_ASSOCIATION_TABLE:
+            return owner.addrTables->readAssocTable(offset, buffer, length);
+
+        case OBJECT_IDX_GROUP_OBJECT_TABLE:
+            return owner.comObjects->readObjectConfigTable(offset, buffer, length);
+
+        default:
+            return false;
+    }
+}
+
 void SYSTEMB::loadStateWriteFailed(const uint8_t objectIdx) const
 {
-    static_cast<PropertiesSYSTEMB*>(properties)->setWriteFailedErrorCode(objectIdx);
+    coreProperties.setWriteFailedErrorCode(objectIdx);
 }
 
 void SYSTEMB::softSystemReset()

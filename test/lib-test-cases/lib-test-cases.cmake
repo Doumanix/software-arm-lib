@@ -32,6 +32,8 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_eeprom_page_store.cpp
         src/test_write_delay.cpp
         src/test_user_eeprom_systemb_setters.cpp
+        src/test_systemb_properties.cpp
+        src/test_systemb_property_object_list.cpp
         src/test_systemb_store.cpp
         src/test_user_eeprom_systemb_store.cpp
         src/test_systemb_table_addr_bytes.cpp
