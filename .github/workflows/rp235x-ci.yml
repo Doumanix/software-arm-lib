@@ -9,6 +9,10 @@
 #
 # Linux, official Arm GNU Toolchain 14.2.rel1 (reference toolchain, before 13.2.rel1 as in MCUXpresso 24.9.25): host tests
 # (lib-test-cases x64, test/rp2350-host), RP2350 examples, out8-bcu1 RP2350 variants.
+# in4-bcu2 RP2350: cmake --workflow
+# --preset build-rp2350-pico2-all in apps/sensors/binary-inputs/in4-bcu2, after out8-bcu1 RP2350. A ref without CMakePresets.json
+# or without the text of that preset name in it = skipped (line in the summary), any other failure incl. a broken presets file is red;
+# the Release images go to the size summary and the artifact rp2350-release.
 # Host tests of lib-test-cases also with the preset x64_rp (MemMapper large indices, SBLIB_MEMMAPPER_LARGE_INDICES=ON as on the
 # RP2350); a lib ref without that preset fails the step.
 # Host tests of lib-test-cases also with the preset x64_bus_options (KNX-IP bus hooks: send result, keep source, 3 extra addresses),
@@ -626,6 +630,28 @@ jobs:
       - name: out8-bcu1 RP2350
         working-directory: apps/actuators/outputs/out8-bcu1
         run: cmake --workflow --preset build-rp2350-pico2-all
+      - name: in4-bcu2 RP2350
+        shell: bash
+        run: |
+          # A ref without CMakePresets.json or, in a valid presets file, without the preset name (older refs) is no error. No CMake call
+          # decides this: a presets file that is not valid JSON (empty, truncated) or a failing build must be red, never silently skipped.
+          dir=apps/sensors/binary-inputs/in4-bcu2
+          if [ ! -f "$dir/CMakePresets.json" ]; then
+            echo "in4-bcu2 RP2350: no CMakePresets.json on app ref ${APP_REF} ($dir), skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! python3 -I -B -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8-sig"))' "$dir/CMakePresets.json"; then
+            echo "::error::in4-bcu2 RP2350: $dir/CMakePresets.json of app ref ${APP_REF} is not valid JSON"
+            echo "in4-bcu2 RP2350: FAILED (CMakePresets.json is not valid JSON)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          if ! grep -q '"build-rp2350-pico2-all"' "$dir/CMakePresets.json"; then
+            echo "in4-bcu2 RP2350: no preset build-rp2350-pico2-all on app ref ${APP_REF} ($dir), skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cd "$dir"
+          cmake --workflow --preset build-rp2350-pico2-all
+          echo "in4-bcu2 RP2350: build-rp2350-pico2-all passed" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Size summary
         if: always()
