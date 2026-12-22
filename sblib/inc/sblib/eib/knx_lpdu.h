@@ -207,6 +207,25 @@ void setFrameType(uint8_t* telegram, KNXFrameType newFrameType);
 uint16_t telegramSize(const uint8_t* telegram);
 
 /**
+ * Get the index of the TPCI octet of a telegram. The APCI starts in this octet and continues in the next one,
+ * the data of the APDU follow.
+ * @details Octet 6 of a standard frame, octet 7 of an extended frame (KNX 03_02_02 v01.03.03 2.2.4.1, p. 27,
+ *          and 2.2.5.1, p. 29).
+ * @param telegram Pointer to the telegram buffer, the frame type must be set
+ * @return The index of the TPCI octet
+ */
+uint8_t tpciIndex(const uint8_t* telegram);
+
+/**
+ * Get the APDU length of a telegram from its length field: the number of octets after the TPCI octet.
+ * @details Bits 0..3 of octet 5 of a standard frame, octet 6 of an extended frame (KNX 03_02_02 v01.03.03 2.2.4.1,
+ *          p. 27, and 2.2.5.6, p. 30). The length field is not checked against the received octets.
+ * @param telegram Pointer to the telegram buffer, the frame type must be set
+ * @return The APDU length, 0..15 for a standard frame, 0..255 for an extended frame
+ */
+uint8_t apduLength(const uint8_t* telegram);
+
+/**
  * Return the area number of a given physical KNX address
  * @param address Individual KNX address
  * @return The area number of the individual address
