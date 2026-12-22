@@ -266,7 +266,12 @@ void TLayer4::_begin()
 
 void TLayer4::processTelegram(unsigned char* telegram, const uint8_t telLength)
 {
-    processTelegramInternal(telegram, telLength);
+    // The transport layer handles standard frames only. An L_Data_Extended frame has its fields at other octets,
+    // it is discarded.
+    if (frameType(telegram) == FRAME_STANDARD)
+    {
+        processTelegramInternal(telegram, telLength);
+    }
     discardReceivedTelegram();
 }
 
