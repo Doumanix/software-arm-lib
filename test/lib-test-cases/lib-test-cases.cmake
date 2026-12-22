@@ -34,7 +34,9 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_user_eeprom_systemb_setters.cpp
         src/test_systemb_properties.cpp
         src/test_systemb_property_object_list.cpp
+        src/test_systemb_services.cpp
         src/test_systemb_store.cpp
+        src/test_systemb_store_flush.cpp
         src/test_user_eeprom_systemb_store.cpp
         src/test_systemb_table_addr_bytes.cpp
         src/test_hashing.cpp
@@ -115,6 +117,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_bus_receive_no_pointer.cpp
         src/knx/test_bus_receive_group_copy.cpp
         src/knx/test_bus_receive_systemb.cpp
+        src/knx/test_systemb_max_retry_count.cpp
         src/knx/test_bus_irq_ram_only.cpp
         src/knx/test_bus_pause_shutdown.cpp
         src/knx/test_bus_line.cpp

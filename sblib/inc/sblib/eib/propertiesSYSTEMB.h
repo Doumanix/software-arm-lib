@@ -81,20 +81,10 @@ public:
     bool propertyValueReadTelegram(int objectIdx, PropertyID propertyId, int count, int start, uint8_t* sendBuffer) override;
 
     /**
-     * A_PropertyValue_Write through the list of the core with the value of the request (setWriteRequest()), see
-     * PropertyObjectList::valueWrite() and SystemBProperties::write(). A successful write of a property in the user
-     * EEPROM marks the user EEPROM as modified, like PropertiesBCU2::propertyValueWriteTelegram().
+     * Not used by SYSTEMB: SYSTEMB::processApci() serves A_PropertyValue_Write with the value of the request in
+     * SystemBServices. This path of the BCU has no request and so no value, it answers with no elements (false).
      */
     bool propertyValueWriteTelegram(int objectIdx, PropertyID propertyId, int count, int start, uint8_t* sendBuffer) override;
-
-    /**
-     * @brief Sets the A_PropertyValue_Write that propertyValueWriteTelegram() processes next.
-     * @details The write takes its value from the request, SYSTEMB::processApci() sets it in front of the write and
-     *          clears it behind it. Without a request the write has no data.
-     * @param telegram        the received standard or extended frame, nullptr for none
-     * @param telegramLength  the length of the frame including the checksum
-     */
-    void setWriteRequest(const uint8_t* telegram, int telegramLength);
 
     /// Places of the values of the interface objects 0 to 5 in the user EEPROM, for SystemBProperties
     static constexpr SystemBValueOffsets VALUE_OFFSETS = {{
@@ -117,8 +107,6 @@ protected:
 
 private:
     SYSTEMB* bcu;
-    const uint8_t* writeData = nullptr; //!< value of the A_PropertyValue_Write, see setWriteRequest()
-    int writeDataLength = 0;            //!< octets of writeData
 
     // max_nr_of_elem of PID_TABLE has 12 bit (KNX 03_03_07 3.4.3.2)
     static constexpr uint32_t MAX_NR_OF_ELEM_LIMIT = 0xFFF;

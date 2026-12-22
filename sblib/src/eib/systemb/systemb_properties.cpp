@@ -85,10 +85,8 @@ namespace
     // PID_ROUTING_COUNT: routing counter in bit 4..6, the other bits are reserved (KNX 03_05_01 4.3.2 Table 14). A BCU
     // holds the routing count in the same bits, so the stored octet is the property value with the reserved bits kept.
     constexpr uint8_t ROUTING_COUNT_Msk = 0x70;
-    // PID_MAX_RETRY_COUNT: busy_retry in bit 4..6 and nak_retry in bit 0..2, bit 3 and bit 7 are 0 (KNX 03_05_01
-    // 4.3.3). A BCU holds them in bit 7..5 and 2..0, so busy_retry is stored one bit higher.
-    constexpr uint8_t MAX_RETRY_BUSY_Msk = 0x70;
-    constexpr uint8_t MAX_RETRY_NAK_Msk = 0x07;
+    // PID_MAX_RETRY_COUNT (SystemBProperties::MAX_RETRY_BUSY_Msk, MAX_RETRY_NAK_Msk): a BCU holds busy_retry and
+    // nak_retry in bit 7..5 and 2..0, so busy_retry is stored one bit higher.
     constexpr uint8_t MAX_RETRY_STORED_Msk = 0xE7;
     constexpr uint8_t MAX_RETRY_BUSY_STORED_SHIFT = 1;
 

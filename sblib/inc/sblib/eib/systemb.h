@@ -19,6 +19,7 @@
 #include <sblib/eib/systemb/host.h>
 #include <sblib/eib/systemb/properties.h>
 #include <sblib/eib/systemb/property_object_list.h>
+#include <sblib/eib/systemb/services.h>
 
 /**
  * Class for controlling all BCU related things.
@@ -33,7 +34,9 @@ public:
     SYSTEMB(UserRamSYSTEMB* userRam, UserEepromSYSTEMB* userEeprom, ComObjectsSYSTEMB* comObjects, AddrTablesSYSTEMB* addrTables,
             PropertiesSYSTEMB* properties);
 
-    uint16_t getMaskVersion() const override { return 0x7B0; }
+    uint16_t getMaskVersion() const override { return MASK_VERSION; }
+
+    static constexpr uint16_t MASK_VERSION = 0x7B0; //!< System B (KNX 03_05_01 4.1, 06 Profiles 4.2)
 
     /**
      * The application runs if it is enabled, the run state is "running" and the address table, the association table,
@@ -51,36 +54,33 @@ public:
 
     /**
      * Start of the application, BCU2::begin() does not call the virtual _begin(), so the reset of the application
-     * is marked here for the reads of "Value Read on initialisation".
+     * is marked here for the reads of "Value Read on initialisation". The bus takes the repetitions of the stored
+     * PID_MAX_RETRY_COUNT (SystemBServices::begin()).
      */
     void begin(int manufacturer, int deviceType, int version, uint16_t readOnlyCommObjectTableAddress) override;
 
     /**
      * Requests the reads of the group objects with "Value Read on initialisation" once after the start of the
-     * application (Spec: 03_05_01 Resources 4.18.6.2.4.1.3), then runs the BCU loop.
+     * application (Spec: 03_05_01 Resources 4.18.6.2.4.1.3), hands new repetitions to the bus when it doesn't send
+     * (applyMaxRetry()), then runs the BCU loop.
      */
     void loop() override;
 
+    /// The bus repeats a frame at most 3 times: the receivers are made for the third repetition (KNX 03_02_02
+    /// v01.03.03 2.4.2 note 15), and 3 is the default of the bus
+    static constexpr uint8_t MAX_BUS_RETRIES = 3;
+
     /**
-     * Master Reset of SYSTEM B (KNX Spec 03_05_02 3.7.1.2.3.1 Table 4). Vol 6 Profiles 4.2 (row 11c) makes the Master
-     * Reset optional for System B. The Erase Codes that SYSTEM B supports (an implementation decision) are:
-     *  - 01h Confirmed Restart: no Resource is reset (like the base class).
-     *  - 07h Factory Reset without IA: see resetToDefaultState().
-     *  - 02h Factory Reset: like 07h, in addition the IA is reset to the default IA 15.15.255 (Table 6).
-     * The function only checks the request and remembers the Erase Code. The Resources are reset in
-     * softSystemReset(), when the restart is executed after the response was sent (3.7.1.2.2).
-     * 02h and 07h allow a Channel Number (@p channelNumber, Table 4), SYSTEM B has no application channels, so a
-     * Channel Number other than 00h is answered with the Error Code 03h (Table 5, exception handling (4)) and nothing
-     * is reset.
-     * The Erase Codes 03h (ResetIA), 04h (ResetAP), 05h (ResetParam, there are no default values of the parameters),
-     * 06h (ResetLinks), 08h and the reserved ones are answered with the Error Code 02h. Vol 6 9.1.2.5.1 (the table of
-     * the KNX Secure profile) lists 01h, 02h, 07h as mandatory and serves only as orientation.
+     * Master Reset of SYSTEM B, see SystemBServices::masterResetErase(): the function only checks the request and
+     * remembers the Erase Code. The Resources are reset in softSystemReset(), when the restart is executed after the
+     * response was sent (KNX 03_05_02 3.7.1.2.2).
      */
     RestartPDUErrorcode masterResetErase(uint8_t eraseCode, uint8_t channelNumber) override;
 
     /**
-     * Executes the Master Reset that masterResetErase() remembered (resets the Resources, with 02h also the IA) and
-     * calls BcuDefault::softSystemReset(), which writes the user EEPROM to the flash.
+     * Executes the Master Reset that masterResetErase() remembered (SystemBServices::afterResponseSent(), resets the
+     * Resources, with 02h also the IA) and calls BcuDefault::softSystemReset(), which writes the user EEPROM to the
+     * flash.
      */
     void softSystemReset() override;
 
@@ -109,14 +109,9 @@ protected:
     void loadStateWriteFailed(uint8_t objectIdx) const override;
 
     /**
-     * Processes @ref APCI_KEY_WRITE_PDU, all other telegrams are processed by BCU2::processApci().
-     *
-     * An A_PropertyValue_Write hands its request to the properties first (PropertiesSYSTEMB::setWriteRequest()), so
-     * the property write takes the value out of the request and not out of the receive buffer of the bus.
-     *
-     * A_Key_Write stores the key of the level in the key table (03_03_07 3.5.8, see keyWrite()). The device has no
-     * access protected areas, so it grants the access level 0 whatever key is used (Vol 6 Profiles 4.2 note 10, see
-     * A_Authorize_Request in BcuDefault::processApci()); the stored keys don't change that.
+     * Hands the request to the services of the System B core first (SystemBServices::processApci(): memory, device
+     * descriptor, restart, authorize, key write and the property services) with the APDU of @p telegram, which
+     * fills the response in @p sendBuffer. The other services are processed by MASK0701::processApci().
      */
     bool processApci(ApciCommand apciCmd, unsigned char* telegram, TelegramLength telLength,
                      uint8_t* sendBuffer) override;
@@ -126,32 +121,18 @@ protected:
 
 private:
     /**
-     * Reset to default state: all five interface objects get the load state Unloaded (the application is reset to the
-     * default application, which is none) and the error code 0. The size and the CRC in the MCB are cleared. The
-     * address table and the association table (GrAT and GrOAT, 03_05_01 4.16.1 and 4.17.1) are set to the empty
-     * default state, that is Unloaded and length 0. The table addresses of all five objects are set to 0 like after an
-     * Unload, no memory is allocated (03_05_03 3.5.1.2 p. 40, 03_05_01 4.20.3.3.6). So the whole memory of the
-     * allocation [UserEepromSYSTEMB::ALLOCATION_START, UserEepromSYSTEMB::ALLOCATION_END) is unused and set to 00h
-     * (03_05_02 3.7.1.2.3.2.2), whichever table held the data and also after an Unload. All Authorisation Keys get
-     * their default FFFFFFFFh (03_05_02 3.7.1.2.3.2.3, see keyWrite()). The Erase Codes 02h and 07h
-     * reset the device to its ex-factory state, which Resources are reset is implementation dependent (03_05_02
-     * 3.7.1.2.3.1 Table 4 p. 82).
+     * Hands the repetitions of Host::setMaxRetry() to the bus if it doesn't send a frame, so a frame that is being
+     * sent keeps the repetitions it started with; otherwise loop() tries again. The bus starts a frame only from the
+     * foreground, so no frame starts between the check and the setters.
      */
-    void resetToDefaultState();
-
-    /**
-     * A_Key_Write (KNX 03_03_07 3.5.8): stores @p key as the key of the access level @p level in the key table of the
-     * user EEPROM (UserEepromSYSTEMB::setAccessKey()), FFFFFFFFh sets the entry invalid.
-     *
-     * @return the level for the A_Key_Response-PDU, FFh if the level has no key or the key can't be written
-     */
-    uint8_t keyWrite(uint8_t level, uint32_t key) const;
-
-    /** Erase Code 02h or 07h remembered by masterResetErase(), executed in softSystemReset(), 0 for none */
-    uint8_t pendingEraseCode = 0;
+    void applyMaxRetry();
 
     /** Set by begin(), the reads of "Value Read on initialisation" are requested once in the next loop() */
     bool valueReadInitPending = false;
+
+    bool maxRetryPending = false;   //!< Host::setMaxRetry() set repetitions that the bus doesn't have yet
+    uint8_t pendingBusyRetries = 0; //!< repetitions after a BUSY for the bus, see maxRetryPending
+    uint8_t pendingNakRetries = 0;  //!< repetitions after a NACK or no acknowledge for the bus
 
     /**
      * The @ref SystemBHost of the System B core: it reaches the load states, the programming mode, the restart, the
@@ -177,6 +158,15 @@ private:
         void setRamValue(SystemBRamValue value, uint8_t octet) override;
         [[nodiscard]] bool readTable(uint8_t objectIdx, uint32_t offset, uint8_t* buffer, uint32_t length) override;
 
+        /// The memory of the BCU without the load state machines, which the core serves: the extension, the user
+        /// EEPROM, the user RAM and the mapper (BCU2::processApciMemoryReadPDU())
+        [[nodiscard]] bool readMemory(uint32_t address, uint8_t* dst, uint32_t count) override;
+        /// See readMemory(), BCU2::processApciMemoryWritePDU()
+        bool writeMemory(uint32_t address, const uint8_t* src, uint32_t count) override;
+        void setOwnAddress(uint16_t address) override;
+        /// Each value at most MAX_BUS_RETRIES for the bus, which takes them in applyMaxRetry()
+        void setMaxRetry(uint8_t busy, uint8_t nak) override;
+
     private:
         SYSTEMB& owner;
     };
@@ -188,6 +178,10 @@ private:
                                      PropertiesSYSTEMB::VALUE_OFFSETS};
 
     PropertyObjectList objectList{coreProperties.objects(), SystemBProperties::OBJECT_COUNT}; //!< see propertyObjects()
+
+    /// the services of the System B core, see processApci()
+    SystemBServices services{static_cast<UserEepromSYSTEMB*>(userEeprom)->store(), coreProperties, objectList, host,
+                             MASK_VERSION};
 };
 
 #endif /* SBLIB_KNX_SYSTEMB_H_ */

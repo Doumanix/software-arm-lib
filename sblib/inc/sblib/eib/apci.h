@@ -179,5 +179,31 @@ ApciCommand apciCommand(unsigned char* telegram);
  */
 void setApciCommand(unsigned char* telegram, ApciCommand newApciCommand, uint8_t additionalData);
 
+// Octets of the APCI in an APDU that starts with the TPCI octet (the octet telegramTpciIndex() of a frame): the APCI
+// takes the octets 0 and 1, the data start at APCI_FIRST_DATA_OFFSET.
+constexpr uint8_t APDU_APCI_HIGH_INDEX = 0;
+constexpr uint8_t APDU_APCI_LOW_INDEX = 1;
+constexpr uint8_t APCI_HIGH_OCTET_Pos = 8; //!< the upper octet of an ApciCommand goes into the octet 0
+
+/**
+ * Get the additional data (e.g. the number of A_Memory_Read or the descriptor type of A_DeviceDescriptor_Read) of an
+ * APDU that starts with the TPCI octet, see APCI_ADDITIONAL_DATA_Msk.
+ */
+[[nodiscard]] constexpr uint8_t apduAdditionalData(const uint8_t* apdu)
+{
+    return apdu[APDU_APCI_LOW_INDEX] & APCI_ADDITIONAL_DATA_Msk;
+}
+
+/**
+ * Write the APCI and the additional data into an APDU that starts with the TPCI octet, like setApciCommand() does for
+ * a send buffer.
+ */
+constexpr void apduSetApciCommand(uint8_t* apdu, const ApciCommand newApciCommand, const uint8_t additionalData)
+{
+    apdu[APDU_APCI_HIGH_INDEX] = static_cast<uint8_t>(newApciCommand >> APCI_HIGH_OCTET_Pos);
+    apdu[APDU_APCI_LOW_INDEX] =
+            static_cast<uint8_t>(static_cast<uint8_t>(newApciCommand) | (additionalData & APCI_ADDITIONAL_DATA_Msk));
+}
+
 
 #endif /* SBLIB_KNX_APCI_H_ */

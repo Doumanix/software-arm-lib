@@ -1,0 +1,166 @@
+/**************************************************************************//**
+ * @addtogroup SBLIB_MAIN_GROUP Selfbus KNX-Library
+ * @defgroup SBLIB_SUB_GROUP_KNX KNX
+ * @ingroup SBLIB_MAIN_GROUP
+ * @brief
+ * @details
+ *
+ *
+ * @{
+ *
+ * @file   services.h
+ * @author Selfbus
+ * @bug No known bugs.
+ ******************************************************************************/
+
+/*
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License version 3 as
+ *  published by the Free Software Foundation.
+ */
+
+#ifndef SBLIB_EIB_SYSTEMB_SERVICES_H_
+#define SBLIB_EIB_SYSTEMB_SERVICES_H_
+
+#include "sblib/eib/apci.h"
+#include "sblib/eib/systemb/host.h"
+#include "sblib/eib/systemb/properties.h"
+#include "sblib/eib/systemb/property_object_list.h"
+#include "sblib/eib/systemb/store.h"
+#include <cstdint>
+
+/**
+ * @brief How @ref SystemBServices processed a request.
+ */
+enum class SystemBServiceResult : uint8_t
+{
+    NotHandled, //!< not a service of the core, the caller processes the request
+    NoResponse, //!< processed, there is no response (also a request that is ignored)
+    Response    //!< processed, the response APDU is filled
+};
+
+/**
+ * @brief The application layer services of a System B device: dispatches the APCI of a request, serves it with the
+ *        store, the interface objects and the host, and fills the response APDU.
+ * @details An APDU starts with the TPCI octet, which holds the upper bits of the APCI (the octet telegramTpciIndex()
+ *          of a frame). The lengths count the octets behind the TPCI octet, like the length field of a frame and
+ *          telegramSetApduLength(); the checksum is not part of the APDU. The core knows no BCU and no bus.
+ *          The memory of the device beyond the addresses of the load state machines (@ref LOAD_CONTROL_ADDRESS,
+ *          @ref LOAD_STATE_ADDRESS) is reached through the host (@ref SystemBHost::readMemory).
+ */
+class SystemBServices final
+{
+public:
+    /**
+     * @param store           the store of the device, must outlive the services
+     * @param properties      the handler of the interface objects 0 to 5, for the load events of a memory write
+     * @param objects         the interface objects of the device (the objects 0 to 5 first), must outlive the services
+     * @param host            the host of the device, must outlive the services
+     * @param maskVersion     the device descriptor type 0 (KNX 03_05_01 4.1)
+     */
+    SystemBServices(SystemBStore& store, SystemBProperties& properties, const PropertyObjectList& objects,
+                    SystemBHost& host, uint16_t maskVersion);
+    SystemBServices(const SystemBServices&) = delete;
+    SystemBServices& operator=(const SystemBServices&) = delete;
+
+    /**
+     * @brief Start of the device: hands the stored PID_MAX_RETRY_COUNT to the host (@ref SystemBHost::setMaxRetry).
+     * @details A successful A_PropertyValue_Write of the property hands it over again.
+     */
+    void begin();
+
+    /**
+     * @brief Processes a request of a point-to-point connection or connectionless (KNX 03_03_07 3.4, 3.5):
+     *        A_Memory_Read and A_Memory_Write with verify, A_DeviceDescriptor_Read, A_Restart (basic restart and
+     *        Master Reset), A_Authorize_Request, A_Key_Write, A_PropertyValue_Read, A_PropertyValue_Write and
+     *        A_PropertyDescription_Read.
+     * @param apciCmd         the APCI of the request
+     * @param apdu            the request
+     * @param apduLength      octets of the request behind the TPCI octet
+     * @param response        the response APDU, room for SBLIB_MAX_APDU_LENGTH octets behind the TPCI octet
+     * @param responseLength  octets of the response behind the TPCI octet, set for SystemBServiceResult::Response
+     */
+    SystemBServiceResult processApci(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
+                                     uint8_t& responseLength);
+
+    /**
+     * @brief Checks the Erase Code and the Channel Number of a Master Reset (KNX 03_05_02 3.7.1.2.3.1 Table 4) and
+     *        remembers the reset, which @ref afterResponseSent executes.
+     * @details Vol 6 Profiles 4.2 (row 11c) makes the Master Reset optional for System B. The Erase Codes that the
+     *          core supports (an implementation decision) are:
+     *          - 01h Confirmed Restart: no Resource is reset.
+     *          - 07h Factory Reset without IA: see resetToDefaultState().
+     *          - 02h Factory Reset: like 07h, in addition the IA is reset to the default IA 15.15.255 (Table 6).
+     *          02h and 07h allow a Channel Number (Table 4). System B has no application channels, so a Channel
+     *          Number other than 00h is answered with the Error Code 03h (Table 5, exception handling (4)) and nothing
+     *          is reset. The other Erase Codes are answered with the Error Code 02h. Vol 6 9.1.2.5.1 (the table of the
+     *          KNX Secure profile) lists 01h, 02h, 07h as mandatory and serves only as orientation.
+     * @return the Error Code of the A_Restart_Response
+     */
+    RestartPDUErrorcode masterResetErase(uint8_t eraseCode, uint8_t channelNumber);
+
+    /**
+     * @brief Executes a Master Reset that masterResetErase() remembered; the device calls it when the response is
+     *        sent, before it restarts (KNX 03_05_02 3.7.1.2.2).
+     */
+    void afterResponseSent();
+
+    /// Address of DMP_LoadStateMachineWrite_RCo_Mem (KNX 03_05_02 3.28.2), as in the BCU 2 memory map
+    static constexpr uint16_t LOAD_CONTROL_ADDRESS = 0x104;
+    /// Address of the load state of the interface object 0 for DMP_LoadStateMachineRead_RCo_Mem (KNX 03_05_02 3.30.2),
+    /// as in the BCU 2 memory map; the load states of the next objects follow
+    static constexpr uint16_t LOAD_STATE_ADDRESS = 0xB6E9;
+
+private:
+    /// A_Memory_Read and A_Memory_Write (KNX 03_03_07 3.5.3, 3.5.4) with verify (KNX 03_05_01 4.2.14)
+    SystemBServiceResult memoryService(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
+                                       uint8_t& responseLength);
+    /// A_Memory_Write, see memoryService()
+    SystemBServiceResult memoryWrite(uint16_t address, const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
+                                     uint8_t& responseLength);
+    /// A_Memory_Response with @p count octets read from @p address, the number 0 if they are not readable
+    SystemBServiceResult memoryResponse(uint16_t address, uint8_t count, uint8_t* response, uint8_t& responseLength);
+    /// Reads the memory, the load states of DMP_LoadStateMachineRead_RCo_Mem or else through the host
+    bool readMemory(uint32_t address, uint8_t* dst, uint32_t count);
+    /// Writes the memory, a load event of DMP_LoadStateMachineWrite_RCo_Mem or else through the host
+    bool writeMemory(uint32_t address, const uint8_t* src, uint32_t count);
+    /// A_Restart with a Master Reset (KNX 03_03_07 3.4.2.2, 03_05_02 3.7.1.2)
+    SystemBServiceResult masterReset(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
+                                     uint8_t& responseLength);
+    /// A_Key_Write (KNX 03_03_07 3.5.8)
+    SystemBServiceResult keyWrite(const uint8_t* apdu, uint8_t apduLength, uint8_t* response, uint8_t& responseLength);
+    /// A_PropertyValue_Read and A_PropertyValue_Write (KNX 03_03_07 3.4.4)
+    SystemBServiceResult propertyValue(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
+                                       uint8_t& responseLength);
+    /// A_PropertyDescription_Read (KNX 03_03_07 3.4.3)
+    SystemBServiceResult propertyDescription(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
+                                             uint8_t& responseLength);
+    /// Hands busy_retry and nak_retry of PID_MAX_RETRY_COUNT to the host
+    void setMaxRetry();
+
+    /**
+     * @brief Reset to default state: all five interface objects get the load state Unloaded (the application is
+     *        reset to the default application, which is none) and the error code 0.
+     * @details The size and the CRC in the MCB are cleared. The address table and the association table (GrAT and
+     *          GrOAT, 03_05_01 4.16.1 and 4.17.1) are set to the empty default state, that is Unloaded and length 0.
+     *          The table addresses of all five objects are set to 0 like after an Unload, no memory is allocated
+     *          (03_05_03 3.5.1.2 p. 40, 03_05_01 4.20.3.3.6). So the whole allocation range is unused and set to 00h
+     *          (03_05_02 3.7.1.2.3.2.2), whichever table held the data and also after an Unload. All Authorisation
+     *          Keys get their default FFFFFFFFh (03_05_02 3.7.1.2.3.2.3). The Erase Codes 02h and 07h reset the
+     *          device to its ex-factory state, which Resources are reset is implementation dependent (03_05_02
+     *          3.7.1.2.3.1 Table 4 p. 82).
+     */
+    void resetToDefaultState();
+
+    SystemBStore& store;
+    SystemBProperties& properties;
+    const PropertyObjectList& objects;
+    SystemBHost& host;
+    const uint16_t maskVersion;
+
+    /// Erase Code 02h or 07h remembered by masterResetErase(), executed in afterResponseSent(), 0 for none
+    uint8_t pendingEraseCode = 0;
+};
+
+#endif /* SBLIB_EIB_SYSTEMB_SERVICES_H_ */
+/** @}*/
