@@ -400,11 +400,16 @@ void Bus::handleTelegram(const bool valid)
 
     DB_TELEGRAM(
         if (nextByteIndex) {
-            for (int i = 0; i < nextByteIndex; ++i)
+            // an extended frame can be longer than the dump buffer
+            telLength = nextByteIndex;
+            if (telLength > sizeof(telBuffer))
+            {
+                telLength = sizeof(telBuffer);
+            }
+            for (uint32_t i = 0; i < telLength; ++i)
             {
                 telBuffer[i] = rx_telegram[i];
             }
-            telLength = nextByteIndex;
             telcollisions = collisions;
         }
     );
