@@ -46,6 +46,22 @@ constexpr uint8_t PID_LOAD_STATE_CONTROL_LENGTH = 10;
  */
 #define PROPERTY_MAX_VALUE_LENGTH (SBLIB_MAX_APDU_LENGTH - 5)
 
+/**
+ * Octets of the property services, counted from the TPCI octet (telegramTpciIndex()): the APCI takes the octets 0 and
+ * 1, the object index octet 2. KNX 03_03_07 v02.01.01: A_PropertyValue_Read 3.4.4.1 Figure 46,
+ * A_PropertyValue_Response 3.4.4.1 Figure 47, A_PropertyValue_Write 3.4.4.2 Figure 48 (the value starts at octet 12),
+ * A_PropertyDescription_Response 3.4.3.1 Figure 43.
+ */
+constexpr uint8_t PROPERTY_ID_OFFSET = 3;                  //!< property_id of all property services
+constexpr uint8_t PROPERTY_INDEX_OFFSET = 4;               //!< property_index of A_PropertyDescription_Read
+constexpr uint8_t PROPERTY_NR_OF_ELEM_OFFSET = 4;          //!< nr_of_elem, upper 4 bits of start_index (values)
+constexpr uint8_t PROPERTY_TYPE_OFFSET = 5;                //!< write_enable and type of A_PropertyDescription_Response
+constexpr uint8_t PROPERTY_VALUE_OFFSET = 6;               //!< first octet of the value (value services)
+constexpr uint8_t PROPERTY_VALUE_LOW_OFFSET = 7;           //!< second octet of the value, low octet of a 16 bit value
+constexpr uint8_t PROPERTY_MAX_NR_OF_ELEM_HIGH_OFFSET = 6; //!< upper octet of max_nr_of_elem (description)
+constexpr uint8_t PROPERTY_MAX_NR_OF_ELEM_LOW_OFFSET = 7;  //!< lower octet of max_nr_of_elem (description)
+constexpr uint8_t PROPERTY_ACCESS_OFFSET = 8;              //!< read_level and write_level (description)
+
 
 /** Number of interface/property objects */
 #define NUM_PROP_OBJECTS 6
@@ -466,7 +482,7 @@ protected:
      * The properties of the device object
      * See KNX Spec 06 Profiles/Annex A p.103 and 9/4/1 p.50
      */
-    const PropertyDef deviceObjectProps[13] =
+    static constexpr PropertyDef deviceObjectProps[13] =
     {
         /** Interface object type: 2 bytes */
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_DEVICE},
@@ -514,7 +530,7 @@ protected:
      * The properties of the address table object
      * See KNX Spec 06 Profiles/Annex A p.103 and 9/4/1 p.51
      */
-    const PropertyDef addrTabObjectProps[5] =
+    static constexpr PropertyDef addrTabObjectProps[5] =
     {
         /** Interface object type: 2 bytes */
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_ADDR_TABLE},
@@ -536,7 +552,7 @@ protected:
      * The properties of the association table object,
      * See KNX Spec 06 Profiles/Annex A p.103 and 9/4/1 p.51
      */
-    const PropertyDef assocTabObjectProps[6] =
+    static constexpr PropertyDef assocTabObjectProps[6] =
     {
         /** Interface object type: 2 bytes */
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_ASSOC_TABLE},
@@ -561,7 +577,7 @@ protected:
      * The properties of the application program object,
      * See KNX Spec 9/4/1 p.52
      */
-    const PropertyDef appObjectProps[8] =
+    static constexpr PropertyDef appObjectProps[8] =
     {
         /** Interface object type: 2 bytes */
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_APPLICATION},
@@ -588,7 +604,7 @@ protected:
         PROPERTY_DEF_TABLE_END
     };
 
-    const PropertyDef interfaceObjectProps[6] =
+    static constexpr PropertyDef interfaceObjectProps[6] =
     {
         /** Interface object type: 2 bytes */
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_INTERFACE_PROGRAM},
@@ -612,7 +628,7 @@ protected:
     /**
      * The properties of the KNX object association table object, could not find the specification in KNX Spec 2.1
      */
-    const PropertyDef knxAssocTabObjectProps[6] =
+    static constexpr PropertyDef knxAssocTabObjectProps[6] =
     {
         // XXX check correct properties for object OT_KNX_OBJECT_ASSOCIATION_TABLE
         /** Interface object type: 2 bytes */
@@ -642,7 +658,7 @@ protected:
      * BIM112   (MASK_VERSIONs 0x0701, 0x0705)
      * SYSTEM_B (MASK_VERSIONs 0x07B0)
      */
-    const PropertyDef* const propertiesTabInstance[NUM_PROP_OBJECTS] =
+    static constexpr const PropertyDef* propertiesTabInstance[NUM_PROP_OBJECTS] =
     {
         deviceObjectProps,     //!> Interface Object 0, mandatory
         addrTabObjectProps,    //!> Interface Object 1, mandatory

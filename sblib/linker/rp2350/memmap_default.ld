@@ -10,7 +10,8 @@
  * them to RAM. These are the objects with functions reachable from the bus, timer and PIO
  * interrupts (alarmIrq, pioRxIrq): no XIP access, no flash cache miss in the interrupt path.
  * The functions of these objects that do not run in an interrupt are copied to RAM as well
- * (a few KB).
+ * (a few KB). The patterns end in .o* because CMake names the object files *.cpp.o on Linux and
+ * *.cpp.obj on Windows.
  *
  * - libsblib_rp2350.a: bus state machine, Timer emulation with the KNX bus by PIO (timer.cpp,
  *   timer_pio_tx.cpp, timer_pio_rx.cpp), millis(), the bus callbacks of the
@@ -20,6 +21,13 @@
  * - Pico SDK: hardware_timer (time_us_64), hardware_gpio (error path)
  * - newlib: memcpy, memcmp, memset, memmove (the SDK pattern lib_a-mem*.o does not match the
  *   member names libc_a-mem*.o of the Arm GNU toolchain 13; with nosys.specs they come from libg.a)
+ *
+ * Check: after linking, cmake/rp2350/sblib_ram_check.cmake fails the build if a function reached by direct calls
+ * from the interrupt entries listed there (with the implementations of the bus callbacks and of the address table)
+ * lies in flash, and names the source file whose object is missing here. It also fails if the EXCLUDE_FILE lists of
+ * .text and .rodata differ: keep them equal. Other indirect calls (virtual functions, function pointers) are not
+ * followed, and interrupt handlers of the application are not checked; an application places them in RAM with
+ * __not_in_flash_func. Objects of the lists reached only that way are not checked.
  *
  */
 
@@ -87,17 +95,17 @@ SECTIONS
         *libgcc.a:cmse_nonsecure_call.o
         /* sblib: bus interrupt path in RAM (see above) */
         *(EXCLUDE_FILE(*libgcc.a: *libc.a:*lib_a-mem*.o *libm.a:
-                      *hardware_timer*timer.c.obj *hardware_gpio*gpio.c.obj *libc.a:libc_a-mem*.o *libg.a:libc_a-mem*.o
-                      *libsblib_rp2350.a:bus.cpp.obj *libsblib_rp2350.a:timer.cpp.obj *libsblib_rp2350.a:time.cpp.obj
-                      *libsblib_rp2350.a:timer_pio_rx.cpp.obj *libsblib_rp2350.a:timer_pio_tx.cpp.obj
-                      *libsblib_rp2350.a:callback_bcu.cpp.obj *libsblib_rp2350.a:bcu_base.cpp.obj
-                      *libsblib_rp2350.a:bcu_default.cpp.obj *libsblib_rp2350.a:knx_tlayer4.cpp.obj
-                      *libsblib_rp2350.a:userRam.cpp.obj *libsblib_rp2350.a:userEeprom.cpp.obj
-                      *libsblib_rp2350.a:memory.cpp.obj *libsblib_rp2350.a:addr_tables*.cpp.obj
-                      *libsblib_rp2350.a:knx_lpdu.cpp.obj *libsblib_rp2350.a:utils.cpp.obj
-                      *libsblib_rp2350.a:digital_pin.cpp.obj
-                      *libsblib_rp2350.a:bcu1.cpp.obj *libsblib_rp2350.a:bcu2.cpp.obj
-                      *libsblib_rp2350.a:mask070*.cpp.obj *libsblib_rp2350.a:systemb.cpp.obj) .text*)
+                      *hardware_timer*timer.c.o* *hardware_gpio*gpio.c.o* *libc.a:libc_a-mem*.o *libg.a:libc_a-mem*.o
+                      *libsblib_rp2350.a:bus.cpp.o* *libsblib_rp2350.a:timer.cpp.o* *libsblib_rp2350.a:time.cpp.o*
+                      *libsblib_rp2350.a:timer_pio_rx.cpp.o* *libsblib_rp2350.a:timer_pio_tx.cpp.o*
+                      *libsblib_rp2350.a:callback_bcu.cpp.o* *libsblib_rp2350.a:bcu_base.cpp.o*
+                      *libsblib_rp2350.a:bcu_default.cpp.o* *libsblib_rp2350.a:knx_tlayer4.cpp.o*
+                      *libsblib_rp2350.a:userRam.cpp.o* *libsblib_rp2350.a:userEeprom.cpp.o*
+                      *libsblib_rp2350.a:memory.cpp.o* *libsblib_rp2350.a:addr_tables*.cpp.o*
+                      *libsblib_rp2350.a:knx_lpdu.cpp.o* *libsblib_rp2350.a:utils.cpp.o*
+                      *libsblib_rp2350.a:digital_pin.cpp.o*
+                      *libsblib_rp2350.a:bcu1.cpp.o* *libsblib_rp2350.a:bcu2.cpp.o*
+                      *libsblib_rp2350.a:mask070*.cpp.o* *libsblib_rp2350.a:systemb.cpp.o*) .text*)
         *(.fini)
         /* Pull all c'tors into .text */
         *crtbegin.o(.ctors)
@@ -161,17 +169,17 @@ SECTIONS
     .rodata : {
         /* sblib: bus interrupt path in RAM (see above) */
         *(EXCLUDE_FILE(*libgcc.a: *libc.a:*lib_a-mem*.o *libm.a:
-                      *hardware_timer*timer.c.obj *hardware_gpio*gpio.c.obj *libc.a:libc_a-mem*.o *libg.a:libc_a-mem*.o
-                      *libsblib_rp2350.a:bus.cpp.obj *libsblib_rp2350.a:timer.cpp.obj *libsblib_rp2350.a:time.cpp.obj
-                      *libsblib_rp2350.a:timer_pio_rx.cpp.obj *libsblib_rp2350.a:timer_pio_tx.cpp.obj
-                      *libsblib_rp2350.a:callback_bcu.cpp.obj *libsblib_rp2350.a:bcu_base.cpp.obj
-                      *libsblib_rp2350.a:bcu_default.cpp.obj *libsblib_rp2350.a:knx_tlayer4.cpp.obj
-                      *libsblib_rp2350.a:userRam.cpp.obj *libsblib_rp2350.a:userEeprom.cpp.obj
-                      *libsblib_rp2350.a:memory.cpp.obj *libsblib_rp2350.a:addr_tables*.cpp.obj
-                      *libsblib_rp2350.a:knx_lpdu.cpp.obj *libsblib_rp2350.a:utils.cpp.obj
-                      *libsblib_rp2350.a:digital_pin.cpp.obj
-                      *libsblib_rp2350.a:bcu1.cpp.obj *libsblib_rp2350.a:bcu2.cpp.obj
-                      *libsblib_rp2350.a:mask070*.cpp.obj *libsblib_rp2350.a:systemb.cpp.obj) .rodata*)
+                      *hardware_timer*timer.c.o* *hardware_gpio*gpio.c.o* *libc.a:libc_a-mem*.o *libg.a:libc_a-mem*.o
+                      *libsblib_rp2350.a:bus.cpp.o* *libsblib_rp2350.a:timer.cpp.o* *libsblib_rp2350.a:time.cpp.o*
+                      *libsblib_rp2350.a:timer_pio_rx.cpp.o* *libsblib_rp2350.a:timer_pio_tx.cpp.o*
+                      *libsblib_rp2350.a:callback_bcu.cpp.o* *libsblib_rp2350.a:bcu_base.cpp.o*
+                      *libsblib_rp2350.a:bcu_default.cpp.o* *libsblib_rp2350.a:knx_tlayer4.cpp.o*
+                      *libsblib_rp2350.a:userRam.cpp.o* *libsblib_rp2350.a:userEeprom.cpp.o*
+                      *libsblib_rp2350.a:memory.cpp.o* *libsblib_rp2350.a:addr_tables*.cpp.o*
+                      *libsblib_rp2350.a:knx_lpdu.cpp.o* *libsblib_rp2350.a:utils.cpp.o*
+                      *libsblib_rp2350.a:digital_pin.cpp.o*
+                      *libsblib_rp2350.a:bcu1.cpp.o* *libsblib_rp2350.a:bcu2.cpp.o*
+                      *libsblib_rp2350.a:mask070*.cpp.o* *libsblib_rp2350.a:systemb.cpp.o*) .rodata*)
         *(.srodata*)
         . = ALIGN(4);
         *(SORT_BY_ALIGNMENT(SORT_BY_NAME(.flashdata*)))

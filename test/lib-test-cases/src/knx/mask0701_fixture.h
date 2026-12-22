@@ -9,15 +9,14 @@
 #ifndef TEST_SBLIB_KNX_MASK0701_FIXTURE_H_
 #define TEST_SBLIB_KNX_MASK0701_FIXTURE_H_
 
-#include <protocol.h> // grants access to private and protected members of the bcu classes
 #include <bus_irq_probe.h>
 #include <spi_eeprom_emulator.h>
 
-#include <sblib/eib/userEepromFlash.h>
+#include <sblib/eib/mask0701.h>
 #include <sblib/eib/userEepromSpi.h>
 #include <sblib/eib/userEepromStore.h>
+#include <sblib/eib/userMemoryExtension.h>
 
-#include <sblib/bits.h>
 #include <sblib/mem_mapper.h>
 
 #include <cstdint>
@@ -49,7 +48,7 @@ public:
     static constexpr uint32_t MAPPER_END = 0x6EFF;
 
     /// Base of the BCU2 field offsets 0x370-0x3d5, the fields are at 0x3f70-0x3fd5 (issue #112)
-    static constexpr uint32_t FIELDS_BASE = USER_EEPROM_FIRST - UserEepromMASK0701::fieldsShiftMask0701;
+    static constexpr uint32_t FIELDS_BASE = USER_EEPROM_FIRST - UserEepromMASK0701::FieldsShiftMask0701;
 
     static constexpr uint32_t LOAD_STATE = FIELDS_BASE + 0x370;     //!< first load state byte, virtual address
     static constexpr uint32_t ADDR_TAB_ADDR = FIELDS_BASE + 0x378;  //!< address of the address table pointer
@@ -141,12 +140,22 @@ public:
     /** Backend chosen by a test instead of the environment variable SBLIB_TEST_USER_EEPROM, nullptr for none. */
     static const char* backendOverride;
 
+    /** true: the fixtures booted from now on set the MemMapper before begin(), false (default): after it. */
+    static bool memMapperBeforeBegin;
+
+    /** true: the fixtures booted from now on set the @ref extension before begin(), false (default): after it. */
+    static bool extensionBeforeBegin;
+
     /** The emulated SPI chip, it keeps its memory over @ref restart and is erased (0xff) by the constructor. */
     static SpiEepromEmulator& spiChip();
 
     UserEepromSpi* spiUserEeprom = nullptr; //!< the backend if @ref spiBackend
     /** Calls of the store in the emulated bus interrupt if @ref storeBackend, else nullptr (bus_irq_probe.h) */
     const BackendCalls* irqBackendCalls = nullptr;
+    /** The store if @ref storeBackend, else nullptr: a test can let the bus interrupt come in between its reads */
+    BusIrqBackend<UserEepromStore>* irqStore = nullptr;
+    /** Calls of the MemMapper in the emulated bus interrupt if there is one, else nullptr (bus_irq_probe.h) */
+    const MapperCalls* irqMapperCalls = nullptr;
     /**
      * With @ref spiBackend the MemMapper range is an extension of the user memory in the chip, at @ref SPI_EXTENSION.
      * With @ref flashBackend it is one in the flash at @ref FLASH_EXTENSION, sharing the cache of the user EEPROM.

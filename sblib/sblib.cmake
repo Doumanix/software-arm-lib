@@ -129,6 +129,7 @@ set(SBLIB_KNX_SRC
         inc/sblib/eib/userEepromSpi.h
         inc/sblib/eib/userEepromStore.h
         inc/sblib/eib/userMemoryExtension.h
+        inc/sblib/eib/writeDelay.h
         inc/sblib/eib/userEepromBCU1.h
         inc/sblib/eib/userEepromBCU2.h
         inc/sblib/eib/userEepromMASK0701.h
@@ -177,6 +178,7 @@ set(SBLIB_KNX_SRC
         src/eib/serial_number.cpp
         src/eib/systemb.cpp
         src/eib/userEeprom.cpp
+        src/eib/userEepromBCU2.cpp
         src/eib/userEepromFlash.cpp
         src/eib/userEepromSpi.cpp
         src/eib/userEepromStore.cpp

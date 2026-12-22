@@ -1,4 +1,4 @@
-# Builds all LPC11xx projects of the library with one command, on Windows and Linux.
+# Builds the LPC11xx CMake projects of the library with one command, on Windows and Linux.
 #
 # Usage, from the root of the checkout:
 #   cmake [-D<option>=<value> ...] -P script/build-lpc.cmake
@@ -260,7 +260,8 @@ function(sb_find_preset json kind name out)
     endforeach()
 endfunction()
 
-# Projects: the library, the bootloader, the updater, then every example with an Arm workflow
+# Projects: the library, the bootloader, the updater, then every example with the workflow preset build-arm-all
+# (examples without CMake presets are built in the IDE only)
 set(SB_WORKFLOW "build-arm-all")
 set(_sb_projects sblib vendor/CMSIS_CORE_LPC11xx firmware_updater/bootloader firmware_updater/bootloaderupdater)
 file(GLOB _sb_examples RELATIVE "${SB_ROOT}" "${SB_ROOT}/examples/*/CMakePresets.json")
@@ -349,6 +350,9 @@ foreach(_project IN LISTS _sb_projects)
                    "-DCMAKE_MAKE_PROGRAM=${NINJA}")
         elseif(_type STREQUAL "build")
             sb_build_member("${_presets}" "${_json}" "${_step}" configuration _config)
+            if(NOT _config)
+                message(FATAL_ERROR "${_presets}: build preset '${_step}' has no configuration")
+            endif()
             sb_build_member("${_presets}" "${_json}" "${_step}" targets _targets)
             string(REGEX REPLACE "[][\" \t\r\n]" "" _targets "${_targets}")
             string(REPLACE "," ";" _targets "${_targets}")

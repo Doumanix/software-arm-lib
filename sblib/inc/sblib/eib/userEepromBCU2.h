@@ -47,7 +47,7 @@ public:
     {
         if (errorInRam(objectIdx))
         {
-            return LOAD_STATE_ERROR;
+            return LoadStateError;
         }
         const uint32_t first = fieldOffset(loadStateOffset);
         const UserEepromBackend* const source = backend();
@@ -136,38 +136,15 @@ public:
      *          procedure (@ref leftLoaded).
      * @return true if the load state was written or Error is kept in RAM
      */
-    bool setLoadState(const uint32_t objectIdx, const uint8_t value)
-    {
-        if ((value != LOAD_STATE_LOADED) && (loadState(objectIdx) == LOAD_STATE_LOADED))
-        {
-            loadedLeft = true;
-        }
-        const bool written = setUInt8(startAddr() + fieldOffset(loadStateOffset) + objectIdx, value);
-        if (objectIdx >= LOAD_STATE_COUNT)
-        {
-            return written;
-        }
-        const auto bit = static_cast<uint8_t>(1u << objectIdx);
-        if (written)
-        {
-            errorsInRam &= static_cast<uint8_t>(~bit);
-            return true;
-        }
-        if (value != LOAD_STATE_ERROR)
-        {
-            return false;
-        }
-        errorsInRam |= bit;
-        return true;
-    }
+    bool setLoadState(uint32_t objectIdx, uint8_t value);
 
     /// Load states of the field 0x470-0x477: BCU2 and System B use 0-5, MASK0701 and MASK0705 all of them
-    /// (@ref INTERFACE_OBJECT_COUNT)
+    /// (@ref InterfaceObjectCount)
     static constexpr uint32_t LOAD_STATE_COUNT = 8;
     /// The load state Loaded (LS_LOADED, KNX 03_05_01 4.23.2.3.1 Table 92)
-    static constexpr uint8_t LOAD_STATE_LOADED = 1;
+    static constexpr uint8_t LoadStateLoaded = 1;
     /// The load state Error (LS_ERROR, KNX 03_05_01 4.23.2.3.1 Table 92)
-    static constexpr uint8_t LOAD_STATE_ERROR = 3;
+    static constexpr uint8_t LoadStateError = 3;
     /// Offset of the service control (PID_SERVICE_CONTROL) in the BCU2 layout, see @ref fieldOffset
     static constexpr uint32_t serviceControlOffset = 0x386; //!< 0x0486: Service control
 
@@ -222,7 +199,7 @@ protected:
             const uint32_t loadStateAddress = first + objectIdx;
             if (errorInRam(objectIdx) && (loadStateAddress >= address) && (loadStateAddress - address < count))
             {
-                dst[loadStateAddress - address] = LOAD_STATE_ERROR;
+                dst[loadStateAddress - address] = LoadStateError;
             }
         }
         return true;

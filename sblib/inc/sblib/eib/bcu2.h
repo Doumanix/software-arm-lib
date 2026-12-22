@@ -69,6 +69,8 @@ public:
     /**
      * BcuDefault::loop() and a step of the backends of the user EEPROM and of the extension, if there are any
      * (@ref UserEepromBackend::loop), while the bus isn't sending a frame. Flushes a change of the extension alone.
+     * The first loop after @ref setMemMapper reads the address table again
+     * (@ref AddrTablesBCU2::refreshGroupAddresses).
      */
     void loop() override;
 
@@ -111,19 +113,37 @@ public:
     /**
      * A further range of configuration memory beside the user EEPROM, e.g. instead of a @ref MemMapper range when the
      * user EEPROM is in an external EEPROM. Memory telegrams and @ref readUserMemory / @ref writeUserMemory reach it,
-     * @ref flushUserMemory and @ref storeLoadState make it persistent before the user EEPROM. Calls the begin() of
-     * its backend, so it can be set before or after @ref begin.
+     * @ref flushUserMemory and @ref storeLoadState make it persistent before the user EEPROM.
+     * It can be set before or after @ref begin. Before, nothing is read here: @ref begin calls the begin() of its
+     * backend together with the one of the user EEPROM and enables the copy of the group addresses (see the note)
+     * before the bus starts. After, this calls the begin() of its backend and enables the copy first; the extension
+     * counts, also for memory telegrams, only after that, and the copy is read again with it. So the bus interrupt
+     * never reads a backend that can't be read in an interrupt, also not during its begin().
      * A change of the extension alone is flushed by @ref loop after the same delay as the user EEPROM
      * (@ref UserMemoryExtension::writeDelayElapsed); after a failed flush it waits for a change like the user EEPROM
      * (@ref flushUserMemoryFromLoop).
      * @note The bus interrupt reads the address table, a defective one could run into the extension. For an extension
      *       that can't be read in an interrupt (e.g. @ref UserEepromSpi) the address table decides
      *       (@ref AddrTablesBCU2::extensionUnreadableInInterrupt): BCU2 and MASK0701 put the group addresses into RAM,
-     *       System B keeps no copy and searches only the user EEPROM then.
+     *       System B keeps no copy and searches only the user EEPROM then. The @ref MemMapper: see @ref setMemMapper.
      *
      * @param extension The range, @c nullptr for none; it has to live as long as the bcu
      */
     void setUserMemoryExtension(UserMemoryExtension* extension);
+
+    /**
+     * Sets the @ref MemMapper like @ref BcuDefault::setMemMapper, before or after @ref begin.
+     * @details The MemMapper reads the flash, the bus interrupt mustn't call it. With a MemMapper the search of the
+     *          group addresses reads only the user EEPROM and the user RAM, a table outside of them, e.g. in a range
+     *          of the MemMapper, is kept in RAM (@ref AddrTablesBCU2::memMapperUnreadableInInterrupt): set here after
+     *          @ref begin, by @ref begin otherwise. The next @ref loop reads the table again, for ranges the
+     *          application adds after this call.
+     * @note Hides @ref BcuDefault::setMemMapper like @ref readUserMemory: a call through a @ref BcuDefault only sets
+     *       the MemMapper.
+     *
+     * @param mapper The MemMapper, @c nullptr for none; the search stays as it is then
+     */
+    void setMemMapper(MemMapper* mapper);
 
     /** @return The range set by @ref setUserMemoryExtension, @c nullptr if none */
     [[nodiscard]] UserMemoryExtension* userMemoryExtension() const { return memoryExtension; }
@@ -152,7 +172,12 @@ public:
     /** The extension (@ref setUserMemoryExtension) first, the rest like @ref BcuDefault::processApciMemoryReadPDU */
     bool processApciMemoryReadPDU(int addressStart, uint8_t* payLoad, int lengthPayLoad) override;
 
-    /** The extension (@ref setUserMemoryExtension) first, the rest like @ref BcuDefault::processApciMemoryWritePDU */
+    /**
+     * The extension (@ref setUserMemoryExtension) first, the rest like @ref BcuDefault::processApciMemoryWritePDU.
+     * @details A load state that left Loaded goes to the flash with the user EEPROM before a write of the
+     *          @ref MemMapper or of the extension (@ref writesMapperOrExtension). If that fails, it is an error during
+     *          the load process (@ref userMemoryWriteFailed) and nothing is written.
+     */
     bool processApciMemoryWritePDU(int addressStart, uint8_t* payLoad, int lengthPayLoad) override;
 
     /**
@@ -279,7 +304,22 @@ protected:
      */
     bool extensionMemoryOperation(uint32_t addressStart, uint8_t* payLoad, uint32_t lengthPayLoad, bool readMem);
 
+    /**
+     * Writes the user EEPROM if a load state left Loaded (@ref UserEeprom::leftLoaded), with the bus paused.
+     *
+     * @return false if the user EEPROM couldn't be written
+     */
+    bool storeLeftLoaded();
+
+    /**
+     * @return true if a memory telegram of @p length bytes from @p addressStart writes the @ref MemMapper or the
+     *         extension (@ref setUserMemoryExtension): both write a page to the flash as soon as a write reaches the
+     *         next one.
+     */
+    [[nodiscard]] bool writesMapperOrExtension(uint32_t addressStart, uint32_t length) const;
+
     UserMemoryExtension* memoryExtension = nullptr; //!< see @ref setUserMemoryExtension
+    bool refreshGroupAddressesInLoop = false;       //!< set by @ref setMemMapper, see there
 };
 
 #endif /* SBLIB_KNX_BCU2_H_ */

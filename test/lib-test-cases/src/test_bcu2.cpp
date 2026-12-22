@@ -8,11 +8,11 @@
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.
  */
+#include <protocol.h> // grants access to private and protected members of the bcu classes
 #include "knx/mask0701_fixture.h"
 #include "knx/mask07xx_test_helpers.h"
 
 #include <flush_pause.h>
-#include <protocol.h>
 #include <sblib/eib/bus.h>
 #include <wait_hook.h>
 

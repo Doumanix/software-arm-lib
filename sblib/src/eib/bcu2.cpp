@@ -14,9 +14,10 @@
 #include "sblib/eib/serial_number.h"
 #include "sblib/internal/iap.h"
 #include "sblib/bits.h"
+#include <atomic>
 #include <cstring>
 
-static_assert(UserEepromBCU2::LOAD_STATE_ERROR == LS_ERROR, "the user EEPROM keeps LS_ERROR in RAM");
+static_assert(UserEepromBCU2::LoadStateError == LS_ERROR, "the user EEPROM keeps LS_ERROR in RAM");
 
 void BCU2::setOwnAddress(const uint16_t addr)
 {
@@ -37,6 +38,10 @@ inline void BCU2::begin(const int manufacturer, const int deviceType, const int 
     if (backend != nullptr)
     {
         backend->begin(); // before the first access to the user EEPROM; the bus starts later in _begin()
+    }
+    if (memoryExtension != nullptr)
+    {
+        memoryExtension->backend()->begin(); // set before begin(), see setUserMemoryExtension()
     }
 
     BcuDefault::begin(manufacturer, deviceType, version);
@@ -105,11 +110,23 @@ inline void BCU2::begin(const int manufacturer, const int deviceType, const int 
     {
         static_cast<AddrTablesBCU2*>(addrTables)->enableGroupAddressCache();
     }
+    if ((memoryExtension != nullptr) && !memoryExtension->backend()->readableInInterrupt())
+    {
+        static_cast<AddrTablesBCU2*>(addrTables)->extensionUnreadableInInterrupt(); // see setUserMemoryExtension()
+    }
+    if (memMapper != nullptr)
+    {
+        static_cast<AddrTablesBCU2*>(addrTables)->memMapperUnreadableInInterrupt(); // see setMemMapper()
+    }
 
     BcuDefault::_begin();
     if (backend != nullptr)
     {
         backend->setFlashGuard(&flashGuard); // only now the bus can be paused, begin() needs no pause
+    }
+    if (memoryExtension != nullptr)
+    {
+        memoryExtension->backend()->setFlashGuard(&flashGuard);
     }
     static_cast<ComObjectsBCU2*>(this->comObjects)->printObjectConfigTable();
 }
@@ -119,11 +136,9 @@ uint8_t BCU2::storeLoadState(const uint8_t objectIdx, uint8_t state)
     bool flushed = true;
     const bool dataModified = ((memMapper != nullptr) && memMapper->isModified()) ||
                               ((memoryExtension != nullptr) && memoryExtension->isModified());
-    if (dataModified && userEeprom->leftLoaded())
+    if (dataModified)
     {
-        flashGuard.pauseForFlash();
-        flushed = userEeprom->writeUserEeprom(); // Loading before the data, like in flushUserMemory()
-        flashGuard.resumeAfterFlash();
+        flushed = storeLeftLoaded(); // Loading before the data, like in flushUserMemory()
     }
     if (flushed && (memMapper != nullptr) && memMapper->isModified())
     {
@@ -178,6 +193,11 @@ void BCU2::begin(const int manufacturer, const int deviceType, const int version
 
 void BCU2::loop()
 {
+    if (enabled && refreshGroupAddressesInLoop)
+    {
+        refreshGroupAddressesInLoop = false;
+        static_cast<AddrTablesBCU2*>(addrTables)->refreshGroupAddresses(); // see setMemMapper()
+    }
     BcuDefault::loop();
 
     // A changed extension that BcuDefault::loop() didn't flush: the user EEPROM is unchanged, or it waits for a change
@@ -230,16 +250,43 @@ void BCU2::BusFlashGuard::resumeAfterFlash()
 
 void BCU2::setUserMemoryExtension(UserMemoryExtension* extension)
 {
-    memoryExtension = extension;
-    if (extension != nullptr)
+    if ((extension == nullptr) || !enabled)
     {
-        extension->backend()->begin();
-        extension->backend()->setFlashGuard(&flashGuard);
-        if (!extension->backend()->readableInInterrupt())
-        {
-            // A defective address table could run into the extension, the bus interrupt mustn't read it then
-            static_cast<AddrTablesBCU2*>(addrTables)->extensionUnreadableInInterrupt();
-        }
+        memoryExtension = extension; // before begin() nothing is ready to be read yet, begin() starts the extension
+        return;
+    }
+
+    // The bus runs: its interrupt reads the address table through readUserMemory(). The extension becomes visible
+    // only after its begin() and, if the interrupt can't read it, after the copy of the group addresses is on.
+    extension->backend()->begin();
+    extension->backend()->setFlashGuard(&flashGuard);
+    const bool unreadable = !extension->backend()->readableInInterrupt();
+    if (unreadable)
+    {
+        // A defective address table could run into the extension, the bus interrupt mustn't read it then
+        static_cast<AddrTablesBCU2*>(addrTables)->extensionUnreadableInInterrupt();
+    }
+    std::atomic_signal_fence(std::memory_order_seq_cst); // the interrupt sees the extension only after all of this
+    memoryExtension = extension;
+    if (unreadable)
+    {
+        // The copy was read without the extension, now with a table in it
+        static_cast<AddrTablesBCU2*>(addrTables)->refreshGroupAddresses();
+    }
+}
+
+void BCU2::setMemMapper(MemMapper* mapper)
+{
+    BcuDefault::setMemMapper(mapper);
+    if (mapper == nullptr)
+    {
+        return;
+    }
+    refreshGroupAddressesInLoop = true; // the application may add the ranges of the MemMapper after this call
+    if (enabled)
+    {
+        // The bus runs already. Before begin() the user EEPROM isn't ready yet, _begin() does it then.
+        static_cast<AddrTablesBCU2*>(addrTables)->memMapperUnreadableInInterrupt();
     }
 }
 
@@ -342,11 +389,42 @@ bool BCU2::processApciMemoryReadPDU(const int addressStart, uint8_t* payLoad, co
 
 bool BCU2::processApciMemoryWritePDU(const int addressStart, uint8_t* payLoad, const int lengthPayLoad)
 {
+    // KNX 03_05_01 4.23.2.4.1 (Figure 64): the load procedure starts loading before it writes the loadable data.
+    if (userEeprom->leftLoaded() && (lengthPayLoad > 0) && writesMapperOrExtension(addressStart, lengthPayLoad) &&
+        !storeLeftLoaded())
+    {
+        userMemoryWriteFailed();
+        failHardInDebug();
+        return false;
+    }
     if ((memoryExtension == nullptr) || (lengthPayLoad <= 0))
     {
         return BcuDefault::processApciMemoryWritePDU(addressStart, payLoad, lengthPayLoad);
     }
     return extensionMemoryOperation(addressStart, payLoad, lengthPayLoad, false);
+}
+
+bool BCU2::storeLeftLoaded()
+{
+    if (!userEeprom->leftLoaded())
+    {
+        return true;
+    }
+    flashGuard.pauseForFlash();
+    const bool written = userEeprom->writeUserEeprom();
+    flashGuard.resumeAfterFlash();
+    return written;
+}
+
+bool BCU2::writesMapperOrExtension(const uint32_t addressStart, const uint32_t length) const
+{
+    const uint32_t addressEnd = addressStart + length - 1;
+    if ((memMapper != nullptr) && (memMapper->isMapped(addressStart) || memMapper->isMapped(addressEnd)))
+    {
+        return true;
+    }
+    return (memoryExtension != nullptr) && (addressStart <= memoryExtension->endAddr()) &&
+           (addressEnd >= memoryExtension->startAddr());
 }
 
 bool BCU2::flushUserMemoryExtension() const

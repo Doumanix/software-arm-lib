@@ -10,6 +10,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <protocol.h> // grants access to private and protected members of the bcu classes
 #include "mask0701_fixture.h"
 #include "mask07xx_test_helpers.h"
 
@@ -30,12 +31,12 @@ using namespace mask07xx;
 
 namespace
 {
-    /** UserEeprom::modified(true) defers the flush from loop() by 50 ms (userEeprom.cpp:272), one more to be due */
+    /** UserEeprom::modified(true) defers the flush from loop() by 50 ms (UserEeprom::modified), one more to be due */
     constexpr uint32_t FLUSH_DELAY_MS = 51;
 
     /**
-     * Waits until the test gives up. Bus::pause() checks canPause() before its first WFI (bus.cpp:238, the WFI at
-     * :252), a pausable bus returns without any. Every further wait needs a bus interrupt the host doesn't emulate,
+     * Waits until the test gives up. Bus::pause() checks canPause() before its first WFI (waitForInterruptMasked()),
+     * a pausable bus returns without any. Every further wait needs a bus interrupt the host doesn't emulate,
      * so one wait already means waiting forever; eight show it's the loop of pause().
      */
     constexpr unsigned int WAIT_LIMIT = 8;

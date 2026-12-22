@@ -8,6 +8,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <protocol.h> // grants access to private and protected members of the bcu classes
 #include "mask0701_fixture.h"
 
 #include <sblib/eib/apci.h>
@@ -15,6 +16,8 @@
 
 #include <algorithm>
 #include <vector>
+
+#include <catch.hpp> // If possible, include catch.hpp as last header
 
 using Data = std::vector<uint8_t>;
 
@@ -236,15 +239,15 @@ TEST_CASE("MASK0701 load control and load state addresses", "[mask0701][memory][
     SECTION("load state address reads the load state bytes")
     {
         constexpr uint32_t LOAD_STATE_ADDRESS = 0xB6E9;
-        for (uint8_t i = 0; i < INTERFACE_OBJECT_COUNT; i++)
+        for (uint8_t i = 0; i < InterfaceObjectCount; i++)
         {
             REQUIRE(f.bcu->userEeprom->setLoadState(i, static_cast<uint8_t>(0x10 + i)));
         }
-        for (uint8_t i = 0; i < INTERFACE_OBJECT_COUNT; i++)
+        for (uint8_t i = 0; i < InterfaceObjectCount; i++)
         {
             REQUIRE(f.memoryRead(LOAD_STATE_ADDRESS + i, 1).data == Data {static_cast<uint8_t>(0x10 + i)});
         }
-        REQUIRE(f.memoryRead(LOAD_STATE_ADDRESS + INTERFACE_OBJECT_COUNT, 1).count == 0);
+        REQUIRE(f.memoryRead(LOAD_STATE_ADDRESS + InterfaceObjectCount, 1).count == 0);
 
         // length is not limited, so this reads behind the load states into the table pointers
         f.bcu->userEeprom->setAddrTabAddr(0x4000);
@@ -262,7 +265,7 @@ TEST_CASE("MASK0701 load control and load state addresses", "[mask0701][memory][
     SECTION("load control of an unknown object is refused, the failed write is answered with number 0")
     {
         f.bcu->userRam->deviceControl() = DEVCTRL_MEM_AUTO_RESPONSE;
-        REQUIRE(f.loadControlMem(INTERFACE_OBJECT_COUNT, LC_START_LOADING) == true);
+        REQUIRE(f.loadControlMem(InterfaceObjectCount, LC_START_LOADING) == true);
         REQUIRE(f.loadControlMem(OT_ADDR_TABLE, LC_START_LOADING) == true);
     }
 }
@@ -280,7 +283,7 @@ namespace
 TEST_CASE("Load states are read inside the user EEPROM only", "[mask0701][memory][no_eeprom_pointer]")
 {
     LoadStatesAtTheEnd eeprom;
-    for (uint8_t i = 0; i < INTERFACE_OBJECT_COUNT; i++)
+    for (uint8_t i = 0; i < InterfaceObjectCount; i++)
     {
         REQUIRE(eeprom.setLoadState(i, static_cast<uint8_t>(0x10 + i)));
     }
@@ -288,16 +291,16 @@ TEST_CASE("Load states are read inside the user EEPROM only", "[mask0701][memory
 
     SECTION("up to the last byte")
     {
-        REQUIRE(eeprom.readLoadStates(0, buffer.data(), INTERFACE_OBJECT_COUNT));
+        REQUIRE(eeprom.readLoadStates(0, buffer.data(), InterfaceObjectCount));
         REQUIRE(buffer[0] == 0x10);
-        REQUIRE(buffer[INTERFACE_OBJECT_COUNT - 1] == 0x17);
-        REQUIRE(buffer[INTERFACE_OBJECT_COUNT] == 0xEE);
+        REQUIRE(buffer[InterfaceObjectCount - 1] == 0x17);
+        REQUIRE(buffer[InterfaceObjectCount] == 0xEE);
     }
 
     SECTION("a length behind the end is refused and nothing is copied")
     {
-        REQUIRE_FALSE(eeprom.readLoadStates(0, buffer.data(), INTERFACE_OBJECT_COUNT + 1));
-        REQUIRE_FALSE(eeprom.readLoadStates(INTERFACE_OBJECT_COUNT - 1, buffer.data(), 63));
+        REQUIRE_FALSE(eeprom.readLoadStates(0, buffer.data(), InterfaceObjectCount + 1));
+        REQUIRE_FALSE(eeprom.readLoadStates(InterfaceObjectCount - 1, buffer.data(), 63));
         REQUIRE(buffer == Data(63, 0xEE));
     }
 }
@@ -427,4 +430,81 @@ TEST_CASE("MASK0701 with an extension that can't be read in an interrupt keeps t
     f.bcu->setUserMemoryExtension(&extension);
     REQUIRE(tables->groupAddressCacheEnabled);
     REQUIRE(tables->groupAddresses != nullptr);
+}
+
+TEST_CASE("MASK0701 table pointers after a download", "[mask0701][memory][no_eeprom_pointer]")
+{
+    Mask0701Fixture f;
+    f.downloadTables();
+    UserEeprom& eeprom = *f.bcu->userEeprom;
+
+    SECTION("the pointers to the tables are little endian")
+    {
+        CHECK(eeprom.read<uint16_t>(Mask0701Fixture::ADDR_TAB_ADDR, ByteOrder::LittleEndian) ==
+              Mask0701Fixture::ADDR_TABLE);
+        CHECK(eeprom.read<uint16_t>(Mask0701Fixture::ASSOC_TAB_ADDR, ByteOrder::LittleEndian) ==
+              Mask0701Fixture::ASSOC_TABLE);
+        CHECK(eeprom.read<uint16_t>(Mask0701Fixture::COMMS_TAB_ADDR, ByteOrder::LittleEndian) ==
+              Mask0701Fixture::COM_TABLE);
+        CHECK(f.bcu->userEeprom->addrTabAddr() == Mask0701Fixture::ADDR_TABLE);
+        CHECK(f.bcu->userEeprom->assocTabAddr() == Mask0701Fixture::ASSOC_TABLE);
+        CHECK(f.bcu->userEeprom->commsTabAddr() == Mask0701Fixture::COM_TABLE);
+    }
+
+    SECTION("the pointers inside of the com object table are big endian")
+    {
+        CHECK(eeprom.read<uint16_t>(Mask0701Fixture::COM_TABLE + 1, ByteOrder::BigEndian) ==
+              Mask0701Fixture::FLAGS_TABLE);
+        CHECK(eeprom.read<uint16_t>(Mask0701Fixture::COM_TABLE + 3, ByteOrder::BigEndian) ==
+              Mask0701Fixture::OBJECT_RAM);
+    }
+}
+
+TEST_CASE("MASK0701 A_Memory_Read reads the user EEPROM like read()", "[mask0701][memory][no_eeprom_pointer]")
+{
+    constexpr uint8_t BlockSize = 12;
+    Mask0701Fixture f;
+    f.downloadTables();
+    const UserEeprom& eeprom = *f.bcu->userEeprom;
+    constexpr uint32_t First = Mask0701Fixture::USER_EEPROM_FIRST;
+    constexpr uint32_t Last = Mask0701Fixture::USER_EEPROM_LAST;
+    for (uint32_t address = First; address + BlockSize <= Last; address += BlockSize)
+    {
+        Data buffer(BlockSize);
+        REQUIRE(eeprom.read(address, buffer.data(), BlockSize));
+        CHECK(f.memoryRead(address, BlockSize).data == buffer);
+    }
+}
+
+TEST_CASE("MASK0701 A_Memory_Read/Write on the user RAM like read() and write()",
+          "[mask0701][memory][no_eeprom_pointer]")
+{
+    // the same writes over both ways on two devices have to leave the same state, also the byte at offset 60h
+    constexpr uint8_t BlockSize = 12;
+    constexpr uint32_t RamSize = Mask0701Fixture::RAM_END - Mask0701Fixture::RAM_START + 1;
+    Data bytes(RamSize);
+    std::generate(bytes.begin(), bytes.end(), [i = 0]() mutable { return static_cast<uint8_t>(++i * 3); });
+
+    Mask0701Fixture f;
+    Mask0701Fixture other;
+    UserRam& ram = *f.bcu->userRam;
+    const UserRam& otherRam = *other.bcu->userRam;
+    for (uint32_t pos = 0; pos + BlockSize <= bytes.size(); pos += BlockSize)
+    {
+        const Data part(bytes.begin() + pos, bytes.begin() + pos + BlockSize);
+        REQUIRE(ram.write(Mask0701Fixture::RAM_START + pos, part.data(), BlockSize));
+        other.memoryWrite(Mask0701Fixture::RAM_START + pos, part);
+    }
+    CHECK(ram.status() == other.bcu->userRam->status());
+
+    for (uint32_t pos = 0; pos + BlockSize <= bytes.size(); pos += BlockSize)
+    {
+        Data buffer(BlockSize);
+        Data otherBuffer(BlockSize);
+        REQUIRE(ram.read(Mask0701Fixture::RAM_START + pos, buffer.data(), BlockSize));
+        REQUIRE(otherRam.read(Mask0701Fixture::RAM_START + pos, otherBuffer.data(), BlockSize));
+        CHECK(buffer == Data(bytes.begin() + pos, bytes.begin() + pos + BlockSize));
+        CHECK(otherBuffer == buffer);
+        CHECK(other.memoryRead(Mask0701Fixture::RAM_START + pos, BlockSize).data == buffer);
+    }
 }

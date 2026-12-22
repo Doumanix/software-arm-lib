@@ -5,12 +5,11 @@
  *      Author: dridders
  */
 
-#include <sblib/eib/userEeprom.h>
-#include <sblib/internal/iap.h>
-#include <sblib/interrupt.h>
-#include <sblib/timer.h>
-#include <sblib/bits.h>
-#include <sblib/utils.h>
+#include "sblib/eib/userEeprom.h"
+#include "sblib/internal/iap.h"
+#include "sblib/interrupt.h"
+#include "sblib/bits.h"
+#include "sblib/utils.h"
 #include <cstring>
 
 uint32_t UserEeprom::flashSize() const
@@ -40,8 +39,10 @@ uint8_t* UserEeprom::findValidPage() const
 
     while (page >= firstPage)
     {
-        if (page[size() - 1] != 0xff) ///\todo check more then  only one byte for 0xff (empty flash)
+        if (page[size() - 1] == PageInUseMark)
+        {
             return page;
+        }
 
         page -= userEepromFlashSize;
     }
@@ -49,16 +50,16 @@ uint8_t* UserEeprom::findValidPage() const
     return nullptr; // no valid page found
 }
 
-void UserEeprom::readUserEeprom()
+bool UserEeprom::pageErased(const uint8_t* page) const
 {
-    uint8_t* page = findValidPage();
-
-    if (page)
-        memcpy(userEepromData, page, size());
-    else
-        memset(userEepromData, 0, size()); ///\todo should filling with zeros indicate a readError? if yes, then it should be somewhere reported
-
-    modified(false);
+    for (uint32_t i = 0; i < size(); i++)
+    {
+        if (page[i] != 0xff)
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool UserEeprom::writeUserEeprom()
@@ -90,14 +91,17 @@ bool UserEeprom::writeMirror()
 {
     noInterrupts();
 
+    // A failed program can leave a part of a copy behind the valid page, such a page is skipped
     uint8_t* page = findValidPage();
-    if (page == lastEepromPage())
+    if (page != nullptr)
     {
-        page = flashSectorAddress();
+        do
+        {
+            page += userEepromFlashSize;
+        }
+        while ((page <= lastEepromPage()) && !pageErased(page));
     }
-    else if (page)
-        page += userEepromFlashSize;
-    else
+    if ((page == nullptr) || (page > lastEepromPage()))
     {
         page = flashSectorAddress();
     }
@@ -114,7 +118,7 @@ bool UserEeprom::writeMirror()
         }
     }
 
-    userEepromData[size() - 1] = 0; // mark the page as in use
+    userEepromData[size() - 1] = PageInUseMark;
 
     for (uint32_t i = 0; i < size(); i += 1024)
     {
@@ -141,7 +145,18 @@ UserEeprom::UserEeprom(const uint32_t start, const uint32_t size, const uint32_t
     userEepromFlashSize(flashSize),
     storage(nullptr)
 {
-    readUserEeprom();
+    uint8_t* page = findValidPage();
+
+    if (page)
+    {
+        memcpy(userEepromData, page, size);
+    }
+    else
+    {
+        memset(userEepromData, 0, size); ///\todo should filling with zeros indicate a readError? if yes, then it should be somewhere reported
+    }
+
+    modified(false);
 }
 
 UserEeprom::UserEeprom(const uint32_t start, const uint32_t size, UserEepromBackend* backend) :
@@ -150,7 +165,7 @@ UserEeprom::UserEeprom(const uint32_t start, const uint32_t size, UserEepromBack
     userEepromFlashSize(0),
     storage(backend)
 {
-    if (backend->size() != size)
+    if ((backend == nullptr) || (backend->size() != size))
     {
         fatalError();
     }
@@ -203,29 +218,15 @@ bool UserEeprom::writeBlock(uint32_t address, const uint8_t* src, const uint32_t
     return (storage == nullptr) || !storage->failed();
 }
 
-uint8_t& UserEeprom::directAccess_8(const uint32_t index) const
-{
-    if (!inRange(startAddr() + index) || (userEepromData == nullptr))
-    {
-        fatalError();
-    }
-    return this->userEepromData[index];
-}
-
-uint16_t& UserEeprom::directAccess_16(const uint32_t index) const
-{
-    return reinterpret_cast<uint16_t&>(directAccess_8(index));
-}
-
 uint8_t UserEeprom::field8(const uint32_t offset) const
 {
-    if (storage == nullptr)
-    {
-        return directAccess_8(offset);
-    }
     if (!inRange(startAddr() + offset))
     {
         fatalError();
+    }
+    if (storage == nullptr)
+    {
+        return userEepromData[offset];
     }
     uint8_t value;
     storage->read(offset, &value, 1);
@@ -262,11 +263,7 @@ void UserEeprom::modified(const bool newModified)
     }
     if (userEepromModified)
     {
-        writeUserEepromTime = millis() + 50;
-    }
-    else
-    {
-        writeUserEepromTime = 0;
+        writeDelay.start();
     }
 }
 
@@ -276,8 +273,7 @@ bool UserEeprom::writeDelayElapsed() const
     {
         return false;
     }
-    const uint32_t timeSinceDeadline = millis() - writeUserEepromTime;
-    return userEepromModified && timeSinceDeadline != 0 && timeSinceDeadline < 0x80000000u;
+    return userEepromModified && writeDelay.elapsed();
 }
 
 bool UserEeprom::isModified() const

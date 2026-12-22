@@ -6,6 +6,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <protocol.h> // grants access to private and protected members of the bcu classes
 #include "mask0701_fixture.h"
 
 #include <sblib/eib/apci.h>
@@ -49,6 +50,8 @@ bool isBackend(const char* name)
 }
 
 const char* Mask0701Fixture::backendOverride = nullptr;
+bool Mask0701Fixture::memMapperBeforeBegin = false;
+bool Mask0701Fixture::extensionBeforeBegin = false;
 
 Mask0701Fixture::Mask0701Fixture(std::vector<Range> ranges, const bool mask0705) :
     mapperRanges(std::move(ranges)),
@@ -71,7 +74,9 @@ void Mask0701Fixture::boot()
     // MASK0705 keeps the mirror
     if (!mapperRanges.empty() && (bootMask0705 || (!spiBackend() && !flashBackend() && !storeBackend())))
     {
-        memMapper = new MemMapper(MAPPER_FLASH, 0x1000, false);
+        auto* mapper = new BusIrqMapper(MAPPER_FLASH, 0x1000, false);
+        irqMapperCalls = &mapper->irqCalls;
+        memMapper = mapper;
         for (const auto& [start, length] : mapperRanges)
         {
             REQUIRE(memMapper->addRange(start, length) == MemMapper::Error::Success);
@@ -121,6 +126,7 @@ void Mask0701Fixture::boot()
         // The copy of the RAM mirror of MASK0701 is a whole sector, the store takes it over on the first start.
         auto* store = new BusIrqBackend<UserEepromStore>(UserEepromMASK0701::SIZE, FLASH_SECTOR_SIZE);
         irqBackendCalls = &store->irqCalls;
+        irqStore = store;
         bcu = new MASK0701(store);
         // The MemMapper range stays in the flash, where the MemMapper keeps it, with a cache of its own
         REQUIRE(mapperRanges.size() <= 1);
@@ -135,9 +141,20 @@ void Mask0701Fixture::boot()
         bcu = new MASK0701();
     }
     bcuUnderTest = bcu;
+    if (memMapperBeforeBegin)
+    {
+        bcu->setMemMapper(memMapper);
+    }
+    if (extensionBeforeBegin && (extension != nullptr))
+    {
+        bcu->setUserMemoryExtension(extension);
+    }
     bcu->begin(MANUFACTURER, DEVICE_TYPE, VERSION);
-    bcu->setMemMapper(memMapper);
-    if (extension != nullptr)
+    if (!memMapperBeforeBegin)
+    {
+        bcu->setMemMapper(memMapper);
+    }
+    if (!extensionBeforeBegin && (extension != nullptr))
     {
         bcu->setUserMemoryExtension(extension);
     }
@@ -146,6 +163,8 @@ void Mask0701Fixture::boot()
 void Mask0701Fixture::shutdown()
 {
     irqBackendCalls = nullptr;
+    irqStore = nullptr;
+    irqMapperCalls = nullptr;
     bcuUnderTest = nullptr;
     delete bcu;
     bcu = nullptr;

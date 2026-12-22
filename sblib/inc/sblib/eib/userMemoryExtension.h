@@ -24,6 +24,7 @@
 
 #include <sblib/eib/memory.h>
 #include <sblib/eib/userEepromBackend.h>
+#include <sblib/eib/writeDelay.h>
 
 /**
  * A further range of non-volatile configuration memory beside the user EEPROM, e.g. a segment of the product database
@@ -74,12 +75,11 @@ public:
     [[nodiscard]] bool flushHeld() const { return held; }
 
     /**
-     * @return true if the extension is modified, its backend isn't busy and the last change is @ref WRITE_DELAY_MS
-     *         ago, like @ref UserEeprom::writeDelayElapsed: a series of writes is flushed once.
+     * @return true if the extension is modified, its backend isn't busy and the last change is more than
+     *         @ref WriteDelay::DELAY_MS ago, like @ref UserEeprom::writeDelayElapsed: a series of writes is flushed
+     *         once.
      */
     [[nodiscard]] bool writeDelayElapsed() const;
-
-    static constexpr uint32_t WRITE_DELAY_MS = 50; //!< delay of a flush after the last change, like the user EEPROM
 
     /** @return The backend that keeps the bytes. */
     [[nodiscard]] UserEepromBackend* backend() const { return storage; }
@@ -93,7 +93,7 @@ private:
     UserEepromBackend* const storage;
     bool modified = false; //!< see @ref isModified
     bool held = false;     //!< see @ref flushHeld
-    uint32_t flushTime = 0; //!< millis() from which on @ref writeDelayElapsed is true
+    WriteDelay writeDelay;  //!< see @ref writeDelayElapsed
 };
 
 #endif /* SBLIB_KNX_USERMEMORY_EXTENSION_H_ */

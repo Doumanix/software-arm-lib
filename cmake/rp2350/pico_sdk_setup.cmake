@@ -14,7 +14,7 @@
 #   PICO_BOARD          pico2 for SBLIB_BOARD=pico2_testboard (Pico SDK board: flash size, clocks)
 #   PICO_TOOLCHAIN_PATH environment ARM_TOOLCHAIN_PATH or MCUXPRESSO_TOOLCHAIN_PATH,
 #                       so LPC1115 and RP2350 are built with the same arm-none-eabi GCC
-#   picotool_DIR        environment PICOTOOL_DIR (picotool >= 2.1.1)
+#   picotool_DIR        environment PICOTOOL_DIR (picotool 2.2.0; the Pico SDK 2.2.0 accepts 2.1.1 or newer)
 #   PICO_LINKER_SCRIPT_PATH  sblib/linker/rp2350 (SDK memory map with the bus interrupt path in RAM)
 
 if(DEFINED PROJECT_NAME)
@@ -57,5 +57,64 @@ endif()
 if(NOT PICO_LINKER_SCRIPT_PATH)
     get_filename_component(PICO_LINKER_SCRIPT_PATH "${CMAKE_CURRENT_LIST_DIR}/../../sblib/linker/rp2350" ABSOLUTE)
 endif()
+
+# Check after linking that the interrupt path runs from RAM (sblib_ram_check.cmake): at the end of the configuration
+# every executable target of the top-level directory linked with this memory map gets a POST_BUILD step. It fails if
+# a function reached directly from the bus, timer or PIO interrupt lies in flash. The image itself is not changed.
+function(sblib_rp2350_add_ram_checks)
+    get_filename_component(_ours "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../../sblib/linker/rp2350" ABSOLUTE)
+    get_filename_component(_used "${PICO_LINKER_SCRIPT_PATH}" ABSOLUTE)
+    if(NOT _used STREQUAL _ours)
+        message(STATUS "RP2350 RAM check skipped: PICO_LINKER_SCRIPT_PATH is ${_used}, "
+                "not the sblib memory map ${_ours}")
+        return()
+    endif()
+    # Default binary type as in pico_standard_link of the SDK (its variable is not visible in this directory)
+    if(PICO_DEFAULT_BINARY_TYPE)
+        if(NOT PICO_DEFAULT_BINARY_TYPE STREQUAL "default")
+            return()
+        endif()
+    elseif(PICO_NO_FLASH OR PICO_USE_BLOCKED_RAM OR PICO_COPY_TO_RAM)
+        return()
+    endif()
+    get_filename_component(_sdk "${PICO_SDK_PATH}" ABSOLUTE)
+    get_filename_component(_toolchain_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    find_program(SBLIB_CXXFILT NAMES arm-none-eabi-c++filt HINTS "${_toolchain_bin}" NO_DEFAULT_PATH)
+    set(_cxxfilt "")
+    if(SBLIB_CXXFILT)
+        set(_cxxfilt "${SBLIB_CXXFILT}")
+    endif()
+    set(_dirs "${CMAKE_SOURCE_DIR}")
+    while(_dirs)
+        list(POP_FRONT _dirs _dir)
+        get_property(_subdirs DIRECTORY "${_dir}" PROPERTY SUBDIRECTORIES)
+        list(APPEND _dirs ${_subdirs})
+        get_property(_targets DIRECTORY "${_dir}" PROPERTY BUILDSYSTEM_TARGETS)
+        foreach(_target IN LISTS _targets)
+            get_target_property(_type ${_target} TYPE)
+            get_target_property(_script ${_target} PICO_TARGET_LINKER_SCRIPT)
+            get_target_property(_binary_type ${_target} PICO_TARGET_BINARY_TYPE)
+            cmake_path(IS_PREFIX _sdk "${_dir}" _in_sdk)
+            if(NOT _type STREQUAL "EXECUTABLE" OR _in_sdk OR _script)
+                continue()
+            endif()
+            if(_binary_type AND NOT _binary_type STREQUAL "default")
+                continue()
+            endif()
+            # A POST_BUILD step is only possible in the directory of the target, the deferred call runs at the top
+            if(NOT _dir STREQUAL CMAKE_SOURCE_DIR)
+                message(WARNING "RP2350 RAM check: ${_target} is defined in ${_dir}, not in the top-level directory, "
+                        "and is not checked.")
+                continue()
+            endif()
+            add_custom_command(TARGET ${_target} POST_BUILD
+                COMMAND "${CMAKE_COMMAND}" "-DELF=$<TARGET_FILE:${_target}>" "-DOBJDUMP=${CMAKE_OBJDUMP}"
+                        "-DADDR2LINE=${CMAKE_ADDR2LINE}" "-DCXXFILT=${_cxxfilt}"
+                        -P "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/sblib_ram_check.cmake"
+                VERBATIM)
+        endforeach()
+    endwhile()
+endfunction()
+cmake_language(DEFER CALL sblib_rp2350_add_ram_checks)
 
 include("${CMAKE_CURRENT_LIST_DIR}/pico_sdk_import.cmake")

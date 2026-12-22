@@ -23,7 +23,7 @@ namespace
 constexpr uint32_t START = 0x6000; //!< virtual address of the extension, see userMemoryExtension.h
 constexpr uint32_t SIZE = 256;
 constexpr uint32_t WRITE_TIME_US = 50; //!< short write cycles keep the tests fast
-constexpr uint32_t DELAY_MS = UserMemoryExtension::WRITE_DELAY_MS;
+constexpr uint32_t DELAY_MS = WriteDelay::DELAY_MS;
 constexpr uint64_t NS_PER_MS = 1'000'000;
 
 /** A chip, a backend on it and the extension it keeps, like after a reset */

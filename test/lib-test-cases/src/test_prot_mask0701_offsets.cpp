@@ -32,6 +32,8 @@ namespace
     constexpr uint32_t loadStateCount = 8;
     constexpr uint32_t tableCount = 5;
     constexpr uint32_t orderLength = 10;
+    /** Offset of the service control from the load states: 0x0486 - 0x0470 (userEepromBCU2.h, serviceControlOffset) */
+    constexpr uint32_t ServiceControlFromLoadStates = 0x16;
 
     // sets of values for the fields, the second one is written after the tables
     const uint8_t loadStates[2][loadStateCount] = {{1, 1, 1, 1, 0, 1, 0, 1}, {1, 1, 1, 1, 1, 1, 1, 1}};
@@ -224,7 +226,7 @@ namespace
     const PropertyRow commonRows[] =
     {
         {OT_DEVICE, PID_LOAD_STATE_CONTROL, 0x00},
-        {OT_DEVICE, PID_SERVICE_CONTROL, 0x16},
+        {OT_DEVICE, PID_SERVICE_CONTROL, ServiceControlFromLoadStates},
         {OT_DEVICE, PID_SERIAL_NUMBER, 0x1A},
         {OT_DEVICE, PID_HARDWARE_TYPE, 0x20},
         {OT_DEVICE, PID_ORDER_INFO, 0x2A},

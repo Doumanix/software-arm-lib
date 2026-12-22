@@ -1,5 +1,6 @@
 /*
- * Tests for ComObjects::firstObjectAddr() on SYSTEMB (com_objectsSYSTEMB.h, addr_tablesSYSTEMB.h)
+ * Tests of the group objects of SYSTEMB (com_objectsSYSTEMB.h) through their public interface: the tables are written
+ * into the user memory like a download does, the effect is the value of a group object or the frame the bus sends.
  *
  * SYSTEMB address table: 2 octets count (big endian), then the group addresses, no individual address.
  * SYSTEMB association table: 2 octets count, then entries of 4 octets (address table index, object number),
@@ -9,50 +10,46 @@
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.
  */
-#include <protocol.h>
+#include <bus_line_model.h>
+#include <iap_emu.h>
+#include <sblib/eib/bus_const.h>
+#include <sblib/eib/knx_lpdu.h>
+#include <sblib/eib/systemb.h>
+#include <sblib/eib/typesSYSTEMB.h>
 #include <cstring>
+#include <memory>
 #include <vector>
+
+#include <catch.hpp> // If possible, include catch.hpp as last header
 
 namespace
 {
-    constexpr uint16_t AddrTableAddress = 0x3400;
-    constexpr uint16_t AssocTableAddress = 0x3800;
-    constexpr uint16_t ObjectTableAddress = 0x3900;
+    constexpr uint16_t FIRST_GROUP_ADDRESS = 0x0801; // 1/0/1, the address of the first object
+    constexpr uint16_t OWN_ADDRESS = 0x1101; // 1.1.1, the source of the frames the bus sends
+    constexpr uint64_t LINE_LIMIT = 2000000; // the longest time the line runs until it is quiet, in microseconds
 
-    class ComObjectsProbe final : public ComObjectsSYSTEMB
-    {
-    public:
-        explicit ComObjectsProbe(BcuDefault* bcuInstance) :
-            ComObjectsSYSTEMB(bcuInstance)
-        {}
+    constexpr uint16_t ADDR_TABLE_ADDRESS = 0x3400;
+    constexpr uint16_t ASSOC_TABLE_ADDRESS = 0x3800;
+    constexpr uint16_t OBJECT_TABLE_ADDRESS = 0x3900;
 
-        using ComObjectsSYSTEMB::firstObjectAddr;
-        using ComObjectsSYSTEMB::objectCount;
-    };
-
-    class TestBcu final : public SYSTEMB
-    {
-    public:
-        TestBcu() :
-            SYSTEMB(new UserRamSYSTEMB(), new UserEepromSYSTEMB(), new ComObjectsProbe(this),
-                    new AddrTablesSYSTEMB(this), new PropertiesSYSTEMB(this))
-        {}
-    };
+    class SendLine;
 
     struct Fixture
     {
-        TestBcu bcu;
+        SYSTEMB bcu;
+        int objectsInTable = 0;         //!< the number of group objects the test wrote into the group object table
+        std::unique_ptr<SendLine> line; //!< the line of sentAddress(), started on its first call
 
         Fixture()
         {
-            REQUIRE(bcu.userEeprom->setAddrTabAddr(AddrTableAddress));
-            REQUIRE(bcu.userEeprom->setAssocTabAddr(AssocTableAddress));
-            bcu.userEeprom->setCommsTabAddr(ObjectTableAddress);
+            REQUIRE(bcu.userEeprom->setAddrTabAddr(ADDR_TABLE_ADDRESS));
+            REQUIRE(bcu.userEeprom->setAssocTabAddr(ASSOC_TABLE_ADDRESS));
+            bcu.userEeprom->setCommsTabAddr(OBJECT_TABLE_ADDRESS);
         }
 
         uint8_t* memory(const uint16_t address)
         {
-            return &bcu.userEeprom->userEepromData[address - bcu.userEeprom->startAddr()];
+            return &bcu.userEeprom->mirror()[address - bcu.userEeprom->startAddr()];
         }
 
         void putWord(uint8_t* ptr, const int value)
@@ -61,23 +58,25 @@ namespace
             ptr[1] = value & 255;
         }
 
-        void setAddressCount(const int count) { putWord(memory(AddrTableAddress), count); }
+        void setAddressCount(const int count) { putWord(memory(ADDR_TABLE_ADDRESS), count); }
 
         // index 1 is the first group address
-        void putAddress(const int index, const int value) { putWord(memory(AddrTableAddress) + index * 2, value); }
+        void putAddress(const int index, const int value) { putWord(memory(ADDR_TABLE_ADDRESS) + index * 2, value); }
 
-        void setAssocCount(const int count) { putWord(memory(AssocTableAddress), count); }
+        void setAssocCount(const int count) { putWord(memory(ASSOC_TABLE_ADDRESS), count); }
 
         void putAssoc(const int entry, const int addressIndex, const int objno)
         {
-            uint8_t* ptr = memory(AssocTableAddress) + 2 + entry * 4;
+            uint8_t* ptr = memory(ASSOC_TABLE_ADDRESS) + 2 + entry * 4;
             putWord(ptr, addressIndex);
             putWord(ptr + 2, objno);
         }
 
-        void setObjectCount(const int count) { putWord(memory(ObjectTableAddress), count); }
-
-        int objectCount() { return static_cast<ComObjectsProbe*>(bcu.comObjects)->objectCount(); }
+        void setObjectCount(const int count)
+        {
+            putWord(memory(OBJECT_TABLE_ADDRESS), count);
+            objectsInTable = count;
+        }
 
         // one octet per object value, objects with transmit, write and communication enabled
         void setObjects(const int count)
@@ -85,13 +84,13 @@ namespace
             setObjectCount(count);
             for (int i = 0; i < count; ++i)
             {
-                memory(ObjectTableAddress)[2 + i * 2] = COMCONF_TRANS | COMCONF_WRITE_COMM;
-                memory(ObjectTableAddress)[3 + i * 2] = BYTE_1;
+                memory(OBJECT_TABLE_ADDRESS)[2 + i * 2] = COMCONF_TRANS | COMCONF_WRITE_COMM;
+                memory(OBJECT_TABLE_ADDRESS)[3 + i * 2] = BYTE_1;
             }
         }
 
         // SYSTEM B object type, the value size follows from it (ComObjectsSYSTEMB::objectSize())
-        void setObjectType(const int objno, const uint8_t type) { memory(ObjectTableAddress)[3 + objno * 2] = type; }
+        void setObjectType(const int objno, const uint8_t type) { memory(OBJECT_TABLE_ADDRESS)[3 + objno * 2] = type; }
 
         void receiveWrite(const int addr, const int value)
         {
@@ -127,11 +126,77 @@ namespace
             bcu.comObjects->processGroupTelegram(addr, APCI_GROUP_VALUE_WRITE_PDU, telegram.data());
         }
 
-        int firstObjectAddr(const int objno)
-        {
-            return static_cast<ComObjectsProbe*>(bcu.comObjects)->firstObjectAddr(objno);
-        }
+        /**
+         * The group address the object @p objno sends its value to, its first group address: objectWrite() requests
+         * the transmission and the bus sends the A_GroupValue_Write on the line. 0 if the object sends nothing.
+         */
+        uint16_t sentAddress(int objno);
     };
+
+    /** The bus of the fixture on a line with another device that acknowledges every frame the bus sends */
+    class SendLine
+    {
+    public:
+        explicit SendLine(Fixture& f) :
+            model(startBus(f))
+        {
+            REQUIRE(model.runUntilQuiet(LINE_LIMIT)); // the bus waits for a quiet line after begin()
+            model.answerWith(SB_BUS_ACK);
+        }
+
+        /** Forgets the frames sent so far */
+        void clearSent() { model.clearSent(); }
+
+        /** Runs the line until it is quiet. @return the frames the bus sent without the acknowledges */
+        std::vector<BusLineModel::Bytes> sentFrames()
+        {
+            REQUIRE(model.runUntilQuiet(LINE_LIMIT));
+            std::vector<BusLineModel::Bytes> frames;
+            for (const BusLineModel::Frame& sent: model.sent())
+            {
+                CHECK(sent.parityOk);
+                if (sent.bytes.front() & SB_TEL_ACK_FRAME_FLAG)
+                {
+                    frames.push_back(sent.bytes);
+                }
+            }
+            return frames;
+        }
+
+    private:
+        static Bus& startBus(Fixture& f)
+        {
+            f.bcu.bus->begin(OWN_ADDRESS);
+            return *f.bcu.bus;
+        }
+
+        BusLineModel model;
+    };
+
+    uint16_t Fixture::sentAddress(const int objno)
+    {
+        if (line == nullptr)
+        {
+            line = std::make_unique<SendLine>(*this);
+        }
+        line->clearSent();
+        constexpr unsigned int SENT_VALUE = 0; // the initial value: the checks of received values stay valid
+        bcu.comObjects->objectWrite(objno, SENT_VALUE);
+        // every call searches the objects from the one behind the last one sent, so objectsInTable + 1 calls reach all
+        bool sent = false;
+        for (int call = 0; (call <= objectsInTable) && !sent; ++call)
+        {
+            sent = bcu.comObjects->sendNextGroupTelegram();
+        }
+        const std::vector<BusLineModel::Bytes> frames = line->sentFrames();
+        if (!sent)
+        {
+            CHECK(frames.empty());
+            return 0;
+        }
+        REQUIRE(frames.size() == 1);
+        return lpduDestinationAddress(frames[0].data());
+    }
 
     struct LongObject
     {
@@ -140,26 +205,26 @@ namespace
     };
 
     // values above 14 octets need an APDU above 15 octets, that is an extended frame
-    constexpr LongObject LongObjects[] = {{21, 15}, {30, 24}};
-    constexpr int LongObjectCount = sizeof(LongObjects) / sizeof(LongObjects[0]);
+    constexpr LongObject LONG_OBJECTS[] = {{21, 15}, {30, 24}};
+    constexpr int LONG_OBJECT_COUNT = sizeof(LONG_OBJECTS) / sizeof(LONG_OBJECTS[0]);
 
     // object n has the group address 0x0801 + n
     void setLongObjects(Fixture& f)
     {
-        f.setAddressCount(LongObjectCount);
-        f.setObjects(LongObjectCount);
-        f.setAssocCount(LongObjectCount);
-        for (int i = 0; i < LongObjectCount; ++i)
+        f.setAddressCount(LONG_OBJECT_COUNT);
+        f.setObjects(LONG_OBJECT_COUNT);
+        f.setAssocCount(LONG_OBJECT_COUNT);
+        for (int i = 0; i < LONG_OBJECT_COUNT; ++i)
         {
             f.putAddress(i + 1, 0x0801 + i);
-            f.setObjectType(i, LongObjects[i].type);
+            f.setObjectType(i, LONG_OBJECTS[i].type);
             f.putAssoc(i, i + 1, i + 1);
         }
     }
 
     std::vector<uint8_t> longValue(const int objno)
     {
-        std::vector<uint8_t> value(LongObjects[objno].size);
+        std::vector<uint8_t> value(LONG_OBJECTS[objno].size);
         for (size_t i = 0; i < value.size(); ++i)
         {
             value[i] = static_cast<uint8_t>(0x40 * objno + i + 1);
@@ -168,23 +233,10 @@ namespace
     }
 } // namespace
 
-TEST_CASE("SYSTEMB first group address of a com object", "[com_objects_systemb]")
+TEST_CASE("SYSTEMB group object sends to its first group address", "[com_objects_systemb]")
 {
     IAP_Init_Flash(0xff);
     Fixture f;
-
-    SECTION("tables are mapped into the UserEeprom")
-    {
-        f.setAddressCount(0x0102);
-        f.setAssocCount(0x0304);
-        uint8_t count[2] = {};
-        REQUIRE(f.bcu.addrTables->readAddrTable(0, count, 2));
-        CHECK(count[0] == 0x01);
-        CHECK(count[1] == 0x02);
-        REQUIRE(f.bcu.addrTables->readAssocTable(0, count, 2));
-        CHECK(count[0] == 0x03);
-        CHECK(count[1] == 0x04);
-    }
 
     SECTION("less than 256 group addresses")
     {
@@ -198,38 +250,40 @@ TEST_CASE("SYSTEMB first group address of a com object", "[com_objects_systemb]"
         f.putAssoc(1, 1, 5);
         f.putAssoc(2, 3, 6);
         f.putAssoc(3, 4, 7); // association behind the address table
+        f.setObjects(7);
 
         uint16_t length = 0;
         REQUIRE(f.bcu.addrTables->tableLength(length));
         CHECK(length == 3);
-        CHECK(f.firstObjectAddr(4) == 0x0802);
-        CHECK(f.firstObjectAddr(5) == 0x0803);
-        CHECK(f.firstObjectAddr(6) == 0);
-        CHECK(f.firstObjectAddr(7) == 0);
+        CHECK(f.sentAddress(4) == 0x0802);
+        CHECK(f.sentAddress(5) == 0x0803);
+        CHECK(f.sentAddress(6) == 0);
+        CHECK(f.sentAddress(7) == 0);
     }
 
     SECTION("256 and more group addresses")
     {
-        constexpr int n = 300;
-        f.setAddressCount(n);
-        for (int i = 1; i <= n; ++i)
+        constexpr int ADDRESS_COUNT = 300;
+        f.setAddressCount(ADDRESS_COUNT);
+        for (int i = 1; i <= ADDRESS_COUNT; ++i)
         {
             f.putAddress(i, 0x2000 + i);
         }
-        f.putAddress(n + 1, 0xa55a); // behind the table
+        f.putAddress(ADDRESS_COUNT + 1, 0xa55a); // behind the table
         f.setAssocCount(4);
         f.putAssoc(0, 1, 2);
         f.putAssoc(1, 257, 0x0103);
-        f.putAssoc(2, n, 9);
-        f.putAssoc(3, n + 1, 10); // association behind the address table
+        f.putAssoc(2, ADDRESS_COUNT, 9);
+        f.putAssoc(3, ADDRESS_COUNT + 1, 10); // association behind the address table
+        f.setObjects(0x0103);
 
         uint16_t length = 0;
         REQUIRE(f.bcu.addrTables->tableLength(length));
-        CHECK(length == n);
-        CHECK(f.firstObjectAddr(1) == 0x2001);
-        CHECK(f.firstObjectAddr(0x0102) == 0x2000 + 257);
-        CHECK(f.firstObjectAddr(8) == 0x2000 + n);
-        CHECK(f.firstObjectAddr(9) == 0);
+        CHECK(length == ADDRESS_COUNT);
+        CHECK(f.sentAddress(1) == 0x2001);
+        CHECK(f.sentAddress(0x0102) == 0x2000 + 257);
+        CHECK(f.sentAddress(8) == 0x2000 + ADDRESS_COUNT);
+        CHECK(f.sentAddress(9) == 0);
     }
 
     SECTION("ASAP starts at 1, the object number of the application at 0")
@@ -240,8 +294,9 @@ TEST_CASE("SYSTEMB first group address of a com object", "[com_objects_systemb]"
         f.setAssocCount(2);
         f.putAssoc(0, 1, 1);
         f.putAssoc(1, 2, 0); // ASAP 0 does not exist
-        CHECK(f.firstObjectAddr(0) == 0x0801);
-        CHECK(f.firstObjectAddr(1) == 0);
+        f.setObjects(2);
+        CHECK(f.sentAddress(0) == 0x0801);
+        CHECK(f.sentAddress(1) == 0);
     }
 
     SECTION("address table index zero is no group address")
@@ -250,99 +305,55 @@ TEST_CASE("SYSTEMB first group address of a com object", "[com_objects_systemb]"
         f.putAddress(1, 0x0801);
         f.setAssocCount(1);
         f.putAssoc(0, 0, 5);
-        CHECK(f.firstObjectAddr(4) == 0);
+        f.setObjects(5);
+        CHECK(f.sentAddress(4) == 0);
     }
 }
 
-TEST_CASE("SYSTEMB tables are read without pointers in the SYSTEM B layout", "[com_objects_systemb]")
+namespace
 {
-    IAP_Init_Flash(0xff);
-    Fixture f;
-    // SYSTEMB derives from MASK0701, the reads must reach the SYSTEM B tables also through these base classes
-    AddrTables* tables = f.bcu.addrTables;
-    auto* tablesBCU2 = static_cast<AddrTablesBCU2*>(f.bcu.addrTables);
-    uint8_t buffer[8] = {};
-
-    f.setAddressCount(3);
-    f.putAddress(1, 0x0801);
-    f.putAddress(2, 0x0802);
-    f.putAddress(3, 0x0803);
-    f.putAddress(4, 0xa55a); // behind the table
-    f.setAssocCount(2);
-    f.putAssoc(0, 2, 5);
-    f.putAssoc(1, 0x0102, 0x0304);
-    f.putAssoc(2, 3, 6); // behind the table
-
-    SECTION("address table: 2 octets count, then 2 octets per group address")
+    /**
+     * The group object table holds @p count objects: a group telegram reaches the last one, ASAP @p count, and not the
+     * ASAP behind it
+     */
+    void checkObjectCount(Fixture& f, const int count)
     {
-        REQUIRE(tablesBCU2->readAddrTable(0, buffer, 2));
-        CHECK(buffer[0] == 0x00);
-        CHECK(buffer[1] == 0x03);
-        REQUIRE(tablesBCU2->readAddrTable(2 * 3, buffer, 2));
-        CHECK(buffer[0] == 0x08);
-        CHECK(buffer[1] == 0x03);
-        REQUIRE(tablesBCU2->readAddrTable(2, buffer, 6));
-        CHECK(buffer[0] == 0x08);
-        CHECK(buffer[5] == 0x03);
+        constexpr unsigned int VALUE = 0x5A;
+        f.setObjects(count);
+        f.setAssocCount(2);
+        f.putAssoc(0, 1, count);
+        f.putAssoc(1, 1, count + 1); // behind the group object table
+        f.receiveWrite(FIRST_GROUP_ADDRESS, VALUE);
+        CHECK(f.bcu.comObjects->objectRead(count - 1) == VALUE);
+        CHECK(f.bcu.comObjects->nextUpdatedObject() == count - 1);
+        CHECK(f.bcu.comObjects->nextUpdatedObject() == INVALID_OBJECT_NUMBER);
     }
-
-    SECTION("association table: 2 octets count, then 4 octets per entry")
-    {
-        REQUIRE(tables->readAssocTable(0, buffer, 2));
-        CHECK(buffer[0] == 0x00);
-        CHECK(buffer[1] == 0x02);
-        REQUIRE(tables->readAssocTable(2 + 4 * 1, buffer, 4));
-        CHECK(buffer[0] == 0x01);
-        CHECK(buffer[1] == 0x02);
-        CHECK(buffer[2] == 0x03);
-        CHECK(buffer[3] == 0x04);
-    }
-
-    SECTION("bytes behind the last entry are not read")
-    {
-        CHECK_FALSE(tablesBCU2->readAddrTable(2 * 4, buffer, 2));
-        CHECK_FALSE(tablesBCU2->readAddrTable(2 * 3, buffer, 3));
-        CHECK_FALSE(tables->readAssocTable(2 + 4 * 2, buffer, 4));
-        CHECK_FALSE(tables->readAssocTable(2 + 4 * 1, buffer, 5));
-        CHECK(tables->readAssocTable(2 + 4 * 2, buffer, 0));
-    }
-
-    SECTION("256 and more entries use both octets of the count")
-    {
-        f.setAddressCount(0x0102);
-        CHECK(tablesBCU2->readAddrTable(2 * 0x0102, buffer, 2));
-        CHECK_FALSE(tablesBCU2->readAddrTable(2 * 0x0103, buffer, 2));
-    }
-
-    SECTION("table outside of the user memory is not read")
-    {
-        REQUIRE(f.bcu.userEeprom->setAddrTabAddr(0x0100));
-        REQUIRE(f.bcu.userEeprom->setAssocTabAddr(0x0100));
-        CHECK_FALSE(tablesBCU2->readAddrTable(0, buffer, 2));
-        CHECK_FALSE(tables->readAssocTable(0, buffer, 2));
-    }
-}
+} // namespace
 
 TEST_CASE("SYSTEMB number of group objects has two octets", "[com_objects_systemb]")
 {
     IAP_Init_Flash(0xff);
     Fixture f;
+    f.setAddressCount(1);
+    f.putAddress(1, FIRST_GROUP_ADDRESS);
 
     SECTION("empty table")
     {
-        CHECK(f.objectCount() == 0);
+        f.setObjects(0);
+        f.setAssocCount(1);
+        f.putAssoc(0, 1, 1);
+        f.receiveWrite(FIRST_GROUP_ADDRESS, 0x5A);
+        CHECK(f.bcu.comObjects->nextUpdatedObject() == INVALID_OBJECT_NUMBER);
     }
 
     SECTION("less than 256 group objects")
     {
-        f.setObjectCount(3);
-        CHECK(f.objectCount() == 3);
+        checkObjectCount(f, 3);
     }
 
     SECTION("256 and more group objects")
     {
-        f.setObjectCount(300);
-        CHECK(f.objectCount() == 300);
+        checkObjectCount(f, 300);
     }
 }
 
@@ -387,6 +398,107 @@ TEST_CASE("SYSTEMB group telegram is assigned to the object number ASAP minus on
     }
 }
 
+// KNX 03_05_01 4.17.5.2.5: with the length 0 of the loaded association table the standard association table is used,
+// the ASAP (object number + 1) is the TSAP (index in the group address table, the first group address is 1)
+TEST_CASE("SYSTEMB association table of length 0 is the standard association table", "[com_objects_systemb]")
+{
+    IAP_Init_Flash(0xff);
+    Fixture f;
+
+    f.setAddressCount(3);
+    f.putAddress(1, 0x0801);
+    f.putAddress(2, 0x0802);
+    f.putAddress(3, 0x0803);
+    f.setObjects(3);
+    f.setAssocCount(0);
+    f.bcu.userEeprom->setLoadState(OBJECT_IDX_ASSOCIATION_TABLE, LS_LOADED);
+
+    SECTION("a received group telegram updates the object with the number of the index")
+    {
+        f.receiveWrite(0x0802, 0x22);
+        CHECK(f.bcu.comObjects->objectRead(0) == 0);
+        CHECK(f.bcu.comObjects->objectRead(1) == 0x22);
+        CHECK(f.bcu.comObjects->objectRead(2) == 0);
+        f.receiveWrite(0x0803, 0x33);
+        CHECK(f.bcu.comObjects->objectRead(2) == 0x33);
+        f.receiveWrite(0x0801, 0x11);
+        CHECK(f.bcu.comObjects->objectRead(0) == 0x11);
+    }
+
+    SECTION("an object is sent to the group address with its index")
+    {
+        CHECK(f.sentAddress(0) == 0x0801);
+        CHECK(f.sentAddress(1) == 0x0802);
+        CHECK(f.sentAddress(2) == 0x0803);
+    }
+
+    SECTION("more group addresses than group objects: the addresses behind the last object are ignored")
+    {
+        f.setAddressCount(4);
+        f.putAddress(4, 0x0804);
+        f.setObjects(2);
+        f.receiveWrite(0x0803, 0x33);
+        f.receiveWrite(0x0804, 0x44);
+        CHECK(f.bcu.comObjects->objectRead(0) == 0);
+        CHECK(f.bcu.comObjects->objectRead(1) == 0);
+        CHECK(f.bcu.comObjects->objectRead(2) == 0);
+        f.receiveWrite(0x0802, 0x22);
+        CHECK(f.bcu.comObjects->objectRead(1) == 0x22);
+    }
+
+    SECTION("more group objects than group addresses: the objects behind the last address have no address")
+    {
+        f.setAddressCount(2);
+        f.setObjects(4);
+        CHECK(f.sentAddress(1) == 0x0802);
+        CHECK(f.sentAddress(2) == 0);
+        CHECK(f.sentAddress(3) == 0);
+        f.receiveWrite(0x0802, 0x22);
+        CHECK(f.bcu.comObjects->objectRead(1) == 0x22);
+        CHECK(f.bcu.comObjects->objectRead(2) == 0);
+    }
+
+    SECTION("an empty group address table gives no association")
+    {
+        f.setAddressCount(0);
+        CHECK(f.sentAddress(0) == 0);
+        f.receiveWrite(0x0801, 0x11);
+        CHECK(f.bcu.comObjects->objectRead(0) == 0);
+    }
+
+    SECTION("not in the load state Loaded the content of the table is not valid")
+    {
+        const uint8_t notLoadedStates[] = {LS_UNLOADED, LS_LOADING, LS_ERROR};
+        for (const uint8_t state : notLoadedStates)
+        {
+            f.bcu.userEeprom->setLoadState(OBJECT_IDX_ASSOCIATION_TABLE, state);
+            f.receiveWrite(0x0801, 0x11);
+            CHECK(f.bcu.comObjects->objectRead(0) == 0);
+            CHECK(f.sentAddress(0) == 0);
+        }
+    }
+
+    SECTION("without an allocated table there is no association")
+    {
+        REQUIRE(f.bcu.userEeprom->setAssocTabAddr(0));
+        f.receiveWrite(0x0801, 0x11);
+        CHECK(f.bcu.comObjects->objectRead(0) == 0);
+        CHECK(f.sentAddress(0) == 0);
+    }
+
+    SECTION("a table with entries replaces the standard association table")
+    {
+        f.setAssocCount(1);
+        f.putAssoc(0, 3, 1); // the address 3 belongs to the object 0, the standard table is not used any more
+        f.receiveWrite(0x0801, 0x11);
+        CHECK(f.bcu.comObjects->objectRead(0) == 0);
+        f.receiveWrite(0x0803, 0x33);
+        CHECK(f.bcu.comObjects->objectRead(0) == 0x33);
+        CHECK(f.sentAddress(0) == 0x0803);
+        CHECK(f.sentAddress(1) == 0);
+    }
+}
+
 TEST_CASE("SYSTEMB RAM flags of the group objects", "[com_objects_systemb]")
 {
     IAP_Init_Flash(0xff);
@@ -413,14 +525,15 @@ TEST_CASE("SYSTEMB RAM flags of the group objects", "[com_objects_systemb]")
 
     SECTION("objectWrite sets the transmit request and the first group address is sent")
     {
+        SendLine line(f);
         f.bcu.comObjects->objectWrite(0, 0x5a);
         CHECK((flags[0] & 0x0f) == COMFLAG_TRANSREQ);
         CHECK((flags[0] & 0xf0) == 0);
 
         CHECK(f.bcu.comObjects->sendNextGroupTelegram());
-        CHECK(f.bcu.bus->sendCurTelegram[3] == 0x08);
-        CHECK(f.bcu.bus->sendCurTelegram[4] == 0x01);
-        CHECK((flags[0] & COMFLAG_TRANS_MASK) == COMFLAG_ERROR);
+        const std::vector<BusLineModel::Bytes> sent = line.sentFrames();
+        REQUIRE(sent.size() == 1);
+        CHECK(lpduDestinationAddress(sent[0].data()) == FIRST_GROUP_ADDRESS);
     }
 
     SECTION("the odd object uses the high nibble")
@@ -448,11 +561,35 @@ TEST_CASE("SYSTEMB RAM flags of the group objects", "[com_objects_systemb]")
     }
 }
 
+// Current behaviour, the spec leaves it open: after the bus took the frame, KNX 03_05_01 Table 33 knows the
+// transmission status "Transmitting" (10b, optional) and the result of the confirmation "Idle; OK" (00b) or
+// "Idle; Error" (01b). The library does not evaluate the confirmation (com_objects.cpp, sendNextGroupTelegram()) and
+// shows "Idle; Error" until the next request.
+TEST_CASE("SYSTEMB transmission status of a group object after the send",
+          "[com_objects_systemb][systemB][interpretation]")
+{
+    IAP_Init_Flash(0xff);
+    Fixture f;
+    f.setAddressCount(1);
+    f.putAddress(1, FIRST_GROUP_ADDRESS);
+    f.setObjects(1);
+    f.setAssocCount(1);
+    f.putAssoc(0, 1, 1);
+    const uint8_t* flags = f.bcu.comObjects->objectFlagsTable();
+    REQUIRE(flags != nullptr);
+
+    SendLine line(f);
+    f.bcu.comObjects->objectWrite(0, 0x5a);
+    REQUIRE(f.bcu.comObjects->sendNextGroupTelegram());
+    CHECK((flags[0] & COMFLAG_TRANS_MASK) == COMFLAG_ERROR);
+    CHECK(line.sentFrames().size() == 1);
+}
+
 TEST_CASE("SYSTEMB group object values above 14 octets are sent only in an extended frame", "[com_objects_systemb]")
 {
-    for (int objno = 0; objno < LongObjectCount; ++objno)
+    for (int objno = 0; objno < LONG_OBJECT_COUNT; ++objno)
     {
-        const int size = LongObjects[objno].size;
+        const int size = LONG_OBJECTS[objno].size;
         INFO("objno " << objno << ", " << size << " octets");
         IAP_Init_Flash(0xff);
         Fixture f;
@@ -467,9 +604,10 @@ TEST_CASE("SYSTEMB group object values above 14 octets are sent only in an exten
         const std::vector<uint8_t> value = longValue(objno);
         f.bcu.comObjects->objectWrite(objno, value.data());
         CHECK(f.bcu.comObjects->sendNextGroupTelegram());
-        const uint8_t* sent = f.bcu.bus->sendCurTelegram;
 #if SBLIB_MAX_APDU_LENGTH > 15
-        REQUIRE(sent != nullptr);
+        // BusLineModel decodes standard frames only: the extended frame is read from the send buffer the bus sends from
+        REQUIRE(f.bcu.bus->sendingFrame());
+        const uint8_t* sent = sendBuffer;
         CHECK(sent[0] == 0x30); // extended frame, priority system
         CHECK(sent[1] == 0xE0); // group address, hop count 6
         CHECK(sent[4] == 0x08);
@@ -484,7 +622,7 @@ TEST_CASE("SYSTEMB group object values above 14 octets are sent only in an exten
         }
 #else
         // the APDU does not fit into a standard frame: nothing is written into the send buffer and nothing is sent
-        CHECK(sent == nullptr);
+        CHECK_FALSE(f.bcu.bus->sendingFrame());
         for (int i = 0; i < TelegramBufferSize; ++i)
         {
             INFO("octet " << i);
@@ -499,7 +637,7 @@ TEST_CASE("SYSTEMB group object values above 14 octets need the exact APDU lengt
     // receive a telegram with the given APDU length and check value and update flag of the object
     const auto receive = [](const int objno, const int apduLength, const bool updated)
     {
-        const int size = LongObjects[objno].size;
+        const int size = LONG_OBJECTS[objno].size;
         INFO("objno " << objno << ", " << size << " octets, APDU length " << apduLength);
         IAP_Init_Flash(0xff);
         Fixture f;
@@ -534,7 +672,7 @@ TEST_CASE("SYSTEMB group object values above 14 octets need the exact APDU lengt
 
     SECTION("a standard frame changes neither value nor update flag")
     {
-        for (int objno = 0; objno < LongObjectCount; ++objno)
+        for (int objno = 0; objno < LONG_OBJECT_COUNT; ++objno)
         {
             receive(objno, 15, false);
         }
@@ -543,25 +681,25 @@ TEST_CASE("SYSTEMB group object values above 14 octets need the exact APDU lengt
 #if SBLIB_MAX_APDU_LENGTH > 15
     SECTION("an extended frame one octet too short changes neither value nor update flag")
     {
-        for (int objno = 0; objno < LongObjectCount; ++objno)
+        for (int objno = 0; objno < LONG_OBJECT_COUNT; ++objno)
         {
-            receive(objno, LongObjects[objno].size, false);
+            receive(objno, LONG_OBJECTS[objno].size, false);
         }
     }
 
     SECTION("an extended frame with the whole value updates the object")
     {
-        for (int objno = 0; objno < LongObjectCount; ++objno)
+        for (int objno = 0; objno < LONG_OBJECT_COUNT; ++objno)
         {
-            receive(objno, LongObjects[objno].size + 1, true);
+            receive(objno, LONG_OBJECTS[objno].size + 1, true);
         }
     }
 
     SECTION("an extended frame one octet too long changes neither value nor update flag")
     {
-        for (int objno = 0; objno < LongObjectCount; ++objno)
+        for (int objno = 0; objno < LONG_OBJECT_COUNT; ++objno)
         {
-            receive(objno, LongObjects[objno].size + 2, false);
+            receive(objno, LONG_OBJECTS[objno].size + 2, false);
         }
     }
 #endif
@@ -609,7 +747,7 @@ TEST_CASE("SYSTEMB group object value is not read behind the received octets", "
     // behind them in the buffer; the length field matches the object, the value octets are 0x5a.
     const auto receive = [](const uint8_t type, const int receivedValueOctets, const bool updated)
     {
-        constexpr uint8_t Pattern = 0xa5;
+        constexpr uint8_t PATTERN = 0xa5;
         IAP_Init_Flash(0xff);
         Fixture f;
         setLongObjects(f);
@@ -638,7 +776,7 @@ TEST_CASE("SYSTEMB group object value is not read behind the received octets", "
 
         Bus* bus = f.bcu.bus;
         REQUIRE(frame.size() <= TelegramBufferSize);
-        memset(bus->telegram, Pattern, TelegramBufferSize);
+        memset(bus->telegram, PATTERN, TelegramBufferSize);
         memcpy(bus->telegram, frame.data(), frame.size());
         bus->telegramLen = static_cast<TelegramLength>(frame.size());
         f.bcu.processTelegram(bus->telegram, bus->telegramLen);
@@ -696,28 +834,29 @@ TEST_CASE("SYSTEMB group object value is not read behind the received octets", "
 namespace
 {
     /// The association table reaches into the third chunk: two octets count, four octets per entry
-    constexpr int AssociationsToTheEnd = 2 * AddrTables::TableReadChunk + 1;
-    constexpr int AssociationTableSize = 2 + 4 * AssociationsToTheEnd;
-    constexpr uint16_t LastEepromByte = UserEepromSYSTEMB::allocationEnd - 1;
-    constexpr uint16_t AssociationTableToTheEnd = LastEepromByte + 1 - AssociationTableSize;
+    constexpr int ASSOCIATIONS_TO_THE_END = 2 * AddrTables::TableReadChunk + 1;
+    constexpr int ASSOCIATION_TABLE_SIZE = 2 + 4 * ASSOCIATIONS_TO_THE_END;
+    constexpr uint16_t LAST_EEPROM_BYTE = UserEepromSYSTEMB::ALLOCATION_END - 1;
+    constexpr uint16_t ASSOCIATION_TABLE_TO_THE_END = LAST_EEPROM_BYTE + 1 - ASSOCIATION_TABLE_SIZE;
 
     /**
-     * Association table at @p tableAddress: entry 0 connects group address 1 with object 0, the others no group
-     * address. Entries behind the user EEPROM are not written.
+     * Association table at @p tableAddress: the entry @p connectedEntry connects the group address 1 with its object
+     * (the entry n holds the ASAP n + 1, object n), the others no group address. Entries behind the user EEPROM are not
+     * written.
      */
-    void putAssociationTableAt(Fixture& f, const uint16_t tableAddress)
+    void putAssociationTableAt(Fixture& f, const uint16_t tableAddress, const int connectedEntry)
     {
         REQUIRE(f.bcu.userEeprom->setAssocTabAddr(tableAddress));
         uint8_t* table = f.memory(tableAddress);
-        f.putWord(table, AssociationsToTheEnd);
-        for (int entry = 0; entry < AssociationsToTheEnd; ++entry)
+        f.putWord(table, ASSOCIATIONS_TO_THE_END);
+        for (int entry = 0; entry < ASSOCIATIONS_TO_THE_END; ++entry)
         {
-            if (tableAddress + 2 + 4 * (entry + 1) > LastEepromByte + 1)
+            if (tableAddress + 2 + 4 * (entry + 1) > LAST_EEPROM_BYTE + 1)
             {
                 break;
             }
             uint8_t* assoc = table + 2 + 4 * entry;
-            if (entry == 0)
+            if (entry == connectedEntry)
             {
                 f.putWord(assoc, 1);
             }
@@ -732,24 +871,27 @@ namespace
 
 TEST_CASE("SYSTEMB association table over the end of the EEPROM updates no object", "[com_objects_systemb]")
 {
+    // the association in the first chunk and in the second one
+    const int connectedEntry = GENERATE(0, AddrTables::TableReadChunk);
+    CAPTURE(connectedEntry);
     IAP_Init_Flash(0xff);
     Fixture f;
     f.setAddressCount(1);
     f.putAddress(1, 0x0801);
-    f.setObjects(1);
+    f.setObjects(AddrTables::TableReadChunk + 1);
 
     SECTION("the table ends at the last byte of the EEPROM")
     {
-        putAssociationTableAt(f, AssociationTableToTheEnd);
+        putAssociationTableAt(f, ASSOCIATION_TABLE_TO_THE_END, connectedEntry);
         f.receiveWrite(0x0801, 0x11);
-        CHECK(f.bcu.comObjects->objectRead(0) == 0x11);
+        CHECK(f.bcu.comObjects->objectRead(connectedEntry) == 0x11);
     }
 
     SECTION("the table ends one byte behind the EEPROM, the first chunk is not processed either")
     {
-        putAssociationTableAt(f, AssociationTableToTheEnd + 1);
+        putAssociationTableAt(f, ASSOCIATION_TABLE_TO_THE_END + 1, connectedEntry);
         f.receiveWrite(0x0801, 0x11);
-        CHECK(f.bcu.comObjects->objectRead(0) == 0);
+        CHECK(f.bcu.comObjects->objectRead(connectedEntry) == 0);
     }
 }
 
@@ -766,20 +908,20 @@ namespace
         int size;     // value size in octets
     };
 
-    constexpr SizedObject MixedObjects[] = {{BIT_1, 1}, {BYTE_2, 2}, {BYTE_4, 4}};
-    constexpr int MixedObjectKinds = sizeof(MixedObjects) / sizeof(MixedObjects[0]);
+    constexpr SizedObject MIXED_OBJECTS[] = {{BIT_1, 1}, {BYTE_2, 2}, {BYTE_4, 4}};
+    constexpr int MIXED_OBJECT_KINDS = sizeof(MIXED_OBJECTS) / sizeof(MIXED_OBJECTS[0]);
 
     /// The group objects reach into the third chunk of descriptors
-    constexpr int ObjectsOverChunks = 2 * ComObjectsSYSTEMB::DescriptorReadChunk + 3;
+    constexpr int OBJECTS_OVER_CHUNKS = 2 * ComObjectsSYSTEMB::DESCRIPTOR_READ_CHUNK + 3;
 
     /// A descriptor that can't be read has the type 0, its value has one octet (ComObjectsSYSTEMB::objectConfig())
-    constexpr int UnreadableDescriptorSize = 1;
+    constexpr int UNREADABLE_DESCRIPTOR_SIZE = 1;
 
     /// Group object table at the end of the user EEPROM, with room for the descriptors of the first two chunks
-    constexpr int DescriptorsInEeprom = ComObjectsSYSTEMB::DescriptorReadChunk + 4;
-    constexpr uint16_t ObjectTableToTheEnd = UserEepromSYSTEMB::allocationEnd - 2 - 2 * DescriptorsInEeprom;
+    constexpr int DESCRIPTORS_IN_EEPROM = ComObjectsSYSTEMB::DESCRIPTOR_READ_CHUNK + 4;
+    constexpr uint16_t OBJECT_TABLE_TO_THE_END = UserEepromSYSTEMB::ALLOCATION_END - 2 - 2 * DESCRIPTORS_IN_EEPROM;
 
-    /// Group object table at @p tableAddress with @p count objects of the MixedObjects, descriptors behind the user
+    /// Group object table at @p tableAddress with @p count objects of the MIXED_OBJECTS, descriptors behind the user
     /// EEPROM are not written
     void putMixedObjectsAt(Fixture& f, const uint16_t tableAddress, const int count)
     {
@@ -787,12 +929,12 @@ namespace
         f.putWord(f.memory(tableAddress), count);
         for (int objno = 0; objno < count; ++objno)
         {
-            if (tableAddress + 2 + 2 * (objno + 1) > static_cast<int>(UserEepromSYSTEMB::allocationEnd))
+            if (tableAddress + 2 + 2 * (objno + 1) > static_cast<int>(UserEepromSYSTEMB::ALLOCATION_END))
             {
                 break;
             }
             f.memory(tableAddress)[2 + objno * 2] = COMCONF_TRANS | COMCONF_WRITE_COMM;
-            f.memory(tableAddress)[3 + objno * 2] = MixedObjects[objno % MixedObjectKinds].type;
+            f.memory(tableAddress)[3 + objno * 2] = MIXED_OBJECTS[objno % MIXED_OBJECT_KINDS].type;
         }
     }
 
@@ -806,11 +948,11 @@ namespace
             CHECK(f.bcu.comObjects->objectValuePtr(objno) == &(*f.bcu.userRam)[address]);
             if (objno < readableDescriptors)
             {
-                address += MixedObjects[objno % MixedObjectKinds].size;
+                address += MIXED_OBJECTS[objno % MIXED_OBJECT_KINDS].size;
             }
             else
             {
-                address += UnreadableDescriptorSize;
+                address += UNREADABLE_DESCRIPTOR_SIZE;
             }
         }
         // the RAM flags follow the value of the last object
@@ -826,13 +968,181 @@ TEST_CASE("SYSTEMB values of group objects of different sizes over the chunks of
 
     SECTION("all descriptors in the user EEPROM")
     {
-        putMixedObjectsAt(f, ObjectTableAddress, ObjectsOverChunks);
-        checkValueAddresses(f, ObjectsOverChunks, ObjectsOverChunks);
+        putMixedObjectsAt(f, OBJECT_TABLE_ADDRESS, OBJECTS_OVER_CHUNKS);
+        checkValueAddresses(f, OBJECTS_OVER_CHUNKS, OBJECTS_OVER_CHUNKS);
     }
 
     SECTION("the second chunk of descriptors reaches behind the user EEPROM")
     {
-        putMixedObjectsAt(f, ObjectTableToTheEnd, DescriptorsInEeprom + 3);
-        checkValueAddresses(f, DescriptorsInEeprom + 3, DescriptorsInEeprom);
+        putMixedObjectsAt(f, OBJECT_TABLE_TO_THE_END, DESCRIPTORS_IN_EEPROM + 3);
+        checkValueAddresses(f, DESCRIPTORS_IN_EEPROM + 3, DESCRIPTORS_IN_EEPROM);
+    }
+}
+
+TEST_CASE("SYSTEMB value of a 1 bit object above 6 bit does not change the APCI of the sent group value",
+          "[com_objects_systemb]")
+{
+    // the value of an object up to 6 bit is sent in the 6 lower bits of the second APCI octet, bits 7 and 6 are
+    // the APCI of A_GroupValue_Write (KNX 03_03_07 v02.01.01: A_GroupValue_Write 3.1.3 Figure 8 p. 17 (6 bit or less);
+    // A_GroupValue_Response 3.1.2 Figure 6 p. 14 (6 bit or less) is built the same way)
+    IAP_Init_Flash(0xff);
+    Fixture f;
+
+    f.setAddressCount(1);
+    f.putAddress(1, 0x0801);
+    f.setObjects(1);
+    f.setObjectType(0, BIT_1);
+    f.setAssocCount(1);
+    f.putAssoc(0, 1, 1);
+
+    SendLine line(f);
+    f.bcu.comObjects->objectWrite(0, 0xC1);
+
+    REQUIRE(f.bcu.comObjects->sendNextGroupTelegram());
+    const std::vector<BusLineModel::Bytes> sent = line.sentFrames();
+    REQUIRE(sent.size() == 1);
+    BusLineModel::Bytes frame = sent.front();
+    uint8_t* telegram = frame.data();
+    CHECK(apciCommand(telegram) == (APCI_GROUP_VALUE_WRITE_PDU | 0x01));
+    CHECK((telegram[telegramTpciIndex(telegram) + 1] & 0xC0) == 0x80);
+    CHECK((telegram[telegramTpciIndex(telegram) + 1] & 0x3F) == 0x01);
+}
+
+namespace
+{
+    constexpr uint8_t ERASED_FLASH = 0xff;
+
+    // KNX spec v2.1 3/5/1 section 4.12.5.2.4.1.4: type 14 has 14 octets, types 21 to 254 have type - 6 octets,
+    // type 255 has 252 octets
+    constexpr uint8_t TYPE_WITH_14_OCTETS = MAXDATA;
+    constexpr uint8_t TYPE_WITH_15_OCTETS = 21;
+    constexpr uint8_t TYPE_WITH_17_OCTETS = 23;
+    constexpr uint8_t TYPE_WITH_252_OCTETS = 255;
+    constexpr int OCTETS_OF_LARGEST_TYPE = 252;
+
+    /// The values of the first three objects of the largest type fill the user RAM up to 14 octets before its end
+    constexpr int OBJECTS_BEFORE_END_OF_RAM = 3;
+    constexpr int OCTETS_FREE = 14;
+    constexpr int VALUE_OBJECT = OBJECTS_BEFORE_END_OF_RAM;
+
+    /// Octets that a value of the shadow bytes size reaches behind the user RAM
+    constexpr uint32_t OCTETS_BEHIND_END_OF_RAM = UserRam::ShadowSize;
+
+    constexpr uint8_t RUN_STATE_MARKER = 0x11;
+    constexpr uint8_t DEVICE_CONTROL_MARKER = 0x22;
+    constexpr uint8_t PEI_TYPE_MARKER = 0x33;
+    constexpr unsigned int WRITTEN_INTEGER = 0xFFFFFFFFu;
+    constexpr uint8_t WRITTEN_OCTET = 0xFF;
+
+    /// Object 3 has the type @p type, the objects before it have the largest type
+    void setObjectsBeforeEndOfRam(Fixture& f, const uint8_t type)
+    {
+        f.setObjects(VALUE_OBJECT + 1);
+        for (int objno = 0; objno < VALUE_OBJECT; ++objno)
+        {
+            f.setObjectType(objno, TYPE_WITH_252_OCTETS);
+        }
+        f.setObjectType(VALUE_OBJECT, type);
+    }
+
+    void setMarkers(Fixture& f)
+    {
+        f.bcu.userRam->runState() = RUN_STATE_MARKER;
+        f.bcu.userRam->deviceControl() = DEVICE_CONTROL_MARKER;
+        f.bcu.userRam->peiType() = PEI_TYPE_MARKER;
+    }
+
+    void checkMarkers(Fixture& f)
+    {
+        CHECK(f.bcu.userRam->runState() == RUN_STATE_MARKER);
+        CHECK(f.bcu.userRam->deviceControl() == DEVICE_CONTROL_MARKER);
+        CHECK(f.bcu.userRam->peiType() == PEI_TYPE_MARKER);
+    }
+} // namespace
+
+TEST_CASE("SYSTEMB value pointer of a group object is null if the value does not fit into the user RAM",
+          "[com_objects_systemb]")
+{
+    IAP_Init_Flash(ERASED_FLASH);
+    Fixture f;
+    const uint32_t valueStart = f.bcu.userRam->startAddr() + 2 + OBJECTS_BEFORE_END_OF_RAM * OCTETS_OF_LARGEST_TYPE;
+    REQUIRE(f.bcu.userRam->endAddr() + 1 - valueStart == OCTETS_FREE);
+
+    SECTION("a value that ends at the last octet of the user RAM is valid")
+    {
+        setObjectsBeforeEndOfRam(f, TYPE_WITH_14_OCTETS);
+        REQUIRE(f.bcu.comObjects->objectSize(VALUE_OBJECT) == OCTETS_FREE);
+        CHECK(f.bcu.comObjects->objectValuePtr(VALUE_OBJECT) == &(*f.bcu.userRam)[valueStart]);
+    }
+
+    SECTION("a value that ends one octet behind the user RAM has no pointer")
+    {
+        setObjectsBeforeEndOfRam(f, TYPE_WITH_15_OCTETS);
+        REQUIRE(f.bcu.comObjects->objectSize(VALUE_OBJECT) == OCTETS_FREE + 1);
+        CHECK(f.bcu.comObjects->objectValuePtr(VALUE_OBJECT) == nullptr);
+    }
+
+    SECTION("a value that starts in the user RAM and ends far behind it has no pointer")
+    {
+        setObjectsBeforeEndOfRam(f, TYPE_WITH_252_OCTETS);
+        CHECK(f.bcu.comObjects->objectValuePtr(VALUE_OBJECT) == nullptr);
+    }
+
+    SECTION("the values in front of it are valid")
+    {
+        setObjectsBeforeEndOfRam(f, TYPE_WITH_252_OCTETS);
+        for (int objno = 0; objno < VALUE_OBJECT; ++objno)
+        {
+            INFO("group object " << objno);
+            CHECK(f.bcu.comObjects->objectValuePtr(objno) ==
+                  &(*f.bcu.userRam)[f.bcu.userRam->startAddr() + 2 + objno * OCTETS_OF_LARGEST_TYPE]);
+        }
+    }
+
+    SECTION("a value that starts in the user EEPROM has no pointer")
+    {
+        // the 51st object of the largest type starts at 0x3736, behind the user RAM and in the user EEPROM
+        constexpr int OBJECTS_UP_TO_EEPROM = 51;
+        f.setObjects(OBJECTS_UP_TO_EEPROM);
+        for (int objno = 0; objno < OBJECTS_UP_TO_EEPROM; ++objno)
+        {
+            f.setObjectType(objno, TYPE_WITH_252_OCTETS);
+        }
+        const uint32_t lastValue = f.bcu.userRam->startAddr() + 2 + (OBJECTS_UP_TO_EEPROM - 1) * OCTETS_OF_LARGEST_TYPE;
+        REQUIRE(f.bcu.userEeprom->inRange(lastValue));
+        CHECK(f.bcu.comObjects->objectValuePtr(OBJECTS_UP_TO_EEPROM - 1) == nullptr);
+    }
+}
+
+TEST_CASE("SYSTEMB writing a group object over the end of the user RAM changes no shadow octets",
+          "[com_objects_systemb]")
+{
+    IAP_Init_Flash(ERASED_FLASH);
+    Fixture f;
+    // the value ends three octets behind the user RAM, that is on the shadow octets and not on the heap
+    setObjectsBeforeEndOfRam(f, TYPE_WITH_17_OCTETS);
+    REQUIRE(f.bcu.comObjects->objectSize(VALUE_OBJECT) == OCTETS_FREE + OCTETS_BEHIND_END_OF_RAM);
+    setMarkers(f);
+
+    SECTION("objectWrite() with an integer")
+    {
+        f.bcu.comObjects->objectWrite(VALUE_OBJECT, WRITTEN_INTEGER);
+        checkMarkers(f);
+        CHECK(f.bcu.comObjects->objectRead(VALUE_OBJECT) == 0);
+    }
+
+    SECTION("objectWrite() with octets")
+    {
+        const std::vector<uint8_t> value(OCTETS_FREE + OCTETS_BEHIND_END_OF_RAM, WRITTEN_OCTET);
+        f.bcu.comObjects->objectWrite(VALUE_OBJECT, value.data());
+        checkMarkers(f);
+        CHECK(f.bcu.comObjects->objectRead(VALUE_OBJECT) == 0);
+    }
+
+    SECTION("the object in front of it is written as before")
+    {
+        f.bcu.comObjects->objectWrite(VALUE_OBJECT - 1, WRITTEN_INTEGER);
+        checkMarkers(f);
+        CHECK(f.bcu.comObjects->objectRead(VALUE_OBJECT - 1) == WRITTEN_INTEGER);
     }
 }

@@ -42,7 +42,7 @@ public:
     explicit ComObjectsSYSTEMB(BcuDefault* bcuInstance) : ComObjectsMASK0701(bcuInstance) {}
 
     /// Number of group object descriptors that objectValueAddr() reads at once, 2 octets each on the stack
-    static constexpr int DescriptorReadChunk = 16;
+    static constexpr int DESCRIPTOR_READ_CHUNK = 16;
 
     ComConfig objectConfig(int objno) override;
 
@@ -69,7 +69,7 @@ protected:
      * @details The group object table of SYSTEM B has no value pointers, the values of the group objects follow each
      *          other in the user RAM behind its first two octets, each with objectSize() octets. The RAM flags lie
      *          behind the value of the last object (objectFlagsTable()). The descriptors are read in chunks of
-     *          DescriptorReadChunk; a chunk that can't be read is read per object like in objectSize().
+     *          DESCRIPTOR_READ_CHUNK; a chunk that can't be read is read per object like in objectSize().
      *
      * @param objno Number of the group object, the first object is 0; the number of objects gives the address
      *              behind the last value
@@ -78,12 +78,50 @@ protected:
     uint32_t objectValueAddr(int objno);
 
     int objectSize(int objno) override;
+    /// @return the value of the group object, nullptr if it is not completely in the user RAM
     uint8_t* objectValuePtr(int objno) override;
     void processGroupTelegram(uint16_t addr, int apci, uint8_t* tel, int trg_objno) override;
     int firstObjectAddr(int objno) const override;
     uint8_t* objectConfigTable() override;
     [[nodiscard]] bool readObjectConfigTable(uint32_t offset, uint8_t* buffer, uint32_t length) override;
     uint8_t* objectFlagsTable() override;
+
+private:
+    /**
+     * @brief Tells whether an association table of length 0 stands for the standard association table.
+     * @details A loaded association table with the length 0 is the standard association table, the ASAP is the TSAP
+     *          (KNX 03_05_01 4.17.5.2.5). The content of PID_TABLE is valid in the load state Loaded only.
+     * @return true if the association table is loaded
+     */
+    [[nodiscard]] bool isStandardAssociationTable() const;
+
+    /**
+     * @brief Handles a group telegram for the group object of one association.
+     * @param objno     Number of the group object, the first object is 0; an object that is not in the group object
+     *                  table is ignored
+     * @param numObjs   Number of group objects
+     * @param addr      Group address of the telegram
+     * @param apci      APCI of the telegram
+     * @param tel       The telegram
+     * @param trg_objno Number of the object that triggered the telegram, which is not updated; -1 for a telegram
+     *                  from the bus
+     */
+    void processAssociation(int objno, int numObjs, uint16_t addr, int apci, uint8_t* tel, int trg_objno);
+
+    /**
+     * @brief Group address of an object for the standard association table, see isStandardAssociationTable().
+     * @param objno        Number of the group object, the first object is 0
+     * @param addressCount Number of group addresses in the group address table
+     * @return the group address with the index objno + 1 in the group address table, 0 if the standard association
+     *         table does not apply or the address table has no such index
+     */
+    [[nodiscard]] int standardGroupAddress(int objno, uint16_t addressCount) const;
+
+    /**
+     * @param addressTablePos Index in the group address table, the first group address is 1
+     * @return the group address, 0 if it can't be read
+     */
+    [[nodiscard]] int readGroupAddress(int addressTablePos) const;
 };
 
 #endif /* SBLIB_KNX_COM_OBJECTS_SYSTEMB_H_ */

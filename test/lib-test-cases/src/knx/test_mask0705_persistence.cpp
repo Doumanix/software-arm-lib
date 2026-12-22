@@ -10,6 +10,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <protocol.h> // grants access to private and protected members of the bcu classes
 #include "mask0705_fixture.h"
 #include "mask07xx_test_helpers.h"
 
@@ -28,7 +29,7 @@ TEST_CASE("MASK0705 load state machine", "[loadstate][mask0705][no_eeprom_pointe
 
     SECTION("empty device is unloaded and the application does not run")
     {
-        for (int i = 0; i < INTERFACE_OBJECT_COUNT; i++)
+        for (int i = 0; i < InterfaceObjectCount; i++)
         {
             REQUIRE(loadState(i) == LS_UNLOADED);
         }
@@ -233,7 +234,6 @@ TEST_CASE("MASK0705 write delay of a modified mirror", "[userEeprom][mask0705][n
     SECTION("modified: elapsed after the 50ms delay")
     {
         eeprom->modified(true);
-        REQUIRE(eeprom->writeUserEepromTime == 1050);
         REQUIRE_FALSE(eeprom->writeDelayElapsed());
         setMillis(1049);
         REQUIRE_FALSE(eeprom->writeDelayElapsed());

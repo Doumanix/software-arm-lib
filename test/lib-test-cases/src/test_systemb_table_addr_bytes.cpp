@@ -3,7 +3,8 @@
  * UserEepromSYSTEMB::tableAddr() and AddrTablesSYSTEMB read them byte by byte, low byte first like the setters write.
  * A 16 bit load at an odd address faults on the Cortex-M0, so the getters return the value and no uint16_t reference.
  */
-#include <protocol.h>
+#include <iap_emu.h>
+#include <sblib/eib/systemb.h>
 #include <cstdint>
 #include <type_traits>
 
@@ -11,9 +12,9 @@
 
 namespace
 {
-    constexpr uint32_t AddrTabAddrField = 0x3321;
-    constexpr uint16_t AddrTableAddress = 0x3412;
-    constexpr uint16_t AssocTableAddress = 0x3856;
+    constexpr uint32_t ADDR_TAB_ADDR_FIELD = 0x3321;
+    constexpr uint16_t ADDR_TABLE_ADDRESS = 0x3412;
+    constexpr uint16_t ASSOC_TABLE_ADDRESS = 0x3856;
 
     class TestBcu final : public SYSTEMB
     {
@@ -31,11 +32,11 @@ namespace
 
         Fixture()
         {
-            REQUIRE(eeprom->setAddrTabAddr(AddrTableAddress));
-            REQUIRE(eeprom->setAssocTabAddr(AssocTableAddress));
+            REQUIRE(eeprom->setAddrTabAddr(ADDR_TABLE_ADDRESS));
+            REQUIRE(eeprom->setAssocTabAddr(ASSOC_TABLE_ADDRESS));
         }
 
-        uint8_t* memory(const uint16_t address) { return &eeprom->userEepromData[address - eeprom->startAddr()]; }
+        uint8_t* memory(const uint16_t address) { return &eeprom->mirror()[address - eeprom->startAddr()]; }
     };
 }
 
@@ -54,20 +55,20 @@ TEST_CASE("SYSTEM B reads the table addresses at the odd offsets", "[systemb-tab
         // the bytes the setters wrote before the getters read by value
         const uint8_t expected[4] = {0x12, 0x34, 0x56, 0x38};
         uint8_t bytes[4] = {};
-        REQUIRE(f.bcu.readUserMemory(AddrTabAddrField, bytes, sizeof(bytes)));
+        REQUIRE(f.bcu.readUserMemory(ADDR_TAB_ADDR_FIELD, bytes, sizeof(bytes)));
         for (uint32_t idx = 0; idx < sizeof(bytes); idx++)
         {
-            INFO("address 0x" << std::hex << (AddrTabAddrField + idx));
+            INFO("address 0x" << std::hex << (ADDR_TAB_ADDR_FIELD + idx));
             CHECK(bytes[idx] == expected[idx]);
         }
     }
 
     SECTION("getters and tableAddr()")
     {
-        CHECK(f.eeprom->addrTabAddr() == AddrTableAddress);
-        CHECK(f.eeprom->assocTabAddr() == AssocTableAddress);
-        CHECK(f.eeprom->tableAddr(0) == AddrTableAddress);
-        CHECK(f.eeprom->tableAddr(1) == AssocTableAddress);
+        CHECK(f.eeprom->addrTabAddr() == ADDR_TABLE_ADDRESS);
+        CHECK(f.eeprom->assocTabAddr() == ASSOC_TABLE_ADDRESS);
+        CHECK(f.eeprom->tableAddr(0) == ADDR_TABLE_ADDRESS);
+        CHECK(f.eeprom->tableAddr(1) == ASSOC_TABLE_ADDRESS);
     }
 
     SECTION("readAddrTable() and readAssocTable() find the tables")
@@ -77,8 +78,8 @@ TEST_CASE("SYSTEM B reads the table addresses at the odd offsets", "[systemb-tab
         const uint8_t assocTable[6] = {0x00, 0x01, 0x00, 0x01, 0x00, 0x03};
         for (uint32_t idx = 0; idx < sizeof(addrTable); idx++)
         {
-            f.memory(AddrTableAddress)[idx] = addrTable[idx];
-            f.memory(AssocTableAddress)[idx] = assocTable[idx];
+            f.memory(ADDR_TABLE_ADDRESS)[idx] = addrTable[idx];
+            f.memory(ASSOC_TABLE_ADDRESS)[idx] = assocTable[idx];
         }
 
         uint8_t buffer[6] = {};

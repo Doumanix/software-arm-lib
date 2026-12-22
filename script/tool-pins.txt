@@ -163,9 +163,13 @@ CLION_LINUX_X86_64_SHA256=a2e9a7de5c851c44df7fdfb073ae709d6c24b8e2d3769bc693381c
 CLION_WINDOWS_X86_64_FILE=CLion-2026.3.0.2.win.zip
 CLION_WINDOWS_X86_64_SHA256=aff9b24d4876ac77820a960ecb6d7620faeb6484b4f84113a5d6601847f6e6f0
 
-# MCUXpresso IDE (Linux installer, run with sudo) for the IDE step of the setup script (--ide mcuxpresso). No download
-# URL: the developer downloads the file with an NXP account. The setup checks its size and SHA-256 before it runs it.
+# MCUXpresso IDE (Linux installer, run with sudo; Windows installer, run with administrator rights) for the IDE step of
+# the setup scripts (--ide mcuxpresso). No download URL: the developer downloads the file with an NXP account. The
+# setup checks its size and SHA-256 before it runs it.
 MCUXPRESSO_VERSION=25.6.136
 MCUXPRESSO_LINUX_X86_64_FILE=mcuxpressoide-25.6.136.x86_64.deb.bin
 MCUXPRESSO_LINUX_X86_64_SHA256=0f51cb9e29d85aadcf9e10c1721f9b3886095a1cec9c98e1d0d74b063578596a
 MCUXPRESSO_LINUX_X86_64_SIZE=1388685759
+MCUXPRESSO_WINDOWS_X86_64_FILE=MCUXpressoIDE_25.6.136.exe
+MCUXPRESSO_WINDOWS_X86_64_SHA256=5dd9d2dd50e24967ff4fc672f050e4ce63d96a5fb82f50a59d83f0f7c2ab0854
+MCUXPRESSO_WINDOWS_X86_64_SIZE=1119400408

@@ -306,6 +306,10 @@ void Bus::sendTelegram(uint8_t* telegram, const uint16_t length)
     }
 #endif
 
+    // A new transmission is not a repetition of the data link layer, even if the caller sends the same buffer
+    // again after an earlier one was repeated (KNX 03_02_02 2.2.2: only repeated frames have the repeat flag
+    // set to zero). Same bit in a standard and an extended frame; prepareTelegram() calculates the checksum.
+    telegram[0] |= SB_TEL_REPEAT_FLAG;
     prepareTelegram(telegram, length);
 
     // Wait until there is space in the sending queue

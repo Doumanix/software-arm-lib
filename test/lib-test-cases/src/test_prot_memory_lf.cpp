@@ -461,7 +461,7 @@ namespace
     /** The elements @p first to @p first + count - 1 of the object 4 as stored in the user EEPROM */
     Frame mcbElements(const uint8_t first, const uint8_t count)
     {
-        Frame value(count * UserEepromSYSTEMB::mcbElementSize);
+        Frame value(count * UserEepromSYSTEMB::MCB_ELEMENT_SIZE);
         REQUIRE(bcuUnderTest->userEeprom->read(UserEepromSYSTEMB::mcbElementAddress(mcbObject - 1, first),
                                                value.data(), static_cast<uint32_t>(value.size())));
         return value;

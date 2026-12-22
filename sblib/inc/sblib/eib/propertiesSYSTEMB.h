@@ -16,16 +16,22 @@
 class MASK0701;
 class SYSTEMB;
 
-/** Define a PropertyDef pointer to variable v in the userEeprom of SYSTEMB */
-#define PD_USER_EEPROM_SYSTEMB_OFFSET(v) (UserEepromSYSTEMB::v + PPT_USER_EEPROM)
+/**
+ * Value address of a PropertyDef that points to the offset in the userEeprom of SYSTEMB.
+ *
+ * @param offset  offset in the userEeprom, e.g. UserEepromSYSTEMB::addrTabAddrOffset
+ * @return the address with the pointer flag PPT_USER_EEPROM
+ */
+constexpr uint16_t userEepromSystembOffset(const uint32_t offset)
+{
+    return static_cast<uint16_t>(offset + PPT_USER_EEPROM);
+}
 
 class PropertiesSYSTEMB : public PropertiesMASK0701
 {
 public:
     explicit PropertiesSYSTEMB(SYSTEMB* bcuInstance) : PropertiesMASK0701((MASK0701*)bcuInstance), bcu(bcuInstance) {}
 
-    LoadState handleAllocAbsDataSegment(const int objectIdx, const uint8_t* payLoad, const int len) override;
-    LoadState handleAllocAbsTaskSegment(const int objectIdx, const uint8_t* payLoad, const int len) override;
     LoadState handleDataRelativeAllocation(const int objectIdx, const uint8_t* payLoad, const int len) override;
     LoadState handleLoadStateMachine(const int objectIdx, const uint8_t* data, const int len) override;
     virtual uint16_t crc16(const uint8_t* ptr, int len);
@@ -41,8 +47,9 @@ public:
      *          MASK0701::processApciMemoryWritePDU()) it is stored by BCU2::storeLoadState(): MemMapper and extension
      *          of the user memory first, Error and PID_ERROR_CODE 1 (KNX 03_05_01 4.2.28,
      *          SYSTEMB::loadStateWriteFailed()) if the user memory can't be written. The response holds the stored load
-     *          state. SYSTEMB keeps no RAM copy of the group addresses, AddrTablesSYSTEMB::indexOfAddr() reads the user
-     *          memory.
+     *          state. SYSTEMB keeps no RAM copy of the group addresses except with a MemMapper, for a table outside of
+     *          the user EEPROM and the user RAM (AddrTablesBCU2::memMapperUnreadableInInterrupt());
+     *          AddrTablesSYSTEMB::indexOfAddr() reads the user memory otherwise.
      *          A write of PID_RUN_STATE_CONTROL of the application program 1 is a run state event (KNX 03_05_01
      *          4.24.2.3.2 Table 96, transitions Table 97). The property has the type PDT_CONTROL (4.24.2.1), it
      *          is read as the run state of one octet (Table 95), a write holds the event in its first octet:
@@ -63,18 +70,18 @@ public:
      *
      * @details The code is 1, "general device fault (e.g. RAM, EEPROM, UI, watchdog, ...)" of DPT_ErrorClass_System
      *          (KNX 03_07_02 20.011): writing the non-volatile memory failed, not its size (that is 6). KNX 03_05_01
-     *          4.2.28 assigns no code to a cause, so this is an interpretation. The code is the cause of the load
-     *          event that set Error; a write failure while that event cleans up (e.g. after the code 6 or 8 of the
-     *          data relative allocation) or stores its Error doesn't replace it, and later errors in Error don't change
-     *          it (4.2.28). Between load events outside of Error the code is 0, so a code that is not 0 is kept. The
-     *          code is in the user EEPROM like the load state: if the flush fails, it stays in the RAM mirror until the
-     *          next flush. Unload sets it to 0. The device object and other indexes have no error code and are
-     *          ignored.
+     *          4.2.28 assigns no code to a cause, so this is an interpretation. The property holds "the last error
+     *          that occurred before the load state 'Error' is set" (4.2.28): a write failure while the load event
+     *          cleans up (e.g. after the code 6 or 8 of the data relative allocation) replaces the code of the load
+     *          event. Both callers only reach objects that change to Error with this load event, an object that is in
+     *          Error already keeps its code. The code is in the user EEPROM like the load state: if the flush fails, it
+     *          stays in the RAM mirror until the next flush. Unload sets it to 0. The device object and other indexes
+     *          have no error code and are ignored.
      */
     void setWriteFailedErrorCode(int objectIdx) const;
 
 protected:
-    const PropertyDef* const* propertiesTab() const override { return propertiesTabSystemB; }
+    const PropertyDef* const* propertiesTab() const override { return PROPERTIES_TAB_SYSTEMB; }
 
 private:
     SYSTEMB* bcu;
@@ -92,7 +99,7 @@ private:
     /**
      * Maximum number of elements of a property of the property tables: the elements of the MCB for PID_MCB_TABLE of
      * the interface objects 1 to 5 (UserEepromSYSTEMB::mcbElements()), the associations that fit into the whole
-     * range of the data relative allocation [UserEepromSYSTEMB::allocationStart, UserEepromSYSTEMB::allocationEnd)
+     * range of the data relative allocation [UserEepromSYSTEMB::ALLOCATION_START, UserEepromSYSTEMB::ALLOCATION_END)
      * for PID_TABLE of the association table object, 1 for all other properties. The maximum of PID_TABLE is fixed in
      * the device and does not depend on the allocated segment, so it is never 0. The other arrays have a fixed length,
      * so the current number is the maximum number.
@@ -137,21 +144,41 @@ private:
     bool readMcbElements(int objectIdx, int first, int count, uint8_t* dst) const;
 
     /**
+     * A_PropertyValue_Write of PID_MCB_TABLE of the interface object @p objectIdx: @p len octets of the elements from
+     * the 1-based element @p first on, @p dataLen is the number of octets the telegram holds behind the value octet.
+     * The response holds the value read back.
+     *
+     * @return false if the load state is not Loading, @p len does not match @p dataLen, or the write failed
+     */
+    bool mcbWriteTelegram(int objectIdx, int count, int first, const uint8_t* data, int len, int dataLen,
+                          uint8_t* sendBuffer);
+
+    static constexpr int SBLIB_VERSION_MAJOR_Pos = 8;         //!< high byte of SBLIB_VERSION
+    static constexpr uint16_t SBLIB_VERSION_MINOR_Msk = 0xFF; //!< low byte of SBLIB_VERSION
+    static constexpr int DPT217_VERSION_Pos = 6;              //!< the version number lies above the revision number
+    static constexpr uint16_t DPT217_VERSION_MAX = 31;        //!< the version number has 5 bit
+    static constexpr uint16_t DPT217_REVISION_MAX = 63;       //!< the revision number has 6 bit
+
+    /**
      * PID_VERSION of the device object: sblib version as DPT_Version (217.001, U5U5U6, KNX Spec 03_07_02 3.42),
      * magic number 0, version number = high byte and revision number = low byte of SBLIB_VERSION
      */
-    static constexpr uint16_t versionDpt217 = ((SBLIB_VERSION >> 8) << 6) | (SBLIB_VERSION & 0xFF);
-    static_assert((SBLIB_VERSION >> 8) <= 31, "the high byte of SBLIB_VERSION must fit into the 5 bit version number");
-    static_assert((SBLIB_VERSION & 0xFF) <= 63, "the low byte of SBLIB_VERSION must fit into the 6 bit revision number");
+    static constexpr uint16_t VERSION_DPT217 =
+        ((SBLIB_VERSION >> SBLIB_VERSION_MAJOR_Pos) << DPT217_VERSION_Pos) | (SBLIB_VERSION & SBLIB_VERSION_MINOR_Msk);
+    static_assert((SBLIB_VERSION >> SBLIB_VERSION_MAJOR_Pos) <= DPT217_VERSION_MAX,
+                  "the high byte of SBLIB_VERSION must fit into the 5 bit version number");
+    static_assert((SBLIB_VERSION & SBLIB_VERSION_MINOR_Msk) <= DPT217_REVISION_MAX,
+                  "the low byte of SBLIB_VERSION must fit into the 6 bit revision number");
 
     /**
      * The properties of the device object (index 0)
      * See KNX Spec 06 Profiles/Annex A.2 (07B0h)
      */
-    static constexpr PropertyDef deviceObjectProps[17] =
+    static constexpr PropertyDef DEVICE_OBJECT_PROPS[17] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_DEVICE},
-        {PID_DEVICE_CONTROL, PDT_GENERIC_01 | PC_WRITABLE | PC_POINTER, PPT_USER_RAM_SHADOW + UserRam::DeviceControlShadowIndex},
+        {PID_DEVICE_CONTROL, PDT_GENERIC_01 | PC_WRITABLE | PC_POINTER,
+         PPT_USER_RAM_SHADOW + UserRam::DeviceControlShadowIndex},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + OT_DEVICE)},
         {PID_SERVICE_CONTROL, PDT_UNSIGNED_INT | PC_WRITABLE | PC_POINTER,
@@ -169,14 +196,15 @@ private:
         {PID_MAX_APDULENGTH, PDT_UNSIGNED_INT, SBLIB_MAX_APDU_LENGTH},
         // PDT_VERSION does not fit into PropertyDef::control (bit 5 is PC_POINTER), so PDT_GENERIC_02 is used (alt. in
         // 03_05_01 4.2.25). Bytes of PDT_GENERIC_02 are sent as stored, so the constant is stored byte swapped.
-        {PID_VERSION, PDT_GENERIC_02, ((versionDpt217 & 0xFF) << 8) | (versionDpt217 >> 8)},
+        {PID_VERSION, PDT_GENERIC_02, ((VERSION_DPT217 & 0xFF) << 8) | (VERSION_DPT217 >> 8)},
         // stored at 010Eh and 010Fh like in a BCU, the property format differs from the stored one for
         // PID_MAX_RETRY_COUNT, see propertyValueReadTelegram() and propertyValueWriteTelegram()
-        {PID_ROUTING_COUNT, PDT_UNSIGNED_CHAR | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(routeCntOffset)},
+        {PID_ROUTING_COUNT, PDT_UNSIGNED_CHAR | PC_WRITABLE | PC_POINTER,
+         userEepromSystembOffset(UserEepromSYSTEMB::routeCntOffset)},
         {PID_MAX_RETRY_COUNT, PDT_GENERIC_01 | PC_WRITABLE | PC_POINTER,
-         PD_USER_EEPROM_SYSTEMB_OFFSET(maxRetransmitOffset)},
-        // not stored, bit 0 is the programming mode of the BCU, see propertyValueReadTelegram(). PDT_BITSET8 does not fit
-        // into PropertyDef::control (bit 5 is PC_POINTER), so PDT_GENERIC_01 is used.
+         userEepromSystembOffset(UserEepromSYSTEMB::maxRetransmitOffset)},
+        // not stored, bit 0 is the programming mode of the BCU, see propertyValueReadTelegram(). PDT_BITSET8 does
+        // not fit into PropertyDef::control (bit 5 is PC_POINTER), so PDT_GENERIC_01 is used.
         {PID_PROGMODE, PDT_GENERIC_01 | PC_WRITABLE, 0},
         PROPERTY_DEF_TABLE_END
     };
@@ -192,14 +220,17 @@ private:
      * PID_TABLE_REFERENCE is a PDT_UNSIGNED_LONG (20 bit address, upper bits 0, KNX 03_05_01 4.2.7), but the EEPROM
      * only holds the 16 bit address, see propertyValueReadTelegram().
      */
-    static constexpr PropertyDef addrTabProps[6] =
+    static constexpr PropertyDef ADDR_TAB_PROPS[6] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_ADDR_TABLE},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + OT_ADDR_TABLE)},
-        {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(addrTabAddrOffset)},
-        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE, PD_USER_EEPROM_SYSTEMB_OFFSET(addrTabMcbOffset)},
-        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(errorCodeOffset + 0)},
+        {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER,
+         userEepromSystembOffset(UserEepromSYSTEMB::addrTabAddrOffset)},
+        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE,
+         userEepromSystembOffset(UserEepromSYSTEMB::addrTabMcbOffset)},
+        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER,
+         userEepromSystembOffset(UserEepromSYSTEMB::ERROR_CODE_OFFSET + 0)},
         PROPERTY_DEF_TABLE_END
     };
 
@@ -211,26 +242,32 @@ private:
      * the table reference, see associationTableReadTelegram(). The maximum number of elements is fixed, see
      * propertyElements().
      */
-    static constexpr PropertyDef assocTabProps[7] =
+    static constexpr PropertyDef ASSOC_TAB_PROPS[7] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_ASSOC_TABLE},
         {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
          PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + OT_ASSOC_TABLE)},
-        {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(assocTabAddrOffset)},
+        {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER,
+         userEepromSystembOffset(UserEepromSYSTEMB::assocTabAddrOffset)},
         {PID_TABLE, PDT_GENERIC_04, 0},
-        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE, PD_USER_EEPROM_SYSTEMB_OFFSET(assocTabMcbOffset)},
-        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(errorCodeOffset + 1)},
+        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE,
+         userEepromSystembOffset(UserEepromSYSTEMB::assocTabMcbOffset)},
+        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER,
+         userEepromSystembOffset(UserEepromSYSTEMB::ERROR_CODE_OFFSET + 1)},
         PROPERTY_DEF_TABLE_END
     };
 
     /** The properties of the group object table object (index 3) */
-    static constexpr PropertyDef groupObjectTabProps[6] =
+    static constexpr PropertyDef GROUP_OBJECT_TAB_PROPS[6] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_GROUP_OBJECT_TABLE},
-        {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 3)},
+        {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
+         PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 3)},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(commsTabAddrOffset)},
-        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE, PD_USER_EEPROM_SYSTEMB_OFFSET(commsTabMcbOffset)},
-        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(errorCodeOffset + 2)},
+        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE,
+         userEepromSystembOffset(UserEepromSYSTEMB::commsTabMcbOffset)},
+        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER,
+         userEepromSystembOffset(UserEepromSYSTEMB::ERROR_CODE_OFFSET + 2)},
         PROPERTY_DEF_TABLE_END
     };
 
@@ -241,33 +278,46 @@ private:
      * writable. A write is a run state event (KNX 03_05_01 4.24.2.3.2), see propertyValueWriteTelegram().
      * The type is PDT_CONTROL, PDT_UNSIGNED_CHAR is for the masks 0020h and 0701h only (KNX 03_05_01 note 94).
      */
-    static constexpr PropertyDef appProgram1Props[9] =
+    static constexpr PropertyDef APP_PROGRAM1_PROPS[9] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_APPLICATION},
-        {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 4)},
+        {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
+         PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 4)},
         {PID_RUN_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
          PPT_USER_RAM_SHADOW + UserRam::RunStateShadowIndex},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(eibObjAddrOffset)},
         {PID_PROGRAM_VERSION, PDT_GENERIC_05 | PC_WRITABLE | PC_POINTER,
-         PD_USER_EEPROM_SYSTEMB_OFFSET(eibObjVerOffset)},
+         userEepromSystembOffset(UserEepromSYSTEMB::eibObjVerOffset)},
         {PID_PEI_TYPE, PDT_UNSIGNED_CHAR | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_OFFSET(appPeiTypeOffset)},
-        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE, PD_USER_EEPROM_SYSTEMB_OFFSET(eibObjMcbOffset)},
-        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(errorCodeOffset + 3)},
+        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE,
+         userEepromSystembOffset(UserEepromSYSTEMB::eibObjMcbOffset)},
+        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER,
+         userEepromSystembOffset(UserEepromSYSTEMB::ERROR_CODE_OFFSET + 3)},
         PROPERTY_DEF_TABLE_END
     };
 
-    /** The properties of the application program 2 (interface program) object (index 5) */
-    static constexpr PropertyDef appProgram2Props[8] =
+    /**
+     * The properties of the application program 2 (interface program) object (index 5)
+     *
+     * PID_RUN_STATE_CONTROL is "3/(3)" (06 Profiles A.2.7, column 07B0h). It has the minimum implementation of KNX
+     * 03_05_01 4.24.2.1: read only, it shows the current state only. The run state is not stored but read from the
+     * load state of the object, see propertyValueReadTelegram().
+     */
+    static constexpr PropertyDef APP_PROGRAM2_PROPS[9] =
     {
         {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, OT_INTERFACE_PROGRAM},
-        {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 5)},
+        {PID_LOAD_STATE_CONTROL, PDT_CONTROL | PC_WRITABLE | PC_POINTER,
+         PD_USER_EEPROM_FIELD_OFFSET(loadStateOffset + 5)},
+        {PID_RUN_STATE_CONTROL, PDT_CONTROL, 0},
         {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG | PC_POINTER, PD_USER_EEPROM_FIELD_OFFSET(commsSeg0AddrOffset)},
         {PID_PROGRAM_VERSION, PDT_GENERIC_05 | PC_WRITABLE | PC_POINTER,
-         PD_USER_EEPROM_SYSTEMB_OFFSET(commsSeg0VerOffset)},
+         userEepromSystembOffset(UserEepromSYSTEMB::commsSeg0VerOffset)},
         {PID_PEI_TYPE, PDT_UNSIGNED_CHAR | PC_WRITABLE | PC_POINTER,
-         PD_USER_EEPROM_SYSTEMB_OFFSET(commsSeg0PeiTypeOffset)},
-        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE, PD_USER_EEPROM_SYSTEMB_OFFSET(commsSeg0McbOffset)},
-        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER, PD_USER_EEPROM_SYSTEMB_OFFSET(errorCodeOffset + 4)},
+         userEepromSystembOffset(UserEepromSYSTEMB::COMMS_SEG0_PEI_TYPE_OFFSET)},
+        {PID_MCB_TABLE, PDT_GENERIC_08 | PC_POINTER | PC_WRITABLE,
+         userEepromSystembOffset(UserEepromSYSTEMB::commsSeg0McbOffset)},
+        {PID_ERROR_CODE, PDT_UNSIGNED_CHAR | PC_POINTER,
+         userEepromSystembOffset(UserEepromSYSTEMB::ERROR_CODE_OFFSET + 4)},
         PROPERTY_DEF_TABLE_END
     };
 
@@ -275,14 +325,14 @@ private:
      * The interface objects of SYSTEM B (mask 07B0h). ETS addresses them by fixed index without checking the
      * object type, see KNX Spec 03_05_03 3.9.3.3.
      */
-    static constexpr const PropertyDef* propertiesTabSystemB[NUM_PROP_OBJECTS] =
+    static constexpr const PropertyDef* PROPERTIES_TAB_SYSTEMB[NUM_PROP_OBJECTS] =
     {
-        deviceObjectProps,    //!> Interface Object 0, device (own table, hides the one of PropertiesBCU2)
-        addrTabProps,         //!> Interface Object 1, address table
-        assocTabProps,        //!> Interface Object 2, association table
-        groupObjectTabProps,  //!> Interface Object 3, group object table
-        appProgram1Props,     //!> Interface Object 4, application program 1
-        appProgram2Props      //!> Interface Object 5, application program 2
+        DEVICE_OBJECT_PROPS,    //!> Interface Object 0, device (own table, hides the one of PropertiesBCU2)
+        ADDR_TAB_PROPS,         //!> Interface Object 1, address table
+        ASSOC_TAB_PROPS,        //!> Interface Object 2, association table
+        GROUP_OBJECT_TAB_PROPS, //!> Interface Object 3, group object table
+        APP_PROGRAM1_PROPS,     //!> Interface Object 4, application program 1
+        APP_PROGRAM2_PROPS      //!> Interface Object 5, application program 2
     };
 };
 #endif /* SBLIB_KNX_PROPERTIES_SYSTEMB_H_ */

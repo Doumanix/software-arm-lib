@@ -1,4 +1,6 @@
 set(SBLIB_TEST_SRC
+        cpu-emu/bus_line_model.h
+        cpu-emu/bus_line_model.cpp
         cpu-emu/core_cm0.h
         cpu-emu/core_cmFunc.h
         cpu-emu/core_cmInstr.h

@@ -817,12 +817,12 @@ namespace
         for (unsigned int copy = 0; copy < copies; copy++)
         {
             const Content content = pattern(seed + copy, size);
-            memcpy(legacy.userEepromData, content.data(), size);
+            memcpy(legacy.mirror(), content.data(), size);
             legacy.modified(true);
             legacy.writeUserEeprom();
         }
-        REQUIRE(legacy.userEepromData[size - 1] == 0); // the legacy marker byte is content
-        return Content(legacy.userEepromData, legacy.userEepromData + size);
+        REQUIRE(legacy.mirror()[size - 1] == 0); // the legacy marker byte is content
+        return Content(legacy.mirror(), legacy.mirror() + size);
     }
 
     // Content after the migration: the same, also after a restart; commits work afterwards

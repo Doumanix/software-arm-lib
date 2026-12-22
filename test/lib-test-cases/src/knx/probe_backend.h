@@ -47,6 +47,9 @@ public:
 
     void loop() override { loops++; }
 
+    /** The backend fails like a chip that stops answering, see UserEepromBackend::failed() */
+    void fail() { backendFailed = true; }
+
     bool failFlush = false; //!< flush() fails
     bool isBusy = false;    //!< returned by busy()
     uint32_t flushes = 0;   //!< calls of flush()

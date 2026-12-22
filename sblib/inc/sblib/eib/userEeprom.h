@@ -8,9 +8,10 @@
 #ifndef SBLIB_KNX_USEREEPROM_H_
 #define SBLIB_KNX_USEREEPROM_H_
 
-#include <sblib/eib/memory.h>
-#include <sblib/eib/userEepromBackend.h>
-#include <sblib/platform.h>
+#include "sblib/eib/memory.h"
+#include "sblib/eib/userEepromBackend.h"
+#include "sblib/eib/writeDelay.h"
+#include "sblib/platform.h"
 
 
 /**
@@ -30,7 +31,7 @@
  * @note By default the bytes are kept in a fixed mirror of the whole user EEPROM in RAM, persisted in the last flash
  *       sector, without virtual calls (the only choice of the BCU1). The user EEPROM of BCU2 and the masks derived
  *       from it can take a @ref UserEepromBackend instead, chosen at runtime. The pointer interfaces
- *       (@ref operator[], @ref userEepromData, @ref addrTab) only work with the mirror.
+ *       (@ref operator[], @ref mirror) only work with the mirror.
  */
 class UserEeprom : public Memory
 {
@@ -42,25 +43,31 @@ public:
     UserEeprom& operator=(const UserEeprom&) = delete;
     UserEeprom& operator=(UserEeprom&&) = delete;
 
-    /** User EEPROM with the RAM mirror, persisted in pages of @p flashSize bytes. */
+    /**
+     * User EEPROM with the RAM mirror, persisted in pages of @p flashSize bytes. The mirror starts with the last
+     * valid page of the flash sector (@ref findValidPage), with zeros if there is none.
+     */
     explicit UserEeprom(uint32_t start, uint32_t size, uint32_t flashSize);
 
     /**
      * User EEPROM with the given backend instead of the RAM mirror.
      *
+     * @details With a backend every named getter is a read of the backend, @ref field16 two of them (one transfer
+     *          each with the SPI EEPROM).
+     *
      * @param backend Keeps the bytes, its @ref UserEepromBackend::size must be @p size. It has to live as long as the
-     *                user EEPROM and isn't deleted with it, like the RAM mirror.
+     *                user EEPROM and isn't deleted with it, like the RAM mirror. @c nullptr or another size ends in
+     *                @ref fatalError().
      */
     UserEeprom(uint32_t start, uint32_t size, UserEepromBackend* backend);
 
     /**
-     * The RAM mirror of the user EEPROM, @c nullptr with a @ref UserEepromBackend.
-     *
-     * @warning Use new accesses only through getUInt8/16/32, read, setUInt8/16/32, write and fill.
+     * @return The RAM mirror of the user EEPROM, @c nullptr with a @ref UserEepromBackend.
+     * @details Only for accesses that need a pointer into the user EEPROM, e.g. property values
+     *          (@ref PropertyDef::valuePointer). Other accesses go through getUInt8/16/32, read, setUInt8/16/32,
+     *          write and fill.
      */
-    ///\todo Enable deprecation warning after making userEepromData private
-    //[[deprecated("Use getUInt8, getUInt16, getUInt32 or the [] operator.")]]
-    alignas(FLASH_RAM_BUFFER_ALIGNMENT) uint8_t* userEepromData; // must be word aligned, otherwise iapProgram will fail
+    [[nodiscard]] uint8_t* mirror() const { return userEepromData; }
 
     /** @return The backend that keeps the bytes, @c nullptr with the RAM mirror. */
     [[nodiscard]] UserEepromBackend* backend() const { return storage; }
@@ -88,7 +95,6 @@ public:
     [[nodiscard]] virtual uint8_t usrProgPtr() const = 0;
 
     [[nodiscard]] virtual uint8_t addrTabSize() const = 0;
-    [[nodiscard]] virtual uint8_t* addrTab() const = 0;
 
     /**
      * @brief Own individual address, the first entry of the address table (high byte first).
@@ -218,6 +224,8 @@ public:
     /**
      * @return true if the user EEPROM is modified, the write delay after the last modification elapsed and the
      *         backend (if any) isn't busy (@ref UserEepromBackend::busy).
+     * @note The deadline is compared without sign, so the wrap around of millis() works. A flush that stays held
+     *       (@ref holdFlush) for more than 2^31 ms (24.8 days) is reported as not elapsed for another 24.8 days.
      */
     [[nodiscard]] bool writeDelayElapsed() const;
 
@@ -236,13 +244,12 @@ public:
     bool writeUserEeprom();
 
 protected:
-    /** Reads the RAM mirror from the flash, unsaved changes are lost. Only for the RAM mirror (no backend). */
-    void readUserEeprom();
-
     /**
      * Finds the last valid page in the flash sector.
      *
-     * @details The search is done backwards from the end of the mcu flash in  @ref FLASH_SECTOR_SIZE steps.
+     * @details The search is done backwards from the end of the mcu flash in  @ref FLASH_SECTOR_SIZE steps. A page is
+     *          valid if its last byte is @ref PageInUseMark, with all bits programmed. A program that fails leaves
+     *          this byte erased or with only a part of its bits programmed, so a part of a copy isn't valid.
      *
      * @return If successful: number of the last valid flash page, otherwise 0
      */
@@ -260,69 +267,38 @@ protected:
     [[nodiscard]] bool writeBlock(uint32_t address, const uint8_t* src, uint32_t count) override;
 
     /**
-     * @brief Access the internal @ref userEepromData array directly by raw index, without
-     *        any @ref startAddress offset subtraction.
-     *
-     * @param index  Zero-based index into @ref userEepromData. Must satisfy
-     *               <tt>startAddress + index</tt> within the valid array range,
-     *               otherwise @ref fatalError() is called.
-     * @return Reference to the byte at @ref userEepromData[index].
-     * @warning This method is intended for internal use only. Needs the RAM mirror (no backend), calls
-     *          @ref fatalError() otherwise.
-     */
-    [[nodiscard]] uint8_t& directAccess_8(uint32_t index) const;
-
-    /**
-     * @brief Access the internal @ref userEepromData array directly by raw index, without
-     *        any @ref startAddress offset subtraction.
-     *
-     * @note  Internally delegates to @ref directAccess_8() and reinterprets the result
-     *        as a 16-bit reference via @c reinterpret_cast (little-endian).
-     *
-     * @warning **Alignment is mandatory.**
-     *          The target platform (ARM Cortex-M0 / LPC11xx) does **not** support
-     *          unaligned multibyte memory accesses. Passing an odd @p index will
-     *          cause a **HardFault** at runtime, and is also Undefined Behavior
-     *          in C++ (strict aliasing / alignment rules).\n
-     *          Always verify the offset with a compile-time check before use, e.g.:
-     *          @code
-     *          static_assert(myOffset % 2 == 0, "myOffset must be 2-byte aligned");
-     *          @endcode
-     *          The base pointer @ref userEepromData is guaranteed to be aligned to
-     *          @ref FLASH_RAM_BUFFER_ALIGNMENT, so only @p index itself needs to be even.
-     *
-     * @param index  Zero-based, **even** index into @ref userEepromData pointing to the
-     *               low byte of the 16-bit value. Must satisfy
-     *               <tt>startAddress + index</tt> within the valid address range,
-     *               otherwise @ref fatalError() is called.
-     * @return       Reference to the two bytes at @ref userEepromData[index] interpreted
-     *               as @c uint16_t.
-     * @warning This method is intended for internal use only.
-     */
-    [[nodiscard]] uint16_t& directAccess_16(uint32_t index) const;
-
-    /**
      * @brief Value of a byte of the user EEPROM, by offset from its start (no @ref startAddress involved).
-     * @details Used by the named getters of the system fields. Pointer free replacement of @ref directAccess_8.
+     * @details Used by the named getters of the system fields. Calls @ref fatalError() if @p offset is out of range.
      */
     [[nodiscard]] uint8_t field8(uint32_t offset) const;
 
     /**
      * @brief Value of a 16 bit field of the user EEPROM, low byte first, by offset from its start.
-     * @details Read byte by byte, so @p offset may be odd. Pointer free replacement of @ref directAccess_16.
+     * @details Read byte by byte, so @p offset may be odd.
      */
     [[nodiscard]] uint16_t field16(uint32_t offset) const;
+
+    /** The RAM mirror, see @ref mirror */
+    alignas(FLASH_RAM_BUFFER_ALIGNMENT) uint8_t* userEepromData; // must be word aligned, otherwise iapProgram will fail
 
     bool userEepromModified = false;
     bool flushIsHeld = false; //!< see @ref flushHeld
     bool loadedLeft = false;  //!< see @ref leftLoaded
-    uint32_t writeUserEepromTime = 0;
+    WriteDelay writeDelay; //!< see @ref writeDelayElapsed
 
     const uint32_t userEepromFlashSize;
 
 private:
-    /** Writes the RAM mirror into the next free page of the flash sector, false if erasing or programming failed. */
+    static constexpr uint8_t PageInUseMark = 0; //!< last byte of a page with a valid copy, see @ref findValidPage
+
+    /**
+     * Writes the RAM mirror into the next erased page behind the valid one, false if erasing or programming failed.
+     * Without such a page it erases the flash sector and starts with its first page.
+     */
     bool writeMirror();
+
+    /** @return true if all bytes of a copy of the RAM mirror at @p page are erased (0xff) */
+    [[nodiscard]] bool pageErased(const uint8_t* page) const;
 
     UserEepromBackend* const storage; //!< keeps the bytes instead of the RAM mirror, @c nullptr for the mirror
 };

@@ -20,6 +20,7 @@
  ---------------------------------------------------------------------------*/
 
 #include <sblib/eib/apci.h>
+#include <sblib/utils.h>
 #include <sblib/internal/bootloader_commands.h>
 #include <protocol.h>
 #include "prot_systemb_telegrams.h"
@@ -124,7 +125,11 @@ static void checkScheduledRestart([[maybe_unused]] void* state, unsigned int exp
     CHECK(static_cast<unsigned int>(bcuUnderTest->restartType) == expectedType);
 }
 
-#define TEL_CHECK_RESTART(type) {LOOP, 0, 0, static_cast<unsigned int>(type), checkScheduledRestart, {0}}
+/** Step that checks the restart scheduled by the Master Reset, see checkScheduledRestart() */
+static constexpr Telegram checkRestart(const RestartType type)
+{
+    return {LOOP, 0, 0, static_cast<unsigned int>(type), checkScheduledRestart, {0}};
+}
 
 static Telegram apciMasterResetTelegrams[] =
 {
@@ -137,7 +142,7 @@ static Telegram apciMasterResetTelegrams[] =
     {TEL_TX,  7, 1, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0xC2}},
     // 4. APCI_MASTER_RESET_RESPONSE_PDU => T_RESTART_NO_ERROR with 1 second, loop() once so T_DISCONNECT_PDU will be sent
     {TEL_TX, 11, 1, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x64, 0x43, 0xA1, 0x00, 0x00, 0x01}},
-    TEL_CHECK_RESTART(RestartType::MasterIntoBootloader),
+    checkRestart(RestartType::MasterIntoBootloader),
     // 5. T_DISCONNECT_PDU
     {TEL_RX, 7, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x81}},
     {END, 0, 0, 0, nullptr, {0}}
@@ -151,7 +156,7 @@ static Telegram apciMasterResetConfirmedRestartTelegrams[] =
     {TEL_TX,  7, 1, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0xC2}},
     // T_RESTART_NO_ERROR with a Process Time of 1 second, the restart is scheduled
     {TEL_TX, 11, 1, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x64, 0x43, 0xA1, 0x00, 0x00, 0x01}},
-    TEL_CHECK_RESTART(RestartType::Master),
+    checkRestart(RestartType::Master),
     {TEL_RX, 7, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x81}},
     {END, 0, 0, 0, nullptr, {0}}
 };
@@ -165,10 +170,10 @@ static Telegram apciMasterResetUnsupportedEraseCodeTelegrams[] =
     // T_RESTART_UNSUPPORTED_ERASE_CODE with a Process Time of 0, no restart is scheduled
     {TEL_TX, 11, 1, 0, NULL,
      {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x64, 0x43, 0xA1, T_RESTART_UNSUPPORTED_ERASE_CODE, 0x00, 0x00}},
-    TEL_CHECK_RESTART(RestartType::None),
+    checkRestart(RestartType::None),
     // the device does not disconnect on its own, so let the restart timeout run out and check again
     {TIMER_TICK, 300, 4, 0, NULL, {}},
-    TEL_CHECK_RESTART(RestartType::None),
+    checkRestart(RestartType::None),
     {TEL_RX, 7, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x81}},
     {END, 0, 0, 0, nullptr, {0}}
 };
@@ -183,7 +188,7 @@ static Telegram apciMasterResetInvalidChannelTelegrams[] =
     // T_RESTART_INVALID_CHANNEL_NUMBER with a Process Time of 0, no restart is scheduled
     {TEL_TX, 11, 1, 0, nullptr,
      {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x64, 0x43, 0xA1, T_RESTART_INVALID_CHANNEL_NUMBER, 0x00, 0x00}},
-    TEL_CHECK_RESTART(RestartType::None),
+    checkRestart(RestartType::None),
     {TEL_RX,  7, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0xC2}}, // T_ACK of the response
     // an Erase Code that is not supported is answered as such, whatever the Channel Number is
     {TEL_RX, 10, 0, 0, nullptr,
@@ -191,7 +196,7 @@ static Telegram apciMasterResetInvalidChannelTelegrams[] =
     {TEL_TX,  7, 1, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0xC6}},
     {TEL_TX, 11, 1, 0, nullptr,
      {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x64, 0x47, 0xA1, T_RESTART_UNSUPPORTED_ERASE_CODE, 0x00, 0x00}},
-    TEL_CHECK_RESTART(RestartType::None),
+    checkRestart(RestartType::None),
     {TEL_RX, 7, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x81}},
     {END, 0, 0, 0, nullptr, {0}}
 };
@@ -389,27 +394,103 @@ static Telegram apciPropertyValueWriteTelegrams_SystemB[] =
 
 // load events: 00h No Operation, 01h Start Loading, 02h Load Completed, 03h Additional Load Controls, 04h Unload
 // load states: 0 Unloaded, 1 Loaded, 2 Loading, 3 Error
-// ways to reach a state, seq is the next sequence number, Error is reached by Additional Load Controls in Loaded
-#define TEL_REACH_UNLOADED(seq, obj) TEL_LOAD_EVENT(seq, obj, 0x04, 0x00)
-#define TEL_REACH_LOADING(seq, obj) TEL_REACH_UNLOADED(seq, obj), TEL_LOAD_EVENT(seq + 1, obj, 0x01, 0x02)
-#define TEL_REACH_LOADED(seq, obj) TEL_REACH_LOADING(seq, obj), TEL_LOAD_EVENT(seq + 2, obj, 0x02, 0x01)
-#define TEL_REACH_ERROR(seq, obj) TEL_REACH_LOADED(seq, obj), TEL_LOAD_ADDITIONAL(seq + 3, obj, 0x03)
-#define TEL_REACH_UNLOADED_N 1
-#define TEL_REACH_LOADING_N 2
-#define TEL_REACH_LOADED_N 3
-#define TEL_REACH_ERROR_N 4
+// ways to reach a state, seq is the next sequence number, Error is reached by a data relative allocation of size 0 in
+// Loading (KNX 03_05_03 3.5.1.2 ignores it in Loaded)
+enum class StartState : uint8_t
+{
+    Unloaded,
+    Loaded,
+    Loading,
+    Error
+};
+
+/** The load events that take the object @p obj to @p state, the first one with the sequence number @p seq */
+static Telegrams telReach(const StartState state, const int seq, const int obj)
+{
+    switch (state)
+    {
+        case StartState::Unloaded:
+            return telLoadEvent(seq, obj, 0x04, 0x00);
+
+        case StartState::Loading:
+            return telegrams(telReach(StartState::Unloaded, seq, obj), telLoadEvent(seq + 1, obj, 0x01, 0x02));
+
+        case StartState::Loaded:
+            return telegrams(telReach(StartState::Loading, seq, obj), telLoadEvent(seq + 2, obj, 0x02, 0x01));
+
+        default:
+            return telegrams(telReach(StartState::Loading, seq, obj),
+                             telAlloc(seq + 2, obj, 0x00, 0x00, 0x00, 0x00, 0x03));
+    }
+}
+
+/** The number of sequence numbers telReach() uses for @p state */
+static int reachCount(const StartState state)
+{
+    switch (state)
+    {
+        case StartState::Unloaded:
+            return 1;
+
+        case StartState::Loading:
+            return 2;
+
+        default:
+            return 3;
+    }
+}
 
 // one transition: connect, reach the state, send the event, the response and the read back value hold the new state
-#define TEL_LOAD_TRANSITION(obj, state, event, expected)     TEL_CONNECT,     TEL_REACH_##state(0, obj),     TEL_LOAD_EVENT(TEL_REACH_##state##_N, obj, event, expected),     TEL_VALUE_READ(TEL_REACH_##state##_N + 1, obj, 0x05),     TEL_VALUE_RESPONSE_1(TEL_REACH_##state##_N + 1, obj, 0x05, expected), TEL_DISCONNECT
+static Telegrams telLoadTransition(const int obj, const StartState state, const int event, const int expected)
+{
+    const int seq = reachCount(state);
+    return telegrams(telConnect(), telReach(state, 0, obj), telLoadEvent(seq, obj, event, expected),
+                     telValueRead(seq + 1, obj, 0x05), telValueResponse1(seq + 1, obj, 0x05, expected),
+                     telDisconnect());
+}
 
 // Additional Load Controls with a segment (data relative allocation) instead of a plain event
-#define TEL_LOAD_TRANSITION_SEGMENT(obj, state, expected)     TEL_CONNECT,     TEL_REACH_##state(0, obj),     TEL_LOAD_ADDITIONAL(TEL_REACH_##state##_N, obj, expected),     TEL_VALUE_READ(TEL_REACH_##state##_N + 1, obj, 0x05),     TEL_VALUE_RESPONSE_1(TEL_REACH_##state##_N + 1, obj, 0x05, expected), TEL_DISCONNECT
+static Telegrams telLoadTransitionSegment(const int obj, const StartState state, const int expected)
+{
+    const int seq = reachCount(state);
+    return telegrams(telConnect(), telReach(state, 0, obj), telLoadAdditional(seq, obj, expected),
+                     telValueRead(seq + 1, obj, 0x05), telValueResponse1(seq + 1, obj, 0x05, expected),
+                     telDisconnect());
+}
 
 // too short data (5 octets instead of 10) leave the state unchanged
-#define TEL_LOAD_SHORT(obj, state, event, expected)     TEL_CONNECT,     TEL_REACH_##state(0, obj),     TEL_VALUE_WRITE_5(TEL_REACH_##state##_N, obj, 0x05, event, 0x00, 0x00, 0x00, 0x00),     TEL_VALUE_RESPONSE_1(TEL_REACH_##state##_N, obj, 0x05, expected), TEL_DISCONNECT
+static Telegrams telLoadShort(const int obj, const StartState state, const int event, const int expected)
+{
+    const int seq = reachCount(state);
+    return telegrams(telConnect(), telReach(state, 0, obj),
+                     telValueWrite5(seq, obj, 0x05, event, 0x00, 0x00, 0x00, 0x00),
+                     telValueResponse1(seq, obj, 0x05, expected), telDisconnect());
+}
 
-// Table 94: all events from all states, an unknown event (09h) and too short data
-#define TEL_LOAD_STATE_SEQUENCE(obj)     TEL_LOAD_TRANSITION(obj, UNLOADED, 0x00, 0x00), TEL_LOAD_TRANSITION(obj, UNLOADED, 0x01, 0x02),     TEL_LOAD_TRANSITION(obj, UNLOADED, 0x02, 0x00), TEL_LOAD_TRANSITION_SEGMENT(obj, UNLOADED, 0x00),     TEL_LOAD_TRANSITION(obj, UNLOADED, 0x04, 0x00), TEL_LOAD_TRANSITION(obj, UNLOADED, 0x09, 0x00),     TEL_LOAD_TRANSITION(obj, LOADED, 0x00, 0x01), TEL_LOAD_TRANSITION(obj, LOADED, 0x01, 0x02),     TEL_LOAD_TRANSITION(obj, LOADED, 0x02, 0x01), TEL_LOAD_TRANSITION_SEGMENT(obj, LOADED, 0x03),     TEL_LOAD_TRANSITION(obj, LOADED, 0x04, 0x00), TEL_LOAD_TRANSITION(obj, LOADED, 0x09, 0x01),     TEL_LOAD_TRANSITION(obj, LOADING, 0x00, 0x02), TEL_LOAD_TRANSITION(obj, LOADING, 0x01, 0x02),     TEL_LOAD_TRANSITION(obj, LOADING, 0x02, 0x01), TEL_LOAD_TRANSITION_SEGMENT(obj, LOADING, 0x02),     TEL_LOAD_TRANSITION(obj, LOADING, 0x04, 0x00), TEL_LOAD_TRANSITION(obj, LOADING, 0x09, 0x02),     TEL_LOAD_TRANSITION(obj, ERROR, 0x00, 0x03), TEL_LOAD_TRANSITION(obj, ERROR, 0x01, 0x03),     TEL_LOAD_TRANSITION(obj, ERROR, 0x02, 0x03), TEL_LOAD_TRANSITION_SEGMENT(obj, ERROR, 0x03),     TEL_LOAD_TRANSITION(obj, ERROR, 0x04, 0x00), TEL_LOAD_TRANSITION(obj, ERROR, 0x09, 0x03),     TEL_LOAD_SHORT(obj, LOADING, 0x04, 0x02), TEL_LOAD_SHORT(obj, UNLOADED, 0x01, 0x00),     TEL_LOAD_SHORT(obj, ERROR, 0x04, 0x03)
+// Table 94: all events from all states, an unknown event (09h) and too short data. The data relative allocation in
+// Loaded is ignored (KNX 03_05_03 3.5.1.2).
+static Telegrams telLoadStateSequence(const int obj)
+{
+    constexpr StartState FROM_UNLOADED = StartState::Unloaded;
+    constexpr StartState FROM_LOADED = StartState::Loaded;
+    constexpr StartState FROM_LOADING = StartState::Loading;
+    constexpr StartState FROM_ERROR = StartState::Error;
+    return telegrams(
+        telLoadTransition(obj, FROM_UNLOADED, 0x00, 0x00), telLoadTransition(obj, FROM_UNLOADED, 0x01, 0x02),
+        telLoadTransition(obj, FROM_UNLOADED, 0x02, 0x00), telLoadTransitionSegment(obj, FROM_UNLOADED, 0x00),
+        telLoadTransition(obj, FROM_UNLOADED, 0x04, 0x00), telLoadTransition(obj, FROM_UNLOADED, 0x09, 0x00),
+        telLoadTransition(obj, FROM_LOADED, 0x00, 0x01), telLoadTransition(obj, FROM_LOADED, 0x01, 0x02),
+        telLoadTransition(obj, FROM_LOADED, 0x02, 0x01), telLoadTransitionSegment(obj, FROM_LOADED, 0x01),
+        telLoadTransition(obj, FROM_LOADED, 0x04, 0x00), telLoadTransition(obj, FROM_LOADED, 0x09, 0x01),
+        telLoadTransition(obj, FROM_LOADING, 0x00, 0x02), telLoadTransition(obj, FROM_LOADING, 0x01, 0x02),
+        telLoadTransition(obj, FROM_LOADING, 0x02, 0x01), telLoadTransitionSegment(obj, FROM_LOADING, 0x02),
+        telLoadTransition(obj, FROM_LOADING, 0x04, 0x00), telLoadTransition(obj, FROM_LOADING, 0x09, 0x02),
+        telLoadTransition(obj, FROM_ERROR, 0x00, 0x03), telLoadTransition(obj, FROM_ERROR, 0x01, 0x03),
+        telLoadTransition(obj, FROM_ERROR, 0x02, 0x03), telLoadTransitionSegment(obj, FROM_ERROR, 0x03),
+        telLoadTransition(obj, FROM_ERROR, 0x04, 0x00), telLoadTransition(obj, FROM_ERROR, 0x09, 0x03),
+        telLoadShort(obj, FROM_LOADING, 0x04, 0x02), telLoadShort(obj, FROM_UNLOADED, 0x01, 0x00),
+        telLoadShort(obj, FROM_ERROR, 0x04, 0x03));
+}
 
 static void setSystemBTableAddresses([[maybe_unused]] void* state, [[maybe_unused]] unsigned int var)
 {
@@ -422,51 +503,45 @@ static void setSystemBTableAddresses([[maybe_unused]] void* state, [[maybe_unuse
 }
 
 // objects 0..5 report their object type, object 6 does not exist
-static Telegram apciSystemBObjectTypeTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_VALUE_READ(0, 0, 0x01), TEL_VALUE_RESPONSE_2(0, 0, 0x01, 0x00, 0x00),
-    TEL_VALUE_READ(1, 1, 0x01), TEL_VALUE_RESPONSE_2(1, 1, 0x01, 0x00, 0x01),
-    TEL_VALUE_READ(2, 2, 0x01), TEL_VALUE_RESPONSE_2(2, 2, 0x01, 0x00, 0x02),
-    TEL_VALUE_READ(3, 3, 0x01), TEL_VALUE_RESPONSE_2(3, 3, 0x01, 0x00, 0x09),
-    TEL_VALUE_READ(4, 4, 0x01), TEL_VALUE_RESPONSE_2(4, 4, 0x01, 0x00, 0x03),
-    TEL_VALUE_READ(5, 5, 0x01), TEL_VALUE_RESPONSE_2(5, 5, 0x01, 0x00, 0x04),
+static Telegrams apciSystemBObjectTypeTelegrams = telegrams(
+    telConnect(),
+    telValueRead(0, 0, 0x01), telValueResponse2(0, 0, 0x01, 0x00, 0x00),
+    telValueRead(1, 1, 0x01), telValueResponse2(1, 1, 0x01, 0x00, 0x01),
+    telValueRead(2, 2, 0x01), telValueResponse2(2, 2, 0x01, 0x00, 0x02),
+    telValueRead(3, 3, 0x01), telValueResponse2(3, 3, 0x01, 0x00, 0x09),
+    telValueRead(4, 4, 0x01), telValueResponse2(4, 4, 0x01, 0x00, 0x03),
+    telValueRead(5, 5, 0x01), telValueResponse2(5, 5, 0x01, 0x00, 0x04),
     // object 6 does not exist: description with 0 elements
-    TEL_DESC_READ(6, 6, 0x01), TEL_DESC_RESPONSE(6, 6, 0x01, 0x00, 0x00, 0x00),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+    telDescRead(6, 6, 0x01), telDescResponse(6, 6, 0x01, 0x00, 0x00, 0x00),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // PID_TABLE_REFERENCE is a 4 byte value, the upper two bytes are 0
-static Telegram apciSystemBTableReferenceTelegrams[] =
-{
-    {TEL_RX, 7, 0, 0, setSystemBTableAddresses, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x80}},
-    TEL_DESC_READ(0, 1, 0x07), TEL_DESC_RESPONSE(0, 1, 0x07, 0x09, 0x01, 0x30),
-    TEL_VALUE_READ(1, 1, 0x07), TEL_VALUE_RESPONSE_4(1, 1, 0x07, 0x00, 0x00, 0x34, 0x56),
-    TEL_VALUE_READ(2, 2, 0x07), TEL_VALUE_RESPONSE_4(2, 2, 0x07, 0x00, 0x00, 0x34, 0x58),
-    TEL_VALUE_READ(3, 3, 0x07), TEL_VALUE_RESPONSE_4(3, 3, 0x07, 0x00, 0x00, 0x35, 0x00),
-    TEL_VALUE_READ(4, 4, 0x07), TEL_VALUE_RESPONSE_4(4, 4, 0x07, 0x00, 0x00, 0x36, 0x00),
-    TEL_VALUE_READ(5, 5, 0x07), TEL_VALUE_RESPONSE_4(5, 5, 0x07, 0x00, 0x00, 0x37, 0x00),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams apciSystemBTableReferenceTelegrams = telegrams(
+    tel(TEL_RX, 7, 0, 0, setSystemBTableAddresses, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x80}),
+    telDescRead(0, 1, 0x07), telDescResponse(0, 1, 0x07, 0x09, 0x01, 0x30),
+    telValueRead(1, 1, 0x07), telValueResponse4(1, 1, 0x07, 0x00, 0x00, 0x34, 0x56),
+    telValueRead(2, 2, 0x07), telValueResponse4(2, 2, 0x07, 0x00, 0x00, 0x34, 0x58),
+    telValueRead(3, 3, 0x07), telValueResponse4(3, 3, 0x07, 0x00, 0x00, 0x35, 0x00),
+    telValueRead(4, 4, 0x07), telValueResponse4(4, 4, 0x07, 0x00, 0x00, 0x36, 0x00),
+    telValueRead(5, 5, 0x07), telValueResponse4(5, 5, 0x07, 0x00, 0x00, 0x37, 0x00),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // PID_PROGRAM_VERSION and PID_PEI_TYPE of the application programs 1 and 2 can be written and read back,
 // the load state of object 5 is "unloaded" after a reset
-static Telegram apciSystemBApplicationTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_VALUE_READ(0, 5, 0x05), TEL_VALUE_RESPONSE_1(0, 5, 0x05, 0x00),
-    TEL_VALUE_WRITE_5(1, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01),
-    TEL_VALUE_RESPONSE_5(1, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01),
-    TEL_VALUE_WRITE_5(2, 5, 0x0D, 0x00, 0x04, 0x20, 0x61, 0x02),
-    TEL_VALUE_RESPONSE_5(2, 5, 0x0D, 0x00, 0x04, 0x20, 0x61, 0x02),
-    TEL_VALUE_READ(3, 4, 0x0D), TEL_VALUE_RESPONSE_5(3, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01),
-    TEL_VALUE_READ(4, 5, 0x0D), TEL_VALUE_RESPONSE_5(4, 5, 0x0D, 0x00, 0x04, 0x20, 0x61, 0x02),
-    TEL_VALUE_WRITE_1(5, 4, 0x10, 0x01), TEL_VALUE_RESPONSE_1(5, 4, 0x10, 0x01),
-    TEL_VALUE_WRITE_1(6, 5, 0x10, 0x02), TEL_VALUE_RESPONSE_1(6, 5, 0x10, 0x02),
-    TEL_VALUE_READ(7, 4, 0x10), TEL_VALUE_RESPONSE_1(7, 4, 0x10, 0x01),
-    TEL_VALUE_READ(8, 5, 0x10), TEL_VALUE_RESPONSE_1(8, 5, 0x10, 0x02),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams apciSystemBApplicationTelegrams = telegrams(
+    telConnect(),
+    telValueRead(0, 5, 0x05), telValueResponse1(0, 5, 0x05, 0x00),
+    telValueWrite5(1, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01),
+    telValueResponse5(1, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01),
+    telValueWrite5(2, 5, 0x0D, 0x00, 0x04, 0x20, 0x61, 0x02),
+    telValueResponse5(2, 5, 0x0D, 0x00, 0x04, 0x20, 0x61, 0x02),
+    telValueRead(3, 4, 0x0D), telValueResponse5(3, 4, 0x0D, 0x00, 0x04, 0x20, 0x60, 0x01),
+    telValueRead(4, 5, 0x0D), telValueResponse5(4, 5, 0x0D, 0x00, 0x04, 0x20, 0x61, 0x02),
+    telValueWrite1(5, 4, 0x10, 0x01), telValueResponse1(5, 4, 0x10, 0x01),
+    telValueWrite1(6, 5, 0x10, 0x02), telValueResponse1(6, 5, 0x10, 0x02),
+    telValueRead(7, 4, 0x10), telValueResponse1(7, 4, 0x10, 0x01),
+    telValueRead(8, 5, 0x10), telValueResponse1(8, 5, 0x10, 0x02),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 static Test_Case testCaseApciAdcReadPdu =
 {
@@ -657,24 +732,24 @@ static void tc_setupVerifyMode(Telegram* tel, uint16_t telCount)
 }
 
 // APCI_MEMORY_READ_PDU with number > 12 does not fit into an APDU: response with number 0 and the requested address
-#define MEMORY_READ_TOO_MANY(NUMBER) \
-static Telegram apciMemoryReadNumber##NUMBER##Telegrams[] = \
-{ \
-    {TEL_RX,  7, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x80}}, \
-    {TEL_RX, 10, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x64, 0x42, NUMBER, 0x01, 0x05}}, \
-    {TEL_TX,  7, 1, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0xC2}}, \
-    {TEL_TX, 10, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x63, 0x42, 0x40, 0x01, 0x05}}, \
-    {END, 0, 0, 0, nullptr, {0}} \
+static Telegrams memoryReadTooMany(const int number)
+{
+    return telegrams(
+        tel(TEL_RX,  7, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x80}),
+        tel(TEL_RX, 10, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x64, 0x42, number, 0x01, 0x05}),
+        tel(TEL_TX,  7, 1, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0xC2}),
+        tel(TEL_TX, 10, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x63, 0x42, 0x40, 0x01, 0x05}),
+        tel(END, 0, 0, 0, nullptr, {0}));
 }
 
 #if SBLIB_MAX_APDU_LENGTH == 15
-MEMORY_READ_TOO_MANY(0x0D);
-MEMORY_READ_TOO_MANY(0x0E);
-MEMORY_READ_TOO_MANY(0x0F);
+static Telegrams apciMemoryReadNumber0x0DTelegrams = memoryReadTooMany(0x0D);
+static Telegrams apciMemoryReadNumber0x0ETelegrams = memoryReadTooMany(0x0E);
+static Telegrams apciMemoryReadNumber0x0FTelegrams = memoryReadTooMany(0x0F);
 // the number field is 6 bit wide, 16..63 must not be masked to 0..15
-MEMORY_READ_TOO_MANY(0x10);
-MEMORY_READ_TOO_MANY(0x11);
-MEMORY_READ_TOO_MANY(0x3F);
+static Telegrams apciMemoryReadNumber0x10Telegrams = memoryReadTooMany(0x10);
+static Telegrams apciMemoryReadNumber0x11Telegrams = memoryReadTooMany(0x11);
+static Telegrams apciMemoryReadNumber0x3FTelegrams = memoryReadTooMany(0x3F);
 #endif
 
 static Telegram apciMemoryWriteTooShortTelegrams[] =
@@ -747,174 +822,184 @@ static Telegram apciMemoryWriteVerifyModeInactiveFailedTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
-#define MEMORY_TEST_CASE(NAME, SETUP, TELEGRAMS) \
-static Test_Case NAME = {#NAME, MANUFACTURER, DEVICE, VERSION, 0, NULL, SETUP, NULL, NULL, NULL, TELEGRAMS}
+static Test_Case memoryTestCase(const char* name, TestCaseSetup* setup, Telegram* sequence)
+{
+    return {name, MANUFACTURER, DEVICE, VERSION, 0, nullptr, setup, nullptr, nullptr, nullptr, sequence};
+}
 
 #if SBLIB_MAX_APDU_LENGTH == 15
-MEMORY_TEST_CASE(testCaseMemoryReadNumber13, tc_setup, apciMemoryReadNumber0x0DTelegrams);
-MEMORY_TEST_CASE(testCaseMemoryReadNumber14, tc_setup, apciMemoryReadNumber0x0ETelegrams);
-MEMORY_TEST_CASE(testCaseMemoryReadNumber15, tc_setup, apciMemoryReadNumber0x0FTelegrams);
-MEMORY_TEST_CASE(testCaseMemoryReadNumber16, tc_setup, apciMemoryReadNumber0x10Telegrams);
-MEMORY_TEST_CASE(testCaseMemoryReadNumber17, tc_setup, apciMemoryReadNumber0x11Telegrams);
-MEMORY_TEST_CASE(testCaseMemoryReadNumber63, tc_setup, apciMemoryReadNumber0x3FTelegrams);
+static Test_Case testCaseMemoryReadNumber13 =
+    memoryTestCase("testCaseMemoryReadNumber13", tc_setup, apciMemoryReadNumber0x0DTelegrams.data());
+static Test_Case testCaseMemoryReadNumber14 =
+    memoryTestCase("testCaseMemoryReadNumber14", tc_setup, apciMemoryReadNumber0x0ETelegrams.data());
+static Test_Case testCaseMemoryReadNumber15 =
+    memoryTestCase("testCaseMemoryReadNumber15", tc_setup, apciMemoryReadNumber0x0FTelegrams.data());
+static Test_Case testCaseMemoryReadNumber16 =
+    memoryTestCase("testCaseMemoryReadNumber16", tc_setup, apciMemoryReadNumber0x10Telegrams.data());
+static Test_Case testCaseMemoryReadNumber17 =
+    memoryTestCase("testCaseMemoryReadNumber17", tc_setup, apciMemoryReadNumber0x11Telegrams.data());
+static Test_Case testCaseMemoryReadNumber63 =
+    memoryTestCase("testCaseMemoryReadNumber63", tc_setup, apciMemoryReadNumber0x3FTelegrams.data());
 #endif
-MEMORY_TEST_CASE(testCaseMemoryWriteTooShort, tc_setup, apciMemoryWriteTooShortTelegrams);
-MEMORY_TEST_CASE(testCaseMemoryWriteTooLong, tc_setup, apciMemoryWriteTooLongTelegrams);
-MEMORY_TEST_CASE(testCaseMemoryWriteNumber18, tc_setup, apciMemoryWriteNumber18Telegrams);
+static Test_Case testCaseMemoryWriteTooShort =
+    memoryTestCase("testCaseMemoryWriteTooShort", tc_setup, apciMemoryWriteTooShortTelegrams);
+static Test_Case testCaseMemoryWriteTooLong =
+    memoryTestCase("testCaseMemoryWriteTooLong", tc_setup, apciMemoryWriteTooLongTelegrams);
+static Test_Case testCaseMemoryWriteNumber18 =
+    memoryTestCase("testCaseMemoryWriteNumber18", tc_setup, apciMemoryWriteNumber18Telegrams);
 // A number that does not match the data octets is ignored also with Verify Mode (KNX 03_03_07 3.5.4, p. 113)
-MEMORY_TEST_CASE(testCaseMemoryWriteTooShortVerifyMode, tc_setupVerifyMode, apciMemoryWriteTooShortTelegrams);
-MEMORY_TEST_CASE(testCaseMemoryWriteTooLongVerifyMode, tc_setupVerifyMode, apciMemoryWriteTooLongTelegrams);
-MEMORY_TEST_CASE(testCaseMemoryWriteNumber18VerifyMode, tc_setupVerifyMode, apciMemoryWriteNumber18Telegrams);
-MEMORY_TEST_CASE(testCaseMemoryWriteVerifyModeOk, tc_setupVerifyMode, apciMemoryWriteVerifyModeOkTelegrams);
-MEMORY_TEST_CASE(testCaseMemoryWriteVerifyModeFailed, tc_setupVerifyMode, apciMemoryWriteVerifyModeFailedTelegrams);
-MEMORY_TEST_CASE(testCaseMemoryWriteVerifyModeInactiveFailed, tc_setup, apciMemoryWriteVerifyModeInactiveFailedTelegrams);
+static Test_Case testCaseMemoryWriteTooShortVerifyMode =
+    memoryTestCase("testCaseMemoryWriteTooShortVerifyMode", tc_setupVerifyMode, apciMemoryWriteTooShortTelegrams);
+static Test_Case testCaseMemoryWriteTooLongVerifyMode =
+    memoryTestCase("testCaseMemoryWriteTooLongVerifyMode", tc_setupVerifyMode, apciMemoryWriteTooLongTelegrams);
+static Test_Case testCaseMemoryWriteNumber18VerifyMode =
+    memoryTestCase("testCaseMemoryWriteNumber18VerifyMode", tc_setupVerifyMode, apciMemoryWriteNumber18Telegrams);
+static Test_Case testCaseMemoryWriteVerifyModeOk =
+    memoryTestCase("testCaseMemoryWriteVerifyModeOk", tc_setupVerifyMode, apciMemoryWriteVerifyModeOkTelegrams);
+static Test_Case testCaseMemoryWriteVerifyModeFailed =
+    memoryTestCase("testCaseMemoryWriteVerifyModeFailed", tc_setupVerifyMode, apciMemoryWriteVerifyModeFailedTelegrams);
+static Test_Case testCaseMemoryWriteVerifyModeInactiveFailed =
+    memoryTestCase("testCaseMemoryWriteVerifyModeInactiveFailed", tc_setup,
+                   apciMemoryWriteVerifyModeInactiveFailedTelegrams);
 
 // load state machine of the objects 1 to 5 (Table 94 of KNX 03_05_01 4.23.2.3.3), each transition on its own connection
-static Telegram apciSystemBLoadStateTelegrams[] =
-{
-    TEL_LOAD_STATE_SEQUENCE(1),
-    TEL_LOAD_STATE_SEQUENCE(2),
-    TEL_LOAD_STATE_SEQUENCE(3),
-    TEL_LOAD_STATE_SEQUENCE(4),
-    TEL_LOAD_STATE_SEQUENCE(5),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams apciSystemBLoadStateTelegrams = telegrams(
+    telLoadStateSequence(1),
+    telLoadStateSequence(2),
+    telLoadStateSequence(3),
+    telLoadStateSequence(4),
+    telLoadStateSequence(5),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // element count checks (PID_MCB_TABLE of the object 4 has 3 elements of 8 octets, PID_PROGRAM_VERSION 1 of 5):
 // element 0 holds the number of elements, requests beyond the last element and writing element 0 are rejected with a
 // response without data
-static Telegram apciSystemBElementCountTelegrams[] =
-{
-    TEL_CONNECT,
-    {TEL_RX, 12, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(0), 0xD5, 0x04, 0x1B, 0x30, 0x02}},
-    TEL_ACK_TX(0),
-    {TEL_TX, 12, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, TPCI_DATA(0), 0xD6, 0x04, 0x1B, 0x00, 0x02}},
-    TEL_ACK_RX(0),
-    {TEL_RX, 12, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(1), 0xD5, 0x04, 0x1B, 0x10, 0x00}},
-    TEL_ACK_TX(1),
-    {TEL_TX, 14, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, TPCI_DATA(1), 0xD6, 0x04, 0x1B, 0x10, 0x00,
-                              0x00, 0x03}},
-    TEL_ACK_RX(1),
-    {TEL_RX, 20, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(2), 0xD7, 0x04, 0x1B, 0x10, 0x00, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18}},
-    TEL_ACK_TX(2),
-    {TEL_TX, 12, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, TPCI_DATA(2), 0xD6, 0x04, 0x1B, 0x00, 0x00}},
-    TEL_ACK_RX(2),
-    {TEL_RX, 22, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, TPCI_DATA(3), 0xD7, 0x04, 0x0D, 0x20, 0x01, 0x11, 0x12, 0x13, 0x14, 0x15, 0x21, 0x22, 0x23, 0x24, 0x25}},
-    TEL_ACK_TX(3),
-    {TEL_TX, 12, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, TPCI_DATA(3), 0xD6, 0x04, 0x0D, 0x00, 0x01}},
-    TEL_ACK_RX(3),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams apciSystemBElementCountTelegrams = telegrams(
+    telConnect(),
+    tel(TEL_RX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, tpciData(0), 0xD5, 0x04, 0x1B, 0x30, 0x02}),
+    telAckTx(0),
+    tel(TEL_TX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, tpciData(0), 0xD6, 0x04, 0x1B, 0x00, 0x02}),
+    telAckRx(0),
+    tel(TEL_RX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, tpciData(1), 0xD5, 0x04, 0x1B, 0x10, 0x00}),
+    telAckTx(1),
+    tel(TEL_TX, 14, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x67, tpciData(1), 0xD6, 0x04, 0x1B, 0x10, 0x00,
+                              0x00, 0x03}),
+    telAckRx(1),
+    tel(TEL_RX, 20, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, tpciData(2), 0xD7, 0x04, 0x1B, 0x10, 0x00,
+        0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18}),
+    telAckTx(2),
+    tel(TEL_TX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, tpciData(2), 0xD6, 0x04, 0x1B, 0x00, 0x00}),
+    telAckRx(2),
+    tel(TEL_RX, 22, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, tpciData(3), 0xD7, 0x04, 0x0D, 0x20, 0x01,
+        0x11, 0x12, 0x13, 0x14, 0x15, 0x21, 0x22, 0x23, 0x24, 0x25}),
+    telAckTx(3),
+    tel(TEL_TX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, tpciData(3), 0xD6, 0x04, 0x0D, 0x00, 0x01}),
+    telAckRx(3),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // Unload clears the table reference of the object
-#define TEL_UNLOAD_CLEARS_REFERENCE(seq, obj, a0, a1)     TEL_VALUE_READ(seq, obj, 0x07), TEL_VALUE_RESPONSE_4(seq, obj, 0x07, 0x00, 0x00, a0, a1),     TEL_LOAD_EVENT(seq + 1, obj, 0x04, 0x00),     TEL_VALUE_READ(seq + 2, obj, 0x07), TEL_VALUE_RESPONSE_4(seq + 2, obj, 0x07, 0x00, 0x00, 0x00, 0x00)
-
-static Telegram apciSystemBUnloadTelegrams[] =
+static Telegrams telUnloadClearsReference(const int seq, const int obj, const int a0, const int a1)
 {
-    {TEL_RX, 7, 0, 0, setSystemBTableAddresses, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x80}},
-    TEL_UNLOAD_CLEARS_REFERENCE(0, 1, 0x34, 0x56),
-    TEL_UNLOAD_CLEARS_REFERENCE(3, 2, 0x34, 0x58),
-    TEL_UNLOAD_CLEARS_REFERENCE(6, 3, 0x35, 0x00),
-    TEL_UNLOAD_CLEARS_REFERENCE(9, 4, 0x36, 0x00),
-    TEL_UNLOAD_CLEARS_REFERENCE(12, 5, 0x37, 0x00),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+    return telegrams(
+        telValueRead(seq, obj, 0x07), telValueResponse4(seq, obj, 0x07, 0x00, 0x00, a0, a1),     telLoadEvent(seq + 1,
+            obj, 0x04, 0x00),     telValueRead(seq + 2, obj, 0x07), telValueResponse4(seq + 2, obj, 0x07, 0x00, 0x00,
+                0x00, 0x00));
+}
+
+static Telegrams apciSystemBUnloadTelegrams = telegrams(
+    tel(TEL_RX, 7, 0, 0, setSystemBTableAddresses, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x80}),
+    telUnloadClearsReference(0, 1, 0x34, 0x56),
+    telUnloadClearsReference(3, 2, 0x34, 0x58),
+    telUnloadClearsReference(6, 3, 0x35, 0x00),
+    telUnloadClearsReference(9, 4, 0x36, 0x00),
+    telUnloadClearsReference(12, 5, 0x37, 0x00),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // allocation ascending from 0x3700, reallocation of object 4 keeps its base, an allocation that does not fit fails
-static Telegram apciSystemBAllocationTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_START_LOADING(0, 4), TEL_ALLOC(1, 4, 0x00, 0x40, 0x00, 0x00, 0x02),
-    TEL_TABLE_REFERENCE(2, 4, 0x37, 0x00), TEL_MCB_SIZE(3, 4, 0x00, 0x40),
-    TEL_START_LOADING(4, 3), TEL_ALLOC(5, 3, 0x00, 0x20, 0x00, 0x00, 0x02),
-    TEL_TABLE_REFERENCE(6, 3, 0x37, 0x40),
-    TEL_ALLOC(7, 4, 0x00, 0x40, 0x00, 0x00, 0x02), TEL_TABLE_REFERENCE(8, 4, 0x37, 0x00),
-    TEL_START_LOADING(9, 1), TEL_ALLOC(10, 1, 0x08, 0x00, 0x00, 0x00, 0x03),
-    TEL_TABLE_REFERENCE(11, 1, 0x00, 0x00), TEL_LOAD_STATE(12, 1, 0x03), TEL_TABLE_MCB_SIZE(13, 1, 0x00, 0x00),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams apciSystemBAllocationTelegrams = telegrams(
+    telConnect(),
+    telStartLoading(0, 4), telAlloc(1, 4, 0x00, 0x40, 0x00, 0x00, 0x02),
+    telTableReference(2, 4, 0x37, 0x00), telMcbSize(3, 4, 0x00, 0x40),
+    telStartLoading(4, 3), telAlloc(5, 3, 0x00, 0x20, 0x00, 0x00, 0x02),
+    telTableReference(6, 3, 0x37, 0x40),
+    telAlloc(7, 4, 0x00, 0x40, 0x00, 0x00, 0x02), telTableReference(8, 4, 0x37, 0x00),
+    telStartLoading(9, 1), telAlloc(10, 1, 0x08, 0x00, 0x00, 0x00, 0x03),
+    telTableReference(11, 1, 0x00, 0x00), telLoadState(12, 1, 0x03), telTableMcbSize(13, 1, 0x00, 0x00),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // Reallocation of a segment that no longer fits at its base: KNX 03_05_03 3.5.1.2 allocates again at the original
 // base or sets the base to 0, the segment is not moved behind the other segments. Object 4 (0x3700, 0x40 octets) is
 // followed by object 3 (0x3740), so 0x50 octets fail: Error, reference 0, MCB size 0. Object 3 stays untouched.
-static Telegram apciSystemBReallocationTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_START_LOADING(0, 4), TEL_ALLOC(1, 4, 0x00, 0x40, 0x00, 0x00, 0x02),
-    TEL_START_LOADING(2, 3), TEL_ALLOC(3, 3, 0x00, 0x20, 0x00, 0x00, 0x02),
-    TEL_ALLOC(4, 4, 0x00, 0x50, 0x00, 0x00, 0x03), TEL_TABLE_REFERENCE(5, 4, 0x00, 0x00),
-    TEL_LOAD_STATE(6, 4, 0x03), TEL_MCB_SIZE(7, 4, 0x00, 0x00),
-    TEL_TABLE_REFERENCE(8, 3, 0x37, 0x40), TEL_TABLE_MCB_SIZE(9, 3, 0x00, 0x20), TEL_LOAD_STATE(10, 3, 0x02),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams apciSystemBReallocationTelegrams = telegrams(
+    telConnect(),
+    telStartLoading(0, 4), telAlloc(1, 4, 0x00, 0x40, 0x00, 0x00, 0x02),
+    telStartLoading(2, 3), telAlloc(3, 3, 0x00, 0x20, 0x00, 0x00, 0x02),
+    telAlloc(4, 4, 0x00, 0x50, 0x00, 0x00, 0x03), telTableReference(5, 4, 0x00, 0x00),
+    telLoadState(6, 4, 0x03), telMcbSize(7, 4, 0x00, 0x00),
+    telTableReference(8, 3, 0x37, 0x40), telTableMcbSize(9, 3, 0x00, 0x20), telLoadState(10, 3, 0x02),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // mode 1 fills the new segment with the fill byte from its base on (memory addresses 0x0510 and 0x051E are 0x3710 and 0x371E)
-static Telegram apciSystemBAllocationFillTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_START_LOADING(0, 2), TEL_ALLOC(1, 2, 0x00, 0x10, 0x00, 0x00, 0x02),
-    TEL_START_LOADING(2, 3), TEL_ALLOC(3, 3, 0x00, 0x10, 0x01, 0xA5, 0x02),
-    TEL_TABLE_REFERENCE(4, 3, 0x37, 0x10),
-    TEL_MEMORY_READ_2(5, 0x05, 0x10, 0xA5, 0xA5), TEL_MEMORY_READ_2(6, 0x05, 0x1E, 0xA5, 0xA5),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams apciSystemBAllocationFillTelegrams = telegrams(
+    telConnect(),
+    telStartLoading(0, 2), telAlloc(1, 2, 0x00, 0x10, 0x00, 0x00, 0x02),
+    telStartLoading(2, 3), telAlloc(3, 3, 0x00, 0x10, 0x01, 0xA5, 0x02),
+    telTableReference(4, 3, 0x37, 0x10),
+    telMemoryRead2(5, 0x05, 0x10, 0xA5, 0xA5), telMemoryRead2(6, 0x05, 0x1E, 0xA5, 0xA5),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // unload clears the table reference and the MCB size, the next allocation uses the freed range
-static Telegram apciSystemBAllocationUnloadTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_START_LOADING(0, 4), TEL_ALLOC(1, 4, 0x00, 0x40, 0x00, 0x00, 0x02),
-    TEL_LOAD_EVENT(2, 4, 0x04, 0x00), TEL_TABLE_REFERENCE(3, 4, 0x00, 0x00), TEL_MCB_SIZE(4, 4, 0x00, 0x00),
-    TEL_START_LOADING(5, 5), TEL_ALLOC(6, 5, 0x00, 0x20, 0x00, 0x00, 0x02),
-    TEL_TABLE_REFERENCE(7, 5, 0x37, 0x00),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams apciSystemBAllocationUnloadTelegrams = telegrams(
+    telConnect(),
+    telStartLoading(0, 4), telAlloc(1, 4, 0x00, 0x40, 0x00, 0x00, 0x02),
+    telLoadEvent(2, 4, 0x04, 0x00), telTableReference(3, 4, 0x00, 0x00), telMcbSize(4, 4, 0x00, 0x00),
+    telStartLoading(5, 5), telAlloc(6, 5, 0x00, 0x20, 0x00, 0x00, 0x02),
+    telTableReference(7, 5, 0x37, 0x00),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // Load Completed stores the CRC16 of the segment in the MCB. The 8 octets 01 02 .. 08 at 0x3700 (memory address 0x0500)
 // give 9795h: CRC-16/CCITT (polynomial 1021h, start value 1D0Fh, no reflection, no final XOR), see KNX 03_05_01 4.2.27.
 // The CRC is 0 for a table without a segment.
-static Telegram apciSystemBCrcTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_START_LOADING(0, 1), TEL_ALLOC(1, 1, 0x00, 0x08, 0x00, 0x00, 0x02), TEL_TABLE_REFERENCE(2, 1, 0x37, 0x00),
-    TEL_MEMORY_WRITE_8(3, 0x05, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08),
-    TEL_MEMORY_READ_8(4, 0x05, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08),
-    TEL_LOAD_EVENT(5, 1, 0x02, 0x01), TEL_TABLE_MCB_SIZE_CRC(6, 1, 0x00, 0x08, 0x97, 0x95),
-    TEL_START_LOADING(7, 2), TEL_LOAD_EVENT(8, 2, 0x02, 0x01), TEL_MCB_SIZE_CRC(9, 2, 0x00, 0x00, 0x00, 0x00),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams apciSystemBCrcTelegrams = telegrams(
+    telConnect(),
+    telStartLoading(0, 1), telAlloc(1, 1, 0x00, 0x08, 0x00, 0x00, 0x02), telTableReference(2, 1, 0x37, 0x00),
+    telMemoryWrite8(3, 0x05, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08),
+    telMemoryRead8(4, 0x05, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08),
+    telLoadEvent(5, 1, 0x02, 0x01), telTableMcbSizeCrc(6, 1, 0x00, 0x08, 0x97, 0x95),
+    telStartLoading(7, 2), telLoadEvent(8, 2, 0x02, 0x01), telMcbSizeCrc(9, 2, 0x00, 0x00, 0x00, 0x00),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
 // the application runs if the objects 1 to 4 are loaded, the object 5 is not needed
-static Telegram apciSystemBApplicationRunningTelegrams[] =
-{
-    TEL_CONNECT,
-    TEL_CHECK_APPLICATION_RUNNING(0),
-    TEL_START_LOADING(0, 1), TEL_LOAD_EVENT(1, 1, 0x02, 0x01),
-    TEL_START_LOADING(2, 2), TEL_LOAD_EVENT(3, 2, 0x02, 0x01),
-    TEL_START_LOADING(4, 4), TEL_LOAD_EVENT(5, 4, 0x02, 0x01),
-    TEL_CHECK_APPLICATION_RUNNING(0),
-    TEL_START_LOADING(6, 3), TEL_LOAD_EVENT(7, 3, 0x02, 0x01),
-    TEL_CHECK_APPLICATION_RUNNING(1),
-    TEL_LOAD_EVENT(8, 4, 0x04, 0x00),
-    TEL_CHECK_APPLICATION_RUNNING(0),
-    {END, 0, 0, 0, nullptr, {0}}
-};
+static Telegrams apciSystemBApplicationRunningTelegrams = telegrams(
+    telConnect(),
+    telCheckApplicationRunning(0),
+    telStartLoading(0, 1), telLoadEvent(1, 1, 0x02, 0x01),
+    telStartLoading(2, 2), telLoadEvent(3, 2, 0x02, 0x01),
+    telStartLoading(4, 4), telLoadEvent(5, 4, 0x02, 0x01),
+    telCheckApplicationRunning(0),
+    telStartLoading(6, 3), telLoadEvent(7, 3, 0x02, 0x01),
+    telCheckApplicationRunning(1),
+    telLoadEvent(8, 4, 0x04, 0x00),
+    telCheckApplicationRunning(0),
+    tel(END, 0, 0, 0, nullptr, {0}));
 
-#define SYSTEMB_ALLOCATION_TEST_CASE(NAME, TITLE, TELEGRAMS) \
-    static Test_Case NAME = {TITLE, MANUFACTURER, DEVICE, VERSION, 0, NULL, tc_setup, NULL, NULL, NULL, TELEGRAMS}
-SYSTEMB_ALLOCATION_TEST_CASE(testCaseApciSystemBAllocation, "APCI_PROPERTY SYSTEM B allocation",
-                             apciSystemBAllocationTelegrams);
-SYSTEMB_ALLOCATION_TEST_CASE(testCaseApciSystemBReallocation,
-                             "APCI_PROPERTY SYSTEM B reallocation does not move the segment",
-                             apciSystemBReallocationTelegrams);
-SYSTEMB_ALLOCATION_TEST_CASE(testCaseApciSystemBAllocationFill, "APCI_PROPERTY SYSTEM B allocation fill",
-                             apciSystemBAllocationFillTelegrams);
-SYSTEMB_ALLOCATION_TEST_CASE(testCaseApciSystemBAllocationUnload, "APCI_PROPERTY SYSTEM B allocation unload",
-                             apciSystemBAllocationUnloadTelegrams);
-SYSTEMB_ALLOCATION_TEST_CASE(testCaseApciSystemBApplicationRunning, "APCI_PROPERTY SYSTEM B application running",
-                             apciSystemBApplicationRunningTelegrams);
-static Test_Case testCaseApciSystemBCrc = {"APCI_PROPERTY SYSTEM B MCB CRC", MANUFACTURER, DEVICE, VERSION, 0, NULL,
-                                           tc_setupVerifyMode, NULL, NULL, NULL, apciSystemBCrcTelegrams};
+static Test_Case testCaseApciSystemBAllocation =
+    makeSystemBTestCase("APCI_PROPERTY SYSTEM B allocation", apciSystemBAllocationTelegrams.data(), tc_setup, nullptr);
+static Test_Case testCaseApciSystemBReallocation =
+    makeSystemBTestCase("APCI_PROPERTY SYSTEM B reallocation does not move the segment",
+                        apciSystemBReallocationTelegrams.data(), tc_setup, nullptr);
+static Test_Case testCaseApciSystemBAllocationFill =
+    makeSystemBTestCase("APCI_PROPERTY SYSTEM B allocation fill",
+                        apciSystemBAllocationFillTelegrams.data(), tc_setup, nullptr);
+static Test_Case testCaseApciSystemBAllocationUnload =
+    makeSystemBTestCase("APCI_PROPERTY SYSTEM B allocation unload",
+                        apciSystemBAllocationUnloadTelegrams.data(), tc_setup, nullptr);
+static Test_Case testCaseApciSystemBApplicationRunning =
+    makeSystemBTestCase("APCI_PROPERTY SYSTEM B application running",
+                        apciSystemBApplicationRunningTelegrams.data(), tc_setup, nullptr);
+static Test_Case testCaseApciSystemBCrc = {"APCI_PROPERTY SYSTEM B MCB CRC", MANUFACTURER, DEVICE, VERSION, 0, nullptr,
+                                           tc_setupVerifyMode, nullptr, nullptr, nullptr,
+                                           apciSystemBCrcTelegrams.data()};
 
 static Test_Case testCaseApciSystemBObjectType =
 {
@@ -926,7 +1011,7 @@ static Test_Case testCaseApciSystemBObjectType =
     NULL,
     NULL,
     NULL,
-    apciSystemBObjectTypeTelegrams
+    apciSystemBObjectTypeTelegrams.data()
 };
 
 static Test_Case testCaseApciSystemBLoadState =
@@ -939,7 +1024,7 @@ static Test_Case testCaseApciSystemBLoadState =
     NULL,
     NULL,
     NULL,
-    apciSystemBLoadStateTelegrams
+    apciSystemBLoadStateTelegrams.data()
 };
 
 static Test_Case testCaseApciSystemBElementCount =
@@ -952,7 +1037,7 @@ static Test_Case testCaseApciSystemBElementCount =
     NULL,
     NULL,
     NULL,
-    apciSystemBElementCountTelegrams
+    apciSystemBElementCountTelegrams.data()
 };
 
 static Test_Case testCaseApciSystemBUnload =
@@ -965,7 +1050,7 @@ static Test_Case testCaseApciSystemBUnload =
     NULL,
     NULL,
     NULL,
-    apciSystemBUnloadTelegrams
+    apciSystemBUnloadTelegrams.data()
 };
 
 static Test_Case testCaseApciSystemBTableReference =
@@ -978,7 +1063,7 @@ static Test_Case testCaseApciSystemBTableReference =
     NULL,
     NULL,
     NULL,
-    apciSystemBTableReferenceTelegrams
+    apciSystemBTableReferenceTelegrams.data()
 };
 
 static Test_Case testCaseApciSystemBApplication =
@@ -991,7 +1076,7 @@ static Test_Case testCaseApciSystemBApplication =
     NULL,
     NULL,
     NULL,
-    apciSystemBApplicationTelegrams
+    apciSystemBApplicationTelegrams.data()
 };
 
 TEST_CASE("APCI processing", "[protocol][APCI]")
@@ -1201,7 +1286,8 @@ static Telegram apciPropertyValueInvalidParametersTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
-MEMORY_TEST_CASE(testCasePropertyValueInvalidParameters, tc_setup, apciPropertyValueInvalidParametersTelegrams);
+static Test_Case testCasePropertyValueInvalidParameters =
+    memoryTestCase("testCasePropertyValueInvalidParameters", tc_setup, apciPropertyValueInvalidParametersTelegrams);
 
 TEST_CASE("APCI property value services handle invalid parameters", "[protocol][APCI][apci-property]")
 {
@@ -1238,7 +1324,7 @@ static Telegram apciMasterResetTooShortTelegrams[] =
     // 4. the frame ends after the Erase Code, one octet short: no response, no restart
     {TEL_RX,  9, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x62, 0x03, 0x81, 0x08}},
     {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
-    TEL_CHECK_RESTART(RestartType::None),
+    checkRestart(RestartType::None),
     {END, 0, 0, 0, nullptr, {0}}
 };
 
@@ -1354,4 +1440,28 @@ TEST_CASE("APCI services ignore a frame shorter than their PDU", "[protocol][APC
         executeTest(bcuTypeToTest, &testCasePropertyDescriptionReadTooShort);
     }
     executeTest(bcuTypeToTest, &testCaseAdcReadTooShort);
+}
+
+TEST_CASE("setApciCommand keeps the APCI when the additional data exceeds 6 bit", "[protocol][APCI][apci-additional-data]")
+{
+    // the additional data are the 6 lower bits of the second APCI octet, higher bits belong to the APCI
+    // (KNX 03_03_07 v02.01.01: A_GroupValue_Response 3.1.2 Figure 6 p. 14 (6 bit or less), A_GroupValue_Write
+    // 3.1.3 Figure 8 p. 17 (6 bit or less), A_ADC_Response 3.5.2 Figure 73 p. 107 (Channel_nr), A_Memory_Response
+    // 3.5.3 Figure 75 p. 109 (number))
+    uint8_t telegram[SBLIB_MAX_APDU_LENGTH + 16] = {0};
+    initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD);
+    const auto tpci = telegramTpciIndex(telegram);
+
+    const ApciCommand command = GENERATE(APCI_GROUP_VALUE_WRITE_PDU, APCI_ADC_RESPONSE_PDU, APCI_MEMORY_RESPONSE_PDU);
+    const uint8_t additionalData = GENERATE(0x00, 0x3F, 0x40, 0x80, 0xC1, 0xFF);
+
+    setApciCommand(telegram, command, additionalData);
+
+    // for these commands apciCommand() contains the 6 data bits, so compare the command and the data separately
+    CHECK((apciCommand(telegram) & ~APCI_ADDITIONAL_DATA_Msk) == (command & ~APCI_ADDITIONAL_DATA_Msk));
+    CHECK((apciCommand(telegram) & APCI_ADDITIONAL_DATA_Msk) == (additionalData & APCI_ADDITIONAL_DATA_Msk));
+    CHECK((telegram[tpci + 1] & APCI_ADDITIONAL_DATA_Msk) == (additionalData & APCI_ADDITIONAL_DATA_Msk));
+    CHECK((telegram[tpci + 1] & ~APCI_ADDITIONAL_DATA_Msk) ==
+          (static_cast<uint8_t>(command) & ~APCI_ADDITIONAL_DATA_Msk));
+    CHECK((telegram[tpci] & 0x03) == (HIGH_BYTE(command) & 0x03));
 }

@@ -134,7 +134,8 @@ public:
      * value.
      *
      * @param objno - the ID of the communication object.
-     * @return The value of the com-object.
+     * @return The value of the com-object, nullptr if it is not completely in the user memory. Then
+     *         objectRead() returns 0, nothing is written and no flags are set, nothing is sent.
      */
     virtual uint8_t* objectValuePtr(int objno) = 0;
 

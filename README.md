@@ -11,17 +11,17 @@ cmake -P script/build-lpc.cmake
 cmake -DSB_JOBS=2 -P script/build-lpc.cmake
 ```
 Options (`-D<option>=<value>`) must be given before `-P`; options after `-P` are not seen by the script.
-This builds the sblib, the bootloader, the bootloader updater and every example with an Arm workflow preset
-(`build-arm-all`) in Release and Debug, one project after the other. An error stops the build and names the project
-and its log.
+This builds the sblib, the bootloader, the bootloader updater and every example with the workflow preset
+`build-arm-all` in Release and Debug, one project after the other; examples without CMake presets build in the IDE
+only. An error stops the build and names the project and its log.
 
 The script uses the first `arm-none-eabi-gcc` found in `-DARM_TOOLCHAIN_PATH=<dir>`, the environment variable
 `ARM_TOOLCHAIN_PATH` or `PATH`, and Ninja from `-DNINJA=<path>` or `PATH`. If one of them is missing, it downloads
 (versions as pinned in `script/tool-pins.txt`):
-- Arm GNU Toolchain 14.2.rel1 from [developer.arm.com](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads)
+- Arm GNU Toolchain 14.2.rel1 from [Arm](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads)
   (`mingw-w64-x86_64` on Windows, `x86_64` on Linux)
 - Ninja 1.12.1 from [ninja-build releases](https://github.com/ninja-build/ninja/releases/tag/v1.12.1)
-  (Linux only so far, on Windows install Ninja or pass `-DNINJA=`)
+  (`ninja-win.zip` on Windows, `ninja-linux.zip` on Linux)
 
 Version, URL, file name and SHA-256 of each download are pinned in `script/tool-pins.txt`. The files are
 extracted to `.toolchain/` in the checkout, nothing is installed elsewhere. `-DSB_NO_DOWNLOAD=ON` switches the
@@ -43,16 +43,20 @@ bash selfbus-setup.sh --yes           # no questions, default profile forks
 bash selfbus-setup.sh --dry-run       # only show the plan
 ```
 It checks the system, offers missing packages (`sudo apt-get`, only after asking), clones the apps
-(software-arm-incubation) with this library as submodule `software-arm-lib` on the branch of the chosen profile
-(`--profile forks|selfbus|darthyson|custom`), downloads CMake from `script/tool-pins.txt` only if the system CMake is
-older than 3.28, and runs a build check: `build-lpc.cmake` (Arm GNU Toolchain and Ninja go to `.toolchain/`) and
-out8-bcu1, optionally the host tests (`--with-host-tests`). The check uses `SOURCE_DATE_EPOCH=1735689600`, so the
-image hashes in `setup-report.txt` can be compared. Everything stays in the folder; `source selfbus-env.sh` sets
-`ARM_TOOLCHAIN_PATH` and `PATH`. A stopped run continues where it ended, `--restart` starts again. A run again in the
+(`repos/software-arm-incubation`) and this library next to them (`repos/software-arm-lib`, no submodule) on the
+branch of the chosen profile (`--profile forks|selfbus|darthyson|custom`), downloads CMake from
+`script/tool-pins.txt` only if the system CMake is older than 3.28, and runs a build check: `build-lpc.cmake` (Arm GNU
+Toolchain and Ninja go to `.toolchain/`) and out8-bcu1, optionally the host tests (`--with-host-tests`). The check
+uses `SOURCE_DATE_EPOCH=1735689600`, so the image hashes in `setup-report.txt` can be compared. Everything stays in
+the folder; `source selfbus-env.sh` sets `ARM_TOOLCHAIN_PATH`, `SB_PATH_TO_SBLIB_REPO` (the library for the CMake
+build of the apps) and `PATH`. A stopped run continues where it ended, `--restart` starts again. A run again in the
 same folder does not check the steps that are done already (its last line names them); `--restart` checks them again.
-`--help` lists all options. Offline tests: `bash script/setup/test/test-setup.sh`. The submodule pointer of the apps
-is not changed, so `git submodule update` in the apps would set the library back to that older commit; switch the
-branch in `software-arm-lib` instead.
+`--help` lists all options. Offline tests: `bash script/setup/test/test-setup.sh`. A folder of an earlier setup
+has the library in the former submodule path `repos/software-arm-incubation/software-arm-lib`: the script then stops
+before any step and changes nothing; move that clone to `repos/software-arm-lib` and run the script again with
+`--restart`. If both clones exist, it uses `repos/software-arm-lib` and warns about the old one. The profiles
+`selfbus` and `darthyson` clone apps that still have the submodule layout: their IDE projects and CMake do not find
+the library in `repos/software-arm-lib`, so these apps are to look at only.
 
 For the RP2350 it clones the Pico SDK 2.2.0 to `tools/` (commit checked, no submodules) and builds picotool there,
 with USB if `libusb-1.0-0-dev` and `pkg-config` are installed. For debugging it extracts the pinned xPack OpenOCD
@@ -79,7 +83,7 @@ VS Code, 9.5 GB with CLion. Step 0 asks for at least 4, 6 or 12 GB free; with MC
   rtos-views, peripheral-viewer), installed from the pinned VSIX files, not from the Marketplace. `workspace/code.sh`
   loads `selfbus-env.sh` and opens `workspace/selfbus.code-workspace`. Its folders are the projects of the build check
   (`out8-bcu1` of the apps, with the RP2350 part also `examples/rp2350-smoke` and `examples/rp2350-knx-bcu1`), the
-  library and the apps (without their copy of the library). The code completion of C/C++ takes the
+  library and the apps. The code completion of C/C++ takes the
   `compile_commands.json` that the build check wrote for these projects; CMake Tools takes the `CMakePresets.json` of
   each project folder and configures only when asked. At the first start confirm "Trust" for the folders of the
   workspace (Workspace Trust stays on, the extensions start only after it); to build from VS Code choose a preset
@@ -126,13 +130,19 @@ the workspace files; debugging on the board stays a manual step. Debugging the L
 [script/setup/selfbus-setup.cmd](script/setup/selfbus-setup.cmd) and
 [script/setup/selfbus-setup.ps1](script/setup/selfbus-setup.ps1) set up the LPC11xx and RP2350 build environment on
 Windows 11 x64, with the same steps, options, profiles and report as the Linux script. Copy both files into an empty
-folder (a short path such as `C:\sb` is best) and run the starter there from `cmd.exe` or PowerShell:
+folder (a short path such as `C:\sb` is best) and run the starter there from `cmd.exe` or PowerShell, or with a
+double click (its window then stays open at the end until you press a key; it does not wait from an open console,
+with `--yes`, or without a visible window such as in a scheduled task):
 ```
 selfbus-setup.cmd                     # guided, Enter takes the recommended answer
 selfbus-setup.cmd --yes               # no questions, default profile forks
 selfbus-setup.cmd --dry-run           # only show the plan
 ```
-No administrator rights are needed and nothing is installed into the system. The starter takes PowerShell 7.6 or
+Ctrl+C stops the script with exit code 130 as on Linux: the programs it runs (curl, git, cmake, ninja, the IDE) end
+with it (one that ignores Ctrl+C is ended three seconds later), `setup.log` names the step, and the next start (or
+`--resume`) continues at that step.
+No administrator rights are needed and nothing is installed into the system, except the MCUXpresso installer with
+`--ide mcuxpresso` after a question (see below). The starter takes PowerShell 7.6 or
 newer, otherwise it downloads the pinned portable PowerShell to `tools\`; step 3 takes `git` from `PATH`, otherwise
 the pinned MinGit; step 4 downloads the Arm GNU Toolchain, Ninja and, if the CMake in `PATH` is older than 3.28,
 CMake to `tools\`, all pinned in `script/tool-pins.txt` and checked with their SHA-256 before they are extracted.
@@ -145,7 +155,9 @@ both and no driver is installed. Without a probe the setup only says so. If a pr
 HID (for example after another tool installed a driver for it), assign WinUSB to its CMSIS-DAP interface with
 [Zadig](https://zadig.akeo.ie/) yourself; the setup does not change drivers. The build check and `setup-report.txt`
 are the same as on Linux (LPC11xx, RP2350 builds, OpenOCD, GDB); `selfbus-env.ps1` (dot-source it) and
-`selfbus-env.cmd` (call it) set `ARM_TOOLCHAIN_PATH`, `PICO_SDK_PATH`, `PICOTOOL_DIR` and `PATH`. `--no-rp` and
+`selfbus-env.cmd` (call it) set `ARM_TOOLCHAIN_PATH`, `PICO_SDK_PATH`, `PICOTOOL_DIR`, `SB_PATH_TO_SBLIB_REPO` and
+`PATH`. The library is cloned next to the apps as `repos\software-arm-lib`; a folder of an earlier setup with the
+library in `repos\software-arm-incubation\software-arm-lib` stops as on Linux. `--no-rp` and
 `--no-debug` leave out the RP2350 part and the debug tools. `--probe-check [--probe-target rp2350|lpc1115]` connects
 OpenOCD with `openocd/sbdap_pico2.cfg` or `openocd/sbdap_lpc1115.cfg` to a plugged in probe and target and only reads
 (`init`, `targets`, `shutdown`); without it the setup touches no hardware. The script only reports whether long paths
@@ -155,10 +167,10 @@ takes a while; the script adds no exclusion. Windows 10 is not tested (the scrip
 `pwsh -NoProfile -File script/setup/test/test-setup.ps1 <new folder>`.
 
 ### IDE (Windows)
-Step 5 sets up VS Code or CLion as on Linux: `--ide vscode` (default, also with `--yes`), `--ide clion` or `--ide none`;
-without the option the script asks. The MCUXpresso IDE is not part of the Windows setup yet (`--ide mcuxpresso` stops).
-The ZIP of the IDE (VS Code `win32-x64`, CLion `.win.zip`) and the VSIX files are pinned in `script/tool-pins.txt`,
-checked with their SHA-256 before they are extracted or installed, and the ZIP is removed after that. Space (Windows
+Step 5 sets up an IDE as on Linux: `--ide vscode` (default, also with `--yes`), `--ide clion`, `--ide mcuxpresso` (not
+with `--yes`) or `--ide none`; without the option the script asks. The ZIP of VS Code (`win32-x64`) or CLion
+(`.win.zip`) and the VSIX files are pinned in `script/tool-pins.txt`, checked with their SHA-256 before they are
+extracted or installed, and the ZIP is removed after that. Space (Windows
 11): VS Code with its extensions takes about 1.4 GB, CLion about 6.7 GB extracted (2.4 GB archive while it is
 extracted); a whole setup about 2.8 GB without an IDE, 4.3 GB with VS Code, 9.5 GB with CLion. Step 0 asks for at least
 4, 6 or 14 GB free.
@@ -172,10 +184,33 @@ extracted); a whole setup about 2.8 GB without an IDE, 4.3 GB with VS Code, 9.5 
   `workspace\clion.cmd`, so it finds the tools of `selfbus-env.cmd`, and open a project folder with
   `CMakePresets.json`; nothing is written to `.idea\` in the repositories. CLion itself keeps its settings, caches
   and logs in your user profile (`%APPDATA%\JetBrains`, `%LOCALAPPDATA%\JetBrains`), as any CLion does.
+- **MCUXpresso** (version 25.6.136) is set up half-automatically as on Linux:
+  - Download: download `MCUXpressoIDE_25.6.136.exe` with your NXP account from
+    [nxp.com/mcuxpresso/ide](https://www.nxp.com/mcuxpresso/ide) and put it into `downloads\` of the setup folder. The
+    script waits for it (Enter looks again, `q` stops, `selfbus-setup.cmd --resume` continues) and checks its size and
+    SHA-256 against `script/tool-pins.txt` before anything runs; a link is refused.
+  - Administrator rights: one question (default no) names the installer; only `y` runs it with
+    `Start-Process -Verb RunAs`, Windows asks with UAC. The file is checked once more right before it runs.
+  - License: the installer of NXP shows it in its window, you accept it yourself; the script sends no input and
+    chooses no option. Keep its folder `C:\nxp\MCUXpressoIDE_25.6.136`.
+
+  If that folder holds the IDE 25.6.136 already (the version is read from its product plugin), nothing is installed.
+  NXP's installer also installs LinkServer, the MCU-Link installer, LPCScrypt and USB drivers of debug probes. The
+  report lists under "Not in the folder" the IDE folder with its uninstaller (`unins000.exe`, or Windows settings,
+  Apps), the other folders in `C:\nxp` and the folders the IDE writes to your user profile (`.eclipse`, `.p2`,
+  `.nxp`, `mcuxpresso`, `Documents\MCUXpressoIDE_25.6.136`). The installer needs about 1.1 GB in `downloads\`
+  (step 0 asks for 6 GB in the folder), the IDE about 2.4 GB on the drive of `C:\nxp` (step 0 asks for 4 GB there).
+  `workspace\mcuxpresso-ws\` gets sblib, `vendor\CMSIS_CORE_LPC11xx`, logging and out8-bcu1 imported from the
+  clones without a copy, headless with `mcuxpressoidec.exe` (no window, time limit); the `.cproject` rewrites of the
+  IDE are reset as on Linux, only for files that had no changes before. Start the IDE with
+  `workspace\mcuxpresso.cmd`. The build check (7j) builds CMSIS_CORE_LPC11xx and sblib in Release and then out8-bcu1
+  "Release o8 4t" headless and fails if a build has errors or the repositories changed. No LinkServer setup and no
+  debugging in the IDE.
 
 The starters in `workspace\` start the IDE and end, so no console window has to stay open. The build check (7i)
-starts the IDE only with `--version` (no window), compares VS Code, its commit and extensions or the CLion version
-with the pins and checks that the files in `workspace\` are there and valid JSON.
+starts VS Code and CLion only with `--version` (no window; CLion with a time limit, its version line may come after
+warnings of its runtime), compares VS Code, its commit and extensions or the CLion version with the pins, finds the
+MCUXpresso IDE of the pinned version and checks that the files in `workspace\` are there and valid JSON.
 
 ## Unit tests of the sblib
 For unit testing of the sblib, the following projects must be imported into the workspace and opened:  

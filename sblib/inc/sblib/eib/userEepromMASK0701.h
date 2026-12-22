@@ -1,11 +1,11 @@
 #ifndef SBLIB_KNX_USEREEPROM_MASK0701_H_
 #define SBLIB_KNX_USEREEPROM_MASK0701_H_
 
-#include <sblib/eib/userEepromBCU2.h>
+#include "sblib/eib/userEepromBCU2.h"
 
 
 /** Number of interface objects supported, each has a byte in the load state field */
-constexpr uint8_t INTERFACE_OBJECT_COUNT = UserEepromBCU2::LOAD_STATE_COUNT;
+constexpr uint8_t InterfaceObjectCount = UserEepromBCU2::LOAD_STATE_COUNT;
 
 /**
  * The BCU BIM M112 MaskVersion 0x0701 User EEPROM
@@ -30,19 +30,19 @@ public:
      * @param backend Keeps the bytes, its size must be @ref SIZE
      */
     explicit UserEepromMASK0701(UserEepromBackend* backend) :
-        UserEepromBCU2(0x3f00, SIZE, backend, fieldsShiftMask0701)
+        UserEepromBCU2(0x3f00, SIZE, backend, FieldsShiftMask0701)
     {}
 
     static constexpr uint32_t SIZE = 3072; //!< size of the user EEPROM in bytes
 
     /// Bytes the fields of the system interface objects (load states, table addresses, serial number, ...) are moved
     /// down from the BCU2 layout: 0x370-0x3d5 + 0x3f00 - 0x300 = 0x3f70-0x3fd5, below the application at 0x4000
-    static constexpr uint16_t fieldsShiftMask0701 = 0x300;
+    static constexpr uint16_t FieldsShiftMask0701 = 0x300;
 
 protected:
     // BIM M112 (Mask 0x0701) has a fixed start and size of the EEPROM, so make constructor protected
     UserEepromMASK0701(const uint32_t start, const uint32_t size, const uint32_t flashSize,
-                       const uint16_t shift = fieldsShiftMask0701)
+                       const uint16_t shift = FieldsShiftMask0701)
        :
         UserEepromBCU2(start, size, flashSize, shift) {}
 };

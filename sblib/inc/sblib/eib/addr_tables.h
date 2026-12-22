@@ -81,6 +81,15 @@ protected:
         ownAddressEntries(aOwnAddressEntries)
     {}
 
+    /** @return Index of the last group address of a table of length @p length, less than 1 if there is none */
+    [[nodiscard]] int lastGroupAddressIndex(const uint16_t length) const { return length - ownAddressEntries; }
+
+    /** @return Offset of the group address @p index (1 for the first one) in the address table */
+    [[nodiscard]] uint32_t groupAddressOffset(const int index) const
+    {
+        return lengthOctets + 2 * (ownAddressEntries + index - 1);
+    }
+
 private:
     uint8_t lengthOctets;      //!< Size of the length field, the entries follow it
     uint8_t ownAddressEntries; //!< Entries in front of the first group address (our own physical address)

@@ -29,7 +29,7 @@ bool MASK0701::processApciMemoryReadPDU(const int addressStart, uint8_t* payLoad
 {
     // special handling of DMP_LoadStateMachineRead_RCo_Mem (APCI_MEMORY_READ_PDU)
     // See KNX Spec. 3/5/2 3.30.2 p.121  (deprecated)
-    if (addressStart >= LOAD_STATE_ADDR && addressStart < LOAD_STATE_ADDR + INTERFACE_OBJECT_COUNT)
+    if (addressStart >= LOAD_STATE_ADDR && addressStart < LOAD_STATE_ADDR + InterfaceObjectCount)
     {
         const unsigned int objectIdx = addressStart - LOAD_STATE_ADDR;
         if (!userEeprom->readLoadStates(objectIdx, payLoad, lengthPayLoad))
@@ -52,7 +52,7 @@ bool MASK0701::processApciMemoryWritePDU(const int addressStart, uint8_t* payLoa
     {
         const unsigned int objectIdx = payLoad[0] >> 4;
         DB_PROPERTIES(serial.println(" LOAD_CONTROL_ADDR: objectIdx:", objectIdx, HEX));
-        if (objectIdx < INTERFACE_OBJECT_COUNT)
+        if (objectIdx < InterfaceObjectCount)
         {
             const int state = properties->loadProperty(objectIdx, &payLoad[0], lengthPayLoad);
             static_cast<void>(storeLoadState(objectIdx, state)); // read at LOAD_STATE_ADDR, also Error
