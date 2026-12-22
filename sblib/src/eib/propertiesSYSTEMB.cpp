@@ -16,6 +16,7 @@
 #include <sblib/eib/propertiesSYSTEMB.h>
 #include <sblib/eib/systemb.h>
 #include <sblib/eib/bus.h>
+#include "sblib/eib/knx_lpdu.h"
 
 /**
  * NOT IMPLEMENTED!
@@ -360,12 +361,15 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
     const PropertyDataType type = def->type();
     uint8_t* valuePtr = def->valuePointer(bcu);
 
-    const uint8_t* data = bcu->bus->telegram + 12;
+    // The data follow the APCI, object index, property ID, count and start index
+    // (KNX 03_03_07 v02.01.01 3.4.4.2, Figure 48, p. 66)
+    const uint8_t* telegram = bcu->bus->telegram;
+    const uint8_t* data = apciPropertyData(telegram);
     int len;
 
     if (type == PDT_CONTROL)
     {
-        len = bcu->bus->telegramLen - 13;
+        len = apduLength(telegram) - PROPERTY_VALUE_HEADER_LENGTH;
         const int state = loadProperty(objectIdx, data, len);
         bcu->userEeprom->loadState()[objectIdx] = state;
         sendBuffer[12] = state;

@@ -17,12 +17,22 @@
 #define APCI_HIGH_BYTE       (6)
 #define APCI_LOW_BYTE        (7)
 
+// APCI bits 9 and 8 in the bits 1 and 0 of the TPCI octet (KNX 03_03_07 v02.01.01 2.1, Figure 3, p. 8)
+constexpr uint8_t APCI_HIGH_BITS_Pos = 0;
+constexpr uint8_t APCI_HIGH_BITS_Msk = 0x03 << APCI_HIGH_BITS_Pos;
+
 // Additional data (e.g. 6 bit or less group value, ADC channel number, memory number) in the lower 6 bits of the
 // second APCI octet, the bits 7 and 6 of that octet belong to the APCI
 // (KNX 03_03_07 v02.01.01: A_GroupValue_Response 3.1.2 Figure 6 p. 14, A_GroupValue_Write 3.1.3 Figure 8 p. 17,
 // A_ADC_Response 3.5.2 Figure 73 p. 107, A_Memory_Response 3.5.3 Figure 75 p. 109).
 constexpr uint8_t APCI_ADDITIONAL_DATA_Pos = 0;
 constexpr uint8_t APCI_ADDITIONAL_DATA_Msk = 0x3f << APCI_ADDITIONAL_DATA_Pos;
+
+/**
+ * Octet of the first data byte of an A_GroupValue_Response-PDU or A_GroupValue_Write-PDU with a value of more than
+ * 6 bit (KNX 03_03_07 v02.01.01 3.1.2 Figure 6 p. 14, 3.1.3 Figure 8 p. 17)
+ */
+constexpr uint8_t APCI_GROUP_VALUE_DATA_OFFSET = APCI_LOW_BYTE + 1;
 
 /**
  * A_Memory_Read-PDU, A_Memory_Response-PDU and A_Memory_Write-PDU: octets and limits,
@@ -42,6 +52,53 @@ constexpr uint8_t APCI_MEMORY_HEADER_LENGTH = APCI_MEMORY_DATA_OFFSET - APCI_LOW
  * Largest number that fits into a standard frame
  */
 constexpr uint8_t APCI_MEMORY_MAX_NUMBER = LPDU_STANDARD_MAX_APDU_LENGTH - APCI_MEMORY_HEADER_LENGTH;
+
+/**
+ * A_PropertyValue_Read-PDU, A_PropertyValue_Response-PDU and A_PropertyValue_Write-PDU: octets and fields
+ * (KNX 03_03_07 v02.01.01 3.4.4.1, Figures 46 and 47, p. 63, and 3.4.4.2, Figure 48, p. 66)
+ */
+constexpr uint8_t APCI_PROPERTY_OBJECT_INDEX_BYTE = APCI_LOW_BYTE + 1;               //!< Octet of the object index
+constexpr uint8_t APCI_PROPERTY_ID_BYTE = APCI_PROPERTY_OBJECT_INDEX_BYTE + 1;       //!< Octet of the property ID
+constexpr uint8_t APCI_PROPERTY_COUNT_BYTE = APCI_PROPERTY_ID_BYTE + 1;              //!< Octet of count and start index
+constexpr uint8_t APCI_PROPERTY_START_INDEX_LOW_BYTE = APCI_PROPERTY_COUNT_BYTE + 1; //!< Octet of start index 7..0
+constexpr uint8_t APCI_PROPERTY_DATA_OFFSET = APCI_PROPERTY_START_INDEX_LOW_BYTE + 1; //!< Octet of the first data byte
+
+/**
+ * Octet of the property index of an A_PropertyDescription_Read-PDU, behind object index and property ID as in
+ * the property value PDUs (KNX 03_03_07 v02.01.01 3.4.3.1, Figure 29, p. 56)
+ */
+constexpr uint8_t APCI_PROPERTY_DESCRIPTION_INDEX_BYTE = APCI_PROPERTY_ID_BYTE + 1;
+
+/**
+ * Octet of the read count of an A_ADC_Read-PDU (KNX 03_03_07 v02.01.01 3.5.2, Figure 72, p. 106)
+ */
+constexpr uint8_t APCI_ADC_READ_COUNT_BYTE = APCI_LOW_BYTE + 1;
+
+/**
+ * A_Restart-PDU with restart type 1: octets of erase code and channel number
+ * (KNX 03_03_07 v02.01.01 3.4.2.2, Figure 40, p. 52)
+ */
+constexpr uint8_t APCI_RESTART_ERASE_CODE_BYTE = APCI_LOW_BYTE + 1;
+constexpr uint8_t APCI_RESTART_CHANNEL_NUMBER_BYTE = APCI_RESTART_ERASE_CODE_BYTE + 1;
+
+/**
+ * A_IndividualAddressSerialNumber_Read-PDU and A_IndividualAddressSerialNumber_Write-PDU: the serial number of
+ * 6 octets, in the write PDU followed by the new address (KNX 03_03_07 v02.01.01 3.2.4, Figure 12, p. 21, and 3.2.5,
+ * Figure 14, p. 23)
+ */
+constexpr uint8_t APCI_SERIAL_NUMBER_OFFSET = APCI_LOW_BYTE + 1; //!< Octet of the first serial number octet
+constexpr uint8_t APCI_SERIAL_NUMBER_LENGTH = 6;                 //!< Octets of the serial number
+constexpr uint8_t APCI_SERIAL_NUMBER_NEW_ADDRESS_HIGH_BYTE = APCI_SERIAL_NUMBER_OFFSET + APCI_SERIAL_NUMBER_LENGTH;
+constexpr uint8_t APCI_SERIAL_NUMBER_NEW_ADDRESS_LOW_BYTE = APCI_SERIAL_NUMBER_NEW_ADDRESS_HIGH_BYTE + 1;
+
+/**
+ * Number of elements in the upper 4 bits and start index bits 11..8 in the lower 4 bits of
+ * @ref APCI_PROPERTY_COUNT_BYTE
+ */
+constexpr uint8_t APCI_PROPERTY_COUNT_Pos = 4;
+constexpr uint8_t APCI_PROPERTY_COUNT_Msk = 0x0f << APCI_PROPERTY_COUNT_Pos;
+constexpr uint8_t APCI_PROPERTY_START_INDEX_HIGH_Pos = 0;
+constexpr uint8_t APCI_PROPERTY_START_INDEX_HIGH_Msk = 0x0f << APCI_PROPERTY_START_INDEX_HIGH_Pos;
 
 /**
  * Application Layer commands (APCI)
@@ -174,57 +231,299 @@ ApciCommand apciCommand(unsigned char* telegram);
 void setApciCommand(unsigned char* telegram, ApciCommand newApciCommand, uint8_t additionalData);
 
 /**
+ * @brief Get the index of an APDU octet in a telegram of either frame format
+ * @details The octets of the APDU follow the TPCI octet, which is octet 6 of a standard frame and octet 7 of an
+ *          extended frame (see tpciIndex()).
+ * @param tpciOctet     Index of the TPCI octet of the telegram, see tpciIndex()
+ * @param standardIndex The index of the octet in a standard frame, e.g. @ref APCI_LOW_BYTE
+ * @return The index of the octet in the telegram, 32 bit wide so that it indexes the buffer without narrowing
+ */
+[[nodiscard]] ALWAYS_INLINE uint32_t apduOctetIndex(const uint8_t tpciOctet, const uint8_t standardIndex)
+{
+    return (tpciOctet + standardIndex - APCI_HIGH_BYTE);
+}
+
+/**
+ * @brief Get the index of an APDU octet in a telegram of either frame format
+ * @details Use the variant with the index of the TPCI octet to access several octets of one telegram.
+ * @param telegram      Pointer to the telegram buffer, the frame type must be set
+ * @param standardIndex The index of the octet in a standard frame, e.g. @ref APCI_LOW_BYTE
+ * @return The index of the octet in the telegram, 32 bit wide so that it indexes the buffer without narrowing
+ */
+[[nodiscard]] ALWAYS_INLINE uint32_t apduOctetIndex(const uint8_t* telegram, const uint8_t standardIndex)
+{
+    return (apduOctetIndex(tpciIndex(telegram), standardIndex));
+}
+
+/**
+ * @brief Get the 10 bit APCI of a telegram, with the additional data in its lower 6 bits
+ * @param telegram  Pointer to the telegram buffer, the frame type must be set
+ * @param tpciOctet Index of the TPCI octet of the telegram, see tpciIndex()
+ * @return The APCI bits 9..0
+ */
+[[nodiscard]] ALWAYS_INLINE uint16_t apciValue(const uint8_t* telegram, const uint8_t tpciOctet)
+{
+    const uint8_t highBits =
+            (telegram[apduOctetIndex(tpciOctet, APCI_HIGH_BYTE)] & APCI_HIGH_BITS_Msk) >> APCI_HIGH_BITS_Pos;
+    return (makeWord(highBits, telegram[apduOctetIndex(tpciOctet, APCI_LOW_BYTE)]));
+}
+
+/**
+ * @brief Get the 10 bit APCI of a telegram, with the additional data in its lower 6 bits
+ * @param telegram Pointer to the telegram buffer, the frame type must be set
+ * @return The APCI bits 9..0
+ */
+[[nodiscard]] ALWAYS_INLINE uint16_t apciValue(const uint8_t* telegram)
+{
+    return (apciValue(telegram, tpciIndex(telegram)));
+}
+
+/**
+ * @brief Get the additional data in the lower 6 bits of the APCI, e.g. the channel of an A_ADC_Read-PDU or the
+ *        descriptor type of an A_DeviceDescriptor_Read-PDU
+ * @param telegram  Pointer to the telegram buffer, the frame type must be set
+ * @param tpciOctet Index of the TPCI octet of the telegram, see tpciIndex()
+ * @return The 6 bit additional data
+ */
+[[nodiscard]] ALWAYS_INLINE uint8_t apciAdditionalData(const uint8_t* telegram, const uint8_t tpciOctet)
+{
+    return ((telegram[apduOctetIndex(tpciOctet, APCI_LOW_BYTE)] & APCI_ADDITIONAL_DATA_Msk) >>
+            APCI_ADDITIONAL_DATA_Pos);
+}
+
+/**
+ * @brief Get the additional data in the lower 6 bits of the APCI, e.g. the channel of an A_ADC_Read-PDU or the
+ *        descriptor type of an A_DeviceDescriptor_Read-PDU
+ * @param telegram Pointer to the telegram buffer, the frame type must be set
+ * @return The 6 bit additional data
+ */
+[[nodiscard]] ALWAYS_INLINE uint8_t apciAdditionalData(const uint8_t* telegram)
+{
+    return (apciAdditionalData(telegram, tpciIndex(telegram)));
+}
+
+/**
+ * @brief Get the value of an A_GroupValue_Response-PDU or A_GroupValue_Write-PDU with a value of more than 6 bit
+ * @param telegram Pointer to the telegram buffer, the frame type must be set
+ * @return Pointer to the first data byte
+ */
+[[nodiscard]] ALWAYS_INLINE const uint8_t* apciGroupValueData(const uint8_t* telegram)
+{
+    return (&telegram[apduOctetIndex(telegram, APCI_GROUP_VALUE_DATA_OFFSET)]);
+}
+
+/**
+ * @brief Get the object index of an A_PropertyValue_Read-PDU, A_PropertyValue_Response-PDU or
+ *        A_PropertyValue_Write-PDU
+ * @param telegram  Pointer to the telegram buffer, the frame type must be set
+ * @param tpciOctet Index of the TPCI octet of the telegram, see tpciIndex()
+ * @return The object index
+ */
+[[nodiscard]] ALWAYS_INLINE uint8_t apciPropertyObjectIndex(const uint8_t* telegram, const uint8_t tpciOctet)
+{
+    return (telegram[apduOctetIndex(tpciOctet, APCI_PROPERTY_OBJECT_INDEX_BYTE)]);
+}
+
+/**
+ * @brief Get the object index of an A_PropertyValue_Read-PDU, A_PropertyValue_Response-PDU or
+ *        A_PropertyValue_Write-PDU
+ * @param telegram Pointer to the telegram buffer, the frame type must be set
+ * @return The object index
+ */
+[[nodiscard]] ALWAYS_INLINE uint8_t apciPropertyObjectIndex(const uint8_t* telegram)
+{
+    return (apciPropertyObjectIndex(telegram, tpciIndex(telegram)));
+}
+
+/**
+ * @brief Get the property ID of an A_PropertyValue_Read-PDU, A_PropertyValue_Response-PDU or
+ *        A_PropertyValue_Write-PDU
+ * @param telegram  Pointer to the telegram buffer, the frame type must be set
+ * @param tpciOctet Index of the TPCI octet of the telegram, see tpciIndex()
+ * @return The property ID
+ */
+[[nodiscard]] ALWAYS_INLINE uint8_t apciPropertyId(const uint8_t* telegram, const uint8_t tpciOctet)
+{
+    return (telegram[apduOctetIndex(tpciOctet, APCI_PROPERTY_ID_BYTE)]);
+}
+
+/**
+ * @brief Get the property ID of an A_PropertyValue_Read-PDU, A_PropertyValue_Response-PDU or
+ *        A_PropertyValue_Write-PDU
+ * @param telegram Pointer to the telegram buffer, the frame type must be set
+ * @return The property ID
+ */
+[[nodiscard]] ALWAYS_INLINE uint8_t apciPropertyId(const uint8_t* telegram)
+{
+    return (apciPropertyId(telegram, tpciIndex(telegram)));
+}
+
+/**
+ * @brief Get the number of elements of an A_PropertyValue_Read-PDU, A_PropertyValue_Response-PDU or
+ *        A_PropertyValue_Write-PDU
+ * @param telegram  Pointer to the telegram buffer, the frame type must be set
+ * @param tpciOctet Index of the TPCI octet of the telegram, see tpciIndex()
+ * @return The 4 bit number of elements
+ */
+[[nodiscard]] ALWAYS_INLINE uint8_t apciPropertyCount(const uint8_t* telegram, const uint8_t tpciOctet)
+{
+    return ((telegram[apduOctetIndex(tpciOctet, APCI_PROPERTY_COUNT_BYTE)] & APCI_PROPERTY_COUNT_Msk) >>
+            APCI_PROPERTY_COUNT_Pos);
+}
+
+/**
+ * @brief Get the number of elements of an A_PropertyValue_Read-PDU, A_PropertyValue_Response-PDU or
+ *        A_PropertyValue_Write-PDU
+ * @param telegram Pointer to the telegram buffer, the frame type must be set
+ * @return The 4 bit number of elements
+ */
+[[nodiscard]] ALWAYS_INLINE uint8_t apciPropertyCount(const uint8_t* telegram)
+{
+    return (apciPropertyCount(telegram, tpciIndex(telegram)));
+}
+
+/**
+ * @brief Get the data of an A_PropertyValue_Response-PDU or A_PropertyValue_Write-PDU
+ * @param telegram Pointer to the telegram buffer, the frame type must be set
+ * @return Pointer to the first data byte
+ */
+[[nodiscard]] ALWAYS_INLINE uint8_t* apciPropertyData(uint8_t* telegram)
+{
+    return (&telegram[apduOctetIndex(telegram, APCI_PROPERTY_DATA_OFFSET)]);
+}
+
+/**
+ * @brief Get the data of an A_PropertyValue_Response-PDU or A_PropertyValue_Write-PDU
+ * @param telegram Pointer to the telegram buffer, the frame type must be set
+ * @return Pointer to the first data byte
+ */
+[[nodiscard]] ALWAYS_INLINE const uint8_t* apciPropertyData(const uint8_t* telegram)
+{
+    return (&telegram[apduOctetIndex(telegram, APCI_PROPERTY_DATA_OFFSET)]);
+}
+
+/**
  * @brief Get the number of an A_Memory_Read-PDU, A_Memory_Response-PDU or A_Memory_Write-PDU
- * @param telegram Pointer to the telegram buffer
+ * @param telegram Pointer to the telegram buffer, the frame type must be set
  * @return The 6 bit number of data bytes
  */
 [[nodiscard]] ALWAYS_INLINE uint8_t apciMemoryNumber(const uint8_t* telegram)
 {
-    return ((telegram[APCI_LOW_BYTE] & APCI_ADDITIONAL_DATA_Msk) >> APCI_ADDITIONAL_DATA_Pos);
+    return ((telegram[apduOctetIndex(telegram, APCI_LOW_BYTE)] & APCI_ADDITIONAL_DATA_Msk) >> APCI_ADDITIONAL_DATA_Pos);
 }
 
 /**
  * @brief Set the number of an A_Memory_Read-PDU, A_Memory_Response-PDU or A_Memory_Write-PDU,
  *        the APCI bits in the same octet are kept
- * @param telegram  Pointer to the telegram buffer
+ * @param telegram  Pointer to the telegram buffer, the frame type must be set
  * @param newNumber The number of data bytes, only the lower 6 bits are used
  */
 ALWAYS_INLINE void setApciMemoryNumber(uint8_t* telegram, const uint8_t newNumber)
 {
-    telegram[APCI_LOW_BYTE] &= static_cast<uint8_t>(~APCI_ADDITIONAL_DATA_Msk);
-    telegram[APCI_LOW_BYTE] |= static_cast<uint8_t>((newNumber << APCI_ADDITIONAL_DATA_Pos) & APCI_ADDITIONAL_DATA_Msk);
+    const uint32_t numberOctet = apduOctetIndex(telegram, APCI_LOW_BYTE);
+    telegram[numberOctet] &= static_cast<uint8_t>(~APCI_ADDITIONAL_DATA_Msk);
+    telegram[numberOctet] |= static_cast<uint8_t>((newNumber << APCI_ADDITIONAL_DATA_Pos) & APCI_ADDITIONAL_DATA_Msk);
 }
 
 /**
  * @brief Get the address of an A_Memory_Read-PDU, A_Memory_Response-PDU or A_Memory_Write-PDU
- * @param telegram Pointer to the telegram buffer
+ * @param telegram Pointer to the telegram buffer, the frame type must be set
  * @return The memory address
  */
 [[nodiscard]] ALWAYS_INLINE uint16_t apciMemoryAddress(const uint8_t* telegram)
 {
-    return (makeWord(telegram[APCI_MEMORY_ADDRESS_HIGH_BYTE], telegram[APCI_MEMORY_ADDRESS_LOW_BYTE]));
+    return (makeWord(telegram[apduOctetIndex(telegram, APCI_MEMORY_ADDRESS_HIGH_BYTE)],
+                     telegram[apduOctetIndex(telegram, APCI_MEMORY_ADDRESS_LOW_BYTE)]));
 }
 
 /**
  * @brief Set the address of an A_Memory_Read-PDU, A_Memory_Response-PDU or A_Memory_Write-PDU
- * @param telegram   Pointer to the telegram buffer
+ * @param telegram   Pointer to the telegram buffer, the frame type must be set
  * @param newAddress The memory address
  */
 ALWAYS_INLINE void setApciMemoryAddress(uint8_t* telegram, const uint16_t newAddress)
 {
-    telegram[APCI_MEMORY_ADDRESS_HIGH_BYTE] = highByte(newAddress);
-    telegram[APCI_MEMORY_ADDRESS_LOW_BYTE] = lowByte(newAddress);
+    telegram[apduOctetIndex(telegram, APCI_MEMORY_ADDRESS_HIGH_BYTE)] = highByte(newAddress);
+    telegram[apduOctetIndex(telegram, APCI_MEMORY_ADDRESS_LOW_BYTE)] = lowByte(newAddress);
 }
 
 /**
  * @brief Get the data of an A_Memory_Response-PDU or A_Memory_Write-PDU
- * @param telegram Pointer to the telegram buffer
+ * @param telegram Pointer to the telegram buffer, the frame type must be set
  * @return Pointer to the first data byte
  */
 [[nodiscard]] ALWAYS_INLINE uint8_t* apciMemoryData(uint8_t* telegram)
 {
-    return (&telegram[APCI_MEMORY_DATA_OFFSET]);
+    return (&telegram[apduOctetIndex(telegram, APCI_MEMORY_DATA_OFFSET)]);
 }
 
+
+/**
+ * @brief Get the property index of an A_PropertyDescription_Read-PDU
+ * @param telegram  Pointer to the telegram buffer, the frame type must be set
+ * @param tpciOctet Index of the TPCI octet of the telegram, see tpciIndex()
+ * @return The property index
+ */
+[[nodiscard]] ALWAYS_INLINE uint8_t apciPropertyDescriptionIndex(const uint8_t* telegram, const uint8_t tpciOctet)
+{
+    return (telegram[apduOctetIndex(tpciOctet, APCI_PROPERTY_DESCRIPTION_INDEX_BYTE)]);
+}
+
+/**
+ * @brief Get the read count of an A_ADC_Read-PDU
+ * @param telegram  Pointer to the telegram buffer, the frame type must be set
+ * @param tpciOctet Index of the TPCI octet of the telegram, see tpciIndex()
+ * @return The number of consecutive reads of the AD converter
+ */
+[[nodiscard]] ALWAYS_INLINE uint8_t apciAdcReadCount(const uint8_t* telegram, const uint8_t tpciOctet)
+{
+    return (telegram[apduOctetIndex(tpciOctet, APCI_ADC_READ_COUNT_BYTE)]);
+}
+
+/**
+ * @brief Get the erase code of an A_Restart-PDU with restart type 1
+ * @param telegram  Pointer to the telegram buffer, the frame type must be set
+ * @param tpciOctet Index of the TPCI octet of the telegram, see tpciIndex()
+ * @return The erase code
+ */
+[[nodiscard]] ALWAYS_INLINE uint8_t apciRestartEraseCode(const uint8_t* telegram, const uint8_t tpciOctet)
+{
+    return (telegram[apduOctetIndex(tpciOctet, APCI_RESTART_ERASE_CODE_BYTE)]);
+}
+
+/**
+ * @brief Get the channel number of an A_Restart-PDU with restart type 1
+ * @param telegram  Pointer to the telegram buffer, the frame type must be set
+ * @param tpciOctet Index of the TPCI octet of the telegram, see tpciIndex()
+ * @return The channel number
+ */
+[[nodiscard]] ALWAYS_INLINE uint8_t apciRestartChannelNumber(const uint8_t* telegram, const uint8_t tpciOctet)
+{
+    return (telegram[apduOctetIndex(tpciOctet, APCI_RESTART_CHANNEL_NUMBER_BYTE)]);
+}
+
+/**
+ * @brief Get the serial number of an A_IndividualAddressSerialNumber_Read-PDU or
+ *        A_IndividualAddressSerialNumber_Write-PDU
+ * @param telegram  Pointer to the telegram buffer, the frame type must be set
+ * @param tpciOctet Index of the TPCI octet of the telegram, see tpciIndex()
+ * @return Pointer to the first of the @ref APCI_SERIAL_NUMBER_LENGTH octets
+ */
+[[nodiscard]] ALWAYS_INLINE const uint8_t* apciSerialNumber(const uint8_t* telegram, const uint8_t tpciOctet)
+{
+    return (&telegram[apduOctetIndex(tpciOctet, APCI_SERIAL_NUMBER_OFFSET)]);
+}
+
+/**
+ * @brief Get the new address of an A_IndividualAddressSerialNumber_Write-PDU
+ * @param telegram  Pointer to the telegram buffer, the frame type must be set
+ * @param tpciOctet Index of the TPCI octet of the telegram, see tpciIndex()
+ * @return The new individual address
+ */
+[[nodiscard]] ALWAYS_INLINE uint16_t apciSerialNumberNewAddress(const uint8_t* telegram, const uint8_t tpciOctet)
+{
+    return (makeWord(telegram[apduOctetIndex(tpciOctet, APCI_SERIAL_NUMBER_NEW_ADDRESS_HIGH_BYTE)],
+                     telegram[apduOctetIndex(tpciOctet, APCI_SERIAL_NUMBER_NEW_ADDRESS_LOW_BYTE)]));
+}
 
 #endif /* SBLIB_KNX_APCI_H_ */
