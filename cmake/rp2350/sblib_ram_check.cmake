@@ -21,6 +21,9 @@
 # The message names the function, its caller and its source file; the object file of that source file belongs into
 # both EXCLUDE_FILE lists. The script sees only functions: it fails as well if the two lists differ, otherwise the
 # constants of an object could stay in flash while its code runs from RAM.
+# An inline function of a sblib header lies where the linker takes its copy from, often an object of the application
+# in flash (e.g. UserRamBCU1::statusOffset() with an own BCU on BcuBase): SBLIB_RAM_FUNCTION (sblib/ram_function.h)
+# places every copy in RAM. Its vtable stays with the object that emits it.
 # REPORT=<file>: also lists every direct call from any RAM function into the flash (measurement, never an error).
 
 cmake_minimum_required(VERSION 3.23)
@@ -83,15 +86,30 @@ set(RAM_CHECK_ENTRY_PATTERNS
 # Measured in the RP programs (examples/rp2350-knx-bcu1 and the five of examples/rp2350-bcu-types, Release and Debug):
 # UserEeprom::readBlock() in all six, the functions of UserEepromBCU2 and AddrTablesBCU2 in the five bcu-types, those of
 # UserEepromSYSTEMB and AddrTablesSYSTEMB only in rp2350-bcu-systemb.
+# - a program with its own BCU on BcuBase (no BcuDefault) may have no address table and no user EEPROM: the patterns of
+#   AddrTables, UserEeprom::readBlock() and BcuDefault::layerStatus() must match only if the program has a function of a
+#   class whose name begins with one of these three (e.g. AddrTablesBCU1, UserEepromBCU2). A program of BcuDefault has
+#   all three: with one of them renamed, the other two still make its patterns required (all three renamed at once
+#   would not). A class name in a parameter (e.g. Bus::setAddressTable(AddrTables*)) does not count.
 set(RAM_CHECK_CONDITIONAL_PATTERNS
     "^_ZNK14UserEepromBCU29readBlockE[jm]Ph[jm]$"
     "^_ZNK14UserEepromBCU211addrTabAddrEv$"
     "^_ZNK17UserEepromSYSTEMB11addrTabAddrEv$"
+    "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*11indexOfAddrEi$"
+    "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*11tableLengthERt$"
+    "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*13readAddrTableE[jm]Ph[jm]$"
+    "^_ZNK10UserEeprom9readBlockE[jm]Ph[jm]$"
+    "^_ZN10BcuDefault11layerStatusEv$"
 )
 set(RAM_CHECK_PATTERN_CLASSES
     "^_ZNK?(14UserEepromBCU2|14AddrTablesBCU2)"
     "^_ZNK?(14UserEepromBCU2|14AddrTablesBCU2)"
     "^_ZNK?(17UserEepromSYSTEMB|17AddrTablesSYSTEMB)"
+    "^_ZNK?[0-9]+(AddrTables|UserEeprom|BcuDefault)"
+    "^_ZNK?[0-9]+(AddrTables|UserEeprom|BcuDefault)"
+    "^_ZNK?[0-9]+(AddrTables|UserEeprom|BcuDefault)"
+    "^_ZNK?[0-9]+(AddrTables|UserEeprom|BcuDefault)"
+    "^_ZNK?[0-9]+(AddrTables|UserEeprom|BcuDefault)"
 )
 # Not checked: timer interrupt handlers of an application (TIMER16_0_IRQHandler etc.). An application that needs one in
 # RAM places it there with __not_in_flash_func.
@@ -423,7 +441,9 @@ if(_flash)
     message(FATAL_ERROR "RP2350 RAM check of ${_name}: ${_count} function(s) of the interrupt path in flash "
             "(entries ${_found}):\n${_text}"
             "Add the object file of the source to both EXCLUDE_FILE lists in sblib/linker/rp2350/memmap_default.ld, "
-            "e.g. *libsblib_rp2350.a:<file>.cpp.o* for sblib/src/.../<file>.cpp.")
+            "e.g. *libsblib_rp2350.a:<file>.cpp.o* for sblib/src/.../<file>.cpp. An inline function of a sblib header "
+            "(source .../sblib/inc/...) may be emitted in an object of the application: mark it with "
+            "SBLIB_RAM_FUNCTION (sblib/ram_function.h).")
 endif()
 
 string(TIMESTAMP _end "%s%f")

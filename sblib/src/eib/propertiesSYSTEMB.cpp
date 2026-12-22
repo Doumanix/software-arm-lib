@@ -599,14 +599,23 @@ static constexpr uint8_t MAX_NR_OF_ELEM_HIGH_MASK = 0x0F; // max_nr_of_elem has 
 static constexpr int NR_OF_ELEM_SHIFT = 4; // nr_of_elem is the upper nibble of the octet in front of the start index
 static constexpr uint32_t MAX_NR_OF_ELEM_LIMIT = 0xFFF; // max_nr_of_elem of PID_TABLE has 12 bit
 
-// PID_TABLE of the association table object in format 1 (KNX 03_05_01 4.17.5.2.5, Table 82), layout see
-// TABLE_LENGTH_FIELD_SIZE and ASSOCIATION_TABLE_ENTRY_SIZE. The maximum length of PID_TABLE is fixed in the device
-// (KNX 03_05_01 4.17.5.2.5): the associations that fit into the whole range of the data relative allocation,
-// independent of the segment allocated at the moment
-static constexpr uint32_t ASSOCIATION_MAX_ELEMENTS =
-    (UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START - TABLE_LENGTH_FIELD_SIZE) /
-    ASSOCIATION_TABLE_ENTRY_SIZE;
-static_assert(ASSOCIATION_MAX_ELEMENTS <= MAX_NR_OF_ELEM_LIMIT, "max_nr_of_elem of PID_TABLE has 12 bit");
+// PID_TABLE of the address table object (KNX 03_05_01 4.16.8.2.4, Table 78), of the association table object in
+// format 1 (4.17.5.2.5, Table 82) and of the group object table object in format 1 (4.18.6.2.4.1.1, Table 86), layout
+// see TABLE_LENGTH_FIELD_SIZE, ADDRESS_TABLE_ENTRY_SIZE, ASSOCIATION_TABLE_ENTRY_SIZE and
+// GROUP_OBJECT_TABLE_ENTRY_SIZE. The maximum length of PID_TABLE is fixed in the device (4.16.8.2.4, 4.17.5.2.5,
+// 4.18.6.2.4.1.1): the entries that fit into the whole range of the data relative allocation, independent of the
+// segment allocated at the moment
+static constexpr uint32_t tableMaxElements(const uint32_t entrySize)
+{
+    return (UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START - TABLE_LENGTH_FIELD_SIZE) /
+           entrySize;
+}
+static_assert(tableMaxElements(ADDRESS_TABLE_ENTRY_SIZE) <= MAX_NR_OF_ELEM_LIMIT,
+              "max_nr_of_elem of PID_TABLE has 12 bit");
+static_assert(tableMaxElements(ASSOCIATION_TABLE_ENTRY_SIZE) <= MAX_NR_OF_ELEM_LIMIT,
+              "max_nr_of_elem of PID_TABLE has 12 bit");
+static_assert(tableMaxElements(GROUP_OBJECT_TABLE_ENTRY_SIZE) <= MAX_NR_OF_ELEM_LIMIT,
+              "max_nr_of_elem of PID_TABLE has 12 bit");
 
 /**
  * Write access level of a property of the interface objects 1 to 5 (KNX Spec 06 Profiles A.2.4 to A.2.8, column 07B0h).
@@ -626,7 +635,7 @@ static constexpr PropertyAccessLevel ACCESS_TABLE_OBJECTS[] =
     {PID_OBJECT_TYPE, 0},         // 3/x
     {PID_LOAD_STATE_CONTROL, 3},  // 3/(3)
     {PID_TABLE_REFERENCE, 0},     // 3/x
-    {PID_TABLE, 3},               // 3/(3) in A.2.5, read only here
+    {PID_TABLE, 3},               // 3/(3) in A.2.4, A.2.5 and A.2.8, read only here
     {PID_MCB_TABLE, 3},           // (3/3)
     {PID_ERROR_CODE, 0},          // (3/x)
 };
@@ -692,44 +701,83 @@ int PropertiesSYSTEMB::propertyElements(const int objectIdx, const PropertyID pr
         return static_cast<int>(UserEepromSYSTEMB::mcbElements(objectIdx - 1));
     }
 
-    if ((propertyId == PID_TABLE) && (objectIdx == OBJECT_IDX_ASSOCIATION_TABLE))
+    const uint32_t entrySize = tableEntrySize(objectIdx);
+    if ((propertyId == PID_TABLE) && (entrySize != 0))
     {
         // also without an allocated segment, the management client reads it before the unload (KNX 03_05_01
         // 4.17.5.3.1) and 0 indicates a problem (KNX 03_03_07 3.4.3.1)
-        return static_cast<int>(ASSOCIATION_MAX_ELEMENTS);
+        return static_cast<int>(tableMaxElements(entrySize));
     }
     return 1;
 }
 
-uint32_t PropertiesSYSTEMB::allocatedAssociations() const
+uint32_t PropertiesSYSTEMB::tableEntrySize(const int objectIdx)
+{
+    switch (objectIdx)
+    {
+        case OBJECT_IDX_ADDRESS_TABLE:
+            return ADDRESS_TABLE_ENTRY_SIZE;
+
+        case OBJECT_IDX_ASSOCIATION_TABLE:
+            return ASSOCIATION_TABLE_ENTRY_SIZE;
+
+        case OBJECT_IDX_GROUP_OBJECT_TABLE:
+            return GROUP_OBJECT_TABLE_ENTRY_SIZE;
+
+        default:
+            return 0;
+    }
+}
+
+bool PropertiesSYSTEMB::readTable(const int objectIdx, const uint32_t offset, uint8_t* buffer,
+                                  const uint32_t length) const
+{
+    switch (objectIdx)
+    {
+        case OBJECT_IDX_ADDRESS_TABLE:
+            return bcu->addrTables->readAddrTable(offset, buffer, length);
+
+        case OBJECT_IDX_ASSOCIATION_TABLE:
+            return bcu->addrTables->readAssocTable(offset, buffer, length);
+
+        case OBJECT_IDX_GROUP_OBJECT_TABLE:
+            return bcu->comObjects->readObjectConfigTable(offset, buffer, length);
+
+        default:
+            return false;
+    }
+}
+
+uint32_t PropertiesSYSTEMB::allocatedTableEntries(const int objectIdx) const
 {
     const UserEepromSYSTEMB* const userEeprom = static_cast<UserEepromSYSTEMB*>(bcu->userEeprom);
-    const uint32_t size = userEeprom->allocationSize(OBJECT_IDX_ASSOCIATION_TABLE - 1);
-    if (size < TABLE_LENGTH_FIELD_SIZE)
+    const uint32_t size = userEeprom->allocationSize(objectIdx - 1);
+    const uint32_t entrySize = tableEntrySize(objectIdx);
+    if ((size < TABLE_LENGTH_FIELD_SIZE) || (entrySize == 0))
     {
         return 0;
     }
-    return (size - TABLE_LENGTH_FIELD_SIZE) / ASSOCIATION_TABLE_ENTRY_SIZE;
+    return (size - TABLE_LENGTH_FIELD_SIZE) / entrySize;
 }
 
-uint32_t PropertiesSYSTEMB::associationCount() const
+uint32_t PropertiesSYSTEMB::tableEntryCount(const int objectIdx) const
 {
     uint8_t length[TABLE_LENGTH_FIELD_SIZE];
-    if ((bcu->userEeprom->loadState(OBJECT_IDX_ASSOCIATION_TABLE) != LS_LOADED) ||
-        (static_cast<UserEepromSYSTEMB*>(bcu->userEeprom)->tableAddr(OBJECT_IDX_ASSOCIATION_TABLE - 1) == 0) ||
-        !bcu->addrTables->readAssocTable(0, length, TABLE_LENGTH_FIELD_SIZE))
+    if ((bcu->userEeprom->loadState(objectIdx) != LS_LOADED) ||
+        (static_cast<UserEepromSYSTEMB*>(bcu->userEeprom)->tableAddr(objectIdx - 1) == 0) ||
+        !readTable(objectIdx, 0, length, TABLE_LENGTH_FIELD_SIZE))
     {
         return 0;
     }
 
     // a length beyond the allocated segment does not let PID_TABLE read behind the segment
-    return std::min(static_cast<uint32_t>(makeWord(length[0], length[1])), allocatedAssociations());
+    return std::min(static_cast<uint32_t>(makeWord(length[0], length[1])), allocatedTableEntries(objectIdx));
 }
 
-bool PropertiesSYSTEMB::associationTableReadTelegram(const int count, const int start, uint8_t* sendBuffer)
+bool PropertiesSYSTEMB::tableReadTelegram(const int objectIdx, const int count, const int start, uint8_t* sendBuffer)
 {
     const int tpciIndex = telegramTpciIndex(sendBuffer);
-    const uint32_t associations = associationCount();
+    const uint32_t entries = tableEntryCount(objectIdx);
     if (start == 0)
     {
         // element 0 holds the current number of elements, the response has 1 element for any count > 0
@@ -738,20 +786,21 @@ bool PropertiesSYSTEMB::associationTableReadTelegram(const int count, const int 
         {
             sendBuffer[tpciIndex + PROPERTY_NR_OF_ELEM_OFFSET] = 1 << NR_OF_ELEM_SHIFT; // nr_of_elem 1, start index 0
         }
-        sendBuffer[tpciIndex + PROPERTY_VALUE_OFFSET] = HIGH_BYTE(associations);
-        sendBuffer[tpciIndex + PROPERTY_VALUE_LOW_OFFSET] = lowByte(associations);
+        sendBuffer[tpciIndex + PROPERTY_VALUE_OFFSET] = HIGH_BYTE(entries);
+        sendBuffer[tpciIndex + PROPERTY_VALUE_LOW_OFFSET] = lowByte(entries);
         telegramAddApduLength(sendBuffer, 2);
         return true;
     }
 
-    const int len = count * static_cast<int>(ASSOCIATION_TABLE_ENTRY_SIZE);
-    if ((count < 1) || (static_cast<uint32_t>(start + count - 1) > associations) || (len > PROPERTY_MAX_VALUE_LENGTH))
+    const uint32_t entrySize = tableEntrySize(objectIdx);
+    const int len = count * static_cast<int>(entrySize);
+    if ((count < 1) || (static_cast<uint32_t>(start + count - 1) > entries) || (len > PROPERTY_MAX_VALUE_LENGTH))
     {
         return false; // elements out of range or length error
     }
 
-    const uint32_t offset = TABLE_LENGTH_FIELD_SIZE + (start - 1) * ASSOCIATION_TABLE_ENTRY_SIZE;
-    if (!bcu->addrTables->readAssocTable(offset, sendBuffer + (tpciIndex + PROPERTY_VALUE_OFFSET), len))
+    const uint32_t offset = TABLE_LENGTH_FIELD_SIZE + (start - 1) * entrySize;
+    if (!readTable(objectIdx, offset, sendBuffer + (tpciIndex + PROPERTY_VALUE_OFFSET), len))
     {
         return false;
     }
@@ -891,9 +940,9 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
     if (!def)
         return false; // not found
 
-    if ((objectIdx == OBJECT_IDX_ASSOCIATION_TABLE) && (propertyId == PID_TABLE))
+    if ((propertyId == PID_TABLE) && (tableEntrySize(objectIdx) != 0))
     {
-        return associationTableReadTelegram(count, start, sendBuffer); // read from the table, not from the def
+        return tableReadTelegram(objectIdx, count, start, sendBuffer); // read from the table, not from the def
     }
 
     const auto type = (PropertyDataType)(def->control & PC_TYPE_MASK);
