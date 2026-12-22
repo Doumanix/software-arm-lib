@@ -175,3 +175,17 @@ TEST_CASE("BCU2: A_PropertyValue_Read of two elements of a property with one ele
     REQUIRE(t.receive(request(false, false, {T_ACK})));
     REQUIRE(t.sentFrame().empty());
 }
+
+TEST_CASE("BCU2: PID_MAX_APDULENGTH reports the longest APDU of the telegram buffers", "[SBLIB][KNX][BCU2]")
+{
+    // PDT_UNSIGNED_INT, high octet first: 15 without extended frames, 254 with SBLIB_MAX_APDU_LENGTH 254
+    const bool extended = GENERATE(false, true);
+    INFO("extended request " << extended);
+
+    BcuOnLine<BCU2> t;
+    REQUIRE(t.receive(readDeviceProperty(extended, PID_MAX_APDULENGTH, ONE_ELEMENT_HIGH)));
+    const uint16_t maxApdu = bufferMaxApduLength();
+    REQUIRE(t.sentFrame() ==
+            deviceResponse(PID_MAX_APDULENGTH, ONE_ELEMENT_HIGH,
+                           {static_cast<uint8_t>(maxApdu >> 8), static_cast<uint8_t>(maxApdu & 0xff)}));
+}
