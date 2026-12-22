@@ -143,9 +143,10 @@ public:
     /// Sets @p count octets from @p address to @p value, false like write()
     bool fill(uint32_t address, uint32_t count, uint8_t value);
 
-    /// @return true if a write changed the mirror since the last load() or successful flush()
+    /// @return true if the mirror holds octets that are not saved: a write of the store since the last load() or
+    /// successful flush(), or another write the persist knows of, see @ref SystemBPersist::modified
     [[nodiscard]] bool modified() const;
-    /// Saves the mirror if it is modified, see @ref SystemBPersist::save; stays modified if that fails
+    /// Saves the mirror if it is modified (see modified() and @ref SystemBPersist::save); stays modified if that fails
     bool flush();
 
     static constexpr uint32_t KEY_INVALID = 0xFFFFFFFF; //!< no key (KNX 03_03_07 3.5.8)

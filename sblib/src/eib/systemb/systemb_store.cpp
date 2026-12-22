@@ -381,14 +381,14 @@ bool SystemBStore::fill(const uint32_t address, const uint32_t count, const uint
 
 bool SystemBStore::modified() const
 {
-    return changed;
+    return persist->modified(changed);
 }
 
 bool SystemBStore::flush()
 {
-    if (!changed)
+    if (!modified())
     {
-        return true;
+        return true; // no write cycle without a change, also not for a change that is saved already
     }
 
     if (!persist->save(mirror, layout.size))

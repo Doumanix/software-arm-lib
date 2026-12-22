@@ -287,6 +287,8 @@ private:
     /**
      * Persist of the store: its writes go through the Memory API of the user EEPROM (and so through writeBlock() of
      * a derived class), saving is the flush of the user EEPROM. The constructor of UserEeprom loaded the mirror.
+     * The user EEPROM keeps the one modified flag for the writes of the store and the direct writes, so a change is
+     * flushed once, whichever way it was written.
      */
     class EepromPersist final : public SystemBPersist
     {
@@ -303,6 +305,8 @@ private:
         }
 
         bool save(const uint8_t* /* mirror */, const uint32_t /* size */) override { return eeprom.writeUserEeprom(); }
+        /// The writes of the Memory API mark the user EEPROM as modified, writeUserEeprom() unmarks it
+        [[nodiscard]] bool modified(const bool /* storeChanged */) const override { return eeprom.isModified(); }
 
     private:
         UserEepromSYSTEMB& eeprom;
