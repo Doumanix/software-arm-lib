@@ -56,7 +56,8 @@ namespace
 
     // Measurement 0xE3: START sent, then no further state (SCL held); the I2C master times out, recovers the bus
     // (SDA is free, no pulse) and tries once more with the same result
-    const std::vector<I2cModelStep> MeasurementStallSteps{{0x08, 0}, {I2cModelStall, 0}, {0x08, 0}, {I2cModelStall, 0}};
+    const std::vector<I2cModelStep> MeasurementStallSteps{
+            {0x08, 0}, {I2C_MODEL_STALL, 0}, {0x08, 0}, {I2C_MODEL_STALL, 0}};
 
     // Measurement 0xE3: write the command, repeated START, read 3 bytes
     const std::vector<I2cModelStep> MeasurementSteps{{0x08, 0}, {0x18, 0},       {0x28, 0},      {0x10, 0},

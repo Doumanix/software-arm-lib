@@ -6,7 +6,7 @@
  * test/sblib/cpu-emu/i2c_line_model.h, RP2350: test/rp2350-host/sim/i2c_sim.cpp). Both lines are open-drain with
  * pull-ups. The slave
  *  - holds SDA low until the master has sent sdaReleasedAfter clock pulses and releases it while SCL is low in the
- *    last of them (0: SDA free, Never: held),
+ *    last of them (0: SDA free, NEVER: held),
  *  - holds SCL low if sclHeld is set,
  *  - pulls SDA low again right after the first STOP if holdSdaAfterStop() was called.
  * The core counts clock pulses (SCL released while the master does not pull SDA low), STOP (SDA rises while SCL is
@@ -31,19 +31,19 @@ class I2cLineCore
 {
 public:
     /// The slave never releases SDA
-    static constexpr uint32_t Never = UINT32_MAX;
+    static constexpr uint32_t NEVER = UINT32_MAX;
 
     /// Both lines free
     I2cLineCore() = default;
 
-    /// The slave holds SDA low until sdaReleasedAfter clock pulses (0: free, Never: held), SCL if sclHeld.
+    /// The slave holds SDA low until sdaReleasedAfter clock pulses (0: free, NEVER: held), SCL if sclHeld.
     explicit I2cLineCore(const uint32_t sdaReleasedAfter, const bool sclHeld = false)
     {
         holdSda(sdaReleasedAfter);
         holdScl(sclHeld);
     }
 
-    /// The slave holds SDA low until the master has sent releasedAfter pulses in total (0: free, Never: held).
+    /// The slave holds SDA low until the master has sent releasedAfter pulses in total (0: free, NEVER: held).
     void holdSda(const uint32_t releasedAfter)
     {
         releaseAfter = releasedAfter;
@@ -88,7 +88,7 @@ public:
                 {
                     // The slave takes the clock of the STOP as one more bit and pulls SDA low again
                     holdAfterStop = false;
-                    holdSda(Never);
+                    holdSda(NEVER);
                 }
             }
             if (sclWasHigh && sdaWasHigh && !sda())

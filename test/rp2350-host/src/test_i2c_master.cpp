@@ -340,7 +340,7 @@ namespace
             uint32_t releaseAfter = sharedCase.sdaReleasedAfter;
             if (releaseAfter == 0)
             {
-                releaseAfter = cases::Never;
+                releaseAfter = cases::NEVER;
             }
             sim::i2c::queue(Reply::AbortSdaHeld, releaseAfter);
         }
@@ -365,7 +365,7 @@ namespace
         {
             master.init();
         }
-        sim::i2c::setReadData(std::vector<uint8_t>(cases::RxBytes, cases::RxBytes + sizeof(cases::RxBytes)));
+        sim::i2c::setReadData(std::vector<uint8_t>(cases::RX_BYTES, cases::RX_BYTES + sizeof(cases::RX_BYTES)));
         bool busError = false;
         for (const cases::Bus bus: sharedCase.attempts)
         {
@@ -388,7 +388,7 @@ namespace
             queueAttempt(sharedCase, bus);
         }
 
-        uint8_t received[sizeof(cases::RxBytes)]{};
+        uint8_t received[sizeof(cases::RX_BYTES)]{};
         cases::Observed observed{};
         const uint32_t resets = sim::i2c::initsWithGpioPins();
         const uint32_t inits = sim::i2c::initCount();
@@ -430,7 +430,7 @@ namespace
 
 TEST_CASE_METHOD(I2cFixture, "I2C shared cases on the RP2350 model", "[i2c][i2c_shared]")
 {
-    for (const auto& sharedCase: i2c_master_cases::Cases)
+    for (const auto& sharedCase: i2c_master_cases::CASES)
     {
         DYNAMIC_SECTION(sharedCase.name)
         {

@@ -8,7 +8,7 @@
  *  - a pin that becomes an output takes the level of its line into its latch; a write reaches the latch only while
  *    the pin is an output (12.3.1),
  *  - the driver writes the output value through MASKED_ACCESS[0x10], [0x20] or [0x30] (12.4.1). The model keeps the
- *    value Marker in these words; another value at the next snapshot is a write of the driver.
+ *    value MARKER in these words; another value at the next snapshot is a write of the driver.
  * DATA bits 4 and 5 read the latch of an output, else the level of the line.
  *
  * Gap: a snapshot does not show the order of the accesses between two waits; the model applies a write as if it came
@@ -35,10 +35,10 @@ class I2cLineModel
 {
 public:
     /// The slave never releases SDA
-    static constexpr uint32_t Never = I2cLineCore::Never;
+    static constexpr uint32_t NEVER = I2cLineCore::NEVER;
 
     /// Value of the watched MASKED_ACCESS words between two waits (reserved bits 31:12, UM10398 Table 173)
-    static constexpr uint32_t Marker = 0xA5A50000u;
+    static constexpr uint32_t MARKER = 0xA5A50000u;
 
     /// Install the model in the waits for its lifetime; the slave holds the lines as in I2cLineCore.
     explicit I2cLineModel(uint32_t sdaReleasedAfter, bool sclHeld = false);
@@ -64,7 +64,7 @@ public:
 
 private:
     /// Number of watched MASKED_ACCESS words
-    static constexpr uint32_t WatchedWords = 3;
+    static constexpr uint32_t WATCHED_WORDS = 3;
 
     /// Snapshot of the pins in a wait, see the file comment. @return false (no register a driver waits for).
     bool step();
@@ -76,7 +76,7 @@ private:
     bool sdaLatch = true;   //!< output latch of the SDA pin (true: high)
     bool pinsGpio = true;   //!< the pins had the GPIO function at the last snapshot (no recovery run before)
     uint32_t recoveryCount = 0;
-    uint32_t savedWords[WatchedWords]{}; //!< the watched words before the model, restored at the end
+    uint32_t savedWords[WATCHED_WORDS]{}; //!< the watched words before the model, restored at the end
     WaitHook hook; //!< last member: installed when the state above is ready
 };
 
