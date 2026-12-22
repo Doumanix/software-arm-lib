@@ -11,14 +11,8 @@
 #include <sblib/eib/systemb.h>
 #include <sblib/eib/typesSYSTEMB.h>
 
-// A_Key_Write-PDU: level (1 octet) and key (4 octets) behind the APCI (A_Key_Write service, KNX 03_03_07 3.5.8)
-static constexpr int KEY_WRITE_PAYLOAD_LENGTH = 5;
-// level FFh of the A_Key_Response-PDU: the key is not written (KNX 03_03_07 3.5.8)
-static constexpr uint8_t KEY_RESPONSE_LEVEL_FAILED = 0xFF;
-// the A_Key_Write-PDU holds the level in front of the key
-static constexpr uint32_t KEY_WRITE_LEVEL_INDEX = 0;
-static constexpr uint32_t KEY_WRITE_LEVEL_LENGTH = 1;
-static constexpr uint32_t BITS_PER_OCTET = 8;
+// the length of a received telegram includes the TPCI octet in front of the APDU length and the checksum behind it
+static constexpr int TPCI_AND_CHECKSUM_OCTETS = 2;
 
 SYSTEMB::SYSTEMB() : SYSTEMB(new UserRamSYSTEMB(), new UserEepromSYSTEMB(), new ComObjectsSYSTEMB(this), new AddrTablesSYSTEMB(this), new PropertiesSYSTEMB(this))
 {}
@@ -73,111 +67,29 @@ void SYSTEMB::loop()
 bool SYSTEMB::processApci(const ApciCommand apciCmd, unsigned char* telegram, const TelegramLength telLength,
                           uint8_t* sendBuffer)
 {
-    if (apciCmd == APCI_PROPERTY_VALUE_WRITE_PDU)
-    {
-        PropertiesSYSTEMB* const systemBProperties = static_cast<PropertiesSYSTEMB*>(properties);
-        systemBProperties->setWriteRequest(telegram, telLength);
-        const bool processed = MASK0701::processApci(apciCmd, telegram, telLength, sendBuffer);
-        systemBProperties->setWriteRequest(nullptr, 0);
-        return processed;
-    }
-
-    if (apciCmd != APCI_KEY_WRITE_PDU)
+    // the APDU starts with the TPCI octet, the response is written relative to the TPCI octet of the send buffer and
+    // moves with it if its length needs an extended frame (telegramSetApduLength())
+    const uint8_t tpciIndex = telegramTpciIndex(telegram);
+    const auto apduLength = static_cast<uint8_t>(telLength - tpciIndex - TPCI_AND_CHECKSUM_OCTETS);
+    uint8_t responseLength = 0;
+    const SystemBServiceResult result = services.processApci(apciCmd, telegram + tpciIndex, apduLength,
+                                                             sendBuffer + telegramTpciIndex(sendBuffer),
+                                                             responseLength);
+    if (result == SystemBServiceResult::NotHandled)
     {
         return MASK0701::processApci(apciCmd, telegram, telLength, sendBuffer);
     }
-
-    // telLength includes the checksum
-    const int payloadLength = telLength - apciDataIndex(telegram) - 1;
-    if (payloadLength != KEY_WRITE_PAYLOAD_LENGTH)
+    if (result == SystemBServiceResult::NoResponse)
     {
         return false;
     }
-
-    const uint8_t* const payload = telegram + apciDataIndex(telegram);
-    uint32_t key = 0;
-    for (uint32_t octet = 0; octet < UserEepromSYSTEMB::KEY_SIZE; octet++)
-    {
-        key = (key << BITS_PER_OCTET) | payload[KEY_WRITE_LEVEL_LENGTH + octet]; // big endian
-    }
-    telegramSetApduLength(sendBuffer, APCI_KEY_RESPONSE_APDU_LENGTH);
-    setApciCommand(sendBuffer, APCI_KEY_RESPONSE, 0);
-    sendBuffer[apciDataIndex(sendBuffer)] = keyWrite(payload[KEY_WRITE_LEVEL_INDEX], key);
+    telegramSetApduLength(sendBuffer, responseLength);
     return true;
-}
-
-uint8_t SYSTEMB::keyWrite(const uint8_t level, const uint32_t key) const
-{
-    // the level 3 is the free access without a key (03_03_07 3.5.8 Figure 88), a level beyond the 4 levels of System B
-    // does not exist (06 Profiles 4.2 row 12): there is no entry for the key (interpretation, 3.5.8 names FFh for a
-    // current level above the requested one only). The current level is always 0, A_Authorize grants the level 0 for
-    // every key (06 Profiles 4.2 note 10), so it is never above the requested one.
-    if (level >= UserEepromSYSTEMB::KEY_LEVELS)
-    {
-        return KEY_RESPONSE_LEVEL_FAILED;
-    }
-
-    // FFFFFFFFh sets the entry invalid, any other key is stored (3.5.8); a write that fails stores nothing
-    if (!static_cast<UserEepromSYSTEMB*>(userEeprom)->setAccessKey(level, key))
-    {
-        failHardInDebug();
-        return KEY_RESPONSE_LEVEL_FAILED;
-    }
-    return level;
 }
 
 RestartPDUErrorcode SYSTEMB::masterResetErase(const uint8_t eraseCode, const uint8_t channelNumber)
 {
-    switch (eraseCode)
-    {
-        case T_MASTERRESET_CONFIRMED_RESTART:
-            pendingEraseCode = 0; // the last request counts
-            return T_RESTART_NO_ERROR;
-
-        case T_MASTERRESET_FACTORY_RESET:
-        case T_MASTERRESET_FACTORY_WO_IA:
-            if (channelNumber != 0)
-            {
-                return T_RESTART_INVALID_CHANNEL_NUMBER; // no application channels
-            }
-            pendingEraseCode = eraseCode;
-            return T_RESTART_NO_ERROR;
-
-        default:
-            break;
-    }
-    return T_RESTART_UNSUPPORTED_ERASE_CODE;
-}
-
-void SYSTEMB::resetToDefaultState()
-{
-    UserEepromSYSTEMB* eeprom = static_cast<UserEepromSYSTEMB*>(userEeprom);
-
-    // No memory is allocated after the reset, so all memory of the allocation is unused and set to 00h: what the
-    // tables 1 to 5 hold now, and what an Unload left (03_05_02 3.7.1.2.3.2.2). A write error is handled like the
-    // errors of the writes below: the result is not evaluated, a failed user EEPROM is found when it is flushed
-    // (BcuDefault::flushUserMemoryBeforeStop()).
-    constexpr uint32_t ALLOCATION_SIZE = UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START;
-    eeprom->fill(UserEepromSYSTEMB::ALLOCATION_START, ALLOCATION_SIZE, 0);
-
-    // the load states are indexed by the interface object index, the table index is one less
-    for (uint32_t objectIdx = OBJECT_IDX_ADDRESS_TABLE; objectIdx <= OBJECT_IDX_APPLICATION_PROGRAM2; objectIdx++)
-    {
-        eeprom->setTableAddr(objectIdx - 1, 0); // like an Unload, no memory is allocated
-        eeprom->setAllocationSize(objectIdx - 1, 0);
-        eeprom->clearMcb(objectIdx - 1); // all elements, also those the ETS wrote
-        eeprom->setDefaultMcbAccess(objectIdx - 1); // the lowest access level for the tables 0 to 2
-        eeprom->setLoadState(objectIdx, LS_UNLOADED);
-        eeprom->setErrorCode(objectIdx - 1, 0);
-    }
-
-    // The Authorisation Keys of the level of the Management Client and of the higher levels get their default
-    // (03_05_02 3.7.1.2.3.2.3, Erase Codes 02h and 07h). The client always has the level 0 (06 Profiles 4.2 note 10),
-    // so all keys are set to FFFFFFFFh, the ex-factory value (note 15).
-    for (uint32_t level = 0; level < UserEepromSYSTEMB::KEY_LEVELS; level++)
-    {
-        eeprom->setAccessKey(level, UserEepromSYSTEMB::KEY_INVALID);
-    }
+    return services.masterResetErase(eraseCode, channelNumber);
 }
 
 void SYSTEMB::userMemoryWriteFailed() const
@@ -280,6 +192,23 @@ bool SYSTEMB::Host::readTable(const uint8_t objectIdx, const uint32_t offset, ui
     }
 }
 
+bool SYSTEMB::Host::readMemory(const uint32_t address, uint8_t* dst, const uint32_t count)
+{
+    return owner.BCU2::processApciMemoryReadPDU(static_cast<int>(address), dst, static_cast<int>(count));
+}
+
+bool SYSTEMB::Host::writeMemory(const uint32_t address, const uint8_t* src, const uint32_t count)
+{
+    // the BCU takes the octets of the request without const, a write only reads them
+    return owner.BCU2::processApciMemoryWritePDU(static_cast<int>(address), const_cast<uint8_t*>(src),
+                                                 static_cast<int>(count));
+}
+
+void SYSTEMB::Host::setOwnAddress(const uint16_t address)
+{
+    owner.setOwnAddress(address);
+}
+
 void SYSTEMB::loadStateWriteFailed(const uint8_t objectIdx) const
 {
     coreProperties.setWriteFailedErrorCode(objectIdx);
@@ -288,14 +217,6 @@ void SYSTEMB::loadStateWriteFailed(const uint8_t objectIdx) const
 void SYSTEMB::softSystemReset()
 {
     // the Master Reset is executed after the response was sent, before the user EEPROM is written to the flash
-    if (pendingEraseCode != 0)
-    {
-        resetToDefaultState();
-        if (pendingEraseCode == T_MASTERRESET_FACTORY_RESET)
-        {
-            setOwnAddress(PHY_ADDR_DEFAULT);
-        }
-    }
-    pendingEraseCode = 0;
+    services.afterResponseSent();
     BcuDefault::softSystemReset();
 }

@@ -90,39 +90,9 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
     return true;
 }
 
-void PropertiesSYSTEMB::setWriteRequest(const uint8_t* telegram, const int telegramLength)
+bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int /* objectIdx */, const PropertyID /* propertyId */,
+                                                   const int /* count */, const int /* start */,
+                                                   uint8_t* /* sendBuffer */)
 {
-    if (telegram == nullptr)
-    {
-        writeData = nullptr;
-        writeDataLength = 0;
-        return;
-    }
-
-    // A_PropertyValue_Write has the TPCI in octet 6 of a standard and in octet 7 of an extended frame, the value
-    // follows the start index; the length includes the checksum behind the value
-    const int dataIndex = telegramTpciIndex(telegram) + PROPERTY_VALUE_OFFSET;
-    writeData = telegram + dataIndex;
-    writeDataLength = telegramLength - (dataIndex + 1);
-}
-
-bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const PropertyID propertyId, const int count,
-                                                   const int start, uint8_t* sendBuffer)
-{
-    PropertyResponse response = valueResponse(sendBuffer, count);
-    if (!bcu->propertyObjects().valueWrite(static_cast<uint8_t>(objectIdx), static_cast<Pid>(propertyId),
-                                           static_cast<uint8_t>(count), static_cast<uint16_t>(start), writeData,
-                                           writeDataLength, response))
-    {
-        return false;
-    }
-
-    // a value in the user EEPROM marks it as modified; a load event is stored by BCU2::storeLoadState()
-    const PropertyDef* def = propertyDef(objectIdx, propertyId);
-    if ((def != nullptr) && def->isEepromPointer() && (def->type() != PDT_CONTROL))
-    {
-        bcu->userEeprom->modified(true);
-    }
-    finishValueResponse(sendBuffer, count, response);
-    return true;
+    return false; // without the request there is no value, see SystemBServices
 }
