@@ -599,11 +599,12 @@ static constexpr uint8_t MAX_NR_OF_ELEM_HIGH_MASK = 0x0F; // max_nr_of_elem has 
 static constexpr int NR_OF_ELEM_SHIFT = 4; // nr_of_elem is the upper nibble of the octet in front of the start index
 static constexpr uint32_t MAX_NR_OF_ELEM_LIMIT = 0xFFF; // max_nr_of_elem of PID_TABLE has 12 bit
 
-// PID_TABLE of the address table object (KNX 03_05_01 4.16.8.2.4, Table 78) and of the association table object in
-// format 1 (4.17.5.2.5, Table 82), layout see TABLE_LENGTH_FIELD_SIZE, ADDRESS_TABLE_ENTRY_SIZE and
-// ASSOCIATION_TABLE_ENTRY_SIZE. The maximum length of PID_TABLE is fixed in the device (4.16.8.2.4, 4.17.5.2.5): the
-// entries that fit into the whole range of the data relative allocation, independent of the segment allocated at the
-// moment
+// PID_TABLE of the address table object (KNX 03_05_01 4.16.8.2.4, Table 78), of the association table object in
+// format 1 (4.17.5.2.5, Table 82) and of the group object table object in format 1 (4.18.6.2.4.1.1, Table 86), layout
+// see TABLE_LENGTH_FIELD_SIZE, ADDRESS_TABLE_ENTRY_SIZE, ASSOCIATION_TABLE_ENTRY_SIZE and
+// GROUP_OBJECT_TABLE_ENTRY_SIZE. The maximum length of PID_TABLE is fixed in the device (4.16.8.2.4, 4.17.5.2.5,
+// 4.18.6.2.4.1.1): the entries that fit into the whole range of the data relative allocation, independent of the
+// segment allocated at the moment
 static constexpr uint32_t tableMaxElements(const uint32_t entrySize)
 {
     return (UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START - TABLE_LENGTH_FIELD_SIZE) /
@@ -612,6 +613,8 @@ static constexpr uint32_t tableMaxElements(const uint32_t entrySize)
 static_assert(tableMaxElements(ADDRESS_TABLE_ENTRY_SIZE) <= MAX_NR_OF_ELEM_LIMIT,
               "max_nr_of_elem of PID_TABLE has 12 bit");
 static_assert(tableMaxElements(ASSOCIATION_TABLE_ENTRY_SIZE) <= MAX_NR_OF_ELEM_LIMIT,
+              "max_nr_of_elem of PID_TABLE has 12 bit");
+static_assert(tableMaxElements(GROUP_OBJECT_TABLE_ENTRY_SIZE) <= MAX_NR_OF_ELEM_LIMIT,
               "max_nr_of_elem of PID_TABLE has 12 bit");
 
 /**
@@ -632,7 +635,7 @@ static constexpr PropertyAccessLevel ACCESS_TABLE_OBJECTS[] =
     {PID_OBJECT_TYPE, 0},         // 3/x
     {PID_LOAD_STATE_CONTROL, 3},  // 3/(3)
     {PID_TABLE_REFERENCE, 0},     // 3/x
-    {PID_TABLE, 3},               // 3/(3) in A.2.4 and A.2.5, read only here
+    {PID_TABLE, 3},               // 3/(3) in A.2.4, A.2.5 and A.2.8, read only here
     {PID_MCB_TABLE, 3},           // (3/3)
     {PID_ERROR_CODE, 0},          // (3/x)
 };
@@ -718,6 +721,9 @@ uint32_t PropertiesSYSTEMB::tableEntrySize(const int objectIdx)
         case OBJECT_IDX_ASSOCIATION_TABLE:
             return ASSOCIATION_TABLE_ENTRY_SIZE;
 
+        case OBJECT_IDX_GROUP_OBJECT_TABLE:
+            return GROUP_OBJECT_TABLE_ENTRY_SIZE;
+
         default:
             return 0;
     }
@@ -733,6 +739,9 @@ bool PropertiesSYSTEMB::readTable(const int objectIdx, const uint32_t offset, ui
 
         case OBJECT_IDX_ASSOCIATION_TABLE:
             return bcu->addrTables->readAssocTable(offset, buffer, length);
+
+        case OBJECT_IDX_GROUP_OBJECT_TABLE:
+            return bcu->comObjects->readObjectConfigTable(offset, buffer, length);
 
         default:
             return false;

@@ -143,11 +143,13 @@ static Telegrams emptyDeviceTelegrams = telegrams(
     telAssocReadRejected(5, 1, 0xFF),
     tel(END, 0, 0, 0, nullptr, {0}));
 
-// The other interface objects have no PID_TABLE (the address table object: test_prot_addr_table_systemb.cpp)
+// The application program objects have no PID_TABLE (Vol 6 Profiles A.2.6 and A.2.7, column 07B0h). The address
+// table object and the group object table object: test_prot_addr_table_systemb.cpp and
+// test_prot_group_object_table_systemb.cpp.
 static Telegrams otherObjectsTelegrams = telegrams(
     telConnect(),
-    telValueReadAt(0, 3, PID_TABLE_TEST, 1, 0x00), telValueResponseNeg(0, 3, PID_TABLE_TEST, 0x00),
-    telValueReadAt(1, 4, PID_TABLE_TEST, 1, 0x00), telValueResponseNeg(1, 4, PID_TABLE_TEST, 0x00),
+    telValueReadAt(0, 4, PID_TABLE_TEST, 1, 0x00), telValueResponseNeg(0, 4, PID_TABLE_TEST, 0x00),
+    telValueReadAt(1, 5, PID_TABLE_TEST, 1, 0x00), telValueResponseNeg(1, 5, PID_TABLE_TEST, 0x00),
     tel(END, 0, 0, 0, nullptr, {0}));
 
 static Test_Case testCaseAssociationTable =
