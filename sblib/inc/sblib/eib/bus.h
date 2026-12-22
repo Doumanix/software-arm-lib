@@ -215,10 +215,13 @@ public:
         Rejected         //!< The frame was not accepted by @ref sendTelegram (too long)
     };
 
+    /** Mask of the count of the ended sending processes: the count runs modulo 2^24 (SEND_COUNT_Msk + 1) */
+    static constexpr uint32_t SEND_COUNT_Msk = 0xffffffu;
+
     /** Result and number of the ended sending processes, read together by @ref sendStatus */
     struct SendStatus
     {
-        uint32_t count;    //!< Number of ended sending processes, modulo 2^24, 0 before the first one
+        uint32_t count;    //!< Number of ended sending processes, modulo 2^24 (SEND_COUNT_Msk), 0 before the first one
         SendResult result; //!< Result of the sending process that made @ref count
     };
 
@@ -231,8 +234,8 @@ public:
      *          Only reads, safe to call from the main program and from interrupts.
      *          To find the ending of an own frame: ask @ref sendingFrame (false) and read the count before
      *          @ref sendTelegram; the next count is the ending of that frame.
-     *          Compare with (count - before) & 0xffffff: 1 is the ending of that frame, more than 1 means the result
-     *          belongs to a later frame, the result of that frame is not known.
+     *          Compare with (count - before) & @ref SEND_COUNT_Msk: 1 is the ending of that frame, more than 1
+     *          means the result belongs to a later frame, the result of that frame is not known.
      * @return The count and the result
      */
     [[nodiscard]] SendStatus sendStatus() const;

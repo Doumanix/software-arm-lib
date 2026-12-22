@@ -1867,13 +1867,12 @@ namespace
 {
     // Layout of Bus::sendStatusWord: the count of the ended sending processes above the result
     constexpr uint32_t SEND_STATUS_COUNT_Pos = 8;
-    constexpr uint32_t SEND_STATUS_COUNT_Msk = 0xffffffu;
     constexpr uint32_t SEND_STATUS_RESULT_Msk = 0xffu;
 } // namespace
 
 void Bus::recordSendResult(const SendResult result)
 {
-    const uint32_t count = ((sendStatusWord >> SEND_STATUS_COUNT_Pos) + 1) & SEND_STATUS_COUNT_Msk;
+    const uint32_t count = ((sendStatusWord >> SEND_STATUS_COUNT_Pos) + 1) & SEND_COUNT_Msk;
     sendStatusWord = (count << SEND_STATUS_COUNT_Pos) | static_cast<uint32_t>(result);
 }
 
