@@ -335,6 +335,30 @@ TEST_CASE("LPDU set the addresses of a standard and an extended frame", "[SBLIB]
     CHECK(memcmp(telegram, extendedExpected, sizeof(extendedExpected)) == 0);
 }
 
+TEST_CASE("LPDU index of the TPCI octet and APDU length","[SBLIB][KNX][LPDU]")
+{
+    // standard frame: TPCI in octet 6, APDU length in bits 0..3 of octet 5, the hop count does not count
+    CHECK(tpciIndex(STANDARD_GROUP) == 6);
+    CHECK(apduLength(STANDARD_GROUP) == 1);
+    CHECK(tpciIndex(STANDARD_PHYSICAL) == 6);
+    CHECK(apduLength(STANDARD_PHYSICAL) == 15);
+
+    // extended frame: TPCI in octet 7, APDU length in octet 6, CTRLE does not count
+    CHECK(tpciIndex(EXTENDED_GROUP) == 7);
+    CHECK(apduLength(EXTENDED_GROUP) == 200);
+    CHECK(tpciIndex(EXTENDED_PHYSICAL) == 7);
+    CHECK(apduLength(EXTENDED_PHYSICAL) == 254);
+    CHECK(apduLength(EXTENDED_ZONE) == 1);
+
+    // the frame size is the TPCI octet and the octets before it plus the APDU
+    CHECK(telegramSize(STANDARD_PHYSICAL) == tpciIndex(STANDARD_PHYSICAL) + 1 + apduLength(STANDARD_PHYSICAL));
+    CHECK(telegramSize(EXTENDED_GROUP) == tpciIndex(EXTENDED_GROUP) + 1 + apduLength(EXTENDED_GROUP));
+
+    // the escape code 255 (2.2.5.6, p. 30) is returned as it is
+    const uint8_t extendedEscape[] = {EXTENDED_CONTROL_LOW, HOP_COUNT_6, 0x11, 0x02, 0x11, 0x65, 255, 0x00};
+    CHECK(apduLength(extendedEscape) == 255);
+}
+
 TEST_CASE("LPDU telegram buffer size for the longest APDU", "[SBLIB][KNX][LPDU]")
 {
     // KNX 03_02_02 v01.03.03 2.4.2, p. 38: a correct standard frame has 8..23 octets, a correct extended frame
