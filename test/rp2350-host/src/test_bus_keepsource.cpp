@@ -71,16 +71,38 @@ namespace
         peer.otherwise = otherwise;
     }
 
-#ifdef SBLIB_BUS_SEND_RESULT
-    void checkStatus(const uint32_t count, const Bus::SendResult result)
+    // The expected result of the sending process; exists also without SBLIB_BUS_SEND_RESULT, then it is not checked
+    enum class Expected
     {
+        Acknowledged,
+        NotAcknowledged,
+        Rejected
+    };
+
+#ifdef SBLIB_BUS_SEND_RESULT
+    void checkStatus(const uint32_t count, const Expected expected)
+    {
+        Bus::SendResult result = Bus::SendResult::None;
+        switch (expected)
+        {
+            case Expected::Acknowledged:
+                result = Bus::SendResult::Acknowledged;
+                break;
+            case Expected::NotAcknowledged:
+                result = Bus::SendResult::NotAcknowledged;
+                break;
+            case Expected::Rejected:
+                result = Bus::SendResult::Rejected;
+                break;
+        }
         const auto status = bus->sendStatus();
         CHECK(status.count == count);
         CHECK(status.result == result);
     }
-#define CHECK_STATUS(count, result) checkStatus(count, Bus::SendResult::result)
 #else
-#define CHECK_STATUS(count, result) static_cast<void>(0)
+    void checkStatus(const uint32_t count, const Expected expected)
+    {
+    }
 #endif
 
 } // namespace
@@ -96,7 +118,7 @@ TEST_CASE("bus keep source: the sender address of the frame stays, the checksum 
     checkBytes(peer.dataFrames()[0].bytes(), expected);
     CHECK(peer.dataFrames()[0].bytes()[1] == 0x11);
     CHECK(peer.dataFrames()[0].bytes()[2] == 0xEF);
-    CHECK_STATUS(1, Acknowledged);
+    checkStatus(1, Expected::Acknowledged);
     CHECK(callback.finished == 1);
     CHECK(callback.lastSuccessful);
 
@@ -141,7 +163,7 @@ TEST_CASE("bus keep source: every repetition without acknowledge carries the sou
     {
         checkBytes(peer.dataFrames()[i].bytes(), repeated(expected));
     }
-    CHECK_STATUS(1, NotAcknowledged);
+    checkStatus(1, Expected::NotAcknowledged);
     CHECK(callback.finished == 1);
     CHECK_FALSE(callback.lastSuccessful);
 
@@ -155,7 +177,7 @@ TEST_CASE("bus keep source: every repetition without acknowledge carries the sou
     {
         checkBytes(peer.dataFrames()[i].bytes(), repeated(own));
     }
-    CHECK_STATUS(2, NotAcknowledged);
+    checkStatus(2, Expected::NotAcknowledged);
     CHECK(callback.finished == 2);
 }
 
@@ -169,7 +191,7 @@ TEST_CASE("bus keep source: NACK, then acknowledged, the repetition carries the 
     REQUIRE(peer.dataFrames().size() == 2);
     checkBytes(peer.dataFrames()[0].bytes(), expected);
     checkBytes(peer.dataFrames()[1].bytes(), repeated(expected));
-    CHECK_STATUS(1, Acknowledged);
+    checkStatus(1, Expected::Acknowledged);
     CHECK(callback.finished == 1);
     CHECK(callback.lastSuccessful);
 
@@ -180,7 +202,7 @@ TEST_CASE("bus keep source: NACK, then acknowledged, the repetition carries the 
     sim::advance(300000);
     REQUIRE(other.dataFrames().size() == 2);
     checkBytes(other.dataFrames()[1].bytes(), repeated(own));
-    CHECK_STATUS(2, Acknowledged);
+    checkStatus(2, Expected::Acknowledged);
 }
 
 TEST_CASE("bus keep source: BUSY until the end of the repetitions counts once", "[rp2350][bus][keepsource]")
@@ -196,7 +218,7 @@ TEST_CASE("bus keep source: BUSY until the end of the repetitions counts once", 
     {
         checkBytes(peer.dataFrames()[i].bytes(), repeated(expected));
     }
-    CHECK_STATUS(1, NotAcknowledged);
+    checkStatus(1, Expected::NotAcknowledged);
     CHECK(callback.finished == 1);
     CHECK_FALSE(callback.lastSuccessful);
 
@@ -205,7 +227,7 @@ TEST_CASE("bus keep source: BUSY until the end of the repetitions counts once", 
     send(frameFrom(ForeignSource));
     sim::advance(2000000);
     CHECK(peer.dataFrames().size() == 2 * frames);
-    CHECK_STATUS(2, NotAcknowledged);
+    checkStatus(2, Expected::NotAcknowledged);
 }
 
 TEST_CASE("bus keep source: both entries one after another", "[rp2350][bus][keepsource]")
@@ -225,7 +247,7 @@ TEST_CASE("bus keep source: both entries one after another", "[rp2350][bus][keep
     checkBytes(peer.dataFrames()[2].bytes(), third);
     CHECK(peer.dataFrames()[1].bytes()[2] == (OwnAddress & 0xff));
     CHECK(peer.dataFrames()[2].bytes()[2] == 0xEF);
-    CHECK_STATUS(3, Acknowledged);
+    checkStatus(3, Expected::Acknowledged);
     CHECK(callback.finished == 3);
 }
 
@@ -277,7 +299,7 @@ TEST_CASE("bus keep source: extended frame keeps the source in octets 2 and 3", 
     CHECK(peer.dataFrames()[0].bytes()[2] == 0x11);
     CHECK(peer.dataFrames()[0].bytes()[3] == 0xEF);
     CHECK(peer.dataFrames()[0].bytes()[1] == 0xE0); // octet 1 is not the sender
-    CHECK_STATUS(1, Acknowledged);
+    checkStatus(1, Expected::Acknowledged);
 
     // counter-check: Bus::sendTelegram() sets the own address in octets 2 and 3
     keepBuffer = extendedFrameFrom(ForeignSource, 20);
@@ -299,7 +321,7 @@ TEST_CASE("bus keep source: a frame above the buffer size is rejected", "[rp2350
 #   else
     bus->sendTelegramKeepSource(buffer.data(), TelegramBufferSize);
 #   endif
-    CHECK_STATUS(1, Rejected);
+    checkStatus(1, Expected::Rejected);
     CHECK(callback.finished == 1);
     CHECK_FALSE(callback.lastSuccessful);
     CHECK_FALSE(bus->sendingFrame());
@@ -312,6 +334,6 @@ TEST_CASE("bus keep source: a frame above the buffer size is rejected", "[rp2350
     sendKeep(frameFrom(ForeignSource));
     sim::advance(100000);
     CHECK(peer.dataFrames().size() == 1);
-    CHECK_STATUS(2, Acknowledged);
+    checkStatus(2, Expected::Acknowledged);
 }
 #endif
