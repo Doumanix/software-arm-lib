@@ -40,6 +40,7 @@ namespace
     constexpr uint16_t EXTRA_2 = 0x1283;           // 1.2.131
     constexpr uint16_t UNSET = 0x1184;             // 1.1.132, no place holds it
     constexpr uint16_t BROADCAST = 0x0000;         // 0.0.0
+    constexpr uint64_t FRAME_SPACING_US = 20000;   // from one remote frame to the next
     constexpr uint16_t FOREIGN_ADDRESS = 0x1201;   // 1.2.1, no device of ours
     constexpr uint16_t CHANGED_OWN_ADDRESS = 0x1234;
     constexpr uint16_t SENDER = 0x1102;            // 1.1.2, the other device
@@ -159,19 +160,19 @@ namespace
         Peer peer;
         peer.attach();
         Consumer consumer;
-        uint64_t t = sim::now() + 1000;
-        for (const auto& f: frames)
+        uint64_t t = sim::now() + REMOTE_START_DELAY_US;
+        for (const auto& frame: frames)
         {
-            peer.send(t, f);
-            t += 20000;
+            peer.send(t, frame);
+            t += FRAME_SPACING_US;
         }
         if (consume)
         {
-            runMain(consumer, t - sim::now() + 20000);
+            runMain(consumer, t - sim::now() + AFTER_FRAME_MARGIN_US);
         }
         else
         {
-            sim::advance(t - sim::now() + 20000);
+            sim::advance(t - sim::now() + AFTER_FRAME_MARGIN_US);
         }
         Run run;
         for (const auto& s: peer.sent)
@@ -283,7 +284,7 @@ TEST_CASE("bus extra addresses: freeing a place takes effect", "[rp2350][bus][ex
     CHECK(run.answers[0] == Answer::Ack);
 
     CHECK(bus->setExtraAddress(1, 0));
-    sim::advance(30000);
+    sim::advance(CHANGE_SETTLE_US);
     run = sendFrames({toIndividual(EXTRA_1, TPCI_OTHER)});
     CHECK(run.answers[0] == Answer::None);
     CHECK_FALSE(run.last.taken);
