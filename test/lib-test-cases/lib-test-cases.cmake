@@ -118,6 +118,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_bus_irq_ram_only.cpp
         src/knx/test_bus_pause_shutdown.cpp
         src/knx/test_bus_line.cpp
+        src/knx/test_bus_options.cpp
         src/knx/test_user_eeprom_flash.cpp
         src/knx/test_user_eeprom_spi.cpp
         src/knx/test_mask0701_spi_backend.cpp
