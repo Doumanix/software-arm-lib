@@ -83,15 +83,30 @@ set(RAM_CHECK_ENTRY_PATTERNS
 # Measured in the RP programs (examples/rp2350-knx-bcu1 and the five of examples/rp2350-bcu-types, Release and Debug):
 # UserEeprom::readBlock() in all six, the functions of UserEepromBCU2 and AddrTablesBCU2 in the five bcu-types, those of
 # UserEepromSYSTEMB and AddrTablesSYSTEMB only in rp2350-bcu-systemb.
+# - a program with its own BCU on BcuBase (no BcuDefault) may have no address table and no user EEPROM: the patterns of
+#   AddrTables, UserEeprom::readBlock() and BcuDefault::layerStatus() must match only if the program has a function of a
+#   class whose name begins with one of these three (e.g. AddrTablesBCU1, UserEepromBCU2). A program of BcuDefault has
+#   all three: with one of them renamed, the other two still make its patterns required (all three renamed at once
+#   would not). A class name in a parameter (e.g. Bus::setAddressTable(AddrTables*)) does not count.
 set(RAM_CHECK_CONDITIONAL_PATTERNS
     "^_ZNK14UserEepromBCU29readBlockE[jm]Ph[jm]$"
     "^_ZNK14UserEepromBCU211addrTabAddrEv$"
     "^_ZNK17UserEepromSYSTEMB11addrTabAddrEv$"
+    "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*11indexOfAddrEi$"
+    "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*11tableLengthERt$"
+    "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*13readAddrTableE[jm]Ph[jm]$"
+    "^_ZNK10UserEeprom9readBlockE[jm]Ph[jm]$"
+    "^_ZN10BcuDefault11layerStatusEv$"
 )
 set(RAM_CHECK_PATTERN_CLASSES
     "^_ZNK?(14UserEepromBCU2|14AddrTablesBCU2)"
     "^_ZNK?(14UserEepromBCU2|14AddrTablesBCU2)"
     "^_ZNK?(17UserEepromSYSTEMB|17AddrTablesSYSTEMB)"
+    "^_ZNK?[0-9]+(AddrTables|UserEeprom|BcuDefault)"
+    "^_ZNK?[0-9]+(AddrTables|UserEeprom|BcuDefault)"
+    "^_ZNK?[0-9]+(AddrTables|UserEeprom|BcuDefault)"
+    "^_ZNK?[0-9]+(AddrTables|UserEeprom|BcuDefault)"
+    "^_ZNK?[0-9]+(AddrTables|UserEeprom|BcuDefault)"
 )
 # Not checked: timer interrupt handlers of an application (TIMER16_0_IRQHandler etc.). An application that needs one in
 # RAM places it there with __not_in_flash_func.
