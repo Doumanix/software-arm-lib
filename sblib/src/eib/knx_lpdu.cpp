@@ -146,6 +146,16 @@ bool isGroupAddress(const uint8_t* telegram)
     return (telegram[addressTypeByte] & T_GROUP_ADDRESS_FLAG_Msk) != 0;
 }
 
+void setGroupAddressType(uint8_t* telegram)
+{
+    uint8_t addressTypeByte = NPDU_CONTROL_BYTE;
+    if (frameType(telegram) == FRAME_EXTENDED)
+    {
+        addressTypeByte = LPDU_EXTENDED_CONTROL_BYTE;
+    }
+    telegram[addressTypeByte] |= T_GROUP_ADDRESS_FLAG_Msk;
+}
+
 uint8_t extendedFrameFormat(const uint8_t* telegram)
 {
     if (frameType(telegram) == FRAME_EXTENDED)

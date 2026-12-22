@@ -363,16 +363,24 @@ void ComObjects::sendGroupWriteTelegram(const int objno, const int addr, const b
     uint8_t addData = 0;
     ApciCommand cmd;
 
+    // The APDU holds the APCI and the value. A value that does not fit into the telegram buffer is not sent.
+    if ((objSize < 0) || (objSize + 1 > SBLIB_MAX_APDU_LENGTH))
+    {
+        return;
+    }
+
     const auto sendBuffer = bcu->acquireSendBuffer();
     ///\todo Set routing count and priority according to the parameters set from ETS in the EEPROM, add ID/objno for result association from bus-layer
     initLpdu(sendBuffer, PRIORITY_LOW, false, FRAME_STANDARD);
+    // A value of more than 14 octets is sent in an L_Data_Extended frame
+    initNpdu(sendBuffer, static_cast<uint8_t>(objSize + 1));
+    setGroupAddressType(sendBuffer);
     setDestinationAddress(sendBuffer, addr);
-    sendBuffer[5] = 0xe0 | ((objSize + 1) & 0x0f);
 
     isResponse ? cmd = APCI_GROUP_VALUE_RESPONSE_PDU : cmd = APCI_GROUP_VALUE_WRITE_PDU;
 
     if (objSize)
-        reverseCopy(sendBuffer + 8, valuePtr, objSize);
+        reverseCopy(sendBuffer + tpciIndex(sendBuffer) + 2, valuePtr, objSize);
     else
         addData = *valuePtr;
 
