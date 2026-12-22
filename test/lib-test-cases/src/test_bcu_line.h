@@ -144,6 +144,29 @@ namespace bcu_line
     {
         return frame(false, lowPriority, OWN_ADDRESS, REMOTE_ADDRESS, false, tpdu);
     }
+
+    /**
+     * @return The longest APDU the telegram buffers hold: 15 for standard frames only, above for extended frames
+     *         (KNX 03_02_02 v01.03.03 2.2.5.1, p. 29)
+     */
+    constexpr uint16_t bufferMaxApduLength()
+    {
+        if (extendedFrameFits(LPDU_STANDARD_MAX_APDU_LENGTH + 1))
+        {
+            return TelegramBufferSize - LPDU_EXTENDED_HEADER_LENGTH - LPDU_CHECKSUM_LENGTH;
+        }
+        return LPDU_STANDARD_MAX_APDU_LENGTH;
+    }
+
+    /**
+     * @return The response of the BCU with low priority, an L_Data_Extended frame if the APDU does not fit into a
+     *         standard frame
+     */
+    inline Frame responseFrame(const Frame& tpdu)
+    {
+        const bool extended = tpdu.size() - 1 > LPDU_STANDARD_MAX_APDU_LENGTH;
+        return frame(extended, true, OWN_ADDRESS, REMOTE_ADDRESS, false, tpdu);
+    }
 } // namespace bcu_line
 
 /**
