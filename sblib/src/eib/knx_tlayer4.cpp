@@ -790,11 +790,13 @@ void TLayer4::actionA02sendAckPduAndProcessApci(const ApciCommand apciCmd, const
     // messages lingering in the buffer. The message will not be sent prematurely as the sending is
     // triggered in loop(), which can only execute after this function returns.
     *sendBufferState = TELEGRAM_ACQUIRED;
+    // The application layer writes the APDU relative to the TPCI octet, so the header is set before
+    initLpdu(sendBuffer, priority(telegram), false, FRAME_STANDARD);
     const auto sendResponse = processApci(apciCmd, telegram, telLength, sendBuffer);
     if (sendResponse)
     {
         ///\todo normally this has to be done in Layer 2
-        initLpdu(sendBuffer, priority(telegram), false, FRAME_STANDARD); // same priority as received
+        setPriority(sendBuffer, priority(telegram)); // same priority as received
         setDestinationAddress(sendBuffer, connectedAddr);
         const auto sequenceNumber = (sendBuffer == sendConnectedTelegram) ? seqNoSend : ((seqNoSend + 1) & 0x0F);
         setSequenceNumber(sendBuffer, sequenceNumber);
