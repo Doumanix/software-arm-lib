@@ -254,6 +254,17 @@ namespace
     constexpr uint8_t SHORT_APDU_LENGTH = 1; // one octet behind the TPCI octet, e.g. the APCI octet with a 6 bit value
     constexpr uint8_t EXTENDED_GROUP_APDU_LENGTH = 200;
 
+    // Octets of the frames (Figure 30, p. 27, and Figure 33, p. 29)
+    constexpr uint8_t CONTROL_FIELD_OCTET = 0;
+    constexpr uint8_t STANDARD_SOURCE_HIGH_OCTET = 1;
+    constexpr uint8_t STANDARD_LENGTH_OCTET = 5; // address type, hop count and length
+    constexpr uint8_t STANDARD_TPCI_OCTET = 6;
+    constexpr uint8_t EXTENDED_CTRLE_OCTET = 1;
+    constexpr uint8_t EXTENDED_DESTINATION_HIGH_OCTET = 4;
+    constexpr uint8_t EXTENDED_DESTINATION_LOW_OCTET = 5;
+    constexpr uint8_t EXTENDED_LENGTH_OCTET = 6;
+    constexpr uint8_t EXTENDED_TPCI_OCTET = 7;
+
     // Source 1.1.2, destination group 0/0/100, A_GroupValue_Write (octet 5, bits 0..3: APDU length)
     constexpr uint8_t STANDARD_GROUP[] = {STANDARD_CONTROL_LOW, HIGH_BYTE(SOURCE), lowByte(SOURCE), HIGH_BYTE(GROUP),
                                           lowByte(GROUP), ADDRESS_TYPE_GROUP | HOP_COUNT_6 | SHORT_APDU_LENGTH, TPCI,
@@ -357,6 +368,54 @@ TEST_CASE("LPDU index of the TPCI octet and APDU length","[SBLIB][KNX][LPDU]")
     // the escape code 255 (2.2.5.6, p. 30) is returned as it is
     const uint8_t extendedEscape[] = {EXTENDED_CONTROL_LOW, HOP_COUNT_6, 0x11, 0x02, 0x11, 0x65, 255, 0x00};
     CHECK(apduLength(extendedEscape) == 255);
+}
+
+TEST_CASE("LPDU frame format and length field from the APDU length","[SBLIB][KNX][LPDU]")
+{
+    constexpr uint8_t UNTOUCHED = 0xAA;
+    uint8_t telegram[telegramBufferSize(LPDU_EXTENDED_MAX_APDU_LENGTH)];
+    memset(telegram, UNTOUCHED, sizeof(telegram));
+    initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD);
+
+    // up to 15 octets a standard frame: octet 5 holds address type individual, hop count 6 and the length
+    initNpdu(telegram, LPDU_STANDARD_MAX_APDU_LENGTH);
+    CHECK(telegram[CONTROL_FIELD_OCTET] == STANDARD_CONTROL_LOW);
+    CHECK(telegram[STANDARD_SOURCE_HIGH_OCTET] == UNTOUCHED);
+    CHECK(telegram[STANDARD_LENGTH_OCTET] == (HOP_COUNT_6 | LPDU_STANDARD_MAX_APDU_LENGTH));
+    CHECK(telegram[STANDARD_TPCI_OCTET] == UNTOUCHED);
+    CHECK(tpciIndex(telegram) == STANDARD_TPCI_OCTET);
+    CHECK(apduLength(telegram) == LPDU_STANDARD_MAX_APDU_LENGTH);
+
+    // above 15 octets an extended frame: CTRLE with address type individual, hop count 6 and EFF 0000b, the length
+    // in octet 6; the priority stays
+    initNpdu(telegram, LPDU_STANDARD_MAX_APDU_LENGTH + 1);
+    CHECK(telegram[CONTROL_FIELD_OCTET] == EXTENDED_CONTROL_LOW);
+    CHECK(telegram[EXTENDED_CTRLE_OCTET] == HOP_COUNT_6);
+    CHECK(telegram[EXTENDED_LENGTH_OCTET] == LPDU_STANDARD_MAX_APDU_LENGTH + 1);
+    CHECK(telegram[EXTENDED_TPCI_OCTET] == UNTOUCHED);
+    CHECK(tpciIndex(telegram) == EXTENDED_TPCI_OCTET);
+    CHECK(apduLength(telegram) == LPDU_STANDARD_MAX_APDU_LENGTH + 1);
+    CHECK(extendedFrameFormat(telegram) == 0);
+    CHECK_FALSE(isGroupAddress(telegram));
+
+    initNpdu(telegram, LPDU_EXTENDED_MAX_APDU_LENGTH);
+    CHECK(apduLength(telegram) == LPDU_EXTENDED_MAX_APDU_LENGTH);
+    CHECK(telegramSize(telegram) == LPDU_EXTENDED_HEADER_LENGTH + LPDU_EXTENDED_MAX_APDU_LENGTH);
+
+    // a short APDU in a buffer that held an extended frame is a standard frame again
+    initNpdu(telegram, SHORT_APDU_LENGTH);
+    CHECK(telegram[CONTROL_FIELD_OCTET] == STANDARD_CONTROL_LOW);
+    CHECK(telegram[STANDARD_LENGTH_OCTET] == (HOP_COUNT_6 | SHORT_APDU_LENGTH));
+    CHECK(tpciIndex(telegram) == STANDARD_TPCI_OCTET);
+    CHECK_FALSE(isGroupAddress(telegram));
+
+    // the addresses are set afterwards in the chosen format
+    initNpdu(telegram, LPDU_STANDARD_MAX_APDU_LENGTH + 1);
+    setDestinationAddress(telegram, PHYSICAL);
+    CHECK(telegram[EXTENDED_DESTINATION_HIGH_OCTET] == HIGH_BYTE(PHYSICAL));
+    CHECK(telegram[EXTENDED_DESTINATION_LOW_OCTET] == lowByte(PHYSICAL));
+    CHECK(destinationAddress(telegram) == PHYSICAL);
+    CHECK(apduLength(telegram) == LPDU_STANDARD_MAX_APDU_LENGTH + 1);
 }
 
 TEST_CASE("LPDU telegram buffer size for the longest APDU", "[SBLIB][KNX][LPDU]")
