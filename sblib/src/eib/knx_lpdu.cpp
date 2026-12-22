@@ -30,6 +30,7 @@ constexpr uint8_t LPDU_EXTENDED_LENGTH_BYTE = 6; // length field (LG) of an exte
 
 constexpr uint8_t LPDU_EXTENDED_CONTROL_BYTE = 1;      // extended control field (CTRLE) (2.2.5.3, p. 29)
 constexpr uint8_t MASK_EXTENDED_FRAME_FORMAT = 0x0f;   // extended frame format (EFF), bits 0..3 of CTRLE
+constexpr uint8_t NPDU_HOP_COUNT_6 = 0x60; // hop count 6 in bits 4..6 of octet 5 or of CTRLE, address type individual
 
 /**
  * Offset of the address octets of a telegram from those of a standard frame
@@ -179,6 +180,21 @@ uint8_t apduLength(const uint8_t* telegram)
         return telegram[LPDU_EXTENDED_LENGTH_BYTE];
     }
     return telegram[NPDU_CONTROL_BYTE] & MASK_STANDARD_LENGTH;
+}
+
+void initNpdu(uint8_t* telegram, const uint8_t apduLength)
+{
+    if (apduLength > LPDU_STANDARD_MAX_APDU_LENGTH)
+    {
+        setFrameType(telegram, FRAME_EXTENDED);
+        telegram[LPDU_EXTENDED_CONTROL_BYTE] = NPDU_HOP_COUNT_6; // EFF 0000b
+        telegram[LPDU_EXTENDED_LENGTH_BYTE] = apduLength;
+    }
+    else
+    {
+        setFrameType(telegram, FRAME_STANDARD);
+        telegram[NPDU_CONTROL_BYTE] = static_cast<uint8_t>(NPDU_HOP_COUNT_6 | apduLength);
+    }
 }
 
 void setFrameType(uint8_t* telegram, const KNXFrameType newFrameType)
