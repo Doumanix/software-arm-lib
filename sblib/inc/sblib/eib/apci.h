@@ -383,6 +383,124 @@ void setApciCommand(unsigned char* telegram, ApciCommand newApciCommand, uint8_t
 }
 
 /**
+ * @brief Get the start index of an A_PropertyValue_Read-PDU, A_PropertyValue_Response-PDU or
+ *        A_PropertyValue_Write-PDU
+ * @param telegram  Pointer to the telegram buffer, the frame type must be set
+ * @param tpciOctet Index of the TPCI octet of the telegram, see tpciIndex()
+ * @return The 12 bit start index
+ */
+[[nodiscard]] ALWAYS_INLINE uint16_t apciPropertyStartIndex(const uint8_t* telegram, const uint8_t tpciOctet)
+{
+    const uint8_t highBits =
+            (telegram[apduOctetIndex(tpciOctet, APCI_PROPERTY_COUNT_BYTE)] & APCI_PROPERTY_START_INDEX_HIGH_Msk) >>
+            APCI_PROPERTY_START_INDEX_HIGH_Pos;
+    return (makeWord(highBits, telegram[apduOctetIndex(tpciOctet, APCI_PROPERTY_START_INDEX_LOW_BYTE)]));
+}
+
+/**
+ * @brief Get the start index of an A_PropertyValue_Read-PDU, A_PropertyValue_Response-PDU or
+ *        A_PropertyValue_Write-PDU
+ * @param telegram Pointer to the telegram buffer, the frame type must be set
+ * @return The 12 bit start index
+ */
+[[nodiscard]] ALWAYS_INLINE uint16_t apciPropertyStartIndex(const uint8_t* telegram)
+{
+    return (apciPropertyStartIndex(telegram, tpciIndex(telegram)));
+}
+
+/**
+ * @brief Set the object index of an A_PropertyValue_Response-PDU
+ * @param telegram       Pointer to the telegram buffer, the frame type must be set
+ * @param tpciOctet      Index of the TPCI octet of the telegram, see tpciIndex()
+ * @param newObjectIndex The object index
+ */
+ALWAYS_INLINE void setApciPropertyObjectIndex(uint8_t* telegram, const uint8_t tpciOctet, const uint8_t newObjectIndex)
+{
+    telegram[apduOctetIndex(tpciOctet, APCI_PROPERTY_OBJECT_INDEX_BYTE)] = newObjectIndex;
+}
+
+/**
+ * @brief Set the object index of an A_PropertyValue_Response-PDU
+ * @param telegram       Pointer to the telegram buffer, the frame type must be set
+ * @param newObjectIndex The object index
+ */
+ALWAYS_INLINE void setApciPropertyObjectIndex(uint8_t* telegram, const uint8_t newObjectIndex)
+{
+    setApciPropertyObjectIndex(telegram, tpciIndex(telegram), newObjectIndex);
+}
+
+/**
+ * @brief Set the property ID of an A_PropertyValue_Response-PDU
+ * @param telegram      Pointer to the telegram buffer, the frame type must be set
+ * @param tpciOctet     Index of the TPCI octet of the telegram, see tpciIndex()
+ * @param newPropertyId The property ID
+ */
+ALWAYS_INLINE void setApciPropertyId(uint8_t* telegram, const uint8_t tpciOctet, const uint8_t newPropertyId)
+{
+    telegram[apduOctetIndex(tpciOctet, APCI_PROPERTY_ID_BYTE)] = newPropertyId;
+}
+
+/**
+ * @brief Set the property ID of an A_PropertyValue_Response-PDU
+ * @param telegram      Pointer to the telegram buffer, the frame type must be set
+ * @param newPropertyId The property ID
+ */
+ALWAYS_INLINE void setApciPropertyId(uint8_t* telegram, const uint8_t newPropertyId)
+{
+    setApciPropertyId(telegram, tpciIndex(telegram), newPropertyId);
+}
+
+/**
+ * @brief Set the number of elements of an A_PropertyValue_Response-PDU, the start index bits in the same octet are
+ *        kept
+ * @param telegram  Pointer to the telegram buffer, the frame type must be set
+ * @param tpciOctet Index of the TPCI octet of the telegram, see tpciIndex()
+ * @param newCount  The number of elements, only the lower 4 bits are used
+ */
+ALWAYS_INLINE void setApciPropertyCount(uint8_t* telegram, const uint8_t tpciOctet, const uint8_t newCount)
+{
+    const uint32_t countOctet = apduOctetIndex(tpciOctet, APCI_PROPERTY_COUNT_BYTE);
+    telegram[countOctet] &= static_cast<uint8_t>(~APCI_PROPERTY_COUNT_Msk);
+    telegram[countOctet] |= static_cast<uint8_t>((newCount << APCI_PROPERTY_COUNT_Pos) & APCI_PROPERTY_COUNT_Msk);
+}
+
+/**
+ * @brief Set the number of elements of an A_PropertyValue_Response-PDU, the start index bits in the same octet are
+ *        kept
+ * @param telegram Pointer to the telegram buffer, the frame type must be set
+ * @param newCount The number of elements, only the lower 4 bits are used
+ */
+ALWAYS_INLINE void setApciPropertyCount(uint8_t* telegram, const uint8_t newCount)
+{
+    setApciPropertyCount(telegram, tpciIndex(telegram), newCount);
+}
+
+/**
+ * @brief Set the start index of an A_PropertyValue_Response-PDU, the number of elements in the same octet is kept
+ * @param telegram      Pointer to the telegram buffer, the frame type must be set
+ * @param tpciOctet     Index of the TPCI octet of the telegram, see tpciIndex()
+ * @param newStartIndex The start index, only the lower 12 bits are used
+ */
+ALWAYS_INLINE void setApciPropertyStartIndex(uint8_t* telegram, const uint8_t tpciOctet, const uint16_t newStartIndex)
+{
+    const uint32_t countOctet = apduOctetIndex(tpciOctet, APCI_PROPERTY_COUNT_BYTE);
+    telegram[countOctet] &= static_cast<uint8_t>(~APCI_PROPERTY_START_INDEX_HIGH_Msk);
+    telegram[countOctet] |= static_cast<uint8_t>((highByte(newStartIndex) << APCI_PROPERTY_START_INDEX_HIGH_Pos) &
+                                                 APCI_PROPERTY_START_INDEX_HIGH_Msk);
+    telegram[apduOctetIndex(tpciOctet, APCI_PROPERTY_START_INDEX_LOW_BYTE)] = lowByte(newStartIndex);
+}
+
+/**
+ * @brief Set the start index of an A_PropertyValue_Response-PDU, the number of elements in the same octet is kept
+ * @param telegram      Pointer to the telegram buffer, the frame type must be set
+ * @param newStartIndex The start index, only the lower 12 bits are used
+ */
+ALWAYS_INLINE void setApciPropertyStartIndex(uint8_t* telegram, const uint16_t newStartIndex)
+{
+    setApciPropertyStartIndex(telegram, tpciIndex(telegram), newStartIndex);
+}
+
+/**
  * @brief Get the data of an A_PropertyValue_Response-PDU or A_PropertyValue_Write-PDU
  * @param telegram Pointer to the telegram buffer, the frame type must be set
  * @return Pointer to the first data byte

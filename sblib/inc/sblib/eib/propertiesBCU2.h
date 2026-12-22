@@ -16,6 +16,7 @@
 #include <sblib/libconfig.h>
 
 #include "sblib/eib/apci.h"
+#include "sblib/eib/bcu_const.h"
 #include <sblib/eib/property_types.h>
 #ifdef DUMP_PROPERTIES
 #   include <sblib/serial.h>
@@ -36,6 +37,12 @@ constexpr uint8_t PID_LOAD_STATE_CONTROL_LENGTH = 10;
  * number of elements and start index (KNX 03_03_07 v02.01.01 3.4.4.1, Figure 47, p. 63).
  */
 constexpr uint8_t PROPERTY_VALUE_HEADER_LENGTH = APCI_PROPERTY_DATA_OFFSET - APCI_LOW_BYTE;
+
+/**
+ * Longest property value of an A_PropertyValue_Response the telegram buffers hold (see TelegramBufferSize):
+ * 10 octets with SBLIB_MAX_APDU_LENGTH 15, 249 octets with 254.
+ */
+constexpr uint8_t PROPERTY_MAX_VALUE_LENGTH = SBLIB_MAX_APDU_LENGTH - PROPERTY_VALUE_HEADER_LENGTH;
 
 #define DMP_LOADSTATE_MACHINE_WRITE_RCO_IO_LENGTH  10           //!> Data length of a valid DMP_LoadStateMachineWrite_RCo_IO telegram
 #define DMP_LOADSTATE_MACHINE_WRITE_RCO_MEM_LENGTH  11          //!> Data length of a valid DMP_LoadStateMachineWrite_RCo_Mem telegram (deprecated)
@@ -397,8 +404,20 @@ public:
      */
     virtual LoadState handleDataRelativeAllocation(const int objectIdx, const uint8_t* payLoad, const int len);
 
+    /**
+     * Read a property value into an A_PropertyValue_Response.
+     * @details Sets the APDU length of the response, and with it the frame format (initNpdu()), before the value is
+     *          written relative to the TPCI octet. The caller writes the APCI and the octets before the value
+     *          afterwards. Nothing is written if false is returned.
+     * @return false if the property does not exist or the value does not fit into the response
+     */
     virtual bool propertyValueReadTelegram(int objectIdx, PropertyID propertyId, int count, int start, uint8_t* sendBuffer);
 
+    /**
+     * Write a property value and put the new value into an A_PropertyValue_Response.
+     * @details As propertyValueReadTelegram(): the APDU length of the response is set before its value is written.
+     * @return false if the property does not exist, is not writable or the value does not fit into the response
+     */
     virtual bool propertyValueWriteTelegram(int objectIdx, PropertyID propertyId, int count, int start, uint8_t* sendBuffer);
 
     virtual bool propertyDescReadTelegram(int objectIdx, PropertyID propertyId, int index, uint8_t* sendBuffer);

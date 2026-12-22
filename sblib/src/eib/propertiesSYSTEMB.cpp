@@ -11,12 +11,18 @@
 #include <sblib/core.h>
 #include <sblib/eib/bcu1.h>
 
+#include <algorithm> // for fill_n in propertyValueReadTelegram()
 #include <cstring> // for memcpy in propertyValueReadTelegram()
 
 #include <sblib/eib/propertiesSYSTEMB.h>
 #include <sblib/eib/systemb.h>
 #include <sblib/eib/bus.h>
 #include "sblib/eib/knx_lpdu.h"
+
+/**
+ * PID_TABLE_REFERENCE is answered with two zero octets before the value
+ */
+constexpr uint8_t TABLE_REFERENCE_ZERO_OCTETS = 2;
 
 /**
  * NOT IMPLEMENTED!
@@ -322,26 +328,32 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
 
     --start;
     const int size = def->size();
-    int len = count * size;
-    if (len > 12)
+    const int len = count * size;
+    int responseLength = len;
+    if ((type < PDT_CHAR_BLOCK) && (propertyId == PID_TABLE_REFERENCE))
+    {
+        responseLength += TABLE_REFERENCE_ZERO_OCTETS;
+    }
+    if (responseLength > PROPERTY_MAX_VALUE_LENGTH)
+    {
         return false; // length error
+    }
 
+    // The length of the response decides its frame format, so it is set before the value is written
+    initNpdu(sendBuffer, PROPERTY_VALUE_HEADER_LENGTH + responseLength);
+    uint8_t* responseValue = apciPropertyData(sendBuffer);
     if (type < PDT_CHAR_BLOCK)
     {
         if (propertyId == PID_TABLE_REFERENCE)
         {
-            sendBuffer[12] = 0;
-            sendBuffer[13] = 0;
-            reverseCopy(sendBuffer + 14, valuePtr + start * size, len);
-            len += 2;
+            responseValue = std::fill_n(responseValue, TABLE_REFERENCE_ZERO_OCTETS, 0);
+            reverseCopy(responseValue, valuePtr + start * size, len);
         }
         else
-            reverseCopy(sendBuffer + 12, valuePtr + start * size, len);
+            reverseCopy(responseValue, valuePtr + start * size, len);
     }
     else
-        memcpy(sendBuffer + 12, valuePtr + start * size, len);
-
-    sendBuffer[5] += len;
+        memcpy(responseValue, valuePtr + start * size, len);
 
     return true;
 }
@@ -372,29 +384,35 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
         len = apduLength(telegram) - PROPERTY_VALUE_HEADER_LENGTH;
         const int state = loadProperty(objectIdx, data, len);
         bcu->userEeprom->loadState()[objectIdx] = state;
-        sendBuffer[12] = state;
-        len = 1;
+        initNpdu(sendBuffer, PROPERTY_VALUE_HEADER_LENGTH + 1);
+        *apciPropertyData(sendBuffer) = state;
     }
     else
     {
         --start;
         const int size = def->size();
         len = count * size;
+        if (len > PROPERTY_MAX_VALUE_LENGTH)
+        {
+            return false; // length error, the response could not carry the value
+        }
         DB_PROPERTIES(serial.print("propertyValueWriteTelegram: "); printObjectIdx(objectIdx); serial.print(" "); printPropertyID(propertyId); serial.println(););
+        // The length of the response decides its frame format, so it is set before the value is written
+        initNpdu(sendBuffer, PROPERTY_VALUE_HEADER_LENGTH + len);
+        uint8_t* responseValue = apciPropertyData(sendBuffer);
         if (propertyId == PID_MCB_TABLE)
         {
             memcpy(valuePtr + start * size, data, len);
-            memcpy(sendBuffer + 12, valuePtr + start * size, len);
+            memcpy(responseValue, valuePtr + start * size, len);
         }
         else
         {
             reverseCopy(valuePtr + start * size, data, len);
-            reverseCopy(sendBuffer + 12, valuePtr + start * size, len);
+            reverseCopy(responseValue, valuePtr + start * size, len);
         }
         if (def->isEepromPointer())
             bcu->userEeprom->modified(true);
     }
 
-    sendBuffer[5] += len;
     return true;
 }

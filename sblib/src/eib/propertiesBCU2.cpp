@@ -489,19 +489,22 @@ bool PropertiesBCU2::propertyValueReadTelegram(const int objectIdx, const Proper
     --start;
     const int size = def->size();
     const int len = count * size;
-    if (len > 10)
+    if (len > PROPERTY_MAX_VALUE_LENGTH)
+    {
         return false; // length error
+    }
 
+    // The length of the response decides its frame format, so it is set before the value is written
+    initNpdu(sendBuffer, PROPERTY_VALUE_HEADER_LENGTH + len);
+    uint8_t* responseValue = apciPropertyData(sendBuffer);
     if (type < PDT_CHAR_BLOCK)
     {
-        reverseCopy(sendBuffer + 12, valuePtr + start * size, len);
+        reverseCopy(responseValue, valuePtr + start * size, len);
     }
     else
     {
-        memcpy(sendBuffer + 12, valuePtr + start * size, len);
+        memcpy(responseValue, valuePtr + start * size, len);
     }
-
-    sendBuffer[5] += len;
 
     return true;
 }
@@ -531,22 +534,27 @@ bool PropertiesBCU2::propertyValueWriteTelegram(const int objectIdx, const Prope
         len = apduLength(telegram) - PROPERTY_VALUE_HEADER_LENGTH;
         const int state = loadProperty(objectIdx, data, len);
         bcu->userEeprom->loadState()[objectIdx] = state;
-        sendBuffer[12] = state;
-        len = 1;
+        initNpdu(sendBuffer, PROPERTY_VALUE_HEADER_LENGTH + 1);
+        *apciPropertyData(sendBuffer) = state;
     }
     else
     {
         --start;
         const int size = def->size();
         len = count * size;
+        if (len > PROPERTY_MAX_VALUE_LENGTH)
+        {
+            return false; // length error, the response could not carry the value
+        }
         DB_PROPERTIES(serial.print("propertyValueWriteTelegram: "); printObjectIdx(objectIdx); serial.print(" "); printPropertyID(propertyId);serial.println(););
         reverseCopy(valuePtr + start * size, data, len);
-        reverseCopy(sendBuffer + 12, valuePtr + start * size, len);
+        // The length of the response decides its frame format, so it is set before the value is written
+        initNpdu(sendBuffer, PROPERTY_VALUE_HEADER_LENGTH + len);
+        reverseCopy(apciPropertyData(sendBuffer), valuePtr + start * size, len);
         if (def->isEepromPointer())
             bcu->userEeprom->modified(true);
     }
 
-    sendBuffer[5] += len;
     return true;
 }
 
