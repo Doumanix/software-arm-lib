@@ -33,24 +33,29 @@ namespace
 {
     namespace cases = i2c_master_cases;
 
-    constexpr uint32_t ConAa = 1u << 2;
-    constexpr uint32_t ConSi = 1u << 3;
-    constexpr uint32_t ConSto = 1u << 4;
-    constexpr uint32_t ConSta = 1u << 5;
-    constexpr uint32_t ConI2en = 1u << 6;
-    constexpr uint32_t PinScl = 1u << 4;
-    constexpr uint32_t PinSda = 1u << 5;
-    constexpr uint32_t IoconFuncMask = 0x7;               // FUNC, bits 2:0 (UM10398 Table 116/117)
-    constexpr uint32_t IoconFuncGpio = 0x0;               // FUNC 0x0: PIO0_4/PIO0_5 as GPIO
-    constexpr uint32_t IoconFuncI2c = 0x1;                // FUNC 0x1: SCL/SDA
-    constexpr uint32_t IoconI2cModeMask = 0x3u << 8;      // I2CMODE, bits 9:8 (Table 116/117)
-    constexpr uint32_t IoconI2cModeStandardFast = 0;      // I2CMODE 0x0: Standard mode/Fast-mode I2C
-    constexpr uint32_t IoconI2cModeFastPlus = 0x2u << 8;  // I2CMODE 0x2: Fast-mode Plus I2C
+    constexpr uint32_t CON_AA = 1u << 2;
+    constexpr uint32_t CON_SI = 1u << 3;
+    constexpr uint32_t CON_STO = 1u << 4;
+    constexpr uint32_t CON_STA = 1u << 5;
+    constexpr uint32_t CON_I2EN = 1u << 6;
+    constexpr uint32_t PIN_SCL_Pos = 4;
+    constexpr uint32_t PIN_SCL_Msk = 1u << PIN_SCL_Pos;
+    constexpr uint32_t PIN_SDA_Pos = 5;
+    constexpr uint32_t PIN_SDA_Msk = 1u << PIN_SDA_Pos;
+    constexpr uint32_t IOCON_FUNC_Pos = 0;
+    constexpr uint32_t IOCON_FUNC_Msk = 0x7u << IOCON_FUNC_Pos; // FUNC, bits 2:0 (UM10398 Table 116/117)
+    constexpr uint32_t IOCON_FUNC_GPIO = 0x0;                   // FUNC 0x0: PIO0_4/PIO0_5 as GPIO
+    constexpr uint32_t IOCON_FUNC_I2C = 0x1;                    // FUNC 0x1: SCL/SDA
+    constexpr uint32_t IOCON_I2C_MODE_Pos = 8;
+    constexpr uint32_t IOCON_I2C_MODE_Msk = 0x3u << IOCON_I2C_MODE_Pos; // I2CMODE, bits 9:8 (Table 116/117)
+    // I2CMODE 0x0: Standard mode/Fast-mode I2C, 0x2: Fast-mode Plus I2C
+    constexpr uint32_t IOCON_I2C_MODE_STANDARD_FAST = 0;
+    constexpr uint32_t IOCON_I2C_MODE_FAST_PLUS = 0x2u << IOCON_I2C_MODE_Pos;
 
     void initMaster(const I2cMasterSpeed speed = I2cMasterSpeed::Standard100kHz)
     {
         I2cBusModel::resetRegisters();
-        LPC_GPIO0->DATA = PinScl | PinSda; // both lines high (pull-ups)
+        LPC_GPIO0->DATA = PIN_SCL_Msk | PIN_SDA_Msk; // both lines high (pull-ups)
         LPC_GPIO0->DIR = 0;
         i2cMaster.init(speed);
     }
@@ -61,15 +66,15 @@ TEST_CASE("I2C master init: pins, clock and controller", "[i2c][i2c_master]")
     SECTION("100 kHz")
     {
         initMaster(I2cMasterSpeed::Standard100kHz);
-        REQUIRE((LPC_IOCON->PIO0_4 & 0x307) == IoconFuncI2c); // FUNC = SCL, I2CMODE = Standard/Fast-mode
-        REQUIRE((LPC_IOCON->PIO0_5 & 0x307) == IoconFuncI2c); // FUNC = SDA
+        REQUIRE((LPC_IOCON->PIO0_4 & 0x307) == IOCON_FUNC_I2C); // FUNC = SCL, I2CMODE = Standard/Fast-mode
+        REQUIRE((LPC_IOCON->PIO0_5 & 0x307) == IOCON_FUNC_I2C); // FUNC = SDA
         REQUIRE((LPC_SYSCON->SYSAHBCLKCTRL & (1u << 5)) != 0);
         REQUIRE((LPC_SYSCON->PRESETCTRL & (1u << 1)) != 0);
         // 48 MHz / 100 kHz = 480 = SCLH + SCLL (Table 226)
         REQUIRE(LPC_I2C->SCLH == 240);
         REQUIRE(LPC_I2C->SCLL == 240);
-        REQUIRE(LPC_I2C->CONCLR == (ConAa | ConSi | ConSta | ConI2en));
-        REQUIRE(LPC_I2C->CONSET == ConI2en);
+        REQUIRE(LPC_I2C->CONCLR == (CON_AA | CON_SI | CON_STA | CON_I2EN));
+        REQUIRE(LPC_I2C->CONSET == CON_I2EN);
     }
 
     SECTION("400 kHz")
@@ -84,32 +89,32 @@ TEST_CASE("I2C master init: pins, clock and controller", "[i2c][i2c_master]")
     {
         // The driver has 100 kHz and 400 kHz only (I2cMasterSpeed): I2CMODE 0x0 (Table 116/117)
         I2cBusModel::resetRegisters();
-        LPC_IOCON->PIO0_4 = IoconI2cModeFastPlus;
-        LPC_IOCON->PIO0_5 = IoconI2cModeFastPlus;
+        LPC_IOCON->PIO0_4 = IOCON_I2C_MODE_FAST_PLUS;
+        LPC_IOCON->PIO0_5 = IOCON_I2C_MODE_FAST_PLUS;
         i2cMaster.init(I2cMasterSpeed::Standard100kHz);
-        REQUIRE((LPC_IOCON->PIO0_4 & IoconI2cModeMask) == IoconI2cModeStandardFast);
-        REQUIRE((LPC_IOCON->PIO0_5 & IoconI2cModeMask) == IoconI2cModeStandardFast);
+        REQUIRE((LPC_IOCON->PIO0_4 & IOCON_I2C_MODE_Msk) == IOCON_I2C_MODE_STANDARD_FAST);
+        REQUIRE((LPC_IOCON->PIO0_5 & IOCON_I2C_MODE_Msk) == IOCON_I2C_MODE_STANDARD_FAST);
     }
 }
 
 TEST_CASE("I2C master status code outside Table 236 and 237", "[i2c][i2c_master]")
 {
     // 0x68 is a slave receiver state (Table 240), no master state; i2c_master.h: BusError for an unexpected state
-    constexpr uint8_t StatusSlaveAddressedAfterArbitration = 0x68;
+    constexpr uint8_t STATUS_SLAVE_ADDRESSED_AFTER_ARBITRATION = 0x68;
     initMaster();
-    I2cBusModel model({{0x08, 0}, {StatusSlaveAddressedAfterArbitration, 0}});
+    I2cBusModel model({{0x08, 0}, {STATUS_SLAVE_ADDRESSED_AFTER_ARBITRATION, 0}});
     model.start();
-    REQUIRE(i2cMaster.write(cases::SlaveAddress, cases::TxBytes, 1) == I2cMasterResult::BusError);
+    REQUIRE(i2cMaster.write(cases::SLAVE_ADDRESS, cases::TX_BYTES, 1) == I2cMasterResult::BusError);
 }
 
 TEST_CASE("I2C master time limit of 1 ms", "[i2c][i2c_master]")
 {
-    // i2c_master.h: InvalidParameter for a time limit below 2 ms. The shared cases take the limit from MinTimeoutMs,
+    // i2c_master.h: InvalidParameter for a time limit below 2 ms. The shared cases take the limit from MIN_TIMEOUT_MS,
     // this case the value of the header. The time runs, so a call taken as valid ends with Timeout.
     initMaster();
     SystemTimeSimulator time(1);
     time.start();
-    REQUIRE(i2cMaster.write(cases::SlaveAddress, cases::TxBytes, 1, 1) == I2cMasterResult::InvalidParameter);
+    REQUIRE(i2cMaster.write(cases::SLAVE_ADDRESS, cases::TX_BYTES, 1, 1) == I2cMasterResult::InvalidParameter);
 }
 
 namespace
@@ -139,7 +144,7 @@ namespace
         steps.push_back({0x40, 0});
         if (bus == cases::Bus::SclStretchedRead)
         {
-            steps.push_back({I2cModelStall, 0});
+            steps.push_back({I2C_MODEL_STALL, 0});
             return;
         }
         for (uint32_t i = 0; i < length; ++i)
@@ -149,7 +154,7 @@ namespace
             {
                 status = 0x50;
             }
-            steps.push_back({status, cases::RxBytes[i]});
+            steps.push_back({status, cases::RX_BYTES[i]});
         }
     }
 
@@ -159,7 +164,7 @@ namespace
         if (bus == cases::Bus::BusBusy)
         {
             // No START until the forced access (15.10.6.3), then the transfer
-            steps.push_back({I2cModelBusBusy, 0});
+            steps.push_back({I2C_MODEL_BUS_BUSY, 0});
             appendAttempt(steps, c, cases::Bus::Ack);
             return;
         }
@@ -178,7 +183,7 @@ namespace
         }
         if (bus == cases::Bus::SclStretched)
         {
-            steps.push_back({I2cModelStall, 0});
+            steps.push_back({I2C_MODEL_STALL, 0});
             return;
         }
         if (bus == cases::Bus::ArbitrationLost)
@@ -221,7 +226,7 @@ namespace
      * @brief Bus actions of the LPC111x per shared case (notation of I2cBusModel::busActions()): the action the driver
      *        takes in each state of Table 236 (master transmitter), Table 237 (master receiver) and Table 242.
      */
-    const std::map<std::string, std::string> LpcBus{
+    const std::map<std::string, std::string> LPC_BUS{
         {"write two bytes", "S, 08:ADDR 46, 18:TX 01, 28:TX 10, 28:P"},
         {"read two bytes", "S, 08:ADDR 47, 40:ACK, 50:NACK, 58:P"},
         {"read one byte", "S, 08:ADDR 47, 40:NACK, 58:P"},
@@ -267,14 +272,14 @@ namespace
      */
     void requireControlWrites(const std::vector<I2cModelRecord>& records)
     {
-        constexpr uint32_t MasterModeCleared = ConSta | ConSi | ConAa;
+        constexpr uint32_t MASTER_MODE_CLEARED = CON_STA | CON_SI | CON_AA;
         for (const auto& record: records)
         {
-            if ((record.status == I2cModelNoState) && !record.forced)
+            if ((record.status == I2C_MODEL_NO_STATE) && !record.forced)
             {
-                REQUIRE((record.conclr & MasterModeCleared) == MasterModeCleared);
+                REQUIRE((record.conclr & MASTER_MODE_CLEARED) == MASTER_MODE_CLEARED);
             }
-            REQUIRE((record.conclr & ConSto) == 0);
+            REQUIRE((record.conclr & CON_STO) == 0);
         }
     }
 
@@ -312,11 +317,11 @@ namespace
                         return false;
                     }
                     const uint8_t status = steps[used - 1].status;
-                    if (status == I2cModelBusBusy)
+                    if (status == I2C_MODEL_BUS_BUSY)
                     {
                         return true;
                     }
-                    if ((status != I2cModelStall) || (used == tickedAt))
+                    if ((status != I2C_MODEL_STALL) || (used == tickedAt))
                     {
                         return false;
                     }
@@ -364,9 +369,9 @@ namespace
         }
         if (observed.attempts > 0)
         {
-            const auto expected = LpcBus.find(c.name);
+            const auto expected = LPC_BUS.find(c.name);
             INFO("case \"" << c.name << "\": bus " << actions);
-            REQUIRE(expected != LpcBus.end());
+            REQUIRE(expected != LPC_BUS.end());
             REQUIRE(actions == expected->second);
         }
         // A STOP on the bus: STO in a state other than 0x00 (Table 242: STO there sends no STOP)
@@ -380,16 +385,17 @@ namespace
         }
         // resetController() writes CONCLR and CONSET last; every other end of a transfer leaves the model's CONSET
         // value (with its marker bit) or another driver value
-        observed.resetAtEnd = (LPC_I2C->CONCLR == (ConAa | ConSi | ConSta | ConI2en)) && (LPC_I2C->CONSET == ConI2en);
+        observed.resetAtEnd =
+                (LPC_I2C->CONCLR == (CON_AA | CON_SI | CON_STA | CON_I2EN)) && (LPC_I2C->CONSET == CON_I2EN);
     }
 
     /// After the recovery: pins back to I2C as inputs, controller enabled (i2c_master.h, recoverBus())
     void requirePinsBackToI2c()
     {
-        REQUIRE((LPC_IOCON->PIO0_4 & IoconFuncMask) == IoconFuncI2c);
-        REQUIRE((LPC_IOCON->PIO0_5 & IoconFuncMask) == IoconFuncI2c);
-        REQUIRE((LPC_GPIO0->DIR & (PinScl | PinSda)) == 0);
-        REQUIRE(LPC_I2C->CONSET == ConI2en);
+        REQUIRE((LPC_IOCON->PIO0_4 & IOCON_FUNC_Msk) == IOCON_FUNC_I2C);
+        REQUIRE((LPC_IOCON->PIO0_5 & IOCON_FUNC_Msk) == IOCON_FUNC_I2C);
+        REQUIRE((LPC_GPIO0->DIR & (PIN_SCL_Msk | PIN_SDA_Msk)) == 0);
+        REQUIRE(LPC_I2C->CONSET == CON_I2EN);
     }
 
     /**
@@ -413,7 +419,7 @@ namespace
 
         const I2cLineModel lines(c.sdaReleasedAfter, c.sclHeld);
 
-        uint8_t rx[sizeof(cases::RxBytes)]{};
+        uint8_t rx[sizeof(cases::RX_BYTES)]{};
         cases::Observed observed{};
         if (c.call == cases::Call::RecoverBus)
         {
@@ -448,7 +454,7 @@ namespace
 
 TEST_CASE("I2C master shared cases on the LPC111x model", "[i2c][i2c_master][i2c_shared]")
 {
-    for (const auto& c: i2c_master_cases::Cases)
+    for (const auto& c: i2c_master_cases::CASES)
     {
         DYNAMIC_SECTION(c.name)
         {
@@ -470,13 +476,13 @@ TEST_CASE("I2C master forced access without a START", "[i2c][i2c_master]")
 {
     // 15.10.6.3: the bus stays busy after the forced access as well; i2c_master.h: Timeout, controller reset to idle
     initMaster();
-    I2cBusModel model({{I2cModelBusBusy, 0}, {I2cModelStall, 0}});
+    I2cBusModel model({{I2C_MODEL_BUS_BUSY, 0}, {I2C_MODEL_STALL, 0}});
     model.start();
     const auto time = runTime([]() { return true; });
-    REQUIRE(i2cMaster.write(cases::SlaveAddress, cases::TxBytes, 1, cases::Limit) == I2cMasterResult::Timeout);
+    REQUIRE(i2cMaster.write(cases::SLAVE_ADDRESS, cases::TX_BYTES, 1, cases::LIMIT) == I2cMasterResult::Timeout);
     REQUIRE(model.busActions() == std::vector<std::string>{"S", "FORCE"});
-    REQUIRE(LPC_I2C->CONCLR == (ConAa | ConSi | ConSta | ConI2en));
-    REQUIRE(LPC_I2C->CONSET == ConI2en);
+    REQUIRE(LPC_I2C->CONCLR == (CON_AA | CON_SI | CON_STA | CON_I2EN));
+    REQUIRE(LPC_I2C->CONSET == CON_I2EN);
 }
 
 TEST_CASE("I2C master bus recovery: pins and controller", "[i2c][i2c_master]")
@@ -494,7 +500,7 @@ TEST_CASE("I2C master bus recovery: pins and controller", "[i2c][i2c_master]")
         const WaitHook observer(
                 [&](bool)
                 {
-                    if ((LPC_IOCON->PIO0_4 & IoconFuncMask) == IoconFuncGpio)
+                    if ((LPC_IOCON->PIO0_4 & IOCON_FUNC_Msk) == IOCON_FUNC_GPIO)
                     {
                         gpioSeen = true;
                         conclrWhileGpio |= LPC_I2C->CONCLR;
@@ -503,7 +509,7 @@ TEST_CASE("I2C master bus recovery: pins and controller", "[i2c][i2c_master]")
                 });
         REQUIRE(i2cMaster.recoverBus() == I2cMasterResult::Ok);
         REQUIRE(gpioSeen);
-        REQUIRE((conclrWhileGpio & ConI2en) != 0);
+        REQUIRE((conclrWhileGpio & CON_I2EN) != 0);
         REQUIRE(lines.starts() == 0);
         requirePinsBackToI2c();
     }

@@ -21,7 +21,7 @@ namespace
     // Time limit of each I2C access. The driver uses no clock stretching, it waits for the measurement in software
     // (delay() and measurementReady()). The BH1750 data sheet is not at hand: the default of the I2C master is an
     // assumption.
-    constexpr uint32_t I2cTimeoutMs = I2cMaster::DefaultTimeoutMs;
+    constexpr uint32_t I2C_TIMEOUT_MS = I2cMaster::DEFAULT_TIMEOUT_MS;
 
     void initI2cMaster()
     {
@@ -112,7 +112,7 @@ bool BH1750::configure(Mode mode)
         case BH1750::ONE_TIME_LOW_RES_MODE:
 
             // Send mode to sensor
-            ack = i2cMaster.writeWithRetry(BH1750_I2CADDR, &command, 1, I2cTimeoutMs);
+            ack = i2cMaster.writeWithRetry(BH1750_I2CADDR, &command, 1, I2C_TIMEOUT_MS);
             // Wait a few moments to wake up
             delay(10);
             break;
@@ -164,7 +164,7 @@ bool BH1750::setMTreg(const uint8_t MTreg)
     for (int i = 0; i < 3; i++)
     {
         const uint8_t command = static_cast<uint8_t>(buf[i]);
-        ack = i2cMaster.writeWithRetry(BH1750_I2CADDR, &command, 1, I2cTimeoutMs);
+        ack = i2cMaster.writeWithRetry(BH1750_I2CADDR, &command, 1, I2C_TIMEOUT_MS);
     }
 
     // Wait a few moments to wake up
@@ -249,7 +249,7 @@ float BH1750::readLightLevel()
     // Read two bytes from the sensor, which are low and high parts of the sensor
     // value
     uint8_t buf[] = {0, 0};
-    if (i2cMaster.readWithRetry(BH1750_I2CADDR, &buf[0], 2, I2cTimeoutMs) == I2cMasterResult::Ok)
+    if (i2cMaster.readWithRetry(BH1750_I2CADDR, &buf[0], 2, I2C_TIMEOUT_MS) == I2cMasterResult::Ok)
     {
         level = (float)(buf[0] << 8 | buf[1]);
     }

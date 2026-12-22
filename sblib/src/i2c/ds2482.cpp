@@ -13,7 +13,7 @@ namespace
     // Time limit of each I2C access. The driver uses no clock stretching, it polls the busy bit in the status
     // register between the accesses (waitOnBusy()). The DS2482 data sheet is not at hand: the default of the I2C
     // master is an assumption.
-    constexpr uint32_t I2cTimeoutMs = I2cMaster::DefaultTimeoutMs;
+    constexpr uint32_t I2C_TIMEOUT_MS = I2cMaster::DEFAULT_TIMEOUT_MS;
     // Value of setReadPointerAndRead() (and so of readStatus(), readData() and readConfig()) if the I2C access failed.
     // 0xFF is chosen so that no caller reads a failure as a good value: as status it is busy with all flags set (the
     // loop in waitOnBusy() does not use it), as configuration it never equals a value written (the configuration
@@ -23,11 +23,11 @@ namespace
     // Read-modify-write: after a failed readConfig() the functions set/clear...Pullup() write a byte whose upper
     // nibble is not the complement of the lower one. What the DS2482 does with such a byte is not known, the data
     // sheet is not at hand.
-    constexpr uint8_t I2cErrorValue = 0xFF;
+    constexpr uint8_t I2C_ERROR_VALUE = 0xFF;
     // Value of waitOnBusy() if the I2C access failed: no flag set. The callers read presence (PPD), short (SD) and
     // the bit read (SBR) from it, so a failure is never taken as a presence pulse or a 1 bit, and wireSearch() ends
     // at its wireReset(). The 0xFF of the read functions would show PPD, SD and SBR as set.
-    constexpr uint8_t I2cErrorStatus = 0x00;
+    constexpr uint8_t I2C_ERROR_STATUS = 0x00;
 
     void initI2cMaster()
     {
@@ -77,7 +77,7 @@ uint8_t OneWireDS2482::end() {
 void OneWireDS2482::writeByte(const uint8_t data) const
 {
     //i2c_DS2842->Write(mAddress, &data, 1); // 1 Byte
-    if (i2cMaster.writeWithRetry(mAddress, &data, 1, I2cTimeoutMs) != I2cMasterResult::Ok)
+    if (i2cMaster.writeWithRetry(mAddress, &data, 1, I2C_TIMEOUT_MS) != I2cMasterResult::Ok)
     {
         mError |= DS2482_ERROR_I2C;
     }
@@ -86,7 +86,7 @@ void OneWireDS2482::writeByte(const uint8_t data) const
 void OneWireDS2482::writeBytes(const uint8_t *data, uint8_t data_length) const
 {
     //i2c_DS2842->Write(mAddress, data, data_length);
-    if (i2cMaster.writeWithRetry(mAddress, data, data_length, I2cTimeoutMs) != I2cMasterResult::Ok)
+    if (i2cMaster.writeWithRetry(mAddress, data, data_length, I2C_TIMEOUT_MS) != I2cMasterResult::Ok)
     {
         mError |= DS2482_ERROR_I2C;
     }
@@ -132,7 +132,7 @@ bool OneWireDS2482::readRegister(const uint8_t readPointer, uint8_t& value) cons
 
     //begin();
     //i2c_DS2842->WriteRead(mAddress, data_buf, 2, 1, 0);
-    const I2cMasterResult result = i2cMaster.writeReadWithRetry(mAddress, cmd, 2, &value, 1, I2cTimeoutMs);
+    const I2cMasterResult result = i2cMaster.writeReadWithRetry(mAddress, cmd, 2, &value, 1, I2C_TIMEOUT_MS);
     //end();
     if (result != I2cMasterResult::Ok)
     {
@@ -142,13 +142,13 @@ bool OneWireDS2482::readRegister(const uint8_t readPointer, uint8_t& value) cons
     return true;
 }
 
-// Returns the register content, after an I2C error I2cErrorValue (and getError() has DS2482_ERROR_I2C)
+// Returns the register content, after an I2C error I2C_ERROR_VALUE (and getError() has DS2482_ERROR_I2C)
 uint8_t OneWireDS2482::setReadPointerAndRead(const uint8_t readPointer) const
 {
     uint8_t data;
     if (!readRegister(readPointer, data))
     {
-        return I2cErrorValue;
+        return I2C_ERROR_VALUE;
     }
     return data;
 }
@@ -190,9 +190,9 @@ void OneWireDS2482::clearActivePullup() {
 }
 
 // Churn until the busy bit in the status register is clear.
-// The first failed I2C access ends the loop at once: it returns I2cErrorStatus and getError() has DS2482_ERROR_I2C.
-// A failed access takes at most 3 * (I2cTimeoutMs + 1) = 33 ms (access, bus recovery, access, see
-// I2cMaster::writeReadWithRetry()). The recovery takes up to I2cTimeoutMs + 1 if a slave holds SCL, otherwise less
+// The first failed I2C access ends the loop at once: it returns I2C_ERROR_STATUS and getError() has DS2482_ERROR_I2C.
+// A failed access takes at most 3 * (I2C_TIMEOUT_MS + 1) = 33 ms (access, bus recovery, access, see
+// I2cMaster::writeReadWithRetry()). The recovery takes up to I2C_TIMEOUT_MS + 1 if a slave holds SCL, otherwise less
 // than 1 ms. So the loop ends at the latest 33 ms after the failed access started, instead
 // of repeating it up to 1000 times (about 30 s). If the device only stays busy, the loop is unchanged: 1000 reads.
 uint8_t OneWireDS2482::waitOnBusy() {
@@ -200,7 +200,7 @@ uint8_t OneWireDS2482::waitOnBusy() {
 
     for (int i = 1000; i > 0; i--) {
         if (!readRegister(DS2482_POINTER_STATUS, status)) {
-            return I2cErrorStatus;
+            return I2C_ERROR_STATUS;
         }
         if (!(status & DS2482_STATUS_BUSY))
             break;

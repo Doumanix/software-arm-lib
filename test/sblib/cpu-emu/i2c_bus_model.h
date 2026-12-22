@@ -12,7 +12,7 @@
  * CONSET for a START, DAT and CONSET before CONCLR for a state. Values the model writes carry marker bits (CONSET bit
  * 31, DAT bits 31:16, reserved in Table 220 and 222).
  *
- * Step limit: more than StepLimitWaits waits or StepLimitMs of simulated time from start() on throw a
+ * Step limit: more than STEP_LIMIT_WAITS waits or STEP_LIMIT_MS of simulated time from start() on throw a
  * std::runtime_error naming the test case, so a driver loop that the model cannot end fails the running case. A loop
  * without any wait ends by the time limit of the CTest test.
  *
@@ -39,18 +39,18 @@ struct I2cModelStep
 };
 
 /// Pseudo status: no further state change (a slave stretches SCL without end) until a new START request (a retry)
-constexpr uint8_t I2cModelStall = 0xFF;
+constexpr uint8_t I2C_MODEL_STALL = 0xFF;
 
 /// Pseudo status: the bus is busy, no START until the driver forces the access (15.10.6.3, Fig 59: STO with STA)
-constexpr uint8_t I2cModelBusBusy = 0xFE;
+constexpr uint8_t I2C_MODEL_BUS_BUSY = 0xFE;
 
 /// Status code of the record of a START request (no state information, Table 242 0xF8)
-constexpr uint8_t I2cModelNoState = 0xF8;
+constexpr uint8_t I2C_MODEL_NO_STATE = 0xF8;
 
 /// One recorded driver action
 struct I2cModelRecord
 {
-    uint8_t status;     //!< status code the driver answered, I2cModelNoState for a START request
+    uint8_t status;     //!< status code the driver answered, I2C_MODEL_NO_STATE for a START request
     uint32_t conset;    //!< value written to CONSET, 0 if not written
     uint32_t conclr;    //!< value in CONCLR
     bool datWritten;    //!< driver wrote DAT in this step
@@ -64,10 +64,10 @@ class I2cBusModel
 {
 public:
     /// Waits from start() on after which the model throws; a driver call of the tests takes fewer than a thousand
-    static constexpr uint32_t StepLimitWaits = 100000;
+    static constexpr uint32_t STEP_LIMIT_WAITS = 100000;
 
     /// Simulated time from start() on after which the model throws; the longest call of the tests takes about 500 ms
-    static constexpr uint32_t StepLimitMs = 10000;
+    static constexpr uint32_t STEP_LIMIT_MS = 10000;
 
     /// Reset the register block _LPC_I2C and the I2C bits of the emulated SYSCON and IOCON.
     static void resetRegisters();

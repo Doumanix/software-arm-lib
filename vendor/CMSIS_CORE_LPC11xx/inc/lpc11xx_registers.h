@@ -27,16 +27,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Compile time check of the layout, for C (C11) and C++ translation units
-#ifdef __cplusplus
-#   define LPC11XX_ASSERT(cond, msg) static_assert(cond, msg)
-#else
-#   define LPC11XX_ASSERT(cond, msg) _Static_assert(cond, msg)
+// The static_assert lines check the layout at compile time: offset of each member and size of each block. In C++
+// static_assert is a keyword. In C it is the C11 keyword _Static_assert, which the assert.h of Newlib names
+// static_assert, but not the assert.h of Redlib (MCUXpresso IDE projects); the name is defined here as in C11.
+#if !defined(__cplusplus) && !defined(static_assert)
+#   define static_assert _Static_assert
 #endif
-
-// Member at the given offset, or block of the given size
-#define LPC11XX_AT(type, member, offset) LPC11XX_ASSERT(offsetof(type, member) == (offset), #type "." #member)
-#define LPC11XX_SIZE(type, size) LPC11XX_ASSERT(sizeof(type) == (size), "size of " #type)
 
 /**
  * SYSCON system configuration, chapter 3, Table 7 (base 0x4004 8000).
@@ -97,44 +93,44 @@ typedef struct
     __I  uint32_t DEVICE_ID;        // 0x3F4
 } LPC_SYSCON_TypeDef;
 
-LPC11XX_AT(LPC_SYSCON_TypeDef, SYSMEMREMAP, 0x000);
-LPC11XX_AT(LPC_SYSCON_TypeDef, PRESETCTRL, 0x004);
-LPC11XX_AT(LPC_SYSCON_TypeDef, SYSPLLCTRL, 0x008);
-LPC11XX_AT(LPC_SYSCON_TypeDef, SYSPLLSTAT, 0x00C);
-LPC11XX_AT(LPC_SYSCON_TypeDef, SYSOSCCTRL, 0x020);
-LPC11XX_AT(LPC_SYSCON_TypeDef, WDTOSCCTRL, 0x024);
-LPC11XX_AT(LPC_SYSCON_TypeDef, IRCCTRL, 0x028);
-LPC11XX_AT(LPC_SYSCON_TypeDef, SYSRSTSTAT, 0x030);
-LPC11XX_AT(LPC_SYSCON_TypeDef, SYSPLLCLKSEL, 0x040);
-LPC11XX_AT(LPC_SYSCON_TypeDef, SYSPLLCLKUEN, 0x044);
-LPC11XX_AT(LPC_SYSCON_TypeDef, MAINCLKSEL, 0x070);
-LPC11XX_AT(LPC_SYSCON_TypeDef, MAINCLKUEN, 0x074);
-LPC11XX_AT(LPC_SYSCON_TypeDef, SYSAHBCLKDIV, 0x078);
-LPC11XX_AT(LPC_SYSCON_TypeDef, SYSAHBCLKCTRL, 0x080);
-LPC11XX_AT(LPC_SYSCON_TypeDef, SSP0CLKDIV, 0x094);
-LPC11XX_AT(LPC_SYSCON_TypeDef, UARTCLKDIV, 0x098);
-LPC11XX_AT(LPC_SYSCON_TypeDef, SSP1CLKDIV, 0x09C);
-LPC11XX_AT(LPC_SYSCON_TypeDef, WDTCLKSEL, 0x0D0);
-LPC11XX_AT(LPC_SYSCON_TypeDef, WDTCLKUEN, 0x0D4);
-LPC11XX_AT(LPC_SYSCON_TypeDef, WDTCLKDIV, 0x0D8);
-LPC11XX_AT(LPC_SYSCON_TypeDef, CLKOUTCLKSEL, 0x0E0);
-LPC11XX_AT(LPC_SYSCON_TypeDef, CLKOUTUEN, 0x0E4);
-LPC11XX_AT(LPC_SYSCON_TypeDef, CLKOUTDIV, 0x0E8);
-LPC11XX_AT(LPC_SYSCON_TypeDef, PIOPORCAP0, 0x100);
-LPC11XX_AT(LPC_SYSCON_TypeDef, PIOPORCAP1, 0x104);
-LPC11XX_AT(LPC_SYSCON_TypeDef, BODCTRL, 0x150);
-LPC11XX_AT(LPC_SYSCON_TypeDef, SYSTCKCAL, 0x154);
-LPC11XX_AT(LPC_SYSCON_TypeDef, IRQLATENCY, 0x170);
-LPC11XX_AT(LPC_SYSCON_TypeDef, NMISRC, 0x174);
-LPC11XX_AT(LPC_SYSCON_TypeDef, STARTAPRP0, 0x200);
-LPC11XX_AT(LPC_SYSCON_TypeDef, STARTERP0, 0x204);
-LPC11XX_AT(LPC_SYSCON_TypeDef, STARTRSRP0CLR, 0x208);
-LPC11XX_AT(LPC_SYSCON_TypeDef, STARTSRP0, 0x20C);
-LPC11XX_AT(LPC_SYSCON_TypeDef, PDSLEEPCFG, 0x230);
-LPC11XX_AT(LPC_SYSCON_TypeDef, PDAWAKECFG, 0x234);
-LPC11XX_AT(LPC_SYSCON_TypeDef, PDRUNCFG, 0x238);
-LPC11XX_AT(LPC_SYSCON_TypeDef, DEVICE_ID, 0x3F4);
-LPC11XX_SIZE(LPC_SYSCON_TypeDef, 0x3F8);
+static_assert(offsetof(LPC_SYSCON_TypeDef, SYSMEMREMAP) == 0x000, "LPC_SYSCON_TypeDef.SYSMEMREMAP");
+static_assert(offsetof(LPC_SYSCON_TypeDef, PRESETCTRL) == 0x004, "LPC_SYSCON_TypeDef.PRESETCTRL");
+static_assert(offsetof(LPC_SYSCON_TypeDef, SYSPLLCTRL) == 0x008, "LPC_SYSCON_TypeDef.SYSPLLCTRL");
+static_assert(offsetof(LPC_SYSCON_TypeDef, SYSPLLSTAT) == 0x00C, "LPC_SYSCON_TypeDef.SYSPLLSTAT");
+static_assert(offsetof(LPC_SYSCON_TypeDef, SYSOSCCTRL) == 0x020, "LPC_SYSCON_TypeDef.SYSOSCCTRL");
+static_assert(offsetof(LPC_SYSCON_TypeDef, WDTOSCCTRL) == 0x024, "LPC_SYSCON_TypeDef.WDTOSCCTRL");
+static_assert(offsetof(LPC_SYSCON_TypeDef, IRCCTRL) == 0x028, "LPC_SYSCON_TypeDef.IRCCTRL");
+static_assert(offsetof(LPC_SYSCON_TypeDef, SYSRSTSTAT) == 0x030, "LPC_SYSCON_TypeDef.SYSRSTSTAT");
+static_assert(offsetof(LPC_SYSCON_TypeDef, SYSPLLCLKSEL) == 0x040, "LPC_SYSCON_TypeDef.SYSPLLCLKSEL");
+static_assert(offsetof(LPC_SYSCON_TypeDef, SYSPLLCLKUEN) == 0x044, "LPC_SYSCON_TypeDef.SYSPLLCLKUEN");
+static_assert(offsetof(LPC_SYSCON_TypeDef, MAINCLKSEL) == 0x070, "LPC_SYSCON_TypeDef.MAINCLKSEL");
+static_assert(offsetof(LPC_SYSCON_TypeDef, MAINCLKUEN) == 0x074, "LPC_SYSCON_TypeDef.MAINCLKUEN");
+static_assert(offsetof(LPC_SYSCON_TypeDef, SYSAHBCLKDIV) == 0x078, "LPC_SYSCON_TypeDef.SYSAHBCLKDIV");
+static_assert(offsetof(LPC_SYSCON_TypeDef, SYSAHBCLKCTRL) == 0x080, "LPC_SYSCON_TypeDef.SYSAHBCLKCTRL");
+static_assert(offsetof(LPC_SYSCON_TypeDef, SSP0CLKDIV) == 0x094, "LPC_SYSCON_TypeDef.SSP0CLKDIV");
+static_assert(offsetof(LPC_SYSCON_TypeDef, UARTCLKDIV) == 0x098, "LPC_SYSCON_TypeDef.UARTCLKDIV");
+static_assert(offsetof(LPC_SYSCON_TypeDef, SSP1CLKDIV) == 0x09C, "LPC_SYSCON_TypeDef.SSP1CLKDIV");
+static_assert(offsetof(LPC_SYSCON_TypeDef, WDTCLKSEL) == 0x0D0, "LPC_SYSCON_TypeDef.WDTCLKSEL");
+static_assert(offsetof(LPC_SYSCON_TypeDef, WDTCLKUEN) == 0x0D4, "LPC_SYSCON_TypeDef.WDTCLKUEN");
+static_assert(offsetof(LPC_SYSCON_TypeDef, WDTCLKDIV) == 0x0D8, "LPC_SYSCON_TypeDef.WDTCLKDIV");
+static_assert(offsetof(LPC_SYSCON_TypeDef, CLKOUTCLKSEL) == 0x0E0, "LPC_SYSCON_TypeDef.CLKOUTCLKSEL");
+static_assert(offsetof(LPC_SYSCON_TypeDef, CLKOUTUEN) == 0x0E4, "LPC_SYSCON_TypeDef.CLKOUTUEN");
+static_assert(offsetof(LPC_SYSCON_TypeDef, CLKOUTDIV) == 0x0E8, "LPC_SYSCON_TypeDef.CLKOUTDIV");
+static_assert(offsetof(LPC_SYSCON_TypeDef, PIOPORCAP0) == 0x100, "LPC_SYSCON_TypeDef.PIOPORCAP0");
+static_assert(offsetof(LPC_SYSCON_TypeDef, PIOPORCAP1) == 0x104, "LPC_SYSCON_TypeDef.PIOPORCAP1");
+static_assert(offsetof(LPC_SYSCON_TypeDef, BODCTRL) == 0x150, "LPC_SYSCON_TypeDef.BODCTRL");
+static_assert(offsetof(LPC_SYSCON_TypeDef, SYSTCKCAL) == 0x154, "LPC_SYSCON_TypeDef.SYSTCKCAL");
+static_assert(offsetof(LPC_SYSCON_TypeDef, IRQLATENCY) == 0x170, "LPC_SYSCON_TypeDef.IRQLATENCY");
+static_assert(offsetof(LPC_SYSCON_TypeDef, NMISRC) == 0x174, "LPC_SYSCON_TypeDef.NMISRC");
+static_assert(offsetof(LPC_SYSCON_TypeDef, STARTAPRP0) == 0x200, "LPC_SYSCON_TypeDef.STARTAPRP0");
+static_assert(offsetof(LPC_SYSCON_TypeDef, STARTERP0) == 0x204, "LPC_SYSCON_TypeDef.STARTERP0");
+static_assert(offsetof(LPC_SYSCON_TypeDef, STARTRSRP0CLR) == 0x208, "LPC_SYSCON_TypeDef.STARTRSRP0CLR");
+static_assert(offsetof(LPC_SYSCON_TypeDef, STARTSRP0) == 0x20C, "LPC_SYSCON_TypeDef.STARTSRP0");
+static_assert(offsetof(LPC_SYSCON_TypeDef, PDSLEEPCFG) == 0x230, "LPC_SYSCON_TypeDef.PDSLEEPCFG");
+static_assert(offsetof(LPC_SYSCON_TypeDef, PDAWAKECFG) == 0x234, "LPC_SYSCON_TypeDef.PDAWAKECFG");
+static_assert(offsetof(LPC_SYSCON_TypeDef, PDRUNCFG) == 0x238, "LPC_SYSCON_TypeDef.PDRUNCFG");
+static_assert(offsetof(LPC_SYSCON_TypeDef, DEVICE_ID) == 0x3F4, "LPC_SYSCON_TypeDef.DEVICE_ID");
+static_assert(sizeof(LPC_SYSCON_TypeDef) == 0x3F8, "size of LPC_SYSCON_TypeDef");
 
 /**
  * PMU power management unit, chapter 4, Table 49 (base 0x4003 8000).
@@ -149,13 +145,13 @@ typedef struct
     __IO uint32_t GPREG4;           // 0x014
 } LPC_PMU_TypeDef;
 
-LPC11XX_AT(LPC_PMU_TypeDef, PCON, 0x000);
-LPC11XX_AT(LPC_PMU_TypeDef, GPREG0, 0x004);
-LPC11XX_AT(LPC_PMU_TypeDef, GPREG1, 0x008);
-LPC11XX_AT(LPC_PMU_TypeDef, GPREG2, 0x00C);
-LPC11XX_AT(LPC_PMU_TypeDef, GPREG3, 0x010);
-LPC11XX_AT(LPC_PMU_TypeDef, GPREG4, 0x014);
-LPC11XX_SIZE(LPC_PMU_TypeDef, 0x018);
+static_assert(offsetof(LPC_PMU_TypeDef, PCON) == 0x000, "LPC_PMU_TypeDef.PCON");
+static_assert(offsetof(LPC_PMU_TypeDef, GPREG0) == 0x004, "LPC_PMU_TypeDef.GPREG0");
+static_assert(offsetof(LPC_PMU_TypeDef, GPREG1) == 0x008, "LPC_PMU_TypeDef.GPREG1");
+static_assert(offsetof(LPC_PMU_TypeDef, GPREG2) == 0x00C, "LPC_PMU_TypeDef.GPREG2");
+static_assert(offsetof(LPC_PMU_TypeDef, GPREG3) == 0x010, "LPC_PMU_TypeDef.GPREG3");
+static_assert(offsetof(LPC_PMU_TypeDef, GPREG4) == 0x014, "LPC_PMU_TypeDef.GPREG4");
+static_assert(sizeof(LPC_PMU_TypeDef) == 0x018, "size of LPC_PMU_TypeDef");
 
 /**
  * IOCON pin configuration of the LPC1100XL series, chapter 8, Table 104 (base 0x4004 4000).
@@ -221,61 +217,61 @@ typedef struct
     __IO uint32_t RXD_LOC;          // 0x0D4
 } LPC_IOCON_TypeDef;
 
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO2_6, 0x000);
-LPC11XX_AT(LPC_IOCON_TypeDef, RESERVED0, 0x004);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO2_0, 0x008);
-LPC11XX_AT(LPC_IOCON_TypeDef, RESET_PIO0_0, 0x00C);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO0_1, 0x010);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO1_8, 0x014);
-LPC11XX_AT(LPC_IOCON_TypeDef, SSEL1_LOC, 0x018);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO0_2, 0x01C);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO2_7, 0x020);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO2_8, 0x024);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO2_1, 0x028);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO0_3, 0x02C);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO0_4, 0x030);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO0_5, 0x034);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO1_9, 0x038);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO3_4, 0x03C);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO2_4, 0x040);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO2_5, 0x044);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO3_5, 0x048);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO0_6, 0x04C);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO0_7, 0x050);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO2_9, 0x054);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO2_10, 0x058);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO2_2, 0x05C);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO0_8, 0x060);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO0_9, 0x064);
-LPC11XX_AT(LPC_IOCON_TypeDef, SWCLK_PIO0_10, 0x068);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO1_10, 0x06C);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO2_11, 0x070);
-LPC11XX_AT(LPC_IOCON_TypeDef, R_PIO0_11, 0x074);
-LPC11XX_AT(LPC_IOCON_TypeDef, R_PIO1_0, 0x078);
-LPC11XX_AT(LPC_IOCON_TypeDef, R_PIO1_1, 0x07C);
-LPC11XX_AT(LPC_IOCON_TypeDef, R_PIO1_2, 0x080);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO3_0, 0x084);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO3_1, 0x088);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO2_3, 0x08C);
-LPC11XX_AT(LPC_IOCON_TypeDef, SWDIO_PIO1_3, 0x090);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO1_4, 0x094);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO1_11, 0x098);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO3_2, 0x09C);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO1_5, 0x0A0);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO1_6, 0x0A4);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO1_7, 0x0A8);
-LPC11XX_AT(LPC_IOCON_TypeDef, PIO3_3, 0x0AC);
-LPC11XX_AT(LPC_IOCON_TypeDef, SCK_LOC, 0x0B0);
-LPC11XX_AT(LPC_IOCON_TypeDef, DSR_LOC, 0x0B4);
-LPC11XX_AT(LPC_IOCON_TypeDef, DCD_LOC, 0x0B8);
-LPC11XX_AT(LPC_IOCON_TypeDef, RI_LOC, 0x0BC);
-LPC11XX_AT(LPC_IOCON_TypeDef, CT16B0_CAP0_LOC, 0x0C0);
-LPC11XX_AT(LPC_IOCON_TypeDef, SCK1_LOC, 0x0C4);
-LPC11XX_AT(LPC_IOCON_TypeDef, MISO1_LOC, 0x0C8);
-LPC11XX_AT(LPC_IOCON_TypeDef, MOSI1_LOC, 0x0CC);
-LPC11XX_AT(LPC_IOCON_TypeDef, CT32B0_CAP0_LOC, 0x0D0);
-LPC11XX_AT(LPC_IOCON_TypeDef, RXD_LOC, 0x0D4);
-LPC11XX_SIZE(LPC_IOCON_TypeDef, 0x0D8);
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO2_6) == 0x000, "LPC_IOCON_TypeDef.PIO2_6");
+static_assert(offsetof(LPC_IOCON_TypeDef, RESERVED0) == 0x004, "LPC_IOCON_TypeDef.RESERVED0");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO2_0) == 0x008, "LPC_IOCON_TypeDef.PIO2_0");
+static_assert(offsetof(LPC_IOCON_TypeDef, RESET_PIO0_0) == 0x00C, "LPC_IOCON_TypeDef.RESET_PIO0_0");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO0_1) == 0x010, "LPC_IOCON_TypeDef.PIO0_1");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO1_8) == 0x014, "LPC_IOCON_TypeDef.PIO1_8");
+static_assert(offsetof(LPC_IOCON_TypeDef, SSEL1_LOC) == 0x018, "LPC_IOCON_TypeDef.SSEL1_LOC");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO0_2) == 0x01C, "LPC_IOCON_TypeDef.PIO0_2");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO2_7) == 0x020, "LPC_IOCON_TypeDef.PIO2_7");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO2_8) == 0x024, "LPC_IOCON_TypeDef.PIO2_8");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO2_1) == 0x028, "LPC_IOCON_TypeDef.PIO2_1");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO0_3) == 0x02C, "LPC_IOCON_TypeDef.PIO0_3");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO0_4) == 0x030, "LPC_IOCON_TypeDef.PIO0_4");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO0_5) == 0x034, "LPC_IOCON_TypeDef.PIO0_5");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO1_9) == 0x038, "LPC_IOCON_TypeDef.PIO1_9");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO3_4) == 0x03C, "LPC_IOCON_TypeDef.PIO3_4");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO2_4) == 0x040, "LPC_IOCON_TypeDef.PIO2_4");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO2_5) == 0x044, "LPC_IOCON_TypeDef.PIO2_5");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO3_5) == 0x048, "LPC_IOCON_TypeDef.PIO3_5");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO0_6) == 0x04C, "LPC_IOCON_TypeDef.PIO0_6");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO0_7) == 0x050, "LPC_IOCON_TypeDef.PIO0_7");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO2_9) == 0x054, "LPC_IOCON_TypeDef.PIO2_9");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO2_10) == 0x058, "LPC_IOCON_TypeDef.PIO2_10");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO2_2) == 0x05C, "LPC_IOCON_TypeDef.PIO2_2");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO0_8) == 0x060, "LPC_IOCON_TypeDef.PIO0_8");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO0_9) == 0x064, "LPC_IOCON_TypeDef.PIO0_9");
+static_assert(offsetof(LPC_IOCON_TypeDef, SWCLK_PIO0_10) == 0x068, "LPC_IOCON_TypeDef.SWCLK_PIO0_10");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO1_10) == 0x06C, "LPC_IOCON_TypeDef.PIO1_10");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO2_11) == 0x070, "LPC_IOCON_TypeDef.PIO2_11");
+static_assert(offsetof(LPC_IOCON_TypeDef, R_PIO0_11) == 0x074, "LPC_IOCON_TypeDef.R_PIO0_11");
+static_assert(offsetof(LPC_IOCON_TypeDef, R_PIO1_0) == 0x078, "LPC_IOCON_TypeDef.R_PIO1_0");
+static_assert(offsetof(LPC_IOCON_TypeDef, R_PIO1_1) == 0x07C, "LPC_IOCON_TypeDef.R_PIO1_1");
+static_assert(offsetof(LPC_IOCON_TypeDef, R_PIO1_2) == 0x080, "LPC_IOCON_TypeDef.R_PIO1_2");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO3_0) == 0x084, "LPC_IOCON_TypeDef.PIO3_0");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO3_1) == 0x088, "LPC_IOCON_TypeDef.PIO3_1");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO2_3) == 0x08C, "LPC_IOCON_TypeDef.PIO2_3");
+static_assert(offsetof(LPC_IOCON_TypeDef, SWDIO_PIO1_3) == 0x090, "LPC_IOCON_TypeDef.SWDIO_PIO1_3");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO1_4) == 0x094, "LPC_IOCON_TypeDef.PIO1_4");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO1_11) == 0x098, "LPC_IOCON_TypeDef.PIO1_11");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO3_2) == 0x09C, "LPC_IOCON_TypeDef.PIO3_2");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO1_5) == 0x0A0, "LPC_IOCON_TypeDef.PIO1_5");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO1_6) == 0x0A4, "LPC_IOCON_TypeDef.PIO1_6");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO1_7) == 0x0A8, "LPC_IOCON_TypeDef.PIO1_7");
+static_assert(offsetof(LPC_IOCON_TypeDef, PIO3_3) == 0x0AC, "LPC_IOCON_TypeDef.PIO3_3");
+static_assert(offsetof(LPC_IOCON_TypeDef, SCK_LOC) == 0x0B0, "LPC_IOCON_TypeDef.SCK_LOC");
+static_assert(offsetof(LPC_IOCON_TypeDef, DSR_LOC) == 0x0B4, "LPC_IOCON_TypeDef.DSR_LOC");
+static_assert(offsetof(LPC_IOCON_TypeDef, DCD_LOC) == 0x0B8, "LPC_IOCON_TypeDef.DCD_LOC");
+static_assert(offsetof(LPC_IOCON_TypeDef, RI_LOC) == 0x0BC, "LPC_IOCON_TypeDef.RI_LOC");
+static_assert(offsetof(LPC_IOCON_TypeDef, CT16B0_CAP0_LOC) == 0x0C0, "LPC_IOCON_TypeDef.CT16B0_CAP0_LOC");
+static_assert(offsetof(LPC_IOCON_TypeDef, SCK1_LOC) == 0x0C4, "LPC_IOCON_TypeDef.SCK1_LOC");
+static_assert(offsetof(LPC_IOCON_TypeDef, MISO1_LOC) == 0x0C8, "LPC_IOCON_TypeDef.MISO1_LOC");
+static_assert(offsetof(LPC_IOCON_TypeDef, MOSI1_LOC) == 0x0CC, "LPC_IOCON_TypeDef.MOSI1_LOC");
+static_assert(offsetof(LPC_IOCON_TypeDef, CT32B0_CAP0_LOC) == 0x0D0, "LPC_IOCON_TypeDef.CT32B0_CAP0_LOC");
+static_assert(offsetof(LPC_IOCON_TypeDef, RXD_LOC) == 0x0D4, "LPC_IOCON_TypeDef.RXD_LOC");
+static_assert(sizeof(LPC_IOCON_TypeDef) == 0x0D8, "size of LPC_IOCON_TypeDef");
 
 /**
  * GPIO port n, chapter 12, Table 173 (port n at 0x5000 0000 + n * 0x1 0000).
@@ -304,17 +300,17 @@ typedef struct
     __O  uint32_t IC;                           // 0x801C
 } LPC_GPIO_TypeDef;
 
-LPC11XX_AT(LPC_GPIO_TypeDef, MASKED_ACCESS, 0x0000);
-LPC11XX_AT(LPC_GPIO_TypeDef, DATA, 0x3FFC);
-LPC11XX_AT(LPC_GPIO_TypeDef, DIR, 0x8000);
-LPC11XX_AT(LPC_GPIO_TypeDef, IS, 0x8004);
-LPC11XX_AT(LPC_GPIO_TypeDef, IBE, 0x8008);
-LPC11XX_AT(LPC_GPIO_TypeDef, IEV, 0x800C);
-LPC11XX_AT(LPC_GPIO_TypeDef, IE, 0x8010);
-LPC11XX_AT(LPC_GPIO_TypeDef, RIS, 0x8014);
-LPC11XX_AT(LPC_GPIO_TypeDef, MIS, 0x8018);
-LPC11XX_AT(LPC_GPIO_TypeDef, IC, 0x801C);
-LPC11XX_SIZE(LPC_GPIO_TypeDef, 0x8020);
+static_assert(offsetof(LPC_GPIO_TypeDef, MASKED_ACCESS) == 0x0000, "LPC_GPIO_TypeDef.MASKED_ACCESS");
+static_assert(offsetof(LPC_GPIO_TypeDef, DATA) == 0x3FFC, "LPC_GPIO_TypeDef.DATA");
+static_assert(offsetof(LPC_GPIO_TypeDef, DIR) == 0x8000, "LPC_GPIO_TypeDef.DIR");
+static_assert(offsetof(LPC_GPIO_TypeDef, IS) == 0x8004, "LPC_GPIO_TypeDef.IS");
+static_assert(offsetof(LPC_GPIO_TypeDef, IBE) == 0x8008, "LPC_GPIO_TypeDef.IBE");
+static_assert(offsetof(LPC_GPIO_TypeDef, IEV) == 0x800C, "LPC_GPIO_TypeDef.IEV");
+static_assert(offsetof(LPC_GPIO_TypeDef, IE) == 0x8010, "LPC_GPIO_TypeDef.IE");
+static_assert(offsetof(LPC_GPIO_TypeDef, RIS) == 0x8014, "LPC_GPIO_TypeDef.RIS");
+static_assert(offsetof(LPC_GPIO_TypeDef, MIS) == 0x8018, "LPC_GPIO_TypeDef.MIS");
+static_assert(offsetof(LPC_GPIO_TypeDef, IC) == 0x801C, "LPC_GPIO_TypeDef.IC");
+static_assert(sizeof(LPC_GPIO_TypeDef) == 0x8020, "size of LPC_GPIO_TypeDef");
 
 /**
  * UART, chapter 13, Table 184 (base 0x4000 8000).
@@ -356,25 +352,25 @@ typedef struct
          uint32_t gap_058;
 } LPC_UART_TypeDef;
 
-LPC11XX_AT(LPC_UART_TypeDef, RBR, 0x000);
-LPC11XX_AT(LPC_UART_TypeDef, THR, 0x000);
-LPC11XX_AT(LPC_UART_TypeDef, DLL, 0x000);
-LPC11XX_AT(LPC_UART_TypeDef, DLM, 0x004);
-LPC11XX_AT(LPC_UART_TypeDef, IER, 0x004);
-LPC11XX_AT(LPC_UART_TypeDef, IIR, 0x008);
-LPC11XX_AT(LPC_UART_TypeDef, FCR, 0x008);
-LPC11XX_AT(LPC_UART_TypeDef, LCR, 0x00C);
-LPC11XX_AT(LPC_UART_TypeDef, MCR, 0x010);
-LPC11XX_AT(LPC_UART_TypeDef, LSR, 0x014);
-LPC11XX_AT(LPC_UART_TypeDef, MSR, 0x018);
-LPC11XX_AT(LPC_UART_TypeDef, SCR, 0x01C);
-LPC11XX_AT(LPC_UART_TypeDef, ACR, 0x020);
-LPC11XX_AT(LPC_UART_TypeDef, FDR, 0x028);
-LPC11XX_AT(LPC_UART_TypeDef, TER, 0x030);
-LPC11XX_AT(LPC_UART_TypeDef, RS485CTRL, 0x04C);
-LPC11XX_AT(LPC_UART_TypeDef, ADRMATCH, 0x050);
-LPC11XX_AT(LPC_UART_TypeDef, RS485DLY, 0x054);
-LPC11XX_SIZE(LPC_UART_TypeDef, 0x05C);
+static_assert(offsetof(LPC_UART_TypeDef, RBR) == 0x000, "LPC_UART_TypeDef.RBR");
+static_assert(offsetof(LPC_UART_TypeDef, THR) == 0x000, "LPC_UART_TypeDef.THR");
+static_assert(offsetof(LPC_UART_TypeDef, DLL) == 0x000, "LPC_UART_TypeDef.DLL");
+static_assert(offsetof(LPC_UART_TypeDef, DLM) == 0x004, "LPC_UART_TypeDef.DLM");
+static_assert(offsetof(LPC_UART_TypeDef, IER) == 0x004, "LPC_UART_TypeDef.IER");
+static_assert(offsetof(LPC_UART_TypeDef, IIR) == 0x008, "LPC_UART_TypeDef.IIR");
+static_assert(offsetof(LPC_UART_TypeDef, FCR) == 0x008, "LPC_UART_TypeDef.FCR");
+static_assert(offsetof(LPC_UART_TypeDef, LCR) == 0x00C, "LPC_UART_TypeDef.LCR");
+static_assert(offsetof(LPC_UART_TypeDef, MCR) == 0x010, "LPC_UART_TypeDef.MCR");
+static_assert(offsetof(LPC_UART_TypeDef, LSR) == 0x014, "LPC_UART_TypeDef.LSR");
+static_assert(offsetof(LPC_UART_TypeDef, MSR) == 0x018, "LPC_UART_TypeDef.MSR");
+static_assert(offsetof(LPC_UART_TypeDef, SCR) == 0x01C, "LPC_UART_TypeDef.SCR");
+static_assert(offsetof(LPC_UART_TypeDef, ACR) == 0x020, "LPC_UART_TypeDef.ACR");
+static_assert(offsetof(LPC_UART_TypeDef, FDR) == 0x028, "LPC_UART_TypeDef.FDR");
+static_assert(offsetof(LPC_UART_TypeDef, TER) == 0x030, "LPC_UART_TypeDef.TER");
+static_assert(offsetof(LPC_UART_TypeDef, RS485CTRL) == 0x04C, "LPC_UART_TypeDef.RS485CTRL");
+static_assert(offsetof(LPC_UART_TypeDef, ADRMATCH) == 0x050, "LPC_UART_TypeDef.ADRMATCH");
+static_assert(offsetof(LPC_UART_TypeDef, RS485DLY) == 0x054, "LPC_UART_TypeDef.RS485DLY");
+static_assert(sizeof(LPC_UART_TypeDef) == 0x05C, "size of LPC_UART_TypeDef");
 
 /**
  * SPI0/1 with SSP, chapter 14, Table 207 (SPI0, base 0x4004 0000) and Table 208 (SPI1, base 0x4005 8000).
@@ -392,16 +388,16 @@ typedef struct
     __O  uint32_t ICR;              // 0x020
 } LPC_SSP_TypeDef;
 
-LPC11XX_AT(LPC_SSP_TypeDef, CR0, 0x000);
-LPC11XX_AT(LPC_SSP_TypeDef, CR1, 0x004);
-LPC11XX_AT(LPC_SSP_TypeDef, DR, 0x008);
-LPC11XX_AT(LPC_SSP_TypeDef, SR, 0x00C);
-LPC11XX_AT(LPC_SSP_TypeDef, CPSR, 0x010);
-LPC11XX_AT(LPC_SSP_TypeDef, IMSC, 0x014);
-LPC11XX_AT(LPC_SSP_TypeDef, RIS, 0x018);
-LPC11XX_AT(LPC_SSP_TypeDef, MIS, 0x01C);
-LPC11XX_AT(LPC_SSP_TypeDef, ICR, 0x020);
-LPC11XX_SIZE(LPC_SSP_TypeDef, 0x024);
+static_assert(offsetof(LPC_SSP_TypeDef, CR0) == 0x000, "LPC_SSP_TypeDef.CR0");
+static_assert(offsetof(LPC_SSP_TypeDef, CR1) == 0x004, "LPC_SSP_TypeDef.CR1");
+static_assert(offsetof(LPC_SSP_TypeDef, DR) == 0x008, "LPC_SSP_TypeDef.DR");
+static_assert(offsetof(LPC_SSP_TypeDef, SR) == 0x00C, "LPC_SSP_TypeDef.SR");
+static_assert(offsetof(LPC_SSP_TypeDef, CPSR) == 0x010, "LPC_SSP_TypeDef.CPSR");
+static_assert(offsetof(LPC_SSP_TypeDef, IMSC) == 0x014, "LPC_SSP_TypeDef.IMSC");
+static_assert(offsetof(LPC_SSP_TypeDef, RIS) == 0x018, "LPC_SSP_TypeDef.RIS");
+static_assert(offsetof(LPC_SSP_TypeDef, MIS) == 0x01C, "LPC_SSP_TypeDef.MIS");
+static_assert(offsetof(LPC_SSP_TypeDef, ICR) == 0x020, "LPC_SSP_TypeDef.ICR");
+static_assert(sizeof(LPC_SSP_TypeDef) == 0x024, "size of LPC_SSP_TypeDef");
 
 /**
  * I2C-bus controller, chapter 15, Table 219 (base 0x4000 0000).
@@ -426,23 +422,23 @@ typedef struct
     __IO uint32_t MASK3;            // 0x03C
 } LPC_I2C_TypeDef;
 
-LPC11XX_AT(LPC_I2C_TypeDef, CONSET, 0x000);
-LPC11XX_AT(LPC_I2C_TypeDef, STAT, 0x004);
-LPC11XX_AT(LPC_I2C_TypeDef, DAT, 0x008);
-LPC11XX_AT(LPC_I2C_TypeDef, ADR0, 0x00C);
-LPC11XX_AT(LPC_I2C_TypeDef, SCLH, 0x010);
-LPC11XX_AT(LPC_I2C_TypeDef, SCLL, 0x014);
-LPC11XX_AT(LPC_I2C_TypeDef, CONCLR, 0x018);
-LPC11XX_AT(LPC_I2C_TypeDef, MMCTRL, 0x01C);
-LPC11XX_AT(LPC_I2C_TypeDef, ADR1, 0x020);
-LPC11XX_AT(LPC_I2C_TypeDef, ADR2, 0x024);
-LPC11XX_AT(LPC_I2C_TypeDef, ADR3, 0x028);
-LPC11XX_AT(LPC_I2C_TypeDef, DATA_BUFFER, 0x02C);
-LPC11XX_AT(LPC_I2C_TypeDef, MASK0, 0x030);
-LPC11XX_AT(LPC_I2C_TypeDef, MASK1, 0x034);
-LPC11XX_AT(LPC_I2C_TypeDef, MASK2, 0x038);
-LPC11XX_AT(LPC_I2C_TypeDef, MASK3, 0x03C);
-LPC11XX_SIZE(LPC_I2C_TypeDef, 0x040);
+static_assert(offsetof(LPC_I2C_TypeDef, CONSET) == 0x000, "LPC_I2C_TypeDef.CONSET");
+static_assert(offsetof(LPC_I2C_TypeDef, STAT) == 0x004, "LPC_I2C_TypeDef.STAT");
+static_assert(offsetof(LPC_I2C_TypeDef, DAT) == 0x008, "LPC_I2C_TypeDef.DAT");
+static_assert(offsetof(LPC_I2C_TypeDef, ADR0) == 0x00C, "LPC_I2C_TypeDef.ADR0");
+static_assert(offsetof(LPC_I2C_TypeDef, SCLH) == 0x010, "LPC_I2C_TypeDef.SCLH");
+static_assert(offsetof(LPC_I2C_TypeDef, SCLL) == 0x014, "LPC_I2C_TypeDef.SCLL");
+static_assert(offsetof(LPC_I2C_TypeDef, CONCLR) == 0x018, "LPC_I2C_TypeDef.CONCLR");
+static_assert(offsetof(LPC_I2C_TypeDef, MMCTRL) == 0x01C, "LPC_I2C_TypeDef.MMCTRL");
+static_assert(offsetof(LPC_I2C_TypeDef, ADR1) == 0x020, "LPC_I2C_TypeDef.ADR1");
+static_assert(offsetof(LPC_I2C_TypeDef, ADR2) == 0x024, "LPC_I2C_TypeDef.ADR2");
+static_assert(offsetof(LPC_I2C_TypeDef, ADR3) == 0x028, "LPC_I2C_TypeDef.ADR3");
+static_assert(offsetof(LPC_I2C_TypeDef, DATA_BUFFER) == 0x02C, "LPC_I2C_TypeDef.DATA_BUFFER");
+static_assert(offsetof(LPC_I2C_TypeDef, MASK0) == 0x030, "LPC_I2C_TypeDef.MASK0");
+static_assert(offsetof(LPC_I2C_TypeDef, MASK1) == 0x034, "LPC_I2C_TypeDef.MASK1");
+static_assert(offsetof(LPC_I2C_TypeDef, MASK2) == 0x038, "LPC_I2C_TypeDef.MASK2");
+static_assert(offsetof(LPC_I2C_TypeDef, MASK3) == 0x03C, "LPC_I2C_TypeDef.MASK3");
+static_assert(sizeof(LPC_I2C_TypeDef) == 0x040, "size of LPC_I2C_TypeDef");
 
 /**
  * 16-bit and 32-bit counter/timers of the LPC1100XL series, same layout for all four:
@@ -472,23 +468,23 @@ typedef struct
     __IO uint32_t PWMC;             // 0x074
 } LPC_TMR_TypeDef;
 
-LPC11XX_AT(LPC_TMR_TypeDef, IR, 0x000);
-LPC11XX_AT(LPC_TMR_TypeDef, TCR, 0x004);
-LPC11XX_AT(LPC_TMR_TypeDef, TC, 0x008);
-LPC11XX_AT(LPC_TMR_TypeDef, PR, 0x00C);
-LPC11XX_AT(LPC_TMR_TypeDef, PC, 0x010);
-LPC11XX_AT(LPC_TMR_TypeDef, MCR, 0x014);
-LPC11XX_AT(LPC_TMR_TypeDef, MR0, 0x018);
-LPC11XX_AT(LPC_TMR_TypeDef, MR1, 0x01C);
-LPC11XX_AT(LPC_TMR_TypeDef, MR2, 0x020);
-LPC11XX_AT(LPC_TMR_TypeDef, MR3, 0x024);
-LPC11XX_AT(LPC_TMR_TypeDef, CCR, 0x028);
-LPC11XX_AT(LPC_TMR_TypeDef, CR0, 0x02C);
-LPC11XX_AT(LPC_TMR_TypeDef, CR1, 0x030);
-LPC11XX_AT(LPC_TMR_TypeDef, EMR, 0x03C);
-LPC11XX_AT(LPC_TMR_TypeDef, CTCR, 0x070);
-LPC11XX_AT(LPC_TMR_TypeDef, PWMC, 0x074);
-LPC11XX_SIZE(LPC_TMR_TypeDef, 0x078);
+static_assert(offsetof(LPC_TMR_TypeDef, IR) == 0x000, "LPC_TMR_TypeDef.IR");
+static_assert(offsetof(LPC_TMR_TypeDef, TCR) == 0x004, "LPC_TMR_TypeDef.TCR");
+static_assert(offsetof(LPC_TMR_TypeDef, TC) == 0x008, "LPC_TMR_TypeDef.TC");
+static_assert(offsetof(LPC_TMR_TypeDef, PR) == 0x00C, "LPC_TMR_TypeDef.PR");
+static_assert(offsetof(LPC_TMR_TypeDef, PC) == 0x010, "LPC_TMR_TypeDef.PC");
+static_assert(offsetof(LPC_TMR_TypeDef, MCR) == 0x014, "LPC_TMR_TypeDef.MCR");
+static_assert(offsetof(LPC_TMR_TypeDef, MR0) == 0x018, "LPC_TMR_TypeDef.MR0");
+static_assert(offsetof(LPC_TMR_TypeDef, MR1) == 0x01C, "LPC_TMR_TypeDef.MR1");
+static_assert(offsetof(LPC_TMR_TypeDef, MR2) == 0x020, "LPC_TMR_TypeDef.MR2");
+static_assert(offsetof(LPC_TMR_TypeDef, MR3) == 0x024, "LPC_TMR_TypeDef.MR3");
+static_assert(offsetof(LPC_TMR_TypeDef, CCR) == 0x028, "LPC_TMR_TypeDef.CCR");
+static_assert(offsetof(LPC_TMR_TypeDef, CR0) == 0x02C, "LPC_TMR_TypeDef.CR0");
+static_assert(offsetof(LPC_TMR_TypeDef, CR1) == 0x030, "LPC_TMR_TypeDef.CR1");
+static_assert(offsetof(LPC_TMR_TypeDef, EMR) == 0x03C, "LPC_TMR_TypeDef.EMR");
+static_assert(offsetof(LPC_TMR_TypeDef, CTCR) == 0x070, "LPC_TMR_TypeDef.CTCR");
+static_assert(offsetof(LPC_TMR_TypeDef, PWMC) == 0x074, "LPC_TMR_TypeDef.PWMC");
+static_assert(sizeof(LPC_TMR_TypeDef) == 0x078, "size of LPC_TMR_TypeDef");
 
 /**
  * Windowed watchdog timer (LPC1100L/XL), chapter 22, Table 343 (base 0x4000 4000).
@@ -504,13 +500,13 @@ typedef struct
     __IO uint32_t WINDOW;           // 0x018 WDWINDOW
 } LPC_WDT_TypeDef;
 
-LPC11XX_AT(LPC_WDT_TypeDef, MOD, 0x000);
-LPC11XX_AT(LPC_WDT_TypeDef, TC, 0x004);
-LPC11XX_AT(LPC_WDT_TypeDef, FEED, 0x008);
-LPC11XX_AT(LPC_WDT_TypeDef, TV, 0x00C);
-LPC11XX_AT(LPC_WDT_TypeDef, WARNINT, 0x014);
-LPC11XX_AT(LPC_WDT_TypeDef, WINDOW, 0x018);
-LPC11XX_SIZE(LPC_WDT_TypeDef, 0x01C);
+static_assert(offsetof(LPC_WDT_TypeDef, MOD) == 0x000, "LPC_WDT_TypeDef.MOD");
+static_assert(offsetof(LPC_WDT_TypeDef, TC) == 0x004, "LPC_WDT_TypeDef.TC");
+static_assert(offsetof(LPC_WDT_TypeDef, FEED) == 0x008, "LPC_WDT_TypeDef.FEED");
+static_assert(offsetof(LPC_WDT_TypeDef, TV) == 0x00C, "LPC_WDT_TypeDef.TV");
+static_assert(offsetof(LPC_WDT_TypeDef, WARNINT) == 0x014, "LPC_WDT_TypeDef.WARNINT");
+static_assert(offsetof(LPC_WDT_TypeDef, WINDOW) == 0x018, "LPC_WDT_TypeDef.WINDOW");
+static_assert(sizeof(LPC_WDT_TypeDef) == 0x01C, "size of LPC_WDT_TypeDef");
 
 /**
  * A/D converter, chapter 25, Table 363 (base 0x4001 C000). DR[n] is AD0DRn.
@@ -525,12 +521,12 @@ typedef struct
     __I  uint32_t STAT;             // 0x030
 } LPC_ADC_TypeDef;
 
-LPC11XX_AT(LPC_ADC_TypeDef, CR, 0x000);
-LPC11XX_AT(LPC_ADC_TypeDef, GDR, 0x004);
-LPC11XX_AT(LPC_ADC_TypeDef, INTEN, 0x00C);
-LPC11XX_AT(LPC_ADC_TypeDef, DR, 0x010);
-LPC11XX_AT(LPC_ADC_TypeDef, STAT, 0x030);
-LPC11XX_SIZE(LPC_ADC_TypeDef, 0x034);
+static_assert(offsetof(LPC_ADC_TypeDef, CR) == 0x000, "LPC_ADC_TypeDef.CR");
+static_assert(offsetof(LPC_ADC_TypeDef, GDR) == 0x004, "LPC_ADC_TypeDef.GDR");
+static_assert(offsetof(LPC_ADC_TypeDef, INTEN) == 0x00C, "LPC_ADC_TypeDef.INTEN");
+static_assert(offsetof(LPC_ADC_TypeDef, DR) == 0x010, "LPC_ADC_TypeDef.DR");
+static_assert(offsetof(LPC_ADC_TypeDef, STAT) == 0x030, "LPC_ADC_TypeDef.STAT");
+static_assert(sizeof(LPC_ADC_TypeDef) == 0x034, "size of LPC_ADC_TypeDef");
 
 /**
  * Flash memory controller, chapter 26, Table 409 (base 0x4003 C000); FLASHCFG at 0x010 from chapter 3, Table 48
@@ -554,18 +550,15 @@ typedef struct
     __O  uint32_t FMSTATCLR;        // 0xFE8
 } LPC_FLASHCTRL_Type;
 
-LPC11XX_AT(LPC_FLASHCTRL_Type, FLASHCFG, 0x010);
-LPC11XX_AT(LPC_FLASHCTRL_Type, FMSSTART, 0x020);
-LPC11XX_AT(LPC_FLASHCTRL_Type, FMSSTOP, 0x024);
-LPC11XX_AT(LPC_FLASHCTRL_Type, FMSW0, 0x02C);
-LPC11XX_AT(LPC_FLASHCTRL_Type, FMSW1, 0x030);
-LPC11XX_AT(LPC_FLASHCTRL_Type, FMSW2, 0x034);
-LPC11XX_AT(LPC_FLASHCTRL_Type, FMSW3, 0x038);
-LPC11XX_AT(LPC_FLASHCTRL_Type, FMSTAT, 0xFE0);
-LPC11XX_AT(LPC_FLASHCTRL_Type, FMSTATCLR, 0xFE8);
-LPC11XX_SIZE(LPC_FLASHCTRL_Type, 0xFEC);
-
-#undef LPC11XX_AT
-#undef LPC11XX_SIZE
+static_assert(offsetof(LPC_FLASHCTRL_Type, FLASHCFG) == 0x010, "LPC_FLASHCTRL_Type.FLASHCFG");
+static_assert(offsetof(LPC_FLASHCTRL_Type, FMSSTART) == 0x020, "LPC_FLASHCTRL_Type.FMSSTART");
+static_assert(offsetof(LPC_FLASHCTRL_Type, FMSSTOP) == 0x024, "LPC_FLASHCTRL_Type.FMSSTOP");
+static_assert(offsetof(LPC_FLASHCTRL_Type, FMSW0) == 0x02C, "LPC_FLASHCTRL_Type.FMSW0");
+static_assert(offsetof(LPC_FLASHCTRL_Type, FMSW1) == 0x030, "LPC_FLASHCTRL_Type.FMSW1");
+static_assert(offsetof(LPC_FLASHCTRL_Type, FMSW2) == 0x034, "LPC_FLASHCTRL_Type.FMSW2");
+static_assert(offsetof(LPC_FLASHCTRL_Type, FMSW3) == 0x038, "LPC_FLASHCTRL_Type.FMSW3");
+static_assert(offsetof(LPC_FLASHCTRL_Type, FMSTAT) == 0xFE0, "LPC_FLASHCTRL_Type.FMSTAT");
+static_assert(offsetof(LPC_FLASHCTRL_Type, FMSTATCLR) == 0xFE8, "LPC_FLASHCTRL_Type.FMSTATCLR");
+static_assert(sizeof(LPC_FLASHCTRL_Type) == 0xFEC, "size of LPC_FLASHCTRL_Type");
 
 #endif /* LPC11XX_REGISTERS_H_ */

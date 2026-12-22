@@ -28,15 +28,17 @@ extern unsigned int wfiSystemTimeInc;
 
 namespace
 {
-    constexpr uint32_t PinScl = 1u << 4;
-    constexpr uint32_t PinSda = 1u << 5;
+    constexpr uint32_t PIN_SCL_Pos = 4;
+    constexpr uint32_t PIN_SCL_Msk = 1u << PIN_SCL_Pos;
+    constexpr uint32_t PIN_SDA_Pos = 5;
+    constexpr uint32_t PIN_SDA_Msk = 1u << PIN_SDA_Pos;
 
     // measureRawSignal: write 2 command bytes and 2 * 3 parameter bytes (address 0x59: 0xB2), then read 6 bytes
     // (address 0x59: 0xB3). The answer is two words 0x0000 with CRC 0x81 (polynomial 0x31, initial value 0xFF).
-    const std::vector<I2cModelStep> MeasureSteps{{0x08, 0}, {0x18, 0},    {0x28, 0},    {0x28, 0}, {0x28, 0},
-                                                 {0x28, 0}, {0x28, 0},    {0x28, 0},    {0x28, 0}, {0x28, 0},
-                                                 {0x40, 0}, {0x50, 0x00}, {0x50, 0x00}, {0x50, 0x81}, {0x50, 0x00},
-                                                 {0x50, 0x00}, {0x58, 0x81}};
+    const std::vector<I2cModelStep> MEASURE_STEPS{{0x08, 0}, {0x18, 0},    {0x28, 0},    {0x28, 0}, {0x28, 0},
+                                                  {0x28, 0}, {0x28, 0},    {0x28, 0},    {0x28, 0}, {0x28, 0},
+                                                  {0x40, 0}, {0x50, 0x00}, {0x50, 0x00}, {0x50, 0x81}, {0x50, 0x00},
+                                                  {0x50, 0x00}, {0x58, 0x81}};
 
     // The bytes the driver wrote: the "TX xx" entries of the bus actions, as text "26 19 80 00 A2 66 66 93"
     std::string writtenBytes(const std::vector<std::string>& bus)
@@ -61,12 +63,12 @@ namespace
     std::string measure(const float relativeHumidity, const float temperature, const bool useCompensation)
     {
         I2cBusModel::resetRegisters();
-        LPC_GPIO0->DATA = PinScl | PinSda;
+        LPC_GPIO0->DATA = PIN_SCL_Msk | PIN_SDA_Msk;
         LPC_GPIO0->DIR = 0;
         i2cMaster.init();
 
         SGP4xClass sensor;
-        I2cBusModel model(MeasureSteps);
+        I2cBusModel model(MEASURE_STEPS);
         setMillis(1000);
         wfiSystemTimeInc = 1;
         model.start();
@@ -76,7 +78,7 @@ namespace
         wfiSystemTimeInc = 0;
         REQUIRE(idle);
         REQUIRE(result == SGP4xResult::success);
-        REQUIRE(model.stepsUsed() == MeasureSteps.size());
+        REQUIRE(model.stepsUsed() == MEASURE_STEPS.size());
         return writtenBytes(model.busActions());
     }
 } // namespace
@@ -144,20 +146,24 @@ TEST_CASE("I2C SGP4x measureRawSignal limits NaN and infinity of the compensatio
         const char* expected;
     };
 
-    constexpr float nan = std::numeric_limits<float>::quiet_NaN();
-    constexpr float inf = std::numeric_limits<float>::infinity();
+    constexpr float NOT_A_NUMBER = std::numeric_limits<float>::quiet_NaN();
+    constexpr float POSITIVE_INFINITY = std::numeric_limits<float>::infinity();
 
     // The driver gives NaN the lower limit (0 %RH, -45 degree celsius: 0x0000 with CRC 0x81) and +-infinity the
     // nearest limit (+infinity: 0xFFFF with CRC 0xAC). All comparisons with NaN are false, so a limit written as
     // "if (x < min)" would let NaN through to the undefined conversion to uint16_t.
     const Case c = GENERATE(
         // The other value is in the normal range (50 %RH: 0x8000, 25 degree celsius: 0x6666)
-        Case{nan, 25.f, "26 19 00 00 81 66 66 93"}, Case{-inf, 25.f, "26 19 00 00 81 66 66 93"},
-        Case{inf, 25.f, "26 19 FF FF AC 66 66 93"}, Case{50.f, nan, "26 19 80 00 A2 00 00 81"},
-        Case{50.f, -inf, "26 19 80 00 A2 00 00 81"}, Case{50.f, inf, "26 19 80 00 A2 FF FF AC"},
+        Case{NOT_A_NUMBER, 25.f, "26 19 00 00 81 66 66 93"},
+        Case{-POSITIVE_INFINITY, 25.f, "26 19 00 00 81 66 66 93"},
+        Case{POSITIVE_INFINITY, 25.f, "26 19 FF FF AC 66 66 93"},
+        Case{50.f, NOT_A_NUMBER, "26 19 80 00 A2 00 00 81"},
+        Case{50.f, -POSITIVE_INFINITY, "26 19 80 00 A2 00 00 81"},
+        Case{50.f, POSITIVE_INFINITY, "26 19 80 00 A2 FF FF AC"},
         // Both values are not usable
-        Case{nan, nan, "26 19 00 00 81 00 00 81"}, Case{-inf, inf, "26 19 00 00 81 FF FF AC"},
-        Case{inf, -inf, "26 19 FF FF AC 00 00 81"});
+        Case{NOT_A_NUMBER, NOT_A_NUMBER, "26 19 00 00 81 00 00 81"},
+        Case{-POSITIVE_INFINITY, POSITIVE_INFINITY, "26 19 00 00 81 FF FF AC"},
+        Case{POSITIVE_INFINITY, -POSITIVE_INFINITY, "26 19 FF FF AC 00 00 81"});
     CAPTURE(c.relativeHumidity, c.temperature);
 
     REQUIRE(measure(c.relativeHumidity, c.temperature, true) == c.expected);

@@ -17,24 +17,24 @@
 namespace
 {
     // Control register bits, UM10398 Table 220 (CONSET) and Table 227 (CONCLR)
-    constexpr uint32_t ConAa = 1u << 2;
-    constexpr uint32_t ConSi = 1u << 3;
-    constexpr uint32_t ConSto = 1u << 4;
-    constexpr uint32_t ConSta = 1u << 5;
-    constexpr uint32_t ConI2en = 1u << 6;
-    constexpr uint32_t ConMask = ConAa | ConSi | ConSto | ConSta | ConI2en;
+    constexpr uint32_t CON_AA = 1u << 2;
+    constexpr uint32_t CON_SI = 1u << 3;
+    constexpr uint32_t CON_STO = 1u << 4;
+    constexpr uint32_t CON_STA = 1u << 5;
+    constexpr uint32_t CON_I2EN = 1u << 6;
+    constexpr uint32_t CON_MASK = CON_AA | CON_SI | CON_STO | CON_STA | CON_I2EN;
 
     // Marks values written by the model (reserved bits, Table 220 and Table 222)
-    constexpr uint32_t ConsetModelMarker = 1u << 31;
-    constexpr uint32_t DatModelMarker = 0xA5A50000u;
-    constexpr uint32_t DatDriverMask = 0xFFFF0000u;
+    constexpr uint32_t CONSET_MODEL_MARKER = 1u << 31;
+    constexpr uint32_t DAT_MODEL_MARKER = 0xA5A50000u;
+    constexpr uint32_t DAT_DRIVER_MASK = 0xFFFF0000u;
 
     // Status codes the bus actions depend on (Table 236/237/242)
-    constexpr uint8_t StatStart = 0x08;
-    constexpr uint8_t StatRepeatedStart = 0x10;
-    constexpr uint8_t StatArbitrationLost = 0x38;
-    constexpr uint8_t StatAddressReadAck = 0x40;
-    constexpr uint8_t StatDataReceivedAck = 0x50;
+    constexpr uint8_t STATUS_START_SENT = 0x08;
+    constexpr uint8_t STATUS_REPEATED_START_SENT = 0x10;
+    constexpr uint8_t STATUS_ARBITRATION_LOST = 0x38;
+    constexpr uint8_t STATUS_ADDRESS_READ_ACK = 0x40;
+    constexpr uint8_t STATUS_DATA_RECEIVED_ACK = 0x50;
 
     void writeStat(const uint32_t value)
     {
@@ -53,7 +53,7 @@ namespace
 void I2cBusModel::resetRegisters()
 {
     _LPC_I2C.CONSET = 0;
-    writeStat(I2cModelNoState);
+    writeStat(I2C_MODEL_NO_STATE);
     _LPC_I2C.DAT = 0;
     _LPC_I2C.SCLH = 4;
     _LPC_I2C.SCLL = 4;
@@ -68,7 +68,7 @@ I2cBusModel::I2cBusModel(std::vector<I2cModelStep> steps) :
     scenario(std::move(steps)),
     nextStep(0),
     phase(Phase::Idle),
-    lastStatus(I2cModelNoState),
+    lastStatus(I2C_MODEL_NO_STATE),
     control(0),
     overrunSeen(false),
     millisPerState(0),
@@ -91,10 +91,10 @@ void I2cBusModel::start()
         return;
     }
     // CON keeps what the driver set during init (I2EN); CONSET carries the marker from now on
-    control = _LPC_I2C.CONSET & ConMask & ~ConSi;
-    _LPC_I2C.CONSET = control | ConsetModelMarker;
-    _LPC_I2C.DAT = DatModelMarker;
-    writeStat(I2cModelNoState);
+    control = _LPC_I2C.CONSET & CON_MASK & ~CON_SI;
+    _LPC_I2C.CONSET = control | CONSET_MODEL_MARKER;
+    _LPC_I2C.DAT = DAT_MODEL_MARKER;
+    writeStat(I2C_MODEL_NO_STATE);
     running = true;
     waits = 0;
     millisAtStart = millis();
@@ -141,7 +141,7 @@ std::vector<std::string> I2cBusModel::busActions()
             actions.emplace_back("FORCE");
             continue;
         }
-        if (record.status == I2cModelNoState)
+        if (record.status == I2C_MODEL_NO_STATE)
         {
             actions.emplace_back("S");
             continue;
@@ -151,7 +151,7 @@ std::vector<std::string> I2cBusModel::busActions()
         std::string separator;
         if (record.datWritten)
         {
-            if ((record.status == StatStart) || (record.status == StatRepeatedStart))
+            if ((record.status == STATUS_START_SENT) || (record.status == STATUS_REPEATED_START_SENT))
             {
                 text += "ADDR " + hexByte(record.dat);
             }
@@ -162,8 +162,8 @@ std::vector<std::string> I2cBusModel::busActions()
             separator = " ";
         }
 
-        const bool sta = (record.control & ConSta) != 0;
-        const bool sto = (record.control & ConSto) != 0;
+        const bool sta = (record.control & CON_STA) != 0;
+        const bool sto = (record.control & CON_STO) != 0;
         if (sto && sta)
         {
             text += separator + "P S";
@@ -176,9 +176,9 @@ std::vector<std::string> I2cBusModel::busActions()
         {
             text += separator + "Sr";
         }
-        else if ((record.status == StatAddressReadAck) || (record.status == StatDataReceivedAck))
+        else if ((record.status == STATUS_ADDRESS_READ_ACK) || (record.status == STATUS_DATA_RECEIVED_ACK))
         {
-            if ((record.control & ConAa) != 0)
+            if ((record.control & CON_AA) != 0)
             {
                 text += separator + "ACK";
             }
@@ -246,7 +246,7 @@ void I2cBusModel::countWait()
     ++waits;
     // Unsigned difference: a test may start near the wrap of millis()
     const uint32_t elapsedMs = millis() - millisAtStart;
-    if ((waits <= StepLimitWaits) && (elapsedMs <= StepLimitMs))
+    if ((waits <= STEP_LIMIT_WAITS) && (elapsedMs <= STEP_LIMIT_MS))
     {
         return;
     }
@@ -254,7 +254,7 @@ void I2cBusModel::countWait()
     snprintf(message, sizeof(message),
              "I2C model: step limit of %u waits or %u ms exceeded in test case \"%s\": %u waits, %u ms, scenario of "
              "%u steps, %u used, last status 0x%02X, overrun %d, millis() %u",
-             static_cast<unsigned>(StepLimitWaits), static_cast<unsigned>(StepLimitMs), testName.c_str(),
+             static_cast<unsigned>(STEP_LIMIT_WAITS), static_cast<unsigned>(STEP_LIMIT_MS), testName.c_str(),
              static_cast<unsigned>(waits), static_cast<unsigned>(elapsedMs), static_cast<unsigned>(scenario.size()),
              static_cast<unsigned>(nextStep), static_cast<unsigned>(lastStatus), static_cast<int>(overrunSeen),
              static_cast<unsigned>(millis()));
@@ -266,14 +266,14 @@ void I2cBusModel::handleStartRequest()
 {
     // The driver clears flags in CONCLR first and then sets STA in CONSET
     const uint32_t conset = _LPC_I2C.CONSET;
-    if (((conset & ConsetModelMarker) != 0) || ((conset & ConSta) == 0))
+    if (((conset & CONSET_MODEL_MARKER) != 0) || ((conset & CON_STA) == 0))
     {
         return;
     }
     const uint32_t conclr = _LPC_I2C.CONCLR;
-    control = ((control & ~conclr) | (conset & ConMask)) & ~ConSi;
+    control = ((control & ~conclr) | (conset & CON_MASK)) & ~CON_SI;
     idle = false;
-    addRecord({I2cModelNoState, conset, conclr, false, 0, control, false});
+    addRecord({I2C_MODEL_NO_STATE, conset, conclr, false, 0, control, false});
     presentNext();
 }
 
@@ -281,55 +281,55 @@ void I2cBusModel::handleStep()
 {
     // The driver writes DAT and CONSET first and clears SI in CONCLR last
     const uint32_t conclr = _LPC_I2C.CONCLR;
-    if ((conclr & ConSi) == 0)
+    if ((conclr & CON_SI) == 0)
     {
         return;
     }
     const uint32_t conset = _LPC_I2C.CONSET;
     const uint32_t dat = _LPC_I2C.DAT;
 
-    if ((lastStatus == StatArbitrationLost) &&
-        ((conset & (ConsetModelMarker | ConSta | ConI2en)) == (ConSta | ConI2en)))
+    if ((lastStatus == STATUS_ARBITRATION_LOST) &&
+        ((conset & (CONSET_MODEL_MARKER | CON_STA | CON_I2EN)) == (CON_STA | CON_I2EN)))
     {
         // The driver released the bus (CONSET 0, STA and AA cleared) and has already requested the next START
         // (retry) before the model saw the release; that request cleared the same bits with SI.
-        control = (control & ~conclr) & ~ConSi;
+        control = (control & ~conclr) & ~CON_SI;
         addRecord({lastStatus, 0, conclr, false, 0, control, false});
-        writeStat(I2cModelNoState);
+        writeStat(I2C_MODEL_NO_STATE);
         phase = Phase::Idle;
         handleStartRequest();
         return;
     }
 
     I2cModelRecord record{lastStatus, 0, conclr, false, 0, 0, false};
-    if ((conset & ConsetModelMarker) == 0)
+    if ((conset & CONSET_MODEL_MARKER) == 0)
     {
         record.conset = conset;
     }
-    if ((dat & DatDriverMask) == 0)
+    if ((dat & DAT_DRIVER_MASK) == 0)
     {
         record.datWritten = true;
         record.dat = static_cast<uint8_t>(dat);
     }
-    control = ((control | (record.conset & ConMask)) & ~conclr) & ~ConSi;
+    control = ((control | (record.conset & CON_MASK)) & ~conclr) & ~CON_SI;
     record.control = control;
     addRecord(record);
 
-    if ((control & ConSto) != 0)
+    if ((control & CON_STO) != 0)
     {
         // STOP sent (or, in state 0x00, internal recovery); the hardware clears STO (15.7.1, Table 242)
-        control &= ~ConSto;
-        if ((control & ConSta) == 0)
+        control &= ~CON_STO;
+        if ((control & CON_STA) == 0)
         {
             endTransfer();
             return;
         }
     }
-    else if ((lastStatus == StatArbitrationLost) && ((control & ConSta) == 0))
+    else if ((lastStatus == STATUS_ARBITRATION_LOST) && ((control & CON_STA) == 0))
     {
         // Bus released, not addressed slave (Table 236/237 0x38). The driver does not wait for the model here,
         // so the model writes nothing the driver could be writing at the same time.
-        writeStat(I2cModelNoState);
+        writeStat(I2C_MODEL_NO_STATE);
         phase = Phase::Idle;
         idle = true;
         return;
@@ -340,16 +340,16 @@ void I2cBusModel::handleStep()
 void I2cBusModel::handleForcedAccess()
 {
     const uint32_t conset = _LPC_I2C.CONSET;
-    if (((conset & ConsetModelMarker) != 0) || ((conset & ConSto) == 0))
+    if (((conset & CONSET_MODEL_MARKER) != 0) || ((conset & CON_STO) == 0))
     {
         return;
     }
     // CONCLR still holds the value of the START request, the driver only sets STO here
     const uint32_t conclr = _LPC_I2C.CONCLR;
-    control = (control | (conset & ConMask)) & ~ConSi;
-    addRecord({I2cModelNoState, conset, conclr, false, 0, control, true});
+    control = (control | (conset & CON_MASK)) & ~CON_SI;
+    addRecord({I2C_MODEL_NO_STATE, conset, conclr, false, 0, control, true});
     // No STOP on the bus, the controller acts as if a STOP was received and sends the START (Fig 59)
-    control &= ~ConSto;
+    control &= ~CON_STO;
     presentNext();
 }
 
@@ -364,12 +364,12 @@ void I2cBusModel::presentNext()
 
     const I2cModelStep step = scenario[nextStep];
     ++nextStep;
-    if (step.status == I2cModelStall)
+    if (step.status == I2C_MODEL_STALL)
     {
         enterStall();
         return;
     }
-    if (step.status == I2cModelBusBusy)
+    if (step.status == I2C_MODEL_BUS_BUSY)
     {
         phase = Phase::Busy;
         return;
@@ -382,12 +382,12 @@ void I2cBusModel::presentNext()
     }
     lastStatus = step.status;
     writeStat(step.status);
-    _LPC_I2C.DAT = DatModelMarker | step.rxByte;
+    _LPC_I2C.DAT = DAT_MODEL_MARKER | step.rxByte;
     _LPC_I2C.CONCLR = 0;
-    control |= ConSi;
+    control |= CON_SI;
     phase = Phase::Active;
     // SI last, the driver reads STAT and DAT after it sees SI
-    _LPC_I2C.CONSET = control | ConsetModelMarker;
+    _LPC_I2C.CONSET = control | CONSET_MODEL_MARKER;
 }
 
 void I2cBusModel::enterStall()
@@ -401,14 +401,14 @@ void I2cBusModel::enterStall()
     }
     // No SI: the driver keeps waiting. The marker tells a later START request of the driver (retry after the time
     // limit) apart from the CONSET value it wrote before the stall.
-    _LPC_I2C.CONSET = (control & ~ConSi) | ConsetModelMarker;
+    _LPC_I2C.CONSET = (control & ~CON_SI) | CONSET_MODEL_MARKER;
 }
 
 void I2cBusModel::handleRestart()
 {
     // After the time limit the driver resets the controller and may request a new START (I2EN and STA in CONSET)
     const uint32_t conset = _LPC_I2C.CONSET;
-    if (((conset & ConsetModelMarker) != 0) || ((conset & (ConSta | ConI2en)) != (ConSta | ConI2en)))
+    if (((conset & CONSET_MODEL_MARKER) != 0) || ((conset & (CON_STA | CON_I2EN)) != (CON_STA | CON_I2EN)))
     {
         return;
     }
@@ -418,14 +418,14 @@ void I2cBusModel::handleRestart()
 
 void I2cBusModel::endTransfer()
 {
-    lastStatus = I2cModelNoState;
-    writeStat(I2cModelNoState);
-    _LPC_I2C.DAT = DatModelMarker;
+    lastStatus = I2C_MODEL_NO_STATE;
+    writeStat(I2C_MODEL_NO_STATE);
+    _LPC_I2C.DAT = DAT_MODEL_MARKER;
     _LPC_I2C.CONCLR = 0;
     phase = Phase::Idle;
     idle = true;
     // STO cleared last, the driver waits for it
-    _LPC_I2C.CONSET = control | ConsetModelMarker;
+    _LPC_I2C.CONSET = control | CONSET_MODEL_MARKER;
 }
 
 void I2cBusModel::addRecord(const I2cModelRecord& record)

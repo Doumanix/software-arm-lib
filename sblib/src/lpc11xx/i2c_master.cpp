@@ -33,46 +33,53 @@
 namespace
 {
     // Control bits, CONSET Table 220 and CONCLR Table 227. CONCLR bit 4 is reserved: STO is cleared by the hardware.
-    constexpr uint32_t ConAa = 1u << 2;
-    constexpr uint32_t ConSi = 1u << 3;
-    constexpr uint32_t ConSto = 1u << 4;
-    constexpr uint32_t ConSta = 1u << 5;
-    constexpr uint32_t ConI2en = 1u << 6;
+    constexpr uint32_t CON_AA = 1u << 2;
+    constexpr uint32_t CON_SI = 1u << 3;
+    constexpr uint32_t CON_STO = 1u << 4;
+    constexpr uint32_t CON_STA = 1u << 5;
+    constexpr uint32_t CON_I2EN = 1u << 6;
 
     // STAT bits 7:3 hold the status code, Table 221
-    constexpr uint32_t StatusCodeMask = 0xF8;
+    constexpr uint32_t STATUS_CODE_Pos = 3;
+    constexpr uint32_t STATUS_CODE_Msk = 0x1Fu << STATUS_CODE_Pos;
 
     // Status codes of the master modes
-    constexpr uint32_t StatusBusError = 0x00;          // Table 242
-    constexpr uint32_t StatusStartSent = 0x08;         // Table 236/237
-    constexpr uint32_t StatusRepeatedStartSent = 0x10; // Table 236/237
-    constexpr uint32_t StatusAddressWriteAck = 0x18;   // Table 236
-    constexpr uint32_t StatusAddressWriteNak = 0x20;   // Table 236
-    constexpr uint32_t StatusDataSentAck = 0x28;       // Table 236
-    constexpr uint32_t StatusDataSentNak = 0x30;       // Table 236
-    constexpr uint32_t StatusArbitrationLost = 0x38;   // Table 236/237
-    constexpr uint32_t StatusAddressReadAck = 0x40;    // Table 237
-    constexpr uint32_t StatusAddressReadNak = 0x48;    // Table 237
-    constexpr uint32_t StatusDataReceivedAck = 0x50;   // Table 237
-    constexpr uint32_t StatusDataReceivedNak = 0x58;   // Table 237
+    constexpr uint32_t STATUS_BUS_ERROR = 0x00;           // Table 242
+    constexpr uint32_t STATUS_START_SENT = 0x08;          // Table 236/237
+    constexpr uint32_t STATUS_REPEATED_START_SENT = 0x10; // Table 236/237
+    constexpr uint32_t STATUS_ADDRESS_WRITE_ACK = 0x18;   // Table 236
+    constexpr uint32_t STATUS_ADDRESS_WRITE_NAK = 0x20;   // Table 236
+    constexpr uint32_t STATUS_DATA_SENT_ACK = 0x28;       // Table 236
+    constexpr uint32_t STATUS_DATA_SENT_NAK = 0x30;       // Table 236
+    constexpr uint32_t STATUS_ARBITRATION_LOST = 0x38;    // Table 236/237
+    constexpr uint32_t STATUS_ADDRESS_READ_ACK = 0x40;    // Table 237
+    constexpr uint32_t STATUS_ADDRESS_READ_NAK = 0x48;    // Table 237
+    constexpr uint32_t STATUS_DATA_RECEIVED_ACK = 0x50;   // Table 237
+    constexpr uint32_t STATUS_DATA_RECEIVED_NAK = 0x58;   // Table 237
 
     // Direction bit after the 7-bit address, 15.8.1/15.8.2
-    constexpr uint8_t AddressReadBit = 0x01;
+    constexpr uint8_t ADDRESS_READ_BIT = 0x01;
 
     // Pins (15.6, Table 218): IOCON_PIO0_4 = SCL, IOCON_PIO0_5 = SDA, chapter 8, Table 116 and Table 117
-    constexpr uint32_t IoconFuncMask = 0x7;
-    constexpr uint32_t IoconFuncGpio = 0x0;
-    constexpr uint32_t IoconFuncI2c = 0x1;
-    constexpr uint32_t IoconI2cModeMask = 0x3u << 8; // I2CMODE 00: Standard-mode/Fast-mode I2C
-    constexpr uint32_t PinSclMask = 1u << 4;         // PIO0_4 in the GPIO port 0 registers, chapter 12, Table 173
-    constexpr uint32_t PinSdaMask = 1u << 5;         // PIO0_5
+    constexpr uint32_t IOCON_FUNC_Pos = 0;
+    constexpr uint32_t IOCON_FUNC_Msk = 0x7u << IOCON_FUNC_Pos;
+    constexpr uint32_t IOCON_FUNC_GPIO = 0x0;
+    constexpr uint32_t IOCON_FUNC_I2C = 0x1;
+    constexpr uint32_t IOCON_I2C_MODE_Pos = 8;
+    constexpr uint32_t IOCON_I2C_MODE_Msk = 0x3u << IOCON_I2C_MODE_Pos; // I2CMODE 00: Standard-mode/Fast-mode I2C
+
+    // PIO0_4 and PIO0_5 in the GPIO port 0 registers, chapter 12, Table 173
+    constexpr uint32_t PIN_SCL_Pos = 4;
+    constexpr uint32_t PIN_SCL_Msk = 1u << PIN_SCL_Pos;
+    constexpr uint32_t PIN_SDA_Pos = 5;
+    constexpr uint32_t PIN_SDA_Msk = 1u << PIN_SDA_Pos;
 
     // Clock and reset of the block (15.2): SYSAHBCLKCTRL bit 5, Table 21; PRESETCTRL I2C_RST_N bit 1, Table 9
-    constexpr uint32_t SysAhbClkCtrlI2c = 1u << 5;
-    constexpr uint32_t PresetCtrlI2cRstN = 1u << 1;
+    constexpr uint32_t SYS_AHB_CLK_CTRL_I2C = 1u << 5;
+    constexpr uint32_t PRESET_CTRL_I2C_RST_N = 1u << 1;
 
     // SCLH and SCLL, 15.7.5.1: each at least 4
-    constexpr uint32_t SclCountMin = 4;
+    constexpr uint32_t SCL_COUNT_MIN = 4;
 
     /**
      * @brief One transfer: bytes to send, then bytes to receive after a repeated START.
@@ -96,8 +103,8 @@ namespace
 
     void setPinFunction(const uint32_t function)
     {
-        LPC_IOCON->PIO0_4 = (LPC_IOCON->PIO0_4 & ~(IoconFuncMask | IoconI2cModeMask)) | function;
-        LPC_IOCON->PIO0_5 = (LPC_IOCON->PIO0_5 & ~(IoconFuncMask | IoconI2cModeMask)) | function;
+        LPC_IOCON->PIO0_4 = (LPC_IOCON->PIO0_4 & ~(IOCON_FUNC_Msk | IOCON_I2C_MODE_Msk)) | function;
+        LPC_IOCON->PIO0_5 = (LPC_IOCON->PIO0_5 & ~(IOCON_FUNC_Msk | IOCON_I2C_MODE_Msk)) | function;
     }
 
     /**
@@ -106,8 +113,8 @@ namespace
      */
     void resetController()
     {
-        LPC_I2C->CONCLR = ConAa | ConSi | ConSta | ConI2en;
-        LPC_I2C->CONSET = ConI2en;
+        LPC_I2C->CONCLR = CON_AA | CON_SI | CON_STA | CON_I2EN;
+        LPC_I2C->CONSET = CON_I2EN;
     }
 
     /**
@@ -117,12 +124,12 @@ namespace
     void continueWith(const uint32_t setBits, const uint32_t clearBits)
     {
         LPC_I2C->CONSET = setBits;
-        LPC_I2C->CONCLR = clearBits | ConSi;
+        LPC_I2C->CONCLR = clearBits | CON_SI;
     }
 
     bool waitForStateChange(const uint32_t start, const uint32_t limitMs)
     {
-        while ((LPC_I2C->CONSET & ConSi) == 0)
+        while ((LPC_I2C->CONSET & CON_SI) == 0)
         {
             if (timeUp(start, limitMs))
             {
@@ -137,8 +144,8 @@ namespace
      */
     I2cMasterResult stopWith(const I2cMasterResult result, const uint32_t start, const uint32_t limitMs)
     {
-        continueWith(ConSto, ConSta | ConAa);
-        while ((LPC_I2C->CONSET & ConSto) != 0)
+        continueWith(CON_STO, CON_STA | CON_AA);
+        while ((LPC_I2C->CONSET & CON_STO) != 0)
         {
             if (timeUp(start, limitMs))
             {
@@ -154,7 +161,7 @@ namespace
         uint8_t value = static_cast<uint8_t>(transfer.address << 1);
         if (transfer.receiving)
         {
-            value |= AddressReadBit;
+            value |= ADDRESS_READ_BIT;
         }
         return value;
     }
@@ -166,11 +173,11 @@ namespace
     {
         if ((transfer.rxDone + 1) < transfer.rxLength)
         {
-            continueWith(ConAa, 0);
+            continueWith(CON_AA, 0);
         }
         else
         {
-            continueWith(0, ConAa);
+            continueWith(0, CON_AA);
         }
     }
 
@@ -192,14 +199,14 @@ namespace
         const uint32_t start = millis();
 
         // Master mode (15.8.1, Table 232): STA, SI and AA cleared, then STA set; the START follows when the bus is free
-        LPC_I2C->CONCLR = ConSi | ConSta | ConAa;
-        LPC_I2C->CONSET = ConI2en | ConSta;
+        LPC_I2C->CONCLR = CON_SI | CON_STA | CON_AA;
+        LPC_I2C->CONSET = CON_I2EN | CON_STA;
 
         if (!waitForStateChange(start, timeoutMs / 2))
         {
             // No START within half the time limit: forced access (15.10.6.3, Fig 59). STO with STA still set sends
             // no STOP; the controller acts as if a STOP was received and transmits the START.
-            LPC_I2C->CONSET = ConSto;
+            LPC_I2C->CONSET = CON_STO;
             if (!waitForStateChange(start, timeoutMs))
             {
                 resetController();
@@ -209,13 +216,13 @@ namespace
 
         while (true)
         {
-            const uint32_t status = LPC_I2C->STAT & StatusCodeMask;
-            if ((status == StatusStartSent) || (status == StatusRepeatedStartSent))
+            const uint32_t status = LPC_I2C->STAT & STATUS_CODE_Msk;
+            if ((status == STATUS_START_SENT) || (status == STATUS_REPEATED_START_SENT))
             {
                 LPC_I2C->DAT = addressByte(transfer);
-                continueWith(0, ConSta);
+                continueWith(0, CON_STA);
             }
-            else if ((status == StatusAddressWriteAck) || (status == StatusDataSentAck))
+            else if ((status == STATUS_ADDRESS_WRITE_ACK) || (status == STATUS_DATA_SENT_ACK))
             {
                 if (transfer.txDone < transfer.txLength)
                 {
@@ -226,41 +233,41 @@ namespace
                 else if (transfer.rxLength > 0)
                 {
                     transfer.receiving = true;
-                    continueWith(ConSta, 0);
+                    continueWith(CON_STA, 0);
                 }
                 else
                 {
                     return stopWith(I2cMasterResult::Ok, start, timeoutMs);
                 }
             }
-            else if ((status == StatusAddressWriteNak) || (status == StatusAddressReadNak))
+            else if ((status == STATUS_ADDRESS_WRITE_NAK) || (status == STATUS_ADDRESS_READ_NAK))
             {
                 return stopWith(I2cMasterResult::AddressNak, start, timeoutMs);
             }
-            else if (status == StatusDataSentNak)
+            else if (status == STATUS_DATA_SENT_NAK)
             {
                 return stopWith(I2cMasterResult::DataNak, start, timeoutMs);
             }
-            else if (status == StatusArbitrationLost)
+            else if (status == STATUS_ARBITRATION_LOST)
             {
-                continueWith(0, ConSta | ConAa);
+                continueWith(0, CON_STA | CON_AA);
                 return I2cMasterResult::ArbitrationLost;
             }
-            else if (status == StatusAddressReadAck)
+            else if (status == STATUS_ADDRESS_READ_ACK)
             {
                 acknowledgeNext(transfer);
             }
-            else if (status == StatusDataReceivedAck)
+            else if (status == STATUS_DATA_RECEIVED_ACK)
             {
                 storeReceived(transfer);
                 acknowledgeNext(transfer);
             }
-            else if (status == StatusDataReceivedNak)
+            else if (status == STATUS_DATA_RECEIVED_NAK)
             {
                 storeReceived(transfer);
                 return stopWith(I2cMasterResult::Ok, start, timeoutMs);
             }
-            else if (status == StatusBusError)
+            else if (status == STATUS_BUS_ERROR)
             {
                 return stopWith(I2cMasterResult::BusError, start, timeoutMs);
             }
@@ -308,15 +315,15 @@ namespace
         {
             LPC_GPIO0->DIR &= ~pinMask;
         }
-        delayMicroseconds(I2cMaster::RecoveryHalfPeriodUs);
+        delayMicroseconds(I2cMaster::RECOVERY_HALF_PERIOD_US);
     }
 } // namespace
 
 void I2cMaster::init(const I2cMasterSpeed speed)
 {
-    setPinFunction(IoconFuncI2c);
-    LPC_SYSCON->SYSAHBCLKCTRL |= SysAhbClkCtrlI2c;
-    LPC_SYSCON->PRESETCTRL |= PresetCtrlI2cRstN;
+    setPinFunction(IOCON_FUNC_I2C);
+    LPC_SYSCON->SYSAHBCLKCTRL |= SYS_AHB_CLK_CTRL_I2C;
+    LPC_SYSCON->PRESETCTRL |= PRESET_CTRL_I2C_RST_N;
 
     // 15.7.5.1, equation 4 and Table 226: SCLH + SCLL = I2C_PCLK / bit rate. Fast-mode gets a longer LOW than HIGH
     // period, as 15.7.5 notes for the I2C-bus specification.
@@ -326,12 +333,12 @@ void I2cMaster::init(const I2cMasterSpeed speed)
     {
         high = clocksPerBit / 3;
     }
-    if (high < SclCountMin)
+    if (high < SCL_COUNT_MIN)
     {
-        high = SclCountMin;
+        high = SCL_COUNT_MIN;
     }
-    uint32_t low = SclCountMin;
-    if (clocksPerBit > (high + SclCountMin))
+    uint32_t low = SCL_COUNT_MIN;
+    if (clocksPerBit > (high + SCL_COUNT_MIN))
     {
         low = clocksPerBit - high;
     }
@@ -370,57 +377,57 @@ I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
 
     // Controller off, pins as GPIO (open-drain) with both lines released (direction input). No output value here: it
     // would have no effect (12.3.1), pullLow() writes it after the switch to output.
-    LPC_I2C->CONCLR = ConAa | ConSi | ConSta | ConI2en;
-    LPC_GPIO0->DIR &= ~(PinSclMask | PinSdaMask);
-    setPinFunction(IoconFuncGpio);
+    LPC_I2C->CONCLR = CON_AA | CON_SI | CON_STA | CON_I2EN;
+    LPC_GPIO0->DIR &= ~(PIN_SCL_Msk | PIN_SDA_Msk);
+    setPinFunction(IOCON_FUNC_GPIO);
 
     I2cMasterResult result = I2cMasterResult::Ok;
     uint32_t pulses = 0;
-    while ((LPC_GPIO0->DATA & PinSdaMask) == 0)
+    while ((LPC_GPIO0->DATA & PIN_SDA_Msk) == 0)
     {
-        if (pulses >= RecoveryPulsesMax)
+        if (pulses >= RECOVERY_PULSES_MAX)
         {
             result = I2cMasterResult::BusError;
             break;
         }
         // SCL held low by a device cannot be resolved by the master (15.10.6.4)
-        if (!waitPinHigh(PinSclMask, start, timeoutMs))
+        if (!waitPinHigh(PIN_SCL_Msk, start, timeoutMs))
         {
             result = I2cMasterResult::Timeout;
             break;
         }
-        pullLow(PinSclMask, true);
-        pullLow(PinSclMask, false);
+        pullLow(PIN_SCL_Msk, true);
+        pullLow(PIN_SCL_Msk, false);
         ++pulses;
     }
 
     if (result == I2cMasterResult::Ok)
     {
-        if (!waitPinHigh(PinSclMask, start, timeoutMs))
+        if (!waitPinHigh(PIN_SCL_Msk, start, timeoutMs))
         {
             result = I2cMasterResult::Timeout;
         }
         else
         {
             // STOP: SDA low while SCL is low, SCL released, then SDA released while SCL is high
-            pullLow(PinSclMask, true);
-            pullLow(PinSdaMask, true);
-            LPC_GPIO0->DIR &= ~PinSclMask;
-            if (!waitPinHigh(PinSclMask, start, timeoutMs))
+            pullLow(PIN_SCL_Msk, true);
+            pullLow(PIN_SDA_Msk, true);
+            LPC_GPIO0->DIR &= ~PIN_SCL_Msk;
+            if (!waitPinHigh(PIN_SCL_Msk, start, timeoutMs))
             {
                 result = I2cMasterResult::Timeout;
             }
-            delayMicroseconds(RecoveryHalfPeriodUs);
-            pullLow(PinSdaMask, false);
+            delayMicroseconds(RECOVERY_HALF_PERIOD_US);
+            pullLow(PIN_SDA_Msk, false);
             // Ok only with SDA high after the STOP: a slave that took the clock of the STOP as one more bit can hold it
-            if ((result == I2cMasterResult::Ok) && ((LPC_GPIO0->DATA & PinSdaMask) == 0))
+            if ((result == I2cMasterResult::Ok) && ((LPC_GPIO0->DATA & PIN_SDA_Msk) == 0))
             {
                 result = I2cMasterResult::BusError;
             }
         }
     }
 
-    setPinFunction(IoconFuncI2c);
+    setPinFunction(IOCON_FUNC_I2C);
     resetController();
     return result;
 }

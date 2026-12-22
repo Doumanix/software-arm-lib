@@ -26,13 +26,13 @@ TEST_CASE("SystemTimeSimulator::", "[system_time_simulator]") {
 
 TEST_CASE("SystemTimeSimulator advances the time by its increment in each wait", "[system_time_simulator]")
 {
-    constexpr uint32_t StartMs = 1000;
-    constexpr uint32_t IncrementMs = 7;
-    setMillis(StartMs);
+    constexpr uint32_t START_MS = 1000;
+    constexpr uint32_t INCREMENT_MS = 7;
+    setMillis(START_MS);
     SystemTimeSimulator sim;
-    sim.setIncrement(IncrementMs);
+    sim.setIncrement(INCREMENT_MS);
     sim.start();
-    (void)elapsed(StartMs); // one wait
-    REQUIRE(millis() == StartMs + IncrementMs);
+    (void)elapsed(START_MS); // one wait
+    REQUIRE(millis() == START_MS + INCREMENT_MS);
     sim.stop();
 }

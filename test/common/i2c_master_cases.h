@@ -35,20 +35,20 @@
 namespace i2c_master_cases
 {
     /// 7-bit address of the slave in all cases
-    constexpr uint8_t SlaveAddress = 0x23;
+    constexpr uint8_t SLAVE_ADDRESS = 0x23;
 
     /// Bytes the master sends (the first txLength of them)
-    constexpr uint8_t TxBytes[]{0x01, 0x10, 0x7E};
+    constexpr uint8_t TX_BYTES[]{0x01, 0x10, 0x7E};
 
     /// Bytes the slave sends on a read (the first rxLength of them)
-    constexpr uint8_t RxBytes[]{0xAB, 0xCD, 0x5A};
+    constexpr uint8_t RX_BYTES[]{0xAB, 0xCD, 0x5A};
 
     /// SDA is never released by the slave
-    constexpr uint32_t Never = UINT32_MAX;
+    constexpr uint32_t NEVER = UINT32_MAX;
 
     /// Most transfer attempts of a case: the first one and the one more attempt of the error handling, and one
     /// attempt more that must not happen
-    constexpr uint32_t MaxAttempts = 3;
+    constexpr uint32_t MAX_ATTEMPTS = 3;
 
     enum class Call : uint8_t
     {
@@ -62,7 +62,7 @@ namespace i2c_master_cases
     enum class Bus : uint8_t
     {
         None,             //!< no further attempt is prepared
-        Ack,              //!< address and every byte acknowledged, the slave sends RxBytes
+        Ack,              //!< address and every byte acknowledged, the slave sends RX_BYTES
         AddressNak,       //!< the first address (SLA+W, or SLA+R of read()) is not acknowledged
         ReadAddressNak,   //!< writeRead(): the bytes are acknowledged, the SLA+R after the repeated START is not
         DataNak,          //!< the byte nakAt of the bytes to send is not acknowledged
@@ -132,13 +132,13 @@ namespace i2c_master_cases
         Call call = Call::Write;
         bool withRetry = false;                            //!< writeWithRetry(), readWithRetry(), writeReadWithRetry()
         bool initialized = true;                           //!< init() called before
-        uint8_t address = SlaveAddress;
+        uint8_t address = SLAVE_ADDRESS;
         uint32_t txLength = 0;
         uint32_t rxLength = 0;
         bool txNull = false;                               //!< nullptr instead of the bytes to send
         bool rxNull = false;                               //!< nullptr instead of the receive buffer
-        uint32_t timeoutMs = I2cMaster::DefaultTimeoutMs;
-        Bus attempts[MaxAttempts]{};                       //!< bus per transfer attempt, Bus::None after the last one
+        uint32_t timeoutMs = I2cMaster::DEFAULT_TIMEOUT_MS;
+        Bus attempts[MAX_ATTEMPTS]{};                      //!< bus per transfer attempt, Bus::None after the last one
         uint32_t nakAt = 0;                                //!< Bus::DataNak: index of the byte that is not acknowledged
         uint32_t sdaReleasedAfter = 0;                     //!< the slave holds SDA low until this many recovery pulses
         bool sclHeld = false;                              //!< the slave holds SCL low during the recovery
@@ -177,7 +177,7 @@ namespace i2c_master_cases
         constexpr Case noRxBuffer() const { return with(&Case::rxNull, true); }
         constexpr Case limit(const uint32_t ms) const { return with(&Case::timeoutMs, ms); }
         constexpr Case nakOnByte(const uint32_t index) const { return with(&Case::nakAt, index); }
-        /// The slave holds SDA low until this many recovery pulses (Never: held)
+        /// The slave holds SDA low until this many recovery pulses (NEVER: held)
         constexpr Case sdaHeldFor(const uint32_t pulses) const { return with(&Case::sdaReleasedAfter, pulses); }
         constexpr Case sclHeldLow() const { return with(&Case::sclHeld, true); }
         constexpr Case timeoutAtLimit() const { return with(&Case::endsAtLimit, true); }
@@ -234,199 +234,199 @@ namespace i2c_master_cases
     };
 
     using R = I2cMasterResult;
-    constexpr uint32_t Limit = 20; //!< time limit of the cases with a stall, as in the tests of the LPC111x
+    constexpr uint32_t LIMIT = 20; //!< time limit of the cases with a stall, as in the tests of the LPC111x
 
     // Sources of the expectations, see the file comment
-    constexpr const char* SrcOk = "UM10204 3.1.10, Figure 9: transfer ends with a STOP; UM10398 Table 236 0x28, "
-                                  "Table 237 0x58: STOP; SDK: return value = length";
-    constexpr const char* SrcWriteRead = "UM10204 3.1.10, Figure 13: repeated START, SLA+R; UM10398 Table 236 0x28 "
-                                         "STA, Table 237 0x10; DS 12.2.5.2, 12.2.7 RESTART";
-    constexpr const char* SrcAddressNak = "UM10204 3.1.6: NACK, STOP; UM10398 Table 236 0x20, Table 237 0x48: STOP; "
-                                          "DS 12.2.17 ABRT_7B_ADDR_NOACK; SDK: PICO_ERROR_GENERIC";
-    constexpr const char* SrcDataNak = "UM10204 3.1.6: NACK, STOP; UM10398 Table 236 0x30: STOP; DS 12.2.17 "
-                                       "ABRT_TXDATA_NOACK; SDK i2c_write_blocking_until(): bytes sent";
-    constexpr const char* SrcTimeout = "UM10204 3.1.9: clock stretching without limit; Timeout at the limit, reset "
-                                       "without STOP: driver decision, i2c_master.h";
-    constexpr const char* SrcAddressMax = "UM10204 3.1.10: 7-bit address; reserved addresses (3.1.12) not checked: "
-                                          "driver decision, i2c_master.h";
-    constexpr const char* SrcInvalid = "driver decision, i2c_master.h: InvalidParameter for address, buffer, length 0 "
-                                       "and limit below MinTimeoutMs";
-    constexpr const char* SrcNotInitialized = "driver decision, i2c_master.h: InvalidParameter if not initialized";
-    constexpr const char* SrcRetry = "driver decision, i2c_master.h: Timeout/BusError -> recoverBus() once, one more "
-                                     "attempt";
-    constexpr const char* SrcRetryNak = "driver decision, i2c_master.h: AddressNak/DataNak no further attempt";
-    constexpr const char* SrcRecovery = "DS 12.2.13.1 steps 1 and 2: up to nine pulses, then STOP; UM10398 "
-                                        "15.10.6.4, Fig 60; UM10204 3.1.16, 3.1.4";
-    constexpr const char* SrcRecoveryNoStop = "DS 12.2.13.1 step 3, UM10204 3.1.16: SDA low after nine pulses, no "
-                                              "STOP; SCL held: UM10398 15.10.6.4, DS 12.2.13.2; BusError/Timeout: "
-                                              "driver decision, i2c_master.h";
+    constexpr const char* SRC_OK = "UM10204 3.1.10, Figure 9: transfer ends with a STOP; UM10398 Table 236 0x28, "
+                                   "Table 237 0x58: STOP; SDK: return value = length";
+    constexpr const char* SRC_WRITE_READ = "UM10204 3.1.10, Figure 13: repeated START, SLA+R; UM10398 Table 236 0x28 "
+                                           "STA, Table 237 0x10; DS 12.2.5.2, 12.2.7 RESTART";
+    constexpr const char* SRC_ADDRESS_NAK = "UM10204 3.1.6: NACK, STOP; UM10398 Table 236 0x20, Table 237 0x48: STOP; "
+                                            "DS 12.2.17 ABRT_7B_ADDR_NOACK; SDK: PICO_ERROR_GENERIC";
+    constexpr const char* SRC_DATA_NAK = "UM10204 3.1.6: NACK, STOP; UM10398 Table 236 0x30: STOP; DS 12.2.17 "
+                                         "ABRT_TXDATA_NOACK; SDK i2c_write_blocking_until(): bytes sent";
+    constexpr const char* SRC_TIMEOUT = "UM10204 3.1.9: clock stretching without limit; Timeout at the limit, reset "
+                                        "without STOP: driver decision, i2c_master.h";
+    constexpr const char* SRC_ADDRESS_MAX = "UM10204 3.1.10: 7-bit address; reserved addresses (3.1.12) not checked: "
+                                            "driver decision, i2c_master.h";
+    constexpr const char* SRC_INVALID = "driver decision, i2c_master.h: InvalidParameter for address, buffer, length 0 "
+                                        "and limit below MIN_TIMEOUT_MS";
+    constexpr const char* SRC_NOT_INITIALIZED = "driver decision, i2c_master.h: InvalidParameter if not initialized";
+    constexpr const char* SRC_RETRY = "driver decision, i2c_master.h: Timeout/BusError -> recoverBus() once, one more "
+                                      "attempt";
+    constexpr const char* SRC_RETRY_NAK = "driver decision, i2c_master.h: AddressNak/DataNak no further attempt";
+    constexpr const char* SRC_RECOVERY = "DS 12.2.13.1 steps 1 and 2: up to nine pulses, then STOP; UM10398 "
+                                         "15.10.6.4, Fig 60; UM10204 3.1.16, 3.1.4";
+    constexpr const char* SRC_RECOVERY_NO_STOP = "DS 12.2.13.1 step 3, UM10204 3.1.16: SDA low after nine pulses, no "
+                                                 "STOP; SCL held: UM10398 15.10.6.4, DS 12.2.13.2; BusError/Timeout: "
+                                                 "driver decision, i2c_master.h";
 
-    constexpr const char* SrcArbitrationLpc = "UM10204 3.1.8; UM10398 Table 236/237 0x38: bus released, no STOP -> "
-                                              "ArbitrationLost";
-    constexpr const char* SrcArbitrationRp = "DS 12.2.8, 12.2.17 ARB_LOST; SDK: every abort PICO_ERROR_GENERIC, STOP "
-                                             "after it; AddressNak: driver decision, i2c_master.h";
-    constexpr const char* SrcArbitrationRetryLpc = "driver decision, i2c_master.h: ArbitrationLost one more attempt, "
-                                                   "no recovery";
-    constexpr const char* SrcArbitrationRetryRp = "driver decision, i2c_master.h: AddressNak, no further attempt";
-    constexpr const char* SrcBusErrorLpc = "UM10398 Table 242 0x00, 15.10.6.5: STO set, SI cleared, no STOP on the "
-                                           "bus -> BusError";
-    constexpr const char* SrcBusErrorRp = "SDK: PICO_ERROR_GENERIC, STOP; DS 12.2.17 IC_STATUS MST_ACTIVITY 0 and "
-                                          "SDA low -> BusError: driver decision, i2c_master.h";
-    constexpr const char* SrcSdaHeldLpc = "not mappable: the LPC model ends every STOP, it has no line a slave can "
-                                          "hold (cpu-emu/i2c_bus_model.h)";
-    constexpr const char* SrcSdaHeldRp = "UM10204 3.1.4: no STOP while a slave holds SDA; Timeout: driver decision, "
-                                         "i2c_master.h (behaviour of the controller not in DS 12.2)";
-    constexpr const char* SrcForcedLpc = "UM10398 15.10.6.3, Fig 59: forced access, then the transfer; after half "
-                                         "the limit: driver decision, i2c_master.h";
-    constexpr const char* SrcForcedRp = "not mappable: the RP2350 transport has no forced access (i2c_master.h), the "
-                                        "model has no busy bus";
+    constexpr const char* SRC_ARBITRATION_LPC = "UM10204 3.1.8; UM10398 Table 236/237 0x38: bus released, no STOP -> "
+                                                "ArbitrationLost";
+    constexpr const char* SRC_ARBITRATION_RP = "DS 12.2.8, 12.2.17 ARB_LOST; SDK: every abort PICO_ERROR_GENERIC, STOP "
+                                               "after it; AddressNak: driver decision, i2c_master.h";
+    constexpr const char* SRC_ARBITRATION_RETRY_LPC = "driver decision, i2c_master.h: ArbitrationLost one more "
+                                                      "attempt, no recovery";
+    constexpr const char* SRC_ARBITRATION_RETRY_RP = "driver decision, i2c_master.h: AddressNak, no further attempt";
+    constexpr const char* SRC_BUS_ERROR_LPC = "UM10398 Table 242 0x00, 15.10.6.5: STO set, SI cleared, no STOP on the "
+                                              "bus -> BusError";
+    constexpr const char* SRC_BUS_ERROR_RP = "SDK: PICO_ERROR_GENERIC, STOP; DS 12.2.17 IC_STATUS MST_ACTIVITY 0 and "
+                                             "SDA low -> BusError: driver decision, i2c_master.h";
+    constexpr const char* SRC_SDA_HELD_LPC = "not mappable: the LPC model ends every STOP, it has no line a slave can "
+                                             "hold (cpu-emu/i2c_bus_model.h)";
+    constexpr const char* SRC_SDA_HELD_RP = "UM10204 3.1.4: no STOP while a slave holds SDA; Timeout: driver decision, "
+                                            "i2c_master.h (behaviour of the controller not in DS 12.2)";
+    constexpr const char* SRC_FORCED_LPC = "UM10398 15.10.6.3, Fig 59: forced access, then the transfer; after half "
+                                           "the limit: driver decision, i2c_master.h";
+    constexpr const char* SRC_FORCED_RP = "not mappable: the RP2350 transport has no forced access (i2c_master.h), the "
+                                          "model has no busy bus";
 
     // Expectations of the invalid calls
-    constexpr Expect Invalid{R::InvalidParameter, SrcInvalid};
-    constexpr Expect NotInitialized{R::InvalidParameter, SrcNotInitialized};
-    constexpr uint32_t BelowMin = I2cMaster::MinTimeoutMs - 1; //!< the largest limit that is too small
+    constexpr Expect INVALID{R::InvalidParameter, SRC_INVALID};
+    constexpr Expect NOT_INITIALIZED{R::InvalidParameter, SRC_NOT_INITIALIZED};
+    constexpr uint32_t BELOW_MIN = I2cMaster::MIN_TIMEOUT_MS - 1; //!< the largest limit that is too small
 
     /// The shared cases
-    inline const Case Cases[]{
+    inline const Case CASES[]{
         // ---- successful transfers ----
-        Case("write two bytes").write(2).bus(Bus::Ack).expect(Expect(R::Ok, SrcOk).transfers(1).withStop()),
-        Case("read two bytes").read(2).bus(Bus::Ack).expect(Expect(R::Ok, SrcOk).transfers(1).withStop()),
-        Case("read one byte").read(1).bus(Bus::Ack).expect(Expect(R::Ok, SrcOk).transfers(1).withStop()),
+        Case("write two bytes").write(2).bus(Bus::Ack).expect(Expect(R::Ok, SRC_OK).transfers(1).withStop()),
+        Case("read two bytes").read(2).bus(Bus::Ack).expect(Expect(R::Ok, SRC_OK).transfers(1).withStop()),
+        Case("read one byte").read(1).bus(Bus::Ack).expect(Expect(R::Ok, SRC_OK).transfers(1).withStop()),
         Case("writeRead with repeated START").writeRead(1, 2).bus(Bus::Ack)
-                .expect(Expect(R::Ok, SrcWriteRead).transfers(1).withStop().withRepeatedStart()),
+                .expect(Expect(R::Ok, SRC_WRITE_READ).transfers(1).withStop().withRepeatedStart()),
         Case("write to the highest address").write(1).to(0x7F).bus(Bus::Ack)
-                .expect(Expect(R::Ok, SrcAddressMax).transfers(1).withStop()),
+                .expect(Expect(R::Ok, SRC_ADDRESS_MAX).transfers(1).withStop()),
 
         // ---- NOT ACK ----
         Case("write: address NAK").write(2).bus(Bus::AddressNak)
-                .expect(Expect(R::AddressNak, SrcAddressNak).transfers(1).withStop()),
+                .expect(Expect(R::AddressNak, SRC_ADDRESS_NAK).transfers(1).withStop()),
         Case("read: address NAK").read(2).bus(Bus::AddressNak)
-                .expect(Expect(R::AddressNak, SrcAddressNak).transfers(1).withStop()),
+                .expect(Expect(R::AddressNak, SRC_ADDRESS_NAK).transfers(1).withStop()),
         Case("writeRead: address NAK on SLA+W").writeRead(1, 2).bus(Bus::AddressNak)
-                .expect(Expect(R::AddressNak, SrcAddressNak).transfers(1).withStop()),
+                .expect(Expect(R::AddressNak, SRC_ADDRESS_NAK).transfers(1).withStop()),
         Case("writeRead: address NAK on SLA+R").writeRead(1, 2).bus(Bus::ReadAddressNak)
-                .expect(Expect(R::AddressNak, SrcAddressNak).transfers(1).withStop().withRepeatedStart()),
+                .expect(Expect(R::AddressNak, SRC_ADDRESS_NAK).transfers(1).withStop().withRepeatedStart()),
         Case("write: data NAK on the second byte").write(3).bus(Bus::DataNak).nakOnByte(1)
-                .expect(Expect(R::DataNak, SrcDataNak).transfers(1).withStop()),
+                .expect(Expect(R::DataNak, SRC_DATA_NAK).transfers(1).withStop()),
         Case("write: data NAK on the first byte").write(3).bus(Bus::DataNak).nakOnByte(0)
-                .expect(Expect(R::DataNak, SrcDataNak).transfers(1).withStop()),
+                .expect(Expect(R::DataNak, SRC_DATA_NAK).transfers(1).withStop()),
         Case("writeRead: data NAK, no read").writeRead(1, 2).bus(Bus::DataNak).nakOnByte(0)
-                .expect(Expect(R::DataNak, SrcDataNak).transfers(1).withStop()),
+                .expect(Expect(R::DataNak, SRC_DATA_NAK).transfers(1).withStop()),
 
         // ---- time limit ----
-        Case("write: SCL stretched beyond the limit").write(1).limit(Limit).bus(Bus::SclStretched).timeoutAtLimit()
-                .expect(Expect(R::Timeout, SrcTimeout).transfers(1)),
-        Case("write: SCL stretched, smallest limit").write(1).limit(I2cMaster::MinTimeoutMs).bus(Bus::SclStretched)
-                .timeoutAtLimit().expect(Expect(R::Timeout, SrcTimeout).transfers(1)),
-        Case("read: SCL stretched beyond the limit").read(2).limit(Limit).bus(Bus::SclStretched).timeoutAtLimit()
-                .expect(Expect(R::Timeout, SrcTimeout).transfers(1)),
-        Case("writeRead: SCL stretched in the read").writeRead(1, 2).limit(Limit).bus(Bus::SclStretchedRead)
-                .timeoutAtLimit().expect(Expect(R::Timeout, SrcTimeout).transfers(1).withRepeatedStart()),
+        Case("write: SCL stretched beyond the limit").write(1).limit(LIMIT).bus(Bus::SclStretched).timeoutAtLimit()
+                .expect(Expect(R::Timeout, SRC_TIMEOUT).transfers(1)),
+        Case("write: SCL stretched, smallest limit").write(1).limit(I2cMaster::MIN_TIMEOUT_MS).bus(Bus::SclStretched)
+                .timeoutAtLimit().expect(Expect(R::Timeout, SRC_TIMEOUT).transfers(1)),
+        Case("read: SCL stretched beyond the limit").read(2).limit(LIMIT).bus(Bus::SclStretched).timeoutAtLimit()
+                .expect(Expect(R::Timeout, SRC_TIMEOUT).transfers(1)),
+        Case("writeRead: SCL stretched in the read").writeRead(1, 2).limit(LIMIT).bus(Bus::SclStretchedRead)
+                .timeoutAtLimit().expect(Expect(R::Timeout, SRC_TIMEOUT).transfers(1).withRepeatedStart()),
 
         // ---- bus error, arbitration, busy bus ----
         Case("write: bus error").write(1).bus(Bus::BusError)
-                .expect(Expect(R::BusError, SrcBusErrorLpc).transfers(1))
-                .rpOnly(Expect(R::BusError, SrcBusErrorRp).transfers(1).withStop()),
+                .expect(Expect(R::BusError, SRC_BUS_ERROR_LPC).transfers(1))
+                .rpOnly(Expect(R::BusError, SRC_BUS_ERROR_RP).transfers(1).withStop()),
         Case("write: arbitration lost").write(1).bus(Bus::ArbitrationLost)
-                .expect(Expect(R::ArbitrationLost, SrcArbitrationLpc).transfers(1))
-                .rpOnly(Expect(R::AddressNak, SrcArbitrationRp).transfers(1).withStop()),
-        Case("write: busy bus, forced access").write(1).limit(Limit).bus(Bus::BusBusy)
-                .expect(Expect(R::Ok, SrcForcedLpc).transfers(1).withStop()).rpOnly(notMappable(SrcForcedRp)),
+                .expect(Expect(R::ArbitrationLost, SRC_ARBITRATION_LPC).transfers(1))
+                .rpOnly(Expect(R::AddressNak, SRC_ARBITRATION_RP).transfers(1).withStop()),
+        Case("write: busy bus, forced access").write(1).limit(LIMIT).bus(Bus::BusBusy)
+                .expect(Expect(R::Ok, SRC_FORCED_LPC).transfers(1).withStop()).rpOnly(notMappable(SRC_FORCED_RP)),
 
         // ---- error handling of the ...WithRetry() functions without recovery ----
         Case("retry: Ok, one attempt").write(2).retry().bus(Bus::Ack, Bus::Ack)
-                .expect(Expect(R::Ok, SrcRetry).transfers(1).withStop()),
+                .expect(Expect(R::Ok, SRC_RETRY).transfers(1).withStop()),
         Case("retry: arbitration lost, then Ok").write(1).retry().bus(Bus::ArbitrationLost, Bus::Ack, Bus::Ack)
-                .expect(Expect(R::Ok, SrcArbitrationRetryLpc).transfers(2).withStop())
-                .rpOnly(Expect(R::AddressNak, SrcArbitrationRetryRp).transfers(1).withStop()),
+                .expect(Expect(R::Ok, SRC_ARBITRATION_RETRY_LPC).transfers(2).withStop())
+                .rpOnly(Expect(R::AddressNak, SRC_ARBITRATION_RETRY_RP).transfers(1).withStop()),
         Case("retry: arbitration lost twice, no third attempt").write(1).retry()
                 .bus(Bus::ArbitrationLost, Bus::ArbitrationLost, Bus::Ack)
-                .expect(Expect(R::ArbitrationLost, SrcArbitrationRetryLpc).transfers(2))
-                .rpOnly(Expect(R::AddressNak, SrcArbitrationRetryRp).transfers(1).withStop()),
+                .expect(Expect(R::ArbitrationLost, SRC_ARBITRATION_RETRY_LPC).transfers(2))
+                .rpOnly(Expect(R::AddressNak, SRC_ARBITRATION_RETRY_RP).transfers(1).withStop()),
         Case("retry: address NAK, no further attempt").read(2).retry().bus(Bus::AddressNak, Bus::Ack, Bus::Ack)
-                .expect(Expect(R::AddressNak, SrcRetryNak).transfers(1).withStop()),
+                .expect(Expect(R::AddressNak, SRC_RETRY_NAK).transfers(1).withStop()),
         Case("retry: writeRead address NAK on SLA+R, no further attempt").writeRead(1, 2).retry()
                 .bus(Bus::ReadAddressNak, Bus::Ack, Bus::Ack)
-                .expect(Expect(R::AddressNak, SrcRetryNak).transfers(1).withStop().withRepeatedStart()),
+                .expect(Expect(R::AddressNak, SRC_RETRY_NAK).transfers(1).withStop().withRepeatedStart()),
         Case("retry: data NAK, no further attempt").write(3).retry().bus(Bus::DataNak, Bus::Ack, Bus::Ack)
-                .nakOnByte(1).expect(Expect(R::DataNak, SrcRetryNak).transfers(1).withStop()),
+                .nakOnByte(1).expect(Expect(R::DataNak, SRC_RETRY_NAK).transfers(1).withStop()),
 
         // ---- invalid parameters ----
-        Case("invalid: write address 0x80").write(1).to(0x80).expect(Invalid),
-        Case("invalid: read address 0x80").read(1).to(0x80).expect(Invalid),
-        Case("invalid: writeRead address 0x80").writeRead(1, 1).to(0x80).expect(Invalid),
-        Case("invalid: write no bytes").write(1).noTxBuffer().expect(Invalid),
-        Case("invalid: write length 0").write(0).expect(Invalid),
-        Case("invalid: read no buffer").read(1).noRxBuffer().expect(Invalid),
-        Case("invalid: read length 0").read(0).expect(Invalid),
-        Case("invalid: writeRead no bytes").writeRead(1, 1).noTxBuffer().expect(Invalid),
-        Case("invalid: writeRead tx length 0").writeRead(0, 1).expect(Invalid),
-        Case("invalid: writeRead no buffer").writeRead(1, 1).noRxBuffer().expect(Invalid),
-        Case("invalid: writeRead rx length 0").writeRead(1, 0).expect(Invalid),
-        Case("invalid: write limit 0").write(1).limit(0).expect(Invalid),
-        Case("invalid: write limit below the smallest").write(1).limit(BelowMin).expect(Invalid),
-        Case("invalid: read limit below the smallest").read(1).limit(BelowMin).expect(Invalid),
-        Case("invalid: writeRead limit below the smallest").writeRead(1, 1).limit(BelowMin).expect(Invalid),
-        Case("invalid: recoverBus limit 0").recoverBus().limit(0).expect(Invalid),
-        Case("invalid: recoverBus limit below the smallest").recoverBus().limit(BelowMin).expect(Invalid),
-        Case("invalid: writeWithRetry address 0x80").write(1).retry().to(0x80).expect(Invalid),
-        Case("invalid: writeWithRetry no bytes").write(1).retry().noTxBuffer().expect(Invalid),
-        Case("invalid: readWithRetry length 0").read(0).retry().expect(Invalid),
-        Case("invalid: writeReadWithRetry no buffer").writeRead(1, 1).retry().noRxBuffer().expect(Invalid),
-        Case("invalid: writeWithRetry limit below the smallest").write(1).retry().limit(BelowMin).expect(Invalid),
-        Case("invalid: readWithRetry limit below the smallest").read(1).retry().limit(BelowMin).expect(Invalid),
-        Case("invalid: writeReadWithRetry limit below the smallest").writeRead(1, 1).retry().limit(BelowMin)
-                .expect(Invalid),
+        Case("invalid: write address 0x80").write(1).to(0x80).expect(INVALID),
+        Case("invalid: read address 0x80").read(1).to(0x80).expect(INVALID),
+        Case("invalid: writeRead address 0x80").writeRead(1, 1).to(0x80).expect(INVALID),
+        Case("invalid: write no bytes").write(1).noTxBuffer().expect(INVALID),
+        Case("invalid: write length 0").write(0).expect(INVALID),
+        Case("invalid: read no buffer").read(1).noRxBuffer().expect(INVALID),
+        Case("invalid: read length 0").read(0).expect(INVALID),
+        Case("invalid: writeRead no bytes").writeRead(1, 1).noTxBuffer().expect(INVALID),
+        Case("invalid: writeRead tx length 0").writeRead(0, 1).expect(INVALID),
+        Case("invalid: writeRead no buffer").writeRead(1, 1).noRxBuffer().expect(INVALID),
+        Case("invalid: writeRead rx length 0").writeRead(1, 0).expect(INVALID),
+        Case("invalid: write limit 0").write(1).limit(0).expect(INVALID),
+        Case("invalid: write limit below the smallest").write(1).limit(BELOW_MIN).expect(INVALID),
+        Case("invalid: read limit below the smallest").read(1).limit(BELOW_MIN).expect(INVALID),
+        Case("invalid: writeRead limit below the smallest").writeRead(1, 1).limit(BELOW_MIN).expect(INVALID),
+        Case("invalid: recoverBus limit 0").recoverBus().limit(0).expect(INVALID),
+        Case("invalid: recoverBus limit below the smallest").recoverBus().limit(BELOW_MIN).expect(INVALID),
+        Case("invalid: writeWithRetry address 0x80").write(1).retry().to(0x80).expect(INVALID),
+        Case("invalid: writeWithRetry no bytes").write(1).retry().noTxBuffer().expect(INVALID),
+        Case("invalid: readWithRetry length 0").read(0).retry().expect(INVALID),
+        Case("invalid: writeReadWithRetry no buffer").writeRead(1, 1).retry().noRxBuffer().expect(INVALID),
+        Case("invalid: writeWithRetry limit below the smallest").write(1).retry().limit(BELOW_MIN).expect(INVALID),
+        Case("invalid: readWithRetry limit below the smallest").read(1).retry().limit(BELOW_MIN).expect(INVALID),
+        Case("invalid: writeReadWithRetry limit below the smallest").writeRead(1, 1).retry().limit(BELOW_MIN)
+                .expect(INVALID),
 
         // ---- not initialized ----
-        Case("not initialized: write").write(1).notInitialized().expect(NotInitialized),
-        Case("not initialized: read").read(1).notInitialized().expect(NotInitialized),
-        Case("not initialized: writeRead").writeRead(1, 1).notInitialized().expect(NotInitialized),
-        Case("not initialized: recoverBus").recoverBus().notInitialized().expect(NotInitialized),
-        Case("not initialized: writeWithRetry").write(1).retry().notInitialized().expect(NotInitialized),
-        Case("not initialized: readWithRetry").read(1).retry().notInitialized().expect(NotInitialized),
-        Case("not initialized: writeReadWithRetry").writeRead(1, 1).retry().notInitialized().expect(NotInitialized),
+        Case("not initialized: write").write(1).notInitialized().expect(NOT_INITIALIZED),
+        Case("not initialized: read").read(1).notInitialized().expect(NOT_INITIALIZED),
+        Case("not initialized: writeRead").writeRead(1, 1).notInitialized().expect(NOT_INITIALIZED),
+        Case("not initialized: recoverBus").recoverBus().notInitialized().expect(NOT_INITIALIZED),
+        Case("not initialized: writeWithRetry").write(1).retry().notInitialized().expect(NOT_INITIALIZED),
+        Case("not initialized: readWithRetry").read(1).retry().notInitialized().expect(NOT_INITIALIZED),
+        Case("not initialized: writeReadWithRetry").writeRead(1, 1).retry().notInitialized().expect(NOT_INITIALIZED),
 
         // ---- bus recovery ----
-        Case("recovery: SDA free").recoverBus().bus(Bus::None).expect(Expect(R::Ok, SrcRecovery).withStop()),
+        Case("recovery: SDA free").recoverBus().bus(Bus::None).expect(Expect(R::Ok, SRC_RECOVERY).withStop()),
         Case("recovery: SDA released after 1 pulse").recoverBus().bus(Bus::None).sdaHeldFor(1)
-                .expect(Expect(R::Ok, SrcRecovery).clockPulses(1).withStop()),
+                .expect(Expect(R::Ok, SRC_RECOVERY).clockPulses(1).withStop()),
         Case("recovery: SDA released after 9 pulses").recoverBus().bus(Bus::None).sdaHeldFor(9)
-                .expect(Expect(R::Ok, SrcRecovery).clockPulses(9).withStop()),
+                .expect(Expect(R::Ok, SRC_RECOVERY).clockPulses(9).withStop()),
         Case("recovery: SDA released after 10 pulses").recoverBus().bus(Bus::None).sdaHeldFor(10)
-                .expect(Expect(R::BusError, SrcRecoveryNoStop).clockPulses(9)),
-        Case("recovery: SDA never released").recoverBus().bus(Bus::None).sdaHeldFor(Never)
-                .expect(Expect(R::BusError, SrcRecoveryNoStop).clockPulses(9)),
-        Case("recovery: SCL held").recoverBus().limit(5).bus(Bus::None).sdaHeldFor(Never).sclHeldLow()
-                .timeoutAtLimit().expect(Expect(R::Timeout, SrcRecoveryNoStop)),
+                .expect(Expect(R::BusError, SRC_RECOVERY_NO_STOP).clockPulses(9)),
+        Case("recovery: SDA never released").recoverBus().bus(Bus::None).sdaHeldFor(NEVER)
+                .expect(Expect(R::BusError, SRC_RECOVERY_NO_STOP).clockPulses(9)),
+        Case("recovery: SCL held").recoverBus().limit(5).bus(Bus::None).sdaHeldFor(NEVER).sclHeldLow()
+                .timeoutAtLimit().expect(Expect(R::Timeout, SRC_RECOVERY_NO_STOP)),
 
         // ---- error handling with recovery ----
-        Case("retry: Timeout, recovery, then Ok").write(1).retry().limit(Limit)
+        Case("retry: Timeout, recovery, then Ok").write(1).retry().limit(LIMIT)
                 .bus(Bus::SclStretched, Bus::Ack, Bus::Ack).sdaHeldFor(1)
-                .expect(Expect(R::Ok, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(1).withStop()),
-        Case("retry: Timeout twice, no third attempt").read(2).retry().limit(Limit)
-                .bus(Bus::SclStretched, Bus::SclStretched, Bus::Ack).sdaHeldFor(Never)
-                .expect(Expect(R::Timeout, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(9)),
-        Case("retry: writeRead Timeout in the read, recovery, then Ok").writeRead(1, 2).retry().limit(Limit)
+                .expect(Expect(R::Ok, SRC_RETRY).transfers(2).recoveryRuns(1).clockPulses(1).withStop()),
+        Case("retry: Timeout twice, no third attempt").read(2).retry().limit(LIMIT)
+                .bus(Bus::SclStretched, Bus::SclStretched, Bus::Ack).sdaHeldFor(NEVER)
+                .expect(Expect(R::Timeout, SRC_RETRY).transfers(2).recoveryRuns(1).clockPulses(9)),
+        Case("retry: writeRead Timeout in the read, recovery, then Ok").writeRead(1, 2).retry().limit(LIMIT)
                 .bus(Bus::SclStretchedRead, Bus::Ack, Bus::Ack).sdaHeldFor(2)
-                .expect(Expect(R::Ok, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(2).withStop()
+                .expect(Expect(R::Ok, SRC_RETRY).transfers(2).recoveryRuns(1).clockPulses(2).withStop()
                                 .withRepeatedStart()),
         Case("retry: bus error, recovery, then Ok").write(1).retry().bus(Bus::BusError, Bus::Ack, Bus::Ack)
                 .sdaHeldFor(1)
-                .expect(Expect(R::Ok, SrcRetry).transfers(2).recoveryRuns(1).clockPulses(1).withStop()),
+                .expect(Expect(R::Ok, SRC_RETRY).transfers(2).recoveryRuns(1).clockPulses(1).withStop()),
 
         // ---- a slave holds SDA after the STOP of a transfer ----
-        Case("write: address NAK, the slave holds SDA").write(1).bus(Bus::AddressNak).sdaHeldFor(Never)
-                .timeoutAtLimit().expect(Expect(R::Timeout, SrcSdaHeldRp).transfers(1))
-                .lpcOnly(notMappable(SrcSdaHeldLpc)),
-        Case("read: address NAK, the slave holds SDA").read(2).bus(Bus::AddressNak).sdaHeldFor(Never)
-                .timeoutAtLimit().expect(Expect(R::Timeout, SrcSdaHeldRp).transfers(1))
-                .lpcOnly(notMappable(SrcSdaHeldLpc)),
+        Case("write: address NAK, the slave holds SDA").write(1).bus(Bus::AddressNak).sdaHeldFor(NEVER)
+                .timeoutAtLimit().expect(Expect(R::Timeout, SRC_SDA_HELD_RP).transfers(1))
+                .lpcOnly(notMappable(SRC_SDA_HELD_LPC)),
+        Case("read: address NAK, the slave holds SDA").read(2).bus(Bus::AddressNak).sdaHeldFor(NEVER)
+                .timeoutAtLimit().expect(Expect(R::Timeout, SRC_SDA_HELD_RP).transfers(1))
+                .lpcOnly(notMappable(SRC_SDA_HELD_LPC)),
         Case("retry: address NAK with SDA held, recovery, then Ok").writeRead(2, 2).retry()
                 .bus(Bus::AddressNak, Bus::Ack, Bus::Ack).sdaHeldFor(2)
-                .expect(Expect(R::Ok, SrcSdaHeldRp).transfers(2).recoveryRuns(1).clockPulses(2).withStop()
+                .expect(Expect(R::Ok, SRC_SDA_HELD_RP).transfers(2).recoveryRuns(1).clockPulses(2).withStop()
                                 .withRepeatedStart())
-                .lpcOnly(notMappable(SrcSdaHeldLpc)),
+                .lpcOnly(notMappable(SRC_SDA_HELD_LPC)),
     };
 
     /// What an adapter observed in its model for one case
@@ -438,7 +438,7 @@ namespace i2c_master_cases
         uint32_t pulses;     //!< SCL pulses of all recovery runs
         bool stop;           //!< STOP at the end of the call
         bool repeatedStart;  //!< a repeated START was sent
-        bool received;       //!< the buffer holds the first rxLength bytes of RxBytes
+        bool received;       //!< the buffer holds the first rxLength bytes of RX_BYTES
         bool endedAtLimit;   //!< the call ended at its time limit, in the time base of the MCU
         bool resetAtEnd;     //!< the controller was reset to idle after the last transfer of the call
     };
@@ -446,7 +446,7 @@ namespace i2c_master_cases
     /// Call the master as the case says
     inline I2cMasterResult callMaster(I2cMaster& master, const Case& c, uint8_t* rxBuffer)
     {
-        const uint8_t* tx = TxBytes;
+        const uint8_t* tx = TX_BYTES;
         if (c.txNull)
         {
             tx = nullptr;
@@ -483,12 +483,12 @@ namespace i2c_master_cases
         return master.recoverBus(c.timeoutMs);
     }
 
-    /// @return true if the buffer holds the first length bytes of RxBytes
+    /// @return true if the buffer holds the first length bytes of RX_BYTES
     inline bool receivedAll(const uint8_t* buffer, const uint32_t length)
     {
         for (uint32_t i = 0; i < length; ++i)
         {
-            if (buffer[i] != RxBytes[i])
+            if (buffer[i] != RX_BYTES[i])
             {
                 return false;
             }

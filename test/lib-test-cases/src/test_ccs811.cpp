@@ -25,22 +25,24 @@
 
 namespace
 {
-    constexpr uint32_t PinScl = 1u << 4;
-    constexpr uint32_t PinSda = 1u << 5;
+    constexpr uint32_t PIN_SCL_Pos = 4;
+    constexpr uint32_t PIN_SCL_Msk = 1u << PIN_SCL_Pos;
+    constexpr uint32_t PIN_SDA_Pos = 5;
+    constexpr uint32_t PIN_SDA_Msk = 1u << PIN_SDA_Pos;
 
     // A stall advances the time by one millisecond more than the time limit of the access, so it times out at once
-    constexpr uint32_t StallMs = I2cMaster::DefaultTimeoutMs + 1;
+    constexpr uint32_t STALL_MS = I2cMaster::DEFAULT_TIMEOUT_MS + 1;
 
     // One access with retry takes at most 3 * (10 + 1) ms (access, bus recovery, access)
-    constexpr uint32_t FailedAccessUpperBoundMs = 33;
+    constexpr uint32_t FAILED_ACCESS_UPPER_BOUND_MS = 33;
 
     // Access not acknowledged at SLA+W (address 0x5A: 0xB4)
-    const std::vector<I2cModelStep> NakSteps{{0x08, 0}, {0x20, 0}};
-    const std::vector<std::string> NakBus{"S", "08:ADDR B4", "20:P"};
+    const std::vector<I2cModelStep> NAK_STEPS{{0x08, 0}, {0x20, 0}};
+    const std::vector<std::string> NAK_BUS{"S", "08:ADDR B4", "20:P"};
 
     // START sent, then no further state (SCL held); the I2C master times out, recovers the bus (SDA is free, no
     // pulse) and tries once more with the same result
-    const std::vector<I2cModelStep> StallSteps{{0x08, 0}, {I2cModelStall, 0}, {0x08, 0}, {I2cModelStall, 0}};
+    const std::vector<I2cModelStep> STALL_STEPS{{0x08, 0}, {I2C_MODEL_STALL, 0}, {0x08, 0}, {I2C_MODEL_STALL, 0}};
 
     enum class Call : uint8_t
     {
@@ -71,14 +73,14 @@ namespace
     Run run(const std::vector<I2cModelStep>& steps, const Call call)
     {
         I2cBusModel::resetRegisters();
-        LPC_GPIO0->DATA = PinScl | PinSda;
+        LPC_GPIO0->DATA = PIN_SCL_Msk | PIN_SDA_Msk;
         LPC_GPIO0->DIR = 0;
         i2cMaster.init();
 
         CCS811Class sensor;
         I2cBusModel model(steps);
         model.setMillisPerState(1);
-        model.setMillisPerStall(StallMs);
+        model.setMillisPerStall(STALL_MS);
         const uint32_t start = 0xFFFFFF00u;
         setMillis(start);
         model.start();
@@ -153,12 +155,12 @@ TEST_CASE("I2C CCS811 reads give the defined value if the address is not acknowl
     const Call call = GENERATE(Call::ReadStatus, Call::GetBaseline, Call::ReadErrorId);
     const uint16_t expected = expectedAfterError(call);
 
-    const Run r = run(NakSteps, call);
+    const Run r = run(NAK_STEPS, call);
 
     REQUIRE(r.result == expected);
-    REQUIRE(r.stepsUsed == NakSteps.size());
+    REQUIRE(r.stepsUsed == NAK_STEPS.size());
     REQUIRE_FALSE(r.overrun);
-    REQUIRE(r.bus == NakBus);
+    REQUIRE(r.bus == NAK_BUS);
 }
 
 TEST_CASE("I2C CCS811 reads give the defined value if the access stalls", "[i2c][ccs811]")
@@ -166,12 +168,12 @@ TEST_CASE("I2C CCS811 reads give the defined value if the access stalls", "[i2c]
     const Call call = GENERATE(Call::ReadStatus, Call::GetBaseline, Call::ReadErrorId);
     const uint16_t expected = expectedAfterError(call);
 
-    const Run r = run(StallSteps, call);
+    const Run r = run(STALL_STEPS, call);
 
     REQUIRE(r.result == expected);
-    REQUIRE(r.stepsUsed == StallSteps.size());
+    REQUIRE(r.stepsUsed == STALL_STEPS.size());
     REQUIRE_FALSE(r.overrun);
-    // Each of the two accesses takes 1 ms (START) + StallMs, the bus recovery takes no time (SDA free)
-    REQUIRE(r.elapsedMs == 2 * (1 + StallMs));
-    REQUIRE(r.elapsedMs <= FailedAccessUpperBoundMs);
+    // Each of the two accesses takes 1 ms (START) + STALL_MS, the bus recovery takes no time (SDA free)
+    REQUIRE(r.elapsedMs == 2 * (1 + STALL_MS));
+    REQUIRE(r.elapsedMs <= FAILED_ACCESS_UPPER_BOUND_MS);
 }

@@ -238,7 +238,7 @@ I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
     uint32_t pulses = 0;
     while (!gpio_get(SdaPin))
     {
-        if (pulses >= RecoveryPulsesMax)
+        if (pulses >= RECOVERY_PULSES_MAX)
         {
             result = I2cMasterResult::BusError;
             break;
@@ -250,9 +250,9 @@ I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
             break;
         }
         pullLow(SclPin, true);
-        busy_wait_us_32(RecoveryHalfPeriodUs);
+        busy_wait_us_32(RECOVERY_HALF_PERIOD_US);
         pullLow(SclPin, false);
-        busy_wait_us_32(RecoveryHalfPeriodUs);
+        busy_wait_us_32(RECOVERY_HALF_PERIOD_US);
         ++pulses;
     }
     if ((result == I2cMasterResult::Ok) && !waitPinHigh(SclPin, deadline))
@@ -264,17 +264,17 @@ I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
     {
         // STOP: SDA low while SCL is low, SCL released, then SDA released while SCL is high
         pullLow(SclPin, true);
-        busy_wait_us_32(RecoveryHalfPeriodUs);
+        busy_wait_us_32(RECOVERY_HALF_PERIOD_US);
         pullLow(SdaPin, true);
-        busy_wait_us_32(RecoveryHalfPeriodUs);
+        busy_wait_us_32(RECOVERY_HALF_PERIOD_US);
         pullLow(SclPin, false);
         if (!waitPinHigh(SclPin, deadline))
         {
             result = I2cMasterResult::Timeout;
         }
-        busy_wait_us_32(RecoveryHalfPeriodUs);
+        busy_wait_us_32(RECOVERY_HALF_PERIOD_US);
         pullLow(SdaPin, false);
-        busy_wait_us_32(RecoveryHalfPeriodUs);
+        busy_wait_us_32(RECOVERY_HALF_PERIOD_US);
         // Ok only with SDA high after the STOP: a slave that took the clock of the STOP as one more bit can hold it
         if ((result == I2cMasterResult::Ok) && !gpio_get(SdaPin))
         {
