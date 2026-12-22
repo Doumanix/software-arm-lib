@@ -16,7 +16,6 @@
 
 #include <sblib/eib/propertiesSYSTEMB.h>
 #include <sblib/eib/systemb.h>
-#include <sblib/eib/bus.h>
 #include <sblib/eib/knx_npdu.h>
 #include <sblib/eib/typesSYSTEMB.h>
 
@@ -573,7 +572,7 @@ static bool writeConvertedDeviceValue(SYSTEMB* bcu, const PropertyDef* def, cons
             break;
 
         case PID_PROGMODE: // same as the programming button, setting the parity bit and the LED
-            return bcu->setProgrammingMode((value & PROGMODE_Msk) != 0);
+            return bcu->systemBHost().setProgrammingMode((value & PROGMODE_Msk) != 0);
 
         default:
             return false;
@@ -1031,29 +1030,29 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
  *         handling, KNX 03_05_01 4.24.2.4 and 03_03_07 3.4.4.2)
  */
 static bool runStateWriteTelegram(SYSTEMB* bcu, const PropertyDef* def, const int count, const int start,
-                                  uint8_t* sendBuffer)
+                                  const uint8_t* data, const int dataLen, uint8_t* sendBuffer)
 {
-    const int dataIndex = telegramTpciIndex(bcu->bus->telegram) + PROPERTY_VALUE_OFFSET;
-    if ((count != 1) || (start != 1) || (bcu->bus->telegramLen - (dataIndex + 1) < 1))
+    if ((count != 1) || (start != 1) || (dataLen < 1))
     {
         return false;
     }
 
-    const bool loaded = bcu->applicationLoaded();
-    switch (bcu->bus->telegram[dataIndex])
+    SystemBHost& host = bcu->systemBHost();
+    const bool loaded = host.applicationLoaded();
+    switch (data[0])
     {
         case RUN_EVENT_RESTART:
-            bcu->userRam->runState() = RUN_STATE_RUNNING;
+            host.setRamValue(SystemBRamValue::RunState, RUN_STATE_RUNNING);
             if (loaded)
             {
-                bcu->scheduleRestart(RestartType::Basic);
+                host.requestRestart(RestartType::Basic);
             }
             break;
 
         case RUN_EVENT_STOP:
             if (loaded)
             {
-                bcu->userRam->runState() = RUN_STATE_TERMINATED;
+                host.setRamValue(SystemBRamValue::RunState, RUN_STATE_TERMINATED);
             }
             break;
 
@@ -1146,6 +1145,22 @@ bool PropertiesSYSTEMB::mcbWriteTelegram(const int objectIdx, const int count, c
                            sendBuffer + (telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET));
 }
 
+void PropertiesSYSTEMB::setWriteRequest(const uint8_t* telegram, const int telegramLength)
+{
+    if (telegram == nullptr)
+    {
+        writeData = nullptr;
+        writeDataLength = 0;
+        return;
+    }
+
+    // A_PropertyValue_Write has the TPCI in octet 6 of a standard and in octet 7 of an extended frame, the value
+    // follows the start index; the length includes the checksum behind the value
+    const int dataIndex = telegramTpciIndex(telegram) + PROPERTY_VALUE_OFFSET;
+    writeData = telegram + dataIndex;
+    writeDataLength = telegramLength - (dataIndex + 1);
+}
+
 bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const PropertyID propertyId, const int count, int start, uint8_t* sendBuffer)
 {
     const PropertyDef* def = propertyDef(objectIdx, propertyId);
@@ -1158,16 +1173,15 @@ bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int objectIdx, const Pr
         return false; // not writable
     }
 
+    // the value of the request, see setWriteRequest()
+    const uint8_t* data = writeData;
+    const int dataLen = writeDataLength;
+
     // PID_RUN_STATE_CONTROL is PDT_CONTROL too, its write is a run state event and not a load event
     if (propertyId == PID_RUN_STATE_CONTROL)
     {
-        return runStateWriteTelegram(bcu, def, count, start, sendBuffer);
+        return runStateWriteTelegram(bcu, def, count, start, data, dataLen, sendBuffer);
     }
-
-    // A_PropertyValue_Write has the TPCI in octet 6 of a standard and in octet 7 of an extended frame
-    const int dataIndex = telegramTpciIndex(bcu->bus->telegram) + PROPERTY_VALUE_OFFSET;
-    const uint8_t* data = bcu->bus->telegram + dataIndex;
-    const int dataLen = bcu->bus->telegramLen - (dataIndex + 1);
 
     if (def->type() == PDT_CONTROL)
     {

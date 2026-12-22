@@ -1,0 +1,101 @@
+/**************************************************************************//**
+ * @addtogroup SBLIB_MAIN_GROUP Selfbus KNX-Library
+ * @defgroup SBLIB_SUB_GROUP_KNX KNX
+ * @ingroup SBLIB_MAIN_GROUP
+ * @brief
+ * @details
+ *
+ *
+ * @{
+ *
+ * @file   host.h
+ * @author Selfbus
+ * @bug No known bugs.
+ ******************************************************************************/
+
+/*
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License version 3 as
+ *  published by the Free Software Foundation.
+ */
+
+#ifndef SBLIB_EIB_SYSTEMB_HOST_H_
+#define SBLIB_EIB_SYSTEMB_HOST_H_
+
+#include "sblib/eib/apci.h"
+#include <cstdint>
+
+/**
+ * @brief Volatile values of a System B device that the interface objects show, see @ref SystemBHost::ramValue.
+ */
+enum class SystemBRamValue : uint8_t
+{
+    RunState,      //!< run state of the application program 1 (PID_RUN_STATE_CONTROL, KNX 03_05_01 4.24.2.3 Table 95)
+    DeviceControl, //!< device control (PID_DEVICE_CONTROL, KNX 03_05_01 4.2.14)
+    PeiType        //!< PEI type of the device object (PID_PEI_TYPE, KNX 03_05_01 4.2.16)
+};
+
+/**
+ * @brief Effects of the System B core outside of its store, implemented by the device that uses the core.
+ * @details The interface objects of the core keep their data in a @ref SystemBStore. Everything else they need goes
+ *          through this interface: the load states with what the device keeps in RAM, the programming mode, a
+ *          restart, the volatile values, the tables of the group communication and the handling of a failed write
+ *          of the non-volatile memory.
+ */
+class SystemBHost
+{
+public:
+    SystemBHost() = default;
+    SystemBHost(const SystemBHost&) = delete;
+    SystemBHost& operator=(const SystemBHost&) = delete;
+
+    /**
+     * @brief Load state of the interface object @p objectIdx (KNX 03_05_01 4.23.2.3.1 Table 92).
+     * @details Also a load state Error that the device keeps in RAM, because it couldn't be written.
+     */
+    [[nodiscard]] virtual uint8_t loadState(uint8_t objectIdx) const = 0;
+
+    /**
+     * @brief Stores the load state @p state that a load event of the interface object @p objectIdx resulted in.
+     * @return the stored load state, Error if the non-volatile memory can't be written
+     */
+    virtual uint8_t storeLoadState(uint8_t objectIdx, uint8_t state) = 0;
+
+    /// @return true if the application program 1 is loaded
+    [[nodiscard]] virtual bool applicationLoaded() const = 0;
+
+    /**
+     * @brief A write of the non-volatile memory failed during the load process.
+     * @details Every load state machine in Loading goes to Error (KNX 03_05_01 4.23.2.3.2).
+     */
+    virtual void userMemoryWriteFailed() const = 0;
+
+    /// @return true if the device is in programming mode
+    [[nodiscard]] virtual bool programmingMode() = 0;
+
+    /// Sets the programming mode like the programming button, @return false if the device can't set it
+    virtual bool setProgrammingMode(bool newMode) = 0;
+
+    /// Restarts the device after the response to the current request is sent
+    virtual void requestRestart(RestartType type) = 0;
+
+    /// @return the volatile value @p value
+    [[nodiscard]] virtual uint8_t ramValue(SystemBRamValue value) const = 0;
+
+    /// Sets the volatile value @p value to @p octet
+    virtual void setRamValue(SystemBRamValue value, uint8_t octet) = 0;
+
+    /**
+     * @brief Reads a part of the table of the interface object @p objectIdx: the address table (1), the
+     *        association table (2) or the group object table (3).
+     * @param offset  offset of the first octet, 0 is the length field
+     * @return false if the octets are not readable or the object has no such table
+     */
+    [[nodiscard]] virtual bool readTable(uint8_t objectIdx, uint32_t offset, uint8_t* buffer, uint32_t length) = 0;
+
+protected:
+    ~SystemBHost() = default;
+};
+
+#endif /* SBLIB_EIB_SYSTEMB_HOST_H_ */
+/** @}*/

@@ -117,6 +117,7 @@ set(SBLIB_KNX_SRC
         inc/sblib/eib/property_types.h
         inc/sblib/eib/serial_number.h
         inc/sblib/eib/systemb.h
+        inc/sblib/eib/systemb/host.h
         inc/sblib/eib/systemb/layout.h
         inc/sblib/eib/systemb/persist.h
         inc/sblib/eib/systemb/store.h

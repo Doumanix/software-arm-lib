@@ -64,6 +64,15 @@ public:
     bool propertyValueWriteTelegram(int objectIdx, PropertyID propertyId, int count, int start, uint8_t* sendBuffer) override;
 
     /**
+     * @brief Sets the A_PropertyValue_Write that propertyValueWriteTelegram() processes next.
+     * @details The write takes its value from the request, SYSTEMB::processApci() sets it in front of the write and
+     *          clears it behind it. Without a request the write has no data.
+     * @param telegram        the received standard or extended frame, nullptr for none
+     * @param telegramLength  the length of the frame including the checksum
+     */
+    void setWriteRequest(const uint8_t* telegram, int telegramLength);
+
+    /**
      * Sets PID_ERROR_CODE of the interface object @p objectIdx (1 to 5) when a failed write of the user memory takes
      * its load state to Error: SYSTEMB::userMemoryWriteFailed() for the objects in Loading,
      * SYSTEMB::loadStateWriteFailed() for the object BCU2::storeLoadState() couldn't store.
@@ -85,6 +94,8 @@ protected:
 
 private:
     SYSTEMB* bcu;
+    const uint8_t* writeData = nullptr; //!< value of the A_PropertyValue_Write, see setWriteRequest()
+    int writeDataLength = 0;            //!< octets of writeData
 
     /**
      * A write of the user memory failed during the load process: like the failed write of a property in
