@@ -181,6 +181,30 @@ TEST_CASE("bus keep source: every repetition without acknowledge carries the sou
     CHECK(callback.finished == 2);
 }
 
+TEST_CASE("bus keep source: the same buffer sent again is a first transmission, not a repetition",
+          "[rp2350][bus][keepsource]")
+{
+    startBus();
+    Peer peer;
+    runReplies(peer, {}, Reply::None);
+    const auto expected = sendKeep(frameFrom(ForeignSource));
+    sim::advance(400000);
+    REQUIRE(peer.dataFrames().size() == 4); // the frame and three repetitions; the library cleared the repeat flag
+                                            // in the buffer of the caller for them
+
+    // The caller sends the very same buffer again (no new content)
+    bus->sendTelegramKeepSource(keepBuffer.data(), static_cast<uint16_t>(expected.size() - 1));
+    sim::advance(400000);
+    REQUIRE(peer.dataFrames().size() == 8);
+    checkBytes(peer.dataFrames()[4].bytes(), expected); // repeat flag set again: first transmission
+    for (size_t i = 5; i < 8; ++i)
+    {
+        checkBytes(peer.dataFrames()[i].bytes(), repeated(expected));
+    }
+    checkStatus(2, Expected::NotAcknowledged);
+    CHECK(callback.finished == 2);
+}
+
 TEST_CASE("bus keep source: NACK, then acknowledged, the repetition carries the source", "[rp2350][bus][keepsource]")
 {
     startBus();

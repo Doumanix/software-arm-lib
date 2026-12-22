@@ -363,6 +363,11 @@ void Bus::sendTelegramKeepSource(uint8_t* telegram, const uint16_t length)
     }
 #endif
 
+    // A new transmission is not a repetition of the data link layer, even if the caller sends the same buffer
+    // again after an earlier one was repeated (KNX 03_02_02 2.2.2: only repeated frames have the repeat flag
+    // set to zero). Same bit in a standard and an extended frame.
+    telegram[0] |= SB_TEL_REPEAT_FLAG;
+
     // Calculate the checksum, the sender address stays as it is
     uint8_t checksum = 0xff;
     for (uint16_t i = 0; i < length; ++i)
