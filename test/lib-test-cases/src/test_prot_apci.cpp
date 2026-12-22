@@ -536,6 +536,21 @@ static Telegram apciMemoryWriteVerifyModeDisableTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
+// BCU 1 has no Verify Mode (KNX 03_05_01 v01.10.01 4.2.14.7.2): A_Memory_Write is not answered, even with
+// DEVCTRL_MEM_AUTO_RESPONSE set
+static Telegram apciMemoryWriteVerifyModeBcu1Telegrams[] =
+{
+    {TEL_RX,  7, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x80}},
+    {TEL_RX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x65, 0x42, 0x82, 0x01, 0x05, 0xCD, 0xEF}},
+    {TEL_TX,  7, 1, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0xC2}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // the data is written
+    {TEL_RX, 10, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x63, 0x46, 0x02, 0x01, 0x05}},
+    {TEL_TX,  7, 1, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0xC6}},
+    {TEL_TX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, 0x42, 0x42, 0x01, 0x05, 0xCD, 0xEF}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 static void executeMemoryTest(const BcuType bcuType, const char* name, TestCaseSetup* setup, Telegram* telegrams)
 {
     Test_Case testCase = {name, MANUFACTURER, DEVICE, VERSION, 0, nullptr, setup, nullptr, nullptr, nullptr, telegrams};
@@ -683,5 +698,11 @@ TEST_CASE("APCI memory write switches the Verify Mode", "[protocol][APCI]")
         executeMemoryTest(BCU_2, "testCaseMemoryWriteVerifyModeDisable", setupVerifyMode,
                           apciMemoryWriteVerifyModeDisableTelegrams);
     }
+}
+
+TEST_CASE("APCI memory write without Verify Mode on BCU 1", "[protocol][APCI]")
+{
+    executeMemoryTest(BCU_1, "testCaseMemoryWriteVerifyModeBcu1", setupVerifyMode,
+                      apciMemoryWriteVerifyModeBcu1Telegrams);
 }
 
