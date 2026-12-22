@@ -61,9 +61,9 @@ public:
      * Pre-processes the received telegram from bus.telegram.
      *
      * @param telegram  The telegram to process
-     * @param telLength Length of the telegram
+     * @param telLength Number of received octets of the telegram, including the check octet
      */
-    void processTelegram(unsigned char* telegram, uint8_t telLength);
+    void processTelegram(unsigned char* telegram, uint16_t telLength);
 
     /**
      * Test if a connection-oriented connection is open.
