@@ -13,6 +13,8 @@
 # 0x20002b00 and on if the case doesn't need it elsewhere). These fixtures stand for a BCU1: without a function of
 # UserEepromBCU2 (or AddrTablesBCU2) the two patterns of UserEepromBCU2, readBlock() and addrTabAddr(), need not match;
 # likewise the pattern of UserEepromSYSTEMB::addrTabAddr() without a function of UserEepromSYSTEMB or AddrTablesSYSTEMB.
+# Without a function of AddrTables, UserEeprom and BcuDefault (own BCU on BcuBase, the bcubase fixtures) the patterns
+# of these three classes need not match either.
 #   ram-path-clean.dis              the path calls a ROM function; main() calls iapProgram() in flash, not reached
 #   ram-path-to-flash.dis           Bus::handleTelegram() calls iapProgram() in flash through a linker veneer in RAM
 #   ram-path-callback-to-flash.dis  the bus callback calls iapProgram() in flash through the veneer
@@ -35,6 +37,12 @@
 #   ram-path-class-renamed-user-eeprom.dis  as bcu2-clean, UserEeprom renamed
 #   ram-path-class-renamed-bcu2.dis     as bcu2-clean, UserEepromBCU2 renamed (UserEepromBCU3)
 #   ram-path-class-renamed-systemb.dis  as systemb-clean, UserEepromSYSTEMB renamed (UserEepromSYSTEMC)
+#   ram-path-bcubase-clean.dis          own BCU on BcuBase: as clean, but without a function of AddrTables, UserEeprom
+#                                       and BcuDefault; AddrTables only as a parameter (Bus::setAddressTable())
+#   ram-path-bcubase-addr-table.dis     as bcubase-clean, plus AddrTablesBCU1::readAddrTable()
+#   ram-path-class-renamed-bcu-default.dis  as clean, BcuDefault renamed (BcuStandard)
+#   ram-path-bcubase-status-offset-in-flash.dis  as bcubase-clean, UserRamBCU1::statusOffset() in flash (inline
+#                                       function of a header, emitted in an object of the application)
 # All other cases use the real memory map sblib/linker/rp2350/memmap_default.ld, so the clean case also checks that
 # its two EXCLUDE_FILE lists are equal.
 # The last line has the form of the Catch result, so that the CTest evaluation of the CI and of the port regression
@@ -233,6 +241,42 @@ t_run(ram-path-class-renamed-systemb.dis _rc _text)
 t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
 string(FIND "${_text}" "entry patterns ${_systemb_addr} match no function" _pos)
 t_check("${_case}" "${_pos} GREATER -1" "pattern of UserEepromSYSTEMB::addrTabAddr() not named alone:\n${_text}")
+
+# Cases 21 to 23: the patterns of AddrTables, UserEeprom::readBlock() and BcuDefault::layerStatus() must match only in a
+# program with a function of one of these classes
+set(_addr_tables "\"^_ZN[0-9]+AddrTables[A-Za-z0-9_]*11indexOfAddrEi$\"")
+string(APPEND _addr_tables " \"^_ZN[0-9]+AddrTables[A-Za-z0-9_]*11tableLengthERt$\"")
+set(_layer_status "\"^_ZN10BcuDefault11layerStatusEv$\"")
+
+# Case 21: an own BCU on BcuBase without these classes passes; the parameter type AddrTables does not count
+set(_case "bcubase clean")
+t_run(ram-path-bcubase-clean.dis _rc _text)
+t_check("${_case}" "${_rc} EQUAL 0" "exit code ${_rc}, expected 0:\n${_text}")
+string(FIND "${_text}" "10 interrupt entries, 12 functions reached, none in flash" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "summary missing:\n${_text}")
+
+# Case 22: one function of the address table makes the patterns of all three classes required
+set(_case "bcubase with address table")
+t_run(ram-path-bcubase-addr-table.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "entry patterns ${_addr_tables} ${_user_eeprom} ${_layer_status} match no function" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "patterns of the three classes not named:\n${_text}")
+
+# Case 23: BcuDefault renamed: address table and user EEPROM still make its pattern required
+set(_case "class BcuDefault renamed")
+t_run(ram-path-class-renamed-bcu-default.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "entry patterns ${_layer_status} match no function" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "pattern of BcuDefault::layerStatus() not named alone:\n${_text}")
+
+# Case 24: the inline UserRamBCU1::statusOffset() emitted in an object of the application lies in flash and fails
+set(_case "bcubase statusOffset in flash")
+t_run(ram-path-bcubase-status-offset-in-flash.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "_ZNK11UserRamBCU112statusOffsetEv at 0x10000248 (flash) called by interrupt entry" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "statusOffset() in flash not named:\n${_text}")
+string(FIND "${_text}" "mark it with SBLIB_RAM_FUNCTION (sblib/ram_function.h)" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "hint for inline functions missing:\n${_text}")
 
 get_property(_cases GLOBAL PROPERTY T_CASES)
 get_property(_assertions GLOBAL PROPERTY T_ASSERTIONS)

@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include "sblib/eib/userRam.h"
+#include "sblib/ram_function.h"
 
 /**
  * The BCU 1 user RAM
@@ -30,7 +31,10 @@ protected:
     UserRamBCU1(const uint32_t start, const uint32_t size)
         : UserRam(start, size) {}
 
-    [[nodiscard]] uint32_t statusOffset() const override { return _statusOffset; }
+    /**
+     * @brief Called by the bus interrupt through UserRam::readBlock(): in RAM on the RP2350 (SBLIB_RAM_FUNCTION)
+     */
+    [[nodiscard]] SBLIB_RAM_FUNCTION uint32_t statusOffset() const override { return _statusOffset; }
 
     /**
      * BCU 1 system status (address 0x60). See enum @ref BcuStatus
