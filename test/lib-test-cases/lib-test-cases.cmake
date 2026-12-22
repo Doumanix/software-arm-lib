@@ -37,6 +37,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_bcu_default_frame_formats.cpp
         src/test_bcu2_frame_formats.cpp
         src/test_com_objects_frame_formats.cpp
+        src/test_property_elements.cpp
         src/test_prot_apci.cpp
         src/test_prot_app_program.cpp
         src/test_prot_tlayer4.cpp
