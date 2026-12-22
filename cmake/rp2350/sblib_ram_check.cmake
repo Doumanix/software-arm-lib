@@ -21,6 +21,9 @@
 # The message names the function, its caller and its source file; the object file of that source file belongs into
 # both EXCLUDE_FILE lists. The script sees only functions: it fails as well if the two lists differ, otherwise the
 # constants of an object could stay in flash while its code runs from RAM.
+# An inline function of a sblib header lies where the linker takes its copy from, often an object of the application
+# in flash (e.g. UserRamBCU1::statusOffset() with an own BCU on BcuBase): SBLIB_RAM_FUNCTION (sblib/ram_function.h)
+# places every copy in RAM. Its vtable stays with the object that emits it.
 # REPORT=<file>: also lists every direct call from any RAM function into the flash (measurement, never an error).
 
 cmake_minimum_required(VERSION 3.23)
@@ -438,7 +441,9 @@ if(_flash)
     message(FATAL_ERROR "RP2350 RAM check of ${_name}: ${_count} function(s) of the interrupt path in flash "
             "(entries ${_found}):\n${_text}"
             "Add the object file of the source to both EXCLUDE_FILE lists in sblib/linker/rp2350/memmap_default.ld, "
-            "e.g. *libsblib_rp2350.a:<file>.cpp.o* for sblib/src/.../<file>.cpp.")
+            "e.g. *libsblib_rp2350.a:<file>.cpp.o* for sblib/src/.../<file>.cpp. An inline function of a sblib header "
+            "(source .../sblib/inc/...) may be emitted in an object of the application: mark it with "
+            "SBLIB_RAM_FUNCTION (sblib/ram_function.h).")
 endif()
 
 string(TIMESTAMP _end "%s%f")

@@ -41,6 +41,8 @@
 #                                       and BcuDefault; AddrTables only as a parameter (Bus::setAddressTable())
 #   ram-path-bcubase-addr-table.dis     as bcubase-clean, plus AddrTablesBCU1::readAddrTable()
 #   ram-path-class-renamed-bcu-default.dis  as clean, BcuDefault renamed (BcuStandard)
+#   ram-path-bcubase-status-offset-in-flash.dis  as bcubase-clean, UserRamBCU1::statusOffset() in flash (inline
+#                                       function of a header, emitted in an object of the application)
 # All other cases use the real memory map sblib/linker/rp2350/memmap_default.ld, so the clean case also checks that
 # its two EXCLUDE_FILE lists are equal.
 # The last line has the form of the Catch result, so that the CTest evaluation of the CI and of the port regression
@@ -266,6 +268,15 @@ t_run(ram-path-class-renamed-bcu-default.dis _rc _text)
 t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
 string(FIND "${_text}" "entry patterns ${_layer_status} match no function" _pos)
 t_check("${_case}" "${_pos} GREATER -1" "pattern of BcuDefault::layerStatus() not named alone:\n${_text}")
+
+# Case 24: the inline UserRamBCU1::statusOffset() emitted in an object of the application lies in flash and fails
+set(_case "bcubase statusOffset in flash")
+t_run(ram-path-bcubase-status-offset-in-flash.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+string(FIND "${_text}" "_ZNK11UserRamBCU112statusOffsetEv at 0x10000248 (flash) called by interrupt entry" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "statusOffset() in flash not named:\n${_text}")
+string(FIND "${_text}" "mark it with SBLIB_RAM_FUNCTION (sblib/ram_function.h)" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "hint for inline functions missing:\n${_text}")
 
 get_property(_cases GLOBAL PROPERTY T_CASES)
 get_property(_assertions GLOBAL PROPERTY T_ASSERTIONS)
