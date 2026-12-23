@@ -261,7 +261,7 @@ SystemBServiceResult SystemBServices::memoryWrite(const uint16_t address, const 
 {
     // ignored if the number doesn't match the data
     const uint8_t count = apduAdditionalData(apdu);
-    const int dataLength = apduLength + TPCI_OCTET_COUNT - MEMORY_DATA_INDEX;
+    const auto dataLength = static_cast<uint8_t>(apduLength + TPCI_OCTET_COUNT - MEMORY_DATA_INDEX);
     if (dataLength != count)
     {
         return SystemBServiceResult::NoResponse;
@@ -328,7 +328,7 @@ bool SystemBServices::writeMemory(const uint32_t address, const uint8_t* src, co
     {
         return false;
     }
-    const uint8_t state = properties.loadEvent(objectIdx, src, static_cast<int>(count));
+    const uint8_t state = properties.loadEvent(objectIdx, src, count);
     static_cast<void>(host.storeLoadState(objectIdx, state)); // read at LOAD_STATE_ADDRESS, also Error
     return true;
 }
@@ -447,7 +447,7 @@ SystemBServiceResult SystemBServices::propertyValue(const ApciCommand apciCmd, c
     else
     {
         // the value follows the start index, the request may have no value octets (then dataLength is 0)
-        const int dataLength = apduLength + TPCI_OCTET_COUNT - PROPERTY_VALUE_OFFSET;
+        const auto dataLength = static_cast<uint8_t>(apduLength + TPCI_OCTET_COUNT - PROPERTY_VALUE_OFFSET);
         found = objects.valueWrite(objectIdx, id, count, start, apdu + PROPERTY_VALUE_OFFSET, dataLength, value);
     }
 
@@ -527,7 +527,7 @@ SystemBServiceResult SystemBServices::userMemoryService(const ApciCommand apciCm
     }
 
     // A_UserMemory_Write is ignored if the number is too large or doesn't match the data (3.5.6.3 Error handling)
-    const int dataLength = apduLength + TPCI_OCTET_COUNT - USER_MEMORY_DATA_INDEX;
+    const auto dataLength = static_cast<uint8_t>(apduLength + TPCI_OCTET_COUNT - USER_MEMORY_DATA_INDEX);
     if ((count > USER_MEMORY_MAX_NUMBER) || (dataLength != count))
     {
         return SystemBServiceResult::NoResponse;
