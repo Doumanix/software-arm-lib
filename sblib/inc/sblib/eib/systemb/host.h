@@ -117,6 +117,14 @@ public:
     virtual void setOwnAddress(uint16_t /* address */) {}
 
     /**
+     * @brief The two manufacturer specific octets of the manufacturer information of A_UserManufacturerInfo_Read
+     *        (KNX 03_03_07 3.5.6.5 Figure 85), the first one in bit 15..8.
+     * @details The octet in front of them, the manufacturer identification, is PID_MANUFACTURER_ID of the device
+     *          object. Without an override the device has no manufacturer specific information, both octets are 00h.
+     */
+    [[nodiscard]] virtual uint16_t manufacturerSpecificInfo() const { return 0; }
+
+    /**
      * @brief Sets the repetitions of a frame that is not acknowledged: @p busy after a BUSY, @p nak after a NACK, an
      *        invalid acknowledge or none (PID_MAX_RETRY_COUNT, KNX 03_05_01 4.3.3, 03_02_02 2.4.2).
      * @details Each value is 0 to 7 as in the property; a device limits them to what its link layer supports. The

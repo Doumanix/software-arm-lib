@@ -77,6 +77,18 @@ inline uint8_t sequenceNumber(const unsigned char* telegram)
     }
 }
 
+/// The TPCI octet of an APDU that starts with it (the octet telegramTpciIndex() of a frame)
+constexpr uint8_t APDU_TPCI_INDEX = 0;
+
+/**
+ * @return true if the APDU @p apdu, which starts with the TPCI octet, is the TSDU of a T_Data_Connected-PDU: a data
+ *         PDU with a sequence number (KNX 03_03_04 Figure 3)
+ */
+[[nodiscard]] constexpr bool apduDataConnected(const uint8_t* apdu)
+{
+    return (apdu[APDU_TPCI_INDEX] & (T_CONNECTION_CTRL_COMMAND_Msk | T_IS_SEQUENCED_Msk)) == T_SEQUENCED_COMMAND;
+}
+
 inline void setSequenceNumber(unsigned char* telegram, const uint8_t newSequenceNumber)
 {
     telegram[telegramTpciIndex(telegram)] &= static_cast<uint8_t>(~T_SEQUENCE_NUMBER_Msk);

@@ -2,6 +2,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/tc_tlayer4_stepfunction.h
         src/tc_tlayer4_telegram.h
         src/prot_systemb_telegrams.h
+        src/systemb_services_fixture.h
         src/test_digital_pin.h
         src/test_ioports.h
         src/main.cpp
@@ -36,6 +37,9 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_systemb_properties.cpp
         src/test_systemb_property_object_list.cpp
         src/test_systemb_services.cpp
+        src/test_systemb_services_short_requests.cpp
+        src/test_systemb_services_user_manufacturer_info.cpp
+        src/test_systemb_services_user_memory.cpp
         src/test_systemb_store.cpp
         src/test_systemb_store_flush.cpp
         src/test_user_eeprom_systemb_store.cpp
@@ -71,11 +75,15 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_prot_value_read_init_systemb.cpp
         src/test_prot_master_reset_systemb.cpp
         src/test_prot_key_write_systemb.cpp
+        src/test_prot_device_descriptor_systemb.cpp
+        src/test_prot_user_manufacturer_info_systemb.cpp
+        src/test_prot_user_memory_systemb.cpp
         src/test_prot_mcb_table_systemb.cpp
         src/test_prot_addr_table_systemb.cpp
         src/test_prot_assoc_table_systemb.cpp
         src/test_prot_group_object_table_systemb.cpp
         src/test_prot_segment_control_systemb.cpp
+        src/test_prot_segment_types_systemb.cpp
         src/test_prot_app_program.cpp
         src/test_prot_tlayer4.cpp
         src/test_prot_tlayer4_lf.cpp

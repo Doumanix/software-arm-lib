@@ -44,7 +44,7 @@ TEST_CASE("SYSTEM B reads the load states from the RAM mirror, also after a load
           "[userEeprom][loadStateCopy]")
 {
     IAP_Init_Flash(0xff);
-    checkLoadStateCopy<SystemBTest>();
+    checkLoadStateCopy<SYSTEMB>();
 }
 
 namespace
@@ -72,9 +72,9 @@ namespace
     }
 
     /** A System B with the user EEPROM in RAM and the flash (no backend, see the test case above) */
-    std::unique_ptr<SystemBTest> startSystemB()
+    std::unique_ptr<SYSTEMB> startSystemB()
     {
-        auto bcu = std::make_unique<SystemBTest>();
+        auto bcu = std::make_unique<SYSTEMB>();
         bcu->begin(0x004c, 0x03f2, 0x10);
         REQUIRE(bcu->userEeprom->backend() == nullptr);
         return bcu;
@@ -135,18 +135,20 @@ namespace
     {
         const WriteFailureReset reset;
         IAP_Init_Flash(0xff);
-        std::unique_ptr<SystemBTest> bcu = startSystemB();
+        std::unique_ptr<SYSTEMB> bcu = startSystemB();
         download(*bcu, OT_ADDR_TABLE, SYSTEMB_TABLE);
         REQUIRE(loadEvent(*bcu, OT_ASSOC_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
 
         iap_fail_all = true;
-        FAILS_HARD_IN_DEBUG(bcu->flushUserMemoryFromLoop(false));
+        FAILS_HARD_IN_DEBUG(flushFromLoop(*bcu));
         iap_fail_all = false;
         checkObject(*bcu, OT_ASSOC_TABLE, expectation, LS_ERROR, ERROR_CODE_GENERAL_DEVICE_FAULT);
         checkObject(*bcu, OT_ADDR_TABLE, expectation, LS_LOADED, ERROR_CODE_NO_FAULT); // not loading: unchanged
 
-        // the state and the code were kept in RAM, the next flush stores them
-        REQUIRE(bcu->flushUserMemory(UsrCallbackType::flash));
+        // the state and the code were kept in RAM, the next flush stores them: they are a change of the user EEPROM,
+        // so loop() tries again (BcuDefault::flushUserMemoryFromLoop())
+        flushFromLoop(*bcu);
+        REQUIRE_FALSE(bcu->userEeprom->isModified()); // written to the flash
         bcu.reset();
         bcu = startSystemB();
         checkObject(*bcu, OT_ASSOC_TABLE, expectation, LS_ERROR, ERROR_CODE_GENERAL_DEVICE_FAULT);
@@ -204,7 +206,7 @@ namespace
         IAP_Init_Flash(0xff);
         ProbeBackend backend(SYSTEMB_EXTENSION_SIZE);
         UserMemoryExtension extension(SYSTEMB_EXTENSION_START, SYSTEMB_EXTENSION_SIZE, &backend); // outlives the bcu
-        std::unique_ptr<SystemBTest> bcu = startSystemB();
+        std::unique_ptr<SYSTEMB> bcu = startSystemB();
         bcu->setUserMemoryExtension(&extension);
         constexpr uint8_t EXTENSION_VALUE = 0x5A;
         int state = LS_UNLOADED;
@@ -263,7 +265,7 @@ namespace
         IAP_Init_Flash(0xff);
         ProbeBackend backend(SYSTEMB_EXTENSION_SIZE);
         UserMemoryExtension extension(SYSTEMB_EXTENSION_START, SYSTEMB_EXTENSION_SIZE, &backend); // outlives the bcu
-        std::unique_ptr<SystemBTest> bcu = startSystemB();
+        std::unique_ptr<SYSTEMB> bcu = startSystemB();
         bcu->setUserMemoryExtension(&extension);
         constexpr uint8_t EXTENSION_VALUE = 0x5A;
         const uint8_t assocTableState = bcu->userEeprom->loadState(OT_ASSOC_TABLE);
@@ -319,7 +321,7 @@ TEST_CASE("SYSTEM B: Load Completed over PID_LOAD_STATE_CONTROL stores the exten
     IAP_Init_Flash(0xff);
     ProbeBackend backend(SYSTEMB_EXTENSION_SIZE);
     UserMemoryExtension extension(SYSTEMB_EXTENSION_START, SYSTEMB_EXTENSION_SIZE, &backend); // outlives the bcu
-    std::unique_ptr<SystemBTest> bcu = startSystemB();
+    std::unique_ptr<SYSTEMB> bcu = startSystemB();
     bcu->setUserMemoryExtension(&extension);
     constexpr uint8_t EXTENSION_VALUE = 0x5A;
     constexpr uint16_t GROUP_ADDRESS = 0x0901;
@@ -378,11 +380,10 @@ namespace
         uint32_t rejectEnd = 0;
     };
 
+    /** System B with a @ref RejectingUserEeprom and the other parts of SYSTEMB::SYSTEMB() */
     class RejectingSystemB final : public SYSTEMB
     {
     public:
-        using SYSTEMB::processApci;
-
         explicit RejectingSystemB(RejectingUserEeprom* eeprom) :
             SYSTEMB(new UserRamSYSTEMB(), eeprom, new ComObjectsSYSTEMB(this), new AddrTablesSYSTEMB(this),
                     new PropertiesSYSTEMB(this))

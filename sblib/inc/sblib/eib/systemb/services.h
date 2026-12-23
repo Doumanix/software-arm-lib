@@ -47,6 +47,12 @@ enum class SystemBServiceResult : uint8_t
  *          telegramSetApduLength(); the checksum is not part of the APDU. The core knows no BCU and no bus.
  *          The memory of the device beyond the addresses of the load state machines (@ref LOAD_CONTROL_ADDRESS,
  *          @ref LOAD_STATE_ADDRESS) is reached through the host (@ref SystemBHost::readMemory).
+ *
+ *          The user memory of A_UserMemory_Read and A_UserMemory_Write (KNX 03_03_07 3.5.6) is the allocation range
+ *          of the store, [SystemBLayout::allocationStart, SystemBLayout::allocationEnd): the memory that the data
+ *          relative allocation hands out to the tables and the application programs. Its addresses are those of
+ *          A_Memory with the address extension 0, so no octet has two addresses in the user memory (3.5.6.3 Error
+ *          handling). The head of the store (load states, table addresses, MCBs, keys) is not part of it.
  */
 class SystemBServices final
 {
@@ -72,8 +78,12 @@ public:
     /**
      * @brief Processes a request of a point-to-point connection or connectionless (KNX 03_03_07 3.4, 3.5):
      *        A_Memory_Read and A_Memory_Write with verify, A_DeviceDescriptor_Read, A_Restart (basic restart and
-     *        Master Reset), A_Authorize_Request, A_Key_Write, A_PropertyValue_Read, A_PropertyValue_Write and
-     *        A_PropertyDescription_Read.
+     *        Master Reset), A_Authorize_Request, A_Key_Write, A_PropertyValue_Read, A_PropertyValue_Write,
+     *        A_PropertyDescription_Read, A_UserMemory_Read, A_UserMemory_Write with verify and
+     *        A_UserManufacturerInfo_Read.
+     * @details A request that is too short for its address, index or number octets is ignored like a faulty one
+     *          (SystemBServiceResult::NoResponse), before these octets are read: the spec defines no response to it,
+     *          and a negative response would have to repeat octets that the request doesn't hold.
      * @param apciCmd         the APCI of the request
      * @param apdu            the request
      * @param apduLength      octets of the request behind the TPCI octet
@@ -135,6 +145,24 @@ private:
     /// A_PropertyDescription_Read (KNX 03_03_07 3.4.3)
     SystemBServiceResult propertyDescription(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                              uint8_t& responseLength);
+    /**
+     * @brief A_UserMemory_Read and A_UserMemory_Write (KNX 03_03_07 3.5.6.2, 3.5.6.3) with verify (KNX 03_05_01
+     *        4.2.14), only T_Data_Connected (Table 1); see the user memory in the description of the class.
+     */
+    SystemBServiceResult userMemoryService(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength,
+                                           uint8_t* response, uint8_t& responseLength);
+    /// A_UserMemory_Response with @p count octets read from @p address, the number 0 if they are not all readable
+    SystemBServiceResult userMemoryResponse(uint32_t address, uint8_t count, uint8_t* response,
+                                            uint8_t& responseLength);
+    /// @return true if the @p count octets from @p address are user memory, at least one
+    [[nodiscard]] bool inUserMemory(uint32_t address, uint32_t count) const;
+    /**
+     * @brief A_UserManufacturerInfo_Read (KNX 03_03_07 3.5.6.5), only T_Data_Connected (Table 1): the response holds
+     *        the low octet of PID_MANUFACTURER_ID of the device object and SystemBHost::manufacturerSpecificInfo().
+     * @details A manufacturer code above 255 doesn't fit into the one octet (3.5.6.5 Limitations), the request is
+     *          ignored then, like a connectionless one.
+     */
+    SystemBServiceResult userManufacturerInfo(const uint8_t* apdu, uint8_t* response, uint8_t& responseLength);
     /// Hands busy_retry and nak_retry of PID_MAX_RETRY_COUNT to the host
     void setMaxRetry();
 

@@ -31,15 +31,15 @@ namespace
     }
 
     /** A System B with the user EEPROM in RAM and the flash */
-    std::unique_ptr<SystemBTest> startSystemB()
+    std::unique_ptr<SYSTEMB> startSystemB()
     {
-        auto bcu = std::make_unique<SystemBTest>();
+        auto bcu = std::make_unique<SYSTEMB>();
         bcu->begin(0x004c, 0x03f2, 0x10);
         return bcu;
     }
 
     /** A_Key_Write of the keys KEYS to the levels 0 to 2, each is answered with its level */
-    void writeKeys(SystemBTest& bcu)
+    void writeKeys(SYSTEMB& bcu)
     {
         for (uint8_t level = 0; level < KEY_LEVELS; level++)
         {
@@ -65,11 +65,12 @@ namespace
 TEST_CASE("SYSTEM B keeps the keys of A_Key_Write after a restart", "[userEeprom][key-write][systemB]")
 {
     IAP_Init_Flash(0xff);
-    std::unique_ptr<SystemBTest> bcu = startSystemB();
+    std::unique_ptr<SYSTEMB> bcu = startSystemB();
     checkKeys(*bcu, DEFAULT_KEYS);
     writeKeys(*bcu);
 
-    REQUIRE(bcu->flushUserMemory(UsrCallbackType::flash));
+    flushFromLoop(*bcu);
+    REQUIRE_FALSE(bcu->userEeprom->isModified()); // written to the flash
     bcu.reset();
     bcu = startSystemB();
     checkKeys(*bcu, KEYS);
@@ -81,7 +82,7 @@ TEST_CASE("SYSTEM B keeps the keys of A_Key_Write after a restart", "[userEeprom
 TEST_CASE("SYSTEM B Master Reset and the keys of A_Key_Write", "[userEeprom][key-write][master-reset][systemB]")
 {
     IAP_Init_Flash(0xff);
-    std::unique_ptr<SystemBTest> bcu = startSystemB();
+    std::unique_ptr<SYSTEMB> bcu = startSystemB();
     writeKeys(*bcu);
     // the Master Reset resets the keys in softSystemReset(), the callback stops it before the reset itself
     ResetStop resetStop;

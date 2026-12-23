@@ -14,6 +14,8 @@
 #include <sblib/eib/bcu2.h>
 #include <sblib/eib/knx_lpdu.h>
 #include <sblib/eib/systemb.h>
+#include <sblib/eib/writeDelay.h>
+#include <sblib/timer.h>
 #include <algorithm>
 #include <cstring>
 #include <type_traits>
@@ -23,21 +25,15 @@
 
 namespace loadStateHelpers
 {
-    /** BCU2 with the protected processApci() made public, the tests call it like the transport layer does */
-    class Bcu2Test : public BCU2
+    /**
+     * Lets loop() flush the modified user EEPROM like on the device: the write delay elapsed and there is no
+     * connection (BcuDefault::loop(), WriteDelay::DELAY_MS)
+     */
+    inline void flushFromLoop(BcuDefault& bcu)
     {
-    public:
-        using BCU2::processApci;
-    };
-
-    /** System B with the protected members that the tests call made public */
-    class SystemBTest : public SYSTEMB
-    {
-    public:
-        using SYSTEMB::flushUserMemory;
-        using SYSTEMB::flushUserMemoryFromLoop;
-        using SYSTEMB::processApci;
-    };
+        setMillis(millis() + WriteDelay::DELAY_MS + 1);
+        bcu.loop();
+    }
 
     /** Memory_Write of one byte to @p address, without the transport layer */
     inline bool memoryWrite(BcuDefault& bcu, const int address, uint8_t value)
@@ -78,7 +74,8 @@ namespace loadStateHelpers
         std::memcpy(const_cast<uint8_t*>(bcu.bus->telegram), telegram,
                     std::min<size_t>(sizeof(telegram), TelegramBufferSize));
         bcu.bus->telegramLen = static_cast<uint8_t>(length);
-        REQUIRE(bcu.processApci(apci, telegram, bcu.bus->telegramLen, sendBuffer));
+        BcuDefault& device = bcu; // processApci() is public in BcuDefault, the tests call it like the transport layer
+        REQUIRE(device.processApci(apci, telegram, bcu.bus->telegramLen, sendBuffer));
         bcu.bus->telegramLen = 0;
         const uint8_t responseTpci = telegramTpciIndex(sendBuffer);
         // the APDU length counts the octets behind the TPCI octet, the value starts behind the property header
@@ -124,7 +121,8 @@ namespace loadStateHelpers
         }
         const auto length = static_cast<TelegramLength>(apciDataIndex(telegram) + KEY_WRITE_LEVEL_LENGTH +
                                                         KEY_WRITE_KEY_LENGTH + CHECKSUM_LENGTH);
-        REQUIRE(bcu.processApci(APCI_KEY_WRITE_PDU, telegram, length, sendBuffer));
+        BcuDefault& device = bcu; // processApci() is public in BcuDefault
+        REQUIRE(device.processApci(APCI_KEY_WRITE_PDU, telegram, length, sendBuffer));
         return sendBuffer[apciDataIndex(sendBuffer)];
     }
 

@@ -52,11 +52,8 @@ namespace
 
     // the segment type of the Additional Load Controls is the second octet (KNX 03_05_02 3.31.3)
     constexpr uint32_t LOAD_CONTROL_SEGMENT_TYPE_INDEX = 1;
-    // segment types (KNX 03_05_02 3.31.3); the stack segment, the task pointer and the relative allocation are
-    // accepted and ignored, the data relative allocation is the one of System B (03_05_03 3.5.1.2 Table 4)
-    constexpr uint8_t SEGMENT_ALLOC_ABS_STACK = 0x01;
-    constexpr uint8_t SEGMENT_TASK_POINTER = 0x03;
-    constexpr uint8_t SEGMENT_RELATIVE_ALLOCATION = 0x0A;
+    // segment type (KNX 03_05_02 3.31.3): the data relative allocation is the only one of System B (03_05_03 3.5.1.2
+    // Table 4)
     constexpr uint8_t SEGMENT_DATA_RELATIVE_ALLOCATION = 0x0B;
 
     // DMP_LoadStateMachineWrite_RCo_IO has 10 octets (PID_LOAD_STATE_CONTROL, KNX 03_05_01 4.2.5, 03_05_02 3.28.3),
@@ -497,18 +494,14 @@ uint8_t SystemBProperties::loadEvent(const uint8_t objectIdx, const uint8_t* dat
 
     switch (segmentType)
     {
-        case SEGMENT_ALLOC_ABS_STACK:
-        case SEGMENT_TASK_POINTER:
-        case SEGMENT_RELATIVE_ALLOCATION:
-            return LOAD_STATE_LOADING; // ignored
-
         case SEGMENT_DATA_RELATIVE_ALLOCATION:
             return dataRelativeAllocation(objectIdx, data + payloadOffset);
 
         default:
-            // The segment type is not defined, so code 14 "undefined load command received" (KNX 03_07_02 20.011).
-            // This is also the segment control record (absolute data segment 00h, absolute task segment 02h): KNX
-            // 03_05_03 3.5.1.2 Table 4 defines only the data relative allocation (0Bh) for System B.
+            // KNX 03_05_03 3.5.1.2 Table 4 defines only the data relative allocation (0Bh) for System B, every other
+            // segment type is an undefined load command, code 14 (KNX 03_07_02 20.011): the segment control record
+            // (absolute data segment 00h, absolute task segment 02h), the stack segment (01h), the task pointer (03h)
+            // and the relative allocation (0Ah) too.
             store.setErrorCode(tableIdx, ERROR_CLASS_UNDEFINED_LOAD_COMMAND);
             IF_DEBUG(fatalError());
             return LOAD_STATE_ERROR;
