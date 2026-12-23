@@ -229,3 +229,18 @@ set(SBLIB_SRC
         ${SBLIB_KNX_SRC}
         ${SBLIB_PERIPHERIE_SRC}
 )
+
+# RP2350 (SBLIB_MCU=RP2350): the RP2350 platform sources of the sblib and the platform independent sources that
+# build with them. The other sources follow with the RP2350 parts of the timer, the bus and the flash.
+set(SBLIB_RP2350_PLATFORM_SRC
+        inc/sblib/hardware/gpio_rp2350_pico2_testboard.h
+        inc/sblib/platform_detect.h
+        linker/rp2350/memmap_default.ld
+        src/rp2350/digital_pin.cpp
+        src/rp2350/platform.cpp
+        src/rp2350/time.cpp
+)
+set(SBLIB_RP2350_SRC
+        ${SBLIB_RP2350_PLATFORM_SRC}
+        src/utils.cpp
+)

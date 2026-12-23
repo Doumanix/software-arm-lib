@@ -114,6 +114,23 @@
                 "SBLIB_LOGGING": "OFF",
                 "SBLIB_LOGGING_DIR": "${sourceDir}/../logging"
             }
+        },
+        {
+            "name": "rp2350-pico2",
+            "displayName": "RP2350 Target (Pico 2 test board)",
+            "description": "RP2350 with the external Pico SDK 2.2.0 from PICO_SDK_PATH. Toolchain from ARM_TOOLCHAIN_PATH or MCUXPRESSO_TOOLCHAIN_PATH, picotool from PICOTOOL_DIR",
+            "hidden": false,
+            "inherits": [
+                "default-build-directory",
+                "default-generator-ninja-multi-config"
+            ],
+            "cacheVariables": {
+                "PICO_SDK_PATH": "$env{PICO_SDK_PATH}",
+                "SBLIB_MCU": "RP2350",
+                "PICO_PLATFORM": "rp2350-arm-s",
+                "PICO_BOARD": "pico2",
+                "SBLIB_BOARD": "pico2_testboard"
+            }
         }
     ],
     "buildPresets": [
@@ -299,6 +316,17 @@
                 {
                     "type": "build",
                     "name": "debug-arm-logging"
+                }
+            ]
+        },
+        {
+            "name": "configure-rp2350-pico2",
+            "description": "Configure sblib for RP2350 (Pico SDK setup check)",
+            "displayName": "Configure RP2350 Pico 2",
+            "steps": [
+                {
+                    "type": "configure",
+                    "name": "rp2350-pico2"
                 }
             ]
         }
