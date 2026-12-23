@@ -6,6 +6,7 @@ set(SBLIB_TEST_SRC
         cpu-emu/core_cmInstr.h
         cpu-emu/i2c_bus_model.h
         cpu-emu/i2c_bus_model.cpp
+        cpu-emu/i2c_emu_registers.h
         cpu-emu/i2c_line_model.h
         cpu-emu/i2c_line_model.cpp
         cpu-emu/iap_emu.h
