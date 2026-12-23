@@ -264,6 +264,40 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
         )
         set_tests_properties(${TARGET_X64}_store_junit PROPERTIES ENVIRONMENT SBLIB_TEST_USER_EEPROM=store)
     endif()
+
+    # The System B core without the BCU: the sources of the core are compiled into this target, the lib basics they
+    # need (e.g. reverseCopy() of utils.cpp) come from the static library, which adds only the objects that resolve a
+    # reference. The map file lists them ("Archive member included"): no bus, BCU, properties or user EEPROM classes.
+    # Built with lib-test-cases_x64, so every x64 preset runs it.
+    set(TARGET_SYSTEMB_CORE systemb-core-test_x64)
+    add_executable(${TARGET_SYSTEMB_CORE}
+        ${SBLIB_CATCH_SRC}
+        src/systemb_core_main.cpp
+        src/test_systemb_core_without_bcu.cpp
+        src/fatal_error_throws.cpp
+        ${SBLIB_PATH}/src/eib/systemb/systemb_properties.cpp
+        ${SBLIB_PATH}/src/eib/systemb/systemb_property_object_list.cpp
+        ${SBLIB_PATH}/src/eib/systemb/systemb_services.cpp
+        ${SBLIB_PATH}/src/eib/systemb/systemb_store.cpp
+    )
+    target_include_directories(${TARGET_SYSTEMB_CORE} PRIVATE
+        ${CATCH_PATH}/inc
+        ${SBLIB_PATH}/inc
+        ${SBLIB_TEST_PATH}/inc
+    )
+    target_compile_options(${TARGET_SYSTEMB_CORE} PRIVATE -m64 -Wall -Wextra -pedantic -g3 $<$<CONFIG:Debug>:-O0>
+                           $<$<CONFIG:Release>:-Os>)
+    target_compile_definitions(${TARGET_SYSTEMB_CORE} PRIVATE SBLIB_TEST_FATAL_ERROR_THROWS)
+    target_link_options(${TARGET_SYSTEMB_CORE} PRIVATE -m64 -Wl,--wrap=_Z10fatalErrorv
+                        -Wl,-Map=$<TARGET_FILE_DIR:${TARGET_SYSTEMB_CORE}>/${TARGET_SYSTEMB_CORE}.map)
+    # the CPU emulation of sblib-test_x64 serves objects of sblib_x64, so it is named again behind it
+    target_link_libraries(${TARGET_SYSTEMB_CORE} sblib-test_x64 sblib_x64 sblib-test_x64)
+    add_dependencies(${TARGET_X64} ${TARGET_SYSTEMB_CORE})
+    add_test(NAME ${TARGET_SYSTEMB_CORE}_junit
+        COMMAND ${TARGET_SYSTEMB_CORE}
+                --reporter junit --out $<TARGET_FILE_DIR:${TARGET_SYSTEMB_CORE}>/${TARGET_SYSTEMB_CORE}_result.xml
+        WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_SYSTEMB_CORE}>
+    )
 else()
     message(FATAL_ERROR "Unknown architecture ${SBLIB_ARCHITECTURE}. (project ${PROJECT_NAME})")
 endif()
