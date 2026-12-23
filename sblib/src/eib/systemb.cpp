@@ -9,6 +9,7 @@
  */
 
 #include <sblib/eib/systemb.h>
+#include <sblib/bits.h>
 #include <sblib/eib/typesSYSTEMB.h>
 #include <algorithm>
 
@@ -221,6 +222,11 @@ bool SYSTEMB::Host::writeMemory(const uint32_t address, const uint8_t* src, cons
 void SYSTEMB::Host::setOwnAddress(const uint16_t address)
 {
     owner.setOwnAddress(address);
+}
+
+uint16_t SYSTEMB::Host::manufacturerSpecificInfo() const
+{
+    return makeWord(owner.userEeprom->manuDataH(), owner.userEeprom->manuDataL());
 }
 
 void SYSTEMB::Host::setMaxRetry(const uint8_t busy, const uint8_t nak)

@@ -423,6 +423,17 @@ inline Telegrams telLoadAp1(const int s)
         telLoadCompleted((s) + 24, 1));
 }
 
+// A_UserManufacturerInfo_Read (KNX 03_03_07 3.5.6.5 Figure 84, APCI 1011000101b) and its response (Figure 85,
+// 1011000110b) with the manufacturer identification id and the manufacturer specific octets s0 and s1
+inline Telegrams telUserManufacturerInfo(const int seq, const int id, const int s0, const int s1)
+{
+    return telegrams(
+        tel(TEL_RX, 8, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, tpciData(seq) - 1, 0xC5}),
+        telAckTx(seq),
+        tel(TEL_TX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x64, tpciData(seq) - 1, 0xC6, id, s0, s1}),
+        telAckRx(seq));
+}
+
 // step function to check applicationRunning() of the SYSTEM B under test
 inline void checkSystemBApplicationRunning([[maybe_unused]] void* state, unsigned int running)
 {

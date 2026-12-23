@@ -35,6 +35,7 @@ namespace systemBServicesFixture
     constexpr uint32_t LOAD_STATE_OFFSET = 0x00;
     constexpr uint8_t KEY_LEVELS = 3;
     constexpr uint32_t SERIAL_NUMBER_OFFSET = 0x88;
+    constexpr uint32_t MANUFACTURER_ID_OFFSET = 0x80; //!< PID_MANUFACTURER_ID, 2 octets, the high one first
 
     constexpr SystemBLayout LAYOUT = {START,
                                       SIZE,
@@ -52,7 +53,7 @@ namespace systemBServicesFixture
 
     // in the order of SystemBValue
     constexpr SystemBValueOffsets VALUE_OFFSETS = {
-            {0x80, 0x82, 0x83, 0x84, 0x86, SERIAL_NUMBER_OFFSET, 0x8E, 0x94, 0xA0, 0xA5, 0xA8, 0xAD}};
+            {MANUFACTURER_ID_OFFSET, 0x82, 0x83, 0x84, 0x86, SERIAL_NUMBER_OFFSET, 0x8E, 0x94, 0xA0, 0xA5, 0xA8, 0xAD}};
 
     constexpr uint16_t MASK_VERSION = 0x07B0; //!< System B (KNX 03_05_01 4.1, 06 Profiles 4.2)
     constexpr uint8_t RAM_VALUE_COUNT = 3;    //!< values of SystemBRamValue
@@ -83,7 +84,7 @@ namespace systemBServicesFixture
 
     /**
      * Host of the test: keeps the load states in the store like a device, a memory of HOST_MEMORY_SIZE octets from
-     * HOST_MEMORY_START and the volatile values; counts the restarts
+     * HOST_MEMORY_START, the volatile values and the manufacturer specific information; counts the restarts
      */
     class FakeHost final : public SystemBHost
     {
@@ -143,8 +144,11 @@ namespace systemBServicesFixture
             return true;
         }
 
+        uint16_t manufacturerSpecificInfo() const override { return specificInfo; }
+
         SystemBStore& store;
         uint8_t memory[HOST_MEMORY_SIZE] = {};
+        uint16_t specificInfo = 0;
         uint8_t ram[RAM_VALUE_COUNT] = {};
         int restarts = 0;
 

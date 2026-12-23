@@ -110,8 +110,9 @@ protected:
 
     /**
      * Hands the request to the services of the System B core first (SystemBServices::processApci(): memory, device
-     * descriptor, restart, authorize, key write and the property services) with the APDU of @p telegram, which
-     * fills the response in @p sendBuffer. The other services are processed by MASK0701::processApci().
+     * descriptor, restart, authorize, key write, the property services and the user manufacturer information) with
+     * the APDU of @p telegram, which fills the response in @p sendBuffer. The other services are processed by
+     * MASK0701::processApci().
      */
     bool processApci(ApciCommand apciCmd, unsigned char* telegram, TelegramLength telLength,
                      uint8_t* sendBuffer) override;
@@ -164,6 +165,9 @@ private:
         /// See readMemory(), BCU2::processApciMemoryWritePDU()
         bool writeMemory(uint32_t address, const uint8_t* src, uint32_t count) override;
         void setOwnAddress(uint16_t address) override;
+        /// The manufacturing data of the user EEPROM (UserEeprom::manuDataH(), UserEeprom::manuDataL(), the octets
+        /// 1 and 2 of the BCU memory map)
+        [[nodiscard]] uint16_t manufacturerSpecificInfo() const override;
         /// Each value at most MAX_BUS_RETRIES for the bus, which takes them in applyMaxRetry()
         void setMaxRetry(uint8_t busy, uint8_t nak) override;
 

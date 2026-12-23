@@ -72,8 +72,8 @@ public:
     /**
      * @brief Processes a request of a point-to-point connection or connectionless (KNX 03_03_07 3.4, 3.5):
      *        A_Memory_Read and A_Memory_Write with verify, A_DeviceDescriptor_Read, A_Restart (basic restart and
-     *        Master Reset), A_Authorize_Request, A_Key_Write, A_PropertyValue_Read, A_PropertyValue_Write and
-     *        A_PropertyDescription_Read.
+     *        Master Reset), A_Authorize_Request, A_Key_Write, A_PropertyValue_Read, A_PropertyValue_Write,
+     *        A_PropertyDescription_Read and A_UserManufacturerInfo_Read.
      * @details A request that is too short for its address, index or number octets is ignored like a faulty one
      *          (SystemBServiceResult::NoResponse), before these octets are read: the spec defines no response to it,
      *          and a negative response would have to repeat octets that the request doesn't hold.
@@ -138,6 +138,13 @@ private:
     /// A_PropertyDescription_Read (KNX 03_03_07 3.4.3)
     SystemBServiceResult propertyDescription(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                              uint8_t& responseLength);
+    /**
+     * @brief A_UserManufacturerInfo_Read (KNX 03_03_07 3.5.6.5), only T_Data_Connected (Table 1): the response holds
+     *        the low octet of PID_MANUFACTURER_ID of the device object and SystemBHost::manufacturerSpecificInfo().
+     * @details A manufacturer code above 255 doesn't fit into the one octet (3.5.6.5 Limitations), the request is
+     *          ignored then, like a connectionless one.
+     */
+    SystemBServiceResult userManufacturerInfo(const uint8_t* apdu, uint8_t* response, uint8_t& responseLength);
     /// Hands busy_retry and nak_retry of PID_MAX_RETRY_COUNT to the host
     void setMaxRetry();
 

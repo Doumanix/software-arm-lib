@@ -21,6 +21,7 @@
 
 #include "sblib/eib/systemb/services.h"
 #include "sblib/eib/knx_lpdu.h"
+#include "sblib/eib/knx_tpdu.h"
 #include "sblib/internal/bootloader_commands.h"
 #include "sblib/utils.h"
 #include <algorithm>
@@ -102,6 +103,17 @@ namespace
     /// The largest value of an A_PropertyValue_Response
     constexpr uint8_t PROPERTY_VALUE_CAPACITY = SBLIB_MAX_APDU_LENGTH - PROPERTY_VALUE_RESPONSE_LENGTH;
 
+    // A_UserManufacturerInfo_Response (3.5.6.5 Figure 85): the manufacturer identification in one octet and two
+    // manufacturer specific octets behind the APCI
+    constexpr uint8_t MANUFACTURER_INFO_ID_INDEX = APCI_FIRST_DATA_OFFSET;
+    constexpr uint8_t MANUFACTURER_INFO_SPECIFIC_HIGH_INDEX = MANUFACTURER_INFO_ID_INDEX + 1;
+    constexpr uint8_t MANUFACTURER_INFO_SPECIFIC_LOW_INDEX = MANUFACTURER_INFO_ID_INDEX + 2;
+    constexpr uint8_t MANUFACTURER_INFO_RESPONSE_LENGTH = MANUFACTURER_INFO_SPECIFIC_LOW_INDEX + 1 - TPCI_OCTET_COUNT;
+    /// PID_MANUFACTURER_ID has 2 octets, the high one first (PDT_GENERIC_02)
+    constexpr uint8_t MANUFACTURER_ID_SIZE = 2;
+    constexpr uint8_t MANUFACTURER_ID_HIGH_INDEX = 0;
+    constexpr uint8_t MANUFACTURER_ID_LOW_INDEX = 1;
+
     // the device object holds PID_MAX_RETRY_COUNT (KNX 03_05_01 4.3.3), element 1 is the first one
     constexpr uint8_t DEVICE_OBJECT_IDX = 0;
     constexpr uint16_t FIRST_ELEMENT = 1;
@@ -182,6 +194,9 @@ SystemBServiceResult SystemBServices::processApci(const ApciCommand apciCmd, con
 
         case APCI_PROPERTY_DESCRIPTION_READ_PDU:
             return propertyDescription(apdu, apduLength, response, responseLength);
+
+        case APCI_USER_MANUFACTURER_INFO_READ_PDU:
+            return userManufacturerInfo(apdu, response, responseLength);
 
         default:
             return SystemBServiceResult::NotHandled;
@@ -499,6 +514,35 @@ SystemBServiceResult SystemBServices::propertyDescription(const uint8_t* apdu, c
             static_cast<uint8_t>(description.maxElements >> BITS_PER_OCTET) & PROPERTY_MAX_ELEM_HIGH_Msk;
     response[PROPERTY_MAX_ELEM_LOW_INDEX] = static_cast<uint8_t>(description.maxElements);
     response[PROPERTY_ACCESS_INDEX] = description.access;
+    return SystemBServiceResult::Response;
+}
+
+SystemBServiceResult SystemBServices::userManufacturerInfo(const uint8_t* apdu, uint8_t* response,
+                                                           uint8_t& responseLength)
+{
+    // only T_Data_Connected (03_03_07 Table 1)
+    if (!apduDataConnected(apdu))
+    {
+        return SystemBServiceResult::NoResponse;
+    }
+
+    // The manufacturer identification has one octet, a manufacturer code above 255 doesn't fit (3.5.6.5 Limitations):
+    // the request is ignored instead of answered with a part of the code
+    uint8_t manufacturerId[MANUFACTURER_ID_SIZE] = {};
+    PropertyResponse value{manufacturerId, sizeof(manufacturerId), 0, 1};
+    const bool readable = objects.valueRead(DEVICE_OBJECT_IDX, Pid::ManufacturerId, 1, FIRST_ELEMENT, value) &&
+                          (value.length == sizeof(manufacturerId));
+    if (!readable || (manufacturerId[MANUFACTURER_ID_HIGH_INDEX] != 0))
+    {
+        return SystemBServiceResult::NoResponse;
+    }
+
+    const uint16_t specificInfo = host.manufacturerSpecificInfo();
+    apduSetApciCommand(response, APCI_USER_MANUFACTURER_INFO_RESPONSE_PDU, 0);
+    response[MANUFACTURER_INFO_ID_INDEX] = manufacturerId[MANUFACTURER_ID_LOW_INDEX];
+    response[MANUFACTURER_INFO_SPECIFIC_HIGH_INDEX] = static_cast<uint8_t>(specificInfo >> BITS_PER_OCTET);
+    response[MANUFACTURER_INFO_SPECIFIC_LOW_INDEX] = static_cast<uint8_t>(specificInfo);
+    responseLength = MANUFACTURER_INFO_RESPONSE_LENGTH;
     return SystemBServiceResult::Response;
 }
 
