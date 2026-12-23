@@ -72,6 +72,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_prot_value_read_init_systemb.cpp
         src/test_prot_master_reset_systemb.cpp
         src/test_prot_key_write_systemb.cpp
+        src/test_prot_device_descriptor_systemb.cpp
         src/test_prot_mcb_table_systemb.cpp
         src/test_prot_addr_table_systemb.cpp
         src/test_prot_assoc_table_systemb.cpp
