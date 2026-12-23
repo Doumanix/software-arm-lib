@@ -14,5 +14,5 @@
 TEST_CASE("BCU2 reads the load states from the RAM mirror, also after a load event", "[userEeprom][loadStateCopy]")
 {
     IAP_Init_Flash(0xff);
-    loadStateHelpers::checkLoadStateCopy<loadStateHelpers::Bcu2Test>();
+    loadStateHelpers::checkLoadStateCopy<BCU2>();
 }
