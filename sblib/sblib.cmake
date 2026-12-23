@@ -1,5 +1,6 @@
 set(SBLIB_CORE_SRC
         inc/sblib/hardware/gpio_lpc11xx.h
+        inc/sblib/hardware/gpio_rp2350_pico2_testboard.h
 #        inc/sblib/hardware/gpio_lpc11xx_fused_io.h
 #        inc/sblib/hardware/gpio_lpc11xx_gnax.h
         inc/sblib/internal/bootloader_commands.h

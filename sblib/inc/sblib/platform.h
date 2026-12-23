@@ -27,11 +27,25 @@
 
 #if defined(SBLIB_PLATFORM_LPC11XX)
 #   include <LPC11xx.h>
+#elif defined(SBLIB_PLATFORM_RP2350)
+    // Only the Pico SDK API is used. The CMSIS device header RP2350.h (cmsis_core) must not be
+    // included together with the sblib: its peripheral macros PIO0, PIO1, PIO2 collide with
+    // the enum Port and it defines its own IRQn_Type.
+#   include <hardware/gpio.h>
+#   include <hardware/irq.h>
+#   include <hardware/sync.h>
+    /**
+     * @brief Interrupt number type, as with CMSIS on the LPC11xx (values e.g. IO_IRQ_BANK0, TIMER0_IRQ_0)
+     */
+    using IRQn_Type = irq_num_t;
+    // CMSIS name of the NOP intrinsic, as used in the platform independent sources
+#   define __NOP() __nop()
 #endif
 
 #include <cstdint>
 #include <sblib/ioports.h>
 
+#if defined(SBLIB_PLATFORM_LPC11XX)
 /**
  * Low level table of the IO ports
  */
@@ -53,6 +67,7 @@ uint32_t* ioconPointer(PortPin pin);
  * @return a pointer to the IO configuration register.
  */
 uint32_t* ioconPointer(Port port, uint8_t pinNum);
+#endif /* SBLIB_PLATFORM_LPC11XX */
 
 #ifdef IAP_EMULATION
     extern uint8_t FLASH[];

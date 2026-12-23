@@ -341,6 +341,7 @@ constexpr uint8_t digitalPinToPinNum(const uint32_t pin) {return (pin & 31);} //
  */
 constexpr uint32_t digitalPinToBitMask(const uint32_t pin) {return (1 << digitalPinToPinNum(pin));}
 
+#if defined(SBLIB_PLATFORM_LPC11XX)
 /**
  * @brief Maps a GPIO port number to its corresponding IRQn.
  *
@@ -393,5 +394,99 @@ ALWAYS_INLINE void pinDisableInterrupt(const uint32_t pin)
 
     port->IE &= ~mask;
 }
+
+#elif defined(SBLIB_PLATFORM_RP2350)
+
+/**
+ * @brief Number of GPIOs of a port (a GPIO bank of the SIO), see @ref digitalPinToPort().
+ */
+constexpr uint32_t GPIOS_PER_PORT = 32;
+
+/**
+ * @brief Get the GPIO number of the pin.
+ *
+ * @param pin   The pin to process, e.g. GPIO27
+ * @return The GPIO number of the pin, e.g. 27
+ */
+constexpr uint32_t digitalPinToGpio(const uint32_t pin)
+{
+    return digitalPinToPort(pin) * GPIOS_PER_PORT + digitalPinToPinNum(pin);
+}
+
+/**
+ * @brief Maps a GPIO port number to its corresponding IRQn.
+ * @details All GPIOs of the RP2350 share one interrupt: IO_IRQ_BANK0, the one of the Secure state
+ *          (not IO_IRQ_BANK0_NS).
+ *
+ * @param port GPIO bank number
+ * @return IO_IRQ_BANK0
+ */
+constexpr IRQn_Type digitalPortToIRQn([[maybe_unused]] const Port port)
+{
+    return IO_IRQ_BANK0;
+}
+
+/**
+ * @brief Maps a GPIO pin to its corresponding IRQn.
+ * @details All GPIOs of the RP2350 share one interrupt: IO_IRQ_BANK0, the one of the Secure state
+ *          (not IO_IRQ_BANK0_NS).
+ *
+ * @param pinNumber GPIO pin e.g., GPIO27
+ * @return IO_IRQ_BANK0
+ */
+constexpr IRQn_Type digitalPinToIRQn([[maybe_unused]] const uint32_t pinNumber)
+{
+    return IO_IRQ_BANK0;
+}
+
+//
+//  Inline functions
+//
+//  pinEnableInterrupt() and pinDisableInterrupt() are implemented in src/rp2350/digital_pin.cpp.
+//
+
+// Pins that do not exist on the chip (e.g. GPIO_NC) are ignored. For constant pins the
+// check is resolved by the compiler.
+
+/**
+ * @brief The GPIOs configured with OPEN_DRAIN (bit n = GPIOn), see pinMode() in src/rp2350/digital_pin.cpp.
+ * @details The RP2350 GPIO has no open-drain mode. For these GPIOs the output latch stays 0 and the logical
+ *          value switches the output enable: 1 releases the pin, 0 pulls it low.
+ */
+extern uint64_t openDrainGpios;
+
+/**
+ * @brief Set the logical value of open-drain GPIOs: an output pulls low for 0 and releases the pin for 1,
+ *        an input stays an input.
+ *
+ * @param gpioMask  The GPIOs, a part of openDrainGpios (bit n = GPIOn)
+ * @param value     The logical value
+ */
+void openDrainWrite(uint64_t gpioMask, bool value);
+
+ALWAYS_INLINE void digitalWrite(const uint32_t pin, const bool value)
+{
+    const uint32_t gpio = digitalPinToGpio(pin);
+    if (gpio < NUM_BANK0_GPIOS)
+    {
+        const uint64_t gpioMask = static_cast<uint64_t>(1) << gpio;
+        if (openDrainGpios & gpioMask)
+        {
+            openDrainWrite(gpioMask, value);
+        }
+        else
+        {
+            gpio_put(gpio, value);
+        }
+    }
+}
+
+ALWAYS_INLINE bool digitalRead(const uint32_t pin)
+{
+    const uint32_t gpio = digitalPinToGpio(pin);
+    return (gpio < NUM_BANK0_GPIOS) && gpio_get(gpio);
+}
+
+#endif
 
 #endif /* SBLIB_DIGITAL_PIN_H_ */
