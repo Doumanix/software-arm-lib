@@ -205,5 +205,47 @@ constexpr void apduSetApciCommand(uint8_t* apdu, const ApciCommand newApciComman
             static_cast<uint8_t>(static_cast<uint8_t>(newApciCommand) | (additionalData & APCI_ADDITIONAL_DATA_Msk));
 }
 
+/**
+ * Octets of the property services, counted from the TPCI octet (telegramTpciIndex()): the APCI takes the octets 0 and
+ * 1, the object index octet 2. KNX 03_03_07 v02.01.01: A_PropertyValue_Read 3.4.4.1 Figure 46,
+ * A_PropertyValue_Response 3.4.4.1 Figure 47, A_PropertyValue_Write 3.4.4.2 Figure 48 (the value starts at octet 12),
+ * A_PropertyDescription_Read 3.4.3.1 Figure 29, A_PropertyDescription_Response 3.4.3.1 Figure 43.
+ */
+constexpr uint8_t PROPERTY_OBJECT_INDEX_OFFSET = 2;        //!< object_index of all property services
+constexpr uint8_t PROPERTY_ID_OFFSET = 3;                  //!< property_id of all property services
+constexpr uint8_t PROPERTY_INDEX_OFFSET = 4;               //!< property_index of A_PropertyDescription_Read
+constexpr uint8_t PROPERTY_NR_OF_ELEM_OFFSET = 4;          //!< nr_of_elem, upper 4 bits of start_index (values)
+constexpr uint8_t PROPERTY_START_INDEX_LOW_OFFSET = 5;     //!< lower 8 bits of start_index (values)
+constexpr uint8_t PROPERTY_TYPE_OFFSET = 5;                //!< write_enable and type of A_PropertyDescription_Response
+constexpr uint8_t PROPERTY_VALUE_OFFSET = 6;               //!< first octet of the value (value services)
+constexpr uint8_t PROPERTY_VALUE_LOW_OFFSET = 7;           //!< second octet of the value, low octet of a 16 bit value
+constexpr uint8_t PROPERTY_MAX_NR_OF_ELEM_HIGH_OFFSET = 6; //!< upper octet of max_nr_of_elem (description)
+constexpr uint8_t PROPERTY_MAX_NR_OF_ELEM_LOW_OFFSET = 7;  //!< lower octet of max_nr_of_elem (description)
+constexpr uint8_t PROPERTY_ACCESS_OFFSET = 8;              //!< read_level and write_level (description)
+
+// nr_of_elem in bit 7..4 and the upper 4 bits of the 12 bit start_index in bit 3..0 of the octet
+// PROPERTY_NR_OF_ELEM_OFFSET; max_nr_of_elem has 12 bits, its upper octet holds the upper 4 bits
+// (KNX 03_03_07 v02.01.01: 3.4.4.1 Figure 46, 3.4.3.1 Figure 43)
+constexpr uint8_t PROPERTY_NR_OF_ELEM_Pos = 4;
+constexpr uint8_t PROPERTY_START_INDEX_HIGH_Msk = 0x0F;
+constexpr uint8_t PROPERTY_MAX_NR_OF_ELEM_HIGH_Msk = 0x0F;
+
+// A_UserMemory_Read, A_UserMemory_Write and A_UserMemory_Response, counted from the TPCI octet: the address extension
+// in bit 7..4 and the number in bit 3..0 of the octet behind the APCI, the 16 bit address, the data
+// (KNX 03_03_07 v02.01.01: 3.5.6.2, 3.5.6.3, Figures 79 to 81)
+constexpr uint8_t USER_MEMORY_EXTENSION_NUMBER_INDEX = APCI_FIRST_DATA_OFFSET;
+constexpr uint8_t USER_MEMORY_ADDRESS_HIGH_INDEX = USER_MEMORY_EXTENSION_NUMBER_INDEX + 1;
+constexpr uint8_t USER_MEMORY_ADDRESS_LOW_INDEX = USER_MEMORY_EXTENSION_NUMBER_INDEX + 2;
+constexpr uint8_t USER_MEMORY_DATA_INDEX = USER_MEMORY_EXTENSION_NUMBER_INDEX + 3;
+constexpr uint8_t USER_MEMORY_ADDRESS_EXTENSION_Pos = 4;
+constexpr uint8_t USER_MEMORY_NUMBER_Msk = 0x0F;
+constexpr uint32_t USER_MEMORY_EXTENSION_ADDRESS_Pos = 16; //!< the extension is bit 19..16 of the 20 bit address
+
+// A_UserManufacturerInfo_Response, counted from the TPCI octet: the manufacturer identification in one octet and two
+// manufacturer specific octets behind the APCI (KNX 03_03_07 v02.01.01: 3.5.6.5 Figure 85)
+constexpr uint8_t MANUFACTURER_INFO_ID_INDEX = APCI_FIRST_DATA_OFFSET;
+constexpr uint8_t MANUFACTURER_INFO_SPECIFIC_HIGH_INDEX = MANUFACTURER_INFO_ID_INDEX + 1;
+constexpr uint8_t MANUFACTURER_INFO_SPECIFIC_LOW_INDEX = MANUFACTURER_INFO_ID_INDEX + 2;
+
 
 #endif /* SBLIB_KNX_APCI_H_ */

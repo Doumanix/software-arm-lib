@@ -14,9 +14,6 @@
 
 namespace
 {
-    constexpr int NR_OF_ELEM_Pos = 4;             //!< nr_of_elem is the upper nibble in front of the start index
-    constexpr uint8_t START_INDEX_HIGH_Msk = 0x0F; //!< the lower nibble holds the upper 4 bit of the start index
-    constexpr uint8_t MAX_NR_OF_ELEM_HIGH_Msk = 0x0F; //!< max_nr_of_elem has 12 bit, octet 6 holds the upper 4
     constexpr int BITS_PER_OCTET = 8;
 
     /** The value of the A_PropertyValue_Response in @p sendBuffer (KNX 03_03_07 3.4.4.1) */
@@ -32,7 +29,8 @@ namespace
         if (response.count != count)
         {
             uint8_t& countOctet = sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_NR_OF_ELEM_OFFSET];
-            countOctet = static_cast<uint8_t>((response.count << NR_OF_ELEM_Pos) | (countOctet & START_INDEX_HIGH_Msk));
+            countOctet = static_cast<uint8_t>((response.count << PROPERTY_NR_OF_ELEM_Pos) |
+                                              (countOctet & PROPERTY_START_INDEX_HIGH_Msk));
         }
         telegramAddApduLength(sendBuffer, response.length);
     }
@@ -71,7 +69,7 @@ bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const Prop
     sendBuffer[tpciIndex + PROPERTY_ID_OFFSET] = static_cast<uint8_t>(description.id);
     sendBuffer[tpciIndex + PROPERTY_TYPE_OFFSET] = description.type;
     sendBuffer[tpciIndex + PROPERTY_MAX_NR_OF_ELEM_HIGH_OFFSET] =
-            static_cast<uint8_t>(description.maxElements >> BITS_PER_OCTET) & MAX_NR_OF_ELEM_HIGH_Msk;
+            static_cast<uint8_t>(description.maxElements >> BITS_PER_OCTET) & PROPERTY_MAX_NR_OF_ELEM_HIGH_Msk;
     sendBuffer[tpciIndex + PROPERTY_MAX_NR_OF_ELEM_LOW_OFFSET] = static_cast<uint8_t>(description.maxElements);
     sendBuffer[tpciIndex + PROPERTY_ACCESS_OFFSET] = description.access;
     return true;
@@ -88,6 +86,11 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
     }
     finishValueResponse(sendBuffer, count, response);
     return true;
+}
+
+const PropertyDef* PropertiesSYSTEMB::propertyDef(const int /* objectIdx */, const PropertyID /* propertyId */)
+{
+    return nullptr; // no PropertyDef tables, the properties are those of the core (SystemBProperties)
 }
 
 bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int /* objectIdx */, const PropertyID /* propertyId */,

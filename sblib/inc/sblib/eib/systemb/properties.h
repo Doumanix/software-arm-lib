@@ -102,9 +102,9 @@ class SystemBProperties final : public PropertyHandler
 public:
     static constexpr uint8_t OBJECT_COUNT = 6; //!< the interface objects 0 to 5
 
-    static constexpr int SBLIB_VERSION_MAJOR_Pos = 8;         //!< high byte of SBLIB_VERSION
+    static constexpr uint8_t SBLIB_VERSION_MAJOR_Pos = 8;     //!< high byte of SBLIB_VERSION
     static constexpr uint16_t SBLIB_VERSION_MINOR_Msk = 0xFF; //!< low byte of SBLIB_VERSION
-    static constexpr int DPT217_VERSION_Pos = 6;              //!< the version number lies above the revision number
+    static constexpr uint8_t DPT217_VERSION_Pos = 6;          //!< the version number lies above the revision number
     static constexpr uint16_t DPT217_VERSION_MAX = 31;        //!< the version number has 5 bit
     static constexpr uint16_t DPT217_REVISION_MAX = 63;       //!< the revision number has 6 bit
 
@@ -143,7 +143,7 @@ public:
      *          state unchanged. The new state is not stored, see @ref SystemBHost::storeLoadState.
      * @return the new load state
      */
-    uint8_t loadEvent(uint8_t objectIdx, const uint8_t* data, int length);
+    uint8_t loadEvent(uint8_t objectIdx, const uint8_t* data, int32_t length);
 
     /**
      * @brief Sets PID_ERROR_CODE of the interface object @p objectIdx (1 to 5) to 1, "general device fault"
@@ -202,7 +202,7 @@ private:
     [[nodiscard]] uint32_t valueAddress(SystemBValue value) const;
 
     /// @return the load state machine of realisation type 1 for the load event @p data (03_05_01 Table 94)
-    uint8_t loadStateMachine(uint8_t objectIdx, const uint8_t* data, int length);
+    uint8_t loadStateMachine(uint8_t objectIdx, const uint8_t* data, int32_t length);
     /// @return the load state after the data relative allocation @p payload (03_05_03 3.5.1.2)
     uint8_t dataRelativeAllocation(uint8_t objectIdx, const uint8_t* payload);
     /// Allocation of a table: table address, allocation size, size of the MCB element 1 and the default MCB access

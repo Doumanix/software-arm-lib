@@ -59,10 +59,10 @@ namespace
     // DMP_LoadStateMachineWrite_RCo_IO has 10 octets (PID_LOAD_STATE_CONTROL, KNX 03_05_01 4.2.5, 03_05_02 3.28.3),
     // DMP_LoadStateMachineWrite_RCo_Mem 11 (03_05_02 3.28.2); the payload of the Additional Load Controls starts
     // behind the load event and the segment type, with RCo_Mem one octet later
-    constexpr int LOAD_CONTROL_IO_LENGTH = 10;
-    constexpr int LOAD_CONTROL_MEM_LENGTH = 11;
-    constexpr int LOAD_CONTROL_IO_PAYLOAD_OFFSET = 2;
-    constexpr int LOAD_CONTROL_MEM_PAYLOAD_OFFSET = 3;
+    constexpr uint8_t LOAD_CONTROL_IO_LENGTH = 10;
+    constexpr uint8_t LOAD_CONTROL_MEM_LENGTH = 11;
+    constexpr uint8_t LOAD_CONTROL_IO_PAYLOAD_OFFSET = 2;
+    constexpr uint8_t LOAD_CONTROL_MEM_PAYLOAD_OFFSET = 3;
 
     // payload of the data relative allocation (KNX 03_05_03 3.5.1.2): requested size (4 octets, big endian), mode,
     // fill octet
@@ -228,7 +228,7 @@ bool SystemBProperties::propertyWriteFailed()
  * 3.5.1.2). Unknown load events (03_05_01 4.23.2.3.2) and too short data leave the state unchanged. Additional Load
  * Controls in Loading return LoadCompleting, loadEvent() evaluates the segment.
  */
-uint8_t SystemBProperties::loadStateMachine(const uint8_t objectIdx, const uint8_t* data, const int length)
+uint8_t SystemBProperties::loadStateMachine(const uint8_t objectIdx, const uint8_t* data, const int32_t length)
 {
     uint8_t currentState = LOAD_STATE_ERROR;
     const uint8_t storedState = host.loadState(objectIdx);
@@ -443,7 +443,7 @@ void SystemBProperties::setSubsegmentCrcs(const uint32_t tableIdx)
     }
 }
 
-uint8_t SystemBProperties::loadEvent(const uint8_t objectIdx, const uint8_t* data, int length)
+uint8_t SystemBProperties::loadEvent(const uint8_t objectIdx, const uint8_t* data, const int32_t length)
 {
     if ((length > LOAD_CONTROL_MEM_LENGTH) || (length < LOAD_CONTROL_IO_LENGTH))
     {
@@ -486,7 +486,7 @@ uint8_t SystemBProperties::loadEvent(const uint8_t objectIdx, const uint8_t* dat
 
     // Additional Load Control in Loading: the segment type is the second octet in both realisations
     const uint8_t segmentType = data[LOAD_CONTROL_SEGMENT_TYPE_INDEX];
-    int payloadOffset = LOAD_CONTROL_MEM_PAYLOAD_OFFSET;
+    uint8_t payloadOffset = LOAD_CONTROL_MEM_PAYLOAD_OFFSET;
     if (length == LOAD_CONTROL_IO_LENGTH)
     {
         payloadOffset = LOAD_CONTROL_IO_PAYLOAD_OFFSET;
