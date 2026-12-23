@@ -26,12 +26,13 @@
 
 namespace systemBServicesFixture
 {
-    // A layout of the test as in test_systemb_properties.cpp: 1 KiB from 1000h, the allocation range 1200h..13FFh,
-    // the load states of the objects 0 to 5 from 00h, 3 keys of 4 octets from 74h, the values from 80h on.
+    // A layout of the test like in test_systemb_properties.cpp: 1 KiB from 1000h, the load states of the objects 0 to 5
+    // from 00h, 3 keys of 4 octets from 74h, the values from 80h on. The allocation range 1200h..12FFh ends below the
+    // end of the store, so a test sees its upper bound apart from the one of the store.
     constexpr uint32_t START = 0x1000;
     constexpr uint32_t SIZE = 0x400;
     constexpr uint32_t ALLOCATION_START = 0x1200;
-    constexpr uint32_t ALLOCATION_END = 0x1400;
+    constexpr uint32_t ALLOCATION_END = 0x1300;
     constexpr uint32_t LOAD_STATE_OFFSET = 0x00;
     constexpr uint8_t KEY_LEVELS = 3;
     constexpr uint32_t SERIAL_NUMBER_OFFSET = 0x88;

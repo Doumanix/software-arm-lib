@@ -110,9 +110,9 @@ protected:
 
     /**
      * Hands the request to the services of the System B core first (SystemBServices::processApci(): memory, device
-     * descriptor, restart, authorize, key write, the property services and the user manufacturer information) with
-     * the APDU of @p telegram, which fills the response in @p sendBuffer. The other services are processed by
-     * MASK0701::processApci().
+     * descriptor, restart, authorize, key write, the property services, the user memory and the user manufacturer
+     * information) with the APDU of @p telegram, which fills the response in @p sendBuffer. The other services are
+     * processed by MASK0701::processApci().
      */
     bool processApci(ApciCommand apciCmd, unsigned char* telegram, TelegramLength telLength,
                      uint8_t* sendBuffer) override;

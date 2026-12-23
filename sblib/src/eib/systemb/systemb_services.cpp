@@ -40,6 +40,7 @@ namespace
     constexpr uint8_t PROPERTY_VALUE_READ_PDU_SIZE = 6;       // A_PropertyValue_Read 3.4.4.1 Figure 46
     constexpr uint8_t PROPERTY_VALUE_WRITE_PDU_SIZE = 6;      // A_PropertyValue_Write 3.4.4.2 Figure 48
     constexpr uint8_t PROPERTY_DESCRIPTION_READ_PDU_SIZE = 5; // A_PropertyDescription_Read 3.4.3.1 Figure 29
+    constexpr uint8_t USER_MEMORY_PDU_SIZE = 5;               // A_UserMemory_Read and _Write 3.5.6 Figures 79, 81
 
     // A_Memory_Read, A_Memory_Write and A_Memory_Response (3.5.3, 3.5.4): number in the APCI, address, data
     constexpr uint8_t MEMORY_ADDRESS_HIGH_INDEX = 2;
@@ -49,6 +50,19 @@ namespace
     /// A larger number does not fit into the response, A_Memory_Read is answered with the number 0
     constexpr uint8_t MEMORY_MAX_NUMBER =
             std::min<uint32_t>(SBLIB_MAX_APDU_LENGTH - (MEMORY_DATA_INDEX - TPCI_OCTET_COUNT), MEMORY_NUMBER_MAX);
+
+    // A_UserMemory_Read, A_UserMemory_Write and A_UserMemory_Response (3.5.6.2, 3.5.6.3, Figures 79 to 81): the address
+    // extension in bit 7..4 and the number in bit 3..0 of the octet behind the APCI, the address, the data
+    constexpr uint8_t USER_MEMORY_EXTENSION_NUMBER_INDEX = APCI_FIRST_DATA_OFFSET;
+    constexpr uint8_t USER_MEMORY_ADDRESS_HIGH_INDEX = USER_MEMORY_EXTENSION_NUMBER_INDEX + 1;
+    constexpr uint8_t USER_MEMORY_ADDRESS_LOW_INDEX = USER_MEMORY_EXTENSION_NUMBER_INDEX + 2;
+    constexpr uint8_t USER_MEMORY_DATA_INDEX = USER_MEMORY_EXTENSION_NUMBER_INDEX + 3;
+    constexpr uint8_t USER_MEMORY_EXTENSION_Pos = 4;
+    constexpr uint8_t USER_MEMORY_NUMBER_Msk = 0x0F;
+    constexpr uint32_t USER_MEMORY_EXTENSION_ADDRESS_Pos = 16; //!< the extension is bit 19..16 of the 20 bit address
+    /// A larger number is illegal: more than Maximum APDU Length - 4 (3.5.6.2 Error handling), the number has 4 bit
+    constexpr uint8_t USER_MEMORY_MAX_NUMBER = std::min<uint32_t>(
+            SBLIB_MAX_APDU_LENGTH - (USER_MEMORY_DATA_INDEX - TPCI_OCTET_COUNT), USER_MEMORY_NUMBER_Msk);
 
     // PID_DEVICE_CONTROL: bit 2 is the verify mode, a memory write is answered by an A_Memory_Response
     // (KNX 03_05_01 4.2.14)
@@ -194,6 +208,10 @@ SystemBServiceResult SystemBServices::processApci(const ApciCommand apciCmd, con
 
         case APCI_PROPERTY_DESCRIPTION_READ_PDU:
             return propertyDescription(apdu, apduLength, response, responseLength);
+
+        case APCI_USER_MEMORY_READ_PDU:
+        case APCI_USER_MEMORY_WRITE_PDU:
+            return userMemoryService(apciCmd, apdu, apduLength, response, responseLength);
 
         case APCI_USER_MANUFACTURER_INFO_READ_PDU:
             return userManufacturerInfo(apdu, response, responseLength);
@@ -515,6 +533,75 @@ SystemBServiceResult SystemBServices::propertyDescription(const uint8_t* apdu, c
     response[PROPERTY_MAX_ELEM_LOW_INDEX] = static_cast<uint8_t>(description.maxElements);
     response[PROPERTY_ACCESS_INDEX] = description.access;
     return SystemBServiceResult::Response;
+}
+
+SystemBServiceResult SystemBServices::userMemoryService(const ApciCommand apciCmd, const uint8_t* apdu,
+                                                        const uint8_t apduLength, uint8_t* response,
+                                                        uint8_t& responseLength)
+{
+    // only T_Data_Connected (03_03_07 Table 1); a request without the address octets is ignored, before they are read
+    if (!apduDataConnected(apdu) || tooShort(apduLength, USER_MEMORY_PDU_SIZE))
+    {
+        return SystemBServiceResult::NoResponse;
+    }
+
+    const uint8_t extensionAndNumber = apdu[USER_MEMORY_EXTENSION_NUMBER_INDEX];
+    const uint8_t count = extensionAndNumber & USER_MEMORY_NUMBER_Msk;
+    const uint32_t extension = extensionAndNumber >> USER_MEMORY_EXTENSION_Pos;
+    const uint32_t address =
+            (extension << USER_MEMORY_EXTENSION_ADDRESS_Pos) | bigEndian16(apdu + USER_MEMORY_ADDRESS_HIGH_INDEX);
+    if (apciCmd == APCI_USER_MEMORY_READ_PDU)
+    {
+        return userMemoryResponse(address, count, response, responseLength);
+    }
+
+    // A_UserMemory_Write is ignored if the number is too large or doesn't match the data (3.5.6.3 Error handling)
+    const int dataLength = apduLength + TPCI_OCTET_COUNT - USER_MEMORY_DATA_INDEX;
+    if ((count > USER_MEMORY_MAX_NUMBER) || (dataLength != count))
+    {
+        return SystemBServiceResult::NoResponse;
+    }
+
+    // all octets or none (3.5.6.3 Error handling); in verify mode the data are read back, a failed write is answered
+    // with the number 0
+    const bool written = inUserMemory(address, count) && store.write(address, apdu + USER_MEMORY_DATA_INDEX, count);
+    const bool verify = (host.ramValue(SystemBRamValue::DeviceControl) & DEVICE_CONTROL_VERIFY_Msk) != 0;
+    if (!verify)
+    {
+        return SystemBServiceResult::NoResponse;
+    }
+    uint8_t responseCount = 0;
+    if (written)
+    {
+        responseCount = count;
+    }
+    return userMemoryResponse(address, responseCount, response, responseLength);
+}
+
+SystemBServiceResult SystemBServices::userMemoryResponse(const uint32_t address, uint8_t count, uint8_t* response,
+                                                         uint8_t& responseLength)
+{
+    // a problem is answered with the number 0 and no data (3.5.6.2 Error handling)
+    if ((count > USER_MEMORY_MAX_NUMBER) || !inUserMemory(address, count) ||
+        !store.read(address, response + USER_MEMORY_DATA_INDEX, count))
+    {
+        count = 0;
+    }
+    const auto extension = static_cast<uint8_t>(address >> USER_MEMORY_EXTENSION_ADDRESS_Pos);
+    const auto extensionAndNumber = static_cast<uint8_t>((extension << USER_MEMORY_EXTENSION_Pos) | count);
+    apduSetApciCommand(response, APCI_USER_MEMORY_RESPONSE_PDU, 0);
+    response[USER_MEMORY_EXTENSION_NUMBER_INDEX] = extensionAndNumber;
+    response[USER_MEMORY_ADDRESS_HIGH_INDEX] = static_cast<uint8_t>(address >> BITS_PER_OCTET);
+    response[USER_MEMORY_ADDRESS_LOW_INDEX] = static_cast<uint8_t>(address);
+    responseLength = static_cast<uint8_t>(count + USER_MEMORY_DATA_INDEX - TPCI_OCTET_COUNT);
+    return SystemBServiceResult::Response;
+}
+
+bool SystemBServices::inUserMemory(const uint32_t address, const uint32_t count) const
+{
+    const SystemBLayout& layout = store.memoryLayout();
+    return (count != 0) && (address >= layout.allocationStart) && (address < layout.allocationEnd) &&
+           (count <= layout.allocationEnd - address);
 }
 
 SystemBServiceResult SystemBServices::userManufacturerInfo(const uint8_t* apdu, uint8_t* response,

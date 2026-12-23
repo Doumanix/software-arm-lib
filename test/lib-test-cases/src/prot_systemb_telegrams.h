@@ -434,6 +434,49 @@ inline Telegrams telUserManufacturerInfo(const int seq, const int id, const int 
         telAckRx(seq));
 }
 
+/** One telegram like tel() with the length of @p octets */
+inline Telegram telOctets(const TelegramType type, const unsigned int loopCount, const std::vector<int>& octets)
+{
+    Telegram telegram = {type, static_cast<int>(octets.size()), loopCount, 0, nullptr, {}};
+    const size_t count = std::min<size_t>(octets.size(), TelegramBufferSize);
+    std::transform(octets.begin(), octets.begin() + count, telegram.bytes,
+                   [](const int octet) { return static_cast<unsigned char>(octet); });
+    return telegram;
+}
+
+// A_UserMemory_Read (KNX 03_03_07 3.5.6.2 Figure 79, APCI 1011000000b), A_UserMemory_Write (3.5.6.3 Figure 81,
+// 1011000010b) and A_UserMemory_Response (Figure 80, 1011000001b): extNumber holds the address extension in bit 7..4
+// and the number in bit 3..0, then the address high and low and the data. The length field counts the octets behind
+// the TPCI: the APCI octet, extNumber, the address and the data.
+constexpr int USER_MEMORY_READ_APCI = 0xC0;
+constexpr int USER_MEMORY_WRITE_APCI = 0xC2;
+constexpr int USER_MEMORY_RESPONSE_APCI = 0xC1;
+constexpr int USER_MEMORY_HEADER_LENGTH = 4;
+constexpr int USER_MEMORY_EXTENSION_Pos = 4;
+
+/** A user memory request with @p apci from 10.0.1 and its T_ACK */
+inline Telegrams telUserMemoryRequest(const int seq, const int apci, const int extNumber, const int hi, const int lo,
+                                      const std::vector<int>& data)
+{
+    std::vector<int> octets = {0xB0, 0xA0, 0x01, 0xA0, 0x00,
+                               0x60 + USER_MEMORY_HEADER_LENGTH + static_cast<int>(data.size()), tpciData(seq) - 1,
+                               apci, extNumber, hi, lo};
+    octets.insert(octets.end(), data.begin(), data.end());
+    return telegrams(telOctets(TEL_RX, 0, octets), telAckTx(seq));
+}
+
+/** A_UserMemory_Response to 10.0.1 with the number and the data @p data, and its T_ACK */
+inline Telegrams telUserMemoryResponse(const int seq, const int extension, const int hi, const int lo,
+                                       const std::vector<int>& data)
+{
+    const int extNumber = (extension << USER_MEMORY_EXTENSION_Pos) | static_cast<int>(data.size());
+    std::vector<int> octets = {0xB0, 0xA0, 0x00, 0xA0, 0x01,
+                               0x60 + USER_MEMORY_HEADER_LENGTH + static_cast<int>(data.size()), tpciData(seq) - 1,
+                               USER_MEMORY_RESPONSE_APCI, extNumber, hi, lo};
+    octets.insert(octets.end(), data.begin(), data.end());
+    return telegrams(telOctets(TEL_TX, 0, octets), telAckRx(seq));
+}
+
 // step function to check applicationRunning() of the SYSTEM B under test
 inline void checkSystemBApplicationRunning([[maybe_unused]] void* state, unsigned int running)
 {
