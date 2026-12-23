@@ -44,6 +44,11 @@ constexpr uint8_t LPDU_EXTENDED_MAX_APDU_LENGTH = 254; //!< Longest APDU of an e
 constexpr uint8_t LPDU_EXTENDED_FRAME_FORMAT_STANDARD = 0;
 
 /**
+ * Largest hop count, the field has three bits (KNX 03_03_03 v02.01.01 2.4.2.2, p. 11: hop count in [0 ... 7])
+ */
+constexpr uint8_t LPDU_HOP_COUNT_MAX = 7;
+
+/**
  * Default physical address 15.15.255
  */
 constexpr uint16_t PHY_ADDR_DEFAULT = 0xffff;
@@ -180,6 +185,27 @@ bool isGroupAddress(const uint8_t* telegram);
  * @param telegram Pointer to the telegram buffer, the frame type must be set
  */
 void setGroupAddressType(uint8_t* telegram);
+
+/**
+ * @brief Get the hop count of a telegram.
+ * @details Bits 4..6 of octet 5 of a standard frame, bits 4..6 of the extended control field (octet 1) of an
+ *          extended frame (KNX 03_02_02 v01.03.03 2.2.4.1, Figure 30, p. 27, and 2.2.5.3, p. 29; network control
+ *          field of the NPDU: KNX 03_03_03 v02.01.01 2.1, p. 6).
+ * @param telegram Pointer to the telegram buffer, the frame type must be set
+ * @return The hop count, 0..LPDU_HOP_COUNT_MAX
+ */
+[[nodiscard]] uint8_t hopCount(const uint8_t* telegram);
+
+/**
+ * @brief Set the hop count of a telegram.
+ * @details Bits 4..6 of octet 5 of a standard frame, bits 4..6 of the extended control field (octet 1) of an
+ *          extended frame (KNX 03_02_02 v01.03.03 2.2.4.1, Figure 30, p. 27, and 2.2.5.3, p. 29; network control
+ *          field of the NPDU: KNX 03_03_03 v02.01.01 2.1, p. 6). Only these three bits change.
+ *          Call it after initNpdu(), which sets hop count 6.
+ * @param telegram Pointer to the telegram buffer, the frame type must be set
+ * @param hopCount The hop count, 0..LPDU_HOP_COUNT_MAX; only its three low bits are used, a larger value is masked
+ */
+void setHopCount(uint8_t* telegram, uint8_t hopCount);
 
 /**
  * Get the extended frame format (EFF) of a telegram
