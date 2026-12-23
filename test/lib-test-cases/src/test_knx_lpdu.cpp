@@ -418,6 +418,116 @@ TEST_CASE("LPDU frame format and length field from the APDU length","[SBLIB][KNX
     CHECK(apduLength(telegram) == LPDU_STANDARD_MAX_APDU_LENGTH + 1);
 }
 
+namespace
+{
+    // Hop count in bits 4..6 of octet 5 of a standard frame and of CTRLE of an extended frame (KNX 03_02_02 v01.03.03
+    // 2.2.4.1, Figure 30, p. 27, and 2.2.5.3, p. 29), values 0..7 (KNX 03_03_03 v02.01.01 2.4.2.2, p. 11)
+    constexpr uint8_t HOP_COUNT_Msk = LPDU_HOP_COUNT_MAX << HOP_COUNT_Pos;
+    constexpr uint8_t NOT_HOP_COUNT_BITS = static_cast<uint8_t>(~HOP_COUNT_Msk); // AT and length or AT and EFF
+    constexpr uint8_t STANDARD_NL_HOP_COUNT = 6; // KNX 03_03_07 v02.01.01 hop_count_type "standard NL hop count"
+    constexpr uint8_t TEST_BUFFER_SIZE = sizeof(EXTENDED_GROUP);
+
+    /**
+     * Write each hop count into a copy of a frame, with the other bits of the octet cleared and set, and check that
+     * only the hop count bits of that octet change. The octet holds the complement of the hop count before.
+     */
+    template<size_t FRAME_SIZE>
+    void checkHopCountOctet(const uint8_t (&frame)[FRAME_SIZE], const uint8_t hopCountOctet)
+    {
+        static_assert(FRAME_SIZE <= TEST_BUFFER_SIZE, "frame does not fit into the test buffer");
+        uint8_t telegram[TEST_BUFFER_SIZE];
+        uint8_t expected[TEST_BUFFER_SIZE];
+
+        for (const uint8_t otherBits: {static_cast<uint8_t>(0), NOT_HOP_COUNT_BITS})
+        {
+            for (uint8_t value = 0; value <= LPDU_HOP_COUNT_MAX; value++)
+            {
+                CAPTURE(otherBits, value);
+                const uint8_t complement = LPDU_HOP_COUNT_MAX & static_cast<uint8_t>(~value);
+                memcpy(telegram, frame, FRAME_SIZE);
+                telegram[hopCountOctet] = otherBits | static_cast<uint8_t>(complement << HOP_COUNT_Pos);
+                memcpy(expected, frame, FRAME_SIZE);
+                expected[hopCountOctet] = otherBits | static_cast<uint8_t>(value << HOP_COUNT_Pos);
+
+                CHECK(hopCount(telegram) == complement);
+                setHopCount(telegram, value);
+                CHECK(hopCount(telegram) == value);
+                CHECK(memcmp(telegram, expected, FRAME_SIZE) == 0);
+            }
+
+            // a value above 7 is masked to its three low bits
+            memcpy(telegram, frame, FRAME_SIZE);
+            telegram[hopCountOctet] = otherBits;
+            memcpy(expected, frame, FRAME_SIZE);
+            expected[hopCountOctet] = otherBits | HOP_COUNT_Msk;
+            setHopCount(telegram, UINT8_MAX);
+            CHECK(hopCount(telegram) == LPDU_HOP_COUNT_MAX);
+            CHECK(memcmp(telegram, expected, FRAME_SIZE) == 0);
+
+            expected[hopCountOctet] = otherBits;
+            setHopCount(telegram, LPDU_HOP_COUNT_MAX + 1);
+            CHECK(hopCount(telegram) == 0);
+            CHECK(memcmp(telegram, expected, FRAME_SIZE) == 0);
+        }
+    }
+} // namespace
+
+TEST_CASE("LPDU hop count of a standard and an extended frame", "[SBLIB][KNX][LPDU]")
+{
+    CHECK(hopCount(STANDARD_GROUP) == STANDARD_NL_HOP_COUNT);
+    CHECK(hopCount(STANDARD_PHYSICAL) == STANDARD_NL_HOP_COUNT);
+    CHECK(hopCount(EXTENDED_GROUP) == STANDARD_NL_HOP_COUNT);
+    CHECK(hopCount(EXTENDED_PHYSICAL) == 3);
+    CHECK(hopCount(EXTENDED_ZONE) == STANDARD_NL_HOP_COUNT);
+
+    SECTION("standard frame: octet 5")
+    {
+        checkHopCountOctet(STANDARD_GROUP, STANDARD_LENGTH_OCTET);
+        checkHopCountOctet(STANDARD_PHYSICAL, STANDARD_LENGTH_OCTET);
+    }
+
+    SECTION("extended frame: CTRLE in octet 1, octet 5 is the low octet of the destination address")
+    {
+        checkHopCountOctet(EXTENDED_GROUP, EXTENDED_CTRLE_OCTET);
+        checkHopCountOctet(EXTENDED_PHYSICAL, EXTENDED_CTRLE_OCTET);
+    }
+}
+
+TEST_CASE("LPDU hop count after initNpdu()", "[SBLIB][KNX][LPDU]")
+{
+    constexpr uint8_t UNTOUCHED = 0xAA;
+    uint8_t telegram[telegramBufferSize(LPDU_EXTENDED_MAX_APDU_LENGTH)];
+    memset(telegram, UNTOUCHED, sizeof(telegram));
+    initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD);
+
+    // standard frame: initNpdu() sets hop count 6, setHopCount() keeps the address type and the length
+    initNpdu(telegram, SHORT_APDU_LENGTH);
+    CHECK(hopCount(telegram) == STANDARD_NL_HOP_COUNT);
+    setHopCount(telegram, LPDU_HOP_COUNT_MAX);
+    CHECK(hopCount(telegram) == LPDU_HOP_COUNT_MAX);
+    CHECK(telegram[STANDARD_LENGTH_OCTET] == (HOP_COUNT_Msk | SHORT_APDU_LENGTH));
+    CHECK(apduLength(telegram) == SHORT_APDU_LENGTH);
+    CHECK_FALSE(isGroupAddress(telegram));
+    setGroupAddressType(telegram);
+    CHECK(hopCount(telegram) == LPDU_HOP_COUNT_MAX);
+    initNpdu(telegram, SHORT_APDU_LENGTH);
+    CHECK(hopCount(telegram) == STANDARD_NL_HOP_COUNT);
+
+    // extended frame: the hop count is in CTRLE, EFF, the length field and octet 5 stay
+    memset(telegram, UNTOUCHED, sizeof(telegram));
+    initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD);
+    initNpdu(telegram, LPDU_STANDARD_MAX_APDU_LENGTH + 1);
+    CHECK(hopCount(telegram) == STANDARD_NL_HOP_COUNT);
+    setHopCount(telegram, 0);
+    CHECK(hopCount(telegram) == 0);
+    CHECK(telegram[EXTENDED_CTRLE_OCTET] == LPDU_EXTENDED_FRAME_FORMAT_STANDARD);
+    CHECK(telegram[EXTENDED_LENGTH_OCTET] == LPDU_STANDARD_MAX_APDU_LENGTH + 1);
+    CHECK(telegram[EXTENDED_DESTINATION_LOW_OCTET] == UNTOUCHED);
+    CHECK(extendedFrameFormat(telegram) == LPDU_EXTENDED_FRAME_FORMAT_STANDARD);
+    initNpdu(telegram, LPDU_STANDARD_MAX_APDU_LENGTH + 1);
+    CHECK(hopCount(telegram) == STANDARD_NL_HOP_COUNT);
+}
+
 TEST_CASE("LPDU telegram buffer size for the longest APDU", "[SBLIB][KNX][LPDU]")
 {
     // KNX 03_02_02 v01.03.03 2.4.2, p. 38: a correct standard frame has 8..23 octets, a correct extended frame
