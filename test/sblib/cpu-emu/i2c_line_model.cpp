@@ -8,24 +8,16 @@
  */
 
 #include "i2c_line_model.h"
+#include "i2c_emu_registers.h"
 #include "LPC11xx.h"
 #include "sblib/timer.h"
 
 namespace
 {
-    // PIO0_4 = SCL, PIO0_5 = SDA (UM10398 15.6, Table 218), bits of the GPIO port 0 registers (chapter 12, Table 173)
-    constexpr uint32_t PIN_SCL_Pos = 4;
-    constexpr uint32_t PIN_SCL_Msk = 1u << PIN_SCL_Pos;
-    constexpr uint32_t PIN_SDA_Pos = 5;
-    constexpr uint32_t PIN_SDA_Msk = 1u << PIN_SDA_Pos;
+    using namespace i2c_emu_registers;
 
     // Indices of the MASKED_ACCESS words the model watches: SCL, SDA, both (12.4.1)
     constexpr uint32_t WATCHED_PINS[]{PIN_SCL_Msk, PIN_SDA_Msk, PIN_SCL_Msk | PIN_SDA_Msk};
-
-    // IOCON FUNC bits 2:0, 0: GPIO (chapter 8, Table 116 and Table 117)
-    constexpr uint32_t IOCON_FUNC_Pos = 0;
-    constexpr uint32_t IOCON_FUNC_Msk = 0x7u << IOCON_FUNC_Pos;
-    constexpr uint32_t IOCON_FUNC_GPIO = 0x0;
 
     bool isGpio(const uint32_t iocon)
     {
@@ -83,19 +75,20 @@ bool I2cLineModel::step()
     for (const uint32_t pins: WATCHED_PINS)
     {
         const uint32_t value = _LPC_GPIO0.MASKED_ACCESS[pins];
-        if (value != MARKER)
+        if (value == MARKER)
         {
-            changed = true;
-            if (sclOut && ((pins & PIN_SCL_Msk) != 0))
-            {
-                sclLatch = (value & PIN_SCL_Msk) != 0;
-            }
-            if (sdaOut && ((pins & PIN_SDA_Msk) != 0))
-            {
-                sdaLatch = (value & PIN_SDA_Msk) != 0;
-            }
-            _LPC_GPIO0.MASKED_ACCESS[pins] = MARKER;
+            continue;
         }
+        changed = true;
+        if (sclOut && ((pins & PIN_SCL_Msk) != 0))
+        {
+            sclLatch = (value & PIN_SCL_Msk) != 0;
+        }
+        if (sdaOut && ((pins & PIN_SDA_Msk) != 0))
+        {
+            sdaLatch = (value & PIN_SDA_Msk) != 0;
+        }
+        _LPC_GPIO0.MASKED_ACCESS[pins] = MARKER;
     }
     sclOutput = sclOut;
     sdaOutput = sdaOut;
