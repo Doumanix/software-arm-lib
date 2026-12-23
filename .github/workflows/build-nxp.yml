@@ -1,0 +1,417 @@
+name: Build and NXP parts on Linux
+
+on:
+  push:
+    branches: ['ci/build-nxp']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    name: ${{ matrix.head.name }} ${{ matrix.preset }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        head:
+          - { name: cmsis-lpc11xx-licenses, sha: 3076853bc52f2f175697ce75a8187c2da31f60f0 }
+          - { name: host-test-wait-hooks, sha: 33c991f4a0b69c1e622ff7777789ea97e904c752 }
+          - { name: i2c-master-tests, sha: 4b70eacd37c83fcab3f6d0dc40f5bdbe2869b215 }
+          - { name: i2c-bus-recovery-test, sha: fb53b5a0cbefc76fdd0c98661183172ce39d5f68 }
+          - { name: examples-drop-lpcopen-i2c, sha: f09415c00b00db43bff4cc305db39f59f36910ac }
+          - { name: ds3231-negative-temperature, sha: 2a210f946e16b732147c72e80a2b8fe4593d1ad6 }
+          - { name: soft-uart-image-check, sha: ed8bbc0f6a11ab935fcc829e65ee7458bd2844d9 }
+          - { name: blu-shared-sections, sha: 19ed218f0d370917c916d0e48c99d8ba47c7666c }
+          - { name: lpc11xx-readme, sha: 655129afdb71b0dee675b9d9d8375626ceb5fd5c }
+          - { name: lpc11xx-logger-helper, sha: 5c0180d75cd5d1a7f2b04077d7af5cdae3b3c083 }
+          - { name: lpc11xx-release-libraries, sha: 00db117c3d43724b3383461851c37fce133061cb }
+          - { name: lpc11xx-linker-script-readme, sha: e1e950981a339a06eb7597bd947110a2fb0889b3 }
+          - { name: mcux-examples-section-flags, sha: 6b40d0f368e05562f4fb2383ce39346e09394a9a }
+          - { name: mcux-heliovent-startup, sha: f02b4946512493a55e3ca0180b4cfa6722266c63 }
+          - { name: mcux-bootloader-section-flags, sha: 8796c66d2aa1486133e5a557086f0d8ed0035759 }
+          - { name: mcux-updater-xtext, sha: 5bd2ef6f76f4605fbfb671635ab60d3aeedf9536 }
+          - { name: remove-crp-header, sha: d7765374242abbe2167465a1f652b2f89d842ead }
+          - { name: lpcopen-notes, sha: 8cff86fd00d5a7cd57bb3797495be7a41cae8e81 }
+          - { name: u8glib-remove-lpcopen-symbol, sha: 2cea66ed3012bded5ca5b581bf94b5104147a6ee }
+          - { name: lpc11xx-toolchain-dir, sha: 5b3595bc8142ce66ebb4bc531d3e826420970d5f }
+          - { name: u8glib-cmake, sha: b24d8bead3a6c83a42782c3cb7cb7e18cf0f029e }
+          - { name: remove-memory-layout, sha: c716f827988269c0cba3f1e1b101ecf50ff86cb2 }
+          - { name: sblib-ide-debug-og, sha: d546b01e3ed72f1e3c39f800cff50a00917264c6 }
+          - { name: build-lpc-script, sha: 4bbd49b2ba86910f9f4cd8a20624cad2d3b48c6d }
+          - { name: build-lpc-script-tests, sha: 8cc383458a8e5aba85176ebd1d004487719ece15 }
+        preset: [x64]
+    env:
+      HEAD_NAME: ${{ matrix.head.name }}
+      HEAD_SHA: ${{ matrix.head.sha }}
+      PRESET: ${{ matrix.preset }}
+      LOG_DIR: ${{ github.workspace }}/logs
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++
+
+      - name: Check out ${{ matrix.head.name }}
+        run: |
+          git checkout --detach "$HEAD_SHA"
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          mkdir -p "$LOG_DIR"
+          {
+            g++ --version | sed -n 1p
+            cmake --version | sed -n 1p
+            echo "ninja $(ninja --version)"
+          } > "$LOG_DIR/tools.log"
+          cat "$LOG_DIR/tools.log"
+
+      - name: Configure
+        working-directory: test/lib-test-cases
+        run: |
+          log="$LOG_DIR/$HEAD_NAME-$PRESET-configure.log"
+          if ! cmake --preset "$PRESET" > "$log" 2>&1; then
+            tail -n 40 "$log"
+            exit 1
+          fi
+
+      - name: Build and test Debug and Release
+        working-directory: test/lib-test-cases
+        run: |
+          bin="cmake-build/$PRESET"
+          rc=0
+          for cfg in Debug Release; do
+            log="$LOG_DIR/$HEAD_NAME-$PRESET-$cfg"
+            status=ok
+            if ! cmake --build "$bin" --config "$cfg" \
+                --target lib-test-cases_x64 > "$log-build.log" 2>&1; then
+              status=build_failed
+              grep -m 10 'error' "$log-build.log" || true
+            elif ! ctest --test-dir "$bin" -C "$cfg" --no-tests=error \
+                --output-on-failure > "$log-ctest.log" 2>&1; then
+              status=ctest_failed
+              tail -n 40 "$log-ctest.log"
+            fi
+            exe=$(find "$bin" -type f -name lib-test-cases_x64 \
+              -path "*/$cfg/*" -print -quit 2> /dev/null || true)
+            if [ "$status" != build_failed ] && [ -z "$exe" ]; then
+              status=exe_missing
+            fi
+            if [ "$status" != build_failed ] && [ -n "$exe" ]; then
+              xml="$(dirname "$exe")/lib-test-cases_x64_result.xml"
+              if [ -f "$xml" ]; then
+                cp "$xml" "$log-junit.xml"
+              fi
+              if ! "$exe" -w NoTests > "$log-catch.log" 2>&1; then
+                if [ "$status" = ok ]; then
+                  status=catch_failed
+                fi
+              fi
+              tail -n 2 "$log-catch.log"
+              line=$(grep -m 1 '^All tests passed' "$log-catch.log" || true)
+              if [ -n "$line" ]; then
+                re='s/.*\(([0-9]+) assertions? in ([0-9]+) test cases?\).*/'
+                cases=$(echo "$line" | sed -E "${re}\2/")
+              else
+                cases=$(grep -m 1 '^test cases:' "$log-catch.log" \
+                  | sed -E 's/^test cases: *([0-9]+).*/\1/' || true)
+              fi
+              if [ -z "$cases" ] || [ "$cases" = 0 ]; then
+                status=no_tests
+              fi
+            fi
+            echo "$cfg $status" >> "$LOG_DIR/status.txt"
+            echo "$HEAD_NAME $PRESET $cfg: $status"
+            if [ "$status" != ok ]; then
+              rc=1
+            fi
+          done
+          exit "$rc"
+
+      - name: Summary
+        if: always()
+        run: |
+          compiler=$(head -n 1 "$LOG_DIR/tools.log" 2>/dev/null || true)
+          {
+            echo "### $HEAD_NAME ($HEAD_SHA), preset $PRESET"
+            echo
+            echo "Compiler: \`${compiler:-unknown}\`"
+            echo
+            echo "| Configuration | Result | Test cases | Assertions | Warnings |"
+            echo "|---|---|---|---|---|"
+            for cfg in Debug Release; do
+              log="$LOG_DIR/$HEAD_NAME-$PRESET-$cfg"
+              status=$(awk -v c="$cfg" '$1 == c { print $2 }' \
+                "$LOG_DIR/status.txt" 2>/dev/null || true)
+              cases=""
+              asserts=""
+              line=$(grep -m 1 '^All tests passed' "$log-catch.log" \
+                2>/dev/null || true)
+              if [ -n "$line" ]; then
+                re='s/.*\(([0-9]+) assertions? in ([0-9]+) test cases?\).*/'
+                asserts=$(echo "$line" | sed -E "${re}\1/")
+                cases=$(echo "$line" | sed -E "${re}\2/")
+              else
+                cases=$(grep -m 1 '^test cases:' "$log-catch.log" \
+                  2>/dev/null | sed -E 's/^test cases: *([0-9]+).*/\1/' || true)
+                asserts=$(grep -m 1 '^assertions:' "$log-catch.log" \
+                  2>/dev/null | sed -E 's/^assertions: *([0-9]+).*/\1/' || true)
+              fi
+              warnings=$(grep -c 'warning:' "$log-build.log" 2>/dev/null || true)
+              echo "| $cfg | ${status:-not run} | ${cases:--} | ${asserts:--} | ${warnings:--} |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build-nxp-${{ matrix.head.name }}-${{ matrix.preset }}
+          path: logs/
+          if-no-files-found: warn
+
+  lpc-build:
+    name: LPC build and images (stack head)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      HEAD_NAME: build-lpc-script-tests
+      HEAD_SHA: 8cc383458a8e5aba85176ebd1d004487719ece15
+      SOURCE_DATE_EPOCH: '1763600000'
+      LOG_DIR: ${{ github.workspace }}/logs
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check out the stack head
+        id: head
+        run: |
+          git checkout --detach "$HEAD_SHA"
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          mkdir -p "$LOG_DIR"
+          {
+            cmake --version | sed -n 1p
+            uname -srm
+          } > "$LOG_DIR/tools.log"
+          cat "$LOG_DIR/tools.log"
+
+      # The build script downloads the pinned Arm GNU Toolchain and Ninja
+      # and checks their SHA-256. It takes a compiler or Ninja found in
+      # PATH instead, so the script runs with a PATH in which every folder
+      # holding ninja or arm-none-eabi-* is replaced by a copy of links
+      # without them.
+      - name: Build all LPC images with the build script
+        run: |
+          unset ARM_TOOLCHAIN_PATH NINJA
+          build_dir="$RUNNER_TEMP/build-lpc"
+          shadow="$RUNNER_TEMP/path-without-tools"
+          clean_path=""
+          i=0
+          IFS=: read -r -a dirs <<< "$PATH"
+          for d in "${dirs[@]}"; do
+            [ -d "$d" ] || continue
+            if compgen -G "$d/ninja" > /dev/null \
+                || compgen -G "$d/arm-none-eabi-*" > /dev/null; then
+              i=$((i + 1))
+              mkdir -p "$shadow/$i"
+              for f in "$d"/*; do
+                case "${f##*/}" in
+                  ninja | arm-none-eabi-*) ;;
+                  *) ln -s "$f" "$shadow/$i/" ;;
+                esac
+              done
+              d="$shadow/$i"
+            fi
+            clean_path="${clean_path:+$clean_path:}$d"
+          done
+          for tool in ninja arm-none-eabi-gcc; do
+            if (PATH="$clean_path"; command -v "$tool"); then
+              echo "$tool is still in PATH"
+              exit 1
+            fi
+          done
+          log="$LOG_DIR/build-lpc.log"
+          status=ok
+          if ! PATH="$clean_path" cmake "-DSB_BUILD_DIR=$build_dir" \
+              -P script/build-lpc.cmake > "$log" 2>&1; then
+            status=build_failed
+            tail -n 40 "$log"
+          fi
+          grep -m 1 '^-- Compiler from ' "$log" || true
+          grep -m 1 '^-- Ninja from ' "$log" || true
+          if [ "$status" = ok ] \
+              && ! grep -q '^-- Compiler from \.toolchain: .* 14\.2\.1 ' "$log"; then
+            status=no_downloaded_compiler
+          fi
+          if [ "$status" = ok ] \
+              && ! grep -q '^-- Ninja from \.toolchain: ' "$log"; then
+            status=no_downloaded_ninja
+          fi
+          if [ -f "$build_dir/build-lpc-summary.txt" ]; then
+            cp "$build_dir/build-lpc-summary.txt" "$LOG_DIR/"
+          fi
+          if [ -d "$build_dir/logs" ]; then
+            cp -r "$build_dir/logs" "$LOG_DIR/build-lpc-logs"
+          fi
+          echo "build $status" >> "$LOG_DIR/status.txt"
+          echo "build: $status"
+          test "$status" = ok
+
+      - name: Test the build script
+        if: ${{ !cancelled() && steps.head.outcome == 'success' }}
+        run: |
+          version=$(sed -n 's/^NINJA_VERSION=//p' script/tool-pins.txt | tr -d '\r')
+          ninja="$PWD/.toolchain/ninja-$version/ninja"
+          log="$LOG_DIR/test-build-lpc.log"
+          status=ok
+          if [ ! -x "$ninja" ]; then
+            status=ninja_missing
+          elif ! cmake "-DNINJA=$ninja" "-DT_WORK_DIR=$RUNNER_TEMP" \
+              -P script/test/test-build-lpc.cmake > "$log" 2>&1; then
+            status=test_failed
+            grep -E '^FAIL' "$log" | head -n 20 || true
+            tail -n 20 "$log"
+          fi
+          if [ "$status" != ninja_missing ]; then
+            line=$(grep -E '^test-build-lpc: [0-9]+ cases' "$log" | tail -n 1 || true)
+            echo "${line:-no summary line}"
+            re='^test-build-lpc: ([0-9]+) cases, ([0-9]+) passed, 0 failed, 0 skipped$'
+            if [ -z "$line" ]; then
+              if [ "$status" = ok ]; then
+                status=no_summary
+              fi
+            elif [[ ! $line =~ $re ]]; then
+              if [ "$status" = ok ]; then
+                status=cases_skipped
+              fi
+            elif [ "${BASH_REMATCH[1]}" = 0 ] \
+                || [ "${BASH_REMATCH[1]}" != "${BASH_REMATCH[2]}" ]; then
+              status=no_tests
+            fi
+          fi
+          echo "test $status" >> "$LOG_DIR/status.txt"
+          echo "test: $status"
+          test "$status" = ok
+
+      # Reference: the same commit built on Windows and Linux with the Arm
+      # GNU Toolchain 14.2.rel1 and SOURCE_DATE_EPOCH=1763600000.
+      - name: Compare the images with the reference
+        if: ${{ !cancelled() && steps.head.outcome == 'success' }}
+        run: |
+          build_dir="$RUNNER_TEMP/build-lpc"
+          expected="$LOG_DIR/expected-images.sha256"
+          cat > "$expected" << 'EOF'
+          dced0b71f5264ffbb4031677918cadca2a73ec45d53b8fed7ba8dfb1566a3d8a  examples_example-serial-soft_uart/Debug/example-serial-soft_uart_arm.bin
+          312972239cdb7747bb9d672f8b79a4040ab17c688037f7c1427c13c44a071731  examples_example-serial-soft_uart/Debug/example-serial-soft_uart_arm.hex
+          da09961c2c73ceac478ceb1f0257a822ea5510d381b2d6e81d903487bdf30bf4  examples_example-serial-soft_uart/Release/example-serial-soft_uart_arm.bin
+          24ef777a85d857ed51d2245baa671e484ce338749fb4ef2f097e5a5067ffe984  examples_example-serial-soft_uart/Release/example-serial-soft_uart_arm.hex
+          c9b21e3f61335f6804377380c225cc26d55ea95f18d9c40cd88348ed43fae1d4  firmware_updater_bootloader/Debug/bootloader_arm.bin
+          63784f1f3405a1da1c74fa58af14e2f1ab4ec7a2a50813dc26930c21ec8eac73  firmware_updater_bootloader/Debug/bootloader_arm.hex
+          c9b21e3f61335f6804377380c225cc26d55ea95f18d9c40cd88348ed43fae1d4  firmware_updater_bootloader/Debug/bootloader.bin
+          c055e6bf861f0e5010cb18196228da9b7e9be0e08acebc87bb57baddf621dafe  firmware_updater_bootloader/Release/bootloader_arm.bin
+          961786a9b9dff50000836dc8693e23d6ec9d3dac8dd5b5ff1196a8ef322378af  firmware_updater_bootloader/Release/bootloader_arm.hex
+          c055e6bf861f0e5010cb18196228da9b7e9be0e08acebc87bb57baddf621dafe  firmware_updater_bootloader/Release/bootloader.bin
+          a6cf084311b7991309d2af3598ad44872899b062869b23f5261042db9fc7f153  firmware_updater_bootloaderupdater/bootloader_arm/Debug/bootloader_arm.bin
+          084a8f077c1c9045bf2e6cb5d6d4c36e4a3d7f414aa9c7fb9fba9149d6e37d2a  firmware_updater_bootloaderupdater/bootloader_arm/Debug/bootloader_arm.hex
+          a6cf084311b7991309d2af3598ad44872899b062869b23f5261042db9fc7f153  firmware_updater_bootloaderupdater/bootloader_arm/Debug/bootloader.bin
+          c055e6bf861f0e5010cb18196228da9b7e9be0e08acebc87bb57baddf621dafe  firmware_updater_bootloaderupdater/bootloader_arm/Release/bootloader_arm.bin
+          961786a9b9dff50000836dc8693e23d6ec9d3dac8dd5b5ff1196a8ef322378af  firmware_updater_bootloaderupdater/bootloader_arm/Release/bootloader_arm.hex
+          c055e6bf861f0e5010cb18196228da9b7e9be0e08acebc87bb57baddf621dafe  firmware_updater_bootloaderupdater/bootloader_arm/Release/bootloader.bin
+          a1a316205a1ad276f9d79c5955b3097487ffd3a91b95585b82a2de0808ea756e  firmware_updater_bootloaderupdater/Debug/bootloaderupdater_arm.bin
+          2c88a3cfcde8937cb281ed03de6d1bc0889a0464f3334c0a2eb4e723ca7e09dc  firmware_updater_bootloaderupdater/Debug/bootloaderupdater_arm.hex
+          995fc82a4091c24424d4f01098fb7e44c3c1d870b9428169c745db4701735c2b  firmware_updater_bootloaderupdater/Release/bootloaderupdater_arm.bin
+          8122621a8917181a435ab0b49c90251f98b68624db579c0b80e8c4b802c1cfda  firmware_updater_bootloaderupdater/Release/bootloaderupdater_arm.hex
+          EOF
+          actual="$LOG_DIR/images.sha256"
+          : > "$actual"
+          if [ -d "$build_dir" ]; then
+            ( cd "$build_dir" \
+              && find . -type f \( -name '*.bin' -o -name '*.hex' \) \
+              | sed 's|^\./||' | LC_ALL=C sort \
+              | while read -r f; do sha256sum -- "$f"; done ) > "$actual"
+          fi
+          awk '{ sub(/^\*/, "", $2) }
+            NR == FNR { want[$2] = $1; next } { got[$2] = $1 }
+            END {
+              for (f in want) {
+                if (!(f in got)) print "missing " f
+                else if (got[f] != want[f]) print "differs " f
+              }
+              for (f in got) if (!(f in want)) print "extra   " f
+            }' "$expected" "$actual" | LC_ALL=C sort -k2 > "$LOG_DIR/images-diff.txt"
+          total=$(wc -l < "$expected")
+          bad=$(grep -c -v '^extra' "$LOG_DIR/images-diff.txt" || true)
+          echo "$((total - bad)) of $total images equal" > "$LOG_DIR/images-count.txt"
+          cat "$LOG_DIR/images-count.txt"
+          status=ok
+          if [ -s "$LOG_DIR/images-diff.txt" ]; then
+            status=images_differ
+            cat "$LOG_DIR/images-diff.txt"
+          fi
+          echo "images $status" >> "$LOG_DIR/status.txt"
+          echo "images: $status"
+          test "$status" = ok
+
+      - name: Summary
+        if: always()
+        run: |
+          log="$LOG_DIR/build-lpc.log"
+          compiler=$(grep -m 1 '^-- Compiler from ' "$log" 2>/dev/null \
+            | sed 's/^-- //' || true)
+          ninja=$(grep -m 1 '^-- Ninja from ' "$log" 2>/dev/null \
+            | sed 's/^-- //' || true)
+          tests=$(grep -E '^test-build-lpc: [0-9]+ cases' \
+            "$LOG_DIR/test-build-lpc.log" 2>/dev/null | tail -n 1 \
+            | sed 's/^test-build-lpc: //' || true)
+          images=$(cat "$LOG_DIR/images-count.txt" 2>/dev/null || true)
+          result() {
+            awk -v s="$1" '$1 == s { print $2 }' "$LOG_DIR/status.txt" \
+              2>/dev/null || true
+          }
+          build=$(result build)
+          test=$(result test)
+          compare=$(result images)
+          {
+            echo "### $HEAD_NAME ($HEAD_SHA), LPC build"
+            echo
+            echo "Compiler: \`${compiler:-unknown}\`"
+            echo
+            echo "Ninja: \`${ninja:-unknown}\`"
+            echo
+            echo "| Step | Result | Details |"
+            echo "|---|---|---|"
+            echo "| script/build-lpc.cmake | ${build:-not run} | - |"
+            echo "| script/test/test-build-lpc.cmake | ${test:-not run} | ${tests:--} |"
+            echo "| Images against the reference | ${compare:-not run} | ${images:--} |"
+            if [ -s "$LOG_DIR/images-diff.txt" ]; then
+              echo
+              echo "Images that differ from the reference:"
+              echo
+              echo '```'
+              cat "$LOG_DIR/images-diff.txt"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build-nxp-${{ env.HEAD_NAME }}-lpc
+          path: logs/
+          if-no-files-found: warn
