@@ -23,7 +23,7 @@
  ****************************************************/
 
 #include <sblib/i2c/CCS811.h>
-#include <sblib/i2c_master.h>
+#include "sblib/i2c_master.h"
 #include <sblib/timer.h>
 #include <sblib/digital_pin.h>
 
@@ -42,15 +42,6 @@ namespace
     constexpr uint16_t BASELINE_I2C_ERROR = 0;
     // readErrorID(): all bits set, the value is not an ERROR_ID the driver produces (0 means no error)
     constexpr uint8_t ERROR_ID_I2C_ERROR = 0xFF;
-
-    void initI2cMaster()
-    {
-        // Keep a bit rate the application has chosen
-        if (!i2cMaster.isInitialized())
-        {
-            i2cMaster.init();
-        }
-    }
 } // namespace
 
 
@@ -58,7 +49,7 @@ bool CCS811Class::begin(const uint8_t I2C_ADDR, const int WAKE_PIN) {
     delay(70); // from datasheet - up to 70ms on the first Reset after new application download; up to 20ms delay after power on
     _I2C_ADDR = I2C_ADDR;
     _WAKE_PIN = WAKE_PIN;
-    initI2cMaster();
+    i2cMaster.initIfNeeded();
     pinMode(_WAKE_PIN, OUTPUT); // set WAKE pin as OUTPUT
 
     uint8_t hw_id = readHW_ID();

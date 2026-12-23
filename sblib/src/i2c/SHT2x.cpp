@@ -27,7 +27,7 @@
  */
 
 #include <sblib/i2c/SHT2x.h>
-#include <sblib/i2c_master.h>
+#include "sblib/i2c_master.h"
 #include <sblib/timer.h>
 #include <cmath>
 
@@ -70,11 +70,7 @@ typedef enum
 
 void SHT2xClass::Init()
 {
-    // Keep a bit rate the application has chosen
-    if (!i2cMaster.isInitialized())
-    {
-        i2cMaster.init();
-    }
+    i2cMaster.initIfNeeded();
 
     uint8_t result;
     const uint8_t command = eReadUserReg;

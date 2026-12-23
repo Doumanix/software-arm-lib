@@ -39,7 +39,7 @@
  */
 
 #include <sblib/i2c/SHT4x.h>
-#include <sblib/i2c_master.h>
+#include "sblib/i2c_master.h"
 #include <sblib/timer.h>
 
 
@@ -56,11 +56,7 @@ namespace
 
 bool SHT4xClass::init()
 {
-    // Keep a bit rate the application has chosen
-    if (!i2cMaster.isInitialized())
-    {
-        i2cMaster.init();
-    }
+    i2cMaster.initIfNeeded();
 
     const bool initialized = writeCommand(Sht4xCommand::softReset);
     delay(1);

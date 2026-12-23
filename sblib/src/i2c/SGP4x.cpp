@@ -12,7 +12,7 @@
 
 #include <cstdint>
 #include <sblib/i2c/SGP4x.h>
-#include <sblib/i2c_master.h>
+#include "sblib/i2c_master.h"
 #include <sblib/timer.h>
 #include <sblib/bits.h>
 
@@ -96,11 +96,7 @@ SGP4xResult SGP4xClass::readSensor(Sgp4xCommand command, uint8_t* commandBuffer,
 
 SGP4xResult SGP4xClass::init(const uint32_t samplingIntervalMs)
 {
-    // Keep a bit rate the application has chosen
-    if (!i2cMaster.isInitialized())
-    {
-        i2cMaster.init();
-    }
+    i2cMaster.initIfNeeded();
     rawVocTics = 0;
     rawNoxTics = 0;
     vocIndexValue = -1;

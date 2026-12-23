@@ -9,13 +9,12 @@
  */
 
 #include <sblib/i2c/ds3231.h>
-#include <sblib/i2c_master.h>
+#include "sblib/i2c_master.h"
 
 namespace
 {
     // Time limit of each I2C access. The driver uses no clock stretching; the register address is sent first and the
-    // registers are read in a second transfer, as before. The DS3231 data sheet is not at hand: the default of the
-    // I2C master is an assumption.
+    // registers are read in a second transfer, as before. The default time limit of the I2C master applies.
     constexpr uint32_t I2C_TIMEOUT_MS = I2cMaster::DEFAULT_TIMEOUT_MS;
 } // namespace
 
@@ -31,11 +30,7 @@ namespace
 *****************************************************************************/
 void Ds3231::Ds3231Init()
 {
-    // Keep a bit rate the application has chosen
-    if (!i2cMaster.isInitialized())
-    {
-        i2cMaster.init();
-    }
+    i2cMaster.initIfNeeded();
 }
 
 /*****************************************************************************
@@ -85,7 +80,7 @@ bool Ds3231::SetTime(const ds3231_time_t time)
     //Make sure data is within range.
     if (!((time.seconds > 59) || (time.minutes > 59) || (time.hours > max_hour)))
     {
-        return i2cMaster.writeWithRetry(DS3231_I2C_ADRS, (const uint8_t*)data, data_length, I2C_TIMEOUT_MS) ==
+        return i2cMaster.writeWithRetry(DS3231_I2C_ADRS, data, data_length, I2C_TIMEOUT_MS) ==
                I2cMasterResult::Ok;
     }
     return false;
@@ -112,7 +107,7 @@ bool Ds3231::GetTime(ds3231_time_t* time)
     uint8_t data[3];
 
     data[0] = SECONDS;
-    if (i2cMaster.writeWithRetry(DS3231_I2C_ADRS, (const uint8_t*)data, 1, I2C_TIMEOUT_MS) == I2cMasterResult::Ok &&
+    if (i2cMaster.writeWithRetry(DS3231_I2C_ADRS, data, 1, I2C_TIMEOUT_MS) == I2cMasterResult::Ok &&
         i2cMaster.readWithRetry(DS3231_I2C_ADRS, data, 3, I2C_TIMEOUT_MS) == I2cMasterResult::Ok)
     {
         time->seconds = bcd_2_uchar(data[0]);
@@ -162,7 +157,7 @@ bool Ds3231::SetCalendar(const ds3231_calendar_t calendar)
                                                          (calendar.date > 31)) || ((calendar.month < 1) || (calendar.month > 12)) ||
           (calendar.year > 99)))
     {
-        return i2cMaster.writeWithRetry(DS3231_I2C_ADRS, (const uint8_t*)data, data_length, I2C_TIMEOUT_MS) ==
+        return i2cMaster.writeWithRetry(DS3231_I2C_ADRS, data, data_length, I2C_TIMEOUT_MS) ==
                I2cMasterResult::Ok;
     }
     return false;
@@ -189,7 +184,7 @@ bool Ds3231::GetCalendar(ds3231_calendar_t* calendar)
     uint8_t data[4];
 
     data[0] = DAY;
-    if (i2cMaster.writeWithRetry(DS3231_I2C_ADRS, (const uint8_t*)data, 1, I2C_TIMEOUT_MS) == I2cMasterResult::Ok &&
+    if (i2cMaster.writeWithRetry(DS3231_I2C_ADRS, data, 1, I2C_TIMEOUT_MS) == I2cMasterResult::Ok &&
         i2cMaster.readWithRetry(DS3231_I2C_ADRS, data, 4, I2C_TIMEOUT_MS) == I2cMasterResult::Ok)
     {
         calendar->day = bcd_2_uchar(data[0]);
@@ -342,7 +337,7 @@ bool Ds3231::SetAlarm(const ds3231_alrm_t& alarm, const bool bAlarmNumber)
           (alarm.hours > max_hour) || (alarm.day < 1) || (alarm.day > 7) ||
           (alarm.date < 1) || (alarm.date > 31)))
     {
-        return i2cMaster.writeWithRetry(DS3231_I2C_ADRS, (const uint8_t*)data, data_length, I2C_TIMEOUT_MS) ==
+        return i2cMaster.writeWithRetry(DS3231_I2C_ADRS, data, data_length, I2C_TIMEOUT_MS) ==
                I2cMasterResult::Ok;
     }
     else
@@ -374,7 +369,7 @@ bool Ds3231::GetAlarm(ds3231_alrm_t* alarm, const bool bAlarmNumber)
     if (bAlarmNumber)
     {
         data[0] = ALRM1_SECONDS;
-        if (i2cMaster.writeWithRetry(DS3231_I2C_ADRS, (const uint8_t*)data, 1, I2C_TIMEOUT_MS) == I2cMasterResult::Ok &&
+        if (i2cMaster.writeWithRetry(DS3231_I2C_ADRS, data, 1, I2C_TIMEOUT_MS) == I2cMasterResult::Ok &&
             i2cMaster.readWithRetry(DS3231_I2C_ADRS, data, 4, I2C_TIMEOUT_MS) == I2cMasterResult::Ok)
         {
             bRet = true;
@@ -406,7 +401,7 @@ bool Ds3231::GetAlarm(ds3231_alrm_t* alarm, const bool bAlarmNumber)
     {
         data[0] = ALRM2_MINUTES;
 
-        if (i2cMaster.writeWithRetry(DS3231_I2C_ADRS, (const uint8_t*)data, 1, I2C_TIMEOUT_MS) == I2cMasterResult::Ok &&
+        if (i2cMaster.writeWithRetry(DS3231_I2C_ADRS, data, 1, I2C_TIMEOUT_MS) == I2cMasterResult::Ok &&
             i2cMaster.readWithRetry(DS3231_I2C_ADRS, data, 3, I2C_TIMEOUT_MS) == I2cMasterResult::Ok)
         {
             bRet = true;
@@ -462,7 +457,7 @@ bool Ds3231::SetCtrlStatReg(const ds3231_cntl_stat_t data, const bool bSetContro
         local_data[data_length++] = data.status;
 
     // users responsibility to make sure data is logical
-    return i2cMaster.writeWithRetry(DS3231_I2C_ADRS, (const uint8_t*)local_data, 3, I2C_TIMEOUT_MS) ==
+    return i2cMaster.writeWithRetry(DS3231_I2C_ADRS, local_data, 3, I2C_TIMEOUT_MS) ==
            I2cMasterResult::Ok;
 }
 
@@ -486,8 +481,7 @@ bool Ds3231::GetCtrlStatReg(ds3231_cntl_stat_t* data)
 {
     uint8_t local_data[2] = {0, 0};
     local_data[0] = CONTROL;
-    if (i2cMaster.writeWithRetry(DS3231_I2C_ADRS, (const uint8_t*)local_data, 1, I2C_TIMEOUT_MS) ==
-                I2cMasterResult::Ok &&
+    if (i2cMaster.writeWithRetry(DS3231_I2C_ADRS, local_data, 1, I2C_TIMEOUT_MS) == I2cMasterResult::Ok &&
         i2cMaster.readWithRetry(DS3231_I2C_ADRS, local_data, 2, I2C_TIMEOUT_MS) == I2cMasterResult::Ok)
     {
         data->control = local_data[0];
@@ -711,7 +705,7 @@ float Ds3231::GetTemperature()
     float fRet = -999.f;
     uint8_t data[4];
     data[0] = MSB_TEMP;
-    if (i2cMaster.writeWithRetry(DS3231_I2C_ADRS, (const uint8_t*)data, 1, I2C_TIMEOUT_MS) == I2cMasterResult::Ok &&
+    if (i2cMaster.writeWithRetry(DS3231_I2C_ADRS, data, 1, I2C_TIMEOUT_MS) == I2cMasterResult::Ok &&
         i2cMaster.readWithRetry(DS3231_I2C_ADRS, data, 4, I2C_TIMEOUT_MS) == I2cMasterResult::Ok)
     {
         //iRet= int(data[0] << 8); iRet |= int(data[1]);  //HEX

@@ -6,7 +6,7 @@
  */
 
 #include <sblib/i2c/ds2482.h>
-#include <sblib/i2c_master.h>
+#include "sblib/i2c_master.h"
 
 namespace
 {
@@ -28,15 +28,6 @@ namespace
     // the bit read (SBR) from it, so a failure is never taken as a presence pulse or a 1 bit, and wireSearch() ends
     // at its wireReset(). The 0xFF of the read functions would show PPD, SD and SBR as set.
     constexpr uint8_t I2C_ERROR_STATUS = 0x00;
-
-    void initI2cMaster()
-    {
-        // Keep a bit rate the application has chosen
-        if (!i2cMaster.isInitialized())
-        {
-            i2cMaster.init();
-        }
-    }
 } // namespace
 
 //I2C *i2c_DS2842;
@@ -44,14 +35,14 @@ namespace
 
 // Constructor with no parameters for compatability with OneWire lib
 OneWireDS2482::OneWireDS2482() {
-    initI2cMaster();
+    i2cMaster.initIfNeeded();
 }
 
 OneWireDS2482::OneWireDS2482(const uint8_t address) {
     // Address is determined by two pins on the DS2482 AD1/AD0
     // Pass 0b00, 0b01, 0b10 or 0b11
     mAddress = 0x18 | address;
-    initI2cMaster();
+    i2cMaster.initIfNeeded();
 }
 
 uint8_t OneWireDS2482::getAddress() const
