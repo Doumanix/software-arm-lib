@@ -23,10 +23,10 @@
 // specified or not, it's ok to hide it from the compiler with the preprocessor's help.
 #define register // must be declared before the LPC11xx.h include
 
-#if defined(__LPC11XX__)
+#include <sblib/platform_detect.h>
+
+#if defined(SBLIB_PLATFORM_LPC11XX)
 #   include <LPC11xx.h>
-#else
-#   error "Unsupported platform"
 #endif
 
 #include <cstdint>
