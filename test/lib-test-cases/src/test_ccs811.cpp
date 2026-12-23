@@ -25,24 +25,24 @@
 
 namespace
 {
-    constexpr uint32_t PIN_SCL_Pos = 4;
-    constexpr uint32_t PIN_SCL_Msk = 1u << PIN_SCL_Pos;
-    constexpr uint32_t PIN_SDA_Pos = 5;
-    constexpr uint32_t PIN_SDA_Msk = 1u << PIN_SDA_Pos;
+    using namespace i2c_emu_registers;
 
     // A stall advances the time by one millisecond more than the time limit of the access, so it times out at once
     constexpr uint32_t STALL_MS = I2cMaster::DEFAULT_TIMEOUT_MS + 1;
 
-    // One access with retry takes at most 3 * (10 + 1) ms (access, bus recovery, access)
-    constexpr uint32_t FAILED_ACCESS_UPPER_BOUND_MS = 33;
+    // A failed access with retry: access, bus recovery, access (i2c_master.h), each ends at the latest one
+    // millisecond after the time limit, as a stall
+    constexpr uint32_t RETRY_PARTS = 3;
+    constexpr uint32_t FAILED_ACCESS_UPPER_BOUND_MS = RETRY_PARTS * STALL_MS;
 
     // Access not acknowledged at SLA+W (address 0x5A: 0xB4)
-    const std::vector<I2cModelStep> NAK_STEPS{{0x08, 0}, {0x20, 0}};
+    const std::vector<I2cModelStep> NAK_STEPS{{STATUS_START_SENT, 0}, {STATUS_ADDRESS_WRITE_NAK, 0}};
     const std::vector<std::string> NAK_BUS{"S", "08:ADDR B4", "20:P"};
 
     // START sent, then no further state (SCL held); the I2C master times out, recovers the bus (SDA is free, no
     // pulse) and tries once more with the same result
-    const std::vector<I2cModelStep> STALL_STEPS{{0x08, 0}, {I2C_MODEL_STALL, 0}, {0x08, 0}, {I2C_MODEL_STALL, 0}};
+    const std::vector<I2cModelStep> STALL_STEPS{
+            {STATUS_START_SENT, 0}, {I2C_MODEL_STALL, 0}, {STATUS_START_SENT, 0}, {I2C_MODEL_STALL, 0}};
 
     enum class Call : uint8_t
     {
@@ -72,10 +72,7 @@ namespace
 
     Run run(const std::vector<I2cModelStep>& steps, const Call call)
     {
-        I2cBusModel::resetRegisters();
-        LPC_GPIO0->DATA = PIN_SCL_Msk | PIN_SDA_Msk;
-        LPC_GPIO0->DIR = 0;
-        i2cMaster.init();
+        I2cBusModel::initMaster();
 
         CCS811Class sensor;
         I2cBusModel model(steps);
@@ -84,70 +81,78 @@ namespace
         const uint32_t start = 0xFFFFFF00u;
         setMillis(start);
         model.start();
-        Run r;
+        Run outcome;
         switch (call)
         {
-        case Call::ReadStatus:
-            r.result = static_cast<uint8_t>(sensor.readStatus());
-            break;
-        case Call::GetBaseline:
-            r.result = sensor.getBaseline();
-            break;
-        case Call::ReadErrorId:
-            // Status with the ERROR bit set: the error ID is returned
-            r.result = static_cast<uint8_t>(sensor.readErrorID(0x01));
-            break;
+            case Call::ReadStatus:
+                outcome.result = static_cast<uint8_t>(sensor.readStatus());
+                break;
+            case Call::GetBaseline:
+                outcome.result = sensor.getBaseline();
+                break;
+            case Call::ReadErrorId:
+                // Status with the ERROR bit set: the error ID is returned
+                outcome.result = static_cast<uint8_t>(sensor.readErrorID(0x01));
+                break;
         }
-        r.elapsedMs = millis() - start;
+        outcome.elapsedMs = millis() - start;
         const bool idle = model.waitIdle();
         model.stop();
         REQUIRE(idle);
-        r.bus = model.busActions();
-        r.stepsUsed = model.stepsUsed();
-        r.overrun = model.overrun();
-        return r;
+        outcome.bus = model.busActions();
+        outcome.stepsUsed = model.stepsUsed();
+        outcome.overrun = model.overrun();
+        return outcome;
     }
 } // namespace
 
 TEST_CASE("I2C CCS811 readStatus reads the STATUS register", "[i2c][ccs811]")
 {
     // Write 0x00, repeated START, read 1 byte: FW_MODE, APP_VALID and DATA_READY set
-    const std::vector<I2cModelStep> steps{{0x08, 0}, {0x18, 0}, {0x28, 0}, {0x10, 0}, {0x40, 0}, {0x58, 0x98}};
+    const std::vector<I2cModelStep> steps{{STATUS_START_SENT, 0},       {STATUS_ADDRESS_WRITE_ACK, 0},
+                                          {STATUS_DATA_SENT_ACK, 0},    {STATUS_REPEATED_START_SENT, 0},
+                                          {STATUS_ADDRESS_READ_ACK, 0}, {STATUS_DATA_RECEIVED_NAK, 0x98}};
 
-    const Run r = run(steps, Call::ReadStatus);
+    const Run outcome = run(steps, Call::ReadStatus);
 
-    REQUIRE(r.result == 0x98);
-    REQUIRE(r.stepsUsed == steps.size());
-    REQUIRE_FALSE(r.overrun);
-    REQUIRE(r.bus == std::vector<std::string>{"S", "08:ADDR B4", "18:TX 00", "28:Sr", "10:ADDR B5", "40:NACK", "58:P"});
+    REQUIRE(outcome.result == 0x98);
+    REQUIRE(outcome.stepsUsed == steps.size());
+    REQUIRE_FALSE(outcome.overrun);
+    REQUIRE(outcome.bus ==
+            std::vector<std::string>{"S", "08:ADDR B4", "18:TX 00", "28:Sr", "10:ADDR B5", "40:NACK", "58:P"});
 }
 
 TEST_CASE("I2C CCS811 getBaseline reads the BASELINE register", "[i2c][ccs811]")
 {
     // Write 0x11, repeated START, read 2 bytes
-    const std::vector<I2cModelStep> steps{{0x08, 0}, {0x18, 0}, {0x28, 0},  {0x10, 0},
-                                          {0x40, 0}, {0x50, 0x12}, {0x58, 0x34}};
+    const std::vector<I2cModelStep> steps{{STATUS_START_SENT, 0},          {STATUS_ADDRESS_WRITE_ACK, 0},
+                                          {STATUS_DATA_SENT_ACK, 0},       {STATUS_REPEATED_START_SENT, 0},
+                                          {STATUS_ADDRESS_READ_ACK, 0},    {STATUS_DATA_RECEIVED_ACK, 0x12},
+                                          {STATUS_DATA_RECEIVED_NAK, 0x34}};
 
-    const Run r = run(steps, Call::GetBaseline);
+    const Run outcome = run(steps, Call::GetBaseline);
 
-    REQUIRE(r.result == 0x1234);
-    REQUIRE(r.stepsUsed == steps.size());
-    REQUIRE_FALSE(r.overrun);
-    REQUIRE(r.bus == std::vector<std::string>{"S", "08:ADDR B4", "18:TX 11", "28:Sr", "10:ADDR B5", "40:ACK", "50:NACK",
-                                              "58:P"});
+    REQUIRE(outcome.result == 0x1234);
+    REQUIRE(outcome.stepsUsed == steps.size());
+    REQUIRE_FALSE(outcome.overrun);
+    REQUIRE(outcome.bus == std::vector<std::string>{"S", "08:ADDR B4", "18:TX 11", "28:Sr", "10:ADDR B5", "40:ACK",
+                                                    "50:NACK", "58:P"});
 }
 
 TEST_CASE("I2C CCS811 readErrorID reads the ERROR_ID register", "[i2c][ccs811]")
 {
     // Write 0xE0, repeated START, read 1 byte: HEATER_FAULT
-    const std::vector<I2cModelStep> steps{{0x08, 0}, {0x18, 0}, {0x28, 0}, {0x10, 0}, {0x40, 0}, {0x58, 0x10}};
+    const std::vector<I2cModelStep> steps{{STATUS_START_SENT, 0},       {STATUS_ADDRESS_WRITE_ACK, 0},
+                                          {STATUS_DATA_SENT_ACK, 0},    {STATUS_REPEATED_START_SENT, 0},
+                                          {STATUS_ADDRESS_READ_ACK, 0}, {STATUS_DATA_RECEIVED_NAK, 0x10}};
 
-    const Run r = run(steps, Call::ReadErrorId);
+    const Run outcome = run(steps, Call::ReadErrorId);
 
-    REQUIRE(r.result == 0x10);
-    REQUIRE(r.stepsUsed == steps.size());
-    REQUIRE_FALSE(r.overrun);
-    REQUIRE(r.bus == std::vector<std::string>{"S", "08:ADDR B4", "18:TX E0", "28:Sr", "10:ADDR B5", "40:NACK", "58:P"});
+    REQUIRE(outcome.result == 0x10);
+    REQUIRE(outcome.stepsUsed == steps.size());
+    REQUIRE_FALSE(outcome.overrun);
+    REQUIRE(outcome.bus ==
+            std::vector<std::string>{"S", "08:ADDR B4", "18:TX E0", "28:Sr", "10:ADDR B5", "40:NACK", "58:P"});
 }
 
 TEST_CASE("I2C CCS811 reads give the defined value if the address is not acknowledged", "[i2c][ccs811]")
@@ -155,12 +160,12 @@ TEST_CASE("I2C CCS811 reads give the defined value if the address is not acknowl
     const Call call = GENERATE(Call::ReadStatus, Call::GetBaseline, Call::ReadErrorId);
     const uint16_t expected = expectedAfterError(call);
 
-    const Run r = run(NAK_STEPS, call);
+    const Run outcome = run(NAK_STEPS, call);
 
-    REQUIRE(r.result == expected);
-    REQUIRE(r.stepsUsed == NAK_STEPS.size());
-    REQUIRE_FALSE(r.overrun);
-    REQUIRE(r.bus == NAK_BUS);
+    REQUIRE(outcome.result == expected);
+    REQUIRE(outcome.stepsUsed == NAK_STEPS.size());
+    REQUIRE_FALSE(outcome.overrun);
+    REQUIRE(outcome.bus == NAK_BUS);
 }
 
 TEST_CASE("I2C CCS811 reads give the defined value if the access stalls", "[i2c][ccs811]")
@@ -168,12 +173,12 @@ TEST_CASE("I2C CCS811 reads give the defined value if the access stalls", "[i2c]
     const Call call = GENERATE(Call::ReadStatus, Call::GetBaseline, Call::ReadErrorId);
     const uint16_t expected = expectedAfterError(call);
 
-    const Run r = run(STALL_STEPS, call);
+    const Run outcome = run(STALL_STEPS, call);
 
-    REQUIRE(r.result == expected);
-    REQUIRE(r.stepsUsed == STALL_STEPS.size());
-    REQUIRE_FALSE(r.overrun);
+    REQUIRE(outcome.result == expected);
+    REQUIRE(outcome.stepsUsed == STALL_STEPS.size());
+    REQUIRE_FALSE(outcome.overrun);
     // Each of the two accesses takes 1 ms (START) + STALL_MS, the bus recovery takes no time (SDA free)
-    REQUIRE(r.elapsedMs == 2 * (1 + STALL_MS));
-    REQUIRE(r.elapsedMs <= FAILED_ACCESS_UPPER_BOUND_MS);
+    REQUIRE(outcome.elapsedMs == 2 * (1 + STALL_MS));
+    REQUIRE(outcome.elapsedMs <= FAILED_ACCESS_UPPER_BOUND_MS);
 }

@@ -192,6 +192,43 @@ namespace
     }
 
     /**
+     * @brief Wait for the START. Without it within half the time limit: forced access (15.10.6.3, Fig 59). STO with
+     *        STA still set sends no STOP; the controller acts as if a STOP was received and transmits the START.
+     * @return false if the START did not follow within the whole time limit
+     */
+    bool waitForStart(const uint32_t start, const uint32_t timeoutMs)
+    {
+        if (waitForStateChange(start, timeoutMs / 2))
+        {
+            return true;
+        }
+        LPC_I2C->CONSET = CON_STO;
+        return waitForStateChange(start, timeoutMs);
+    }
+
+    /**
+     * @brief SLA+W or data sent, ACK (Table 236): load the next byte, or a repeated START for the bytes to receive.
+     * @return false if nothing is left to send or to receive; the caller then sends the STOP
+     */
+    bool sendNext(Transfer& transfer)
+    {
+        if (transfer.txDone < transfer.txLength)
+        {
+            LPC_I2C->DAT = transfer.txData[transfer.txDone];
+            ++transfer.txDone;
+            continueWith(0, 0);
+            return true;
+        }
+        if (transfer.rxLength == 0)
+        {
+            return false;
+        }
+        transfer.receiving = true;
+        continueWith(CON_STA, 0);
+        return true;
+    }
+
+    /**
      * @brief Run the master state machine until the transfer ends.
      */
     I2cMasterResult runTransfer(Transfer& transfer, const uint32_t timeoutMs)
@@ -202,79 +239,61 @@ namespace
         LPC_I2C->CONCLR = CON_SI | CON_STA | CON_AA;
         LPC_I2C->CONSET = CON_I2EN | CON_STA;
 
-        if (!waitForStateChange(start, timeoutMs / 2))
+        if (!waitForStart(start, timeoutMs))
         {
-            // No START within half the time limit: forced access (15.10.6.3, Fig 59). STO with STA still set sends
-            // no STOP; the controller acts as if a STOP was received and transmits the START.
-            LPC_I2C->CONSET = CON_STO;
-            if (!waitForStateChange(start, timeoutMs))
-            {
-                resetController();
-                return I2cMasterResult::Timeout;
-            }
+            resetController();
+            return I2cMasterResult::Timeout;
         }
 
         while (true)
         {
             const uint32_t status = LPC_I2C->STAT & STATUS_CODE_Msk;
-            if ((status == STATUS_START_SENT) || (status == STATUS_REPEATED_START_SENT))
+            switch (status)
             {
-                LPC_I2C->DAT = addressByte(transfer);
-                continueWith(0, CON_STA);
-            }
-            else if ((status == STATUS_ADDRESS_WRITE_ACK) || (status == STATUS_DATA_SENT_ACK))
-            {
-                if (transfer.txDone < transfer.txLength)
-                {
-                    LPC_I2C->DAT = transfer.txData[transfer.txDone];
-                    ++transfer.txDone;
-                    continueWith(0, 0);
-                }
-                else if (transfer.rxLength > 0)
-                {
-                    transfer.receiving = true;
-                    continueWith(CON_STA, 0);
-                }
-                else
-                {
+                case STATUS_START_SENT:
+                case STATUS_REPEATED_START_SENT:
+                    LPC_I2C->DAT = addressByte(transfer);
+                    continueWith(0, CON_STA);
+                    break;
+
+                case STATUS_ADDRESS_WRITE_ACK:
+                case STATUS_DATA_SENT_ACK:
+                    if (!sendNext(transfer))
+                    {
+                        return stopWith(I2cMasterResult::Ok, start, timeoutMs);
+                    }
+                    break;
+
+                case STATUS_ADDRESS_WRITE_NAK:
+                case STATUS_ADDRESS_READ_NAK:
+                    return stopWith(I2cMasterResult::AddressNak, start, timeoutMs);
+
+                case STATUS_DATA_SENT_NAK:
+                    return stopWith(I2cMasterResult::DataNak, start, timeoutMs);
+
+                case STATUS_ARBITRATION_LOST:
+                    continueWith(0, CON_STA | CON_AA);
+                    return I2cMasterResult::ArbitrationLost;
+
+                case STATUS_ADDRESS_READ_ACK:
+                    acknowledgeNext(transfer);
+                    break;
+
+                case STATUS_DATA_RECEIVED_ACK:
+                    storeReceived(transfer);
+                    acknowledgeNext(transfer);
+                    break;
+
+                case STATUS_DATA_RECEIVED_NAK:
+                    storeReceived(transfer);
                     return stopWith(I2cMasterResult::Ok, start, timeoutMs);
-                }
-            }
-            else if ((status == STATUS_ADDRESS_WRITE_NAK) || (status == STATUS_ADDRESS_READ_NAK))
-            {
-                return stopWith(I2cMasterResult::AddressNak, start, timeoutMs);
-            }
-            else if (status == STATUS_DATA_SENT_NAK)
-            {
-                return stopWith(I2cMasterResult::DataNak, start, timeoutMs);
-            }
-            else if (status == STATUS_ARBITRATION_LOST)
-            {
-                continueWith(0, CON_STA | CON_AA);
-                return I2cMasterResult::ArbitrationLost;
-            }
-            else if (status == STATUS_ADDRESS_READ_ACK)
-            {
-                acknowledgeNext(transfer);
-            }
-            else if (status == STATUS_DATA_RECEIVED_ACK)
-            {
-                storeReceived(transfer);
-                acknowledgeNext(transfer);
-            }
-            else if (status == STATUS_DATA_RECEIVED_NAK)
-            {
-                storeReceived(transfer);
-                return stopWith(I2cMasterResult::Ok, start, timeoutMs);
-            }
-            else if (status == STATUS_BUS_ERROR)
-            {
-                return stopWith(I2cMasterResult::BusError, start, timeoutMs);
-            }
-            else
-            {
-                resetController();
-                return I2cMasterResult::BusError;
+
+                case STATUS_BUS_ERROR:
+                    return stopWith(I2cMasterResult::BusError, start, timeoutMs);
+
+                default:
+                    resetController();
+                    return I2cMasterResult::BusError;
             }
 
             if (!waitForStateChange(start, timeoutMs))
@@ -316,6 +335,57 @@ namespace
             LPC_GPIO0->DIR &= ~pinMask;
         }
         delayMicroseconds(I2cMaster::RECOVERY_HALF_PERIOD_US);
+    }
+
+    /**
+     * @brief Clock pulses on SCL until the slave releases SDA, at most RECOVERY_PULSES_MAX (15.10.6.4).
+     * @return Ok with SDA high, BusError with SDA still low after the last pulse, Timeout if SCL stays low: a device
+     *         that holds SCL low cannot be resolved by the master.
+     */
+    I2cMasterResult clockUntilSdaHigh(const uint32_t start, const uint32_t limitMs)
+    {
+        for (uint32_t pulses = 0; (LPC_GPIO0->DATA & PIN_SDA_Msk) == 0; ++pulses)
+        {
+            if (pulses >= I2cMaster::RECOVERY_PULSES_MAX)
+            {
+                return I2cMasterResult::BusError;
+            }
+            if (!waitPinHigh(PIN_SCL_Msk, start, limitMs))
+            {
+                return I2cMasterResult::Timeout;
+            }
+            pullLow(PIN_SCL_Msk, true);
+            pullLow(PIN_SCL_Msk, false);
+        }
+        return I2cMasterResult::Ok;
+    }
+
+    /**
+     * @brief STOP on the GPIO lines: SDA low while SCL is low, SCL released, then SDA released while SCL is high.
+     * @return Ok only with SDA high after the STOP: a slave that took the clock of the STOP as one more bit can hold it
+     *         (BusError). Timeout if SCL stays low.
+     */
+    I2cMasterResult sendRecoveryStop(const uint32_t start, const uint32_t limitMs)
+    {
+        if (!waitPinHigh(PIN_SCL_Msk, start, limitMs))
+        {
+            return I2cMasterResult::Timeout;
+        }
+        pullLow(PIN_SCL_Msk, true);
+        pullLow(PIN_SDA_Msk, true);
+        LPC_GPIO0->DIR &= ~PIN_SCL_Msk;
+        const bool sclReleased = waitPinHigh(PIN_SCL_Msk, start, limitMs);
+        delayMicroseconds(I2cMaster::RECOVERY_HALF_PERIOD_US);
+        pullLow(PIN_SDA_Msk, false);
+        if (!sclReleased)
+        {
+            return I2cMasterResult::Timeout;
+        }
+        if ((LPC_GPIO0->DATA & PIN_SDA_Msk) == 0)
+        {
+            return I2cMasterResult::BusError;
+        }
+        return I2cMasterResult::Ok;
     }
 } // namespace
 
@@ -381,52 +451,13 @@ I2cMasterResult I2cMaster::recoverBus(const uint32_t timeoutMs)
     LPC_GPIO0->DIR &= ~(PIN_SCL_Msk | PIN_SDA_Msk);
     setPinFunction(IOCON_FUNC_GPIO);
 
-    I2cMasterResult result = I2cMasterResult::Ok;
-    uint32_t pulses = 0;
-    while ((LPC_GPIO0->DATA & PIN_SDA_Msk) == 0)
-    {
-        if (pulses >= RECOVERY_PULSES_MAX)
-        {
-            result = I2cMasterResult::BusError;
-            break;
-        }
-        // SCL held low by a device cannot be resolved by the master (15.10.6.4)
-        if (!waitPinHigh(PIN_SCL_Msk, start, timeoutMs))
-        {
-            result = I2cMasterResult::Timeout;
-            break;
-        }
-        pullLow(PIN_SCL_Msk, true);
-        pullLow(PIN_SCL_Msk, false);
-        ++pulses;
-    }
-
+    I2cMasterResult result = clockUntilSdaHigh(start, timeoutMs);
     if (result == I2cMasterResult::Ok)
     {
-        if (!waitPinHigh(PIN_SCL_Msk, start, timeoutMs))
-        {
-            result = I2cMasterResult::Timeout;
-        }
-        else
-        {
-            // STOP: SDA low while SCL is low, SCL released, then SDA released while SCL is high
-            pullLow(PIN_SCL_Msk, true);
-            pullLow(PIN_SDA_Msk, true);
-            LPC_GPIO0->DIR &= ~PIN_SCL_Msk;
-            if (!waitPinHigh(PIN_SCL_Msk, start, timeoutMs))
-            {
-                result = I2cMasterResult::Timeout;
-            }
-            delayMicroseconds(RECOVERY_HALF_PERIOD_US);
-            pullLow(PIN_SDA_Msk, false);
-            // Ok only with SDA high after the STOP: a slave that took the clock of the STOP as one more bit can hold it
-            if ((result == I2cMasterResult::Ok) && ((LPC_GPIO0->DATA & PIN_SDA_Msk) == 0))
-            {
-                result = I2cMasterResult::BusError;
-            }
-        }
+        result = sendRecoveryStop(start, timeoutMs);
     }
 
+    // The pins are cleaned up here only, for every result
     setPinFunction(IOCON_FUNC_I2C);
     resetController();
     return result;

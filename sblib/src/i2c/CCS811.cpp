@@ -23,7 +23,7 @@
  ****************************************************/
 
 #include <sblib/i2c/CCS811.h>
-#include <sblib/i2c_master.h>
+#include "sblib/i2c_master.h"
 #include <sblib/timer.h>
 #include <sblib/digital_pin.h>
 
@@ -43,14 +43,10 @@ namespace
     // readErrorID(): all bits set, the value is not an ERROR_ID the driver produces (0 means no error)
     constexpr uint8_t ERROR_ID_I2C_ERROR = 0xFF;
 
-    void initI2cMaster()
-    {
-        // Keep a bit rate the application has chosen
-        if (!i2cMaster.isInitialized())
-        {
-            i2cMaster.init();
-        }
-    }
+    // BASELINE register: two bytes, the most significant first
+    constexpr uint8_t BASELINE_MSB_INDEX = 0;
+    constexpr uint8_t BASELINE_LSB_INDEX = 1;
+    constexpr uint32_t BITS_IN_BYTE = 8;
 } // namespace
 
 
@@ -58,7 +54,7 @@ bool CCS811Class::begin(const uint8_t I2C_ADDR, const int WAKE_PIN) {
     delay(70); // from datasheet - up to 70ms on the first Reset after new application download; up to 20ms delay after power on
     _I2C_ADDR = I2C_ADDR;
     _WAKE_PIN = WAKE_PIN;
-    initI2cMaster();
+    i2cMaster.initIfNeeded();
     pinMode(_WAKE_PIN, OUTPUT); // set WAKE pin as OUTPUT
 
     uint8_t hw_id = readHW_ID();
@@ -160,7 +156,7 @@ uint16_t CCS811Class::getBaseline(void) const
     {
         return BASELINE_I2C_ERROR;
     }
-    return ((uint8_t)buffer[0] << 8) + buffer[1];
+    return static_cast<uint16_t>((buffer[BASELINE_MSB_INDEX] << BITS_IN_BYTE) + buffer[BASELINE_LSB_INDEX]);
 }
 
 // set the baseline from before reading to the CCS811

@@ -16,25 +16,15 @@
 
 namespace
 {
-    // Control register bits, UM10398 Table 220 (CONSET) and Table 227 (CONCLR)
-    constexpr uint32_t CON_AA = 1u << 2;
-    constexpr uint32_t CON_SI = 1u << 3;
-    constexpr uint32_t CON_STO = 1u << 4;
-    constexpr uint32_t CON_STA = 1u << 5;
-    constexpr uint32_t CON_I2EN = 1u << 6;
+    using namespace i2c_emu_registers;
+
+    // Control register bits the model keeps (UM10398 Table 220 and Table 227)
     constexpr uint32_t CON_MASK = CON_AA | CON_SI | CON_STO | CON_STA | CON_I2EN;
 
     // Marks values written by the model (reserved bits, Table 220 and Table 222)
     constexpr uint32_t CONSET_MODEL_MARKER = 1u << 31;
     constexpr uint32_t DAT_MODEL_MARKER = 0xA5A50000u;
     constexpr uint32_t DAT_DRIVER_MASK = 0xFFFF0000u;
-
-    // Status codes the bus actions depend on (Table 236/237/242)
-    constexpr uint8_t STATUS_START_SENT = 0x08;
-    constexpr uint8_t STATUS_REPEATED_START_SENT = 0x10;
-    constexpr uint8_t STATUS_ARBITRATION_LOST = 0x38;
-    constexpr uint8_t STATUS_ADDRESS_READ_ACK = 0x40;
-    constexpr uint8_t STATUS_DATA_RECEIVED_ACK = 0x50;
 
     void writeStat(const uint32_t value)
     {
@@ -48,6 +38,26 @@ namespace
         snprintf(text, sizeof(text), "%02X", static_cast<unsigned>(value & 0xFFu));
         return text;
     }
+
+    /// @return "ADDR xx" in the START states, else "TX xx", for the byte the driver wrote to DAT
+    std::string datAction(const I2cModelRecord& record)
+    {
+        if ((record.status == STATUS_START_SENT) || (record.status == STATUS_REPEATED_START_SENT))
+        {
+            return "ADDR " + hexByte(record.dat);
+        }
+        return "TX " + hexByte(record.dat);
+    }
+
+    /// @return "ACK" or "NACK" for the next received byte, by AA in the control bits
+    std::string ackAction(const uint32_t control)
+    {
+        if ((control & CON_AA) != 0)
+        {
+            return "ACK";
+        }
+        return "NACK";
+    }
 } // namespace
 
 void I2cBusModel::resetRegisters()
@@ -55,13 +65,21 @@ void I2cBusModel::resetRegisters()
     _LPC_I2C.CONSET = 0;
     writeStat(I2C_MODEL_NO_STATE);
     _LPC_I2C.DAT = 0;
-    _LPC_I2C.SCLH = 4;
-    _LPC_I2C.SCLL = 4;
+    _LPC_I2C.SCLH = SCL_COUNT_RESET;
+    _LPC_I2C.SCLL = SCL_COUNT_RESET;
     _LPC_I2C.CONCLR = 0;
-    _LPC_SYSCON.SYSAHBCLKCTRL &= ~(1u << 5);
-    _LPC_SYSCON.PRESETCTRL &= ~(1u << 1);
+    _LPC_SYSCON.SYSAHBCLKCTRL &= ~SYS_AHB_CLK_CTRL_I2C;
+    _LPC_SYSCON.PRESETCTRL &= ~PRESET_CTRL_I2C_RST_N;
     _LPC_IOCON.PIO0_4 = 0;
     _LPC_IOCON.PIO0_5 = 0;
+}
+
+void I2cBusModel::initMaster(const I2cMasterSpeed speed)
+{
+    resetRegisters();
+    _LPC_GPIO0.DATA = PIN_SCL_Msk | PIN_SDA_Msk;
+    _LPC_GPIO0.DIR = 0;
+    i2cMaster.init(speed);
 }
 
 I2cBusModel::I2cBusModel(std::vector<I2cModelStep> steps) :
@@ -151,14 +169,7 @@ std::vector<std::string> I2cBusModel::busActions()
         std::string separator;
         if (record.datWritten)
         {
-            if ((record.status == STATUS_START_SENT) || (record.status == STATUS_REPEATED_START_SENT))
-            {
-                text += "ADDR " + hexByte(record.dat);
-            }
-            else
-            {
-                text += "TX " + hexByte(record.dat);
-            }
+            text += datAction(record);
             separator = " ";
         }
 
@@ -178,14 +189,7 @@ std::vector<std::string> I2cBusModel::busActions()
         }
         else if ((record.status == STATUS_ADDRESS_READ_ACK) || (record.status == STATUS_DATA_RECEIVED_ACK))
         {
-            if ((record.control & CON_AA) != 0)
-            {
-                text += separator + "ACK";
-            }
-            else
-            {
-                text += separator + "NACK";
-            }
+            text += separator + ackAction(record.control);
         }
         else if (!record.datWritten)
         {
@@ -315,17 +319,16 @@ void I2cBusModel::handleStep()
     record.control = control;
     addRecord(record);
 
-    if ((control & CON_STO) != 0)
+    // STOP sent (or, in state 0x00, internal recovery); the hardware clears STO (15.7.1, Table 242)
+    const bool stopSent = (control & CON_STO) != 0;
+    control &= ~CON_STO;
+    const bool startRequested = (control & CON_STA) != 0;
+    if (stopSent && !startRequested)
     {
-        // STOP sent (or, in state 0x00, internal recovery); the hardware clears STO (15.7.1, Table 242)
-        control &= ~CON_STO;
-        if ((control & CON_STA) == 0)
-        {
-            endTransfer();
-            return;
-        }
+        endTransfer();
+        return;
     }
-    else if ((lastStatus == STATUS_ARBITRATION_LOST) && ((control & CON_STA) == 0))
+    if (!stopSent && !startRequested && (lastStatus == STATUS_ARBITRATION_LOST))
     {
         // Bus released, not addressed slave (Table 236/237 0x38). The driver does not wait for the model here,
         // so the model writes nothing the driver could be writing at the same time.

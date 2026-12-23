@@ -14,7 +14,7 @@
 */
 
 #include <sblib/i2c/bh1750.h>
-#include <sblib/i2c_master.h>
+#include "sblib/i2c_master.h"
 
 namespace
 {
@@ -22,15 +22,6 @@ namespace
     // (delay() and measurementReady()). The BH1750 data sheet is not at hand: the default of the I2C master is an
     // assumption.
     constexpr uint32_t I2C_TIMEOUT_MS = I2cMaster::DEFAULT_TIMEOUT_MS;
-
-    void initI2cMaster()
-    {
-        // Keep a bit rate the application has chosen
-        if (!i2cMaster.isInitialized())
-        {
-            i2cMaster.init();
-        }
-    }
 } // namespace
 
 /**
@@ -41,7 +32,7 @@ namespace
  */
 BH1750::BH1750(const uint8_t addr)
 {
-    initI2cMaster();
+    i2cMaster.initIfNeeded();
     BH1750_I2CADDR = addr;
 }
 
@@ -53,7 +44,7 @@ BH1750::BH1750(const uint8_t addr)
 bool BH1750::begin(const Mode mode, const uint8_t addr)
 {
     LOG("begin");
-    initI2cMaster();
+    i2cMaster.initIfNeeded();
     if (addr)
     {
         BH1750_I2CADDR = addr;
@@ -64,7 +55,8 @@ bool BH1750::begin(const Mode mode, const uint8_t addr)
 }
 
 #ifdef BH1750_DEBUG
-static void _logAck(I2cMasterResult ack) {
+static void _logAck(I2cMasterResult ack)
+{
   switch (ack) {
     case I2cMasterResult::Ok:
       LOG("[BH1750] SUCCESS: All good");

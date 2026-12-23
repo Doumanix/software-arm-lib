@@ -67,43 +67,15 @@ public:
     {
         if (sclLow && !masterScl)
         {
-            if (slaveSda && ((pulseCount + 1) >= releaseAfter))
-            {
-                // SCL falls in the last pulse the slave needs: it releases SDA while SCL is low
-                slaveSda = false;
-            }
-            masterScl = true;
+            pullSclLow();
         }
-
         if (sdaLow != masterSda)
         {
-            const bool sclWasHigh = scl();
-            const bool sdaWasHigh = sda();
-            masterSda = sdaLow;
-            // A change of SDA while SCL stays high is a START or a STOP (UM10204 3.1.4)
-            if (sclWasHigh && !sdaWasHigh && sda())
-            {
-                ++stopCount;
-                if (holdAfterStop)
-                {
-                    // The slave takes the clock of the STOP as one more bit and pulls SDA low again
-                    holdAfterStop = false;
-                    holdSda(NEVER);
-                }
-            }
-            if (sclWasHigh && sdaWasHigh && !sda())
-            {
-                ++startCount;
-            }
+            changeSda(sdaLow);
         }
-
         if (!sclLow && masterScl)
         {
-            masterScl = false;
-            if (!masterSda)
-            {
-                ++pulseCount;
-            }
+            releaseScl();
         }
     }
 
@@ -144,6 +116,53 @@ public:
     }
 
 private:
+    void pullSclLow()
+    {
+        // SCL falls in the last pulse the slave needs: it releases SDA while SCL is low
+        if (slaveSda && ((pulseCount + 1) >= releaseAfter))
+        {
+            slaveSda = false;
+        }
+        masterScl = true;
+    }
+
+    void changeSda(const bool sdaLow)
+    {
+        const bool sclWasHigh = scl();
+        const bool sdaWasHigh = sda();
+        masterSda = sdaLow;
+        // A change of SDA while SCL stays high is a START or a STOP (UM10204 3.1.4)
+        if (sclWasHigh && !sdaWasHigh && sda())
+        {
+            countStop();
+        }
+        if (sclWasHigh && sdaWasHigh && !sda())
+        {
+            ++startCount;
+        }
+    }
+
+    void countStop()
+    {
+        ++stopCount;
+        if (!holdAfterStop)
+        {
+            return;
+        }
+        // The slave takes the clock of the STOP as one more bit and pulls SDA low again
+        holdAfterStop = false;
+        holdSda(NEVER);
+    }
+
+    void releaseScl()
+    {
+        masterScl = false;
+        if (!masterSda)
+        {
+            ++pulseCount;
+        }
+    }
+
     uint32_t releaseAfter = 0;
     bool slaveSda = false;       //!< the slave holds SDA low
     bool slaveScl = false;       //!< the slave holds SCL low

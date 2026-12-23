@@ -29,10 +29,7 @@ extern unsigned int wfiSystemTimeInc;
 
 namespace
 {
-    constexpr uint32_t PIN_SCL_Pos = 4;
-    constexpr uint32_t PIN_SCL_Msk = 1u << PIN_SCL_Pos;
-    constexpr uint32_t PIN_SDA_Pos = 5;
-    constexpr uint32_t PIN_SDA_Msk = 1u << PIN_SDA_Pos;
+    using namespace i2c_emu_registers;
 
     // Raw temperature 0x6000 with CRC 0x55 (polynomial 0x31): -46.85 + 175.72 * 0x6000 / 65536 = 19.04 degrees
     constexpr uint8_t RAW_HIGH = 0x60;
@@ -46,24 +43,38 @@ namespace
     constexpr uint32_t MEASUREMENT_TIMEOUT_MS = 100;
     constexpr uint32_t STALL_MS = MEASUREMENT_TIMEOUT_MS + 1;
 
-    // Upper bound of readSensor() given in SHT2x.cpp: 300 ms plus one attempt with retry (3 * 101 ms) plus delay(1)
-    constexpr uint32_t READ_SENSOR_UPPER_BOUND_MS = 604;
+    // Upper bound of readSensor() given in SHT2x.cpp: the limit, then one more attempt with retry (access, bus
+    // recovery, access, each ends at the latest one millisecond after the time limit, as a stall), then delay(1)
+    constexpr uint32_t READ_SENSOR_LIMIT_MS = 300;
+    constexpr uint32_t RETRY_PARTS = 3;
+    constexpr uint32_t DELAY_AFTER_ATTEMPT_MS = 1;
+    constexpr uint32_t READ_SENSOR_UPPER_BOUND_MS =
+            READ_SENSOR_LIMIT_MS + (RETRY_PARTS * STALL_MS) + DELAY_AFTER_ATTEMPT_MS;
 
     // Init(): read the user register (write 0xE7, repeated START, read 1 byte), then write it back (2 bytes)
-    const std::vector<I2cModelStep> INIT_STEPS{{0x08, 0},    {0x18, 0}, {0x28, 0}, {0x10, 0}, {0x40, 0},
-                                               {0x58, 0x02}, {0x08, 0}, {0x18, 0}, {0x28, 0}, {0x28, 0}};
+    const std::vector<I2cModelStep> INIT_STEPS{{STATUS_START_SENT, 0},       {STATUS_ADDRESS_WRITE_ACK, 0},
+                                               {STATUS_DATA_SENT_ACK, 0},    {STATUS_REPEATED_START_SENT, 0},
+                                               {STATUS_ADDRESS_READ_ACK, 0}, {STATUS_DATA_RECEIVED_NAK, 0x02},
+                                               {STATUS_START_SENT, 0},       {STATUS_ADDRESS_WRITE_ACK, 0},
+                                               {STATUS_DATA_SENT_ACK, 0},    {STATUS_DATA_SENT_ACK, 0}};
 
     // Measurement 0xE3: SLA+W not acknowledged
-    const std::vector<I2cModelStep> MEASUREMENT_NAK_STEPS{{0x08, 0}, {0x20, 0}};
+    const std::vector<I2cModelStep> MEASUREMENT_NAK_STEPS{{STATUS_START_SENT, 0}, {STATUS_ADDRESS_WRITE_NAK, 0}};
 
     // Measurement 0xE3: START sent, then no further state (SCL held); the I2C master times out, recovers the bus
     // (SDA is free, no pulse) and tries once more with the same result
     const std::vector<I2cModelStep> MEASUREMENT_STALL_STEPS{
-            {0x08, 0}, {I2C_MODEL_STALL, 0}, {0x08, 0}, {I2C_MODEL_STALL, 0}};
+            {STATUS_START_SENT, 0}, {I2C_MODEL_STALL, 0}, {STATUS_START_SENT, 0}, {I2C_MODEL_STALL, 0}};
 
     // Measurement 0xE3: write the command, repeated START, read 3 bytes
-    const std::vector<I2cModelStep> MEASUREMENT_STEPS{{0x08, 0}, {0x18, 0},        {0x28, 0},       {0x10, 0},
-                                                      {0x40, 0}, {0x50, RAW_HIGH}, {0x50, RAW_LOW}, {0x58, RAW_CRC}};
+    const std::vector<I2cModelStep> MEASUREMENT_STEPS{{STATUS_START_SENT, 0},
+                                                      {STATUS_ADDRESS_WRITE_ACK, 0},
+                                                      {STATUS_DATA_SENT_ACK, 0},
+                                                      {STATUS_REPEATED_START_SENT, 0},
+                                                      {STATUS_ADDRESS_READ_ACK, 0},
+                                                      {STATUS_DATA_RECEIVED_ACK, RAW_HIGH},
+                                                      {STATUS_DATA_RECEIVED_ACK, RAW_LOW},
+                                                      {STATUS_DATA_RECEIVED_NAK, RAW_CRC}};
 
     void append(std::vector<I2cModelStep>& steps, const std::vector<I2cModelStep>& more, const size_t times = 1)
     {
@@ -71,6 +82,31 @@ namespace
         {
             steps.insert(steps.end(), more.begin(), more.end());
         }
+    }
+
+    // Time of readSensor() in the tests that advance the time: one millisecond per state. Init() takes one state per
+    // step, an attempt that is not acknowledged its states and delay(1).
+    constexpr uint32_t STATE_MS = 1;
+
+    uint32_t initMs()
+    {
+        return static_cast<uint32_t>(INIT_STEPS.size()) * STATE_MS;
+    }
+
+    uint32_t nakAttemptMs()
+    {
+        return (static_cast<uint32_t>(MEASUREMENT_NAK_STEPS.size()) * STATE_MS) + DELAY_AFTER_ATTEMPT_MS;
+    }
+
+    /// @return Attempts not acknowledged that readSensor() starts: an attempt starts while the time is below the limit
+    uint32_t nakAttemptsBelowLimit()
+    {
+        uint32_t attempts = 0;
+        while ((initMs() + (attempts * nakAttemptMs())) < READ_SENSOR_LIMIT_MS)
+        {
+            ++attempts;
+        }
+        return attempts;
     }
 
     /**
@@ -81,10 +117,7 @@ namespace
      */
     int getTemperature(const std::vector<I2cModelStep>& steps, const bool advanceTime, size_t& stepsUsed)
     {
-        I2cBusModel::resetRegisters();
-        LPC_GPIO0->DATA = PIN_SCL_Msk | PIN_SDA_Msk;
-        LPC_GPIO0->DIR = 0;
-        i2cMaster.init();
+        I2cBusModel::initMaster();
 
         SHT2xClass sensor;
         I2cBusModel model(steps);
@@ -143,11 +176,11 @@ TEST_CASE("I2C SHT2x readSensor gives up after 300 ms", "[i2c][sht2x]")
     const int temperature = getTemperature(steps, true, stepsUsed);
 
     REQUIRE(temperature == TEMPERATURE_ERROR);
-    // One millisecond per state, millis() overflows on the way. Init() takes 10 states = 10 ms. Attempt n (from 1)
-    // starts at 10 + 3 * (n - 1) ms: 2 states and delay(1). It starts as long as this is below 300 ms, so the last
-    // one is n = 97 at 298 ms. Then 10 + 2 * 97 = 204 states are used and readSensor() returns at 10 + 3 * 97 = 301 ms.
-    REQUIRE(stepsUsed == 204);
-    REQUIRE(millis() - start == 301);
+    // millis() overflows on the way. Init() 10 ms, then attempts of 3 ms (2 states and delay(1)) while the time is
+    // below 300 ms: 97 attempts, 204 states, readSensor() returns at 301 ms.
+    const uint32_t attempts = nakAttemptsBelowLimit();
+    REQUIRE(stepsUsed == INIT_STEPS.size() + (attempts * MEASUREMENT_NAK_STEPS.size()));
+    REQUIRE(millis() - start == initMs() + (attempts * nakAttemptMs()));
 }
 
 TEST_CASE("I2C SHT2x readSensor ends one attempt after the 300 ms limit", "[i2c][sht2x]")
@@ -155,7 +188,9 @@ TEST_CASE("I2C SHT2x readSensor ends one attempt after the 300 ms limit", "[i2c]
     // Not acknowledged measurements up to just below the limit, then a measurement that stalls twice (time limit,
     // bus recovery, time limit), then a measurement with result that must not be started any more
     std::vector<I2cModelStep> steps = INIT_STEPS;
-    append(steps, MEASUREMENT_NAK_STEPS, 96);
+    // The last attempt that starts below the limit stalls
+    const uint32_t nakAttempts = nakAttemptsBelowLimit() - 1;
+    append(steps, MEASUREMENT_NAK_STEPS, nakAttempts);
     append(steps, MEASUREMENT_STALL_STEPS);
     append(steps, MEASUREMENT_STEPS);
     size_t stepsUsed = 0;
@@ -165,10 +200,13 @@ TEST_CASE("I2C SHT2x readSensor ends one attempt after the 300 ms limit", "[i2c]
     const int temperature = getTemperature(steps, true, stepsUsed);
 
     REQUIRE(temperature == TEMPERATURE_ERROR);
-    // Init() 10 ms, 96 attempts with NAK of 3 ms each: the stalling attempt starts at 10 + 288 = 298 ms, below the
-    // limit. Each of its two accesses takes 1 ms (START) + STALL_MS = 102 ms, the bus recovery takes no time (SDA
-    // free), then delay(1): readSensor() returns at 298 + 2 * 102 + 1 = 503 ms without a further attempt.
-    REQUIRE(stepsUsed == INIT_STEPS.size() + 96 * MEASUREMENT_NAK_STEPS.size() + MEASUREMENT_STALL_STEPS.size());
-    REQUIRE(millis() - start == 503);
+    // Init() 10 ms, 96 attempts with NAK of 3 ms each: the stalling attempt starts at 298 ms, below the limit. Each of
+    // its two accesses takes 1 ms (START) + STALL_MS = 102 ms, the bus recovery takes no time (SDA free), then
+    // delay(1): readSensor() returns at 503 ms without a further attempt.
+    constexpr uint32_t STALLED_ACCESSES = 2;
+    const uint32_t stallStartMs = initMs() + (nakAttempts * nakAttemptMs());
+    REQUIRE(stepsUsed ==
+            INIT_STEPS.size() + (nakAttempts * MEASUREMENT_NAK_STEPS.size()) + MEASUREMENT_STALL_STEPS.size());
+    REQUIRE(millis() - start == stallStartMs + (STALLED_ACCESSES * (STATE_MS + STALL_MS)) + DELAY_AFTER_ATTEMPT_MS);
     REQUIRE(millis() - start <= READ_SENSOR_UPPER_BOUND_MS);
 }

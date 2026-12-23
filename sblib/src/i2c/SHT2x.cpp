@@ -27,7 +27,7 @@
  */
 
 #include <sblib/i2c/SHT2x.h>
-#include <sblib/i2c_master.h>
+#include "sblib/i2c_master.h"
 #include <sblib/timer.h>
 #include <cmath>
 
@@ -70,11 +70,7 @@ typedef enum
 
 void SHT2xClass::Init()
 {
-    // Keep a bit rate the application has chosen
-    if (!i2cMaster.isInitialized())
-    {
-        i2cMaster.init();
-    }
+    i2cMaster.initIfNeeded();
 
     uint8_t result;
     const uint8_t command = eReadUserReg;
@@ -131,7 +127,7 @@ float SHT2xClass::GetDewPoint()
 
 uint16_t SHT2xClass::readSensor(const uint8_t command)
 {
-    const uint32_t start = millis(); // 300ms timeout for I2C communication
+    const uint32_t start = millis(); // start of the time limit READ_SENSOR_LIMIT_MS
 
     if (!initialized)
     {

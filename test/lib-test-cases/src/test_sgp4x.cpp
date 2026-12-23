@@ -28,23 +28,23 @@ extern unsigned int wfiSystemTimeInc;
 
 namespace
 {
-    constexpr uint32_t PIN_SCL_Pos = 4;
-    constexpr uint32_t PIN_SCL_Msk = 1u << PIN_SCL_Pos;
-    constexpr uint32_t PIN_SDA_Pos = 5;
-    constexpr uint32_t PIN_SDA_Msk = 1u << PIN_SDA_Pos;
+    using namespace i2c_emu_registers;
 
     // measureRawSignal: write 2 command bytes and 2 * 3 parameter bytes (address 0x59: 0xB2), then read 6 bytes
     // (address 0x59: 0xB3). The answer is two words 0x0000 with CRC 0x81 (polynomial 0x31, initial value 0xFF).
-    const std::vector<I2cModelStep> MEASURE_STEPS{{0x08, 0}, {0x18, 0},    {0x28, 0},    {0x28, 0}, {0x28, 0},
-                                                  {0x28, 0}, {0x28, 0},    {0x28, 0},    {0x28, 0}, {0x28, 0},
-                                                  {0x40, 0}, {0x50, 0x00}, {0x50, 0x00}, {0x50, 0x81}, {0x50, 0x00},
-                                                  {0x50, 0x00}, {0x58, 0x81}};
+    const std::vector<I2cModelStep> MEASURE_STEPS{
+            {STATUS_START_SENT, 0},           {STATUS_ADDRESS_WRITE_ACK, 0},    {STATUS_DATA_SENT_ACK, 0},
+            {STATUS_DATA_SENT_ACK, 0},        {STATUS_DATA_SENT_ACK, 0},        {STATUS_DATA_SENT_ACK, 0},
+            {STATUS_DATA_SENT_ACK, 0},        {STATUS_DATA_SENT_ACK, 0},        {STATUS_DATA_SENT_ACK, 0},
+            {STATUS_DATA_SENT_ACK, 0},        {STATUS_ADDRESS_READ_ACK, 0},     {STATUS_DATA_RECEIVED_ACK, 0x00},
+            {STATUS_DATA_RECEIVED_ACK, 0x00}, {STATUS_DATA_RECEIVED_ACK, 0x81}, {STATUS_DATA_RECEIVED_ACK, 0x00},
+            {STATUS_DATA_RECEIVED_ACK, 0x00}, {STATUS_DATA_RECEIVED_NAK, 0x81}};
 
     // The bytes the driver wrote: the "TX xx" entries of the bus actions, as text "26 19 80 00 A2 66 66 93"
     std::string writtenBytes(const std::vector<std::string>& bus)
     {
         std::string bytes;
-        for (const std::string& action : bus)
+        for (const std::string& action: bus)
         {
             const size_t pos = action.find(":TX ");
             if (pos == std::string::npos)
@@ -62,10 +62,7 @@ namespace
 
     std::string measure(const float relativeHumidity, const float temperature, const bool useCompensation)
     {
-        I2cBusModel::resetRegisters();
-        LPC_GPIO0->DATA = PIN_SCL_Msk | PIN_SDA_Msk;
-        LPC_GPIO0->DIR = 0;
-        i2cMaster.init();
+        I2cBusModel::initMaster();
 
         SGP4xClass sensor;
         I2cBusModel model(MEASURE_STEPS);
@@ -98,7 +95,7 @@ TEST_CASE("I2C SGP4x measureRawSignal converts the compensation parameters to ti
         const char* expected;
     };
 
-    const Case c = GENERATE(
+    const Case testCase = GENERATE(
         // The ticks are rounded: 50 * 65535 / 100 = 32767.5 -> 0x8000 (CRC 0xA2), the temperature is exact:
         // (25 + 45) * 65535 / 175 = 0x6666 (CRC 0x93)
         Case{50.f, 25.f, "26 19 80 00 A2 66 66 93"},
@@ -110,9 +107,9 @@ TEST_CASE("I2C SGP4x measureRawSignal converts the compensation parameters to ti
         Case{0.f, -45.f, "26 19 00 00 81 00 00 81"},
         // Upper limits: 100 %RH and 130 degree celsius are 0xFFFF (CRC 0xAC)
         Case{100.f, 130.f, "26 19 FF FF AC FF FF AC"});
-    CAPTURE(c.relativeHumidity, c.temperature);
+    CAPTURE(testCase.relativeHumidity, testCase.temperature);
 
-    REQUIRE(measure(c.relativeHumidity, c.temperature, true) == c.expected);
+    REQUIRE(measure(testCase.relativeHumidity, testCase.temperature, true) == testCase.expected);
 }
 
 TEST_CASE("I2C SGP4x measureRawSignal limits the compensation parameters before the conversion", "[i2c][sgp4x]")
@@ -127,14 +124,14 @@ TEST_CASE("I2C SGP4x measureRawSignal limits the compensation parameters before 
     // Without the limit the conversion of a float outside of 0...65535 to uint16_t is undefined; on x64 it wraps
     // around (e.g. -6 %RH gives 0xF0A4, 119 %RH gives 0x30A2, -50 degree celsius gives 0xF8B0, 150 degree celsius
     // gives 0x1D40)
-    const Case c = GENERATE(
+    const Case testCase = GENERATE(
         // The SHT4x gives -6 ... 119 %RH
         Case{-6.f, 25.f, "26 19 00 00 81 66 66 93"}, Case{119.f, 25.f, "26 19 FF FF AC 66 66 93"},
         Case{50.f, -50.f, "26 19 80 00 A2 00 00 81"}, Case{50.f, 150.f, "26 19 80 00 A2 FF FF AC"},
         Case{-6.f, -50.f, "26 19 00 00 81 00 00 81"}, Case{119.f, 150.f, "26 19 FF FF AC FF FF AC"});
-    CAPTURE(c.relativeHumidity, c.temperature);
+    CAPTURE(testCase.relativeHumidity, testCase.temperature);
 
-    REQUIRE(measure(c.relativeHumidity, c.temperature, true) == c.expected);
+    REQUIRE(measure(testCase.relativeHumidity, testCase.temperature, true) == testCase.expected);
 }
 
 TEST_CASE("I2C SGP4x measureRawSignal limits NaN and infinity of the compensation parameters", "[i2c][sgp4x]")
@@ -152,7 +149,7 @@ TEST_CASE("I2C SGP4x measureRawSignal limits NaN and infinity of the compensatio
     // The driver gives NaN the lower limit (0 %RH, -45 degree celsius: 0x0000 with CRC 0x81) and +-infinity the
     // nearest limit (+infinity: 0xFFFF with CRC 0xAC). All comparisons with NaN are false, so a limit written as
     // "if (x < min)" would let NaN through to the undefined conversion to uint16_t.
-    const Case c = GENERATE(
+    const Case testCase = GENERATE(
         // The other value is in the normal range (50 %RH: 0x8000, 25 degree celsius: 0x6666)
         Case{NOT_A_NUMBER, 25.f, "26 19 00 00 81 66 66 93"},
         Case{-POSITIVE_INFINITY, 25.f, "26 19 00 00 81 66 66 93"},
@@ -164,7 +161,7 @@ TEST_CASE("I2C SGP4x measureRawSignal limits NaN and infinity of the compensatio
         Case{NOT_A_NUMBER, NOT_A_NUMBER, "26 19 00 00 81 00 00 81"},
         Case{-POSITIVE_INFINITY, POSITIVE_INFINITY, "26 19 00 00 81 FF FF AC"},
         Case{POSITIVE_INFINITY, -POSITIVE_INFINITY, "26 19 FF FF AC 00 00 81"});
-    CAPTURE(c.relativeHumidity, c.temperature);
+    CAPTURE(testCase.relativeHumidity, testCase.temperature);
 
-    REQUIRE(measure(c.relativeHumidity, c.temperature, true) == c.expected);
+    REQUIRE(measure(testCase.relativeHumidity, testCase.temperature, true) == testCase.expected);
 }
