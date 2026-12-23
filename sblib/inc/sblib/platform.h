@@ -40,6 +40,18 @@
     using IRQn_Type = irq_num_t;
     // CMSIS name of the NOP intrinsic, as used in the platform independent sources
 #   define __NOP() __nop()
+    /**
+     * @brief System clock in Hz, as the CMSIS variable of the LPC11xx (see src/rp2350/platform.cpp)
+     */
+    extern uint32_t SystemCoreClock;
+    /**
+     * @brief System reset, as the CMSIS function of the LPC11xx (watchdog reboot, see src/rp2350/platform.cpp)
+     */
+    [[noreturn]] void NVIC_SystemReset();
+    /**
+     * @brief 32 bit random number from the hardware (TRNG and ROSC via pico_rand), e.g. for a random start delay
+     */
+    uint32_t hwRandom();
 #endif
 
 #include <cstdint>

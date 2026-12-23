@@ -109,6 +109,7 @@ unsigned int elapsed(unsigned int ref);
 #   define F_CPU (48000000UL)
 #endif
 
+#if defined(SBLIB_PLATFORM_LPC11XX)
 /**
  * @def DELAY_USEC_HIGH_PRECISION macro for higher precision microsecond delay
  *      0 < usec < 10
@@ -117,6 +118,9 @@ unsigned int elapsed(unsigned int ref);
  *      from: https://www.mikrocontroller.net/topic/378584#4302525
  */
 #define DELAY_USEC_HIGH_PRECISION(usec) delay_cycles(static_cast<float>(F_CPU) * (usec) / 1E6f / 6.f+1)
+#endif /* SBLIB_PLATFORM_LPC11XX */
+
+#if defined(SBLIB_PLATFORM_LPC11XX)
 
 /**
  * The 16bit timer #0.
@@ -639,6 +643,9 @@ ALWAYS_INLINE bool Timer::getMatchChannelLevel(const int channel) const
     return (bool)(timer->EMR & (1 << channel));
 }
 
+#endif /* Timer */
+
+#if defined(SBLIB_PLATFORM_LPC11XX)
 /**
  * @fn void delay_cycles(unsigned int)
  * @brief Delay for "cycles" CPU cycles
@@ -664,4 +671,5 @@ static inline void delay_cycles(unsigned int cycles)
         : "0" (cycles) // this is also an input value
         : "cc");
 }
+#endif /* SBLIB_PLATFORM_LPC11XX: delay_cycles */
 #endif /* SBLIB_TIMER_H_ */
