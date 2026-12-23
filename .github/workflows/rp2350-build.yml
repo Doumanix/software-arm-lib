@@ -1,0 +1,194 @@
+name: RP2350 build on Linux
+
+on:
+  push:
+    branches: ['ci/rp2350-build']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rp2350-smoke:
+    name: RP2350 example rp2350-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PICO_SDK_SHA: a1438dff1d38bd9c65dbd693f0e5db4b9ae91779 # Pico SDK 2.2.0, as in cmake/rp2350/pico_sdk_import.cmake
+      PICOTOOL_TAG: '2.2.0'
+      LOG_DIR: ${{ github.workspace }}/logs
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++
+          mkdir -p "$LOG_DIR"
+
+      - name: Download the Arm GNU Toolchain
+        run: |
+          pin() { sed -n "s/^$1=//p" script/tool-pins.txt | tr -d '\r'; }
+          file=$(pin ARM_GNU_LINUX_X86_64_FILE)
+          url="$(pin ARM_GNU_BASE_URL)/$file"
+          sha=$(pin ARM_GNU_LINUX_X86_64_SHA256)
+          dir="$RUNNER_TEMP/arm-gnu"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$file" "$url"
+          echo "$sha  $RUNNER_TEMP/$file" | sha256sum -c -
+          mkdir -p "$dir"
+          tar -xJf "$RUNNER_TEMP/$file" -C "$dir" --strip-components=1
+          echo "ARM_TOOLCHAIN_PATH=$dir" >> "$GITHUB_ENV"
+          "$dir/bin/arm-none-eabi-gcc" --version | sed -n 1p | tee "$LOG_DIR/tools.log"
+
+      - name: Check out the Pico SDK
+        run: |
+          sdk="$RUNNER_TEMP/pico-sdk"
+          git init -q "$sdk"
+          git -C "$sdk" fetch -q --depth 1 https://github.com/raspberrypi/pico-sdk.git "$PICO_SDK_SHA"
+          git -C "$sdk" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$sdk" rev-parse HEAD)" = "$PICO_SDK_SHA"
+          echo "PICO_SDK_PATH=$sdk" >> "$GITHUB_ENV"
+          echo "Pico SDK $PICO_SDK_SHA" >> "$LOG_DIR/tools.log"
+
+      - name: Build picotool
+        run: |
+          src="$RUNNER_TEMP/picotool-src"
+          prefix="$RUNNER_TEMP/picotool"
+          git clone -q --depth 1 --branch "$PICOTOOL_TAG" https://github.com/raspberrypi/picotool.git "$src"
+          log="$LOG_DIR/picotool.log"
+          if ! { cmake -S "$src" -B "$RUNNER_TEMP/picotool-build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+                "-DPICO_SDK_PATH=$PICO_SDK_PATH" -DPICOTOOL_NO_LIBUSB=1 -DPICOTOOL_FLAT_INSTALL=1 \
+                "-DCMAKE_INSTALL_PREFIX=$prefix" \
+              && cmake --build "$RUNNER_TEMP/picotool-build" \
+              && cmake --install "$RUNNER_TEMP/picotool-build"; } > "$log" 2>&1; then
+            tail -n 40 "$log"
+            exit 1
+          fi
+          echo "PICOTOOL_DIR=$prefix/picotool" >> "$GITHUB_ENV"
+          echo "picotool $("$prefix/picotool/picotool" version | sed -n 1p)" >> "$LOG_DIR/tools.log"
+          cat "$LOG_DIR/tools.log"
+
+      - name: Build rp2350-smoke Release and Debug
+        working-directory: examples/rp2350-smoke
+        run: |
+          log="$LOG_DIR/rp2350-smoke.log"
+          if ! cmake --workflow --preset build-rp2350-pico2-all > "$log" 2>&1; then
+            grep -m 20 -E 'error|Error' "$log" || true
+            tail -n 40 "$log"
+            exit 1
+          fi
+          for cfg in Release Debug; do
+            "$ARM_TOOLCHAIN_PATH/bin/arm-none-eabi-size" "cmake-build/rp2350-pico2/$cfg/rp2350-smoke.elf" \
+              | tee -a "$LOG_DIR/size.txt"
+          done
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### rp2350-smoke ($GITHUB_SHA)"
+            echo
+            echo '```'
+            cat "$LOG_DIR/tools.log" 2>/dev/null || true
+            cat "$LOG_DIR/size.txt" 2>/dev/null || echo "no image"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rp2350-build-smoke
+          path: logs/
+          if-no-files-found: warn
+
+  lpc-build:
+    name: LPC build and images
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      SOURCE_DATE_EPOCH: '1763600000'
+      LOG_DIR: ${{ github.workspace }}/logs
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Build all LPC images with the build script
+        run: |
+          mkdir -p "$LOG_DIR"
+          build_dir="$RUNNER_TEMP/build-lpc"
+          log="$LOG_DIR/build-lpc.log"
+          if ! cmake "-DSB_BUILD_DIR=$build_dir" -P script/build-lpc.cmake > "$log" 2>&1; then
+            tail -n 40 "$log"
+            exit 1
+          fi
+          grep -m 1 '^-- Compiler from ' "$log" || true
+          if [ -f "$build_dir/build-lpc-summary.txt" ]; then
+            cp "$build_dir/build-lpc-summary.txt" "$LOG_DIR/"
+          fi
+
+      - name: Compare the images with the reference
+        run: |
+          build_dir="$RUNNER_TEMP/build-lpc"
+          expected="$LOG_DIR/expected-images.sha256"
+          cat > "$expected" << 'EOF'
+          dced0b71f5264ffbb4031677918cadca2a73ec45d53b8fed7ba8dfb1566a3d8a  examples_example-serial-soft_uart/Debug/example-serial-soft_uart_arm.bin
+          312972239cdb7747bb9d672f8b79a4040ab17c688037f7c1427c13c44a071731  examples_example-serial-soft_uart/Debug/example-serial-soft_uart_arm.hex
+          da09961c2c73ceac478ceb1f0257a822ea5510d381b2d6e81d903487bdf30bf4  examples_example-serial-soft_uart/Release/example-serial-soft_uart_arm.bin
+          24ef777a85d857ed51d2245baa671e484ce338749fb4ef2f097e5a5067ffe984  examples_example-serial-soft_uart/Release/example-serial-soft_uart_arm.hex
+          c9b21e3f61335f6804377380c225cc26d55ea95f18d9c40cd88348ed43fae1d4  firmware_updater_bootloader/Debug/bootloader_arm.bin
+          63784f1f3405a1da1c74fa58af14e2f1ab4ec7a2a50813dc26930c21ec8eac73  firmware_updater_bootloader/Debug/bootloader_arm.hex
+          c9b21e3f61335f6804377380c225cc26d55ea95f18d9c40cd88348ed43fae1d4  firmware_updater_bootloader/Debug/bootloader.bin
+          c055e6bf861f0e5010cb18196228da9b7e9be0e08acebc87bb57baddf621dafe  firmware_updater_bootloader/Release/bootloader_arm.bin
+          961786a9b9dff50000836dc8693e23d6ec9d3dac8dd5b5ff1196a8ef322378af  firmware_updater_bootloader/Release/bootloader_arm.hex
+          c055e6bf861f0e5010cb18196228da9b7e9be0e08acebc87bb57baddf621dafe  firmware_updater_bootloader/Release/bootloader.bin
+          a6cf084311b7991309d2af3598ad44872899b062869b23f5261042db9fc7f153  firmware_updater_bootloaderupdater/bootloader_arm/Debug/bootloader_arm.bin
+          084a8f077c1c9045bf2e6cb5d6d4c36e4a3d7f414aa9c7fb9fba9149d6e37d2a  firmware_updater_bootloaderupdater/bootloader_arm/Debug/bootloader_arm.hex
+          a6cf084311b7991309d2af3598ad44872899b062869b23f5261042db9fc7f153  firmware_updater_bootloaderupdater/bootloader_arm/Debug/bootloader.bin
+          c055e6bf861f0e5010cb18196228da9b7e9be0e08acebc87bb57baddf621dafe  firmware_updater_bootloaderupdater/bootloader_arm/Release/bootloader_arm.bin
+          961786a9b9dff50000836dc8693e23d6ec9d3dac8dd5b5ff1196a8ef322378af  firmware_updater_bootloaderupdater/bootloader_arm/Release/bootloader_arm.hex
+          c055e6bf861f0e5010cb18196228da9b7e9be0e08acebc87bb57baddf621dafe  firmware_updater_bootloaderupdater/bootloader_arm/Release/bootloader.bin
+          a1a316205a1ad276f9d79c5955b3097487ffd3a91b95585b82a2de0808ea756e  firmware_updater_bootloaderupdater/Debug/bootloaderupdater_arm.bin
+          2c88a3cfcde8937cb281ed03de6d1bc0889a0464f3334c0a2eb4e723ca7e09dc  firmware_updater_bootloaderupdater/Debug/bootloaderupdater_arm.hex
+          995fc82a4091c24424d4f01098fb7e44c3c1d870b9428169c745db4701735c2b  firmware_updater_bootloaderupdater/Release/bootloaderupdater_arm.bin
+          8122621a8917181a435ab0b49c90251f98b68624db579c0b80e8c4b802c1cfda  firmware_updater_bootloaderupdater/Release/bootloaderupdater_arm.hex
+          EOF
+          actual="$LOG_DIR/images.sha256"
+          ( cd "$build_dir" \
+            && find . -type f \( -name '*.bin' -o -name '*.hex' \) \
+            | sed 's|^\./||' | LC_ALL=C sort \
+            | while read -r f; do sha256sum -- "$f"; done ) > "$actual"
+          awk '{ sub(/^\*/, "", $2) }
+            NR == FNR { want[$2] = $1; next } { got[$2] = $1 }
+            END {
+              for (f in want) {
+                if (!(f in got)) print "missing " f
+                else if (got[f] != want[f]) print "differs " f
+              }
+              for (f in got) if (!(f in want)) print "extra   " f
+            }' "$expected" "$actual" | LC_ALL=C sort -k2 > "$LOG_DIR/images-diff.txt"
+          echo "$(wc -l < "$actual") images, reference $(wc -l < "$expected")"
+          if [ -s "$LOG_DIR/images-diff.txt" ]; then
+            cat "$LOG_DIR/images-diff.txt"
+            exit 1
+          fi
+          echo "### LPC images equal to the reference" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rp2350-build-lpc
+          path: logs/
+          if-no-files-found: warn
