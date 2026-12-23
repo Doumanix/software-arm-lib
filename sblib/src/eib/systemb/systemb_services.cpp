@@ -31,10 +31,13 @@ namespace
     constexpr uint8_t TPCI_OCTET_COUNT = 1;
     constexpr uint32_t BITS_PER_OCTET = 8;
 
-    // PDU sizes from the TPCI octet on, a shorter request is ignored (KNX 03_03_07 v02.01.01)
+    // PDU sizes from the TPCI octet on, a shorter request is ignored (KNX 03_03_07 v02.01.01); the writes without
+    // their data
     constexpr uint8_t MEMORY_READ_PDU_SIZE = 4;               // A_Memory_Read 3.5.3 Figure 74
+    constexpr uint8_t MEMORY_WRITE_PDU_SIZE = 4;              // A_Memory_Write 3.5.4 Figure 76
     constexpr uint8_t MASTER_RESET_PDU_SIZE = 4;              // A_Restart Master Reset 3.4.2.2 Figure 40
     constexpr uint8_t PROPERTY_VALUE_READ_PDU_SIZE = 6;       // A_PropertyValue_Read 3.4.4.1 Figure 46
+    constexpr uint8_t PROPERTY_VALUE_WRITE_PDU_SIZE = 6;      // A_PropertyValue_Write 3.4.4.2 Figure 48
     constexpr uint8_t PROPERTY_DESCRIPTION_READ_PDU_SIZE = 5; // A_PropertyDescription_Read 3.4.3.1 Figure 29
 
     // A_Memory_Read, A_Memory_Write and A_Memory_Response (3.5.3, 3.5.4): number in the APCI, address, data
@@ -229,16 +232,22 @@ void SystemBServices::afterResponseSent()
 SystemBServiceResult SystemBServices::memoryService(ApciCommand apciCmd, const uint8_t* apdu, const uint8_t apduLength,
                                                     uint8_t* response, uint8_t& responseLength)
 {
-    const uint16_t address = bigEndian16(apdu + MEMORY_ADDRESS_HIGH_INDEX);
-    if (apciCmd == APCI_MEMORY_WRITE_PDU)
+    // a request without the address octets is ignored, before they are read
+    const bool write = (apciCmd == APCI_MEMORY_WRITE_PDU);
+    uint8_t pduSize = MEMORY_READ_PDU_SIZE;
+    if (write)
     {
-        return memoryWrite(address, apdu, apduLength, response, responseLength);
+        pduSize = MEMORY_WRITE_PDU_SIZE;
     }
-
-    // A_Memory_Read is ignored if it is too short
-    if (tooShort(apduLength, MEMORY_READ_PDU_SIZE))
+    if (tooShort(apduLength, pduSize))
     {
         return SystemBServiceResult::NoResponse;
+    }
+
+    const uint16_t address = bigEndian16(apdu + MEMORY_ADDRESS_HIGH_INDEX);
+    if (write)
+    {
+        return memoryWrite(address, apdu, apduLength, response, responseLength);
     }
     return memoryResponse(address, apduAdditionalData(apdu), response, responseLength);
 }
@@ -400,8 +409,14 @@ SystemBServiceResult SystemBServices::propertyValue(const ApciCommand apciCmd, c
                                                     const uint8_t apduLength, uint8_t* response,
                                                     uint8_t& responseLength)
 {
+    // a request without the octets up to the start index is ignored, before they are read
     const bool read = (apciCmd == APCI_PROPERTY_VALUE_READ_PDU);
-    if (read && tooShort(apduLength, PROPERTY_VALUE_READ_PDU_SIZE))
+    uint8_t pduSize = PROPERTY_VALUE_WRITE_PDU_SIZE;
+    if (read)
+    {
+        pduSize = PROPERTY_VALUE_READ_PDU_SIZE;
+    }
+    if (tooShort(apduLength, pduSize))
     {
         return SystemBServiceResult::NoResponse;
     }
@@ -427,7 +442,7 @@ SystemBServiceResult SystemBServices::propertyValue(const ApciCommand apciCmd, c
     }
     else
     {
-        // the value follows the start index, the request may be too short for it (then dataLength < 0)
+        // the value follows the start index, the request may have no value octets (then dataLength is 0)
         const int dataLength = apduLength + TPCI_OCTET_COUNT - PROPERTY_VALUE_INDEX;
         found = objects.valueWrite(objectIdx, id, count, start, apdu + PROPERTY_VALUE_INDEX, dataLength, value);
     }

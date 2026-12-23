@@ -2,6 +2,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/tc_tlayer4_stepfunction.h
         src/tc_tlayer4_telegram.h
         src/prot_systemb_telegrams.h
+        src/systemb_services_fixture.h
         src/test_digital_pin.h
         src/test_ioports.h
         src/main.cpp
@@ -35,6 +36,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_systemb_properties.cpp
         src/test_systemb_property_object_list.cpp
         src/test_systemb_services.cpp
+        src/test_systemb_services_short_requests.cpp
         src/test_systemb_store.cpp
         src/test_systemb_store_flush.cpp
         src/test_user_eeprom_systemb_store.cpp

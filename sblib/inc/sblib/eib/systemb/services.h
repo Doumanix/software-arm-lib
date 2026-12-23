@@ -74,6 +74,9 @@ public:
      *        A_Memory_Read and A_Memory_Write with verify, A_DeviceDescriptor_Read, A_Restart (basic restart and
      *        Master Reset), A_Authorize_Request, A_Key_Write, A_PropertyValue_Read, A_PropertyValue_Write and
      *        A_PropertyDescription_Read.
+     * @details A request that is too short for its address, index or number octets is ignored like a faulty one
+     *          (SystemBServiceResult::NoResponse), before these octets are read: the spec defines no response to it,
+     *          and a negative response would have to repeat octets that the request doesn't hold.
      * @param apciCmd         the APCI of the request
      * @param apdu            the request
      * @param apduLength      octets of the request behind the TPCI octet
