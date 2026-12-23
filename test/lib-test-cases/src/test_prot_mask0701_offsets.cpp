@@ -12,6 +12,9 @@
 #include "prot_systemb_telegrams.h"
 
 #include <sblib/eib/bcu2.h>
+#include <sblib/eib/propertiesSYSTEMB.h>
+#include <sblib/eib/typesSYSTEMB.h>
+#include <sblib/eib/userEepromSYSTEMB.h>
 #include <sblib/eib/userEepromBCU2.h>
 #include <cstring>
 
@@ -261,9 +264,44 @@ namespace
         {OT_ASSOC_TABLE, PID_MCB_TABLE, 0x3398},
     };
 
-    void checkRow(const PropertyRow& row, const uint32_t base)
+    /**
+     * Address of the value of a property of SYSTEM B: SYSTEM B has no PropertyDef, its values lie in the store of the
+     * core, at the place of its layout or of PropertiesSYSTEMB::VALUE_OFFSETS
+     */
+    uint32_t systemBValueAddress(const PropertyRow& row)
+    {
+        const SystemBLayout& layout = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom)->store().memoryLayout();
+        const uint32_t tableIdx = row.objectIdx - OBJECT_IDX_ADDRESS_TABLE; // the objects 1 to 5 have the tables 0 to 4
+        switch (row.propertyId)
+        {
+            case PID_LOAD_STATE_CONTROL:
+                return layout.start + layout.loadStateOffset + row.objectIdx;
+            case PID_TABLE_REFERENCE:
+                return layout.start + layout.tableAddrOffsets[tableIdx];
+            case PID_MCB_TABLE:
+                return UserEepromSYSTEMB::mcbElementAddress(tableIdx, 1);
+            case PID_SERVICE_CONTROL:
+                return layout.start + PropertiesSYSTEMB::VALUE_OFFSETS.offset(SystemBValue::ServiceControl);
+            case PID_SERIAL_NUMBER:
+                return layout.start + PropertiesSYSTEMB::VALUE_OFFSETS.offset(SystemBValue::SerialNumber);
+            case PID_HARDWARE_TYPE:
+                return layout.start + PropertiesSYSTEMB::VALUE_OFFSETS.offset(SystemBValue::HardwareType);
+            case PID_ORDER_INFO:
+                return layout.start + PropertiesSYSTEMB::VALUE_OFFSETS.offset(SystemBValue::OrderInfo);
+            default:
+                FAIL("no address of the property in this test");
+                return 0;
+        }
+    }
+
+    void checkRow(const PropertyRow& row, const uint32_t base, const bool systemB)
     {
         INFO("object " << static_cast<int>(row.objectIdx) << " property " << static_cast<int>(row.propertyId));
+        if (systemB)
+        {
+            CHECK(systemBValueAddress(row) == base + row.address);
+            return;
+        }
         PropertiesBCU2* properties = static_cast<BCU2*>(bcuUnderTest)->properties;
         const PropertyDef* def = properties->propertyDef(row.objectIdx, row.propertyId);
         REQUIRE(def != nullptr);
@@ -273,22 +311,23 @@ namespace
     // the property tables point to the fields, var is 1 for the BCU2 layout of all fields and 0 for SYSTEM B
     void checkProperties([[maybe_unused]] void* state, unsigned int bcu2Layout)
     {
+        const bool systemB = (bcu2Layout == 0);
         for (const PropertyRow& row : commonRows)
         {
-            checkRow(row, fieldsBase);
+            checkRow(row, fieldsBase, systemB);
         }
         if (bcu2Layout != 0)
         {
             for (const PropertyRow& row : bcu2Rows)
             {
-                checkRow(row, fieldsBase);
+                checkRow(row, fieldsBase, systemB);
             }
         }
         else
         {
             for (const PropertyRow& row : systemBRows)
             {
-                checkRow(row, 0);
+                checkRow(row, 0, systemB);
             }
         }
     }

@@ -419,16 +419,24 @@ namespace
         CHECK(actual[5] == (0x60 | 13));
     }
 
+    /** The stored octets of PID_MCB_TABLE of the address table of SYSTEM B from its element 1 on */
+    Frame systemBStoredMcb(const uint8_t octets)
+    {
+        Frame value(octets);
+        REQUIRE(bcuUnderTest->userEeprom->read(UserEepromSYSTEMB::mcbElementAddress(0, 1), value.data(), octets));
+        return value;
+    }
+
     // (d) SYSTEM B rejects 2 elements of PID_MCB_TABLE (16 octets): number of elements 0, standard response,
     // the stored value is unchanged
     void systemBPropertyWrite()
     {
-        const Frame before = propertyValue(OT_ADDR_TABLE, PID_MCB_TABLE, 16);
+        const Frame before = systemBStoredMcb(16);
         Frame tpdu = {0x03, 0xD7, OT_ADDR_TABLE, PID_MCB_TABLE, 0x20, 0x01};
         const Frame value = pattern(16, 0x50);
         tpdu.insert(tpdu.end(), value.begin(), value.end());
         CHECK(connectedRequest(true, tpdu) == propertyResponse(OT_ADDR_TABLE, PID_MCB_TABLE, 0, {}));
-        CHECK(propertyValue(OT_ADDR_TABLE, PID_MCB_TABLE, 16) == before);
+        CHECK(systemBStoredMcb(16) == before);
     }
 
     // (d) a value shorter than nr_of_elem * size is rejected: number of elements 0, standard response

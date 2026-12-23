@@ -88,6 +88,11 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
     return true;
 }
 
+const PropertyDef* PropertiesSYSTEMB::propertyDef(const int /* objectIdx */, const PropertyID /* propertyId */)
+{
+    return nullptr; // no PropertyDef tables, the properties are those of the core (SystemBProperties)
+}
+
 bool PropertiesSYSTEMB::propertyValueWriteTelegram(const int /* objectIdx */, const PropertyID /* propertyId */,
                                                    const int /* count */, const int /* start */,
                                                    uint8_t* /* sendBuffer */)

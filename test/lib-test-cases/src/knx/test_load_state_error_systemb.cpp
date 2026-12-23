@@ -410,13 +410,32 @@ namespace
             REQUIRE(bcu.userEeprom->loadState(OBJECT_IDX_GROUP_OBJECT_TABLE) == LS_UNLOADED);
         }
 
-        /** Address of the value of a property in the user EEPROM */
+        /**
+         * Address of the value of a property in the user EEPROM, from the layout of the store of the core and the
+         * places of its values (PropertiesSYSTEMB::VALUE_OFFSETS); the properties of the cases below
+         */
         uint32_t propertyAddress(const uint8_t objectIdx, const PropertyID propertyId)
         {
-            const PropertyDef* def = bcu.properties->propertyDef(objectIdx, propertyId);
-            REQUIRE(def != nullptr);
-            REQUIRE(def->valueMemory(&bcu) == bcu.userEeprom);
-            return def->valueAddress(&bcu);
+            const SystemBLayout& layout = static_cast<UserEepromSYSTEMB*>(bcu.userEeprom)->store().memoryLayout();
+            const uint32_t tableIdx = objectIdx - OBJECT_IDX_ADDRESS_TABLE; // the objects 1 to 5 have the tables 0 to 4
+            switch (propertyId)
+            {
+                case PID_TABLE_REFERENCE:
+                    return layout.start + layout.tableAddrOffsets[tableIdx];
+                case PID_MCB_TABLE:
+                    return UserEepromSYSTEMB::mcbElementAddress(tableIdx, 1);
+                case PID_PROGRAM_VERSION:
+                    REQUIRE(objectIdx == OBJECT_IDX_APPLICATION_PROGRAM1);
+                    return layout.start + PropertiesSYSTEMB::VALUE_OFFSETS.offset(SystemBValue::Program1Version);
+                case PID_PEI_TYPE:
+                    REQUIRE(objectIdx == OBJECT_IDX_APPLICATION_PROGRAM1);
+                    return layout.start + PropertiesSYSTEMB::VALUE_OFFSETS.offset(SystemBValue::Program1PeiType);
+                case PID_ROUTING_COUNT:
+                    return layout.start + PropertiesSYSTEMB::VALUE_OFFSETS.offset(SystemBValue::RoutingCount);
+                default:
+                    FAIL("no address of the property in this test");
+                    return 0;
+            }
         }
 
         /**
