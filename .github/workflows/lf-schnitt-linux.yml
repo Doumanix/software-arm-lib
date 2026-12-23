@@ -23,6 +23,7 @@ jobs:
           - { name: part3, sha: cd2ec8b25895cf2e96238f7a484ee707b9bc77e6 }
           - { name: part4, sha: 62d7ed3183d6fc68d795ee1ef15e9d7d9957f4ed }
           - { name: part5, sha: e435a55d674c413d45afb896d0a4990efbba9cdf }
+          - { name: part6, sha: 737d7c2dced7559945f243bb6be5adbf0a01927d }
         preset: [x64, x64_lf254]
     env:
       HEAD_NAME: ${{ matrix.head.name }}
@@ -178,6 +179,7 @@ jobs:
           - { name: part3, sha: cd2ec8b25895cf2e96238f7a484ee707b9bc77e6 }
           - { name: part4, sha: 62d7ed3183d6fc68d795ee1ef15e9d7d9957f4ed }
           - { name: part5, sha: e435a55d674c413d45afb896d0a4990efbba9cdf }
+          - { name: part6, sha: 737d7c2dced7559945f243bb6be5adbf0a01927d }
         apdu: [15, 254]
         config: [Debug, Release]
     env:
