@@ -1,0 +1,334 @@
+name: User EEPROM setters on Linux
+
+on:
+  push:
+    branches: ['ci/user-eeprom-setters']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Merge commit the series starts from. Every commit after it that
+  # changes more than .github/ is checked.
+  BASE_SHA: 7450752e6007c8f42f23ce14c68b12053726fb10
+
+jobs:
+  commits:
+    name: List the commits of the series
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      heads: ${{ steps.list.outputs.heads }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: List the commits after the base
+        id: list
+        run: |
+          git merge-base --is-ancestor "$BASE_SHA" HEAD
+          mapfile -t shas < <(git rev-list --reverse --no-merges \
+            "$BASE_SHA..HEAD" -- . ':(exclude).github')
+          if [ "${#shas[@]}" = 0 ]; then
+            echo "::error::no commit after $BASE_SHA"
+            exit 1
+          fi
+          heads=""
+          i=0
+          for sha in "${shas[@]}"; do
+            i=$((i + 1))
+            echo "part$i $sha $(git log -1 --format=%s "$sha")"
+            item="{\"name\":\"part$i\",\"sha\":\"$sha\"}"
+            heads="${heads:+$heads,}$item"
+          done
+          echo "heads=[$heads]" >> "$GITHUB_OUTPUT"
+
+  host-tests:
+    name: ${{ matrix.head.name }} ${{ matrix.preset }}
+    needs: commits
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        head: ${{ fromJSON(needs.commits.outputs.heads) }}
+        preset: [x64]
+    env:
+      HEAD_NAME: ${{ matrix.head.name }}
+      HEAD_SHA: ${{ matrix.head.sha }}
+      PRESET: ${{ matrix.preset }}
+      LOG_DIR: ${{ github.workspace }}/logs
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build g++
+
+      - name: Check out ${{ matrix.head.name }}
+        run: |
+          git checkout --detach "$HEAD_SHA"
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          mkdir -p "$LOG_DIR"
+          {
+            g++ --version | sed -n 1p
+            cmake --version | sed -n 1p
+            echo "ninja $(ninja --version)"
+          } > "$LOG_DIR/tools.log"
+          cat "$LOG_DIR/tools.log"
+
+      - name: Configure
+        working-directory: test/lib-test-cases
+        run: |
+          log="$LOG_DIR/$HEAD_NAME-$PRESET-configure.log"
+          if ! cmake --preset "$PRESET" > "$log" 2>&1; then
+            tail -n 40 "$log"
+            exit 1
+          fi
+
+      - name: Build and test Debug and Release
+        working-directory: test/lib-test-cases
+        run: |
+          bin="cmake-build/$PRESET"
+          rc=0
+          for cfg in Debug Release; do
+            log="$LOG_DIR/$HEAD_NAME-$PRESET-$cfg"
+            status=ok
+            if ! cmake --build "$bin" --config "$cfg" \
+                --target lib-test-cases_x64 > "$log-build.log" 2>&1; then
+              status=build_failed
+              grep -m 10 'error' "$log-build.log" || true
+            elif ! ctest --test-dir "$bin" -C "$cfg" --no-tests=error \
+                --output-on-failure > "$log-ctest.log" 2>&1; then
+              status=ctest_failed
+              tail -n 40 "$log-ctest.log"
+            fi
+            exe=$(find "$bin" -type f -name lib-test-cases_x64 \
+              -path "*/$cfg/*" -print -quit 2> /dev/null || true)
+            if [ "$status" != build_failed ] && [ -z "$exe" ]; then
+              status=exe_missing
+            fi
+            if [ "$status" != build_failed ] && [ -n "$exe" ]; then
+              xml="$(dirname "$exe")/lib-test-cases_x64_result.xml"
+              if [ -f "$xml" ]; then
+                cp "$xml" "$log-junit.xml"
+              fi
+              if ! "$exe" -w NoTests > "$log-catch.log" 2>&1; then
+                if [ "$status" = ok ]; then
+                  status=catch_failed
+                fi
+              fi
+              tail -n 2 "$log-catch.log"
+              line=$(grep -m 1 '^All tests passed' "$log-catch.log" || true)
+              if [ -n "$line" ]; then
+                re='s/.*\(([0-9]+) assertions? in ([0-9]+) test cases?\).*/'
+                cases=$(echo "$line" | sed -E "${re}\2/")
+              else
+                cases=$(grep -m 1 '^test cases:' "$log-catch.log" \
+                  | sed -E 's/^test cases: *([0-9]+).*/\1/' || true)
+              fi
+              if [ -z "$cases" ] || [ "$cases" = 0 ]; then
+                status=no_tests
+              fi
+            fi
+            echo "$cfg $status" >> "$LOG_DIR/status.txt"
+            echo "$HEAD_NAME $PRESET $cfg: $status"
+            if [ "$status" != ok ]; then
+              rc=1
+            fi
+          done
+          exit "$rc"
+
+      - name: Summary
+        if: always()
+        run: |
+          compiler=$(head -n 1 "$LOG_DIR/tools.log" 2>/dev/null || true)
+          {
+            echo "### $HEAD_NAME ($HEAD_SHA), preset $PRESET"
+            echo
+            echo "Compiler: \`${compiler:-unknown}\`"
+            echo
+            echo "| Configuration | Result | Test cases | Assertions | Warnings |"
+            echo "|---|---|---|---|---|"
+            for cfg in Debug Release; do
+              log="$LOG_DIR/$HEAD_NAME-$PRESET-$cfg"
+              status=$(awk -v c="$cfg" '$1 == c { print $2 }' \
+                "$LOG_DIR/status.txt" 2>/dev/null || true)
+              cases=""
+              asserts=""
+              line=$(grep -m 1 '^All tests passed' "$log-catch.log" \
+                2>/dev/null || true)
+              if [ -n "$line" ]; then
+                re='s/.*\(([0-9]+) assertions? in ([0-9]+) test cases?\).*/'
+                asserts=$(echo "$line" | sed -E "${re}\1/")
+                cases=$(echo "$line" | sed -E "${re}\2/")
+              else
+                cases=$(grep -m 1 '^test cases:' "$log-catch.log" \
+                  2>/dev/null | sed -E 's/^test cases: *([0-9]+).*/\1/' || true)
+                asserts=$(grep -m 1 '^assertions:' "$log-catch.log" \
+                  2>/dev/null | sed -E 's/^assertions: *([0-9]+).*/\1/' || true)
+              fi
+              warnings=$(grep -c 'warning:' "$log-build.log" 2>/dev/null || true)
+              echo "| $cfg | ${status:-not run} | ${cases:--} | ${asserts:--} | ${warnings:--} |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: user-eeprom-${{ matrix.head.name }}-${{ matrix.preset }}
+          path: logs/
+          if-no-files-found: warn
+
+  # LPC1115 build of the lib at each part: sblib preset arm, Debug and
+  # Release. ninja and the Arm GNU Toolchain come from the composite
+  # actions of the CI repository at a fixed commit, as in rp235x-ci.yml.
+  lpc-build:
+    name: lpc ${{ matrix.head.name }} ${{ matrix.config }}
+    needs: commits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        head: ${{ fromJSON(needs.commits.outputs.heads) }}
+        config: [Debug, Release]
+    env:
+      HEAD_NAME: ${{ matrix.head.name }}
+      HEAD_SHA: ${{ matrix.head.sha }}
+      CONFIG: ${{ matrix.config }}
+      LOG_DIR: ${{ github.workspace }}/logs
+      ARM_GNU_VERSION: 14.2.rel1
+      ARM_GNU_SHA256: 62a63b981fe391a9cbad7ef51b17e49aeaa3e7b0d029b36ca1e9c3b2a9b78823
+      ARM_GNU_MIRROR_REPO: ''
+      ARM_GNU_MIRROR_TAG: arm-gnu-14.2.rel1
+      NINJA_VERSION: 1.12.1
+      NINJA_SHA256: 6f98805688d19672bd699fbbfa2c2cf0fc054ac3df1f0e6a47664d963d530255
+      CI_REPO: ${{ github.repository_owner }}/selfbus-rp235x-ci
+      CI_REPO_REF: 2b8908f0c7ed78cfed41954985ec5e544dda8709
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout CI repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ env.CI_REPO }}
+          ref: ${{ env.CI_REPO_REF }}
+          path: ci
+          persist-credentials: false
+
+      - name: Setup ninja
+        uses: ./ci/.github/actions/setup-ninja
+        with:
+          version: ${{ env.NINJA_VERSION }}
+          sha256: ${{ env.NINJA_SHA256 }}
+      - name: Setup Arm GNU Toolchain
+        uses: ./ci/.github/actions/setup-arm-gnu
+        with:
+          version: ${{ env.ARM_GNU_VERSION }}
+          sha256: ${{ env.ARM_GNU_SHA256 }}
+          mirror-repo: ${{ env.ARM_GNU_MIRROR_REPO }}
+          mirror-tag: ${{ env.ARM_GNU_MIRROR_TAG }}
+
+      - name: Check out ${{ matrix.head.name }}
+        run: |
+          git checkout --detach "$HEAD_SHA"
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          mkdir -p "$LOG_DIR"
+          {
+            "$ARM_TOOLCHAIN_PATH/bin/arm-none-eabi-gcc" --version | sed -n 1p
+            cmake --version | sed -n 1p
+            echo "ninja $(ninja --version)"
+          } > "$LOG_DIR/tools.log"
+          cat "$LOG_DIR/tools.log"
+
+      - name: Configure
+        working-directory: sblib
+        run: |
+          log="$LOG_DIR/$HEAD_NAME-configure.log"
+          if ! cmake --preset arm > "$log" 2>&1; then
+            tail -n 40 "$log"
+            exit 1
+          fi
+
+      - name: Build
+        working-directory: sblib
+        run: |
+          log="$LOG_DIR/$HEAD_NAME-$CONFIG-build.log"
+          status=ok
+          if ! cmake --build cmake-build/arm --config "$CONFIG" \
+              --target sblib_arm > "$log" 2>&1; then
+            status=build_failed
+            grep -m 10 'error' "$log" || true
+          fi
+          lib=$(find cmake-build/arm -type f -name libsblib_arm.a \
+            -path "*/$CONFIG/*" -print -quit 2> /dev/null || true)
+          if [ "$status" = ok ] && [ -z "$lib" ]; then
+            status=lib_missing
+          fi
+          if [ -n "$lib" ]; then
+            echo "$lib" > "$LOG_DIR/lib.txt"
+            "$ARM_TOOLCHAIN_PATH/bin/arm-none-eabi-size" -t "$lib" \
+              > "$LOG_DIR/$HEAD_NAME-$CONFIG-size.log" 2>&1 || true
+          fi
+          echo "$status" > "$LOG_DIR/status.txt"
+          echo "$HEAD_NAME $CONFIG: $status"
+          test "$status" = ok
+
+      - name: Summary
+        if: always()
+        working-directory: sblib
+        run: |
+          compiler=$(head -n 1 "$LOG_DIR/tools.log" 2>/dev/null || true)
+          status=$(cat "$LOG_DIR/status.txt" 2>/dev/null || true)
+          lib=$(cat "$LOG_DIR/lib.txt" 2>/dev/null || true)
+          bytes=""
+          if [ -n "$lib" ] && [ -f "$lib" ]; then
+            bytes=$(stat -c %s "$lib")
+          fi
+          totals=$(tail -n 1 "$LOG_DIR/$HEAD_NAME-$CONFIG-size.log" \
+            2>/dev/null | awk '{ print $1, $2, $3, $4 }' || true)
+          warnings=$(grep -c 'warning:' \
+            "$LOG_DIR/$HEAD_NAME-$CONFIG-build.log" 2>/dev/null || true)
+          {
+            echo "### LPC1115 $HEAD_NAME ($HEAD_SHA)"
+            echo
+            echo "Compiler: \`${compiler:-unknown}\`"
+            echo
+            echo "| Configuration | Result | Library | Bytes |" \
+              "text data bss dec | Warnings |"
+            echo "|---|---|---|---|---|---|"
+            echo "| $CONFIG | ${status:-not run} |" \
+              "${lib:--} | ${bytes:--} | ${totals:--} | ${warnings:--} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: user-eeprom-lpc-${{ matrix.head.name }}-${{ matrix.config }}
+          path: logs/
+          if-no-files-found: warn
