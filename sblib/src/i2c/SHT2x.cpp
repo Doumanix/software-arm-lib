@@ -127,7 +127,7 @@ float SHT2xClass::GetDewPoint()
 
 uint16_t SHT2xClass::readSensor(const uint8_t command)
 {
-    const uint32_t start = millis(); // 300ms timeout for I2C communication
+    const uint32_t start = millis(); // start of the time limit READ_SENSOR_LIMIT_MS
 
     if (!initialized)
     {

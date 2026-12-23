@@ -114,7 +114,8 @@ void OneWireDS2482::setReadPointer(const uint8_t readPointer) const
     //end();
 }
 
-// Set the read pointer and read one byte. Returns false and sets DS2482_ERROR_I2C if the access failed; value is not set then.
+// Set the read pointer and read one byte. Returns false and sets DS2482_ERROR_I2C if the access failed; value is
+// not set then.
 bool OneWireDS2482::readRegister(const uint8_t readPointer, uint8_t& value) const
 {
     uint8_t cmd[2];
@@ -190,7 +191,8 @@ uint8_t OneWireDS2482::waitOnBusy() {
     uint8_t status = DS2482_ERROR_TIMEOUT;
 
     for (int i = 1000; i > 0; i--) {
-        if (!readRegister(DS2482_POINTER_STATUS, status)) {
+        if (!readRegister(DS2482_POINTER_STATUS, status))
+        {
             return I2C_ERROR_STATUS;
         }
         if (!(status & DS2482_STATUS_BUSY))

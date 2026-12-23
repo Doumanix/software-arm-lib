@@ -52,6 +52,20 @@ namespace
     // a read header during the measurement is not acknowledged. Table 5: a measurement takes at most 6.9 ms (high
     // repeatability); readSensor() polls for it with AddressNak.
     constexpr uint32_t I2C_TIMEOUT_MS = 10;
+
+    // Response of a measurement: temperature and humidity, each two bytes followed by their CRC-8
+    constexpr uint8_t RESPONSE_LENGTH = 6;
+    constexpr uint8_t TEMPERATURE_OFFSET = 0;
+    constexpr uint8_t HUMIDITY_OFFSET = 3;
+    constexpr uint8_t WORD_LENGTH = 2; //!< bytes of a value; its CRC-8 follows
+
+    // Humidity, SHT4x data sheet, section 4.6: RH = -6 + 125 * ticks / (2^16 - 1) %RH; values below 0 %RH and above
+    // 100 %RH are not physical
+    constexpr float HUMIDITY_AT_ZERO_TICKS_RH = -6.0f;
+    constexpr float HUMIDITY_RANGE_RH = 125.0f;
+    constexpr float TICKS_MAX = 65535.0f;
+    constexpr float HUMIDITY_MIN_RH = 0.0f;
+    constexpr float HUMIDITY_MAX_RH = 100.0f;
 } // namespace
 
 bool SHT4xClass::init()
@@ -107,16 +121,16 @@ float SHT4xClass::convertTicksToCelsius(const uint16_t ticks)
 
 float SHT4xClass::convertTicksToPercentRH(const uint16_t ticks)
 {
-    const float humidity = ticks * 125.0f / 65535.0f - 6.0f;
+    const float humidity = ticks * HUMIDITY_RANGE_RH / TICKS_MAX + HUMIDITY_AT_ZERO_TICKS_RH;
 
-    // SHT4x data sheet, section 4.6: values below 0 %RH and above 100 %RH are not physical, limit them
-    if (humidity < 0.0f)
+    // Limit the values that are not physical
+    if (humidity < HUMIDITY_MIN_RH)
     {
-        return 0.0f;
+        return HUMIDITY_MIN_RH;
     }
-    if (humidity > 100.0f)
+    if (humidity > HUMIDITY_MAX_RH)
     {
-        return 100.0f;
+        return HUMIDITY_MAX_RH;
     }
     return humidity;
 }
@@ -197,12 +211,15 @@ bool SHT4xClass::readSensor(const Sht4xCommand command, uint8_t* buffer, uint8_t
         }
         delay(1);
         // AddressNak while the sensor measures
-        result = i2cMaster.readWithRetry(eSHT4xAddress, buffer, 6, I2C_TIMEOUT_MS);
+        result = i2cMaster.readWithRetry(eSHT4xAddress, buffer, RESPONSE_LENGTH, I2C_TIMEOUT_MS);
     }
     while (result != I2cMasterResult::Ok);
 
     // check if CRC of measure result is valid
-    return buffer[2] == crc8(buffer, 2) && buffer[5] == crc8(buffer + 3, 2);
+    const uint8_t* temperature = buffer + TEMPERATURE_OFFSET;
+    const uint8_t* humidity = buffer + HUMIDITY_OFFSET;
+    return (temperature[WORD_LENGTH] == crc8(temperature, WORD_LENGTH)) &&
+           (humidity[WORD_LENGTH] == crc8(humidity, WORD_LENGTH));
 }
 
 uint8_t SHT4xClass::crc8(const uint8_t* data, int len)

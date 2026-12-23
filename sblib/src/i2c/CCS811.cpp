@@ -42,6 +42,11 @@ namespace
     constexpr uint16_t BASELINE_I2C_ERROR = 0;
     // readErrorID(): all bits set, the value is not an ERROR_ID the driver produces (0 means no error)
     constexpr uint8_t ERROR_ID_I2C_ERROR = 0xFF;
+
+    // BASELINE register: two bytes, the most significant first
+    constexpr uint8_t BASELINE_MSB_INDEX = 0;
+    constexpr uint8_t BASELINE_LSB_INDEX = 1;
+    constexpr uint32_t BITS_IN_BYTE = 8;
 } // namespace
 
 
@@ -151,7 +156,7 @@ uint16_t CCS811Class::getBaseline(void) const
     {
         return BASELINE_I2C_ERROR;
     }
-    return ((uint8_t)buffer[0] << 8) + buffer[1];
+    return static_cast<uint16_t>((buffer[BASELINE_MSB_INDEX] << BITS_IN_BYTE) + buffer[BASELINE_LSB_INDEX]);
 }
 
 // set the baseline from before reading to the CCS811
