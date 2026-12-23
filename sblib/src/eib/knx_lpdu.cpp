@@ -31,6 +31,22 @@ constexpr uint8_t LPDU_EXTENDED_LENGTH_BYTE = 6; // length field (LG) of an exte
 constexpr uint8_t LPDU_EXTENDED_CONTROL_BYTE = 1;      // extended control field (CTRLE) (2.2.5.3, p. 29)
 constexpr uint8_t MASK_EXTENDED_FRAME_FORMAT = 0x0f;   // extended frame format (EFF), bits 0..3 of CTRLE
 constexpr uint8_t NPDU_HOP_COUNT_6 = 0x60; // hop count 6 in bits 4..6 of octet 5 or of CTRLE, address type individual
+constexpr uint8_t HOP_COUNT_Pos = 4; // hop count in bits 4..6 of octet 5 or of CTRLE (2.2.4.1, p. 27, 2.2.5.3, p. 29)
+constexpr uint8_t HOP_COUNT_Msk = LPDU_HOP_COUNT_MAX << HOP_COUNT_Pos;
+
+/**
+ * Index of the octet with the address type and the hop count
+ * @param telegram Pointer to the telegram buffer, the frame type must be set
+ * @return Octet 5 for a standard frame, the extended control field (octet 1) for an extended frame
+ */
+static uint8_t hopCountIndex(const uint8_t* telegram)
+{
+    if (frameType(telegram) == FRAME_EXTENDED)
+    {
+        return LPDU_EXTENDED_CONTROL_BYTE;
+    }
+    return NPDU_CONTROL_BYTE;
+}
 
 /**
  * Offset of the address octets of a telegram from those of a standard frame
@@ -154,6 +170,19 @@ void setGroupAddressType(uint8_t* telegram)
         addressTypeByte = LPDU_EXTENDED_CONTROL_BYTE;
     }
     telegram[addressTypeByte] |= T_GROUP_ADDRESS_FLAG_Msk;
+}
+
+uint8_t hopCount(const uint8_t* telegram)
+{
+    return static_cast<uint8_t>((telegram[hopCountIndex(telegram)] & HOP_COUNT_Msk) >> HOP_COUNT_Pos);
+}
+
+void setHopCount(uint8_t* telegram, const uint8_t hopCount)
+{
+    // LPDU_HOP_COUNT_MAX has all three bits set, the mask keeps a larger value inside the field
+    const uint8_t index = hopCountIndex(telegram);
+    const uint8_t field = static_cast<uint8_t>((hopCount & LPDU_HOP_COUNT_MAX) << HOP_COUNT_Pos);
+    telegram[index] = static_cast<uint8_t>((telegram[index] & ~HOP_COUNT_Msk) | field);
 }
 
 uint8_t extendedFrameFormat(const uint8_t* telegram)
