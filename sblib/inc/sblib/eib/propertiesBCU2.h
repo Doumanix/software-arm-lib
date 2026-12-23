@@ -15,6 +15,7 @@
 #include <sblib/version.h>
 #include <sblib/libconfig.h>
 
+#include <sblib/eib/apci.h>
 #include <sblib/eib/property_types.h>
 #include <sblib/eib/bcu_const.h>
 #ifdef DUMP_PROPERTIES
@@ -46,21 +47,7 @@ constexpr uint8_t PID_LOAD_STATE_CONTROL_LENGTH = 10;
  */
 #define PROPERTY_MAX_VALUE_LENGTH (SBLIB_MAX_APDU_LENGTH - 5)
 
-/**
- * Octets of the property services, counted from the TPCI octet (telegramTpciIndex()): the APCI takes the octets 0 and
- * 1, the object index octet 2. KNX 03_03_07 v02.01.01: A_PropertyValue_Read 3.4.4.1 Figure 46,
- * A_PropertyValue_Response 3.4.4.1 Figure 47, A_PropertyValue_Write 3.4.4.2 Figure 48 (the value starts at octet 12),
- * A_PropertyDescription_Response 3.4.3.1 Figure 43.
- */
-constexpr uint8_t PROPERTY_ID_OFFSET = 3;                  //!< property_id of all property services
-constexpr uint8_t PROPERTY_INDEX_OFFSET = 4;               //!< property_index of A_PropertyDescription_Read
-constexpr uint8_t PROPERTY_NR_OF_ELEM_OFFSET = 4;          //!< nr_of_elem, upper 4 bits of start_index (values)
-constexpr uint8_t PROPERTY_TYPE_OFFSET = 5;                //!< write_enable and type of A_PropertyDescription_Response
-constexpr uint8_t PROPERTY_VALUE_OFFSET = 6;               //!< first octet of the value (value services)
-constexpr uint8_t PROPERTY_VALUE_LOW_OFFSET = 7;           //!< second octet of the value, low octet of a 16 bit value
-constexpr uint8_t PROPERTY_MAX_NR_OF_ELEM_HIGH_OFFSET = 6; //!< upper octet of max_nr_of_elem (description)
-constexpr uint8_t PROPERTY_MAX_NR_OF_ELEM_LOW_OFFSET = 7;  //!< lower octet of max_nr_of_elem (description)
-constexpr uint8_t PROPERTY_ACCESS_OFFSET = 8;              //!< read_level and write_level (description)
+// The octets of the property services (PROPERTY_ID_OFFSET and the others) are defined in apci.h
 
 
 /** Number of interface/property objects */

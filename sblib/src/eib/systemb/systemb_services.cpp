@@ -22,6 +22,7 @@
 #include "sblib/eib/systemb/services.h"
 #include "sblib/eib/knx_lpdu.h"
 #include "sblib/eib/knx_tpdu.h"
+#include "sblib/eib/userRam.h"
 #include "sblib/internal/bootloader_commands.h"
 #include "sblib/utils.h"
 #include <algorithm>
@@ -51,22 +52,10 @@ namespace
     constexpr uint8_t MEMORY_MAX_NUMBER =
             std::min<uint32_t>(SBLIB_MAX_APDU_LENGTH - (MEMORY_DATA_INDEX - TPCI_OCTET_COUNT), MEMORY_NUMBER_MAX);
 
-    // A_UserMemory_Read, A_UserMemory_Write and A_UserMemory_Response (3.5.6.2, 3.5.6.3, Figures 79 to 81): the address
-    // extension in bit 7..4 and the number in bit 3..0 of the octet behind the APCI, the address, the data
-    constexpr uint8_t USER_MEMORY_EXTENSION_NUMBER_INDEX = APCI_FIRST_DATA_OFFSET;
-    constexpr uint8_t USER_MEMORY_ADDRESS_HIGH_INDEX = USER_MEMORY_EXTENSION_NUMBER_INDEX + 1;
-    constexpr uint8_t USER_MEMORY_ADDRESS_LOW_INDEX = USER_MEMORY_EXTENSION_NUMBER_INDEX + 2;
-    constexpr uint8_t USER_MEMORY_DATA_INDEX = USER_MEMORY_EXTENSION_NUMBER_INDEX + 3;
-    constexpr uint8_t USER_MEMORY_EXTENSION_Pos = 4;
-    constexpr uint8_t USER_MEMORY_NUMBER_Msk = 0x0F;
-    constexpr uint32_t USER_MEMORY_EXTENSION_ADDRESS_Pos = 16; //!< the extension is bit 19..16 of the 20 bit address
-    /// A larger number is illegal: more than Maximum APDU Length - 4 (3.5.6.2 Error handling), the number has 4 bit
+    /// A_UserMemory (octets in apci.h): a larger number is illegal, more than Maximum APDU Length - 4 (3.5.6.2 Error
+    /// handling), the number has 4 bit
     constexpr uint8_t USER_MEMORY_MAX_NUMBER = std::min<uint32_t>(
             SBLIB_MAX_APDU_LENGTH - (USER_MEMORY_DATA_INDEX - TPCI_OCTET_COUNT), USER_MEMORY_NUMBER_Msk);
-
-    // PID_DEVICE_CONTROL: bit 2 is the verify mode, a memory write is answered by an A_Memory_Response
-    // (KNX 03_05_01 4.2.14)
-    constexpr uint8_t DEVICE_CONTROL_VERIFY_Msk = 0x04;
 
     // A_DeviceDescriptor_Response of the type 0, the mask version (03_03_07 3.4.2.1 Figure 38, 03_05_01 4.1)
     constexpr uint8_t DEVICE_DESCRIPTOR_TYPE_0 = 0;
@@ -97,31 +86,13 @@ namespace
     /// Level FFh of the A_Key_Response: the key is not written
     constexpr uint8_t KEY_RESPONSE_LEVEL_FAILED = 0xFF;
 
-    // Property services (3.4.3.1 Figure 29 and 43, 3.4.4.1 Figure 46 and 47, 3.4.4.2 Figure 48), counted from the
-    // TPCI octet; the same octets as the PROPERTY_*_OFFSET of the BCU
-    constexpr uint8_t PROPERTY_OBJECT_INDEX = 2;
-    constexpr uint8_t PROPERTY_ID_INDEX = 3;
-    constexpr uint8_t PROPERTY_NR_OF_ELEM_INDEX = 4; // nr_of_elem in bit 7..4, start_index bit 11..8 in bit 3..0
-    constexpr uint8_t PROPERTY_START_LOW_INDEX = 5;
-    constexpr uint8_t PROPERTY_VALUE_INDEX = 6;
-    constexpr uint8_t PROPERTY_INDEX_INDEX = 4; // property_index of the description
-    constexpr uint8_t PROPERTY_TYPE_INDEX = 5;
-    constexpr uint8_t PROPERTY_MAX_ELEM_HIGH_INDEX = 6;
-    constexpr uint8_t PROPERTY_MAX_ELEM_LOW_INDEX = 7;
-    constexpr uint8_t PROPERTY_ACCESS_INDEX = 8;
-    constexpr uint8_t PROPERTY_NR_OF_ELEM_Pos = 4;
-    constexpr uint8_t PROPERTY_START_HIGH_Msk = 0x0F;
-    constexpr uint8_t PROPERTY_MAX_ELEM_HIGH_Msk = 0x0F; // max_nr_of_elem has 12 bit
-    constexpr uint8_t PROPERTY_VALUE_RESPONSE_LENGTH = PROPERTY_VALUE_INDEX - TPCI_OCTET_COUNT;
-    constexpr uint8_t PROPERTY_DESCRIPTION_RESPONSE_LENGTH = PROPERTY_ACCESS_INDEX + 1 - TPCI_OCTET_COUNT;
+    // Property services, the octets are in apci.h (PROPERTY_*_OFFSET)
+    constexpr uint8_t PROPERTY_VALUE_RESPONSE_LENGTH = PROPERTY_VALUE_OFFSET - TPCI_OCTET_COUNT;
+    constexpr uint8_t PROPERTY_DESCRIPTION_RESPONSE_LENGTH = PROPERTY_ACCESS_OFFSET + 1 - TPCI_OCTET_COUNT;
     /// The largest value of an A_PropertyValue_Response
     constexpr uint8_t PROPERTY_VALUE_CAPACITY = SBLIB_MAX_APDU_LENGTH - PROPERTY_VALUE_RESPONSE_LENGTH;
 
-    // A_UserManufacturerInfo_Response (3.5.6.5 Figure 85): the manufacturer identification in one octet and two
-    // manufacturer specific octets behind the APCI
-    constexpr uint8_t MANUFACTURER_INFO_ID_INDEX = APCI_FIRST_DATA_OFFSET;
-    constexpr uint8_t MANUFACTURER_INFO_SPECIFIC_HIGH_INDEX = MANUFACTURER_INFO_ID_INDEX + 1;
-    constexpr uint8_t MANUFACTURER_INFO_SPECIFIC_LOW_INDEX = MANUFACTURER_INFO_ID_INDEX + 2;
+    // A_UserManufacturerInfo_Response, the octets are in apci.h (MANUFACTURER_INFO_*_INDEX)
     constexpr uint8_t MANUFACTURER_INFO_RESPONSE_LENGTH = MANUFACTURER_INFO_SPECIFIC_LOW_INDEX + 1 - TPCI_OCTET_COUNT;
     /// PID_MANUFACTURER_ID has 2 octets, the high one first (PDT_GENERIC_02)
     constexpr uint8_t MANUFACTURER_ID_SIZE = 2;
@@ -297,7 +268,7 @@ SystemBServiceResult SystemBServices::memoryWrite(const uint16_t address, const 
     }
 
     // verify mode: a successful write is answered with the data read back, a failed one with the number 0
-    const bool verify = (host.ramValue(SystemBRamValue::DeviceControl) & DEVICE_CONTROL_VERIFY_Msk) != 0;
+    const bool verify = (host.ramValue(SystemBRamValue::DeviceControl) & DEVCTRL_MEM_AUTO_RESPONSE) != 0;
     const bool written = writeMemory(address, apdu + MEMORY_DATA_INDEX, count);
     if (!verify)
     {
@@ -454,20 +425,20 @@ SystemBServiceResult SystemBServices::propertyValue(const ApciCommand apciCmd, c
         return SystemBServiceResult::NoResponse;
     }
 
-    const uint8_t objectIdx = apdu[PROPERTY_OBJECT_INDEX];
-    const auto id = static_cast<Pid>(apdu[PROPERTY_ID_INDEX]);
-    const uint8_t countAndStart = apdu[PROPERTY_NR_OF_ELEM_INDEX];
+    const uint8_t objectIdx = apdu[PROPERTY_OBJECT_INDEX_OFFSET];
+    const auto id = static_cast<Pid>(apdu[PROPERTY_ID_OFFSET]);
+    const uint8_t countAndStart = apdu[PROPERTY_NR_OF_ELEM_OFFSET];
     const uint8_t count = countAndStart >> PROPERTY_NR_OF_ELEM_Pos;
-    const auto start = static_cast<uint16_t>(((countAndStart & PROPERTY_START_HIGH_Msk) << BITS_PER_OCTET) |
-                                             apdu[PROPERTY_START_LOW_INDEX]);
+    const auto start = static_cast<uint16_t>(((countAndStart & PROPERTY_START_INDEX_HIGH_Msk) << BITS_PER_OCTET) |
+                                             apdu[PROPERTY_START_INDEX_LOW_OFFSET]);
 
     apduSetApciCommand(response, APCI_PROPERTY_VALUE_RESPONSE_PDU, 0);
-    response[PROPERTY_OBJECT_INDEX] = objectIdx;
-    response[PROPERTY_ID_INDEX] = apdu[PROPERTY_ID_INDEX];
-    response[PROPERTY_NR_OF_ELEM_INDEX] = countAndStart;
-    response[PROPERTY_START_LOW_INDEX] = apdu[PROPERTY_START_LOW_INDEX];
+    response[PROPERTY_OBJECT_INDEX_OFFSET] = objectIdx;
+    response[PROPERTY_ID_OFFSET] = apdu[PROPERTY_ID_OFFSET];
+    response[PROPERTY_NR_OF_ELEM_OFFSET] = countAndStart;
+    response[PROPERTY_START_INDEX_LOW_OFFSET] = apdu[PROPERTY_START_INDEX_LOW_OFFSET];
 
-    PropertyResponse value{response + PROPERTY_VALUE_INDEX, PROPERTY_VALUE_CAPACITY, 0, count};
+    PropertyResponse value{response + PROPERTY_VALUE_OFFSET, PROPERTY_VALUE_CAPACITY, 0, count};
     bool found;
     if (read)
     {
@@ -476,8 +447,8 @@ SystemBServiceResult SystemBServices::propertyValue(const ApciCommand apciCmd, c
     else
     {
         // the value follows the start index, the request may have no value octets (then dataLength is 0)
-        const int dataLength = apduLength + TPCI_OCTET_COUNT - PROPERTY_VALUE_INDEX;
-        found = objects.valueWrite(objectIdx, id, count, start, apdu + PROPERTY_VALUE_INDEX, dataLength, value);
+        const int dataLength = apduLength + TPCI_OCTET_COUNT - PROPERTY_VALUE_OFFSET;
+        found = objects.valueWrite(objectIdx, id, count, start, apdu + PROPERTY_VALUE_OFFSET, dataLength, value);
     }
 
     // a failed service answers nr_of_elem 0 with the start index unchanged (03_03_07 3.4.4.1, 3.4.4.2)
@@ -491,8 +462,8 @@ SystemBServiceResult SystemBServices::propertyValue(const ApciCommand apciCmd, c
     {
         setMaxRetry();
     }
-    response[PROPERTY_NR_OF_ELEM_INDEX] =
-            static_cast<uint8_t>((value.count << PROPERTY_NR_OF_ELEM_Pos) | (countAndStart & PROPERTY_START_HIGH_Msk));
+    response[PROPERTY_NR_OF_ELEM_OFFSET] = static_cast<uint8_t>((value.count << PROPERTY_NR_OF_ELEM_Pos) |
+                                                                (countAndStart & PROPERTY_START_INDEX_HIGH_Msk));
     responseLength = static_cast<uint8_t>(PROPERTY_VALUE_RESPONSE_LENGTH + value.length);
     return SystemBServiceResult::Response;
 }
@@ -505,33 +476,33 @@ SystemBServiceResult SystemBServices::propertyDescription(const uint8_t* apdu, c
         return SystemBServiceResult::NoResponse;
     }
 
-    const uint8_t objectIdx = apdu[PROPERTY_OBJECT_INDEX];
-    const uint8_t propertyIndex = apdu[PROPERTY_INDEX_INDEX];
+    const uint8_t objectIdx = apdu[PROPERTY_OBJECT_INDEX_OFFSET];
+    const uint8_t propertyIndex = apdu[PROPERTY_INDEX_OFFSET];
     PropertyDescription description{};
     const bool found =
-            objects.descriptionRead(objectIdx, static_cast<Pid>(apdu[PROPERTY_ID_INDEX]), propertyIndex, description);
+            objects.descriptionRead(objectIdx, static_cast<Pid>(apdu[PROPERTY_ID_OFFSET]), propertyIndex, description);
 
     apduSetApciCommand(response, APCI_PROPERTY_DESCRIPTION_RESPONSE_PDU, 0);
-    response[PROPERTY_OBJECT_INDEX] = objectIdx;
-    response[PROPERTY_INDEX_INDEX] = propertyIndex;
+    response[PROPERTY_OBJECT_INDEX_OFFSET] = objectIdx;
+    response[PROPERTY_INDEX_OFFSET] = propertyIndex;
     responseLength = PROPERTY_DESCRIPTION_RESPONSE_LENGTH;
     if (!found)
     {
         // a property that is not there has the type 0 and max_nr_of_elem 0 (03_03_07 3.4.3.2)
-        response[PROPERTY_ID_INDEX] = apdu[PROPERTY_ID_INDEX];
-        response[PROPERTY_TYPE_INDEX] = 0;
-        response[PROPERTY_MAX_ELEM_HIGH_INDEX] = 0;
-        response[PROPERTY_MAX_ELEM_LOW_INDEX] = 0;
-        response[PROPERTY_ACCESS_INDEX] = 0;
+        response[PROPERTY_ID_OFFSET] = apdu[PROPERTY_ID_OFFSET];
+        response[PROPERTY_TYPE_OFFSET] = 0;
+        response[PROPERTY_MAX_NR_OF_ELEM_HIGH_OFFSET] = 0;
+        response[PROPERTY_MAX_NR_OF_ELEM_LOW_OFFSET] = 0;
+        response[PROPERTY_ACCESS_OFFSET] = 0;
         return SystemBServiceResult::Response;
     }
 
-    response[PROPERTY_ID_INDEX] = static_cast<uint8_t>(description.id);
-    response[PROPERTY_TYPE_INDEX] = description.type;
-    response[PROPERTY_MAX_ELEM_HIGH_INDEX] =
-            static_cast<uint8_t>(description.maxElements >> BITS_PER_OCTET) & PROPERTY_MAX_ELEM_HIGH_Msk;
-    response[PROPERTY_MAX_ELEM_LOW_INDEX] = static_cast<uint8_t>(description.maxElements);
-    response[PROPERTY_ACCESS_INDEX] = description.access;
+    response[PROPERTY_ID_OFFSET] = static_cast<uint8_t>(description.id);
+    response[PROPERTY_TYPE_OFFSET] = description.type;
+    response[PROPERTY_MAX_NR_OF_ELEM_HIGH_OFFSET] =
+            static_cast<uint8_t>(description.maxElements >> BITS_PER_OCTET) & PROPERTY_MAX_NR_OF_ELEM_HIGH_Msk;
+    response[PROPERTY_MAX_NR_OF_ELEM_LOW_OFFSET] = static_cast<uint8_t>(description.maxElements);
+    response[PROPERTY_ACCESS_OFFSET] = description.access;
     return SystemBServiceResult::Response;
 }
 
@@ -547,7 +518,7 @@ SystemBServiceResult SystemBServices::userMemoryService(const ApciCommand apciCm
 
     const uint8_t extensionAndNumber = apdu[USER_MEMORY_EXTENSION_NUMBER_INDEX];
     const uint8_t count = extensionAndNumber & USER_MEMORY_NUMBER_Msk;
-    const uint32_t extension = extensionAndNumber >> USER_MEMORY_EXTENSION_Pos;
+    const uint32_t extension = extensionAndNumber >> USER_MEMORY_ADDRESS_EXTENSION_Pos;
     const uint32_t address =
             (extension << USER_MEMORY_EXTENSION_ADDRESS_Pos) | bigEndian16(apdu + USER_MEMORY_ADDRESS_HIGH_INDEX);
     if (apciCmd == APCI_USER_MEMORY_READ_PDU)
@@ -565,7 +536,7 @@ SystemBServiceResult SystemBServices::userMemoryService(const ApciCommand apciCm
     // all octets or none (3.5.6.3 Error handling); in verify mode the data are read back, a failed write is answered
     // with the number 0
     const bool written = inUserMemory(address, count) && store.write(address, apdu + USER_MEMORY_DATA_INDEX, count);
-    const bool verify = (host.ramValue(SystemBRamValue::DeviceControl) & DEVICE_CONTROL_VERIFY_Msk) != 0;
+    const bool verify = (host.ramValue(SystemBRamValue::DeviceControl) & DEVCTRL_MEM_AUTO_RESPONSE) != 0;
     if (!verify)
     {
         return SystemBServiceResult::NoResponse;
@@ -588,7 +559,7 @@ SystemBServiceResult SystemBServices::userMemoryResponse(const uint32_t address,
         count = 0;
     }
     const auto extension = static_cast<uint8_t>(address >> USER_MEMORY_EXTENSION_ADDRESS_Pos);
-    const auto extensionAndNumber = static_cast<uint8_t>((extension << USER_MEMORY_EXTENSION_Pos) | count);
+    const auto extensionAndNumber = static_cast<uint8_t>((extension << USER_MEMORY_ADDRESS_EXTENSION_Pos) | count);
     apduSetApciCommand(response, APCI_USER_MEMORY_RESPONSE_PDU, 0);
     response[USER_MEMORY_EXTENSION_NUMBER_INDEX] = extensionAndNumber;
     response[USER_MEMORY_ADDRESS_HIGH_INDEX] = static_cast<uint8_t>(address >> BITS_PER_OCTET);
