@@ -196,6 +196,7 @@ bool PropertyObjectList::descriptionRead(const uint8_t objectIdx, const Pid id, 
     }
 
     description.id = entry->id;
+    description.index = static_cast<uint8_t>(entry - interfaceObject->properties); // also if selected by the id
     description.type = static_cast<uint8_t>(entry->type);
     description.access = entry->access;
     if (entry->writable())

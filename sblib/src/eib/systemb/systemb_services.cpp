@@ -484,6 +484,8 @@ SystemBServiceResult SystemBServices::propertyDescription(const uint8_t* apdu, c
         return SystemBServiceResult::Response;
     }
 
+    // the correct property_index also for a request by the property id (03_03_07 v02.01.01 3.4.3.1 p. 56)
+    response[PROPERTY_INDEX_OFFSET] = description.index;
     response[PROPERTY_ID_OFFSET] = static_cast<uint8_t>(description.id);
     response[PROPERTY_TYPE_OFFSET] = description.type;
     response[PROPERTY_MAX_NR_OF_ELEM_HIGH_OFFSET] =

@@ -147,6 +147,7 @@ struct PropertyResponse
 struct PropertyDescription
 {
     Pid id;               //!< property identifier
+    uint8_t index;        //!< property_index, the position of the property in its object
     uint8_t type;         //!< write enable flag in bit 7 (WRITE_ENABLE_Msk), data type in bit 5..0
     uint16_t maxElements; //!< max_nr_of_elem
     uint8_t access;       //!< read level in bit 7..4, write level in bit 3..0
@@ -247,7 +248,9 @@ public:
     /**
      * @brief A_PropertyDescription_Read (KNX 03_03_07 v02.01.01 3.4.3.1) of the property @p id, or of the property at
      *        the index @p index if @p id is Pid::None.
-     * @details A property that is not write enabled has the write level 0.
+     * @details A property that is not write enabled has the write level 0. The description holds the index of the
+     *          property also if it is selected by @p id: the spec allows the index of the request in the response,
+     *          but asks new implementations for the correct one (3.4.3.1).
      * @return false if the object or the property are not there
      */
     bool descriptionRead(uint8_t objectIdx, Pid id, uint8_t index, PropertyDescription& description) const;

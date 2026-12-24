@@ -494,17 +494,25 @@ TEST_CASE("SystemBServices A_PropertyValue_Write", "[systemb][services]")
 }
 
 // KNX 03_03_07 3.4.3.1 Figures 29 and 43: A_PropertyDescription_Read (03D8h, object index, property id, property
-// index) is answered with the type (write enable in bit 7), max_nr_of_elem and the access levels (3.4.3.2); a
+// index) is answered with the type (write enable in bit 7), max_nr_of_elem and the access levels (3.4.3.1); a
 // property that is not there with the type 0 and max_nr_of_elem 0. PID_PROGMODE is a writable PDT_BITSET8 (33h) with
-// one element, access 3/3 (06 Profiles A.2.3).
+// one element, access 3/3 (06 Profiles A.2.3). A request by the property id is answered with the correct
+// property_index (KNX 03_03_07 v02.01.01 3.4.3.1 p. 56): PID_PROGMODE is the property 15 of the device object
+// (DEVICE_OBJECT_PROPS in sblib/eib/systemb/properties.h), a request by this index finds the same property.
 TEST_CASE("SystemBServices A_PropertyDescription_Read", "[systemb][services]")
 {
     ServicesFixture f;
+    constexpr uint8_t PROGMODE_INDEX = 15;
     const uint8_t read[] = {0x03, 0xD8, 0x00, 0x36, 0x00};
     REQUIRE(f.request(APCI_PROPERTY_DESCRIPTION_READ_PDU, read, lengthOf(sizeof(read))) ==
             SystemBServiceResult::Response);
-    const uint8_t expected[] = {0x03, 0xD9, 0x00, 0x36, 0x00, 0xB3, 0x00, 0x01, 0x33};
+    const uint8_t expected[] = {0x03, 0xD9, 0x00, 0x36, PROGMODE_INDEX, 0xB3, 0x00, 0x01, 0x33};
     REQUIRE(f.responseLength == lengthOf(sizeof(expected)));
+    CHECK(memcmp(f.response, expected, sizeof(expected)) == 0);
+
+    const uint8_t readByIndex[] = {0x03, 0xD8, 0x00, 0x00, PROGMODE_INDEX};
+    REQUIRE(f.request(APCI_PROPERTY_DESCRIPTION_READ_PDU, readByIndex, lengthOf(sizeof(readByIndex))) ==
+            SystemBServiceResult::Response);
     CHECK(memcmp(f.response, expected, sizeof(expected)) == 0);
 
     SECTION("a property that is not there")

@@ -66,6 +66,8 @@ bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const Prop
         return false;
     }
 
+    // the correct property_index also for a request by the property id (KNX 03_03_07 v02.01.01 3.4.3.1 p. 56)
+    sendBuffer[tpciIndex + PROPERTY_INDEX_OFFSET] = description.index;
     sendBuffer[tpciIndex + PROPERTY_ID_OFFSET] = static_cast<uint8_t>(description.id);
     sendBuffer[tpciIndex + PROPERTY_TYPE_OFFSET] = description.type;
     sendBuffer[tpciIndex + PROPERTY_MAX_NR_OF_ELEM_HIGH_OFFSET] =

@@ -17,6 +17,11 @@
 #define LoadStateError (0x03)
 #define ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY (0x06)
 #define ERROR_CODE_UNDEFINED_LOAD_COMMAND (0x0E)
+// property_index of PID_ERROR_CODE: its position in the properties of the table objects and of the application
+// programs (ADDR_TAB_PROPS to GROUP_OBJECT_TAB_PROPS and APP_PROGRAM1_PROPS, APP_PROGRAM2_PROPS in
+// sblib/eib/systemb/properties.h), the description response holds it (KNX 03_03_07 v02.01.01 3.4.3.1 p. 56)
+constexpr int ERROR_CODE_INDEX_TABLE = 5;
+constexpr int ERROR_CODE_INDEX_PROGRAM = 7;
 
 // the property is read only (3/x in Vol 6 A.2.4 to A.2.8: read level 3, write level 0) and a PDT_ENUM8 (4.2.28)
 #define PDT_ENUM8_RO (0x35)
@@ -28,11 +33,11 @@ static Telegrams telErrorCode(const int seq, const int obj, const int code)
         telValueRead(seq, obj, PID_ERROR_CODE_TEST),
         telValueResponse1(seq, obj, PID_ERROR_CODE_TEST, code));
 }
-static Telegrams telErrorCodeDesc(const int seq, const int obj)
+static Telegrams telErrorCodeDesc(const int seq, const int obj, const int index)
 {
     return telegrams(
         telDescRead(seq, obj, PID_ERROR_CODE_TEST),
-        telDescResponse(seq, obj, PID_ERROR_CODE_TEST, PDT_ENUM8_RO, 1, ACCESS_ERROR_CODE_RO));
+        telDescResponse(seq, obj, PID_ERROR_CODE_TEST, index, PDT_ENUM8_RO, 1, ACCESS_ERROR_CODE_RO));
 }
 // negative response of a property value service: no elements, start index 1
 static Telegrams telValueNegative(const int seq, const int obj, const int pid)
@@ -45,8 +50,9 @@ static Telegrams telValueNegative(const int seq, const int obj, const int pid)
 // description and the default after start: no error in all five objects
 static Telegrams descriptionTelegrams = telegrams(
     telConnect(),
-    telErrorCodeDesc(0, 1), telErrorCodeDesc(1, 2), telErrorCodeDesc(2, 3), telErrorCodeDesc(3, 4),
-    telErrorCodeDesc(4, 5),
+    telErrorCodeDesc(0, 1, ERROR_CODE_INDEX_TABLE), telErrorCodeDesc(1, 2, ERROR_CODE_INDEX_TABLE),
+    telErrorCodeDesc(2, 3, ERROR_CODE_INDEX_TABLE), telErrorCodeDesc(3, 4, ERROR_CODE_INDEX_PROGRAM),
+    telErrorCodeDesc(4, 5, ERROR_CODE_INDEX_PROGRAM),
     telErrorCode(5, 1, 0x00), telErrorCode(6, 2, 0x00), telErrorCode(7, 3, 0x00), telErrorCode(8, 4, 0x00),
     telErrorCode(9, 5, 0x00),
     tel(END, 0, 0, 0, nullptr, {0}));
