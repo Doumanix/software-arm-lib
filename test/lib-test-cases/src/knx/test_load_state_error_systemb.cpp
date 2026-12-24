@@ -160,7 +160,8 @@ TEST_CASE("SYSTEM B: a failed flush while loading sets the load state Error", "[
 }
 
 // Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
-// fault (KNX 03_05_01 4.2.28, 03_07_02 20.011, propertiesSYSTEMB.cpp), and the case asserts it.
+// fault (KNX 03_05_01 4.2.28, 03_07_02 20.011, SystemBProperties::setWriteFailedErrorCode()), and the case
+// asserts it.
 TEST_CASE("SYSTEM B current behaviour: a failed flush while loading sets PID_ERROR_CODE 1",
           "[userEeprom][loadStateError][systemb][interpretation]")
 {
@@ -388,8 +389,8 @@ namespace
         /**
          * KNX 03_05_01 4.23.2.3.2: the failed write is an error during the load process, the load state machines in
          * Loading go to Error (Expectation::Spec); 4.2.28 and 03_07_02 20.011: their PID_ERROR_CODE is 1 (an
-         * interpretation, general device fault, see propertiesSYSTEMB.cpp, Expectation::Interpretation). An object
-         * that is not in Loading keeps its state and code.
+         * interpretation, general device fault, see SystemBProperties::setWriteFailedErrorCode(),
+         * Expectation::Interpretation). An object that is not in Loading keeps its state and code.
          */
         void checkLoadingObjectsInError(const uint8_t objectIdx, const Expectation expectation)
         {

@@ -140,7 +140,7 @@ namespace
 
 } // namespace
 
-TEST_CASE("EepromPageStore: CRC-16 like PropertiesSYSTEMB::crc16", "[EEPROM][PageStore]")
+TEST_CASE("EepromPageStore: CRC-16 like SystemBProperties::crc16", "[EEPROM][PageStore]")
 {
     const uint8_t check[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
     REQUIRE(EepromPageStore::crc16(check, sizeof(check)) == 0xE5CC); // CRC-16/AUG-CCITT, start 0x1D0F

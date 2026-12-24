@@ -16,9 +16,9 @@
 namespace
 {
     // Addresses of the fields in the user EEPROM of SYSTEM B (from 3300h, the layout the library chose; the spec
-    // leaves it to the device), as they were before the store: userEepromSYSTEMB.h lines 37, 47, 64, 494 and 519 and
-    // the head inherited from BCU2 at 3670h (line 522) with the offsets of userEepromBCU2.h lines 236 to 242, both of
-    // commit 6d3d4647.
+    // leaves it to the device), as they were before the store: the head of UserEepromSYSTEMB (the table addresses,
+    // the error codes, MCB_FIELD_START, ALLOCATION_SIZE_FIELD_START, KEY_TABLE_START) and the head inherited from
+    // BCU2 at 3670h with the offsets of UserEepromBCU2.
     constexpr uint32_t ADDR_TAB_ADDR = 0x3321;         //!< 2 octets, low octet first
     constexpr uint32_t ERROR_CODE_TABLE_4 = 0x3384;    //!< error codes of the tables 0 to 4 from 3380h
     constexpr uint32_t MCB_TABLE_3_ELEMENT_3 = 0x33B8; //!< MCB field from 3390h with 1, 1, 1 and 3 elements of 8 octets

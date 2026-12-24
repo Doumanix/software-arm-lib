@@ -1,6 +1,6 @@
 /*
  * Tests of the table addresses of SYSTEM B at the odd offsets 0x3321 and 0x3323 of the user EEPROM: the getters,
- * UserEepromSYSTEMB::tableAddr() and AddrTablesSYSTEMB read them byte by byte, low byte first like the setters write.
+ * SystemBStore::tableAddr() and AddrTablesSYSTEMB read them byte by byte, low byte first like the setters write.
  * A 16 bit load at an odd address faults on the Cortex-M0, so the getters return the value and no uint16_t reference.
  */
 #include <iap_emu.h>

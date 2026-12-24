@@ -88,7 +88,7 @@ static Telegrams rejectedTelegrams = telegrams(
     telErrorCode(32, 4, ERROR_CODE_UNDEFINED_LOAD_COMMAND), telTableReference(33, 4, 0x00, 0x00),
     tel(END, 0, 0, 0, nullptr, {0}));
 // records in Loading: objects 4, 5, 1, 2, 3 and the absolute data segment of the object 4; each ends in fatalError()
-// of a debug build like an unknown segment type (propertiesSYSTEMB.cpp, loadProperty)
+// of a debug build like an unknown segment type (SystemBProperties::loadEvent())
 static constexpr int REJECTED_RECORDS = 6;
 
 // In Loaded the record ends in Error (03_05_01 Table 94) with the code 14 (current behaviour, see the test case
