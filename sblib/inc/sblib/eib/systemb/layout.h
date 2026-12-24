@@ -28,7 +28,7 @@
  * @brief Layout of the non-volatile memory of a System B device (mask 07B0h), see @ref SystemBStore.
  * @details The memory starts at @ref start and is @ref size octets long. Its head keeps the load states, the table
  *          addresses, the memory control blocks (MCB), the sizes of the allocated segments, the error codes and the
- *          authorization keys; the data relative allocation (KNX 03_05_03 3.5.1.2) hands out
+ *          authorization keys; the data relative allocation (KNX 03_05_03 v02.01.01 3.5.1.2) hands out
  *          [@ref allocationStart, @ref allocationEnd). The offsets of the head are relative to @ref start. Each user
  *          defines its layout as a constant.
  */
@@ -84,7 +84,7 @@ struct SystemBLayout
         return mcbElementOffset(last, mcbElementCounts[last]) + MCB_ELEMENT_SIZE;
     }
 
-    /// Octets of an element of an MCB (KNX 03_05_01 4.2.27, Table 12)
+    /// Octets of an element of an MCB (KNX 03_05_01 v01.10.01 4.2.27, Table 12)
     static constexpr uint32_t MCB_ELEMENT_SIZE = 8;
     static constexpr uint32_t MCB_SIZE_OFFSET = 0;        //!< segment size, 4 octets big endian
     static constexpr uint32_t MCB_CRC_CONTROL_OFFSET = 4; //!< CRC control byte
@@ -95,7 +95,8 @@ struct SystemBLayout
 
     static constexpr uint32_t ALLOCATION_SIZE_LENGTH = 4; //!< octets of a segment size, big endian
     static constexpr uint32_t TABLE_ADDR_LENGTH = 2;      //!< octets of a table address, low octet first
-    static constexpr uint32_t KEY_SIZE = 4;               //!< octets of a key (KNX 03_03_07 3.5.8), big endian
+    /// octets of a key (KNX 03_03_07 v02.01.01 3.5.8), big endian
+    static constexpr uint32_t KEY_SIZE = 4;
 };
 
 #endif /* SBLIB_EIB_SYSTEMB_LAYOUT_H_ */

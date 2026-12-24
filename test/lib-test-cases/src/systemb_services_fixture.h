@@ -169,7 +169,7 @@ namespace systemBServicesFixture
         FakeHost host{store};
         SystemBProperties properties{store, host, VALUE_OFFSETS};
         PropertyObjectList list{properties.objects(), SystemBProperties::OBJECT_COUNT};
-        SystemBServices services{store, properties, list, host, MASK_VERSION};
+        SystemBServices services{store, list, host, MASK_VERSION};
         uint8_t response[APDU_SIZE] = {};
         uint8_t responseLength = 0;
 

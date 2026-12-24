@@ -59,6 +59,10 @@ namespace
     constexpr uint16_t HOST_MEMORY_SIZE = 0x20;
 
     // APDU buffer: the TPCI octet and SBLIB_MAX_APDU_LENGTH octets behind it
+    // TPCI octet with the APCI bits 9 and 8 set (03Dxh): T_Data_Individual, T_Data_Connected with the sequence number 0
+    // (KNX 03_03_04 v01.02.03 Figure 3)
+    constexpr uint8_t TPCI_INDIVIDUAL_APCI_3 = 0x03;
+    constexpr uint8_t TPCI_CONNECTED_APCI_3 = 0x43;
     constexpr uint8_t APDU_SIZE = 1 + SBLIB_MAX_APDU_LENGTH;
 
     // load states (KNX 03_05_01 4.23.2.3.1 Table 92) and load events (Table 93)
@@ -184,7 +188,7 @@ namespace
         FakeHost host{store};
         SystemBProperties properties{store, host, VALUE_OFFSETS};
         PropertyObjectList list{properties.objects(), SystemBProperties::OBJECT_COUNT};
-        SystemBServices services{store, properties, list, host, MASK_VERSION};
+        SystemBServices services{store, list, host, MASK_VERSION};
         uint8_t response[APDU_SIZE] = {};
         uint8_t responseLength = 0;
 
@@ -277,38 +281,33 @@ TEST_CASE("SystemBServices A_Memory_Write with and without verify", "[systemb][s
     }
 }
 
-// KNX 03_05_02 3.28.2 (DMP_LoadStateMachineWrite_RCo_Mem): a memory write at 0104h is a load event, the interface
-// object in bit 7..4 and the event in bit 3..0 of the first octet (03_05_01 4.23.2.3.2 Table 93); 3.30.2
-// (DMP_LoadStateMachineRead_RCo_Mem): the load states are read from B6E9h on. An object without a load state machine
-// rejects the event.
-TEST_CASE("SystemBServices load state machine over A_Memory_Write and A_Memory_Read", "[systemb][services]")
+// KNX 03_05_02 v02.01.02 3.31.2 p. 134 and 3.33.2: DMP_LoadStateMachineWrite_RCo_Mem (0104h) and
+// DMP_LoadStateMachineRead_RCo_Mem (from B6E9h on) are for the mask 070nh only and not for further developments, the
+// core has no load state machine in the memory. A write of a load event at 0104h is an ordinary memory write to the
+// host and changes no load state; a read from B6E9h, where the host has no memory, is answered with the number 0
+// (03_03_07 v02.01.01 3.5.3 p. 109).
+TEST_CASE("SystemBServices A_Memory_Write and A_Memory_Read at the load state machine of the mask 070nh",
+          "[systemb][services]")
 {
     ServicesFixture f;
     f.host.ram[static_cast<uint8_t>(SystemBRamValue::DeviceControl)] = DEVICE_CONTROL_VERIFY;
+    constexpr uint16_t LOAD_CONTROL_ADDRESS = 0x0104;
     constexpr uint8_t OBJECT_EVENT = (ADDRESS_TABLE << 4) | LOAD_EVENT_START;
     const uint8_t startLoading[] = {0x02, 0x8A, 0x01, 0x04, OBJECT_EVENT, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const int storedBefore = f.host.storedLoadStates;
 
     REQUIRE(f.request(APCI_MEMORY_WRITE_PDU, startLoading, lengthOf(sizeof(startLoading))) ==
             SystemBServiceResult::Response);
-    CHECK(f.store.loadState(ADDRESS_TABLE) == LOADING);
+    CHECK(f.store.loadState(ADDRESS_TABLE) == UNLOADED);
+    CHECK(f.host.storedLoadStates == storedBefore);
+    CHECK(f.host.memory[LOAD_CONTROL_ADDRESS - HOST_MEMORY_START] == OBJECT_EVENT);
 
     const uint8_t readLoadState[] = {0x02, 0x01, 0xB6, 0xE9 + ADDRESS_TABLE};
     REQUIRE(f.request(APCI_MEMORY_READ_PDU, readLoadState, lengthOf(sizeof(readLoadState))) ==
             SystemBServiceResult::Response);
-    const uint8_t expected[] = {0x02, 0x41, 0xB6, 0xE9 + ADDRESS_TABLE, LOADING};
+    const uint8_t expected[] = {0x02, 0x40, 0xB6, 0xE9 + ADDRESS_TABLE};
     REQUIRE(f.responseLength == lengthOf(sizeof(expected)));
     CHECK(memcmp(f.response, expected, sizeof(expected)) == 0);
-
-    SECTION("an object beyond the load state machines rejects the event")
-    {
-        constexpr uint8_t NO_OBJECT = SystemBProperties::OBJECT_COUNT << 4 | LOAD_EVENT_START;
-        const uint8_t rejected[] = {0x02, 0x8A, 0x01, 0x04, NO_OBJECT, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-        const int storedBefore = f.host.storedLoadStates;
-        REQUIRE(f.request(APCI_MEMORY_WRITE_PDU, rejected, lengthOf(sizeof(rejected))) ==
-                SystemBServiceResult::Response);
-        CHECK(f.responseLength == 3); // number 0: address only (Figure 75)
-        CHECK(f.host.storedLoadStates == storedBefore);
-    }
 }
 
 // KNX 03_03_07 3.4.2.1 Figures 36 and 38: A_DeviceDescriptor_Read (0300h | type) of the type 0 is answered with the
@@ -400,26 +399,41 @@ TEST_CASE("SystemBServices A_Restart Master Reset after the response", "[systemb
 }
 
 // KNX 03_03_07 3.5.7 Figures 86 and 87: A_Authorize_Request (03D1h, reserved octet, key) is answered with the level;
-// System B has no access protected areas and grants the level 0 for every key (06 Profiles 4.2 note 10).
+// System B has no access protected areas and grants the level 0 for every key (06 Profiles 4.2 note 10). The service
+// is connection oriented only (03_03_07 v02.01.01 Table 1 p. 10): a T_Data_Individual is ignored, like a request
+// without the whole key.
 TEST_CASE("SystemBServices A_Authorize_Request", "[systemb][services]")
 {
     ServicesFixture f;
     REQUIRE(f.store.setAccessKey(0, 0x11111111));
-    const uint8_t authorize[] = {0x03, 0xD1, 0x00, 0x22, 0x22, 0x22, 0x22};
+    const uint8_t authorize[] = {TPCI_CONNECTED_APCI_3, 0xD1, 0x00, 0x22, 0x22, 0x22, 0x22};
     REQUIRE(f.request(APCI_AUTHORIZE_REQUEST_PDU, authorize, lengthOf(sizeof(authorize))) ==
             SystemBServiceResult::Response);
     const uint8_t expected[] = {0x03, 0xD2, 0x00};
     REQUIRE(f.responseLength == lengthOf(sizeof(expected)));
     CHECK(memcmp(f.response, expected, sizeof(expected)) == 0);
+
+    SECTION("a connectionless request is ignored")
+    {
+        const uint8_t individual[] = {TPCI_INDIVIDUAL_APCI_3, 0xD1, 0x00, 0x22, 0x22, 0x22, 0x22};
+        CHECK(f.request(APCI_AUTHORIZE_REQUEST_PDU, individual, lengthOf(sizeof(individual))) ==
+              SystemBServiceResult::NoResponse);
+    }
+
+    SECTION("a request without the whole key is ignored")
+    {
+        CHECK(f.request(APCI_AUTHORIZE_REQUEST_PDU, authorize, lengthOf(sizeof(authorize)) - 1) ==
+              SystemBServiceResult::NoResponse);
+    }
 }
 
 // KNX 03_03_07 3.5.8 Figures 89 and 90: A_Key_Write (03D3h, level, key) stores the key and is answered with the level,
 // FFh if the key is not written; System B has the levels 0 to 2 with a key (06 Profiles 4.2 row 12). A request of
-// another length is ignored.
+// another length or a connectionless one is ignored (03_03_07 v02.01.01 Table 1 p. 10).
 TEST_CASE("SystemBServices A_Key_Write", "[systemb][services]")
 {
     ServicesFixture f;
-    const uint8_t keyWrite[] = {0x03, 0xD3, 0x02, 0xA1, 0xB2, 0xC3, 0xD4};
+    const uint8_t keyWrite[] = {TPCI_CONNECTED_APCI_3, 0xD3, 0x02, 0xA1, 0xB2, 0xC3, 0xD4};
     REQUIRE(f.request(APCI_KEY_WRITE_PDU, keyWrite, lengthOf(sizeof(keyWrite))) == SystemBServiceResult::Response);
     const uint8_t expected[] = {0x03, 0xD4, 0x02};
     REQUIRE(f.responseLength == lengthOf(sizeof(expected)));
@@ -428,7 +442,7 @@ TEST_CASE("SystemBServices A_Key_Write", "[systemb][services]")
 
     SECTION("the level 3 has no key")
     {
-        const uint8_t level3[] = {0x03, 0xD3, 0x03, 0xA1, 0xB2, 0xC3, 0xD4};
+        const uint8_t level3[] = {TPCI_CONNECTED_APCI_3, 0xD3, 0x03, 0xA1, 0xB2, 0xC3, 0xD4};
         REQUIRE(f.request(APCI_KEY_WRITE_PDU, level3, lengthOf(sizeof(level3))) == SystemBServiceResult::Response);
         CHECK(f.response[2] == 0xFF);
     }
@@ -437,6 +451,14 @@ TEST_CASE("SystemBServices A_Key_Write", "[systemb][services]")
     {
         CHECK(f.request(APCI_KEY_WRITE_PDU, keyWrite, lengthOf(sizeof(keyWrite)) - 1) ==
               SystemBServiceResult::NoResponse);
+    }
+
+    SECTION("a connectionless request is ignored and stores nothing")
+    {
+        const uint8_t individual[] = {TPCI_INDIVIDUAL_APCI_3, 0xD3, 0x01, 0xA1, 0xB2, 0xC3, 0xD4};
+        CHECK(f.request(APCI_KEY_WRITE_PDU, individual, lengthOf(sizeof(individual))) ==
+              SystemBServiceResult::NoResponse);
+        CHECK(f.store.accessKey(1) == SystemBStore::KEY_INVALID);
     }
 }
 
@@ -454,6 +476,18 @@ TEST_CASE("SystemBServices A_PropertyValue_Read", "[systemb][services]")
     const uint8_t expected[] = {0x03, 0xD6, 0x00, 0x0B, 0x10, 0x01, 0x00, 0x4C, 0x11, 0x22, 0x33, 0x44};
     REQUIRE(f.responseLength == lengthOf(sizeof(expected)));
     CHECK(memcmp(f.response, expected, sizeof(expected)) == 0);
+
+    // KNX 03_03_07 v02.01.01 3.4.4.1 (p. 63, 64): nr_of_elem 0 in the response means a problem and has no data; the
+    // start index 0 with nr_of_elem 0 asks for no element, so the response carries none
+    SECTION("the start index 0 with nr_of_elem 0 is answered without data")
+    {
+        const uint8_t noElement[] = {0x03, 0xD5, 0x00, 0x0B, 0x00, 0x00};
+        REQUIRE(f.request(APCI_PROPERTY_VALUE_READ_PDU, noElement, lengthOf(sizeof(noElement))) ==
+                SystemBServiceResult::Response);
+        const uint8_t noData[] = {0x03, 0xD6, 0x00, 0x0B, 0x00, 0x00};
+        REQUIRE(f.responseLength == lengthOf(sizeof(noData)));
+        CHECK(memcmp(f.response, noData, sizeof(noData)) == 0);
+    }
 
     SECTION("a property that is not there")
     {
@@ -494,17 +528,25 @@ TEST_CASE("SystemBServices A_PropertyValue_Write", "[systemb][services]")
 }
 
 // KNX 03_03_07 3.4.3.1 Figures 29 and 43: A_PropertyDescription_Read (03D8h, object index, property id, property
-// index) is answered with the type (write enable in bit 7), max_nr_of_elem and the access levels (3.4.3.2); a
+// index) is answered with the type (write enable in bit 7), max_nr_of_elem and the access levels (3.4.3.1); a
 // property that is not there with the type 0 and max_nr_of_elem 0. PID_PROGMODE is a writable PDT_BITSET8 (33h) with
-// one element, access 3/3 (06 Profiles A.2.3).
+// one element, access 3/3 (06 Profiles A.2.3). A request by the property id is answered with the correct
+// property_index (KNX 03_03_07 v02.01.01 3.4.3.1 p. 56): PID_PROGMODE is the property 15 of the device object
+// (DEVICE_OBJECT_PROPS in sblib/eib/systemb/properties.h), a request by this index finds the same property.
 TEST_CASE("SystemBServices A_PropertyDescription_Read", "[systemb][services]")
 {
     ServicesFixture f;
+    constexpr uint8_t PROGMODE_INDEX = 15;
     const uint8_t read[] = {0x03, 0xD8, 0x00, 0x36, 0x00};
     REQUIRE(f.request(APCI_PROPERTY_DESCRIPTION_READ_PDU, read, lengthOf(sizeof(read))) ==
             SystemBServiceResult::Response);
-    const uint8_t expected[] = {0x03, 0xD9, 0x00, 0x36, 0x00, 0xB3, 0x00, 0x01, 0x33};
+    const uint8_t expected[] = {0x03, 0xD9, 0x00, 0x36, PROGMODE_INDEX, 0xB3, 0x00, 0x01, 0x33};
     REQUIRE(f.responseLength == lengthOf(sizeof(expected)));
+    CHECK(memcmp(f.response, expected, sizeof(expected)) == 0);
+
+    const uint8_t readByIndex[] = {0x03, 0xD8, 0x00, 0x00, PROGMODE_INDEX};
+    REQUIRE(f.request(APCI_PROPERTY_DESCRIPTION_READ_PDU, readByIndex, lengthOf(sizeof(readByIndex))) ==
+            SystemBServiceResult::Response);
     CHECK(memcmp(f.response, expected, sizeof(expected)) == 0);
 
     SECTION("a property that is not there")

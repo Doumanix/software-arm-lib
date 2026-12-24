@@ -25,12 +25,13 @@
 #include <cstdint>
 
 /**
- * @brief Property identifiers of the interface objects (KNX 03_07_03 4.2 and 4.3).
+ * @brief Property identifiers of the interface objects (KNX 03_07_03 v01.04.01 4.2 and 4.3).
  * @details Only the ones the System B core needs have a name, a handler may use any other value.
  */
 enum class Pid : uint8_t
 {
-    None = 0,               //!< A_PropertyDescription_Read selects the property by its index (KNX 03_03_07 3.4.3.1)
+    /// A_PropertyDescription_Read selects the property by its index (KNX 03_03_07 v02.01.01 3.4.3.1)
+    None = 0,
     ObjectType = 1,         //!< PID_OBJECT_TYPE
     LoadStateControl = 5,   //!< PID_LOAD_STATE_CONTROL
     RunStateControl = 6,    //!< PID_RUN_STATE_CONTROL
@@ -56,7 +57,7 @@ enum class Pid : uint8_t
 };
 
 /**
- * @brief Property data types (KNX 03_07_03 4), the ones the System B core needs.
+ * @brief Property data types (KNX 03_07_03 v01.04.01 4), the ones the System B core needs.
  */
 enum class Pdt : uint8_t
 {
@@ -79,13 +80,14 @@ enum class Pdt : uint8_t
 };
 
 /**
- * @brief Octets of an element of the property data type @p type (KNX 03_07_03 4), 0 for a type without a fixed size.
+ * @brief Octets of an element of the property data type @p type (KNX 03_07_03 v01.04.01 4), 0 for a type without a
+ *        fixed size.
  * @details PDT_CONTROL has 1 octet when it is read; a write holds the 10 octets of a load event.
  */
 [[nodiscard]] uint8_t propertyTypeSize(Pdt type);
 
 /**
- * @brief Interface object types (KNX 03_07_03 2.2), the ones the System B core and its users need.
+ * @brief Interface object types (KNX 03_07_03 v01.04.01 2.2), the ones the System B core and its users need.
  */
 enum class InterfaceObjectType : uint16_t
 {
@@ -108,7 +110,7 @@ struct PropertyEntry
 {
     Pid id;          //!< property identifier
     Pdt type;        //!< data type
-    uint8_t access;  //!< read level in bit 7..4, write level in bit 3..0 (KNX 03_03_07 3.4.3.2)
+    uint8_t access;  //!< read level in bit 7..4, write level in bit 3..0 (KNX 03_03_07 v02.01.01 3.4.3.1)
     uint8_t control; //!< write enable flag, see WRITABLE_Msk, and data of the handler, see HANDLER_Msk
     uint16_t value;  //!< data of the handler
 
@@ -129,7 +131,7 @@ struct PropertyEntry
 };
 
 /**
- * @brief The value of an A_PropertyValue_Response (KNX 03_03_07 3.4.4.1).
+ * @brief The value of an A_PropertyValue_Response (KNX 03_03_07 v02.01.01 3.4.4.1).
  */
 struct PropertyResponse
 {
@@ -140,11 +142,12 @@ struct PropertyResponse
 };
 
 /**
- * @brief The content of an A_PropertyDescription_Response (KNX 03_03_07 3.4.3.2).
+ * @brief The content of an A_PropertyDescription_Response (KNX 03_03_07 v02.01.01 3.4.3.1).
  */
 struct PropertyDescription
 {
     Pid id;               //!< property identifier
+    uint8_t index;        //!< property_index, the position of the property in its object
     uint8_t type;         //!< write enable flag in bit 7 (WRITE_ENABLE_Msk), data type in bit 5..0
     uint16_t maxElements; //!< max_nr_of_elem
     uint8_t access;       //!< read level in bit 7..4, write level in bit 3..0
@@ -174,14 +177,14 @@ public:
     /**
      * @brief Reads @p count elements from the element @p start on (at least 1) into @p response.
      * @details @ref PropertyResponse::count holds @p count, @ref PropertyResponse::length 0 on the call.
-     * @return false if the elements can't be read, the response then has no elements (KNX 03_03_07 3.4.4.1)
+     * @return false if the elements can't be read, the response then has no elements (KNX 03_03_07 v02.01.01 3.4.4.1)
      */
     virtual bool read(uint8_t objectIdx, const PropertyEntry& property, uint8_t count, uint16_t start,
                       PropertyResponse& response) = 0;
 
     /**
      * @brief Writes @p count elements from the element @p start on with the value of the request.
-     * @details The property is write enabled. The response holds the value read back (KNX 03_03_07 3.4.4.2);
+     * @details The property is write enabled. The response holds the value read back (KNX 03_03_07 v02.01.01 3.4.4.2);
      *          @ref PropertyResponse::count holds @p count, @ref PropertyResponse::length 0 on the call.
      * @param data        the value of the request
      * @param dataLength  octets of the value, less than 0 for a request that is too short
@@ -206,7 +209,7 @@ struct PropertyObject
 };
 
 /**
- * @brief The interface objects of a device, addressed by their index (KNX 03_03_07 3.4).
+ * @brief The interface objects of a device, addressed by their index (KNX 03_03_07 v02.01.01 3.4).
  * @details The list serves A_PropertyValue_Read, A_PropertyValue_Write and A_PropertyDescription_Read. It holds no
  *          copy of the objects; a user lists the objects of the System B core first and appends own ones, e.g. a
  *          cEMI server or a KNXnet/IP parameter object.
@@ -227,7 +230,7 @@ public:
     [[nodiscard]] const PropertyEntry* property(uint8_t objectIdx, Pid id) const;
 
     /**
-     * @brief A_PropertyValue_Read (KNX 03_03_07 3.4.4.1).
+     * @brief A_PropertyValue_Read (KNX 03_03_07 v02.01.01 3.4.4.1).
      * @details The start index 0 reads the current number of elements as one element of 2 octets, also for a
      *          larger @p count.
      * @return false if the object, the property or the elements are not there, the response then has no elements
@@ -235,7 +238,7 @@ public:
     bool valueRead(uint8_t objectIdx, Pid id, uint8_t count, uint16_t start, PropertyResponse& response) const;
 
     /**
-     * @brief A_PropertyValue_Write (KNX 03_03_07 3.4.4.2) with the value @p data of the request.
+     * @brief A_PropertyValue_Write (KNX 03_03_07 v02.01.01 3.4.4.2) with the value @p data of the request.
      * @return false if the object or the property are not there, the property is not write enabled or the handler
      *         rejects the write; the response then has no elements
      */
@@ -243,9 +246,11 @@ public:
                     PropertyResponse& response) const;
 
     /**
-     * @brief A_PropertyDescription_Read (KNX 03_03_07 3.4.3.1) of the property @p id, or of the property at the
-     *        index @p index if @p id is Pid::None.
-     * @details A property that is not write enabled has the write level 0.
+     * @brief A_PropertyDescription_Read (KNX 03_03_07 v02.01.01 3.4.3.1) of the property @p id, or of the property at
+     *        the index @p index if @p id is Pid::None.
+     * @details A property that is not write enabled has the write level 0. The description holds the index of the
+     *          property also if it is selected by @p id: the spec allows the index of the request in the response,
+     *          but asks new implementations for the correct one (3.4.3.1).
      * @return false if the object or the property are not there
      */
     bool descriptionRead(uint8_t objectIdx, Pid id, uint8_t index, PropertyDescription& description) const;

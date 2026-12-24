@@ -23,12 +23,12 @@
 
 namespace
 {
-    // the current number of elements (element 0) and PID_OBJECT_TYPE have 2 octets (KNX 03_03_07 3.4.4.1,
-    // 03_05_01 4.2.1 PDT_UNSIGNED_INT)
+    // the current number of elements (element 0) and PID_OBJECT_TYPE have 2 octets (KNX 03_03_07 v02.01.01 3.4.4.1,
+    // 03_05_01 v01.10.01 4.2.1 PDT_UNSIGNED_INT)
     constexpr uint8_t UINT16_SIZE = 2;
     constexpr uint8_t BITS_PER_OCTET = 8;
     constexpr uint16_t OBJECT_TYPE_ELEMENTS = 1; //!< PID_OBJECT_TYPE has one element
-    constexpr uint8_t READ_LEVEL_Msk = 0xF0;     //!< read level of the access octet (KNX 03_03_07 3.4.3.2)
+    constexpr uint8_t READ_LEVEL_Msk = 0xF0;     //!< read level of the access octet (KNX 03_03_07 v02.01.01 3.4.3.1)
 
     /** Writes @p value with the most significant octet first as the value of @p response */
     bool putUInt16(PropertyResponse& response, const uint16_t value)
@@ -132,11 +132,13 @@ bool PropertyObjectList::valueRead(const uint8_t objectIdx, const Pid id, const 
     if (start == 0)
     {
         // element 0 holds the current number of elements, the response has 1 element for any count > 0
-        // (KNX 03_03_07 3.4.4.1)
-        if (count > 1)
+        // (KNX 03_03_07 v02.01.01 3.4.4.1); a read of no element is answered like a problem, nr_of_elem 0 without
+        // data (p. 63), not with the 2 octets of the element
+        if (count == 0)
         {
-            response.count = 1;
+            return false;
         }
+        response.count = 1;
         uint16_t elements = OBJECT_TYPE_ELEMENTS;
         if (!objectType)
         {
@@ -150,7 +152,7 @@ bool PropertyObjectList::valueRead(const uint8_t objectIdx, const Pid id, const 
         return handler->read(objectIdx, *entry, count, start, response);
     }
 
-    // the object type of the object (KNX 03_05_01 4.2.1), one element
+    // the object type of the object (KNX 03_05_01 v01.10.01 4.2.1), one element
     if ((start + count - 1 > OBJECT_TYPE_ELEMENTS) || (count * UINT16_SIZE > response.capacity))
     {
         return false;
@@ -196,6 +198,7 @@ bool PropertyObjectList::descriptionRead(const uint8_t objectIdx, const Pid id, 
     }
 
     description.id = entry->id;
+    description.index = static_cast<uint8_t>(entry - interfaceObject->properties); // also if selected by the id
     description.type = static_cast<uint8_t>(entry->type);
     description.access = entry->access;
     if (entry->writable())
@@ -204,7 +207,8 @@ bool PropertyObjectList::descriptionRead(const uint8_t objectIdx, const Pid id, 
     }
     else
     {
-        description.access &= READ_LEVEL_Msk; // write level 0
+        // Interpretation: the spec names no write level for a property that is not write enabled, it gets 0
+        description.access &= READ_LEVEL_Msk;
     }
 
     description.maxElements = OBJECT_TYPE_ELEMENTS;

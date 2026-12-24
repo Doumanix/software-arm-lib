@@ -94,8 +94,9 @@ protected:
     /**
      * @brief Hands a broadcast request to @ref SystemBServices::processBroadcast; its response goes back over the way
      *        of the request as a T_Data_Broadcast.
-     * @details Only a T_Data_Broadcast-PDU (lpduIsIndividualAddressBroadcast(), KNX 03_03_04 Figure 3) is handed
-     *          over; a frame to 0000h with other transport control bits or the address type individual is dropped.
+     * @details Only a T_Data_Broadcast-PDU (lpduIsIndividualAddressBroadcast(), KNX 03_03_04 v01.02.03 Figure 3) is
+     *          handed over; a frame to 0000h with other transport control bits or the address type individual is
+     *          dropped.
      * @return true if there is a response
      */
     bool processBroadCastTelegram(ApciCommand apciCmd, unsigned char* telegram, TelegramLength telLength) override;

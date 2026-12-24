@@ -131,26 +131,28 @@ static Telegrams telValueNegative(const int seq, const int obj, const int pid)
     return telegrams(
         telValueNegativeStart(seq, obj, pid, 0x01));
 }
-// all properties of the device object, the first twelve ones are the ones the object had before
+// all properties of the device object, the first twelve ones are the ones the object had before. The requests 0 to 15
+// ask in the order of DEVICE_OBJECT_PROPS (sblib/eib/systemb/properties.h), so the property_index of each response
+// is its sequence number (KNX 03_03_07 v02.01.01 3.4.3.1 p. 56); the requests 16 and 17 by the index confirm it.
 static Telegrams descriptionTelegrams = telegrams(
     telConnect(),
-    telDescRead(0, 0, 0x01), telDescResponse(0, 0, 0x01, 0x04, 1, ACCESS_RO),  // PID_OBJECT_TYPE
-    telDescRead(1, 0, 0x0E), telDescResponse(1, 0, 0x0E, 0x91, 1, ACCESS_RW),  // PID_DEVICE_CONTROL
-    telDescRead(2, 0, 0x05), telDescResponse(2, 0, 0x05, 0x80, 1, ACCESS_RW),  // PID_LOAD_STATE_CONTROL
-    telDescRead(3, 0, 0x08), telDescResponse(3, 0, 0x08, 0x84, 1, ACCESS_RW),  // PID_SERVICE_CONTROL
-    telDescRead(4, 0, 0x09), telDescResponse(4, 0, 0x09, 0x02, 1, ACCESS_RO),  // PID_FIRMWARE_REVISION
-    telDescRead(5, 0, 0x0B), telDescResponse(5, 0, 0x0B, 0x16, 1, ACCESS_RO),  // PID_SERIAL_NUMBER
-    telDescRead(6, 0, 0x0C), telDescResponse(6, 0, 0x0C, 0x12, 1, ACCESS_RO),  // PID_MANUFACTURER_ID
-    telDescRead(7, 0, 0x0F), telDescResponse(7, 0, 0x0F, 0x1A, 1, ACCESS_RO),  // PID_ORDER_INFO
-    telDescRead(8, 0, 0x10), telDescResponse(8, 0, 0x10, 0x02, 1, ACCESS_RO),  // PID_PEI_TYPE
-    telDescRead(9, 0, 0x11), telDescResponse(9, 0, 0x11, 0x02, 1, ACCESS_RO),  // PID_PORT_CONFIGURATION
-    telDescRead(10, 0, 0x4E), telDescResponse(10, 0, 0x4E, 0x96, 1, ACCESS_HW), // PID_HARDWARE_TYPE
-    telDescRead(11, 0, 0x38), telDescResponse(11, 0, 0x38, 0x04, 1, ACCESS_RO), // PID_MAX_APDULENGTH
+    telDescRead(0, 0, 0x01), telDescResponse(0, 0, 0x01, 0, 0x04, 1, ACCESS_RO),  // PID_OBJECT_TYPE
+    telDescRead(1, 0, 0x0E), telDescResponse(1, 0, 0x0E, 1, 0x91, 1, ACCESS_RW),  // PID_DEVICE_CONTROL
+    telDescRead(2, 0, 0x05), telDescResponse(2, 0, 0x05, 2, 0x80, 1, ACCESS_RW),  // PID_LOAD_STATE_CONTROL
+    telDescRead(3, 0, 0x08), telDescResponse(3, 0, 0x08, 3, 0x84, 1, ACCESS_RW),  // PID_SERVICE_CONTROL
+    telDescRead(4, 0, 0x09), telDescResponse(4, 0, 0x09, 4, 0x02, 1, ACCESS_RO),  // PID_FIRMWARE_REVISION
+    telDescRead(5, 0, 0x0B), telDescResponse(5, 0, 0x0B, 5, 0x16, 1, ACCESS_RO),  // PID_SERIAL_NUMBER
+    telDescRead(6, 0, 0x0C), telDescResponse(6, 0, 0x0C, 6, 0x12, 1, ACCESS_RO),  // PID_MANUFACTURER_ID
+    telDescRead(7, 0, 0x0F), telDescResponse(7, 0, 0x0F, 7, 0x1A, 1, ACCESS_RO),  // PID_ORDER_INFO
+    telDescRead(8, 0, 0x10), telDescResponse(8, 0, 0x10, 8, 0x02, 1, ACCESS_RO),  // PID_PEI_TYPE
+    telDescRead(9, 0, 0x11), telDescResponse(9, 0, 0x11, 9, 0x82, 1, ACCESS_RW),  // PID_PORT_CONFIGURATION, (3/3)
+    telDescRead(10, 0, 0x4E), telDescResponse(10, 0, 0x4E, 10, 0x96, 1, ACCESS_HW), // PID_HARDWARE_TYPE
+    telDescRead(11, 0, 0x38), telDescResponse(11, 0, 0x38, 11, 0x04, 1, ACCESS_RO), // PID_MAX_APDULENGTH
     // the new ones, PID_VERSION is PDT_VERSION, PID_PROGMODE is PDT_BITSET8 and writable
-    telDescRead(12, 0, 0x19), telDescResponse(12, 0, 0x19, 0x30, 1, ACCESS_RO), // PID_VERSION
-    telDescRead(13, 0, 0x33), telDescResponse(13, 0, 0x33, 0x82, 1, ACCESS_RW), // PID_ROUTING_COUNT
-    telDescRead(14, 0, 0x34), telDescResponse(14, 0, 0x34, 0x91, 1, ACCESS_RW), // PID_MAX_RETRY_COUNT
-    telDescRead(15, 0, 0x36), telDescResponse(15, 0, 0x36, 0xB3, 1, ACCESS_RW), // PID_PROGMODE
+    telDescRead(12, 0, 0x19), telDescResponse(12, 0, 0x19, 12, 0x30, 1, ACCESS_RO), // PID_VERSION
+    telDescRead(13, 0, 0x33), telDescResponse(13, 0, 0x33, 13, 0x82, 1, ACCESS_RW), // PID_ROUTING_COUNT
+    telDescRead(14, 0, 0x34), telDescResponse(14, 0, 0x34, 14, 0x91, 1, ACCESS_RW), // PID_MAX_RETRY_COUNT
+    telDescRead(15, 0, 0x36), telDescResponse(15, 0, 0x36, 15, 0xB3, 1, ACCESS_RW), // PID_PROGMODE
     // selected by the index, the property id is sent by the device
     tel(TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, tpciData(16), 0xD8, 0x00, 0x00, 15}),
     telAckTx(16),
@@ -163,7 +165,7 @@ static Telegrams descriptionTelegrams = telegrams(
      {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, tpciData(17), 0xD9, 0x00, 0x19, 12, 0x30, 0x00, 0x01, ACCESS_RO}),
     telAckRx(17),
     // the group address table object has the access byte of Vol 6 A.2.4 (see test_prot_table_objects_systemb.cpp)
-    telDescRead(18, 1, 0x05), telDescResponse(18, 1, 0x05, 0x80, 1, ACCESS_RW),
+    telDescRead(18, 1, 0x05), telDescResponse(18, 1, 0x05, 1, 0x80, 1, ACCESS_RW),
     tel(END, 0, 0, 0, nullptr, {0}));
 
 // DPT_Version (U5U5U6) of SBLIB_VERSION: magic number 0, version number = high byte, revision number = low byte

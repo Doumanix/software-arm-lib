@@ -35,8 +35,8 @@ namespace systemBServicesApdu
     constexpr uint8_t TPCI_OCTET_COUNT = 1;
     constexpr uint32_t BITS_PER_OCTET = 8;
 
-    // the device object holds PID_MANUFACTURER_ID, PID_SERIAL_NUMBER and PID_MAX_RETRY_COUNT (KNX 03_05_01 4.3),
-    // element 1 is the first one
+    // the device object holds PID_MANUFACTURER_ID, PID_SERIAL_NUMBER and PID_MAX_RETRY_COUNT (KNX 03_05_01 v01.10.01
+    // 4.3), element 1 is the first one
     constexpr uint8_t DEVICE_OBJECT_IDX = 0;
     constexpr uint16_t FIRST_ELEMENT = 1;
 

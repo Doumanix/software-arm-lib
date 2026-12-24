@@ -36,7 +36,8 @@ public:
 
     uint16_t getMaskVersion() const override { return MASK_VERSION; }
 
-    static constexpr uint16_t MASK_VERSION = 0x7B0; //!< System B (KNX 03_05_01 4.1, 06 Profiles 4.2)
+    /// System B (KNX 03_05_01 v01.10.01 4.1, 06 Profiles v02.01.01 4.2)
+    static constexpr uint16_t MASK_VERSION = 0x7B0;
 
     /**
      * The application runs if it is enabled, the run state is "running" and the address table, the association table,
@@ -50,6 +51,15 @@ public:
      */
     [[nodiscard]] bool applicationLoaded() const override;
 
+    /**
+     * The memory of the BCU like BCU2::processApciMemoryReadPDU(), without the load state machine of the mask 0701h:
+     * DMP_LoadStateMachineRead_RCo_Mem and _Write_RCo_Mem (B6E9h, 0104h) are for the mask 070nh only (KNX 03_05_02
+     * v02.01.02 3.31.2 p. 134), SYSTEM B loads through PID_LOAD_STATE_CONTROL. The addresses are memory like any other.
+     */
+    bool processApciMemoryReadPDU(int addressStart, uint8_t* payLoad, int lengthPayLoad) override;
+    /// See processApciMemoryReadPDU(), like BCU2::processApciMemoryWritePDU()
+    bool processApciMemoryWritePDU(int addressStart, uint8_t* payLoad, int lengthPayLoad) override;
+
     using MASK0701::begin;
 
     /**
@@ -61,19 +71,19 @@ public:
 
     /**
      * Requests the reads of the group objects with "Value Read on initialisation" once after the start of the
-     * application (Spec: 03_05_01 Resources 4.18.6.2.4.1.3), hands new repetitions to the bus when it doesn't send
-     * (applyMaxRetry()), then runs the BCU loop.
+     * application (Spec: 03_05_01 v01.10.01 Resources 4.18.6.2.4.1.3), hands new repetitions to the bus when it doesn't
+     * send (applyMaxRetry()), then runs the BCU loop.
      */
     void loop() override;
 
-    /// The bus repeats a frame at most 3 times: the receivers are made for the third repetition (KNX 03_02_02
+    /// The bus repeats a frame at most 3 times: the receivers are made for the third repetition (KNX 03_02_02 v01.03.03
     /// v01.03.03 2.4.2 note 15), and 3 is the default of the bus
     static constexpr uint8_t MAX_BUS_RETRIES = 3;
 
     /**
      * Master Reset of SYSTEM B, see SystemBServices::masterResetErase(): the function only checks the request and
      * remembers the Erase Code. The Resources are reset in softSystemReset(), when the restart is executed after the
-     * response was sent (KNX 03_05_02 3.7.1.2.2).
+     * response was sent (KNX 03_05_02 v02.01.02 3.7.1.2.2).
      */
     RestartPDUErrorcode masterResetErase(uint8_t eraseCode, uint8_t channelNumber) override;
 
@@ -95,7 +105,7 @@ public:
 
     /**
      * BCU2::userMemoryWriteFailed(): every load state machine in Loading goes to Error. Before, each of the objects 1
-     * to 5 in Loading gets the error code 1 (PID_ERROR_CODE, KNX 03_05_01 4.2.28, see
+     * to 5 in Loading gets the error code 1 (PID_ERROR_CODE, KNX 03_05_01 v01.10.01 4.2.28, see
      * SystemBProperties::setWriteFailedErrorCode()). The objects in Loaded, Unloaded or Error keep their code.
      */
     void userMemoryWriteFailed() const override;
@@ -103,7 +113,7 @@ public:
 protected:
     /**
      * The load state of @p objectIdx went to Error in BCU2::storeLoadState() because the user memory couldn't be
-     * written: the object gets the error code 1 (PID_ERROR_CODE, KNX 03_05_01 4.2.28, see
+     * written: the object gets the error code 1 (PID_ERROR_CODE, KNX 03_05_01 v01.10.01 4.2.28, see
      * SystemBProperties::setWriteFailedErrorCode()).
      */
     void loadStateWriteFailed(uint8_t objectIdx) const override;
@@ -159,10 +169,10 @@ private:
         void setRamValue(SystemBRamValue value, uint8_t octet) override;
         [[nodiscard]] bool readTable(uint8_t objectIdx, uint32_t offset, uint8_t* buffer, uint32_t length) override;
 
-        /// The memory of the BCU without the load state machines, which the core serves: the extension, the user
-        /// EEPROM, the user RAM and the mapper (BCU2::processApciMemoryReadPDU())
+        /// The memory of the BCU: the extension, the user EEPROM, the user RAM and the mapper
+        /// (SYSTEMB::processApciMemoryReadPDU(), without the load state machine of the mask 0701h)
         [[nodiscard]] bool readMemory(uint32_t address, uint8_t* dst, uint32_t count) override;
-        /// See readMemory(), BCU2::processApciMemoryWritePDU()
+        /// See readMemory(), SYSTEMB::processApciMemoryWritePDU()
         bool writeMemory(uint32_t address, const uint8_t* src, uint32_t count) override;
         void setOwnAddress(uint16_t address) override;
         /// The manufacturing data of the user EEPROM (UserEeprom::manuDataH(), UserEeprom::manuDataL(), the octets
@@ -184,8 +194,7 @@ private:
     PropertyObjectList objectList{coreProperties.objects(), SystemBProperties::OBJECT_COUNT}; //!< see propertyObjects()
 
     /// the services of the System B core, see processApci()
-    SystemBServices services{static_cast<UserEepromSYSTEMB*>(userEeprom)->store(), coreProperties, objectList, host,
-                             MASK_VERSION};
+    SystemBServices services{static_cast<UserEepromSYSTEMB*>(userEeprom)->store(), objectList, host, MASK_VERSION};
 };
 
 #endif /* SBLIB_KNX_SYSTEMB_H_ */

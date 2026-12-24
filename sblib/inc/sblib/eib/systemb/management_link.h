@@ -28,8 +28,8 @@
 /**
  * @brief One way over which the management of a System B device is reached: the TP line, or a tunnel of an
  *        interface. The device implements one link for each way.
- * @details The frames are TP frames (LPDU, KNX 03_02_02 2.2.4 and 2.2.5) from the control field on, without the
- *          checksum; a device on another medium converts them. The link knows nothing of the transport layer, it
+ * @details The frames are TP frames (LPDU, KNX 03_02_02 v01.03.03 2.2.4 and 2.2.5) from the control field on, without
+ *          the checksum; a device on another medium converts them. The link knows nothing of the transport layer, it
  *          only sends a frame and releases a received one.
  */
 class ManagementLink

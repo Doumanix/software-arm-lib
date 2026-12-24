@@ -41,6 +41,7 @@ namespace
     constexpr uint8_t PROPERTY_VALUE_WRITE_PDU_SIZE = 6;      // A_PropertyValue_Write 3.4.4.2 Figure 48
     constexpr uint8_t PROPERTY_DESCRIPTION_READ_PDU_SIZE = 5; // A_PropertyDescription_Read 3.4.3.1 Figure 29
     constexpr uint8_t USER_MEMORY_PDU_SIZE = 5;               // A_UserMemory_Read and _Write 3.5.6 Figures 79, 81
+    constexpr uint8_t AUTHORIZE_REQUEST_PDU_SIZE = 7;         // A_Authorize_Request 3.5.7 Figure 86
 
     // A_Memory_Read, A_Memory_Write and A_Memory_Response (3.5.3, 3.5.4): number in the APCI, address, data
     constexpr uint8_t MEMORY_ADDRESS_HIGH_INDEX = 2;
@@ -56,23 +57,25 @@ namespace
     constexpr uint8_t USER_MEMORY_MAX_NUMBER = std::min<uint32_t>(
             SBLIB_MAX_APDU_LENGTH - (USER_MEMORY_DATA_INDEX - TPCI_OCTET_COUNT), USER_MEMORY_NUMBER_Msk);
 
-    // A_DeviceDescriptor_Response of the type 0, the mask version (03_03_07 3.4.2.1 Figure 38, 03_05_01 4.1)
+    // A_DeviceDescriptor_Response of the type 0, the mask version (03_03_07 v02.01.01 3.4.2.1 Figure 38, 03_05_01
+    // v01.10.01 4.1)
     constexpr uint8_t DEVICE_DESCRIPTOR_TYPE_0 = 0;
     constexpr uint8_t DEVICE_DESCRIPTOR_HIGH_INDEX = 2;
     constexpr uint8_t DEVICE_DESCRIPTOR_LOW_INDEX = 3;
     constexpr uint8_t DEVICE_DESCRIPTOR_RESPONSE_LENGTH = 3;
 
-    // A_Restart Master Reset (3.4.2.2 Figure 40) and A_Restart_Response (Figure 41)
+    // A_Restart Master Reset (03_03_07 v02.01.01 3.4.2.2 Figure 40) and A_Restart_Response (Figure 41)
     constexpr uint8_t MASTER_RESET_ERASE_CODE_INDEX = 2;
     constexpr uint8_t MASTER_RESET_CHANNEL_INDEX = 3;
     constexpr uint8_t RESTART_ERROR_CODE_INDEX = 2;
     constexpr uint8_t RESTART_PROCESS_TIME_HIGH_INDEX = 3;
     constexpr uint8_t RESTART_PROCESS_TIME_LOW_INDEX = 4;
     constexpr uint8_t RESTART_RESPONSE_LENGTH = 4;
-    /// Process time of a positive confirmation in seconds; a negative one has 0000h (03_05_02 3.7.1.2.2)
+    /// Process time of a positive confirmation in seconds; a negative one has 0000h (03_05_02 v02.01.02 3.7.1.2.2)
     constexpr uint8_t RESTART_PROCESS_TIME = 1;
 
-    // A_Authorize_Response with the level 0: System B has no access protected areas (Vol 6 Profiles 4.2 note 10)
+    // A_Authorize_Response with the level 0. Interpretation: this implementation has no access protected areas, which
+    // Vol 6 Profiles v02.01.01 4.2 note 10 allows; the spec does not require it
     constexpr uint8_t AUTHORIZE_LEVEL_INDEX = APCI_FIRST_DATA_OFFSET;
     constexpr uint8_t AUTHORIZE_LEVEL_GRANTED = 0;
     constexpr uint8_t AUTHORIZE_RESPONSE_LENGTH = 2;
@@ -98,16 +101,13 @@ namespace
     constexpr uint8_t MANUFACTURER_ID_HIGH_INDEX = 0;
     constexpr uint8_t MANUFACTURER_ID_LOW_INDEX = 1;
 
-    /// The load event of DMP_LoadStateMachineWrite_RCo_Mem names the interface object in bit 7..4 (03_05_02 3.28.2)
-    constexpr uint8_t LOAD_CONTROL_OBJECT_Pos = 4;
-    /// Load state Unloaded (KNX 03_05_01 4.23.2.3.1 Table 92)
+    /// Load state Unloaded (KNX 03_05_01 v01.10.01 4.23.2.3.1 Table 92)
     constexpr uint8_t LOAD_STATE_UNLOADED = 0;
 } // namespace
 
-SystemBServices::SystemBServices(SystemBStore& store, SystemBProperties& properties, const PropertyObjectList& objects,
-                                 SystemBHost& host, const uint16_t maskVersion) :
+SystemBServices::SystemBServices(SystemBStore& store, const PropertyObjectList& objects, SystemBHost& host,
+                                 const uint16_t maskVersion) :
     store(store),
-    properties(properties),
     objects(objects),
     host(host),
     maskVersion(maskVersion)
@@ -140,18 +140,14 @@ SystemBServiceResult SystemBServices::processApci(const ApciCommand apciCmd, con
             return SystemBServiceResult::Response;
 
         case APCI_BASIC_RESTART_PDU:
-            host.requestRestart(RestartType::Basic); // the basic restart has no response (03_03_07 3.4.2.2)
+            host.requestRestart(RestartType::Basic); // the basic restart has no response (03_03_07 v02.01.01 3.4.2.2)
             return SystemBServiceResult::NoResponse;
 
         case APCI_MASTER_RESET_PDU:
             return masterReset(apdu, apduLength, response, responseLength);
 
         case APCI_AUTHORIZE_REQUEST_PDU:
-            // every key gets the level 0 (Vol 6 Profiles 4.2 note 10), the stored keys don't change that
-            apduSetApciCommand(response, APCI_AUTHORIZE_RESPONSE_PDU, 0);
-            response[AUTHORIZE_LEVEL_INDEX] = AUTHORIZE_LEVEL_GRANTED;
-            responseLength = AUTHORIZE_RESPONSE_LENGTH;
-            return SystemBServiceResult::Response;
+            return authorizeRequest(apdu, apduLength, response, responseLength);
 
         case APCI_KEY_WRITE_PDU:
             return keyWrite(apdu, apduLength, response, responseLength);
@@ -180,7 +176,8 @@ RestartPDUErrorcode SystemBServices::masterResetErase(const uint8_t eraseCode, c
     switch (eraseCode)
     {
         case T_MASTERRESET_CONFIRMED_RESTART:
-            // the fixed Channel Number 00h (Table 4), any other value is answered with the Error Code 03h (Table 5)
+            // the fixed Channel Number 00h (03_05_02 v02.01.02 Table 4), any other value is answered with the Error
+            // Code 03h (Table 5)
             if (channelNumber != 0)
             {
                 return T_RESTART_INVALID_CHANNEL_NUMBER;
@@ -252,7 +249,7 @@ SystemBServiceResult SystemBServices::memoryWrite(const uint16_t address, const 
 
     // verify mode: a successful write is answered with the data read back, a failed one with the number 0
     const bool verify = (host.ramValue(SystemBRamValue::DeviceControl) & DEVCTRL_MEM_AUTO_RESPONSE) != 0;
-    const bool written = writeMemory(address, apdu + MEMORY_DATA_INDEX, count);
+    const bool written = host.writeMemory(address, apdu + MEMORY_DATA_INDEX, count);
     if (!verify)
     {
         return SystemBServiceResult::NoResponse;
@@ -272,7 +269,7 @@ SystemBServiceResult SystemBServices::memoryResponse(const uint16_t address, uin
     {
         count = 0;
     }
-    if (!readMemory(address, response + MEMORY_DATA_INDEX, count))
+    if (!host.readMemory(address, response + MEMORY_DATA_INDEX, count))
     {
         count = 0; // the memory is not reachable
     }
@@ -281,39 +278,6 @@ SystemBServiceResult SystemBServices::memoryResponse(const uint16_t address, uin
     response[MEMORY_ADDRESS_LOW_INDEX] = static_cast<uint8_t>(address);
     responseLength = static_cast<uint8_t>(count + MEMORY_DATA_INDEX - TPCI_OCTET_COUNT);
     return SystemBServiceResult::Response;
-}
-
-bool SystemBServices::readMemory(const uint32_t address, uint8_t* dst, const uint32_t count)
-{
-    const SystemBLayout& layout = store.memoryLayout();
-    if ((address >= LOAD_STATE_ADDRESS) && (address < LOAD_STATE_ADDRESS + layout.loadStateCount))
-    {
-        // the stored octets from the load state of the object on, as the BCU reads them (03_05_02 3.30.2)
-        const uint32_t loadStates = layout.start + layout.loadStateOffset;
-        return store.read(loadStates + (address - LOAD_STATE_ADDRESS), dst, count);
-    }
-    return host.readMemory(address, dst, count);
-}
-
-bool SystemBServices::writeMemory(const uint32_t address, const uint8_t* src, const uint32_t count)
-{
-    if (address != LOAD_CONTROL_ADDRESS)
-    {
-        return host.writeMemory(address, src, count);
-    }
-
-    if (count == 0)
-    {
-        return false; // no load event
-    }
-    const uint8_t objectIdx = src[0] >> LOAD_CONTROL_OBJECT_Pos;
-    if (objectIdx >= store.memoryLayout().loadStateCount)
-    {
-        return false;
-    }
-    const uint8_t state = properties.loadEvent(objectIdx, src, count);
-    static_cast<void>(host.storeLoadState(objectIdx, state)); // read at LOAD_STATE_ADDRESS, also Error
-    return true;
 }
 
 SystemBServiceResult SystemBServices::masterReset(const uint8_t* apdu, const uint8_t apduLength, uint8_t* response,
@@ -335,7 +299,7 @@ SystemBServiceResult SystemBServices::masterReset(const uint8_t* apdu, const uin
         restartType = RestartType::Master;
     }
 
-    // a negative confirmation does not restart the device and has the process time 0000h (03_05_02 3.7.1.2.2)
+    // a negative confirmation does not restart the device and has the process time 0000h (03_05_02 v02.01.02 3.7.1.2.2)
     uint8_t processTime = RESTART_PROCESS_TIME;
     if (errorCode != T_RESTART_NO_ERROR)
     {
@@ -355,10 +319,27 @@ SystemBServiceResult SystemBServices::masterReset(const uint8_t* apdu, const uin
     return SystemBServiceResult::Response;
 }
 
+SystemBServiceResult SystemBServices::authorizeRequest(const uint8_t* apdu, const uint8_t apduLength,
+                                                       uint8_t* response, uint8_t& responseLength)
+{
+    // only T_Data_Connected (03_03_07 v02.01.01 Table 1 p. 10); a request without the whole key is ignored
+    if (!apduDataConnected(apdu) || tooShort(apduLength, AUTHORIZE_REQUEST_PDU_SIZE))
+    {
+        return SystemBServiceResult::NoResponse;
+    }
+
+    // every key gets the level 0 (Vol 6 Profiles v02.01.01 4.2 note 10), the stored keys don't change that
+    apduSetApciCommand(response, APCI_AUTHORIZE_RESPONSE_PDU, 0);
+    response[AUTHORIZE_LEVEL_INDEX] = AUTHORIZE_LEVEL_GRANTED;
+    responseLength = AUTHORIZE_RESPONSE_LENGTH;
+    return SystemBServiceResult::Response;
+}
+
 SystemBServiceResult SystemBServices::keyWrite(const uint8_t* apdu, const uint8_t apduLength, uint8_t* response,
                                                uint8_t& responseLength)
 {
-    if (apduLength != KEY_WRITE_LENGTH)
+    // only T_Data_Connected (03_03_07 v02.01.01 Table 1 p. 10) and exactly the level and the key
+    if (!apduDataConnected(apdu) || (apduLength != KEY_WRITE_LENGTH))
     {
         return SystemBServiceResult::NoResponse;
     }
@@ -370,11 +351,11 @@ SystemBServiceResult SystemBServices::keyWrite(const uint8_t* apdu, const uint8_
         key = (key << BITS_PER_OCTET) | apdu[KEY_WRITE_KEY_INDEX + octet]; // big endian
     }
 
-    // The level 3 is the free access without a key (03_03_07 3.5.8 Figure 88), a level beyond the 4 levels of
-    // System B does not exist (06 Profiles 4.2 row 12): there is no entry for the key (interpretation, 3.5.8 names
-    // FFh for a current level above the requested one only). The current level is always 0, A_Authorize grants the
-    // level 0 for every key (06 Profiles 4.2 note 10), so it is never above the requested one. FFFFFFFFh sets the
-    // entry invalid, any other key is stored (3.5.8); a write that fails stores nothing.
+    // The level 3 is the free access without a key (03_03_07 v02.01.01 3.5.8 Figure 88), a level beyond the 4 levels of
+    // System B does not exist (06 Profiles v02.01.01 4.2 row 12): there is no entry for the key (interpretation, 3.5.8
+    // names FFh for a current level above the requested one only). The current level is always 0, A_Authorize grants
+    // the level 0 for every key (06 Profiles v02.01.01 4.2 note 10), so it is never above the requested one. FFFFFFFFh
+    // sets the entry invalid, any other key is stored (3.5.8); a write that fails stores nothing.
     uint8_t responseLevel = level;
     if (level >= store.memoryLayout().keyLevels)
     {
@@ -434,7 +415,7 @@ SystemBServiceResult SystemBServices::propertyValue(const ApciCommand apciCmd, c
         found = objects.valueWrite(objectIdx, id, count, start, apdu + PROPERTY_VALUE_OFFSET, dataLength, value);
     }
 
-    // a failed service answers nr_of_elem 0 with the start index unchanged (03_03_07 3.4.4.1, 3.4.4.2)
+    // a failed service answers nr_of_elem 0 with the start index unchanged (03_03_07 v02.01.01 3.4.4.1, 3.4.4.2)
     if (!found)
     {
         value.count = 0;
@@ -471,7 +452,7 @@ SystemBServiceResult SystemBServices::propertyDescription(const uint8_t* apdu, c
     responseLength = PROPERTY_DESCRIPTION_RESPONSE_LENGTH;
     if (!found)
     {
-        // a property that is not there has the type 0 and max_nr_of_elem 0 (03_03_07 3.4.3.2)
+        // a property that is not there has the type 0 and max_nr_of_elem 0 (03_03_07 v02.01.01 3.4.3.1)
         response[PROPERTY_ID_OFFSET] = apdu[PROPERTY_ID_OFFSET];
         response[PROPERTY_TYPE_OFFSET] = 0;
         response[PROPERTY_MAX_NR_OF_ELEM_HIGH_OFFSET] = 0;
@@ -480,6 +461,8 @@ SystemBServiceResult SystemBServices::propertyDescription(const uint8_t* apdu, c
         return SystemBServiceResult::Response;
     }
 
+    // the correct property_index also for a request by the property id (03_03_07 v02.01.01 3.4.3.1 p. 56)
+    response[PROPERTY_INDEX_OFFSET] = description.index;
     response[PROPERTY_ID_OFFSET] = static_cast<uint8_t>(description.id);
     response[PROPERTY_TYPE_OFFSET] = description.type;
     response[PROPERTY_MAX_NR_OF_ELEM_HIGH_OFFSET] =
@@ -493,7 +476,8 @@ SystemBServiceResult SystemBServices::userMemoryService(const ApciCommand apciCm
                                                         const uint8_t apduLength, uint8_t* response,
                                                         uint8_t& responseLength)
 {
-    // only T_Data_Connected (03_03_07 Table 1); a request without the address octets is ignored, before they are read
+    // only T_Data_Connected (03_03_07 v02.01.01 Table 1); a request without the address octets is ignored, before they
+    // are read
     if (!apduDataConnected(apdu) || tooShort(apduLength, USER_MEMORY_PDU_SIZE))
     {
         return SystemBServiceResult::NoResponse;
@@ -561,7 +545,7 @@ bool SystemBServices::inUserMemory(const uint32_t address, const uint32_t count)
 SystemBServiceResult SystemBServices::userManufacturerInfo(const uint8_t* apdu, uint8_t* response,
                                                            uint8_t& responseLength)
 {
-    // only T_Data_Connected (03_03_07 Table 1)
+    // only T_Data_Connected (03_03_07 v02.01.01 Table 1)
     if (!apduDataConnected(apdu))
     {
         return SystemBServiceResult::NoResponse;
@@ -608,8 +592,8 @@ void SystemBServices::resetToDefaultState()
     const SystemBLayout& layout = store.memoryLayout();
 
     // No memory is allocated after the reset, so all memory of the allocation is unused and set to 00h: what the
-    // tables hold now, and what an Unload left (03_05_02 3.7.1.2.3.2.2). A write error is not evaluated, a failed
-    // non-volatile memory is found when it is saved before the restart.
+    // tables hold now, and what an Unload left (03_05_02 v02.01.02 3.7.1.2.3.2.2). A write error is not evaluated, a
+    // failed non-volatile memory is found when it is saved before the restart.
     store.fill(layout.allocationStart, layout.allocationEnd - layout.allocationStart, 0);
 
     // the load states are indexed by the interface object index, the table index is one less
@@ -624,8 +608,8 @@ void SystemBServices::resetToDefaultState()
     }
 
     // The Authorisation Keys of the level of the Management Client and of the higher levels get their default
-    // (03_05_02 3.7.1.2.3.2.3, Erase Codes 02h and 07h). The client always has the level 0 (06 Profiles 4.2 note 10),
-    // so all keys are set to FFFFFFFFh, the ex-factory value (note 15).
+    // (03_05_02 v02.01.02 3.7.1.2.3.2.3, Erase Codes 02h and 07h). The client always has the level 0 (06 Profiles
+    // v02.01.01 4.2 note 10), so all keys are set to FFFFFFFFh, the ex-factory value (note 15).
     for (uint32_t level = 0; level < layout.keyLevels; level++)
     {
         store.setAccessKey(level, SystemBStore::KEY_INVALID);

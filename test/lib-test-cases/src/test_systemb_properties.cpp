@@ -45,14 +45,15 @@ namespace
                                       0x74,
                                       3};
 
+    constexpr uint32_t PORT_CONFIGURATION_OFFSET = 0x82;
     constexpr uint32_t SERIAL_NUMBER_OFFSET = 0x88;
     constexpr uint32_t HARDWARE_TYPE_OFFSET = 0x8E;
     constexpr uint32_t PROGRAM1_VERSION_OFFSET = 0xA0;
 
     // in the order of SystemBValue
-    constexpr SystemBValueOffsets VALUE_OFFSETS = {{0x80, 0x82, 0x83, 0x84, 0x86, SERIAL_NUMBER_OFFSET,
-                                                    HARDWARE_TYPE_OFFSET, 0x94, PROGRAM1_VERSION_OFFSET, 0xA5, 0xA8,
-                                                    0xAD}};
+    constexpr SystemBValueOffsets VALUE_OFFSETS = {{0x80, PORT_CONFIGURATION_OFFSET, 0x83, 0x84, 0x86,
+                                                    SERIAL_NUMBER_OFFSET, HARDWARE_TYPE_OFFSET, 0x94,
+                                                    PROGRAM1_VERSION_OFFSET, 0xA5, 0xA8, 0xAD}};
 
     // interface objects of System B (KNX 03_05_03 3.9.3.3)
     constexpr uint8_t DEVICE_OBJECT = 0;
@@ -90,6 +91,19 @@ namespace
     constexpr uint8_t RUN_EVENT_RESTART = 1;   //!< run state event Restart (KNX 03_05_01 4.24.2.3.2 Table 96)
     constexpr uint8_t RUN_EVENT_STOP = 2;      //!< run state event Stop (KNX 03_05_01 4.24.2.3.2 Table 96)
     constexpr uint32_t MCB_ELEMENT_SIZE = 8;   //!< KNX 03_05_01 Table 12
+    // the CRC is the last 2 octets of an MCB element, high octet first (KNX 03_05_01 v01.10.01 Table 12)
+    constexpr uint32_t MCB_CRC_HIGH_INDEX = 6;
+    constexpr uint32_t MCB_CRC_LOW_INDEX = 7;
+    constexpr uint32_t BITS_PER_OCTET = 8;
+    // Load Completed and Additional Load Controls (KNX 03_05_01 v01.10.01 4.23.2.3.2 Table 93); the Data Relative
+    // Allocation has the subtype 0Bh and the requested size in 4 octets behind it, big endian (03_05_02 v02.01.02
+    // 3.31.3.4 p. 141)
+    constexpr uint8_t LOAD_EVENT_COMPLETED = 0x02;
+    constexpr uint8_t LOAD_EVENT_ADDITIONAL = 0x03;
+    constexpr uint8_t SEGMENT_DATA_RELATIVE_ALLOCATION = 0x0B;
+    constexpr uint32_t ALLOCATION_SIZE_LOW_INDEX = 5;
+    constexpr uint32_t ALLOCATION_MODE_INDEX = 6; //!< the mode and the fill octet follow the size (p. 141)
+    constexpr uint32_t ALLOCATION_FILL_INDEX = 7;
     constexpr uint32_t TABLE_LENGTH_SIZE = 2;  //!< length field of the association table (03_05_01 4.17.5.2.5)
     constexpr uint32_t ASSOCIATION_SIZE = 4;   //!< an entry of the association table (03_05_01 4.17.5.2.5 Table 82)
 
@@ -207,6 +221,25 @@ TEST_CASE("SystemBProperties device object: serial number and hardware type", "[
     CHECK(f.description.type == (WRITE_ENABLE | static_cast<uint8_t>(Pdt::Generic06)));
 }
 
+// KNX 06 Profiles v02.01.01 A.2.3 (p. 138): PID_PORT_CONFIGURATION is "(3/3)" for 07B0h, optional and, if implemented,
+// writable with the write level 3 (Table 3, p. 134: read only is not allowed); a PDT_UNSIGNED_CHAR (03_07_03 4)
+TEST_CASE("SystemBProperties device object: the port configuration is writable", "[systemb][properties]")
+{
+    CoreFixture f;
+    const uint8_t portConfiguration[1] = {0x5A};
+
+    REQUIRE(f.list.valueWrite(DEVICE_OBJECT, Pid::PortConfiguration, 1, 1, portConfiguration,
+                              sizeof(portConfiguration), f.response));
+    CHECK(f.response.length == sizeof(portConfiguration));
+    CHECK(f.value[0] == portConfiguration[0]);
+    uint8_t stored = 0;
+    REQUIRE(f.store.read(START + PORT_CONFIGURATION_OFFSET, &stored, sizeof(stored)));
+    CHECK(stored == portConfiguration[0]);
+    REQUIRE(f.list.descriptionRead(DEVICE_OBJECT, Pid::PortConfiguration, 0, f.description));
+    CHECK(f.description.access == ACCESS_3_3);
+    CHECK(f.description.type == (WRITE_ENABLE | static_cast<uint8_t>(Pdt::UnsignedChar)));
+}
+
 // KNX 03_03_07 3.4.4.2: an A_PropertyValue_Write with nr_of_elem 0 has no value; PID_DEVICE_CONTROL (06 Profiles
 // A.2.3, 3/3, KNX 03_05_01 4.2.14) keeps its value, the response holds no octets
 TEST_CASE("SystemBProperties device object: a write of 0 elements keeps the device control", "[systemb][properties]")
@@ -317,6 +350,125 @@ TEST_CASE("SystemBProperties application program 1: program version and MCB", "[
     CHECK(f.store.mcbSize(APPLICATION_PROGRAM_1_IDX, 2) == 0x10);
     REQUIRE(f.list.descriptionRead(APPLICATION_PROGRAM_1, Pid::McbTable, 0, f.description));
     CHECK(f.description.maxElements == PROGRAM_1_MCB_ELEMENTS);
+}
+
+// KNX 03_05_01 v01.10.01 4.2.27.1.2 (p. 39, 40): on the transition from Loading to Loaded the device calculates the
+// CRC16-CCITT of the segment into its MCB element. The example of the spec: "123456789" has the CRC E5CCh; this needs
+// the start value 1D0Fh, the parameters of the spec name FFFFh (that would give 29B1h).
+TEST_CASE("SystemBProperties address table: the CRC of the MCB matches the example of the spec",
+          "[systemb][properties]")
+{
+    CoreFixture f;
+    constexpr uint16_t CRC_OF_THE_EXAMPLE = 0xE5CC;
+    const uint8_t example[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+
+    uint8_t loadControl[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_START};
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, loadControl, LOAD_CONTROL_LENGTH,
+                              f.response));
+    uint8_t allocation[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_ADDITIONAL, SEGMENT_DATA_RELATIVE_ALLOCATION};
+    allocation[ALLOCATION_SIZE_LOW_INDEX] = sizeof(example);
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, allocation, LOAD_CONTROL_LENGTH,
+                              f.response));
+    REQUIRE(f.value[0] == LOADING);
+    REQUIRE(f.store.write(f.store.tableAddr(ADDRESS_TABLE_IDX), example, sizeof(example)));
+    const uint8_t completed[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_COMPLETED};
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, completed, LOAD_CONTROL_LENGTH,
+                              f.response));
+    REQUIRE(f.value[0] == LOADED);
+
+    REQUIRE(f.list.valueRead(ADDRESS_TABLE, Pid::McbTable, 1, 1, f.response));
+    REQUIRE(f.response.length == MCB_ELEMENT_SIZE);
+    const auto crc =
+            static_cast<uint16_t>((f.value[MCB_CRC_HIGH_INDEX] << BITS_PER_OCTET) | f.value[MCB_CRC_LOW_INDEX]);
+    CHECK(crc == CRC_OF_THE_EXAMPLE);
+}
+
+// KNX 03_05_01 v01.10.01 4.2.27.1.2 (p. 39): the device calculates the CRC on the transition from Loading to Loaded.
+// No Operation and Load Completed in Loaded are no transition (Table 94), so after a write of the memory in Loaded the
+// MCB keeps the CRC of the loaded content and shows the change.
+TEST_CASE("SystemBProperties address table: a write in Loaded and No Operation keep the CRC", "[systemb][properties]")
+{
+    CoreFixture f;
+    constexpr uint16_t CRC_OF_THE_EXAMPLE = 0xE5CC; // "123456789", see the test of the CRC above
+    const uint8_t example[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+    const uint8_t start[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_START};
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, start, LOAD_CONTROL_LENGTH, f.response));
+    uint8_t allocation[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_ADDITIONAL, SEGMENT_DATA_RELATIVE_ALLOCATION};
+    allocation[ALLOCATION_SIZE_LOW_INDEX] = sizeof(example);
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, allocation, LOAD_CONTROL_LENGTH,
+                              f.response));
+    const uint32_t segment = f.store.tableAddr(ADDRESS_TABLE_IDX);
+    REQUIRE(f.store.write(segment, example, sizeof(example)));
+    const uint8_t completed[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_COMPLETED};
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, completed, LOAD_CONTROL_LENGTH,
+                              f.response));
+    REQUIRE(f.value[0] == LOADED);
+
+    const uint8_t changed = '0';
+    REQUIRE(f.store.write(segment, &changed, sizeof(changed)));
+    const uint8_t noOperation[LOAD_CONTROL_LENGTH] = {};
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, noOperation, LOAD_CONTROL_LENGTH,
+                              f.response));
+    REQUIRE(f.value[0] == LOADED);
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, completed, LOAD_CONTROL_LENGTH,
+                              f.response));
+    REQUIRE(f.value[0] == LOADED);
+
+    REQUIRE(f.list.valueRead(ADDRESS_TABLE, Pid::McbTable, 1, 1, f.response));
+    REQUIRE(f.response.length == MCB_ELEMENT_SIZE);
+    const auto crc =
+            static_cast<uint16_t>((f.value[MCB_CRC_HIGH_INDEX] << BITS_PER_OCTET) | f.value[MCB_CRC_LOW_INDEX]);
+    CHECK(crc == CRC_OF_THE_EXAMPLE);
+}
+
+// KNX 03_05_01 v01.10.01 4.23.2.3.2 (p. 294): unknown events shall be ignored. The load event is the whole first octet
+// of the Load Control (Table 93, 03_05_02 v02.01.02 3.31.3), 13h is none of the events, also if its lower nibble is
+// the Additional Load Controls (03h) that would take Loaded to Error (Table 94).
+TEST_CASE("SystemBProperties address table: an unknown load event is ignored", "[systemb][properties]")
+{
+    CoreFixture f;
+    constexpr uint8_t UNKNOWN_LOAD_EVENT = 0x13;
+    f.host.loadStates[ADDRESS_TABLE] = LOADED;
+    const uint8_t unknown[LOAD_CONTROL_LENGTH] = {UNKNOWN_LOAD_EVENT};
+
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, unknown, LOAD_CONTROL_LENGTH, f.response));
+    CHECK(f.value[0] == LOADED);
+    CHECK(f.host.loadStates[ADDRESS_TABLE] == LOADED);
+}
+
+// KNX 03_05_02 v02.01.02 3.31.3.4 (p. 141, 142): bit 0 of the mode of the Data Relative Allocation fills the allocated
+// memory with the fill octet, the bits 1 to 7 are reserved; the mode 02h keeps the memory, the mode 01h fills it. A
+// second allocation in Loading allocates the segment again at its base (03_05_03 v02.01.01 3.5.1.2 p. 40).
+TEST_CASE("SystemBProperties address table: only bit 0 of the allocation mode fills the memory",
+          "[systemb][properties]")
+{
+    CoreFixture f;
+    constexpr uint8_t SEGMENT_SIZE = 4;
+    constexpr uint8_t MODE_RESERVED_BIT_1 = 0x02;
+    constexpr uint8_t MODE_FILL = 0x01;
+    constexpr uint8_t FILL_OCTET = 0xFF;
+    const uint8_t start[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_START};
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, start, LOAD_CONTROL_LENGTH, f.response));
+    uint8_t allocation[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_ADDITIONAL, SEGMENT_DATA_RELATIVE_ALLOCATION};
+    allocation[ALLOCATION_SIZE_LOW_INDEX] = SEGMENT_SIZE;
+    allocation[ALLOCATION_FILL_INDEX] = FILL_OCTET;
+    uint8_t segment[SEGMENT_SIZE] = {};
+    const uint8_t untouched[SEGMENT_SIZE] = {};
+    const uint8_t filled[SEGMENT_SIZE] = {FILL_OCTET, FILL_OCTET, FILL_OCTET, FILL_OCTET};
+
+    allocation[ALLOCATION_MODE_INDEX] = MODE_RESERVED_BIT_1;
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, allocation, LOAD_CONTROL_LENGTH,
+                              f.response));
+    REQUIRE(f.value[0] == LOADING);
+    REQUIRE(f.store.read(f.store.tableAddr(ADDRESS_TABLE_IDX), segment, sizeof(segment)));
+    CHECK(memcmp(segment, untouched, sizeof(segment)) == 0);
+
+    allocation[ALLOCATION_MODE_INDEX] = MODE_FILL;
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, allocation, LOAD_CONTROL_LENGTH,
+                              f.response));
+    REQUIRE(f.value[0] == LOADING);
+    REQUIRE(f.store.read(f.store.tableAddr(ADDRESS_TABLE_IDX), segment, sizeof(segment)));
+    CHECK(memcmp(segment, filled, sizeof(segment)) == 0);
 }
 
 // KNX 06 Profiles A.2.7: PID_RUN_STATE_CONTROL of the application program 2 is 3/(3), the minimum implementation of

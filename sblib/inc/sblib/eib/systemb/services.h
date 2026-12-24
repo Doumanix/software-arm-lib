@@ -45,11 +45,14 @@ enum class SystemBServiceResult : uint8_t
  * @details An APDU starts with the TPCI octet, which holds the upper bits of the APCI (the octet telegramTpciIndex()
  *          of a frame). The lengths count the octets behind the TPCI octet, like the length field of a frame and
  *          telegramSetApduLength(); the checksum is not part of the APDU. The core knows no BCU and no bus.
- *          The memory of the device beyond the addresses of the load state machines (@ref LOAD_CONTROL_ADDRESS,
- *          @ref LOAD_STATE_ADDRESS) is reached through the host (@ref SystemBHost::readMemory).
+ *          The memory of the device is reached through the host (@ref SystemBHost::readMemory). The core has no load
+ *          state machine in the memory: DMP_LoadStateMachineWrite_RCo_Mem (address 0104h) and
+ *          DMP_LoadStateMachineRead_RCo_Mem are for the mask 070nh only and not for further developments (KNX 03_05_02
+ *          v02.01.02 3.31.2 p. 134, 3.33.2), the load procedures of the mask 07B0h use PID_LOAD_STATE_CONTROL. An
+ *          A_Memory_Read or A_Memory_Write to these addresses goes to the host like one to any other address.
  *
- *          The user memory of A_UserMemory_Read and A_UserMemory_Write (KNX 03_03_07 3.5.6) is the allocation range
- *          of the store, [SystemBLayout::allocationStart, SystemBLayout::allocationEnd): the memory that the data
+ *          The user memory of A_UserMemory_Read and A_UserMemory_Write (KNX 03_03_07 v02.01.01 3.5.6) is the allocation
+ *          range of the store, [SystemBLayout::allocationStart, SystemBLayout::allocationEnd): the memory that the data
  *          relative allocation hands out to the tables and the application programs. Its addresses are those of
  *          A_Memory with the address extension 0, so no octet has two addresses in the user memory (3.5.6.3 Error
  *          handling). The head of the store (load states, table addresses, MCBs, keys) is not part of it.
@@ -59,13 +62,11 @@ class SystemBServices final
 public:
     /**
      * @param store           the store of the device, must outlive the services
-     * @param properties      the handler of the interface objects 0 to 5, for the load events of a memory write
      * @param objects         the interface objects of the device (the objects 0 to 5 first), must outlive the services
      * @param host            the host of the device, must outlive the services
-     * @param maskVersion     the device descriptor type 0 (KNX 03_05_01 4.1)
+     * @param maskVersion     the device descriptor type 0 (KNX 03_05_01 v01.10.01 4.1)
      */
-    SystemBServices(SystemBStore& store, SystemBProperties& properties, const PropertyObjectList& objects,
-                    SystemBHost& host, uint16_t maskVersion);
+    SystemBServices(SystemBStore& store, const PropertyObjectList& objects, SystemBHost& host, uint16_t maskVersion);
     SystemBServices(const SystemBServices&) = delete;
     SystemBServices& operator=(const SystemBServices&) = delete;
 
@@ -76,7 +77,7 @@ public:
     void begin();
 
     /**
-     * @brief Processes a request of a point-to-point connection or connectionless (KNX 03_03_07 3.4, 3.5):
+     * @brief Processes a request of a point-to-point connection or connectionless (KNX 03_03_07 v02.01.01 3.4, 3.5):
      *        A_Memory_Read and A_Memory_Write with verify, A_DeviceDescriptor_Read, A_Restart (basic restart and
      *        Master Reset), A_Authorize_Request, A_Key_Write, A_PropertyValue_Read, A_PropertyValue_Write,
      *        A_PropertyDescription_Read, A_UserMemory_Read, A_UserMemory_Write with verify and
@@ -94,10 +95,10 @@ public:
                                      uint8_t& responseLength);
 
     /**
-     * @brief Processes a broadcast request (KNX 03_03_07 3.2): A_IndividualAddress_Read and _Write (3.2.3, 3.2.2),
-     *        A_IndividualAddressSerialNumber_Read and A_IndividualAddressSerialNumber_Write (3.2.4, 3.2.5); System
-     *        B has to support the client initiated assignment of the individual address by the KNX Serial Number
-     *        (Vol 6 Profiles 4.4 row 2a, page 44).
+     * @brief Processes a broadcast request (KNX 03_03_07 v02.01.01 3.2): A_IndividualAddress_Read and _Write (3.2.3,
+     *        3.2.2), A_IndividualAddressSerialNumber_Read and A_IndividualAddressSerialNumber_Write (3.2.4, 3.2.5);
+     *        System B has to support the client initiated assignment of the individual address by the KNX Serial Number
+     *        (Vol 6 Profiles v02.01.01 4.4 row 2a, page 44).
      * @details A_IndividualAddress_Read and _Write are served only in programming mode
      *          (@ref SystemBHost::programmingMode): the read is answered, the write gives the host the new individual
      *          address (@ref SystemBHost::setOwnAddress). A request shorter than
@@ -116,35 +117,31 @@ public:
                                           uint8_t* response, uint8_t& responseLength);
 
     /**
-     * @brief Checks the Erase Code and the Channel Number of a Master Reset (KNX 03_05_02 3.7.1.2.3.1 Table 4) and
-     *        remembers the reset, which @ref afterResponseSent executes.
-     * @details Vol 6 Profiles 4.2 (row 11c) makes the Master Reset optional for System B. The Erase Codes that the
-     *          core supports (an implementation decision) are:
+     * @brief Checks the Erase Code and the Channel Number of a Master Reset (KNX 03_05_02 v02.01.02 3.7.1.2.3.1 Table
+     *        4) and remembers the reset, which @ref afterResponseSent executes.
+     * @details Vol 6 Profiles v02.01.01 4.2 (row 11c) makes the Master Reset optional for System B. The Erase Codes
+     *          that the core supports (an implementation decision) are:
      *          - 01h Confirmed Restart: no Resource is reset.
      *          - 07h Factory Reset without IA: see resetToDefaultState().
-     *          - 02h Factory Reset: like 07h, in addition the IA is reset to the default IA 15.15.255 (Table 6).
+     *          - 02h Factory Reset: like 07h, in addition the IA is reset (Table 6) to the default IA FFFFh,
+     *            15.15.255 (2.18).
      *          02h and 07h allow a Channel Number (Table 4). System B has no application channels, so a Channel
      *          Number other than 00h is answered with the Error Code 03h (Table 5, exception handling (4)) and nothing
-     *          is reset. The other Erase Codes are answered with the Error Code 02h. Vol 6 9.1.2.5.1 (the table of the
-     *          KNX Secure profile) lists 01h, 02h, 07h as mandatory and serves only as orientation.
+     *          is reset. The other Erase Codes are answered with the Error Code 02h. Vol 6 Profiles v02.01.01 9.1.2.5.1
+     *          (the table of the KNX Secure profile) lists 01h, 02h, 07h as mandatory and serves only as orientation.
      * @return the Error Code of the A_Restart_Response
      */
     RestartPDUErrorcode masterResetErase(uint8_t eraseCode, uint8_t channelNumber);
 
     /**
      * @brief Executes a Master Reset that masterResetErase() remembered; the device calls it when the response is
-     *        sent, before it restarts (KNX 03_05_02 3.7.1.2.2).
+     *        sent, before it restarts (KNX 03_05_02 v02.01.02 3.7.1.2.2).
      */
     void afterResponseSent();
 
-    /// Address of DMP_LoadStateMachineWrite_RCo_Mem (KNX 03_05_02 3.28.2), as in the BCU 2 memory map
-    static constexpr uint16_t LOAD_CONTROL_ADDRESS = 0x104;
-    /// Address of the load state of the interface object 0 for DMP_LoadStateMachineRead_RCo_Mem (KNX 03_05_02 3.30.2),
-    /// as in the BCU 2 memory map; the load states of the next objects follow
-    static constexpr uint16_t LOAD_STATE_ADDRESS = 0xB6E9;
-
 private:
-    /// A_Memory_Read and A_Memory_Write (KNX 03_03_07 3.5.3, 3.5.4) with verify (KNX 03_05_01 4.2.14)
+    /// A_Memory_Read and A_Memory_Write (KNX 03_03_07 v02.01.01 3.5.3, 3.5.4) with verify (KNX 03_05_01 v01.10.01
+    /// 4.2.14)
     SystemBServiceResult memoryService(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                        uint8_t& responseLength);
     /// A_Memory_Write, see memoryService()
@@ -152,24 +149,24 @@ private:
                                      uint8_t& responseLength);
     /// A_Memory_Response with @p count octets read from @p address, the number 0 if they are not readable
     SystemBServiceResult memoryResponse(uint16_t address, uint8_t count, uint8_t* response, uint8_t& responseLength);
-    /// Reads the memory, the load states of DMP_LoadStateMachineRead_RCo_Mem or else through the host
-    bool readMemory(uint32_t address, uint8_t* dst, uint32_t count);
-    /// Writes the memory, a load event of DMP_LoadStateMachineWrite_RCo_Mem or else through the host
-    bool writeMemory(uint32_t address, const uint8_t* src, uint32_t count);
-    /// A_Restart with a Master Reset (KNX 03_03_07 3.4.2.2, 03_05_02 3.7.1.2)
+    /// A_Restart with a Master Reset (KNX 03_03_07 v02.01.01 3.4.2.2, 03_05_02 v02.01.02 3.7.1.2)
     SystemBServiceResult masterReset(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                      uint8_t& responseLength);
-    /// A_Key_Write (KNX 03_03_07 3.5.8)
+    /// A_Authorize_Request (KNX 03_03_07 v02.01.01 3.5.7), only T_Data_Connected (Table 1)
+    SystemBServiceResult authorizeRequest(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
+                                          uint8_t& responseLength);
+    /// A_Key_Write (KNX 03_03_07 v02.01.01 3.5.8), only T_Data_Connected (Table 1)
     SystemBServiceResult keyWrite(const uint8_t* apdu, uint8_t apduLength, uint8_t* response, uint8_t& responseLength);
-    /// A_PropertyValue_Read and A_PropertyValue_Write (KNX 03_03_07 3.4.4)
+    /// A_PropertyValue_Read and A_PropertyValue_Write (KNX 03_03_07 v02.01.01 3.4.4)
     SystemBServiceResult propertyValue(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                        uint8_t& responseLength);
-    /// A_PropertyDescription_Read (KNX 03_03_07 3.4.3)
+    /// A_PropertyDescription_Read (KNX 03_03_07 v02.01.01 3.4.3)
     SystemBServiceResult propertyDescription(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                              uint8_t& responseLength);
     /**
-     * @brief A_UserMemory_Read and A_UserMemory_Write (KNX 03_03_07 3.5.6.2, 3.5.6.3) with verify (KNX 03_05_01
-     *        4.2.14), only T_Data_Connected (Table 1); see the user memory in the description of the class.
+     * @brief A_UserMemory_Read and A_UserMemory_Write (KNX 03_03_07 v02.01.01 3.5.6.2, 3.5.6.3) with verify (KNX
+     *        03_05_01 v01.10.01 4.2.14), only T_Data_Connected (03_03_07 v02.01.01 Table 1); see the user memory in the
+     *        description of the class.
      */
     SystemBServiceResult userMemoryService(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength,
                                            uint8_t* response, uint8_t& responseLength);
@@ -179,8 +176,9 @@ private:
     /// @return true if the @p count octets from @p address are user memory, at least one
     [[nodiscard]] bool inUserMemory(uint32_t address, uint32_t count) const;
     /**
-     * @brief A_UserManufacturerInfo_Read (KNX 03_03_07 3.5.6.5), only T_Data_Connected (Table 1): the response holds
-     *        the low octet of PID_MANUFACTURER_ID of the device object and SystemBHost::manufacturerSpecificInfo().
+     * @brief A_UserManufacturerInfo_Read (KNX 03_03_07 v02.01.01 3.5.6.5), only T_Data_Connected (Table 1): the
+     *        response holds the low octet of PID_MANUFACTURER_ID of the device object and
+     *        SystemBHost::manufacturerSpecificInfo().
      * @details A manufacturer code above 255 doesn't fit into the one octet (3.5.6.5 Limitations), the request is
      *          ignored then, like a connectionless one.
      */
@@ -188,14 +186,14 @@ private:
     /// Hands busy_retry and nak_retry of PID_MAX_RETRY_COUNT to the host
     void setMaxRetry();
 
-    /// A_IndividualAddress_Read (KNX 03_03_07 3.2.3), see processBroadcast()
+    /// A_IndividualAddress_Read (KNX 03_03_07 v02.01.01 3.2.3), see processBroadcast()
     SystemBServiceResult individualAddressRead(uint8_t apduLength, uint8_t* response, uint8_t& responseLength);
-    /// A_IndividualAddress_Write (KNX 03_03_07 3.2.2), see processBroadcast()
+    /// A_IndividualAddress_Write (KNX 03_03_07 v02.01.01 3.2.2), see processBroadcast()
     SystemBServiceResult individualAddressWrite(const uint8_t* apdu, uint8_t apduLength);
-    /// A_IndividualAddressSerialNumber_Read (KNX 03_03_07 3.2.4), see processBroadcast()
+    /// A_IndividualAddressSerialNumber_Read (KNX 03_03_07 v02.01.01 3.2.4), see processBroadcast()
     SystemBServiceResult serialNumberRead(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                           uint8_t& responseLength);
-    /// A_IndividualAddressSerialNumber_Write (KNX 03_03_07 3.2.5), see processBroadcast()
+    /// A_IndividualAddressSerialNumber_Write (KNX 03_03_07 v02.01.01 3.2.5), see processBroadcast()
     SystemBServiceResult serialNumberWrite(const uint8_t* apdu, uint8_t apduLength);
     /// @return true if the @ref KNX_SERIAL_NUMBER_LENGTH octets at @p serialNumber are the serial number of the device
     [[nodiscard]] bool ownSerialNumber(const uint8_t* serialNumber) const;
@@ -204,18 +202,17 @@ private:
      * @brief Reset to default state: all five interface objects get the load state Unloaded (the application is
      *        reset to the default application, which is none) and the error code 0.
      * @details The size and the CRC in the MCB are cleared. The address table and the association table (GrAT and
-     *          GrOAT, 03_05_01 4.16.1 and 4.17.1) are set to the empty default state, that is Unloaded and length 0.
-     *          The table addresses of all five objects are set to 0 like after an Unload, no memory is allocated
-     *          (03_05_03 3.5.1.2 p. 40, 03_05_01 4.20.3.3.6). So the whole allocation range is unused and set to 00h
-     *          (03_05_02 3.7.1.2.3.2.2), whichever table held the data and also after an Unload. All Authorisation
-     *          Keys get their default FFFFFFFFh (03_05_02 3.7.1.2.3.2.3). The Erase Codes 02h and 07h reset the
-     *          device to its ex-factory state, which Resources are reset is implementation dependent (03_05_02
-     *          3.7.1.2.3.1 Table 4 p. 82).
+     *          GrOAT, 03_05_01 v01.10.01 4.16.1 and 4.17.1) are set to the empty default state, that is Unloaded and
+     *          length 0. The table addresses of all five objects are set to 0 like after an Unload, no memory is
+     *          allocated (03_05_03 v02.01.01 3.5.1.2 p. 39, 03_05_01 v01.10.01 4.20.3.3.6). So the whole allocation
+     *          range is unused and set to 00h (03_05_02 v02.01.02 3.7.1.2.3.2.2), whichever table held the data and
+     *          also after an Unload. All Authorisation Keys get their default FFFFFFFFh (03_05_02 v02.01.02
+     *          3.7.1.2.3.2.3). The Erase Codes 02h and 07h reset the device to its ex-factory state, which Resources
+     *          are reset is implementation dependent (03_05_02 v02.01.02 3.7.1.2.3.1 Table 4 p. 82).
      */
     void resetToDefaultState();
 
     SystemBStore& store;
-    SystemBProperties& properties;
     const PropertyObjectList& objects;
     SystemBHost& host;
     const uint16_t maskVersion;

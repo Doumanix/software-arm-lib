@@ -16,6 +16,9 @@
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
 #define PID_TABLE_TEST (0x17)
+// property_index of PID_TABLE: its position in the properties of the object (ASSOC_TAB_PROPS in
+// sblib/eib/systemb/properties.h), the description response holds it (KNX 03_03_07 v02.01.01 3.4.3.1 p. 56)
+constexpr int PID_TABLE_INDEX = 3;
 #define ACCESS_RO (0x30)
 // max_nr_of_elem of PID_TABLE: the associations in the whole allocation range 0x3700-0x3EFF, (2048 - 2) / 4 = 511
 #define ASSOC_MAX_HIGH (0x01)
@@ -53,7 +56,7 @@ static Telegrams telAssocDesc(const int seq)
     return telegrams(
         telDescRead(seq, 2, PID_TABLE_TEST),
         tel(TEL_TX, 15, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, tpciData(seq), 0xD9, 0x02, PID_TABLE_TEST,
-            0x00,
+            PID_TABLE_INDEX,
         PDT_GENERIC_04, ASSOC_MAX_HIGH, ASSOC_MAX_LOW, ACCESS_RO}),
         telAckRx(seq));
 }

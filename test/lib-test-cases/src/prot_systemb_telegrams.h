@@ -138,12 +138,12 @@ inline Telegrams telDescRead(const int seq, const int obj, const int pid)
         tel(TEL_RX, 11, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, tpciData(seq), 0xD8, obj, pid, 0x00}),
         telAckTx(seq));
 }
-inline Telegrams telDescResponse(const int seq, const int obj, const int pid, const int type, const int elems,
-                                 const int access)
+inline Telegrams telDescResponse(const int seq, const int obj, const int pid, const int index, const int type,
+                                 const int elems, const int access)
 {
     return telegrams(
         tel(TEL_TX, 15, 0, 0, nullptr,
-        {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, tpciData(seq), 0xD9, obj, pid, 0x00, type, 0x00, elems, access}),
+        {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, tpciData(seq), 0xD9, obj, pid, index, type, 0x00, elems, access}),
         telAckRx(seq));
 }
 

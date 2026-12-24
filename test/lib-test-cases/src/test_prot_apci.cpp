@@ -214,6 +214,17 @@ static Telegram apciAuthorizeRequestTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
+// SYSTEM B ignores an A_Authorize_Request without the key (KNX 03_03_07 v02.01.01 3.5.7 Figure 86: a reserved octet and
+// the key of 4 octets behind the APCI)
+static Telegram apciAuthorizeRequestTelegrams_SystemB[] =
+{
+    {TEL_RX, 7, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x80}},
+    {TEL_RX, 13, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x66, 0x43, 0xD1, 0x00, 0x11, 0x22, 0x33, 0x44}},
+    {TEL_TX, 7, 1, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0xC2}},
+    {TEL_TX, 9, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x62, 0x43, 0xD2, 0x00}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 static Telegram apciPropertyDescriptionReadTelegrams_BCU1[] =
 {
     // special BCU 1 version, which should not respond
@@ -263,16 +274,20 @@ static Telegram apciPropertyDescriptionReadTelegrams_SystemB[] =
     {TEL_RX, 11, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x43, 0xD8, 0x00, 0x0C, 0x00}},
     // 3. Check T_ACK, loop() once so APCI_PROPERTY_DESCRIPTION_RESPONSE_PDU will be send
     {TEL_TX,  7, 1, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0xC2}},
-    // 4. APCI_PROPERTY_DESCRIPTION_RESPONSE_PDU
-    {TEL_TX, 15, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, 0x43, 0xD9, 0x00, 0x0C, 0x00, 0x12, 0x00, 0x01, 0x30}},
+    // 4. APCI_PROPERTY_DESCRIPTION_RESPONSE_PDU with the property_index 6 of PID_MANUFACTURER_ID (KNX 03_03_07
+    // v02.01.01 3.4.3.1 p. 56; DEVICE_OBJECT_PROPS in sblib/eib/systemb/properties.h)
+    {TEL_TX, 15, 0, 0, nullptr,
+     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, 0x43, 0xD9, 0x00, 0x0C, 0x06, 0x12, 0x00, 0x01, 0x30}},
     // 5. T_ACK for APCI_PROPERTY_DESCRIPTION_RESPONSE_PDU
     {TEL_RX,  7, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0xC2}},
     // 6. APCI_PROPERTY_DESCRIPTION_READ_PDU, objIdx = 0x04 (application program 1) , propId = 0x0D (PID_PROG_VERSION), index = 0x00
     {TEL_RX, 11, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x61, 0x47, 0xD8, 0x04, 0x0D, 0x00}},
     // 7. Check T_ACK, loop() once so APCI_PROPERTY_DESCRIPTION_RESPONSE_PDU will be send
     {TEL_TX,  7, 1, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0xC6}},
-    // 8. APCI_PROPERTY_DESCRIPTION_RESPONSE_PDU, writable, one element
-    {TEL_TX, 15, 0, 0, NULL, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, 0x47, 0xD9, 0x04, 0x0D, 0x00, 0x95, 0x00, 0x01, 0x33}},
+    // 8. APCI_PROPERTY_DESCRIPTION_RESPONSE_PDU, writable, one element, the property_index 4 of PID_PROGRAM_VERSION
+    // (APP_PROGRAM1_PROPS in sblib/eib/systemb/properties.h)
+    {TEL_TX, 15, 0, 0, nullptr,
+     {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, 0x47, 0xD9, 0x04, 0x0D, 0x04, 0x95, 0x00, 0x01, 0x33}},
     // 9. T_ACK for APCI_PROPERTY_DESCRIPTION_RESPONSE_PDU
     {TEL_RX,  7, 0, 0, NULL, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0xC6}},
     // 10.
@@ -512,13 +527,14 @@ static Telegrams apciSystemBObjectTypeTelegrams = telegrams(
     telValueRead(4, 4, 0x01), telValueResponse2(4, 4, 0x01, 0x00, 0x03),
     telValueRead(5, 5, 0x01), telValueResponse2(5, 5, 0x01, 0x00, 0x04),
     // object 6 does not exist: description with 0 elements
-    telDescRead(6, 6, 0x01), telDescResponse(6, 6, 0x01, 0x00, 0x00, 0x00),
+    telDescRead(6, 6, 0x01), telDescResponse(6, 6, 0x01, 0x00, 0x00, 0x00, 0x00),
     tel(END, 0, 0, 0, nullptr, {0}));
 
 // PID_TABLE_REFERENCE is a 4 byte value, the upper two bytes are 0
 static Telegrams apciSystemBTableReferenceTelegrams = telegrams(
     tel(TEL_RX, 7, 0, 0, setSystemBTableAddresses, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x80}),
-    telDescRead(0, 1, 0x07), telDescResponse(0, 1, 0x07, 0x09, 0x01, 0x30),
+    // the property_index 2 of PID_TABLE_REFERENCE (ADDR_TAB_PROPS in sblib/eib/systemb/properties.h)
+    telDescRead(0, 1, 0x07), telDescResponse(0, 1, 0x07, 2, 0x09, 0x01, 0x30),
     telValueRead(1, 1, 0x07), telValueResponse4(1, 1, 0x07, 0x00, 0x00, 0x34, 0x56),
     telValueRead(2, 2, 0x07), telValueResponse4(2, 2, 0x07, 0x00, 0x00, 0x34, 0x58),
     telValueRead(3, 3, 0x07), telValueResponse4(3, 3, 0x07, 0x00, 0x00, 0x35, 0x00),
@@ -1086,6 +1102,7 @@ TEST_CASE("APCI processing", "[protocol][APCI]")
     testCaseApciPropertyDescriptionReadPdu.telegram = apciPropertyDescriptionReadTelegrams_BCU1;
     testCaseApciPropertyValueReadPdu.telegram = apciPropertyValueReadTelegrams_BCU1;
     testCaseApciPropertyValueWritePdu.telegram = apciPropertyValueWriteTelegrams_BCU1;
+    testCaseApciAuthorizeRequestPdu.telegram = apciAuthorizeRequestTelegrams;
     SECTION("BCU 1") {
         bcuTypeToTest = BCU_1;
         executeTest(bcuTypeToTest, &testCaseApciAdcReadPdu);
@@ -1161,6 +1178,7 @@ TEST_CASE("APCI processing", "[protocol][APCI]")
         testCaseApciPropertyDescriptionReadPdu.telegram = apciPropertyDescriptionReadTelegrams_SystemB;
         testCaseApciPropertyValueReadPdu.telegram = apciPropertyValueReadTelegrams_SystemB;
         testCaseApciPropertyValueWritePdu.telegram = apciPropertyValueWriteTelegrams_SystemB;
+        testCaseApciAuthorizeRequestPdu.telegram = apciAuthorizeRequestTelegrams_SystemB;
         executeTest(bcuTypeToTest, &testCaseApciAdcReadPdu);
         executeTest(bcuTypeToTest, &testCaseApciMemoryReadPdu);
         executeTest(bcuTypeToTest, &testCaseApciMemoryWritePdu);
