@@ -12,6 +12,7 @@
 
 #include <sblib/types.h>
 #include <sblib/eib/knx_npdu.h>
+#include <sblib/eib/serial_number.h>
 
 // Octets of the APCI in a standard frame only, telegramTpciIndex() works for both frame formats.
 // Send buffers are always standard frames.
@@ -246,6 +247,17 @@ constexpr uint32_t USER_MEMORY_EXTENSION_ADDRESS_Pos = 16; //!< the extension is
 constexpr uint8_t MANUFACTURER_INFO_ID_INDEX = APCI_FIRST_DATA_OFFSET;
 constexpr uint8_t MANUFACTURER_INFO_SPECIFIC_HIGH_INDEX = MANUFACTURER_INFO_ID_INDEX + 1;
 constexpr uint8_t MANUFACTURER_INFO_SPECIFIC_LOW_INDEX = MANUFACTURER_INFO_ID_INDEX + 2;
+
+// A_IndividualAddressSerialNumber_Read, _Response and _Write, counted from the TPCI octet: the serial number behind the
+// APCI, then the new address (Write) or the domain address and 2 reserved octets (Response)
+// (KNX 03_03_07 v02.01.01: 3.2.4 Figures 12 and 13, 3.2.5 Figure 14)
+constexpr uint8_t SERIAL_NUMBER_INDEX = APCI_FIRST_DATA_OFFSET;
+constexpr uint8_t SERIAL_NUMBER_NEW_ADDRESS_HIGH_INDEX = SERIAL_NUMBER_INDEX + KNX_SERIAL_NUMBER_LENGTH;
+constexpr uint8_t SERIAL_NUMBER_NEW_ADDRESS_LOW_INDEX = SERIAL_NUMBER_NEW_ADDRESS_HIGH_INDEX + 1;
+constexpr uint8_t SERIAL_NUMBER_DOMAIN_ADDRESS_HIGH_INDEX = SERIAL_NUMBER_INDEX + KNX_SERIAL_NUMBER_LENGTH;
+constexpr uint8_t SERIAL_NUMBER_DOMAIN_ADDRESS_LOW_INDEX = SERIAL_NUMBER_DOMAIN_ADDRESS_HIGH_INDEX + 1;
+constexpr uint8_t SERIAL_NUMBER_RESERVED_INDEX = SERIAL_NUMBER_DOMAIN_ADDRESS_LOW_INDEX + 1;
+constexpr uint8_t SERIAL_NUMBER_RESERVED_SIZE = 2;
 
 
 #endif /* SBLIB_KNX_APCI_H_ */

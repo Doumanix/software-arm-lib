@@ -117,6 +117,19 @@ public:
     virtual void setOwnAddress(uint16_t /* address */) {}
 
     /**
+     * @brief Asks whether the link of the device has finished the frame in flight, e.g. the link layer acknowledge
+     *        of the request, before the core serves an A_IndividualAddressSerialNumber_Read or _Write that names its
+     *        serial number (KNX 03_03_07 3.2.4, 3.2.5).
+     * @details Serving it sends a response or gives the device a new individual address, which the device writes
+     *          into its non-volatile memory; on the TP line that write pauses the link, so the BCU 2 waits for the
+     *          frame in flight first. The core doesn't wait: a device that can wait waits here and returns true; a
+     *          device that can't returns false, and the core ignores the request like one it didn't receive (no
+     *          response, the address stays). Without an override the link is idle.
+     * @return true if the link is idle and the core serves the request
+     */
+    [[nodiscard]] virtual bool linkIdle() { return true; }
+
+    /**
      * @brief The two manufacturer specific octets of the manufacturer information of A_UserManufacturerInfo_Read
      *        (KNX 03_03_07 3.5.6.5 Figure 85), the first one in bit 15..8.
      * @details The octet in front of them, the manufacturer identification, is PID_MANUFACTURER_ID of the device

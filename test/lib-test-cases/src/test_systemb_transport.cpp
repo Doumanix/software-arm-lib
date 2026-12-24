@@ -218,6 +218,29 @@ TEST_CASE("SystemBTransport sends a connection control frame again over the same
     REQUIRE(core.tunnel.sent.empty());
 }
 
+TEST_CASE("SystemBTransport answers a broadcast over its way", "[systemb][transport]")
+{
+    // A_IndividualAddressSerialNumber_Read and _Write (KNX 03_03_07 3.2.4, 3.2.5) go to SystemBServices
+    TransportFixture core;
+    core.connect(core.tpLine);
+
+    SECTION("the response to the read goes over the way of the request")
+    {
+        core.receive(core.tunnel, broadcastFrame(CLIENT_ADDRESS, serialNumberReadApdu(OWN_SERIAL_NUMBER)));
+        REQUIRE(core.tunnel.sent == std::vector<Frame>{broadcastFrame(OWN_ADDRESS, serialNumberResponseApdu())});
+        REQUIRE(core.tpLine.sent.empty());
+        REQUIRE(core.tunnel.discarded == 1);
+    }
+
+    SECTION("the write gives the host the new address and has no response")
+    {
+        core.receive(core.tunnel, broadcastFrame(CLIENT_ADDRESS, serialNumberWriteApdu(OWN_SERIAL_NUMBER)));
+        REQUIRE(core.host.ownAddress == NEW_ADDRESS);
+        REQUIRE(core.tunnel.sent.empty());
+        REQUIRE(core.tpLine.sent.empty());
+    }
+}
+
 TEST_CASE("SystemBTransport drops frames it doesn't process", "[systemb][transport]")
 {
     TransportFixture core;

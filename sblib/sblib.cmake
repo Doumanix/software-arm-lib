@@ -189,6 +189,7 @@ set(SBLIB_KNX_SRC
         src/eib/systemb/systemb_properties.cpp
         src/eib/systemb/systemb_property_object_list.cpp
         src/eib/systemb/systemb_services.cpp
+        src/eib/systemb/systemb_services_broadcast.cpp
         src/eib/systemb/systemb_store.cpp
         src/eib/systemb/systemb_transport.cpp
         src/eib/userEeprom.cpp

@@ -82,7 +82,7 @@ namespace systemBTransportFixture
 
     /// A standard frame from @p source to the individual address @p destination with the TPDU @p tpdu
     inline Frame individualFrame(const uint8_t control, const uint16_t source, const uint16_t destination,
-                                 const std::initializer_list<uint8_t> tpdu)
+                                 const Frame& tpdu)
     {
         Frame frame = {control,
                        static_cast<uint8_t>(source >> BITS_PER_OCTET),
@@ -133,7 +133,64 @@ namespace systemBTransportFixture
         bool takesFrames = true; //!< the result of send()
     };
 
-    /** Host of the test: keeps the load states in the store, the rest of the device is not used */
+    // A_IndividualAddressSerialNumber_Read, _Response and _Write (KNX 03_03_07 3.2.4 Figures 12, 13, 3.2.5 Figure
+    // 14, the APCI codes in Table 1): the upper 2 bits of the APCI are in the TPCI octet
+    constexpr uint8_t SERIAL_NUMBER_APCI_HIGH = 0x03;
+    constexpr uint8_t SERIAL_NUMBER_READ_APCI_LOW = 0xDC;
+    constexpr uint8_t SERIAL_NUMBER_RESPONSE_APCI_LOW = 0xDD;
+    constexpr uint8_t SERIAL_NUMBER_WRITE_APCI_LOW = 0xDE;
+    constexpr uint8_t SERIAL_NUMBER_SIZE = 6;
+    constexpr uint8_t SERIAL_NUMBER_TPCI = T_DATA_BROADCAST | SERIAL_NUMBER_APCI_HIGH;
+
+    /// The serial number of the device in the test, PID_SERIAL_NUMBER of the device object: manufacturer code 013Ah in
+    /// the first 2 octets as in serial_number.h, the 4 octets behind it are a value of the test
+    constexpr uint8_t OWN_SERIAL_NUMBER[SERIAL_NUMBER_SIZE] = {0x01, 0x3A, 0x12, 0x34, 0x56, 0x78};
+    /// The serial number of another device: the last octet differs
+    constexpr uint8_t OTHER_SERIAL_NUMBER[SERIAL_NUMBER_SIZE] = {0x01, 0x3A, 0x12, 0x34, 0x56, 0x79};
+    /// The new individual address 1.1.5 of A_IndividualAddressSerialNumber_Write
+    constexpr uint16_t NEW_ADDRESS = 0x1105;
+    /// The domain address of the response (TP has none, 0000h) and the reserved octets
+    constexpr uint8_t RESERVED_OCTET = 0x00;
+    constexpr uint16_t BROADCAST_ADDRESS = 0x0000;
+
+    /// The APDU of A_IndividualAddressSerialNumber_Read with the serial number @p serial (Figure 12)
+    inline Frame serialNumberReadApdu(const uint8_t* serial)
+    {
+        Frame apdu = {SERIAL_NUMBER_TPCI, SERIAL_NUMBER_READ_APCI_LOW};
+        apdu.insert(apdu.end(), serial, serial + SERIAL_NUMBER_SIZE);
+        return apdu;
+    }
+
+    /// The APDU of A_IndividualAddressSerialNumber_Response with OWN_SERIAL_NUMBER (Figure 13)
+    inline Frame serialNumberResponseApdu()
+    {
+        Frame apdu = {SERIAL_NUMBER_TPCI, SERIAL_NUMBER_RESPONSE_APCI_LOW};
+        apdu.insert(apdu.end(), OWN_SERIAL_NUMBER, OWN_SERIAL_NUMBER + SERIAL_NUMBER_SIZE);
+        apdu.insert(apdu.end(), {RESERVED_OCTET, RESERVED_OCTET, RESERVED_OCTET, RESERVED_OCTET});
+        return apdu;
+    }
+
+    /// The APDU of A_IndividualAddressSerialNumber_Write of NEW_ADDRESS with the serial number @p serial and the 4
+    /// reserved octets (Figure 14)
+    inline Frame serialNumberWriteApdu(const uint8_t* serial)
+    {
+        Frame apdu = {SERIAL_NUMBER_TPCI, SERIAL_NUMBER_WRITE_APCI_LOW};
+        apdu.insert(apdu.end(), serial, serial + SERIAL_NUMBER_SIZE);
+        apdu.insert(apdu.end(), {static_cast<uint8_t>(NEW_ADDRESS >> BITS_PER_OCTET), static_cast<uint8_t>(NEW_ADDRESS),
+                                 RESERVED_OCTET, RESERVED_OCTET, RESERVED_OCTET, RESERVED_OCTET});
+        return apdu;
+    }
+
+    /// A broadcast frame from @p source with the priority system and the TPDU @p tpdu (03_02_02 2.2.4)
+    inline Frame broadcastFrame(const uint16_t source, const Frame& tpdu)
+    {
+        Frame frame = individualFrame(CONTROL_SYSTEM, source, BROADCAST_ADDRESS, tpdu);
+        frame[ADDRESS_TYPE_OCTET] |= ADDRESS_TYPE_GROUP;
+        return frame;
+    }
+
+    /** Host of the test: keeps the load states in the store, records a new individual address and answers whether
+     *  its link is idle; the rest of the device is not used */
     class LinkHost final : public SystemBHost
     {
     public:
@@ -169,7 +226,23 @@ namespace systemBTransportFixture
             return false;
         }
 
+        void setOwnAddress(const uint16_t address) override
+        {
+            ownAddress = address;
+            addressWrites++;
+        }
+
+        bool linkIdle() override
+        {
+            linkQuestions++;
+            return idle;
+        }
+
         SystemBStore& store;
+        uint16_t ownAddress = OWN_ADDRESS;
+        int addressWrites = 0;
+        int linkQuestions = 0;
+        bool idle = true; //!< the answer of linkIdle()
     };
 
     /** The core, the transport with the own address OWN_ADDRESS at the time 0 and the two ways */
@@ -189,6 +262,8 @@ namespace systemBTransportFixture
         TransportFixture()
         {
             setMillis(0);
+            REQUIRE(store.write(systemBServicesFixture::START + systemBServicesFixture::SERIAL_NUMBER_OFFSET,
+                                OWN_SERIAL_NUMBER, sizeof(OWN_SERIAL_NUMBER)));
             transport.setOwnAddress(OWN_ADDRESS);
             transport.begin();
         }

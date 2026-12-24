@@ -22,8 +22,17 @@
 #include "sblib/eib/systemb/transport.h"
 #include "sblib/eib/knx_npdu.h"
 #include "sblib/eib/knx_tpdu.h"
+#include "systemb_services_apdu.h"
 #include <algorithm>
 #include <cstring>
+
+using namespace systemBServicesApdu;
+
+namespace
+{
+    /// A broadcast response: the TPCI octet and an APDU of up to SBLIB_MAX_APDU_LENGTH octets behind it
+    constexpr uint16_t BROADCAST_RESPONSE_SIZE = TPCI_OCTET_COUNT + SBLIB_MAX_APDU_LENGTH;
+} // namespace
 
 SystemBTransport::SystemBTransport(SystemBServices& services) :
     TLayer4(TelegramBufferSize),
@@ -105,10 +114,27 @@ bool SystemBTransport::processGroupAddressTelegram(const ApciCommand /* apciCmd 
     return false;
 }
 
-bool SystemBTransport::processBroadCastTelegram(const ApciCommand /* apciCmd */, unsigned char* /* telegram */,
+bool SystemBTransport::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* telegram,
                                                 const TelegramLength /* telLength */)
 {
-    return false;
+    // the services fill the response before the send buffer is taken, without a response it stays free
+    uint8_t response[BROADCAST_RESPONSE_SIZE];
+    uint8_t responseLength = 0;
+    const SystemBServiceResult result = services.processBroadcast(
+            apciCmd, telegram + telegramTpciIndex(telegram), lpduApduLength(telegram), response, responseLength);
+    if (result != SystemBServiceResult::Response)
+    {
+        return false;
+    }
+
+    // T_Data_Broadcast with the priority system (KNX 03_03_07 3.2.4) back over the way of the request
+    uint8_t* const sendBuffer = acquireSendBuffer();
+    lpduInitStandardFrame(sendBuffer, PRIORITY_SYSTEM, ownAddress(), PHY_ADDR_BROADCAST, true,
+                          LPDU_HOP_COUNT_DEFAULT, 0);
+    telegramSetGroupApduLength(sendBuffer, responseLength);
+    memcpy(sendBuffer + telegramTpciIndex(sendBuffer), response, TPCI_OCTET_COUNT + responseLength);
+    sendPreparedTelegram();
+    return true;
 }
 
 void SystemBTransport::discardReceivedTelegram()

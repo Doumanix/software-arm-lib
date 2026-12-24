@@ -94,6 +94,21 @@ public:
                                      uint8_t& responseLength);
 
     /**
+     * @brief Processes a broadcast request (KNX 03_03_07 3.2): A_IndividualAddressSerialNumber_Read and
+     *        A_IndividualAddressSerialNumber_Write (3.2.4, 3.2.5); System B has to support the client initiated
+     *        assignment of the individual address by the KNX Serial Number (Vol 6 Profiles 4.4 row 2a, page 44).
+     * @details Only a request with the serial number of the device (PID_SERIAL_NUMBER of the device object) is
+     *          served, and only if the host says that its link is idle (@ref SystemBHost::linkIdle). The read is
+     *          answered with the serial number, the write gives the host the new individual address
+     *          (@ref SystemBHost::setOwnAddress) and has no response. A request that is too short for the serial
+     *          number, or the write for the new address, is ignored; the 4 reserved octets of the write are not
+     *          needed. The parameters are those of processApci(); the response is a T_Data_Broadcast with the
+     *          priority system. A device with a BCU serves these requests in the BCU.
+     */
+    SystemBServiceResult processBroadcast(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength,
+                                          uint8_t* response, uint8_t& responseLength);
+
+    /**
      * @brief Checks the Erase Code and the Channel Number of a Master Reset (KNX 03_05_02 3.7.1.2.3.1 Table 4) and
      *        remembers the reset, which @ref afterResponseSent executes.
      * @details Vol 6 Profiles 4.2 (row 11c) makes the Master Reset optional for System B. The Erase Codes that the
@@ -165,6 +180,14 @@ private:
     SystemBServiceResult userManufacturerInfo(const uint8_t* apdu, uint8_t* response, uint8_t& responseLength);
     /// Hands busy_retry and nak_retry of PID_MAX_RETRY_COUNT to the host
     void setMaxRetry();
+
+    /// A_IndividualAddressSerialNumber_Read (KNX 03_03_07 3.2.4), see processBroadcast()
+    SystemBServiceResult serialNumberRead(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
+                                          uint8_t& responseLength);
+    /// A_IndividualAddressSerialNumber_Write (KNX 03_03_07 3.2.5), see processBroadcast()
+    SystemBServiceResult serialNumberWrite(const uint8_t* apdu, uint8_t apduLength);
+    /// @return true if the @ref KNX_SERIAL_NUMBER_LENGTH octets at @p serialNumber are the serial number of the device
+    [[nodiscard]] bool ownSerialNumber(const uint8_t* serialNumber) const;
 
     /**
      * @brief Reset to default state: all five interface objects get the load state Unloaded (the application is

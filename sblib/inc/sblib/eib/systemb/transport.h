@@ -91,7 +91,11 @@ protected:
     bool processGroupAddressTelegram(ApciCommand apciCmd, uint16_t groupAddress, unsigned char* telegram,
                                      TelegramLength telLength) override;
 
-    /// Ignores a broadcast telegram, @return false
+    /**
+     * @brief Hands a broadcast request to @ref SystemBServices::processBroadcast; its response goes back over the way
+     *        of the request as a T_Data_Broadcast.
+     * @return true if there is a response
+     */
     bool processBroadCastTelegram(ApciCommand apciCmd, unsigned char* telegram, TelegramLength telLength) override;
 
     /// The frame of process() is processed, its way gets discardReceived()
