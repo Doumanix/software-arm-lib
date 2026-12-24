@@ -42,7 +42,8 @@ Requirements: the [Pico SDK](https://github.com/raspberrypi/pico-sdk) exactly at
 `MCUXPRESSO_TOOLCHAIN_PATH`); picotool 2.2.0 in `PICOTOOL_DIR` (else the SDK builds it, which needs a host compiler).
 The pin mapping comes from `SBLIB_BOARD` (`pico2_testboard`, or `custom` with `SBLIB_BOARD_HEADER`).
 
-The example [rp2350-smoke](examples/rp2350-smoke) blinks the LED of a Pico 2 and prints a line on UART1:
+The example [rp2350-smoke](examples/rp2350-smoke) blinks the LED of a Pico 2, reads its level back and prints a
+line on UART1 every 500 ms (counter, `millis()`, PROG button, LED level):
 ```
 cd examples/rp2350-smoke
 cmake --workflow --preset build-rp2350-pico2-all

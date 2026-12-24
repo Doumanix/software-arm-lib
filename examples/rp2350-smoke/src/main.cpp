@@ -1,9 +1,10 @@
 /*
  * rp2350-smoke - minimal RP2350 build and board check for the sblib RP2350 port.
  *
- * Blinks PIN_RUN of the selected board (Pico 2 test board: on-board LED GPIO25) and
- * prints a counter, millis() and the PROG button state on the default UART (configured
- * in CMakeLists.txt: UART1, TX GPIO8, RX GPIO9, 115200 8N1). Uses the sblib board header,
+ * Blinks PIN_RUN of the selected board (Pico 2 test board: on-board LED GPIO25), reads
+ * its level back and prints a counter, millis(), the PROG button state and the PIN_RUN
+ * level on the default UART (configured in CMakeLists.txt: UART1, TX GPIO8, RX GPIO9,
+ * 115200 8N1). The PIN_RUN level changes with every line. Uses the sblib board header,
  * digital pin, interrupt and time functions. The KNX bus pins are not used.
  *
  * This program is free software; you can redistribute it and/or modify
@@ -55,7 +56,12 @@ int main()
         const bool inIsr = isInsideInterrupt();
         interrupts();
 
-        std::printf("rp2350-smoke %u millis=%u prog=%d isr=%d\n", counter++, millis(), digitalRead(PIN_PROG), inIsr);
+        // Read the pad level of the output back, some cycles after the write: the GPIO input of the SIO
+        // passes the input synchroniser (2 cycles) and the pad
+        const bool runLevel = digitalRead(PIN_RUN);
+
+        std::printf("rp2350-smoke %u millis=%u prog=%d run=%d isr=%d\n", counter++, millis(), digitalRead(PIN_PROG),
+                    runLevel, inIsr);
         delay(PRINT_INTERVAL_MS);
     }
 }
