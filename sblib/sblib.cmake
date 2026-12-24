@@ -119,6 +119,7 @@ set(SBLIB_KNX_SRC
         inc/sblib/eib/systemb.h
         inc/sblib/eib/systemb/host.h
         inc/sblib/eib/systemb/layout.h
+        inc/sblib/eib/systemb/management_link.h
         inc/sblib/eib/systemb/persist.h
         inc/sblib/eib/systemb/properties.h
         inc/sblib/eib/systemb/property_object_list.h
