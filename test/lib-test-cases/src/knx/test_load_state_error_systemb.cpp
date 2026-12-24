@@ -13,6 +13,7 @@
 #include "probe_backend.h"
 #include "write_failure_reset.h"
 #include "../fatal_error_throws.h"
+#include "../systemb_test_constants.h"
 #include <iap_emu.h>
 #include <sblib/eib/bcu2.h>
 #include <sblib/eib/mask0701.h>
@@ -27,7 +28,7 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
-TEST_CASE("System B keeps the RAM mirror of the user EEPROM", "[userEeprom][backend]")
+TEST_CASE("System B keeps the RAM mirror of the user EEPROM", "[systemb][userEeprom][backend]")
 {
     IAP_Init_Flash(0xff);
     UserEepromSYSTEMB eeprom;
@@ -41,7 +42,7 @@ TEST_CASE("System B keeps the RAM mirror of the user EEPROM", "[userEeprom][back
 using namespace loadStateHelpers;
 
 TEST_CASE("SYSTEM B reads the load states from the RAM mirror, also after a load event and a reset",
-          "[userEeprom][loadStateCopy]")
+          "[systemb][userEeprom][loadStateCopy]")
 {
     IAP_Init_Flash(0xff);
     checkLoadStateCopy<SYSTEMB>();
@@ -49,9 +50,6 @@ TEST_CASE("SYSTEM B reads the load states from the RAM mirror, also after a load
 
 namespace
 {
-    /** DPT_ErrorClass_System (KNX 03_07_02 20.011): no fault and general device fault (propertiesSYSTEMB.cpp) */
-    constexpr uint8_t ERROR_CODE_NO_FAULT = 0;
-    constexpr uint8_t ERROR_CODE_GENERAL_DEVICE_FAULT = 1;
     constexpr uint16_t SYSTEMB_EXTENSION_START = 0x7000; //!< behind the user EEPROM of System B (0x3300-0x3EFF)
     constexpr uint16_t SYSTEMB_EXTENSION_SIZE = 0x100;
     /** A table in the allocation range of System B (UserEepromSYSTEMB::ALLOCATION_START, 0x3700) */
@@ -156,7 +154,7 @@ namespace
     }
 } // namespace
 
-TEST_CASE("SYSTEM B: a failed flush while loading sets the load state Error", "[userEeprom][loadStateError][systemB]")
+TEST_CASE("SYSTEM B: a failed flush while loading sets the load state Error", "[userEeprom][loadStateError][systemb]")
 {
     failedFlushWhileLoading(Expectation::Spec);
 }
@@ -164,7 +162,7 @@ TEST_CASE("SYSTEM B: a failed flush while loading sets the load state Error", "[
 // Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
 // fault (KNX 03_05_01 4.2.28, 03_07_02 20.011, propertiesSYSTEMB.cpp), and the case asserts it.
 TEST_CASE("SYSTEM B current behaviour: a failed flush while loading sets PID_ERROR_CODE 1",
-          "[userEeprom][loadStateError][systemB][interpretation]")
+          "[userEeprom][loadStateError][systemb][interpretation]")
 {
     failedFlushWhileLoading(Expectation::Interpretation);
 }
@@ -186,7 +184,7 @@ namespace
 // userEepromSYSTEMB.h; user RAM 05FCh-08FFh, userRamSYSTEMB.h), so both accesses fail like any access to memory that
 // is not there (03_03_07 v02.01.01 3.5.3 p. 109), also when the BCU is called directly and not over the core.
 TEST_CASE("SYSTEM B: the memory addresses of the load state machine of the mask 070nh are no load state machine",
-          "[userEeprom][systemB]")
+          "[userEeprom][systemb]")
 {
     IAP_Init_Flash(0xff);
     std::unique_ptr<SYSTEMB> bcu = startSystemB();
@@ -249,7 +247,7 @@ namespace
 } // namespace
 
 TEST_CASE("SYSTEM B: a load event over PID_LOAD_STATE_CONTROL that can't be stored is answered with Error",
-          "[userEeprom][loadStateError][systemB]")
+          "[userEeprom][loadStateError][systemb]")
 {
     loadEventIoNotStored(Expectation::Spec);
 }
@@ -257,7 +255,7 @@ TEST_CASE("SYSTEM B: a load event over PID_LOAD_STATE_CONTROL that can't be stor
 // Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
 // fault (KNX 03_05_01 4.2.28, 03_07_02 20.011), and the case asserts it.
 TEST_CASE("SYSTEM B current behaviour: a load event over PID_LOAD_STATE_CONTROL that can't be stored sets code 1",
-          "[userEeprom][loadStateError][systemB][interpretation]")
+          "[userEeprom][loadStateError][systemb][interpretation]")
 {
     loadEventIoNotStored(Expectation::Interpretation);
 }
@@ -265,7 +263,7 @@ TEST_CASE("SYSTEM B current behaviour: a load event over PID_LOAD_STATE_CONTROL 
 // BCU2::storeLoadState() makes the extension of the user memory persistent before the load state (bcu2.cpp), also for
 // DMP_LoadStateMachineWrite_RCo_IO.
 TEST_CASE("SYSTEM B: Load Completed over PID_LOAD_STATE_CONTROL stores the extension before the load state",
-          "[userEeprom][systemB]")
+          "[userEeprom][systemb]")
 {
     IAP_Init_Flash(0xff);
     ProbeBackend backend(SYSTEMB_EXTENSION_SIZE);
@@ -443,7 +441,7 @@ namespace
 } // namespace
 
 TEST_CASE("SYSTEM B: a failed write of the data relative allocation sets the load state Error",
-          "[userEeprom][loadStateError][systemB]")
+          "[userEeprom][loadStateError][systemb]")
 {
     failedAllocationWrite(Expectation::Spec);
 }
@@ -451,7 +449,7 @@ TEST_CASE("SYSTEM B: a failed write of the data relative allocation sets the loa
 // Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
 // fault (KNX 03_05_01 4.2.28, 03_07_02 20.011), and the case asserts it.
 TEST_CASE("SYSTEM B current behaviour: a failed write of the data relative allocation sets PID_ERROR_CODE 1",
-          "[userEeprom][loadStateError][systemB][interpretation]")
+          "[userEeprom][loadStateError][systemb][interpretation]")
 {
     failedAllocationWrite(Expectation::Interpretation);
 }
@@ -461,7 +459,7 @@ TEST_CASE("SYSTEM B current behaviour: a failed write of the data relative alloc
 // to 0 (03_05_03 3.5.1.2); that write fails, too. The failed write is the last error before Error, its code 1 (an
 // interpretation, see the cases above) replaces the code of the allocation.
 TEST_CASE("SYSTEM B: a failed write while the load event cleans up sets the last error code",
-          "[userEeprom][loadStateError][systemB]")
+          "[userEeprom][loadStateError][systemb]")
 {
     // the size 0 and a segment that doesn't fit, both set the table reference to 0
     static constexpr uint32_t SIZE_ZERO = 0;
@@ -533,7 +531,7 @@ namespace
 } // namespace
 
 TEST_CASE("SYSTEM B: a failed write of a property while loading sets the load state Error",
-          "[userEeprom][loadStateError][systemB]")
+          "[userEeprom][loadStateError][systemb]")
 {
     failedPropertyWrite(Expectation::Spec);
 }
@@ -541,7 +539,7 @@ TEST_CASE("SYSTEM B: a failed write of a property while loading sets the load st
 // Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
 // fault (KNX 03_05_01 4.2.28, 03_07_02 20.011), and the case asserts it.
 TEST_CASE("SYSTEM B current behaviour: a failed write of a property while loading sets PID_ERROR_CODE 1",
-          "[userEeprom][loadStateError][systemB][interpretation]")
+          "[userEeprom][loadStateError][systemb][interpretation]")
 {
     failedPropertyWrite(Expectation::Interpretation);
 }
@@ -550,7 +548,7 @@ TEST_CASE("SYSTEM B current behaviour: a failed write of a property while loadin
 // spec names FFh only for a current level above the requested one: the response is FFh like for a level without a
 // key, and a debug build stops (failHardInDebug()).
 TEST_CASE("SYSTEM B current behaviour: a failed write of a key is answered with FFh",
-          "[userEeprom][key-write][systemB][interpretation]")
+          "[userEeprom][key-write][systemb][interpretation]")
 {
     // the key of the level 1 at 33E0h in the key table (userEepromSYSTEMB.h)
     constexpr uint32_t KEY_LEVEL_1_ADDRESS = 0x33E0;

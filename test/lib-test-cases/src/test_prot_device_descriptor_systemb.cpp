@@ -60,13 +60,13 @@ static Test_Case testCaseConnected = makeSystemBTestCase("SYSTEM B A_DeviceDescr
                                                          connectedTelegrams.data(), systemBSetup, nullptr);
 
 // KNX 06 Profiles 4.3 row 2 (p. 42), 03_03_07 3.4.2.1
-TEST_CASE("SYSTEM B A_DeviceDescriptor_Read connectionless", "[protocol][device-descriptor][systemB]")
+TEST_CASE("SYSTEM B A_DeviceDescriptor_Read connectionless", "[protocol][device-descriptor][systemb]")
 {
     executeTest(BCU_07B0, &testCaseConnectionless);
 }
 
 // KNX 06 Profiles 4.3 row 1 (p. 42), 03_03_07 3.4.2.1
-TEST_CASE("SYSTEM B A_DeviceDescriptor_Read connection-oriented", "[protocol][device-descriptor][systemB]")
+TEST_CASE("SYSTEM B A_DeviceDescriptor_Read connection-oriented", "[protocol][device-descriptor][systemb]")
 {
     executeTest(BCU_07B0, &testCaseConnected);
 }

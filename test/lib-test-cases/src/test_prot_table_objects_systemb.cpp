@@ -14,13 +14,9 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
-// bit 7 of the type octet: the property can be written
-#define WRITE_ENABLE (0x80)
 // access byte: read level in the high nibble, write level in the low nibble. All properties have the read level 3.
 // Read only "3/x" and "(3/x)" have the write level 0 here, "3/3", "(3/3)" and "3/(3)" of a writable property the
 // write level 3 (Vol 6 Profiles v02.01.01 A.1.2.1 Table 3, p. 134).
-#define ACCESS_RO (0x30)
-#define ACCESS_RW (0x33)
 // PID_RUN_STATE_CONTROL of the application program 1 is "(3/3)" in column 07B0h (A.2.6, p. 146): optional, and if
 // implemented, it must be writable, recommended write level 3 (Table 3 does not allow "read only" for "(m/n)").
 // Its type is PDT_CONTROL, PDT_UNSIGNED_CHAR is for the masks 0020h and 0701h only (KNX 03_05_01 4.24.2.1 note 94).
@@ -175,7 +171,7 @@ static Test_Case testCaseObject4 = makeSystemBTestCase("SYSTEM B description of 
 static Test_Case testCaseObject5 = makeSystemBTestCase("SYSTEM B description of the application program 2 object",
                                                        descriptionObject5Telegrams.data(), systemBSetup, nullptr);
 
-TEST_CASE("SYSTEM B property description of the interface objects 1 to 5", "[protocol][property-description][systemB]")
+TEST_CASE("SYSTEM B property description of the interface objects 1 to 5", "[protocol][property-description][systemb]")
 {
     executeTest(BCU_07B0, &testCaseObject1);
     executeTest(BCU_07B0, &testCaseObject2);

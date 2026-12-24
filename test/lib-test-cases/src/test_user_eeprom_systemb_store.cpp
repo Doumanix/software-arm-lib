@@ -6,6 +6,7 @@
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.
  */
+#include "systemb_test_constants.h"
 #include <sblib/eib/userEepromSYSTEMB.h>
 #include <sblib/eib/systemb/store.h>
 #include <iap_emu.h>
@@ -32,7 +33,6 @@ namespace
     constexpr uint32_t COMMS_TABLE = 2;
     constexpr uint32_t APPLICATION_1 = 3;
     constexpr uint32_t APPLICATION_2 = 4;
-    constexpr uint8_t LOADING = 2; // KNX 03_05_01 4.23.2.3.1 Table 92
 } // namespace
 
 TEST_CASE("The store of SYSTEM B keeps the fields at the former addresses", "[eeprom-store][systemb]")
@@ -46,7 +46,7 @@ TEST_CASE("The store of SYSTEM B keeps the fields at the former addresses", "[ee
     REQUIRE(store.setMcbSize(APPLICATION_1, 0x01020304, 3));
     REQUIRE(store.setAllocationSize(APPLICATION_2, 0x0A0B0C0D));
     REQUIRE(store.setAccessKey(2, 0x11223344));
-    REQUIRE(store.setLoadState(1, LOADING));
+    REQUIRE(store.setLoadState(1, LOAD_STATE_LOADING));
 
     CHECK(eeprom.getUInt8(ADDR_TAB_ADDR) == 0x12);
     CHECK(eeprom.getUInt8(ADDR_TAB_ADDR + 1) == 0x3A);
@@ -54,7 +54,7 @@ TEST_CASE("The store of SYSTEM B keeps the fields at the former addresses", "[ee
     CHECK(eeprom.getUInt32(MCB_TABLE_3_ELEMENT_3) == 0x01020304);
     CHECK(eeprom.getUInt32(ALLOCATION_SIZE_TABLE_4) == 0x0A0B0C0D);
     CHECK(eeprom.getUInt32(KEY_LEVEL_2) == ~0x11223344u);
-    CHECK(eeprom.getUInt8(LOAD_STATE_0 + 1) == LOADING);
+    CHECK(eeprom.getUInt8(LOAD_STATE_0 + 1) == LOAD_STATE_LOADING);
     delete[] eeprom.mirror();
 }
 
@@ -67,12 +67,12 @@ TEST_CASE("The store of SYSTEM B and the user EEPROM read the same head", "[eepr
     REQUIRE(eeprom.setCommsTabAddr(0x3B00));
     REQUIRE(eeprom.setEibObjAddr(0x3C00));
     REQUIRE(eeprom.setCommsSeg0Addr(0x3D00));
-    REQUIRE(eeprom.setLoadState(APPLICATION_1, LOADING));
+    REQUIRE(eeprom.setLoadState(APPLICATION_1, LOAD_STATE_LOADING));
 
     CHECK(store.tableAddr(COMMS_TABLE) == 0x3B00);
     CHECK(store.tableAddr(APPLICATION_1) == 0x3C00);
     CHECK(store.tableAddr(APPLICATION_2) == 0x3D00);
-    CHECK(store.loadState(APPLICATION_1) == LOADING);
+    CHECK(store.loadState(APPLICATION_1) == LOAD_STATE_LOADING);
     CHECK(eeprom.getUInt8(COMMS_TAB_ADDR + 1) == 0x3B);
     CHECK(eeprom.getUInt8(EIB_OBJ_ADDR + 1) == 0x3C);
     CHECK(eeprom.getUInt8(COMMS_SEG0_ADDR + 1) == 0x3D);

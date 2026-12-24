@@ -13,11 +13,8 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
-#define DEFAULT_KNX_ADDRESS (0xFFFF) // default individual address 15.15.255
+constexpr uint16_t DEFAULT_KNX_ADDRESS = 0xFFFF; // default individual address 15.15.255
 
-#define PID_ERROR_CODE_TEST (0x1C)
-#define LoadStateError (0x03)
-#define ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY (0x06)
 
 constexpr uint32_t FIRST_ELEMENT = 1; // element 1 of an MCB, like the start index of PID_MCB_TABLE
 
@@ -205,7 +202,7 @@ static void checkResetUnchanged([[maybe_unused]] void* state, [[maybe_unused]] u
     CHECK(snap.ownAddress == SYSTEMB_OWN_ADDRESS);
     CHECK(snap.iaInEeprom[0] == (SYSTEMB_OWN_ADDRESS >> 8));
     CHECK(snap.iaInEeprom[1] == (SYSTEMB_OWN_ADDRESS & 0xFF));
-    const uint8_t startLoadState[5] = {1, 1, 1, 1, LoadStateError};
+    const uint8_t startLoadState[5] = {1, 1, 1, 1, LOAD_STATE_ERROR};
     const uint8_t startErrorCode[5] = {0, 0, 0, 0, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY};
     const uint32_t startTableAddr[5] = {0x3710, 0x3718, 0x3700, 0, 0};
     const uint32_t startMcbSize[5] = {8, 8, 16, 0, 0};
@@ -307,10 +304,10 @@ static Telegrams telSetup()
     return telegrams(
         telConnect(),
         telLoadAp1(0),
-        telStartLoading(25, 5), telAlloc(26, 5, 0x09, 0x00, 0x00, 0x00, LoadStateError),
+        telStartLoading(25, 5), telAlloc(26, 5, 0x09, 0x00, 0x00, 0x00, LOAD_STATE_ERROR),
         telErrorCode(27, 5, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY),
         telLoadState(28, 1, 0x01), telLoadState(29, 2, 0x01), telLoadState(30, 3, 0x01),
-        telLoadState(31, 4, 0x01), telLoadState(32, 5, LoadStateError),
+        telLoadState(31, 4, 0x01), telLoadState(32, 5, LOAD_STATE_ERROR),
         telTableReference(33, 3, 0x37, 0x00), telTableReference(34, 1, 0x37, 0x10),
         telTableReference(35, 2, 0x37, 0x18),
         telMemoryRead8(36, 0x05, 0x10, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17),
@@ -327,7 +324,7 @@ static Telegrams telCheckNothingReset(const int s)
 {
     return telegrams(
         telLoadState((s) + 0, 1, 0x01), telLoadState((s) + 1, 2, 0x01), telLoadState((s) + 2, 3, 0x01),
-        telLoadState((s) + 3, 4, 0x01), telLoadState((s) + 4, 5, LoadStateError),
+        telLoadState((s) + 3, 4, 0x01), telLoadState((s) + 4, 5, LOAD_STATE_ERROR),
         telErrorCode((s) + 5, 1, 0x00), telErrorCode((s) + 6, 2, 0x00), telErrorCode((s) + 7, 3, 0x00),
         telErrorCode((s) + 8, 4, 0x00), telErrorCode((s) + 9, 5, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY),
         telTableReference((s) + 10, 1, 0x37, 0x10), telTableReference((s) + 11, 2, 0x37, 0x18),
@@ -546,7 +543,7 @@ static Test_Case testCaseObjects3To5 =
     makeSystemBTestCase("SYSTEM B Master Reset 02h Memory of the objects 3 to 5",
                         factoryResetObjects3To5Telegrams.data(), tc_setup, nullptr);
 
-TEST_CASE("SYSTEM B Master Reset", "[protocol][master-reset][systemB]")
+TEST_CASE("SYSTEM B Master Reset", "[protocol][master-reset][systemb]")
 {
     executeTest(BCU_07B0, &testCaseConfirmedRestart);
     executeTest(BCU_07B0, &testCaseFactoryResetWithoutIa);

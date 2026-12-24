@@ -11,6 +11,7 @@
 #ifndef TEST_LIB_TEST_CASES_SYSTEMB_SERVICES_FIXTURE_H_
 #define TEST_LIB_TEST_CASES_SYSTEMB_SERVICES_FIXTURE_H_
 
+#include "systemb_test_constants.h"
 #include <sblib/eib/apci.h>
 #include <sblib/eib/systemb/host.h>
 #include <sblib/eib/systemb/layout.h>
@@ -84,11 +85,6 @@ namespace systemBServicesFixture
     constexpr uint8_t APPLICATION_PROGRAM_1 = 4;
     constexpr uint8_t APPLICATION_PROGRAM_2 = 5;
 
-    // load states (KNX 03_05_01 4.23.2.3.1 Table 92)
-    constexpr uint8_t UNLOADED = 0;
-    constexpr uint8_t LOADED = 1;
-    constexpr uint8_t LOADING = 2;
-
     constexpr uint32_t TABLE_LENGTH_SIZE = 2; //!< length field of the association table (03_05_01 4.17.5.2.5)
     constexpr uint32_t ASSOCIATION_SIZE = 4;  //!< an entry of the association table (03_05_01 4.17.5.2.5 Table 82)
 
@@ -140,7 +136,7 @@ namespace systemBServicesFixture
             return state;
         }
 
-        bool applicationLoaded() const override { return store.loadState(APPLICATION_PROGRAM_1) == LOADED; }
+        bool applicationLoaded() const override { return store.loadState(APPLICATION_PROGRAM_1) == LOAD_STATE_LOADED; }
 
         void userMemoryWriteFailed() const override { writeFailures++; }
 

@@ -15,14 +15,13 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
-#define PID_TABLE_TEST (0x17)
+constexpr uint8_t PID_TABLE_TEST = 0x17;
 // property_index of PID_TABLE: its position in the properties of the object (ASSOC_TAB_PROPS in
 // sblib/eib/systemb/properties.h), the description response holds it (KNX 03_03_07 v02.01.01 3.4.3.1 p. 56)
 constexpr int PID_TABLE_INDEX = 3;
-#define ACCESS_RO (0x30)
 // max_nr_of_elem of PID_TABLE: the associations in the whole allocation range 0x3700-0x3EFF, (2048 - 2) / 4 = 511
-#define ASSOC_MAX_HIGH (0x01)
-#define ASSOC_MAX_LOW (0xFF)
+constexpr uint8_t ASSOC_MAX_HIGH = 0x01;
+constexpr uint8_t ASSOC_MAX_LOW = 0xFF;
 
 // the ETS writes the table with the verify mode, a write is answered with the written data
 // element 0: the current number of associations (2 octets)
@@ -168,14 +167,14 @@ static Test_Case testCaseEmptyDevice =
     makeSystemBTestCase("SYSTEM B PID_TABLE of an empty device",
                         emptyDeviceTelegrams.data(), systemBSetupVerifyMode, nullptr);
 
-TEST_CASE("SYSTEM B PID_TABLE", "[protocol][assoc-table]")
+TEST_CASE("SYSTEM B PID_TABLE", "[systemb][protocol][assoc-table]")
 {
     executeTest(BCU_07B0, &testCaseAssociationTable);
     executeTest(BCU_07B0, &testCaseOtherObjects);
     executeTest(BCU_07B0, &testCaseInconsistentHead);
 }
 
-TEST_CASE("SYSTEM B PID_TABLE of an empty device", "[protocol][assoc-table][assoc-table-empty]")
+TEST_CASE("SYSTEM B PID_TABLE of an empty device", "[systemb][protocol][assoc-table][assoc-table-empty]")
 {
     executeTest(BCU_07B0, &testCaseEmptyDevice);
 }

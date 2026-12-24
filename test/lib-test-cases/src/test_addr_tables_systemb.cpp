@@ -106,7 +106,7 @@ namespace
     };
 } // namespace
 
-TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_tables_systemb]")
+TEST_CASE("SYSTEMB address table count excludes the individual address", "[systemb][addr_tables_systemb]")
 {
     TestAddrTablesSYSTEMB table;
 
@@ -167,7 +167,7 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[addr_
     }
 }
 
-TEST_CASE("SYSTEMB with an extension the bus interrupt can't read keeps no RAM copy", "[addr_tables_systemb]")
+TEST_CASE("SYSTEMB with an extension the bus interrupt can't read keeps no RAM copy", "[systemb][addr_tables_systemb]")
 {
     const bool beforeBegin = GENERATE(false, true);
     CAPTURE(beforeBegin);
@@ -205,7 +205,7 @@ TEST_CASE("SYSTEMB with an extension the bus interrupt can't read keeps no RAM c
 }
 
 TEST_CASE("SYSTEMB with an extension the bus interrupt can't read searches only the user EEPROM",
-          "[addr_tables_systemb]")
+          "[systemb][addr_tables_systemb]")
 {
     const bool beforeBegin = GENERATE(false, true);
     CAPTURE(beforeBegin);
@@ -319,7 +319,7 @@ namespace
     }
 } // namespace
 
-TEST_CASE("SYSTEMB tables are read without pointers in the SYSTEM B layout", "[addr_tables_systemb]")
+TEST_CASE("SYSTEMB tables are read without pointers in the SYSTEM B layout", "[systemb][addr_tables_systemb]")
 {
     constexpr uint16_t ASSOCIATION_TABLE_ADDRESS = 0x3800;
     TestAddrTablesSYSTEMB table;
@@ -395,7 +395,7 @@ TEST_CASE("SYSTEMB tables are read without pointers in the SYSTEM B layout", "[a
     }
 }
 
-TEST_CASE("SYSTEMB address table with the table address 0 has no table", "[addr_tables_systemb][systemB]")
+TEST_CASE("SYSTEMB address table with the table address 0 has no table", "[addr_tables_systemb][systemb]")
 {
     // The table address 0 means that no memory is allocated (KNX 03_05_03 3.5.1.2 p. 40, 03_05_01 4.20.3.3.6), it is
     // set by the Unload and by an allocation of 0 octets. Here the MemMapper holds a valid table at the address 0
@@ -421,7 +421,7 @@ TEST_CASE("SYSTEMB address table with the table address 0 has no table", "[addr_
 }
 
 TEST_CASE("SYSTEMB address table and association table read no further than their allocation",
-          "[addr_tables_systemb][systemB]")
+          "[addr_tables_systemb][systemb]")
 {
     // A table head that names more entries than the allocated segment holds (e.g. after a wrong download) must not
     // make the tables read the octets of the next table. The segment is the allocation size of the data relative

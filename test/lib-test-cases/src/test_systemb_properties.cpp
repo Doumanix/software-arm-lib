@@ -36,15 +36,9 @@ namespace
     constexpr uint8_t RUNNING = 1;
     constexpr uint8_t TERMINATED = 3;
 
-    // access octet of the description: read level in bit 7..4, write level in bit 3..0 (KNX 03_03_07 3.4.3.2)
-    constexpr uint8_t ACCESS_3_X = 0x30;
-    constexpr uint8_t ACCESS_3_3 = 0x33;
-    constexpr uint8_t ACCESS_3_1 = 0x31;
-    constexpr uint8_t WRITE_ENABLE = 0x80; //!< bit 7 of the type octet of the description (KNX 03_03_07 3.4.3.2)
 
     constexpr uint8_t VALUE_CAPACITY = 10;     //!< value octets of a standard frame (KNX 03_03_07 3.4.4.1)
     constexpr int LOAD_CONTROL_LENGTH = 10;    //!< PID_LOAD_STATE_CONTROL write (KNX 03_05_01 4.2.5)
-    constexpr uint8_t LOAD_EVENT_START = 0x01; //!< Start Loading (KNX 03_05_01 4.23.2.3.2 Table 93)
     constexpr uint8_t RUN_EVENT_RESTART = 1;   //!< run state event Restart (KNX 03_05_01 4.24.2.3.2 Table 96)
     constexpr uint8_t RUN_EVENT_STOP = 2;      //!< run state event Stop (KNX 03_05_01 4.24.2.3.2 Table 96)
     constexpr uint32_t MCB_ELEMENT_SIZE = 8;   //!< KNX 03_05_01 Table 12
@@ -52,11 +46,9 @@ namespace
     constexpr uint32_t MCB_CRC_HIGH_INDEX = 6;
     constexpr uint32_t MCB_CRC_LOW_INDEX = 7;
     constexpr uint32_t BITS_PER_OCTET = 8;
-    // Load Completed and Additional Load Controls (KNX 03_05_01 v01.10.01 4.23.2.3.2 Table 93); the Data Relative
-    // Allocation has the subtype 0Bh and the requested size in 4 octets behind it, big endian (03_05_02 v02.01.02
+    // the Data Relative Allocation of the Additional Load Controls (KNX 03_05_01 v01.10.01 4.23.2.3.2 Table 93) has
+    // the subtype 0Bh and the requested size in 4 octets behind it, big endian (03_05_02 v02.01.02
     // 3.31.3.4 p. 141)
-    constexpr uint8_t LOAD_EVENT_COMPLETED = 0x02;
-    constexpr uint8_t LOAD_EVENT_ADDITIONAL = 0x03;
     constexpr uint8_t SEGMENT_DATA_RELATIVE_ALLOCATION = 0x0B;
     constexpr uint32_t ALLOCATION_SIZE_LOW_INDEX = 5;
     constexpr uint32_t ALLOCATION_MODE_INDEX = 6; //!< the mode and the fill octet follow the size (p. 141)
@@ -87,7 +79,7 @@ TEST_CASE("SystemBProperties device object: serial number and hardware type", "[
     CHECK(f.response.length == sizeof(serial));
     CHECK(memcmp(f.value, serial, sizeof(serial)) == 0);
     REQUIRE(f.list.descriptionRead(DEVICE_OBJECT, Pid::SerialNumber, 0, f.description));
-    CHECK(f.description.access == ACCESS_3_X);
+    CHECK(f.description.access == ACCESS_RO);
     CHECK(f.description.type == static_cast<uint8_t>(Pdt::Generic06));
 
     const uint8_t hardwareType[6] = {0x00, 0x00, 0x00, 0x00, 0x12, 0x34};
@@ -97,7 +89,7 @@ TEST_CASE("SystemBProperties device object: serial number and hardware type", "[
     REQUIRE(f.store.read(START + HARDWARE_TYPE_OFFSET, stored, sizeof(stored)));
     CHECK(memcmp(stored, hardwareType, sizeof(stored)) == 0);
     REQUIRE(f.list.descriptionRead(DEVICE_OBJECT, Pid::HardwareType, 0, f.description));
-    CHECK(f.description.access == ACCESS_3_1);
+    CHECK(f.description.access == ACCESS_RW_LEVEL_1);
     CHECK(f.description.type == (WRITE_ENABLE | static_cast<uint8_t>(Pdt::Generic06)));
 }
 
@@ -116,7 +108,7 @@ TEST_CASE("SystemBProperties device object: the port configuration is writable",
     REQUIRE(f.store.read(START + PORT_CONFIGURATION_OFFSET, &stored, sizeof(stored)));
     CHECK(stored == portConfiguration[0]);
     REQUIRE(f.list.descriptionRead(DEVICE_OBJECT, Pid::PortConfiguration, 0, f.description));
-    CHECK(f.description.access == ACCESS_3_3);
+    CHECK(f.description.access == ACCESS_RW);
     CHECK(f.description.type == (WRITE_ENABLE | static_cast<uint8_t>(Pdt::UnsignedChar)));
 }
 
@@ -145,11 +137,11 @@ TEST_CASE("SystemBProperties address table: load state control and table referen
 
     REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, loadControl, LOAD_CONTROL_LENGTH,
                               f.response));
-    CHECK(f.store.loadState(ADDRESS_TABLE) == LOADING);
+    CHECK(f.store.loadState(ADDRESS_TABLE) == LOAD_STATE_LOADING);
     CHECK(f.response.length == 1);
-    CHECK(f.value[0] == LOADING);
+    CHECK(f.value[0] == LOAD_STATE_LOADING);
     REQUIRE(f.list.descriptionRead(ADDRESS_TABLE, Pid::LoadStateControl, 0, f.description));
-    CHECK(f.description.access == ACCESS_3_3);
+    CHECK(f.description.access == ACCESS_RW);
     CHECK(f.description.type == (WRITE_ENABLE | static_cast<uint8_t>(Pdt::Control)));
 
     REQUIRE(f.store.setTableAddr(ADDRESS_TABLE_IDX, 0x1234));
@@ -160,7 +152,7 @@ TEST_CASE("SystemBProperties address table: load state control and table referen
     CHECK(f.value[2] == 0x12);
     CHECK(f.value[3] == 0x34);
     REQUIRE(f.list.descriptionRead(ADDRESS_TABLE, Pid::TableReference, 0, f.description));
-    CHECK(f.description.access == ACCESS_3_X);
+    CHECK(f.description.access == ACCESS_RO);
 }
 
 // KNX 06 Profiles A.2.5: PID_TABLE is 3/(3), read only here; PDT_GENERIC_04, the format 1 of the table (03_05_01
@@ -169,13 +161,13 @@ TEST_CASE("SystemBProperties address table: load state control and table referen
 TEST_CASE("SystemBProperties association table: PID_TABLE", "[systemb][properties]")
 {
     PropertiesFixture f;
-    REQUIRE(f.store.setLoadState(ASSOCIATION_TABLE, LOADED));
+    REQUIRE(f.store.setLoadState(ASSOCIATION_TABLE, LOAD_STATE_LOADED));
     REQUIRE(f.store.setTableAddr(ASSOCIATION_TABLE_IDX, ALLOCATION_START));
     REQUIRE(f.store.setAllocationSize(ASSOCIATION_TABLE_IDX, sizeof(f.host.associationTable)));
 
     REQUIRE(f.list.descriptionRead(ASSOCIATION_TABLE, Pid::Table, 0, f.description));
     CHECK(f.description.type == static_cast<uint8_t>(Pdt::Generic04));
-    CHECK(f.description.access == ACCESS_3_X);
+    CHECK(f.description.access == ACCESS_RO);
     CHECK(f.description.maxElements ==
           (ALLOCATION_END_OF_THE_STORE - ALLOCATION_START - TABLE_LENGTH_SIZE) / ASSOCIATION_SIZE);
 
@@ -202,7 +194,7 @@ TEST_CASE("SystemBProperties group object table: error code", "[systemb][propert
     CHECK(f.value[0] == INSUFFICIENT_NON_VOLATILE_MEMORY);
     REQUIRE(f.list.descriptionRead(GROUP_OBJECT_TABLE, Pid::ErrorCode, 0, f.description));
     CHECK(f.description.type == static_cast<uint8_t>(Pdt::Enum8));
-    CHECK(f.description.access == ACCESS_3_X);
+    CHECK(f.description.access == ACCESS_RO);
     uint8_t value[1] = {0};
     CHECK_FALSE(f.list.valueWrite(GROUP_OBJECT_TABLE, Pid::ErrorCode, 1, 1, value, sizeof(value), f.response));
 }
@@ -222,11 +214,11 @@ TEST_CASE("SystemBProperties application program 1: program version and MCB", "[
     REQUIRE(f.store.read(START + PROGRAM1_VERSION_OFFSET, stored, sizeof(stored)));
     CHECK(memcmp(stored, version, sizeof(stored)) == 0);
     REQUIRE(f.list.descriptionRead(APPLICATION_PROGRAM_1, Pid::ProgramVersion, 0, f.description));
-    CHECK(f.description.access == ACCESS_3_3);
+    CHECK(f.description.access == ACCESS_RW);
 
     const uint8_t mcb[MCB_ELEMENT_SIZE] = {0x00, 0x00, 0x00, 0x10, 0x00, 0x33, 0x00, 0x00};
     CHECK_FALSE(f.list.valueWrite(APPLICATION_PROGRAM_1, Pid::McbTable, 1, 2, mcb, sizeof(mcb), f.response));
-    REQUIRE(f.store.setLoadState(APPLICATION_PROGRAM_1, LOADING));
+    REQUIRE(f.store.setLoadState(APPLICATION_PROGRAM_1, LOAD_STATE_LOADING));
     REQUIRE(f.list.valueWrite(APPLICATION_PROGRAM_1, Pid::McbTable, 1, 2, mcb, sizeof(mcb), f.response));
     CHECK(f.store.mcbSize(APPLICATION_PROGRAM_1_IDX, 2) == 0x10);
     REQUIRE(f.list.descriptionRead(APPLICATION_PROGRAM_1, Pid::McbTable, 0, f.description));
@@ -250,12 +242,12 @@ TEST_CASE("SystemBProperties address table: the CRC of the MCB matches the examp
     allocation[ALLOCATION_SIZE_LOW_INDEX] = sizeof(example);
     REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, allocation, LOAD_CONTROL_LENGTH,
                               f.response));
-    REQUIRE(f.value[0] == LOADING);
+    REQUIRE(f.value[0] == LOAD_STATE_LOADING);
     REQUIRE(f.store.write(f.store.tableAddr(ADDRESS_TABLE_IDX), example, sizeof(example)));
     const uint8_t completed[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_COMPLETED};
     REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, completed, LOAD_CONTROL_LENGTH,
                               f.response));
-    REQUIRE(f.value[0] == LOADED);
+    REQUIRE(f.value[0] == LOAD_STATE_LOADED);
 
     REQUIRE(f.list.valueRead(ADDRESS_TABLE, Pid::McbTable, 1, 1, f.response));
     REQUIRE(f.response.length == MCB_ELEMENT_SIZE);
@@ -283,17 +275,17 @@ TEST_CASE("SystemBProperties address table: a write in Loaded and No Operation k
     const uint8_t completed[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_COMPLETED};
     REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, completed, LOAD_CONTROL_LENGTH,
                               f.response));
-    REQUIRE(f.value[0] == LOADED);
+    REQUIRE(f.value[0] == LOAD_STATE_LOADED);
 
     const uint8_t changed = '0';
     REQUIRE(f.store.write(segment, &changed, sizeof(changed)));
     const uint8_t noOperation[LOAD_CONTROL_LENGTH] = {};
     REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, noOperation, LOAD_CONTROL_LENGTH,
                               f.response));
-    REQUIRE(f.value[0] == LOADED);
+    REQUIRE(f.value[0] == LOAD_STATE_LOADED);
     REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, completed, LOAD_CONTROL_LENGTH,
                               f.response));
-    REQUIRE(f.value[0] == LOADED);
+    REQUIRE(f.value[0] == LOAD_STATE_LOADED);
 
     REQUIRE(f.list.valueRead(ADDRESS_TABLE, Pid::McbTable, 1, 1, f.response));
     REQUIRE(f.response.length == MCB_ELEMENT_SIZE);
@@ -309,12 +301,12 @@ TEST_CASE("SystemBProperties address table: an unknown load event is ignored", "
 {
     PropertiesFixture f;
     constexpr uint8_t UNKNOWN_LOAD_EVENT = 0x13;
-    REQUIRE(f.store.setLoadState(ADDRESS_TABLE, LOADED));
+    REQUIRE(f.store.setLoadState(ADDRESS_TABLE, LOAD_STATE_LOADED));
     const uint8_t unknown[LOAD_CONTROL_LENGTH] = {UNKNOWN_LOAD_EVENT};
 
     REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, unknown, LOAD_CONTROL_LENGTH, f.response));
-    CHECK(f.value[0] == LOADED);
-    CHECK(f.store.loadState(ADDRESS_TABLE) == LOADED);
+    CHECK(f.value[0] == LOAD_STATE_LOADED);
+    CHECK(f.store.loadState(ADDRESS_TABLE) == LOAD_STATE_LOADED);
 }
 
 // KNX 03_05_02 v02.01.02 3.31.3.4 (p. 141, 142): bit 0 of the mode of the Data Relative Allocation fills the allocated
@@ -340,14 +332,14 @@ TEST_CASE("SystemBProperties address table: only bit 0 of the allocation mode fi
     allocation[ALLOCATION_MODE_INDEX] = MODE_RESERVED_BIT_1;
     REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, allocation, LOAD_CONTROL_LENGTH,
                               f.response));
-    REQUIRE(f.value[0] == LOADING);
+    REQUIRE(f.value[0] == LOAD_STATE_LOADING);
     REQUIRE(f.store.read(f.store.tableAddr(ADDRESS_TABLE_IDX), segment, sizeof(segment)));
     CHECK(memcmp(segment, untouched, sizeof(segment)) == 0);
 
     allocation[ALLOCATION_MODE_INDEX] = MODE_FILL;
     REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, allocation, LOAD_CONTROL_LENGTH,
                               f.response));
-    REQUIRE(f.value[0] == LOADING);
+    REQUIRE(f.value[0] == LOAD_STATE_LOADING);
     REQUIRE(f.store.read(f.store.tableAddr(ADDRESS_TABLE_IDX), segment, sizeof(segment)));
     CHECK(memcmp(segment, filled, sizeof(segment)) == 0);
 }
@@ -357,15 +349,15 @@ TEST_CASE("SystemBProperties address table: only bit 0 of the allocation mode fi
 TEST_CASE("SystemBProperties application program 2: run state", "[systemb][properties]")
 {
     PropertiesFixture f;
-    REQUIRE(f.store.setLoadState(APPLICATION_PROGRAM_2, LOADED));
+    REQUIRE(f.store.setLoadState(APPLICATION_PROGRAM_2, LOAD_STATE_LOADED));
 
     REQUIRE(f.list.valueRead(APPLICATION_PROGRAM_2, Pid::RunStateControl, 1, 1, f.response));
     CHECK(f.value[0] == RUNNING);
-    REQUIRE(f.store.setLoadState(APPLICATION_PROGRAM_2, UNLOADED));
+    REQUIRE(f.store.setLoadState(APPLICATION_PROGRAM_2, LOAD_STATE_UNLOADED));
     REQUIRE(f.list.valueRead(APPLICATION_PROGRAM_2, Pid::RunStateControl, 1, 1, f.response));
     CHECK(f.value[0] == 0);
     REQUIRE(f.list.descriptionRead(APPLICATION_PROGRAM_2, Pid::RunStateControl, 0, f.description));
-    CHECK(f.description.access == ACCESS_3_X);
+    CHECK(f.description.access == ACCESS_RO);
     const uint8_t event[1] = {RUN_EVENT_RESTART};
     CHECK_FALSE(f.list.valueWrite(APPLICATION_PROGRAM_2, Pid::RunStateControl, 1, 1, event, sizeof(event),
                                   f.response));
@@ -378,7 +370,7 @@ TEST_CASE("SystemBProperties application program 2: run state", "[systemb][prope
 TEST_CASE("SystemBProperties application program 1: run state events from the request", "[systemb][properties]")
 {
     PropertiesFixture f;
-    REQUIRE(f.store.setLoadState(APPLICATION_PROGRAM_1, LOADED));
+    REQUIRE(f.store.setLoadState(APPLICATION_PROGRAM_1, LOAD_STATE_LOADED));
     f.host.ram[static_cast<uint8_t>(SystemBRamValue::RunState)] = RUNNING;
 
     const uint8_t stop[1] = {RUN_EVENT_STOP};
@@ -414,8 +406,8 @@ namespace
 
     constexpr PropertyEntry USER_PROPERTIES[] =
     {
-        {Pid::ObjectType, Pdt::UnsignedInt, ACCESS_3_X, 0, 0},
-        {static_cast<Pid>(PID_OF_THE_USER), Pdt::UnsignedChar, ACCESS_3_3, PropertyEntry::WRITABLE_Msk, 0},
+        {Pid::ObjectType, Pdt::UnsignedInt, ACCESS_RO, 0, 0},
+        {static_cast<Pid>(PID_OF_THE_USER), Pdt::UnsignedChar, ACCESS_RW, PropertyEntry::WRITABLE_Msk, 0},
     };
 
     /** Handler of an object the user appends: one octet in RAM */

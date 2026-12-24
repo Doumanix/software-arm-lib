@@ -47,13 +47,13 @@ static Test_Case testCaseConnectionless = makeSystemBTestCase("SYSTEM B A_UserMa
                                                               connectionlessTelegrams.data(), systemBSetup, nullptr);
 
 // KNX 03_03_07 3.5.6.5 Figures 84 and 85
-TEST_CASE("SYSTEM B A_UserManufacturerInfo_Read", "[protocol][user-data][systemB]")
+TEST_CASE("SYSTEM B A_UserManufacturerInfo_Read", "[protocol][user-data][systemb]")
 {
     executeTest(BCU_07B0, &testCaseConnected);
 }
 
 // KNX 03_03_07 Table 1 (p. 9): only T_Data_Connected
-TEST_CASE("SYSTEM B ignores a connectionless A_UserManufacturerInfo_Read", "[protocol][user-data][systemB]")
+TEST_CASE("SYSTEM B ignores a connectionless A_UserManufacturerInfo_Read", "[protocol][user-data][systemb]")
 {
     executeTest(BCU_07B0, &testCaseConnectionless);
 }

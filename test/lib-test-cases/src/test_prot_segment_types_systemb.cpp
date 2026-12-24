@@ -18,13 +18,6 @@
 namespace
 {
     constexpr int PID_LOAD_STATE_CONTROL_TEST = 0x05; //!< KNX 03_05_01 4.2.5
-    constexpr int PID_ERROR_CODE_TEST = 0x1C;         //!< KNX 03_05_01 4.2.28
-    constexpr int LOAD_EVENT_ADDITIONAL = 0x03;       //!< Additional Load Controls (03_05_01 4.23.2.3.2 Table 93)
-    constexpr int LOAD_EVENT_UNLOAD = 0x04;
-    constexpr int LOAD_STATE_UNLOADED = 0x00; //!< KNX 03_05_01 4.23.2.3.1 Table 92
-    constexpr int LOAD_STATE_ERROR = 0x03;
-    constexpr int ERROR_CODE_NO_FAULT = 0x00;
-    constexpr int ERROR_CODE_UNDEFINED_LOAD_COMMAND = 0x0E;
     constexpr int APPLICATION_PROGRAM_1 = 4; //!< interface object of the application program 1
 
     // segment types of the Additional Load Controls (03_05_02 3.31.3) that System B doesn't define
@@ -75,7 +68,7 @@ static Test_Case testCaseRejected = makeSystemBTestCase("SYSTEM B segment types 
                                                         rejectedTelegrams.data(), systemBSetup, nullptr);
 
 // KNX 03_05_03 3.5.1.2 Table 4; each rejected type ends in fatalError() of a debug build like an unknown segment type
-TEST_CASE("SYSTEM B segment types 01h, 03h and 0Ah", "[protocol][segment-control][systemB]")
+TEST_CASE("SYSTEM B segment types 01h, 03h and 0Ah", "[protocol][segment-control][systemb]")
 {
     FAILS_HARD_IN_DEBUG_TIMES(REJECTED_SEGMENT_TYPES, executeTest(BCU_07B0, &testCaseRejected));
 }

@@ -16,12 +16,6 @@
 
 #define PROG_PIN_TEST (PIO2_0) // a valid pin, BcuBase treats pin value 0 as "no programming pin"
 
-// access byte of the property description of the device object (KNX Spec 06 Profiles A.2.3, column 07B0h): read level
-// in the high nibble, write level in the low nibble; read only 3/x, writable 3/3, PID_HARDWARE_TYPE 3/1
-#define ACCESS_RO (0x30)
-#define ACCESS_RW (0x33)
-#define ACCESS_HW (0x31)
-
 static void tc_setup(Telegram* tel, uint16_t telCount)
 {
     bcuUnderTest->progPin = PROG_PIN_TEST;
@@ -146,7 +140,7 @@ static Telegrams descriptionTelegrams = telegrams(
     telDescRead(7, 0, 0x0F), telDescResponse(7, 0, 0x0F, 7, 0x1A, 1, ACCESS_RO),  // PID_ORDER_INFO
     telDescRead(8, 0, 0x10), telDescResponse(8, 0, 0x10, 8, 0x02, 1, ACCESS_RO),  // PID_PEI_TYPE
     telDescRead(9, 0, 0x11), telDescResponse(9, 0, 0x11, 9, 0x82, 1, ACCESS_RW),  // PID_PORT_CONFIGURATION, (3/3)
-    telDescRead(10, 0, 0x4E), telDescResponse(10, 0, 0x4E, 10, 0x96, 1, ACCESS_HW), // PID_HARDWARE_TYPE
+    telDescRead(10, 0, 0x4E), telDescResponse(10, 0, 0x4E, 10, 0x96, 1, ACCESS_RW_LEVEL_1), // PID_HARDWARE_TYPE
     telDescRead(11, 0, 0x38), telDescResponse(11, 0, 0x38, 11, 0x04, 1, ACCESS_RO), // PID_MAX_APDULENGTH
     // the new ones, PID_VERSION is PDT_VERSION, PID_PROGMODE is PDT_BITSET8 and writable
     telDescRead(12, 0, 0x19), telDescResponse(12, 0, 0x19, 12, 0x30, 1, ACCESS_RO), // PID_VERSION
@@ -286,7 +280,7 @@ static Test_Case testCaseProgModeNoPin =
     makeSystemBTestCase("SYSTEM B device object PID_PROGMODE without programming pin",
                         progModeNoPinTelegrams.data(), tc_setupNoProgPin, nullptr);
 
-TEST_CASE("SYSTEM B device object", "[protocol][device-object]")
+TEST_CASE("SYSTEM B device object", "[systemb][protocol][device-object]")
 {
     executeTest(BCU_07B0, &testCaseDescription);
     executeTest(BCU_07B0, &testCaseVersion);

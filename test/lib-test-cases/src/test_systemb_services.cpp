@@ -27,7 +27,6 @@ namespace
     constexpr uint8_t TPCI_INDIVIDUAL_APCI_3 = 0x03;
     constexpr uint8_t TPCI_CONNECTED_APCI_3 = 0x43;
 
-    constexpr uint8_t LOAD_EVENT_START = 1;   //!< load event Start Loading (KNX 03_05_01 4.23.2.3.2 Table 93)
     constexpr uint32_t KEY_NONE = 0xFFFFFFFF; //!< no key, KNX 03_03_07 3.5.8
 } // namespace
 
@@ -123,7 +122,7 @@ TEST_CASE("SystemBServices A_Memory_Write and A_Memory_Read at the load state ma
 
     REQUIRE(f.request(APCI_MEMORY_WRITE_PDU, startLoading, lengthOf(sizeof(startLoading))) ==
             SystemBServiceResult::Response);
-    CHECK(f.store.loadState(ADDRESS_TABLE) == UNLOADED);
+    CHECK(f.store.loadState(ADDRESS_TABLE) == LOAD_STATE_UNLOADED);
     CHECK(f.host.storedLoadStates == storedBefore);
     CHECK(f.host.memory[LOAD_CONTROL_ADDRESS - HOST_MEMORY_START] == OBJECT_EVENT);
 
@@ -171,7 +170,7 @@ TEST_CASE("SystemBServices A_Restart Master Reset after the response", "[systemb
     ServicesFixture f;
     constexpr uint32_t KEY = 0x12345678;
     REQUIRE(f.store.setAccessKey(1, KEY));
-    REQUIRE(f.store.setLoadState(ADDRESS_TABLE, LOADED));
+    REQUIRE(f.store.setLoadState(ADDRESS_TABLE, LOAD_STATE_LOADED));
     f.host.ownAddress = 0x1101;
 
     SECTION("02h Factory Reset")
@@ -185,12 +184,12 @@ TEST_CASE("SystemBServices A_Restart Master Reset after the response", "[systemb
 
         // nothing is reset before the response is sent
         CHECK(f.store.accessKey(1) == KEY);
-        CHECK(f.store.loadState(ADDRESS_TABLE) == LOADED);
+        CHECK(f.store.loadState(ADDRESS_TABLE) == LOAD_STATE_LOADED);
         CHECK(f.host.ownAddress == 0x1101);
 
         f.services.afterResponseSent();
         CHECK(f.store.accessKey(1) == KEY_NONE);
-        CHECK(f.store.loadState(ADDRESS_TABLE) == UNLOADED);
+        CHECK(f.store.loadState(ADDRESS_TABLE) == LOAD_STATE_UNLOADED);
         CHECK(f.host.ownAddress == 0xFFFF);
     }
 
@@ -211,7 +210,7 @@ TEST_CASE("SystemBServices A_Restart Master Reset after the response", "[systemb
         REQUIRE(f.request(APCI_MASTER_RESET_PDU, reset, lengthOf(sizeof(reset))) == SystemBServiceResult::Response);
         CHECK(f.response[2] == 0x03); // Error Code 03h, Table 5
         f.services.afterResponseSent();
-        CHECK(f.store.loadState(ADDRESS_TABLE) == LOADED);
+        CHECK(f.store.loadState(ADDRESS_TABLE) == LOAD_STATE_LOADED);
     }
 
     SECTION("a request without the Channel Number is ignored")

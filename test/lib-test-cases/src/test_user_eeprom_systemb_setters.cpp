@@ -28,7 +28,7 @@ namespace
     constexpr uint32_t NO_TABLE = 5;      //!< a table index >= 5 makes the store ignore no table
 } // namespace
 
-TEST_CASE("SYSTEM B writes the table addresses at its own offsets", "[eeprom-setters]")
+TEST_CASE("SYSTEM B writes the table addresses at its own offsets", "[systemb][eeprom-setters]")
 {
     IAP_Init_Flash(0xff);
     UserEepromSYSTEMB eeprom;
@@ -47,7 +47,7 @@ TEST_CASE("SYSTEM B writes the table addresses at its own offsets", "[eeprom-set
     delete[] eeprom.mirror();
 }
 
-TEST_CASE("SYSTEM B writes size and CRC of the five MCBs", "[eeprom-setters]")
+TEST_CASE("SYSTEM B writes size and CRC of the five MCBs", "[systemb][eeprom-setters]")
 {
     // element 1 of the MCBs in the MCB field (KNX 03_05_01 Table 12): size in the octets 0..3, CRC in 6..7
     const uint32_t mcbStart[] = {0x3390, 0x3398, 0x33A0, 0x33A8, 0x33C0};
@@ -78,7 +78,7 @@ TEST_CASE("SYSTEM B writes size and CRC of the five MCBs", "[eeprom-setters]")
     delete[] eeprom.mirror();
 }
 
-TEST_CASE("SYSTEM B allocation area lies behind the reserved heads", "[eeprom-setters]")
+TEST_CASE("SYSTEM B allocation area lies behind the reserved heads", "[systemb][eeprom-setters]")
 {
     // own head 0x3300-0x337F and inherited BCU2 head 0x3670-0x36D5 are not part of the area
     static_assert(UserEepromSYSTEMB::ALLOCATION_START > 0x36D5, "the area starts behind the BCU2 head");
@@ -90,7 +90,7 @@ TEST_CASE("SYSTEM B allocation area lies behind the reserved heads", "[eeprom-se
     delete[] eeprom.mirror();
 }
 
-TEST_CASE("SYSTEM B reads back the MCB size and the table address by index", "[eeprom-setters]")
+TEST_CASE("SYSTEM B reads back the MCB size and the table address by index", "[systemb][eeprom-setters]")
 {
     IAP_Init_Flash(0xff);
     UserEepromSYSTEMB eeprom;
@@ -114,7 +114,7 @@ TEST_CASE("SYSTEM B reads back the MCB size and the table address by index", "[e
     delete[] eeprom.mirror();
 }
 
-TEST_CASE("SYSTEM B determines the end of the allocated segments", "[eeprom-setters]")
+TEST_CASE("SYSTEM B determines the end of the allocated segments", "[systemb][eeprom-setters]")
 {
     IAP_Init_Flash(0xff);
     UserEepromSYSTEMB eeprom;
@@ -145,7 +145,7 @@ TEST_CASE("SYSTEM B determines the end of the allocated segments", "[eeprom-sett
     delete[] eeprom.mirror();
 }
 
-TEST_CASE("SYSTEM B MCB field lies between the error codes and the BCU2 head", "[eeprom-setters][mcb]")
+TEST_CASE("SYSTEM B MCB field lies between the error codes and the BCU2 head", "[systemb][eeprom-setters][mcb]")
 {
     // KNX 03_05_01 4.2.27 Table 12: 8 octets per element; elements 1, 1, 1, 3, 1 one behind the other
     static_assert(UserEepromSYSTEMB::MCB_ELEMENT_SIZE == 8, "an element of PID_MCB_TABLE has 8 octets");
@@ -175,7 +175,7 @@ TEST_CASE("SYSTEM B MCB field lies between the error codes and the BCU2 head", "
     delete[] eeprom.mirror();
 }
 
-TEST_CASE("SYSTEM B MCB element keeps the byte order of Table 12", "[eeprom-setters][mcb]")
+TEST_CASE("SYSTEM B MCB element keeps the byte order of Table 12", "[systemb][eeprom-setters][mcb]")
 {
     IAP_Init_Flash(0xff);
     UserEepromSYSTEMB eeprom;
@@ -207,7 +207,7 @@ TEST_CASE("SYSTEM B MCB element keeps the byte order of Table 12", "[eeprom-sett
     delete[] eeprom.mirror();
 }
 
-TEST_CASE("SYSTEM B MCB elements are limited per table", "[eeprom-setters][mcb]")
+TEST_CASE("SYSTEM B MCB elements are limited per table", "[systemb][eeprom-setters][mcb]")
 {
     IAP_Init_Flash(0xff);
     UserEepromSYSTEMB eeprom;
@@ -235,7 +235,7 @@ TEST_CASE("SYSTEM B MCB elements are limited per table", "[eeprom-setters][mcb]"
     delete[] eeprom.mirror();
 }
 
-TEST_CASE("SYSTEM B MCB rejects an invalid table index", "[eeprom-setters][mcb]")
+TEST_CASE("SYSTEM B MCB rejects an invalid table index", "[systemb][eeprom-setters][mcb]")
 {
     IAP_Init_Flash(0xff);
     UserEepromSYSTEMB eeprom;
@@ -255,7 +255,7 @@ TEST_CASE("SYSTEM B MCB rejects an invalid table index", "[eeprom-setters][mcb]"
     delete[] eeprom.mirror();
 }
 
-TEST_CASE("SYSTEM B allocation sizes lie behind the MCB field", "[eeprom-setters][mcb]")
+TEST_CASE("SYSTEM B allocation sizes lie behind the MCB field", "[systemb][eeprom-setters][mcb]")
 {
     // one size of 4 octets per table from 0x33C8 (checked below at the addresses), the range up to 0x366F stays free
     // in front of the BCU2 head
@@ -286,7 +286,7 @@ TEST_CASE("SYSTEM B allocation sizes lie behind the MCB field", "[eeprom-setters
     delete[] eeprom.mirror();
 }
 
-TEST_CASE("SYSTEM B allocation ignores the size in the MCB element 1", "[eeprom-setters][mcb]")
+TEST_CASE("SYSTEM B allocation ignores the size in the MCB element 1", "[systemb][eeprom-setters][mcb]")
 {
     IAP_Init_Flash(0xff);
     UserEepromSYSTEMB eeprom;
@@ -307,7 +307,7 @@ TEST_CASE("SYSTEM B allocation ignores the size in the MCB element 1", "[eeprom-
     delete[] eeprom.mirror();
 }
 
-TEST_CASE("SYSTEM B clearMcb clears all elements of a table", "[eeprom-setters][mcb]")
+TEST_CASE("SYSTEM B clearMcb clears all elements of a table", "[systemb][eeprom-setters][mcb]")
 {
     IAP_Init_Flash(0xff);
     UserEepromSYSTEMB eeprom;
@@ -346,7 +346,7 @@ TEST_CASE("SYSTEM B clearMcb clears all elements of a table", "[eeprom-setters][
     delete[] eeprom.mirror();
 }
 
-TEST_CASE("SYSTEM B MCB of the tables 0 to 2 gets the lowest access level", "[eeprom-setters][mcb]")
+TEST_CASE("SYSTEM B MCB of the tables 0 to 2 gets the lowest access level", "[systemb][eeprom-setters][mcb]")
 {
     IAP_Init_Flash(0xff);
     UserEepromSYSTEMB eeprom;

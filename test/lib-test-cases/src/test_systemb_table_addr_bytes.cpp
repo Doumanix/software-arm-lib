@@ -46,7 +46,7 @@ static_assert(std::is_same<decltype(std::declval<UserEepromSYSTEMB&>().assocTabA
 static_assert(std::is_same<decltype(std::declval<UserEepromBCU2&>().addrTabAddr()), uint16_t>::value);
 static_assert(std::is_same<decltype(std::declval<UserEepromBCU2&>().assocTabAddr()), uint16_t>::value);
 
-TEST_CASE("SYSTEM B reads the table addresses at the odd offsets", "[systemb-tabaddr]")
+TEST_CASE("SYSTEM B reads the table addresses at the odd offsets", "[systemb][systemb-tabaddr]")
 {
     Fixture f;
 

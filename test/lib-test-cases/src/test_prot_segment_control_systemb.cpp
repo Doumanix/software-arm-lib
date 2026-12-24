@@ -15,14 +15,9 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
-#define PID_PROGRAM_VERSION_TEST (0x0D)
-#define PID_PEI_TYPE_TEST (0x10)
-#define PID_MANUFACTURER_ID_TEST (0x0C)
-#define PID_ERROR_CODE_TEST (0x1C)
-#define LOAD_STATE_UNLOADED (0x00)
-#define LoadStateLoaded (0x01)
-#define LoadStateError (0x03)
-#define ERROR_CODE_UNDEFINED_LOAD_COMMAND (0x0E)
+constexpr uint8_t PID_PROGRAM_VERSION_TEST = 0x0D;
+constexpr uint8_t PID_PEI_TYPE_TEST = 0x10;
+constexpr uint8_t PID_MANUFACTURER_ID_TEST = 0x0C;
 
 // Load event 03h with the segment control record: start address, PEI type, manufacturer, application id, version
 static Telegrams telRecord(const int seq, const int obj, const int a0, const int a1, const int pei, const int m0,
@@ -67,29 +62,29 @@ static Telegrams rejectedTelegrams = telegrams(
     telRecord(0, 4, 0x37, 0x00, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LOAD_STATE_UNLOADED),
     telTableReference(1, 4, 0x00, 0x00),
     telStartLoading(2, 4),
-    telRecord(3, 4, 0x37, 0x00, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LoadStateError),
-    telLoadState(4, 4, LoadStateError), telErrorCode(5, 4, ERROR_CODE_UNDEFINED_LOAD_COMMAND),
+    telRecord(3, 4, 0x37, 0x00, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LOAD_STATE_ERROR),
+    telLoadState(4, 4, LOAD_STATE_ERROR), telErrorCode(5, 4, ERROR_CODE_UNDEFINED_LOAD_COMMAND),
     telTableReference(6, 4, 0x00, 0x00), telPeiType(7, 4, 0x00),
     telProgramVersion(8, 4, 0x00, 0x00, 0x00, 0x00, 0x00),
     telDeviceManufacturer(9),
     telStartLoading(10, 5),
-    telRecord(11, 5, 0x38, 0x00, 0x15, 0x00, 0x83, 0x56, 0x78, 0x03, LoadStateError),
+    telRecord(11, 5, 0x38, 0x00, 0x15, 0x00, 0x83, 0x56, 0x78, 0x03, LOAD_STATE_ERROR),
     telErrorCode(12, 5, ERROR_CODE_UNDEFINED_LOAD_COMMAND), telTableReference(13, 5, 0x00, 0x00),
     telPeiType(14, 5, 0x00), telProgramVersion(15, 5, 0x00, 0x00, 0x00, 0x00, 0x00),
     telStartLoading(16, 1),
-    telRecord(17, 1, 0x37, 0x40, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LoadStateError),
+    telRecord(17, 1, 0x37, 0x40, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LOAD_STATE_ERROR),
     telErrorCode(18, 1, ERROR_CODE_UNDEFINED_LOAD_COMMAND), telTableReference(19, 1, 0x00, 0x00),
     telStartLoading(20, 2),
-    telRecord(21, 2, 0x37, 0x50, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LoadStateError),
+    telRecord(21, 2, 0x37, 0x50, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LOAD_STATE_ERROR),
     telErrorCode(22, 2, ERROR_CODE_UNDEFINED_LOAD_COMMAND), telTableReference(23, 2, 0x00, 0x00),
     telStartLoading(24, 3),
-    telRecord(25, 3, 0x37, 0x00, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LoadStateError),
+    telRecord(25, 3, 0x37, 0x00, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LOAD_STATE_ERROR),
     telErrorCode(26, 3, ERROR_CODE_UNDEFINED_LOAD_COMMAND), telTableReference(27, 3, 0x00, 0x00),
     telLoadEvent(28, 4, 0x04, LOAD_STATE_UNLOADED), telErrorCode(29, 4, 0x00),
     telStartLoading(30, 4),
     // absolute data segment (type 00h): start 3700h, length 10h, access 00h, memory type EEPROM (03h), attributes 00h
     telValueWrite10(31, 4, 0x05, 0x03, 0x00, 0x37, 0x00, 0x00, 0x10, 0x00, 0x03, 0x00, 0x00),
-    telValueResponse1(31, 4, 0x05, LoadStateError),
+    telValueResponse1(31, 4, 0x05, LOAD_STATE_ERROR),
     telErrorCode(32, 4, ERROR_CODE_UNDEFINED_LOAD_COMMAND), telTableReference(33, 4, 0x00, 0x00),
     tel(END, 0, 0, 0, nullptr, {0}));
 // records in Loading: objects 4, 5, 1, 2, 3 and the absolute data segment of the object 4; each ends in fatalError()
@@ -100,12 +95,12 @@ static constexpr int REJECTED_RECORDS = 6;
 // below); the device object (index 0) has no error code and ends in Error in Loading
 static Telegrams loadedTelegrams = telegrams(
     telConnect(),
-    telStartLoading(0, 4), telLoadEvent(1, 4, 0x02, LoadStateLoaded),
-    telRecord(2, 4, 0x37, 0x00, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LoadStateError),
+    telStartLoading(0, 4), telLoadEvent(1, 4, 0x02, LOAD_STATE_LOADED),
+    telRecord(2, 4, 0x37, 0x00, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LOAD_STATE_ERROR),
     telErrorCode(3, 4, ERROR_CODE_UNDEFINED_LOAD_COMMAND),
     telTableReference(4, 4, 0x00, 0x00), telPeiType(5, 4, 0x00),
     telStartLoading(6, 0),
-    telRecord(7, 0, 0x37, 0x00, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LoadStateError),
+    telRecord(7, 0, 0x37, 0x00, 0x14, 0x00, 0x83, 0x12, 0x34, 0x02, LOAD_STATE_ERROR),
     telDeviceManufacturer(8),
     tel(END, 0, 0, 0, nullptr, {0}));
 static constexpr int LOADED_RECORDS_IN_LOADING = 1; // the record of the device object
@@ -116,7 +111,7 @@ static Test_Case testCaseLoaded = makeSystemBTestCase("SYSTEM B segment control 
                                                       loadedTelegrams.data(), systemBSetup, nullptr);
 
 // KNX 03_05_03 3.5.1.2 Table 4: the record is no load control of System B
-TEST_CASE("SYSTEM B segment control record", "[protocol][segment-control][systemB]")
+TEST_CASE("SYSTEM B segment control record", "[protocol][segment-control][systemb]")
 {
     FAILS_HARD_IN_DEBUG_TIMES(REJECTED_RECORDS, executeTest(BCU_07B0, &testCaseRejected));
 }
@@ -125,7 +120,7 @@ TEST_CASE("SYSTEM B segment control record", "[protocol][segment-control][system
 // Control (KNX 03_05_01 Table 94), but 4.2.28 (p. 40) assigns no error code to the record in Loaded, and the device
 // object (index 0) has no PID_ERROR_CODE. The library sets the code 14 in Loaded and no code for the device object.
 TEST_CASE("SYSTEM B segment control record current behaviour: Loaded and device object",
-          "[protocol][segment-control][systemB][interpretation]")
+          "[protocol][segment-control][systemb][interpretation]")
 {
     FAILS_HARD_IN_DEBUG_TIMES(LOADED_RECORDS_IN_LOADING, executeTest(BCU_07B0, &testCaseLoaded));
 }

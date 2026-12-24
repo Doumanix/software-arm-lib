@@ -84,13 +84,13 @@ static Test_Case testCaseKeyWriteOtherLevels = makeSystemBTestCase("SYSTEM B A_K
                                                                    nullptr);
 
 // KNX 03_03_07 3.5.8 and 06 Profiles 4.2 note 10
-TEST_CASE("SYSTEM B A_Key_Write", "[protocol][key-write][systemB]")
+TEST_CASE("SYSTEM B A_Key_Write", "[protocol][key-write][systemb]")
 {
     executeTest(BCU_07B0, &testCaseKeyWrite);
 }
 
 TEST_CASE("SYSTEM B A_Key_Write current behaviour: level 3 and beyond",
-          "[protocol][key-write][systemB][interpretation]")
+          "[protocol][key-write][systemb][interpretation]")
 {
     executeTest(BCU_07B0, &testCaseKeyWriteOtherLevels);
 }

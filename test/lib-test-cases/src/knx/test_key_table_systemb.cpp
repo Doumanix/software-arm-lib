@@ -62,7 +62,7 @@ namespace
 
 // KNX 03_03_07 3.5.8: the device stores the indicated key. The key table is in the user EEPROM: the flush writes it to
 // the flash and the device reads it again after a restart. A new device has no key, like after a Master Reset.
-TEST_CASE("SYSTEM B keeps the keys of A_Key_Write after a restart", "[userEeprom][key-write][systemB]")
+TEST_CASE("SYSTEM B keeps the keys of A_Key_Write after a restart", "[userEeprom][key-write][systemb]")
 {
     IAP_Init_Flash(0xff);
     std::unique_ptr<SYSTEMB> bcu = startSystemB();
@@ -79,7 +79,7 @@ TEST_CASE("SYSTEM B keeps the keys of A_Key_Write after a restart", "[userEeprom
 // KNX 03_05_02 3.7.1.2.3.2.3: the Confirmed Restart (01h) does not change the keys. "Reset to default" (02h) and "Reset
 // to default without IA" (07h) set the keys of the level of the Management Client and of the higher levels to their
 // default; the client always has the level 0 at System B (06 Profiles 4.2 note 10), so all keys get FFFFFFFFh.
-TEST_CASE("SYSTEM B Master Reset and the keys of A_Key_Write", "[userEeprom][key-write][master-reset][systemB]")
+TEST_CASE("SYSTEM B Master Reset and the keys of A_Key_Write", "[userEeprom][key-write][master-reset][systemb]")
 {
     IAP_Init_Flash(0xff);
     std::unique_ptr<SYSTEMB> bcu = startSystemB();
