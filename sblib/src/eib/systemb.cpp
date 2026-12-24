@@ -102,6 +102,16 @@ bool SYSTEMB::processApci(const ApciCommand apciCmd, unsigned char* telegram, co
     return true;
 }
 
+bool SYSTEMB::processApciMemoryReadPDU(const int addressStart, uint8_t* payLoad, const int lengthPayLoad)
+{
+    return BCU2::processApciMemoryReadPDU(addressStart, payLoad, lengthPayLoad); // not MASK0701, see the header
+}
+
+bool SYSTEMB::processApciMemoryWritePDU(const int addressStart, uint8_t* payLoad, const int lengthPayLoad)
+{
+    return BCU2::processApciMemoryWritePDU(addressStart, payLoad, lengthPayLoad); // not MASK0701, see the header
+}
+
 RestartPDUErrorcode SYSTEMB::masterResetErase(const uint8_t eraseCode, const uint8_t channelNumber)
 {
     return services.masterResetErase(eraseCode, channelNumber);
@@ -209,14 +219,14 @@ bool SYSTEMB::Host::readTable(const uint8_t objectIdx, const uint32_t offset, ui
 
 bool SYSTEMB::Host::readMemory(const uint32_t address, uint8_t* dst, const uint32_t count)
 {
-    return owner.BCU2::processApciMemoryReadPDU(static_cast<int>(address), dst, static_cast<int>(count));
+    return owner.processApciMemoryReadPDU(static_cast<int>(address), dst, static_cast<int>(count));
 }
 
 bool SYSTEMB::Host::writeMemory(const uint32_t address, const uint8_t* src, const uint32_t count)
 {
     // the BCU takes the octets of the request without const, a write only reads them
-    return owner.BCU2::processApciMemoryWritePDU(static_cast<int>(address), const_cast<uint8_t*>(src),
-                                                 static_cast<int>(count));
+    return owner.processApciMemoryWritePDU(static_cast<int>(address), const_cast<uint8_t*>(src),
+                                           static_cast<int>(count));
 }
 
 void SYSTEMB::Host::setOwnAddress(const uint16_t address)

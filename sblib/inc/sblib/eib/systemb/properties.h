@@ -139,9 +139,10 @@ public:
     /**
      * @brief A load event of DMP_LoadStateMachineWrite (KNX 03_05_02 v02.01.02 3.31) for the interface object
      *        @p objectIdx.
-     * @details @p data holds the 10 octets of DMP_LoadStateMachineWrite_RCo_IO (3.31.3, PID_LOAD_STATE_CONTROL) or
-     *          the 11 octets of DMP_LoadStateMachineWrite_RCo_Mem (3.31.2, a memory write). Other lengths leave the
-     *          state unchanged. The new state is not stored, see @ref SystemBHost::storeLoadState.
+     * @details @p data holds the 10 octets of DMP_LoadStateMachineWrite_RCo_IO (3.31.3, PID_LOAD_STATE_CONTROL).
+     *          Other lengths leave the state unchanged; the form of a memory write (DMP_LoadStateMachineWrite_RCo_Mem,
+     *          3.31.2) is for the mask 070nh only and not taken. The new state is not stored, see
+     *          @ref SystemBHost::storeLoadState.
      * @return the new load state
      */
     uint8_t loadEvent(uint8_t objectIdx, const uint8_t* data, int32_t length);

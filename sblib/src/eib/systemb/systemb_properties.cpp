@@ -57,12 +57,9 @@ namespace
     constexpr uint8_t SEGMENT_DATA_RELATIVE_ALLOCATION = 0x0B;
 
     // DMP_LoadStateMachineWrite_RCo_IO has 10 octets (PID_LOAD_STATE_CONTROL, KNX 03_05_01 v01.10.01 4.2.5, 03_05_02
-    // v02.01.02 3.31.3), DMP_LoadStateMachineWrite_RCo_Mem 11 (03_05_02 v02.01.02 3.31.2); the payload of the
-    // Additional Load Controls starts behind the load event and the segment type, with RCo_Mem one octet later
+    // v02.01.02 3.31.3); the payload of the Additional Load Controls starts behind the load event and the segment type
     constexpr uint8_t LOAD_CONTROL_IO_LENGTH = 10;
-    constexpr uint8_t LOAD_CONTROL_MEM_LENGTH = 11;
     constexpr uint8_t LOAD_CONTROL_IO_PAYLOAD_OFFSET = 2;
-    constexpr uint8_t LOAD_CONTROL_MEM_PAYLOAD_OFFSET = 3;
 
     // payload of the data relative allocation (KNX 03_05_03 v02.01.01 3.5.1.2): requested size (4 octets, big endian),
     // mode, fill octet
@@ -454,9 +451,10 @@ void SystemBProperties::setSubsegmentCrcs(const uint32_t tableIdx)
 
 uint8_t SystemBProperties::loadEvent(const uint8_t objectIdx, const uint8_t* data, const int32_t length)
 {
-    if ((length > LOAD_CONTROL_MEM_LENGTH) || (length < LOAD_CONTROL_IO_LENGTH))
+    if (length != LOAD_CONTROL_IO_LENGTH)
     {
-        return loadStateMachine(objectIdx, data, 0); // the state stays unchanged
+        // an illegal event, the state stays unchanged (03_05_01 v01.10.01 4.23.2.3.2)
+        return loadStateMachine(objectIdx, data, 0);
     }
 
     const uint8_t newState = loadStateMachine(objectIdx, data, length);
@@ -493,18 +491,11 @@ uint8_t SystemBProperties::loadEvent(const uint8_t objectIdx, const uint8_t* dat
         return newState;
     }
 
-    // Additional Load Control in Loading: the segment type is the second octet in both realisations
-    const uint8_t segmentType = data[LOAD_CONTROL_SEGMENT_TYPE_INDEX];
-    uint8_t payloadOffset = LOAD_CONTROL_MEM_PAYLOAD_OFFSET;
-    if (length == LOAD_CONTROL_IO_LENGTH)
-    {
-        payloadOffset = LOAD_CONTROL_IO_PAYLOAD_OFFSET;
-    }
-
-    switch (segmentType)
+    // Additional Load Control in Loading: the segment type is the second octet
+    switch (data[LOAD_CONTROL_SEGMENT_TYPE_INDEX])
     {
         case SEGMENT_DATA_RELATIVE_ALLOCATION:
-            return dataRelativeAllocation(objectIdx, data + payloadOffset);
+            return dataRelativeAllocation(objectIdx, data + LOAD_CONTROL_IO_PAYLOAD_OFFSET);
 
         default:
             // KNX 03_05_03 v02.01.01 3.5.1.2 Table 4 defines only the data relative allocation (0Bh) for System B.
@@ -915,8 +906,7 @@ bool SystemBProperties::write(const uint8_t objectIdx, const PropertyEntry& prop
 
     if (property.type == Pdt::Control)
     {
-        // stored like DMP_LoadStateMachineWrite_RCo_Mem, the response holds the stored state, Error if the memory
-        // can't be written
+        // the host stores the new state, the response holds the stored state, Error if the memory can't be written
         response.data[0] = host.storeLoadState(objectIdx, loadEvent(objectIdx, data, dataLength));
         response.length = 1;
         return true;

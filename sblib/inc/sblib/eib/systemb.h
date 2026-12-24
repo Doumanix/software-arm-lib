@@ -51,6 +51,15 @@ public:
      */
     [[nodiscard]] bool applicationLoaded() const override;
 
+    /**
+     * The memory of the BCU like BCU2::processApciMemoryReadPDU(), without the load state machine of the mask 0701h:
+     * DMP_LoadStateMachineRead_RCo_Mem and _Write_RCo_Mem (B6E9h, 0104h) are for the mask 070nh only (KNX 03_05_02
+     * v02.01.02 3.31.2 p. 134), SYSTEM B loads through PID_LOAD_STATE_CONTROL. The addresses are memory like any other.
+     */
+    bool processApciMemoryReadPDU(int addressStart, uint8_t* payLoad, int lengthPayLoad) override;
+    /// See processApciMemoryReadPDU(), like BCU2::processApciMemoryWritePDU()
+    bool processApciMemoryWritePDU(int addressStart, uint8_t* payLoad, int lengthPayLoad) override;
+
     using MASK0701::begin;
 
     /**
@@ -160,10 +169,10 @@ private:
         void setRamValue(SystemBRamValue value, uint8_t octet) override;
         [[nodiscard]] bool readTable(uint8_t objectIdx, uint32_t offset, uint8_t* buffer, uint32_t length) override;
 
-        /// The memory of the BCU without the load state machines, which the core serves: the extension, the user
-        /// EEPROM, the user RAM and the mapper (BCU2::processApciMemoryReadPDU())
+        /// The memory of the BCU: the extension, the user EEPROM, the user RAM and the mapper
+        /// (SYSTEMB::processApciMemoryReadPDU(), without the load state machine of the mask 0701h)
         [[nodiscard]] bool readMemory(uint32_t address, uint8_t* dst, uint32_t count) override;
-        /// See readMemory(), BCU2::processApciMemoryWritePDU()
+        /// See readMemory(), SYSTEMB::processApciMemoryWritePDU()
         bool writeMemory(uint32_t address, const uint8_t* src, uint32_t count) override;
         void setOwnAddress(uint16_t address) override;
         /// The manufacturing data of the user EEPROM (UserEeprom::manuDataH(), UserEeprom::manuDataL(), the octets
@@ -185,8 +194,7 @@ private:
     PropertyObjectList objectList{coreProperties.objects(), SystemBProperties::OBJECT_COUNT}; //!< see propertyObjects()
 
     /// the services of the System B core, see processApci()
-    SystemBServices services{static_cast<UserEepromSYSTEMB*>(userEeprom)->store(), coreProperties, objectList, host,
-                             MASK_VERSION};
+    SystemBServices services{static_cast<UserEepromSYSTEMB*>(userEeprom)->store(), objectList, host, MASK_VERSION};
 };
 
 #endif /* SBLIB_KNX_SYSTEMB_H_ */

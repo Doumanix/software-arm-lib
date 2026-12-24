@@ -171,94 +171,43 @@ TEST_CASE("SYSTEM B current behaviour: a failed flush while loading sets PID_ERR
 
 namespace
 {
-    /** Address of the management control of DMP_LoadStateMachineWrite_RCo_Mem (KNX 03_05_02 v02.01.02 3.31.2) */
+    // The memory addresses of the load state machine of the mask 070nh (KNX 03_05_02 v02.01.02 3.31.2 p. 134,
+    // 3.33.2): the management control of DMP_LoadStateMachineWrite_RCo_Mem and the load state of the interface object
+    // 0; the first octet of the control holds the object in the upper and the load event in the lower nibble
     constexpr uint16_t LOAD_CONTROL_ADDR = 0x0104;
-
-    /**
-     * Load event of DMP_LoadStateMachineWrite_RCo_Mem (KNX 03_05_02 3.31.2): Memory_Write to
-     * LOAD_CONTROL_ADDR, the way to BCU2::storeLoadState() for System B (mask0701.cpp,
-     * processApciMemoryWritePDU)
-     *
-     * @return the load state afterwards
-     */
-    uint8_t loadEventMem(SYSTEMB& bcu, const uint8_t objectIdx, const uint8_t loadControl)
-    {
-        // the first octet holds the object in the upper and the load event in the lower nibble
-        constexpr size_t LOAD_CONTROL_INDEX = 0;
-        constexpr uint8_t LOAD_CONTROL_OBJECT_Pos = 4;
-        uint8_t data[DMP_LOADSTATE_MACHINE_WRITE_RCO_MEM_LENGTH] = {};
-        data[LOAD_CONTROL_INDEX] = static_cast<uint8_t>((objectIdx << LOAD_CONTROL_OBJECT_Pos) | loadControl);
-        REQUIRE(bcu.processApciMemoryWritePDU(LOAD_CONTROL_ADDR, data, sizeof(data)));
-        return bcu.userEeprom->loadState(objectIdx);
-    }
-}
-
-namespace
-{
-    /**
-     * BCU2::storeLoadState(): the user memory can't be written for a load event of DMP_LoadStateMachineWrite_RCo_Mem,
-     * the object goes to Error; only Unload leaves Error and clears the code (03_05_01 4.2.28, 4.23.2.3.3 Table 94).
-     * The extension of the user memory is the part that fails (bcu2.cpp, storeLoadState), System B keeps the user
-     * EEPROM in RAM.
-     */
-    void loadEventMemNotStored(const Expectation expectation)
-    {
-        IAP_Init_Flash(0xff);
-        ProbeBackend backend(SYSTEMB_EXTENSION_SIZE);
-        UserMemoryExtension extension(SYSTEMB_EXTENSION_START, SYSTEMB_EXTENSION_SIZE, &backend); // outlives the bcu
-        std::unique_ptr<SYSTEMB> bcu = startSystemB();
-        bcu->setUserMemoryExtension(&extension);
-        constexpr uint8_t EXTENSION_VALUE = 0x5A;
-        int state = LS_UNLOADED;
-
-        SECTION("Load Completed of an object in Loading")
-        {
-            REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, mask07xx::loadControlIo(LC_START_LOADING)) == LS_LOADING);
-            REQUIRE(loadEvent(*bcu, OT_ADDR_TABLE, systemBSegmentIo()) == LS_LOADING);
-            REQUIRE(memoryWrite(*bcu, SYSTEMB_TABLE, 0x01));
-            REQUIRE(extension.write(SYSTEMB_EXTENSION_START, &EXTENSION_VALUE, 1));
-            backend.failFlush = true;
-            state = FAILS_HARD_IN_DEBUG(loadEventMem(*bcu, OT_ADDR_TABLE, LC_LOAD_COMPLETED));
-        }
-
-        SECTION("Start Loading of an object in Loaded")
-        {
-            // not in Loading: BCU2::userMemoryWriteFailed() doesn't touch it, SYSTEMB::loadStateWriteFailed() does
-            download(*bcu, OT_ADDR_TABLE, SYSTEMB_TABLE);
-            REQUIRE(extension.write(SYSTEMB_EXTENSION_START, &EXTENSION_VALUE, 1));
-            backend.failFlush = true;
-            state = FAILS_HARD_IN_DEBUG(loadEventMem(*bcu, OT_ADDR_TABLE, LC_START_LOADING));
-        }
-
-        checkSpecState(expectation, state, LS_ERROR);
-        checkObject(*bcu, OT_ADDR_TABLE, expectation, LS_ERROR, ERROR_CODE_GENERAL_DEVICE_FAULT);
-        checkObject(*bcu, OT_ASSOC_TABLE, expectation, LS_UNLOADED, ERROR_CODE_NO_FAULT);
-
-        backend.failFlush = false;
-        checkSpecState(expectation, loadEventMem(*bcu, OT_ADDR_TABLE, LC_UNLOAD), LS_UNLOADED);
-        checkSpecErrorCode(*bcu, OT_ADDR_TABLE, expectation, ERROR_CODE_NO_FAULT);
-    }
+    constexpr uint16_t LOAD_STATE_ADDR = 0xB6E9;
+    constexpr size_t LOAD_CONTROL_INDEX = 0;
+    constexpr uint8_t LOAD_CONTROL_OBJECT_Pos = 4;
 } // namespace
 
-TEST_CASE("SYSTEM B: a load event that can't be stored sets the load state Error, Unload clears the code",
-          "[userEeprom][loadStateError][systemB]")
+// KNX 03_05_02 v02.01.02 3.31.2 p. 134: DMP_LoadStateMachineWrite_RCo_Mem is for the mask 070nh only and not for
+// further developments, SYSTEM B loads through PID_LOAD_STATE_CONTROL. A Memory_Write of a load event at 0104h is no
+// load event, and the load states are not memory at B6E9h: SYSTEM B has no memory there (user EEPROM 3300h-3EFFh,
+// userEepromSYSTEMB.h; user RAM 05FCh-08FFh, userRamSYSTEMB.h), so both accesses fail like any access to memory that
+// is not there (03_03_07 v02.01.01 3.5.3 p. 109), also when the BCU is called directly and not over the core.
+TEST_CASE("SYSTEM B: the memory addresses of the load state machine of the mask 070nh are no load state machine",
+          "[userEeprom][systemB]")
 {
-    loadEventMemNotStored(Expectation::Spec);
-}
+    IAP_Init_Flash(0xff);
+    std::unique_ptr<SYSTEMB> bcu = startSystemB();
+    const uint8_t stateBefore = bcu->userEeprom->loadState(OT_ADDR_TABLE);
+    uint8_t startLoading[DMP_LOADSTATE_MACHINE_WRITE_RCO_MEM_LENGTH] = {};
+    startLoading[LOAD_CONTROL_INDEX] =
+            static_cast<uint8_t>((OT_ADDR_TABLE << LOAD_CONTROL_OBJECT_Pos) | LC_START_LOADING);
 
-// Interpretation, the spec assigns no error code to a failed write: the library sets the code 1, general device
-// fault (KNX 03_05_01 4.2.28, 03_07_02 20.011), and the case asserts it.
-TEST_CASE("SYSTEM B current behaviour: a load event that can't be stored sets PID_ERROR_CODE 1",
-          "[userEeprom][loadStateError][systemB][interpretation]")
-{
-    loadEventMemNotStored(Expectation::Interpretation);
+    CHECK_FALSE(bcu->processApciMemoryWritePDU(LOAD_CONTROL_ADDR, startLoading, sizeof(startLoading)));
+    CHECK(bcu->userEeprom->loadState(OT_ADDR_TABLE) == stateBefore);
+    uint8_t loadState = 0;
+    CHECK_FALSE(bcu->processApciMemoryReadPDU(LOAD_STATE_ADDR + OT_ADDR_TABLE, &loadState, sizeof(loadState)));
 }
 
 namespace
 {
     /**
-     * DMP_LoadStateMachineWrite_RCo_IO (KNX 03_05_02 3.31.3) is stored by BCU2::storeLoadState() like RCo_Mem above
-     * (propertiesSYSTEMB.cpp, propertyValueWriteTelegram); the response holds the stored state (03_03_07 3.4.4.2).
+     * DMP_LoadStateMachineWrite_RCo_IO (KNX 03_05_02 v02.01.02 3.31.3) is stored by BCU2::storeLoadState(): the user
+     * memory can't be written, the object goes to Error; only Unload leaves Error and clears the code (03_05_01
+     * v01.10.01 4.2.28, 4.23.2.3.3 Table 94). The extension of the user memory is the part that fails (bcu2.cpp,
+     * storeLoadState), System B keeps the user EEPROM in RAM. The response holds the stored state (03_03_07 3.4.4.2).
      */
     void loadEventIoNotStored(const Expectation expectation)
     {

@@ -100,17 +100,13 @@ namespace
     constexpr uint8_t MANUFACTURER_ID_HIGH_INDEX = 0;
     constexpr uint8_t MANUFACTURER_ID_LOW_INDEX = 1;
 
-    /// The load event of DMP_LoadStateMachineWrite_RCo_Mem names the interface object in bit 7..4 (03_05_02 v02.01.02
-    /// 3.31.2)
-    constexpr uint8_t LOAD_CONTROL_OBJECT_Pos = 4;
     /// Load state Unloaded (KNX 03_05_01 v01.10.01 4.23.2.3.1 Table 92)
     constexpr uint8_t LOAD_STATE_UNLOADED = 0;
 } // namespace
 
-SystemBServices::SystemBServices(SystemBStore& store, SystemBProperties& properties, const PropertyObjectList& objects,
-                                 SystemBHost& host, const uint16_t maskVersion) :
+SystemBServices::SystemBServices(SystemBStore& store, const PropertyObjectList& objects, SystemBHost& host,
+                                 const uint16_t maskVersion) :
     store(store),
-    properties(properties),
     objects(objects),
     host(host),
     maskVersion(maskVersion)
@@ -256,7 +252,7 @@ SystemBServiceResult SystemBServices::memoryWrite(const uint16_t address, const 
 
     // verify mode: a successful write is answered with the data read back, a failed one with the number 0
     const bool verify = (host.ramValue(SystemBRamValue::DeviceControl) & DEVCTRL_MEM_AUTO_RESPONSE) != 0;
-    const bool written = writeMemory(address, apdu + MEMORY_DATA_INDEX, count);
+    const bool written = host.writeMemory(address, apdu + MEMORY_DATA_INDEX, count);
     if (!verify)
     {
         return SystemBServiceResult::NoResponse;
@@ -276,7 +272,7 @@ SystemBServiceResult SystemBServices::memoryResponse(const uint16_t address, uin
     {
         count = 0;
     }
-    if (!readMemory(address, response + MEMORY_DATA_INDEX, count))
+    if (!host.readMemory(address, response + MEMORY_DATA_INDEX, count))
     {
         count = 0; // the memory is not reachable
     }
@@ -285,39 +281,6 @@ SystemBServiceResult SystemBServices::memoryResponse(const uint16_t address, uin
     response[MEMORY_ADDRESS_LOW_INDEX] = static_cast<uint8_t>(address);
     responseLength = static_cast<uint8_t>(count + MEMORY_DATA_INDEX - TPCI_OCTET_COUNT);
     return SystemBServiceResult::Response;
-}
-
-bool SystemBServices::readMemory(const uint32_t address, uint8_t* dst, const uint32_t count)
-{
-    const SystemBLayout& layout = store.memoryLayout();
-    if ((address >= LOAD_STATE_ADDRESS) && (address < LOAD_STATE_ADDRESS + layout.loadStateCount))
-    {
-        // the stored octets from the load state of the object on, as the BCU reads them (03_05_02 v02.01.02 3.33.2)
-        const uint32_t loadStates = layout.start + layout.loadStateOffset;
-        return store.read(loadStates + (address - LOAD_STATE_ADDRESS), dst, count);
-    }
-    return host.readMemory(address, dst, count);
-}
-
-bool SystemBServices::writeMemory(const uint32_t address, const uint8_t* src, const uint32_t count)
-{
-    if (address != LOAD_CONTROL_ADDRESS)
-    {
-        return host.writeMemory(address, src, count);
-    }
-
-    if (count == 0)
-    {
-        return false; // no load event
-    }
-    const uint8_t objectIdx = src[0] >> LOAD_CONTROL_OBJECT_Pos;
-    if (objectIdx >= store.memoryLayout().loadStateCount)
-    {
-        return false;
-    }
-    const uint8_t state = properties.loadEvent(objectIdx, src, count);
-    static_cast<void>(host.storeLoadState(objectIdx, state)); // read at LOAD_STATE_ADDRESS, also Error
-    return true;
 }
 
 SystemBServiceResult SystemBServices::masterReset(const uint8_t* apdu, const uint8_t apduLength, uint8_t* response,

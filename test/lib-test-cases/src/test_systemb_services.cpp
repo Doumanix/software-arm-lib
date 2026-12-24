@@ -184,7 +184,7 @@ namespace
         FakeHost host{store};
         SystemBProperties properties{store, host, VALUE_OFFSETS};
         PropertyObjectList list{properties.objects(), SystemBProperties::OBJECT_COUNT};
-        SystemBServices services{store, properties, list, host, MASK_VERSION};
+        SystemBServices services{store, list, host, MASK_VERSION};
         uint8_t response[APDU_SIZE] = {};
         uint8_t responseLength = 0;
 
@@ -277,38 +277,33 @@ TEST_CASE("SystemBServices A_Memory_Write with and without verify", "[systemb][s
     }
 }
 
-// KNX 03_05_02 3.28.2 (DMP_LoadStateMachineWrite_RCo_Mem): a memory write at 0104h is a load event, the interface
-// object in bit 7..4 and the event in bit 3..0 of the first octet (03_05_01 4.23.2.3.2 Table 93); 3.30.2
-// (DMP_LoadStateMachineRead_RCo_Mem): the load states are read from B6E9h on. An object without a load state machine
-// rejects the event.
-TEST_CASE("SystemBServices load state machine over A_Memory_Write and A_Memory_Read", "[systemb][services]")
+// KNX 03_05_02 v02.01.02 3.31.2 p. 134 and 3.33.2: DMP_LoadStateMachineWrite_RCo_Mem (0104h) and
+// DMP_LoadStateMachineRead_RCo_Mem (from B6E9h on) are for the mask 070nh only and not for further developments, the
+// core has no load state machine in the memory. A write of a load event at 0104h is an ordinary memory write to the
+// host and changes no load state; a read from B6E9h, where the host has no memory, is answered with the number 0
+// (03_03_07 v02.01.01 3.5.3 p. 109).
+TEST_CASE("SystemBServices A_Memory_Write and A_Memory_Read at the load state machine of the mask 070nh",
+          "[systemb][services]")
 {
     ServicesFixture f;
     f.host.ram[static_cast<uint8_t>(SystemBRamValue::DeviceControl)] = DEVICE_CONTROL_VERIFY;
+    constexpr uint16_t LOAD_CONTROL_ADDRESS = 0x0104;
     constexpr uint8_t OBJECT_EVENT = (ADDRESS_TABLE << 4) | LOAD_EVENT_START;
     const uint8_t startLoading[] = {0x02, 0x8A, 0x01, 0x04, OBJECT_EVENT, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    const int storedBefore = f.host.storedLoadStates;
 
     REQUIRE(f.request(APCI_MEMORY_WRITE_PDU, startLoading, lengthOf(sizeof(startLoading))) ==
             SystemBServiceResult::Response);
-    CHECK(f.store.loadState(ADDRESS_TABLE) == LOADING);
+    CHECK(f.store.loadState(ADDRESS_TABLE) == UNLOADED);
+    CHECK(f.host.storedLoadStates == storedBefore);
+    CHECK(f.host.memory[LOAD_CONTROL_ADDRESS - HOST_MEMORY_START] == OBJECT_EVENT);
 
     const uint8_t readLoadState[] = {0x02, 0x01, 0xB6, 0xE9 + ADDRESS_TABLE};
     REQUIRE(f.request(APCI_MEMORY_READ_PDU, readLoadState, lengthOf(sizeof(readLoadState))) ==
             SystemBServiceResult::Response);
-    const uint8_t expected[] = {0x02, 0x41, 0xB6, 0xE9 + ADDRESS_TABLE, LOADING};
+    const uint8_t expected[] = {0x02, 0x40, 0xB6, 0xE9 + ADDRESS_TABLE};
     REQUIRE(f.responseLength == lengthOf(sizeof(expected)));
     CHECK(memcmp(f.response, expected, sizeof(expected)) == 0);
-
-    SECTION("an object beyond the load state machines rejects the event")
-    {
-        constexpr uint8_t NO_OBJECT = SystemBProperties::OBJECT_COUNT << 4 | LOAD_EVENT_START;
-        const uint8_t rejected[] = {0x02, 0x8A, 0x01, 0x04, NO_OBJECT, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-        const int storedBefore = f.host.storedLoadStates;
-        REQUIRE(f.request(APCI_MEMORY_WRITE_PDU, rejected, lengthOf(sizeof(rejected))) ==
-                SystemBServiceResult::Response);
-        CHECK(f.responseLength == 3); // number 0: address only (Figure 75)
-        CHECK(f.host.storedLoadStates == storedBefore);
-    }
 }
 
 // KNX 03_03_07 3.4.2.1 Figures 36 and 38: A_DeviceDescriptor_Read (0300h | type) of the type 0 is answered with the

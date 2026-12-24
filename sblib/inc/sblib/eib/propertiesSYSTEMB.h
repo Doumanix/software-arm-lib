@@ -39,7 +39,7 @@ public:
     explicit PropertiesSYSTEMB(SYSTEMB* bcuInstance) : PropertiesMASK0701((MASK0701*)bcuInstance), bcu(bcuInstance) {}
 
     /**
-     * A load event of DMP_LoadStateMachineWrite_RCo_IO or _RCo_Mem (KNX 03_05_02 v02.01.02 3.31.3, 3.31.2), see
+     * A load event of DMP_LoadStateMachineWrite_RCo_IO (KNX 03_05_02 v02.01.02 3.31.3), see
      * SystemBProperties::loadEvent().
      */
     int loadProperty(int objectIdx, const uint8_t* data, int len) override;

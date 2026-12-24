@@ -45,8 +45,11 @@ enum class SystemBServiceResult : uint8_t
  * @details An APDU starts with the TPCI octet, which holds the upper bits of the APCI (the octet telegramTpciIndex()
  *          of a frame). The lengths count the octets behind the TPCI octet, like the length field of a frame and
  *          telegramSetApduLength(); the checksum is not part of the APDU. The core knows no BCU and no bus.
- *          The memory of the device beyond the addresses of the load state machines (@ref LOAD_CONTROL_ADDRESS,
- *          @ref LOAD_STATE_ADDRESS) is reached through the host (@ref SystemBHost::readMemory).
+ *          The memory of the device is reached through the host (@ref SystemBHost::readMemory). The core has no load
+ *          state machine in the memory: DMP_LoadStateMachineWrite_RCo_Mem (address 0104h) and
+ *          DMP_LoadStateMachineRead_RCo_Mem are for the mask 070nh only and not for further developments (KNX 03_05_02
+ *          v02.01.02 3.31.2 p. 134, 3.33.2), the load procedures of the mask 07B0h use PID_LOAD_STATE_CONTROL. An
+ *          A_Memory_Read or A_Memory_Write to these addresses goes to the host like one to any other address.
  *
  *          The user memory of A_UserMemory_Read and A_UserMemory_Write (KNX 03_03_07 v02.01.01 3.5.6) is the allocation
  *          range of the store, [SystemBLayout::allocationStart, SystemBLayout::allocationEnd): the memory that the data
@@ -59,13 +62,11 @@ class SystemBServices final
 public:
     /**
      * @param store           the store of the device, must outlive the services
-     * @param properties      the handler of the interface objects 0 to 5, for the load events of a memory write
      * @param objects         the interface objects of the device (the objects 0 to 5 first), must outlive the services
      * @param host            the host of the device, must outlive the services
      * @param maskVersion     the device descriptor type 0 (KNX 03_05_01 v01.10.01 4.1)
      */
-    SystemBServices(SystemBStore& store, SystemBProperties& properties, const PropertyObjectList& objects,
-                    SystemBHost& host, uint16_t maskVersion);
+    SystemBServices(SystemBStore& store, const PropertyObjectList& objects, SystemBHost& host, uint16_t maskVersion);
     SystemBServices(const SystemBServices&) = delete;
     SystemBServices& operator=(const SystemBServices&) = delete;
 
@@ -138,12 +139,6 @@ public:
      */
     void afterResponseSent();
 
-    /// Address of DMP_LoadStateMachineWrite_RCo_Mem (KNX 03_05_02 v02.01.02 3.31.2), as in the BCU 2 memory map
-    static constexpr uint16_t LOAD_CONTROL_ADDRESS = 0x104;
-    /// Address of the load state of the interface object 0 for DMP_LoadStateMachineRead_RCo_Mem (KNX 03_05_02 v02.01.02
-    /// 3.33.2), as in the BCU 2 memory map; the load states of the next objects follow
-    static constexpr uint16_t LOAD_STATE_ADDRESS = 0xB6E9;
-
 private:
     /// A_Memory_Read and A_Memory_Write (KNX 03_03_07 v02.01.01 3.5.3, 3.5.4) with verify (KNX 03_05_01 v01.10.01
     /// 4.2.14)
@@ -154,10 +149,6 @@ private:
                                      uint8_t& responseLength);
     /// A_Memory_Response with @p count octets read from @p address, the number 0 if they are not readable
     SystemBServiceResult memoryResponse(uint16_t address, uint8_t count, uint8_t* response, uint8_t& responseLength);
-    /// Reads the memory, the load states of DMP_LoadStateMachineRead_RCo_Mem or else through the host
-    bool readMemory(uint32_t address, uint8_t* dst, uint32_t count);
-    /// Writes the memory, a load event of DMP_LoadStateMachineWrite_RCo_Mem or else through the host
-    bool writeMemory(uint32_t address, const uint8_t* src, uint32_t count);
     /// A_Restart with a Master Reset (KNX 03_03_07 v02.01.01 3.4.2.2, 03_05_02 v02.01.02 3.7.1.2)
     SystemBServiceResult masterReset(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                      uint8_t& responseLength);
@@ -219,7 +210,6 @@ private:
     void resetToDefaultState();
 
     SystemBStore& store;
-    SystemBProperties& properties;
     const PropertyObjectList& objects;
     SystemBHost& host;
     const uint16_t maskVersion;

@@ -284,7 +284,7 @@ namespace systemBTransportFixture
         LinkHost host{store};
         SystemBProperties properties{store, host, systemBServicesFixture::VALUE_OFFSETS};
         PropertyObjectList list{properties.objects(), SystemBProperties::OBJECT_COUNT};
-        SystemBServices services{store, properties, list, host, systemBServicesFixture::MASK_VERSION};
+        SystemBServices services{store, list, host, systemBServicesFixture::MASK_VERSION};
         SystemBTransport transport{services};
         FakeLink tpLine;
         FakeLink tunnel;
