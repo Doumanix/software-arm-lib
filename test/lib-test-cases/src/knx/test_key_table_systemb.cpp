@@ -27,7 +27,7 @@ namespace
     /** The key of the level @p level in the key table of the user EEPROM */
     uint32_t storedKey(const SYSTEMB& bcu, const uint8_t level)
     {
-        return static_cast<const UserEepromSYSTEMB*>(bcu.userEeprom)->accessKey(level);
+        return static_cast<const UserEepromSYSTEMB*>(bcu.userEeprom)->store().accessKey(level);
     }
 
     /** A System B with the user EEPROM in RAM and the flash */

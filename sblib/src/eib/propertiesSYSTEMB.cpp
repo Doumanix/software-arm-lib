@@ -41,11 +41,6 @@ int PropertiesSYSTEMB::loadProperty(const int objectIdx, const uint8_t* data, co
     return bcu->systemBProperties().loadEvent(static_cast<uint8_t>(objectIdx), data, len);
 }
 
-uint16_t PropertiesSYSTEMB::crc16(const uint8_t* ptr, const int len)
-{
-    return SystemBProperties::crc16(ptr, static_cast<uint32_t>(len));
-}
-
 bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const PropertyID propertyId, const int index,
                                                  uint8_t* sendBuffer)
 {

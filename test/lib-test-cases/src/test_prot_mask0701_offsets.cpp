@@ -279,7 +279,7 @@ namespace
             case PID_TABLE_REFERENCE:
                 return layout.start + layout.tableAddrOffsets[tableIdx];
             case PID_MCB_TABLE:
-                return UserEepromSYSTEMB::mcbElementAddress(tableIdx, 1);
+                return layout.start + layout.mcbElementOffset(tableIdx, 1);
             case PID_SERVICE_CONTROL:
                 return layout.start + PropertiesSYSTEMB::VALUE_OFFSETS.offset(SystemBValue::ServiceControl);
             case PID_SERIAL_NUMBER:

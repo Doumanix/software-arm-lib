@@ -35,9 +35,10 @@ public:
 
     /**
      * The memory control blocks (PID_MCB_TABLE, KNX 03_05_01 v01.10.01 4.2.27, Table 12) of the five tables lie one
-     * behind the other in [MCB_FIELD_START, MCB_FIELD_END), each table with mcbElements() elements of MCB_ELEMENT_SIZE
-     * octets: segment size (4 octets, big endian), CRC control byte, read access (bit 7..4) and write access (bit
-     * 3..0), CRC (2 octets, big endian). The MCBs at 0x334D-0x3374 of former versions are not used any more.
+     * behind the other in [MCB_FIELD_START, MCB_FIELD_END), each table with SystemBStore::mcbElements() elements of
+     * MCB_ELEMENT_SIZE octets: segment size (4 octets, big endian), CRC control byte, read access (bit 7..4) and write
+     * access (bit 3..0), CRC (2 octets, big endian). The MCBs at 0x334D-0x3374 of former versions are not used any
+     * more.
      */
     static constexpr uint32_t MCB_FIELD_START = USER_EEPROM_START + 0x90; //!< 0x3390
     static constexpr uint32_t MCB_FIELD_END = USER_EEPROM_START + 0xC8;   //!< 0x33C8, behind the last element
@@ -46,7 +47,7 @@ public:
     /**
      * The sizes of the segments that the data relative allocation (KNX 03_05_03 v02.01.01 3.5.1.2) handed out lie one
      * behind the other in [ALLOCATION_SIZE_FIELD_START, ALLOCATION_SIZE_FIELD_END), one per table in the order of
-     * mcbElements(), 4 octets big endian each, 0 for a table without a segment. They are independent of the MCB, whose
+     * the MCBs, 4 octets big endian each, 0 for a table without a segment. They are independent of the MCB, whose
      * elements the Management Client writes with the sizes of subsegments (03_05_01 v01.10.01 4.2.27, 4.20.3.3.7).
      */
     static constexpr uint32_t ALLOCATION_SIZE_FIELD_START = MCB_FIELD_END; //!< 0x33C8
@@ -89,183 +90,10 @@ public:
     bool setAddrTabAddr(const uint16_t value) override { return systemBStore.setTableAddr(0, value); }
     bool setAssocTabAddr(const uint16_t value) override { return systemBStore.setTableAddr(1, value); }
 
-    /**
-     * Number of elements of the MCB of a table. The address table, the association table and the group object table
-     * use the checksum only and have 1 element (03_05_01 v01.10.01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5). The number of
-     * an application program is fixed by the device, at least 1 (4.20.3.3.7): 3 for the application program 1, which
-     * the load procedure of the ETS application writes and reads with 3 elements, 1 for the application program 2.
-     *
-     * @param tableIdx  0 address table, 1 association table, 2 communication objects table,
-     *                  3 EIB object table (application program 1), 4 communication objects segment 0
-     *                  (application program 2)
-     * @return the number of elements, 0 if @p tableIdx is invalid
-     */
-    [[nodiscard]] static constexpr uint32_t mcbElements(const uint32_t tableIdx)
-    {
-        if (tableIdx >= MCB_COUNT)
-        {
-            return 0;
-        }
-        return LAYOUT.mcbElementCounts[tableIdx];
-    }
-
-    /**
-     * Address of an element of the MCB of a table, from the layout of the store.
-     *
-     * @param element  1 to mcbElements(), like the start index of PID_MCB_TABLE
-     * @return the address of the first octet of the element, 0 if @p tableIdx or @p element is invalid
-     */
-    [[nodiscard]] static constexpr uint32_t mcbElementAddress(const uint32_t tableIdx, const uint32_t element)
-    {
-        const uint32_t offset = LAYOUT.mcbElementOffset(tableIdx, element);
-        if (offset == 0)
-        {
-            return 0;
-        }
-        return USER_EEPROM_START + offset;
-    }
-
-    /**
-     * Setters for the MCBs of the five tables, they write through the Memory API. The allocation writes the size of
-     * the segment into the element 1, the transition to Loaded the CRC of the subsegment into each element.
-     *
-     * @param tableIdx  see mcbElements()
-     * @param element   1 to mcbElements()
-     * @return false if @p tableIdx or @p element is invalid or the write is rejected
-     */
-    bool setMcbSize(const uint32_t tableIdx, const uint32_t size, const uint32_t element = 1)
-    {
-        return systemBStore.setMcbSize(tableIdx, size, element);
-    }
-
-    bool setMcbCrc(const uint32_t tableIdx, const uint16_t crc, const uint32_t element = 1)
-    {
-        return systemBStore.setMcbCrc(tableIdx, crc, element);
-    }
-
-    bool setMcbAccess(const uint32_t tableIdx, const uint8_t access, const uint32_t element = 1)
-    {
-        return systemBStore.setMcbAccess(tableIdx, access, element);
-    }
-
-    /**
-     * Sets the access byte of the MCB of the tables 0 to 2 to MCB_ACCESS_LOWEST_LEVEL. The access of the application
-     * programs is not fixed by the spec and is not changed.
-     *
-     * @return false if @p tableIdx is invalid or the write is rejected
-     */
-    bool setDefaultMcbAccess(const uint32_t tableIdx) { return systemBStore.setDefaultMcbAccess(tableIdx); }
-
-    /**
-     * Sets all octets of all elements of the MCB of a table to 0 through the Memory API.
-     *
-     * @param tableIdx  see mcbElements()
-     * @return false if @p tableIdx is invalid or the write is rejected
-     */
-    bool clearMcb(const uint32_t tableIdx) { return systemBStore.clearMcb(tableIdx); }
-
-    /// Segment size of an element of the MCB, 0 if @p tableIdx or @p element is invalid
-    [[nodiscard]] uint32_t mcbSize(const uint32_t tableIdx, const uint32_t element = 1) const
-    {
-        return systemBStore.mcbSize(tableIdx, element);
-    }
-
-    /// CRC control byte of an element of the MCB (03_05_01 v01.10.01 4.2.27.1.1), 0 if @p tableIdx or @p element is
-    /// invalid
-    [[nodiscard]] uint8_t mcbCrcControl(const uint32_t tableIdx, const uint32_t element = 1) const
-    {
-        return systemBStore.mcbCrcControl(tableIdx, element);
-    }
-
-    /// Read access (bit 7..4) and write access (bit 3..0) of an element of the MCB, 0 if it is invalid
-    [[nodiscard]] uint8_t mcbAccess(const uint32_t tableIdx, const uint32_t element = 1) const
-    {
-        return systemBStore.mcbAccess(tableIdx, element);
-    }
-
-    /// CRC of an element of the MCB (03_05_01 v01.10.01 4.2.27.1.2), 0 if @p tableIdx or @p element is invalid
-    [[nodiscard]] uint16_t mcbCrc(const uint32_t tableIdx, const uint32_t element = 1) const
-    {
-        return systemBStore.mcbCrc(tableIdx, element);
-    }
-
     /// Size of the allocated segment of the table, 0 if it has none or @p tableIdx is invalid
     [[nodiscard]] uint32_t allocationSize(const uint32_t tableIdx) const
     {
         return systemBStore.allocationSize(tableIdx);
-    }
-
-    /// Sets the size of the allocated segment through the Memory API, false if @p tableIdx is invalid or not written
-    bool setAllocationSize(const uint32_t tableIdx, const uint32_t size)
-    {
-        return systemBStore.setAllocationSize(tableIdx, size);
-    }
-
-    /// Address of the table, 0 if it is not allocated or @p tableIdx is invalid
-    [[nodiscard]] uint32_t tableAddr(const uint32_t tableIdx) const { return systemBStore.tableAddr(tableIdx); }
-
-    /// Sets the address of the table through the Memory API, false if @p tableIdx is invalid or the write is rejected
-    bool setTableAddr(const uint32_t tableIdx, const uint16_t value)
-    {
-        return systemBStore.setTableAddr(tableIdx, value);
-    }
-
-    /**
-     * Error code of the table (PID_ERROR_CODE, DPT_ErrorClass_System, KNX 03_05_01 v01.10.01 4.2.28). It is stored in
-     * the EEPROM like the load state, because it belongs to the load state Error.
-     *
-     * @param tableIdx  0 address table, 1 association table, 2 communication objects table,
-     *                  3 EIB object table, 4 communication objects segment 0
-     * @return the error code, 0 (no error) if @p tableIdx is invalid
-     */
-    [[nodiscard]] uint8_t errorCode(const uint32_t tableIdx) const { return systemBStore.errorCode(tableIdx); }
-
-    /// Sets the error code of the table through the Memory API, false if @p tableIdx is invalid or the write is
-    /// rejected
-    bool setErrorCode(const uint32_t tableIdx, const uint8_t code) { return systemBStore.setErrorCode(tableIdx, code); }
-
-    /// The key of the access level @p level (03_03_07 v02.01.01 3.5.8), KEY_INVALID for a level without a key
-    [[nodiscard]] uint32_t accessKey(const uint32_t level) const { return systemBStore.accessKey(level); }
-
-    /// Sets the key of the access level @p level through the Memory API, KEY_INVALID removes it; false if the level has
-    /// no key or the write is rejected
-    bool setAccessKey(const uint32_t level, const uint32_t key) { return systemBStore.setAccessKey(level, key); }
-
-    /**
-     * Upper end of the segments of the tables in use (address and allocationSize() != 0), at least ALLOCATION_START.
-     * The table @p exceptIdx is not counted, so that its segment is free for a new allocation.
-     *
-     * @param exceptIdx table to ignore, a value >= 5 ignores none
-     * @return first address behind the topmost segment
-     */
-    [[nodiscard]] uint32_t allocatedEnd(const uint32_t exceptIdx = MCB_COUNT) const
-    {
-        return systemBStore.allocatedEnd(exceptIdx);
-    }
-
-    /**
-     * Start of the lowest segment of another table at or above @p address, size 0 segments are not counted.
-     *
-     * @param exceptIdx table to ignore, a value >= 5 ignores none
-     * @return the start address or ALLOCATION_END if there is none
-     */
-    [[nodiscard]] uint32_t nextSegmentStart(const uint32_t address, const uint32_t exceptIdx = MCB_COUNT) const
-    {
-        return systemBStore.nextSegmentStart(address, exceptIdx);
-    }
-
-    /**
-     * Lowest address in the allocation range where a segment of @p size octets fits between the segments of the
-     * other tables, see SystemBStore::lowestFreeAddress().
-     *
-     * @param tableIdx  table whose segment is free, a value >= 5 frees none
-     * @param size      size of the segment in octets
-     * @return the address, or the end of the topmost segment (allocatedEnd()) if there is no gap that is large
-     *         enough; the caller checks this one against ALLOCATION_END
-     */
-    [[nodiscard]] uint32_t lowestFreeAddress(const uint32_t tableIdx, const uint32_t size) const
-    {
-        return systemBStore.lowestFreeAddress(tableIdx, size);
     }
 
 protected:
@@ -318,7 +146,14 @@ private:
     static constexpr uint32_t assocTabAddrOffset = 0x23; //!< 0x3323-0x3324
 
     static constexpr uint32_t MCB_COUNT = SystemBLayout::TABLE_COUNT;
-    static constexpr uint32_t MCB_ELEMENT_COUNTS[MCB_COUNT] = {1, 1, 1, 3, 1}; //!< see mcbElements()
+    /**
+     * Number of elements of the MCB of each table. The address table, the association table and the group object
+     * table use the checksum only and have 1 element (03_05_01 v01.10.01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5). The
+     * number of an application program is fixed by the device, at least 1 (4.20.3.3.7): 3 for the application program
+     * 1, which the load procedure of the ETS application writes and reads with 3 elements, 1 for the application
+     * program 2.
+     */
+    static constexpr uint32_t MCB_ELEMENT_COUNTS[MCB_COUNT] = {1, 1, 1, 3, 1};
 
     // element 1 of the MCB of each table in the MCB field, the elements of a table follow each other
     static constexpr uint32_t addrTabMcbOffset = MCB_FIELD_START - USER_EEPROM_START;            //!< 0x3390-0x3397
@@ -376,7 +211,7 @@ private:
     static_assert(ALLOCATION_SIZE_FIELD_END <= USER_EEPROM_START + BCU2_HEAD_OFFSET,
                   "the allocation sizes must end before the head inherited from BCU2");
 
-    // the store and mcbElementAddress() find the MCBs where the properties (friend PropertiesSYSTEMB) expect them
+    // the store finds the MCBs where the properties (friend PropertiesSYSTEMB) expect them
     static_assert(LAYOUT.mcbElementOffset(0, 1) == addrTabMcbOffset, "MCB of the address table moved");
     static_assert(LAYOUT.mcbElementOffset(1, 1) == assocTabMcbOffset, "MCB of the association table moved");
     static_assert(LAYOUT.mcbElementOffset(2, 1) == commsTabMcbOffset, "MCB of the group object table moved");

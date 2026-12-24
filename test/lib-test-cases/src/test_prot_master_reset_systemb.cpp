@@ -19,6 +19,8 @@
 #define LoadStateError (0x03)
 #define ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY (0x06)
 
+constexpr uint32_t FIRST_ELEMENT = 1; // element 1 of an MCB, like the start index of PID_MCB_TABLE
+
 // The reset of the device is observed by the callback that the BCU calls directly before the reset
 // (UsrCallbackType::reset). The callback takes a snapshot of the user EEPROM image at this point, which is what the
 // flush writes to the flash. The reset itself does nothing on the host (NVIC_SystemReset() of the CPU emulation).
@@ -82,11 +84,11 @@ public:
         for (uint32_t i = 0; i < 5; i++)
         {
             snapshot.loadState[i] = eeprom->loadState(i + 1);
-            snapshot.errorCode[i] = eeprom->errorCode(i);
-            snapshot.tableAddr[i] = eeprom->tableAddr(i);
-            snapshot.mcbSize[i] = eeprom->mcbSize(i);
+            snapshot.errorCode[i] = eeprom->store().errorCode(i);
+            snapshot.tableAddr[i] = eeprom->store().tableAddr(i);
+            snapshot.mcbSize[i] = eeprom->store().mcbSize(i, FIRST_ELEMENT);
             snapshot.allocationSize[i] = eeprom->allocationSize(i);
-            snapshot.mcbAccess[i] = eeprom->mcbAccess(i);
+            snapshot.mcbAccess[i] = eeprom->store().mcbAccess(i, FIRST_ELEMENT);
         }
         memcpy(snapshot.table1, bcuUnderTest->userMemoryPtr(0x3710), sizeof(snapshot.table1));
         memcpy(snapshot.table2, bcuUnderTest->userMemoryPtr(0x3718), sizeof(snapshot.table2));
@@ -431,9 +433,9 @@ static void checkMcbWritten([[maybe_unused]] void* state, [[maybe_unused]] unsig
 {
     auto* eeprom = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom);
     uint8_t element[8] = {};
-    REQUIRE(eeprom->read(UserEepromSYSTEMB::mcbElementAddress(3, 2), element, sizeof(element)));
+    REQUIRE(eeprom->read(eeprom->store().mcbElementAddress(3, 2), element, sizeof(element)));
     CHECK(memcmp(element, mcbElement2, sizeof(element)) == 0);
-    REQUIRE(eeprom->read(UserEepromSYSTEMB::mcbElementAddress(3, 3), element, sizeof(element)));
+    REQUIRE(eeprom->read(eeprom->store().mcbElementAddress(3, 3), element, sizeof(element)));
     CHECK(memcmp(element, mcbElement3, sizeof(element)) == 0);
 }
 static Telegrams telCheckMcbWritten()
@@ -447,25 +449,25 @@ static void checkMcbAfterReset([[maybe_unused]] void* state, [[maybe_unused]] un
 {
     auto* eeprom = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom);
     CHECK(resetCallback.resetCount == 1);
-    CHECK(eeprom->mcbSize(3, 1) == 0);
-    CHECK(eeprom->mcbCrc(3, 1) == 0);
+    CHECK(eeprom->store().mcbSize(3, 1) == 0);
+    CHECK(eeprom->store().mcbCrc(3, 1) == 0);
     for (uint32_t i = 0; i < 5; i++)
     {
         CHECK(eeprom->allocationSize(i) == 0);
     }
     // the lowest access level for the address, association and group object table, 0 for the application programs
-    CHECK(eeprom->mcbAccess(0) == 0x33);
-    CHECK(eeprom->mcbAccess(1) == 0x33);
-    CHECK(eeprom->mcbAccess(2) == 0x33);
-    CHECK(eeprom->mcbAccess(3) == 0x00);
-    CHECK(eeprom->mcbAccess(4) == 0x00);
+    CHECK(eeprom->store().mcbAccess(0, FIRST_ELEMENT) == 0x33);
+    CHECK(eeprom->store().mcbAccess(1, FIRST_ELEMENT) == 0x33);
+    CHECK(eeprom->store().mcbAccess(2, FIRST_ELEMENT) == 0x33);
+    CHECK(eeprom->store().mcbAccess(3, FIRST_ELEMENT) == 0x00);
+    CHECK(eeprom->store().mcbAccess(4, FIRST_ELEMENT) == 0x00);
 
     // all elements are cleared, also the elements 2 and 3 that the ETS wrote
     const uint8_t zero[8] = {};
     uint8_t element[8] = {};
-    REQUIRE(eeprom->read(UserEepromSYSTEMB::mcbElementAddress(3, 2), element, sizeof(element)));
+    REQUIRE(eeprom->read(eeprom->store().mcbElementAddress(3, 2), element, sizeof(element)));
     CHECK(memcmp(element, zero, sizeof(element)) == 0);
-    REQUIRE(eeprom->read(UserEepromSYSTEMB::mcbElementAddress(3, 3), element, sizeof(element)));
+    REQUIRE(eeprom->read(eeprom->store().mcbElementAddress(3, 3), element, sizeof(element)));
     CHECK(memcmp(element, zero, sizeof(element)) == 0);
 }
 static Telegrams telCheckMcbAfterReset()

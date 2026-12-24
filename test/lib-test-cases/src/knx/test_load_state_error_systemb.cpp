@@ -372,7 +372,7 @@ namespace
                 case PID_TABLE_REFERENCE:
                     return layout.start + layout.tableAddrOffsets[tableIdx];
                 case PID_MCB_TABLE:
-                    return UserEepromSYSTEMB::mcbElementAddress(tableIdx, 1);
+                    return layout.start + layout.mcbElementOffset(tableIdx, 1);
                 case PID_PROGRAM_VERSION:
                     REQUIRE(objectIdx == OBJECT_IDX_APPLICATION_PROGRAM1);
                     return layout.start + PropertiesSYSTEMB::VALUE_OFFSETS.offset(SystemBValue::Program1Version);
@@ -560,10 +560,10 @@ TEST_CASE("SYSTEM B current behaviour: a failed write of a key is answered with 
     constexpr uint8_t KEY_RESPONSE_FAILED = 0xFF;
     RejectingFixture f;
     const auto* const keys = static_cast<const UserEepromSYSTEMB*>(f.bcu.userEeprom);
-    const uint32_t keyBefore = keys->accessKey(LEVEL_1);
+    const uint32_t keyBefore = keys->store().accessKey(LEVEL_1);
     f.eeprom->rejectWrites(KEY_LEVEL_1_ADDRESS, KEY_SIZE);
 
     CHECK(FAILS_HARD_IN_DEBUG(keyWrite(f.bcu, LEVEL_1, KEY)) == KEY_RESPONSE_FAILED);
     CHECK(f.eeprom->rejectedWrites > 0);
-    CHECK(keys->accessKey(LEVEL_1) == keyBefore);
+    CHECK(keys->store().accessKey(LEVEL_1) == keyBefore);
 }

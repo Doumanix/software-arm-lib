@@ -444,8 +444,8 @@ TEST_CASE("SYSTEMB address table and association table read no further than thei
     uint8_t* const rawAssociationTableData =
         &userEeprom->mirror()[ASSOCIATION_TABLE_ADDRESS - userEeprom->startAddr()];
     putTableCount(rawAssociationTableData, NAMED_ENTRIES);
-    REQUIRE(userEeprom->setAllocationSize(ADDRESS_TABLE_INDEX, ADDRESS_SEGMENT_SIZE));
-    REQUIRE(userEeprom->setAllocationSize(ASSOCIATION_TABLE_INDEX, ASSOCIATION_SEGMENT_SIZE));
+    REQUIRE(userEeprom->store().setAllocationSize(ADDRESS_TABLE_INDEX, ADDRESS_SEGMENT_SIZE));
+    REQUIRE(userEeprom->store().setAllocationSize(ASSOCIATION_TABLE_INDEX, ASSOCIATION_SEGMENT_SIZE));
 
     SECTION("the last entry of the allocation is read")
     {
@@ -470,8 +470,8 @@ TEST_CASE("SYSTEMB address table and association table read no further than thei
 
     SECTION("without an allocation size the head decides")
     {
-        REQUIRE(userEeprom->setAllocationSize(ADDRESS_TABLE_INDEX, 0));
-        REQUIRE(userEeprom->setAllocationSize(ASSOCIATION_TABLE_INDEX, 0));
+        REQUIRE(userEeprom->store().setAllocationSize(ADDRESS_TABLE_INDEX, 0));
+        REQUIRE(userEeprom->store().setAllocationSize(ASSOCIATION_TABLE_INDEX, 0));
         CHECK(table.bcu.addrTables->readAddrTable(ADDRESS_SEGMENT_SIZE, entry, ADDRESS_ENTRY_SIZE));
         CHECK(table.bcu.addrTables->readAssocTable(ASSOCIATION_SEGMENT_SIZE, entry, ASSOCIATION_ENTRY_SIZE));
     }
