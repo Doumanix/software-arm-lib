@@ -383,6 +383,44 @@ TEST_CASE("SystemBProperties address table: the CRC of the MCB matches the examp
     CHECK(crc == CRC_OF_THE_EXAMPLE);
 }
 
+// KNX 03_05_01 v01.10.01 4.2.27.1.2 (p. 39): the device calculates the CRC on the transition from Loading to Loaded.
+// No Operation and Load Completed in Loaded are no transition (Table 94), so after a write of the memory in Loaded the
+// MCB keeps the CRC of the loaded content and shows the change.
+TEST_CASE("SystemBProperties address table: a write in Loaded and No Operation keep the CRC", "[systemb][properties]")
+{
+    CoreFixture f;
+    constexpr uint16_t CRC_OF_THE_EXAMPLE = 0xE5CC; // "123456789", see the test of the CRC above
+    const uint8_t example[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
+    const uint8_t start[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_START};
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, start, LOAD_CONTROL_LENGTH, f.response));
+    uint8_t allocation[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_ADDITIONAL, SEGMENT_DATA_RELATIVE_ALLOCATION};
+    allocation[ALLOCATION_SIZE_LOW_INDEX] = sizeof(example);
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, allocation, LOAD_CONTROL_LENGTH,
+                              f.response));
+    const uint32_t segment = f.store.tableAddr(ADDRESS_TABLE_IDX);
+    REQUIRE(f.store.write(segment, example, sizeof(example)));
+    const uint8_t completed[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_COMPLETED};
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, completed, LOAD_CONTROL_LENGTH,
+                              f.response));
+    REQUIRE(f.value[0] == LOADED);
+
+    const uint8_t changed = '0';
+    REQUIRE(f.store.write(segment, &changed, sizeof(changed)));
+    const uint8_t noOperation[LOAD_CONTROL_LENGTH] = {};
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, noOperation, LOAD_CONTROL_LENGTH,
+                              f.response));
+    REQUIRE(f.value[0] == LOADED);
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, completed, LOAD_CONTROL_LENGTH,
+                              f.response));
+    REQUIRE(f.value[0] == LOADED);
+
+    REQUIRE(f.list.valueRead(ADDRESS_TABLE, Pid::McbTable, 1, 1, f.response));
+    REQUIRE(f.response.length == MCB_ELEMENT_SIZE);
+    const auto crc =
+            static_cast<uint16_t>((f.value[MCB_CRC_HIGH_INDEX] << BITS_PER_OCTET) | f.value[MCB_CRC_LOW_INDEX]);
+    CHECK(crc == CRC_OF_THE_EXAMPLE);
+}
+
 // KNX 03_05_01 v01.10.01 4.23.2.3.2 (p. 294): unknown events shall be ignored. The load event is the whole first octet
 // of the Load Control (Table 93, 03_05_02 v02.01.02 3.31.3), 13h is none of the events, also if its lower nibble is
 // the Additional Load Controls (03h) that would take Loaded to Error (Table 94).

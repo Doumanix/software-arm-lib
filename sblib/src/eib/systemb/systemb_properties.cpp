@@ -460,11 +460,23 @@ uint8_t SystemBProperties::loadEvent(const uint8_t objectIdx, const uint8_t* dat
         return loadStateMachine(objectIdx, data, 0);
     }
 
+    // The actions below belong to the transition or to the event, not to the resulting state: the CRC to the
+    // transition from Loading to Loaded (KNX 03_05_01 v01.10.01 4.2.27.1.2 p. 39, Table 94), so No Operation or Load
+    // Completed in Loaded keep the CRC and a later change of the memory stays visible; the free segment and the
+    // table reference 0 to the event Unload, also in Unloaded (03_05_03 v02.01.01 3.5.1.2 Table 4 p. 39), and not to
+    // another event that leaves Unloaded unloaded.
+    const uint8_t stateBefore = host.loadState(objectIdx);
     const uint8_t newState = loadStateMachine(objectIdx, data, length);
+    const bool unload = (data[LOAD_EVENT_INDEX] == LOAD_EVENT_UNLOAD);
+    if ((newState == stateBefore) && !unload)
+    {
+        return newState;
+    }
+
     const uint32_t tableIdx = tableIndex(objectIdx);
     if (newState == LOAD_STATE_LOADED)
     {
-        // when the load is complete, the CRC of each subsegment of the table goes into its MCB element
+        // on the transition from Loading to Loaded the CRC of each subsegment of the table goes into its MCB element
         setSubsegmentCrcs(tableIdx);
         return newState;
     }
