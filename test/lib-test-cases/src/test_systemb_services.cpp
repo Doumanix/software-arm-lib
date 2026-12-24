@@ -59,6 +59,10 @@ namespace
     constexpr uint16_t HOST_MEMORY_SIZE = 0x20;
 
     // APDU buffer: the TPCI octet and SBLIB_MAX_APDU_LENGTH octets behind it
+    // TPCI octet with the APCI bits 9 and 8 set (03Dxh): T_Data_Individual, T_Data_Connected with the sequence number 0
+    // (KNX 03_03_04 v01.02.03 Figure 3)
+    constexpr uint8_t TPCI_INDIVIDUAL_APCI_3 = 0x03;
+    constexpr uint8_t TPCI_CONNECTED_APCI_3 = 0x43;
     constexpr uint8_t APDU_SIZE = 1 + SBLIB_MAX_APDU_LENGTH;
 
     // load states (KNX 03_05_01 4.23.2.3.1 Table 92) and load events (Table 93)
@@ -395,26 +399,41 @@ TEST_CASE("SystemBServices A_Restart Master Reset after the response", "[systemb
 }
 
 // KNX 03_03_07 3.5.7 Figures 86 and 87: A_Authorize_Request (03D1h, reserved octet, key) is answered with the level;
-// System B has no access protected areas and grants the level 0 for every key (06 Profiles 4.2 note 10).
+// System B has no access protected areas and grants the level 0 for every key (06 Profiles 4.2 note 10). The service
+// is connection oriented only (03_03_07 v02.01.01 Table 1 p. 10): a T_Data_Individual is ignored, like a request
+// without the whole key.
 TEST_CASE("SystemBServices A_Authorize_Request", "[systemb][services]")
 {
     ServicesFixture f;
     REQUIRE(f.store.setAccessKey(0, 0x11111111));
-    const uint8_t authorize[] = {0x03, 0xD1, 0x00, 0x22, 0x22, 0x22, 0x22};
+    const uint8_t authorize[] = {TPCI_CONNECTED_APCI_3, 0xD1, 0x00, 0x22, 0x22, 0x22, 0x22};
     REQUIRE(f.request(APCI_AUTHORIZE_REQUEST_PDU, authorize, lengthOf(sizeof(authorize))) ==
             SystemBServiceResult::Response);
     const uint8_t expected[] = {0x03, 0xD2, 0x00};
     REQUIRE(f.responseLength == lengthOf(sizeof(expected)));
     CHECK(memcmp(f.response, expected, sizeof(expected)) == 0);
+
+    SECTION("a connectionless request is ignored")
+    {
+        const uint8_t individual[] = {TPCI_INDIVIDUAL_APCI_3, 0xD1, 0x00, 0x22, 0x22, 0x22, 0x22};
+        CHECK(f.request(APCI_AUTHORIZE_REQUEST_PDU, individual, lengthOf(sizeof(individual))) ==
+              SystemBServiceResult::NoResponse);
+    }
+
+    SECTION("a request without the whole key is ignored")
+    {
+        CHECK(f.request(APCI_AUTHORIZE_REQUEST_PDU, authorize, lengthOf(sizeof(authorize)) - 1) ==
+              SystemBServiceResult::NoResponse);
+    }
 }
 
 // KNX 03_03_07 3.5.8 Figures 89 and 90: A_Key_Write (03D3h, level, key) stores the key and is answered with the level,
 // FFh if the key is not written; System B has the levels 0 to 2 with a key (06 Profiles 4.2 row 12). A request of
-// another length is ignored.
+// another length or a connectionless one is ignored (03_03_07 v02.01.01 Table 1 p. 10).
 TEST_CASE("SystemBServices A_Key_Write", "[systemb][services]")
 {
     ServicesFixture f;
-    const uint8_t keyWrite[] = {0x03, 0xD3, 0x02, 0xA1, 0xB2, 0xC3, 0xD4};
+    const uint8_t keyWrite[] = {TPCI_CONNECTED_APCI_3, 0xD3, 0x02, 0xA1, 0xB2, 0xC3, 0xD4};
     REQUIRE(f.request(APCI_KEY_WRITE_PDU, keyWrite, lengthOf(sizeof(keyWrite))) == SystemBServiceResult::Response);
     const uint8_t expected[] = {0x03, 0xD4, 0x02};
     REQUIRE(f.responseLength == lengthOf(sizeof(expected)));
@@ -423,7 +442,7 @@ TEST_CASE("SystemBServices A_Key_Write", "[systemb][services]")
 
     SECTION("the level 3 has no key")
     {
-        const uint8_t level3[] = {0x03, 0xD3, 0x03, 0xA1, 0xB2, 0xC3, 0xD4};
+        const uint8_t level3[] = {TPCI_CONNECTED_APCI_3, 0xD3, 0x03, 0xA1, 0xB2, 0xC3, 0xD4};
         REQUIRE(f.request(APCI_KEY_WRITE_PDU, level3, lengthOf(sizeof(level3))) == SystemBServiceResult::Response);
         CHECK(f.response[2] == 0xFF);
     }
@@ -432,6 +451,14 @@ TEST_CASE("SystemBServices A_Key_Write", "[systemb][services]")
     {
         CHECK(f.request(APCI_KEY_WRITE_PDU, keyWrite, lengthOf(sizeof(keyWrite)) - 1) ==
               SystemBServiceResult::NoResponse);
+    }
+
+    SECTION("a connectionless request is ignored and stores nothing")
+    {
+        const uint8_t individual[] = {TPCI_INDIVIDUAL_APCI_3, 0xD3, 0x01, 0xA1, 0xB2, 0xC3, 0xD4};
+        CHECK(f.request(APCI_KEY_WRITE_PDU, individual, lengthOf(sizeof(individual))) ==
+              SystemBServiceResult::NoResponse);
+        CHECK(f.store.accessKey(1) == SystemBStore::KEY_INVALID);
     }
 }
 

@@ -100,7 +100,8 @@ namespace loadStateHelpers
     constexpr uint8_t BITS_PER_OCTET = 8;
 
     /**
-     * A_Key_Write of @p key to the access level @p level, without the transport layer
+     * A_Key_Write of @p key to the access level @p level as a T_Data_Connected with the sequence number 0 (the service
+     * is connection oriented only, KNX 03_03_07 v02.01.01 Table 1 p. 10), without the transport layer
      *
      * @return the level of the A_Key_Response-PDU
      */
@@ -112,6 +113,7 @@ namespace loadStateHelpers
         initLpdu(telegram, PRIORITY_LOW, false, FRAME_STANDARD);
         initLpdu(sendBuffer, PRIORITY_LOW, false, FRAME_STANDARD);
         setApciCommand(telegram, APCI_KEY_WRITE_PDU, 0);
+        setSequenceNumber(telegram, 0);
         uint8_t* const data = &telegram[apciDataIndex(telegram)];
         data[KEY_WRITE_LEVEL_INDEX] = level;
         for (uint8_t octet = 0; octet < KEY_WRITE_KEY_LENGTH; octet++)

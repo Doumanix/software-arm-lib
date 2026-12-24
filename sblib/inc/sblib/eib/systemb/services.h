@@ -152,7 +152,10 @@ private:
     /// A_Restart with a Master Reset (KNX 03_03_07 v02.01.01 3.4.2.2, 03_05_02 v02.01.02 3.7.1.2)
     SystemBServiceResult masterReset(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                      uint8_t& responseLength);
-    /// A_Key_Write (KNX 03_03_07 v02.01.01 3.5.8)
+    /// A_Authorize_Request (KNX 03_03_07 v02.01.01 3.5.7), only T_Data_Connected (Table 1)
+    SystemBServiceResult authorizeRequest(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
+                                          uint8_t& responseLength);
+    /// A_Key_Write (KNX 03_03_07 v02.01.01 3.5.8), only T_Data_Connected (Table 1)
     SystemBServiceResult keyWrite(const uint8_t* apdu, uint8_t apduLength, uint8_t* response, uint8_t& responseLength);
     /// A_PropertyValue_Read and A_PropertyValue_Write (KNX 03_03_07 v02.01.01 3.4.4)
     SystemBServiceResult propertyValue(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength, uint8_t* response,

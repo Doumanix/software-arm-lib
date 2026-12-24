@@ -41,6 +41,7 @@ namespace
     constexpr uint8_t PROPERTY_VALUE_WRITE_PDU_SIZE = 6;      // A_PropertyValue_Write 3.4.4.2 Figure 48
     constexpr uint8_t PROPERTY_DESCRIPTION_READ_PDU_SIZE = 5; // A_PropertyDescription_Read 3.4.3.1 Figure 29
     constexpr uint8_t USER_MEMORY_PDU_SIZE = 5;               // A_UserMemory_Read and _Write 3.5.6 Figures 79, 81
+    constexpr uint8_t AUTHORIZE_REQUEST_PDU_SIZE = 7;         // A_Authorize_Request 3.5.7 Figure 86
 
     // A_Memory_Read, A_Memory_Write and A_Memory_Response (3.5.3, 3.5.4): number in the APCI, address, data
     constexpr uint8_t MEMORY_ADDRESS_HIGH_INDEX = 2;
@@ -146,11 +147,7 @@ SystemBServiceResult SystemBServices::processApci(const ApciCommand apciCmd, con
             return masterReset(apdu, apduLength, response, responseLength);
 
         case APCI_AUTHORIZE_REQUEST_PDU:
-            // every key gets the level 0 (Vol 6 Profiles v02.01.01 4.2 note 10), the stored keys don't change that
-            apduSetApciCommand(response, APCI_AUTHORIZE_RESPONSE_PDU, 0);
-            response[AUTHORIZE_LEVEL_INDEX] = AUTHORIZE_LEVEL_GRANTED;
-            responseLength = AUTHORIZE_RESPONSE_LENGTH;
-            return SystemBServiceResult::Response;
+            return authorizeRequest(apdu, apduLength, response, responseLength);
 
         case APCI_KEY_WRITE_PDU:
             return keyWrite(apdu, apduLength, response, responseLength);
@@ -322,10 +319,27 @@ SystemBServiceResult SystemBServices::masterReset(const uint8_t* apdu, const uin
     return SystemBServiceResult::Response;
 }
 
+SystemBServiceResult SystemBServices::authorizeRequest(const uint8_t* apdu, const uint8_t apduLength,
+                                                       uint8_t* response, uint8_t& responseLength)
+{
+    // only T_Data_Connected (03_03_07 v02.01.01 Table 1 p. 10); a request without the whole key is ignored
+    if (!apduDataConnected(apdu) || tooShort(apduLength, AUTHORIZE_REQUEST_PDU_SIZE))
+    {
+        return SystemBServiceResult::NoResponse;
+    }
+
+    // every key gets the level 0 (Vol 6 Profiles v02.01.01 4.2 note 10), the stored keys don't change that
+    apduSetApciCommand(response, APCI_AUTHORIZE_RESPONSE_PDU, 0);
+    response[AUTHORIZE_LEVEL_INDEX] = AUTHORIZE_LEVEL_GRANTED;
+    responseLength = AUTHORIZE_RESPONSE_LENGTH;
+    return SystemBServiceResult::Response;
+}
+
 SystemBServiceResult SystemBServices::keyWrite(const uint8_t* apdu, const uint8_t apduLength, uint8_t* response,
                                                uint8_t& responseLength)
 {
-    if (apduLength != KEY_WRITE_LENGTH)
+    // only T_Data_Connected (03_03_07 v02.01.01 Table 1 p. 10) and exactly the level and the key
+    if (!apduDataConnected(apdu) || (apduLength != KEY_WRITE_LENGTH))
     {
         return SystemBServiceResult::NoResponse;
     }
