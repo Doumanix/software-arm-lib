@@ -145,7 +145,7 @@ static Telegrams descriptionTelegrams = telegrams(
     telDescRead(6, 0, 0x0C), telDescResponse(6, 0, 0x0C, 6, 0x12, 1, ACCESS_RO),  // PID_MANUFACTURER_ID
     telDescRead(7, 0, 0x0F), telDescResponse(7, 0, 0x0F, 7, 0x1A, 1, ACCESS_RO),  // PID_ORDER_INFO
     telDescRead(8, 0, 0x10), telDescResponse(8, 0, 0x10, 8, 0x02, 1, ACCESS_RO),  // PID_PEI_TYPE
-    telDescRead(9, 0, 0x11), telDescResponse(9, 0, 0x11, 9, 0x02, 1, ACCESS_RO),  // PID_PORT_CONFIGURATION
+    telDescRead(9, 0, 0x11), telDescResponse(9, 0, 0x11, 9, 0x82, 1, ACCESS_RW),  // PID_PORT_CONFIGURATION, (3/3)
     telDescRead(10, 0, 0x4E), telDescResponse(10, 0, 0x4E, 10, 0x96, 1, ACCESS_HW), // PID_HARDWARE_TYPE
     telDescRead(11, 0, 0x38), telDescResponse(11, 0, 0x38, 11, 0x04, 1, ACCESS_RO), // PID_MAX_APDULENGTH
     // the new ones, PID_VERSION is PDT_VERSION, PID_PROGMODE is PDT_BITSET8 and writable

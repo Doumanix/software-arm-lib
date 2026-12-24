@@ -45,14 +45,15 @@ namespace
                                       0x74,
                                       3};
 
+    constexpr uint32_t PORT_CONFIGURATION_OFFSET = 0x82;
     constexpr uint32_t SERIAL_NUMBER_OFFSET = 0x88;
     constexpr uint32_t HARDWARE_TYPE_OFFSET = 0x8E;
     constexpr uint32_t PROGRAM1_VERSION_OFFSET = 0xA0;
 
     // in the order of SystemBValue
-    constexpr SystemBValueOffsets VALUE_OFFSETS = {{0x80, 0x82, 0x83, 0x84, 0x86, SERIAL_NUMBER_OFFSET,
-                                                    HARDWARE_TYPE_OFFSET, 0x94, PROGRAM1_VERSION_OFFSET, 0xA5, 0xA8,
-                                                    0xAD}};
+    constexpr SystemBValueOffsets VALUE_OFFSETS = {{0x80, PORT_CONFIGURATION_OFFSET, 0x83, 0x84, 0x86,
+                                                    SERIAL_NUMBER_OFFSET, HARDWARE_TYPE_OFFSET, 0x94,
+                                                    PROGRAM1_VERSION_OFFSET, 0xA5, 0xA8, 0xAD}};
 
     // interface objects of System B (KNX 03_05_03 3.9.3.3)
     constexpr uint8_t DEVICE_OBJECT = 0;
@@ -216,6 +217,25 @@ TEST_CASE("SystemBProperties device object: serial number and hardware type", "[
     REQUIRE(f.list.descriptionRead(DEVICE_OBJECT, Pid::HardwareType, 0, f.description));
     CHECK(f.description.access == ACCESS_3_1);
     CHECK(f.description.type == (WRITE_ENABLE | static_cast<uint8_t>(Pdt::Generic06)));
+}
+
+// KNX 06 Profiles v02.01.01 A.2.3 (p. 138): PID_PORT_CONFIGURATION is "(3/3)" for 07B0h, optional and, if implemented,
+// writable with the write level 3 (Table 3, p. 134: read only is not allowed); a PDT_UNSIGNED_CHAR (03_07_03 4)
+TEST_CASE("SystemBProperties device object: the port configuration is writable", "[systemb][properties]")
+{
+    CoreFixture f;
+    const uint8_t portConfiguration[1] = {0x5A};
+
+    REQUIRE(f.list.valueWrite(DEVICE_OBJECT, Pid::PortConfiguration, 1, 1, portConfiguration,
+                              sizeof(portConfiguration), f.response));
+    CHECK(f.response.length == sizeof(portConfiguration));
+    CHECK(f.value[0] == portConfiguration[0]);
+    uint8_t stored = 0;
+    REQUIRE(f.store.read(START + PORT_CONFIGURATION_OFFSET, &stored, sizeof(stored)));
+    CHECK(stored == portConfiguration[0]);
+    REQUIRE(f.list.descriptionRead(DEVICE_OBJECT, Pid::PortConfiguration, 0, f.description));
+    CHECK(f.description.access == ACCESS_3_3);
+    CHECK(f.description.type == (WRITE_ENABLE | static_cast<uint8_t>(Pdt::UnsignedChar)));
 }
 
 // KNX 03_03_07 3.4.4.2: an A_PropertyValue_Write with nr_of_elem 0 has no value; PID_DEVICE_CONTROL (06 Profiles

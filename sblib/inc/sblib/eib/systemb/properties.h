@@ -279,7 +279,8 @@ private:
         // the last two bytes represent the sblib version in hex
         {Pid::OrderInfo, Pdt::Generic10, ACCESS_3_X, STORE, static_cast<uint16_t>(SystemBValue::OrderInfo)},
         {Pid::PeiType, Pdt::UnsignedChar, ACCESS_3_X, RAM, static_cast<uint16_t>(SystemBRamValue::PeiType)},
-        {Pid::PortConfiguration, Pdt::UnsignedChar, ACCESS_3_X, STORE,
+        // "(3/3)" (p. 138): optional, if implemented it must be writable (Table 3, p. 134)
+        {Pid::PortConfiguration, Pdt::UnsignedChar, ACCESS_3_3, WRITABLE | STORE,
          static_cast<uint16_t>(SystemBValue::PortConfiguration)},
         {Pid::HardwareType, Pdt::Generic06, ACCESS_3_1, WRITABLE | STORE,
          static_cast<uint16_t>(SystemBValue::HardwareType)},
