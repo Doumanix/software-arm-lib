@@ -32,6 +32,24 @@ size and SHA-256 of each image, the same table is in `build-lpc/build-lpc-summar
 with `-DSB_BUILD_DIR=<dir>`, the number of parallel jobs with `-DSB_JOBS=<n>`. Choose a build folder outside the
 checkout or below `build-lpc/`; Git ignores only `build-lpc/`.
 
+## Build (RP2350, in development)
+The library is configured for the RP2350 with the CMake variable `SBLIB_MCU=RP2350` (default `LPC1115`). The
+LPC11xx builds are not changed by it and do not need the Pico SDK.
+
+Requirements: the [Pico SDK](https://github.com/raspberrypi/pico-sdk) exactly at tag `2.2.0` (commit
+`a1438dff1d38bd9c65dbd693f0e5db4b9ae91779`, submodules are not needed) in `PICO_SDK_PATH`, or
+`-DPICO_SDK_FETCH_FROM_GIT=ON` to fetch it; an Arm GNU Toolchain in `ARM_TOOLCHAIN_PATH` (or
+`MCUXPRESSO_TOOLCHAIN_PATH`); picotool 2.2.0 in `PICOTOOL_DIR` (else the SDK builds it, which needs a host compiler).
+The pin mapping comes from `SBLIB_BOARD` (`pico2_testboard`, or `custom` with `SBLIB_BOARD_HEADER`).
+
+The example [rp2350-smoke](examples/rp2350-smoke) blinks the LED of a Pico 2, reads its level back and prints a
+line on UART1 every 500 ms (counter, `millis()`, PROG button, LED level):
+```
+cd examples/rp2350-smoke
+cmake --workflow --preset build-rp2350-pico2-all
+```
+The images are in `cmake-build/rp2350-pico2/<Release|Debug>/`.
+
 ## Unit tests of the sblib
 For unit testing of the sblib, the following projects must be imported into the workspace and opened:  
 - [lib-test-cases](test/lib-test-cases)  
