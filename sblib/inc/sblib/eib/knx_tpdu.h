@@ -89,6 +89,25 @@ constexpr uint8_t APDU_TPCI_INDEX = 0;
     return (apdu[APDU_TPCI_INDEX] & (T_CONNECTION_CTRL_COMMAND_Msk | T_IS_SEQUENCED_Msk)) == T_SEQUENCED_COMMAND;
 }
 
+/**
+ * @return true if the APDU @p apdu, which starts with the TPCI octet, belongs to a connection: a T_Data_Connected-PDU
+ *         or a control PDU (T_Connect, T_Disconnect, T_ACK, T_NAK); false for the connectionless data PDUs
+ *         (KNX 03_03_04 Figure 3)
+ */
+[[nodiscard]] constexpr bool apduConnectionOriented(const uint8_t* apdu)
+{
+    return (apdu[APDU_TPCI_INDEX] & (T_CONNECTION_CTRL_COMMAND_Msk | T_IS_SEQUENCED_Msk)) != 0;
+}
+
+/**
+ * @return the TPCI octet of the APDU @p apdu, which starts with it, without the sequence number: the @ref TPDU of a
+ *         control PDU (KNX 03_03_04 Figure 3)
+ */
+[[nodiscard]] constexpr uint8_t apduControlCommand(const uint8_t* apdu)
+{
+    return apdu[APDU_TPCI_INDEX] & static_cast<uint8_t>(~T_SEQUENCE_NUMBER_Msk);
+}
+
 inline void setSequenceNumber(unsigned char* telegram, const uint8_t newSequenceNumber)
 {
     telegram[telegramTpciIndex(telegram)] &= static_cast<uint8_t>(~T_SEQUENCE_NUMBER_Msk);

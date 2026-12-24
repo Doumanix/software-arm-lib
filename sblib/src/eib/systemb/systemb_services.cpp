@@ -25,14 +25,13 @@
 #include "sblib/eib/userRam.h"
 #include "sblib/internal/bootloader_commands.h"
 #include "sblib/utils.h"
+#include "systemb_services_apdu.h"
 #include <algorithm>
+
+using namespace systemBServicesApdu;
 
 namespace
 {
-    // The lengths count the octets behind the TPCI octet, the spec counts the PDU from the TPCI octet on
-    constexpr uint8_t TPCI_OCTET_COUNT = 1;
-    constexpr uint32_t BITS_PER_OCTET = 8;
-
     // PDU sizes from the TPCI octet on, a shorter request is ignored (KNX 03_03_07 v02.01.01); the writes without
     // their data
     constexpr uint8_t MEMORY_READ_PDU_SIZE = 4;               // A_Memory_Read 3.5.3 Figure 74
@@ -99,26 +98,10 @@ namespace
     constexpr uint8_t MANUFACTURER_ID_HIGH_INDEX = 0;
     constexpr uint8_t MANUFACTURER_ID_LOW_INDEX = 1;
 
-    // the device object holds PID_MAX_RETRY_COUNT (KNX 03_05_01 4.3.3), element 1 is the first one
-    constexpr uint8_t DEVICE_OBJECT_IDX = 0;
-    constexpr uint16_t FIRST_ELEMENT = 1;
-
     /// The load event of DMP_LoadStateMachineWrite_RCo_Mem names the interface object in bit 7..4 (03_05_02 3.28.2)
     constexpr uint8_t LOAD_CONTROL_OBJECT_Pos = 4;
     /// Load state Unloaded (KNX 03_05_01 4.23.2.3.1 Table 92)
     constexpr uint8_t LOAD_STATE_UNLOADED = 0;
-
-    /// @return true if a request of @p apduLength octets behind the TPCI octet is shorter than @p pduSize
-    constexpr bool tooShort(const uint8_t apduLength, const uint8_t pduSize)
-    {
-        return apduLength + TPCI_OCTET_COUNT < pduSize;
-    }
-
-    /// @return the big endian 16 bit value at @p high and @p high + 1
-    constexpr uint16_t bigEndian16(const uint8_t* high)
-    {
-        return static_cast<uint16_t>((high[0] << BITS_PER_OCTET) | high[1]);
-    }
 } // namespace
 
 SystemBServices::SystemBServices(SystemBStore& store, SystemBProperties& properties, const PropertyObjectList& objects,

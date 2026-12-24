@@ -274,11 +274,16 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
         ${SBLIB_CATCH_SRC}
         src/systemb_core_main.cpp
         src/test_systemb_core_without_bcu.cpp
+        src/test_systemb_services_individual_address.cpp
+        src/test_systemb_services_serial_number.cpp
+        src/test_systemb_transport.cpp
         src/fatal_error_throws.cpp
         ${SBLIB_PATH}/src/eib/systemb/systemb_properties.cpp
         ${SBLIB_PATH}/src/eib/systemb/systemb_property_object_list.cpp
         ${SBLIB_PATH}/src/eib/systemb/systemb_services.cpp
+        ${SBLIB_PATH}/src/eib/systemb/systemb_services_broadcast.cpp
         ${SBLIB_PATH}/src/eib/systemb/systemb_store.cpp
+        ${SBLIB_PATH}/src/eib/systemb/systemb_transport.cpp
     )
     target_include_directories(${TARGET_SYSTEMB_CORE} PRIVATE
         ${CATCH_PATH}/inc

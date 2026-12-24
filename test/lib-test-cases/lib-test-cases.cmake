@@ -3,6 +3,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/tc_tlayer4_telegram.h
         src/prot_systemb_telegrams.h
         src/systemb_services_fixture.h
+        src/systemb_transport_fixture.h
         src/test_digital_pin.h
         src/test_ioports.h
         src/main.cpp
@@ -53,6 +54,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_ioports_get_pin_function_number.cpp
         src/test_knx_lpdu.cpp
         src/test_knx_lpdu_frames.cpp
+        src/test_knx_lpdu_individual_address_broadcast.cpp
         src/test_mem_mapper.cpp
         src/test_platform.cpp
         src/test_print.cpp
