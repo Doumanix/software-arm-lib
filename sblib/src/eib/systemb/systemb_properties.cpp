@@ -88,8 +88,11 @@ namespace
     constexpr uint8_t MAX_RETRY_STORED_Msk = 0xE7;
     constexpr uint8_t MAX_RETRY_BUSY_STORED_SHIFT = 1;
 
-    // CRC16-CCITT of the MCB (KNX 03_05_01 v01.10.01 4.2.27.1.2), the store is read in chunks of CRC16_CHUNK_SIZE
-    // octets
+    // CRC16-CCITT of the MCB (KNX 03_05_01 v01.10.01 4.2.27.1.2 p. 40), the store is read in chunks of
+    // CRC16_CHUNK_SIZE octets. The spec contradicts itself on the start value: its parameters name the initial value
+    // FFFFh, its example ("123456789" gives E5CCh) results only from the start value 1D0Fh, FFFFh gives 29B1h. The
+    // core follows the example, the one value of the spec that can be checked; the former SYSTEM B code of the lib
+    // started with 1D0Fh as well.
     constexpr uint16_t CRC16_START = 0x1D0F;
     constexpr uint16_t CRC16_POLYNOMIAL = 0x1021;
     constexpr uint16_t CRC16_TOP_BIT_Msk = 0x8000;

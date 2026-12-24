@@ -155,7 +155,8 @@ public:
      */
     void setWriteFailedErrorCode(uint8_t objectIdx) const;
 
-    /// @return the CRC16-CCITT of @p length octets (KNX 03_05_01 v01.10.01 4.2.27.1.2), start value 1D0Fh
+    /// @return the CRC16-CCITT of @p length octets (KNX 03_05_01 v01.10.01 4.2.27.1.2), start value 1D0Fh as in the
+    ///         example of the spec, not FFFFh as in its parameters (see CRC16_START)
     [[nodiscard]] static uint16_t crc16(const uint8_t* data, uint32_t length);
 
     /**
