@@ -98,11 +98,11 @@ public:
     [[nodiscard]] uint32_t mcbElementAddress(uint32_t tableIdx, uint32_t element) const;
     /// Segment size of an element of the MCB, 0 if it is invalid
     [[nodiscard]] uint32_t mcbSize(uint32_t tableIdx, uint32_t element) const;
-    /// CRC control byte of an element of the MCB (KNX 03_05_01 4.2.27.1.1), 0 if it is invalid
+    /// CRC control byte of an element of the MCB (KNX 03_05_01 v01.10.01 4.2.27.1.1), 0 if it is invalid
     [[nodiscard]] uint8_t mcbCrcControl(uint32_t tableIdx, uint32_t element) const;
     /// Read access (bit 7..4) and write access (bit 3..0) of an element of the MCB, 0 if it is invalid
     [[nodiscard]] uint8_t mcbAccess(uint32_t tableIdx, uint32_t element) const;
-    /// CRC of an element of the MCB (KNX 03_05_01 4.2.27.1.2), 0 if it is invalid
+    /// CRC of an element of the MCB (KNX 03_05_01 v01.10.01 4.2.27.1.2), 0 if it is invalid
     [[nodiscard]] uint16_t mcbCrc(uint32_t tableIdx, uint32_t element) const;
     /// Sets the segment size of an element of the MCB, false if it is invalid or the write is rejected
     bool setMcbSize(uint32_t tableIdx, uint32_t size, uint32_t element);
@@ -119,16 +119,16 @@ public:
      */
     bool setDefaultMcbAccess(uint32_t tableIdx);
 
-    /// Error code of the table (PID_ERROR_CODE, KNX 03_05_01 4.2.28), 0 (no error) if @p tableIdx is invalid
+    /// Error code of the table (PID_ERROR_CODE, KNX 03_05_01 v01.10.01 4.2.28), 0 (no error) if @p tableIdx is invalid
     [[nodiscard]] uint8_t errorCode(uint32_t tableIdx) const;
     /// Sets the error code of the table, an unchanged value is not written; false if @p tableIdx is invalid or the
     /// write is rejected
     bool setErrorCode(uint32_t tableIdx, uint8_t code);
 
     /**
-     * @brief Key of the access level @p level (KNX 03_03_07 3.5.8).
+     * @brief Key of the access level @p level (KNX 03_03_07 v02.01.01 3.5.8).
      * @details The keys are stored inverted: a memory filled with 00h holds FFFFFFFFh, no key, the ex-factory value
-     *          (03_05_02 3.7.1.2.3.2.3 note 15).
+     *          (03_05_02 v02.01.02 3.7.1.2.3.2.3 note 15).
      * @return the key, KEY_INVALID for a level without a key
      */
     [[nodiscard]] uint32_t accessKey(uint32_t level) const;
@@ -149,18 +149,19 @@ public:
     /// Saves the mirror if it is modified (see modified() and @ref SystemBPersist::save); stays modified if that fails
     bool flush();
 
-    static constexpr uint32_t KEY_INVALID = 0xFFFFFFFF; //!< no key (KNX 03_03_07 3.5.8)
+    static constexpr uint32_t KEY_INVALID = 0xFFFFFFFF; //!< no key (KNX 03_03_07 v02.01.01 3.5.8)
     static constexpr uint32_t MCB_MAX_ELEMENTS = 3;     //!< most elements of an MCB that clearMcb() clears
 
     /// The address table, the association table and the group object table use the checksum of the MCB only
-    /// (KNX 03_05_01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5), they are the tables 0 to 2
+    /// (KNX 03_05_01 v01.10.01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5), they are the tables 0 to 2
     static constexpr uint32_t CHECKSUM_ONLY_TABLES = 3;
 
     /**
      * Access byte of the MCB of the tables that use the checksum only: read and write access at the lowest access
-     * level (KNX 03_05_01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5). The read level is in bit 7..4, the write level in bit
-     * 3..0 (Table 12). SYSTEM B has 4 access levels (06 Profiles 4.2, feature 12), level 0 has the maximum and level
-     * 3 the minimum access rights (03_03_07 3.5.7), so the lowest level is 3.
+     * level (KNX 03_05_01 v01.10.01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5). The read level is in bit 7..4, the write level
+     * in bit 3..0 (Table 12). SYSTEM B has 4 access levels (06 Profiles v02.01.01 4.2, feature 12), level 0 has the
+     * maximum and level 3 the minimum access rights (03_03_07 v02.01.01 3.5.7). Interpretation: the spec does not say
+     * whether "lowest" is the lowest number or the least rights; 33h takes the level 3 with the least rights.
      */
     static constexpr uint8_t MCB_ACCESS_LOWEST_LEVEL = 0x33;
 

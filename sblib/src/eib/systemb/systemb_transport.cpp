@@ -117,8 +117,8 @@ bool SystemBTransport::processGroupAddressTelegram(const ApciCommand /* apciCmd 
 bool SystemBTransport::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* telegram,
                                                 const TelegramLength /* telLength */)
 {
-    // only a T_Data_Broadcast-PDU (KNX 03_03_04 Figure 3): a frame to 0000h with other transport control bits or the
-    // address type individual is dropped, also for the serial number services
+    // only a T_Data_Broadcast-PDU (KNX 03_03_04 v01.02.03 Figure 3): a frame to 0000h with other transport control bits
+    // or the address type individual is dropped, also for the serial number services
     if (!lpduIsIndividualAddressBroadcast(telegram))
     {
         return false;
@@ -134,7 +134,7 @@ bool SystemBTransport::processBroadCastTelegram(const ApciCommand apciCmd, unsig
         return false;
     }
 
-    // T_Data_Broadcast with the priority system (KNX 03_03_07 3.2.4) back over the way of the request
+    // T_Data_Broadcast with the priority system (KNX 03_03_07 v02.01.01 3.2.4) back over the way of the request
     uint8_t* const sendBuffer = acquireSendBuffer();
     lpduInitStandardFrame(sendBuffer, PRIORITY_SYSTEM, ownAddress(), PHY_ADDR_BROADCAST, true,
                           LPDU_HOP_COUNT_DEFAULT, 0);

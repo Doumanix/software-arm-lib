@@ -39,12 +39,12 @@ public:
     explicit PropertiesSYSTEMB(SYSTEMB* bcuInstance) : PropertiesMASK0701((MASK0701*)bcuInstance), bcu(bcuInstance) {}
 
     /**
-     * A load event of DMP_LoadStateMachineWrite_RCo_IO or _RCo_Mem (KNX 03_05_02 3.28.2, 3.28.3), see
+     * A load event of DMP_LoadStateMachineWrite_RCo_IO or _RCo_Mem (KNX 03_05_02 v02.01.02 3.31.3, 3.31.2), see
      * SystemBProperties::loadEvent().
      */
     int loadProperty(int objectIdx, const uint8_t* data, int len) override;
 
-    /// CRC16-CCITT (KNX 03_05_01 4.2.27.1.2), see SystemBProperties::crc16()
+    /// CRC16-CCITT (KNX 03_05_01 v01.10.01 4.2.27.1.2), see SystemBProperties::crc16()
     virtual uint16_t crc16(const uint8_t* ptr, int len);
 
     /// A_PropertyDescription_Read through the list of the core, see PropertyObjectList::descriptionRead()
@@ -90,7 +90,7 @@ protected:
 private:
     SYSTEMB* bcu;
 
-    // max_nr_of_elem of PID_TABLE has 12 bit (KNX 03_03_07 3.4.3.2)
+    // max_nr_of_elem of PID_TABLE has 12 bit (KNX 03_03_07 v02.01.01 3.4.3.1)
     static constexpr uint32_t MAX_NR_OF_ELEM_LIMIT = 0xFFF;
     static_assert(SystemBProperties::tableMaxElements(UserEepromSYSTEMB::LAYOUT, ADDRESS_TABLE_ENTRY_SIZE) <=
                           MAX_NR_OF_ELEM_LIMIT,

@@ -30,9 +30,10 @@
  */
 enum class SystemBRamValue : uint8_t
 {
-    RunState,      //!< run state of the application program 1 (PID_RUN_STATE_CONTROL, KNX 03_05_01 4.24.2.3 Table 95)
-    DeviceControl, //!< device control (PID_DEVICE_CONTROL, KNX 03_05_01 4.2.14)
-    PeiType        //!< PEI type of the device object (PID_PEI_TYPE, KNX 03_05_01 4.2.16)
+    /// run state of the application program 1 (PID_RUN_STATE_CONTROL, KNX 03_05_01 v01.10.01 4.24.2.3 Table 95)
+    RunState,
+    DeviceControl, //!< device control (PID_DEVICE_CONTROL, KNX 03_05_01 v01.10.01 4.2.14)
+    PeiType        //!< PEI type of the device object (PID_PEI_TYPE, KNX 03_05_01 v01.10.01 4.2.16)
 };
 
 /**
@@ -52,7 +53,7 @@ public:
     SystemBHost& operator=(const SystemBHost&) = delete;
 
     /**
-     * @brief Load state of the interface object @p objectIdx (KNX 03_05_01 4.23.2.3.1 Table 92).
+     * @brief Load state of the interface object @p objectIdx (KNX 03_05_01 v01.10.01 4.23.2.3.1 Table 92).
      * @details Also a load state Error that the device keeps in RAM, because it couldn't be written.
      */
     [[nodiscard]] virtual uint8_t loadState(uint8_t objectIdx) const = 0;
@@ -68,7 +69,7 @@ public:
 
     /**
      * @brief A write of the non-volatile memory failed during the load process.
-     * @details Every load state machine in Loading goes to Error (KNX 03_05_01 4.23.2.3.2).
+     * @details Every load state machine in Loading goes to Error (KNX 03_05_01 v01.10.01 4.23.2.3.2).
      */
     virtual void userMemoryWriteFailed() const = 0;
 
@@ -97,7 +98,8 @@ public:
 
     /**
      * @brief Reads @p count octets of the memory of the device from @p address for A_Memory_Read (KNX 03_03_07
-     *        3.5.3), all memory except the addresses of the load state machines, which @ref SystemBServices serves.
+     *        v02.01.01 3.5.3), all memory except the addresses of the load state machines, which @ref SystemBServices
+     *        serves.
      * @details Without an override the device has no such memory.
      * @return false if not all octets are readable
      */
@@ -108,7 +110,7 @@ public:
 
     /**
      * @brief Writes @p count octets into the memory of the device from @p address for A_Memory_Write (KNX 03_03_07
-     *        3.5.4), see @ref readMemory.
+     *        v02.01.01 3.5.4), see @ref readMemory.
      * @return false if not all octets are written
      */
     virtual bool writeMemory(uint32_t /* address */, const uint8_t* /* src */, uint32_t /* count */) { return false; }
@@ -119,7 +121,7 @@ public:
     /**
      * @brief Asks whether the link of the device has finished the frame in flight, e.g. the link layer acknowledge
      *        of the request, before the core serves an A_IndividualAddressSerialNumber_Read or _Write that names its
-     *        serial number (KNX 03_03_07 3.2.4, 3.2.5).
+     *        serial number (KNX 03_03_07 v02.01.01 3.2.4, 3.2.5).
      * @details Serving it sends a response or gives the device a new individual address, which the device writes
      *          into its non-volatile memory; on the TP line that write pauses the link, so the BCU 2 waits for the
      *          frame in flight first. The core doesn't wait: a device that can wait waits here and returns true; a
@@ -131,7 +133,7 @@ public:
 
     /**
      * @brief The two manufacturer specific octets of the manufacturer information of A_UserManufacturerInfo_Read
-     *        (KNX 03_03_07 3.5.6.5 Figure 85), the first one in bit 15..8.
+     *        (KNX 03_03_07 v02.01.01 3.5.6.5 Figure 85), the first one in bit 15..8.
      * @details The octet in front of them, the manufacturer identification, is PID_MANUFACTURER_ID of the device
      *          object. Without an override the device has no manufacturer specific information, both octets are 00h.
      */
@@ -139,7 +141,7 @@ public:
 
     /**
      * @brief Sets the repetitions of a frame that is not acknowledged: @p busy after a BUSY, @p nak after a NACK, an
-     *        invalid acknowledge or none (PID_MAX_RETRY_COUNT, KNX 03_05_01 4.3.3, 03_02_02 2.4.2).
+     *        invalid acknowledge or none (PID_MAX_RETRY_COUNT, KNX 03_05_01 v01.10.01 4.3.3, 03_02_02 v01.03.03 2.4.2).
      * @details Each value is 0 to 7 as in the property; a device limits them to what its link layer supports. The
      *          new values apply from the next frame on, never to a frame that is being sent. Without an override the
      *          device keeps its repetitions.

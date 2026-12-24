@@ -23,9 +23,9 @@ public:
     static constexpr uint32_t USER_EEPROM_FLASH_SIZE = 4096; //!< size of the flash copy of the user EEPROM
 
     /**
-     * The data relative allocation (KNX 03_05_03 3.5.1.2) hands out [ALLOCATION_START, ALLOCATION_END) ascending.
-     * Never allocated are the own head 0x3300-0x337F (table addresses, versions), the error codes 0x3380-0x3384,
-     * the MCB field [MCB_FIELD_START, MCB_FIELD_END), the allocation sizes [ALLOCATION_SIZE_FIELD_START,
+     * The data relative allocation (KNX 03_05_03 v02.01.01 3.5.1.2) hands out [ALLOCATION_START, ALLOCATION_END)
+     * ascending. Never allocated are the own head 0x3300-0x337F (table addresses, versions), the error codes
+     * 0x3380-0x3384, the MCB field [MCB_FIELD_START, MCB_FIELD_END), the allocation sizes [ALLOCATION_SIZE_FIELD_START,
      * ALLOCATION_SIZE_FIELD_END) and the head inherited from BCU2 0x3670-0x36D5 (load states, table addresses, serial
      * number, order info, BCU2 MCBs and versions). The range from ALLOCATION_SIZE_FIELD_END to 0x366F is unused.
      */
@@ -34,33 +34,34 @@ public:
     static constexpr uint32_t ALLOCATION_END = USER_EEPROM_START + USER_EEPROM_SIZE; //!< 0x3F00, behind the last octet
 
     /**
-     * The memory control blocks (PID_MCB_TABLE, KNX 03_05_01 4.2.27, Table 12) of the five tables lie one behind the
-     * other in [MCB_FIELD_START, MCB_FIELD_END), each table with mcbElements() elements of MCB_ELEMENT_SIZE octets:
-     * segment size (4 octets, big endian), CRC control byte, read access (bit 7..4) and write access (bit 3..0), CRC
-     * (2 octets, big endian). The MCBs at 0x334D-0x3374 of former versions are not used any more.
+     * The memory control blocks (PID_MCB_TABLE, KNX 03_05_01 v01.10.01 4.2.27, Table 12) of the five tables lie one
+     * behind the other in [MCB_FIELD_START, MCB_FIELD_END), each table with mcbElements() elements of MCB_ELEMENT_SIZE
+     * octets: segment size (4 octets, big endian), CRC control byte, read access (bit 7..4) and write access (bit
+     * 3..0), CRC (2 octets, big endian). The MCBs at 0x334D-0x3374 of former versions are not used any more.
      */
     static constexpr uint32_t MCB_FIELD_START = USER_EEPROM_START + 0x90; //!< 0x3390
     static constexpr uint32_t MCB_FIELD_END = USER_EEPROM_START + 0xC8;   //!< 0x33C8, behind the last element
     static constexpr uint32_t MCB_ELEMENT_SIZE = SystemBLayout::MCB_ELEMENT_SIZE;
 
     /**
-     * The sizes of the segments that the data relative allocation (KNX 03_05_03 3.5.1.2) handed out lie one behind the
-     * other in [ALLOCATION_SIZE_FIELD_START, ALLOCATION_SIZE_FIELD_END), one per table in the order of mcbElements(), 4
-     * octets big endian each, 0 for a table without a segment. They are independent of the MCB, whose elements the
-     * Management Client writes with the sizes of subsegments (03_05_01 4.2.27, 4.20.3.3.7).
+     * The sizes of the segments that the data relative allocation (KNX 03_05_03 v02.01.01 3.5.1.2) handed out lie one
+     * behind the other in [ALLOCATION_SIZE_FIELD_START, ALLOCATION_SIZE_FIELD_END), one per table in the order of
+     * mcbElements(), 4 octets big endian each, 0 for a table without a segment. They are independent of the MCB, whose
+     * elements the Management Client writes with the sizes of subsegments (03_05_01 v01.10.01 4.2.27, 4.20.3.3.7).
      */
     static constexpr uint32_t ALLOCATION_SIZE_FIELD_START = MCB_FIELD_END; //!< 0x33C8
     static constexpr uint32_t ALLOCATION_SIZE_LENGTH = SystemBLayout::ALLOCATION_SIZE_LENGTH;
     static constexpr uint32_t ALLOCATION_SIZE_FIELD_END = USER_EEPROM_START + 0xDC; //!< 0x33DC, behind the last size
 
     /**
-     * The table of the authorization keys (KNX 03_03_07 3.5.8, Figure 88): one key of KEY_SIZE octets, big endian, per
-     * access level with a key, the level 0 first. SYSTEM B has ACCESS_LEVELS access levels (06 Profiles 4.2 row 12),
-     * the highest number is the free access without a key, so the levels 0 to 2 have a key. A key FFFFFFFFh is no key
-     * (3.5.8) and the ex-factory value (03_05_02 3.7.1.2.3.2.3 note 15). The keys are stored inverted: the user EEPROM
-     * of a new device is filled with 00h (UserEeprom), so a new device has no key, like after a Master Reset. The
-     * table lies in the unused range behind the allocation sizes, in front of the head inherited from BCU2 at 0x3670;
-     * no load procedure of the mask 07B0h writes there, they only write properties and the allocated segments.
+     * The table of the authorization keys (KNX 03_03_07 v02.01.01 3.5.8, Figure 88): one key of KEY_SIZE octets, big
+     * endian, per access level with a key, the level 0 first. SYSTEM B has ACCESS_LEVELS access levels (06 Profiles
+     * v02.01.01 4.2 row 12). Interpretation: the highest number is the free access without a key (as in Figure 88), so
+     * the levels 0 to 2 have a key. A key FFFFFFFFh is no key (3.5.8) and the ex-factory value (03_05_02 v02.01.02
+     * 3.7.1.2.3.2.3 note 15). The keys are stored inverted: the user EEPROM of a new device is filled with 00h
+     * (UserEeprom), so a new device has no key, like after a Master Reset. The table lies in the unused range behind
+     * the allocation sizes, in front of the head inherited from BCU2 at 0x3670; no load procedure of the mask 07B0h
+     * writes there, they only write properties and the allocated segments.
      */
     static constexpr uint32_t ACCESS_LEVELS = 4;
     static constexpr uint32_t KEY_LEVELS = ACCESS_LEVELS - 1;
@@ -90,8 +91,8 @@ public:
 
     /**
      * Number of elements of the MCB of a table. The address table, the association table and the group object table
-     * use the checksum only and have 1 element (03_05_01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5). The number of an
-     * application program is fixed by the device, at least 1 (4.20.3.3.7): 3 for the application program 1, which
+     * use the checksum only and have 1 element (03_05_01 v01.10.01 4.16.8.2.6, 4.17.5.2.6, 4.18.6.2.5). The number of
+     * an application program is fixed by the device, at least 1 (4.20.3.3.7): 3 for the application program 1, which
      * the load procedure of the ETS application writes and reads with 3 elements, 1 for the application program 2.
      *
      * @param tableIdx  0 address table, 1 association table, 2 communication objects table,
@@ -169,7 +170,8 @@ public:
         return systemBStore.mcbSize(tableIdx, element);
     }
 
-    /// CRC control byte of an element of the MCB (03_05_01 4.2.27.1.1), 0 if @p tableIdx or @p element is invalid
+    /// CRC control byte of an element of the MCB (03_05_01 v01.10.01 4.2.27.1.1), 0 if @p tableIdx or @p element is
+    /// invalid
     [[nodiscard]] uint8_t mcbCrcControl(const uint32_t tableIdx, const uint32_t element = 1) const
     {
         return systemBStore.mcbCrcControl(tableIdx, element);
@@ -181,7 +183,7 @@ public:
         return systemBStore.mcbAccess(tableIdx, element);
     }
 
-    /// CRC of an element of the MCB (03_05_01 4.2.27.1.2), 0 if @p tableIdx or @p element is invalid
+    /// CRC of an element of the MCB (03_05_01 v01.10.01 4.2.27.1.2), 0 if @p tableIdx or @p element is invalid
     [[nodiscard]] uint16_t mcbCrc(const uint32_t tableIdx, const uint32_t element = 1) const
     {
         return systemBStore.mcbCrc(tableIdx, element);
@@ -209,8 +211,8 @@ public:
     }
 
     /**
-     * Error code of the table (PID_ERROR_CODE, DPT_ErrorClass_System, KNX 03_05_01 4.2.28). It is stored in the
-     * EEPROM like the load state, because it belongs to the load state Error.
+     * Error code of the table (PID_ERROR_CODE, DPT_ErrorClass_System, KNX 03_05_01 v01.10.01 4.2.28). It is stored in
+     * the EEPROM like the load state, because it belongs to the load state Error.
      *
      * @param tableIdx  0 address table, 1 association table, 2 communication objects table,
      *                  3 EIB object table, 4 communication objects segment 0
@@ -222,7 +224,7 @@ public:
     /// rejected
     bool setErrorCode(const uint32_t tableIdx, const uint8_t code) { return systemBStore.setErrorCode(tableIdx, code); }
 
-    /// The key of the access level @p level (03_03_07 3.5.8), KEY_INVALID for a level without a key
+    /// The key of the access level @p level (03_03_07 v02.01.01 3.5.8), KEY_INVALID for a level without a key
     [[nodiscard]] uint32_t accessKey(const uint32_t level) const { return systemBStore.accessKey(level); }
 
     /// Sets the key of the access level @p level through the Memory API, KEY_INVALID removes it; false if the level has

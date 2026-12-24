@@ -16,7 +16,7 @@ namespace
 {
     constexpr int BITS_PER_OCTET = 8;
 
-    /** The value of the A_PropertyValue_Response in @p sendBuffer (KNX 03_03_07 3.4.4.1) */
+    /** The value of the A_PropertyValue_Response in @p sendBuffer (KNX 03_03_07 v02.01.01 3.4.4.1) */
     PropertyResponse valueResponse(uint8_t* sendBuffer, const int count)
     {
         return {sendBuffer + (telegramTpciIndex(sendBuffer) + PROPERTY_VALUE_OFFSET), PROPERTY_MAX_VALUE_LENGTH, 0,
@@ -57,7 +57,7 @@ bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const Prop
     sendBuffer[tpciIndex + PROPERTY_INDEX_OFFSET] = static_cast<uint8_t>(index);
     if (!found)
     {
-        // KNX 03_03_07 3.4.3.2: a property that is not there has the type 0 and max_nr_of_elem 0
+        // KNX 03_03_07 v02.01.01 3.4.3.1: a property that is not there has the type 0 and max_nr_of_elem 0
         sendBuffer[tpciIndex + PROPERTY_ID_OFFSET] = propertyId;
         sendBuffer[tpciIndex + PROPERTY_TYPE_OFFSET] = 0;
         sendBuffer[tpciIndex + PROPERTY_MAX_NR_OF_ELEM_HIGH_OFFSET] = 0;

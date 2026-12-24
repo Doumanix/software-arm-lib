@@ -36,7 +36,8 @@ public:
 
     uint16_t getMaskVersion() const override { return MASK_VERSION; }
 
-    static constexpr uint16_t MASK_VERSION = 0x7B0; //!< System B (KNX 03_05_01 4.1, 06 Profiles 4.2)
+    /// System B (KNX 03_05_01 v01.10.01 4.1, 06 Profiles v02.01.01 4.2)
+    static constexpr uint16_t MASK_VERSION = 0x7B0;
 
     /**
      * The application runs if it is enabled, the run state is "running" and the address table, the association table,
@@ -61,19 +62,19 @@ public:
 
     /**
      * Requests the reads of the group objects with "Value Read on initialisation" once after the start of the
-     * application (Spec: 03_05_01 Resources 4.18.6.2.4.1.3), hands new repetitions to the bus when it doesn't send
-     * (applyMaxRetry()), then runs the BCU loop.
+     * application (Spec: 03_05_01 v01.10.01 Resources 4.18.6.2.4.1.3), hands new repetitions to the bus when it doesn't
+     * send (applyMaxRetry()), then runs the BCU loop.
      */
     void loop() override;
 
-    /// The bus repeats a frame at most 3 times: the receivers are made for the third repetition (KNX 03_02_02
+    /// The bus repeats a frame at most 3 times: the receivers are made for the third repetition (KNX 03_02_02 v01.03.03
     /// v01.03.03 2.4.2 note 15), and 3 is the default of the bus
     static constexpr uint8_t MAX_BUS_RETRIES = 3;
 
     /**
      * Master Reset of SYSTEM B, see SystemBServices::masterResetErase(): the function only checks the request and
      * remembers the Erase Code. The Resources are reset in softSystemReset(), when the restart is executed after the
-     * response was sent (KNX 03_05_02 3.7.1.2.2).
+     * response was sent (KNX 03_05_02 v02.01.02 3.7.1.2.2).
      */
     RestartPDUErrorcode masterResetErase(uint8_t eraseCode, uint8_t channelNumber) override;
 
@@ -95,7 +96,7 @@ public:
 
     /**
      * BCU2::userMemoryWriteFailed(): every load state machine in Loading goes to Error. Before, each of the objects 1
-     * to 5 in Loading gets the error code 1 (PID_ERROR_CODE, KNX 03_05_01 4.2.28, see
+     * to 5 in Loading gets the error code 1 (PID_ERROR_CODE, KNX 03_05_01 v01.10.01 4.2.28, see
      * SystemBProperties::setWriteFailedErrorCode()). The objects in Loaded, Unloaded or Error keep their code.
      */
     void userMemoryWriteFailed() const override;
@@ -103,7 +104,7 @@ public:
 protected:
     /**
      * The load state of @p objectIdx went to Error in BCU2::storeLoadState() because the user memory couldn't be
-     * written: the object gets the error code 1 (PID_ERROR_CODE, KNX 03_05_01 4.2.28, see
+     * written: the object gets the error code 1 (PID_ERROR_CODE, KNX 03_05_01 v01.10.01 4.2.28, see
      * SystemBProperties::setWriteFailedErrorCode()).
      */
     void loadStateWriteFailed(uint8_t objectIdx) const override;
