@@ -360,6 +360,25 @@ void setFrameType(uint8_t* telegram, KNXFrameType newFrameType);
     return (telegram[lpduAddressTypeIndex(telegram)] & LPDU_ADDRESS_TYPE_GROUP_Msk) != 0;
 }
 
+// The transport control bits 7..2 of the TPCI octet, 000000b in a T_Data_Broadcast-PDU (KNX 03_03_04 v01.02.03
+// Figure 3, page 6); bit 1..0 belong to the APCI
+constexpr uint8_t LPDU_TPCI_TRANSPORT_CONTROL_Pos = 2;
+constexpr uint8_t LPDU_TPCI_TRANSPORT_CONTROL_Msk = 0x3F << LPDU_TPCI_TRANSPORT_CONTROL_Pos;
+
+/**
+ * @brief A T_Data_Broadcast-PDU, the frame of the broadcast services of the individual address (KNX 03_03_07 3.2):
+ *        destination 0000h, address type group, the transport control bits of the TPCI octet 000000b
+ *        (KNX 03_03_04 v01.02.03 Figure 3, page 6).
+ * @details The APCI and the length of the service are not checked.
+ * @param telegram Pointer to the telegram buffer, a standard or an extended frame
+ * @return True if the frame is a T_Data_Broadcast-PDU
+ */
+[[nodiscard]] constexpr bool lpduIsIndividualAddressBroadcast(const uint8_t* telegram)
+{
+    return lpduIsGroupAddress(telegram) && (lpduDestinationAddress(telegram) == PHY_ADDR_BROADCAST) &&
+           ((telegram[lpduTpciIndex(telegram)] & LPDU_TPCI_TRANSPORT_CONTROL_Msk) == 0);
+}
+
 /**
  * @brief Hop count.
  * @param telegram Pointer to the telegram buffer

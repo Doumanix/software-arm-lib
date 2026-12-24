@@ -259,5 +259,13 @@ constexpr uint8_t SERIAL_NUMBER_DOMAIN_ADDRESS_LOW_INDEX = SERIAL_NUMBER_DOMAIN_
 constexpr uint8_t SERIAL_NUMBER_RESERVED_INDEX = SERIAL_NUMBER_DOMAIN_ADDRESS_LOW_INDEX + 1;
 constexpr uint8_t SERIAL_NUMBER_RESERVED_SIZE = 2;
 
+// A_IndividualAddress_Write, counted from the TPCI octet: the new address behind the APCI; A_IndividualAddress_Read
+// and _Response have no octet behind the APCI (KNX 03_03_07 v02.01.01: 3.2.2 Figure 9, 3.2.3 Figures 10 and 11). The
+// APDU lengths count the octets behind the TPCI octet, see telegramSetApduLength().
+constexpr uint8_t INDIVIDUAL_ADDRESS_NEW_ADDRESS_HIGH_INDEX = APCI_FIRST_DATA_OFFSET;
+constexpr uint8_t INDIVIDUAL_ADDRESS_NEW_ADDRESS_LOW_INDEX = INDIVIDUAL_ADDRESS_NEW_ADDRESS_HIGH_INDEX + 1;
+constexpr uint8_t APCI_INDIVIDUAL_ADDRESS_WRITE_APDU_LENGTH = INDIVIDUAL_ADDRESS_NEW_ADDRESS_LOW_INDEX;
+constexpr uint8_t APCI_INDIVIDUAL_ADDRESS_READ_APDU_LENGTH = APDU_APCI_LOW_INDEX;
+
 
 #endif /* SBLIB_KNX_APCI_H_ */
