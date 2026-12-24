@@ -1210,10 +1210,9 @@ TEST_CASE("SYSTEM B CRC16 matches the KNX example", "[protocol][APCI]")
 {
     // KNX 03_05_01 4.2.27: the ASCII string "123456789" has the CRC E5CCh
     const uint8_t example[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
-    PropertiesSYSTEMB properties(nullptr);
 
-    CHECK(properties.crc16(example, sizeof(example)) == 0xE5CC);
-    CHECK(properties.crc16(example, 0) == 0x1D0F);
+    CHECK(SystemBProperties::crc16(example, sizeof(example)) == 0xE5CC);
+    CHECK(SystemBProperties::crc16(example, 0) == 0x1D0F);
 }
 
 TEST_CASE("APCI memory services handle invalid parameters", "[protocol][APCI][apci-memory]")

@@ -176,7 +176,7 @@ public:
     [[nodiscard]] uint8_t bufferedPage() const { return bufPage; }
 
     /**
-     * @brief CRC-16 CCITT of the directory, start value 0x1D0F, polynomial 0x1021 (as PropertiesSYSTEMB::crc16).
+     * @brief CRC-16 CCITT of the directory, start value 0x1D0F, polynomial 0x1021 (as SystemBProperties::crc16()).
      */
     static uint16_t crc16(const uint8_t* data, uint32_t length);
 

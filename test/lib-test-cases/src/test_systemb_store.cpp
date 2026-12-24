@@ -5,6 +5,7 @@
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.
  */
+#include "systemb_test_constants.h"
 #include <sblib/eib/systemb/layout.h>
 #include <sblib/eib/systemb/persist.h>
 #include <sblib/eib/systemb/store.h>
@@ -104,15 +105,14 @@ namespace
 
 TEST_CASE("SystemBStore sets and reads the load states", "[systemb][store]")
 {
-    constexpr uint8_t LOADING = 2; // KNX 03_05_01 4.23.2.3.1 Table 92
     StoreFixture f;
 
-    REQUIRE(f.store.setLoadState(LOAD_STATE_COUNT - 1, LOADING));
+    REQUIRE(f.store.setLoadState(LOAD_STATE_COUNT - 1, LOAD_STATE_LOADING));
 
-    CHECK(f.store.loadState(LOAD_STATE_COUNT - 1) == LOADING);
-    CHECK(f.mirror[LOAD_STATE_OFFSET + LOAD_STATE_COUNT - 1] == LOADING);
+    CHECK(f.store.loadState(LOAD_STATE_COUNT - 1) == LOAD_STATE_LOADING);
+    CHECK(f.mirror[LOAD_STATE_OFFSET + LOAD_STATE_COUNT - 1] == LOAD_STATE_LOADING);
     CHECK(f.store.loadState(0) == 0);
-    CHECK_FALSE(f.store.setLoadState(LOAD_STATE_COUNT, LOADING));
+    CHECK_FALSE(f.store.setLoadState(LOAD_STATE_COUNT, LOAD_STATE_LOADING));
     CHECK(f.store.loadState(LOAD_STATE_COUNT) == 0);
 }
 

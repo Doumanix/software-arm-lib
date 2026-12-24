@@ -22,8 +22,6 @@ constexpr int PID_TABLE_ID = 23;
 // property_index of PID_TABLE: its position in the properties of the object (GROUP_OBJECT_TAB_PROPS in
 // sblib/eib/systemb/properties.h), the description response holds it (KNX 03_03_07 v02.01.01 3.4.3.1 p. 56)
 constexpr int PID_TABLE_INDEX = 3;
-// access byte: read level 3, no write level (3/(3) in A.2.8, the write is not implemented)
-constexpr int ACCESS_READ_ONLY = 0x30;
 // max_nr_of_elem: the descriptors of 2 octets behind the length field of 2 octets (Table 86) in the whole range of the
 // data relative allocation 0x3700 to 0x3EFF (UserEepromSYSTEMB::ALLOCATION_START, ALLOCATION_END):
 // (2048 - 2) / 2 = 1023, sent as upper 4 bit and lower octet (KNX 03_05_01 4.18.6.2.4.1.1, fixed in the device)
@@ -66,7 +64,7 @@ static Telegrams telGroupObjectDesc(const int seq)
         telDescRead(seq, GROUP_OBJECT_TABLE_OBJECT, PID_TABLE_ID),
         tel(TEL_TX, 15, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x68, tpciData(seq), 0xD9,
             GROUP_OBJECT_TABLE_OBJECT, PID_TABLE_ID, PID_TABLE_INDEX, PDT_GENERIC_02, GROUP_OBJECT_MAX_HIGH,
-            GROUP_OBJECT_MAX_LOW, ACCESS_READ_ONLY}),
+            GROUP_OBJECT_MAX_LOW, ACCESS_RO}),
         telAckRx(seq));
 }
 // a write of the descriptor 1 is rejected (negative response, KNX 03_03_07 3.4.4.2)
@@ -148,7 +146,7 @@ static Test_Case testCaseEmptyDevice =
     makeSystemBTestCase("SYSTEM B PID_TABLE of the group object table of an empty device",
                         emptyDeviceTelegrams.data(), systemBSetupVerifyMode, nullptr);
 
-TEST_CASE("SYSTEM B PID_TABLE of the group object table object", "[protocol][group-object-table]")
+TEST_CASE("SYSTEM B PID_TABLE of the group object table object", "[systemb][protocol][group-object-table]")
 {
     executeTest(BCU_07B0, &testCaseGroupObjectTable);
     executeTest(BCU_07B0, &testCaseInconsistentHead);

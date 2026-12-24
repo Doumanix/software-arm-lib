@@ -19,17 +19,6 @@ class MASK0701;
 class SYSTEMB;
 
 /**
- * Value address of a PropertyDef that points to the offset in the userEeprom of SYSTEMB.
- *
- * @param offset  offset in the userEeprom, e.g. UserEepromSYSTEMB::addrTabAddrOffset
- * @return the address with the pointer flag PPT_USER_EEPROM
- */
-constexpr uint16_t userEepromSystembOffset(const uint32_t offset)
-{
-    return static_cast<uint16_t>(offset + PPT_USER_EEPROM);
-}
-
-/**
  * The properties of SYSTEM B in the BCU hierarchy: the interface objects 0 to 5 are those of the System B core
  * (@ref SystemBProperties), the property services go to its list (SYSTEMB::propertyObjects()).
  */
@@ -43,9 +32,6 @@ public:
      * SystemBProperties::loadEvent().
      */
     int loadProperty(int objectIdx, const uint8_t* data, int len) override;
-
-    /// CRC16-CCITT (KNX 03_05_01 v01.10.01 4.2.27.1.2), see SystemBProperties::crc16()
-    virtual uint16_t crc16(const uint8_t* ptr, int len);
 
     /// A_PropertyDescription_Read through the list of the core, see PropertyObjectList::descriptionRead()
     bool propertyDescReadTelegram(int objectIdx, PropertyID propertyId, int index, uint8_t* sendBuffer) override;

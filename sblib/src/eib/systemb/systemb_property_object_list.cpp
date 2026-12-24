@@ -132,8 +132,8 @@ bool PropertyObjectList::valueRead(const uint8_t objectIdx, const Pid id, const 
     if (start == 0)
     {
         // element 0 holds the current number of elements, the response has 1 element for any count > 0
-        // (KNX 03_03_07 v02.01.01 3.4.4.1); a read of no element is answered like a problem, nr_of_elem 0 without
-        // data (p. 63), not with the 2 octets of the element
+        // (KNX 03_03_07 v02.01.01 3.4.4.1). Interpretation: a read of no element is answered like a problem,
+        // nr_of_elem 0 without data (p. 63), not with the 2 octets of the element
         if (count == 0)
         {
             return false;

@@ -119,25 +119,25 @@ static Test_Case testCaseConnectionless = makeSystemBTestCase("SYSTEM B A_UserMe
                                                               connectionlessTelegrams.data(), systemBSetup, nullptr);
 
 // KNX 03_03_07 3.5.6.2, 3.5.6.3, Figures 79 to 81
-TEST_CASE("SYSTEM B A_UserMemory_Read and _Write at the bounds of the user memory", "[protocol][user-data][systemB]")
+TEST_CASE("SYSTEM B A_UserMemory_Read and _Write at the bounds of the user memory", "[protocol][user-data][systemb]")
 {
     executeTest(BCU_07B0, &testCaseVerify);
 }
 
 // KNX 03_03_07 3.5.6.3 Error handling
-TEST_CASE("SYSTEM B A_UserMemory_Write into the head of the user EEPROM", "[protocol][user-data][systemB]")
+TEST_CASE("SYSTEM B A_UserMemory_Write into the head of the user EEPROM", "[protocol][user-data][systemb]")
 {
     executeTest(BCU_07B0, &testCaseHead);
 }
 
 // KNX 03_03_07 3.5.6.3
-TEST_CASE("SYSTEM B A_UserMemory_Write without verify mode", "[protocol][user-data][systemB]")
+TEST_CASE("SYSTEM B A_UserMemory_Write without verify mode", "[protocol][user-data][systemb]")
 {
     executeTest(BCU_07B0, &testCaseWrite);
 }
 
 // KNX 03_03_07 Table 1 (p. 9): only T_Data_Connected
-TEST_CASE("SYSTEM B ignores a connectionless A_UserMemory_Read", "[protocol][user-data][systemB]")
+TEST_CASE("SYSTEM B ignores a connectionless A_UserMemory_Read", "[protocol][user-data][systemb]")
 {
     executeTest(BCU_07B0, &testCaseConnectionless);
 }

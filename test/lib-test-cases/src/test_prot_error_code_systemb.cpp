@@ -13,10 +13,6 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
-#define PID_ERROR_CODE_TEST (0x1C)
-#define LoadStateError (0x03)
-#define ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY (0x06)
-#define ERROR_CODE_UNDEFINED_LOAD_COMMAND (0x0E)
 // property_index of PID_ERROR_CODE: its position in the properties of the table objects and of the application
 // programs (ADDR_TAB_PROPS to GROUP_OBJECT_TAB_PROPS and APP_PROGRAM1_PROPS, APP_PROGRAM2_PROPS in
 // sblib/eib/systemb/properties.h), the description response holds it (KNX 03_03_07 v02.01.01 3.4.3.1 p. 56)
@@ -24,8 +20,7 @@ constexpr int ERROR_CODE_INDEX_TABLE = 5;
 constexpr int ERROR_CODE_INDEX_PROGRAM = 7;
 
 // the property is read only (3/x in Vol 6 A.2.4 to A.2.8: read level 3, write level 0) and a PDT_ENUM8 (4.2.28)
-#define PDT_ENUM8_RO (0x35)
-#define ACCESS_ERROR_CODE_RO (0x30)
+constexpr uint8_t PDT_ENUM8_RO = 0x35;
 
 static Telegrams telErrorCode(const int seq, const int obj, const int code)
 {
@@ -37,7 +32,7 @@ static Telegrams telErrorCodeDesc(const int seq, const int obj, const int index)
 {
     return telegrams(
         telDescRead(seq, obj, PID_ERROR_CODE_TEST),
-        telDescResponse(seq, obj, PID_ERROR_CODE_TEST, index, PDT_ENUM8_RO, 1, ACCESS_ERROR_CODE_RO));
+        telDescResponse(seq, obj, PID_ERROR_CODE_TEST, index, PDT_ENUM8_RO, 1, ACCESS_RO));
 }
 // negative response of a property value service: no elements, start index 1
 static Telegrams telValueNegative(const int seq, const int obj, const int pid)
@@ -63,15 +58,15 @@ static Telegrams descriptionTelegrams = telegrams(
 static Telegrams overflowTelegrams = telegrams(
     telConnect(),
     telStartLoading(0, 1), telAlloc(1, 1, 0x00, 0x08, 0x00, 0x00, 0x02),
-    telStartLoading(2, 3), telAlloc(3, 3, 0x09, 0x00, 0x00, 0x00, LoadStateError),
-    telLoadState(4, 3, LoadStateError),
+    telStartLoading(2, 3), telAlloc(3, 3, 0x09, 0x00, 0x00, 0x00, LOAD_STATE_ERROR),
+    telLoadState(4, 3, LOAD_STATE_ERROR),
     telTableReference(5, 3, 0x00, 0x00),
     telErrorCode(6, 3, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY),
     telErrorCode(7, 1, 0x00), telErrorCode(8, 2, 0x00), telErrorCode(9, 4, 0x00), telErrorCode(10, 5, 0x00),
     telTableReference(11, 1, 0x37, 0x00),
     telValueWrite1(12, 3, PID_ERROR_CODE_TEST, 0x00), telValueNegative(12, 3, PID_ERROR_CODE_TEST),
     telErrorCode(13, 3, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY),
-    telLoadEvent(14, 3, 0x01, LoadStateError),
+    telLoadEvent(14, 3, 0x01, LOAD_STATE_ERROR),
     telErrorCode(15, 3, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY),
     telLoadEvent(16, 3, 0x04, 0x00),
     telErrorCode(17, 3, 0x00),
@@ -82,10 +77,10 @@ static Telegrams overflowTelegrams = telegrams(
 // every object gets its own code: the overflow of the object 5 does not touch the object 4 and vice versa
 static Telegrams overflowOtherObjectsTelegrams = telegrams(
     telConnect(),
-    telStartLoading(0, 5), telAlloc(1, 5, 0x09, 0x00, 0x00, 0x00, LoadStateError),
+    telStartLoading(0, 5), telAlloc(1, 5, 0x09, 0x00, 0x00, 0x00, LOAD_STATE_ERROR),
     telErrorCode(2, 5, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY),
     telErrorCode(3, 4, 0x00), telErrorCode(4, 1, 0x00),
-    telStartLoading(5, 1), telAlloc(6, 1, 0x09, 0x00, 0x00, 0x00, LoadStateError),
+    telStartLoading(5, 1), telAlloc(6, 1, 0x09, 0x00, 0x00, 0x00, LOAD_STATE_ERROR),
     telErrorCode(7, 1, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY),
     telLoadEvent(8, 5, 0x04, 0x00),
     telErrorCode(9, 5, 0x00), telErrorCode(10, 1, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY),
@@ -107,7 +102,7 @@ constexpr int sizeL(const int n)
     return ((n) & 0xFF);
 }
 // the first segment of the layout of the tests below: the object 1 at the start of the allocation range
-#define SEGMENT_FIRST (0x10)
+constexpr uint8_t SEGMENT_FIRST = 0x10;
 
 static Telegrams telAllocSize(const int seq, const int obj, const int size, const int state)
 {
@@ -136,8 +131,8 @@ static Telegrams reallocationOverflowTelegrams = telegrams(
     telStartLoading(0, 1), telAllocSize(1, 1, SEGMENT_FIRST, 0x02),
     telStartLoading(2, 3), telAllocSize(3, 3, SEGMENT_FIRST, 0x02),
     telTableReferenceAt(4, 1, ALLOC_START), telTableReferenceAt(5, 3, ALLOC_START + SEGMENT_FIRST),
-    telStartLoading(6, 1), telAllocSize(7, 1, SEGMENT_FIRST + 1, LoadStateError),
-    telLoadState(8, 1, LoadStateError),
+    telStartLoading(6, 1), telAllocSize(7, 1, SEGMENT_FIRST + 1, LOAD_STATE_ERROR),
+    telLoadState(8, 1, LOAD_STATE_ERROR),
     telTableReferenceAt(9, 1, 0), telMcbSizeAt(10, 1, 0),
     telErrorCode(11, 1, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY),
     telErrorCode(12, 3, 0x00),
@@ -186,8 +181,8 @@ static Telegrams boundaryFitsTelegrams = telegrams(
 static Telegrams boundaryOneTooMuchTelegrams = telegrams(
     telConnect(),
     telStartLoading(0, 1), telAllocSize(1, 1, SEGMENT_FIRST, 0x02),
-    telStartLoading(2, 3), telAllocSize(3, 3, SIZE_FITS_EXACTLY + 1, LoadStateError),
-    telLoadState(4, 3, LoadStateError), telTableReferenceAt(5, 3, 0), telMcbSizeAt(6, 3, 0),
+    telStartLoading(2, 3), telAllocSize(3, 3, SIZE_FITS_EXACTLY + 1, LOAD_STATE_ERROR),
+    telLoadState(4, 3, LOAD_STATE_ERROR), telTableReferenceAt(5, 3, 0), telMcbSizeAt(6, 3, 0),
     telErrorCode(7, 3, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY), telErrorCode(8, 1, 0x00),
     telTableReferenceAt(9, 1, ALLOC_START),
     tel(END, 0, 0, 0, nullptr, {0}));
@@ -197,7 +192,7 @@ static Telegrams boundaryWholeRangeTelegrams = telegrams(
     telConnect(),
     telStartLoading(0, 4), telAllocSize(1, 4, ALLOC_RANGE, 0x02),
     telErrorCode(2, 4, 0x00), telTableReferenceAt(3, 4, ALLOC_START),
-    telStartLoading(4, 5), telAllocSize(5, 5, 1, LoadStateError),
+    telStartLoading(4, 5), telAllocSize(5, 5, 1, LOAD_STATE_ERROR),
     telErrorCode(6, 5, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY), telErrorCode(7, 4, 0x00),
     tel(END, 0, 0, 0, nullptr, {0}));
 
@@ -209,14 +204,10 @@ static Telegrams telAdditional(const int seq, const int obj, const int type, con
         telValueWrite10(seq, obj, 0x05, 0x03, type, d0, d1, d2, d3, d4, d5, d6, d7),
         telValueResponse1(seq, obj, 0x05, state));
 }
-#define LOAD_EVENT_UNLOAD (0x04)
-#define LOAD_EVENT_LOAD_COMPLETED (0x02)
-#define LOAD_STATE_LOADING (0x02)
-#define LoadStateLoaded (0x01)
 // Allocate absolute data segment (type 00h): start, length, access, memory type (3 = EEPROM), memory attributes,
 // reserved
-#define SEGMENT_ABS_DATA (0x00)
-#define MEMORY_TYPE_EEPROM (0x03)
+constexpr uint8_t SEGMENT_ABS_DATA = 0x00;
+constexpr uint8_t MEMORY_TYPE_EEPROM = 0x03;
 static Telegrams telAbsData(const int seq, const int obj, const int addr, const int length, const int memType,
                             const int state)
 {
@@ -231,12 +222,12 @@ static Telegrams telAbsData(const int seq, const int obj, const int addr, const 
 static Telegrams additionalInLoadedTelegrams = telegrams(
     telConnect(),
     telStartLoading(0, 4), telAllocSize(1, 4, SEGMENT_FIRST, LOAD_STATE_LOADING),
-    telLoadEvent(2, 4, LOAD_EVENT_LOAD_COMPLETED, LoadStateLoaded),
+    telLoadEvent(2, 4, LOAD_EVENT_COMPLETED, LOAD_STATE_LOADED),
     telErrorCode(3, 4, 0x00),
-    telAbsData(4, 4, ALLOC_START, SEGMENT_FIRST, MEMORY_TYPE_EEPROM, LoadStateError),
-    telLoadState(5, 4, LoadStateError), telErrorCode(6, 4, ERROR_CODE_UNDEFINED_LOAD_COMMAND),
+    telAbsData(4, 4, ALLOC_START, SEGMENT_FIRST, MEMORY_TYPE_EEPROM, LOAD_STATE_ERROR),
+    telLoadState(5, 4, LOAD_STATE_ERROR), telErrorCode(6, 4, ERROR_CODE_UNDEFINED_LOAD_COMMAND),
     telErrorCode(7, 1, 0x00),
-    telLoadEvent(8, 4, 0x01, LoadStateError), telErrorCode(9, 4, ERROR_CODE_UNDEFINED_LOAD_COMMAND),
+    telLoadEvent(8, 4, 0x01, LOAD_STATE_ERROR), telErrorCode(9, 4, ERROR_CODE_UNDEFINED_LOAD_COMMAND),
     telLoadEvent(10, 4, LOAD_EVENT_UNLOAD, 0x00), telErrorCode(11, 4, 0x00),
     tel(END, 0, 0, 0, nullptr, {0}));
 
@@ -244,18 +235,17 @@ static Telegrams additionalInLoadedTelegrams = telegrams(
 // states the memory allocation shall be ignored." The data relative allocation leaves the load state, the table
 // reference and the error code unchanged in Unloaded (object 4 before loading), in Loaded (object 4 with its segment)
 // and in Error (object 1 after an allocation that does not fit, code 6).
-static constexpr uint8_t LOAD_STATE_UNLOADED = 0x00;
 static Telegrams allocationOutsideLoadingTelegrams = telegrams(
     telConnect(),
     telAllocSize(0, 4, SEGMENT_FIRST, LOAD_STATE_UNLOADED),
     telLoadState(1, 4, LOAD_STATE_UNLOADED), telTableReferenceAt(2, 4, 0), telErrorCode(3, 4, 0x00),
     telStartLoading(4, 4), telAllocSize(5, 4, SEGMENT_FIRST, LOAD_STATE_LOADING),
-    telLoadEvent(6, 4, LOAD_EVENT_LOAD_COMPLETED, LoadStateLoaded),
-    telAllocSize(7, 4, ALLOC_RANGE, LoadStateLoaded),
-    telLoadState(8, 4, LoadStateLoaded), telTableReferenceAt(9, 4, ALLOC_START), telErrorCode(10, 4, 0x00),
-    telStartLoading(11, 1), telAllocSize(12, 1, ALLOC_RANGE, LoadStateError),
-    telAllocSize(13, 1, SEGMENT_FIRST, LoadStateError),
-    telLoadState(14, 1, LoadStateError), telTableReferenceAt(15, 1, 0),
+    telLoadEvent(6, 4, LOAD_EVENT_COMPLETED, LOAD_STATE_LOADED),
+    telAllocSize(7, 4, ALLOC_RANGE, LOAD_STATE_LOADED),
+    telLoadState(8, 4, LOAD_STATE_LOADED), telTableReferenceAt(9, 4, ALLOC_START), telErrorCode(10, 4, 0x00),
+    telStartLoading(11, 1), telAllocSize(12, 1, ALLOC_RANGE, LOAD_STATE_ERROR),
+    telAllocSize(13, 1, SEGMENT_FIRST, LOAD_STATE_ERROR),
+    telLoadState(14, 1, LOAD_STATE_ERROR), telTableReferenceAt(15, 1, 0),
     telErrorCode(16, 1, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY),
     tel(END, 0, 0, 0, nullptr, {0}));
 
@@ -263,8 +253,8 @@ static Telegrams allocationOutsideLoadingTelegrams = telegrams(
 // allocation puts it into Error and sets no code, the codes of the objects 1 to 5 stay 0.
 static Telegrams deviceObjectNoCodeTelegrams = telegrams(
     telConnect(),
-    telStartLoading(0, 0), telAllocSize(1, 0, SEGMENT_FIRST, LoadStateError),
-    telLoadState(2, 0, LoadStateError),
+    telStartLoading(0, 0), telAllocSize(1, 0, SEGMENT_FIRST, LOAD_STATE_ERROR),
+    telLoadState(2, 0, LOAD_STATE_ERROR),
     telErrorCode(3, 1, 0x00), telErrorCode(4, 2, 0x00), telErrorCode(5, 3, 0x00), telErrorCode(6, 4, 0x00),
     telErrorCode(7, 5, 0x00),
     tel(END, 0, 0, 0, nullptr, {0}));
@@ -307,7 +297,7 @@ static Test_Case testCaseDeviceObjectNoCode =
     makeSystemBTestCase("SYSTEM B PID_ERROR_CODE device object has no code",
                         deviceObjectNoCodeTelegrams.data(), systemBSetup, nullptr);
 
-TEST_CASE("SYSTEM B PID_ERROR_CODE", "[protocol][error-code]")
+TEST_CASE("SYSTEM B PID_ERROR_CODE", "[systemb][protocol][error-code]")
 {
     executeTest(BCU_07B0, &testCaseDeviceObjectNoCode);
     executeTest(BCU_07B0, &testCaseBoundaryFits);
@@ -321,19 +311,19 @@ TEST_CASE("SYSTEM B PID_ERROR_CODE", "[protocol][error-code]")
 // Current behaviour, the spec leaves it open: KNX 03_05_01 4.2.28 (p. 40) refers to the list of DPT_ErrorClass_System
 // and assigns no code to an Additional Load Control in Loaded. The library sets the code 14 here.
 TEST_CASE("SYSTEM B PID_ERROR_CODE current behaviour: codes the spec does not assign",
-          "[protocol][error-code][systemB][interpretation]")
+          "[protocol][error-code][systemb][interpretation]")
 {
     executeTest(BCU_07B0, &testCaseAdditionalInLoaded);
 }
 
 // KNX 03_05_03 3.5.1.2: the data relative allocation is ignored in every load state except Loading
-TEST_CASE("SYSTEM B data relative allocation outside of Loading is ignored", "[protocol][error-code][systemB]")
+TEST_CASE("SYSTEM B data relative allocation outside of Loading is ignored", "[protocol][error-code][systemb]")
 {
     executeTest(BCU_07B0, &testCaseAllocationOutsideLoading);
 }
 
 // KNX 03_05_03 3.5.1.2: a segment with a base is allocated again at the original base or the base is set to 0
-TEST_CASE("SYSTEM B reallocation at the original base", "[protocol][error-code][systemB]")
+TEST_CASE("SYSTEM B reallocation at the original base", "[protocol][error-code][systemb]")
 {
     executeTest(BCU_07B0, &testCaseReallocationTopmostLarger);
     executeTest(BCU_07B0, &testCaseReallocationOverflow);

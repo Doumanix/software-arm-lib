@@ -94,7 +94,7 @@ static Test_Case testCaseLoadAp1Twice =
     makeSystemBTestCase("SYSTEM B procedure Load ap1 twice",
                         loadAp1TwiceTelegrams.data(), systemBSetupVerifyMode, nullptr);
 
-TEST_CASE("SYSTEM B load procedures", "[protocol][load-procedure]")
+TEST_CASE("SYSTEM B load procedures", "[systemb][protocol][load-procedure]")
 {
     executeTest(BCU_07B0, &testCaseLoadAp1);
     executeTest(BCU_07B0, &testCaseUnloadAll);
@@ -291,7 +291,6 @@ static constexpr uint8_t RUN_STATE_HALTED_TABLE_95 = 0x00;
 static constexpr uint8_t RUN_STATE_RUNNING_TABLE_95 = 0x01;
 static constexpr uint8_t RUN_EVENT_STOP_TABLE_96 = 0x02;
 static constexpr uint8_t START_INDEX = 1;
-static constexpr uint8_t LOAD_STATE_ERROR = 0x03;
 static Telegrams interfaceProgramRunStateTelegrams = telegrams(
     telConnect(),
     telValueRead(0, INTERFACE_PROGRAM, PID_RUN_STATE_CONTROL),
@@ -344,44 +343,44 @@ static Test_Case testCaseInterfaceProgramRunState =
     makeSystemBTestCase("SYSTEM B run state of the application program 2",
                         interfaceProgramRunStateTelegrams.data(), systemBSetupVerifyMode, nullptr);
 
-TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: Stop", "[protocol][run-state][systemB]")
+TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: Stop", "[protocol][run-state][systemb]")
 {
     executeTest(BCU_07B0, &testCaseRunStop);
 }
 
-TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: Restart", "[protocol][run-state][systemB]")
+TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: Restart", "[protocol][run-state][systemb]")
 {
     executeTest(BCU_07B0, &testCaseRunRestart);
 }
 
-TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: No Operation and unknown events", "[protocol][run-state][systemB]")
+TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: No Operation and unknown events", "[protocol][run-state][systemb]")
 {
     executeTest(BCU_07B0, &testCaseRunNoOperation);
 }
 
-TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: application program 1 not loaded", "[protocol][run-state][systemB]")
+TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: application program 1 not loaded", "[protocol][run-state][systemb]")
 {
     executeTest(BCU_07B0, &testCaseRunNotLoaded);
     executeTest(BCU_07B0, &testCaseRunStopReload);
 }
 
-TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: rejected requests", "[protocol][run-state][systemB]")
+TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write: rejected requests", "[protocol][run-state][systemb]")
 {
     executeTest(BCU_07B0, &testCaseRunRejected);
 }
 
-TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write without data octet", "[protocol][run-state][systemB]")
+TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL write without data octet", "[protocol][run-state][systemb]")
 {
     executeTest(BCU_07B0, &testCaseRunNoData);
 }
 
-TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL format PDT_CONTROL", "[protocol][run-state][systemB]")
+TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL format PDT_CONTROL", "[protocol][run-state][systemb]")
 {
     executeTest(BCU_07B0, &testCaseRunFormat);
 }
 
 // 06 Profiles A.2.7 and KNX 03_05_01 4.24.2.1, 4.24.2.3.4: the run state of the object 5 follows its load state
-TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL of the application program 2", "[protocol][run-state][systemB]")
+TEST_CASE("SYSTEM B PID_RUN_STATE_CONTROL of the application program 2", "[protocol][run-state][systemb]")
 {
     executeTest(BCU_07B0, &testCaseInterfaceProgramRunState);
 }

@@ -5,6 +5,7 @@
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.
  */
+#include "systemb_test_constants.h"
 #include <sblib/eib/systemb/property_object_list.h>
 #include <cstdint>
 #include <cstring>
@@ -12,10 +13,6 @@
 
 namespace
 {
-    // read level in bit 7..4, write level in bit 3..0 of the access octet (KNX 03_03_07 3.4.3.2)
-    constexpr uint8_t ACCESS_READ_3_WRITE_3 = 0x33;
-    constexpr uint8_t ACCESS_READ_3 = 0x30;
-    constexpr uint8_t WRITE_ENABLE = 0x80;    //!< bit 7 of the type octet of the description (KNX 03_03_07 3.4.3.2)
     constexpr uint8_t VALUE_CAPACITY = 10;    //!< value octets of a standard frame (KNX 03_03_07 3.4.4.1)
     constexpr uint16_t TEST_ELEMENTS = 4;     //!< max_nr_of_elem the handler of the test reports
     constexpr uint16_t CURRENT_ELEMENTS = 3;  //!< current number of elements the handler of the test reports
@@ -26,16 +23,16 @@ namespace
 
     constexpr PropertyEntry DEVICE_PROPERTIES[] =
     {
-        {Pid::ObjectType, Pdt::UnsignedInt, ACCESS_READ_3, 0, 0},
-        {Pid::SerialNumber, Pdt::Generic06, ACCESS_READ_3, 0, 0},
+        {Pid::ObjectType, Pdt::UnsignedInt, ACCESS_RO, 0, 0},
+        {Pid::SerialNumber, Pdt::Generic06, ACCESS_RO, 0, 0},
     };
 
     constexpr PropertyEntry IP_PROPERTIES[] =
     {
-        {Pid::ObjectType, Pdt::UnsignedInt, ACCESS_READ_3, 0, 0},
-        {static_cast<Pid>(PID_OF_THE_TEST), Pdt::Generic04, ACCESS_READ_3_WRITE_3,
+        {Pid::ObjectType, Pdt::UnsignedInt, ACCESS_RO, 0, 0},
+        {static_cast<Pid>(PID_OF_THE_TEST), Pdt::Generic04, ACCESS_RW,
          PropertyEntry::WRITABLE_Msk | HANDLER_DATA, 0},
-        {Pid::Table, Pdt::UnsignedInt, ACCESS_READ_3_WRITE_3, 0, 0}, // the write level is 3 but it is read only
+        {Pid::Table, Pdt::UnsignedInt, ACCESS_RW, 0, 0}, // the write level is 3 but it is read only
     };
 
     /** Handler of the test: remembers the last call and answers with fixed values */
@@ -193,12 +190,12 @@ TEST_CASE("PropertyObjectList describes a property by its id or by its index", "
     CHECK(description.id == static_cast<Pid>(PID_OF_THE_TEST));
     CHECK(description.type == (WRITE_ENABLE | static_cast<uint8_t>(Pdt::Generic04)));
     CHECK(description.maxElements == TEST_ELEMENTS);
-    CHECK(description.access == ACCESS_READ_3_WRITE_3);
+    CHECK(description.access == ACCESS_RW);
 
     REQUIRE(f.list.descriptionRead(IP_OBJECT, Pid::None, 2, description));
     CHECK(description.id == Pid::Table);
     CHECK(description.type == static_cast<uint8_t>(Pdt::UnsignedInt));
-    CHECK(description.access == ACCESS_READ_3); // not write enabled: write level 0
+    CHECK(description.access == ACCESS_RO); // not write enabled: write level 0
 
     REQUIRE(f.list.descriptionRead(0, Pid::None, 0, description));
     CHECK(description.id == Pid::ObjectType);

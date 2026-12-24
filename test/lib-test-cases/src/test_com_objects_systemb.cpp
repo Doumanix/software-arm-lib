@@ -233,7 +233,7 @@ namespace
     }
 } // namespace
 
-TEST_CASE("SYSTEMB group object sends to its first group address", "[com_objects_systemb]")
+TEST_CASE("SYSTEMB group object sends to its first group address", "[systemb][com_objects_systemb]")
 {
     IAP_Init_Flash(0xff);
     Fixture f;
@@ -330,7 +330,7 @@ namespace
     }
 } // namespace
 
-TEST_CASE("SYSTEMB number of group objects has two octets", "[com_objects_systemb]")
+TEST_CASE("SYSTEMB number of group objects has two octets", "[systemb][com_objects_systemb]")
 {
     IAP_Init_Flash(0xff);
     Fixture f;
@@ -357,7 +357,7 @@ TEST_CASE("SYSTEMB number of group objects has two octets", "[com_objects_system
     }
 }
 
-TEST_CASE("SYSTEMB group telegram is assigned to the object number ASAP minus one", "[com_objects_systemb]")
+TEST_CASE("SYSTEMB group telegram is assigned to the object number ASAP minus one", "[systemb][com_objects_systemb]")
 {
     IAP_Init_Flash(0xff);
     Fixture f;
@@ -400,7 +400,7 @@ TEST_CASE("SYSTEMB group telegram is assigned to the object number ASAP minus on
 
 // KNX 03_05_01 4.17.5.2.5: with the length 0 of the loaded association table the standard association table is used,
 // the ASAP (object number + 1) is the TSAP (index in the group address table, the first group address is 1)
-TEST_CASE("SYSTEMB association table of length 0 is the standard association table", "[com_objects_systemb]")
+TEST_CASE("SYSTEMB association table of length 0 is the standard association table", "[systemb][com_objects_systemb]")
 {
     IAP_Init_Flash(0xff);
     Fixture f;
@@ -499,7 +499,7 @@ TEST_CASE("SYSTEMB association table of length 0 is the standard association tab
     }
 }
 
-TEST_CASE("SYSTEMB RAM flags of the group objects", "[com_objects_systemb]")
+TEST_CASE("SYSTEMB RAM flags of the group objects", "[systemb][com_objects_systemb]")
 {
     IAP_Init_Flash(0xff);
     Fixture f;
@@ -566,7 +566,7 @@ TEST_CASE("SYSTEMB RAM flags of the group objects", "[com_objects_systemb]")
 // "Idle; Error" (01b). The library does not evaluate the confirmation (com_objects.cpp, sendNextGroupTelegram()) and
 // shows "Idle; Error" until the next request.
 TEST_CASE("SYSTEMB transmission status of a group object after the send",
-          "[com_objects_systemb][systemB][interpretation]")
+          "[com_objects_systemb][systemb][interpretation]")
 {
     IAP_Init_Flash(0xff);
     Fixture f;
@@ -585,7 +585,8 @@ TEST_CASE("SYSTEMB transmission status of a group object after the send",
     CHECK(line.sentFrames().size() == 1);
 }
 
-TEST_CASE("SYSTEMB group object values above 14 octets are sent only in an extended frame", "[com_objects_systemb]")
+TEST_CASE("SYSTEMB group object values above 14 octets are sent only in an extended frame",
+          "[systemb][com_objects_systemb]")
 {
     for (int objno = 0; objno < LONG_OBJECT_COUNT; ++objno)
     {
@@ -632,7 +633,7 @@ TEST_CASE("SYSTEMB group object values above 14 octets are sent only in an exten
     }
 }
 
-TEST_CASE("SYSTEMB group object values above 14 octets need the exact APDU length", "[com_objects_systemb]")
+TEST_CASE("SYSTEMB group object values above 14 octets need the exact APDU length", "[systemb][com_objects_systemb]")
 {
     // receive a telegram with the given APDU length and check value and update flag of the object
     const auto receive = [](const int objno, const int apduLength, const bool updated)
@@ -705,7 +706,7 @@ TEST_CASE("SYSTEMB group object values above 14 octets need the exact APDU lengt
 #endif
 }
 
-TEST_CASE("SYSTEMB group object value one octet too long in a standard frame", "[com_objects_systemb]")
+TEST_CASE("SYSTEMB group object value one octet too long in a standard frame", "[systemb][com_objects_systemb]")
 {
     // values above 14 octets need an extended frame, so a standard frame is checked with 13 octets (type 20)
     IAP_Init_Flash(0xff);
@@ -740,7 +741,7 @@ TEST_CASE("SYSTEMB group object value one octet too long in a standard frame", "
     }
 }
 
-TEST_CASE("SYSTEMB group object value is not read behind the received octets", "[com_objects_systemb]")
+TEST_CASE("SYSTEMB group object value is not read behind the received octets", "[systemb][com_objects_systemb]")
 {
     // The data link layer passes a correct frame whatever its length field says (KNX 03_02_02 2.4.2 p. 38,
     // example 1), the telegram length is the number of received octets including the checksum. A pattern lies
@@ -869,7 +870,7 @@ namespace
     }
 } // namespace
 
-TEST_CASE("SYSTEMB association table over the end of the EEPROM updates no object", "[com_objects_systemb]")
+TEST_CASE("SYSTEMB association table over the end of the EEPROM updates no object", "[systemb][com_objects_systemb]")
 {
     // the association in the first chunk and in the second one
     const int connectedEntry = GENERATE(0, AddrTables::TableReadChunk);
@@ -961,7 +962,7 @@ namespace
 } // namespace
 
 TEST_CASE("SYSTEMB values of group objects of different sizes over the chunks of descriptors",
-          "[com_objects_systemb][systemB]")
+          "[com_objects_systemb][systemb]")
 {
     IAP_Init_Flash(0xff);
     Fixture f;
@@ -980,7 +981,7 @@ TEST_CASE("SYSTEMB values of group objects of different sizes over the chunks of
 }
 
 TEST_CASE("SYSTEMB value of a 1 bit object above 6 bit does not change the APCI of the sent group value",
-          "[com_objects_systemb]")
+          "[systemb][com_objects_systemb]")
 {
     // the value of an object up to 6 bit is sent in the 6 lower bits of the second APCI octet, bits 7 and 6 are
     // the APCI of A_GroupValue_Write (KNX 03_03_07 v02.01.01: A_GroupValue_Write 3.1.3 Figure 8 p. 17 (6 bit or less);
@@ -1061,7 +1062,7 @@ namespace
 } // namespace
 
 TEST_CASE("SYSTEMB value pointer of a group object is null if the value does not fit into the user RAM",
-          "[com_objects_systemb]")
+          "[systemb][com_objects_systemb]")
 {
     IAP_Init_Flash(ERASED_FLASH);
     Fixture f;
@@ -1115,7 +1116,7 @@ TEST_CASE("SYSTEMB value pointer of a group object is null if the value does not
 }
 
 TEST_CASE("SYSTEMB writing a group object over the end of the user RAM changes no shadow octets",
-          "[com_objects_systemb]")
+          "[systemb][com_objects_systemb]")
 {
     IAP_Init_Flash(ERASED_FLASH);
     Fixture f;

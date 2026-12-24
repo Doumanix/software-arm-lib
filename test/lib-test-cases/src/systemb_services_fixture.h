@@ -1,7 +1,8 @@
 /*
- * Fixture of the tests of SystemBServices, the application layer services of the System B core: a store on a RAM
- * mirror, the interface objects 0 to 5 and a fake host, as in test_systemb_services.cpp. The requests and responses
- * are APDUs from the TPCI octet on; the lengths count the octets behind the TPCI octet.
+ * Fixture of the tests of the System B core (SystemBProperties, SystemBServices): a store on a RAM mirror, the
+ * interface objects 0 to 5 in a list and a fake host, with the services and a response buffer for the tests of the
+ * services. The requests and responses of the services are APDUs from the TPCI octet on; the lengths count the octets
+ * behind the TPCI octet.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -10,6 +11,7 @@
 #ifndef TEST_LIB_TEST_CASES_SYSTEMB_SERVICES_FIXTURE_H_
 #define TEST_LIB_TEST_CASES_SYSTEMB_SERVICES_FIXTURE_H_
 
+#include "systemb_test_constants.h"
 #include <sblib/eib/apci.h>
 #include <sblib/eib/systemb/host.h>
 #include <sblib/eib/systemb/layout.h>
@@ -26,17 +28,27 @@
 
 namespace systemBServicesFixture
 {
-    // A layout of the test like in test_systemb_properties.cpp: 1 KiB from 1000h, the load states of the objects 0 to 5
-    // from 00h, 3 keys of 4 octets from 74h, the values from 80h on. The allocation range 1200h..12FFh ends below the
-    // end of the store, so a test sees its upper bound apart from the one of the store.
+    // A layout of the test, the store takes any layout (layout.h): 1 KiB from 1000h, the load states of the objects 0
+    // to 5 from 00h, the head in front of the allocation range 1200h..12FFh. The MCB field holds 1, 1, 1, 3 and 1
+    // elements of 8 octets (KNX 03_05_01 Table 12) from 20h to 58h, the 5 segment sizes of 4 octets end at 6Ch, the 5
+    // error codes at 71h, the 3 keys of 4 octets (03_03_07 3.5.8) from 74h at 80h. The values of the device object and
+    // of the application programs follow from 80h on, each with the size of its property type (03_07_03 4). The
+    // allocation range ends below the end of the store, so a test sees its upper bound apart from the one of the
+    // store; withAllocationEnd() gives a layout with another end.
     constexpr uint32_t START = 0x1000;
     constexpr uint32_t SIZE = 0x400;
     constexpr uint32_t ALLOCATION_START = 0x1200;
     constexpr uint32_t ALLOCATION_END = 0x1300;
     constexpr uint32_t LOAD_STATE_OFFSET = 0x00;
+    constexpr uint32_t TABLE_ADDR_OFFSET_0 = 0x08;
+    constexpr uint32_t MCB_FIELD_OFFSET = 0x20;
+    constexpr uint32_t ERROR_CODE_OFFSET = 0x6C;
     constexpr uint8_t KEY_LEVELS = 3;
-    constexpr uint32_t SERIAL_NUMBER_OFFSET = 0x88;
     constexpr uint32_t MANUFACTURER_ID_OFFSET = 0x80; //!< PID_MANUFACTURER_ID, 2 octets, the high one first
+    constexpr uint32_t PORT_CONFIGURATION_OFFSET = 0x82;
+    constexpr uint32_t SERIAL_NUMBER_OFFSET = 0x88;
+    constexpr uint32_t HARDWARE_TYPE_OFFSET = 0x8E;
+    constexpr uint32_t PROGRAM1_VERSION_OFFSET = 0xA0;
 
     constexpr SystemBLayout LAYOUT = {START,
                                       SIZE,
@@ -44,17 +56,37 @@ namespace systemBServicesFixture
                                       ALLOCATION_END,
                                       LOAD_STATE_OFFSET,
                                       SystemBProperties::OBJECT_COUNT,
-                                      {0x08, 0x0A, 0x0C, 0x0E, 0x10},
-                                      0x20,
+                                      {TABLE_ADDR_OFFSET_0, 0x0A, 0x0C, 0x0E, 0x10},
+                                      MCB_FIELD_OFFSET,
                                       {1, 1, 1, 3, 1},
                                       0x58,
-                                      0x6C,
+                                      ERROR_CODE_OFFSET,
                                       0x74,
                                       KEY_LEVELS};
 
+    /// LAYOUT with the allocation range up to @p allocationEnd (behind the last octet)
+    constexpr SystemBLayout withAllocationEnd(const uint32_t allocationEnd)
+    {
+        SystemBLayout layout = LAYOUT;
+        layout.allocationEnd = allocationEnd;
+        return layout;
+    }
+
     // in the order of SystemBValue
-    constexpr SystemBValueOffsets VALUE_OFFSETS = {
-            {MANUFACTURER_ID_OFFSET, 0x82, 0x83, 0x84, 0x86, SERIAL_NUMBER_OFFSET, 0x8E, 0x94, 0xA0, 0xA5, 0xA8, 0xAD}};
+    constexpr SystemBValueOffsets VALUE_OFFSETS = {{MANUFACTURER_ID_OFFSET, PORT_CONFIGURATION_OFFSET, 0x83, 0x84, 0x86,
+                                                    SERIAL_NUMBER_OFFSET, HARDWARE_TYPE_OFFSET, 0x94,
+                                                    PROGRAM1_VERSION_OFFSET, 0xA5, 0xA8, 0xAD}};
+
+    // interface objects of System B (KNX 03_05_03 3.9.3.3)
+    constexpr uint8_t DEVICE_OBJECT = 0;
+    constexpr uint8_t ADDRESS_TABLE = 1;
+    constexpr uint8_t ASSOCIATION_TABLE = 2;
+    constexpr uint8_t GROUP_OBJECT_TABLE = 3;
+    constexpr uint8_t APPLICATION_PROGRAM_1 = 4;
+    constexpr uint8_t APPLICATION_PROGRAM_2 = 5;
+
+    constexpr uint32_t TABLE_LENGTH_SIZE = 2; //!< length field of the association table (03_05_01 4.17.5.2.5)
+    constexpr uint32_t ASSOCIATION_SIZE = 4;  //!< an entry of the association table (03_05_01 4.17.5.2.5 Table 82)
 
     constexpr uint16_t MASK_VERSION = 0x07B0; //!< System B (KNX 03_05_01 4.1, 06 Profiles 4.2)
     constexpr uint8_t RAM_VALUE_COUNT = 3;    //!< values of SystemBRamValue
@@ -85,7 +117,8 @@ namespace systemBServicesFixture
 
     /**
      * Host of the test: keeps the load states in the store like a device, a memory of HOST_MEMORY_SIZE octets from
-     * HOST_MEMORY_START, the volatile values and the manufacturer specific information; counts the restarts
+     * HOST_MEMORY_START, the volatile values, the association table, the address and the manufacturer specific
+     * information; counts the effects
      */
     class FakeHost final : public SystemBHost
     {
@@ -98,19 +131,28 @@ namespace systemBServicesFixture
 
         uint8_t storeLoadState(const uint8_t objectIdx, const uint8_t state) override
         {
+            storedLoadStates++;
             REQUIRE(store.setLoadState(objectIdx, state));
             return state;
         }
 
-        bool applicationLoaded() const override { return false; }
+        bool applicationLoaded() const override { return store.loadState(APPLICATION_PROGRAM_1) == LOAD_STATE_LOADED; }
 
-        void userMemoryWriteFailed() const override {}
+        void userMemoryWriteFailed() const override { writeFailures++; }
 
-        bool programmingMode() override { return false; }
+        bool programmingMode() override { return programming; }
 
-        bool setProgrammingMode(const bool /* newMode */) override { return false; }
+        bool setProgrammingMode(const bool newMode) override
+        {
+            programming = newMode;
+            return true;
+        }
 
-        void requestRestart(const RestartType /* type */) override { restarts++; }
+        void requestRestart(const RestartType type) override
+        {
+            restarts++;
+            restartType = type;
+        }
 
         uint8_t ramValue(const SystemBRamValue value) const override { return ram[static_cast<uint8_t>(value)]; }
 
@@ -119,10 +161,14 @@ namespace systemBServicesFixture
             ram[static_cast<uint8_t>(value)] = octet;
         }
 
-        bool readTable(uint8_t /* objectIdx */, uint32_t /* offset */, uint8_t* /* buffer */,
-                       uint32_t /* length */) override
+        bool readTable(const uint8_t objectIdx, const uint32_t offset, uint8_t* buffer, const uint32_t length) override
         {
-            return false;
+            if ((objectIdx != ASSOCIATION_TABLE) || (offset + length > sizeof(associationTable)))
+            {
+                return false;
+            }
+            memcpy(buffer, associationTable + offset, length);
+            return true;
         }
 
         bool readMemory(const uint32_t address, uint8_t* dst, const uint32_t count) override
@@ -137,7 +183,7 @@ namespace systemBServicesFixture
 
         bool writeMemory(const uint32_t address, const uint8_t* src, const uint32_t count) override
         {
-            if (!inMemory(address, count))
+            if (rejectWrites || !inMemory(address, count))
             {
                 return false;
             }
@@ -145,13 +191,24 @@ namespace systemBServicesFixture
             return true;
         }
 
+        void setOwnAddress(const uint16_t address) override { ownAddress = address; }
+
         uint16_t manufacturerSpecificInfo() const override { return specificInfo; }
 
         SystemBStore& store;
         uint8_t memory[HOST_MEMORY_SIZE] = {};
         uint16_t specificInfo = 0;
         uint8_t ram[RAM_VALUE_COUNT] = {};
+        bool programming = false;
+        bool rejectWrites = false;
+        int storedLoadStates = 0;
+        mutable int writeFailures = 0;
         int restarts = 0;
+        RestartType restartType = RestartType::None;
+        uint16_t ownAddress = 0;
+        /// the association table of the test: 2 entries (length big endian, then TSAP and ASAP, 03_05_01 Table 82)
+        uint8_t associationTable[TABLE_LENGTH_SIZE + 2 * ASSOCIATION_SIZE] = {0x00, 0x02, 0x00, 0x01, 0x00, 0x00,
+                                                                              0x00, 0x02, 0x00, 0x01};
 
     private:
         static bool inMemory(const uint32_t address, const uint32_t count)
@@ -160,15 +217,24 @@ namespace systemBServicesFixture
         }
     };
 
-    /** The core with the objects 0 to 5, the services and a response buffer */
-    struct ServicesFixture
+    /** The objects 0 to 5 of the core in a list, on a store with @p layout (LAYOUT by default) */
+    struct CoreFixture
     {
+        explicit CoreFixture(const SystemBLayout& layout = LAYOUT) :
+            store(layout, mirror, &persist)
+        {}
+
         uint8_t mirror[SIZE] = {};
         MirrorPersist persist;
-        SystemBStore store{LAYOUT, mirror, &persist};
+        SystemBStore store;
         FakeHost host{store};
         SystemBProperties properties{store, host, VALUE_OFFSETS};
         PropertyObjectList list{properties.objects(), SystemBProperties::OBJECT_COUNT};
+    };
+
+    /** The core with the objects 0 to 5, the services and a response buffer */
+    struct ServicesFixture : CoreFixture
+    {
         SystemBServices services{store, list, host, MASK_VERSION};
         uint8_t response[APDU_SIZE] = {};
         uint8_t responseLength = 0;

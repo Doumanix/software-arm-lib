@@ -18,8 +18,6 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
-#define LoadStateError (0x03)
-
 // Memory layout of the test: the segments are allocated ascending from 0x3700 (A_Memory_Write address 0x0500, relative
 // to the start of the allocation range). The object 4 (application program 1) gets 0x400 octets at 0x3700, the object
 // 3 (group object table) 0x10 octets at 0x3B00 (address 0x0900), the object 1 (address table) 8 octets at 0x3B10
@@ -250,12 +248,12 @@ static Telegrams partialDownloadTooLargeTelegrams = telegrams(
     telTableReference(0, 4, 0x37, 0x00), telTableReference(1, 5, 0x00, 0x00),
     telUnload(2, 5), telUnload(3, 4),
     telStartLoading(4, 5), telTableReference(5, 5, 0x00, 0x00),
-    telStartLoading(6, 4), telAlloc(7, 4, 0x04, 0x08, 0x00, 0x00, LoadStateError),
-    telLoadState(8, 4, LoadStateError),
+    telStartLoading(6, 4), telAlloc(7, 4, 0x04, 0x08, 0x00, 0x00, LOAD_STATE_ERROR),
+    telLoadState(8, 4, LOAD_STATE_ERROR),
     telTableReference(9, 4, 0x00, 0x00),
     tel(END, 0, 0, 0, nullptr, {0}));
 
-// A_Memory_Write of 4 octets, same addressing and verify mode as TEL_MEMORY_WRITE_8
+// A_Memory_Write of 4 octets, same addressing and verify mode as telMemoryWrite8()
 static Telegrams telMemoryWrite4(const int seq, const int hi, const int lo, const int d0, const int d1, const int d2,
                                  const int d3)
 {
@@ -296,18 +294,18 @@ static void tc_setupTable1Overlaps(Telegram* tel, uint16_t telCount)
 {
     systemBSetupVerifyMode(tel, telCount);
     auto* userEeprom = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom);
-    userEeprom->setTableAddr(0, 0x36F0); // address table 0x36F0..0x370F reaches into the allocation range
-    userEeprom->setAllocationSize(0, 0x20);
+    userEeprom->store().setTableAddr(0, 0x36F0); // address table 0x36F0..0x370F reaches into the allocation range
+    userEeprom->store().setAllocationSize(0, 0x20);
 }
 
 static void tc_setupTable1BelowRange(Telegram* tel, uint16_t telCount)
 {
     systemBSetupVerifyMode(tel, telCount);
     auto* userEeprom = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom);
-    userEeprom->setTableAddr(0, 0x3400); // address table below the allocation range
-    userEeprom->setAllocationSize(0, 0x08);
-    userEeprom->setTableAddr(2, 0x3700); // group object table at the start of the range
-    userEeprom->setAllocationSize(2, 0x10);
+    userEeprom->store().setTableAddr(0, 0x3400); // address table below the allocation range
+    userEeprom->store().setAllocationSize(0, 0x08);
+    userEeprom->store().setTableAddr(2, 0x3700); // group object table at the start of the range
+    userEeprom->store().setAllocationSize(2, 0x10);
 }
 
 // A segment that covers 0x3700 excludes the start of the range: the new segment goes behind it (0x3710)
@@ -328,11 +326,9 @@ static Telegrams allocBelowRangeTelegrams = telegrams(
 // received" (KNX 03_07_02 20.011, 03_05_01 4.2.28). No memory is allocated, the table reference is 0 (03_05_03
 // 3.5.1.2: "In any other case the reference pointer shall be set to zero") and the MCB size is 0. The next segment gets
 // the start of the range 0x3700. The Unload leads out of Error to Unloaded with the error code 0 (4.2.28).
-#define PID_ERROR_CODE_TEST (0x1C)
-#define ERROR_CODE_ALLOCATION_SIZE_ZERO (0x08)
 static Telegrams allocSizeZeroTelegrams = telegrams(
     telConnect(),
-    telStartLoading(0, 1), telAlloc(1, 1, 0x00, 0x00, 0x00, 0x00, LoadStateError),
+    telStartLoading(0, 1), telAlloc(1, 1, 0x00, 0x00, 0x00, 0x00, LOAD_STATE_ERROR),
     telValueRead(2, 1, PID_ERROR_CODE_TEST),
     telValueResponse1(2, 1, PID_ERROR_CODE_TEST, ERROR_CODE_ALLOCATION_SIZE_ZERO),
     telTableReference(3, 1, 0x00, 0x00),
@@ -340,7 +336,7 @@ static Telegrams allocSizeZeroTelegrams = telegrams(
     telStartLoading(5, 3), telAlloc(6, 3, 0x00, 0x10, 0x00, 0x00, 0x02),
     telTableReference(7, 3, 0x37, 0x00),
     telTableReference(8, 1, 0x00, 0x00),
-    telLoadState(9, 1, LoadStateError),
+    telLoadState(9, 1, LOAD_STATE_ERROR),
     telUnload(10, 1),
     telLoadState(11, 1, 0x00),
     telValueRead(12, 1, PID_ERROR_CODE_TEST), telValueResponse1(12, 1, PID_ERROR_CODE_TEST, 0x00),
@@ -385,7 +381,7 @@ static Test_Case testCaseAllocBehindTables =
     makeSystemBTestCase("SYSTEM B allocation, segment behind the tables",
                         allocBehindTablesTelegrams.data(), systemBSetupVerifyMode, nullptr);
 
-TEST_CASE("SYSTEM B partial download", "[protocol][partial-download][systemB]")
+TEST_CASE("SYSTEM B partial download", "[protocol][partial-download][systemb]")
 {
     executeTest(BCU_07B0, &testCaseLoadAp1McbWrites);
     executeTest(BCU_07B0, &testCasePartialDownload);
@@ -397,7 +393,7 @@ TEST_CASE("SYSTEM B partial download", "[protocol][partial-download][systemB]")
 }
 
 // The MCB elements 2 and 3 get the CRC of their subsegments when the segment is as large as the ETS allocates it
-TEST_CASE("SYSTEM B procedure Load ap1 with the segment of the ETS", "[protocol][partial-download][systemB]")
+TEST_CASE("SYSTEM B procedure Load ap1 with the segment of the ETS", "[protocol][partial-download][systemb]")
 {
     executeTest(BCU_07B0, &testCaseLoadAp1BusSegment);
 }

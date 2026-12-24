@@ -8,6 +8,7 @@
 #ifndef PROT_SYSTEMB_TELEGRAMS_H_
 #define PROT_SYSTEMB_TELEGRAMS_H_
 
+#include "systemb_test_constants.h"
 #include <algorithm>
 #include <initializer_list>
 #include <vector>
@@ -18,6 +19,7 @@ constexpr int SYSTEMB_MANUFACTURER = 0x0004;
 constexpr int SYSTEMB_DEVICE = 0x2060;
 constexpr int SYSTEMB_VERSION = 0x01;
 constexpr uint16_t SYSTEMB_OWN_ADDRESS = 0xA000;
+
 
 /** Setup of a protocol test case of SYSTEM B: the own address and the telegram preparation */
 inline void systemBSetup(Telegram* tel, const uint16_t telCount)
@@ -95,32 +97,26 @@ inline Test_Case makeSystemBTestCase(const char* name, Telegram* sequence, TestC
 }
 
 // SYSTEM B: building blocks for one connected property exchange (request, T_ACK, response, T_ACK) with
-// sequence number seq. The SYSTEM B tests use the functions; the few function-like macros next to them are kept for
-// test_prot_mask0701_offsets.cpp, whose tables are built from them.
+// sequence number seq.
 // the sequence number has 4 bit
-#define TPCI_DATA(seq) (0x43 + 4 * ((seq) & 0x0F))
 constexpr int tpciData(const int seq)
 {
     return (0x43 + 4 * ((seq) & 0x0F));
 }
-#define TPCI_ACK(seq) (0xC2 + 4 * ((seq) & 0x0F))
 constexpr int tpciAck(const int seq)
 {
     return (0xC2 + 4 * ((seq) & 0x0F));
 }
-#define TEL_ACK_TX(seq) {TEL_TX, 7, 1, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, TPCI_ACK(seq)}}
 inline Telegrams telAckTx(const int seq)
 {
     return telegrams(
         tel(TEL_TX, 7, 1, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, tpciAck(seq)}));
 }
-#define TEL_ACK_RX(seq) {TEL_RX, 7, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, TPCI_ACK(seq)}}
 inline Telegrams telAckRx(const int seq)
 {
     return telegrams(
         tel(TEL_RX, 7, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, tpciAck(seq)}));
 }
-#define TEL_CONNECT {TEL_RX, 7, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x60, 0x80}}
 inline Telegrams telConnect()
 {
     return telegrams(
@@ -342,15 +338,8 @@ inline Telegrams telMemoryRead2(const int seq, const int hi, const int lo, const
         tel(TEL_TX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, tpciData(seq) - 1, 0x42, hi, lo, d0, d1}),
         telAckRx(seq));
 }
-// A_Memory_Write and A_Memory_Read of 8 octets, same addressing as TEL_MEMORY_READ_2. The device is in verify mode
-// (DEVCTRL_MEM_AUTO_RESPONSE, see tc_setupVerifyMode()), so a write is answered with the written data.
-#define TEL_MEMORY_WRITE_8(seq, hi, lo, d0, d1, d2, d3, d4, d5, d6, d7) \
-    {TEL_RX, 18, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x6B, TPCI_DATA(seq) - 1, 0x88, hi, lo, \
-                              d0, d1, d2, d3, d4, d5, d6, d7}}, \
-    TEL_ACK_TX(seq), \
-    {TEL_TX, 18, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6B, TPCI_DATA(seq) - 1, 0x48, hi, lo, \
-                              d0, d1, d2, d3, d4, d5, d6, d7}}, \
-    TEL_ACK_RX(seq)
+// A_Memory_Write and A_Memory_Read of 8 octets, same addressing as telMemoryRead2(). The device is in verify mode
+// (DEVCTRL_MEM_AUTO_RESPONSE, see systemBSetupVerifyMode()), so a write is answered with the written data.
 inline Telegrams telMemoryWrite8(const int seq, const int hi, const int lo, const int d0, const int d1, const int d2,
                                  const int d3, const int d4, const int d5, const int d6, const int d7)
 {
@@ -362,12 +351,6 @@ inline Telegrams telMemoryWrite8(const int seq, const int hi, const int lo, cons
         d0, d1, d2, d3, d4, d5, d6, d7}),
         telAckRx(seq));
 }
-#define TEL_MEMORY_READ_8(seq, hi, lo, d0, d1, d2, d3, d4, d5, d6, d7) \
-    {TEL_RX, 10, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x63, TPCI_DATA(seq) - 1, 0x08, hi, lo}}, \
-    TEL_ACK_TX(seq), \
-    {TEL_TX, 18, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6B, TPCI_DATA(seq) - 1, 0x48, hi, lo, \
-                              d0, d1, d2, d3, d4, d5, d6, d7}}, \
-    TEL_ACK_RX(seq)
 inline Telegrams telMemoryRead8(const int seq, const int hi, const int lo, const int d0, const int d1, const int d2,
                                 const int d3, const int d4, const int d5, const int d6, const int d7)
 {

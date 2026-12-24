@@ -1,6 +1,6 @@
 /*
  * Tests of the table addresses of SYSTEM B at the odd offsets 0x3321 and 0x3323 of the user EEPROM: the getters,
- * UserEepromSYSTEMB::tableAddr() and AddrTablesSYSTEMB read them byte by byte, low byte first like the setters write.
+ * SystemBStore::tableAddr() and AddrTablesSYSTEMB read them byte by byte, low byte first like the setters write.
  * A 16 bit load at an odd address faults on the Cortex-M0, so the getters return the value and no uint16_t reference.
  */
 #include <iap_emu.h>
@@ -46,7 +46,7 @@ static_assert(std::is_same<decltype(std::declval<UserEepromSYSTEMB&>().assocTabA
 static_assert(std::is_same<decltype(std::declval<UserEepromBCU2&>().addrTabAddr()), uint16_t>::value);
 static_assert(std::is_same<decltype(std::declval<UserEepromBCU2&>().assocTabAddr()), uint16_t>::value);
 
-TEST_CASE("SYSTEM B reads the table addresses at the odd offsets", "[systemb-tabaddr]")
+TEST_CASE("SYSTEM B reads the table addresses at the odd offsets", "[systemb][systemb-tabaddr]")
 {
     Fixture f;
 
@@ -67,8 +67,8 @@ TEST_CASE("SYSTEM B reads the table addresses at the odd offsets", "[systemb-tab
     {
         CHECK(f.eeprom->addrTabAddr() == ADDR_TABLE_ADDRESS);
         CHECK(f.eeprom->assocTabAddr() == ASSOC_TABLE_ADDRESS);
-        CHECK(f.eeprom->tableAddr(0) == ADDR_TABLE_ADDRESS);
-        CHECK(f.eeprom->tableAddr(1) == ASSOC_TABLE_ADDRESS);
+        CHECK(f.eeprom->store().tableAddr(0) == ADDR_TABLE_ADDRESS);
+        CHECK(f.eeprom->store().tableAddr(1) == ASSOC_TABLE_ADDRESS);
     }
 
     SECTION("readAddrTable() and readAssocTable() find the tables")

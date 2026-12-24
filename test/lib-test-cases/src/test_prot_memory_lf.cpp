@@ -402,6 +402,12 @@ namespace
         return Frame(value, value + octets);
     }
 
+    /// Address of the element @p element of the MCB of the table @p tableIdx in the user EEPROM of SYSTEM B
+    uint32_t systemBMcbElementAddress(const uint32_t tableIdx, const uint32_t element)
+    {
+        return static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom)->store().mcbElementAddress(tableIdx, element);
+    }
+
     // (d) the address table of SYSTEM B has one MCB element, 2 elements of PID_MCB_TABLE (16 octets) are rejected:
     // number of elements 0, standard response
     void systemBPropertyRead()
@@ -413,7 +419,7 @@ namespace
     void systemBPropertyReadStandard()
     {
         const Frame value = pattern(8, 0x30);
-        REQUIRE(bcuUnderTest->userEeprom->write(UserEepromSYSTEMB::mcbElementAddress(0, 1), value.data(), 8));
+        REQUIRE(bcuUnderTest->userEeprom->write(systemBMcbElementAddress(0, 1), value.data(), 8));
         const Frame actual = connectedRequest(true, {0x03, 0xD5, OT_ADDR_TABLE, PID_MCB_TABLE, 0x10, 0x01});
         CHECK(actual == propertyResponse(OT_ADDR_TABLE, PID_MCB_TABLE, 1, pattern(8, 0x30)));
         CHECK(actual[5] == (0x60 | 13));
@@ -423,7 +429,7 @@ namespace
     Frame systemBStoredMcb(const uint8_t octets)
     {
         Frame value(octets);
-        REQUIRE(bcuUnderTest->userEeprom->read(UserEepromSYSTEMB::mcbElementAddress(0, 1), value.data(), octets));
+        REQUIRE(bcuUnderTest->userEeprom->read(systemBMcbElementAddress(0, 1), value.data(), octets));
         return value;
     }
 
@@ -470,14 +476,14 @@ namespace
     Frame mcbElements(const uint8_t first, const uint8_t count)
     {
         Frame value(count * UserEepromSYSTEMB::MCB_ELEMENT_SIZE);
-        REQUIRE(bcuUnderTest->userEeprom->read(UserEepromSYSTEMB::mcbElementAddress(mcbObject - 1, first),
+        REQUIRE(bcuUnderTest->userEeprom->read(systemBMcbElementAddress(mcbObject - 1, first),
                                                value.data(), static_cast<uint32_t>(value.size())));
         return value;
     }
 
     void setMcbElements(const Frame& value)
     {
-        REQUIRE(bcuUnderTest->userEeprom->write(UserEepromSYSTEMB::mcbElementAddress(mcbObject - 1, 1), value.data(),
+        REQUIRE(bcuUnderTest->userEeprom->write(systemBMcbElementAddress(mcbObject - 1, 1), value.data(),
                                                 static_cast<uint32_t>(value.size())));
     }
 
@@ -571,8 +577,8 @@ namespace
     void setAssocTable(const LoadState state)
     {
         auto* eeprom = static_cast<UserEepromSYSTEMB*>(bcuUnderTest->userEeprom);
-        REQUIRE(eeprom->setTableAddr(assocObject - 1, 0x3700));
-        REQUIRE(eeprom->setAllocationSize(assocObject - 1, 0x10));
+        REQUIRE(eeprom->store().setTableAddr(assocObject - 1, 0x3700));
+        REQUIRE(eeprom->store().setAllocationSize(assocObject - 1, 0x10));
         REQUIRE(eeprom->write(0x3700, assocTable.data(), static_cast<uint32_t>(assocTable.size())));
         eeprom->setLoadState(assocObject, state);
     }
