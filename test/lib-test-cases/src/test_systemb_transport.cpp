@@ -241,6 +241,55 @@ TEST_CASE("SystemBTransport answers a broadcast over its way", "[systemb][transp
     }
 }
 
+TEST_CASE("SystemBTransport answers A_IndividualAddress_Read over its way", "[systemb][transport]")
+{
+    // KNX 03_03_07 3.2.3: in programming mode, a T_Data_Broadcast with the priority system
+    TransportFixture core;
+    core.host.programming = true;
+    core.receive(core.tunnel, broadcastFrame(CLIENT_ADDRESS, individualAddressReadApdu()));
+    REQUIRE(core.tunnel.sent == std::vector<Frame>{broadcastFrame(OWN_ADDRESS, individualAddressResponseApdu())});
+    REQUIRE(core.tpLine.sent.empty());
+}
+
+TEST_CASE("SystemBTransport takes only T_Data_Broadcast at 0000h", "[systemb][transport]")
+{
+    // KNX 03_03_04 Figure 3 (page 6): T_Data_Broadcast has the transport control bits 7..2 000000b and the address
+    // type group; a frame to 0000h with other bits is dropped before the services see it
+    TransportFixture core;
+    core.host.programming = true;
+
+    SECTION("A_IndividualAddress_Read with a sequence number in the TPCI octet")
+    {
+        Frame frame = broadcastFrame(CLIENT_ADDRESS, individualAddressReadApdu());
+        frame[LPDU_STANDARD_TPCI_INDEX] |= tDataConnected(1);
+        core.receive(core.tunnel, frame);
+    }
+
+    SECTION("A_IndividualAddress_Write with the TPCI bit 7 set")
+    {
+        Frame frame = broadcastFrame(CLIENT_ADDRESS, individualAddressWriteApdu());
+        frame[LPDU_STANDARD_TPCI_INDEX] |= T_CONNECT;
+        core.receive(core.tunnel, frame);
+    }
+
+    SECTION("A_IndividualAddressSerialNumber_Read with a sequence number in the TPCI octet")
+    {
+        Frame frame = broadcastFrame(CLIENT_ADDRESS, serialNumberReadApdu(OWN_SERIAL_NUMBER));
+        frame[LPDU_STANDARD_TPCI_INDEX] |= tDataConnected(1);
+        core.receive(core.tunnel, frame);
+    }
+
+    SECTION("A_IndividualAddress_Read with the address type individual")
+    {
+        core.receive(core.tunnel,
+                     individualFrame(CONTROL_SYSTEM, CLIENT_ADDRESS, BROADCAST_ADDRESS, individualAddressReadApdu()));
+    }
+
+    REQUIRE(core.tunnel.sent.empty());
+    REQUIRE(core.host.addressWrites == 0);
+    REQUIRE(core.tunnel.discarded == 1);
+}
+
 TEST_CASE("SystemBTransport drops frames it doesn't process", "[systemb][transport]")
 {
     TransportFixture core;

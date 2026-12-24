@@ -24,9 +24,10 @@ namespace
     constexpr uint16_t APDU_SIZE = 1 + SBLIB_MAX_APDU_LENGTH;
     // the octets of the write without the 4 reserved ones and without the low octet of the new address (Figure 14)
     constexpr uint8_t RESERVED_OCTETS = 4;
-    // A_IndividualAddress_Read: T_Data_Broadcast with the APCI 0100000000b (03_03_07 Table 1)
-    constexpr uint8_t INDIVIDUAL_ADDRESS_READ_APCI_HIGH = 0x01;
-    constexpr uint8_t INDIVIDUAL_ADDRESS_READ_APCI_LOW = 0x00;
+    // A_NetworkParameter_Read: T_Data_Broadcast with the APCI 1111011010b (03_03_07 Table 1), its parameters are
+    // not needed for the test
+    constexpr uint8_t NETWORK_PARAMETER_READ_APCI_HIGH = 0x03;
+    constexpr uint8_t NETWORK_PARAMETER_READ_APCI_LOW = 0xDA;
 
     /** The services of the core with the host of the test and a response buffer */
     struct SerialNumberFixture
@@ -130,8 +131,8 @@ TEST_CASE("SystemBServices A_IndividualAddressSerialNumber_Write", "[systemb][se
 
 TEST_CASE("SystemBServices leaves other broadcasts to the caller", "[systemb][services][serial-number]")
 {
-    // A_IndividualAddress_Read (03_03_07 3.2.2, APCI 0100000000b in Table 1) is not a service of the core
+    // A_NetworkParameter_Read (03_03_07 3.2.6) is not a service of the core
     SerialNumberFixture f;
-    const Frame individualAddressRead = {INDIVIDUAL_ADDRESS_READ_APCI_HIGH, INDIVIDUAL_ADDRESS_READ_APCI_LOW};
-    REQUIRE(f.request(APCI_INDIVIDUAL_ADDRESS_READ_PDU, individualAddressRead) == SystemBServiceResult::NotHandled);
+    const Frame networkParameterRead = {NETWORK_PARAMETER_READ_APCI_HIGH, NETWORK_PARAMETER_READ_APCI_LOW};
+    REQUIRE(f.request(APCI_NETWORKPARAMETER_READ_PDU, networkParameterRead) == SystemBServiceResult::NotHandled);
 }

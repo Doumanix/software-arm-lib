@@ -133,6 +133,35 @@ namespace systemBTransportFixture
         bool takesFrames = true; //!< the result of send()
     };
 
+    // A_IndividualAddress_Write, _Read and _Response (KNX 03_03_07 3.2.2 Figure 9, 3.2.3 Figures 10, 11, the APCI
+    // codes in Table 1): T_Data_Broadcast, the upper 2 bits of the APCI in the TPCI octet
+    constexpr uint8_t INDIVIDUAL_ADDRESS_WRITE_APCI_HIGH = 0x00;
+    constexpr uint8_t INDIVIDUAL_ADDRESS_WRITE_APCI_LOW = 0xC0;
+    constexpr uint8_t INDIVIDUAL_ADDRESS_READ_APCI_HIGH = 0x01;
+    constexpr uint8_t INDIVIDUAL_ADDRESS_READ_APCI_LOW = 0x00;
+    constexpr uint8_t INDIVIDUAL_ADDRESS_RESPONSE_APCI_LOW = 0x40;
+    /// The new individual address 1.1.7 of A_IndividualAddress_Write
+    constexpr uint16_t WRITTEN_ADDRESS = 0x1107;
+
+    /// The APDU of A_IndividualAddress_Read (Figure 10)
+    inline Frame individualAddressReadApdu()
+    {
+        return {INDIVIDUAL_ADDRESS_READ_APCI_HIGH, INDIVIDUAL_ADDRESS_READ_APCI_LOW};
+    }
+
+    /// The APDU of A_IndividualAddress_Response (Figure 11)
+    inline Frame individualAddressResponseApdu()
+    {
+        return {INDIVIDUAL_ADDRESS_READ_APCI_HIGH, INDIVIDUAL_ADDRESS_RESPONSE_APCI_LOW};
+    }
+
+    /// The APDU of A_IndividualAddress_Write of WRITTEN_ADDRESS (Figure 9)
+    inline Frame individualAddressWriteApdu()
+    {
+        return {INDIVIDUAL_ADDRESS_WRITE_APCI_HIGH, INDIVIDUAL_ADDRESS_WRITE_APCI_LOW,
+                static_cast<uint8_t>(WRITTEN_ADDRESS >> BITS_PER_OCTET), static_cast<uint8_t>(WRITTEN_ADDRESS)};
+    }
+
     // A_IndividualAddressSerialNumber_Read, _Response and _Write (KNX 03_03_07 3.2.4 Figures 12, 13, 3.2.5 Figure
     // 14, the APCI codes in Table 1): the upper 2 bits of the APCI are in the TPCI octet
     constexpr uint8_t SERIAL_NUMBER_APCI_HIGH = 0x03;
@@ -210,7 +239,7 @@ namespace systemBTransportFixture
 
         void userMemoryWriteFailed() const override {}
 
-        bool programmingMode() override { return false; }
+        bool programmingMode() override { return programming; }
 
         bool setProgrammingMode(const bool /* newMode */) override { return false; }
 
@@ -242,7 +271,8 @@ namespace systemBTransportFixture
         uint16_t ownAddress = OWN_ADDRESS;
         int addressWrites = 0;
         int linkQuestions = 0;
-        bool idle = true; //!< the answer of linkIdle()
+        bool idle = true;         //!< the answer of linkIdle()
+        bool programming = false; //!< the answer of programmingMode()
     };
 
     /** The core, the transport with the own address OWN_ADDRESS at the time 0 and the two ways */

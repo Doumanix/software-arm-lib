@@ -50,6 +50,12 @@ SystemBServiceResult SystemBServices::processBroadcast(const ApciCommand apciCmd
 {
     switch (apciCmd)
     {
+        case APCI_INDIVIDUAL_ADDRESS_READ_PDU:
+            return individualAddressRead(apduLength, response, responseLength);
+
+        case APCI_INDIVIDUAL_ADDRESS_WRITE_PDU:
+            return individualAddressWrite(apdu, apduLength);
+
         case APCI_INDIVIDUALADDRESS_SERIALNUMBER_READ_PDU:
             return serialNumberRead(apdu, apduLength, response, responseLength);
 
@@ -59,6 +65,33 @@ SystemBServiceResult SystemBServices::processBroadcast(const ApciCommand apciCmd
         default:
             return SystemBServiceResult::NotHandled;
     }
+}
+
+SystemBServiceResult SystemBServices::individualAddressRead(const uint8_t apduLength, uint8_t* response,
+                                                            uint8_t& responseLength)
+{
+    // a response only in programming mode (3.2.3)
+    if ((apduLength < APCI_INDIVIDUAL_ADDRESS_READ_APDU_LENGTH) || !host.programmingMode())
+    {
+        return SystemBServiceResult::NoResponse;
+    }
+
+    // the response has no octet behind the APCI either (Figure 11), the address is its source address
+    apduSetApciCommand(response, APCI_INDIVIDUAL_ADDRESS_RESPONSE_PDU, 0);
+    responseLength = APCI_INDIVIDUAL_ADDRESS_READ_APDU_LENGTH;
+    return SystemBServiceResult::Response;
+}
+
+SystemBServiceResult SystemBServices::individualAddressWrite(const uint8_t* apdu, const uint8_t apduLength)
+{
+    // ignored if the device is not in programming mode (3.2.2), there is no response
+    if ((apduLength < APCI_INDIVIDUAL_ADDRESS_WRITE_APDU_LENGTH) || !host.programmingMode())
+    {
+        return SystemBServiceResult::NoResponse;
+    }
+
+    host.setOwnAddress(bigEndian16(apdu + INDIVIDUAL_ADDRESS_NEW_ADDRESS_HIGH_INDEX));
+    return SystemBServiceResult::NoResponse;
 }
 
 SystemBServiceResult SystemBServices::serialNumberRead(const uint8_t* apdu, const uint8_t apduLength,

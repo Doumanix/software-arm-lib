@@ -117,6 +117,13 @@ bool SystemBTransport::processGroupAddressTelegram(const ApciCommand /* apciCmd 
 bool SystemBTransport::processBroadCastTelegram(const ApciCommand apciCmd, unsigned char* telegram,
                                                 const TelegramLength /* telLength */)
 {
+    // only a T_Data_Broadcast-PDU (KNX 03_03_04 Figure 3): a frame to 0000h with other transport control bits or the
+    // address type individual is dropped, also for the serial number services
+    if (!lpduIsIndividualAddressBroadcast(telegram))
+    {
+        return false;
+    }
+
     // the services fill the response before the send buffer is taken, without a response it stays free
     uint8_t response[BROADCAST_RESPONSE_SIZE];
     uint8_t responseLength = 0;
