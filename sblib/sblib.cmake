@@ -125,6 +125,7 @@ set(SBLIB_KNX_SRC
         inc/sblib/eib/systemb/property_object_list.h
         inc/sblib/eib/systemb/services.h
         inc/sblib/eib/systemb/store.h
+        inc/sblib/eib/systemb/transport.h
         inc/sblib/eib/types.h
         inc/sblib/eib/typesBCU1.h
         inc/sblib/eib/typesBCU2.h
@@ -189,6 +190,7 @@ set(SBLIB_KNX_SRC
         src/eib/systemb/systemb_property_object_list.cpp
         src/eib/systemb/systemb_services.cpp
         src/eib/systemb/systemb_store.cpp
+        src/eib/systemb/systemb_transport.cpp
         src/eib/userEeprom.cpp
         src/eib/userEepromBCU2.cpp
         src/eib/userEepromFlash.cpp

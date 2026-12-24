@@ -3,6 +3,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/tc_tlayer4_telegram.h
         src/prot_systemb_telegrams.h
         src/systemb_services_fixture.h
+        src/systemb_transport_fixture.h
         src/test_digital_pin.h
         src/test_ioports.h
         src/main.cpp

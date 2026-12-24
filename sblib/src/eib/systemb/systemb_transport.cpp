@@ -1,0 +1,197 @@
+/**************************************************************************//**
+ * @addtogroup SBLIB_MAIN_GROUP Selfbus KNX-Library
+ * @defgroup SBLIB_SUB_GROUP_KNX KNX
+ * @ingroup SBLIB_MAIN_GROUP
+ * @brief
+ * @details
+ *
+ *
+ * @{
+ *
+ * @file   systemb_transport.cpp
+ * @author Selfbus
+ * @bug No known bugs.
+ ******************************************************************************/
+
+/*
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License version 3 as
+ *  published by the Free Software Foundation.
+ */
+
+#include "sblib/eib/systemb/transport.h"
+#include "sblib/eib/knx_npdu.h"
+#include "sblib/eib/knx_tpdu.h"
+#include <algorithm>
+#include <cstring>
+
+SystemBTransport::SystemBTransport(SystemBServices& services) :
+    TLayer4(TelegramBufferSize),
+    services(services)
+{}
+
+void SystemBTransport::begin()
+{
+    _begin();
+}
+
+void SystemBTransport::process(ManagementLink& from, const uint8_t* lpdu, const TelegramLength length)
+{
+    if (!validFrame(lpdu, length))
+    {
+        from.discardReceived();
+        return;
+    }
+
+    // a copy in a buffer of the lib size: the state machine reads the APCI octets also behind a frame without APDU
+    const uint16_t frameLength = lpduLength(lpdu);
+    memcpy(received, lpdu, frameLength);
+    std::fill(received + frameLength, received + sizeof(received), 0);
+
+    requestLink = &from;
+    if (fromPartnerOverOtherLink(from))
+    {
+        processOtherPartner();
+        discardReceivedTelegram();
+        requestLink = nullptr;
+        return;
+    }
+
+    const bool connectedBefore = directConnection();
+    processTelegram(received, static_cast<TelegramLength>(frameLength));
+    if (!connectedBefore && directConnection())
+    {
+        // the T_Connect opened the connection (event E00 in CLOSED, action A1), it stays on this way
+        connectionLink = &from;
+    }
+    requestLink = nullptr;
+}
+
+void SystemBTransport::linkEnded(const ManagementLink& link)
+{
+    if (&link != connectionLink)
+    {
+        return;
+    }
+
+    connectionLink = nullptr;
+    if (directConnection())
+    {
+        // action A6 without a way: send() drops its T_Disconnect
+        disconnect();
+    }
+}
+
+bool SystemBTransport::processApci(const ApciCommand apciCmd, unsigned char* telegram,
+                                   const TelegramLength /* telLength */, uint8_t* sendBuffer)
+{
+    // the APDU starts with the TPCI octet, process() checked its length field; the response is written relative to
+    // the TPCI octet of the send buffer and moves with it if its length needs an extended frame
+    uint8_t responseLength = 0;
+    const SystemBServiceResult result =
+            services.processApci(apciCmd, telegram + telegramTpciIndex(telegram), lpduApduLength(telegram),
+                                 sendBuffer + telegramTpciIndex(sendBuffer), responseLength);
+    if (result != SystemBServiceResult::Response)
+    {
+        return false;
+    }
+    telegramSetApduLength(sendBuffer, responseLength);
+    return true;
+}
+
+bool SystemBTransport::processGroupAddressTelegram(const ApciCommand /* apciCmd */, const uint16_t /* groupAddress */,
+                                                   unsigned char* /* telegram */, const TelegramLength /* telLength */)
+{
+    return false;
+}
+
+bool SystemBTransport::processBroadCastTelegram(const ApciCommand /* apciCmd */, unsigned char* /* telegram */,
+                                                const TelegramLength /* telLength */)
+{
+    return false;
+}
+
+void SystemBTransport::discardReceivedTelegram()
+{
+    if (requestLink != nullptr)
+    {
+        requestLink->discardReceived();
+    }
+}
+
+void SystemBTransport::send(unsigned char* telegram, const unsigned short length)
+{
+    ManagementLink* const link = sendLink();
+    if (link == nullptr)
+    {
+        // the way of the connection is gone (linkEnded()): the frame is dropped and not repeated
+        finishedSendingTelegram(true);
+        return;
+    }
+
+    lpduSetSenderAddress(telegram, ownAddress());
+    ManagementLink* const outerLink = sendingLink;
+    sendingLink = link;
+    // a connection control frame that the way didn't take is repeated at once, over the same way
+    finishedSendingTelegram(link->send(telegram, static_cast<TelegramLength>(length)));
+    sendingLink = outerLink;
+}
+
+bool SystemBTransport::validFrame(const uint8_t* lpdu, const TelegramLength length)
+{
+    if (length < LPDU_STANDARD_HEADER_LENGTH)
+    {
+        return false;
+    }
+
+    const bool formatRead = (telegramTpciIndex(lpdu) == lpduTpciIndex(lpdu));
+    return formatRead && (lpduApduLength(lpdu) <= SBLIB_MAX_APDU_LENGTH) && (lpduLength(lpdu) <= length);
+}
+
+bool SystemBTransport::fromPartnerOverOtherLink(const ManagementLink& from) const
+{
+    if (!directConnection() || (&from == connectionLink))
+    {
+        return false;
+    }
+
+    const bool toOwnAddress =
+            !telegramIsGroupAddress(received) && (telegramDestinationAddress(received) == ownAddress());
+    const bool fromPartner = (telegramSenderAddress(received) == connectedTo());
+    return toOwnAddress && fromPartner && apduConnectionOriented(received + telegramTpciIndex(received));
+}
+
+void SystemBTransport::processOtherPartner()
+{
+    if (apduControlCommand(received + telegramTpciIndex(received)) == T_CONNECT_PDU)
+    {
+        // event E01: action A10
+        sendDisconnect(telegramSenderAddress(received));
+    }
+    // events E03, E07, E10, E14: action A0
+}
+
+void SystemBTransport::sendDisconnect(const uint16_t address)
+{
+    // A10: T_Disconnect with the priority system and the sequence number 0 back to the sender
+    uint8_t* const sendBuffer = acquireSendBuffer();
+    const uint8_t tpciIndex =
+            lpduInitStandardFrame(sendBuffer, PRIORITY_SYSTEM, ownAddress(), address, false, LPDU_HOP_COUNT_DEFAULT, 0);
+    sendBuffer[tpciIndex] = T_DISCONNECT_PDU;
+    sendPreparedTelegram();
+}
+
+ManagementLink* SystemBTransport::sendLink() const
+{
+    if (sendingLink != nullptr)
+    {
+        return sendingLink;
+    }
+    if (requestLink != nullptr)
+    {
+        return requestLink;
+    }
+    return connectionLink;
+}
+
+/** @}*/
