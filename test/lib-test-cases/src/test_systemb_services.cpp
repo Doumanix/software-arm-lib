@@ -450,6 +450,18 @@ TEST_CASE("SystemBServices A_PropertyValue_Read", "[systemb][services]")
     REQUIRE(f.responseLength == lengthOf(sizeof(expected)));
     CHECK(memcmp(f.response, expected, sizeof(expected)) == 0);
 
+    // KNX 03_03_07 v02.01.01 3.4.4.1 (p. 63, 64): nr_of_elem 0 in the response means a problem and has no data; the
+    // start index 0 with nr_of_elem 0 asks for no element, so the response carries none
+    SECTION("the start index 0 with nr_of_elem 0 is answered without data")
+    {
+        const uint8_t noElement[] = {0x03, 0xD5, 0x00, 0x0B, 0x00, 0x00};
+        REQUIRE(f.request(APCI_PROPERTY_VALUE_READ_PDU, noElement, lengthOf(sizeof(noElement))) ==
+                SystemBServiceResult::Response);
+        const uint8_t noData[] = {0x03, 0xD6, 0x00, 0x0B, 0x00, 0x00};
+        REQUIRE(f.responseLength == lengthOf(sizeof(noData)));
+        CHECK(memcmp(f.response, noData, sizeof(noData)) == 0);
+    }
+
     SECTION("a property that is not there")
     {
         const uint8_t missing[] = {0x03, 0xD5, 0x00, 0xF0, 0x10, 0x01};
