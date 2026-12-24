@@ -41,9 +41,9 @@ namespace
     constexpr uint8_t LOAD_STATE_ERROR = 3;
     constexpr uint8_t LOAD_STATE_LOAD_COMPLETING = 5;
 
-    // load events, the lower nibble of the first octet of the Load Control (KNX 03_05_01 v01.10.01 4.23.2.3.2 Table 93)
+    // load events, the first octet of the Load Control as a whole (KNX 03_05_01 v01.10.01 4.23.2.3.2 Table 93,
+    // 03_05_02 v02.01.02 3.31.3); any other value is an unknown event
     constexpr uint32_t LOAD_EVENT_INDEX = 0;
-    constexpr uint8_t LOAD_CONTROL_Msk = 0x0F;
     constexpr uint8_t LOAD_EVENT_NO_OPERATION = 0;
     constexpr uint8_t LOAD_EVENT_START_LOADING = 1;
     constexpr uint8_t LOAD_EVENT_LOAD_COMPLETED = 2;
@@ -66,6 +66,8 @@ namespace
     constexpr uint32_t ALLOCATION_SIZE_LENGTH = 4;
     constexpr uint32_t ALLOCATION_MODE_INDEX = 4;
     constexpr uint32_t ALLOCATION_FILL_INDEX = 5;
+    /// bit 0 of the mode fills the allocated memory, bit 1 to 7 are reserved (KNX 03_05_02 v02.01.02 3.31.3.4 p. 142)
+    constexpr uint8_t ALLOCATION_MODE_FILL_Msk = 0x01;
 
     // run states (KNX 03_05_01 v01.10.01 4.24.2.3.1 Table 95) and run state events (4.24.2.3.2 Table 96)
     constexpr uint8_t RUN_STATE_HALTED = 0;
@@ -247,7 +249,7 @@ uint8_t SystemBProperties::loadStateMachine(const uint8_t objectIdx, const uint8
     }
 
     uint8_t newState = currentState;
-    switch (data[LOAD_EVENT_INDEX] & LOAD_CONTROL_Msk)
+    switch (data[LOAD_EVENT_INDEX])
     {
         case LOAD_EVENT_NO_OPERATION:
             break;
@@ -316,7 +318,8 @@ bool SystemBProperties::setAllocation(const uint32_t tableIdx, const uint16_t ad
  * without a segment (never loaded or unloaded) gets the lowest gap between the segments of the other tables that is
  * large enough (SystemBStore::lowestFreeAddress()), so that the segment of a partial download returns to its base. If
  * the segment does not fit (error code 6), the table address, the allocation size and the MCB size are set to 0 and
- * the load state is Error. The mode 01h fills the new segment with the fill octet.
+ * the load state is Error. Bit 0 of the mode fills the new segment with the fill octet, the reserved bits 1 to 7 are
+ * not evaluated.
  *
  * Interpretation: 03_05_03 v02.01.01 3.5.1.2 does not say what a size of 0 is. It is taken as an error: the load state
  * is Error with the error code 8 "memory allocation command with size 0 received" (KNX 03_07_02 v02.02.01 20.011 p. 55,
@@ -390,7 +393,7 @@ uint8_t SystemBProperties::dataRelativeAllocation(const uint8_t objectIdx, const
     // the allocation size is the segment of the table, the MCB element 1 starts with it (the Management Client may
     // overwrite the element with the size of a subsegment in Loading)
     bool written = setAllocation(tableIdx, static_cast<uint16_t>(newAddress), requestedSize);
-    if (payload[ALLOCATION_MODE_INDEX] > 0) // mode 01h: fill the allocated memory
+    if ((payload[ALLOCATION_MODE_INDEX] & ALLOCATION_MODE_FILL_Msk) != 0)
     {
         written = store.fill(newAddress, requestedSize, payload[ALLOCATION_FILL_INDEX]) && written;
     }

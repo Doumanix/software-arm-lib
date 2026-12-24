@@ -102,6 +102,8 @@ namespace
     constexpr uint8_t LOAD_EVENT_ADDITIONAL = 0x03;
     constexpr uint8_t SEGMENT_DATA_RELATIVE_ALLOCATION = 0x0B;
     constexpr uint32_t ALLOCATION_SIZE_LOW_INDEX = 5;
+    constexpr uint32_t ALLOCATION_MODE_INDEX = 6; //!< the mode and the fill octet follow the size (p. 141)
+    constexpr uint32_t ALLOCATION_FILL_INDEX = 7;
     constexpr uint32_t TABLE_LENGTH_SIZE = 2;  //!< length field of the association table (03_05_01 4.17.5.2.5)
     constexpr uint32_t ASSOCIATION_SIZE = 4;   //!< an entry of the association table (03_05_01 4.17.5.2.5 Table 82)
 
@@ -379,6 +381,56 @@ TEST_CASE("SystemBProperties address table: the CRC of the MCB matches the examp
     const auto crc =
             static_cast<uint16_t>((f.value[MCB_CRC_HIGH_INDEX] << BITS_PER_OCTET) | f.value[MCB_CRC_LOW_INDEX]);
     CHECK(crc == CRC_OF_THE_EXAMPLE);
+}
+
+// KNX 03_05_01 v01.10.01 4.23.2.3.2 (p. 294): unknown events shall be ignored. The load event is the whole first octet
+// of the Load Control (Table 93, 03_05_02 v02.01.02 3.31.3), 13h is none of the events, also if its lower nibble is
+// the Additional Load Controls (03h) that would take Loaded to Error (Table 94).
+TEST_CASE("SystemBProperties address table: an unknown load event is ignored", "[systemb][properties]")
+{
+    CoreFixture f;
+    constexpr uint8_t UNKNOWN_LOAD_EVENT = 0x13;
+    f.host.loadStates[ADDRESS_TABLE] = LOADED;
+    const uint8_t unknown[LOAD_CONTROL_LENGTH] = {UNKNOWN_LOAD_EVENT};
+
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, unknown, LOAD_CONTROL_LENGTH, f.response));
+    CHECK(f.value[0] == LOADED);
+    CHECK(f.host.loadStates[ADDRESS_TABLE] == LOADED);
+}
+
+// KNX 03_05_02 v02.01.02 3.31.3.4 (p. 141, 142): bit 0 of the mode of the Data Relative Allocation fills the allocated
+// memory with the fill octet, the bits 1 to 7 are reserved; the mode 02h keeps the memory, the mode 01h fills it. A
+// second allocation in Loading allocates the segment again at its base (03_05_03 v02.01.01 3.5.1.2 p. 40).
+TEST_CASE("SystemBProperties address table: only bit 0 of the allocation mode fills the memory",
+          "[systemb][properties]")
+{
+    CoreFixture f;
+    constexpr uint8_t SEGMENT_SIZE = 4;
+    constexpr uint8_t MODE_RESERVED_BIT_1 = 0x02;
+    constexpr uint8_t MODE_FILL = 0x01;
+    constexpr uint8_t FILL_OCTET = 0xFF;
+    const uint8_t start[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_START};
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, start, LOAD_CONTROL_LENGTH, f.response));
+    uint8_t allocation[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_ADDITIONAL, SEGMENT_DATA_RELATIVE_ALLOCATION};
+    allocation[ALLOCATION_SIZE_LOW_INDEX] = SEGMENT_SIZE;
+    allocation[ALLOCATION_FILL_INDEX] = FILL_OCTET;
+    uint8_t segment[SEGMENT_SIZE] = {};
+    const uint8_t untouched[SEGMENT_SIZE] = {};
+    const uint8_t filled[SEGMENT_SIZE] = {FILL_OCTET, FILL_OCTET, FILL_OCTET, FILL_OCTET};
+
+    allocation[ALLOCATION_MODE_INDEX] = MODE_RESERVED_BIT_1;
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, allocation, LOAD_CONTROL_LENGTH,
+                              f.response));
+    REQUIRE(f.value[0] == LOADING);
+    REQUIRE(f.store.read(f.store.tableAddr(ADDRESS_TABLE_IDX), segment, sizeof(segment)));
+    CHECK(memcmp(segment, untouched, sizeof(segment)) == 0);
+
+    allocation[ALLOCATION_MODE_INDEX] = MODE_FILL;
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, allocation, LOAD_CONTROL_LENGTH,
+                              f.response));
+    REQUIRE(f.value[0] == LOADING);
+    REQUIRE(f.store.read(f.store.tableAddr(ADDRESS_TABLE_IDX), segment, sizeof(segment)));
+    CHECK(memcmp(segment, filled, sizeof(segment)) == 0);
 }
 
 // KNX 06 Profiles A.2.7: PID_RUN_STATE_CONTROL of the application program 2 is 3/(3), the minimum implementation of
