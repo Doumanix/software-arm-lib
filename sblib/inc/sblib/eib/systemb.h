@@ -76,7 +76,7 @@ public:
      */
     void loop() override;
 
-    /// The bus repeats a frame at most 3 times: the receivers are made for the third repetition (KNX 03_02_02 v01.03.03
+    /// The bus repeats a frame at most 3 times: the receivers are made for the third repetition (KNX 03_02_02
     /// v01.03.03 2.4.2 note 15), and 3 is the default of the bus
     static constexpr uint8_t MAX_BUS_RETRIES = 3;
 
