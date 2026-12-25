@@ -94,9 +94,6 @@ public:
      */
     void softSystemReset() override;
 
-    /// The @ref SystemBHost of the System B core, see Host
-    [[nodiscard]] SystemBHost& systemBHost() { return host; }
-
     /// The interface objects 0 to 5 of the System B core with their handler
     [[nodiscard]] SystemBProperties& systemBProperties() { return coreProperties; }
 
@@ -185,7 +182,7 @@ private:
         SYSTEMB& owner;
     };
 
-    Host host{*this}; //!< see systemBHost()
+    Host host{*this}; //!< the services reach the device through it
 
     /// see systemBProperties(), on the store of the user EEPROM
     SystemBProperties coreProperties{static_cast<UserEepromSYSTEMB*>(userEeprom)->store(), host,
