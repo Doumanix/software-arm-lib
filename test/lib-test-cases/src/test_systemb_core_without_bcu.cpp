@@ -133,10 +133,10 @@ TEST_CASE("System B core without the BCU: properties, load procedure, memory and
     core.exchange(APCI_PROPERTY_VALUE_READ_PDU, readServiceControl, serviceControl);
 
     // Load procedure of the address table (object 1) with PID_LOAD_STATE_CONTROL (05h,
-    // DMP_LoadStateMachineWrite_RCo_IO, KNX 03_05_02 3.28.3): Start Loading takes Unloaded to Loading, the Additional
-    // Load Control of the segment type 0Bh (data relative allocation of 0010h octets, 03_05_03 3.5.1.2) stays in
-    // Loading, Load Completed takes it to Loaded (03_05_01 4.23.2.3 Tables 92 to 94); each write is answered with the
-    // load state
+    // DMP_LoadStateMachineWrite_RCo_IO, KNX 03_05_02 v02.01.02 3.31.3): Start Loading takes Unloaded to Loading, the
+    // Additional Load Control of the segment type 0Bh (data relative allocation of 0010h octets, 03_05_03 3.5.1.2)
+    // stays in Loading, Load Completed takes it to Loaded (03_05_01 4.23.2.3 Tables 92 to 94); each write is answered
+    // with the load state
     const uint8_t startLoading[] = {0x03, 0xD7, 0x01, 0x05, 0x10, 0x01, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0};
     const uint8_t loading[] = {0x03, 0xD6, 0x01, 0x05, 0x10, 0x01, 0x02};
     core.exchange(APCI_PROPERTY_VALUE_WRITE_PDU, startLoading, loading);

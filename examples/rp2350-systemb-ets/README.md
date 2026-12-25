@@ -6,7 +6,7 @@ table, the association table, the group object table and the application program
 
 ## Identity
 
-The identity passed to `bcu.begin()` must match the ETS product. It is set with three CMake cache variables:
+The identity passed to `bcu.begin()` should match the ETS product. It is set with three CMake cache variables:
 
 | Cache variable | Default | Meaning |
 |---|---|---|
@@ -14,8 +14,9 @@ The identity passed to `bcu.begin()` must match the ETS product. It is set with 
 | `SYSTEMB_ETS_DEVICE_TYPE` | `0xF7B0` | Device type (application number) |
 | `SYSTEMB_ETS_APP_VERSION` | `1` | Application version |
 
-The defaults match the test product `M-004C_A-F7B0-05-604E` (ETS objects `Number` 1 to 4 linked to the group
-addresses 3/0/1 to 3/0/4; the firmware counts the objects from 0, so ETS object 1 is object 0 in the code). Another identity:
+A matching ETS product has the mask version 07B0h, the manufacturer, the device type and the application version of
+the table above and four communication objects of 1 bit with the ETS numbers 1 to 4 (the firmware counts the objects
+from 0, so ETS object 1 is object 0 in the code). The test product is not part of this repository. Another identity:
 
 ```
 cmake --preset rp2350-pico2 -DSYSTEMB_ETS_MANUFACTURER=0x00FA -DSYSTEMB_ETS_DEVICE_TYPE=0x1234 \
@@ -74,15 +75,3 @@ cmake --build --preset release-rp2350-pico2
 
 `PICO_SDK_PATH` points to the Pico SDK 2.2.0, `ARM_TOOLCHAIN_PATH` or `MCUXPRESSO_TOOLCHAIN_PATH` to the
 arm-none-eabi toolchain. The build writes ELF, BIN and HEX to `cmake-build/rp2350-pico2/<config>/`.
-
-## Memory
-
-`arm-none-eabi-size` (built with GNU 13.2.1, Pico SDK 2.2.0, default identity). The Pico SDK copies `.data` to RAM, it also
-holds the code that runs from RAM; the Berkeley format counts it under `text`.
-
-| Configuration | text | data | bss | BIN (flash) | RAM (`.ram_vector_table` + `.data` + `.bss`) |
-|---|---|---|---|---|---|
-| Debug | 130552 | 0 | 6704 | 126456 | 49148 |
-| Release | 146008 | 0 | 6708 | 141912 | 55144 |
-
-Heap and stack (2048 bytes each) are not included in the RAM column.

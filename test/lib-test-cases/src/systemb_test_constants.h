@@ -32,10 +32,10 @@ constexpr uint8_t ERROR_CODE_ALLOCATION_SIZE_ZERO = 0x08;
 constexpr uint8_t ERROR_CODE_UNDEFINED_LOAD_COMMAND = 0x0E;
 
 // access octet of a property description: read level in the high nibble, write level in the low nibble (KNX 03_03_07
-// 3.4.3.2); read only 3/x, writable 3/3 and 3/1 (06 Profiles v02.01.01 A.1.2.1 Table 3)
+// v02.01.01 3.4.3.1 p. 56); read only 3/x, writable 3/3 and 3/1 (06 Profiles v02.01.01 A.1.2.1 Table 3)
 constexpr uint8_t ACCESS_RO = 0x30;
 constexpr uint8_t ACCESS_RW = 0x33;
 constexpr uint8_t ACCESS_RW_LEVEL_1 = 0x31;
-constexpr uint8_t WRITE_ENABLE = 0x80; //!< bit 7 of the type octet of the description (KNX 03_03_07 3.4.3.2)
+constexpr uint8_t WRITE_ENABLE = 0x80; //!< bit 7 of the type octet of the description (03_03_07 v02.01.01 3.4.3.1)
 
 #endif /* TEST_LIB_TEST_CASES_SYSTEMB_TEST_CONSTANTS_H_ */

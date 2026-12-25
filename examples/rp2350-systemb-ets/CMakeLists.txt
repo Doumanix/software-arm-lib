@@ -14,7 +14,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# Identity of the device, must match the ETS product (default: test product M-004C_A-F7B0-01-70BC)
+# Identity of the device, should match the ETS product
 set(SYSTEMB_ETS_MANUFACTURER "0x004C" CACHE STRING "Manufacturer ID passed to bcu.begin()")
 set(SYSTEMB_ETS_DEVICE_TYPE "0xF7B0" CACHE STRING "Device type (application number) passed to bcu.begin()")
 set(SYSTEMB_ETS_APP_VERSION "1" CACHE STRING "Application version passed to bcu.begin()")

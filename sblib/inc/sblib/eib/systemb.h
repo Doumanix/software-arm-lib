@@ -76,7 +76,7 @@ public:
      */
     void loop() override;
 
-    /// The bus repeats a frame at most 3 times: the receivers are made for the third repetition (KNX 03_02_02 v01.03.03
+    /// The bus repeats a frame at most 3 times: the receivers are made for the third repetition (KNX 03_02_02
     /// v01.03.03 2.4.2 note 15), and 3 is the default of the bus
     static constexpr uint8_t MAX_BUS_RETRIES = 3;
 
@@ -93,9 +93,6 @@ public:
      * flash.
      */
     void softSystemReset() override;
-
-    /// The @ref SystemBHost of the System B core, see Host
-    [[nodiscard]] SystemBHost& systemBHost() { return host; }
 
     /// The interface objects 0 to 5 of the System B core with their handler
     [[nodiscard]] SystemBProperties& systemBProperties() { return coreProperties; }
@@ -185,7 +182,7 @@ private:
         SYSTEMB& owner;
     };
 
-    Host host{*this}; //!< see systemBHost()
+    Host host{*this}; //!< the services reach the device through it
 
     /// see systemBProperties(), on the store of the user EEPROM
     SystemBProperties coreProperties{static_cast<UserEepromSYSTEMB*>(userEeprom)->store(), host,

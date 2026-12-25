@@ -389,7 +389,7 @@ TEST_CASE("SystemBProperties application program 1: run state events from the re
     CHECK(f.host.restarts == 1);
 }
 
-// KNX 03_03_07 3.4.4.1 and 3.4.3.2: an object or a property that is not there is answered without elements
+// KNX 03_03_07 v02.01.01 3.4.4.1 and 3.4.3.1: an object or a property that is not there is answered without elements
 TEST_CASE("SystemBProperties rejects an unknown object or property", "[systemb][properties]")
 {
     PropertiesFixture f;

@@ -180,7 +180,7 @@ TEST_CASE("PropertyObjectList hands a write of a write enabled property to the h
     CHECK(memcmp(f.value, data, sizeof(data)) == 0);
 }
 
-// KNX 03_03_07 3.4.3.2: write enable flag and type, max_nr_of_elem, read and write level
+// KNX 03_03_07 v02.01.01 3.4.3.1: write enable flag and type, max_nr_of_elem, read and write level
 TEST_CASE("PropertyObjectList describes a property by its id or by its index", "[systemb][properties]")
 {
     ListFixture f;
@@ -202,8 +202,8 @@ TEST_CASE("PropertyObjectList describes a property by its id or by its index", "
     CHECK(description.maxElements == 1);
 }
 
-// KNX 03_03_07 3.4.4.1 and 3.4.3.2: an object without a handler has no values and is answered like an object that is
-// not there
+// KNX 03_03_07 v02.01.01 3.4.4.1 and 3.4.3.1: an object without a handler has no values and is answered like an
+// object that is not there
 TEST_CASE("PropertyObjectList treats an object without a handler as not there", "[systemb][properties]")
 {
     const PropertyObject objects[1] = {{InterfaceObjectType::Device, DEVICE_PROPERTIES, 2, nullptr}};

@@ -98,9 +98,9 @@ public:
 
     /**
      * @brief Reads @p count octets of the memory of the device from @p address for A_Memory_Read (KNX 03_03_07
-     *        v02.01.01 3.5.3), all memory except the addresses of the load state machines, which @ref SystemBServices
-     *        serves.
-     * @details Without an override the device has no such memory.
+     *        v02.01.01 3.5.3).
+     * @details The device decides which addresses it serves; the core does not take any address itself. Without an
+     *          override the device has no such memory.
      * @return false if not all octets are readable
      */
     [[nodiscard]] virtual bool readMemory(uint32_t /* address */, uint8_t* /* dst */, uint32_t /* count */)

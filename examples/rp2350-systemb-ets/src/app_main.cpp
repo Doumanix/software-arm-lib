@@ -6,7 +6,7 @@
  * application program 1 (interface objects 1 to 4) of a small test application.
  *
  * Identity: the CMake cache variables SYSTEMB_ETS_MANUFACTURER, SYSTEMB_ETS_DEVICE_TYPE and
- * SYSTEMB_ETS_APP_VERSION (default 0x004C, 0xF7B0, 1, the test product M-004C_A-F7B0-01-70BC)
+ * SYSTEMB_ETS_APP_VERSION (default 0x004C, 0xF7B0, 1)
  * are passed to bcu.begin().
  *
  * Communication objects (1 bit, numbers of the application interface start at 0):
