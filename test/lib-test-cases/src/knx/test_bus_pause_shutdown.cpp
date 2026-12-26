@@ -5,6 +5,9 @@
  * notifies the application. A failure of the bus voltage in between stops the BCU from the ADC interrupt with
  * BcuBase::stopImmediately(). It must neither wait for the paused bus nor let the flush start the bus again.
  *
+ * Before Bus::begin() the bus is stopped as well: Bus::end() and Bus::pause() return at once, Bus::resume() doesn't
+ * start it. In INIT after begin() the bus timer ends the wait, there Bus::pause() still waits.
+ *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
  * published by the Free Software Foundation.
@@ -17,11 +20,15 @@
 #include <flush_pause.h>
 #include <sblib/eib/bcu_default.h>
 #include <sblib/eib/bus.h>
+#include <sblib/eib/knx_lpdu.h>
+#include <sblib/io_pin_names.h>
 #include <sblib/timer.h>
 #include <sblib/usr_callback.h>
 #include <wait_hook.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <vector>
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
@@ -131,6 +138,27 @@ namespace
         const bool timeout = (bus.timer.matchMode(bus.timeChannel) & INTERRUPT) != 0;
         return capture || timeout;
     }
+
+    /** Wait hook that ends the first wait of the bus, so a wait fails the test instead of hanging it */
+    bool endFirstWait(bool)
+    {
+        throw WaitLimitReached{};
+    }
+
+    /** True if a match of the bus timer timer16_1 interrupts */
+    bool matchInterrupt(const TimerMatch match)
+    {
+        return (timer16_1.matchMode(match) & INTERRUPT) != 0;
+    }
+
+    /** True if the bus timer timer16_1 has a source of its interrupt: the capture of the bus input or any match */
+    bool busTimerInterruptSource()
+    {
+        const TimerMatch matches[] = {TIMER_MATCH_MAT0, TIMER_MATCH_MAT1, TIMER_MATCH_MAT2, TIMER_MATCH_MAT3};
+        const bool capture = (timer16_1.captureMode(CAP0) & INTERRUPT) != 0;
+        const bool timeout = std::any_of(std::begin(matches), std::end(matches), matchInterrupt);
+        return capture || timeout;
+    }
 } // namespace
 
 TEST_CASE("Bus voltage failure during the flush from loop: the bus stops until begin()", "[bus][pause-shutdown][no_eeprom_pointer]")
@@ -224,4 +252,40 @@ TEST_CASE("Bus::stopImmediately() discards a telegram being sent and the pending
         throw WaitLimitReached{};
     });
     CHECK_NOTHROW(bus.pause(true));
+}
+
+TEST_CASE("Bus::end() before Bus::begin() returns without waiting", "[bus][pause-shutdown]")
+{
+    // The bus as BcuBase creates it (bcu_base.cpp), without address table and callback
+    Bus bus(nullptr, timer16_1, PIN_EIB_RX, PIN_EIB_TX, CAP0, TIMER_MATCH_MAT0, nullptr);
+    const WaitHook noWait(endFirstWait);
+
+    CHECK_NOTHROW(bus.end());
+}
+
+TEST_CASE("Bus::pause() and Bus::resume() before Bus::begin() leave the bus stopped", "[bus][pause-shutdown]")
+{
+    Bus bus(nullptr, timer16_1, PIN_EIB_RX, PIN_EIB_TX, CAP0, TIMER_MATCH_MAT0, nullptr);
+    LPC_TMR16B1->MCR = 0; // no timeout interrupt left by an earlier test
+    LPC_TMR16B1->CCR = 0; // no capture interrupt
+    {
+        const WaitHook noWait(endFirstWait);
+        CHECK_NOTHROW(bus.pause(true));
+        CHECK_NOTHROW(bus.resume());
+    }
+    CHECK_FALSE(busTimerInterruptSource());
+
+    NVIC->ISER[0] = 0;
+    bus.begin(PHY_ADDR_DEFAULT);
+    CHECK(busTimerInterruptSource());
+    CHECK((NVIC->ISER[0] & BUS_TIMER_IRQ) != 0);
+}
+
+TEST_CASE("Bus::pause() in INIT after Bus::begin() waits for the bus", "[bus][pause-shutdown]")
+{
+    Bus bus(nullptr, timer16_1, PIN_EIB_RX, PIN_EIB_TX, CAP0, TIMER_MATCH_MAT0, nullptr);
+    bus.begin(PHY_ADDR_DEFAULT); // waits in INIT for a quiet bus, its timeout leads to IDLE
+    const WaitHook firstWait(endFirstWait);
+
+    CHECK_THROWS_AS(bus.pause(true), WaitLimitReached);
 }
