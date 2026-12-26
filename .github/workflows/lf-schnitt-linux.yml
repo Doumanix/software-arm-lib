@@ -311,3 +311,147 @@ jobs:
           name: lf-lpc-${{ matrix.head.name }}-${{ matrix.apdu }}-${{ matrix.config }}
           path: logs/
           if-no-files-found: warn
+
+  # LPC1115 bootloader at each part: firmware_updater/bootloader preset
+  # arm, Debug and Release. The Release image must end before the boot
+  # descriptor block, the linker script stops the link otherwise
+  # (__bootloader_image_limit). Toolchain as in lpc-build.
+  bootloader-build:
+    name: bootloader ${{ matrix.head.name }} ${{ matrix.config }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        head:
+          - { name: base, sha: 7450752e6007c8f42f23ce14c68b12053726fb10 }
+          - { name: part0, sha: c312c0a010f141e64241fcfc67952fcc15a93a66 }
+          - { name: part1, sha: eaefc855252531b1a9f2e5b6d2b9f98523197c46 }
+          - { name: part2, sha: f6b070aa5021e2e5db53fddda631ca6c1a7d7dfa }
+          - { name: part3, sha: a520bf476ffa31db63ed81b9995cb5350124de52 }
+          - { name: part4, sha: 8c5c8dfce12149441abfe25a92eb36c6d4c140d0 }
+          - { name: part5, sha: 4ce112eca81af9f4b0570e5c943529203e70e62b }
+          - { name: part6, sha: f7334a6b31503ba9a58878f9d668b8a464653285 }
+        config: [Debug, Release]
+    env:
+      HEAD_NAME: ${{ matrix.head.name }}
+      HEAD_SHA: ${{ matrix.head.sha }}
+      CONFIG: ${{ matrix.config }}
+      LOG_DIR: ${{ github.workspace }}/logs
+      # 0x2F00, see __bootloader_image_limit in firmware_updater/bootloader/CMakeLists.txt
+      IMAGE_LIMIT: 12032
+      ARM_GNU_VERSION: 14.2.rel1
+      ARM_GNU_SHA256: 62a63b981fe391a9cbad7ef51b17e49aeaa3e7b0d029b36ca1e9c3b2a9b78823
+      ARM_GNU_MIRROR_REPO: ''
+      ARM_GNU_MIRROR_TAG: arm-gnu-14.2.rel1
+      NINJA_VERSION: 1.12.1
+      NINJA_SHA256: 6f98805688d19672bd699fbbfa2c2cf0fc054ac3df1f0e6a47664d963d530255
+      CI_REPO: ${{ github.repository_owner }}/selfbus-rp235x-ci
+      CI_REPO_REF: 2b8908f0c7ed78cfed41954985ec5e544dda8709
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout CI repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: ${{ env.CI_REPO }}
+          ref: ${{ env.CI_REPO_REF }}
+          path: ci
+          persist-credentials: false
+
+      - name: Setup ninja
+        uses: ./ci/.github/actions/setup-ninja
+        with:
+          version: ${{ env.NINJA_VERSION }}
+          sha256: ${{ env.NINJA_SHA256 }}
+      - name: Setup Arm GNU Toolchain
+        uses: ./ci/.github/actions/setup-arm-gnu
+        with:
+          version: ${{ env.ARM_GNU_VERSION }}
+          sha256: ${{ env.ARM_GNU_SHA256 }}
+          mirror-repo: ${{ env.ARM_GNU_MIRROR_REPO }}
+          mirror-tag: ${{ env.ARM_GNU_MIRROR_TAG }}
+
+      - name: Check out ${{ matrix.head.name }}
+        run: |
+          git checkout --detach "$HEAD_SHA"
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
+          mkdir -p "$LOG_DIR"
+          {
+            "$ARM_TOOLCHAIN_PATH/bin/arm-none-eabi-gcc" --version | sed -n 1p
+            cmake --version | sed -n 1p
+            echo "ninja $(ninja --version)"
+          } > "$LOG_DIR/tools.log"
+          cat "$LOG_DIR/tools.log"
+
+      - name: Configure
+        working-directory: firmware_updater/bootloader
+        run: |
+          log="$LOG_DIR/$HEAD_NAME-configure.log"
+          if ! cmake --preset arm > "$log" 2>&1; then
+            tail -n 40 "$log"
+            exit 1
+          fi
+
+      - name: Build
+        working-directory: firmware_updater/bootloader
+        run: |
+          log="$LOG_DIR/$HEAD_NAME-$CONFIG-build.log"
+          status=ok
+          if ! cmake --build cmake-build/arm --config "$CONFIG" \
+              --target bootloader_arm > "$log" 2>&1; then
+            status=build_failed
+            grep -m 10 -E 'error|boot descriptor' "$log" || true
+          fi
+          elf="cmake-build/arm/$CONFIG/bootloader_arm"
+          if [ "$status" = ok ] && [ ! -f "$elf" ]; then
+            status=elf_missing
+          fi
+          if [ -f "$elf" ]; then
+            "$ARM_TOOLCHAIN_PATH/bin/arm-none-eabi-size" "$elf" \
+              > "$LOG_DIR/$HEAD_NAME-$CONFIG-size.log" 2>&1 || true
+          fi
+          echo "$status" > "$LOG_DIR/status.txt"
+          echo "$HEAD_NAME $CONFIG: $status"
+          test "$status" = ok
+
+      - name: Summary
+        if: always()
+        run: |
+          compiler=$(head -n 1 "$LOG_DIR/tools.log" 2>/dev/null || true)
+          status=$(cat "$LOG_DIR/status.txt" 2>/dev/null || true)
+          flash=""
+          reserve=""
+          size_log="$LOG_DIR/$HEAD_NAME-$CONFIG-size.log"
+          if [ -f "$size_log" ]; then
+            flash=$(tail -n 1 "$size_log" | awk '{ print $1 + $2 }')
+          fi
+          if [ -n "$flash" ] && [ "$CONFIG" = Release ]; then
+            reserve=$((IMAGE_LIMIT - flash))
+          fi
+          warnings=$(grep -c 'warning:' \
+            "$LOG_DIR/$HEAD_NAME-$CONFIG-build.log" 2>/dev/null || true)
+          {
+            echo "### Bootloader $HEAD_NAME ($HEAD_SHA)"
+            echo
+            echo "Compiler: \`${compiler:-unknown}\`"
+            echo
+            echo "| Configuration | Result | Flash (text + data) | Reserve to $IMAGE_LIMIT | Warnings |"
+            echo "|---|---|---|---|---|"
+            echo "| $CONFIG | ${status:-not run} | ${flash:--} | ${reserve:--} | ${warnings:--} |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lf-bootloader-${{ matrix.head.name }}-${{ matrix.config }}
+          path: logs/
+          if-no-files-found: warn
