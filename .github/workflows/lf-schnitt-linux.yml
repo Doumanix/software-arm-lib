@@ -19,11 +19,11 @@ jobs:
         head:
           - { name: part0, sha: c312c0a010f141e64241fcfc67952fcc15a93a66 }
           - { name: part1, sha: eaefc855252531b1a9f2e5b6d2b9f98523197c46 }
-          - { name: part2, sha: 648f6cf52bf9120a57df39fe98762791e12c95ae }
-          - { name: part3, sha: cd2ec8b25895cf2e96238f7a484ee707b9bc77e6 }
-          - { name: part4, sha: 62d7ed3183d6fc68d795ee1ef15e9d7d9957f4ed }
-          - { name: part5, sha: e435a55d674c413d45afb896d0a4990efbba9cdf }
-          - { name: part6, sha: 737d7c2dced7559945f243bb6be5adbf0a01927d }
+          - { name: part2, sha: f6b070aa5021e2e5db53fddda631ca6c1a7d7dfa }
+          - { name: part3, sha: a520bf476ffa31db63ed81b9995cb5350124de52 }
+          - { name: part4, sha: 8c5c8dfce12149441abfe25a92eb36c6d4c140d0 }
+          - { name: part5, sha: 4ce112eca81af9f4b0570e5c943529203e70e62b }
+          - { name: part6, sha: f7334a6b31503ba9a58878f9d668b8a464653285 }
         preset: [x64, x64_lf254]
     env:
       HEAD_NAME: ${{ matrix.head.name }}
@@ -175,11 +175,11 @@ jobs:
         head:
           - { name: part0, sha: c312c0a010f141e64241fcfc67952fcc15a93a66 }
           - { name: part1, sha: eaefc855252531b1a9f2e5b6d2b9f98523197c46 }
-          - { name: part2, sha: 648f6cf52bf9120a57df39fe98762791e12c95ae }
-          - { name: part3, sha: cd2ec8b25895cf2e96238f7a484ee707b9bc77e6 }
-          - { name: part4, sha: 62d7ed3183d6fc68d795ee1ef15e9d7d9957f4ed }
-          - { name: part5, sha: e435a55d674c413d45afb896d0a4990efbba9cdf }
-          - { name: part6, sha: 737d7c2dced7559945f243bb6be5adbf0a01927d }
+          - { name: part2, sha: f6b070aa5021e2e5db53fddda631ca6c1a7d7dfa }
+          - { name: part3, sha: a520bf476ffa31db63ed81b9995cb5350124de52 }
+          - { name: part4, sha: 8c5c8dfce12149441abfe25a92eb36c6d4c140d0 }
+          - { name: part5, sha: 4ce112eca81af9f4b0570e5c943529203e70e62b }
+          - { name: part6, sha: f7334a6b31503ba9a58878f9d668b8a464653285 }
         apdu: [15, 254]
         config: [Debug, Release]
     env:
