@@ -17,7 +17,7 @@ namespace
     using namespace bcu_line;
 
     constexpr uint16_t BROADCAST = 0x0000;   // destination of a broadcast, address type group
-    constexpr uint16_t NEW_ADDRESS = 0x11D2; // 1.1.210
+    constexpr uint16_t NEW_ADDRESS = 0x12D2; // 1.2.210
 
     // T_Data_Broadcast, TPCI 00h (KNX 03_03_04 v01.02.03 2, Figure 3, p. 6); A_IndividualAddress_Write with the new
     // address in the two octets after the APCI (KNX 03_03_07 v02.01.01 3.2.2, Figure 9, p. 18)

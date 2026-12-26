@@ -366,7 +366,7 @@ TEST_CASE("LPDU index of the TPCI octet and APDU length","[SBLIB][KNX][LPDU]")
     CHECK(telegramSize(EXTENDED_GROUP) == tpciIndex(EXTENDED_GROUP) + 1 + apduLength(EXTENDED_GROUP));
 
     // the escape code 255 (2.2.5.6, p. 30) is returned as it is
-    const uint8_t extendedEscape[] = {EXTENDED_CONTROL_LOW, HOP_COUNT_6, 0x11, 0x02, 0x11, 0x65, 255, 0x00};
+    const uint8_t extendedEscape[] = {EXTENDED_CONTROL_LOW, HOP_COUNT_6, 0x11, 0x02, 0x12, 0x65, 255, 0x00};
     CHECK(apduLength(extendedEscape) == 255);
 }
 

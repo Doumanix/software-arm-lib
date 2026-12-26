@@ -195,8 +195,10 @@ private:
      * @param tpci       The transport control field.
      * @param telegram   Pointer to the telegram data.
      * @param telLength  The length of the telegram in bytes.
+     * @param tpciOctet  Index of the TPCI octet of the telegram, see tpciIndex()
      */
-    void processConControlTelegram(const uint16_t& senderAddr, const TPDU& tpci, unsigned char* telegram, const uint8_t& telLength);
+    void processConControlTelegram(const uint16_t& senderAddr, const TPDU& tpci, unsigned char* telegram,
+                                   const uint8_t& telLength, uint8_t tpciOctet);
 
     /**
      * @brief Process a TP Layer 4 @ref T_CONNECT_PDU
@@ -224,9 +226,11 @@ private:
      * @param tpci       The TPCI to process.
      * @param telegram   Pointer to the telegram data.
      * @param telLength  The length of the telegram in bytes.
+     * @param tpciOctet  Index of the TPCI octet of the telegram, see tpciIndex()
      * @return true if successful, otherwise false
      */
-    bool processConControlAcknowledgmentPDU(uint16_t senderAddr, const TPDU& tpci, unsigned char* telegram, uint8_t telLength);
+    bool processConControlAcknowledgmentPDU(uint16_t senderAddr, const TPDU& tpci, unsigned char* telegram,
+                                            uint8_t telLength, uint8_t tpciOctet);
 
     /**
      * Process an unicast telegram with our physical address as destination address.
@@ -237,8 +241,9 @@ private:
      * @param apciCmd    The application control field command (APCI).
      * @param telegram   Pointer to the telegram data.
      * @param telLength  The length of the telegram in bytes.
+     * @param tpciOctet  Index of the TPCI octet of the telegram, see tpciIndex()
      */
-    void processDirectTelegram(ApciCommand apciCmd, unsigned char* telegram, uint8_t telLength);
+    void processDirectTelegram(ApciCommand apciCmd, unsigned char* telegram, uint8_t telLength, uint8_t tpciOctet);
 
     /**
      * Forward the connection-oriented telegram in @ref sendConnectedTelegram to @ref sendTelegram

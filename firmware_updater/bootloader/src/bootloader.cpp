@@ -31,6 +31,7 @@
 #include <sblib/hardware_descriptor.h>
 #include <sblib/eib/knx_lpdu.h>
 #include <sblib/internal/bootloader_commands.h>
+#include <cstddef>
 #include <cstring>
 
 #ifdef DEBUG
@@ -211,6 +212,23 @@ void loop()
  * @note This function is required by the sblib but not used in the bootloader.
  */
 void loop_noapp()
+{
+}
+
+/**
+ * Replaces the operator delete of the C++ library, the memory is not returned.
+ * @note The bootloader allocates heap memory at startup and for the buffers of serial. It frees memory only right
+ *       before it jumps to the application (serial.end()), so it does not need to return it. Without this
+ *       replacement, the virtual destructors and serial.end() link free() of the C library.
+ */
+void operator delete([[maybe_unused]] void* object) noexcept
+{
+}
+
+/**
+ * Replaces the sized operator delete of the C++ library, see operator delete(void*).
+ */
+void operator delete([[maybe_unused]] void* object, [[maybe_unused]] std::size_t size) noexcept
 {
 }
 

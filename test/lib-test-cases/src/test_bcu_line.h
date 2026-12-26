@@ -25,7 +25,7 @@ using Frame = std::vector<uint8_t>; //!< The octets of a frame without the check
 
 namespace bcu_line
 {
-    constexpr uint16_t OWN_ADDRESS = 0x11C8;    //!< Individual address of the BCU, 1.1.200
+    constexpr uint16_t OWN_ADDRESS = 0x12C8;    //!< Individual address of the BCU, 1.2.200
     constexpr uint16_t REMOTE_ADDRESS = 0x1102; //!< Individual address of the remote device, 1.1.2
 
     // BCU1 address table (KNX 03_05_01 v01.10.01 4.16.3, p. 223): UserEepromBCU1::addrTab() points to the own

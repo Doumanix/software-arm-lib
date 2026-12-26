@@ -83,9 +83,15 @@ constexpr uint8_t T_COMMAND_Msk =
 constexpr uint8_t T_TPCI_Msk =
         static_cast<uint8_t>(T_CONNECTION_CTRL_COMMAND_Msk | T_IS_SEQUENCED_Msk | T_SEQUENCE_NUMBER_Msk);
 
-inline uint8_t sequenceNumber(const unsigned char* telegram)
+/**
+ * @brief Get the sequence number of a telegram
+ * @param telegram  Pointer to the telegram buffer, the frame type must be set
+ * @param tpciOctet Index of the TPCI octet of the telegram, see tpciIndex()
+ * @return The 4 bit sequence number
+ */
+inline uint8_t sequenceNumber(const uint8_t* telegram, const uint8_t tpciOctet)
 {
-    uint8_t tpci = telegram[tpciIndex(telegram)];
+    const uint8_t tpci = telegram[tpciOctet];
     if (tpci != 0xFF)
     {
         return ((tpci & T_SEQUENCE_NUMBER_Msk) >> T_SEQUENCE_NUMBER_FIRST_BIT_Pos);
@@ -94,6 +100,33 @@ inline uint8_t sequenceNumber(const unsigned char* telegram)
     {
         return (-1);
     }
+}
+
+inline uint8_t sequenceNumber(const unsigned char* telegram)
+{
+    return (sequenceNumber(telegram, tpciIndex(telegram)));
+}
+
+/**
+ * @brief Get the transport command of a telegram, see @ref TPDU
+ * @param telegram  Pointer to the telegram buffer, the frame type must be set
+ * @param tpciOctet Index of the TPCI octet of the telegram, see tpciIndex()
+ * @return The TPCI octet masked with @ref T_COMMAND_Msk
+ */
+[[nodiscard]] inline uint8_t tpciCommand(const uint8_t* telegram, const uint8_t tpciOctet)
+{
+    return (telegram[tpciOctet] & T_COMMAND_Msk);
+}
+
+/**
+ * @brief Check for a data PDU without sequence number
+ * @param telegram  Pointer to the telegram buffer, the frame type must be set
+ * @param tpciOctet Index of the TPCI octet of the telegram, see tpciIndex()
+ * @return True if all TPCI bits outside the APCI are 0
+ */
+[[nodiscard]] inline bool isUnnumberedDataPdu(const uint8_t* telegram, const uint8_t tpciOctet)
+{
+    return ((telegram[tpciOctet] & T_TPCI_Msk) == 0);
 }
 
 /**
@@ -117,12 +150,22 @@ inline uint8_t sequenceNumber(const unsigned char* telegram)
     return ((telegram[tpciIndex(telegram)] & T_TPCI_Msk) == 0);
 }
 
+/**
+ * @brief Get a TPCI with a sequence number and the sequenced flag set
+ * @param tpci              The TPCI octet, its sequence number bits are replaced
+ * @param newSequenceNumber The sequence number
+ * @return The TPCI octet with the sequence number
+ */
+[[nodiscard]] constexpr uint8_t sequencedTpci(const uint8_t tpci, const uint8_t newSequenceNumber)
+{
+    return static_cast<uint8_t>((tpci & ~T_SEQUENCE_NUMBER_Msk) |
+                                (newSequenceNumber << T_SEQUENCE_NUMBER_FIRST_BIT_Pos) | T_SEQUENCED_COMMAND);
+}
+
 inline void setSequenceNumber(unsigned char* telegram, const uint8_t newSequenceNumber)
 {
     const uint8_t index = tpciIndex(telegram);
-    telegram[index] &= static_cast<uint8_t>(~T_SEQUENCE_NUMBER_Msk);
-    telegram[index] |= static_cast<uint8_t>(newSequenceNumber << T_SEQUENCE_NUMBER_FIRST_BIT_Pos);
-    telegram[index] |= T_SEQUENCED_COMMAND; // set sequenced flag
+    telegram[index] = sequencedTpci(telegram[index], newSequenceNumber);
 }
 
 

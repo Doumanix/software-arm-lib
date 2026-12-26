@@ -27,7 +27,7 @@ namespace
     using SerialNumber = std::array<uint8_t, KNX_SERIAL_NUMBER_LENGTH>;
 
     constexpr uint16_t BROADCAST = 0x0000;   // destination of a broadcast, address type group
-    constexpr uint16_t NEW_ADDRESS = 0x11D2; // 1.1.210
+    constexpr uint16_t NEW_ADDRESS = 0x12D2; // 1.2.210
 
     // T_Data_Broadcast, TPCI 00h (KNX 03_03_04 v01.02.03 2, Figure 3, p. 6)
     constexpr uint8_t T_DATA_BROADCAST = 0x00;
