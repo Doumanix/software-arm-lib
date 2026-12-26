@@ -83,6 +83,7 @@ public:
     /**
      * Waits for a safe time to pause bus access, then pauses bus access.
      *
+     * @details A stopped bus (before @ref begin, after @ref stopImmediately) returns at once, without the @pre.
      * @pre Call from privileged Thread mode with interrupts enabled, no other priority mask
      *      blocking bus interrupts, and the bus timer running with its wake sources enabled.
      *      This method enables interrupts on return; it is not a nested critical section.
@@ -94,7 +95,8 @@ public:
     /**
      * Resume bus access after it had been paused.
      *
-     * @details A bus stopped by @ref stopImmediately stays stopped, until @ref begin.
+     * @details Before @ref begin and after @ref stopImmediately without effect: the bus stays stopped until
+     *          @ref begin.
      */
     void resume();
 
@@ -102,6 +104,8 @@ public:
      * End using the bus.
      *
      * This powers the bus off.
+     *
+     * @details Before @ref begin and after @ref stopImmediately returns at once.
      */
     void end();
 
@@ -488,7 +492,7 @@ private:
     bool busy_wait_from_remote = false;     //!< remote side is busy, re-send telegram after 150bit time wait
     bool repeatTelegram = false;            //!< need to repeat last telegram sent
     uint8_t collisions = 0;                 //!< Number of collisions when sending @ref sendCurTelegram
-    bool stopped = false;                   //!< Stopped by @ref stopImmediately until @ref begin
+    bool stopped = true;                    //!< Stopped until @ref begin: before the first, after @ref stopImmediately
 #ifdef SBLIB_BUS_SEND_RESULT
     /**
      * Count of the ended sending processes (bits 8..31) and their last result (bits 0..7), one word so a read is
