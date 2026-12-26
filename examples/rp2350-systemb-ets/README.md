@@ -13,6 +13,7 @@ The identity passed to `bcu.begin()` should match the ETS product. It is set wit
 | `SYSTEMB_ETS_MANUFACTURER` | `0x004C` | Manufacturer ID |
 | `SYSTEMB_ETS_DEVICE_TYPE` | `0xF7B0` | Device type (application number) |
 | `SYSTEMB_ETS_APP_VERSION` | `1` | Application version |
+| `SYSTEMB_ETS_HARDWARE_TYPE` | empty | Hardware type (PID_HARDWARE_TYPE), 6 octets as 12 hexadecimal digits, e.g. `00AB000001CD`; empty: not set |
 
 A matching ETS product has the mask version 07B0h, the manufacturer, the device type and the application version of
 the table above and four communication objects of 1 bit with the ETS numbers 1 to 4 (the firmware counts the objects

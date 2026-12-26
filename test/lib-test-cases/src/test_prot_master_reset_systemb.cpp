@@ -10,6 +10,7 @@
  */
 #include <protocol.h>
 #include "prot_systemb_telegrams.h"
+#include <algorithm>
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
@@ -42,17 +43,16 @@ struct EepromSnapshot
 static uint32_t countAllocationUsed()
 {
     static constexpr uint32_t READ_CHUNK_SIZE = 64;
-    static_assert((UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START) % READ_CHUNK_SIZE == 0,
-                  "the allocation is read in whole chunks");
     uint32_t used = 0;
     for (uint32_t address = UserEepromSYSTEMB::ALLOCATION_START; address < UserEepromSYSTEMB::ALLOCATION_END;
          address += READ_CHUNK_SIZE)
     {
         uint8_t chunk[READ_CHUNK_SIZE];
-        REQUIRE(bcuUnderTest->readUserMemory(address, chunk, sizeof(chunk)));
-        for (const uint8_t octet : chunk)
+        const uint32_t count = std::min(READ_CHUNK_SIZE, UserEepromSYSTEMB::ALLOCATION_END - address);
+        REQUIRE(bcuUnderTest->readUserMemory(address, chunk, count));
+        for (uint32_t idx = 0; idx < count; idx++)
         {
-            if (octet != 0)
+            if (chunk[idx] != 0)
             {
                 used++;
             }
@@ -296,15 +296,16 @@ static Telegrams telDeviceDisconnect()
 }
 
 
-// Start state, 41 sequence numbers: Load ap1, then the allocation of 2304 octets for the object 5 does not fit into
-// the 2048 octets. The object 5 is in the load state Error with the error code 6, the other objects are loaded.
+// Start state, 41 sequence numbers: Load ap1, then the allocation of the object 5 does not fit into the allocation
+// range. The object 5 is in the load state Error with the error code 6, the other objects are loaded.
 #define TEL_SETUP_N 41
 static Telegrams telSetup()
 {
     return telegrams(
         telConnect(),
         telLoadAp1(0),
-        telStartLoading(25, 5), telAlloc(26, 5, 0x09, 0x00, 0x00, 0x00, LOAD_STATE_ERROR),
+        telStartLoading(25, 5),
+        telAlloc(26, 5, ALLOCATION_TOO_LARGE_HIGH, ALLOCATION_TOO_LARGE_LOW, 0x00, 0x00, LOAD_STATE_ERROR),
         telErrorCode(27, 5, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY),
         telLoadState(28, 1, 0x01), telLoadState(29, 2, 0x01), telLoadState(30, 3, 0x01),
         telLoadState(31, 4, 0x01), telLoadState(32, 5, LOAD_STATE_ERROR),

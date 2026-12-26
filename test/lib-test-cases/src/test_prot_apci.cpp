@@ -939,7 +939,8 @@ static Telegrams apciSystemBAllocationTelegrams = telegrams(
     telStartLoading(4, 3), telAlloc(5, 3, 0x00, 0x20, 0x00, 0x00, 0x02),
     telTableReference(6, 3, 0x37, 0x40),
     telAlloc(7, 4, 0x00, 0x40, 0x00, 0x00, 0x02), telTableReference(8, 4, 0x37, 0x00),
-    telStartLoading(9, 1), telAlloc(10, 1, 0x08, 0x00, 0x00, 0x00, 0x03),
+    telStartLoading(9, 1),
+    telAlloc(10, 1, ALLOCATION_TOO_LARGE_HIGH, ALLOCATION_TOO_LARGE_LOW, 0x00, 0x00, 0x03),
     telTableReference(11, 1, 0x00, 0x00), telLoadState(12, 1, 0x03), telTableMcbSize(13, 1, 0x00, 0x00),
     tel(END, 0, 0, 0, nullptr, {0}));
 

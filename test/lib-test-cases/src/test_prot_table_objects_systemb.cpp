@@ -11,6 +11,7 @@
 #include <protocol.h>
 #include <sblib/eib/property_types.h>
 #include "prot_systemb_telegrams.h"
+#include <sblib/eib/userEepromSYSTEMB.h>
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
@@ -59,59 +60,74 @@ static Telegrams telDescByIndex(const int seq, const int obj, const int pid, con
         telDescByIndexElems(seq, obj, pid, index, type, access, 0x00, 0x01));
 }
 
+// max_nr_of_elem of PID_TABLE of the tables 1 to 3: the entries behind the length field of 2 octets in the whole
+// range of the data relative allocation (UserEepromSYSTEMB::ALLOCATION_START up to ALLOCATION_END), sent as upper 4
+// bit and lower octet (KNX 03_03_07 v02.01.01 3.4.3.1)
+constexpr int ALLOCATION_RANGE = UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START;
+constexpr int LENGTH_FIELD_SIZE = 2;
+constexpr int TWO_OCTET_ENTRY_SIZE = 2;
+constexpr int FOUR_OCTET_ENTRY_SIZE = 4;
+constexpr int OCTET_VALUES = 256;
+constexpr int TWO_OCTET_ENTRIES = (ALLOCATION_RANGE - LENGTH_FIELD_SIZE) / TWO_OCTET_ENTRY_SIZE;
+constexpr int FOUR_OCTET_ENTRIES = (ALLOCATION_RANGE - LENGTH_FIELD_SIZE) / FOUR_OCTET_ENTRY_SIZE;
+constexpr int TWO_OCTET_MAX_HIGH = TWO_OCTET_ENTRIES / OCTET_VALUES;
+constexpr int TWO_OCTET_MAX_LOW = TWO_OCTET_ENTRIES % OCTET_VALUES;
+constexpr int FOUR_OCTET_MAX_HIGH = FOUR_OCTET_ENTRIES / OCTET_VALUES;
+constexpr int FOUR_OCTET_MAX_LOW = FOUR_OCTET_ENTRIES % OCTET_VALUES;
+
 // Object 1, address table (Vol 6 Profiles A.2.4, column 07B0h): by property id, then by property index.
 // PID_TABLE is read only (PDT_UNSIGNED_INT, KNX 03_05_01 4.16.8.2.4 Table 77), its maximum number of elements is
-// fixed and does not depend on an allocated segment: (0x3F00 - 0x3700 - 2) / 2 = 1023.
+// fixed and does not depend on an allocated segment: (range of the allocation - 2) / 2.
 static Telegrams descriptionObject1Telegrams = telegrams(
     telConnect(),
     telDescById(0, 1, 0x01, 0, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
     telDescById(1, 1, 0x05, 1, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
     telDescById(2, 1, 0x07, 2, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
-    telDescByIdElems(3, 1, 0x17, 3, PDT_UNSIGNED_INT, ACCESS_RO, 0x03, 0xFF), // PID_TABLE, 1023 elements
+    telDescByIdElems(3, 1, 0x17, 3, PDT_UNSIGNED_INT, ACCESS_RO, TWO_OCTET_MAX_HIGH, TWO_OCTET_MAX_LOW), // PID_TABLE
     telDescById(4, 1, 0x1B, 4, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW), // PID_MCB_TABLE
     telDescById(5, 1, 0x1C, 5, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
     telDescByIndex(6, 1, 0x01, 0, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
     telDescByIndex(7, 1, 0x05, 1, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
     telDescByIndex(8, 1, 0x07, 2, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
-    telDescByIndexElems(9, 1, 0x17, 3, PDT_UNSIGNED_INT, ACCESS_RO, 0x03, 0xFF), // PID_TABLE, 1023 elements
+    telDescByIndexElems(9, 1, 0x17, 3, PDT_UNSIGNED_INT, ACCESS_RO, TWO_OCTET_MAX_HIGH, TWO_OCTET_MAX_LOW), // PID_TABLE
     telDescByIndex(10, 1, 0x1B, 4, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW), // PID_MCB_TABLE
     telDescByIndex(11, 1, 0x1C, 5, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
     tel(END, 0, 0, 0, nullptr, {0}));
 
 // Object 2, association table (Vol 6 Profiles A.2.5, column 07B0h): by property id, then by property index.
 // PID_TABLE is read only (format 1, PDT_GENERIC_04), its maximum number of elements is fixed and does not
-// depend on an allocated segment: (0x3F00 - 0x3700 - 2) / 4 = 511.
+// depend on an allocated segment: (range of the allocation - 2) / 4.
 static Telegrams descriptionObject2Telegrams = telegrams(
     telConnect(),
     telDescById(0, 2, 0x01, 0, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
     telDescById(1, 2, 0x05, 1, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
     telDescById(2, 2, 0x07, 2, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
-    telDescByIdElems(3, 2, 0x17, 3, PDT_GENERIC_04, ACCESS_RO, 0x01, 0xFF), // PID_TABLE, 511 elements
+    telDescByIdElems(3, 2, 0x17, 3, PDT_GENERIC_04, ACCESS_RO, FOUR_OCTET_MAX_HIGH, FOUR_OCTET_MAX_LOW), // PID_TABLE
     telDescById(4, 2, 0x1B, 4, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW), // PID_MCB_TABLE
     telDescById(5, 2, 0x1C, 5, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
     telDescByIndex(6, 2, 0x01, 0, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
     telDescByIndex(7, 2, 0x05, 1, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
     telDescByIndex(8, 2, 0x07, 2, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
-    telDescByIndexElems(9, 2, 0x17, 3, PDT_GENERIC_04, ACCESS_RO, 0x01, 0xFF), // PID_TABLE, 511 elements
+    telDescByIndexElems(9, 2, 0x17, 3, PDT_GENERIC_04, ACCESS_RO, FOUR_OCTET_MAX_HIGH, FOUR_OCTET_MAX_LOW), // PID_TABLE
     telDescByIndex(10, 2, 0x1B, 4, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW), // PID_MCB_TABLE
     telDescByIndex(11, 2, 0x1C, 5, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
     tel(END, 0, 0, 0, nullptr, {0}));
 
 // Object 3, group object table (Vol 6 Profiles A.2.8, column 07B0h): by property id, then by property index.
 // PID_TABLE is read only (format 1, PDT_GENERIC_02, KNX 03_05_01 4.18.6.2.4 Table 85), its maximum number of
-// elements is fixed and does not depend on an allocated segment: (0x3F00 - 0x3700 - 2) / 2 = 1023.
+// elements is fixed and does not depend on an allocated segment: (range of the allocation - 2) / 2.
 static Telegrams descriptionObject3Telegrams = telegrams(
     telConnect(),
     telDescById(0, 3, 0x01, 0, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
     telDescById(1, 3, 0x05, 1, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
     telDescById(2, 3, 0x07, 2, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
-    telDescByIdElems(3, 3, 0x17, 3, PDT_GENERIC_02, ACCESS_RO, 0x03, 0xFF), // PID_TABLE, 1023 elements
+    telDescByIdElems(3, 3, 0x17, 3, PDT_GENERIC_02, ACCESS_RO, TWO_OCTET_MAX_HIGH, TWO_OCTET_MAX_LOW), // PID_TABLE
     telDescById(4, 3, 0x1B, 4, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW), // PID_MCB_TABLE
     telDescById(5, 3, 0x1C, 5, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
     telDescByIndex(6, 3, 0x01, 0, PDT_UNSIGNED_INT, ACCESS_RO), // PID_OBJECT_TYPE
     telDescByIndex(7, 3, 0x05, 1, PDT_CONTROL | WRITE_ENABLE, ACCESS_RW), // PID_LOAD_STATE_CONTROL
     telDescByIndex(8, 3, 0x07, 2, PDT_UNSIGNED_LONG, ACCESS_RO), // PID_TABLE_REFERENCE
-    telDescByIndexElems(9, 3, 0x17, 3, PDT_GENERIC_02, ACCESS_RO, 0x03, 0xFF), // PID_TABLE, 1023 elements
+    telDescByIndexElems(9, 3, 0x17, 3, PDT_GENERIC_02, ACCESS_RO, TWO_OCTET_MAX_HIGH, TWO_OCTET_MAX_LOW), // PID_TABLE
     telDescByIndex(10, 3, 0x1B, 4, PDT_GENERIC_08 | WRITE_ENABLE, ACCESS_RW), // PID_MCB_TABLE
     telDescByIndex(11, 3, 0x1C, 5, PDT_ENUM8, ACCESS_RO), // PID_ERROR_CODE
     tel(END, 0, 0, 0, nullptr, {0}));

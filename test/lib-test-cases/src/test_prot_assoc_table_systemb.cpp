@@ -12,6 +12,7 @@
  */
 #include <protocol.h>
 #include "prot_systemb_telegrams.h"
+#include <sblib/eib/userEepromSYSTEMB.h>
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
@@ -19,9 +20,15 @@ constexpr uint8_t PID_TABLE_TEST = 0x17;
 // property_index of PID_TABLE: its position in the properties of the object (ASSOC_TAB_PROPS in
 // sblib/eib/systemb/properties.h), the description response holds it (KNX 03_03_07 v02.01.01 3.4.3.1 p. 56)
 constexpr int PID_TABLE_INDEX = 3;
-// max_nr_of_elem of PID_TABLE: the associations in the whole allocation range 0x3700-0x3EFF, (2048 - 2) / 4 = 511
-constexpr uint8_t ASSOC_MAX_HIGH = 0x01;
-constexpr uint8_t ASSOC_MAX_LOW = 0xFF;
+// max_nr_of_elem of PID_TABLE: the associations of 4 octets behind the length field of 2 octets in the whole allocation
+// range (UserEepromSYSTEMB::ALLOCATION_START up to ALLOCATION_END)
+constexpr int ALLOCATION_RANGE = UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START;
+constexpr int LENGTH_FIELD_SIZE = 2;
+constexpr int ASSOCIATION_SIZE = 4;
+constexpr int OCTET_VALUES = 256;
+constexpr int ASSOC_MAX_ELEMENTS = (ALLOCATION_RANGE - LENGTH_FIELD_SIZE) / ASSOCIATION_SIZE;
+constexpr uint8_t ASSOC_MAX_HIGH = ASSOC_MAX_ELEMENTS / OCTET_VALUES;
+constexpr uint8_t ASSOC_MAX_LOW = ASSOC_MAX_ELEMENTS % OCTET_VALUES;
 
 // the ETS writes the table with the verify mode, a write is answered with the written data
 // element 0: the current number of associations (2 octets)

@@ -40,6 +40,20 @@ if(NOT SBLIB_BUS_EXTRA_ADDRESSES MATCHES "^[0-9]+$" OR SBLIB_BUS_EXTRA_ADDRESSES
     message(FATAL_ERROR "SBLIB_BUS_EXTRA_ADDRESSES (${SBLIB_BUS_EXTRA_ADDRESSES}) must be a number from 0 to 255")
 endif()
 
+# Size of the user EEPROM of System B in octets (UserEepromSYSTEMB::USER_EEPROM_SIZE): the RAM mirror and one copy of
+# it in the flash. The data relative allocation hands out the range from 0x3700 up to the last octet in front of the end.
+# 3072 is the default: the library is built as before. Allowed are 3072, 3584 and 4096 only: UserEeprom::writeMirror()
+# writes the copy in pieces of 1024 octets and the last piece must be a size that the programming of the flash accepts
+# (256, 512, 1024 or 4096 octets on the host emulation of the tests, a multiple of 256 on the RP2350). A copy must also
+# fit into a flash sector (UserEepromSYSTEMB::USER_EEPROM_FLASH_SIZE).
+set(SBLIB_SYSTEMB_USER_EEPROM_SIZE 3072 CACHE STRING
+    "Size of the System B user EEPROM in octets (3072, 3584 or 4096, 3072: default)")
+if(NOT SBLIB_SYSTEMB_USER_EEPROM_SIZE MATCHES "^(3072|3584|4096)$")
+    message(FATAL_ERROR
+        "SBLIB_SYSTEMB_USER_EEPROM_SIZE (${SBLIB_SYSTEMB_USER_EEPROM_SIZE}) must be 3072, 3584 or 4096: the copy in the "
+        "flash is written in pieces of 1024 octets and the last piece must be a size that the flash accepts")
+endif()
+
 # Bus monitor hook: every frame on the bus (also faulty ones and acknowledges) with its status and the time of its start
 # bit, Bus::monitorMode(), Bus::monitorRead(). RP2350 only (the time comes from its edge capture).
 # OFF is the default: the library is built as before. The ring holds SBLIB_BUS_MONITOR_DEPTH entries (a power of 2).
@@ -82,6 +96,7 @@ if(SBLIB_MCU STREQUAL "RP2350")
         $<$<BOOL:${SBLIB_BUS_SEND_RESULT}>:SBLIB_BUS_SEND_RESULT>
         $<$<BOOL:${SBLIB_BUS_SEND_KEEP_SOURCE}>:SBLIB_BUS_SEND_KEEP_SOURCE>
         $<$<NOT:$<STREQUAL:${SBLIB_BUS_EXTRA_ADDRESSES},0>>:SBLIB_BUS_EXTRA_ADDRESSES=${SBLIB_BUS_EXTRA_ADDRESSES}>
+        $<$<NOT:$<STREQUAL:${SBLIB_SYSTEMB_USER_EEPROM_SIZE},3072>>:SBLIB_SYSTEMB_USER_EEPROM_SIZE=${SBLIB_SYSTEMB_USER_EEPROM_SIZE}>
         $<$<BOOL:${SBLIB_BUS_MONITOR}>:SBLIB_BUS_MONITOR>
         $<$<BOOL:${SBLIB_BUS_MONITOR}>:SBLIB_BUS_MONITOR_DEPTH=${SBLIB_BUS_MONITOR_DEPTH}>
     )
@@ -206,7 +221,8 @@ foreach(target ${TARGET_ARM} ${TARGET_ARM_OG} ${TARGET_X86} ${TARGET_X64})
     target_compile_definitions(${target} PUBLIC $<$<BOOL:${SBLIB_BUS_SEND_RESULT}>:SBLIB_BUS_SEND_RESULT>)
     target_compile_definitions(${target} PUBLIC $<$<BOOL:${SBLIB_BUS_SEND_KEEP_SOURCE}>:SBLIB_BUS_SEND_KEEP_SOURCE>)
     target_compile_definitions(${target} PUBLIC
-        $<$<NOT:$<STREQUAL:${SBLIB_BUS_EXTRA_ADDRESSES},0>>:SBLIB_BUS_EXTRA_ADDRESSES=${SBLIB_BUS_EXTRA_ADDRESSES}>)
+        $<$<NOT:$<STREQUAL:${SBLIB_BUS_EXTRA_ADDRESSES},0>>:SBLIB_BUS_EXTRA_ADDRESSES=${SBLIB_BUS_EXTRA_ADDRESSES}>
+        $<$<NOT:$<STREQUAL:${SBLIB_SYSTEMB_USER_EEPROM_SIZE},3072>>:SBLIB_SYSTEMB_USER_EEPROM_SIZE=${SBLIB_SYSTEMB_USER_EEPROM_SIZE}>)
     # The LPC targets stop with an #error in bus.h when the option is on
     target_compile_definitions(${target} PUBLIC
         $<$<BOOL:${SBLIB_BUS_MONITOR}>:SBLIB_BUS_MONITOR>

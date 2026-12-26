@@ -18,6 +18,17 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(SYSTEMB_ETS_MANUFACTURER "0x004C" CACHE STRING "Manufacturer ID passed to bcu.begin()")
 set(SYSTEMB_ETS_DEVICE_TYPE "0xF7B0" CACHE STRING "Device type (application number) passed to bcu.begin()")
 set(SYSTEMB_ETS_APP_VERSION "1" CACHE STRING "Application version passed to bcu.begin()")
+# Optional hardware type (PID_HARDWARE_TYPE of the device object): 6 octets as 12 hexadecimal digits, passed to
+# bcu.setHardwareType(). Empty (default) leaves the hardware type as it is.
+set(SYSTEMB_ETS_HARDWARE_TYPE "" CACHE STRING "Hardware type, 12 hexadecimal digits, empty: not set")
+if(NOT SYSTEMB_ETS_HARDWARE_TYPE STREQUAL "")
+    string(LENGTH "${SYSTEMB_ETS_HARDWARE_TYPE}" _hardware_type_length)
+    if(NOT SYSTEMB_ETS_HARDWARE_TYPE MATCHES "^[0-9A-Fa-f]+$" OR NOT _hardware_type_length EQUAL 12)
+        message(FATAL_ERROR "SYSTEMB_ETS_HARDWARE_TYPE (${SYSTEMB_ETS_HARDWARE_TYPE}) must be empty or 12 hexadecimal digits")
+    endif()
+    string(REGEX REPLACE "([0-9A-Fa-f][0-9A-Fa-f])" "0x\\1," _hardware_type_octets "${SYSTEMB_ETS_HARDWARE_TYPE}")
+    string(REGEX REPLACE ",$" "" _hardware_type_octets "${_hardware_type_octets}")
+endif()
 
 pico_sdk_init()
 
@@ -34,6 +45,9 @@ target_compile_definitions(${TARGET} PRIVATE
     PICO_DEFAULT_UART_TX_PIN=8
     PICO_DEFAULT_UART_RX_PIN=9
 )
+if(NOT SYSTEMB_ETS_HARDWARE_TYPE STREQUAL "")
+    target_compile_definitions(${TARGET} PRIVATE "SYSTEMB_ETS_HARDWARE_TYPE_OCTETS=${_hardware_type_octets}")
+endif()
 pico_enable_stdio_uart(${TARGET} 1)
 pico_enable_stdio_usb(${TARGET} 0)
 

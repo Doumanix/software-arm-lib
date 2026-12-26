@@ -17,6 +17,7 @@
 #include <sblib/eib/systemb.h>
 #include <sblib/eib/typesSYSTEMB.h>
 #include <cstring>
+#include <iterator>
 #include <memory>
 #include <vector>
 
@@ -837,7 +838,9 @@ namespace
     /// The association table reaches into the third chunk: two octets count, four octets per entry
     constexpr int ASSOCIATIONS_TO_THE_END = 2 * AddrTables::TableReadChunk + 1;
     constexpr int ASSOCIATION_TABLE_SIZE = 2 + 4 * ASSOCIATIONS_TO_THE_END;
-    constexpr uint16_t LAST_EEPROM_BYTE = UserEepromSYSTEMB::ALLOCATION_END - 1;
+    /// Behind the user EEPROM, whose last octet is not part of the allocation range
+    constexpr uint32_t EEPROM_END = UserEepromSYSTEMB::USER_EEPROM_START + UserEepromSYSTEMB::USER_EEPROM_SIZE;
+    constexpr uint16_t LAST_EEPROM_BYTE = EEPROM_END - 1;
     constexpr uint16_t ASSOCIATION_TABLE_TO_THE_END = LAST_EEPROM_BYTE + 1 - ASSOCIATION_TABLE_SIZE;
 
     /**
@@ -920,7 +923,7 @@ namespace
 
     /// Group object table at the end of the user EEPROM, with room for the descriptors of the first two chunks
     constexpr int DESCRIPTORS_IN_EEPROM = ComObjectsSYSTEMB::DESCRIPTOR_READ_CHUNK + 4;
-    constexpr uint16_t OBJECT_TABLE_TO_THE_END = UserEepromSYSTEMB::ALLOCATION_END - 2 - 2 * DESCRIPTORS_IN_EEPROM;
+    constexpr uint16_t OBJECT_TABLE_TO_THE_END = EEPROM_END - 2 - 2 * DESCRIPTORS_IN_EEPROM;
 
     /// Group object table at @p tableAddress with @p count objects of the MIXED_OBJECTS, descriptors behind the user
     /// EEPROM are not written
@@ -930,7 +933,7 @@ namespace
         f.putWord(f.memory(tableAddress), count);
         for (int objno = 0; objno < count; ++objno)
         {
-            if (tableAddress + 2 + 2 * (objno + 1) > static_cast<int>(UserEepromSYSTEMB::ALLOCATION_END))
+            if (tableAddress + 2 + 2 * (objno + 1) > static_cast<int>(EEPROM_END))
             {
                 break;
             }
@@ -1145,5 +1148,164 @@ TEST_CASE("SYSTEMB writing a group object over the end of the user RAM changes n
         f.bcu.comObjects->objectWrite(VALUE_OBJECT - 1, WRITTEN_INTEGER);
         checkMarkers(f);
         CHECK(f.bcu.comObjects->objectRead(VALUE_OBJECT - 1) == WRITTEN_INTEGER);
+    }
+}
+
+namespace
+{
+    // A group object table with 277 objects, the numbers counted from 1 as the ASAP of the association table: the first
+    // LARGE_VALUE_OBJECTS objects have values of up to 4 octets, the object 217 has a value of one octet, the last
+    // object has 14 octets, all others have the descriptor 0 (type 0, flags 0) and a value of one octet
+    constexpr int LARGE_OBJECT_COUNT = 277;
+    constexpr int LARGE_VALUE_OBJECTS = 60;
+    constexpr int LARGE_IN_OPERATION_NUMBER = 217;
+    constexpr int LARGE_PLACEHOLDER_NUMBER = LARGE_OBJECT_COUNT;
+    constexpr int LARGE_IN_OPERATION_OBJECT = LARGE_IN_OPERATION_NUMBER - 1;
+    constexpr int LARGE_PLACEHOLDER_OBJECT = LARGE_PLACEHOLDER_NUMBER - 1;
+    constexpr int UNUSED_OBJECT_VALUE_SIZE = 1;
+    constexpr int PLACEHOLDER_VALUE_SIZE = 14;
+    constexpr int RAM_FLAGS_PER_OCTET = 2; //!< one nibble per group object
+    constexpr uint16_t IN_OPERATION_ADDRESS = 0x0801;
+    constexpr uint16_t PLACEHOLDER_ADDRESS = 0x0802;
+    constexpr uint8_t DESCRIPTOR_FLAGS = COMCONF_TRANS | COMCONF_WRITE_COMM;
+    constexpr uint8_t FIRST_PLACEHOLDER_OCTET = 0x31;
+
+    constexpr SizedObject LARGE_VALUE_TYPES[] = {{BIT_1, 1}, {BYTE_1, 1}, {BYTE_2, 2}, {BYTE_4, 4}};
+    constexpr int LARGE_VALUE_TYPE_COUNT = std::size(LARGE_VALUE_TYPES);
+
+    /// Octets of the value of the group object @p objno (counted from 0) in the table above
+    int largeValueSize(const int objno)
+    {
+        if (objno < LARGE_VALUE_OBJECTS)
+        {
+            return LARGE_VALUE_TYPES[objno % LARGE_VALUE_TYPE_COUNT].size;
+        }
+        if (objno == LARGE_IN_OPERATION_OBJECT)
+        {
+            return 1;
+        }
+        if (objno == LARGE_PLACEHOLDER_OBJECT)
+        {
+            return PLACEHOLDER_VALUE_SIZE;
+        }
+        return UNUSED_OBJECT_VALUE_SIZE;
+    }
+
+    void setLargeObjectTable(Fixture& f)
+    {
+        f.setObjectCount(LARGE_OBJECT_COUNT);
+        for (int objno = 0; objno < LARGE_OBJECT_COUNT; ++objno)
+        {
+            f.memory(OBJECT_TABLE_ADDRESS)[2 + objno * 2] = 0;
+            f.memory(OBJECT_TABLE_ADDRESS)[3 + objno * 2] = 0;
+        }
+        for (int objno = 0; objno < LARGE_VALUE_OBJECTS; ++objno)
+        {
+            f.memory(OBJECT_TABLE_ADDRESS)[2 + objno * 2] = DESCRIPTOR_FLAGS;
+            f.setObjectType(objno, LARGE_VALUE_TYPES[objno % LARGE_VALUE_TYPE_COUNT].type);
+        }
+        f.memory(OBJECT_TABLE_ADDRESS)[2 + LARGE_IN_OPERATION_OBJECT * 2] = DESCRIPTOR_FLAGS;
+        f.setObjectType(LARGE_IN_OPERATION_OBJECT, BYTE_1);
+        f.memory(OBJECT_TABLE_ADDRESS)[2 + LARGE_PLACEHOLDER_OBJECT * 2] = DESCRIPTOR_FLAGS;
+        f.setObjectType(LARGE_PLACEHOLDER_OBJECT, TYPE_WITH_14_OCTETS);
+
+        // the objects 217 and 277 have their own group address
+        f.setAddressCount(2);
+        f.putAddress(1, IN_OPERATION_ADDRESS);
+        f.putAddress(2, PLACEHOLDER_ADDRESS);
+        f.setAssocCount(2);
+        f.putAssoc(0, 1, LARGE_IN_OPERATION_NUMBER);
+        f.putAssoc(1, 2, LARGE_PLACEHOLDER_NUMBER);
+    }
+
+    std::vector<uint8_t> placeholderValue()
+    {
+        std::vector<uint8_t> value(PLACEHOLDER_VALUE_SIZE);
+        for (size_t i = 0; i < value.size(); ++i)
+        {
+            value[i] = static_cast<uint8_t>(FIRST_PLACEHOLDER_OCTET + i);
+        }
+        return value;
+    }
+} // namespace
+
+TEST_CASE("SYSTEMB 277 group objects keep their values and flags in the user RAM",
+          "[systemb][com_objects_systemb][largeObjectTable]")
+{
+    IAP_Init_Flash(0xff);
+    Fixture f;
+    setLargeObjectTable(f);
+
+    // the values follow each other behind the first two octets, then come the flags of all objects
+    uint32_t address = f.bcu.userRam->startAddr() + 2;
+    for (int objno = 0; objno < LARGE_OBJECT_COUNT; ++objno)
+    {
+        INFO("group object " << objno);
+        REQUIRE(f.bcu.comObjects->objectSize(objno) == largeValueSize(objno));
+        REQUIRE(f.bcu.comObjects->objectValuePtr(objno) == &(*f.bcu.userRam)[address]);
+        address += largeValueSize(objno);
+    }
+    const uint32_t flagsOctets = (LARGE_OBJECT_COUNT + 1) / RAM_FLAGS_PER_OCTET;
+    REQUIRE(f.bcu.comObjects->objectFlagsTable() == &(*f.bcu.userRam)[address]);
+    CHECK(address + flagsOctets - 1 <= f.bcu.userRam->endAddr());
+}
+
+TEST_CASE("SYSTEMB receives and sends the objects 217 and 277 of a table with 277 group objects",
+          "[systemb][com_objects_systemb][largeObjectTable]")
+{
+    IAP_Init_Flash(0xff);
+    Fixture f;
+    setLargeObjectTable(f);
+
+    SECTION("the object 217 receives a value")
+    {
+        constexpr unsigned int VALUE = 1;
+        f.receiveWrite(IN_OPERATION_ADDRESS, VALUE);
+        CHECK(f.bcu.comObjects->objectRead(LARGE_IN_OPERATION_OBJECT) == VALUE);
+        CHECK(f.bcu.comObjects->nextUpdatedObject() == LARGE_IN_OPERATION_OBJECT);
+        CHECK(f.bcu.comObjects->nextUpdatedObject() == INVALID_OBJECT_NUMBER);
+    }
+
+    SECTION("the object 277 receives 14 octets")
+    {
+        const std::vector<uint8_t> value = placeholderValue();
+        f.receiveWrite(PLACEHOLDER_ADDRESS, value);
+        const uint8_t* objectValue = f.bcu.comObjects->objectValuePtr(LARGE_PLACEHOLDER_OBJECT);
+        REQUIRE(objectValue != nullptr);
+        for (int i = 0; i < PLACEHOLDER_VALUE_SIZE; ++i)
+        {
+            INFO("octet " << i);
+            CHECK(objectValue[i] == value[PLACEHOLDER_VALUE_SIZE - 1 - i]);
+        }
+        CHECK(f.bcu.comObjects->nextUpdatedObject() == LARGE_PLACEHOLDER_OBJECT);
+        CHECK(f.bcu.comObjects->nextUpdatedObject() == INVALID_OBJECT_NUMBER);
+    }
+
+    SECTION("the object 217 sends to its group address")
+    {
+        CHECK(f.sentAddress(LARGE_IN_OPERATION_OBJECT) == IN_OPERATION_ADDRESS);
+    }
+
+    SECTION("the object 277 sends its 14 octets to its group address")
+    {
+        const std::vector<uint8_t> value = placeholderValue();
+        SendLine line(f);
+        f.bcu.comObjects->objectWrite(LARGE_PLACEHOLDER_OBJECT, value.data());
+        bool sent = false;
+        for (int call = 0; (call <= LARGE_OBJECT_COUNT) && !sent; ++call)
+        {
+            sent = f.bcu.comObjects->sendNextGroupTelegram();
+        }
+        REQUIRE(sent);
+        const std::vector<BusLineModel::Bytes> frames = line.sentFrames();
+        REQUIRE(frames.size() == 1);
+        const uint8_t* telegram = frames[0].data();
+        CHECK(lpduDestinationAddress(telegram) == PLACEHOLDER_ADDRESS);
+        const size_t dataIndex = telegramTpciIndex(telegram) + 2;
+        for (int i = 0; i < PLACEHOLDER_VALUE_SIZE; ++i)
+        {
+            INFO("octet " << i);
+            CHECK(telegram[dataIndex + i] == value[PLACEHOLDER_VALUE_SIZE - 1 - i]);
+        }
     }
 }

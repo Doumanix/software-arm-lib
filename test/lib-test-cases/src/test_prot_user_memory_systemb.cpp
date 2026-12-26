@@ -1,7 +1,7 @@
 /*
  * Protocol tests of A_UserMemory_Read and A_UserMemory_Write (KNX 03_03_07 v02.01.01 3.5.6.2 and 3.5.6.3) at SYSTEM B
  * (mask version 07B0h), mandatory for System B as DMA on User Memory (06 Profiles 4.2 row 2, p. 37). The user memory
- * is the allocation range of the user EEPROM, 3700h..3EFFh (UserEepromSYSTEMB::ALLOCATION_START and ALLOCATION_END),
+ * is the allocation range of the user EEPROM from 3700h (UserEepromSYSTEMB::ALLOCATION_START up to ALLOCATION_END),
  * with the address extension 0. Table 1 (p. 9) allows the services only with T_Data_Connected.
  *
  * This program is free software; you can redistribute it and/or modify
@@ -10,6 +10,7 @@
  */
 #include <protocol.h>
 #include "prot_systemb_telegrams.h"
+#include <sblib/eib/userEepromSYSTEMB.h>
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
@@ -18,10 +19,13 @@ namespace
     // first and last address of the user memory, high and low octet
     constexpr int FIRST_HIGH = 0x37;
     constexpr int FIRST_LOW = 0x00;
-    constexpr int LAST_HIGH = 0x3E;
-    constexpr int LAST_LOW = 0xFF;
-    constexpr int BEHIND_HIGH = 0x3F; //!< 3F00h, the address behind the user memory
-    constexpr int BEHIND_LOW = 0x00;
+    constexpr int OCTET_VALUES = 256;
+    constexpr int LAST_ADDRESS = UserEepromSYSTEMB::ALLOCATION_END - 1;
+    constexpr int LAST_HIGH = LAST_ADDRESS / OCTET_VALUES;
+    constexpr int LAST_LOW = LAST_ADDRESS % OCTET_VALUES;
+    // the address behind the user memory
+    constexpr int BEHIND_HIGH = UserEepromSYSTEMB::ALLOCATION_END / OCTET_VALUES;
+    constexpr int BEHIND_LOW = UserEepromSYSTEMB::ALLOCATION_END % OCTET_VALUES;
     constexpr int IN_FRONT_HIGH = 0x36; //!< 36FFh, the address in front of the user memory
     constexpr int IN_FRONT_LOW = 0xFF;
 

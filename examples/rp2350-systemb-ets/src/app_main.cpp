@@ -7,7 +7,8 @@
  *
  * Identity: the CMake cache variables SYSTEMB_ETS_MANUFACTURER, SYSTEMB_ETS_DEVICE_TYPE and
  * SYSTEMB_ETS_APP_VERSION (default 0x004C, 0xF7B0, 1)
- * are passed to bcu.begin().
+ * are passed to bcu.begin(). The optional SYSTEMB_ETS_HARDWARE_TYPE (6 octets, default empty: not set)
+ * is passed to bcu.setHardwareType().
  *
  * Communication objects (1 bit, numbers of the application interface start at 0):
  *  - 0 and 1 receive, their value is sent on object 2 and 3 (echo).
@@ -47,6 +48,11 @@
 constexpr int MANUFACTURER = SYSTEMB_ETS_MANUFACTURER;
 constexpr int DEVICE_TYPE = SYSTEMB_ETS_DEVICE_TYPE;
 constexpr int APP_VERSION = SYSTEMB_ETS_APP_VERSION;
+
+#ifdef SYSTEMB_ETS_HARDWARE_TYPE_OCTETS
+constexpr uint8_t HARDWARE_TYPE_SIZE = 6; //!< octets of PID_HARDWARE_TYPE
+constexpr uint8_t HARDWARE_TYPE[HARDWARE_TYPE_SIZE] = {SYSTEMB_ETS_HARDWARE_TYPE_OCTETS};
+#endif
 
 constexpr int OBJ_INPUT1 = 0;  //!< receives, echoed on OBJ_OUTPUT1
 constexpr int OBJ_INPUT2 = 1;  //!< receives, echoed on OBJ_OUTPUT2
@@ -179,6 +185,9 @@ BcuBase* setup()
 
     pinMode(PIN_RUN, OUTPUT);
     bcu.begin(MANUFACTURER, DEVICE_TYPE, APP_VERSION);
+#ifdef SYSTEMB_ETS_HARDWARE_TYPE_OCTETS
+    bcu.setHardwareType(HARDWARE_TYPE, HARDWARE_TYPE_SIZE);
+#endif
     setupMemMapper();
 
     lastAddress = bcu.ownAddress();

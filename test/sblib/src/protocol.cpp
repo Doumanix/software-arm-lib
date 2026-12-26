@@ -14,6 +14,7 @@
 #include <sblib/eib/knx_npdu.h>
 #include <sblib/internal/iap.h>
 #include <sblib/eib/bus_const.h>
+#include <sblib/eib/userEepromSYSTEMB.h>
 #include <sblib/bits.h>
 
 ///\todo Check why catch.hpp must stay in protocol.h. More details in protocol.h
@@ -316,8 +317,9 @@ static void checkBcuEepromSettings(BcuDefault* currentBcu, [[maybe_unused]] Test
 
         case 0x7B0:
             REQUIRE(currentBcu->userEeprom->startAddr() == 0x3300);
-            REQUIRE(currentBcu->userEeprom->endAddr() == 0x3eff);
-            REQUIRE(currentBcu->userEeprom->size() == 3072);
+            REQUIRE(currentBcu->userEeprom->endAddr() ==
+                    UserEepromSYSTEMB::USER_EEPROM_START + UserEepromSYSTEMB::USER_EEPROM_SIZE - 1);
+            REQUIRE(currentBcu->userEeprom->size() == UserEepromSYSTEMB::USER_EEPROM_SIZE);
             break;
 
         default:

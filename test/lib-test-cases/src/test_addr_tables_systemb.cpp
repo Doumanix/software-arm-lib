@@ -24,7 +24,7 @@ using addrTableEntries::putTableCount;
 namespace
 {
     /**
-     * SYSTEMB table format in the user EEPROM 0x3300..0x3eff of a SYSTEMB (userEepromSYSTEMB.h), AddrTablesSYSTEMB
+     * SYSTEMB table format in the user EEPROM of a SYSTEMB (userEepromSYSTEMB.h), AddrTablesSYSTEMB
      * reads it through the Memory API.
      */
     struct TestAddrTablesSYSTEMB
@@ -67,11 +67,12 @@ namespace
 
     /**
      * A SYSTEMB with an extension of the user memory in an emulated SPI EEPROM, right behind the end of the user
-     * EEPROM (0x3eff, userEepromSYSTEMB.h). The bus interrupt can't read the extension.
+     * EEPROM (userEepromSYSTEMB.h). The bus interrupt can't read the extension.
      */
     struct SystemBWithSpiExtension
     {
-        static constexpr uint32_t EXTENSION_START = 0x3f00;
+        static constexpr uint32_t EXTENSION_START =
+                UserEepromSYSTEMB::USER_EEPROM_START + UserEepromSYSTEMB::USER_EEPROM_SIZE;
         static constexpr uint32_t EXTENSION_SIZE = 256;
         static constexpr uint32_t WRITE_TIME_US = 50; //!< short write cycles keep the tests fast
 
@@ -129,10 +130,11 @@ TEST_CASE("SYSTEMB address table count excludes the individual address", "[syste
         CHECK(table.indexOfAddr(0x1401) == -1);
     }
 
-    // The user EEPROM ends at 0x3eff (userEepromSYSTEMB.h): behind the 2 octets count at 0x3e00 there is room for
-    // 127 group addresses
-    constexpr uint16_t NEAR_END = 0x3e00;
+    // The largest table that ends with the user EEPROM (userEepromSYSTEMB.h): the 2 octets count and 127 group
+    // addresses
     constexpr int MAX_COUNT = 127;
+    constexpr uint16_t LARGEST_TABLE_SIZE = TABLE_LENGTH_FIELD_SIZE + ADDRESS_TABLE_ENTRY_SIZE * MAX_COUNT;
+    constexpr uint16_t NEAR_END = SystemBWithSpiExtension::EXTENSION_START - LARGEST_TABLE_SIZE;
 
     SECTION("the largest table in the user memory finds its last entry")
     {
@@ -215,9 +217,10 @@ TEST_CASE("SYSTEMB with an extension the bus interrupt can't read searches only 
 
     SECTION("a table completely in the user EEPROM is found")
     {
-        // The largest table: behind the count at 0x3e00 there is room for 127 group addresses
+        // The largest table: behind the count there is room for 127 group addresses up to the end of the user EEPROM
         constexpr int MAX_COUNT = 127;
-        table.place(0x3e00);
+        constexpr uint16_t LARGEST_TABLE_SIZE = TABLE_LENGTH_FIELD_SIZE + ADDRESS_TABLE_ENTRY_SIZE * MAX_COUNT;
+        table.place(SystemBWithSpiExtension::EXTENSION_START - LARGEST_TABLE_SIZE);
         table.setCount(MAX_COUNT);
         for (int i = 0; i < MAX_COUNT; ++i)
         {
@@ -233,9 +236,10 @@ TEST_CASE("SYSTEMB with an extension the bus interrupt can't read searches only 
 
     SECTION("a table whose last byte is the first byte of the extension finds nothing")
     {
-        // COUNT at 0x3e01, the last group address takes 0x3eff and 0x3f00
+        // COUNT one octet behind the largest table, the last group address takes the last octet of the user EEPROM and
+        // the first one of the extension
         constexpr int COUNT = 127;
-        constexpr uint16_t TABLE_ADDRESS = 0x3e01;
+        constexpr uint16_t TABLE_ADDRESS = SystemBWithSpiExtension::EXTENSION_START - 2 * COUNT - 1;
         constexpr uint16_t LAST_ADDRESS = FIRST_ADDRESS + COUNT - 1;
         table.place(TABLE_ADDRESS);
         table.setCount(COUNT);
