@@ -124,9 +124,9 @@ namespace
      * Copies @p length octets of a value between the store (numbers with the least significant octet first) and a
      * telegram: numbers reversed, byte arrays in the same order.
      */
-    void copyValue(const Pdt type, uint8_t* dst, const uint8_t* src, const uint32_t length)
+    void copyValue(const PropertyDataType type, uint8_t* dst, const uint8_t* src, const uint32_t length)
     {
-        if (type < Pdt::CharBlock)
+        if (type < PDT_CHAR_BLOCK)
         {
             reverseCopy(dst, src, static_cast<int>(length));
         }
@@ -140,10 +140,10 @@ namespace
      * @return true for the properties of the device object that are not stored in the format of the property
      *         (KNX 03_05_01 v01.10.01 4.3.2 PID_ROUTING_COUNT, 4.3.3 PID_MAX_RETRY_COUNT, 4.3.5 PID_PROGMODE)
      */
-    bool isConvertedDeviceProperty(const uint8_t objectIdx, const Pid id)
+    bool isConvertedDeviceProperty(const uint8_t objectIdx, const PropertyID id)
     {
         return (objectIdx == static_cast<uint8_t>(InterfaceObjectType::Device)) &&
-               ((id == Pid::RoutingCount) || (id == Pid::MaxRetryCount) || (id == Pid::Progmode));
+               ((id == PID_ROUTING_COUNT) || (id == PID_MAX_RETRY_COUNT) || (id == PID_PROGMODE));
     }
 } // namespace
 
@@ -526,13 +526,13 @@ uint8_t SystemBProperties::loadEvent(const uint8_t objectIdx, const uint8_t* dat
 
 uint16_t SystemBProperties::maxElements(const uint8_t objectIdx, const PropertyEntry& property)
 {
-    if ((property.id == Pid::McbTable) && (objectIdx > static_cast<uint8_t>(InterfaceObjectType::Device)))
+    if ((property.id == PID_MCB_TABLE) && (objectIdx > static_cast<uint8_t>(InterfaceObjectType::Device)))
     {
         return static_cast<uint16_t>(store.mcbElements(tableIndex(objectIdx)));
     }
 
     const uint32_t entrySize = tableEntrySize(objectIdx);
-    if ((property.id == Pid::Table) && (entrySize != 0))
+    if ((property.id == PID_TABLE) && (entrySize != 0))
     {
         // also without an allocated segment, the management client reads it before the unload (KNX 03_05_01 v01.10.01
         // 4.17.5.3.1) and 0 indicates a problem (KNX 03_03_07 v02.01.01 3.4.3.1)
@@ -543,7 +543,7 @@ uint16_t SystemBProperties::maxElements(const uint8_t objectIdx, const PropertyE
 
 uint16_t SystemBProperties::currentElements(const uint8_t objectIdx, const PropertyEntry& property)
 {
-    if ((property.id == Pid::Table) && (tableEntrySize(objectIdx) != 0))
+    if ((property.id == PID_TABLE) && (tableEntrySize(objectIdx) != 0))
     {
         return static_cast<uint16_t>(tableEntryCount(objectIdx));
     }
@@ -622,7 +622,7 @@ uint8_t SystemBProperties::applicationRunState() const
 
 bool SystemBProperties::readConvertedValue(const PropertyEntry& property, uint8_t& value)
 {
-    if (property.id == Pid::Progmode)
+    if (property.id == PID_PROGMODE)
     {
         value = 0;
         if (host.programmingMode())
@@ -639,7 +639,7 @@ bool SystemBProperties::readConvertedValue(const PropertyEntry& property, uint8_
     }
 
     value = stored & ROUTING_COUNT_Msk;
-    if (property.id == Pid::MaxRetryCount)
+    if (property.id == PID_MAX_RETRY_COUNT)
     {
         value = ((stored >> MAX_RETRY_BUSY_STORED_SHIFT) & MAX_RETRY_BUSY_Msk) | (stored & MAX_RETRY_NAK_Msk);
     }
@@ -648,7 +648,7 @@ bool SystemBProperties::readConvertedValue(const PropertyEntry& property, uint8_
 
 bool SystemBProperties::writeConvertedValue(const PropertyEntry& property, const uint8_t value)
 {
-    if (property.id == Pid::Progmode)
+    if (property.id == PID_PROGMODE)
     {
         return host.setProgrammingMode((value & PROGMODE_Msk) != 0); // like the programming button
     }
@@ -661,7 +661,7 @@ bool SystemBProperties::writeConvertedValue(const PropertyEntry& property, const
         return false;
     }
 
-    if (property.id == Pid::MaxRetryCount)
+    if (property.id == PID_MAX_RETRY_COUNT)
     {
         stored = (stored & ~MAX_RETRY_STORED_Msk) | ((value & MAX_RETRY_BUSY_Msk) << MAX_RETRY_BUSY_STORED_SHIFT) |
                  (value & MAX_RETRY_NAK_Msk);
@@ -732,15 +732,15 @@ bool SystemBProperties::readValue(const uint8_t objectIdx, const PropertyEntry& 
 
     switch (property.id)
     {
-        case Pid::LoadStateControl:
+        case PID_LOAD_STATE_CONTROL:
             dst[0] = host.loadState(objectIdx); // also Error that the host keeps in RAM
             return true;
 
-        case Pid::ErrorCode:
+        case PID_ERROR_CODE:
             dst[0] = store.errorCode(tableIndex(objectIdx));
             return true;
 
-        case Pid::RunStateControl:
+        case PID_RUN_STATE_CONTROL:
         {
             // the application program 2 in the minimum implementation (KNX 03_05_01 v01.10.01 4.24.2.1): the executable
             // part can only run if its load state is Loaded (4.24.2.3.4), so the run state is Running in Loaded and
@@ -761,7 +761,7 @@ bool SystemBProperties::readValue(const uint8_t objectIdx, const PropertyEntry& 
 bool SystemBProperties::read(const uint8_t objectIdx, const PropertyEntry& property, const uint8_t count,
                              const uint16_t start, PropertyResponse& response)
 {
-    if ((property.id == Pid::Table) && (tableEntrySize(objectIdx) != 0))
+    if ((property.id == PID_TABLE) && (tableEntrySize(objectIdx) != 0))
     {
         return readTableElements(objectIdx, count, start, response); // read from the table
     }
@@ -784,11 +784,11 @@ bool SystemBProperties::read(const uint8_t objectIdx, const PropertyEntry& prope
     {
         done = readConvertedValue(property, response.data[0]);
     }
-    else if (property.id == Pid::McbTable)
+    else if (property.id == PID_MCB_TABLE)
     {
         done = readMcbElements(objectIdx, start, count, response.data);
     }
-    else if (property.type == Pdt::UnsignedLong)
+    else if (property.type == PDT_UNSIGNED_LONG)
     {
         // PID_TABLE_REFERENCE: the 4 octet value holds the 16 bit table address of the store, the upper 16 bit are 0
         // (KNX 03_05_01 v01.10.01 4.2.7); one element only
@@ -914,12 +914,12 @@ bool SystemBProperties::write(const uint8_t objectIdx, const PropertyEntry& prop
                               PropertyResponse& response)
 {
     // PID_RUN_STATE_CONTROL is PDT_CONTROL too, its write is a run state event and not a load event
-    if (property.id == Pid::RunStateControl)
+    if (property.id == PID_RUN_STATE_CONTROL)
     {
         return writeRunState(count, start, data, dataLength, response);
     }
 
-    if (property.type == Pdt::Control)
+    if (property.type == PDT_CONTROL)
     {
         // the host stores the new state, the response holds the stored state, Error if the memory can't be written
         response.data[0] = host.storeLoadState(objectIdx, loadEvent(objectIdx, data, dataLength));
@@ -947,7 +947,7 @@ bool SystemBProperties::write(const uint8_t objectIdx, const PropertyEntry& prop
         written = (count == 1) && writeConvertedValue(property, data[0]) &&
                   readConvertedValue(property, response.data[0]);
     }
-    else if (property.id == Pid::McbTable)
+    else if (property.id == PID_MCB_TABLE)
     {
         written = writeMcb(objectIdx, count, start, data, length, dataLength, response);
     }

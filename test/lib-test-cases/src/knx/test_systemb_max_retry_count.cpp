@@ -58,7 +58,7 @@ namespace
     {
         uint8_t readBack = 0;
         PropertyResponse response{&readBack, 1, 0, 1};
-        REQUIRE(bcu.propertyObjects().valueWrite(DEVICE_OBJECT, Pid::MaxRetryCount, 1, 1, &value, 1, response));
+        REQUIRE(bcu.propertyObjects().valueWrite(DEVICE_OBJECT, PID_MAX_RETRY_COUNT, 1, 1, &value, 1, response));
         REQUIRE(readBack == value);
     }
 

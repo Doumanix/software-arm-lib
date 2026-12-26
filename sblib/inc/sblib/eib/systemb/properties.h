@@ -267,31 +267,31 @@ private:
      */
     static constexpr PropertyEntry DEVICE_OBJECT_PROPS[] =
     {
-        {Pid::ObjectType, Pdt::UnsignedInt, ACCESS_3_X, CONSTANT, 0},
-        {Pid::DeviceControl, Pdt::Generic01, ACCESS_3_3, WRITABLE | RAM,
+        {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, ACCESS_3_X, CONSTANT, 0},
+        {PID_DEVICE_CONTROL, PDT_GENERIC_01, ACCESS_3_3, WRITABLE | RAM,
          static_cast<uint16_t>(SystemBRamValue::DeviceControl)},
-        {Pid::LoadStateControl, Pdt::Control, ACCESS_3_3, WRITABLE | OBJECT, 0},
-        {Pid::ServiceControl, Pdt::UnsignedInt, ACCESS_3_3, WRITABLE | STORE,
+        {PID_LOAD_STATE_CONTROL, PDT_CONTROL, ACCESS_3_3, WRITABLE | OBJECT, 0},
+        {PID_SERVICE_CONTROL, PDT_UNSIGNED_INT, ACCESS_3_3, WRITABLE | STORE,
          static_cast<uint16_t>(SystemBValue::ServiceControl)},
-        {Pid::FirmwareRevision, Pdt::UnsignedChar, ACCESS_3_X, CONSTANT, SBLIB_VERSION},
-        {Pid::SerialNumber, Pdt::Generic06, ACCESS_3_X, STORE, static_cast<uint16_t>(SystemBValue::SerialNumber)},
-        {Pid::ManufacturerId, Pdt::Generic02, ACCESS_3_X, STORE, static_cast<uint16_t>(SystemBValue::ManufacturerId)},
+        {PID_FIRMWARE_REVISION, PDT_UNSIGNED_CHAR, ACCESS_3_X, CONSTANT, SBLIB_VERSION},
+        {PID_SERIAL_NUMBER, PDT_GENERIC_06, ACCESS_3_X, STORE, static_cast<uint16_t>(SystemBValue::SerialNumber)},
+        {PID_MANUFACTURER_ID, PDT_GENERIC_02, ACCESS_3_X, STORE, static_cast<uint16_t>(SystemBValue::ManufacturerId)},
         // the last two bytes represent the sblib version in hex
-        {Pid::OrderInfo, Pdt::Generic10, ACCESS_3_X, STORE, static_cast<uint16_t>(SystemBValue::OrderInfo)},
-        {Pid::PeiType, Pdt::UnsignedChar, ACCESS_3_X, RAM, static_cast<uint16_t>(SystemBRamValue::PeiType)},
+        {PID_ORDER_INFO, PDT_GENERIC_10, ACCESS_3_X, STORE, static_cast<uint16_t>(SystemBValue::OrderInfo)},
+        {PID_PEI_TYPE, PDT_UNSIGNED_CHAR, ACCESS_3_X, RAM, static_cast<uint16_t>(SystemBRamValue::PeiType)},
         // "(3/3)" (p. 138): optional, if implemented it must be writable (Table 3, p. 134)
-        {Pid::PortConfiguration, Pdt::UnsignedChar, ACCESS_3_3, WRITABLE | STORE,
+        {PID_PORT_CONFIGURATION, PDT_UNSIGNED_CHAR, ACCESS_3_3, WRITABLE | STORE,
          static_cast<uint16_t>(SystemBValue::PortConfiguration)},
-        {Pid::HardwareType, Pdt::Generic06, ACCESS_3_1, WRITABLE | STORE,
+        {PID_HARDWARE_TYPE, PDT_GENERIC_06, ACCESS_3_1, WRITABLE | STORE,
          static_cast<uint16_t>(SystemBValue::HardwareType)},
         // 2 bytes, 15..254 (KNX 03_05_01 v01.10.01 4.3.7)
-        {Pid::MaxApduLength, Pdt::UnsignedInt, ACCESS_3_X, CONSTANT, SBLIB_MAX_APDU_LENGTH},
-        {Pid::Version, Pdt::Version, ACCESS_3_X, CONSTANT, VERSION_DPT217},
-        {Pid::RoutingCount, Pdt::UnsignedChar, ACCESS_3_3, WRITABLE | STORE,
+        {PID_MAX_APDULENGTH, PDT_UNSIGNED_INT, ACCESS_3_X, CONSTANT, SBLIB_MAX_APDU_LENGTH},
+        {PID_VERSION, PDT_VERSION, ACCESS_3_X, CONSTANT, VERSION_DPT217},
+        {PID_ROUTING_COUNT, PDT_UNSIGNED_CHAR, ACCESS_3_3, WRITABLE | STORE,
          static_cast<uint16_t>(SystemBValue::RoutingCount)},
-        {Pid::MaxRetryCount, Pdt::Generic01, ACCESS_3_3, WRITABLE | STORE,
+        {PID_MAX_RETRY_COUNT, PDT_GENERIC_01, ACCESS_3_3, WRITABLE | STORE,
          static_cast<uint16_t>(SystemBValue::MaxRetryCount)},
-        {Pid::Progmode, Pdt::Bitset8, ACCESS_3_3, WRITABLE | OBJECT, 0},
+        {PID_PROGMODE, PDT_BITSET8, ACCESS_3_3, WRITABLE | OBJECT, 0},
     };
 
     /**
@@ -302,12 +302,12 @@ private:
      */
     static constexpr PropertyEntry ADDR_TAB_PROPS[] =
     {
-        {Pid::ObjectType, Pdt::UnsignedInt, ACCESS_3_X, CONSTANT, 0},
-        {Pid::LoadStateControl, Pdt::Control, ACCESS_3_3, WRITABLE | OBJECT, 0},
-        {Pid::TableReference, Pdt::UnsignedLong, ACCESS_3_X, OBJECT, 0},
-        {Pid::Table, Pdt::UnsignedInt, ACCESS_3_3, OBJECT, 0},
-        {Pid::McbTable, Pdt::Generic08, ACCESS_3_3, WRITABLE | OBJECT, 0},
-        {Pid::ErrorCode, Pdt::Enum8, ACCESS_3_X, OBJECT, 0},
+        {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, ACCESS_3_X, CONSTANT, 0},
+        {PID_LOAD_STATE_CONTROL, PDT_CONTROL, ACCESS_3_3, WRITABLE | OBJECT, 0},
+        {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG, ACCESS_3_X, OBJECT, 0},
+        {PID_TABLE, PDT_UNSIGNED_INT, ACCESS_3_3, OBJECT, 0},
+        {PID_MCB_TABLE, PDT_GENERIC_08, ACCESS_3_3, WRITABLE | OBJECT, 0},
+        {PID_ERROR_CODE, PDT_ENUM8, ACCESS_3_X, OBJECT, 0},
     };
 
     /**
@@ -317,12 +317,12 @@ private:
      */
     static constexpr PropertyEntry ASSOC_TAB_PROPS[] =
     {
-        {Pid::ObjectType, Pdt::UnsignedInt, ACCESS_3_X, CONSTANT, 0},
-        {Pid::LoadStateControl, Pdt::Control, ACCESS_3_3, WRITABLE | OBJECT, 0},
-        {Pid::TableReference, Pdt::UnsignedLong, ACCESS_3_X, OBJECT, 0},
-        {Pid::Table, Pdt::Generic04, ACCESS_3_3, OBJECT, 0},
-        {Pid::McbTable, Pdt::Generic08, ACCESS_3_3, WRITABLE | OBJECT, 0},
-        {Pid::ErrorCode, Pdt::Enum8, ACCESS_3_X, OBJECT, 0},
+        {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, ACCESS_3_X, CONSTANT, 0},
+        {PID_LOAD_STATE_CONTROL, PDT_CONTROL, ACCESS_3_3, WRITABLE | OBJECT, 0},
+        {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG, ACCESS_3_X, OBJECT, 0},
+        {PID_TABLE, PDT_GENERIC_04, ACCESS_3_3, OBJECT, 0},
+        {PID_MCB_TABLE, PDT_GENERIC_08, ACCESS_3_3, WRITABLE | OBJECT, 0},
+        {PID_ERROR_CODE, PDT_ENUM8, ACCESS_3_X, OBJECT, 0},
     };
 
     /**
@@ -332,12 +332,12 @@ private:
      */
     static constexpr PropertyEntry GROUP_OBJECT_TAB_PROPS[] =
     {
-        {Pid::ObjectType, Pdt::UnsignedInt, ACCESS_3_X, CONSTANT, 0},
-        {Pid::LoadStateControl, Pdt::Control, ACCESS_3_3, WRITABLE | OBJECT, 0},
-        {Pid::TableReference, Pdt::UnsignedLong, ACCESS_3_X, OBJECT, 0},
-        {Pid::Table, Pdt::Generic02, ACCESS_3_3, OBJECT, 0},
-        {Pid::McbTable, Pdt::Generic08, ACCESS_3_3, WRITABLE | OBJECT, 0},
-        {Pid::ErrorCode, Pdt::Enum8, ACCESS_3_X, OBJECT, 0},
+        {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, ACCESS_3_X, CONSTANT, 0},
+        {PID_LOAD_STATE_CONTROL, PDT_CONTROL, ACCESS_3_3, WRITABLE | OBJECT, 0},
+        {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG, ACCESS_3_X, OBJECT, 0},
+        {PID_TABLE, PDT_GENERIC_02, ACCESS_3_3, OBJECT, 0},
+        {PID_MCB_TABLE, PDT_GENERIC_08, ACCESS_3_3, WRITABLE | OBJECT, 0},
+        {PID_ERROR_CODE, PDT_ENUM8, ACCESS_3_X, OBJECT, 0},
     };
 
     /**
@@ -347,17 +347,17 @@ private:
      */
     static constexpr PropertyEntry APP_PROGRAM1_PROPS[] =
     {
-        {Pid::ObjectType, Pdt::UnsignedInt, ACCESS_3_X, CONSTANT, 0},
-        {Pid::LoadStateControl, Pdt::Control, ACCESS_3_3, WRITABLE | OBJECT, 0},
-        {Pid::RunStateControl, Pdt::Control, ACCESS_3_3, WRITABLE | RAM,
+        {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, ACCESS_3_X, CONSTANT, 0},
+        {PID_LOAD_STATE_CONTROL, PDT_CONTROL, ACCESS_3_3, WRITABLE | OBJECT, 0},
+        {PID_RUN_STATE_CONTROL, PDT_CONTROL, ACCESS_3_3, WRITABLE | RAM,
          static_cast<uint16_t>(SystemBRamValue::RunState)},
-        {Pid::TableReference, Pdt::UnsignedLong, ACCESS_3_X, OBJECT, 0},
-        {Pid::ProgramVersion, Pdt::Generic05, ACCESS_3_3, WRITABLE | STORE,
+        {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG, ACCESS_3_X, OBJECT, 0},
+        {PID_PROGRAM_VERSION, PDT_GENERIC_05, ACCESS_3_3, WRITABLE | STORE,
          static_cast<uint16_t>(SystemBValue::Program1Version)},
-        {Pid::PeiType, Pdt::UnsignedChar, ACCESS_3_3, WRITABLE | STORE,
+        {PID_PEI_TYPE, PDT_UNSIGNED_CHAR, ACCESS_3_3, WRITABLE | STORE,
          static_cast<uint16_t>(SystemBValue::Program1PeiType)},
-        {Pid::McbTable, Pdt::Generic08, ACCESS_3_3, WRITABLE | OBJECT, 0},
-        {Pid::ErrorCode, Pdt::Enum8, ACCESS_3_X, OBJECT, 0},
+        {PID_MCB_TABLE, PDT_GENERIC_08, ACCESS_3_3, WRITABLE | OBJECT, 0},
+        {PID_ERROR_CODE, PDT_ENUM8, ACCESS_3_X, OBJECT, 0},
     };
 
     /**
@@ -369,16 +369,16 @@ private:
      */
     static constexpr PropertyEntry APP_PROGRAM2_PROPS[] =
     {
-        {Pid::ObjectType, Pdt::UnsignedInt, ACCESS_3_X, CONSTANT, 0},
-        {Pid::LoadStateControl, Pdt::Control, ACCESS_3_3, WRITABLE | OBJECT, 0},
-        {Pid::RunStateControl, Pdt::Control, ACCESS_3_3, OBJECT, 0},
-        {Pid::TableReference, Pdt::UnsignedLong, ACCESS_3_X, OBJECT, 0},
-        {Pid::ProgramVersion, Pdt::Generic05, ACCESS_3_3, WRITABLE | STORE,
+        {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, ACCESS_3_X, CONSTANT, 0},
+        {PID_LOAD_STATE_CONTROL, PDT_CONTROL, ACCESS_3_3, WRITABLE | OBJECT, 0},
+        {PID_RUN_STATE_CONTROL, PDT_CONTROL, ACCESS_3_3, OBJECT, 0},
+        {PID_TABLE_REFERENCE, PDT_UNSIGNED_LONG, ACCESS_3_X, OBJECT, 0},
+        {PID_PROGRAM_VERSION, PDT_GENERIC_05, ACCESS_3_3, WRITABLE | STORE,
          static_cast<uint16_t>(SystemBValue::Program2Version)},
-        {Pid::PeiType, Pdt::UnsignedChar, ACCESS_3_3, WRITABLE | STORE,
+        {PID_PEI_TYPE, PDT_UNSIGNED_CHAR, ACCESS_3_3, WRITABLE | STORE,
          static_cast<uint16_t>(SystemBValue::Program2PeiType)},
-        {Pid::McbTable, Pdt::Generic08, ACCESS_3_3, WRITABLE | OBJECT, 0},
-        {Pid::ErrorCode, Pdt::Enum8, ACCESS_3_X, OBJECT, 0},
+        {PID_MCB_TABLE, PDT_GENERIC_08, ACCESS_3_3, WRITABLE | OBJECT, 0},
+        {PID_ERROR_CODE, PDT_ENUM8, ACCESS_3_X, OBJECT, 0},
     };
 
 public:

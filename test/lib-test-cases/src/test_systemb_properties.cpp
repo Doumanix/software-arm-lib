@@ -75,22 +75,22 @@ TEST_CASE("SystemBProperties device object: serial number and hardware type", "[
     const uint8_t serial[6] = {0x00, 0x4C, 0x11, 0x22, 0x33, 0x44};
     REQUIRE(f.store.write(START + SERIAL_NUMBER_OFFSET, serial, sizeof(serial)));
 
-    REQUIRE(f.list.valueRead(DEVICE_OBJECT, Pid::SerialNumber, 1, 1, f.response));
+    REQUIRE(f.list.valueRead(DEVICE_OBJECT, PID_SERIAL_NUMBER, 1, 1, f.response));
     CHECK(f.response.length == sizeof(serial));
     CHECK(memcmp(f.value, serial, sizeof(serial)) == 0);
-    REQUIRE(f.list.descriptionRead(DEVICE_OBJECT, Pid::SerialNumber, 0, f.description));
+    REQUIRE(f.list.descriptionRead(DEVICE_OBJECT, PID_SERIAL_NUMBER, 0, f.description));
     CHECK(f.description.access == ACCESS_RO);
-    CHECK(f.description.type == static_cast<uint8_t>(Pdt::Generic06));
+    CHECK(f.description.type == static_cast<uint8_t>(PDT_GENERIC_06));
 
     const uint8_t hardwareType[6] = {0x00, 0x00, 0x00, 0x00, 0x12, 0x34};
-    REQUIRE(f.list.valueWrite(DEVICE_OBJECT, Pid::HardwareType, 1, 1, hardwareType, sizeof(hardwareType),
+    REQUIRE(f.list.valueWrite(DEVICE_OBJECT, PID_HARDWARE_TYPE, 1, 1, hardwareType, sizeof(hardwareType),
                               f.response));
     uint8_t stored[6] = {};
     REQUIRE(f.store.read(START + HARDWARE_TYPE_OFFSET, stored, sizeof(stored)));
     CHECK(memcmp(stored, hardwareType, sizeof(stored)) == 0);
-    REQUIRE(f.list.descriptionRead(DEVICE_OBJECT, Pid::HardwareType, 0, f.description));
+    REQUIRE(f.list.descriptionRead(DEVICE_OBJECT, PID_HARDWARE_TYPE, 0, f.description));
     CHECK(f.description.access == ACCESS_RW_LEVEL_1);
-    CHECK(f.description.type == (WRITE_ENABLE | static_cast<uint8_t>(Pdt::Generic06)));
+    CHECK(f.description.type == (WRITE_ENABLE | static_cast<uint8_t>(PDT_GENERIC_06)));
 }
 
 // KNX 06 Profiles v02.01.01 A.2.3 (p. 138): PID_PORT_CONFIGURATION is "(3/3)" for 07B0h, optional and, if implemented,
@@ -100,16 +100,16 @@ TEST_CASE("SystemBProperties device object: the port configuration is writable",
     PropertiesFixture f;
     const uint8_t portConfiguration[1] = {0x5A};
 
-    REQUIRE(f.list.valueWrite(DEVICE_OBJECT, Pid::PortConfiguration, 1, 1, portConfiguration,
+    REQUIRE(f.list.valueWrite(DEVICE_OBJECT, PID_PORT_CONFIGURATION, 1, 1, portConfiguration,
                               sizeof(portConfiguration), f.response));
     CHECK(f.response.length == sizeof(portConfiguration));
     CHECK(f.value[0] == portConfiguration[0]);
     uint8_t stored = 0;
     REQUIRE(f.store.read(START + PORT_CONFIGURATION_OFFSET, &stored, sizeof(stored)));
     CHECK(stored == portConfiguration[0]);
-    REQUIRE(f.list.descriptionRead(DEVICE_OBJECT, Pid::PortConfiguration, 0, f.description));
+    REQUIRE(f.list.descriptionRead(DEVICE_OBJECT, PID_PORT_CONFIGURATION, 0, f.description));
     CHECK(f.description.access == ACCESS_RW);
-    CHECK(f.description.type == (WRITE_ENABLE | static_cast<uint8_t>(Pdt::UnsignedChar)));
+    CHECK(f.description.type == (WRITE_ENABLE | static_cast<uint8_t>(PDT_UNSIGNED_CHAR)));
 }
 
 // KNX 03_03_07 3.4.4.2: an A_PropertyValue_Write with nr_of_elem 0 has no value; PID_DEVICE_CONTROL (06 Profiles
@@ -122,7 +122,7 @@ TEST_CASE("SystemBProperties device object: a write of 0 elements keeps the devi
     f.host.ram[static_cast<uint8_t>(SystemBRamValue::DeviceControl)] = DEVICE_CONTROL;
     const uint8_t data[1] = {LEFT_OVER};
 
-    REQUIRE(f.list.valueWrite(DEVICE_OBJECT, Pid::DeviceControl, 0, 1, data, 0, f.response));
+    REQUIRE(f.list.valueWrite(DEVICE_OBJECT, PID_DEVICE_CONTROL, 0, 1, data, 0, f.response));
     CHECK(f.host.ram[static_cast<uint8_t>(SystemBRamValue::DeviceControl)] == DEVICE_CONTROL);
     CHECK(f.response.length == 0);
 }
@@ -135,23 +135,23 @@ TEST_CASE("SystemBProperties address table: load state control and table referen
     PropertiesFixture f;
     uint8_t loadControl[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_START};
 
-    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, loadControl, LOAD_CONTROL_LENGTH,
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, PID_LOAD_STATE_CONTROL, 1, 1, loadControl, LOAD_CONTROL_LENGTH,
                               f.response));
     CHECK(f.store.loadState(ADDRESS_TABLE) == LOAD_STATE_LOADING);
     CHECK(f.response.length == 1);
     CHECK(f.value[0] == LOAD_STATE_LOADING);
-    REQUIRE(f.list.descriptionRead(ADDRESS_TABLE, Pid::LoadStateControl, 0, f.description));
+    REQUIRE(f.list.descriptionRead(ADDRESS_TABLE, PID_LOAD_STATE_CONTROL, 0, f.description));
     CHECK(f.description.access == ACCESS_RW);
-    CHECK(f.description.type == (WRITE_ENABLE | static_cast<uint8_t>(Pdt::Control)));
+    CHECK(f.description.type == (WRITE_ENABLE | static_cast<uint8_t>(PDT_CONTROL)));
 
     REQUIRE(f.store.setTableAddr(ADDRESS_TABLE_IDX, 0x1234));
-    REQUIRE(f.list.valueRead(ADDRESS_TABLE, Pid::TableReference, 1, 1, f.response));
+    REQUIRE(f.list.valueRead(ADDRESS_TABLE, PID_TABLE_REFERENCE, 1, 1, f.response));
     CHECK(f.response.length == 4);
     CHECK(f.value[0] == 0x00);
     CHECK(f.value[1] == 0x00);
     CHECK(f.value[2] == 0x12);
     CHECK(f.value[3] == 0x34);
-    REQUIRE(f.list.descriptionRead(ADDRESS_TABLE, Pid::TableReference, 0, f.description));
+    REQUIRE(f.list.descriptionRead(ADDRESS_TABLE, PID_TABLE_REFERENCE, 0, f.description));
     CHECK(f.description.access == ACCESS_RO);
 }
 
@@ -165,20 +165,20 @@ TEST_CASE("SystemBProperties association table: PID_TABLE", "[systemb][propertie
     REQUIRE(f.store.setTableAddr(ASSOCIATION_TABLE_IDX, ALLOCATION_START));
     REQUIRE(f.store.setAllocationSize(ASSOCIATION_TABLE_IDX, sizeof(f.host.associationTable)));
 
-    REQUIRE(f.list.descriptionRead(ASSOCIATION_TABLE, Pid::Table, 0, f.description));
-    CHECK(f.description.type == static_cast<uint8_t>(Pdt::Generic04));
+    REQUIRE(f.list.descriptionRead(ASSOCIATION_TABLE, PID_TABLE, 0, f.description));
+    CHECK(f.description.type == static_cast<uint8_t>(PDT_GENERIC_04));
     CHECK(f.description.access == ACCESS_RO);
     CHECK(f.description.maxElements ==
           (ALLOCATION_END_OF_THE_STORE - ALLOCATION_START - TABLE_LENGTH_SIZE) / ASSOCIATION_SIZE);
 
-    REQUIRE(f.list.valueRead(ASSOCIATION_TABLE, Pid::Table, 1, 0, f.response));
+    REQUIRE(f.list.valueRead(ASSOCIATION_TABLE, PID_TABLE, 1, 0, f.response));
     CHECK(f.value[0] == 0);
     CHECK(f.value[1] == 2);
 
-    REQUIRE(f.list.valueRead(ASSOCIATION_TABLE, Pid::Table, 1, 2, f.response));
+    REQUIRE(f.list.valueRead(ASSOCIATION_TABLE, PID_TABLE, 1, 2, f.response));
     CHECK(f.response.length == ASSOCIATION_SIZE);
     CHECK(memcmp(f.value, f.host.associationTable + TABLE_LENGTH_SIZE + ASSOCIATION_SIZE, ASSOCIATION_SIZE) == 0);
-    CHECK_FALSE(f.list.valueRead(ASSOCIATION_TABLE, Pid::Table, 1, 3, f.response)); // behind the last entry
+    CHECK_FALSE(f.list.valueRead(ASSOCIATION_TABLE, PID_TABLE, 1, 3, f.response)); // behind the last entry
 }
 
 // KNX 03_05_01 4.2.28: PID_ERROR_CODE is a PDT_ENUM8 of DPT_ErrorClass_System (03_07_02 20.011); 06 Profiles A.2.8:
@@ -189,14 +189,14 @@ TEST_CASE("SystemBProperties group object table: error code", "[systemb][propert
     constexpr uint8_t INSUFFICIENT_NON_VOLATILE_MEMORY = 6; // KNX 03_07_02 20.011
     REQUIRE(f.store.setErrorCode(GROUP_OBJECT_TABLE_IDX, INSUFFICIENT_NON_VOLATILE_MEMORY));
 
-    REQUIRE(f.list.valueRead(GROUP_OBJECT_TABLE, Pid::ErrorCode, 1, 1, f.response));
+    REQUIRE(f.list.valueRead(GROUP_OBJECT_TABLE, PID_ERROR_CODE, 1, 1, f.response));
     CHECK(f.response.length == 1);
     CHECK(f.value[0] == INSUFFICIENT_NON_VOLATILE_MEMORY);
-    REQUIRE(f.list.descriptionRead(GROUP_OBJECT_TABLE, Pid::ErrorCode, 0, f.description));
-    CHECK(f.description.type == static_cast<uint8_t>(Pdt::Enum8));
+    REQUIRE(f.list.descriptionRead(GROUP_OBJECT_TABLE, PID_ERROR_CODE, 0, f.description));
+    CHECK(f.description.type == static_cast<uint8_t>(PDT_ENUM8));
     CHECK(f.description.access == ACCESS_RO);
     uint8_t value[1] = {0};
-    CHECK_FALSE(f.list.valueWrite(GROUP_OBJECT_TABLE, Pid::ErrorCode, 1, 1, value, sizeof(value), f.response));
+    CHECK_FALSE(f.list.valueWrite(GROUP_OBJECT_TABLE, PID_ERROR_CODE, 1, 1, value, sizeof(value), f.response));
 }
 
 // KNX 06 Profiles A.2.6: PID_PROGRAM_VERSION is 3/3, PDT_GENERIC_05 (03_05_01 4.2.6); PID_MCB_TABLE (3/3) is written in
@@ -206,22 +206,22 @@ TEST_CASE("SystemBProperties application program 1: program version and MCB", "[
     PropertiesFixture f;
     const uint8_t version[5] = {0x00, 0x4C, 0x12, 0x34, 0x56};
 
-    REQUIRE(f.list.valueWrite(APPLICATION_PROGRAM_1, Pid::ProgramVersion, 1, 1, version, sizeof(version),
+    REQUIRE(f.list.valueWrite(APPLICATION_PROGRAM_1, PID_PROGRAM_VERSION, 1, 1, version, sizeof(version),
                               f.response));
     CHECK(f.response.length == sizeof(version));
     CHECK(memcmp(f.value, version, sizeof(version)) == 0);
     uint8_t stored[5] = {};
     REQUIRE(f.store.read(START + PROGRAM1_VERSION_OFFSET, stored, sizeof(stored)));
     CHECK(memcmp(stored, version, sizeof(stored)) == 0);
-    REQUIRE(f.list.descriptionRead(APPLICATION_PROGRAM_1, Pid::ProgramVersion, 0, f.description));
+    REQUIRE(f.list.descriptionRead(APPLICATION_PROGRAM_1, PID_PROGRAM_VERSION, 0, f.description));
     CHECK(f.description.access == ACCESS_RW);
 
     const uint8_t mcb[MCB_ELEMENT_SIZE] = {0x00, 0x00, 0x00, 0x10, 0x00, 0x33, 0x00, 0x00};
-    CHECK_FALSE(f.list.valueWrite(APPLICATION_PROGRAM_1, Pid::McbTable, 1, 2, mcb, sizeof(mcb), f.response));
+    CHECK_FALSE(f.list.valueWrite(APPLICATION_PROGRAM_1, PID_MCB_TABLE, 1, 2, mcb, sizeof(mcb), f.response));
     REQUIRE(f.store.setLoadState(APPLICATION_PROGRAM_1, LOAD_STATE_LOADING));
-    REQUIRE(f.list.valueWrite(APPLICATION_PROGRAM_1, Pid::McbTable, 1, 2, mcb, sizeof(mcb), f.response));
+    REQUIRE(f.list.valueWrite(APPLICATION_PROGRAM_1, PID_MCB_TABLE, 1, 2, mcb, sizeof(mcb), f.response));
     CHECK(f.store.mcbSize(APPLICATION_PROGRAM_1_IDX, 2) == 0x10);
-    REQUIRE(f.list.descriptionRead(APPLICATION_PROGRAM_1, Pid::McbTable, 0, f.description));
+    REQUIRE(f.list.descriptionRead(APPLICATION_PROGRAM_1, PID_MCB_TABLE, 0, f.description));
     CHECK(f.description.maxElements == PROGRAM_1_MCB_ELEMENTS);
 }
 
@@ -236,20 +236,20 @@ TEST_CASE("SystemBProperties address table: the CRC of the MCB matches the examp
     const uint8_t example[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
 
     uint8_t loadControl[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_START};
-    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, loadControl, LOAD_CONTROL_LENGTH,
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, PID_LOAD_STATE_CONTROL, 1, 1, loadControl, LOAD_CONTROL_LENGTH,
                               f.response));
     uint8_t allocation[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_ADDITIONAL, SEGMENT_DATA_RELATIVE_ALLOCATION};
     allocation[ALLOCATION_SIZE_LOW_INDEX] = sizeof(example);
-    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, allocation, LOAD_CONTROL_LENGTH,
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, PID_LOAD_STATE_CONTROL, 1, 1, allocation, LOAD_CONTROL_LENGTH,
                               f.response));
     REQUIRE(f.value[0] == LOAD_STATE_LOADING);
     REQUIRE(f.store.write(f.store.tableAddr(ADDRESS_TABLE_IDX), example, sizeof(example)));
     const uint8_t completed[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_COMPLETED};
-    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, completed, LOAD_CONTROL_LENGTH,
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, PID_LOAD_STATE_CONTROL, 1, 1, completed, LOAD_CONTROL_LENGTH,
                               f.response));
     REQUIRE(f.value[0] == LOAD_STATE_LOADED);
 
-    REQUIRE(f.list.valueRead(ADDRESS_TABLE, Pid::McbTable, 1, 1, f.response));
+    REQUIRE(f.list.valueRead(ADDRESS_TABLE, PID_MCB_TABLE, 1, 1, f.response));
     REQUIRE(f.response.length == MCB_ELEMENT_SIZE);
     const auto crc =
             static_cast<uint16_t>((f.value[MCB_CRC_HIGH_INDEX] << BITS_PER_OCTET) | f.value[MCB_CRC_LOW_INDEX]);
@@ -265,29 +265,29 @@ TEST_CASE("SystemBProperties address table: a write in Loaded and No Operation k
     constexpr uint16_t CRC_OF_THE_EXAMPLE = 0xE5CC; // "123456789", see the test of the CRC above
     const uint8_t example[] = {'1', '2', '3', '4', '5', '6', '7', '8', '9'};
     const uint8_t start[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_START};
-    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, start, LOAD_CONTROL_LENGTH, f.response));
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, PID_LOAD_STATE_CONTROL, 1, 1, start, LOAD_CONTROL_LENGTH, f.response));
     uint8_t allocation[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_ADDITIONAL, SEGMENT_DATA_RELATIVE_ALLOCATION};
     allocation[ALLOCATION_SIZE_LOW_INDEX] = sizeof(example);
-    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, allocation, LOAD_CONTROL_LENGTH,
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, PID_LOAD_STATE_CONTROL, 1, 1, allocation, LOAD_CONTROL_LENGTH,
                               f.response));
     const uint32_t segment = f.store.tableAddr(ADDRESS_TABLE_IDX);
     REQUIRE(f.store.write(segment, example, sizeof(example)));
     const uint8_t completed[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_COMPLETED};
-    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, completed, LOAD_CONTROL_LENGTH,
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, PID_LOAD_STATE_CONTROL, 1, 1, completed, LOAD_CONTROL_LENGTH,
                               f.response));
     REQUIRE(f.value[0] == LOAD_STATE_LOADED);
 
     const uint8_t changed = '0';
     REQUIRE(f.store.write(segment, &changed, sizeof(changed)));
     const uint8_t noOperation[LOAD_CONTROL_LENGTH] = {};
-    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, noOperation, LOAD_CONTROL_LENGTH,
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, PID_LOAD_STATE_CONTROL, 1, 1, noOperation, LOAD_CONTROL_LENGTH,
                               f.response));
     REQUIRE(f.value[0] == LOAD_STATE_LOADED);
-    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, completed, LOAD_CONTROL_LENGTH,
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, PID_LOAD_STATE_CONTROL, 1, 1, completed, LOAD_CONTROL_LENGTH,
                               f.response));
     REQUIRE(f.value[0] == LOAD_STATE_LOADED);
 
-    REQUIRE(f.list.valueRead(ADDRESS_TABLE, Pid::McbTable, 1, 1, f.response));
+    REQUIRE(f.list.valueRead(ADDRESS_TABLE, PID_MCB_TABLE, 1, 1, f.response));
     REQUIRE(f.response.length == MCB_ELEMENT_SIZE);
     const auto crc =
             static_cast<uint16_t>((f.value[MCB_CRC_HIGH_INDEX] << BITS_PER_OCTET) | f.value[MCB_CRC_LOW_INDEX]);
@@ -304,7 +304,7 @@ TEST_CASE("SystemBProperties address table: an unknown load event is ignored", "
     REQUIRE(f.store.setLoadState(ADDRESS_TABLE, LOAD_STATE_LOADED));
     const uint8_t unknown[LOAD_CONTROL_LENGTH] = {UNKNOWN_LOAD_EVENT};
 
-    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, unknown, LOAD_CONTROL_LENGTH, f.response));
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, PID_LOAD_STATE_CONTROL, 1, 1, unknown, LOAD_CONTROL_LENGTH, f.response));
     CHECK(f.value[0] == LOAD_STATE_LOADED);
     CHECK(f.store.loadState(ADDRESS_TABLE) == LOAD_STATE_LOADED);
 }
@@ -321,7 +321,7 @@ TEST_CASE("SystemBProperties address table: only bit 0 of the allocation mode fi
     constexpr uint8_t MODE_FILL = 0x01;
     constexpr uint8_t FILL_OCTET = 0xFF;
     const uint8_t start[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_START};
-    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, start, LOAD_CONTROL_LENGTH, f.response));
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, PID_LOAD_STATE_CONTROL, 1, 1, start, LOAD_CONTROL_LENGTH, f.response));
     uint8_t allocation[LOAD_CONTROL_LENGTH] = {LOAD_EVENT_ADDITIONAL, SEGMENT_DATA_RELATIVE_ALLOCATION};
     allocation[ALLOCATION_SIZE_LOW_INDEX] = SEGMENT_SIZE;
     allocation[ALLOCATION_FILL_INDEX] = FILL_OCTET;
@@ -330,14 +330,14 @@ TEST_CASE("SystemBProperties address table: only bit 0 of the allocation mode fi
     const uint8_t filled[SEGMENT_SIZE] = {FILL_OCTET, FILL_OCTET, FILL_OCTET, FILL_OCTET};
 
     allocation[ALLOCATION_MODE_INDEX] = MODE_RESERVED_BIT_1;
-    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, allocation, LOAD_CONTROL_LENGTH,
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, PID_LOAD_STATE_CONTROL, 1, 1, allocation, LOAD_CONTROL_LENGTH,
                               f.response));
     REQUIRE(f.value[0] == LOAD_STATE_LOADING);
     REQUIRE(f.store.read(f.store.tableAddr(ADDRESS_TABLE_IDX), segment, sizeof(segment)));
     CHECK(memcmp(segment, untouched, sizeof(segment)) == 0);
 
     allocation[ALLOCATION_MODE_INDEX] = MODE_FILL;
-    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, Pid::LoadStateControl, 1, 1, allocation, LOAD_CONTROL_LENGTH,
+    REQUIRE(f.list.valueWrite(ADDRESS_TABLE, PID_LOAD_STATE_CONTROL, 1, 1, allocation, LOAD_CONTROL_LENGTH,
                               f.response));
     REQUIRE(f.value[0] == LOAD_STATE_LOADING);
     REQUIRE(f.store.read(f.store.tableAddr(ADDRESS_TABLE_IDX), segment, sizeof(segment)));
@@ -351,15 +351,15 @@ TEST_CASE("SystemBProperties application program 2: run state", "[systemb][prope
     PropertiesFixture f;
     REQUIRE(f.store.setLoadState(APPLICATION_PROGRAM_2, LOAD_STATE_LOADED));
 
-    REQUIRE(f.list.valueRead(APPLICATION_PROGRAM_2, Pid::RunStateControl, 1, 1, f.response));
+    REQUIRE(f.list.valueRead(APPLICATION_PROGRAM_2, PID_RUN_STATE_CONTROL, 1, 1, f.response));
     CHECK(f.value[0] == RUNNING);
     REQUIRE(f.store.setLoadState(APPLICATION_PROGRAM_2, LOAD_STATE_UNLOADED));
-    REQUIRE(f.list.valueRead(APPLICATION_PROGRAM_2, Pid::RunStateControl, 1, 1, f.response));
+    REQUIRE(f.list.valueRead(APPLICATION_PROGRAM_2, PID_RUN_STATE_CONTROL, 1, 1, f.response));
     CHECK(f.value[0] == 0);
-    REQUIRE(f.list.descriptionRead(APPLICATION_PROGRAM_2, Pid::RunStateControl, 0, f.description));
+    REQUIRE(f.list.descriptionRead(APPLICATION_PROGRAM_2, PID_RUN_STATE_CONTROL, 0, f.description));
     CHECK(f.description.access == ACCESS_RO);
     const uint8_t event[1] = {RUN_EVENT_RESTART};
-    CHECK_FALSE(f.list.valueWrite(APPLICATION_PROGRAM_2, Pid::RunStateControl, 1, 1, event, sizeof(event),
+    CHECK_FALSE(f.list.valueWrite(APPLICATION_PROGRAM_2, PID_RUN_STATE_CONTROL, 1, 1, event, sizeof(event),
                                   f.response));
     CHECK(f.host.restarts == 0);
 }
@@ -374,18 +374,18 @@ TEST_CASE("SystemBProperties application program 1: run state events from the re
     f.host.ram[static_cast<uint8_t>(SystemBRamValue::RunState)] = RUNNING;
 
     const uint8_t stop[1] = {RUN_EVENT_STOP};
-    REQUIRE(f.list.valueWrite(APPLICATION_PROGRAM_1, Pid::RunStateControl, 1, 1, stop, sizeof(stop), f.response));
+    REQUIRE(f.list.valueWrite(APPLICATION_PROGRAM_1, PID_RUN_STATE_CONTROL, 1, 1, stop, sizeof(stop), f.response));
     CHECK(f.value[0] == TERMINATED);
     CHECK(f.host.restarts == 0);
 
     const uint8_t restart[1] = {RUN_EVENT_RESTART};
-    REQUIRE(f.list.valueWrite(APPLICATION_PROGRAM_1, Pid::RunStateControl, 1, 1, restart, sizeof(restart),
+    REQUIRE(f.list.valueWrite(APPLICATION_PROGRAM_1, PID_RUN_STATE_CONTROL, 1, 1, restart, sizeof(restart),
                               f.response));
     CHECK(f.value[0] == RUNNING);
     CHECK(f.host.restarts == 1);
     CHECK(f.host.restartType == RestartType::Basic);
 
-    CHECK_FALSE(f.list.valueWrite(APPLICATION_PROGRAM_1, Pid::RunStateControl, 1, 1, restart, 0, f.response));
+    CHECK_FALSE(f.list.valueWrite(APPLICATION_PROGRAM_1, PID_RUN_STATE_CONTROL, 1, 1, restart, 0, f.response));
     CHECK(f.host.restarts == 1);
 }
 
@@ -394,10 +394,10 @@ TEST_CASE("SystemBProperties rejects an unknown object or property", "[systemb][
 {
     PropertiesFixture f;
 
-    CHECK_FALSE(f.list.valueRead(USER_OBJECT, Pid::ObjectType, 1, 1, f.response));
-    CHECK_FALSE(f.list.valueRead(ADDRESS_TABLE, Pid::SerialNumber, 1, 1, f.response));
-    CHECK_FALSE(f.list.descriptionRead(USER_OBJECT, Pid::None, 0, f.description));
-    CHECK_FALSE(f.list.descriptionRead(DEVICE_OBJECT, Pid::TableReference, 0, f.description));
+    CHECK_FALSE(f.list.valueRead(USER_OBJECT, PID_OBJECT_TYPE, 1, 1, f.response));
+    CHECK_FALSE(f.list.valueRead(ADDRESS_TABLE, PID_SERIAL_NUMBER, 1, 1, f.response));
+    CHECK_FALSE(f.list.descriptionRead(USER_OBJECT, PropertyObjectList::SELECT_BY_INDEX, 0, f.description));
+    CHECK_FALSE(f.list.descriptionRead(DEVICE_OBJECT, PID_TABLE_REFERENCE, 0, f.description));
 }
 
 namespace
@@ -406,8 +406,8 @@ namespace
 
     constexpr PropertyEntry USER_PROPERTIES[] =
     {
-        {Pid::ObjectType, Pdt::UnsignedInt, ACCESS_RO, 0, 0},
-        {static_cast<Pid>(PID_OF_THE_USER), Pdt::UnsignedChar, ACCESS_RW, PropertyEntry::WRITABLE_Msk, 0},
+        {PID_OBJECT_TYPE, PDT_UNSIGNED_INT, ACCESS_RO, 0, 0},
+        {static_cast<PropertyID>(PID_OF_THE_USER), PDT_UNSIGNED_CHAR, ACCESS_RW, PropertyEntry::WRITABLE_Msk, 0},
     };
 
     /** Handler of an object the user appends: one octet in RAM */
@@ -449,16 +449,17 @@ TEST_CASE("SystemBProperties with an appended user object", "[systemb][propertie
     objects[USER_OBJECT] = {InterfaceObjectType::KnxnetIpParameter, USER_PROPERTIES, 2, &userHandler};
     const PropertyObjectList list(objects, SystemBProperties::OBJECT_COUNT + 1);
 
-    REQUIRE(list.valueRead(USER_OBJECT, Pid::ObjectType, 1, 1, f.response));
+    REQUIRE(list.valueRead(USER_OBJECT, PID_OBJECT_TYPE, 1, 1, f.response));
     CHECK(f.value[1] == static_cast<uint8_t>(InterfaceObjectType::KnxnetIpParameter));
 
     const uint8_t data[1] = {0x5A};
-    REQUIRE(list.valueWrite(USER_OBJECT, static_cast<Pid>(PID_OF_THE_USER), 1, 1, data, sizeof(data), f.response));
+    REQUIRE(list.valueWrite(USER_OBJECT, static_cast<PropertyID>(PID_OF_THE_USER), 1, 1, data, sizeof(data),
+                            f.response));
     CHECK(userHandler.octet == 0x5A);
     f.value[0] = 0;
-    REQUIRE(list.valueRead(USER_OBJECT, static_cast<Pid>(PID_OF_THE_USER), 1, 1, f.response));
+    REQUIRE(list.valueRead(USER_OBJECT, static_cast<PropertyID>(PID_OF_THE_USER), 1, 1, f.response));
     CHECK(f.value[0] == 0x5A);
 
-    REQUIRE(list.valueRead(DEVICE_OBJECT, Pid::ObjectType, 1, 1, f.response)); // the objects of the core stay
+    REQUIRE(list.valueRead(DEVICE_OBJECT, PID_OBJECT_TYPE, 1, 1, f.response)); // the objects of the core stay
     CHECK(f.value[1] == static_cast<uint8_t>(InterfaceObjectType::Device));
 }
