@@ -390,7 +390,7 @@ SystemBServiceResult SystemBServices::propertyValue(const ApciCommand apciCmd, c
     }
 
     const uint8_t objectIdx = apdu[PROPERTY_OBJECT_INDEX_OFFSET];
-    const auto id = static_cast<Pid>(apdu[PROPERTY_ID_OFFSET]);
+    const auto id = static_cast<PropertyID>(apdu[PROPERTY_ID_OFFSET]);
     const uint8_t countAndStart = apdu[PROPERTY_NR_OF_ELEM_OFFSET];
     const uint8_t count = countAndStart >> PROPERTY_NR_OF_ELEM_Pos;
     const auto start = static_cast<uint16_t>(((countAndStart & PROPERTY_START_INDEX_HIGH_Msk) << BITS_PER_OCTET) |
@@ -422,7 +422,7 @@ SystemBServiceResult SystemBServices::propertyValue(const ApciCommand apciCmd, c
         value.length = 0;
     }
     // a written PID_MAX_RETRY_COUNT of the device object goes to the host, it applies from the next frame on
-    if (found && !read && (objectIdx == DEVICE_OBJECT_IDX) && (id == Pid::MaxRetryCount))
+    if (found && !read && (objectIdx == DEVICE_OBJECT_IDX) && (id == PID_MAX_RETRY_COUNT))
     {
         setMaxRetry();
     }
@@ -443,8 +443,8 @@ SystemBServiceResult SystemBServices::propertyDescription(const uint8_t* apdu, c
     const uint8_t objectIdx = apdu[PROPERTY_OBJECT_INDEX_OFFSET];
     const uint8_t propertyIndex = apdu[PROPERTY_INDEX_OFFSET];
     PropertyDescription description{};
-    const bool found =
-            objects.descriptionRead(objectIdx, static_cast<Pid>(apdu[PROPERTY_ID_OFFSET]), propertyIndex, description);
+    const bool found = objects.descriptionRead(objectIdx, static_cast<PropertyID>(apdu[PROPERTY_ID_OFFSET]),
+                                               propertyIndex, description);
 
     apduSetApciCommand(response, APCI_PROPERTY_DESCRIPTION_RESPONSE_PDU, 0);
     response[PROPERTY_OBJECT_INDEX_OFFSET] = objectIdx;
@@ -555,7 +555,7 @@ SystemBServiceResult SystemBServices::userManufacturerInfo(const uint8_t* apdu, 
     // the request is ignored instead of answered with a part of the code
     uint8_t manufacturerId[MANUFACTURER_ID_SIZE] = {};
     PropertyResponse value{manufacturerId, sizeof(manufacturerId), 0, 1};
-    const bool readable = objects.valueRead(DEVICE_OBJECT_IDX, Pid::ManufacturerId, 1, FIRST_ELEMENT, value) &&
+    const bool readable = objects.valueRead(DEVICE_OBJECT_IDX, PID_MANUFACTURER_ID, 1, FIRST_ELEMENT, value) &&
                           (value.length == sizeof(manufacturerId));
     if (!readable || (manufacturerId[MANUFACTURER_ID_HIGH_INDEX] != 0))
     {
@@ -575,7 +575,7 @@ void SystemBServices::setMaxRetry()
 {
     uint8_t maxRetryCount = 0;
     PropertyResponse value{&maxRetryCount, sizeof(maxRetryCount), 0, 1};
-    if (!objects.valueRead(DEVICE_OBJECT_IDX, Pid::MaxRetryCount, 1, FIRST_ELEMENT, value) ||
+    if (!objects.valueRead(DEVICE_OBJECT_IDX, PID_MAX_RETRY_COUNT, 1, FIRST_ELEMENT, value) ||
         (value.length != sizeof(maxRetryCount)))
     {
         return; // the device keeps its repetitions

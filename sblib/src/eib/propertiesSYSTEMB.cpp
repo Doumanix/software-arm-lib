@@ -46,8 +46,7 @@ bool PropertiesSYSTEMB::propertyDescReadTelegram(const int objectIdx, const Prop
 {
     PropertyDescription description{};
     const bool found = bcu->propertyObjects().descriptionRead(static_cast<uint8_t>(objectIdx),
-                                                              static_cast<Pid>(propertyId),
-                                                              static_cast<uint8_t>(index), description);
+                                                              propertyId, static_cast<uint8_t>(index), description);
     const int tpciIndex = telegramTpciIndex(sendBuffer);
     sendBuffer[tpciIndex + PROPERTY_INDEX_OFFSET] = static_cast<uint8_t>(index);
     if (!found)
@@ -76,7 +75,7 @@ bool PropertiesSYSTEMB::propertyValueReadTelegram(const int objectIdx, const Pro
                                                   const int start, uint8_t* sendBuffer)
 {
     PropertyResponse response = valueResponse(sendBuffer, count);
-    if (!bcu->propertyObjects().valueRead(static_cast<uint8_t>(objectIdx), static_cast<Pid>(propertyId),
+    if (!bcu->propertyObjects().valueRead(static_cast<uint8_t>(objectIdx), propertyId,
                                           static_cast<uint8_t>(count), static_cast<uint16_t>(start), response))
     {
         return false;

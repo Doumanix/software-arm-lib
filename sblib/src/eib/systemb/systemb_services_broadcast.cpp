@@ -130,7 +130,7 @@ bool SystemBServices::ownSerialNumber(const uint8_t* serialNumber) const
 {
     uint8_t own[KNX_SERIAL_NUMBER_LENGTH] = {};
     PropertyResponse value{own, sizeof(own), 0, 1};
-    const bool readable = objects.valueRead(DEVICE_OBJECT_IDX, Pid::SerialNumber, 1, FIRST_ELEMENT, value) &&
+    const bool readable = objects.valueRead(DEVICE_OBJECT_IDX, PID_SERIAL_NUMBER, 1, FIRST_ELEMENT, value) &&
                           (value.length == sizeof(own));
     return readable && (memcmp(serialNumber, own, sizeof(own)) == 0);
 }

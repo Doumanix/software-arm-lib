@@ -10,6 +10,7 @@
 
 #include <sblib/utils.h>
 #include <sblib/eib/property_types.h>
+#include <sblib/eib/bcu_base.h>
 #include <sblib/eib/bcu_default.h>
 #include <sblib/eib/bcu2.h>
 #include <sblib/eib/userEepromBCU2.h>

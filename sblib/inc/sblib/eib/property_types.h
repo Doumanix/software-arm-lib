@@ -13,7 +13,9 @@
 
 #include <cstddef>
 #include <sblib/types.h>
-#include <sblib/eib/bcu_base.h>
+
+class BcuBase;
+class Memory;
 
 // See BCU2 help:
 // System Architecture > Interface Objects > User Interface Objects > Attributes of Properties
