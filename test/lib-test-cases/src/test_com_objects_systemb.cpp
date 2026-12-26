@@ -837,7 +837,9 @@ namespace
     /// The association table reaches into the third chunk: two octets count, four octets per entry
     constexpr int ASSOCIATIONS_TO_THE_END = 2 * AddrTables::TableReadChunk + 1;
     constexpr int ASSOCIATION_TABLE_SIZE = 2 + 4 * ASSOCIATIONS_TO_THE_END;
-    constexpr uint16_t LAST_EEPROM_BYTE = UserEepromSYSTEMB::ALLOCATION_END - 1;
+    /// Behind the user EEPROM, whose last octet is not part of the allocation range
+    constexpr uint32_t EEPROM_END = UserEepromSYSTEMB::USER_EEPROM_START + UserEepromSYSTEMB::USER_EEPROM_SIZE;
+    constexpr uint16_t LAST_EEPROM_BYTE = EEPROM_END - 1;
     constexpr uint16_t ASSOCIATION_TABLE_TO_THE_END = LAST_EEPROM_BYTE + 1 - ASSOCIATION_TABLE_SIZE;
 
     /**
@@ -920,7 +922,7 @@ namespace
 
     /// Group object table at the end of the user EEPROM, with room for the descriptors of the first two chunks
     constexpr int DESCRIPTORS_IN_EEPROM = ComObjectsSYSTEMB::DESCRIPTOR_READ_CHUNK + 4;
-    constexpr uint16_t OBJECT_TABLE_TO_THE_END = UserEepromSYSTEMB::ALLOCATION_END - 2 - 2 * DESCRIPTORS_IN_EEPROM;
+    constexpr uint16_t OBJECT_TABLE_TO_THE_END = EEPROM_END - 2 - 2 * DESCRIPTORS_IN_EEPROM;
 
     /// Group object table at @p tableAddress with @p count objects of the MIXED_OBJECTS, descriptors behind the user
     /// EEPROM are not written
@@ -930,7 +932,7 @@ namespace
         f.putWord(f.memory(tableAddress), count);
         for (int objno = 0; objno < count; ++objno)
         {
-            if (tableAddress + 2 + 2 * (objno + 1) > static_cast<int>(UserEepromSYSTEMB::ALLOCATION_END))
+            if (tableAddress + 2 + 2 * (objno + 1) > static_cast<int>(EEPROM_END))
             {
                 break;
             }

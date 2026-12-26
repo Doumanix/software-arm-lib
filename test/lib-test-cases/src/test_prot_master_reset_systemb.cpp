@@ -10,6 +10,7 @@
  */
 #include <protocol.h>
 #include "prot_systemb_telegrams.h"
+#include <algorithm>
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
@@ -42,17 +43,16 @@ struct EepromSnapshot
 static uint32_t countAllocationUsed()
 {
     static constexpr uint32_t READ_CHUNK_SIZE = 64;
-    static_assert((UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START) % READ_CHUNK_SIZE == 0,
-                  "the allocation is read in whole chunks");
     uint32_t used = 0;
     for (uint32_t address = UserEepromSYSTEMB::ALLOCATION_START; address < UserEepromSYSTEMB::ALLOCATION_END;
          address += READ_CHUNK_SIZE)
     {
         uint8_t chunk[READ_CHUNK_SIZE];
-        REQUIRE(bcuUnderTest->readUserMemory(address, chunk, sizeof(chunk)));
-        for (const uint8_t octet : chunk)
+        const uint32_t count = std::min(READ_CHUNK_SIZE, UserEepromSYSTEMB::ALLOCATION_END - address);
+        REQUIRE(bcuUnderTest->readUserMemory(address, chunk, count));
+        for (uint32_t idx = 0; idx < count; idx++)
         {
-            if (octet != 0)
+            if (chunk[idx] != 0)
             {
                 used++;
             }

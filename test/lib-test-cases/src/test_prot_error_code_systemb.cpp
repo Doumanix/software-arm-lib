@@ -10,6 +10,7 @@
  */
 #include <protocol.h>
 #include "prot_systemb_telegrams.h"
+#include <sblib/eib/userEepromSYSTEMB.h>
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
@@ -86,11 +87,12 @@ static Telegrams overflowOtherObjectsTelegrams = telegrams(
     telErrorCode(9, 5, 0x00), telErrorCode(10, 1, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY),
     tel(END, 0, 0, 0, nullptr, {0}));
 
-// The range of the data relative allocation of SYSTEM B is 3700h..3EFFh, the layout of the user EEPROM the library
-// chose (userEepromSYSTEMB.h, ALLOCATION_START and ALLOCATION_END); KNX 03_05_03 3.5.1.2 leaves it to the device.
+// The range of the data relative allocation of SYSTEM B is 3700h up to ALLOCATION_END, the layout of the user EEPROM
+// the library chose (userEepromSYSTEMB.h, ALLOCATION_START and ALLOCATION_END); KNX 03_05_03 3.5.1.2 leaves it to the
+// device.
 // The sizes and addresses of the telegrams are 16 bit values here.
 static constexpr uint32_t ALLOC_START = 0x3700;
-static constexpr uint32_t ALLOC_END = 0x3F00; // behind the last octet
+static constexpr uint32_t ALLOC_END = UserEepromSYSTEMB::ALLOCATION_END; // behind the last octet
 static constexpr uint32_t ALLOC_RANGE = ALLOC_END - ALLOC_START;
 static_assert(ALLOC_END <= UINT16_MAX, "addresses of the test do not fit into 16 bit");
 constexpr int sizeH(const int n)

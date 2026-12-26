@@ -16,13 +16,13 @@ namespace
     // Layout of the user EEPROM of SYSTEM B the library chose (userEepromSYSTEMB.h), the spec leaves it to the device:
     // the address of the address table at 3321h..3322h and of the association table at 3323h..3324h, low octet first
     // (addrTabAddrOffset, assocTabAddrOffset), and the range of the data relative allocation (KNX 03_05_03 3.5.1.2)
-    // 3700h..3EFFh (ALLOCATION_START, ALLOCATION_END)
+    // from 3700h up to ALLOCATION_END (ALLOCATION_START, ALLOCATION_END)
     constexpr uint32_t ADDR_TAB_ADDR_LOW = 0x3321;
     constexpr uint32_t ADDR_TAB_ADDR_HIGH = 0x3322;
     constexpr uint32_t ASSOC_TAB_ADDR_LOW = 0x3323;
     constexpr uint32_t ASSOC_TAB_ADDR_HIGH = 0x3324;
     constexpr uint32_t ALLOCATION_RANGE_START = 0x3700;
-    constexpr uint32_t ALLOCATION_RANGE_END = 0x3F00; //!< behind the last octet
+    constexpr uint32_t ALLOCATION_RANGE_END = UserEepromSYSTEMB::ALLOCATION_END; //!< behind the last octet
 
     constexpr uint32_t FIRST_ELEMENT = 1; //!< element 1 of an MCB, like the start index of PID_MCB_TABLE
     constexpr uint32_t NO_TABLE = 5;      //!< a table index >= 5 makes the store ignore no table
@@ -296,7 +296,7 @@ TEST_CASE("SYSTEM B allocation ignores the size in the MCB element 1", "[systemb
     REQUIRE(eeprom.store().setAllocationSize(3, 0x20));
     REQUIRE(eeprom.store().setMcbSize(3, 0x0A, FIRST_ELEMENT));
     CHECK(eeprom.store().allocatedEnd(NO_TABLE) == 0x3720);
-    CHECK(eeprom.store().nextSegmentStart(0x3701, NO_TABLE) == 0x3F00);
+    CHECK(eeprom.store().nextSegmentStart(0x3701, NO_TABLE) == ALLOCATION_RANGE_END);
     CHECK(eeprom.store().lowestFreeAddress(2, 0x10) == 0x3720);
 
     // an MCB size without an allocation size does not occupy anything

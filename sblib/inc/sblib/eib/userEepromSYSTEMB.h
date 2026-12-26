@@ -31,7 +31,10 @@ public:
      */
     static constexpr uint32_t ALLOCATION_OFFSET = 0x400;
     static constexpr uint32_t ALLOCATION_START = USER_EEPROM_START + ALLOCATION_OFFSET; //!< 0x3700
-    static constexpr uint32_t ALLOCATION_END = USER_EEPROM_START + USER_EEPROM_SIZE; //!< 0x3F00, behind the last octet
+    /// Octets at the end of the user EEPROM that the range does not hand out: UserEeprom::writeMirror() sets the last
+    /// octet to the mark of a valid copy in the flash.
+    static constexpr uint32_t MARK_SIZE = 1;
+    static constexpr uint32_t ALLOCATION_END = USER_EEPROM_START + USER_EEPROM_SIZE - MARK_SIZE;
 
     /**
      * The memory control blocks (PID_MCB_TABLE, KNX 03_05_01 v01.10.01 4.2.27, Table 12) of the five tables lie one

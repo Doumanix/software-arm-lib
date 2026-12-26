@@ -13,6 +13,7 @@
 #include <protocol.h>
 #include <sblib/eib/property_types.h>
 #include "prot_systemb_telegrams.h"
+#include <sblib/eib/userEepromSYSTEMB.h>
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
@@ -23,9 +24,9 @@ constexpr int PID_TABLE_ID = 23;
 // sblib/eib/systemb/properties.h), the description response holds it (KNX 03_03_07 v02.01.01 3.4.3.1 p. 56)
 constexpr int PID_TABLE_INDEX = 3;
 // max_nr_of_elem: the descriptors of 2 octets behind the length field of 2 octets (Table 86) in the whole range of the
-// data relative allocation 0x3700 to 0x3EFF (UserEepromSYSTEMB::ALLOCATION_START, ALLOCATION_END):
-// (2048 - 2) / 2 = 1023, sent as upper 4 bit and lower octet (KNX 03_05_01 4.18.6.2.4.1.1, fixed in the device)
-constexpr int ALLOCATION_RANGE = 0x3F00 - 0x3700;
+// data relative allocation from 0x3700 (UserEepromSYSTEMB::ALLOCATION_START up to ALLOCATION_END):
+// (range - 2) / 2 elements, sent as upper 4 bit and lower octet (KNX 03_05_01 4.18.6.2.4.1.1, fixed in the device)
+constexpr int ALLOCATION_RANGE = UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START;
 constexpr int LENGTH_FIELD_SIZE = 2;
 constexpr int DESCRIPTOR_SIZE = 2;
 constexpr int OCTET_VALUES = 256;
