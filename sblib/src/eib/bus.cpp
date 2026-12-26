@@ -164,6 +164,12 @@ void Bus::begin(const uint16_t physicalAddress)
 
 void Bus::pause(const bool waitForTelegramSent)
 {
+    // No interrupt would bring a stopped bus to IDLE, and before begin() the timer may have no clock
+    if (stopped)
+    {
+        return;
+    }
+
     auto paused = false;
 
     while (!paused)
