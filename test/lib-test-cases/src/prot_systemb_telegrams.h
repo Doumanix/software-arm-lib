@@ -9,6 +9,7 @@
 #define PROT_SYSTEMB_TELEGRAMS_H_
 
 #include "systemb_test_constants.h"
+#include <sblib/eib/userEepromSYSTEMB.h>
 #include <algorithm>
 #include <initializer_list>
 #include <vector>
@@ -19,6 +20,13 @@ constexpr int SYSTEMB_MANUFACTURER = 0x0004;
 constexpr int SYSTEMB_DEVICE = 0x2060;
 constexpr int SYSTEMB_VERSION = 0x01;
 constexpr uint16_t SYSTEMB_OWN_ADDRESS = 0xA000;
+
+// Size of a data relative allocation (KNX 03_05_03 3.5.1.2) that does not fit even into the empty allocation range of
+// the user EEPROM, as the two octets that telAlloc() takes
+constexpr int ALLOCATION_TOO_LARGE_OCTET_VALUES = 256;
+constexpr int ALLOCATION_TOO_LARGE = UserEepromSYSTEMB::ALLOCATION_END - UserEepromSYSTEMB::ALLOCATION_START + 1;
+constexpr int ALLOCATION_TOO_LARGE_HIGH = ALLOCATION_TOO_LARGE / ALLOCATION_TOO_LARGE_OCTET_VALUES;
+constexpr int ALLOCATION_TOO_LARGE_LOW = ALLOCATION_TOO_LARGE % ALLOCATION_TOO_LARGE_OCTET_VALUES;
 
 
 /** Setup of a protocol test case of SYSTEM B: the own address and the telegram preparation */

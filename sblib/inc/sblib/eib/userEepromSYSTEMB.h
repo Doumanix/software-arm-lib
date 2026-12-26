@@ -18,9 +18,26 @@ class UserEepromSYSTEMB : public UserEepromMASK0701
 {
 public:
     ///\todo check start of 0x3300, SYSTEM B has typically dynamic memory allocation
-    static constexpr uint32_t USER_EEPROM_START = 0x3300; //!< 0x3300-0x3EFF
-    static constexpr uint32_t USER_EEPROM_SIZE = 3072;
+    static constexpr uint32_t USER_EEPROM_START = 0x3300;
     static constexpr uint32_t USER_EEPROM_FLASH_SIZE = 4096; //!< size of the flash copy of the user EEPROM
+    static constexpr uint32_t USER_EEPROM_SIZE_DEFAULT = 3072;
+    static constexpr uint32_t USER_EEPROM_SIZE_MEDIUM = 3584;
+
+    /**
+     * Size of the user EEPROM, USER_EEPROM_SIZE_DEFAULT unless the CMake option SBLIB_SYSTEMB_USER_EEPROM_SIZE of the
+     * sblib sets it. Allowed are USER_EEPROM_SIZE_DEFAULT, USER_EEPROM_SIZE_MEDIUM and USER_EEPROM_FLASH_SIZE (3072,
+     * 3584 and 4096): a copy of the RAM mirror must fit into the flash copy, and UserEeprom::writeMirror() writes it
+     * in pieces of 1024 octets, the last piece must be a size that the programming of the flash accepts, else the
+     * user EEPROM is never saved. The end of the range that starts at USER_EEPROM_START moves with it.
+     */
+#ifdef SBLIB_SYSTEMB_USER_EEPROM_SIZE
+    static constexpr uint32_t USER_EEPROM_SIZE = SBLIB_SYSTEMB_USER_EEPROM_SIZE;
+#else
+    static constexpr uint32_t USER_EEPROM_SIZE = USER_EEPROM_SIZE_DEFAULT;
+#endif
+    static_assert((USER_EEPROM_SIZE == USER_EEPROM_SIZE_DEFAULT) || (USER_EEPROM_SIZE == USER_EEPROM_SIZE_MEDIUM) ||
+                          (USER_EEPROM_SIZE == USER_EEPROM_FLASH_SIZE),
+                  "SBLIB_SYSTEMB_USER_EEPROM_SIZE must be 3072, 3584 or 4096");
 
     /**
      * The data relative allocation (KNX 03_05_03 v02.01.01 3.5.1.2) hands out [ALLOCATION_START, ALLOCATION_END)

@@ -5,9 +5,9 @@
  * See KNX 03_05_03 3.9.3.6 for "par" and 3.5.1.2 for the data relative allocation.
  *
  * The application program of the product allocates the application program 1 (object 4) with 295 390 octets, which
- * does not fit into the allocation range of SYSTEM B (0x3700 to 0x3EFF, 0x800 = 2048 octets). The test uses 0x400
- * octets like the ETS on the bus (see loadAp1BusSegmentTelegrams): the subsegments of the three MCB elements (0x0A,
- * 0x200 and 0x100 octets) lie within the segment and each element has the CRC of its octets.
+ * does not fit into the allocation range of SYSTEM B (from 0x3700 up to UserEepromSYSTEMB::ALLOCATION_END). The test
+ * uses 0x400 octets like the ETS on the bus (see loadAp1BusSegmentTelegrams): the subsegments of the three MCB
+ * elements (0x0A, 0x200 and 0x100 octets) lie within the segment and each element has the CRC of its octets.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -234,12 +234,18 @@ static Telegrams partialDownloadTelegrams = telegrams(
     telCheckApplicationRunning(1),
     tel(END, 0, 0, 0, nullptr, {0}));
 
-// The new segment of the application program does not fit into the gap of the old one (0x400 octets, requested 0x408).
-// Behind the tables (0x3B20) only 0x3E0 octets are left of the range, so the allocation does not move the segment but
+// The new segment of the application program does not fit into the gap of the old one (0x400 octets, requested at least
+// 0x408) and not behind the tables (0x3B20) up to the end of the range, so the allocation does not move the segment but
 // fails: the load state is Error and the base pointer is 0, not the old one (0x3700). The compare step of the ETS
 // cannot succeed and the ETS aborts (03_05_03 3.9.3.6 page 81: it expects the load state Error after an unsuccessful
 // allocation). The case of a new base pointer behind the tables is testCaseAllocBehindTables
 // (allocBehindTablesTelegrams.data()).
+// more than the gap of the old segment (0x400 octets)
+constexpr uint32_t GAP_REQUEST = 0x408;
+// behind the tables of the test
+constexpr uint32_t TABLES_END = 0x3B20;
+constexpr int OCTET_VALUES = 256;
+constexpr uint32_t NOT_FITTING_REQUEST = std::max(GAP_REQUEST, UserEepromSYSTEMB::ALLOCATION_END - TABLES_END + 1);
 static Telegrams partialDownloadTooLargeTelegrams = telegrams(
     telConnect(),
     telLoadAp1Full(0, false),
@@ -248,7 +254,9 @@ static Telegrams partialDownloadTooLargeTelegrams = telegrams(
     telTableReference(0, 4, 0x37, 0x00), telTableReference(1, 5, 0x00, 0x00),
     telUnload(2, 5), telUnload(3, 4),
     telStartLoading(4, 5), telTableReference(5, 5, 0x00, 0x00),
-    telStartLoading(6, 4), telAlloc(7, 4, 0x04, 0x08, 0x00, 0x00, LOAD_STATE_ERROR),
+    telStartLoading(6, 4),
+    telAlloc(7, 4, NOT_FITTING_REQUEST / OCTET_VALUES, NOT_FITTING_REQUEST % OCTET_VALUES, 0x00, 0x00,
+             LOAD_STATE_ERROR),
     telLoadState(8, 4, LOAD_STATE_ERROR),
     telTableReference(9, 4, 0x00, 0x00),
     tel(END, 0, 0, 0, nullptr, {0}));

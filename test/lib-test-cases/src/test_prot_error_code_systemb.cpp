@@ -53,13 +53,14 @@ static Telegrams descriptionTelegrams = telegrams(
     telErrorCode(9, 5, 0x00),
     tel(END, 0, 0, 0, nullptr, {0}));
 
-// The allocation of the group object table (object 3) does not fit into the 2048 octets: load state Error, table
+// The allocation of the group object table (object 3) does not fit into the allocation range: load state Error, table
 // address 0 and the error code only in this object. The write of the property is rejected, Start Loading does not
 // leave Error, Unload does and resets the error code, a following allocation that fits keeps it at 0.
 static Telegrams overflowTelegrams = telegrams(
     telConnect(),
     telStartLoading(0, 1), telAlloc(1, 1, 0x00, 0x08, 0x00, 0x00, 0x02),
-    telStartLoading(2, 3), telAlloc(3, 3, 0x09, 0x00, 0x00, 0x00, LOAD_STATE_ERROR),
+    telStartLoading(2, 3),
+    telAlloc(3, 3, ALLOCATION_TOO_LARGE_HIGH, ALLOCATION_TOO_LARGE_LOW, 0x00, 0x00, LOAD_STATE_ERROR),
     telLoadState(4, 3, LOAD_STATE_ERROR),
     telTableReference(5, 3, 0x00, 0x00),
     telErrorCode(6, 3, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY),
@@ -78,10 +79,12 @@ static Telegrams overflowTelegrams = telegrams(
 // every object gets its own code: the overflow of the object 5 does not touch the object 4 and vice versa
 static Telegrams overflowOtherObjectsTelegrams = telegrams(
     telConnect(),
-    telStartLoading(0, 5), telAlloc(1, 5, 0x09, 0x00, 0x00, 0x00, LOAD_STATE_ERROR),
+    telStartLoading(0, 5),
+    telAlloc(1, 5, ALLOCATION_TOO_LARGE_HIGH, ALLOCATION_TOO_LARGE_LOW, 0x00, 0x00, LOAD_STATE_ERROR),
     telErrorCode(2, 5, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY),
     telErrorCode(3, 4, 0x00), telErrorCode(4, 1, 0x00),
-    telStartLoading(5, 1), telAlloc(6, 1, 0x09, 0x00, 0x00, 0x00, LOAD_STATE_ERROR),
+    telStartLoading(5, 1),
+    telAlloc(6, 1, ALLOCATION_TOO_LARGE_HIGH, ALLOCATION_TOO_LARGE_LOW, 0x00, 0x00, LOAD_STATE_ERROR),
     telErrorCode(7, 1, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY),
     telLoadEvent(8, 5, 0x04, 0x00),
     telErrorCode(9, 5, 0x00), telErrorCode(10, 1, ERROR_CODE_INSUFFICIENT_NON_VOLATILE_MEMORY),

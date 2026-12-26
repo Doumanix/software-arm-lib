@@ -54,6 +54,13 @@ namespace
 
     const Config RpBcu2 = {rpRegion(), RpUnits, FLASH_SECTOR_SIZE, 1024, 1024, RpLegacyOffset};
     const Config RpMask0701 = {rpRegion(), RpUnits, FLASH_SECTOR_SIZE, 3072, 4096, RpLegacyOffset};
+    // The user EEPROM of SYSTEM B has the size of the build option SBLIB_SYSTEMB_USER_EEPROM_SIZE
+    const Config RpSystemB = {rpRegion(),
+                              RpUnits,
+                              FLASH_SECTOR_SIZE,
+                              UserEepromSYSTEMB::USER_EEPROM_SIZE,
+                              UserEepromSYSTEMB::USER_EEPROM_FLASH_SIZE,
+                              RpLegacyOffset};
     // Two logical pages, the most that N = 5 holds (L + 1 + 2 units), for the change of the page
     const Config RpTwoPages = {rpRegion(), RpUnits, FLASH_SECTOR_SIZE, 2 * FLASH_SECTOR_SIZE, 0, RpLegacyOffset};
 
@@ -908,7 +915,7 @@ namespace
             {"BCU2 copy 2", &RpBcu2, 2, 0, 1, 2, writeLegacy<UserEepromBCU2>},
             {"BCU2 copy 3 (last)", &RpBcu2, 3, 0, 1, 2, writeLegacy<UserEepromBCU2>},
             {"MASK0701", &RpMask0701, 0, 4, 0, 1, writeLegacy<UserEepromMASK0701>},
-            {"SYSTEMB", &RpMask0701, 0, 4, 0, 1, writeLegacy<UserEepromSYSTEMB>},
+            {"SYSTEMB", &RpSystemB, 0, 4, 0, 1, writeLegacy<UserEepromSYSTEMB>},
     };
 } // namespace
 

@@ -108,6 +108,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/write_failure_reset.h
         src/knx/load_state_helpers.h
         src/knx/test_load_state_error_systemb.cpp
+        src/knx/test_systemb_user_eeprom_size.cpp
         src/knx/test_load_state_copy_bcu2.cpp
         src/knx/test_key_table_systemb.cpp
         src/knx/test_load_state_error_mask0701.cpp
