@@ -72,14 +72,14 @@ enum SpiMode
     SPI_FORMAT_SPI = 0,
 
     /**
-     * Frame format: TI
+     * Frame format: TI (field FRF of CR0 = 1)
      */
-    SPI_FORMAT_TI = 0,
+    SPI_FORMAT_TI = (1 << 4),
 
     /**
-     * Frame format: Microwire
+     * Frame format: Microwire (field FRF of CR0 = 2)
      */
-    SPI_FORMAT_MICROWIRE = 0,
+    SPI_FORMAT_MICROWIRE = (2 << 4),
 
     /**
      * Low clock polarity: the clock pin will be low between transmits.
