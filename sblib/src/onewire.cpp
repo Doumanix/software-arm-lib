@@ -474,6 +474,7 @@ bool OneWire::OneWireSearch(uint8_t* newAddr)
         this->lastDiscrepancy = 0;
         this->_bLastDeviceFlag = false;
         this->lastFamilyDiscrepancy = 0;
+        bRet = false;
     }
     else
     {
