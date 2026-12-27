@@ -433,6 +433,43 @@ FORCE_INLINE uint32_t Serial::fillUartTxFifoWithRingBuffer()
     return bytesWrittenToFIFO;
 }
 
+FORCE_INLINE uint32_t Serial::receiveByte()
+{
+    // PE, FE and BI belong to the byte at the top of the Rx FIFO, so read the LSR before the RBR (UM10398 13.5.1)
+    const uint32_t lineStatusRegister = LPC_UART->LSR; // Resets IIR_INTID_RLS
+    const uint32_t errorFlags = lineStatusRegister & LSR_RX_ERROR_MASK;
+    uint32_t receivedByte = 0;
+    if (lineStatusRegister & LSR_RDR)
+    {
+        receivedByte = LPC_UART->RBR; // Resets IIR_INTID_RDA and IIR_INTID_CTI
+#       ifdef IAP_EMULATION
+            testSimulateByteRead();
+#       endif
+    }
+
+    if (errorFlags != 0)
+    {
+        handleLineError(errorFlags, receivedByte);
+    }
+
+    // An overrun error alone leaves the byte valid, the UART lost a later one (UM10398 Table 196)
+    const bool validByte = (lineStatusRegister & (LSR_RDR | LSR_RX_BYTE_ERROR_MASK)) == LSR_RDR;
+    if (!validByte)
+    {
+        return lineStatusRegister;
+    }
+
+    if (!receiveBuffer->push(receivedByte))
+    {
+        receiveDropped++;
+    }
+    else
+    {
+        receiveCounter++;
+    }
+    return lineStatusRegister;
+}
+
 void Serial::uartInterruptHandler()
 {
     isrEntries++;
@@ -445,8 +482,6 @@ void Serial::uartInterruptHandler()
     {
         isrRealPendings++;
         isrIIR = iir;
-        uint32_t receivedByte = 0;
-        uint32_t errorFlags = 0;
         uint32_t lineStatusRegister = 0;
 
         switch (iir & IIR_INTID_MASK)
@@ -455,13 +490,7 @@ void Serial::uartInterruptHandler()
              // Reset by reading the Line Status Register (LSR)
             case IIR_INTID_RLS:
                 isrRLScounter++;
-                lineStatusRegister = LPC_UART->LSR; // Resets interrupt IIR_INTID_RLS
-                receivedByte = LPC_UART->RBR; // clear the break 0x00 byte
-#               ifdef IAP_EMULATION
-                    testSimulateByteRead();
-#               endif
-                errorFlags = lineStatusRegister & LSR_RX_ERROR_MASK;
-                handleLineError(errorFlags, receivedByte);
+                lineStatusRegister = receiveByte();
                 transmitterHoldingIsEmpty = lineStatusRegister & LSR_THRE;
                 break;
 
@@ -476,28 +505,7 @@ void Serial::uartInterruptHandler()
             // Reset by reading the Receiver Buffer Register (RBR)
             case IIR_INTID_CTI:
                 isrCTIcounter++;
-                lineStatusRegister = LPC_UART->LSR;
-                if (lineStatusRegister & LSR_RDR)
-                {
-                    errorFlags = lineStatusRegister & LSR_RX_ERROR_MASK;
-                    receivedByte = LPC_UART->RBR; // Resets IIR_INTID_RDA and IIR_INTID_CTI
-#                   ifdef IAP_EMULATION
-                        testSimulateByteRead();
-#                   endif
-                    if (errorFlags)
-                    {
-                        handleLineError(errorFlags, receivedByte);
-                    }
-
-                    if (!receiveBuffer->push(receivedByte))
-                    {
-                        receiveDropped++;
-                    }
-                    else
-                    {
-                        receiveCounter++;
-                    }
-                }
+                lineStatusRegister = receiveByte();
                 transmitterHoldingIsEmpty = lineStatusRegister & LSR_THRE;
                 break;
 

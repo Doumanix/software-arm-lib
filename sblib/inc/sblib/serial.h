@@ -50,7 +50,7 @@ enum SerialError: uint8_t
  * Callback for serial line error conditions.
  *
  * @param errorFlags Error flags of the faulty byte.
- * @param faultyByte The byte that caused the error.
+ * @param faultyByte The byte read together with the error flags, see Serial::setErrorCallback().
  * @param context    User-provided context pointer.
  *
  * errors bits:
@@ -312,6 +312,14 @@ public:
      *
      * break (BI), framing error (FE), parity error (PE), overrun error (OE)
      *
+     * @details The same rule holds for the line status, receive data and character timeout interrupt:
+     *          - A byte with PE, FE or BI is not stored in the receive buffer. The callback gets the error flags
+     *            and this byte.
+     *          - With OE alone the byte is valid, the UART lost a later byte (UM10398 Table 196). The byte is
+     *            stored in the receive buffer, the callback still gets OE and this byte.
+     *
+     *          Without a callback the errors are not reported, the rule for the receive buffer stays the same.
+     *
      * @param callback Function to call on error, or nullptr to disable.
      *                 Receives the errorFlags value, the faulty byte and the user context.
      * @param context  Optional user context pointer passed to the callback (default: nullptr).
@@ -369,6 +377,16 @@ private:
      * @return The number of bytes written to the UART Tx FIFO, zero if no bytes were written.
      */
     uint32_t fillUartTxFifoWithRingBuffer();
+
+    /**
+     * @brief Receive one byte in the line status (RLS), receive data (RDA) or character timeout (CTI) interrupt.
+     *
+     * @details Reads the LSR and, if it reports a byte (RDR), the RBR. A byte without PE, FE and BI goes into the
+     *          receive buffer, also with OE. Line errors go to handleLineError() together with the byte.
+     *
+     * @return The line status register (LSR) as read before the byte.
+     */
+    uint32_t receiveByte();
 
     /**
      * @brief Allocate the internal send and receive SPSC ring buffers with the specified sizes.
