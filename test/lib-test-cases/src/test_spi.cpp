@@ -87,7 +87,8 @@ TEST_CASE("SPI constructor: frame format in the field FRF of CR0", "[spi]")
         int mode;
         uint32_t frf;
     };
-    const FrameFormat format = GENERATE(FrameFormat{SPI_FORMAT_SPI, CR0_FRF_SPI}, FrameFormat{SPI_FORMAT_TI, CR0_FRF_TI},
+    const FrameFormat format = GENERATE(FrameFormat{SPI_FORMAT_SPI, CR0_FRF_SPI},
+                                        FrameFormat{SPI_FORMAT_TI, CR0_FRF_TI},
                                         FrameFormat{SPI_FORMAT_MICROWIRE, CR0_FRF_MICROWIRE});
     CAPTURE(format.mode);
     const SspRegisterScope scope;
