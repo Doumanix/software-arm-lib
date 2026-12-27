@@ -63,7 +63,10 @@ bool OneWire::OneWireReset() const
     {
         // wait until the wire is high... just in case
         if (--retries == 0)
-            return 0;
+        {
+            pinEnableInterrupt(pin);
+            return false;
+        }
         delayMicroseconds(2);
     }
     while (!digitalRead(this->pin));
