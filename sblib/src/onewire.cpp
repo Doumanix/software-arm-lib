@@ -36,15 +36,15 @@ void OneWire::OneWireInit(const int pin, const bool bParasitePowerMode /* false 
 /*****************************************************************************
 ** Function name:  OneWireReset
 **
-** Descriptions:   Perform the 1-Wire reset cycle. Wwait up to 250uS for the
-**                 bus to come high. If the bus does not come high, it is
-**                 broken or shorted.
+** Descriptions:   Perform the 1-Wire reset cycle. Poll the bus up to 124 times
+**                 every 2uS until it comes high. If the bus does not come high,
+**                 it is broken or shorted.
 **
 ** parameters:     none
 **
 ** Returned value: Returns true if a device responds with a presence pulse.
 **                 Returns false if there is no device or the bus is shorted
-**                 or otherwise held low for more than 250uS
+**                 or otherwise held low for all of these polls.
 **
 *****************************************************************************/
 bool OneWire::OneWireReset() const
