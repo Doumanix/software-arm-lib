@@ -24,6 +24,37 @@
 // Clock for AD conversion
 #define ADC_CLOCK  2400000
 
+namespace
+{
+    /** AD0CR SEL: one bit per channel AD0 to AD7 (UM10398 Table 364) */
+    constexpr uint32_t ADC_CR_SEL_Msk = 0xff;
+
+    /** AD0CR START: when the conversion starts, 0 = no start (UM10398 Table 364) */
+    constexpr uint32_t ADC_CR_START_Pos = 24;
+    constexpr uint32_t ADC_CR_START_Msk = uint32_t{7} << ADC_CR_START_Pos;
+
+    /** ADC clocks of one conversion in software-controlled mode (UM10398 Table 364, CLKS) */
+    constexpr uint32_t ADC_CONVERSION_CLOCKS = 11;
+
+    /** Highest CPU clock of the LPC111x (UM10398 chapter 1.1) */
+    constexpr uint32_t CPU_CLOCK_MAX_HZ = 50000000;
+
+    /**
+     * Upper bound of the CPU clocks of one conversion. analogBegin() rounds CLKDIV down, so the ADC clock is at
+     * least ADC_CLOCK.
+     */
+    constexpr uint32_t ADC_CONVERSION_CPU_CLOCKS = ADC_CONVERSION_CLOCKS * CPU_CLOCK_MAX_HZ / ADC_CLOCK;
+
+    /** Number of conversions the poll loop waits at least before it gives up */
+    constexpr uint32_t ADC_POLL_MARGIN = 8;
+
+    /**
+     * Polls of the data register before analogPoll() gives up. A poll takes at least one CPU clock, so the loop
+     * waits at least ADC_POLL_MARGIN conversions.
+     */
+    constexpr uint32_t ADC_MAX_POLLS = ADC_CONVERSION_CPU_CLOCKS * ADC_POLL_MARGIN;
+} // namespace
+
 
 void analogBegin()
 {
@@ -46,19 +77,28 @@ void analogEnd()
 
 static unsigned int analogPoll(const int channel)
 {
-    LPC_ADC->CR &= 0xffffff00;
+    // Clear the channel and an old start, keep the clock divider and the other bits
+    const uint32_t control = LPC_ADC->CR & ~(ADC_CR_SEL_Msk | ADC_CR_START_Msk);
+    const uint32_t selected = control | (uint32_t{1} << channel);
+    LPC_ADC->CR = control;
     LPC_ADC->DR[channel]; // read the channel to clear the "done" flag
 
-    LPC_ADC->CR |= (1 << channel) | ADC_START_NOW; // start the ADC reading
+    LPC_ADC->CR = selected | ADC_START_NOW; // start the ADC reading
 
     unsigned int regVal;
+    uint32_t polls = 0;
     do
     {
         regVal = LPC_ADC->DR[channel];
+        polls++;
     }
-    while (!(regVal & ADC_DONE));
+    while (((regVal & ADC_DONE) == 0) && (polls < ADC_MAX_POLLS));
 
-    LPC_ADC->CR &= 0xf8ffffff; // Stop ADC
+    LPC_ADC->CR = selected; // Stop ADC
+    if ((regVal & ADC_DONE) == 0)
+    {
+        return ADC_OVERRUN; // no result within the limit counts as a lost conversion
+    }
     return regVal;
 }
 
