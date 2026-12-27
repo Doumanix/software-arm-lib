@@ -55,6 +55,11 @@ public:
      * The memory of the BCU like BCU2::processApciMemoryReadPDU(), without the load state machine of the mask 0701h:
      * DMP_LoadStateMachineRead_RCo_Mem and _Write_RCo_Mem (B6E9h, 0104h) are for the mask 070nh only (KNX 03_05_02
      * v02.01.02 3.31.2 p. 134), SYSTEM B loads through PID_LOAD_STATE_CONTROL. The addresses are memory like any other.
+     *
+     * @note The user EEPROM and the user RAM have precedence over a @ref MemMapper (@ref setMemMapper) in both
+     *       directions: a range of the MemMapper that overlaps them, e.g. one that an image with a smaller user EEPROM
+     *       added to the flash, is ignored there. The core and the memory services see the same octets, the rest of
+     *       the range stays reachable.
      */
     bool processApciMemoryReadPDU(int addressStart, uint8_t* payLoad, int lengthPayLoad) override;
     /// See processApciMemoryReadPDU(), like BCU2::processApciMemoryWritePDU()
@@ -128,6 +133,19 @@ protected:
     bool ownAddressInAddrTable() const override { return false; }
 
 private:
+    /**
+     * Reads or writes the memory in pieces: the user EEPROM and the user RAM directly, every other piece through
+     * BCU2 (extension, MemMapper, see processApciMemoryReadPDU()). Only used with a MemMapper.
+     */
+    bool memoryOperation(uint32_t address, uint8_t* data, uint32_t count, bool readMem);
+
+    /// The memory of the user EEPROM or the user RAM at @p address, nullptr if it is neither; @p piece is the length
+    /// of the access up to the end of that memory, or up to the start of the next one
+    Memory* coreMemoryPiece(uint32_t address, uint32_t count, uint32_t& piece) const;
+
+    /// Reads or writes @p count octets of @p core; a failed write of the user EEPROM is an error of the load
+    bool coreMemoryOperation(Memory& core, uint32_t address, uint8_t* data, uint32_t count, bool readMem);
+
     /**
      * Hands the repetitions of Host::setMaxRetry() to the bus if it doesn't send a frame, so a frame that is being
      * sent keeps the repetitions it started with; otherwise loop() tries again. The bus starts a frame only from the

@@ -104,12 +104,95 @@ bool SYSTEMB::processApci(const ApciCommand apciCmd, unsigned char* telegram, co
 
 bool SYSTEMB::processApciMemoryReadPDU(const int addressStart, uint8_t* payLoad, const int lengthPayLoad)
 {
+    if ((memMapper != nullptr) && (lengthPayLoad > 0))
+    {
+        return memoryOperation(addressStart, payLoad, lengthPayLoad, true);
+    }
     return BCU2::processApciMemoryReadPDU(addressStart, payLoad, lengthPayLoad); // not MASK0701, see the header
 }
 
 bool SYSTEMB::processApciMemoryWritePDU(const int addressStart, uint8_t* payLoad, const int lengthPayLoad)
 {
+    if ((memMapper != nullptr) && (lengthPayLoad > 0))
+    {
+        return memoryOperation(addressStart, payLoad, lengthPayLoad, false);
+    }
     return BCU2::processApciMemoryWritePDU(addressStart, payLoad, lengthPayLoad); // not MASK0701, see the header
+}
+
+Memory* SYSTEMB::coreMemoryPiece(const uint32_t address, const uint32_t count, uint32_t& piece) const
+{
+    Memory* const memories[] = {userEeprom, BcuBase::userRam};
+    Memory* core = nullptr;
+    piece = count;
+    for (Memory* const memory : memories)
+    {
+        if (memory->inRange(address))
+        {
+            core = memory;
+            piece = std::min(count, memory->endAddr() - address + 1);
+        }
+        else if ((core == nullptr) && (memory->startAddr() > address))
+        {
+            piece = std::min(piece, memory->startAddr() - address); // stops in front of the memory
+        }
+    }
+    return core;
+}
+
+bool SYSTEMB::coreMemoryOperation(Memory& core, const uint32_t address, uint8_t* data, const uint32_t count,
+                                  const bool readMem)
+{
+    if (readMem)
+    {
+        return core.read(address, data, count);
+    }
+    if (!core.write(address, data, count))
+    {
+        if (&core == userEeprom)
+        {
+            userMemoryWriteFailed(); // in range: the backend failed
+            failHardInDebug();
+        }
+        return false;
+    }
+    if (&core == userEeprom)
+    {
+        userEeprom->modified(true);
+    }
+    return true;
+}
+
+bool SYSTEMB::memoryOperation(uint32_t address, uint8_t* data, uint32_t count, const bool readMem)
+{
+    // The user EEPROM and the user RAM come first, as in BCU2::readUserMemory(): a range of the MemMapper that
+    // overlaps them is ignored there. The pieces in between go to BCU2 and never reach into the two memories.
+    while (count > 0)
+    {
+        uint32_t piece;
+        Memory* const core = coreMemoryPiece(address, count, piece);
+        bool done;
+        if (core != nullptr)
+        {
+            done = coreMemoryOperation(*core, address, data, piece, readMem);
+        }
+        else if (readMem)
+        {
+            done = BCU2::processApciMemoryReadPDU(static_cast<int>(address), data, static_cast<int>(piece));
+        }
+        else
+        {
+            done = BCU2::processApciMemoryWritePDU(static_cast<int>(address), data, static_cast<int>(piece));
+        }
+        if (!done)
+        {
+            return false;
+        }
+        address += piece;
+        data += piece;
+        count -= piece;
+    }
+    return true;
 }
 
 RestartPDUErrorcode SYSTEMB::masterResetErase(const uint8_t eraseCode, const uint8_t channelNumber)
