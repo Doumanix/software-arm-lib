@@ -1,0 +1,33 @@
+{
+    "version": 8,
+    "cmakeMinimumRequired": {
+        "major": 3,
+        "minor": 28,
+        "patch": 3
+    },
+    "configurePresets": [
+        {
+            "name": "arm",
+            "displayName": "LPC1115 (ARM Target)",
+            "description": "Sets the generic Toolchain arm-none-eabi (from ARM_TOOLCHAIN_PATH, MCUXPRESSO_TOOLCHAIN_PATH or PATH), build directory and Ninja Multi Config generator",
+            "generator": "Ninja Multi-Config",
+            "binaryDir": "${sourceDir}/cmake-build/${presetName}",
+            "toolchainFile": "${sourceDir}/../../cmake/toolchains/arm-none-eabi.cmake"
+        }
+    ],
+    "buildPresets": [
+        { "name": "debug-arm", "configurePreset": "arm", "configuration": "Debug", "targets": [ "example-heliovent-bim112_arm" ] },
+        { "name": "release-arm", "configurePreset": "arm", "configuration": "Release", "targets": [ "example-heliovent-bim112_arm" ] }
+    ],
+    "workflowPresets": [
+        {
+            "name": "build-arm-all",
+            "displayName": "Build LPC1115 (all configs)",
+            "steps": [
+                { "type": "configure", "name": "arm" },
+                { "type": "build", "name": "release-arm" },
+                { "type": "build", "name": "debug-arm" }
+            ]
+        }
+    ]
+}
