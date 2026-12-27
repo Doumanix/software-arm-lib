@@ -28,6 +28,30 @@ LPC_GPIO_TypeDef   _LPC_GPIO1;
 LPC_GPIO_TypeDef   _LPC_GPIO2;
 LPC_GPIO_TypeDef   _LPC_GPIO3;
 
+namespace
+{
+    /** DONE in the data registers AD0DR0 to AD0DR7 of the ADC (UM10398 Table 367) */
+    constexpr uint32_t ADC_DR_DONE_Msk = uint32_t{1} << 31;
+
+    /**
+     * @brief Sets the start values of the registers that the sblib divides by or waits for.
+     *
+     * SYSAHBCLKDIV gets its reset value 1 (UM10398 Table 20). Every data register of the ADC holds a finished
+     * conversion with the result 0, so analogRead() ends and returns 0 until a test writes a result.
+     */
+    bool setRegisterStartValues()
+    {
+        _LPC_SYSCON.SYSAHBCLKDIV = 1;
+        for (volatile uint32_t& dataRegister: _LPC_ADC.DR)
+        {
+            dataRegister = ADC_DR_DONE_Msk;
+        }
+        return true;
+    }
+
+    const bool REGISTER_START_VALUES_SET = setRegisterStartValues();
+} // namespace
+
 
 // Flash emulation array
 unsigned char FLASH[FLASH_SIZE];
