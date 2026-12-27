@@ -457,6 +457,9 @@ void Serial::uartInterruptHandler()
                 isrRLScounter++;
                 lineStatusRegister = LPC_UART->LSR; // Resets interrupt IIR_INTID_RLS
                 receivedByte = LPC_UART->RBR; // clear the break 0x00 byte
+#               ifdef IAP_EMULATION
+                    testSimulateByteRead();
+#               endif
                 errorFlags = lineStatusRegister & LSR_RX_ERROR_MASK;
                 handleLineError(errorFlags, receivedByte);
                 transmitterHoldingIsEmpty = lineStatusRegister & LSR_THRE;
@@ -478,6 +481,9 @@ void Serial::uartInterruptHandler()
                 {
                     errorFlags = lineStatusRegister & LSR_RX_ERROR_MASK;
                     receivedByte = LPC_UART->RBR; // Resets IIR_INTID_RDA and IIR_INTID_CTI
+#                   ifdef IAP_EMULATION
+                        testSimulateByteRead();
+#                   endif
                     if (errorFlags)
                     {
                         handleLineError(errorFlags, receivedByte);
@@ -681,5 +687,23 @@ bool Serial::transmitterModel = false;
 void Serial::testUseTransmitterModel(const bool use)
 {
     transmitterModel = use;
+}
+
+Serial::TestByteReadHook Serial::byteReadHook = nullptr;
+void* Serial::byteReadHookContext = nullptr;
+void Serial::testSetByteReadHook(const TestByteReadHook hook, void* context)
+{
+    byteReadHook = hook;
+    byteReadHookContext = context;
+}
+
+void Serial::testSimulateByteRead()
+{
+    if (byteReadHook == nullptr)
+    {
+        return;
+    }
+
+    byteReadHook(byteReadHookContext);
 }
 #endif

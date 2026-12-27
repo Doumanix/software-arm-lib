@@ -430,6 +430,24 @@ public:
      */
     static void testUseTransmitterModel(bool use);
 
+    /**
+     * @brief Function that the interrupt handler calls after each read of the RBR, see testSetByteReadHook().
+     */
+    using TestByteReadHook = void (*)(void* context);
+
+    /**
+     * @brief Model the receiver in the test.
+     *
+     * @details In the emulation the UART registers are plain memory: reading the RBR changes neither the IIR nor
+     *          the LSR. uartInterruptHandler() calls the hook after each read of the RBR, so the test can present
+     *          the next byte in RBR and LSR or clear the interrupt after the last byte.
+     *
+     * @param hook    Function to call after each read of the RBR, nullptr for none.
+     * @param context User context pointer passed to the hook.
+     * @warning This method is only for unit testing and should never be used in production code.
+     */
+    static void testSetByteReadHook(TestByteReadHook hook, void* context);
+
     /*****************************************************/
     /* Private methods below are only for unit testing.  */
     /*****************************************************/
@@ -526,6 +544,16 @@ private:
     static std::vector<uint8_t> sentBytesBuffer;
 
     static bool transmitterModel; //!< True if the test models the transmitter, see testUseTransmitterModel()
+
+    /**
+     * @brief Simulate that the interrupt handler read a byte from the RBR: call the hook of testSetByteReadHook().
+     *
+     * @warning This method is only for unit testing and should never be used in production code.
+     */
+    static void testSimulateByteRead();
+
+    static TestByteReadHook byteReadHook; //!< Hook of testSetByteReadHook(), nullptr for none
+    static void* byteReadHookContext;     //!< Context passed to byteReadHook
 #endif
 };
 

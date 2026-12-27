@@ -1,11 +1,9 @@
 /*
  * Unit tests for class Serial: receiving in the UART interrupt and line errors
  *
- * The interrupt handler reads the IIR in a loop until no interrupt is pending (serial.cpp:445). In the host emulation
- * the registers are plain memory: reading the RBR does not change the IIR. The only code of the test that runs inside
- * the loop is the error callback. Therefore every byte that ReceiverModel delivers has a line status error bit, and
- * the callback hands over the next byte or clears the interrupt after the last one. Bytes without an error bit cannot
- * be received on the host.
+ * The interrupt handler reads the IIR in a loop until no interrupt is pending. In the host emulation the registers are
+ * plain memory: reading the RBR does not change the IIR. The handler calls the hook of Serial::testSetByteReadHook()
+ * after each read of the RBR; there ReceiverModel hands over the next byte or clears the interrupt after the last one.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -56,10 +54,9 @@ namespace
     /**
      * @brief Models the UART receiver for the interrupt handler of the global serial port.
      *
-     * receive() makes the first byte readable, sets the interrupt pending and runs the handler. In each call of the
-     * error callback the model records the arguments and makes the next byte readable; after the last byte it
-     * clears the interrupt, so the handler loop ends. Each byte gives one call, so the number of calls is bounded by
-     * the number of bytes.
+     * receive() makes the first byte readable, sets the interrupt pending and runs the handler. After each read of
+     * the RBR the model makes the next byte readable; after the last byte it clears the interrupt, so the handler
+     * loop ends. The model records each call of the error callback.
      */
     class ReceiverModel
     {
@@ -69,10 +66,13 @@ namespace
             NVIC->ISPR[0] = 0;
             LPC_UART->LSR = LSR_THRE | LSR_TEMT; // Idle transmitter, nothing received
             serial.begin(SERIAL_BAUD_RATE_115200);
+            serial.setErrorCallback(&ReceiverModel::onLineError, this);
+            Serial::testSetByteReadHook(&ReceiverModel::onByteRead, this);
         }
 
         ~ReceiverModel()
         {
+            Serial::testSetByteReadHook(nullptr, nullptr);
             serial.setErrorCallback(nullptr);
             serial.clearTxBuffer();
             serial.end();
@@ -90,17 +90,15 @@ namespace
          *
          * @param interruptId IIR_INTID_RDA, IIR_INTID_CTI or IIR_INTID_RLS
          * @param bytes       The bytes, at least one
-         * @param lineStatus  The LSR of each byte, with at least one line error bit
+         * @param lineStatus  The LSR of each byte
          */
         void receive(const uint32_t interruptId, const std::vector<uint8_t>& bytes, const uint32_t lineStatus)
         {
             REQUIRE_FALSE(bytes.empty());
-            REQUIRE((lineStatus & LSR_RX_ERROR_MASK) != 0);
 
             pendingBytes = bytes;
             nextByte = 0;
             byteLineStatus = lineStatus;
-            serial.setErrorCallback(&ReceiverModel::onLineError, this);
 
             presentNextByte();
             LPC_UART->IIR = interruptId; // INTSTATUS clear: interrupt pending
@@ -118,7 +116,11 @@ namespace
         {
             auto* model = static_cast<ReceiverModel*>(context);
             model->errors.push_back({errorFlags, faultyByte, context});
-            model->presentNextByte();
+        }
+
+        static void onByteRead(void* context)
+        {
+            static_cast<ReceiverModel*>(context)->presentNextByte();
         }
 
         void presentNextByte()
@@ -187,6 +189,40 @@ TEST_CASE("Serial:: bytes received in the interrupt are read in order", "[serial
     CHECK(serial.available() == 0);
     CHECK(serial.read() == -1);
     CHECK(serial.peek() == -1);
+}
+
+TEST_CASE("Serial:: bytes without a line error are received without calling the error callback", "[serial]")
+{
+    ReceiverModel model;
+    const std::vector<uint8_t> data = countingBytes(3, 1);
+
+    SECTION("receive data available (RDA)")
+    {
+        model.receive(IIR_INTID_RDA, data, LSR_BYTE_RECEIVED);
+    }
+
+    SECTION("character timeout (CTI)")
+    {
+        model.receive(IIR_INTID_CTI, data, LSR_BYTE_RECEIVED);
+    }
+
+    CHECK(model.errors.empty());
+    CHECK(serial.available() == data.size());
+    CHECK(readAll() == data);
+}
+
+TEST_CASE("Serial:: a line error without an error callback ends the interrupt", "[serial]")
+{
+    ReceiverModel model;
+    serial.setErrorCallback(nullptr);
+
+    model.receive(IIR_INTID_RLS, {RECEIVED_BYTE}, LSR_BYTE_RECEIVED | LSR_PE);
+
+    CHECK(serial.available() == 0);
+
+    // The next byte is received
+    model.receive(IIR_INTID_RDA, {RECEIVED_BYTE}, LSR_BYTE_RECEIVED);
+    CHECK(serial.read() == RECEIVED_BYTE);
 }
 
 TEST_CASE("Serial:: bytes of several interrupts are read in order across the end of the receive buffer", "[serial]")
