@@ -3,8 +3,8 @@
  * and analogValidRead() against the registers of the host emulation
  *
  * The data registers of the emulation keep the value a test writes, a read does not clear DONE. A test writes the
- * result with DONE before it reads, so the conversion is finished at the first poll. Register bits are the ones of
- * UM10398 Rev. 12.4.
+ * result with DONE before it reads, so the conversion is finished at the first poll. A result without DONE never
+ * finishes, so the poll limit of analogPoll() ends the read. Register bits are the ones of UM10398 Rev. 12.4.
  *
  * @par
  * This program is free software; you can redistribute it and/or modify
@@ -31,6 +31,8 @@ namespace
     constexpr uint32_t ADC_CR_CLKDIV_Msk = uint32_t{0xff} << ADC_CR_CLKDIV_Pos;
     constexpr uint32_t ADC_CR_START_Pos = 24;
     constexpr uint32_t ADC_CR_START_Msk = uint32_t{7} << ADC_CR_START_Pos;
+    constexpr uint32_t ADC_CR_EDGE_Pos = 27;
+    constexpr uint32_t ADC_CR_EDGE_Msk = uint32_t{1} << ADC_CR_EDGE_Pos;
 
     /** AD0DR0 to AD0DR7 fields (Table 367) */
     constexpr uint32_t ADC_DR_RESERVED_LOW_Msk = 0x3f;
@@ -145,6 +147,24 @@ namespace
             REQUIRE((LPC_ADC->CR & ADC_CR_CLKDIV_Msk) == clockDivider);
         }
     }
+
+    /**
+     * @brief Reads a channel while CR holds an old start on an edge (START 0x7, EDGE 1) as an interrupt may leave
+     *        it. Checks the result and CR: the old start is cleared, the read channel is selected, the clock
+     *        divider and EDGE stay.
+     */
+    void checkOldStartCleared(int (*read)(int))
+    {
+        const AdcRegisters registers;
+        analogBegin();
+        const uint32_t clockDivider = LPC_ADC->CR & ADC_CR_CLKDIV_Msk;
+        LPC_ADC->CR = clockDivider | ADC_CR_START_Msk | ADC_CR_EDGE_Msk;
+        LPC_ADC->DR[AD5] = finishedConversion(RESULT_MIDDLE);
+
+        REQUIRE(read(AD5) == RESULT_MIDDLE);
+
+        REQUIRE(LPC_ADC->CR == (clockDivider | ADC_CR_EDGE_Msk | (uint32_t{1} << AD5)));
+    }
 } // namespace
 
 TEST_CASE("analogBegin() powers the ADC and enables its clock", "[analog_pin]")
@@ -237,4 +257,31 @@ TEST_CASE("Overrun: analogRead() returns 0 and analogValidRead() a read error", 
 
     REQUIRE(analogRead(AD5) == RESULT_LOWEST);
     REQUIRE(analogValidRead(AD5) == READ_ERROR);
+}
+
+TEST_CASE("analogRead() and analogValidRead() clear an old start and keep the clock divider", "[analog_pin]")
+{
+    SECTION("analogRead()")
+    {
+        checkOldStartCleared(analogRead);
+    }
+
+    SECTION("analogValidRead()")
+    {
+        checkOldStartCleared(analogValidRead);
+    }
+}
+
+TEST_CASE("Conversion does not finish: analogRead() returns 0, analogValidRead() -1, ADC stops", "[analog_pin]")
+{
+    const AdcRegisters registers;
+    analogBegin();
+    // A result without DONE: the conversion does not finish
+    LPC_ADC->DR[AD5] = static_cast<uint32_t>(RESULT_MIDDLE) << ADC_DR_V_VREF_Pos;
+
+    REQUIRE(analogRead(AD5) == RESULT_LOWEST);
+    REQUIRE((LPC_ADC->CR & ADC_CR_START_Msk) == 0);
+
+    REQUIRE(analogValidRead(AD5) == READ_ERROR);
+    REQUIRE((LPC_ADC->CR & ADC_CR_START_Msk) == 0);
 }
