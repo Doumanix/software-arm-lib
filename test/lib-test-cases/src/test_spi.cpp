@@ -80,6 +80,24 @@ TEST_CASE("SPI mode values are the CPOL and CPHA bits of CR0", "[spi]")
     REQUIRE(static_cast<uint32_t>(SPI_CPHASE_FALL) == CR0_CPHA_Msk);
 }
 
+TEST_CASE("SPI constructor: frame format in the field FRF of CR0", "[spi]")
+{
+    struct FrameFormat
+    {
+        int mode;
+        uint32_t frf;
+    };
+    const FrameFormat format = GENERATE(FrameFormat{SPI_FORMAT_SPI, CR0_FRF_SPI}, FrameFormat{SPI_FORMAT_TI, CR0_FRF_TI},
+                                        FrameFormat{SPI_FORMAT_MICROWIRE, CR0_FRF_MICROWIRE});
+    CAPTURE(format.mode);
+    const SspRegisterScope scope;
+
+    const SPI spi(SPI_PORT_0, format.mode);
+
+    REQUIRE((LPC_SSP0->CR0 & CR0_FRF_Msk) == format.frf);
+    REQUIRE((LPC_SSP0->CR0 & CR0_DSS_Msk) == dss(SPI_DATA_8BIT));
+}
+
 TEST_CASE("SPI begin and end: SSE in CR1, other bits kept", "[spi]")
 {
     const PortRegisters& port = GENERATE(from_range(PORTS));
