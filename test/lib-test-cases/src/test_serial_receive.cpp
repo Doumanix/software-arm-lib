@@ -1,0 +1,326 @@
+/*
+ * Unit tests for class Serial: receiving in the UART interrupt and line errors
+ *
+ * The interrupt handler reads the IIR in a loop until no interrupt is pending (serial.cpp:445). In the host emulation
+ * the registers are plain memory: reading the RBR does not change the IIR. The only code of the test that runs inside
+ * the loop is the error callback. Therefore every byte that ReceiverModel delivers has a line status error bit, and
+ * the callback hands over the next byte or clears the interrupt after the last one. Bytes without an error bit cannot
+ * be received on the host.
+ *
+ * This program is free software; you can redistribute it and/or modify
+ * it under the terms of the GNU General Public License version 3 as
+ * published by the Free Software Foundation.
+ */
+
+#include <sblib/platform.h>
+#include <sblib/serial.h>
+#include <sblib/serial_registers.h>
+
+#include <numeric>
+#include <vector>
+
+#include <catch.hpp> // If possible, include catch.hpp as last header
+
+namespace
+{
+    /** RingBuffer keeps one entry free, so the receive buffer of 128 bytes holds 127 (ring_buffer.h:161) */
+    constexpr uint32_t RECEIVE_BUFFER_BYTES = 127;
+
+    /** Line status of a received byte with an idle transmitter: RDR, THRE and TEMT (UM10398 Table 196) */
+    constexpr uint32_t LSR_BYTE_RECEIVED = LSR_RDR | LSR_THRE | LSR_TEMT;
+
+    /**
+     * Line status that lets ReceiverModel deliver valid bytes: an overrun error means that a later byte was lost,
+     * the byte in the RBR is valid (UM10398 Table 196, OE).
+     */
+    constexpr uint32_t LSR_VALID_BYTE = LSR_BYTE_RECEIVED | LSR_OE;
+
+    /** All line error bits of the callback (serial.h, SerialError) */
+    constexpr uint8_t ALL_SERIAL_ERRORS =
+            SERIAL_OVERRUN_ERROR | SERIAL_PARITY_ERROR | SERIAL_FRAME_ERROR | SERIAL_BREAK_INDICATION;
+
+    /** The character of a break: the line is low for the whole character (UM10398 Table 196, BI) */
+    constexpr uint8_t BREAK_CHARACTER = 0x00;
+
+    /** Some received byte */
+    constexpr uint8_t RECEIVED_BYTE = 0x5a;
+
+    /** One call of the error callback */
+    struct LineError
+    {
+        uint8_t errorFlags;
+        uint8_t faultyByte;
+        void* context;
+    };
+
+    /**
+     * @brief Models the UART receiver for the interrupt handler of the global serial port.
+     *
+     * receive() makes the first byte readable, sets the interrupt pending and runs the handler. In each call of the
+     * error callback the model records the arguments and makes the next byte readable; after the last byte it
+     * clears the interrupt, so the handler loop ends. Each byte gives one call, so the number of calls is bounded by
+     * the number of bytes.
+     */
+    class ReceiverModel
+    {
+    public:
+        ReceiverModel()
+        {
+            NVIC->ISPR[0] = 0;
+            LPC_UART->LSR = LSR_THRE | LSR_TEMT; // Idle transmitter, nothing received
+            serial.begin(SERIAL_BAUD_RATE_115200);
+        }
+
+        ~ReceiverModel()
+        {
+            serial.setErrorCallback(nullptr);
+            serial.clearTxBuffer();
+            serial.end();
+            LPC_UART->LSR = LSR_THRE | LSR_TEMT;
+            LPC_UART->IIR = IIR_INTSTATUS;
+            LPC_UART->LCR = 0;
+            NVIC->ISPR[0] = 0;
+        }
+
+        ReceiverModel(const ReceiverModel&) = delete;
+        ReceiverModel& operator=(const ReceiverModel&) = delete;
+
+        /**
+         * @brief Receive bytes in one UART interrupt.
+         *
+         * @param interruptId IIR_INTID_RDA, IIR_INTID_CTI or IIR_INTID_RLS
+         * @param bytes       The bytes, at least one
+         * @param lineStatus  The LSR of each byte, with at least one line error bit
+         */
+        void receive(const uint32_t interruptId, const std::vector<uint8_t>& bytes, const uint32_t lineStatus)
+        {
+            REQUIRE_FALSE(bytes.empty());
+            REQUIRE((lineStatus & LSR_RX_ERROR_MASK) != 0);
+
+            pendingBytes = bytes;
+            nextByte = 0;
+            byteLineStatus = lineStatus;
+            serial.setErrorCallback(&ReceiverModel::onLineError, this);
+
+            presentNextByte();
+            LPC_UART->IIR = interruptId; // INTSTATUS clear: interrupt pending
+            UART_IRQHandler();
+        }
+
+        std::vector<LineError> errors; //!< Calls of the error callback
+
+    private:
+        std::vector<uint8_t> pendingBytes;
+        size_t nextByte = 0;
+        uint32_t byteLineStatus = 0;
+
+        static void onLineError(const uint8_t errorFlags, const uint8_t faultyByte, void* context)
+        {
+            auto* model = static_cast<ReceiverModel*>(context);
+            model->errors.push_back({errorFlags, faultyByte, context});
+            model->presentNextByte();
+        }
+
+        void presentNextByte()
+        {
+            if (nextByte < pendingBytes.size())
+            {
+                LPC_UART->RBR = pendingBytes[nextByte];
+                LPC_UART->LSR = byteLineStatus;
+                nextByte++;
+                return;
+            }
+
+            // The handler read the last byte
+            LPC_UART->LSR = LSR_THRE | LSR_TEMT;
+            LPC_UART->IIR = IIR_INTSTATUS;
+        }
+    };
+
+    std::vector<uint8_t> countingBytes(const size_t count, const uint8_t first)
+    {
+        std::vector<uint8_t> bytes(count);
+        std::iota(bytes.begin(), bytes.end(), first);
+        return bytes;
+    }
+
+    /** Reads the received bytes until read() returns -1, at most one more than the receive buffer holds */
+    std::vector<uint8_t> readAll()
+    {
+        std::vector<uint8_t> bytes;
+        for (uint32_t i = 0; i <= RECEIVE_BUFFER_BYTES; i++)
+        {
+            const int16_t ch = serial.read();
+            if (ch < 0)
+            {
+                break;
+            }
+            bytes.push_back(static_cast<uint8_t>(ch));
+        }
+        return bytes;
+    }
+} // namespace
+
+TEST_CASE("Serial:: bytes received in the interrupt are read in order", "[serial]")
+{
+    ReceiverModel model;
+    const std::vector<uint8_t> data = countingBytes(3, 1);
+
+    SECTION("receive data available (RDA)")
+    {
+        model.receive(IIR_INTID_RDA, data, LSR_VALID_BYTE);
+    }
+
+    SECTION("character timeout (CTI)")
+    {
+        model.receive(IIR_INTID_CTI, data, LSR_VALID_BYTE);
+    }
+
+    CHECK(model.errors.size() == data.size());
+    CHECK(serial.available() == data.size());
+    CHECK(serial.peek() == data[0]);
+    CHECK(serial.available() == data.size()); // peek() does not take the byte
+    CHECK(serial.read() == data[0]);
+    CHECK(serial.peek() == data[1]);
+    CHECK(serial.read() == data[1]);
+    CHECK(serial.read() == data[2]);
+    CHECK(serial.available() == 0);
+    CHECK(serial.read() == -1);
+    CHECK(serial.peek() == -1);
+}
+
+TEST_CASE("Serial:: bytes of several interrupts are read in order across the end of the receive buffer", "[serial]")
+{
+    ReceiverModel model;
+    const std::vector<uint8_t> first = countingBytes(100, 0);
+    const std::vector<uint8_t> second = countingBytes(100, 100);
+
+    model.receive(IIR_INTID_RDA, first, LSR_VALID_BYTE);
+    CHECK(readAll() == first);
+
+    model.receive(IIR_INTID_CTI, second, LSR_VALID_BYTE);
+    CHECK(serial.available() == second.size());
+    CHECK(readAll() == second);
+}
+
+TEST_CASE("Serial:: a full receive buffer keeps the older bytes and drops the newer", "[serial]")
+{
+    ReceiverModel model;
+    const std::vector<uint8_t> data = countingBytes(RECEIVE_BUFFER_BYTES + 3, 0);
+
+    model.receive(IIR_INTID_RDA, data, LSR_VALID_BYTE);
+
+    CHECK(model.errors.size() == data.size()); // the handler reads every byte from the RBR
+    CHECK(serial.available() == RECEIVE_BUFFER_BYTES);
+    const std::vector<uint8_t> kept(data.begin(), data.begin() + RECEIVE_BUFFER_BYTES);
+    CHECK(readAll() == kept);
+
+    // With space again the next byte is kept
+    model.receive(IIR_INTID_RDA, {RECEIVED_BYTE}, LSR_VALID_BYTE);
+    CHECK(serial.read() == RECEIVED_BYTE);
+}
+
+TEST_CASE("Serial:: clearRxBuffer() drops the received bytes", "[serial]")
+{
+    ReceiverModel model;
+    const std::vector<uint8_t> data = countingBytes(3, 1);
+    model.receive(IIR_INTID_RDA, data, LSR_VALID_BYTE);
+    REQUIRE(serial.available() == data.size());
+
+    serial.clearRxBuffer();
+    CHECK(serial.available() == 0);
+    CHECK(serial.read() == -1);
+    CHECK(serial.peek() == -1);
+
+    model.receive(IIR_INTID_RDA, {RECEIVED_BYTE}, LSR_VALID_BYTE);
+    CHECK(serial.read() == RECEIVED_BYTE);
+}
+
+TEST_CASE("Serial:: a second begin() drops the received bytes and sets the new line control", "[serial]")
+{
+    ReceiverModel model;
+    const std::vector<uint8_t> data = countingBytes(3, 1);
+    model.receive(IIR_INTID_RDA, data, LSR_VALID_BYTE);
+    REQUIRE(serial.available() == data.size());
+
+    serial.begin(SERIAL_BAUD_RATE_9600, SERIAL_7E1);
+    CHECK(serial.enabled());
+    CHECK(LPC_UART->LCR == SERIAL_7E1);
+    CHECK(serial.available() == 0);
+    CHECK(serial.read() == -1);
+
+    model.receive(IIR_INTID_RDA, {RECEIVED_BYTE}, LSR_VALID_BYTE);
+    CHECK(serial.read() == RECEIVED_BYTE);
+}
+
+TEST_CASE("Serial:: a line status interrupt passes the error, the faulty byte and the context", "[serial]")
+{
+    ReceiverModel model;
+    uint32_t lineStatus = 0;
+    uint8_t expectedError = 0;
+    uint8_t faultyByte = RECEIVED_BYTE;
+
+    SECTION("parity error")
+    {
+        lineStatus = LSR_BYTE_RECEIVED | LSR_PE;
+        expectedError = SERIAL_PARITY_ERROR;
+    }
+
+    SECTION("framing error")
+    {
+        lineStatus = LSR_BYTE_RECEIVED | LSR_FE;
+        expectedError = SERIAL_FRAME_ERROR;
+    }
+
+    SECTION("break")
+    {
+        lineStatus = LSR_BYTE_RECEIVED | LSR_BI;
+        expectedError = SERIAL_BREAK_INDICATION;
+        faultyByte = BREAK_CHARACTER;
+    }
+
+    model.receive(IIR_INTID_RLS, {faultyByte}, lineStatus);
+
+    REQUIRE(model.errors.size() == 1);
+    CHECK(model.errors[0].errorFlags == expectedError);
+    CHECK(model.errors[0].faultyByte == faultyByte);
+    CHECK(model.errors[0].context == &model);
+    CHECK(serial.available() == 0); // the faulty byte is not received
+}
+
+TEST_CASE("Serial:: a line status interrupt with an overrun error calls the error callback", "[serial]")
+{
+    ReceiverModel model;
+
+    model.receive(IIR_INTID_RLS, {RECEIVED_BYTE}, LSR_BYTE_RECEIVED | LSR_OE);
+
+    // Neither the byte argument nor whether the byte is received is checked: with OE alone the byte in the RBR is
+    // valid (UM10398 Table 196), today the handler passes it as the faulty byte and drops it.
+    REQUIRE(model.errors.size() == 1);
+    CHECK(model.errors[0].errorFlags == SERIAL_OVERRUN_ERROR);
+    CHECK(model.errors[0].context == &model);
+}
+
+TEST_CASE("Serial:: the error callback gets only the line error bits of the LSR", "[serial]")
+{
+    ReceiverModel model;
+    const uint32_t lineStatus = LSR_BYTE_RECEIVED | LSR_OE | LSR_PE | LSR_FE | LSR_BI | LSR_RXFE;
+
+    model.receive(IIR_INTID_RLS, {RECEIVED_BYTE}, lineStatus);
+
+    REQUIRE(model.errors.size() == 1);
+    CHECK(model.errors[0].errorFlags == ALL_SERIAL_ERRORS);
+}
+
+TEST_CASE("Serial:: a byte with a parity error in a receive data interrupt calls the error callback", "[serial]")
+{
+    ReceiverModel model;
+
+    model.receive(IIR_INTID_RDA, {RECEIVED_BYTE}, LSR_BYTE_RECEIVED | LSR_PE);
+
+    // Whether the byte is received is not checked: unlike in the line status interrupt the handler keeps it
+    REQUIRE(model.errors.size() == 1);
+    CHECK(model.errors[0].errorFlags == SERIAL_PARITY_ERROR);
+    CHECK(model.errors[0].faultyByte == RECEIVED_BYTE);
+    CHECK(model.errors[0].context == &model);
+}
