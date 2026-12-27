@@ -6,6 +6,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/systemb_transport_fixture.h
         src/test_digital_pin.h
         src/test_ioports.h
+        src/ssp_register_scope.h
         src/main.cpp
         src/prot_device_info.cpp
         src/prot_group_addresses.cpp
@@ -30,6 +31,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_digital_pin.cpp
         src/test_ds2482.cpp
         src/test_ds3231.cpp
+        src/test_onewire.cpp
         src/test_eeprom.cpp
         src/eeprom_store_region.cpp
         src/test_eeprom_page_store.cpp
@@ -142,6 +144,8 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/knx/test_user_eeprom_store.cpp
         src/knx/test_mask0701_load_states.cpp
         src/knx/test_user_memory_extension.cpp
+        src/test_spi.cpp
+        src/test_spi_eeprom_bus_ssp.cpp
         src/test_spi_eeprom.cpp
 )
 include(${CMAKE_CURRENT_LIST_DIR}/src/knx/mask0705_tests.cmake)
