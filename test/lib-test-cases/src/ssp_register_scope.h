@@ -33,6 +33,12 @@ namespace ssp_registers
     // SSPnCR0, UM10398 Table 209: DSS is the number of bits per frame minus one
     constexpr uint32_t CR0_DSS_Pos = 0;
     constexpr uint32_t CR0_DSS_Msk = uint32_t{0xF} << CR0_DSS_Pos;
+    // FRF: 0 SPI, 1 TI, 2 Microwire
+    constexpr uint32_t CR0_FRF_Pos = 4;
+    constexpr uint32_t CR0_FRF_Msk = uint32_t{0x3} << CR0_FRF_Pos;
+    constexpr uint32_t CR0_FRF_SPI = uint32_t{0} << CR0_FRF_Pos;
+    constexpr uint32_t CR0_FRF_TI = uint32_t{1} << CR0_FRF_Pos;
+    constexpr uint32_t CR0_FRF_MICROWIRE = uint32_t{2} << CR0_FRF_Pos;
     constexpr uint32_t CR0_CPOL_Msk = uint32_t{1} << 6;
     constexpr uint32_t CR0_CPHA_Msk = uint32_t{1} << 7;
     constexpr uint32_t CR0_SCR_Pos = 8;

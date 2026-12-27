@@ -72,14 +72,14 @@ enum SpiMode
     SPI_FORMAT_SPI = 0,
 
     /**
-     * Frame format: TI
+     * Frame format: TI (field FRF of CR0 = 1)
      */
-    SPI_FORMAT_TI = 0,
+    SPI_FORMAT_TI = (1 << 4),
 
     /**
-     * Frame format: Microwire
+     * Frame format: Microwire (field FRF of CR0 = 2)
      */
-    SPI_FORMAT_MICROWIRE = 0,
+    SPI_FORMAT_MICROWIRE = (2 << 4),
 
     /**
      * Low clock polarity: the clock pin will be low between transmits.
@@ -143,9 +143,11 @@ public:
     void end() const;
 
     /**
-     * Set the SPI clock divider. The clock is divided by this divider
-     * to get the SPI clock that is output on the SCK clock pin. Default
-     * is 1 (do not divide the clock).
+     * Set the SPI clock divider (serial clock rate SCR + 1 in CR0). The SSP
+     * clock is divided by this divider to get the SPI clock that is output
+     * on the SCK clock pin. Default is 1. The constructor already divides
+     * the main clock by 4 (SSPnCLKDIV 2, prescaler CPSR 2), so with the
+     * default SCK runs at a quarter of the main clock.
      *
      * @param div - the clock divider in the range 1..256
      */
@@ -162,8 +164,7 @@ public:
      * Transfer one byte over the SPI bus. Sending and receiving of one
      * byte is done.
      *
-     * Before the transfer starts, the specified slave select pin is pulled
-     * to low. After the transfer, the slave select pin is deactivated (pulled high).
+     * The slave select pin is not handled here; the caller drives it.
      * This is the same as calling transfer with the transfer mode SPI_LAST.
      *
      * @param value - the byte to transfer.
@@ -176,11 +177,10 @@ public:
      * Transfer a value over the SPI bus and receive a value from the bus. The number
      * of bits that the value has depends on the configured data size - @see setDataSize() above.
      *
-     * Before the transfer starts, the specified slave select pin is pulled
-     * to low. After the transfer, the slave select pin is deactivated (pulled high).
+     * The slave select pin is not handled here; the caller drives it.
      *
      * @param val - the value to transfer.
-     * @param transferMode - the transfer mode: SPI_CONTINUE or SPI_LAST
+     * @param transferMode - ignored, SPI_CONTINUE and SPI_LAST behave the same
      *
      * @return The received value
      */

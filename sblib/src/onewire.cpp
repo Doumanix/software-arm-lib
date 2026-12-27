@@ -36,15 +36,15 @@ void OneWire::OneWireInit(const int pin, const bool bParasitePowerMode /* false 
 /*****************************************************************************
 ** Function name:  OneWireReset
 **
-** Descriptions:   Perform the 1-Wire reset cycle. Wwait up to 250uS for the
-**                 bus to come high. If the bus does not come high, it is
-**                 broken or shorted.
+** Descriptions:   Perform the 1-Wire reset cycle. Poll the bus up to 124 times
+**                 every 2uS until it comes high. If the bus does not come high,
+**                 it is broken or shorted.
 **
 ** parameters:     none
 **
 ** Returned value: Returns true if a device responds with a presence pulse.
 **                 Returns false if there is no device or the bus is shorted
-**                 or otherwise held low for more than 250uS
+**                 or otherwise held low for all of these polls.
 **
 *****************************************************************************/
 bool OneWire::OneWireReset() const
@@ -63,7 +63,10 @@ bool OneWire::OneWireReset() const
     {
         // wait until the wire is high... just in case
         if (--retries == 0)
-            return 0;
+        {
+            pinEnableInterrupt(pin);
+            return false;
+        }
         delayMicroseconds(2);
     }
     while (!digitalRead(this->pin));
@@ -178,7 +181,7 @@ void OneWire::OneWireWrite(const uint8_t v) const
         pinDisableInterrupt(this->pin);
         pinMode(this->pin, INPUT);
 #if !(ONEWIRE_INTERNAL_PULLUP)
-      digitalWrite(this->_pin, 0);     // otherwise it's left high
+        digitalWrite(pin, 0); // otherwise it's left high
 #endif
         pinEnableInterrupt(this->pin);
     }
@@ -207,7 +210,7 @@ void OneWire::OneWireWriteBytes(const uint8_t* buf, const uint16_t count) const
         pinDisableInterrupt(this->pin);
         pinMode(this->pin, INPUT);
 #if !ONEWIRE_INTERNAL_PULLUP
-      digitalWrite(_pin, 0);
+        digitalWrite(pin, 0);
 #endif
         pinEnableInterrupt(this->pin);
     }
@@ -471,6 +474,7 @@ bool OneWire::OneWireSearch(uint8_t* newAddr)
         this->lastDiscrepancy = 0;
         this->_bLastDeviceFlag = false;
         this->lastFamilyDiscrepancy = 0;
+        bRet = false;
     }
     else
     {

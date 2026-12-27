@@ -149,6 +149,7 @@ public:
 
     /**
      * @brief Set Rx pin for serial communication.
+     *        If the serial port is enabled, it is ended first (see end()); call begin() again to use it.
      *
      * @param rxPin The pin to use for RXD: PIO1_6, PIO2_7, PIO3_1, or PIO3_4
      */
@@ -156,6 +157,7 @@ public:
 
     /**
      * @brief Set Tx pin for serial communication.
+     *        If the serial port is enabled, it is ended first (see end()); call begin() again to use it.
      *
      * @param txPin The pin to use for TXD: PIO1_7, PIO2_8, PIO3_0, or PIO3_5
      */
@@ -311,12 +313,12 @@ public:
      * break (BI), framing error (FE), parity error (PE), overrun error (OE)
      *
      * @param callback Function to call on error, or nullptr to disable.
-     *                 Receives the errorFlags value and the user context.
+     *                 Receives the errorFlags value, the faulty byte and the user context.
      * @param context  Optional user context pointer passed to the callback (default: nullptr).
      *
      * @code
      *      // Example using a lambda to call a member function:
-     *      serial.setErrorCallback([](uint8_t errorFlags, void* ctx) {
+     *      serial.setErrorCallback([](uint8_t errorFlags, uint8_t faultyByte, void* ctx) {
      *          auto* self = static_cast<MyClass*>(ctx);
      *          if (errorFlags & SerialError::SERIAL_OVERRUN_ERROR) { self->onOverrunError(); }
      *          if (errorFlags & SerialError::SERIAL_BREAK_INDICATION) { self->onBreak(); }

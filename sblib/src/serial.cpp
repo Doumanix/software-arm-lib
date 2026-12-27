@@ -50,7 +50,6 @@ Serial::Serial(const uint32_t rxPin, const uint32_t txPin) :
 Serial::~Serial()
 {
     end();
-    Stream::~Stream();
 }
 
 void Serial::allocateBuffers(const RingBuffer::Size receiveBufferSize, const RingBuffer::Size transmitBufferSize)
