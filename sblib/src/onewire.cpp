@@ -181,7 +181,7 @@ void OneWire::OneWireWrite(const uint8_t v) const
         pinDisableInterrupt(this->pin);
         pinMode(this->pin, INPUT);
 #if !(ONEWIRE_INTERNAL_PULLUP)
-      digitalWrite(this->_pin, 0);     // otherwise it's left high
+        digitalWrite(pin, 0); // otherwise it's left high
 #endif
         pinEnableInterrupt(this->pin);
     }
@@ -210,7 +210,7 @@ void OneWire::OneWireWriteBytes(const uint8_t* buf, const uint16_t count) const
         pinDisableInterrupt(this->pin);
         pinMode(this->pin, INPUT);
 #if !ONEWIRE_INTERNAL_PULLUP
-      digitalWrite(_pin, 0);
+        digitalWrite(pin, 0);
 #endif
         pinEnableInterrupt(this->pin);
     }
