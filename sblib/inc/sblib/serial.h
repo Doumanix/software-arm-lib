@@ -151,6 +151,8 @@ public:
      * @brief Set Rx pin for serial communication.
      *        If the serial port is enabled, it is ended first (see end()); call begin() again to use it.
      *
+     * @note If the serial port is enabled, the same limits as for flush() apply.
+     *
      * @param rxPin The pin to use for RXD: PIO1_6, PIO2_7, PIO3_1, or PIO3_4
      */
     void setRxPin(uint32_t rxPin);
@@ -158,6 +160,8 @@ public:
     /**
      * @brief Set Tx pin for serial communication.
      *        If the serial port is enabled, it is ended first (see end()); call begin() again to use it.
+     *
+     * @note If the serial port is enabled, the same limits as for flush() apply.
      *
      * @param txPin The pin to use for TXD: PIO1_7, PIO2_8, PIO3_0, or PIO3_5
      */
@@ -192,6 +196,9 @@ public:
 
     /**
      * @brief End using the serial port.
+     *
+     * @note Waits with flush() for the transmit buffer, then until the transmitter is empty. Like flush(), do not
+     *       call it with interrupts disabled or from an interrupt service routine of the same or a higher priority.
      */
     void end();
 
@@ -252,7 +259,13 @@ public:
     uint32_t write(const uint8_t* data, uint32_t count) override;
 
     /**
-     * @brief Wait until all bytes are written.
+     * @brief Wait until the transmit buffer is handed over to the UART Tx FIFO.
+     *
+     * Up to 16 bytes in the Tx FIFO and the character being sent can still be on their way when it returns. There is
+     * no time limit, as a limit would discard data.
+     *
+     * @note The UART interrupt empties the transmit buffer. Do not call this with interrupts disabled or from an
+     *       interrupt service routine of the same or a higher priority, it would wait forever.
      */
     void flush() override;
 
@@ -290,6 +303,7 @@ public:
      * @param durationMicroseconds Duration of the BREAK in microseconds.
      *        Must be between @ref MIN_DELAY_MICROSECONDS and @ref MAX_DELAY_MICROSECONDS.
      * @note This method is blocking and will wait until the BREAK condition has been sent for the specified duration.
+     *       It waits with flush() first, so the same limits as for flush() apply.
      */
     void sendBreak(uint32_t durationMicroseconds);
 
