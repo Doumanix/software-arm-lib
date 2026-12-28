@@ -225,6 +225,7 @@ enum UART_LSR : uint32_t
     LSR_THRE = 1 << 5, //!< The transmitter hold register (THR) is empty
     LSR_TEMT = 1 << 6, //!< Transmitter hold and shift registers are empty (THR and TSR)
     LSR_RXFE = 1 << 7, //!< Error in Rx FIFO (PE, FE or BI), reading the LSR clears this bit!
+    LSR_RX_BYTE_ERROR_MASK = LSR_PE | LSR_FE | LSR_BI, //!< Errors of the byte at the top of the Rx FIFO, not OE
     LSR_RX_ERROR_MASK = LSR_OE | LSR_PE | LSR_FE | LSR_BI //!< Error in Rx FIFO
 };
 
