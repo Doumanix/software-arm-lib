@@ -136,7 +136,9 @@ and everything they call: bus state machine in `bus.cpp`, timer emulation in `ti
 RAM/EEPROM, memory and address table access, the error path) is placed in RAM by the linker script `sblib/linker/rp2350/memmap_default.ld`,
 which `cmake/rp2350/pico_sdk_setup.cmake` selects through `PICO_LINKER_SCRIPT_PATH` unless the
 application sets it. The script is the SDK memory map with additional object files in the
-`EXCLUDE_FILE` lists of `.text` and `.rodata`; their code and constants are copied to RAM by crt0.
+`EXCLUDE_FILE` lists of `.text` and `.rodata`; their code and constants are copied to RAM by crt0. The sblib is
+compiled with `-ffunction-sections -fdata-sections` (unless `PICO_NO_GC_SECTIONS` is set), so the linker drops the
+unused functions and constants of these objects instead of copying them as well.
 Code outside this path (for example `Bus::pause()` callers in the application) still runs from
 flash. Host tests with slow interrupt handlers cover the timing.
 After linking, every build with this memory map checks this list (`cmake/rp2350/sblib_ram_check.cmake`, hooked in by

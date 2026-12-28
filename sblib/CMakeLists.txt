@@ -87,6 +87,13 @@ if(SBLIB_MCU STREQUAL "RP2350")
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     include(sblib.cmake)
     add_library(sblib_rp2350 STATIC ${SBLIB_RP2350_SRC})
+    # One section per function and object, so that --gc-sections of the SDK link drops the unused parts of each
+    # object (pico_standard_link sets the flags only for the program itself). The memory map copies the code of the
+    # interrupt path to RAM per object, unused functions there cost RAM. PICO_NO_GC_SECTIONS turns off the flags and
+    # --gc-sections in the SDK, here as well: without --gc-sections the extra sections drop nothing.
+    if(NOT PICO_NO_GC_SECTIONS)
+        target_compile_options(sblib_rp2350 PRIVATE -ffunction-sections -fdata-sections)
+    endif()
     target_include_directories(sblib_rp2350 PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/inc)
     target_compile_definitions(sblib_rp2350 PUBLIC
         ${SBLIB_BOARD_DEFINITION}

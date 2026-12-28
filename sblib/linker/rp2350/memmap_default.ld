@@ -9,8 +9,11 @@
  * not placed in flash. The .data section collects their code and constants, so crt0 copies
  * them to RAM. These are the objects with functions reachable from the bus, timer and PIO
  * interrupts (alarmIrq, pioRxIrq): no XIP access, no flash cache miss in the interrupt path.
- * The functions of these objects that do not run in an interrupt are copied to RAM as well
- * (a few KB). The patterns end in .o* because CMake names the object files *.cpp.o on Linux and
+ * The functions of these objects that the program uses outside of an interrupt are copied to RAM
+ * as well. The sblib is compiled with -ffunction-sections -fdata-sections (sblib/CMakeLists.txt):
+ * each function and object has its own input section (.text.<name>, .rodata.<name>, .data.<name>,
+ * .bss.<name>), matched by the patterns .text*, .rodata* etc., and --gc-sections drops the unused
+ * ones. The patterns end in .o* because CMake names the object files *.cpp.o on Linux and
  * *.cpp.obj on Windows.
  *
  * - libsblib_rp2350.a: bus state machine, Timer emulation with the KNX bus by PIO (timer.cpp,
