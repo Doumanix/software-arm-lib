@@ -19,9 +19,9 @@
 # the exit code is not 0 if a case fails. The first line names the test folder; it stays when the test itself
 # stops with an error.
 #
-# Not checked: downloads over the network and the pinned hashes of tool-pins.txt, macOS and other hosts without a
-# pin, the text/data/bss columns of the summary (they need arm-none-eabi-size and an ELF), -DSB_JOBS, the real
-# presets of the repository.
+# Not checked: downloads over the network and the pinned hashes of tool-pins.txt, other hosts without a pin (macOS
+# only with -DCMAKE_HOST_APPLE=ON on hosts other than Windows, a real Mac is not checked), the text/data/bss columns
+# of the summary (they need arm-none-eabi-size and an ELF), -DSB_JOBS, the real presets of the repository.
 
 cmake_minimum_required(VERSION 3.28)
 
@@ -540,6 +540,26 @@ t_case("search: a Ninja that does not run stops" RUN ${T_FAKE_ARM} "-DNINJA=${T_
        TEXT "Ninja ${T_FAKE}/broken/ninja${T_EXE} (from -DNINJA) does not run")
 t_case("search: -DNINJA=<dir> takes ninja in that folder" RUN ${T_FAKE_ARM} "-DNINJA=${T_FAKE}/ninja"
        TEXT "Ninja from -DNINJA: ${T_FAKE}/ninja/ninja${T_EXE}" "<stop>")
+
+# macOS: -DCMAKE_HOST_APPLE=ON stands for a Mac. On Windows CMake sets CMAKE_HOST_WIN32, which the script checks
+# first and which -D cannot clear, so these cases need another host. A mirror URL does not help, nothing is pinned.
+# The compiler text is checked before and after its second version: the script passes it to set() as two strings,
+# so a ";" stands before that version.
+set(_macos_arm "search: Arm GNU on macOS stops without download")
+set(_macos_ninja "search: Ninja on macOS stops without download")
+if(CMAKE_HOST_WIN32)
+    t_result(SKIP "${_macos_arm} (needs a host other than Windows)")
+    t_result(SKIP "${_macos_ninja} (needs a host other than Windows)")
+else()
+    t_case("${_macos_arm}" RUN -DCMAKE_HOST_APPLE=ON ${T_FAKE_NINJA} "-DSB_ARM_TOOLCHAIN_URL=${T_URL_arm-top}"
+           TEXT "Arm GNU Toolchain ${T_ARM_VERSION} not found. Download for macOS not pinned and not tested yet, \
+install the Arm GNU Toolchain " "${T_ARM_VERSION} and pass -DARM_TOOLCHAIN_PATH=<dir>"
+           NO_TEXT "Downloading" MISSING ".toolchain")
+    t_case("${_macos_ninja}" RUN -DCMAKE_HOST_APPLE=ON ${T_FAKE_ARM} "-DSB_NINJA_URL=${T_URL_ninja-flat}"
+           TEXT "Ninja ${T_NINJA_VERSION} not found. Download for macOS not pinned and not tested yet, install ninja \
+or pass -DNINJA=<path>"
+           NO_TEXT "Downloading" MISSING ".toolchain")
+endif()
 
 # ---------------------------------------------------------------------------------------------------------------
 # Presets
