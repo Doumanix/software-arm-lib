@@ -64,6 +64,7 @@ set(SBLIB_CORE_SRC
         src/new.cpp
         src/onewire.cpp
         src/print.cpp
+        src/reverse_copy.cpp
         src/ring_buffer.cpp
         src/serial.cpp
         src/serial0.cpp
