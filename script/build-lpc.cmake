@@ -129,8 +129,10 @@ if(NOT SB_NINJA_URL AND SB_NINJA_FILE)
 endif()
 
 # Downloads <url> to .toolchain/downloads/<file> and extracts it to .toolchain/<dir>. A failed download or a wrong
-# SHA-256 removes the partial file and stops before anything is extracted.
+# SHA-256 removes the partial file and stops before anything is extracted. A download that receives no data for
+# SB_DOWNLOAD_INACTIVITY_SECONDS fails; there is no limit for the whole download, so slow lines still finish.
 # The directory is the one below the extracted tree that contains <probe> (archives with or without a top folder).
+set(SB_DOWNLOAD_INACTIVITY_SECONDS 60)
 function(sb_download what url sha256 missingHashText dir probe)
     if(SB_NO_DOWNLOAD)
         message(FATAL_ERROR "${what} not found and downloads are switched off (-DSB_NO_DOWNLOAD=ON). "
@@ -149,7 +151,7 @@ function(sb_download what url sha256 missingHashText dir probe)
     endif()
     if(NOT EXISTS "${_archive}")
         message(STATUS "Downloading ${what} from ${url}")
-        file(DOWNLOAD "${url}" "${_archive}.part" STATUS _status)
+        file(DOWNLOAD "${url}" "${_archive}.part" STATUS _status INACTIVITY_TIMEOUT ${SB_DOWNLOAD_INACTIVITY_SECONDS})
         list(GET _status 0 _code)
         if(NOT _code EQUAL 0)
             file(REMOVE "${_archive}.part")
