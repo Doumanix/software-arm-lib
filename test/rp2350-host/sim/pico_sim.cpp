@@ -104,6 +104,8 @@ namespace
         bool globalEnabled = true;
         uint32_t wfiSpuriousReturns = 0;
         std::function<void(sim::InterruptBoundary)> interruptBoundaryHook;
+        std::function<void(uint gpio, bool enabled)> gpioIrqEnableHook;
+        bool gpioIrqEnableHookRunning = false;
         std::vector<uint> running; // IRQ numbers of the running handlers, innermost last
         uint32_t alarmIrqs = 0;    // alarm interrupts run (TIMER0_IRQ_x)
         Alarm alarms[AlarmCount];
@@ -734,6 +736,13 @@ void gpio_set_irq_enabled(const uint gpio, const uint32_t event_mask, const bool
     else
     {
         s.enabledEvents[gpio] &= ~event_mask;
+    }
+    if (s.gpioIrqEnableHook && !s.gpioIrqEnableHookRunning)
+    {
+        // Like an interrupt right after the register write; switches inside the hook do not call it again
+        s.gpioIrqEnableHookRunning = true;
+        s.gpioIrqEnableHook(gpio, enabled);
+        s.gpioIrqEnableHookRunning = false;
     }
     deliverPending();
 }
@@ -1604,6 +1613,11 @@ namespace sim
     void setWfiSpuriousReturns(const uint32_t count)
     {
         s.wfiSpuriousReturns = count;
+    }
+
+    void setGpioIrqEnableHook(std::function<void(uint gpio, bool enabled)> hook)
+    {
+        s.gpioIrqEnableHook = std::move(hook);
     }
 
     void setInterruptBoundaryHook(std::function<void(InterruptBoundary)> hook)
