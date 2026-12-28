@@ -161,10 +161,13 @@ library in `repos\software-arm-incubation\software-arm-lib` stops as on Linux. `
 `--no-debug` leave out the RP2350 part and the debug tools. `--probe-check [--probe-target rp2350|lpc1115]` connects
 OpenOCD with `openocd/sbdap_pico2.cfg` or `openocd/sbdap_lpc1115.cfg` to a plugged in probe and target and only reads
 (`init`, `targets`, `shutdown`); without it the setup touches no hardware. The script only reports whether long paths
-are enabled, it changes nothing. Microsoft Defender scans every extracted file, so extracting the Arm GNU Toolchain
+are enabled, it changes nothing. Step 0 warns about a folder path longer than 19 characters also with long paths
+enabled: the Arm GNU Toolchain fails at 260 characters anyway, and a build puts the folder path twice into its longest
+file names. Microsoft Defender scans every extracted file, so extracting the Arm GNU Toolchain
 takes a while; the script adds no exclusion. Windows 10 is not tested (the script continues after a yes or with
 `--force-distro`), ARM64 is not supported. Offline tests:
-`pwsh -NoProfile -File script/setup/test/test-setup.ps1 <new folder>`.
+`pwsh -NoProfile -File script/setup/test/test-setup.ps1 <new folder>`; give a short new folder (at most 17 characters,
+such as `C:\sbtest`), otherwise the test of the folder path limit is skipped.
 
 ### IDE (Windows)
 Step 5 sets up an IDE as on Linux: `--ide vscode` (default, also with `--yes`), `--ide clion`, `--ide mcuxpresso` (not
