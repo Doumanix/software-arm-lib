@@ -71,6 +71,8 @@
 #   SB_SETUP_FAKE_RUNAS=<file>              run this stub with the checked installer as argument instead of the
 #                                           installer with administrator rights
 #   SB_SETUP_FAKE_KEY=1                     in a console of its own the script does not wait for a key at the end
+#   SB_SETUP_FAKE_DOWNLOAD_TIMEOUT=<s>      seconds without download progress and for a connection attempt
+#                                           instead of 60 and 30
 
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
@@ -1276,12 +1278,20 @@ function Save-SbDownload([string]$Url, [string]$File, [string]$Sha256, [bool]$Fi
         }
         Remove-Item -LiteralPath $target -Force
     }
+    # Below 10 KB/s for 60 s or a connection attempt over 30 s ends as a timeout, which --retry repeats
+    $stall = '60'
+    $connect = '30'
+    if ($env:SB_SETUP_FAKE_DOWNLOAD_TIMEOUT) {
+        $stall = $env:SB_SETUP_FAKE_DOWNLOAD_TIMEOUT
+        $connect = $env:SB_SETUP_FAKE_DOWNLOAD_TIMEOUT
+    }
     Write-SbSay "downloading $Url"
     $code = Invoke-SbLogged $SbCurl @('--proto', $proto, '--proto-redir', '=https', '--fail', '--location', '--silent',
-                                      '--show-error', '--retry', '2', '--output', $part, '--', $Url)
+                                      '--show-error', '--speed-limit', '10240', '--speed-time', $stall,
+                                      '--connect-timeout', $connect, '--retry', '2', '--output', $part, '--', $Url)
     if ($code -ne 0) {
         Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue
-        Stop-SbSetup 2 "download of $Url failed"
+        Stop-SbSetup 2 "download of $Url failed (the connection may be too slow or broken)"
     }
     $actual = (Get-FileHash -LiteralPath $part -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($actual -cne $Sha256) {

@@ -1108,7 +1108,54 @@ if (Start-Case 'mingit wrong hash stops before extracting') {
 if (Start-Case 'mingit download failure stops') {
     $custom = Get-CustomArgs
     Invoke-Setup (@('--yes', '--stop-after', '3') + $custom) @{ SB_SETUP_FAKE_GIT_IN_PATH = 'none' }
-    Assert-Expect 2 'download of file:///nonexistent-sb-setup-test/MinGit-2.56.1.2-64-bit.zip failed'
+    if ($Rc -eq 2 -and (Test-Output ('download of file:///nonexistent-sb-setup-test/MinGit-2.56.1.2-64-bit.zip ' +
+                                     'failed (the connection may be too slow or broken)')) -and
+        (Test-Log '--speed-limit 10240 --speed-time 60 --connect-timeout 30 --retry 2')) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc"
+    }
+}
+
+# A server on 127.0.0.1 takes the connection and never answers (the TLS handshake hangs): curl gives up after the
+# time of SB_SETUP_FAKE_DOWNLOAD_TIMEOUT and tries twice more. The download must stop with exit 2 within HangLimit
+# seconds and remove the .part file an earlier run left there.
+$HangTimeout = 2
+$HangAttempts = 3
+$HangLimit = 60
+function Start-HangingServer {
+    $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    return $listener
+}
+
+function Test-HangingDownload([string]$Url, [string]$Part, [System.Diagnostics.Stopwatch]$Watch) {
+    $seconds = $Watch.Elapsed.TotalSeconds
+    return ($Rc -eq 2 -and (Test-Output "download of $Url failed (the connection may be too slow or broken)") -and
+            $seconds -ge $HangTimeout * $HangAttempts -and $seconds -lt $HangLimit -and
+            -not (Test-Path -LiteralPath $Part))
+}
+
+if (Start-Case 'mingit download that hangs stops') {
+    $custom = Get-CustomArgs
+    $server = Start-HangingServer
+    $base = "https://127.0.0.1:$($server.LocalEndpoint.Port)"
+    $file = 'MinGit-2.56.1.2-64-bit.zip'
+    $part = Join-Path $Dir "downloads\$file.part"
+    New-TextFile $part 'left by an earlier run'
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    Invoke-Setup (@('--yes', '--stop-after', '3') + $custom) @{
+        SB_SETUP_FAKE_GIT_IN_PATH = 'none'; SB_SETUP_FAKE_GIT_BASE_URL = $base
+        SB_SETUP_FAKE_DOWNLOAD_TIMEOUT = [string]$HangTimeout
+    }
+    $watch.Stop()
+    $server.Stop()
+    if ((Test-HangingDownload "$base/$file" $part $watch) -and
+        (Test-Log "--speed-limit 10240 --speed-time $HangTimeout --connect-timeout $HangTimeout --retry 2")) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc after $([int]$watch.Elapsed.TotalSeconds) s"
+    }
 }
 
 # A MinGit ZIP in Work\<name> with the file <inner> (a text file, not a working git) and its SHA-256 in the MinGit
@@ -3279,6 +3326,27 @@ if (Start-Case 'starter wrong hash stops before extracting') {
         Write-Pass
     } else {
         Write-Fail "rc $Rc"
+    }
+}
+
+if (Start-Case 'starter download that hangs stops') {
+    $server = Start-HangingServer
+    $base = "https://127.0.0.1:$($server.LocalEndpoint.Port)"
+    $file = 'PowerShell-7.6.11-win-x64.zip'
+    $part = Join-Path $Dir "downloads\$file.part"
+    New-TextFile $part 'left by an earlier run'
+    $watch = [System.Diagnostics.Stopwatch]::StartNew()
+    Invoke-Starter '--help' @{
+        SB_SETUP_FAKE_PWSH_IN_PATH = 'none'; SB_SETUP_FAKE_PWSH_BASE_URL = $base
+        SB_SETUP_FAKE_DOWNLOAD_TIMEOUT = [string]$HangTimeout
+    }
+    $watch.Stop()
+    $server.Stop()
+    if ((Test-HangingDownload "$base/$file" $part $watch) -and
+        -not (Test-Path -LiteralPath (Join-Path $Dir 'tools'))) {
+        Write-Pass
+    } else {
+        Write-Fail "rc $Rc after $([int]$watch.Elapsed.TotalSeconds) s"
     }
 }
 

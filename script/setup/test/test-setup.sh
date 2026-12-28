@@ -1440,11 +1440,78 @@ for call in download clone; do
 done
 if [[ $RC == 4 ]] &&
    grep -qF "> curl --proto =https --proto-redir =https --fail" "$DIR/setup.log" &&
+   grep -qF -- "--speed-limit 10240 --speed-time 60 --connect-timeout 30 --retry 2" "$DIR/setup.log" &&
    grep -qF "> git -c protocol.allow=never -c protocol.https.allow=always clone" "$DIR/setup.log" &&
    ! grep -qF -e "protocol.file" -e "https,file" "$DIR/setup.log"; then
     pass
 else
     fail "rc $RC: $(cat "$DIR/setup.log")"
+fi
+
+# A server on 127.0.0.1 takes the connection and never answers (the TLS handshake hangs): curl gives up after the
+# time of the hook, tries twice more (3 attempts), and the setup stops as on every failed download, without the
+# .part file an earlier run left there
+HANG_TIMEOUT=2
+HANG_ATTEMPTS=3
+HANG_LIMIT=60
+# The server gets 50 x 0.1 s to give its port; it lives longer than HANG_LIMIT, so that curl ends by its own times
+HANG_START_TRIES=50
+HANG_SERVER=""
+
+stop_hanging_server() {
+    kill "$HANG_SERVER" 2> /dev/null || true
+    wait "$HANG_SERVER" 2> /dev/null || true
+}
+
+# Starts the server in the background, its port goes to DIR/port; false (and the server ended) if no port comes
+start_hanging_server() {
+    local tries=0
+    python3 -c 'import socket, sys, time
+server = socket.socket()
+server.bind(("127.0.0.1", 0))
+server.listen(8)
+print(server.getsockname()[1], flush=True)
+time.sleep(int(sys.argv[1]))' "$((2 * HANG_LIMIT))" > "$DIR/port" &
+    HANG_SERVER=$!
+    while [[ ! -s $DIR/port ]] && ((tries < HANG_START_TRIES)); do
+        sleep 0.1
+        tries=$((tries + 1))
+    done
+    if [[ -s $DIR/port ]]; then
+        return 0
+    fi
+    stop_hanging_server
+    return 1
+}
+
+start "download that hangs stops"
+if ! python3 -c 'import socket' > /dev/null 2>&1; then
+    skip "no python3 for the local server"
+elif ! start_hanging_server; then
+    fail "the local server on 127.0.0.1 gave no port within $HANG_START_TRIES tries"
+else
+    url="https://127.0.0.1:$(cat "$DIR/port")/x.tar.gz"
+    mkdir -p -- "$DIR/downloads"
+    : > "$DIR/downloads/x.tar.gz.part"
+    began=$SECONDS
+    RC=0
+    (
+        # shellcheck source=../selfbus-setup.sh
+        source "$SETUP"
+        SB_LOG="$DIR/setup.log"
+        SB_DOWNLOADS="$DIR/downloads"
+        SB_SETUP_FAKE_DOWNLOAD_TIMEOUT=$HANG_TIMEOUT download_checked "$url" x.tar.gz "$(printf '1%.0s' {1..64})"
+    ) >> "$OUT" 2>&1 < /dev/null || RC=$?
+    took=$((SECONDS - began))
+    stop_hanging_server
+    if [[ $RC == 2 ]] && grep -qF "download of $url failed (the connection may be too slow or broken)" "$OUT" &&
+       grep -qF -- "--speed-limit 10240 --speed-time $HANG_TIMEOUT --connect-timeout $HANG_TIMEOUT --retry 2" \
+           "$DIR/setup.log" &&
+       ((took >= HANG_TIMEOUT * HANG_ATTEMPTS && took < HANG_LIMIT)) && [[ ! -e $DIR/downloads/x.tar.gz.part ]]; then
+        pass
+    else
+        fail "rc $RC after $took s"
+    fi
 fi
 
 start "pico sdk after an interrupted clone"

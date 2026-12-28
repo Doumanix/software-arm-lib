@@ -15,6 +15,8 @@ rem
 rem Test hooks (only for script/setup/test/, not for normal use):
 rem   SB_SETUP_FAKE_PWSH_BASE_URL=<url>   download the ZIP from here (file:// works), the SHA-256 is checked anyway
 rem   SB_SETUP_FAKE_PWSH_IN_PATH=none     take no pwsh from PATH
+rem   SB_SETUP_FAKE_DOWNLOAD_TIMEOUT=<s>  seconds without download progress and for a connection attempt instead
+rem                                       of 60 and 30
 
 setlocal EnableExtensions DisableDelayedExpansion
 
@@ -82,12 +84,18 @@ if /i "%SB_ACTUAL%"=="%SB_PWSH_SHA256%" (
 )
 del /f /q "%SB_ZIP%"
 :fetch
+rem Below 10 KB/s for 60 s or a connection attempt over 30 s ends as a timeout, which --retry repeats
+set "SB_STALL=60"
+set "SB_CONNECT=30"
+if defined SB_SETUP_FAKE_DOWNLOAD_TIMEOUT set "SB_STALL=%SB_SETUP_FAKE_DOWNLOAD_TIMEOUT%"
+if defined SB_SETUP_FAKE_DOWNLOAD_TIMEOUT set "SB_CONNECT=%SB_SETUP_FAKE_DOWNLOAD_TIMEOUT%"
 echo downloading %SB_URL%
-"%SB_SYS%\curl.exe" --proto "%SB_PROTO%" --proto-redir =https --fail --location --silent --show-error --retry 2 ^
+"%SB_SYS%\curl.exe" --proto "%SB_PROTO%" --proto-redir =https --fail --location --silent --show-error ^
+    --speed-limit 10240 --speed-time %SB_STALL% --connect-timeout %SB_CONNECT% --retry 2 ^
     --output "%SB_ZIP%.part" -- "%SB_URL%"
 if not errorlevel 1 goto check
 if exist "%SB_ZIP%.part" del /f /q "%SB_ZIP%.part"
-echo ERROR: download of %SB_URL% failed
+echo ERROR: download of %SB_URL% failed (the connection may be too slow or broken)
 exit /b 2
 :check
 call :sha256 "%SB_ZIP%.part"

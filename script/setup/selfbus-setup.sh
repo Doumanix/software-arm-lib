@@ -52,6 +52,8 @@
 #   SB_SETUP_FAKE_VSCODE_BASE_URL=<url>    the same for VS Code
 #   SB_SETUP_FAKE_VSCODE_EXT_BASE_URL=<url> the same for all VSIX files of the VS Code extensions
 #   SB_SETUP_FAKE_CLION_BASE_URL=<url>     the same for CLion
+#   SB_SETUP_FAKE_DOWNLOAD_TIMEOUT=<s>     seconds without download progress and for a connection attempt instead
+#                                          of 60 and 30
 
 set -euo pipefail
 
@@ -1102,11 +1104,14 @@ download_checked() {
         fi
         rm -f -- "$SB_DOWNLOADS/$file"
     fi
+    # Below 10 KB/s for 60 s or a connection attempt over 30 s ends as a timeout, which --retry repeats
+    local stall=${SB_SETUP_FAKE_DOWNLOAD_TIMEOUT:-60} connect=${SB_SETUP_FAKE_DOWNLOAD_TIMEOUT:-30}
     say "downloading $url"
-    if ! run_logged curl --proto "$proto" --proto-redir =https --fail --location --silent --show-error --retry 2 \
+    if ! run_logged curl --proto "$proto" --proto-redir =https --fail --location --silent --show-error \
+         --speed-limit 10240 --speed-time "$stall" --connect-timeout "$connect" --retry 2 \
          --output "$SB_DOWNLOADS/$file.part" -- "$url"; then
         rm -f -- "$SB_DOWNLOADS/$file.part"
-        die 2 "download of $url failed"
+        die 2 "download of $url failed (the connection may be too slow or broken)"
     fi
     actual=$(sha256sum -- "$SB_DOWNLOADS/$file.part")
     if [[ ${actual%% *} != "$sha256" ]]; then
