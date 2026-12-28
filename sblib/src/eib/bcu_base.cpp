@@ -119,6 +119,14 @@ void BcuBase::loop()
 
     if (restartType != RestartType::None)
     {
+        // The T_ACK of the request can end after TLayer4::loop() above has looked at it. The response to the
+        // request then still waits in its buffer, and disconnect() below would discard it. Send it first.
+        TLayer4::loop();
+        if (bus->sendingFrame())
+        {
+            return;
+        }
+
         // Tests require inspection of the sent telegram before calling softSystemReset().
         // So instead of calling the method after disconnect() in the same loop iteration,
         // let's defer that to the next iteration by moving it to an otherwise unneeded
