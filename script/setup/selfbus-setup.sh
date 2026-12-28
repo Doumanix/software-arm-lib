@@ -960,12 +960,13 @@ step_1() {
         warn "the apps of the profile $name still use the submodule layout: their IDE projects and CMake do not" \
              "find the library in repos/software-arm-lib, so the apps are to look at only"
     fi
-    # The pins of the Pico SDK, picotool and OpenOCD are not yet in the libraries of these profiles
-    if [[ $name != custom && ( ${SB_OPT[no_rp]} == 0 || ${SB_OPT[no_debug]} == 0 ) ]]; then
+    # The libraries of the profiles selfbus and darthyson may not have the pins of the Pico SDK, picotool, OpenOCD and
+    # the IDEs yet; the library of the profile forks has them
+    if [[ ( $name == selfbus || $name == darthyson ) && ( ${SB_OPT[no_rp]} == 0 || ${SB_OPT[no_debug]} == 0 ) ]]; then
         warn "the library of the profile $name may not have the Pico SDK, picotool and OpenOCD pins in" \
              "script/tool-pins.txt yet; step 4 or 6 then stops. --no-rp and --no-debug set up the LPC11xx part only"
     fi
-    if [[ $name != custom && ${SB_OPT[ide]} != none ]]; then
+    if [[ ( $name == selfbus || $name == darthyson ) && ${SB_OPT[ide]} != none ]]; then
         warn "the library of the profile $name may not have the IDE pins in script/tool-pins.txt yet; step 5 then" \
              "stops, --ide none leaves the IDE out"
     fi

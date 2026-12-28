@@ -1246,8 +1246,6 @@ function Invoke-SbStep1 {
         Write-SbWarn "the profile $name may not contain script/build-lpc.cmake yet; step 7 then reports it as FAIL"
         Write-SbWarn ("the apps of the profile $name still use the submodule layout: their IDE projects and CMake " +
                       'do not find the library in repos\software-arm-lib, so the apps are to look at only')
-    }
-    if ($name -ne 'custom') {
         Write-SbWarn ("the library of the profile $name may not have the Windows CMake pin in script/tool-pins.txt " +
                       'yet; step 4 then needs a CMake 3.28 or newer in PATH')
         if ($script:SbOpt.ide -ne 'none') {

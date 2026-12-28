@@ -676,6 +676,25 @@ if (Start-Case 'profile selfbus warns') {
     Assert-Expect 0 'may not contain script/build-lpc.cmake'
 }
 
+if (Start-Case 'profile selfbus warns about the pins') {
+    Invoke-Setup @('--yes', '--dry-run', '--profile', 'selfbus')
+    if (-not (Test-Output 'the library of the profile selfbus may not have the Windows CMake pin')) {
+        Write-Fail 'no warning about the Windows CMake pin'
+    } else {
+        Assert-Expect 0 'the library of the profile selfbus may not have the Windows IDE pins'
+    }
+}
+
+# The library of the profile forks has the pins of CMake and the IDEs
+if (Start-Case 'profile forks warns not about the pins') {
+    Invoke-Setup @('--yes', '--dry-run', '--profile', 'forks')
+    if ((Test-Output 'may not have the Windows CMake pin') -or (Test-Output 'may not have the Windows IDE pins')) {
+        Write-Fail 'warning about the pins of the profile forks'
+    } else {
+        Assert-Expect 0 'profile forks'
+    }
+}
+
 if (Start-Case 'profile darthyson branches') {
     Invoke-Setup @('--yes', '--dry-run', '--profile', 'darthyson')
     Assert-Expect 0 'software-arm-incubation.git (dev/apps-lib-refactor)'

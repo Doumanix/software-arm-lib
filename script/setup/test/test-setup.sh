@@ -1304,8 +1304,18 @@ else
 fi
 
 start "no pins warning with no-rp and no-debug"
-run --yes --dry-run --profile forks --no-rp --no-debug
+run --yes --dry-run --profile selfbus --no-rp --no-debug
 if [[ $RC == 0 ]] && ! grep -qF "may not have the Pico SDK" "$OUT"; then
+    pass
+else
+    fail "rc $RC"
+fi
+
+# The library of the profile forks has the pins of the Pico SDK, picotool, OpenOCD and the IDEs
+start "profile forks warns not about the pins"
+run --yes --dry-run --profile forks
+if [[ $RC == 0 ]] && grep -qF "profile forks" "$OUT" && ! grep -qF "may not have the Pico SDK" "$OUT" &&
+   ! grep -qF "may not have the IDE pins" "$OUT"; then
     pass
 else
     fail "rc $RC"
@@ -1756,10 +1766,10 @@ done
 
 # IDE: VS Code and its extensions from the fixtures
 start "profile without ide pins names ide none"
-run --yes --dry-run --profile forks
+run --yes --dry-run --profile selfbus
 if [[ $RC == 0 ]] && grep -qF "may not have the IDE pins in script/tool-pins.txt yet; step 5 then stops" "$OUT"; then
     OUT="$DIR.none.out"
-    run --yes --dry-run --profile forks --ide none
+    run --yes --dry-run --profile selfbus --ide none
     if [[ $RC == 0 ]] && ! grep -qF "may not have the IDE pins" "$OUT"; then pass; else fail "warning with ide none"; fi
 else
     fail "rc $RC"
