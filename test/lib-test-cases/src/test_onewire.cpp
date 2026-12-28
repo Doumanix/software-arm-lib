@@ -13,7 +13,7 @@
  * line low in this wait and releases it in the next one.
  *
  * Limit of the host: the waits have no duration, so a write slot of a 1 and one of a 0 look the same (low, then high;
- * only the times differ, onewire.cpp:105-120). The tests see the kind and the order of the waits and the levels, not
+ * only the times differ, onewire.cpp:135-150). The tests see the kind and the order of the waits and the levels, not
  * the bits the driver writes. For the search with several devices each search therefore names the device it is
  * expected to end at, in the order of the search algorithm: at a new discrepancy the 0 branch first, at the last
  * discrepancy of the search before the 1 branch, at an earlier discrepancy the branch of the search before. The
@@ -52,7 +52,7 @@ namespace
     constexpr size_t MAX_WAITS = 1000;
 
     /// OneWireReset() waits for the line to come high: retries starts at 125 and is decremented before each wait,
-    /// at 0 the reset gives up (onewire.cpp:53, 62-72)
+    /// at 0 the reset gives up (onewire.cpp:85, 94-103)
     constexpr size_t RESET_RETRIES = 125;
     constexpr size_t RESET_HIGH_WAIT_LIMIT = RESET_RETRIES - 1;
 
@@ -73,11 +73,11 @@ namespace
     using Rom = std::array<uint8_t, ROM_BYTES>;
 
     /// Waits of OneWireReset() with the line high from the start: wait for high, reset pulse, presence sample, rest
-    /// of the slot (onewire.cpp:62-87)
+    /// of the slot (onewire.cpp:94-117)
     const Trace RESET_WAITS{Drive::Released, Drive::Low, Drive::Released, Drive::Released};
-    /// Waits of OneWireWriteBit() for a 1 and for a 0: low, then high (onewire.cpp:105-120)
+    /// Waits of OneWireWriteBit() for a 1 and for a 0: low, then high (onewire.cpp:135-150)
     const Trace WRITE_SLOT{Drive::Low, Drive::High};
-    /// Waits of OneWireReadBit(): low, sample, rest of the slot (onewire.cpp:140-149)
+    /// Waits of OneWireReadBit(): low, sample, rest of the slot (onewire.cpp:169-178)
     const Trace READ_SLOT{Drive::Low, Drive::Released, Drive::Released};
 
     Trace repeat(const Trace& waits, const size_t times)
@@ -203,12 +203,16 @@ namespace
         /// @return true if the interrupt of the pin is enabled (GPIOnIE, UM10398 Table 179).
         [[nodiscard]] static bool interruptEnabled() { return (port()->IE & mask()) != 0; }
 
+        /// @return true if the interrupt of the pin was enabled in a wait since the model was created.
+        [[nodiscard]] bool interruptEnabledInWait() const { return interruptInWait; }
+
         /// @return The level digitalRead() sees.
         [[nodiscard]] static bool level() { return digitalRead(LINE_PIN); }
 
     private:
         size_t lowWaits;
         size_t waitCount = 0; //!< all waits since the model was created
+        bool interruptInWait = false;
         Drive previous = Drive::Released;
         std::deque<bool> answers;
         Trace waits;
@@ -270,6 +274,7 @@ namespace
                 setLine(!holding && !heldFromStart);
             }
             waits.push_back(drive);
+            interruptInWait = interruptInWait || interruptEnabled();
             previous = drive;
             waitCount++;
             return false;
@@ -312,7 +317,7 @@ TEST_CASE("OneWire reset: no device answers", "[onewire]")
 
 TEST_CASE("OneWire reset: line low at the start, then high", "[onewire]")
 {
-    // The line comes high after three waits; the reset then waits once more before the pulse (onewire.cpp:72-75)
+    // The line comes high after three waits; the reset then waits once more before the pulse (onewire.cpp:103-106)
     constexpr size_t LOW_WAITS = 3;
     constexpr size_t EXTRA_WAIT = 1;
     OneWireLineModel line(LOW_WAITS);
@@ -339,16 +344,48 @@ TEST_CASE("OneWire reset: line held low gives up at the limit", "[onewire]")
     REQUIRE_FALSE(OneWireLineModel::driven());
 }
 
-TEST_CASE("OneWire reset: line held low enables the pin interrupt again", "[onewire]")
+TEST_CASE("OneWire: pin interrupt off in the waits, afterwards as before the call", "[onewire]")
 {
-    // The model starts with the interrupt disabled; the reset disables it at its start and enables it on return
-    OneWireLineModel line(MAX_WAITS);
+    // A call of the driver with the line it runs on and the answers of the devices
+    struct InterruptCase
+    {
+        const char* name;
+        size_t lowWaits;
+        std::vector<bool> answers;
+        void (*call)(const OneWire&);
+    };
+    constexpr uint8_t BYTE = 0xCC;
+    const std::vector<InterruptCase> cases{
+            {"reset", 0, {false}, [](const OneWire& wire) { wire.OneWireReset(); }},
+            {"reset, line held low", MAX_WAITS, {}, [](const OneWire& wire) { wire.OneWireReset(); }},
+            {"write bit", 0, {}, [](const OneWire& wire) { wire.OneWireWriteBit(1); }},
+            {"write byte", 0, {}, [](const OneWire& wire) { wire.OneWireWrite(BYTE); }},
+            {"write bytes", 0, {},
+             [](const OneWire& wire)
+             {
+                 const uint8_t bytes[] = {BYTE, BYTE};
+                 wire.OneWireWriteBytes(bytes, static_cast<uint16_t>(sizeof(bytes)));
+             }},
+            {"read bit", 0, {true}, [](const OneWire& wire) { wire.OneWireReadBit(); }},
+            {"read byte", 0, lsbFirst(BYTE), [](const OneWire& wire) { wire.OneWireRead(); }},
+            {"power off", 0, {}, [](const OneWire& wire) { wire.OneWireDePower(); }},
+    };
+    const bool enabledBefore = GENERATE(false, true);
+    const InterruptCase& interruptCase = GENERATE_REF(from_range(cases));
+    CAPTURE(interruptCase.name, enabledBefore);
+    OneWireLineModel line(interruptCase.lowWaits);
     OneWire wire;
     wire.OneWireInit(LINE_PIN);
-    REQUIRE_FALSE(OneWireLineModel::interruptEnabled());
+    line.answer(interruptCase.answers);
+    if (enabledBefore)
+    {
+        pinEnableInterrupt(LINE_PIN);
+    }
 
-    REQUIRE_FALSE(wire.OneWireReset());
-    REQUIRE(OneWireLineModel::interruptEnabled());
+    interruptCase.call(wire);
+
+    REQUIRE_FALSE(line.interruptEnabledInWait());
+    REQUIRE(OneWireLineModel::interruptEnabled() == enabledBefore);
 }
 
 TEST_CASE("OneWire write bit: write slot, line driven high afterwards", "[onewire]")

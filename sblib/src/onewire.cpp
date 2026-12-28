@@ -13,6 +13,39 @@
 
 #include <sblib/onewire.h>
 
+namespace
+{
+    /**
+     * @brief Disables the interrupt of a pin for its lifetime, so the slots are not interrupted by it, and restores
+     *        the state from before when it ends, also on an early return.
+     */
+    class PinInterruptPause
+    {
+    public:
+        explicit PinInterruptPause(const uint32_t pin) :
+            pin(pin),
+            wasEnabled(pinInterruptEnabled(pin))
+        {
+            pinDisableInterrupt(pin);
+        }
+
+        ~PinInterruptPause()
+        {
+            if (wasEnabled)
+            {
+                pinEnableInterrupt(pin);
+            }
+        }
+
+        PinInterruptPause(const PinInterruptPause&) = delete;
+        PinInterruptPause& operator=(const PinInterruptPause&) = delete;
+
+    private:
+        const uint32_t pin;
+        const bool wasEnabled;
+    };
+} // namespace
+
 /*****************************************************************************
 ** Function name:  OneWireInit
 **
@@ -52,7 +85,7 @@ bool OneWire::OneWireReset() const
     bool bRet = false;
     uint8_t retries = 125;
 
-    pinDisableInterrupt(this->pin);
+    const PinInterruptPause pause(pin);
     // note if the bus was low to start with
     const bool bHigh = digitalRead(this->pin);
     pinMode(this->pin, INPUT | PULL_UP);
@@ -64,7 +97,6 @@ bool OneWire::OneWireReset() const
         // wait until the wire is high... just in case
         if (--retries == 0)
         {
-            pinEnableInterrupt(pin);
             return false;
         }
         delayMicroseconds(2);
@@ -83,7 +115,6 @@ bool OneWire::OneWireReset() const
     delayMicroseconds(70);
     bRet = !digitalRead(this->pin);
     delayMicroseconds(410);
-    pinEnableInterrupt(this->pin);
     return bRet;
 }
 
@@ -101,7 +132,7 @@ bool OneWire::OneWireReset() const
 *****************************************************************************/
 void OneWire::OneWireWriteBit(const uint8_t uValue) const
 {
-    pinDisableInterrupt(this->pin);
+    const PinInterruptPause pause(pin);
     if (uValue & 1)
     {
         pinMode(this->pin, OUTPUT); // drive output low
@@ -118,7 +149,6 @@ void OneWire::OneWireWriteBit(const uint8_t uValue) const
         digitalWrite(this->pin, 1); // drive output high
         delayMicroseconds(5);
     }
-    pinEnableInterrupt(this->pin);
 }
 
 /*****************************************************************************
@@ -136,7 +166,7 @@ uint8_t OneWire::OneWireReadBit() const
 {
     uint8_t uRet;
 
-    pinDisableInterrupt(this->pin);
+    const PinInterruptPause pause(pin);
     pinMode(this->pin, OUTPUT);
     digitalWrite(this->pin, 0);
     delayMicroseconds(3);
@@ -147,7 +177,6 @@ uint8_t OneWire::OneWireReadBit() const
     delayMicroseconds(10);
     uRet = digitalRead(this->pin);
     delayMicroseconds(53);
-    pinEnableInterrupt(this->pin);
     return uRet;
 }
 
@@ -178,12 +207,11 @@ void OneWire::OneWireWrite(const uint8_t v) const
 
     if (!this->m_bParasitePowerMode)
     {
-        pinDisableInterrupt(this->pin);
+        const PinInterruptPause pause(pin);
         pinMode(this->pin, INPUT);
 #if !(ONEWIRE_INTERNAL_PULLUP)
         digitalWrite(pin, 0); // otherwise it's left high
 #endif
-        pinEnableInterrupt(this->pin);
     }
 }
 
@@ -207,12 +235,11 @@ void OneWire::OneWireWriteBytes(const uint8_t* buf, const uint16_t count) const
         this->OneWireWrite(buf[i]);
     if (!this->m_bParasitePowerMode)
     {
-        pinDisableInterrupt(this->pin);
+        const PinInterruptPause pause(pin);
         pinMode(this->pin, INPUT);
 #if !ONEWIRE_INTERNAL_PULLUP
         digitalWrite(pin, 0);
 #endif
-        pinEnableInterrupt(this->pin);
     }
 }
 
@@ -307,10 +334,9 @@ void OneWire::OneWireSkip() const
 *****************************************************************************/
 void OneWire::OneWireDePower() const
 {
-    pinDisableInterrupt(this->pin);
+    const PinInterruptPause pause(pin);
     pinMode(this->pin, INPUT);
     digitalWrite(this->pin, 0); // disable pull-up too
-    pinEnableInterrupt(this->pin);
 }
 
 #if ONEWIRE_SEARCH

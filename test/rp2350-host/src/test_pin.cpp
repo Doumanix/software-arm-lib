@@ -359,6 +359,23 @@ TEST_CASE_METHOD(PinFixture, "Pin interrupt modes select and retain SDK events",
     }
 }
 
+TEST_CASE_METHOD(PinFixture, "Pin interrupt state reported as the switches set it", "[pin]")
+{
+    pinInterruptMode(TestPin, INTERRUPT_EDGE_FALLING);
+    REQUIRE_FALSE(pinInterruptEnabled(TestPin));
+    pinEnableInterrupt(TestPin);
+    REQUIRE(pinInterruptEnabled(TestPin));
+    REQUIRE(sim::pinIrqEvents(TestPin) == GPIO_IRQ_EDGE_FALL);
+    pinDisableInterrupt(TestPin);
+    REQUIRE_FALSE(pinInterruptEnabled(TestPin));
+    REQUIRE(sim::pinIrqEvents(TestPin) == 0);
+    pinInterruptMode(TestPin, INTERRUPT_EDGE_FALLING | INTERRUPT_ENABLED);
+    REQUIRE(pinInterruptEnabled(TestPin));
+    pinInterruptMode(TestPin, INTERRUPT_EDGE_FALLING);
+    REQUIRE_FALSE(pinInterruptEnabled(TestPin));
+    REQUIRE_FALSE(pinInterruptEnabled(NotConnectedPin));
+}
+
 TEST_CASE_METHOD(PinFixture, "Pin IRQ registration dispatch disable and reenable", "[pin]")
 {
     irqCalls = 0;

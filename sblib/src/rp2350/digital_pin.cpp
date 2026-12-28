@@ -54,6 +54,10 @@ namespace
     // GPIO interrupt events (GPIO_IRQ_xxx) per pin, set by pinInterruptMode()
     uint8_t interruptEvents[NUM_BANK0_GPIOS];
 
+    // GPIO interrupt switched on per pin, for pinInterruptEnabled(). One byte per pin, so that a switch in an
+    // interrupt changes no other pin.
+    bool interruptEnabled[NUM_BANK0_GPIOS];
+
     // Open-drain GPIOs (openDrainGpios): logical value 1 and direction output, bit n = GPIOn
     uint64_t openDrainHigh = 0;
     uint64_t openDrainOutputs = 0;
@@ -287,7 +291,8 @@ void pinInterruptMode(const uint32_t pin, const uint16_t interruptMode, const ui
     interruptEvents[gpio] = static_cast<uint8_t>(gpioInterruptEvents(interruptMode));
     gpio_acknowledge_irq(gpio, AllInterruptEvents); // discard edges detected before
 
-    if (interruptMode & INTERRUPT_ENABLED)
+    interruptEnabled[gpio] = (interruptMode & INTERRUPT_ENABLED) != 0;
+    if (interruptEnabled[gpio])
     {
         gpio_set_irq_enabled(gpio, interruptEvents[gpio], true);
     }
@@ -301,6 +306,7 @@ void pinEnableInterrupt(const uint32_t pin)
         return;
     }
 
+    interruptEnabled[gpio] = true;
     gpio_set_irq_enabled(gpio, interruptEvents[gpio], true);
 }
 
@@ -313,6 +319,18 @@ void pinDisableInterrupt(const uint32_t pin)
     }
 
     gpio_set_irq_enabled(gpio, AllInterruptEvents, false);
+    interruptEnabled[gpio] = false;
+}
+
+bool pinInterruptEnabled(const uint32_t pin)
+{
+    const uint32_t gpio = digitalPinToGpio(pin);
+    if (!isValidGpio(gpio))
+    {
+        return false;
+    }
+
+    return interruptEnabled[gpio];
 }
 
 void portMode(const uint8_t portNum, uint32_t pinMask, const uint32_t mode)
