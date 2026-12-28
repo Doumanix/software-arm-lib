@@ -275,6 +275,35 @@ namespace
     constexpr uint8_t DHT11_HUMIDITY = 45;
     constexpr uint8_t DHT11_TEMPERATURE = 23;
     const Telegram DHT11_TELEGRAM = withChecksum(DHT11_HUMIDITY, 0, DHT11_TEMPERATURE, 0);
+
+    /// The answer starts with the response low and high, then each bit is a low and a high
+    constexpr size_t RESPONSE_PULSES = 2;
+    constexpr size_t PULSES_PER_BIT = 2;
+    /// A bit in the middle of the telegram, at which the line hangs in the tests of a timeout
+    constexpr size_t HANG_BIT = 20;
+    /// The last bit of the telegram, its high is followed by no further low of a bit
+    constexpr size_t LAST_BIT = (TELEGRAM_BYTES * BITS_PER_BYTE) - 1;
+
+    /// The timeout of expectPulse() is 1000 us in clock cycles (DHT::DHTInit()), it counts them as passes and gives
+    /// up after that many passes of the level
+    constexpr uint32_t TIMEOUT_US = 1000;
+    constexpr uint32_t HZ_PER_MHZ = 1000000;
+
+    /**
+     * @return The answer with DHT22_EXAMPLE up to bit @p bit: without the low of this bit, after which the line
+     *         stays as it is (held low), or with its low, after which the line stays high.
+     */
+    Pulses answerUpTo(const size_t bit, const bool withLow)
+    {
+        Pulses pulses = answer(DHT22_EXAMPLE);
+        size_t length = RESPONSE_PULSES + (bit * PULSES_PER_BIT);
+        if (withLow)
+        {
+            length++;
+        }
+        pulses.resize(length);
+        return pulses;
+    }
 } // namespace
 
 // Called by the instrumented dht.cpp before each load and store, see the file comment. The parameter types are the
@@ -318,6 +347,8 @@ TEST_CASE("DHT: pin interrupt off while the pulses are read, afterwards as befor
             {"line held low", {}, false, false},
             {"response, then no data", {{false, RESPONSE_LOW_US * PASSES_PER_US}}, true, false},
             {"checksum wrong", answer(wrongChecksum), true, false},
+            {"low of a bit hangs", answerUpTo(HANG_BIT, false), false, false},
+            {"high of a bit hangs", answerUpTo(HANG_BIT, true), true, false},
     };
     const bool enabledBefore = GENERATE(false, true);
     const InterruptCase& interruptCase = GENERATE_REF(from_range(cases));
@@ -367,6 +398,47 @@ TEST_CASE("DHT: response low, then the line stays high", "[dht]")
     REQUIRE(dht._lastError == ERROR_NOT_PRESENT);
 }
 
+TEST_CASE("DHT: the line hangs in the middle of the telegram", "[dht]")
+{
+    const bool lowHangs = GENERATE(true, false);
+    CAPTURE(lowHangs);
+    DhtLineModel line(answerUpTo(HANG_BIT, !lowHangs), !lowHangs);
+    DHT dht;
+    dht.DHTInit(LINE_PIN, DHT22);
+
+    REQUIRE_FALSE(dht.readData(true));
+    REQUIRE(dht._lastError == ERROR_DATA_TIMEOUT);
+    REQUIRE(line.answerRead());
+}
+
+TEST_CASE("DHT: the high of the last bit does not end", "[dht]")
+{
+    // No low of a further bit follows, so only the count of this high shows the timeout
+    DhtLineModel line(answerUpTo(LAST_BIT, true));
+    DHT dht;
+    dht.DHTInit(LINE_PIN, DHT22);
+
+    REQUIRE_FALSE(dht.readData(true));
+    REQUIRE(dht._lastError == ERROR_DATA_TIMEOUT);
+    REQUIRE(line.answerRead());
+}
+
+TEST_CASE("DHT: the low of a bit is longer than the timeout, then the telegram goes on", "[dht]")
+{
+    // One pass more than the timeout: the low ends right after the pass in which expectPulse() gives up, so the
+    // following high counts its passes and only the count of the low shows the timeout. Bit 20 of DHT22_EXAMPLE is
+    // a 0: read as a bit it would turn into a 1 and give a wrong checksum.
+    const uint32_t timeoutPasses = TIMEOUT_US * (SystemCoreClock / HZ_PER_MHZ);
+    Pulses pulses = answer(DHT22_EXAMPLE);
+    pulses[RESPONSE_PULSES + (HANG_BIT * PULSES_PER_BIT)].passes = timeoutPasses + 1;
+    DhtLineModel line(pulses);
+    DHT dht;
+    dht.DHTInit(LINE_PIN, DHT22);
+
+    REQUIRE_FALSE(dht.readData(true));
+    REQUIRE(dht._lastError == ERROR_DATA_TIMEOUT);
+}
+
 TEST_CASE("DHT: wrong checksum", "[dht]")
 {
     Telegram telegram = DHT22_EXAMPLE;
@@ -414,4 +486,52 @@ TEST_CASE("DHT11: telegram with integer values", "[dht]")
     REQUIRE(dht._lastError == ERROR_NONE);
     REQUIRE(dht._lastHumidity == Approx(DHT11_HUMIDITY));
     REQUIRE(dht._lastTemperature == Approx(DHT11_TEMPERATURE));
+}
+
+TEST_CASE("DHT: pulses of more than 255 passes", "[dht]")
+{
+    // A fast CPU passes the loop of expectPulse() more often than 255 times in a pulse. With 10 passes per
+    // microsecond a bit is 500 passes low and 260 (0) or 700 (1) high; in 8 bits a 1 would look like a 0 (244 low,
+    // 188 high).
+    constexpr uint32_t FAST_PASSES_PER_US = 10;
+    DhtLineModel line(answer(DHT22_EXAMPLE, FAST_PASSES_PER_US));
+    DHT dht;
+    dht.DHTInit(LINE_PIN, DHT22);
+
+    REQUIRE(dht.readData(true));
+    REQUIRE(dht._lastHumidity == Approx(DHT22_EXAMPLE_HUMIDITY));
+    REQUIRE(dht._lastTemperature == Approx(DHT22_EXAMPLE_TEMPERATURE));
+}
+
+TEST_CASE("DHT: pulses of a multiple of 256 passes are no timeout", "[dht]")
+{
+    // 0 is the timeout of expectPulse(). With 128 passes per microsecond each pulse of the answer is a multiple of
+    // 256 passes (50 us: 6400 = 25 * 256), all below the timeout of 1000 us in clock cycles (48000 at 48 MHz).
+    constexpr uint32_t MULTIPLE_PASSES_PER_US = 128;
+    DhtLineModel line(answer(DHT22_EXAMPLE, MULTIPLE_PASSES_PER_US));
+    DHT dht;
+    dht.DHTInit(LINE_PIN, DHT22);
+
+    REQUIRE(dht.readData(true));
+    REQUIRE(dht._lastHumidity == Approx(DHT22_EXAMPLE_HUMIDITY));
+}
+
+TEST_CASE("DHT: a pulse of 65536 passes is no timeout with a fast clock", "[dht]")
+{
+    // DHTInit() takes the timeout from SystemCoreClock: at 150 MHz (RP2350) 1000 us are 150000 clock cycles, so a
+    // count of 65536 passes, 0 in 16 bits, is no timeout. The low of the first bit is that long.
+    constexpr uint32_t FAST_CLOCK_HZ = 150000000;
+    constexpr uint32_t LONG_PULSE_PASSES = 65536;
+    constexpr size_t FIRST_BIT_LOW = 2; // after the response low and high
+    const uint32_t savedClock = SystemCoreClock;
+    SystemCoreClock = FAST_CLOCK_HZ;
+    Pulses pulses = answer(DHT22_EXAMPLE);
+    pulses[FIRST_BIT_LOW].passes = LONG_PULSE_PASSES;
+    DhtLineModel line(pulses);
+    DHT dht;
+    dht.DHTInit(LINE_PIN, DHT22);
+    SystemCoreClock = savedClock;
+
+    REQUIRE(dht.readData(true));
+    REQUIRE(dht._lastHumidity == Approx(DHT22_EXAMPLE_HUMIDITY));
 }

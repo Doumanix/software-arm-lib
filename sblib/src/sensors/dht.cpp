@@ -14,6 +14,12 @@
 #include <sblib/internal/pin_interrupt_pause.h>
 #include <cmath>
 
+namespace
+{
+    constexpr uint8_t DATA_BITS = 40;    //!< bits of a telegram: humidity, temperature (2 bytes each) and checksum
+    constexpr uint8_t BITS_PER_BYTE = 8; //!< most significant bit first
+} // namespace
+
 
 /*****************************************************************************
 ** Function name:  DHTInit
@@ -60,7 +66,6 @@ bool DHT::readData(const bool bForceRead)
         return bRet;
     }
 
-    uint8_t cycles[80];
     this->_lastReadTime = currenttime;
     // Reset 40 bits of received data to zero.
     this->DHT_data[0] = this->DHT_data[1] = this->DHT_data[2] = this->DHT_data[3] = this->DHT_data[4] = 0;
@@ -104,38 +109,28 @@ bool DHT::readData(const bool bForceRead)
             return bRet;
         }
 
-        for (uint8_t i = 0; i < 80; i += 2)
+        // Each bit is a low of ~50 microseconds and a high, which is shorter (0) or longer (1) than the low. The
+        // bit is evaluated before the next low, the counts are kept in full (up to _maxcycles, the clock cycles of
+        // 1000 us: above 65535 for a clock above 65.5 MHz).
+        for (uint8_t bit = 0; bit < DATA_BITS; ++bit)
         {
-            cycles[i] = this->expectPulse(0);
-            cycles[i + 1] = this->expectPulse(1);
+            const uint32_t lowCycles = expectPulse(0);
+            const uint32_t highCycles = expectPulse(1);
+            if ((lowCycles == 0) || (highCycles == 0))
+            {
+                _lastError = ERROR_DATA_TIMEOUT;
+                return bRet;
+            }
+            DHT_data[bit / BITS_PER_BYTE] <<= 1;
+            if (highCycles > lowCycles)
+            {
+                DHT_data[bit / BITS_PER_BYTE] |= 1;
+            }
         }
         // Timing critical code is now complete, the pin interrupt is restored here.
     }
 
-    // Inspect pulses and determine which ones are 0 (high state cycle count < low
-    for (uint8_t i = 0; i < 40 && this->_lastError == ERROR_NONE; ++i)
-    {
-        // state cycle count), or 1 (high state cycle count > low state cycle count).
-        const uint8_t lowCycles = cycles[2 * i];
-        const uint8_t highCycles = cycles[2 * i + 1];
-        if ((lowCycles == 0) || (highCycles == 0))
-        {
-            this->_lastError = ERROR_DATA_TIMEOUT;
-            break;
-        }
-        // Now compare the low and high cycle times to see if the bit is a 0 or 1.
-        this->DHT_data[i / 8] <<= 1;
-        if (highCycles > lowCycles)
-        {
-            // High cycles are greater than 50us low cycle count, must be a 1.
-            this->DHT_data[i / 8] |= 1;
-        }
-    }
-
-    // Check we read 40 bits and that the checksum matches.
-    if (this->_lastError != ERROR_NONE)
-        return bRet;
-
+    // All 40 bits are read, every error returned above. Check that the checksum matches.
     if (this->DHT_data[4] != ((unsigned)(this->DHT_data[0] + this->DHT_data[1] + this->DHT_data[2] + this->DHT_data[3]) & 0xFF))
     {
         this->_lastError = ERROR_CHECKSUM;
