@@ -307,6 +307,26 @@ else()
     message(FATAL_ERROR "Unknown architecture ${SBLIB_ARCHITECTURE}. (project ${PROJECT_NAME})")
 endif()
 
+# The DHT tests model the sensor line in the reads of the driver, which has no wait between them: dht.cpp calls a
+# __asan_* function before each load and store (-fsanitize=address in outline mode, without its runtime), and
+# src/test_dht.cpp implements them. The same as the access profile above, but clang-tidy does not take
+# -fsanitize=kernel-address for the MinGW target. GCC only, and not with the access profile, which implements these
+# functions itself. The sblib always defines sblib_x86 and sblib_x64 in one directory: the source property set there
+# holds for the target of either architecture.
+if((CMAKE_CXX_COMPILER_ID STREQUAL "GNU") AND (NOT SBLIB_TEST_ACCESS_PROFILE))
+    cmake_path(SET DHT_SOURCE NORMALIZE "${SBLIB_PATH}/src/sensors/dht.cpp")
+    set(DHT_INSTRUMENTATION
+        -fsanitize=address -fsanitize-recover=address
+        --param=asan-instrumentation-with-call-threshold=0 --param=asan-stack=0 --param=asan-globals=0
+    )
+    set_source_files_properties(${DHT_SOURCE} TARGET_DIRECTORY sblib_x64
+        PROPERTIES COMPILE_OPTIONS "${DHT_INSTRUMENTATION}"
+    )
+    foreach(target ${TARGET_X86} ${TARGET_X64})
+        target_sources(${target} PRIVATE src/test_dht.cpp)
+    endforeach()
+endif()
+
 # Time limit of each CTest test, a net for a loop of the code under test that runs no wait hook: the I2C bus model
 # ends a call with too many waits itself, with the test case in its message (cpu-emu/i2c_bus_model.h). A run of the
 # whole suite takes about 30 s; 300 s leave room for a slow runner and end a hang well before the default of 1500 s.

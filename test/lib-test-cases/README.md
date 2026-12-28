@@ -43,4 +43,5 @@ Memory access profile (x64, GCC only):
 This preset compiles the sblib with compiler generated calls for every load and store and counts
 them in test/sblib/src/access_profile.cpp. The sources of the sblib stay unchanged. The test
 src/knx/test_mask0701_profile.cpp prints the accesses of typical operations with a MultiSensorAktor
-like configuration. All other test cases run in this build as well.
+like configuration. All other test cases run in this build as well, except the DHT tests
+(src/test_dht.cpp): they implement the same compiler generated calls for dht.cpp themselves.
