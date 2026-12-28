@@ -36,6 +36,9 @@
 # in2-systemb-test (tests/sensors/binary-input, after in4-bcu2-test) is built and run in the Release configuration (release-x64,
 # ctest -C Release, about 2 minutes instead of 4 for Debug), has no catalogue and so no [katalog] evaluation; red also if its test program is
 # missing or lists 0 test cases; JUnit as the artifact in2-hosttest-junit, uploaded right after in4-hosttest-junit. The out8 busfail probes need GNU ld --wrap, which ubuntu-24.04 has.
+# rol-jal-bim112-test (tests/actuators/blind-shutter, right after out8-bcu1-test): Debug as out8-bcu1-test, but no catalogue (the suite
+# has no [katalog] cases); red: ctest error, no registered test, test program missing, 0 listed test cases; a missing test project is a
+# ::warning::. Its bus fail probes need GNU ld --wrap as well. JUnit as the artifact rol-jal-hosttest-junit, uploaded right after out8-hosttest-junit.
 # The job is skipped in private repositories, which bring their own CI.
 # Job lpc (LPC1115 images against the baseline) with scripts/lpc_check.py of the CI repository CI_REPO
 # (selfbus-rp235x-ci of the same owner) at the fixed commit CI_REPO_REF; anything but a full commit SHA (also the placeholder
@@ -417,6 +420,36 @@ jobs:
             failed=${failed:-unknown}
           fi
           echo "out8-bcu1-test: [out8-abweichung] ${deviations} cases, ${failed} failing (reported only)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Host tests (app, rol-jal-bim112-test x64)
+        shell: bash
+        run: |
+          # As out8-bcu1-test, but without a catalogue (the suite has no [katalog] cases). Red: build or CTest error, no registered
+          # test, test program missing, program lists 0 test cases. The bus fail probes need GNU ld --wrap. A ref without the test
+          # project is no error.
+          dir=apps/tests/actuators/blind-shutter/rol-jal-bim112-test
+          junit="$RUNNER_TEMP/rol-jal-hosttest-junit"
+          mkdir -p "$junit"
+          if [ ! -f "$dir/CMakeLists.txt" ]; then
+            echo "::warning::rol-jal-bim112-test: no test project on app ref ${APP_REF} ($dir/CMakeLists.txt missing), not tested"
+            echo "rol-jal-bim112-test: no test project on app ref ${APP_REF} ($dir/CMakeLists.txt missing), skipped (warning)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          cd "$dir"
+          cmake --preset x64
+          # the build preset debug-x64 of the test project names its test programs (ctest runs every program of the test project)
+          cmake --build --preset debug-x64
+          ctest --test-dir cmake-build/x64 -C Debug --output-on-failure --no-tests=error --output-junit "$junit/ctest.xml"
+          exe=cmake-build/x64/Debug/rol-jal-bim112-test_x64
+          if [ ! -x "$exe" ]; then echo "rol-jal-bim112-test: $exe MISSING" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          # Catch 2 exits with min(number of listed cases, 255); any other exit code is an error of the test program
+          rc=0
+          out=$("$exe" --list-test-names-only) || rc=$?
+          n=$(printf '%s\n' "$out" | tr -d '\r' | awk 'NF { n++ } END { print n + 0 }')
+          exp=$n
+          if [ "$n" -gt 255 ]; then exp=255; fi
+          if [ "$rc" -ne "$exp" ]; then echo "rol-jal-bim112-test: listing FAILED (exit $rc, $n names)" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          if [ "$n" -eq 0 ]; then echo "rol-jal-bim112-test: $exe lists no test cases" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          echo "rol-jal-bim112-test: CTest passed, $n test cases" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Host tests (app, out8-rp-mono-test x64)
         shell: bash
         run: |
@@ -658,6 +691,14 @@ jobs:
         with:
           name: out8-hosttest-junit
           path: ${{ runner.temp }}/out8-hosttest-junit
+          retention-days: 14
+          if-no-files-found: ignore
+      - name: Upload rol-jal host test JUnit
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: rol-jal-hosttest-junit
+          path: ${{ runner.temp }}/rol-jal-hosttest-junit
           retention-days: 14
           if-no-files-found: ignore
       - name: Upload common host test JUnit
