@@ -193,8 +193,7 @@ public:
      * service routine of the SPI controller.
      * The number of bits per frame depends on the configured data size - @see setDataSize() above.
      *
-     * Before the transfer starts, the specified slave select pin is pulled
-     * to low. After the transfer, the slave select pin is deactivated (pulled high).
+     * The slave select pin is not handled here; the caller drives it.
      *
      * @param sndData   - pointer to the send data.
      * @param bytes     - number of bytes to send.

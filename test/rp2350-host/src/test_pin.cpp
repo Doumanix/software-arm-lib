@@ -359,6 +359,80 @@ TEST_CASE_METHOD(PinFixture, "Pin interrupt modes select and retain SDK events",
     }
 }
 
+TEST_CASE_METHOD(PinFixture, "Pin interrupt state reported as the switches set it", "[pin]")
+{
+    pinInterruptMode(TestPin, INTERRUPT_EDGE_FALLING);
+    REQUIRE_FALSE(pinInterruptEnabled(TestPin));
+    pinEnableInterrupt(TestPin);
+    REQUIRE(pinInterruptEnabled(TestPin));
+    REQUIRE(sim::pinIrqEvents(TestPin) == GPIO_IRQ_EDGE_FALL);
+    pinDisableInterrupt(TestPin);
+    REQUIRE_FALSE(pinInterruptEnabled(TestPin));
+    REQUIRE(sim::pinIrqEvents(TestPin) == 0);
+    pinInterruptMode(TestPin, INTERRUPT_EDGE_FALLING | INTERRUPT_ENABLED);
+    REQUIRE(pinInterruptEnabled(TestPin));
+    pinInterruptMode(TestPin, INTERRUPT_EDGE_FALLING);
+    REQUIRE_FALSE(pinInterruptEnabled(TestPin));
+    REQUIRE_FALSE(pinInterruptEnabled(NotConnectedPin));
+}
+
+TEST_CASE_METHOD(PinFixture, "Pin interrupt state set before the register switches", "[pin]")
+{
+    // pinInterruptMode() with INTERRUPT_ENABLED switches off and on, the three other calls switch once each
+    constexpr uint32_t SWITCHES = 5;
+    uint32_t switches = 0;
+    uint32_t staleStates = 0;
+    sim::setGpioIrqEnableHook(
+            [&switches, &staleStates](const uint gpio, const bool enabled)
+            {
+                if (gpio != TestPin)
+                {
+                    return;
+                }
+                switches++;
+                if (pinInterruptEnabled(TestPin) != enabled)
+                {
+                    staleStates++;
+                }
+            });
+
+    pinInterruptMode(TestPin, INTERRUPT_EDGE_FALLING | INTERRUPT_ENABLED);
+    pinDisableInterrupt(TestPin);
+    pinEnableInterrupt(TestPin);
+    pinInterruptMode(TestPin, INTERRUPT_EDGE_FALLING);
+    sim::setGpioIrqEnableHook(nullptr);
+
+    REQUIRE(switches == SWITCHES);
+    REQUIRE(staleStates == 0);
+}
+
+TEST_CASE_METHOD(PinFixture, "Pin interrupt stays off after an interrupt that saves and restores its state", "[pin]")
+{
+    // An interrupt right after the register is switched off uses the pin like OneWire does: it switches the
+    // interrupt off and restores the state it read before
+    pinInterruptMode(TestPin, INTERRUPT_EDGE_FALLING | INTERRUPT_ENABLED);
+    sim::setGpioIrqEnableHook(
+            [](const uint gpio, const bool enabled)
+            {
+                if ((gpio != TestPin) || enabled)
+                {
+                    return;
+                }
+                const bool wasEnabled = pinInterruptEnabled(TestPin);
+                pinDisableInterrupt(TestPin);
+                if (wasEnabled)
+                {
+                    pinEnableInterrupt(TestPin);
+                }
+            });
+
+    pinDisableInterrupt(TestPin);
+    sim::setGpioIrqEnableHook(nullptr);
+
+    REQUIRE_FALSE(pinInterruptEnabled(TestPin));
+    REQUIRE(sim::pinIrqEvents(TestPin) == 0);
+}
+
 TEST_CASE_METHOD(PinFixture, "Pin IRQ registration dispatch disable and reenable", "[pin]")
 {
     irqCalls = 0;

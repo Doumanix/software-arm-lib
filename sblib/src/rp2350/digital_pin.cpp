@@ -54,6 +54,11 @@ namespace
     // GPIO interrupt events (GPIO_IRQ_xxx) per pin, set by pinInterruptMode()
     uint8_t interruptEvents[NUM_BANK0_GPIOS];
 
+    // GPIO interrupt switched on per pin, for pinInterruptEnabled(). One byte per pin, so that a switch in an
+    // interrupt changes no other pin. It is written before the register: an interrupt in between that saves and
+    // restores the state of the pin then sees the new state and cannot undo a switch off.
+    bool interruptEnabled[NUM_BANK0_GPIOS];
+
     // Open-drain GPIOs (openDrainGpios): logical value 1 and direction output, bit n = GPIOn
     uint64_t openDrainHigh = 0;
     uint64_t openDrainOutputs = 0;
@@ -283,12 +288,14 @@ void pinInterruptMode(const uint32_t pin, const uint16_t interruptMode, const ui
     // Ensure that the pin is at least configured as INPUT, otherwise the interrupt configuration will not work.
     pinMode(pin, pinModeConfig | INPUT);
 
+    interruptEnabled[gpio] = false;
     gpio_set_irq_enabled(gpio, AllInterruptEvents, false);
     interruptEvents[gpio] = static_cast<uint8_t>(gpioInterruptEvents(interruptMode));
     gpio_acknowledge_irq(gpio, AllInterruptEvents); // discard edges detected before
 
     if (interruptMode & INTERRUPT_ENABLED)
     {
+        interruptEnabled[gpio] = true;
         gpio_set_irq_enabled(gpio, interruptEvents[gpio], true);
     }
 }
@@ -301,6 +308,7 @@ void pinEnableInterrupt(const uint32_t pin)
         return;
     }
 
+    interruptEnabled[gpio] = true;
     gpio_set_irq_enabled(gpio, interruptEvents[gpio], true);
 }
 
@@ -312,7 +320,19 @@ void pinDisableInterrupt(const uint32_t pin)
         return;
     }
 
+    interruptEnabled[gpio] = false;
     gpio_set_irq_enabled(gpio, AllInterruptEvents, false);
+}
+
+bool pinInterruptEnabled(const uint32_t pin)
+{
+    const uint32_t gpio = digitalPinToGpio(pin);
+    if (!isValidGpio(gpio))
+    {
+        return false;
+    }
+
+    return interruptEnabled[gpio];
 }
 
 void portMode(const uint8_t portNum, uint32_t pinMask, const uint32_t mode)

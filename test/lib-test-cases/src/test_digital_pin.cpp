@@ -773,6 +773,29 @@ TEST_CASE("pinDisableInterrupt(pin)", "[digital_pin]")
     }
 }
 
+TEST_CASE("pinInterruptEnabled(pin): the bit of the pin in GPIOnIE", "[digital_pin]")
+{
+    // GPIOnIE, UM10398 Table 179: bit n enables the interrupt of pin n; 12 pins on a port, bits 31:12 also set
+    constexpr uint32_t ALL_PINS_SET = 0xffffffff;
+    for (const PortPinInfo& pin : allPins)
+    {
+        INFO("pin " << pin.pin);
+        LPC_GPIO_TypeDef* port = gpioPorts[digitalPinToPort(pin.pin)];
+        const uint32_t pinMask = uint32_t{1} << digitalPinToPinNum(pin.pin);
+
+        port->IE = 0;
+        REQUIRE_FALSE(pinInterruptEnabled(pin.pin));
+
+        port->IE = pinMask;
+        REQUIRE(pinInterruptEnabled(pin.pin));
+
+        port->IE = ALL_PINS_SET & ~pinMask;
+        REQUIRE_FALSE(pinInterruptEnabled(pin.pin));
+
+        port->IE = 0;
+    }
+}
+
 bool checkIOConfigRegister(const Port portNum, uint32_t pinMask, const uint16_t mode)
 {
     // This is a stupid test,

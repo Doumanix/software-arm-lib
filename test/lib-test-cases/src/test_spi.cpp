@@ -1,11 +1,14 @@
 /**
  * Unit tests of SPI (sblib/src/spi.cpp) on the LPC11xx registers: constructor, begin(), end(), setClockDivider(),
- * setDataSize() and transfer()
+ * setDataSize(), transfer() and the port of transferBlock()
  *
  * On the host the SSP and SYSCON registers only store values. The tests check the registers after each call against
  * the bits of the user manual (UM10398 Rev. 12.4, chapter 3 and 14), see ssp_register_scope.h. A FIFO is not
- * modelled: SR stays 0, so the loops of transfer() on RNE and BSY end at once, and DR reads back what was written
- * last. transferBlock(), continueBlockTransfer() and the asynchronous mode are not tested.
+ * modelled: SR is 0 unless a test sets it, so the loops of transfer() on RNE and BSY end at once, and DR reads back
+ * what was written last. transferBlock() is tested only in the asynchronous mode with a block that fits into the
+ * transmit FIFO: there the call returns after the first fill of the FIFO. The synchronous mode would wait for
+ * received frames that the model never delivers; the received frames and the interrupt service routine are not
+ * tested.
  *
  * @par
  * This program is free software; you can redistribute it and/or modify
@@ -163,4 +166,24 @@ TEST_CASE("SPI transfer: interrupts cleared, value written to DR, DR returned", 
     REQUIRE(port.ssp->ICR == (ICR_RORIC_Msk | ICR_RTIC_Msk));
     REQUIRE(port.otherSsp->DR == 0);
     REQUIRE(port.otherSsp->ICR == 0);
+}
+
+TEST_CASE("SPI transferBlock: frames go to DR of the own port, the other port untouched", "[spi]")
+{
+    // SR with TNF and without RNE: the driver writes each frame to DR and reads none. The block fits into the
+    // transmit FIFO (eight frames, UM10398 14.3), so the asynchronous call sends it in its first fill. DR keeps only
+    // the last frame (ssp_register_scope.h).
+    const std::vector<uint16_t> frames{0x1234, 0x5678, 0x9ABC};
+    const PortRegisters& port = GENERATE(from_range(PORTS));
+    CAPTURE(port.spiPort);
+    const SspRegisterScope scope;
+    SPI spi(port.spiPort);
+    spi.begin();
+    port.ssp->SR = SR_TNF_Msk;
+    std::vector<uint16_t> sent = frames;
+
+    spi.transferBlock(sent.data(), static_cast<int>(sent.size()), nullptr, true);
+
+    REQUIRE(port.ssp->DR == frames.back());
+    REQUIRE(port.otherSsp->DR == 0);
 }

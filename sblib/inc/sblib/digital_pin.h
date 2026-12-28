@@ -234,6 +234,17 @@ void pinEnableInterrupt(uint32_t pin);
 void pinDisableInterrupt(uint32_t pin);
 
 /**
+ * @brief Tell whether the interrupt of this I/O pin is enabled.
+ *
+ * On the LPC11xx the bit of the pin in GPIOnIE, on the RP2350 the state that pinInterruptMode(),
+ * pinEnableInterrupt() and pinDisableInterrupt() set last.
+ *
+ * @param pin The pin: PIO0_0, PIO0_1, ... @ref PortPin
+ * @return true if the interrupt of the pin is enabled.
+ */
+[[nodiscard]] bool pinInterruptEnabled(uint32_t pin);
+
+/**
  * Configure the mode of the pins of an I/O port.
  *
  * This function can only handle a sub-set of the available pin configurations.
@@ -431,6 +442,14 @@ ALWAYS_INLINE void pinDisableInterrupt(const uint32_t pin)
     const uint32_t mask = digitalPinToBitMask(pin);
 
     port->IE &= ~mask;
+}
+
+ALWAYS_INLINE bool pinInterruptEnabled(const uint32_t pin)
+{
+    const LPC_GPIO_TypeDef* port = gpioPorts[digitalPinToPort(pin)];
+    const uint32_t mask = digitalPinToBitMask(pin);
+
+    return (port->IE & mask) != 0;
 }
 
 #elif defined(SBLIB_PLATFORM_RP2350)

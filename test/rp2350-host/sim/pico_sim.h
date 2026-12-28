@@ -363,6 +363,9 @@ namespace sim
         BeforeSaveAndDisable
     };
     void setInterruptBoundaryHook(std::function<void(InterruptBoundary)> hook);
+    // Call hook(gpio, enabled) in each gpio_set_irq_enabled() right after the register changed, like an interrupt
+    // at that point; calls inside the hook do not call it again. reset() removes it.
+    void setGpioIrqEnableHook(std::function<void(uint gpio, bool enabled)> hook);
     // WFI is a hint: exercise a finite number of returns without any pending interrupt.
     void setWfiSpuriousReturns(uint32_t count);
 
