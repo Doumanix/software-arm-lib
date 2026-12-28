@@ -2515,28 +2515,33 @@ fi
 MCUX_BUILT="$DIR"
 
 # A .cproject with changes of the developer before 7j is not reset: 7j fails and names it with the note that the IDE
-# may have rewritten it too, the others are reset; another changed file of the developer (sblib/.project) gets no note
+# may have rewritten it too, in the apps and in the library, the others are reset; another changed file of the
+# developer (sblib/.project) gets no note
 start "build check 7j keeps a changed cproject of the developer"
 DIR="$MCUX_BUILT"
 OUT="$DIR.own.out"
 printf '<!-- mine -->\n' >> "$DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1/.cproject"
+printf '<!-- mine -->\n' >> "$DIR/repos/software-arm-lib/sblib/.cproject"
 printf '<!-- mine -->\n' >> "$DIR/repos/software-arm-lib/sblib/.project"
 mcuxpresso_run ''
 note="(changed before the build; the IDE may have rewritten it too, check before you commit)"
 if [[ $RC == 5 ]] && grep -qF "7j  FAIL" "$DIR/setup-report.txt" &&
    grep -qF "WARNING: actuators/outputs/out8-bcu1/.cproject has changes of your own; the setup does not reset" "$OUT" &&
+   grep -qF "WARNING: sblib/.cproject has changes of your own; the setup does not reset" "$OUT" &&
    grep -qxF "[7] (j) FAIL: the repositories have changes after the build (git status --porcelain):" "$OUT" &&
    grep -qxF "[7] (j)   apps:  M actuators/outputs/out8-bcu1/.cproject $note" "$OUT" &&
-   grep -qxF "[7] (j)   lib:   M sblib/.project" "$OUT" && [[ "$(grep -cF "$note" "$OUT")" == 1 ]] &&
+   grep -qxF "[7] (j)   lib:   M sblib/.cproject $note" "$OUT" &&
+   grep -qxF "[7] (j)   lib:   M sblib/.project" "$OUT" && [[ "$(grep -cF "$note" "$OUT")" == 2 ]] &&
    grep -qF "<!-- mine -->" "$DIR/repos/software-arm-incubation/actuators/outputs/out8-bcu1/.cproject" &&
-   [[ "$(git -C "$DIR/repos/software-arm-lib" status --porcelain)" == " M sblib/.project" ]]
+   grep -qF "<!-- mine -->" "$DIR/repos/software-arm-lib/sblib/.cproject" &&
+   [[ "$(git -C "$DIR/repos/software-arm-lib" status --porcelain)" == $' M sblib/.cproject\n M sblib/.project' ]]
 then
     pass
 else
     fail "rc $RC"
 fi
 "${GIT[@]}" -C "$DIR/repos/software-arm-incubation" checkout -q -- actuators/outputs/out8-bcu1/.cproject
-"${GIT[@]}" -C "$DIR/repos/software-arm-lib" checkout -q -- sblib/.project
+"${GIT[@]}" -C "$DIR/repos/software-arm-lib" checkout -q -- sblib/.cproject sblib/.project
 
 # Step 7 is not done after a FAIL, the next run repeats it; the .cproject rewrites are reset after a FAIL as well
 start "build check 7j fails on build errors"
