@@ -3,6 +3,9 @@
  * test_spi_eeprom_bus_ssp.cpp): the bits of the user manual (UM10398 Rev. 12.4) and a scope that saves and restores
  * the registers SPI writes
  *
+ * On the host the registers only store values. A FIFO is not modelled: a test sets the status register SR itself,
+ * and DR reads back what was written last.
+ *
  * @par
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -49,6 +52,9 @@ namespace ssp_registers
     constexpr uint32_t CR1_SSE_Msk = uint32_t{1} << 1;
     constexpr uint32_t CR1_ALL_Msk = 0xF;
 
+    // SSPnSR, UM10398 Table 212: TNF = transmit FIFO not full
+    constexpr uint32_t SR_TNF_Msk = uint32_t{1} << 1;
+
     // SSPnICR, UM10398 Table 217: RORIC and RTIC
     constexpr uint32_t ICR_RORIC_Msk = uint32_t{1} << 0;
     constexpr uint32_t ICR_RTIC_Msk = uint32_t{1} << 1;
@@ -79,12 +85,16 @@ namespace ssp_registers
             ssp0ClockDivider(LPC_SYSCON->SSP0CLKDIV),
             ssp1ClockDivider(LPC_SYSCON->SSP1CLKDIV),
             ssp0(save(LPC_SSP0)),
-            ssp1(save(LPC_SSP1))
+            ssp1(save(LPC_SSP1)),
+            interruptSetEnable(NVIC->ISER[0]),
+            interruptClearEnable(NVIC->ICER[0])
         {
             for (size_t i = 0; i < PRIORITY_REGISTERS; i++)
             {
                 savedPriorities[i] = NVIC->IP[i];
             }
+            NVIC->ISER[0] = 0;
+            NVIC->ICER[0] = 0;
             LPC_SYSCON->SYSAHBCLKCTRL = SYSAHBCLKCTRL_IOCON_Msk;
             LPC_SYSCON->PRESETCTRL = PRESETCTRL_I2C_RST_N_Msk;
             LPC_SYSCON->SSP0CLKDIV = UNTOUCHED;
@@ -105,6 +115,8 @@ namespace ssp_registers
             {
                 NVIC->IP[i] = savedPriorities[i];
             }
+            NVIC->ISER[0] = interruptSetEnable;
+            NVIC->ICER[0] = interruptClearEnable;
         }
 
         SspRegisterScope(const SspRegisterScope&) = delete;
@@ -116,6 +128,7 @@ namespace ssp_registers
             uint32_t cr0;
             uint32_t cr1;
             uint32_t dr;
+            uint32_t sr;
             uint32_t cpsr;
             uint32_t imsc;
             uint32_t icr;
@@ -129,11 +142,13 @@ namespace ssp_registers
         uint32_t ssp1ClockDivider;
         Ssp ssp0;
         Ssp ssp1;
+        uint32_t interruptSetEnable;
+        uint32_t interruptClearEnable;
         uint32_t savedPriorities[PRIORITY_REGISTERS] = {};
 
         static Ssp save(const LPC_SSP_TypeDef* ssp)
         {
-            return {ssp->CR0, ssp->CR1, ssp->DR, ssp->CPSR, ssp->IMSC, ssp->ICR};
+            return {ssp->CR0, ssp->CR1, ssp->DR, ssp->SR, ssp->CPSR, ssp->IMSC, ssp->ICR};
         }
 
         static void restore(LPC_SSP_TypeDef* ssp, const Ssp& values)
@@ -141,12 +156,13 @@ namespace ssp_registers
             ssp->CR0 = values.cr0;
             ssp->CR1 = values.cr1;
             ssp->DR = values.dr;
+            ssp->SR = values.sr;
             ssp->CPSR = values.cpsr;
             ssp->IMSC = values.imsc;
             ssp->ICR = values.icr;
         }
 
-        static void clear(LPC_SSP_TypeDef* ssp) { restore(ssp, {UNTOUCHED, UNTOUCHED, 0, UNTOUCHED, 0, 0}); }
+        static void clear(LPC_SSP_TypeDef* ssp) { restore(ssp, {UNTOUCHED, UNTOUCHED, 0, 0, UNTOUCHED, 0, 0}); }
     };
 } // namespace ssp_registers
 
