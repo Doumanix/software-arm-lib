@@ -62,7 +62,8 @@ namespace
     constexpr uint32_t ALL_BITS = 0xffffffff;
 
     /**
-     * @brief Saves the registers of the ADC and its clock and restores them at the end of the case.
+     * @brief Saves the registers of the ADC and its clock and restores them at the end of the case, also
+     *        SystemCoreClock, which a case sets to the system clock of its SYSAHBCLKDIV.
      */
     class AdcRegisters
     {
@@ -71,7 +72,8 @@ namespace
             powerDown(LPC_SYSCON->PDRUNCFG),
             clockControl(LPC_SYSCON->SYSAHBCLKCTRL),
             clockDivider(LPC_SYSCON->SYSAHBCLKDIV),
-            control(LPC_ADC->CR)
+            control(LPC_ADC->CR),
+            coreClock(SystemCoreClock)
         {
             for (int channel = 0; channel < CHANNEL_COUNT; channel++)
             {
@@ -90,6 +92,7 @@ namespace
             {
                 LPC_ADC->DR[channel] = data[channel];
             }
+            SystemCoreClock = coreClock;
         }
 
         AdcRegisters(const AdcRegisters&) = delete;
@@ -100,6 +103,7 @@ namespace
         const uint32_t clockControl;
         const uint32_t clockDivider;
         const uint32_t control;
+        const uint32_t coreClock;
         uint32_t data[CHANNEL_COUNT] = {};
     };
 
@@ -183,8 +187,11 @@ TEST_CASE("analogBegin() powers the ADC and enables its clock", "[analog_pin]")
     REQUIRE(adcClock(CORE_CLOCK_HZ) == ADC_CLOCK_HZ);
 }
 
-TEST_CASE("analogBegin() divides the AHB clock down to the ADC clock", "[analog_pin]")
+TEST_CASE("analogBegin() divides the system clock down to the ADC clock", "[analog_pin]")
 {
+    // SYSAHBCLKDIV divides the main clock to the system clock (Table 20), which is PCLK of the ADC and the value of
+    // SystemCoreClock (system_LPC11xx.c, SystemCoreClockUpdate()). The host emulation keeps SystemCoreClock fixed,
+    // so the case sets it to the system clock of its divider.
     struct ClockCase
     {
         uint32_t ahbDivider;   ///< SYSAHBCLKDIV (Table 20)
@@ -200,11 +207,12 @@ TEST_CASE("analogBegin() divides the AHB clock down to the ADC clock", "[analog_
     for (const ClockCase& clockCase: CLOCK_CASES)
     {
         INFO("SYSAHBCLKDIV " << clockCase.ahbDivider);
+        const uint32_t peripheralClock = CORE_CLOCK_HZ / clockCase.ahbDivider;
         LPC_SYSCON->SYSAHBCLKDIV = clockCase.ahbDivider;
+        SystemCoreClock = peripheralClock;
 
         analogBegin();
 
-        const uint32_t peripheralClock = CORE_CLOCK_HZ / clockCase.ahbDivider;
         REQUIRE(LPC_ADC->CR == (clockCase.clockDivider << ADC_CR_CLKDIV_Pos));
         REQUIRE(adcClock(peripheralClock) == ADC_CLOCK_HZ);
         REQUIRE(adcClock(peripheralClock) <= ADC_CLOCK_MAX_HZ);

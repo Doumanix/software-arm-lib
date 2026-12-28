@@ -29,6 +29,9 @@ namespace
     /** AD0CR SEL: one bit per channel AD0 to AD7 (UM10398 Table 364) */
     constexpr uint32_t ADC_CR_SEL_Msk = 0xff;
 
+    /** AD0CR CLKDIV: PCLK divided by CLKDIV + 1 is the ADC clock (UM10398 Table 364) */
+    constexpr uint32_t ADC_CR_CLKDIV_Pos = 8;
+
     /** AD0CR START: when the conversion starts, 0 = no start (UM10398 Table 364) */
     constexpr uint32_t ADC_CR_START_Pos = 24;
     constexpr uint32_t ADC_CR_START_Msk = uint32_t{7} << ADC_CR_START_Pos;
@@ -63,7 +66,8 @@ void analogBegin()
 
     // Enable AHB clock to the ADC.
     LPC_SYSCON->SYSAHBCLKCTRL |= (1 << 13);
-    LPC_ADC->CR = ((SystemCoreClock / LPC_SYSCON->SYSAHBCLKDIV) / ADC_CLOCK - 1) << 8;
+    // PCLK is the system clock, SystemCoreClock already contains the divider SYSAHBCLKDIV
+    LPC_ADC->CR = (SystemCoreClock / ADC_CLOCK - 1) << ADC_CR_CLKDIV_Pos;
 }
 
 void analogEnd()
