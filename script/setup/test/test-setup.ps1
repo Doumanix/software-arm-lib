@@ -885,25 +885,51 @@ if (Start-Case 'no network with local custom') {
     Assert-Expect 0 'the local repositories of the profile custom do not need it'
 }
 
-# With long paths off, a folder path above 20 characters is named as a risk (every test folder is longer)
-if (Start-Case 'long paths off warns about a long folder path') {
-    Invoke-Setup @('--yes', '--dry-run', '--stop-after', '0') @{ SB_SETUP_FAKE_LONG_PATHS = '0' }
-    $text = "[0] long paths: off (LongPathsEnabled=0, not changed); the folder path has $($Dir.Length) characters"
-    if ($Rc -eq 0 -and (Test-Log $text) -and $Dir.Length -gt 20 -and
-        (Test-Output 'WARNING: the folder path is longer than 20 characters')) {
-        Write-Pass
-    } else {
-        Write-Fail "rc $Rc"
+# arm-none-eabi-gcc cannot open a file at 260 characters (MAX_PATH with its terminating null) also with
+# LongPathsEnabled=1; the longest file of an out8-bcu1 build has 220 characters plus the folder path twice. So a
+# folder path above 19 characters is named as a risk with long paths off and on (every test folder is longer).
+$LongFolderLimit = 19
+$LongFolderWarning = "WARNING: the folder path is longer than $LongFolderLimit characters"
+foreach ($longPaths in @(@{ Value = '0'; Text = 'off (LongPathsEnabled=0, not changed)' },
+                         @{ Value = '1'; Text = 'enabled (LongPathsEnabled=1)' })) {
+    if (Start-Case "long paths $($longPaths.Value) warns about a long folder path") {
+        Invoke-Setup @('--yes', '--dry-run', '--stop-after', '0') @{ SB_SETUP_FAKE_LONG_PATHS = $longPaths.Value }
+        if ($Rc -eq 0 -and (Test-Output "[0] long paths: $($longPaths.Text)") -and
+            (Test-Log "[0] folder path: $($Dir.Length) characters") -and $Dir.Length -gt $LongFolderLimit -and
+            (Test-Output $LongFolderWarning)) {
+            Write-Pass
+        } else {
+            Write-Fail "rc $Rc"
+        }
     }
 }
 
-if (Start-Case 'long paths on without a warning') {
-    Invoke-Setup @('--yes', '--dry-run', '--stop-after', '0')
-    if ($Rc -eq 0 -and (Test-Output '[0] long paths: enabled (LongPathsEnabled=1)') -and
-        -not (Test-Output 'the folder path is longer')) {
-        Write-Pass
+# Folders in the work folder with exactly LongFolderLimit characters (no warning) and one more (warning), each with
+# long paths off and on; their names (a..., b...) need a work folder of at most LongFolderLimit - 2 characters
+$ShortWorkLimit = $LongFolderLimit - 2
+if (Start-Case 'folder path at the limit warns only above it') {
+    if ($Work.Length -gt $ShortWorkLimit) {
+        Write-Skip ("the work folder has $($Work.Length) characters, a test of the limit needs at most " +
+                    "$ShortWorkLimit")
     } else {
-        Write-Fail "rc $Rc"
+        $results = @()
+        foreach ($folder in @(@{ Name = 'a'; Length = $LongFolderLimit; Warns = $false },
+                              @{ Name = 'b'; Length = $LongFolderLimit + 1; Warns = $true })) {
+            $Dir = Join-Path $Work ($folder.Name * ($folder.Length - $Work.Length - 1))
+            $null = New-Item -ItemType Directory -Force -Path $Dir
+            Copy-Item -LiteralPath $Setup, $Starter -Destination $Dir
+            foreach ($value in @('0', '1')) {
+                Invoke-Setup @('--yes', '--dry-run', '--stop-after', '0') @{ SB_SETUP_FAKE_LONG_PATHS = $value }
+                $results += ($Rc -eq 0 -and $Dir.Length -eq $folder.Length -and
+                             (Test-Output "[0] folder path: $($folder.Length) characters") -and
+                             (Test-Output $LongFolderWarning) -eq $folder.Warns)
+            }
+        }
+        if ($results -notcontains $false) {
+            Write-Pass
+        } else {
+            Write-Fail "results $($results -join ' ')"
+        }
     }
 }
 
@@ -1578,7 +1604,7 @@ if (Start-Case 'usb probe with winusb') {
                           'USB\VID_2E8A&PID_000CX\OTHER WinUSB')
     Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) $extra
     if ($Rc -eq 0 -and (Test-Output '[6] USB: SBDAP (1209:da42) found with WinUSB') -and
-        -not (Test-Output 'Raspberry Pi Debug Probe (2e8a:000c) found') -and -not (Test-Output 'WARNING') -and
+        -not (Test-Output 'Raspberry Pi Debug Probe (2e8a:000c) found') -and -not (Test-Output '[6] WARNING') -and
         (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'usb=SBDAP (1209:da42) with WinUSB')) {
         Write-Pass
     } else {
@@ -1597,7 +1623,7 @@ if (Start-Case 'usb probes with hid are taken without a warning') {
     Invoke-Setup (@('--yes', '--stop-after', '6') + $custom) (Get-UsbEnv $lines)
     if ($Rc -eq 0 -and
         (Test-Output ('[6] USB: SBDAP (1209:da42), 3 devices found with HID (CMSIS-DAP v1), OpenOCD takes it ' +
-                      'without a driver')) -and -not (Test-Output 'WARNING') -and
+                      'without a driver')) -and -not (Test-Output '[6] WARNING') -and
         (Test-FileLine (Join-Path $Dir 'setup-state.txt') 'usb=SBDAP (1209:da42), 3 devices with HID (CMSIS-DAP v1)')) {
         Write-Pass
     } else {

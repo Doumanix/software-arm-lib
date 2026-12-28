@@ -155,10 +155,13 @@ $SbClionProfile = ('CLion writes its settings, caches and logs to %APPDATA%\JetB
                    'when it runs (not into the setup folder)')
 # Windows 11 starts with build 22000
 $SbMinWindowsBuild = 22000
-# Measured: the longest path of a run is an object file of out8-bcu1, 218 characters plus the folder path twice (CMake
-# puts the full path of a source outside the project below CMakeFiles). With a longer folder path a build may hit the
-# limit of 260 characters when long paths are off.
-$SbLongFolderPath = 20
+# The longest path of a build is the dependency file (.obj.d) of an object of out8-bcu1 in Release: 220 characters
+# plus the folder path twice (CMake puts the full path of a source outside the project below CMakeFiles).
+# arm-none-eabi-gcc fails at 260 characters (MAX_PATH with its terminating null) also with LongPathsEnabled=1, so a
+# longer folder path may break the build whatever the setting is.
+$SbMaxPath = 259
+$SbBuildPathPart = 220
+$SbLongFolderPath = [math]::Floor(($SbMaxPath - $SbBuildPathPart) / 2)
 $SbSteps = @('0', '1', '2', '3', '4', '5', '6', '7')
 # CMSIS-DAP probes of step 6 (v2 over WinUSB or v1 over HID; vendor:product as the probe reports it): SBDAP
 # (VID 0x1209 of pid.codes, PID 0xda42) and the Raspberry Pi Debug Probe (raspberrypi/debugprobe, src/usb_descriptors.c)
@@ -1181,12 +1184,14 @@ function Invoke-SbStep0 {
     if ((Get-SbLongPaths) -eq '1') {
         Write-SbSay 'long paths: enabled (LongPathsEnabled=1)'
     } else {
-        Write-SbSay ('long paths: off (LongPathsEnabled=0, not changed); the folder path has ' +
-                     "$($SbRoot.Length) characters")
-        if ($SbRoot.Length -gt $SbLongFolderPath) {
-            Write-SbWarn ("the folder path is longer than $SbLongFolderPath characters: a build may hit the limit " +
-                          'of 260 characters; a short folder such as C:\sb avoids that')
-        }
+        Write-SbSay 'long paths: off (LongPathsEnabled=0, not changed)'
+    }
+    Write-SbSay "folder path: $($SbRoot.Length) characters"
+    # Only a warning: the limit is measured at one project
+    if ($SbRoot.Length -gt $SbLongFolderPath) {
+        Write-SbWarn ("the folder path is longer than $SbLongFolderPath characters: a build may hit the limit of " +
+                      '260 characters, which the Arm GNU Toolchain keeps also with long paths enabled; a short ' +
+                      'folder such as C:\sb avoids that')
     }
     foreach ($tool in @('curl.exe', 'tar.exe')) {
         if (-not (Test-Path -LiteralPath (Join-Path $SbSystem32 $tool))) {
