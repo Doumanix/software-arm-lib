@@ -620,12 +620,21 @@ bool PropertiesBCU2::propertyValueWriteTelegram(const int objectIdx, const Prope
 
 bool PropertiesBCU2::propertyDescReadTelegram(const int objectIdx, const PropertyID propertyId, const int index, uint8_t* sendBuffer)
 {
-    const PropertyDef* def;
+    const PropertyDef* def = nullptr;
 
     if (propertyId)
+    {
         def = propertyDef(objectIdx, propertyId);
-    else
-        def = &propertiesTab()[objectIdx][index];
+    }
+    else if (objectIdx < NUM_PROP_OBJECTS)
+    {
+        // the property index ends at the end of the table: behind it the property does not exist
+        def = propertiesTab()[objectIdx];
+        for (int propertyIndex = 0; (propertyIndex < index) && def->id; ++propertyIndex)
+        {
+            ++def;
+        }
+    }
 
     sendBuffer[telegramTpciIndex(sendBuffer) + PROPERTY_INDEX_OFFSET] = index;
 

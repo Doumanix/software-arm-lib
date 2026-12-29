@@ -39,6 +39,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_write_delay.cpp
         src/test_user_eeprom_systemb_setters.cpp
         src/test_user_eeprom_systemb_allocation_end.cpp
+        src/test_properties_bcu2.cpp
         src/test_systemb_properties.cpp
         src/test_systemb_property_object_list.cpp
         src/test_systemb_services.cpp
