@@ -231,11 +231,21 @@ void dumpLogHeader()
     );
 }
 
+namespace
+{
+    constexpr size_t SEND_BUFFER_COUNT = 3; //!< sendTelegram and the two connected send buffers, one allocation
+} // namespace
+
 TLayer4::TLayer4(const TelegramLength maxTelegramLength):
     ownAddr(PHY_ADDR_DEFAULT),
-    sendTelegram(new uint8_t[maxTelegramLength]()),
-    sendConnectedTelegram(new uint8_t[maxTelegramLength]()),
-    sendConnectedTelegram2(new uint8_t[maxTelegramLength]()) {}
+    sendTelegram(new uint8_t[SEND_BUFFER_COUNT * static_cast<size_t>(maxTelegramLength)]()),
+    sendConnectedTelegram(sendTelegram + maxTelegramLength),
+    sendConnectedTelegram2(sendConnectedTelegram + maxTelegramLength) {}
+
+TLayer4::~TLayer4()
+{
+    delete[] sendTelegram;
+}
 
 void TLayer4::_begin()
 {

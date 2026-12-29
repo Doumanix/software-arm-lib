@@ -94,6 +94,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_prot_app_program.cpp
         src/test_prot_tlayer4.cpp
         src/test_prot_tlayer4_lf.cpp
+        src/test_tlayer4.cpp
         src/test_prot_memory_lf.cpp
         src/test_prot_mask0701_offsets.cpp
         src/timeout_test.cpp
