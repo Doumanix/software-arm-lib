@@ -54,10 +54,12 @@ namespace
 namespace
 {
 
-    // We send groupWrite(), the peer acknowledges our data frames with replies (afterwards: nothing)
-    std::vector<TxFrame> runReplies(Peer& peer, const std::vector<Reply>& replies, const uint64_t runUs = 600000)
+    // Long enough for the first transmission and all repetitions with 150 bit times wait each
+    constexpr uint64_t REPLIES_RUN_US = 600000;
+
+    // On the started bus we send groupWrite(), the peer acknowledges our data frames with replies (afterwards: nothing)
+    std::vector<TxFrame> sendWithReplies(Peer& peer, const std::vector<Reply>& replies, const uint64_t runUs)
     {
-        startBus();
         peer.attach();
         peer.replies = replies;
         peer.otherwise = Reply::None;
@@ -65,6 +67,20 @@ namespace
         sim::advance(runUs);
         return peer.dataFrames();
     }
+
+    // As sendWithReplies(), on a freshly started bus
+    std::vector<TxFrame> runReplies(Peer& peer, const std::vector<Reply>& replies,
+                                    const uint64_t runUs = REPLIES_RUN_US)
+    {
+        startBus();
+        return sendWithReplies(peer, replies, runUs);
+    }
+
+    // KNX 03_05_01 4.3.3 (PID_MAX_RETRY_COUNT): default of nak_retry and busy_retry
+    constexpr size_t DEFAULT_NAK_RETRY = 3;
+    constexpr size_t DEFAULT_BUSY_RETRY = 3;
+    // KNX 03_02_02 2.4.2 p. 40: the first transmission of the request LPDU before any repetition
+    constexpr size_t FIRST_TRANSMISSION = 1;
 
     // Time from the end of the stop bit of the peer's acknowledge to the start of our next data frame
     std::vector<int64_t> repetitionGaps(const Peer& peer, const std::vector<TxFrame>& data)
@@ -198,17 +214,79 @@ TEST_CASE("bus acknowledge: 3 repetitions on BUSY or NACK, then reported as fail
 
 TEST_CASE("bus acknowledge: BUSY and NACK alternately use separate counters", "[rp2350][bus][busy]")
 {
-    // KNX 03_02_02 2.4.2 p. 40: "In the maximum, the same request LPDU is transmitted (nak_retry + busy_retry + 1)
-    // times", here up to 7. sendRetries and sendBusyRetries count separately (SEND_END_OF_TX); the library gives the
-    // telegram up as soon as one of them reached 3 and another negative acknowledge comes (Bus::handleTelegram()):
-    // with NACK and BUSY alternately that is after 6 transmissions, a behaviour of the library within the maximum.
-    constexpr size_t LibraryTransmissions = 6;
+    // KNX 03_02_02 2.4.2 p. 40: after BUSY up to busy_retry repetitions, in all other cases up to nak_retry; "In the
+    // maximum, the same request LPDU is transmitted (nak_retry + busy_retry + 1) times". Only the counter of the kind
+    // just received ends the repetitions, so NACK and BUSY alternately reach that maximum: 7 with the defaults.
+    constexpr size_t MAX_TRANSMISSIONS = DEFAULT_NAK_RETRY + DEFAULT_BUSY_RETRY + FIRST_TRANSMISSION;
+    const std::vector<Reply> nackFirst = {Reply::Nack, Reply::Busy, Reply::Nack, Reply::Busy,
+                                          Reply::Nack, Reply::Busy, Reply::Nack, Reply::Busy};
+    const std::vector<Reply> busyFirst = {Reply::Busy, Reply::Nack, Reply::Busy, Reply::Nack,
+                                          Reply::Busy, Reply::Nack, Reply::Busy, Reply::Nack};
+    for (const auto& replies: {nackFirst, busyFirst})
+    {
+        DYNAMIC_SECTION("first reply 0x" << std::hex << static_cast<int>(replies[0]))
+        {
+            Peer peer;
+            const auto data = runReplies(peer, replies);
+            CHECK(data.size() == MAX_TRANSMISSIONS);
+            CHECK(callback.finished == 1);
+            CHECK_FALSE(callback.lastSuccessful);
+        }
+    }
+}
+
+TEST_CASE("bus acknowledge: an ACK after the last allowed of alternate repetitions finishes successfully",
+          "[rp2350][bus][busy]")
+{
+    // KNX 03_02_02 2.4.2 p. 40: ACK -> L_Data.con with l_status = OK, also after the (nak_retry + busy_retry)th
+    // repetition; the upper layer learns the result once (finishedSendingTelegram())
+    constexpr size_t MAX_TRANSMISSIONS = DEFAULT_NAK_RETRY + DEFAULT_BUSY_RETRY + FIRST_TRANSMISSION;
     Peer peer;
     const auto data = runReplies(peer, {Reply::Nack, Reply::Busy, Reply::Nack, Reply::Busy, Reply::Nack, Reply::Busy,
-                                        Reply::Nack, Reply::Busy});
-    CHECK(data.size() == LibraryTransmissions);
+                                        Reply::Ack});
+    CHECK(data.size() == MAX_TRANSMISSIONS);
     CHECK(callback.finished == 1);
-    CHECK_FALSE(callback.lastSuccessful);
+    CHECK(callback.lastSuccessful);
+}
+
+TEST_CASE("bus acknowledge: nak_retry or busy_retry 0 ends only the repetitions of its kind", "[rp2350][bus][busy]")
+{
+    // KNX 03_02_02 2.4.2 p. 40: BUSY is repeated up to busy_retry times, NACK up to nak_retry times; a limit of 0
+    // ends that kind at once with l_status = not_ok and leaves the other one. Set with Bus::maxSendRetries() and
+    // Bus::maxSendBusyRetries() (SYSTEMB: PID_MAX_RETRY_COUNT, KNX 03_05_01 4.3.3).
+    constexpr size_t RETRIES = 3;
+    constexpr size_t NONE = 0;
+    struct Case
+    {
+        size_t nakRetry;
+        size_t busyRetry;
+        Reply reply;
+        size_t transmissions;
+    };
+    const Case cases[] = {
+        {RETRIES, NONE, Reply::Busy, FIRST_TRANSMISSION},
+        {RETRIES, NONE, Reply::Nack, FIRST_TRANSMISSION + RETRIES},
+        {NONE, RETRIES, Reply::Nack, FIRST_TRANSMISSION},
+        {NONE, RETRIES, Reply::Busy, FIRST_TRANSMISSION + RETRIES},
+        {NONE, NONE, Reply::Busy, FIRST_TRANSMISSION},
+        {NONE, NONE, Reply::Nack, FIRST_TRANSMISSION},
+    };
+    for (const auto& c: cases)
+    {
+        DYNAMIC_SECTION("nak_retry " << c.nakRetry << ", busy_retry " << c.busyRetry << ", always 0x" << std::hex
+                                     << static_cast<int>(c.reply))
+        {
+            startBus();
+            bus->maxSendRetries(static_cast<uint8_t>(c.nakRetry));
+            bus->maxSendBusyRetries(static_cast<uint8_t>(c.busyRetry));
+            Peer peer;
+            const std::vector<Reply> replies(c.transmissions + 1, c.reply);
+            const auto data = sendWithReplies(peer, replies, REPLIES_RUN_US);
+            CHECK(data.size() == c.transmissions);
+            CHECK(callback.finished == 1);
+            CHECK_FALSE(callback.lastSuccessful);
+        }
+    }
 }
 
 // ------------------------------------------------------------------ download-like load

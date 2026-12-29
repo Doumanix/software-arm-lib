@@ -738,27 +738,31 @@ void Bus::handleTelegram(const bool valid)
         // received an ACK frame so clear checksum bit previously set in ISR Bus::timerInterruptHandler
         rx_error &= ~RX_CHECKSUM_ERROR;
 
-        // received telegram is ACK or repetition max -> send next telegram
-        if ((parity && currentByte == SB_BUS_ACK) || sendRetries >= sendRetriesMax || sendBusyRetries >= sendBusyRetriesMax)
+        const auto acknowledged = parity && currentByte == SB_BUS_ACK;
+        // BUSY counts against busy_retry, NACK and everything else against nak_retry
+        busy_wait_from_remote = parity && (currentByte == SB_BUS_BUSY || currentByte == SB_BUS_NACK_BUSY);
+
+        // received telegram is ACK or repetition max of this kind -> send next telegram
+        if (acknowledged || repeatLimitReached())
         {
             // last sending to remote was ok or max retry, prepare for next tx telegram
-            if (!(parity && currentByte == SB_BUS_ACK))
+            if (!acknowledged)
+            {
                 tx_error |= TX_RETRY_ERROR;
+            }
             tb_h(906, tx_error, tb_in);
             finishSendingTelegram();
         }
-        else if (parity && (currentByte == SB_BUS_BUSY || currentByte == SB_BUS_NACK_BUSY))
+        else if (busy_wait_from_remote)
         {
             time = BUSY_WAIT_150BIT - PRE_SEND_TIME;
             tx_error |= TX_REMOTE_BUSY_ERROR;
-            busy_wait_from_remote = true;
             repeatTelegram = true;
         }
         else
         {
             // we received nack or something else, need to repeat last telegram
             tx_error |= TX_NACK_ERROR;
-            busy_wait_from_remote = false;
             repeatTelegram = true;
         }
     }
@@ -1203,8 +1207,7 @@ STATE_SWITCH:
 
             // timeout -  check if there is anything to send
             // check if we have max resend for last telegram.
-            if ((repeatTelegram && (sendRetries >= sendRetriesMax || sendBusyRetries >= sendBusyRetriesMax)) ||
-                collisions > COLLISION_RETRY_MAX)
+            if ((repeatTelegram && repeatLimitReached()) || collisions > COLLISION_RETRY_MAX)
             {
                 tb_h(state + 100, sendRetries + 10 * sendBusyRetries + 100 * collisions, tb_in);
                 tx_error |= TX_RETRY_ERROR;
@@ -1237,10 +1240,16 @@ STATE_SWITCH:
                     time = PRE_SEND_TIME;
                 // KNX spec 2.1 chapter 3/2/2 section 2.3.4 p. 37: Guarantee of access fairness
                 // Add some random delay of up to 3 bit times if it is not the last try.
-                const auto canRepeat = sendRetriesMax > 0 && sendBusyRetriesMax > 0;
-                const auto isLastRepeatChance = repeatTelegram && (sendRetries + 1 >= sendRetriesMax || sendBusyRetries + 1 >= sendBusyRetriesMax);
+                // The last try is the one after which a missing acknowledge (nak_retry, 2.4.2 p. 40) ends the
+                // repetitions; SEND_END_OF_TX counts this transmission.
+                auto nakRetriesAfterThisTry = sendRetries;
+                if (repeatTelegram && !busy_wait_from_remote)
+                {
+                    nakRetriesAfterThisTry++;
+                }
+                const auto isLastRepeatChance = nakRetriesAfterThisTry >= sendRetriesMax;
                 const auto isLastCollisionChance = collisions == COLLISION_RETRY_MAX;
-                if (canRepeat && !isLastRepeatChance && !isLastCollisionChance)
+                if (!isLastRepeatChance && !isLastCollisionChance)
                 {
                     time += (millis() * RANDOMIZE_FACTOR) % RANDOMIZE_MODULUS;
                 }
@@ -1705,6 +1714,15 @@ void Bus::loop()
 #if defined (DEBUG_BUS) || defined (DEBUG_BUS_BITLEVEL)
     debugBus();
 #endif
+}
+
+bool Bus::repeatLimitReached() const
+{
+    if (busy_wait_from_remote)
+    {
+        return sendBusyRetries >= sendBusyRetriesMax;
+    }
+    return sendRetries >= sendRetriesMax;
 }
 
 void Bus::maxSendRetries(const uint8_t retries)
