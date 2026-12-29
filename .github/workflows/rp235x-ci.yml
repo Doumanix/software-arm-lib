@@ -75,7 +75,7 @@ env:
   PICO_SDK_PATH: ${{ github.workspace }}/pico-sdk
   SB_PATH_TO_SBLIB_REPO: ${{ github.workspace }}/software-arm-lib
   CI_REPO: ${{ github.repository_owner }}/selfbus-rp235x-ci
-  CI_REPO_REF: 89ad5fe93fb120ea6658242d8c895dee2094dab2
+  CI_REPO_REF: c6e1f699f315710f6fe7ff95376b8693fa720c68
 
 jobs:
   cloud:
