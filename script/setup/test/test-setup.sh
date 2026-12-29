@@ -1575,21 +1575,32 @@ else
     fail "rc $RC"
 fi
 
-# PATH without any ninja, only the stub cmake: the picotool build must find the Ninja in tools/ninja-<version>/
+# PATH without any ninja: the picotool build must find the Ninja in tools/ninja-<version>/. Each folder of PATH with a
+# ninja (the stubs, a system Ninja such as /usr/bin/ninja) is replaced by a folder with symbolic links to its other
+# programs (Git Bash on Windows copies them), so only ninja is missing and everything else stays in PATH.
 start "picotool build finds ninja from tools"
 custom_args
 run --yes --stop-after 3 "${CUSTOM[@]}"
-mkdir -p -- "$DIR/tools/ninja-1.12.1" "$DIR/cmake only"
+mkdir -p -- "$DIR/tools/ninja-1.12.1"
 cp -- "$STUBS/ninja" "$DIR/tools/ninja-1.12.1/ninja"
-cp -- "$STUBS/cmake" "$DIR/cmake only/cmake"
-no_ninja="$DIR/cmake only"
+no_ninja=""
+folders=0
 IFS=: read -r -a dirs <<< "$PATH"
 for d in "${dirs[@]}"; do
     if [[ ! -x $d/ninja ]]; then
         no_ninja+=":$d"
+        continue
     fi
+    folders=$((folders + 1))
+    mkdir -p -- "$DIR/path $folders"
+    for program in "$d"/*; do
+        if [[ ${program##*/} != ninja && ${program##*/} != ninja.exe ]]; then
+            ln -s -- "$program" "$DIR/path $folders/${program##*/}"
+        fi
+    done
+    no_ninja+=":$DIR/path $folders"
 done
-PATH="$no_ninja" run --yes --stop-after 4
+PATH="${no_ninja#:}" run --yes --stop-after 4
 ninja="$DIR/tools/ninja-1.12.1/ninja"
 if [[ $RC == 0 ]] && grep -qF "Ninja 1.12.1 already in $DIR/tools/ninja-1.12.1" "$OUT" &&
    [[ "$(grep -c "^ninja in PATH: $ninja$" "$DIR/picotool-cmake.log")" == 3 ]] &&
