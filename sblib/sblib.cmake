@@ -5,6 +5,7 @@ set(SBLIB_CORE_SRC
 #        inc/sblib/hardware/gpio_lpc11xx_gnax.h
         inc/sblib/internal/bootloader_commands.h
         inc/sblib/internal/iap.h
+        inc/sblib/internal/pin_interrupt_pause.h
         inc/sblib/always_inline.h
         inc/sblib/analog_pin.h
         inc/sblib/arrays.h

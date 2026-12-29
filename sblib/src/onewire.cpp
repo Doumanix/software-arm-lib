@@ -10,41 +10,9 @@
 
 #include <sblib/core.h>
 #include <sblib/digital_pin.h>
+#include <sblib/internal/pin_interrupt_pause.h>
 
 #include <sblib/onewire.h>
-
-namespace
-{
-    /**
-     * @brief Disables the interrupt of a pin for its lifetime, so the slots are not interrupted by it, and restores
-     *        the state from before when it ends, also on an early return.
-     */
-    class PinInterruptPause
-    {
-    public:
-        explicit PinInterruptPause(const uint32_t pin) :
-            pin(pin),
-            wasEnabled(pinInterruptEnabled(pin))
-        {
-            pinDisableInterrupt(pin);
-        }
-
-        ~PinInterruptPause()
-        {
-            if (wasEnabled)
-            {
-                pinEnableInterrupt(pin);
-            }
-        }
-
-        PinInterruptPause(const PinInterruptPause&) = delete;
-        PinInterruptPause& operator=(const PinInterruptPause&) = delete;
-
-    private:
-        const uint32_t pin;
-        const bool wasEnabled;
-    };
-} // namespace
 
 /*****************************************************************************
 ** Function name:  OneWireInit
