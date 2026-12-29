@@ -1637,6 +1637,9 @@ STATE_SWITCH:
                     else
                         sendRetries++;
                 }
+                // a missing or invalid acknowledge of this transmission counts against nak_retry (2.4.2 p. 40),
+                // handleTelegram() sets the kind again when an acknowledge arrives
+                busy_wait_from_remote = false;
                 // dump previous tx-telegram and repeat counter and busy retry
                 DB_TELEGRAM(
                     for (int i =0; i < sendTelegramLen; i++)

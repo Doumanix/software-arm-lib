@@ -289,6 +289,19 @@ TEST_CASE("bus acknowledge: nak_retry or busy_retry 0 ends only the repetitions 
     }
 }
 
+TEST_CASE("bus acknowledge: a missing acknowledge after BUSY counts against nak_retry", "[rp2350][bus][busy]")
+{
+    // KNX 03_02_02 2.4.2 p. 40: an acknowledge time-out is one of "all other cases", repeated up to nak_retry times,
+    // also when the acknowledge before was BUSY: 1 BUSY repetition, then nak_retry repetitions without acknowledge
+    constexpr size_t BUSY_REPETITIONS = 1;
+    constexpr size_t TRANSMISSIONS = FIRST_TRANSMISSION + BUSY_REPETITIONS + DEFAULT_NAK_RETRY;
+    Peer peer;
+    const auto data = runReplies(peer, {Reply::Busy});
+    CHECK(data.size() == TRANSMISSIONS);
+    CHECK(callback.finished == 1);
+    CHECK_FALSE(callback.lastSuccessful);
+}
+
 // ------------------------------------------------------------------ download-like load
 
 namespace
