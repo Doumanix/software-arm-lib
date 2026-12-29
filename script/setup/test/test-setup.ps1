@@ -685,6 +685,15 @@ if (Start-Case 'profile selfbus warns about the pins') {
     }
 }
 
+if (Start-Case 'profile darthyson warns about the pins') {
+    Invoke-Setup @('--yes', '--dry-run', '--profile', 'darthyson')
+    if (-not (Test-Output 'the library of the profile darthyson may not have the Windows CMake pin')) {
+        Write-Fail 'no warning about the Windows CMake pin'
+    } else {
+        Assert-Expect 0 'the library of the profile darthyson may not have the Windows IDE pins'
+    }
+}
+
 # The library of the profile forks has the pins of CMake and the IDEs
 if (Start-Case 'profile forks warns not about the pins') {
     Invoke-Setup @('--yes', '--dry-run', '--profile', 'forks')
