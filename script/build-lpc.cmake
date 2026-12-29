@@ -102,8 +102,8 @@ if(CMAKE_HOST_WIN32)
     set(SB_NINJA_FILE "${SBPIN_NINJA_WINDOWS_X86_64_FILE}")
     set(SB_NINJA_SHA256 "${SBPIN_NINJA_WINDOWS_X86_64_SHA256}")
 elseif(CMAKE_HOST_APPLE)
-    set(SB_ARM_MISSING_HASH "Download for macOS not pinned and not tested yet, install the Arm GNU Toolchain "
-                            "${SB_ARM_VERSION} and pass -DARM_TOOLCHAIN_PATH=<dir>")
+    string(CONCAT SB_ARM_MISSING_HASH "Download for macOS not pinned and not tested yet, install the Arm GNU Toolchain "
+                                      "${SB_ARM_VERSION} and pass -DARM_TOOLCHAIN_PATH=<dir>")
     set(SB_NINJA_MISSING_HASH "Download for macOS not pinned and not tested yet, install ninja or pass -DNINJA=<path>")
 elseif(_sb_host_arch MATCHES "^(x86_64|AMD64|amd64)$")
     set(SB_ARM_FILE "${SBPIN_ARM_GNU_LINUX_X86_64_FILE}")
@@ -111,8 +111,8 @@ elseif(_sb_host_arch MATCHES "^(x86_64|AMD64|amd64)$")
     set(SB_NINJA_FILE "${SBPIN_NINJA_LINUX_X86_64_FILE}")
     set(SB_NINJA_SHA256 "${SBPIN_NINJA_LINUX_X86_64_SHA256}")
 else()
-    set(SB_ARM_MISSING_HASH "Download for ${_sb_host_arch} not pinned yet, install the Arm GNU Toolchain "
-                            "${SB_ARM_VERSION} and pass -DARM_TOOLCHAIN_PATH=<dir>")
+    string(CONCAT SB_ARM_MISSING_HASH "Download for ${_sb_host_arch} not pinned yet, install the Arm GNU Toolchain "
+                                      "${SB_ARM_VERSION} and pass -DARM_TOOLCHAIN_PATH=<dir>")
     set(SB_NINJA_MISSING_HASH "Download for ${_sb_host_arch} not pinned yet, install ninja or pass -DNINJA=<path>")
 endif()
 if(SB_ARM_FILE AND NOT SB_ARM_MISSING_HASH)

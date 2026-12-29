@@ -543,8 +543,7 @@ t_case("search: -DNINJA=<dir> takes ninja in that folder" RUN ${T_FAKE_ARM} "-DN
 
 # macOS: -DCMAKE_HOST_APPLE=ON stands for a Mac. On Windows CMake sets CMAKE_HOST_WIN32, which the script checks
 # first and which -D cannot clear, so these cases need another host. A mirror URL does not help, nothing is pinned.
-# The compiler text is checked before and after its second version: the script passes it to set() as two strings,
-# so a ";" stands before that version.
+# Each text is checked as one sentence, so a list separator ";" inside it fails the case.
 set(_macos_arm "search: Arm GNU on macOS stops without download")
 set(_macos_ninja "search: Ninja on macOS stops without download")
 if(CMAKE_HOST_WIN32)
@@ -553,7 +552,7 @@ if(CMAKE_HOST_WIN32)
 else()
     t_case("${_macos_arm}" RUN -DCMAKE_HOST_APPLE=ON ${T_FAKE_NINJA} "-DSB_ARM_TOOLCHAIN_URL=${T_URL_arm-top}"
            TEXT "Arm GNU Toolchain ${T_ARM_VERSION} not found. Download for macOS not pinned and not tested yet, \
-install the Arm GNU Toolchain " "${T_ARM_VERSION} and pass -DARM_TOOLCHAIN_PATH=<dir>"
+install the Arm GNU Toolchain ${T_ARM_VERSION} and pass -DARM_TOOLCHAIN_PATH=<dir>"
            NO_TEXT "Downloading" MISSING ".toolchain")
     t_case("${_macos_ninja}" RUN -DCMAKE_HOST_APPLE=ON ${T_FAKE_ARM} "-DSB_NINJA_URL=${T_URL_ninja-flat}"
            TEXT "Ninja ${T_NINJA_VERSION} not found. Download for macOS not pinned and not tested yet, install ninja \
