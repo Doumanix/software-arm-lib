@@ -55,7 +55,10 @@ public:
 
     explicit TLayer4(TelegramLength maxTelegramLength);
     TLayer4() = delete;
-    virtual ~TLayer4() = default;
+    TLayer4(const TLayer4&) = delete;            //!< a copy would free the send buffers twice
+    TLayer4& operator=(const TLayer4&) = delete; //!< as the copy
+    /** @brief Frees the send buffers, which the constructor allocates as one block */
+    virtual ~TLayer4();
 
     /**
      * Pre-processes the received telegram from bus.telegram.
@@ -315,6 +318,7 @@ private:
     /**
      * Two buffers for connection-oriented telegrams to send. Separate from @ref sendTelegram as repeated sending
      * can be necessary after seconds, while other telegrams can be received and transmitted.
+     * They follow @ref sendTelegram in its allocation, each buffer has the length given to the constructor.
      */
     uint8_t* sendConnectedTelegram;
     uint8_t* sendConnectedTelegram2;

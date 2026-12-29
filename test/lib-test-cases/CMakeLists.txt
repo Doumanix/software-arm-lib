@@ -266,7 +266,7 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
     endif()
 
     # The System B core without the BCU: the sources of the core are compiled into this target, the lib basics they
-    # need (e.g. reverseCopy() of utils.cpp) come from the static library, which adds only the objects that resolve a
+    # need (e.g. reverse_copy.cpp) come from the static library, which adds only the objects that resolve a
     # reference. The map file lists them ("Archive member included"): no bus, BCU, properties or user EEPROM classes.
     # Built with lib-test-cases_x64, so every x64 preset runs it.
     set(TARGET_SYSTEMB_CORE systemb-core-test_x64)

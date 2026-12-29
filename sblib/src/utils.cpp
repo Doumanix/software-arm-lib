@@ -21,16 +21,6 @@
 static int fatalErrorPin = PIN_PROG;
 static int eibTxPin = PIN_EIB_TX; ///\todo make it universal
 
-void reverseCopy(uint8_t* dest, const uint8_t* src, int len)
-{
-    src += len - 1;
-    while (len > 0)
-    {
-        *dest++ = *src--;
-        --len;
-    }
-}
-
 void setPinsInSecureModes()
 {
     pinMode(fatalErrorPin, OUTPUT);

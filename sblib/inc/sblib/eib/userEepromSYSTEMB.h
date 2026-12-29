@@ -196,6 +196,7 @@ private:
     static constexpr uint32_t COMMS_SEG0_ADDR_OFFSET = BCU2_HEAD_OFFSET + 0x0E; //!< 0x367E-0x367F
     static constexpr uint32_t EIB_OBJ_ADDR_OFFSET = BCU2_HEAD_OFFSET + 0x12;    //!< 0x3682-0x3683
 
+public:
     /// Layout of the store, the octets of the user EEPROM as before the store
     static constexpr SystemBLayout LAYOUT = {
             USER_EEPROM_START,
@@ -213,6 +214,7 @@ private:
             KEY_TABLE_START - USER_EEPROM_START,
             KEY_LEVELS};
 
+private:
     EepromPersist persist{*this};
     SystemBStore systemBStore{LAYOUT, userEepromData, &persist};
 
