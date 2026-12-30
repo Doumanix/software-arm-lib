@@ -407,6 +407,15 @@ private:
     void finishSendingTelegram();
 
     /**
+     * @brief Whether the repetitions of the kind of the last negative acknowledge are used up.
+     *
+     * @details KNX 03_02_02 v01.03.03 2.4.2 p. 40: after BUSY up to busy_retry repetitions, in all other cases up to
+     *          nak_retry repetitions. The kind is @ref busy_wait_from_remote.
+     * @return True if no further repetition of that kind is allowed.
+     */
+    [[nodiscard]] bool repeatLimitReached() const;
+
+    /**
      * Track collision in sending process correctly.
      */
     void encounteredCollision();
