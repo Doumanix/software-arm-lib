@@ -63,6 +63,19 @@ if(SBLIB_BUS_MONITOR AND NOT SBLIB_BUS_MONITOR_DEPTH MATCHES "^(1|2|4|8|16|32|64
     message(FATAL_ERROR "SBLIB_BUS_MONITOR_DEPTH (${SBLIB_BUS_MONITOR_DEPTH}) must be a power of 2 from 1 to 256")
 endif()
 
+# Acknowledge filter hook: the bus asks a function of the application whether a frame that it does not take itself
+# is acknowledged (no acknowledge, ACK, NACK or BUSY), Bus::setAckFilter(). A frame with ACK is taken as one to the
+# own address. Needed by a coupler, which acknowledges the frames that it routes (KNX 03_03_03 2.4.2.4.4).
+# OFF is the default: the library is built as before.
+option(SBLIB_BUS_ACK_FILTER "Enable the acknowledge filter hook of Bus for couplers." OFF)
+# With the hook the bus takes received frames into a queue instead of the single buffer Bus::telegram, so that a coupler
+# takes the next frame before the main program has handled the last one. Bus::telegram is the oldest frame of it.
+set(SBLIB_BUS_RX_QUEUE_SIZE 4 CACHE STRING "Number of places of the receive queue with SBLIB_BUS_ACK_FILTER (2..64)")
+if(SBLIB_BUS_ACK_FILTER AND (NOT SBLIB_BUS_RX_QUEUE_SIZE MATCHES "^[0-9]+$" OR SBLIB_BUS_RX_QUEUE_SIZE LESS 2 OR
+                             SBLIB_BUS_RX_QUEUE_SIZE GREATER 64))
+    message(FATAL_ERROR "SBLIB_BUS_RX_QUEUE_SIZE (${SBLIB_BUS_RX_QUEUE_SIZE}) must be a number from 2 to 64")
+endif()
+
 if(SBLIB_MCU STREQUAL "RP2350")
     enable_language(C ASM)
     if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -106,6 +119,8 @@ if(SBLIB_MCU STREQUAL "RP2350")
         $<$<NOT:$<STREQUAL:${SBLIB_SYSTEMB_USER_EEPROM_SIZE},3072>>:SBLIB_SYSTEMB_USER_EEPROM_SIZE=${SBLIB_SYSTEMB_USER_EEPROM_SIZE}>
         $<$<BOOL:${SBLIB_BUS_MONITOR}>:SBLIB_BUS_MONITOR>
         $<$<BOOL:${SBLIB_BUS_MONITOR}>:SBLIB_BUS_MONITOR_DEPTH=${SBLIB_BUS_MONITOR_DEPTH}>
+        $<$<BOOL:${SBLIB_BUS_ACK_FILTER}>:SBLIB_BUS_ACK_FILTER>
+        $<$<BOOL:${SBLIB_BUS_ACK_FILTER}>:SBLIB_BUS_RX_QUEUE_SIZE=${SBLIB_BUS_RX_QUEUE_SIZE}>
     )
     target_link_libraries(sblib_rp2350 PUBLIC
         hardware_clocks
@@ -234,6 +249,9 @@ foreach(target ${TARGET_ARM} ${TARGET_ARM_OG} ${TARGET_X86} ${TARGET_X64})
     target_compile_definitions(${target} PUBLIC
         $<$<BOOL:${SBLIB_BUS_MONITOR}>:SBLIB_BUS_MONITOR>
         $<$<BOOL:${SBLIB_BUS_MONITOR}>:SBLIB_BUS_MONITOR_DEPTH=${SBLIB_BUS_MONITOR_DEPTH}>)
+    target_compile_definitions(${target} PUBLIC
+        $<$<BOOL:${SBLIB_BUS_ACK_FILTER}>:SBLIB_BUS_ACK_FILTER>
+        $<$<BOOL:${SBLIB_BUS_ACK_FILTER}>:SBLIB_BUS_RX_QUEUE_SIZE=${SBLIB_BUS_RX_QUEUE_SIZE}>)
 endforeach()
 
 # ARM includes

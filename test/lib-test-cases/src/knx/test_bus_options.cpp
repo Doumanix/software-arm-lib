@@ -1,6 +1,7 @@
 /*
  * The optional hooks of the bus on the line model: result of the sending processes (SBLIB_BUS_SEND_RESULT), the sender
- * address that stays (SBLIB_BUS_SEND_KEEP_SOURCE) and additional physical addresses (SBLIB_BUS_EXTRA_ADDRESSES)
+ * address that stays (SBLIB_BUS_SEND_KEEP_SOURCE), additional physical addresses (SBLIB_BUS_EXTRA_ADDRESSES) and the
+ * acknowledge filter of a coupler with its receive queue (SBLIB_BUS_ACK_FILTER)
  *
  * The cases of an option exist only if the library is built with it (preset x64_bus_options). Without the options
  * the file has no case. The bus monitor needs the edge capture time of the RP2350 and is tested in test/rp2350-host.
@@ -23,7 +24,8 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
-#if defined(SBLIB_BUS_SEND_RESULT) || defined(SBLIB_BUS_SEND_KEEP_SOURCE) || defined(SBLIB_BUS_EXTRA_ADDRESSES)
+#if defined(SBLIB_BUS_SEND_RESULT) || defined(SBLIB_BUS_SEND_KEEP_SOURCE) || defined(SBLIB_BUS_EXTRA_ADDRESSES) || \
+        defined(SBLIB_BUS_ACK_FILTER)
 
 using F = Mask0701Fixture;
 using Data = std::vector<uint8_t>;
@@ -239,5 +241,274 @@ TEST_CASE("Bus options: a frame to an additional physical address is acknowledge
 
     // the place after the last one does not exist
     CHECK_FALSE(bus.setExtraAddress(SBLIB_BUS_EXTRA_ADDRESSES, EXTRA_ADDRESS));
+}
+#endif
+
+#ifdef SBLIB_BUS_ACK_FILTER
+namespace
+{
+    // The acknowledge characters of TP1 (KNX 03_02_02 v01.03.03 2.2.7 Figure 37, p. 32)
+    constexpr uint8_t TP1_ACK = 0xCC;
+    constexpr uint8_t TP1_NAK = 0x0C;
+    constexpr uint8_t TP1_BUSY = 0xC0;
+    constexpr uint16_t BROADCAST_ADDRESS = 0x0000;  //!< broadcast frame (KNX 03_03_03 v02.01.01 2.2.3, p. 8)
+    constexpr uint8_t CHECKSUM_BIT_Msk = 0x01;      //!< a bit of the check octet, inverted for a faulty frame
+    //! repeat flag of the control field, 0 in a repeated frame (KNX 03_02_02 v01.03.03 2.2.2 Figure 28, p. 26)
+    constexpr uint8_t CONTROL_NOT_REPEATED_Msk = 0x20;
+
+    /** The answer the filter gives and what it was asked */
+    struct FilterProbe
+    {
+        LinkAcknowledge answer = LinkAcknowledge::None; //!< returned on every call
+        unsigned calls = 0;                             //!< number of calls
+        Data lastFrame;                                 //!< the frame of the last call
+    };
+
+    /** The filter of the tests: counts the calls, keeps the frame and gives the answer of the probe */
+    LinkAcknowledge probeFilter(void* context, const uint8_t* frame, const uint16_t length)
+    {
+        auto* probe = static_cast<FilterProbe*>(context);
+        ++probe->calls;
+        probe->lastFrame.assign(frame, frame + length);
+        return probe->answer;
+    }
+
+    /** The acknowledge characters the model decoded so far, in their order */
+    Data acknowledges(const BusLineModel& model)
+    {
+        Data result;
+        for (const BusLineModel::Frame& sent: model.sent())
+        {
+            if (sent.bytes.size() == 1)
+            {
+                result.push_back(sent.bytes.front());
+            }
+        }
+        return result;
+    }
+
+    /** A group value write from the other device to @p destination, with its checksum */
+    Data groupWrite(const uint16_t destination)
+    {
+        return frame(CONTROL_LOW_PRIORITY, REMOTE_ADDRESS, destination,
+                     {LENGTH_GROUP_1, GROUP_VALUE_WRITE_HIGH, GROUP_VALUE_WRITE_LOW});
+    }
+} // namespace
+
+TEST_CASE("Bus options: the acknowledge filter tells the acknowledge of a foreign frame",
+          "[bus][busOptions][ackFilter]")
+{
+    F f;
+    Line line(f);
+    Bus& bus = line.bus;
+    FilterProbe probe;
+    const Data foreign = groupWrite(GROUP_ADDRESS);
+
+    // counter-check: without a filter a group address outside the address table is not ours
+    line.transmit(foreign);
+    CHECK(acknowledges(line.model).empty());
+    CHECK_FALSE(bus.telegramReceived());
+
+    bus.setAckFilter(probeFilter, &probe);
+    // no acknowledge: the frame is not taken
+    line.transmit(foreign);
+    CHECK(probe.calls == 1);
+    CHECK(probe.lastFrame == foreign);
+    CHECK(acknowledges(line.model).empty());
+    CHECK_FALSE(bus.telegramReceived());
+
+    // ACK: acknowledged and taken as a frame to the own address
+    probe.answer = LinkAcknowledge::Ack;
+    line.transmit(foreign);
+    CHECK(acknowledges(line.model) == Data{TP1_ACK});
+    REQUIRE(bus.telegramReceived());
+    CHECK(Data(bus.telegram, bus.telegram + bus.telegramLen) == foreign);
+    bus.discardReceivedTelegram();
+
+    // NACK and BUSY are sent, the frame is not taken
+    probe.answer = LinkAcknowledge::Nack;
+    line.transmit(foreign);
+    CHECK(acknowledges(line.model) == Data{TP1_NAK});
+    CHECK_FALSE(bus.telegramReceived());
+
+    probe.answer = LinkAcknowledge::Busy;
+    line.transmit(foreign);
+    CHECK(acknowledges(line.model) == Data{TP1_BUSY});
+    CHECK_FALSE(bus.telegramReceived());
+
+    // without the filter again: not ours
+    bus.setAckFilter(nullptr, nullptr);
+    line.transmit(foreign);
+    CHECK(acknowledges(line.model).empty());
+    CHECK(probe.calls == 4);
+}
+
+TEST_CASE("Bus options: the acknowledge filter is not asked for a frame that the bus takes itself",
+          "[bus][busOptions][ackFilter]")
+{
+    F f;
+    Line line(f);
+    Bus& bus = line.bus;
+    FilterProbe probe;
+    probe.answer = LinkAcknowledge::Nack;
+    bus.setAckFilter(probeFilter, &probe);
+    const Data toOwn = frame(CONTROL_SYSTEM_PRIORITY, REMOTE_ADDRESS, F::OWN_ADDRESS, {LENGTH_PHYSICAL_0, T_CONNECT});
+
+    for (const Data& taken: {toOwn, groupWrite(F::GROUP_ADDRESS_1), groupWrite(BROADCAST_ADDRESS)})
+    {
+        line.transmit(taken);
+        CHECK(acknowledges(line.model) == Data{TP1_ACK});
+        REQUIRE(bus.telegramReceived());
+        CHECK(Data(bus.telegram, bus.telegram + bus.telegramLen) == taken);
+        bus.discardReceivedTelegram();
+    }
+    CHECK(probe.calls == 0);
+}
+
+TEST_CASE("Bus options: a faulty frame that the acknowledge filter acknowledges gets a NAK",
+          "[bus][busOptions][ackFilter]")
+{
+    F f;
+    Line line(f);
+    Bus& bus = line.bus;
+    FilterProbe probe;
+    probe.answer = LinkAcknowledge::Ack;
+    bus.setAckFilter(probeFilter, &probe);
+    Data faulty = groupWrite(GROUP_ADDRESS);
+    faulty.back() ^= CHECKSUM_BIT_Msk;
+
+    // KNX 03_02_02 v01.03.03 2.4.2, p. 39: an addressed frame that is not correct gets a NAK and is not passed on
+    line.transmit(faulty);
+    CHECK(acknowledges(line.model) == Data{TP1_NAK});
+    CHECK_FALSE(bus.telegramReceived());
+
+    // counter-check: not addressed, no acknowledge at all (same page)
+    probe.answer = LinkAcknowledge::None;
+    line.transmit(faulty);
+    CHECK(acknowledges(line.model).empty());
+    CHECK_FALSE(bus.telegramReceived());
+}
+
+TEST_CASE("Bus options: the receive queue takes SBLIB_BUS_RX_QUEUE_SIZE frames in their order",
+          "[bus][busOptions][ackFilter][rxQueue]")
+{
+    F f;
+    Line line(f);
+    Bus& bus = line.bus;
+    FilterProbe probe;
+    probe.answer = LinkAcknowledge::Ack;
+    bus.setAckFilter(probeFilter, &probe);
+
+    // frames to different group addresses outside the address table, none is handled meanwhile
+    std::vector<Data> frames;
+    for (uint16_t place = 0; place <= SBLIB_BUS_RX_QUEUE_SIZE; ++place)
+    {
+        frames.push_back(groupWrite(static_cast<uint16_t>(GROUP_ADDRESS + place)));
+    }
+    for (uint16_t place = 0; place < SBLIB_BUS_RX_QUEUE_SIZE; ++place)
+    {
+        line.transmit(frames[place]);
+        CHECK(acknowledges(line.model) == Data{TP1_ACK});
+    }
+    // the queue is full: no acknowledge (KNX 03_02_02 v01.03.03 2.4.2, p. 39), the frame is not taken
+    line.transmit(frames.back());
+    CHECK(acknowledges(line.model).empty());
+
+    // the oldest frame comes first, the one without acknowledge is not in the queue
+    for (uint16_t place = 0; place < SBLIB_BUS_RX_QUEUE_SIZE; ++place)
+    {
+        REQUIRE(bus.telegramReceived());
+        CHECK(Data(bus.telegram, bus.telegram + bus.telegramLen) == frames[place]);
+        bus.discardReceivedTelegram();
+    }
+    CHECK_FALSE(bus.telegramReceived());
+
+    // counter-check: with a free place the same frame is acknowledged and taken
+    line.transmit(frames.back());
+    CHECK(acknowledges(line.model) == Data{TP1_ACK});
+    REQUIRE(bus.telegramReceived());
+    CHECK(Data(bus.telegram, bus.telegram + bus.telegramLen) == frames.back());
+}
+
+TEST_CASE("Bus options: the receive queue keeps the order when its places wrap around",
+          "[bus][busOptions][ackFilter][rxQueue]")
+{
+    constexpr uint16_t TAKEN_FIRST = 2; //!< frames handled before the next ones come, so the oldest is not in place 0
+    F f;
+    Line line(f);
+    Bus& bus = line.bus;
+    FilterProbe probe;
+    probe.answer = LinkAcknowledge::Ack;
+    bus.setAckFilter(probeFilter, &probe);
+
+    std::vector<Data> frames;
+    for (uint16_t place = 0; place < SBLIB_BUS_RX_QUEUE_SIZE + TAKEN_FIRST; ++place)
+    {
+        frames.push_back(groupWrite(static_cast<uint16_t>(GROUP_ADDRESS + place)));
+    }
+    // fill the queue, take two out, then two more: they go to the places behind the end of the ring
+    for (uint16_t place = 0; place < SBLIB_BUS_RX_QUEUE_SIZE; ++place)
+    {
+        line.transmit(frames[place]);
+        CHECK(acknowledges(line.model) == Data{TP1_ACK});
+    }
+    for (uint16_t place = 0; place < TAKEN_FIRST; ++place)
+    {
+        REQUIRE(bus.telegramReceived());
+        CHECK(Data(bus.telegram, bus.telegram + bus.telegramLen) == frames[place]);
+        bus.discardReceivedTelegram();
+    }
+    for (uint16_t place = SBLIB_BUS_RX_QUEUE_SIZE; place < frames.size(); ++place)
+    {
+        line.transmit(frames[place]);
+        CHECK(acknowledges(line.model) == Data{TP1_ACK});
+    }
+
+    // all of them in the order they came
+    for (uint16_t place = TAKEN_FIRST; place < frames.size(); ++place)
+    {
+        REQUIRE(bus.telegramReceived());
+        CHECK(Data(bus.telegram, bus.telegram + bus.telegramLen) == frames[place]);
+        bus.discardReceivedTelegram();
+    }
+    CHECK_FALSE(bus.telegramReceived());
+}
+
+TEST_CASE("Bus options: the receive queue does not take the repetition of the frame taken last",
+          "[bus][busOptions][ackFilter][rxQueue]")
+{
+    F f;
+    Line line(f);
+    Bus& bus = line.bus;
+    FilterProbe probe;
+    probe.answer = LinkAcknowledge::Ack;
+    bus.setAckFilter(probeFilter, &probe);
+    const Data first = groupWrite(GROUP_ADDRESS);
+    Data repetition = first;
+    repetition.front() &= static_cast<uint8_t>(~CONTROL_NOT_REPEATED_Msk);
+    repetition = BusLineModel::withChecksum(Data(repetition.begin(), repetition.end() - 1));
+
+    line.transmit(first);
+    line.transmit(repetition);
+    // the repetition is acknowledged (the sender would repeat it again) but is not a frame of its own
+    CHECK(acknowledges(line.model) == Data{TP1_ACK});
+    REQUIRE(bus.telegramReceived());
+    CHECK(Data(bus.telegram, bus.telegram + bus.telegramLen) == first);
+    bus.discardReceivedTelegram();
+    CHECK_FALSE(bus.telegramReceived());
+
+    // also when the frame was handled meanwhile
+    line.transmit(repetition);
+    CHECK(acknowledges(line.model) == Data{TP1_ACK});
+    CHECK_FALSE(bus.telegramReceived());
+
+    // counter-check: a repeated frame with other octets is a new one
+    Data other = groupWrite(static_cast<uint16_t>(GROUP_ADDRESS + 1));
+    other.front() &= static_cast<uint8_t>(~CONTROL_NOT_REPEATED_Msk);
+    other = BusLineModel::withChecksum(Data(other.begin(), other.end() - 1));
+    line.transmit(other);
+    CHECK(acknowledges(line.model) == Data{TP1_ACK});
+    REQUIRE(bus.telegramReceived());
+    CHECK(Data(bus.telegram, bus.telegram + bus.telegramLen) == other);
 }
 #endif

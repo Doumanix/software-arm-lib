@@ -106,6 +106,7 @@ set(SBLIB_KNX_SRC
         inc/sblib/eib/eepromPageStore.h
         inc/sblib/eib/eepromStoreRegion.h
         inc/sblib/eib/knx_lpdu.h
+        inc/sblib/eib/link_acknowledge.h
         inc/sblib/eib/knx_npdu.h
         inc/sblib/eib/knx_tlayer4.h
         inc/sblib/eib/knx_tpdu.h
