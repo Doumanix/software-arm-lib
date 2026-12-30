@@ -130,6 +130,21 @@ enum Hop_count_type {};
 }
 
 /**
+ * @brief APDU length: number of octets after the TPCI octet, see @ref lpduApduLength(). With SBLIB_MAX_APDU_LENGTH > 15
+ *        for both frame formats; with the default 15 the length field of a standard frame.
+ * @param tel Pointer to the telegram buffer
+ * @return The APDU length from the length field
+ */
+[[nodiscard]] constexpr uint8_t telegramApduLength(const uint8_t* tel)
+{
+    if constexpr (SBLIB_MAX_APDU_LENGTH > SBLIB_STANDARD_APDU_MAX_LENGTH)
+    {
+        return lpduApduLength(tel);
+    }
+    return standardFrameApduLength(tel);
+}
+
+/**
  * @brief A T_Data_Broadcast-PDU, see @ref lpduIsIndividualAddressBroadcast(). With SBLIB_MAX_APDU_LENGTH > 15 for
  *        both frame formats; with the default 15 only standard frames are received and the octets of a standard
  *        frame are checked.
