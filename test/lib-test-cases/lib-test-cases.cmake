@@ -8,6 +8,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_ioports.h
         src/ssp_register_scope.h
         src/main.cpp
+        src/simulated_device_reset.cpp
         src/prot_device_info.cpp
         src/prot_group_addresses.cpp
         src/prot_network_layer.cpp
