@@ -125,6 +125,7 @@ uint8_t* ComObjectsSYSTEMB::objectValuePtr(const int objno)
  *  From app: Called from sendGroupWriteTelegram or sendGroupReadTelegram
  *
  *  Scan the AssociationTable for the received GrpAdr for a valid association to a local object.
+ *  A read request is answered on the sending address of the object, see processAssociation().
  *
  *  In order to avoid an endless loop by updating we need to skip the triggering object from the app.
  *  In case of a received bus request the triggering objectnumber was set to an invalid value (-1).
@@ -158,7 +159,7 @@ void ComObjectsSYSTEMB::processGroupTelegram(const uint16_t addr, const int apci
         // content of a table that is not loaded is not valid.
         if (isStandardAssociationTable())
         {
-            processAssociation(gapos - ASAP_OFFSET, numObjs, addr, apci, tel, trg_objno);
+            processAssociation(gapos - ASAP_OFFSET, numObjs, apci, tel, trg_objno);
         }
         return;
     }
@@ -185,7 +186,7 @@ void ComObjectsSYSTEMB::processGroupTelegram(const uint16_t addr, const int apci
             // We found an association for our addr.
             // The association table holds the ASAP, which starts at 1, the object number of the application at 0
             const int objno = makeWord(assoc[2], assoc[3]) - ASAP_OFFSET;
-            processAssociation(objno, numObjs, addr, apci, tel, trg_objno);
+            processAssociation(objno, numObjs, apci, tel, trg_objno);
         }
     }
 }
@@ -196,8 +197,8 @@ bool ComObjectsSYSTEMB::isStandardAssociationTable() const
     return static_cast<SYSTEMB*>(bcu)->userEeprom->loadState(OBJECT_IDX_ASSOCIATION_TABLE) == LS_LOADED;
 }
 
-void ComObjectsSYSTEMB::processAssociation(const int objno, const int numObjs, const uint16_t addr, const int apci,
-                                           uint8_t* tel, const int trg_objno)
+void ComObjectsSYSTEMB::processAssociation(const int objno, const int numObjs, const int apci, uint8_t* tel,
+                                           const int trg_objno)
 {
     if ((objno < 0) || (objno >= numObjs))
     {
@@ -222,8 +223,14 @@ void ComObjectsSYSTEMB::processAssociation(const int objno, const int numObjs, c
     }
     else if ((apci == APCI_GROUP_VALUE_READ_PDU) && readEnabled)
     {
-        // we received read-request from bus - so send response back and search for more associations
-        sendGroupWriteTelegram(objno, addr, true);
+        // The response goes to the sending address of the object, the address of its first association like the
+        // write of the object, not to the address of the read request (KNX 03_03_07 v02.01.01 3.1.1 p. 12). The own
+        // objects on the address of the response are updated by sendGroupWriteTelegram() as for a write.
+        const int responseAddr = firstObjectAddr(objno);
+        if (responseAddr != 0)
+        {
+            sendGroupWriteTelegram(objno, responseAddr, true);
+        }
     }
 }
 
