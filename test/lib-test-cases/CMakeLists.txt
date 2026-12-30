@@ -307,6 +307,14 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
     add_subdirectory(${SBFWD_PATH} sbfwd_x64)
     target_compile_options(sbfwd PRIVATE -m64 -Wall -Wextra -pedantic -g3 $<$<CONFIG:Debug>:-O0>
                            $<$<CONFIG:Release>:-Os>)
+    # The TP port exists only with the bus hooks it needs (preset x64_bus_options). Its tests run a coupler of two TP
+    # ports on the bus line model with the BCU of a fixture, so they are part of lib-test-cases_x64.
+    if(TARGET sbfwd_tp)
+        target_compile_options(sbfwd_tp PRIVATE -m64 -Wall -Wextra -pedantic -g3 $<$<CONFIG:Debug>:-O0>
+                               $<$<CONFIG:Release>:-Os>)
+        target_sources(${TARGET_X64} PRIVATE src/sbfwd/test_forwarder.cpp src/sbfwd/test_tp_port.cpp)
+        target_link_libraries(${TARGET_X64} sbfwd_tp)
+    endif()
     set(TARGET_SBFWD sbfwd-test_x64)
     add_executable(${TARGET_SBFWD}
         ${SBLIB_CATCH_SRC}

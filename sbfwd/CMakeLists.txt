@@ -15,10 +15,14 @@ endif()
 
 add_library(sbfwd STATIC
     inc/sbfwd/coupler_network_layer.h
+    inc/sbfwd/forwarder.h
     inc/sbfwd/forwarding_port.h
+    inc/sbfwd/frame_queue.h
     inc/sbfwd/group_filter_table.h
     src/coupler_network_layer.cpp
+    src/forwarder.cpp
     src/forwarding_port.cpp
+    src/frame_queue.cpp
     src/group_filter_table.cpp
 )
 target_include_directories(sbfwd PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/inc)
@@ -27,4 +31,20 @@ target_compile_features(sbfwd PUBLIC cxx_std_17)
 # As the sblib on the RP2350: one section per function, so that --gc-sections drops the unused ones
 if(SBLIB_MCU STREQUAL "RP2350" AND NOT PICO_NO_GC_SECTIONS)
     target_compile_options(sbfwd PRIVATE -ffunction-sections -fdata-sections)
+endif()
+
+# sbfwd_tp - the TP port: a port of the forwarding core over a Bus of the sblib. It needs the bus hooks
+# SBLIB_BUS_ACK_FILTER, SBLIB_BUS_SEND_RESULT and SBLIB_BUS_SEND_KEEP_SOURCE of that sblib target; without them there is
+# no target sbfwd_tp. Only for the RP2350 and the host tests (x64), not for the LPC1115 (see sbfwd above).
+set(SBFWD_TP_SBLIB_TARGETS sblib_rp2350 sblib_x64)
+if(SBFWD_SBLIB_TARGET IN_LIST SBFWD_TP_SBLIB_TARGETS AND SBLIB_BUS_ACK_FILTER AND SBLIB_BUS_SEND_RESULT AND
+   SBLIB_BUS_SEND_KEEP_SOURCE)
+    add_library(sbfwd_tp STATIC
+        inc/sbfwd/tp_port.h
+        src/tp_port.cpp
+    )
+    target_link_libraries(sbfwd_tp PUBLIC sbfwd ${SBFWD_SBLIB_TARGET})
+    if(SBLIB_MCU STREQUAL "RP2350" AND NOT PICO_NO_GC_SECTIONS)
+        target_compile_options(sbfwd_tp PRIVATE -ffunction-sections -fdata-sections)
+    endif()
 endif()

@@ -192,6 +192,7 @@ public:
     /**
      * Test if there is a received telegram in @ref telegram.
      *
+     * @details With SBLIB_BUS_ACK_FILTER a held frame does not count (see @ref holdReceivedTelegrams).
      * @return True if there is a telegram in @ref telegram, false if not.
      */
     [[nodiscard]] bool telegramReceived() const;
@@ -338,6 +339,41 @@ public:
      * @param context - Passed to the filter on every call.
      */
     void setAckFilter(AckFilter filter, void* context);
+
+    /**
+     * @brief Hold every frame that the bus takes until @ref releaseReceivedTelegram, for a port of a coupler.
+     * @details A port of a coupler looks at every received frame before the upper layers: it routes it and tells
+     *          whether the own device gets it as well (KNX 03_03_03 v02.01.01 2.4.2.4.1 c, p. 13). With hold on, a
+     *          frame that the bus takes waits in the receive queue: @ref telegramHeld is true for it, and
+     *          @ref telegramReceived is false until @ref releaseReceivedTelegram, so the upper layers (e.g.
+     *          @ref BcuBase::loop) don't see it. @ref discardReceivedTelegram drops it at once. Off by default.
+     *          Switching hold on does not change the frames taken before. Switching it off releases every frame
+     *          that is still held, so that the upper layers handle or discard it and none blocks the queue.
+     * @param hold - True to hold the frames, false to pass them to the upper layers at once.
+     */
+    void holdReceivedTelegrams(bool hold);
+
+    /**
+     * @brief Test if the frame in @ref telegram waits for @ref releaseReceivedTelegram.
+     * @return True if there is a frame and it is held, see @ref holdReceivedTelegrams.
+     */
+    [[nodiscard]] bool telegramHeld() const;
+
+    /**
+     * @brief Test if the bus took the frame in @ref telegram for the own device.
+     * @details True for a frame to the own or an additional address, to a group address of the address table and
+     *          for a broadcast frame: the frames that the bus takes itself. False for a frame that the bus took only
+     *          on the ACK of the filter (see @ref setAckFilter).
+     * @return True if the frame is one for the own device, false if there is no frame or it is not.
+     */
+    [[nodiscard]] bool telegramForOwnDevice() const;
+
+    /**
+     * @brief Pass the held frame in @ref telegram to the upper layers.
+     * @details @ref telegramReceived becomes true for it; the upper layers discard it as usual. Without a held
+     *          frame without effect.
+     */
+    void releaseReceivedTelegram();
 #endif
 
 #ifdef SBLIB_BUS_MONITOR
@@ -527,9 +563,10 @@ private:
 
     /**
      * Store the frame in rx_telegram in the receive queue. Only called in the bus interrupt.
+     * @param ownDevice - The bus takes the frame itself, not only on the ACK of the filter.
      * @return True if it was stored, false if the queue is full.
      */
-    bool rxQueueStore();
+    bool rxQueueStore(bool ownDevice);
 
     /**
      * The frame in @ref telegram is done: the next waiting frame moves into @ref telegram and @ref telegramLen,
@@ -547,6 +584,13 @@ private:
     uint8_t rxQueueHead = 0;    //!< Place of @ref telegram
     uint8_t rxQueueWaiting = 0; //!< Number of frames behind @ref telegram
     uint8_t rxQueueLast = 0;    //!< Place of the frame stored last, for the check of a repetition
+    /*
+     * The marks of each place, written by the bus interrupt before telegramLen shows the frame, so volatile: the main
+     * program must not read them ahead of telegramLen.
+     */
+    volatile bool rxQueueOwnDevice[SBLIB_BUS_RX_QUEUE_SIZE] = {}; //!< The frame is one for the own device
+    volatile bool rxQueueHeld[SBLIB_BUS_RX_QUEUE_SIZE] = {};      //!< The frame waits for its release
+    volatile bool holdReceived = false; //!< See @ref holdReceivedTelegrams, read by the bus interrupt
 #endif
     // End of members initialized in the constructor
 

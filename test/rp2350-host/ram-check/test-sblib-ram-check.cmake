@@ -31,6 +31,8 @@
 #   ram-path-no-bus.dis                 only alarmIrq and pioRxIrq, no bus and no function of a pattern
 #   ram-path-read-block-to-flash.dis    as clean, UserEeprom::readBlock() calls iapProgram() through the veneer
 #   ram-path-send-to-flash.dis          as clean, BcuBase::send() calls iapProgram() through the veneer
+#   ram-path-tp-port-to-flash.dis       as clean, with the acknowledge filter of the TP port of a coupler, whose
+#                                       CouplerNetworkLayer::decide() calls iapProgram() through the veneer
 #   ram-path-bcu2-clean.dis             as clean, with UserEepromBCU2::readBlock() and addrTabAddr() (a BCU2)
 #   ram-path-bcu2-addr-tab-missing.dis  as bcu2-clean, but without UserEepromBCU2::addrTabAddr()
 #   ram-path-systemb-clean.dis          as bcu2-clean, plus UserEepromSYSTEMB::addrTabAddr() and AddrTablesSYSTEMB
@@ -191,6 +193,16 @@ t_run(ram-path-send-to-flash.dis _rc _text)
 t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
 string(FIND "${_text}" "called by _ZN7BcuBase4sendEPht at 0x20002b24" _pos)
 t_check("${_case}" "${_pos} GREATER -1" "send() as caller missing:\n${_text}")
+
+# Case 14a: the acknowledge filter of the TP port is an entry by the pattern of its name, the functions behind it are
+# followed; the fixtures without TpPort pass without it (conditional pattern)
+set(_case "tp port filter into flash")
+t_run(ram-path-tp-port-to-flash.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:
+${_text}")
+string(FIND "${_text}" "called by _ZNK19CouplerNetworkLayer6decideEPKh8PortSide at 0x20002b3c" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "decide() as caller missing:
+${_text}")
 
 # Case 15: a BCU2 (function of UserEepromBCU2) with addrTabAddr() passes, addrTabAddr() is an entry
 set(_case "bcu2 clean")

@@ -22,6 +22,10 @@
  *   address tables, fatalError() and pinMode() of the error path, and the objects of the BCU
  *   types, which hold the inline functions of the user EEPROM classes (e.g. addrTabSize()), and the
  *   System B store (systemb/systemb_store.cpp: table addresses and segment sizes of the address table)
+ * - libsbfwd.a, libsbfwd_tp.a (couplers only, with SBLIB_BUS_ACK_FILTER): the acknowledge filter of the TP port and
+ *   the network layer, port side and queue state behind it. These objects also hold the copies of the inline LPDU
+ *   helpers of knx_lpdu.h that the filter calls when they are not inlined (e.g. lpduDestinationAddress() at -Og).
+ *   A program without them has no such object file: the patterns match nothing.
  * - Pico SDK: hardware_timer (time_us_64), hardware_gpio (error path)
  * - newlib: memcpy, memcmp, memset, memmove (the SDK pattern lib_a-mem*.o does not match the
  *   member names libc_a-mem*.o of the Arm GNU toolchain 13; with nosys.specs they come from libg.a)
@@ -110,7 +114,9 @@ SECTIONS
                       *libsblib_rp2350.a:digital_pin.cpp.o*
                       *libsblib_rp2350.a:bcu1.cpp.o* *libsblib_rp2350.a:bcu2.cpp.o*
                       *libsblib_rp2350.a:mask070*.cpp.o* *libsblib_rp2350.a:systemb.cpp.o*
-                      *libsblib_rp2350.a:systemb_store.cpp.o*) .text*)
+                      *libsblib_rp2350.a:systemb_store.cpp.o*
+                      *libsbfwd.a:coupler_network_layer.cpp.o* *libsbfwd.a:forwarding_port.cpp.o*
+                      *libsbfwd.a:frame_queue.cpp.o* *libsbfwd_tp.a:tp_port.cpp.o*) .text*)
         *(.fini)
         /* Pull all c'tors into .text */
         *crtbegin.o(.ctors)
@@ -185,7 +191,9 @@ SECTIONS
                       *libsblib_rp2350.a:digital_pin.cpp.o*
                       *libsblib_rp2350.a:bcu1.cpp.o* *libsblib_rp2350.a:bcu2.cpp.o*
                       *libsblib_rp2350.a:mask070*.cpp.o* *libsblib_rp2350.a:systemb.cpp.o*
-                      *libsblib_rp2350.a:systemb_store.cpp.o*) .rodata*)
+                      *libsblib_rp2350.a:systemb_store.cpp.o*
+                      *libsbfwd.a:coupler_network_layer.cpp.o* *libsbfwd.a:forwarding_port.cpp.o*
+                      *libsbfwd.a:frame_queue.cpp.o* *libsbfwd_tp.a:tp_port.cpp.o*) .rodata*)
         *(.srodata*)
         . = ALIGN(4);
         *(SORT_BY_ALIGNMENT(SORT_BY_NAME(.flashdata*)))

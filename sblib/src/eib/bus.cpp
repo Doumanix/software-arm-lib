@@ -656,6 +656,8 @@ void Bus::handleTelegram(const bool valid)
         {
             filterAcknowledge = ackFilter(ackFilterContext, rx_telegram, nextByteIndex);
         }
+        // the bus takes the frame for the own device, not only on the ACK of the filter
+        const bool ownDevice = processTel;
         // the frames of the filter are acknowledged as well, a frame with ACK is taken as one to the own address
         const bool ackTel = processTel || (filterAcknowledge != LinkAcknowledge::None);
         processTel |= (filterAcknowledge == LinkAcknowledge::Ack);
@@ -692,7 +694,7 @@ void Bus::handleTelegram(const bool valid)
             const bool repetition = !(rx_telegram[0] & SB_TEL_REPEAT_FLAG) &&
                                     ((rx_telegram[0] & ~SB_TEL_REPEAT_FLAG) == (last[0] & ~SB_TEL_REPEAT_FLAG)) &&
                                     (memcmp(&rx_telegram[1], &last[1], nextByteIndex - 2) == 0);
-            const bool stored = !repetition && rxQueueStore();
+            const bool stored = !repetition && rxQueueStore(ownDevice);
             sendAck = SB_BUS_ACK;
             if (stored)
             {
@@ -1803,7 +1805,12 @@ bool Bus::sendingFrame() const
 
 bool Bus::telegramReceived() const
 {
+#ifdef SBLIB_BUS_ACK_FILTER
+    // A held frame waits for its release (holdReceivedTelegrams())
+    return (telegramLen != 0) && !rxQueueHeld[rxQueueHead];
+#else
     return telegramLen != 0;
+#endif
 }
 
 void Bus::discardReceivedTelegram()
@@ -1873,7 +1880,7 @@ void Bus::rxQueueNext()
     telegramLen = rxQueueLength[rxQueueHead];
 }
 
-bool Bus::rxQueueStore()
+bool Bus::rxQueueStore(const bool ownDevice)
 {
     // telegramLen 0 with waiting frames: telegram was handled without discardReceivedTelegram(), the next one moves up
     if ((telegramLen == 0) && (rxQueueWaiting != 0))
@@ -1893,6 +1900,9 @@ bool Bus::rxQueueStore()
     }
     memcpy(rxQueue[place], rx_telegram, nextByteIndex);
     rxQueueLength[place] = nextByteIndex;
+    // before telegramLen: the main program reads the marks of a place only when telegramLen shows its frame
+    rxQueueOwnDevice[place] = ownDevice;
+    rxQueueHeld[place] = holdReceived;
     rxQueueLast = place;
     if (empty)
     {
@@ -1911,6 +1921,43 @@ void Bus::setAckFilter(const AckFilter filter, void* context)
     noInterrupts();
     ackFilter = filter;
     ackFilterContext = context;
+    interrupts();
+}
+
+void Bus::holdReceivedTelegrams(const bool hold)
+{
+    // The bus interrupt reads holdReceived once for each frame and writes the marks of the place it stores
+    noInterrupts();
+    holdReceived = hold;
+    if (!hold)
+    {
+        // No frame stays held without a port that releases or discards it: the upper layers get them all
+        for (uint8_t place = 0; place < SBLIB_BUS_RX_QUEUE_SIZE; place++)
+        {
+            rxQueueHeld[place] = false;
+        }
+    }
+    interrupts();
+}
+
+bool Bus::telegramHeld() const
+{
+    return (telegramLen != 0) && rxQueueHeld[rxQueueHead];
+}
+
+bool Bus::telegramForOwnDevice() const
+{
+    return (telegramLen != 0) && rxQueueOwnDevice[rxQueueHead];
+}
+
+void Bus::releaseReceivedTelegram()
+{
+    // The bus interrupt writes the marks of the head place while the queue is empty
+    noInterrupts();
+    if (telegramLen != 0)
+    {
+        rxQueueHeld[rxQueueHead] = false;
+    }
     interrupts();
 }
 #endif

@@ -104,7 +104,11 @@ SBLIB_RAM_FUNCTION Decision CouplerNetworkLayer::decide(const uint8_t* frame, co
 
 SBLIB_RAM_FUNCTION LinkAcknowledge CouplerNetworkLayer::acknowledge(const uint8_t* frame, const PortSide from) const
 {
-    const Decision decision = decide(frame, from);
+    return acknowledge(decide(frame, from));
+}
+
+SBLIB_RAM_FUNCTION LinkAcknowledge CouplerNetworkLayer::acknowledge(const Decision& decision) const
+{
     // The acknowledges of the courses of action build an OR, the highest priority wins (2.4.2.4.4 Table 1, p. 14)
     LinkAcknowledge result = acknowledgeOf(decision.treatment);
     if (decision.alsoForwardLocally)
@@ -130,6 +134,11 @@ SBLIB_RAM_FUNCTION LinkAcknowledge CouplerNetworkLayer::acknowledgeOf(const Trea
         return LinkAcknowledge::None;
     }
     return LinkAcknowledge::Ack;
+}
+
+SBLIB_RAM_FUNCTION bool CouplerNetworkLayer::routes(const Treatment treatment)
+{
+    return (treatment == Treatment::RouteDecremented) || (treatment == Treatment::RouteLast);
 }
 
 bool CouplerNetworkLayer::prepareRouted(uint8_t* frame, const Treatment treatment) const

@@ -165,6 +165,8 @@ namespace
 
         [[nodiscard]] bool busy() const override { return refuse; }
 
+        [[nodiscard]] PortSendResult sendResult() const override { return PortSendResult::None; }
+
         [[nodiscard]] bool mediumFailure() const override { return false; }
 
         bool refuse = false;     //!< send() refuses every frame
