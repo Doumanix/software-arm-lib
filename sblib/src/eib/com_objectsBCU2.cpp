@@ -26,20 +26,25 @@ uint8_t* ComObjectsBCU2::objectValuePtr(const int objno)
     uint16_t valueAddress;
     if (objectLayout != nullptr && objectLayout->object(objno, type, valueAddress))
     {
-        return ((BcuDefault*)bcu)->userMemoryPtr(valueAddress);
+        return valuePtr(type, valueAddress);
     }
 
     // TODO Should handle userRam.segment0addr and userRam.segment1addr here
     // if (cfg.config & COMCONF_VALUE_TYPE) // 0 if segment 0, !=0 if segment 1
-    uint8_t addr[sizeof(ComConfigBCU2::DataPtrType)];
-    if (!readObjectConfigTable(entryOffset(objno) + offsetof(ComConfigBCU2, dataPtr), addr, sizeof(addr)))
+    // the whole entry at once: the value pointer and the type octet, which gives the size of the value
+    uint8_t entry[sizeof(ComConfigBCU2)];
+    if (!readObjectConfigTable(entryOffset(objno), entry, sizeof(entry)))
     {
         return nullptr; // before, a missing table dereferenced a null pointer
     }
+    const uint8_t* addr = entry + offsetof(ComConfigBCU2, dataPtr);
+    type = entry[offsetof(ComConfigBCU2, baseConfig) + offsetof(ComConfig, type)];
+    valueAddress = makeWord(addr[0], addr[1]);
     if (le_ptr == LITTLE_ENDIAN)
-        return ((BcuDefault*)bcu)->userMemoryPtr(makeWord(addr[1], addr[0]));
-    else
-        return ((BcuDefault*)bcu)->userMemoryPtr(makeWord(addr[0], addr[1]));
+    {
+        valueAddress = makeWord(addr[1], addr[0]);
+    }
+    return valuePtr(type, valueAddress);
 }
 
 uint8_t* ComObjectsBCU2::objectConfigTable()

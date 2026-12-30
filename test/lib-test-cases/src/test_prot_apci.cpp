@@ -24,6 +24,7 @@
 #include <sblib/internal/bootloader_commands.h>
 #include <protocol.h>
 #include "prot_systemb_telegrams.h"
+#include <array>
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
@@ -1323,6 +1324,58 @@ TEST_CASE("APCI property value services handle invalid parameters", "[protocol][
     executeTest(bcuTypeToTest, &testCasePropertyValueInvalidParameters);
 }
 
+// The start_index has 12 bits, its bits 11..8 are the lower 4 bits of octet 10 (KNX 03_03_07 v02.01.01 3.4.4.1
+// Figure 46 p. 63, 3.4.4.2 Figure 48). PID_HARDWARE_TYPE of the device object has one element, so the start indices
+// 0x100 and 0x101 are behind it: the response has the number of elements 0, the start index of the request and no data
+// (3.4.4.1 p. 63), and nothing is written.
+static Telegram apciPropertyStartIndexAbove255Telegrams[] =
+{
+    // PID_HARDWARE_TYPE (6 octets), valid write
+    {TEL_RX, 18, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x6B, 0x03, 0xD7, 0x00, 0x4E,
+                                 0x10, 0x01, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06}},
+    {TEL_TX, 18, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6B, 0x03, 0xD6, 0x00, 0x4E,
+                                 0x10, 0x01, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06}},
+    // read start index 0x100 and 0x101: response without data
+    {TEL_RX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x65, 0x03, 0xD5, 0x00, 0x4E, 0x11, 0x00}},
+    {TEL_TX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, 0x03, 0xD6, 0x00, 0x4E, 0x01, 0x00}},
+    {TEL_RX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x65, 0x03, 0xD5, 0x00, 0x4E, 0x11, 0x01}},
+    {TEL_TX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, 0x03, 0xD6, 0x00, 0x4E, 0x01, 0x01}},
+    // write start index 0x100 and 0x101: rejected, response without data
+    {TEL_RX, 18, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x6B, 0x03, 0xD7, 0x00, 0x4E,
+                                 0x11, 0x00, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16}},
+    {TEL_TX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, 0x03, 0xD6, 0x00, 0x4E, 0x01, 0x00}},
+    {TEL_RX, 18, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x6B, 0x03, 0xD7, 0x00, 0x4E,
+                                 0x11, 0x01, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26}},
+    {TEL_TX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x65, 0x03, 0xD6, 0x00, 0x4E, 0x01, 0x01}},
+    // the value is unchanged
+    {TEL_RX, 12, 0, 0, nullptr, {0xB0, 0xA0, 0x01, 0xA0, 0x00, 0x65, 0x03, 0xD5, 0x00, 0x4E, 0x10, 0x01}},
+    {TEL_TX, 18, 0, 0, nullptr, {0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x6B, 0x03, 0xD6, 0x00, 0x4E,
+                                 0x10, 0x01, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+static Test_Case testCasePropertyStartIndexAbove255 =
+        memoryTestCase("testCasePropertyStartIndexAbove255", tc_setup, apciPropertyStartIndexAbove255Telegrams);
+
+TEST_CASE("APCI property value services with a start index above 255", "[protocol][APCI][apci-property]")
+{
+    BcuType bcuTypeToTest = BCU_2;
+    SECTION("BCU 2")
+    {
+        bcuTypeToTest = BCU_2;
+    }
+    SECTION("BCU 0x0701 (BIM112)")
+    {
+        bcuTypeToTest = BCU_0701;
+    }
+    SECTION("BCU 0x0705 (BIM112)")
+    {
+        bcuTypeToTest = BCU_0705;
+    }
+
+    executeTest(bcuTypeToTest, &testCasePropertyStartIndexAbove255);
+}
+
 // The data link layer does not check the length field and the receive buffer is not cleared: the octets behind a
 // short frame are left over from the telegram before. Each case first sends a frame of the minimum length of the
 // service (answered), then the same service in a frame that ends after the APCI (ignored) and in a frame that is one
@@ -1490,4 +1543,21 @@ TEST_CASE("apciCommand reads the APCI of a const frame", "[protocol][APCI]")
     const uint8_t telegram[] = {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE1, 0x01, 0x00};
 
     CHECK(apciCommand(telegram) == APCI_INDIVIDUAL_ADDRESS_READ_PDU);
+}
+
+TEST_CASE("apduPropertyStartIndex reads the 12 bit start index", "[protocol][APCI][apci-property]")
+{
+    // octet 10 holds nr_of_elem in bit 7..4 and bit 11..8 of start_index in bit 3..0, octet 11 bit 7..0 of
+    // start_index (KNX 03_03_07 v02.01.01 3.4.4.1 Figure 46 p. 63); counted from the TPCI octet 6
+    constexpr uint8_t ONE_ELEMENT = 1;
+    constexpr uint8_t START_HIGH_BITS_SHIFT = 8; // bit 11..8 of start_index go into bit 3..0 of octet 10
+
+    // 0x0FFF is the largest start index of 12 bits
+    const uint16_t startIndex = GENERATE(0x0000, 0x0001, 0x00FF, 0x0100, 0x0101, 0x0A5A, 0x0FFF);
+    std::array<uint8_t, PROPERTY_VALUE_OFFSET> apdu{};
+    const auto elementsAndStartHigh = (ONE_ELEMENT << PROPERTY_NR_OF_ELEM_Pos) | (startIndex >> START_HIGH_BITS_SHIFT);
+    apdu[PROPERTY_NR_OF_ELEM_OFFSET] = static_cast<uint8_t>(elementsAndStartHigh);
+    apdu[PROPERTY_START_INDEX_LOW_OFFSET] = static_cast<uint8_t>(startIndex);
+
+    CHECK(apduPropertyStartIndex(apdu.data()) == startIndex);
 }
