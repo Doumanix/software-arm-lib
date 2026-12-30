@@ -38,6 +38,10 @@ static_assert(SBLIB_BUS_MONITOR_DEPTH >= 1 && SBLIB_BUS_MONITOR_DEPTH <= 256 &&
 #include <sblib/eib/bus_const.h>
 #include <sblib/eib/callback_bus.h>
 
+#ifdef SBLIB_BUS_ACK_FILTER
+#   include "sblib/eib/link_acknowledge.h"
+#endif
+
 #ifdef SBLIB_BUS_EXTRA_ADDRESSES
 // The index of a place is 8 bit wide
 static_assert(SBLIB_BUS_EXTRA_ADDRESSES >= 1 && SBLIB_BUS_EXTRA_ADDRESSES <= 255,
@@ -283,6 +287,42 @@ public:
     bool setExtraAddress(uint8_t index, uint16_t address);
 #endif
 
+#ifdef SBLIB_BUS_ACK_FILTER
+    /**
+     * @brief Filter that tells the acknowledge of a data frame that the bus does not take itself.
+     *
+     * @details Called in the bus interrupt at the end of the frame, before the acknowledge is sent 15 bit times after
+     *          it (KNX 03_02_02 v01.03.03 2.2.7, p. 32). It must return within a few microseconds and must not
+     *          block, wait or call the bus.
+     * @param context - The pointer given to @ref setAckFilter.
+     * @param frame   - The received octets, with the checksum.
+     * @param length  - Number of octets in frame, at least 8.
+     * @return The acknowledge of the frame.
+     */
+    using AckFilter = LinkAcknowledge (*)(void* context, const uint8_t* frame, uint16_t length);
+
+    /**
+     * @brief Set the filter that tells the acknowledge of a data frame that the bus does not take itself.
+     *
+     * @details The bus takes a frame to the own address, to an additional address, to a group address of the address
+     *          table and the broadcast frame itself and acknowledges it as without filter. For any other data frame it
+     *          asks the filter, which tells the acknowledge as a coupler that routes the frame does (KNX 03_03_03
+     *          v02.01.01 2.4.2.4.4, p. 14; NOTE 1, p. 12):
+     *          - None: no acknowledge, the frame is not taken,
+     *          - Ack: the frame is taken like one to the own address and passed in @ref telegram. If there is no room
+     *            for it, it gets no acknowledge, as a frame to the own address,
+     *          - Nack, Busy: this acknowledge is sent, the frame is not taken.
+     *          A faulty frame (parity, stop bit, checksum) for which the filter tells an acknowledge gets a NACK, as
+     *          a faulty frame to the own address (KNX 03_02_02 v01.03.03 2.4.2, p. 39). The rules of the link layer
+     *          status (no acknowledge in bus monitor mode, none for poll frames) apply to all of them.
+     *          Callable from the main program while the bus runs.
+     *
+     * @param filter  - The filter, nullptr for none (default).
+     * @param context - Passed to the filter on every call.
+     */
+    void setAckFilter(AckFilter filter, void* context);
+#endif
+
 #ifdef SBLIB_BUS_MONITOR
     /** A frame or acknowledge seen on the bus, as read by @ref monitorRead */
     struct MonitorFrame
@@ -454,6 +494,11 @@ private:
     /** The additional physical addresses that are acknowledged, 0 = free. Written by the main program, read by the
      *  bus interrupt. */
     volatile uint16_t extraAddresses[SBLIB_BUS_EXTRA_ADDRESSES] = {};
+#endif
+#ifdef SBLIB_BUS_ACK_FILTER
+    /** The filter of @ref setAckFilter and its context. Written with interrupts disabled, read by the bus interrupt. */
+    AckFilter ackFilter = nullptr;
+    void* ackFilterContext = nullptr;
 #endif
     // End of members initialized in the constructor
 

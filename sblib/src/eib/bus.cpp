@@ -646,8 +646,20 @@ void Bus::handleTelegram(const bool valid)
         }
 #endif
 
+#   ifdef SBLIB_BUS_ACK_FILTER
+        // A data frame that the bus does not take itself: the filter tells its acknowledge, as a coupler does
+        LinkAcknowledge filterAcknowledge = LinkAcknowledge::None;
+        if (!processTel && (ackFilter != nullptr))
+        {
+            filterAcknowledge = ackFilter(ackFilterContext, rx_telegram, nextByteIndex);
+        }
+        // the frames of the filter are acknowledged as well, a frame with ACK is taken as one to the own address
+        const bool ackTel = processTel || (filterAcknowledge != LinkAcknowledge::None);
+        processTel |= (filterAcknowledge == LinkAcknowledge::Ack);
+#   else
         // only a telegram addressed to us is acknowledged (KNX 03_02_02 2.4.2), also with disabled TL
         const bool ackTel = processTel;
+#   endif
 
         if (!correct)
         {
@@ -716,6 +728,19 @@ void Bus::handleTelegram(const bool valid)
                 }
             }
         }
+
+#   ifdef SBLIB_BUS_ACK_FILTER
+        // NACK and BUSY of the filter outweigh the ACK (KNX 03_03_03 v02.01.01 2.4.2.4.4 Table 1, p. 14). A faulty
+        // frame keeps its NACK.
+        if (correct && (filterAcknowledge == LinkAcknowledge::Nack))
+        {
+            sendAck = SB_BUS_NACK;
+        }
+        if (correct && (filterAcknowledge == LinkAcknowledge::Busy))
+        {
+            sendAck = SB_BUS_BUSY;
+        }
+#   endif
 
         // LL_ACK and LL_NACK only allowed, if link layer is in normal mode, not busmonitor mode
         auto suppressAck = !(callBack->getLayerStatus() & BCU_STATUS_LINK_LAYER);
@@ -1783,6 +1808,17 @@ bool Bus::setExtraAddress(const uint8_t index, const uint16_t address)
     }
     extraAddresses[index] = address; // one 16-bit store, atomic for the bus interrupt
     return true;
+}
+#endif
+
+#ifdef SBLIB_BUS_ACK_FILTER
+void Bus::setAckFilter(const AckFilter filter, void* context)
+{
+    // The bus interrupt reads both, so they change together
+    noInterrupts();
+    ackFilter = filter;
+    ackFilterContext = context;
+    interrupts();
 }
 #endif
 
