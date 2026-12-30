@@ -58,6 +58,8 @@ set(RAM_CHECK_ENTRIES
 #   addrTabAddr() of the user EEPROM of the BCU2 and the SYSTEMB, statusOffset() of the user RAM (UserRam::readBlock())
 # - the callbacks of the BCU: BcuDefault::layerStatus() (CallbackBcu::getLayerStatus()) and BcuBase::send()
 #   (TLayer4::finishedSendingTelegram() sends the next telegram)
+# - the acknowledge filter of a coupler (Bus::setAckFilter(), option SBLIB_BUS_ACK_FILTER): TpPort::acknowledgeFilter()
+#   of the TP port (sbfwd/src/tp_port.cpp) and the network layer and queue of sbfwd behind it
 # The classes are named: only the implementations that the interrupt reaches are entries.
 set(RAM_CHECK_ENTRY_PATTERNS
     "^_ZN[0-9]+[A-Za-z_][A-Za-z0-9_]*23finishedSendingTelegramEb$"
@@ -74,6 +76,7 @@ set(RAM_CHECK_ENTRY_PATTERNS
     "^_ZNK11UserRamBCU112statusOffsetEv$"
     "^_ZN10BcuDefault11layerStatusEv$"
     "^_ZN7BcuBase4sendEPht$"
+    "^_ZN6TpPort17acknowledgeFilterEPvPKht$"
 )
 # One pattern per class, so that a renamed class is not covered by the function of another one. A pattern of this list
 # must match only if the program has a function of the class given in RAM_CHECK_PATTERN_CLASSES at the same position.
@@ -91,6 +94,7 @@ set(RAM_CHECK_ENTRY_PATTERNS
 #   class whose name begins with one of these three (e.g. AddrTablesBCU1, UserEepromBCU2). A program of BcuDefault has
 #   all three: with one of them renamed, the other two still make its patterns required (all three renamed at once
 #   would not). A class name in a parameter (e.g. Bus::setAddressTable(AddrTables*)) does not count.
+# - only a coupler has the TP port: TpPort::acknowledgeFilter() must match only if the program has a function of TpPort
 set(RAM_CHECK_CONDITIONAL_PATTERNS
     "^_ZNK14UserEepromBCU29readBlockE[jm]Ph[jm]$"
     "^_ZNK14UserEepromBCU211addrTabAddrEv$"
@@ -100,6 +104,7 @@ set(RAM_CHECK_CONDITIONAL_PATTERNS
     "^_ZN[0-9]+AddrTables[A-Za-z0-9_]*13readAddrTableE[jm]Ph[jm]$"
     "^_ZNK10UserEeprom9readBlockE[jm]Ph[jm]$"
     "^_ZN10BcuDefault11layerStatusEv$"
+    "^_ZN6TpPort17acknowledgeFilterEPvPKht$"
 )
 set(RAM_CHECK_PATTERN_CLASSES
     "^_ZNK?(14UserEepromBCU2|14AddrTablesBCU2)"
@@ -110,6 +115,7 @@ set(RAM_CHECK_PATTERN_CLASSES
     "^_ZNK?[0-9]+(AddrTables|UserEeprom|BcuDefault)"
     "^_ZNK?[0-9]+(AddrTables|UserEeprom|BcuDefault)"
     "^_ZNK?[0-9]+(AddrTables|UserEeprom|BcuDefault)"
+    "^_ZNK?6TpPort"
 )
 # Not checked: timer interrupt handlers of an application (TIMER16_0_IRQHandler etc.). An application that needs one in
 # RAM places it there with __not_in_flash_func.
