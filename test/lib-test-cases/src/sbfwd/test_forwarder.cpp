@@ -27,6 +27,82 @@ namespace
     constexpr uint8_t PLACES = 4;                //!< places of each queue in most cases
     constexpr size_t TRANSMISSIONS_WITH_NAK = 4; //!< the frame and nak_retry = 3 repetitions (see the NAK case)
     constexpr uint16_t GROUP_SECOND = 0x0A03;    //!< 1/2/3, a second group of the filter table
+
+    /**
+     * A port whose received frames, busy state, sending result and refusal the case sets, for the results of
+     * sending that the bus line model does not produce (NotSent, Lost) or not on demand
+     */
+    class ScriptedPort : public ForwardingPort
+    {
+    public:
+        explicit ScriptedPort(const PortSide portSide) :
+            ForwardingPort(portSide)
+        {}
+
+        bool send(const uint8_t* frame, const uint16_t length) override
+        {
+            if (refuse)
+            {
+                return false;
+            }
+            sent.emplace_back(frame, frame + length);
+            result = PortSendResult::Pending;
+            return true;
+        }
+
+        [[nodiscard]] ReceivedFrame received() const override
+        {
+            ReceivedFrame frame;
+            if (!incoming.empty())
+            {
+                frame.octets = incoming.front().data();
+                frame.length = static_cast<uint16_t>(incoming.front().size());
+            }
+            return frame;
+        }
+
+        void discardReceived() override { incoming.erase(incoming.begin()); }
+
+        [[nodiscard]] bool busy() const override { return result == PortSendResult::Pending; }
+
+        [[nodiscard]] PortSendResult sendResult() const override { return result; }
+
+        [[nodiscard]] bool mediumFailure() const override { return false; }
+
+        std::vector<Data> incoming;                   //!< the frames the port hands out, oldest first
+        std::vector<Data> sent;                       //!< the frames taken by send()
+        PortSendResult result = PortSendResult::None; //!< the result of the frame taken last
+        bool refuse = false;                          //!< send() refuses every frame although the port is free
+    };
+
+    /** The network layer of the coupler 1.1.0 with GROUP_ROUTED and GROUP_SECOND in its filter table, two ports */
+    struct ScriptedCoupler
+    {
+        ScriptedCoupler() :
+            layer(filterTable),
+            toPrimary(toPrimaryPlaces),
+            toSecondary(toSecondaryPlaces),
+            forwarder(layer, primary, secondary, toPrimary, toSecondary)
+        {
+            filterTable.set(GROUP_ROUTED, true);
+            filterTable.set(GROUP_SECOND, true);
+            CouplerNetworkLayer::Parameters parameters;
+            parameters.deviceObjectLoaded = true;
+            parameters.filterTableLoaded = true;
+            layer.setParameters(parameters);
+            layer.setOwnAddress(COUPLER);
+        }
+
+        GroupFilterTable filterTable;
+        CouplerNetworkLayer layer;
+        ScriptedPort primary{PortSide::Primary};
+        ScriptedPort secondary{PortSide::Secondary};
+        QueuedFrame toPrimaryPlaces[PLACES];
+        QueuedFrame toSecondaryPlaces[PLACES];
+        FrameQueue toPrimary;
+        FrameQueue toSecondary;
+        Forwarder forwarder;
+    };
 } // namespace
 
 TEST_CASE("Forwarder: a group frame of the filter table is routed both ways, another one is blocked",
@@ -222,6 +298,54 @@ TEST_CASE("Forwarder: a frame with NAK is repeated by the data link layer only",
     lines.mainLoop();
     lines.runLines();
     CHECK(dataFrames(lines.lineModel) == std::vector<Data>{routed(second, HOP_COUNT_5)});
+}
+
+// The results of the sending of a routed frame. Both group frames come from the main line with hop count 6 and are
+// routed to the line with hop count 5 (Figure 5, p. 18; ROUTE_DECREMENTED, 2.4.2.4.5.1, p. 14).
+
+TEST_CASE("Forwarder: a frame that was not sent at all is sent again", "[sbfwd][forwarder]")
+{
+    ScriptedCoupler coupler;
+    coupler.primary.incoming = {groupWrite(ON_MAIN_LINE, GROUP_ROUTED), groupWrite(ON_MAIN_LINE, GROUP_SECOND)};
+    const Data first = groupWrite(ON_MAIN_LINE, GROUP_ROUTED, HOP_COUNT_5);
+
+    coupler.forwarder.loop();
+    REQUIRE(coupler.secondary.sent == std::vector<Data>{first});
+    // NotSent: another attempt after the collision (KNX 03_02_02 v01.03.03 2.3.1, p. 35), the same frame again
+    coupler.secondary.result = PortSendResult::NotSent;
+    coupler.forwarder.loop();
+    CHECK(coupler.secondary.sent == std::vector<Data>{first, first});
+}
+
+TEST_CASE("Forwarder: after a frame that was lost or not confirmed the next one follows", "[sbfwd][forwarder]")
+{
+    // Lost: discarded by the port or result not known; NotConfirmed: the data link layer has repeated it nak_retry or
+    // busy_retry times (KNX 03_02_02 v01.03.03 2.4.2, p. 40). Neither is sent again.
+    const PortSendResult result = GENERATE(PortSendResult::Lost, PortSendResult::NotConfirmed);
+    ScriptedCoupler coupler;
+    coupler.primary.incoming = {groupWrite(ON_MAIN_LINE, GROUP_ROUTED), groupWrite(ON_MAIN_LINE, GROUP_SECOND)};
+    const Data first = groupWrite(ON_MAIN_LINE, GROUP_ROUTED, HOP_COUNT_5);
+    const Data second = groupWrite(ON_MAIN_LINE, GROUP_SECOND, HOP_COUNT_5);
+
+    coupler.forwarder.loop();
+    REQUIRE(coupler.secondary.sent == std::vector<Data>{first});
+    coupler.secondary.result = result;
+    coupler.forwarder.loop();
+    CHECK(coupler.secondary.sent == std::vector<Data>{first, second});
+}
+
+TEST_CASE("Forwarder: a frame that a free port refuses is dropped", "[sbfwd][forwarder]")
+{
+    ScriptedCoupler coupler;
+    coupler.primary.incoming = {groupWrite(ON_MAIN_LINE, GROUP_ROUTED), groupWrite(ON_MAIN_LINE, GROUP_SECOND)};
+    coupler.secondary.refuse = true;
+
+    // the port is free but refuses the first frame (e.g. too long for the medium): it would never take it
+    coupler.forwarder.loop();
+    CHECK(coupler.secondary.sent.empty());
+    coupler.secondary.refuse = false;
+    coupler.forwarder.loop();
+    CHECK(coupler.secondary.sent == std::vector<Data>{groupWrite(ON_MAIN_LINE, GROUP_SECOND, HOP_COUNT_5)});
 }
 
 #endif
