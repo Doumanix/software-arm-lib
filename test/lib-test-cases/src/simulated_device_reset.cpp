@@ -12,7 +12,10 @@
 
 #define CATCH_CONFIG_EXTERNAL_INTERFACES // Catch::TestEventListenerBase outside of the main source file
 
+#include <iap_emu.h>
 #include <sblib/timer.h>
+
+#include <cstdint>
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
@@ -29,7 +32,14 @@ namespace
             // The system time starts at 0 as after a processor start. BcuDefault::begin() takes millis() as the time
             // of the last group telegram, a later time of an earlier test case delays the first group telegram.
             setMillis(0);
+            // The flash is erased. The constructor of a BCU reads the user EEPROM from the flash, a fixture with a
+            // BCU as member constructs it before its own IAP_Init_Flash() and would see the flash of an earlier test
+            // case.
+            IAP_Init_Flash(ERASED_FLASH);
         }
+
+    private:
+        static constexpr uint8_t ERASED_FLASH = 0xff; //!< the value of an erased flash byte
     };
 } // namespace
 
