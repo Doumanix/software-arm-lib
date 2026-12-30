@@ -1537,6 +1537,14 @@ TEST_CASE("setApciCommand keeps the APCI when the additional data exceeds 6 bit"
     CHECK((telegram[tpci] & 0x03) == (HIGH_BYTE(command) & 0x03));
 }
 
+TEST_CASE("apciCommand reads the APCI of a const frame", "[protocol][APCI]")
+{
+    // A_IndividualAddress_Read as T_Data_Broadcast-PDU from 0.0.1 (KNX 03_03_07 v02.01.01 3.2.3 Figure 10 p. 19)
+    const uint8_t telegram[] = {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE1, 0x01, 0x00};
+
+    CHECK(apciCommand(telegram) == APCI_INDIVIDUAL_ADDRESS_READ_PDU);
+}
+
 TEST_CASE("apduPropertyStartIndex reads the 12 bit start index", "[protocol][APCI][apci-property]")
 {
     // octet 10 holds nr_of_elem in bit 7..4 and bit 11..8 of start_index in bit 3..0, octet 11 bit 7..0 of

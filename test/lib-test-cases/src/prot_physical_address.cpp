@@ -261,6 +261,60 @@ static Telegram apciIndividualAddressSerialNumberReadTelegrams[] =
     {END, 0, 0, 0, nullptr, {0}}
 };
 
+// Only a T_Data_Broadcast-PDU carries A_IndividualAddress_Write and _Read: destination 0000h, address type group, the
+// transport control bits 7..2 of octet 6 000000b (KNX 03_03_04 v01.02.03 Figure 3 p. 6; KNX 03_03_07 v02.01.01 3.2.2
+// and 3.2.3). Every other frame to 0000h is ignored: the own address stays, there is no response and no connection.
+static Telegram apciIndividualAddressNoBroadcastTelegrams[] =
+{
+    // 1. A_IndividualAddress_Write 1.1.12 in a T_Data_Connected-PDU (bit 6 numbered, sequence number 0)
+    {TEL_RX, 10, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE3, 0x40, 0xC0, 0x11, 0x12}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // 2. A_IndividualAddress_Write 1.1.12 in a T_Data_Tag_Group-PDU (octet 6 04h, transport control bits 000001b,
+    //    KNX 03_03_04 v01.02.03 Figure 3 p. 6)
+    {TEL_RX, 10, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE3, 0x04, 0xC0, 0x11, 0x12}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // 3. A_IndividualAddress_Write 1.1.12 with the control flag (bit 7), octet 6 80h is a T_Connect-PDU
+    {TEL_RX, 10, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE3, 0x80, 0xC0, 0x11, 0x12}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // 4. A_IndividualAddress_Read in a T_Data_Connected-PDU (bit 6 numbered, sequence number 0)
+    {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE1, 0x41, 0x00}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // 5. A_IndividualAddress_Read with the control flag (bit 7), octet 6 81h is a T_Disconnect-PDU
+    {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE1, 0x81, 0x00}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // 6. A_IndividualAddress_Write 1.1.12 with the address type individual (octet 5 bit 7), a T_Data_Individual-PDU
+    {TEL_RX, 10, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0x63, 0x00, 0xC0, 0x11, 0x12}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // 7. A_IndividualAddress_Read with the address type individual (octet 5 bit 7), a T_Data_Individual-PDU
+    {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0x61, 0x01, 0x00}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // 8. A_IndividualAddress_Read as T_Data_Broadcast-PDU is answered with the unchanged own address
+    {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE1, 0x01, 0x00}},
+    {TEL_TX,  8, 0, 0, nullptr, {0xB0, 0x11, 0xC9, 0x00, 0x00, 0xE1, 0x01, 0x40}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
+// A_IndividualAddress_Write has 3 octets behind the TPCI octet, A_IndividualAddress_Read 1 (KNX 03_03_07 v02.01.01
+// 3.2.2 Figure 9 p. 18, 3.2.3 Figure 10 p. 19); the length field counts the octets from octet 7 on (KNX 03_02_02
+// v01.03.03 2.2.4.5).
+// A shorter length field or a frame shorter than its length field is ignored: the own address stays, no response.
+static Telegram apciIndividualAddressWrongLengthTelegrams[] =
+{
+    // 1. A_IndividualAddress_Write 1.1.12 with all octets, but the length field says 2
+    {TEL_RX, 10, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE2, 0x00, 0xC0, 0x11, 0x12}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // 2. A_IndividualAddress_Read with both APCI octets, but the length field says 0
+    {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE0, 0x01, 0x00}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // 3. A_IndividualAddress_Read with the length field 2, the frame ends one octet early
+    {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE2, 0x01, 0x00}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // 4. A_IndividualAddress_Read with the length field 1 is answered with the unchanged own address
+    {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE1, 0x01, 0x00}},
+    {TEL_TX,  8, 0, 0, nullptr, {0xB0, 0x11, 0xC9, 0x00, 0x00, 0xE1, 0x01, 0x40}},
+    {END, 0, 0, 0, nullptr, {0}}
+};
+
 static void gatherProtocolState(ProtocolTestState * state, ProtocolTestState * refState)
 {
     state->state      = bcuUnderTest->userRam->status();
@@ -351,6 +405,32 @@ static Test_Case testCaseApciIndividualAddressSerialNumberReadTooShortPdu =
     (TestCaseState *) &protoState[0],
     (TestCaseState *) &protoState[1],
     apciIndividualAddressSerialNumberReadTooShortTelegrams
+};
+
+static Test_Case testCaseApciIndividualAddressNoBroadcast =
+{
+    "APCI_INDIVIDUAL_ADDRESS_WRITE_PDU and _READ_PDU without T_Data_Broadcast",
+    MANUFACTURER, DEVICE, VERSION,
+    0,       // powerOnDelay
+    nullptr, // eePromSetup
+    tc_setup,
+    (StateFunction *) gatherProtocolState,
+    (TestCaseState *) &protoState[0],
+    (TestCaseState *) &protoState[1],
+    apciIndividualAddressNoBroadcastTelegrams
+};
+
+static Test_Case testCaseApciIndividualAddressWrongLength =
+{
+    "APCI_INDIVIDUAL_ADDRESS_WRITE_PDU and _READ_PDU with a wrong length",
+    MANUFACTURER, DEVICE, VERSION,
+    0,       // powerOnDelay
+    nullptr, // eePromSetup
+    tc_setup,
+    (StateFunction *) gatherProtocolState,
+    (TestCaseState *) &protoState[0],
+    (TestCaseState *) &protoState[1],
+    apciIndividualAddressWrongLengthTelegrams
 };
 
 static Test_Case testCaseApciIndividualAddressSerialNumberReadPdu =
@@ -517,5 +597,53 @@ TEST_CASE("A too short serial number address read is not answered", "[protocol][
 
     SECTION("BCU 0x07B0") {
         executeTest(BCU_07B0, &testCaseApciIndividualAddressSerialNumberReadTooShortPdu);
+    }
+}
+
+TEST_CASE("The physical address services are taken only from a T_Data_Broadcast", "[protocol][address]")
+{
+    // The address and the connection are checked in each step (gatherProtocolState)
+    SECTION("BCU 1") {
+        executeTest(BCU_1, &testCaseApciIndividualAddressNoBroadcast);
+    }
+
+    SECTION("BCU 2") {
+        executeTest(BCU_2, &testCaseApciIndividualAddressNoBroadcast);
+    }
+
+    SECTION("BCU 0x0701 (BIM112)") {
+        executeTest(BCU_0701, &testCaseApciIndividualAddressNoBroadcast);
+    }
+
+    SECTION("BCU 0x0705 (BIM112)") {
+        executeTest(BCU_0705, &testCaseApciIndividualAddressNoBroadcast);
+    }
+
+    SECTION("BCU 0x07B0") {
+        executeTest(BCU_07B0, &testCaseApciIndividualAddressNoBroadcast);
+    }
+}
+
+TEST_CASE("The physical address services with a wrong length are ignored", "[protocol][address]")
+{
+    // The address is checked in each step (gatherProtocolState)
+    SECTION("BCU 1") {
+        executeTest(BCU_1, &testCaseApciIndividualAddressWrongLength);
+    }
+
+    SECTION("BCU 2") {
+        executeTest(BCU_2, &testCaseApciIndividualAddressWrongLength);
+    }
+
+    SECTION("BCU 0x0701 (BIM112)") {
+        executeTest(BCU_0701, &testCaseApciIndividualAddressWrongLength);
+    }
+
+    SECTION("BCU 0x0705 (BIM112)") {
+        executeTest(BCU_0705, &testCaseApciIndividualAddressWrongLength);
+    }
+
+    SECTION("BCU 0x07B0") {
+        executeTest(BCU_07B0, &testCaseApciIndividualAddressWrongLength);
     }
 }

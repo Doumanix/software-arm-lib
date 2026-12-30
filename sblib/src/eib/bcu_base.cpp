@@ -186,12 +186,20 @@ bool BcuBase::processApci(const ApciCommand apciCmd, unsigned char* telegram, co
 bool BcuBase::handleIndividualAddressBroadcast(const ApciCommand apciCmd, const uint8_t* telegram,
                                                const TelegramLength telLength)
 {
+    // telLength includes the checksum. The octets behind a frame shorter than its length field are left over from an
+    // earlier telegram, so the frame is ignored.
+    if (telegramSize(telegram) + LPDU_CHECKSUM_LENGTH > telLength)
+    {
+        return false;
+    }
+
+    // The services have a minimum length (KNX 03_03_07 v02.01.01 3.2.2 Figure 9, 3.2.3 Figure 10), as in
+    // SystemBServices::processBroadcast()
+    const uint8_t apduLength = telegramApduLength(telegram);
     switch (apciCmd)
     {
         case APCI_INDIVIDUAL_ADDRESS_WRITE_PDU:
-            // The PDU has 4 octets (KNX 03_03_07 3.2.2 Figure 9 p. 18), telLength includes the checksum. The octets
-            // behind a shorter frame are left over from an earlier telegram, so the frame is ignored.
-            if (telLength < telegramTpciIndex(telegram) + 4 + 1)
+            if (apduLength < APCI_INDIVIDUAL_ADDRESS_WRITE_APDU_LENGTH)
             {
                 return false;
             }
@@ -200,6 +208,10 @@ bool BcuBase::handleIndividualAddressBroadcast(const ApciCommand apciCmd, const 
             break;
 
         case APCI_INDIVIDUAL_ADDRESS_READ_PDU:
+            if (apduLength < APCI_INDIVIDUAL_ADDRESS_READ_APDU_LENGTH)
+            {
+                return false;
+            }
             sendApciIndividualAddressReadResponse();
             break;
 

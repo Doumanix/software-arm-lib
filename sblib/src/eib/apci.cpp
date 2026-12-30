@@ -21,7 +21,7 @@
 #include <sblib/eib/knx_npdu.h>
 #include <sblib/utils.h>
 
-ApciCommand apciCommand(unsigned char* telegram)
+ApciCommand apciCommand(const uint8_t* telegram)
 {
     auto apci = (unsigned short)(((telegram[telegramTpciIndex(telegram)] & 0x03) << 8) |
                                  telegram[telegramTpciIndex(telegram) + 1]);
