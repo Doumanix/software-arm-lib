@@ -97,16 +97,32 @@ private:
 
     /**
      * @brief Handles a group telegram for the group object of one association.
+     * @details A write or a response updates the object if write and communication are enabled. A read request is
+     *          answered if sendReadResponse() sends a response.
      * @param objno     Number of the group object, the first object is 0; an object that is not in the group object
      *                  table is ignored
      * @param numObjs   Number of group objects
-     * @param addr      Group address of the telegram
      * @param apci      APCI of the telegram
      * @param tel       The telegram
      * @param trg_objno Number of the object that triggered the telegram, which is not updated; -1 for a telegram
      *                  from the bus
+     * @return true if a response to a read request was sent, the other objects of the address are not asked
      */
-    void processAssociation(int objno, int numObjs, uint16_t addr, int apci, uint8_t* tel, int trg_objno);
+    bool processAssociation(int objno, int numObjs, int apci, uint8_t* tel, int trg_objno);
+
+    /**
+     * @brief Answers a read request with the value of a group object, if it can.
+     * @details The one place that decides whether a response counts as sent. The object answers if read and
+     *          communication are enabled ("transmit" is not needed, 08_03_07 1.4.1.2), if it has a sending address, a
+     *          value in the user RAM and a value that fits into the frame, the conditions of
+     *          sendGroupWriteTelegram(). The response goes to the sending address of the object, firstObjectAddr(), not
+     *          to the address of the request (KNX 03_03_07 v02.01.01 3.1.1 p. 12). The other objects with write
+     *          enabled on that address are updated like for a write of the object.
+     * @param objno   Number of the group object, the first object is 0
+     * @param objConf Configuration octet of the descriptor of the object
+     * @return true if the response was sent
+     */
+    bool sendReadResponse(int objno, int objConf);
 
     /**
      * @brief Group address of an object for the standard association table, see isStandardAssociationTable().

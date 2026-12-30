@@ -12,6 +12,7 @@
  */
 #include <bus_line_model.h>
 #include <iap_emu.h>
+#include <sblib/eib/apci.h>
 #include <sblib/eib/bus_const.h>
 #include <sblib/eib/knx_lpdu.h>
 #include <sblib/eib/systemb.h>
@@ -35,9 +36,40 @@ namespace
 
     class SendLine;
 
+    /// A frame the bus layer was given to send: its destination, APCI and the octet of the value of a 1 octet object
+    struct SentGroupFrame
+    {
+        uint16_t destination;
+        ApciCommand apci;
+        uint8_t value;
+    };
+
+    /**
+     * The SYSTEMB device. While recording, it keeps every frame given to the bus layer and releases the send buffer
+     * at once, so that one request can send several frames without a line. Otherwise the frames go to the bus.
+     */
+    class RecordingBcu final : public SYSTEMB
+    {
+    public:
+        bool recording = false;
+        std::vector<std::vector<uint8_t>> sent;
+
+    protected:
+        void send(unsigned char* telegram, const unsigned short length) override
+        {
+            if (!recording)
+            {
+                SYSTEMB::send(telegram, length);
+                return;
+            }
+            sent.emplace_back(telegram, telegram + length);
+            finishedSendingTelegram(true);
+        }
+    };
+
     struct Fixture
     {
-        SYSTEMB bcu;
+        RecordingBcu bcu;
         int objectsInTable = 0;         //!< the number of group objects the test wrote into the group object table
         std::unique_ptr<SendLine> line; //!< the line of sentAddress(), started on its first call
 
@@ -93,9 +125,49 @@ namespace
         // SYSTEM B object type, the value size follows from it (ComObjectsSYSTEMB::objectSize())
         void setObjectType(const int objno, const uint8_t type) { memory(OBJECT_TABLE_ADDRESS)[3 + objno * 2] = type; }
 
+        // object n is flagged with the configuration octet of its descriptor
+        void setObjectFlags(const int objno, const uint8_t flags)
+        {
+            memory(OBJECT_TABLE_ADDRESS)[2 + objno * 2] = flags;
+        }
+
         void receiveWrite(const int addr, const int value)
         {
             receiveWrite(addr, std::vector<uint8_t>{static_cast<uint8_t>(value)});
+        }
+
+        /// Let the group objects receive an A_GroupValue_Write or A_GroupValue_Response with a value of 1 octet
+        void receiveGroup(const int addr, const ApciCommand apci, const uint8_t value)
+        {
+            std::vector<uint8_t> telegram = {0xBC, 0x11, 0x02, 0x00, 0x00, 0xE2, 0x00, 0x00, value};
+            setApciCommand(telegram.data(), apci, 0);
+            bcu.comObjects->processGroupTelegram(addr, apci, telegram.data());
+        }
+
+        /**
+         * @brief Let the group objects receive an A_GroupValue_Read from the bus.
+         * @param addr Group address
+         * @return the frames the bus layer was given to send because of it, in the order of sending
+         */
+        std::vector<SentGroupFrame> readRequest(const int addr)
+        {
+            std::vector<uint8_t> telegram = {0xBC, 0x11, 0x02, 0x00, 0x00, 0xE1, 0x00, 0x00};
+            setApciCommand(telegram.data(), APCI_GROUP_VALUE_READ_PDU, 0);
+            bcu.sent.clear();
+            bcu.recording = true;
+            bcu.comObjects->processGroupTelegram(addr, APCI_GROUP_VALUE_READ_PDU, telegram.data());
+            bcu.recording = false;
+
+            std::vector<SentGroupFrame> frames;
+            for (std::vector<uint8_t>& sent : bcu.sent)
+            {
+                SentGroupFrame frame{};
+                frame.destination = lpduDestinationAddress(sent.data());
+                frame.apci = apciCommand(sent.data());
+                frame.value = sent[apciDataIndex(sent.data())];
+                frames.push_back(frame);
+            }
+            return frames;
         }
 
         /**
@@ -1307,5 +1379,459 @@ TEST_CASE("SYSTEMB receives and sends the objects 217 and 277 of a table with 27
             INFO("octet " << i);
             CHECK(telegram[dataIndex + i] == value[PLACEHOLDER_VALUE_SIZE - 1 - i]);
         }
+    }
+}
+
+// A_GroupValue_Read from the bus: KNX 03_03_07 v02.01.01 3.1.1 p. 12, the response goes to the group address from the
+// association table of the object, like the write; 08 TSSJ Data Security Tests v1.11 3.2.1: read on 1/1/1, response on
+// 2/2/2, the sending address
+namespace
+{
+    constexpr uint16_t FIRST_ADDRESS = 0x0801;  // 1/0/1, index 1 in the group address table
+    constexpr uint16_t SECOND_ADDRESS = 0x0802; // 1/0/2, index 2
+    constexpr uint16_t THIRD_ADDRESS = 0x0803;  // 1/0/3, index 3
+    constexpr int FIRST_INDEX = 1;
+    constexpr int SECOND_INDEX = 2;
+    constexpr int THIRD_INDEX = 3;
+
+    constexpr uint8_t RESPONDER_FLAGS = COMCONF_TRANS | COMCONF_READ_COMM;
+    constexpr uint8_t RESPONDER_WRITE_FLAGS = RESPONDER_FLAGS | COMCONF_WRITE_COMM;
+    constexpr uint8_t NO_TRANSMIT_FLAGS = COMCONF_READ_COMM;
+    constexpr uint8_t WRITER_FLAGS = COMCONF_TRANS | COMCONF_WRITE_COMM;
+
+    constexpr uint8_t FIRST_VALUE = 0x11;
+    constexpr uint8_t UNCHANGED_VALUE = 0;
+
+    /// Object @p objno answers an A_GroupValue_Read: it can be read, communicates and has the value @p value
+    void setResponder(Fixture& f, const int objno, const uint8_t value)
+    {
+        f.setObjectFlags(objno, RESPONDER_FLAGS);
+        f.bcu.comObjects->objectWrite(objno, value);
+    }
+
+    void checkResponse(const SentGroupFrame& frame, const uint16_t destination, const uint8_t value)
+    {
+        CHECK(frame.destination == destination);
+        CHECK(frame.apci == APCI_GROUP_VALUE_RESPONSE_PDU);
+        CHECK(frame.value == value);
+    }
+} // namespace
+
+TEST_CASE("SYSTEMB read request is answered on the sending address of the object", "[systemb][com_objects_systemb]")
+{
+    IAP_Init_Flash(ERASED_FLASH);
+    Fixture f;
+    f.setAddressCount(2);
+    f.putAddress(FIRST_INDEX, FIRST_ADDRESS);
+    f.putAddress(SECOND_INDEX, SECOND_ADDRESS);
+    f.setObjects(1);
+    setResponder(f, 0, FIRST_VALUE);
+    f.setAssocCount(2);
+
+    SECTION("asked on the second address of the object")
+    {
+        f.putAssoc(0, FIRST_INDEX, 1);
+        f.putAssoc(1, SECOND_INDEX, 1);
+        const std::vector<SentGroupFrame> frames = f.readRequest(SECOND_ADDRESS);
+        REQUIRE(frames.size() == 1);
+        checkResponse(frames.front(), FIRST_ADDRESS, FIRST_VALUE);
+    }
+
+    SECTION("asked on the first address of the object")
+    {
+        f.putAssoc(0, FIRST_INDEX, 1);
+        f.putAssoc(1, SECOND_INDEX, 1);
+        const std::vector<SentGroupFrame> frames = f.readRequest(FIRST_ADDRESS);
+        REQUIRE(frames.size() == 1);
+        checkResponse(frames.front(), FIRST_ADDRESS, FIRST_VALUE);
+    }
+
+    SECTION("the association of the asked address is not the first one of the object")
+    {
+        f.putAssoc(0, SECOND_INDEX, 1);
+        f.putAssoc(1, FIRST_INDEX, 1);
+        const std::vector<SentGroupFrame> frames = f.readRequest(FIRST_ADDRESS);
+        REQUIRE(frames.size() == 1);
+        checkResponse(frames.front(), SECOND_ADDRESS, FIRST_VALUE);
+    }
+}
+
+TEST_CASE("SYSTEMB read request is answered on the sending address across the chunks of the association table",
+          "[systemb][com_objects_systemb]")
+{
+    IAP_Init_Flash(ERASED_FLASH);
+    Fixture f;
+    f.setAddressCount(THIRD_INDEX);
+    f.putAddress(FIRST_INDEX, FIRST_ADDRESS);
+    f.putAddress(SECOND_INDEX, SECOND_ADDRESS);
+    f.putAddress(THIRD_INDEX, THIRD_ADDRESS);
+    f.setObjects(2);
+    setResponder(f, 0, FIRST_VALUE);
+    f.setObjectFlags(1, WRITER_FLAGS);
+
+    // the sending address of the object is in the first chunk, the association of the asked address in the second one
+    constexpr int FILLER_ENTRIES = AddrTables::TableReadChunk;
+    constexpr int ASKED_ENTRY = 1 + FILLER_ENTRIES;
+    f.setAssocCount(ASKED_ENTRY + 1);
+    f.putAssoc(0, SECOND_INDEX, 1);
+    for (int entry = 1; entry <= FILLER_ENTRIES; ++entry)
+    {
+        f.putAssoc(entry, THIRD_INDEX, 2);
+    }
+    f.putAssoc(ASKED_ENTRY, FIRST_INDEX, 1);
+
+    const std::vector<SentGroupFrame> frames = f.readRequest(FIRST_ADDRESS);
+    REQUIRE(frames.size() == 1);
+    checkResponse(frames.front(), SECOND_ADDRESS, FIRST_VALUE);
+}
+
+TEST_CASE("SYSTEMB read request is answered on the address of the standard association table",
+          "[systemb][com_objects_systemb]")
+{
+    IAP_Init_Flash(ERASED_FLASH);
+    Fixture f;
+    f.setAddressCount(THIRD_INDEX);
+    f.putAddress(FIRST_INDEX, FIRST_ADDRESS);
+    f.putAddress(SECOND_INDEX, SECOND_ADDRESS);
+    f.putAddress(THIRD_INDEX, THIRD_ADDRESS);
+    f.setObjects(THIRD_INDEX);
+    f.setAssocCount(0);
+    f.bcu.userEeprom->setLoadState(OBJECT_IDX_ASSOCIATION_TABLE, LS_LOADED);
+    setResponder(f, 1, FIRST_VALUE);
+
+    SECTION("the object with the index of the asked address answers")
+    {
+        const std::vector<SentGroupFrame> frames = f.readRequest(SECOND_ADDRESS);
+        REQUIRE(frames.size() == 1);
+        checkResponse(frames.front(), SECOND_ADDRESS, FIRST_VALUE);
+    }
+
+    SECTION("an address of an object that cannot answer gets no response")
+    {
+        CHECK(f.readRequest(FIRST_ADDRESS).empty());
+        CHECK(f.readRequest(THIRD_ADDRESS).empty());
+    }
+}
+
+// 08_03_07 1.4.1.2: an object without "transmit" answers, one without "read" or "communication" does not
+TEST_CASE("SYSTEMB read request is answered by an object without transmit", "[systemb][com_objects_systemb]")
+{
+    IAP_Init_Flash(ERASED_FLASH);
+    Fixture f;
+    f.setAddressCount(1);
+    f.putAddress(FIRST_INDEX, FIRST_ADDRESS);
+    f.setObjects(1);
+    f.setObjectFlags(0, NO_TRANSMIT_FLAGS);
+    f.bcu.comObjects->objectWrite(0, FIRST_VALUE);
+    f.setAssocCount(1);
+    f.putAssoc(0, FIRST_INDEX, 1);
+
+    const std::vector<SentGroupFrame> frames = f.readRequest(FIRST_ADDRESS);
+    REQUIRE(frames.size() == 1);
+    checkResponse(frames.front(), FIRST_ADDRESS, FIRST_VALUE);
+}
+
+// KNX 03_03_07 v02.01.01 3.1.1 p. 12: after the response the own objects on the address of the response are updated
+TEST_CASE("SYSTEMB response to a read request updates the objects on the address of the response",
+          "[systemb][com_objects_systemb]")
+{
+    IAP_Init_Flash(ERASED_FLASH);
+    Fixture f;
+    f.setAddressCount(2);
+    f.putAddress(FIRST_INDEX, FIRST_ADDRESS);
+    f.putAddress(SECOND_INDEX, SECOND_ADDRESS);
+    f.setObjects(4);
+    setResponder(f, 0, FIRST_VALUE);
+    for (int objno = 1; objno < 4; ++objno)
+    {
+        f.setObjectFlags(objno, WRITER_FLAGS);
+    }
+    f.setAssocCount(6);
+    f.putAssoc(0, SECOND_INDEX, 1); // the responder sends to the second address, is asked on the first
+    f.putAssoc(1, FIRST_INDEX, 1);
+    f.putAssoc(2, SECOND_INDEX, 2); // object 1: only on the address of the response
+    f.putAssoc(3, FIRST_INDEX, 3);  // object 2: only on the asked address
+    f.putAssoc(4, SECOND_INDEX, 4); // object 3: on both addresses
+    f.putAssoc(5, FIRST_INDEX, 4);
+
+    const std::vector<SentGroupFrame> frames = f.readRequest(FIRST_ADDRESS);
+    REQUIRE(frames.size() == 1);
+    checkResponse(frames.front(), SECOND_ADDRESS, FIRST_VALUE);
+    CHECK(f.bcu.comObjects->objectRead(0) == FIRST_VALUE);
+    CHECK(f.bcu.comObjects->objectRead(1) == FIRST_VALUE);
+    CHECK(f.bcu.comObjects->objectRead(2) == UNCHANGED_VALUE);
+    CHECK(f.bcu.comObjects->objectRead(3) == FIRST_VALUE);
+    CHECK(f.bcu.comObjects->nextUpdatedObject() == 1);
+    CHECK(f.bcu.comObjects->nextUpdatedObject() == 3);
+    CHECK(f.bcu.comObjects->nextUpdatedObject() == INVALID_OBJECT_NUMBER);
+}
+
+TEST_CASE("SYSTEMB write and response from the bus update every object of the address",
+          "[systemb][com_objects_systemb]")
+{
+    IAP_Init_Flash(ERASED_FLASH);
+    Fixture f;
+    f.setAddressCount(1);
+    f.putAddress(FIRST_INDEX, FIRST_ADDRESS);
+    f.setObjects(3);
+    f.setObjectFlags(0, WRITER_FLAGS);
+    f.setObjectFlags(1, WRITER_FLAGS);
+    f.setObjectFlags(2, RESPONDER_WRITE_FLAGS); // can answer a read request and still takes the values
+    f.setAssocCount(3);
+    f.putAssoc(0, FIRST_INDEX, 1);
+    f.putAssoc(1, FIRST_INDEX, 2);
+    f.putAssoc(2, FIRST_INDEX, 3);
+
+    SECTION("A_GroupValue_Write")
+    {
+        f.receiveGroup(FIRST_ADDRESS, APCI_GROUP_VALUE_WRITE_PDU, FIRST_VALUE);
+    }
+
+    SECTION("A_GroupValue_Response")
+    {
+        f.receiveGroup(FIRST_ADDRESS, APCI_GROUP_VALUE_RESPONSE_PDU, FIRST_VALUE);
+    }
+
+    for (int objno = 0; objno < 3; ++objno)
+    {
+        INFO("group object " << objno);
+        CHECK(f.bcu.comObjects->objectRead(objno) == FIRST_VALUE);
+    }
+    CHECK(f.bcu.comObjects->nextUpdatedObject() == 0);
+    CHECK(f.bcu.comObjects->nextUpdatedObject() == 1);
+    CHECK(f.bcu.comObjects->nextUpdatedObject() == 2);
+    CHECK(f.bcu.comObjects->nextUpdatedObject() == INVALID_OBJECT_NUMBER);
+}
+
+// KNX 03_03_07 v02.01.01 3.1.1 p. 12: one response per request; with a response the other objects are not asked
+// any more. 3.1.2 p. 13: one A_GroupValue_Response is recommended.
+namespace
+{
+    constexpr uint8_t SECOND_VALUE = 0x22;
+    constexpr int OCTETS_OF_TYPE_15 = 15; //!< the size of TYPE_WITH_15_OCTETS
+
+    /// Two objects with the value FIRST_VALUE and SECOND_VALUE, both associated with the first address, object 0 first
+    void setTwoObjectsOnFirstAddress(Fixture& f)
+    {
+        f.setAddressCount(1);
+        f.putAddress(FIRST_INDEX, FIRST_ADDRESS);
+        f.setObjects(2);
+        setResponder(f, 0, FIRST_VALUE);
+        setResponder(f, 1, SECOND_VALUE);
+        f.setAssocCount(2);
+        f.putAssoc(0, FIRST_INDEX, 1);
+        f.putAssoc(1, FIRST_INDEX, 2);
+    }
+} // namespace
+
+TEST_CASE("SYSTEMB read request is answered once by the first object of the association table",
+          "[systemb][com_objects_systemb]")
+{
+    IAP_Init_Flash(ERASED_FLASH);
+    Fixture f;
+    setTwoObjectsOnFirstAddress(f);
+
+    SECTION("object 0 is first in the table")
+    {
+        const std::vector<SentGroupFrame> frames = f.readRequest(FIRST_ADDRESS);
+        REQUIRE(frames.size() == 1);
+        checkResponse(frames.front(), FIRST_ADDRESS, FIRST_VALUE);
+    }
+
+    SECTION("object 1 is first in the table")
+    {
+        f.putAssoc(0, FIRST_INDEX, 2);
+        f.putAssoc(1, FIRST_INDEX, 1);
+        const std::vector<SentGroupFrame> frames = f.readRequest(FIRST_ADDRESS);
+        REQUIRE(frames.size() == 1);
+        checkResponse(frames.front(), FIRST_ADDRESS, SECOND_VALUE);
+    }
+}
+
+TEST_CASE("SYSTEMB read request: the next object answers if the first one cannot", "[systemb][com_objects_systemb]")
+{
+    IAP_Init_Flash(ERASED_FLASH);
+    Fixture f;
+    setTwoObjectsOnFirstAddress(f);
+
+    SECTION("the first object cannot be read")
+    {
+        f.setObjectFlags(0, WRITER_FLAGS);
+    }
+
+    SECTION("the first object does not communicate")
+    {
+        f.setObjectFlags(0, COMCONF_TRANS | COMCONF_READ);
+    }
+
+    SECTION("the first object is not in the group object table")
+    {
+        // the ASAP 3 is behind the two objects of the group object table, object 0 has no association
+        f.setAssocCount(2);
+        f.putAssoc(0, FIRST_INDEX, 3);
+        f.putAssoc(1, FIRST_INDEX, 2);
+    }
+
+    SECTION("the first object has no sending address")
+    {
+        // the first association of object 0 is the group address 0, which is no address to send to; the address
+        // table is sorted
+        f.putAddress(FIRST_INDEX, 0);
+        f.putAddress(SECOND_INDEX, FIRST_ADDRESS);
+        f.setAddressCount(2);
+        f.setAssocCount(3);
+        f.putAssoc(0, FIRST_INDEX, 1);
+        f.putAssoc(1, SECOND_INDEX, 1);
+        f.putAssoc(2, SECOND_INDEX, 2);
+    }
+
+// a value of 15 octets needs an APDU of 16 octets, which does not fit into a standard frame
+#if SBLIB_MAX_APDU_LENGTH <= 15
+    SECTION("the value of the first object is too long for the frame")
+    {
+        f.setObjectType(0, TYPE_WITH_15_OCTETS);
+        REQUIRE(f.bcu.comObjects->objectSize(0) == OCTETS_OF_TYPE_15);
+        f.bcu.comObjects->objectWrite(1, SECOND_VALUE); // the value of object 1 follows the longer one of object 0
+    }
+#endif
+
+    const std::vector<SentGroupFrame> frames = f.readRequest(FIRST_ADDRESS);
+    REQUIRE(frames.size() == 1);
+    checkResponse(frames.front(), FIRST_ADDRESS, SECOND_VALUE);
+}
+
+TEST_CASE("SYSTEMB read request: the value of the first object is not in the user RAM",
+          "[systemb][com_objects_systemb]")
+{
+    IAP_Init_Flash(ERASED_FLASH);
+    Fixture f;
+
+    // object 0 answers; the objects 1 to 3 fill the user RAM, so the value of object 4 does not fit into it
+    constexpr int ANSWERING_OBJECT = 0;
+    constexpr int NO_VALUE_OBJECT = 4;
+    f.setAddressCount(1);
+    f.putAddress(FIRST_INDEX, FIRST_ADDRESS);
+    f.setObjects(NO_VALUE_OBJECT + 1);
+    for (int objno = 1; objno < NO_VALUE_OBJECT; ++objno)
+    {
+        f.setObjectType(objno, TYPE_WITH_252_OCTETS);
+    }
+    f.setObjectType(NO_VALUE_OBJECT, TYPE_WITH_15_OCTETS);
+    f.setObjectFlags(ANSWERING_OBJECT, RESPONDER_FLAGS);
+    f.setObjectFlags(NO_VALUE_OBJECT, RESPONDER_FLAGS);
+    REQUIRE(f.bcu.comObjects->objectValuePtr(NO_VALUE_OBJECT) == nullptr);
+    uint8_t* answeringValue = f.bcu.comObjects->objectValuePtr(ANSWERING_OBJECT);
+    REQUIRE(answeringValue != nullptr);
+    *answeringValue = FIRST_VALUE;
+    f.setAssocCount(2);
+    f.putAssoc(0, FIRST_INDEX, NO_VALUE_OBJECT + 1);
+    f.putAssoc(1, FIRST_INDEX, ANSWERING_OBJECT + 1);
+
+    const std::vector<SentGroupFrame> frames = f.readRequest(FIRST_ADDRESS);
+    REQUIRE(frames.size() == 1);
+    checkResponse(frames.front(), FIRST_ADDRESS, FIRST_VALUE);
+}
+
+TEST_CASE("SYSTEMB read request without an object that can answer gets no response", "[systemb][com_objects_systemb]")
+{
+    IAP_Init_Flash(ERASED_FLASH);
+    Fixture f;
+    setTwoObjectsOnFirstAddress(f);
+
+    SECTION("no object can be read")
+    {
+        f.setObjectFlags(0, WRITER_FLAGS);
+        f.setObjectFlags(1, WRITER_FLAGS);
+    }
+
+    SECTION("no object communicates")
+    {
+        f.setObjectFlags(0, COMCONF_TRANS | COMCONF_READ);
+        f.setObjectFlags(1, COMCONF_TRANS | COMCONF_READ);
+    }
+
+    SECTION("the objects are not in the group object table")
+    {
+        f.setObjectCount(0);
+    }
+
+    CHECK(f.readRequest(FIRST_ADDRESS).empty());
+}
+
+TEST_CASE("SYSTEMB read request with different sending addresses is answered by the first object",
+          "[systemb][com_objects_systemb]")
+{
+    IAP_Init_Flash(ERASED_FLASH);
+    Fixture f;
+    f.setAddressCount(THIRD_INDEX);
+    f.putAddress(FIRST_INDEX, FIRST_ADDRESS);
+    f.putAddress(SECOND_INDEX, SECOND_ADDRESS);
+    f.putAddress(THIRD_INDEX, THIRD_ADDRESS);
+    f.setObjects(2);
+    setResponder(f, 0, FIRST_VALUE);
+    setResponder(f, 1, SECOND_VALUE);
+    f.setAssocCount(4);
+
+    // both objects are asked on the first address, object 0 sends to the second, object 1 to the third address
+    SECTION("object 0 is first in the table")
+    {
+        f.putAssoc(0, SECOND_INDEX, 1);
+        f.putAssoc(1, THIRD_INDEX, 2);
+        f.putAssoc(2, FIRST_INDEX, 1);
+        f.putAssoc(3, FIRST_INDEX, 2);
+        const std::vector<SentGroupFrame> frames = f.readRequest(FIRST_ADDRESS);
+        REQUIRE(frames.size() == 1);
+        checkResponse(frames.front(), SECOND_ADDRESS, FIRST_VALUE);
+    }
+
+    SECTION("object 1 is first in the table for the asked address")
+    {
+        f.putAssoc(0, SECOND_INDEX, 1);
+        f.putAssoc(1, THIRD_INDEX, 2);
+        f.putAssoc(2, FIRST_INDEX, 2);
+        f.putAssoc(3, FIRST_INDEX, 1);
+        const std::vector<SentGroupFrame> frames = f.readRequest(FIRST_ADDRESS);
+        REQUIRE(frames.size() == 1);
+        checkResponse(frames.front(), THIRD_ADDRESS, SECOND_VALUE);
+    }
+}
+
+TEST_CASE("SYSTEMB read request across the chunks of the association table is answered once",
+          "[systemb][com_objects_systemb]")
+{
+    IAP_Init_Flash(ERASED_FLASH);
+    Fixture f;
+    f.setAddressCount(THIRD_INDEX);
+    f.putAddress(FIRST_INDEX, FIRST_ADDRESS);
+    f.putAddress(SECOND_INDEX, SECOND_ADDRESS);
+    f.putAddress(THIRD_INDEX, THIRD_ADDRESS);
+    f.setObjects(3);
+    setResponder(f, 0, FIRST_VALUE);
+    setResponder(f, 1, SECOND_VALUE);
+    f.setObjectFlags(2, WRITER_FLAGS);
+
+    // the entries of the asked address are the last one of the first chunk and the first one of the second chunk
+    constexpr int LAST_ENTRY_OF_CHUNK = AddrTables::TableReadChunk - 1;
+    f.setAssocCount(LAST_ENTRY_OF_CHUNK + 2);
+    for (int entry = 0; entry < LAST_ENTRY_OF_CHUNK; ++entry)
+    {
+        f.putAssoc(entry, THIRD_INDEX, 3);
+    }
+    f.putAssoc(LAST_ENTRY_OF_CHUNK, FIRST_INDEX, 1);
+    f.putAssoc(LAST_ENTRY_OF_CHUNK + 1, FIRST_INDEX, 2);
+
+    SECTION("the object in the first chunk answers")
+    {
+        const std::vector<SentGroupFrame> frames = f.readRequest(FIRST_ADDRESS);
+        REQUIRE(frames.size() == 1);
+        checkResponse(frames.front(), FIRST_ADDRESS, FIRST_VALUE);
+    }
+
+    SECTION("the object in the second chunk answers if the first one cannot")
+    {
+        f.setObjectFlags(0, WRITER_FLAGS);
+        const std::vector<SentGroupFrame> frames = f.readRequest(FIRST_ADDRESS);
+        REQUIRE(frames.size() == 1);
+        checkResponse(frames.front(), FIRST_ADDRESS, SECOND_VALUE);
     }
 }
