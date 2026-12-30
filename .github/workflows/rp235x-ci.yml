@@ -33,26 +33,32 @@
 # in16-hosttest-junit and in8-hosttest-junit (out8-rp-mono-test writes none).
 # in4-bcu2-test (tests/sensors/binary-input, right after in8-bcu1-test, before in2-systemb-test): same step and rules as in2-systemb-test
 # (Release, no catalogue, 0 test cases or a missing program is red); JUnit as the artifact in4-hosttest-junit, uploaded right after in8-hosttest-junit.
-# in2-systemb-test (tests/sensors/binary-input, after in4-bcu2-test) is built and run in the Release configuration (release-x64,
-# ctest -C Release, about 2 minutes instead of 4 for Debug), has no catalogue and so no [katalog] evaluation; red also if its test program is
-# missing or lists 0 test cases; JUnit as the artifact in2-hosttest-junit, uploaded right after in4-hosttest-junit. The out8 busfail probes need GNU ld --wrap, which ubuntu-24.04 has.
+# in2-systemb-test (tests/sensors/binary-input, after in4-bcu2-test) is built once in the Release configuration (release-x64) and runs
+# as four groups of Catch tags at the same time, with what CTest gives its test in2_complete_suite (working directory, arguments,
+# ENVIRONMENT, time limit); no catalogue and so no [katalog] evaluation; red also if its test program is missing or lists 0 test cases,
+# if a group is red or has 0 test cases, or if the groups do not cover every listed case exactly once; JUnit (one test case per group)
+# as the artifact in2-hosttest-junit, uploaded right after in4-hosttest-junit. The out8 busfail probes need GNU ld --wrap, which ubuntu-24.04 has.
 # rol-jal-bim112-test (tests/actuators/blind-shutter, right after out8-bcu1-test): Debug as out8-bcu1-test, but no catalogue (the suite
 # has no [katalog] cases); red: ctest error, no registered test, test program missing, 0 listed test cases; a missing test project is a
 # ::warning::. Its bus fail probes need GNU ld --wrap as well. JUnit as the artifact rol-jal-hosttest-junit, uploaded right after out8-hosttest-junit.
-# The job is skipped in private repositories, which bring their own CI.
+# These steps run in three jobs side by side, without needs: cloud-lib (host tests of lib-test-cases), cloud-apps (MultiSensorAktor
+# and the app host tests with their JUnit uploads) and cloud-rp2350 (test/rp2350-host, RP2350 examples and firmware, size summary,
+# artifact rp2350-release). Each job checks out, caches and sets up only what its steps need; the preparation steps the jobs share are
+# the same in each of them. The jobs are skipped in private repositories, which bring their own CI.
 # Job lpc (LPC1115 images against the baseline) with scripts/lpc_check.py of the CI repository CI_REPO
 # (selfbus-rp235x-ci of the same owner) at the fixed commit CI_REPO_REF; anything but a full commit SHA (also the placeholder
 # SET_CI_REPO_REF) fails both jobs. ninja and the Arm GNU Toolchain come from the composite actions of that repository in both jobs.
 # Jobs script-tests-linux (ubuntu-24.04: script/test/test-build-lpc.cmake, script/setup/test/test-setup.sh) and script-tests-windows
 # (windows-latest: test-build-lpc.cmake, script/setup/test/test-setup.ps1): self tests of the build and setup scripts of the lib, only in
-# software-arm-lib (skipped in the app repository and in private repositories), lib checkout only, no needs (they never hold up cloud
-# or lpc). Ninja from script/tool-pins.txt of the lib ref (download with retries, SHA-256 checked before unpacking). Every test runs
+# software-arm-lib (skipped in the app repository and in private repositories), lib checkout only, no needs (they never hold up the
+# cloud jobs or lpc). Ninja from script/tool-pins.txt of the lib ref (download with retries, SHA-256 checked before unpacking). Every test runs
 # through SCRIPT_TEST_RUN of the workflow env (one copy for both jobs): a test file missing on the lib ref (Selfbus refs) is a
 # ::warning:: and "skipped (warning)" in the summary; otherwise red on exit <> 0, without the count line "<p> passed, <f> failed,
 # <s> skipped" or with 0 cases, the FAIL lines go to the summary; more skipped cases than expected (Windows CMake: 2, the macOS cases)
 # are a warning. Duration per test in the summary; on failure the text logs as an artifact (7 days). test-setup.ps1 gets a work folder
-# of at most 17 characters (else its case "folder path at the limit" is skipped). Time limits about three times the measured run, so a
-# hang shows early: script-tests-linux 15 min (measured 49 s), script-tests-windows 30 min (measured 9 min 39 s, test-setup.ps1 557 s).
+# of at most 17 characters (else its case "folder path at the limit" is skipped). Time limits: script-tests-windows
+# 30 min, about three times the measured run (9 min 39 s, test-setup.ps1 557 s), so a hang shows early; script-tests-linux 15 min
+# (measured 49 s), a reserve for slow runners.
 # Every external action is pinned to a commit SHA, the tag stands in the comment.
 name: rp235x-ci
 
@@ -127,18 +133,13 @@ env:
     fi
 
 jobs:
-  cloud:
-    name: cloud (Linux, host tests + RP2350)
+  cloud-lib:
+    name: cloud-lib (Linux, host tests of the lib)
     if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # About twice the longest measured run of these steps (30.12.2026: 642 s in the lib fork, 858 s in the app fork).
+    timeout-minutes: 30
     steps:
-      - name: Checkout apps
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ env.APP_REPO }}
-          ref: ${{ env.APP_REF }}
-          path: apps
       - name: Checkout sblib
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -159,61 +160,19 @@ jobs:
           repository: ${{ env.CI_REPO }}
           ref: ${{ env.CI_REPO_REF }}
           path: ci
-      - name: Cache Pico SDK 2.2.0
-        id: cache-pico-sdk
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: pico-sdk
-          key: pico-sdk-a1438dff1d38bd9c65dbd693f0e5db4b9ae91779-${{ runner.os }}-v1
-      - name: Checkout external Pico SDK 2.2.0
-        if: steps.cache-pico-sdk.outputs.cache-hit != 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: raspberrypi/pico-sdk
-          ref: 2.2.0
-          path: pico-sdk
-          submodules: false
-      - name: Verify Pico SDK commit
-        shell: bash
-        run: test "$(git -C pico-sdk rev-parse HEAD)" = a1438dff1d38bd9c65dbd693f0e5db4b9ae91779
       - name: Versions
+        shell: bash
         run: |
-          echo "apps $(git -C apps rev-parse --short HEAD), sblib $(git -C software-arm-lib rev-parse --short HEAD), ci $(git -C ci rev-parse --short HEAD)"
-          git -C pico-sdk rev-parse HEAD
+          # The same step in the three jobs: the commit of every checkout the job has.
+          for d in apps software-arm-lib ci pico-sdk; do
+            if [ -d "$d/.git" ]; then echo "$d $(git -C "$d" rev-parse HEAD)"; fi
+          done
 
       - name: Setup ninja
         uses: ./ci/.github/actions/setup-ninja
         with:
           version: ${{ env.NINJA_VERSION }}
           sha256: ${{ env.NINJA_SHA256 }}
-      - name: Setup Arm GNU Toolchain
-        uses: ./ci/.github/actions/setup-arm-gnu
-        with:
-          version: ${{ env.ARM_GNU_VERSION }}
-          sha256: ${{ env.ARM_GNU_SHA256 }}
-          mirror-repo: ${{ env.ARM_GNU_MIRROR_REPO }}
-          mirror-tag: ${{ env.ARM_GNU_MIRROR_TAG }}
-
-      - name: Cache picotool
-        id: cache-picotool
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/picotool
-          key: picotool-${{ env.PICOTOOL_VERSION }}-ubuntu-24.04-v1
-      - name: Build picotool
-        if: steps.cache-picotool.outputs.cache-hit != 'true'
-        run: |
-          git clone -q --depth 1 -b "$PICOTOOL_VERSION" https://github.com/raspberrypi/picotool.git "$RUNNER_TEMP/picotool-src"
-          cmake -S "$RUNNER_TEMP/picotool-src" -B "$RUNNER_TEMP/picotool-build" -G Ninja \
-            -DPICO_SDK_PATH="$PICO_SDK_PATH" \
-            -DPICOTOOL_NO_LIBUSB=1 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/picotool"
-          cmake --build "$RUNNER_TEMP/picotool-build"
-          cmake --install "$RUNNER_TEMP/picotool-build"
-      - name: picotool environment
-        run: |
-          cfg=$(find ~/picotool -name picotoolConfig.cmake | head -1)
-          test -n "$cfg" || { echo "picotoolConfig.cmake not found"; exit 1; }
-          echo "PICOTOOL_DIR=$(dirname "$cfg")" >> "$GITHUB_ENV"
 
       - name: Host tests (lib-test-cases x64)
         working-directory: software-arm-lib/test/lib-test-cases
@@ -297,47 +256,54 @@ jobs:
             exit 1
           fi
           echo "lib-test-cases x64_bus_options (KNX-IP bus hooks): ${total} CTest cases, all passed" | tee -a "$GITHUB_STEP_SUMMARY"
-      - name: Host tests (RP2350 port, test/rp2350-host)
-        working-directory: software-arm-lib/test/rp2350-host
+
+  cloud-apps:
+    name: cloud-apps (Linux, host tests of the apps)
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    # About twice the longest measured run of these steps (30.12.2026: 639 s in the lib fork, 848 s in the app fork;
+    # in2-systemb-test 368 s and 504 s of it, now in four groups at the same time).
+    timeout-minutes: 30
+    steps:
+      - name: Checkout apps
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.APP_REPO }}
+          ref: ${{ env.APP_REF }}
+          path: apps
+      - name: Checkout sblib
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.LIB_REPO }}
+          ref: ${{ env.LIB_REF }}
+          path: software-arm-lib
+      - name: Check CI repository ref
         shell: bash
         run: |
-          # The programs are what CTest knows (add_test in test/rp2350-host/CMakeLists.txt), no name list here. Rules: every registered
-          # program runs and must pass (a registered but not built one is "Not Run", a skipped one counts as red); no test at all is red
-          # (--no-tests=error); a program with 0 test cases is red (Catch 2.13 ends with exit 0 and "No tests ran").
-          set -o pipefail
-          cmake --preset host
-          cmake --build --preset host
-          log="$RUNNER_TEMP/rp2350-host-ctest.log"
-          rc=0
-          ctest --preset host --output-on-failure --no-tests=error -V 2>&1 | tr -d '\r' | tee "$log" || rc=$?
-          # Per program from the CTest log: result line "N/M Test #N: name ... <status>" (any status but Passed is red), the LAST Catch line
-          # of test N ("All tests passed (… in K test cases)" or "No tests ran" = 0), and the program count against "… out of M".
-          report=$(awk '
-            /^ *[0-9]+: All tests passed \(.* in [0-9]+ test cases?\)/ { s = $0; sub(/^ */, "", s); i = s; sub(/:.*/, "", i); sub(/.* in /, "", s); sub(/ test case.*/, "", s); cases[i] = s }
-            /^ *[0-9]+: No tests ran/ { i = $0; sub(/^ */, "", i); sub(/:.*/, "", i); cases[i] = 0 }
-            /^ *[0-9]+\/[0-9]+ +Test +#[0-9]+: / {
-              i = $0; sub(/.*Test +#/, "", i); sub(/:.*/, "", i); n = $0; sub(/.*Test +#[0-9]+: /, "", n); rest = n
-              sub(/ \.\..*$/, "", n); sub(/^.*[^.]  *\.\.+/, "", rest)
-              st = "Failed"; if (rest ~ /Passed/) st = "Passed"; else if (rest ~ /Not Run/) st = "Not Run"; else if (rest ~ /Skipped/) st = "Skipped"
-              names[++k] = n; idx[k] = i; stat[k] = st
-            }
-            /tests passed, [0-9]+ tests failed out of [0-9]+/ { m = $0; sub(/.*out of /, "", m); total = m + 0 }
-            END {
-              for (j = 1; j <= k; j++) {
-                c = cases[idx[j]]; msg = names[j] ": " stat[j]
-                if (stat[j] == "Passed" && c + 0 > 0) msg = msg ", " c " test cases"
-                else if (stat[j] == "Passed") { msg = msg ", 0 test cases = FAILED"; bad = 1 } else bad = 1
-                print msg
-              }
-              if (k != total) { print "program count " k " <> CTest total " total; bad = 1 }
-              print "PROGRAMS " k; print "BAD " bad + 0
-            }' "$log")
-          { echo "$report" | grep -v -e '^PROGRAMS ' -e '^BAD ' || true; } | sed 's/^/rp2350-host: /' | tee -a "$GITHUB_STEP_SUMMARY"
-          progs=$(echo "$report" | sed -n 's/^PROGRAMS //p'); bad=$(echo "$report" | sed -n 's/^BAD //p')
-          if [ "$rc" -ne 0 ] || [ "${progs:-0}" -lt 1 ] || [ "${bad:-1}" -ne 0 ]; then
-            echo "rp2350-host: FAILED (ctest exit $rc, ${progs:-0} programs)" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1
+          # CI_REPO_REF must be a full commit SHA of CI_REPO; anything else (also the placeholder SET_CI_REPO_REF) stops the job here.
+          if ! [[ "$CI_REPO_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::CI_REPO_REF is '${CI_REPO_REF}', not a commit SHA of ${CI_REPO}; enter the commit to use"
+            exit 1
           fi
-          echo "rp2350-host: ${progs} programs, all passed" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Checkout CI repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.CI_REPO }}
+          ref: ${{ env.CI_REPO_REF }}
+          path: ci
+      - name: Versions
+        shell: bash
+        run: |
+          # The same step in the three jobs: the commit of every checkout the job has.
+          for d in apps software-arm-lib ci pico-sdk; do
+            if [ -d "$d/.git" ]; then echo "$d $(git -C "$d" rev-parse HEAD)"; fi
+          done
+
+      - name: Setup ninja
+        uses: ./ci/.github/actions/setup-ninja
+        with:
+          version: ${{ env.NINJA_VERSION }}
+          sha256: ${{ env.NINJA_SHA256 }}
 
       - name: Host tests (MultiSensorAktor)
         shell: bash
@@ -678,7 +644,7 @@ jobs:
       - name: Host tests (app, in4-bcu2-test x64)
         shell: bash
         run: |
-          # As in2-systemb-test below: Release configuration, no catalogue. Red: build or CTest error, no registered test,
+          # Release configuration and no catalogue (as in2-systemb-test below, but in one CTest run). Red: build or CTest error, no registered test,
           # test program missing, program lists 0 test cases. A ref without the test project is no error.
           dir=apps/tests/sensors/binary-input/in4-bcu2-test
           junit="$RUNNER_TEMP/in4-hosttest-junit"
@@ -707,9 +673,15 @@ jobs:
       - name: Host tests (app, in2-systemb-test x64)
         shell: bash
         run: |
-          # As in8-bcu1-test, but built and run in the Release configuration (about half the time of Debug) and without a catalogue:
-          # no [katalog] evaluation. Red: build or CTest error, no registered test, test program missing, program lists 0 test cases.
-          # A ref without the test project is no error.
+          # Release configuration (about half the time of Debug), no catalogue. Built once; the suite then runs as four groups of Catch
+          # tags at the same time instead of the one CTest test in2_complete_suite (all cases in one process). CTest filters do not fit:
+          # CTest knows only that one test, the groups are Catch tags. What CTest gives the test is kept: its working directory, its
+          # arguments apart from the reporter, its ENVIRONMENT and its time limit (TIMEOUT, else TimeOut of DartConfiguration.tcl,
+          # 1500 s by include(CTest)); any other property is red; every other registered CTest test still runs through ctest.
+          # Red: build error, no registered test or no in2_complete_suite, test program missing, listing error, 0 listed test cases,
+          # a group with 0 test cases, a group with exit <> 0 (also the time limit) or another number of cases run than listed, and
+          # groups that do not cover the full list exactly once (the message names the missing and doubled cases). One JUnit test
+          # case per group; the output of each group stays apart in the log. A ref without the test project is no error.
           dir=apps/tests/sensors/binary-input/in2-systemb-test
           junit="$RUNNER_TEMP/in2-hosttest-junit"
           mkdir -p "$junit"
@@ -722,18 +694,173 @@ jobs:
           cmake --preset x64
           # the build preset release-x64 of the test project names its test program
           cmake --build --preset release-x64
-          ctest --test-dir cmake-build/x64 -C Release --output-on-failure --no-tests=error --output-junit "$junit/ctest.xml"
           exe=cmake-build/x64/Release/in2-systemb-test_x64
           if [ ! -x "$exe" ]; then echo "in2-systemb-test: $exe MISSING" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          prog="$PWD/$exe"
+          run="$RUNNER_TEMP/in2-groups"
+          mkdir -p "$run"
+          export LC_ALL=C
+          # every test case must be in exactly one group
+          groups=(
+            '[blinds],[blinds-pair],[values-state],[lock],[taps]'
+            '[dimming],[dimming-pair],[blinds-lock],[toggle],[toggle-values]'
+            '[blinds-pressed],[scene],[state],[start],[shift]'
+            '[values],[values-pair],[switch],[dimming-lock],[switch-pair],[toggle-pair]'
+          )
+          # What CTest registered: the test names and, of in2_complete_suite, working directory, arguments, environment, time limit.
+          ctest --test-dir cmake-build/x64 -C Release --show-only=json-v1 > "$run/ctest.json"
+          python3 -I -B - "$run/ctest.json" cmake-build/x64/DartConfiguration.tcl "$run" <<'PY'
+          import json, os, re, sys
+          data, dart, run = json.load(open(sys.argv[1], encoding='utf-8')), sys.argv[2], sys.argv[3]
+          def put(name, lines):
+              with open(os.path.join(run, name), 'w', encoding='utf-8', newline='\n') as f:
+                  f.write(''.join(str(x) + '\n' for x in lines))
+          tests = data.get('tests', [])
+          put('tests', [t.get('name', '') for t in tests])
+          suite = [t for t in tests if t.get('name') == 'in2_complete_suite']
+          if len(suite) != 1:
+              sys.exit(0)
+          props = {p['name']: p['value'] for p in suite[0].get('properties', [])}
+          unhandled = sorted(set(props) - {'WORKING_DIRECTORY', 'TIMEOUT', 'ENVIRONMENT', '_BACKTRACE_TRIPLES'})
+          cmd = suite[0].get('command') or []
+          if not cmd:
+              unhandled.append('no command')
+          put('unhandled', unhandled)
+          args, i = [], 1
+          while i < len(cmd):
+              if cmd[i] in ('--reporter', '-r', '--out', '-o'):
+                  i += 2
+                  continue
+              if not cmd[i].startswith(('--reporter=', '--out=')):
+                  args.append(cmd[i])
+              i += 1
+          put('args', args)
+          env = props.get('ENVIRONMENT', [])
+          put('env', [env] if isinstance(env, str) else env)
+          limit = props.get('TIMEOUT')
+          if limit is None and os.path.isfile(dart):
+              m = re.search(r'(?m)^TimeOut: *([0-9.]+)', open(dart, encoding='utf-8').read())
+              limit = m.group(1) if m else None
+          put('timeout', [format(float(1500 if limit is None else limit), 'f').rstrip('0').rstrip('.') or '0'])
+          put('cwd', [props.get('WORKING_DIRECTORY') or os.path.dirname(cmd[0] if cmd else '.')])
+          PY
+          mapfile -t tests < "$run/tests"
+          if [ "${#tests[@]}" -eq 0 ]; then echo "in2-systemb-test: FAILED (no CTest test registered)" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          if [ ! -f "$run/cwd" ]; then echo "in2-systemb-test: FAILED (CTest test in2_complete_suite not registered)" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          if [ -s "$run/unhandled" ]; then
+            echo "in2-systemb-test: FAILED (in2_complete_suite: $(paste -sd, "$run/unhandled") not taken over by the groups)" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1
+          fi
+          cwd=$(cat "$run/cwd"); limit=$(cat "$run/timeout")
+          mapfile -t args < "$run/args"; mapfile -t envs < "$run/env"
           # Catch 2 exits with min(number of listed cases, 255); any other exit code is an error of the test program
-          rc=0
-          out=$("$exe" --list-test-names-only) || rc=$?
-          n=$(printf '%s\n' "$out" | tr -d '\r' | awk 'NF { n++ } END { print n + 0 }')
-          exp=$n
-          if [ "$n" -gt 255 ]; then exp=255; fi
-          if [ "$rc" -ne "$exp" ]; then echo "in2-systemb-test: listing FAILED (exit $rc, $n names)" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          names_of() {
+            local out rc=0 n
+            out=$("$exe" --list-test-names-only "$@") || rc=$?
+            out=$(printf '%s\n' "$out" | tr -d '\r' | awk 'NF')
+            n=$(printf '%s\n' "$out" | awk 'NF { n++ } END { print n + 0 }')
+            local exp=$n
+            if [ "$n" -gt 255 ]; then exp=255; fi
+            if [ "$rc" -ne "$exp" ]; then
+              echo "in2-systemb-test: listing ${*:-(all)} FAILED (exit $rc, $n names)" | tee -a "$GITHUB_STEP_SUMMARY" >&2
+              return 1
+            fi
+            printf '%s\n' "$out" | awk 'NF'
+          }
+          names_of > "$run/all.txt"
+          n=$(awk 'NF { n++ } END { print n + 0 }' "$run/all.txt")
           if [ "$n" -eq 0 ]; then echo "in2-systemb-test: $exe lists no test cases" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
-          echo "in2-systemb-test: CTest passed (Release), $n test cases" | tee -a "$GITHUB_STEP_SUMMARY"
+          bad=0
+          listed=()
+          for k in "${!groups[@]}"; do
+            g=$((k + 1))
+            names_of "${groups[$k]}" > "$run/group-$g.names"
+            printf '%s\n' "${groups[$k]}" > "$run/group-$g.tags"
+            listed[k]=$(awk 'NF { n++ } END { print n + 0 }' "$run/group-$g.names")
+            if [ "${listed[k]}" -eq 0 ]; then echo "in2-systemb-test: group $g ${groups[$k]}: FAILED (0 test cases)" | tee -a "$GITHUB_STEP_SUMMARY"; bad=1; fi
+          done
+          # every listed case in exactly one group, no case outside the full list (a hidden one)
+          cat "$run"/group-*.names | sort > "$run/grouped.txt"
+          sort "$run/all.txt" > "$run/all-sorted.txt"
+          missing=$(sort -u "$run/grouped.txt" | comm -13 - "$run/all-sorted.txt")
+          doubled=$(uniq -d "$run/grouped.txt")
+          extra=$(sort -u "$run/grouped.txt" | comm -23 - "$run/all-sorted.txt")
+          sum=$(awk 'NF { n++ } END { print n + 0 }' "$run/grouped.txt")
+          if [ "$sum" -ne "$n" ] || [ -n "$missing$doubled$extra" ]; then
+            echo "in2-systemb-test: FAILED (the groups hold $sum test cases, the program lists $n)" | tee -a "$GITHUB_STEP_SUMMARY"
+            {
+              if [ -n "$missing" ]; then printf '%s\n' "$missing" | sed 's/^/- in no group: /'; fi
+              if [ -n "$doubled" ]; then printf '%s\n' "$doubled" | sed 's/^/- in more than one group: /'; fi
+              if [ -n "$extra" ]; then printf '%s\n' "$extra" | sed 's/^/- not in the full list: /'; fi
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+            bad=1
+          fi
+          if [ "$bad" -ne 0 ]; then exit 1; fi
+          # the groups at the same time, each in the working directory of in2_complete_suite with its environment and time limit
+          for k in "${!groups[@]}"; do
+            g=$((k + 1))
+            (
+              cd "$cwd"
+              start=$SECONDS
+              rc=0
+              timeout -k 30 "$limit" env "${envs[@]}" "$prog" "${groups[$k]}" "${args[@]}" || rc=$?
+              echo "$rc $((SECONDS - start))" > "$run/group-$g.result"
+            ) > "$run/group-$g.log" 2>&1 &
+          done
+          wait
+          total=0
+          for k in "${!groups[@]}"; do
+            g=$((k + 1))
+            rc=unknown took=unknown
+            if [ -f "$run/group-$g.result" ]; then read -r rc took < "$run/group-$g.result"; fi
+            ran=$(tr -d '\r' < "$run/group-$g.log" | sed -n -E -e 's/^All tests passed \(.* in ([0-9]+) test cases?\).*/\1/p' -e 's/^test cases: *([0-9]+) \|.*/\1/p' | tail -1)
+            if [ "$rc" = 0 ] && [ -n "$ran" ] && [ "$ran" -gt 0 ] && [ "$ran" -eq "${listed[k]}" ]; then
+              echo "::group::in2-systemb-test group $g ${groups[$k]}"
+              tr -d '\r' < "$run/group-$g.log"
+              echo "::endgroup::"
+              line="in2-systemb-test: group $g ${groups[$k]}: $ran test cases passed ($took s)"
+              total=$((total + ran))
+            else
+              why="exit $rc"
+              if [ "$rc" = 124 ] || [ "$rc" = 137 ]; then why="exit $rc, time limit $limit s"; fi
+              echo "in2-systemb-test group $g ${groups[$k]} (FAILED):"
+              tr -d '\r' < "$run/group-$g.log"
+              line="in2-systemb-test: group $g ${groups[$k]}: FAILED ($why; ${ran:-no} test cases run of ${listed[k]} listed; $took s)"
+              bad=1
+            fi
+            echo "$line" | tee -a "$GITHUB_STEP_SUMMARY"
+            printf '%s\n' "$line" > "$run/group-$g.verdict"
+          done
+          # JUnit as CTest writes it: one test case per group, a failure with the verdict, the output of the group as system-out
+          python3 -I -B - "$junit/groups.xml" "$run" "${#groups[@]}" <<'PY'
+          import re, sys, xml.etree.ElementTree as ET
+          out, run, count = sys.argv[1], sys.argv[2], int(sys.argv[3])
+          def read(name):
+              with open(f'{run}/{name}', encoding='utf-8', errors='replace') as f:
+                  return re.sub('[^\t\n\x20-\ud7ff\ue000-\ufffd]', '', f.read().replace('\r', ''))
+          suite = ET.Element('testsuite', name='in2-systemb-test')
+          failures = 0
+          for g in range(1, count + 1):
+              verdict = read(f'group-{g}.verdict').strip()
+              case = ET.SubElement(suite, 'testcase', classname='in2-systemb-test', name=f'group {g} {read(f"group-{g}.tags").strip()}')
+              if ': FAILED (' in verdict:
+                  failures += 1
+                  ET.SubElement(case, 'failure', message=verdict)
+              ET.SubElement(case, 'system-out').text = read(f'group-{g}.log')
+          suite.set('tests', str(count))
+          suite.set('failures', str(failures))
+          ET.ElementTree(suite).write(out, encoding='utf-8', xml_declaration=True)
+          PY
+          # every other registered CTest test (none on the current app ref) through ctest, with its JUnit
+          others=$(grep -cvx 'in2_complete_suite' "$run/tests" || true)
+          if [ "$others" -gt 0 ]; then
+            if ! ctest --test-dir cmake-build/x64 -C Release --output-on-failure --no-tests=error --output-junit "$junit/ctest.xml" -E '^in2_complete_suite$'; then
+              echo "in2-systemb-test: FAILED (ctest of the $others other CTest tests)" | tee -a "$GITHUB_STEP_SUMMARY"
+              bad=1
+            fi
+          fi
+          if [ "$bad" -ne 0 ]; then exit 1; fi
+          if [ "$total" -ne "$n" ]; then echo "in2-systemb-test: FAILED ($total test cases run, the program lists $n)" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; fi
+          echo "in2-systemb-test: ${#groups[@]} groups passed (Release), $n test cases, $others other CTest tests" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload out8 host test JUnit
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -790,6 +917,140 @@ jobs:
           path: ${{ runner.temp }}/in2-hosttest-junit
           retention-days: 14
           if-no-files-found: ignore
+
+  cloud-rp2350:
+    name: cloud-rp2350 (Linux, RP2350 host tests, examples and firmware)
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    # About twice the longest measured run of these steps (30.12.2026: 345 s in the lib fork, 441 s in the app fork).
+    timeout-minutes: 15
+    steps:
+      - name: Checkout apps
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.APP_REPO }}
+          ref: ${{ env.APP_REF }}
+          path: apps
+      - name: Checkout sblib
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.LIB_REPO }}
+          ref: ${{ env.LIB_REF }}
+          path: software-arm-lib
+      - name: Check CI repository ref
+        shell: bash
+        run: |
+          # CI_REPO_REF must be a full commit SHA of CI_REPO; anything else (also the placeholder SET_CI_REPO_REF) stops the job here.
+          if ! [[ "$CI_REPO_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::CI_REPO_REF is '${CI_REPO_REF}', not a commit SHA of ${CI_REPO}; enter the commit to use"
+            exit 1
+          fi
+      - name: Checkout CI repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.CI_REPO }}
+          ref: ${{ env.CI_REPO_REF }}
+          path: ci
+      - name: Cache Pico SDK 2.2.0
+        id: cache-pico-sdk
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: pico-sdk
+          key: pico-sdk-a1438dff1d38bd9c65dbd693f0e5db4b9ae91779-${{ runner.os }}-v1
+      - name: Checkout external Pico SDK 2.2.0
+        if: steps.cache-pico-sdk.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: raspberrypi/pico-sdk
+          ref: 2.2.0
+          path: pico-sdk
+          submodules: false
+      - name: Verify Pico SDK commit
+        shell: bash
+        run: test "$(git -C pico-sdk rev-parse HEAD)" = a1438dff1d38bd9c65dbd693f0e5db4b9ae91779
+      - name: Versions
+        shell: bash
+        run: |
+          # The same step in the three jobs: the commit of every checkout the job has.
+          for d in apps software-arm-lib ci pico-sdk; do
+            if [ -d "$d/.git" ]; then echo "$d $(git -C "$d" rev-parse HEAD)"; fi
+          done
+
+      - name: Setup ninja
+        uses: ./ci/.github/actions/setup-ninja
+        with:
+          version: ${{ env.NINJA_VERSION }}
+          sha256: ${{ env.NINJA_SHA256 }}
+      - name: Setup Arm GNU Toolchain
+        uses: ./ci/.github/actions/setup-arm-gnu
+        with:
+          version: ${{ env.ARM_GNU_VERSION }}
+          sha256: ${{ env.ARM_GNU_SHA256 }}
+          mirror-repo: ${{ env.ARM_GNU_MIRROR_REPO }}
+          mirror-tag: ${{ env.ARM_GNU_MIRROR_TAG }}
+
+      - name: Cache picotool
+        id: cache-picotool
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/picotool
+          key: picotool-${{ env.PICOTOOL_VERSION }}-ubuntu-24.04-v1
+      - name: Build picotool
+        if: steps.cache-picotool.outputs.cache-hit != 'true'
+        run: |
+          git clone -q --depth 1 -b "$PICOTOOL_VERSION" https://github.com/raspberrypi/picotool.git "$RUNNER_TEMP/picotool-src"
+          cmake -S "$RUNNER_TEMP/picotool-src" -B "$RUNNER_TEMP/picotool-build" -G Ninja \
+            -DPICO_SDK_PATH="$PICO_SDK_PATH" \
+            -DPICOTOOL_NO_LIBUSB=1 -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/picotool"
+          cmake --build "$RUNNER_TEMP/picotool-build"
+          cmake --install "$RUNNER_TEMP/picotool-build"
+      - name: picotool environment
+        run: |
+          cfg=$(find ~/picotool -name picotoolConfig.cmake | head -1)
+          test -n "$cfg" || { echo "picotoolConfig.cmake not found"; exit 1; }
+          echo "PICOTOOL_DIR=$(dirname "$cfg")" >> "$GITHUB_ENV"
+
+      - name: Host tests (RP2350 port, test/rp2350-host)
+        working-directory: software-arm-lib/test/rp2350-host
+        shell: bash
+        run: |
+          # The programs are what CTest knows (add_test in test/rp2350-host/CMakeLists.txt), no name list here. Rules: every registered
+          # program runs and must pass (a registered but not built one is "Not Run", a skipped one counts as red); no test at all is red
+          # (--no-tests=error); a program with 0 test cases is red (Catch 2.13 ends with exit 0 and "No tests ran").
+          set -o pipefail
+          cmake --preset host
+          cmake --build --preset host
+          log="$RUNNER_TEMP/rp2350-host-ctest.log"
+          rc=0
+          ctest --preset host --output-on-failure --no-tests=error -V 2>&1 | tr -d '\r' | tee "$log" || rc=$?
+          # Per program from the CTest log: result line "N/M Test #N: name ... <status>" (any status but Passed is red), the LAST Catch line
+          # of test N ("All tests passed (… in K test cases)" or "No tests ran" = 0), and the program count against "… out of M".
+          report=$(awk '
+            /^ *[0-9]+: All tests passed \(.* in [0-9]+ test cases?\)/ { s = $0; sub(/^ */, "", s); i = s; sub(/:.*/, "", i); sub(/.* in /, "", s); sub(/ test case.*/, "", s); cases[i] = s }
+            /^ *[0-9]+: No tests ran/ { i = $0; sub(/^ */, "", i); sub(/:.*/, "", i); cases[i] = 0 }
+            /^ *[0-9]+\/[0-9]+ +Test +#[0-9]+: / {
+              i = $0; sub(/.*Test +#/, "", i); sub(/:.*/, "", i); n = $0; sub(/.*Test +#[0-9]+: /, "", n); rest = n
+              sub(/ \.\..*$/, "", n); sub(/^.*[^.]  *\.\.+/, "", rest)
+              st = "Failed"; if (rest ~ /Passed/) st = "Passed"; else if (rest ~ /Not Run/) st = "Not Run"; else if (rest ~ /Skipped/) st = "Skipped"
+              names[++k] = n; idx[k] = i; stat[k] = st
+            }
+            /tests passed, [0-9]+ tests failed out of [0-9]+/ { m = $0; sub(/.*out of /, "", m); total = m + 0 }
+            END {
+              for (j = 1; j <= k; j++) {
+                c = cases[idx[j]]; msg = names[j] ": " stat[j]
+                if (stat[j] == "Passed" && c + 0 > 0) msg = msg ", " c " test cases"
+                else if (stat[j] == "Passed") { msg = msg ", 0 test cases = FAILED"; bad = 1 } else bad = 1
+                print msg
+              }
+              if (k != total) { print "program count " k " <> CTest total " total; bad = 1 }
+              print "PROGRAMS " k; print "BAD " bad + 0
+            }' "$log")
+          { echo "$report" | grep -v -e '^PROGRAMS ' -e '^BAD ' || true; } | sed 's/^/rp2350-host: /' | tee -a "$GITHUB_STEP_SUMMARY"
+          progs=$(echo "$report" | sed -n 's/^PROGRAMS //p'); bad=$(echo "$report" | sed -n 's/^BAD //p')
+          if [ "$rc" -ne 0 ] || [ "${progs:-0}" -lt 1 ] || [ "${bad:-1}" -ne 0 ]; then
+            echo "rp2350-host: FAILED (ctest exit $rc, ${progs:-0} programs)" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1
+          fi
+          echo "rp2350-host: ${progs} programs, all passed" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: RP2350 examples
         run: |
