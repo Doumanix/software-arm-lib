@@ -105,7 +105,7 @@ void Bus::begin(const uint16_t physicalAddress)
 #else
     sendCurTelegram = nullptr;
 #endif
-    stopped = false;
+    hold = Hold::None;
     prepareForSending();
     //initialize bus-timer( e.g. defined as 16bit timer1)
     timer.setIRQPriority(InterruptPriority::highest); // ensure highest IRQ-priority for the Bus timer
@@ -164,8 +164,8 @@ void Bus::begin(const uint16_t physicalAddress)
 
 void Bus::pause(const bool waitForTelegramSent)
 {
-    // No interrupt would bring a stopped bus to IDLE, and before begin() the timer may have no clock
-    if (stopped)
+    // Nothing would bring a paused bus (no interrupt source) or a stopped one (maybe no timer clock) to IDLE
+    if (hold != Hold::None)
     {
         return;
     }
@@ -186,6 +186,11 @@ void Bus::pause(const bool waitForTelegramSent)
             timer.match(timeChannel, 0xfffe);
             // In both pausable states, pwmChannel is set to 0xffff already.
             state = INIT;
+            // A stop by an interrupt since the check above (stopImmediately()) stays a stop
+            if (hold == Hold::None)
+            {
+                hold = Hold::Paused;
+            }
             paused = true;
         }
         else
@@ -206,9 +211,10 @@ void Bus::resume()
     // take the easy (and small) route.
 
     noInterrupts();
-    if (!stopped)
+    if (hold != Hold::Stopped)
     {
         initState();
+        hold = Hold::None;
     }
     interrupts();
 }
@@ -233,14 +239,14 @@ void Bus::stopImmediately()
     }
 #endif
     sendCurTelegram = nullptr; // begin() prepares the next sending
-    stopped = true;
+    hold = Hold::Stopped;
     interrupts();
 }
 
 bool Bus::canPause(const bool waitForTelegramSent) const
 {
-    // A stopped bus is paused already, no interrupt would bring it to IDLE
-    if (stopped)
+    // A paused or stopped bus needs no pause, no interrupt would bring it to IDLE
+    if (hold != Hold::None)
     {
         return true;
     }
@@ -1915,7 +1921,7 @@ Bus::SendStatus Bus::sendStatus() const
 bool Bus::idle() const
 {
     // The state and the queue are changed by the bus interrupt, so read them from memory
-    if (static_cast<const volatile bool&>(stopped))
+    if (static_cast<const volatile Hold&>(hold) != Hold::None)
     {
         return false;
     }

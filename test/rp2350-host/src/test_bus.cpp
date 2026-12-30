@@ -23,6 +23,7 @@
 #include "sblib/io_pin_names.h"
 #include "pico_sim.h"
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -539,6 +540,110 @@ TEST_CASE("bus pause: pause() returns in every phase of receiving and sending, t
                 sim::advance(50000);
                 REQUIRE(callback.finished == 1);
                 REQUIRE(callback.lastSuccessful);
+            }
+        }
+    }
+}
+
+namespace
+{
+
+    // A paused or ended bus is started again with resume() or begin()
+    enum class Restart
+    {
+        Resume,
+        Begin,
+    };
+
+    // pause() and end() of a paused or ended bus: the bus timer has no source of its interrupt, so a wait would never
+    // end (the simulation ends a wait without a wake source after 10 ms with an exception). They return at once.
+    void requireNoWait(const std::function<void()>& call)
+    {
+        uint32_t waits = 0;
+        sim::setInterruptBoundaryHook(
+                [&waits](const sim::InterruptBoundary boundary)
+                {
+                    if (boundary == sim::InterruptBoundary::BeforeWait)
+                    {
+                        ++waits;
+                    }
+                });
+        const uint64_t start = sim::now();
+        call();
+        sim::setInterruptBoundaryHook({});
+        REQUIRE(waits == 0);
+        REQUIRE(sim::now() == start);
+        REQUIRE(sim::interruptsEnabled());
+    }
+
+    // After the restart the bus sends a telegram and takes the acknowledge of the peer
+    void requireSendsAfter(const Restart restart)
+    {
+        if (restart == Restart::Resume)
+        {
+            bus->resume();
+        }
+        else
+        {
+            bus->begin(OwnAddress);
+        }
+        sim::advance(BUS_IDLE_US);
+        send(groupWrite());
+        sim::advance(FRAME_AND_ACK_DONE_US);
+        REQUIRE(callback.finished == 1);
+        REQUIRE(callback.lastSuccessful);
+    }
+
+} // namespace
+
+TEST_CASE("bus pause: pause() and end() of a paused or ended bus return at once, the bus starts again",
+          "[rp2350][bus][pause]")
+{
+    struct Sequence
+    {
+        const char* name;
+        bool firstEnd;  // end() first, else pause()
+        bool secondEnd; // then end(), else pause()
+    };
+    const Sequence sequences[] = {
+            {"end() after pause()", false, true},
+            {"end() twice", true, true},
+            {"pause() twice", false, false},
+            {"pause() after end()", true, false},
+    };
+    struct RestartCall
+    {
+        const char* name;
+        Restart restart;
+    };
+    const RestartCall restarts[] = {
+            {"resume()", Restart::Resume},
+            {"begin()", Restart::Begin},
+    };
+    static Peer peer; // outlives the observer of the TX pin until the next simulation
+    for (const auto& sequence: sequences)
+    {
+        for (const auto& restart: restarts)
+        {
+            DYNAMIC_SECTION(sequence.name << ", then " << restart.name)
+            {
+                startBus();
+                peer = Peer{};
+                peer.attach();
+                const auto call = [](const bool end)
+                {
+                    if (end)
+                    {
+                        bus->end();
+                    }
+                    else
+                    {
+                        bus->pause();
+                    }
+                };
+                call(sequence.firstEnd);
+                requireNoWait([&] { call(sequence.secondEnd); });
+                requireSendsAfter(restart.restart);
             }
         }
     }

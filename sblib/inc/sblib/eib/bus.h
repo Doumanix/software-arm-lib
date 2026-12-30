@@ -83,7 +83,8 @@ public:
     /**
      * Waits for a safe time to pause bus access, then pauses bus access.
      *
-     * @details A stopped bus (before @ref begin, after @ref stopImmediately) returns at once, without the @pre.
+     * @details A paused (@ref pause, @ref end) or stopped bus (before @ref begin, after @ref stopImmediately) returns
+     *          at once, without the @pre; an enqueued telegram then waits for @ref resume, @ref begin discards it.
      * @pre Call from privileged Thread mode with interrupts enabled, no other priority mask
      *      blocking bus interrupts, and the bus timer running with its wake sources enabled.
      *      This method enables interrupts on return; it is not a nested critical section.
@@ -105,7 +106,7 @@ public:
      *
      * This powers the bus off.
      *
-     * @details Before @ref begin and after @ref stopImmediately returns at once.
+     * @details After @ref pause or @ref end, before @ref begin and after @ref stopImmediately returns at once.
      */
     void end();
 
@@ -247,7 +248,7 @@ public:
     /**
      * @brief Test if the bus is at rest.
      *
-     * @details True if the bus is not stopped (@ref stopImmediately), no frame is queued or sent, nothing is received
+     * @details True if the bus is not paused or stopped, no frame is queued or sent, nothing is received
      *          or waited for (acknowledge, repetition, wait time after a frame) and the bus was quiet for at least
      *          50 bit times (state IDLE). A received telegram in @ref telegram does not matter. Only reads.
      * @return True if the bus is at rest
@@ -501,7 +502,17 @@ private:
     bool busy_wait_from_remote = false;     //!< remote side is busy, re-send telegram after 150bit time wait
     bool repeatTelegram = false;            //!< need to repeat last telegram sent
     uint8_t collisions = 0;                 //!< Number of collisions when sending @ref sendCurTelegram
-    bool stopped = true;                    //!< Stopped until @ref begin: before the first, after @ref stopImmediately
+    /**
+     * Why the bus timer has no source of its interrupt; a pause keeps a stop (@ref pause). Written with
+     * interrupts disabled or before the bus timer interrupts (@ref begin), not read by the bus interrupt.
+     */
+    enum class Hold : uint8_t
+    {
+        None,    //!< Started (@ref begin, @ref resume)
+        Paused,  //!< @ref pause, until @ref resume or @ref begin
+        Stopped, //!< Before the first @ref begin, after @ref stopImmediately, until @ref begin
+    };
+    Hold hold = Hold::Stopped;
 #ifdef SBLIB_BUS_SEND_RESULT
     /**
      * Count of the ended sending processes (bits 8..31) and their last result (bits 0..7), one word so a read is
