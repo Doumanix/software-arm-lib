@@ -2377,8 +2377,10 @@ if (Start-Case 'mcuxpresso waits for the download and continues with resume') {
     Copy-McuxInstaller
     Invoke-Setup @('--resume', '--stop-after', '5') (Get-McuxEnv) "y`n"
     $state = Join-Path $Dir 'setup-state.txt'
+    # The installer runs from downloads\ of the case folder, so on the drive of the work folder
+    $drive = Split-Path -Qualifier $Dir
     if ($first -eq 2 -and $waited -and $Rc -eq 0 -and (Test-RunAs) -and
-        (Test-RunAs 'runas MCUXpressoIDE_9.9.99.exe in E:') -and (Test-RunAs ' with space ') -and
+        (Test-RunAs "runas MCUXpressoIDE_9.9.99.exe in $drive") -and (Test-RunAs ' with space ') -and
         (Test-RunAs '\downloads\') -and
         (Test-Output '[5] downloads\MCUXpressoIDE_9.9.99.exe: size and SHA-256 match the pins') -and
         (Test-Output "[5] MCUXpresso IDE 9.9.99 installed to $Dir\nxp\MCUXpressoIDE_9.9.99") -and
