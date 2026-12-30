@@ -67,7 +67,7 @@
         {
             "name": "x64_bus_options",
             "displayName": "x64 bus options Target",
-            "description": "x64 with the optional bus hooks on: send result, kept sender address, 3 extra addresses",
+            "description": "x64 with the optional bus hooks: send result, keep source, 3 extra addresses, ack filter",
             "hidden": false,
             "inherits": [
                 "x64"
@@ -75,7 +75,8 @@
             "cacheVariables": {
                 "SBLIB_BUS_SEND_RESULT": "ON",
                 "SBLIB_BUS_SEND_KEEP_SOURCE": "ON",
-                "SBLIB_BUS_EXTRA_ADDRESSES": "3"
+                "SBLIB_BUS_EXTRA_ADDRESSES": "3",
+                "SBLIB_BUS_ACK_FILTER": "ON"
             }
         },
         {

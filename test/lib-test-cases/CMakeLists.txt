@@ -13,6 +13,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CATCH_PATH "${CMAKE_SOURCE_DIR}/../../Catch" CACHE PATH "Path to the Catch project")
 set(SBLIB_PATH "${CMAKE_SOURCE_DIR}/../../sblib" CACHE PATH "Path to the sblib project")
 set(SBLIB_TEST_PATH "${CMAKE_SOURCE_DIR}/../sblib" CACHE PATH "Path to the sblib-test project")
+set(SBFWD_PATH "${CMAKE_SOURCE_DIR}/../../sbfwd" CACHE PATH "Path to the forwarding core sbfwd")
 
 if (NOT EXISTS "${CATCH_PATH}")
     message(FATAL_ERROR "Catch project not found. Check setting of CATCH_PATH (${CATCH_PATH})")
@@ -298,6 +299,31 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
     # the CPU emulation of sblib-test_x64 serves objects of sblib_x64, so it is named again behind it
     target_link_libraries(${TARGET_SYSTEMB_CORE} sblib-test_x64 sblib_x64 sblib-test_x64)
     add_dependencies(${TARGET_X64} ${TARGET_SYSTEMB_CORE})
+
+    # The forwarding core of couplers and routers (sbfwd, next to the sblib) on its own: its target from its folder,
+    # with the headers and definitions of sblib_x64, no BCU and no bus. Built with lib-test-cases_x64, so every x64
+    # preset runs it.
+    set(SBFWD_SBLIB_TARGET sblib_x64)
+    add_subdirectory(${SBFWD_PATH} sbfwd_x64)
+    target_compile_options(sbfwd PRIVATE -m64 -Wall -Wextra -pedantic -g3 $<$<CONFIG:Debug>:-O0>
+                           $<$<CONFIG:Release>:-Os>)
+    set(TARGET_SBFWD sbfwd-test_x64)
+    add_executable(${TARGET_SBFWD}
+        ${SBLIB_CATCH_SRC}
+        src/sbfwd/sbfwd_test_main.cpp
+        src/sbfwd/test_coupler_network_layer.cpp
+        src/sbfwd/test_group_filter_table.cpp
+    )
+    target_include_directories(${TARGET_SBFWD} PRIVATE ${CATCH_PATH}/inc)
+    target_compile_options(${TARGET_SBFWD} PRIVATE -m64 -Wall -Wextra -pedantic -g3 $<$<CONFIG:Debug>:-O0>
+                           $<$<CONFIG:Release>:-Os>)
+    target_link_options(${TARGET_SBFWD} PRIVATE -m64)
+    target_link_libraries(${TARGET_SBFWD} sbfwd)
+    add_test(NAME ${TARGET_SBFWD}_junit
+        COMMAND ${TARGET_SBFWD} --reporter junit --out $<TARGET_FILE_DIR:${TARGET_SBFWD}>/${TARGET_SBFWD}_result.xml
+        WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_SBFWD}>
+    )
+    add_dependencies(${TARGET_X64} ${TARGET_SBFWD})
     add_test(NAME ${TARGET_SYSTEMB_CORE}_junit
         COMMAND ${TARGET_SYSTEMB_CORE}
                 --reporter junit --out $<TARGET_FILE_DIR:${TARGET_SYSTEMB_CORE}>/${TARGET_SYSTEMB_CORE}_result.xml

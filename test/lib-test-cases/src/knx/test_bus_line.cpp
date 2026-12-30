@@ -273,7 +273,10 @@ namespace
  * and not taken again; any other telegram for us finds the buffer full and gets no acknowledge, so its sender
  * repeats it later (KNX 03_02_02 2.4.2). A repetition that comes after the buffer was emptied is acknowledged and
  * not taken again either.
+ * With SBLIB_BUS_ACK_FILTER the bus has a receive queue instead of the single buffer: its cases are in
+ * test_bus_options.cpp.
  */
+#ifndef SBLIB_BUS_ACK_FILTER
 TEST_CASE("Bus from outside: a repetition and a full receive buffer", "[bus][busLine][busIrqRam][no_eeprom_pointer]")
 {
     const char* const name = GENERATE("spi", "store");
@@ -318,6 +321,7 @@ TEST_CASE("Bus from outside: a repetition and a full receive buffer", "[bus][bus
     CHECK(hex(receiveBuffer(bus)) == hex(other));
     line.checkBackendUntouched();
 }
+#endif
 
 /*
  * The other device acknowledges the first transmission: the bus does not repeat it and is free for the next
