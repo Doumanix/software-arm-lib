@@ -2,15 +2,63 @@
 # Offline tests of script/setup/selfbus-setup.sh: no network, no sudo, no build. The environment of the script is
 # set with its test hooks (SB_SETUP_*), the repositories are local fixtures.
 #
-# Usage: bash script/setup/test/test-setup.sh [work folder]
-# The work folder (default: a new folder from mktemp) gets one subfolder per test, its name contains a space.
+# Usage: bash script/setup/test/test-setup.sh [--keep] [work folder] [--keep]
+# The work folder (default: a new folder from mktemp) gets one subfolder per test, its name contains a space; other
+# files in it stay. After a run without a failed test the tests remove what they created in the work folder (the
+# folders of the tests, their outputs and the files of the list FIXED_NAMES); a fixed name or an output that is there
+# before the run stays with its content. The work folder itself is removed if they created it and it is empty then,
+# otherwise a line says that it stays. After a failed test, or with --keep, everything stays; after an abort too.
+# The symbolic links of a test are always removed after the test (never their targets).
 
 set -euo pipefail
 
 SETUP="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/selfbus-setup.sh"
-WORK=${1:-$(mktemp -d)}
+KEEP=0
+WORK=""
+for arg in "$@"; do
+    case $arg in
+        --keep) KEEP=1 ;;
+        *)
+            if [[ -n $WORK ]]; then
+                printf 'usage: test-setup.sh [--keep] [work folder]\n' >&2
+                exit 2
+            fi
+            WORK=$arg
+            ;;
+    esac
+done
+WORK_CREATED=0
+if [[ -z $WORK ]]; then
+    WORK=$(mktemp -d)
+    WORK_CREATED=1
+elif [[ ! -e $WORK ]]; then
+    WORK_CREATED=1
+fi
 mkdir -p -- "$WORK"
 WORK="$(cd -- "$WORK" && pwd -P)"
+# Files and folders in WORK with fixed names that the tests create, and the folders of the tests (start); removed
+# after a run without a failed test. A fixed name or an output (*.out) that is there before the run stays.
+FIXED_NAMES=("stub tools" "udev rules.d" "fixture repos" "ide-pins.out" "ide pins.txt" "mcuxpresso-pins.out"
+             "mcuxpresso pins.txt" "valid.json" "comment.json" "os-release ubuntu" "os-release ubuntu26"
+             "os-release debian" "os-release fedora")
+CREATED=()
+BEFORE=()
+for name in "${FIXED_NAMES[@]}"; do
+    if [[ -e $WORK/$name || -L $WORK/$name ]]; then
+        BEFORE+=("$WORK/$name")
+    else
+        CREATED+=("$name")
+    fi
+done
+declare -A OUT_BEFORE=()
+while IFS= read -r -d '' path; do
+    OUT_BEFORE[$path]=1
+done < <(find "$WORK" -maxdepth 4 -name '*.out' -print0)
+CASE_DIRS=()
+# What a failed test leaves to look at: its folder, else its output, else a line without a path
+FAILED_KEPT=()
+STARTED_CASE=""
+REMOVE_ATTEMPTS=10
 PASSED=0
 FAILED=0
 SKIPPED=0
@@ -112,16 +160,32 @@ skip() {
 
 fail() {
     FAILED=$((FAILED + 1))
+    if [[ $CASE == "$STARTED_CASE" ]]; then
+        FAILED_KEPT+=("kept the failed test $DIR")
+    elif [[ -n $OUT ]]; then
+        FAILED_KEPT+=("kept the output of the failed test $OUT")
+    else
+        FAILED_KEPT+=("the failed test $CASE has no folder or output of its own")
+    fi
     printf 'FAIL  %s: %s\n' "$CASE" "$*"
     if [[ -n $OUT && -f $OUT ]]; then
         sed 's/^/      | /' "$OUT" | tail -n 15
     fi
 }
 
-# Starts a test: a new folder "<n> <name>" with a copy of the setup script
+# Starts a test: a new folder "<n> <name>" with a copy of the setup script; its outputs are <folder>.out and
+# <folder>.<name>.out
 start() {
     CASE=$1
+    STARTED_CASE=$1
     DIR="$WORK/$(printf '%02d' $((PASSED + FAILED + SKIPPED + 1))) ${1// /-} with space"
+    # A test name with / gives a folder in a new folder: that one is created by the run too
+    local top=${DIR#"$WORK/"}
+    top="$WORK/${top%%/*}"
+    if [[ $top != "$DIR" && ! -e $top ]]; then
+        CASE_DIRS+=("$top")
+    fi
+    CASE_DIRS+=("$DIR")
     rm -rf -- "$DIR"
     mkdir -p -- "$DIR"
     cp -- "$SETUP" "$DIR/selfbus-setup.sh"
@@ -785,6 +849,7 @@ expect 2 "github.com is not reachable"
 
 # CMake version
 CASE="version_ge"
+OUT=""
 if (
     # shellcheck source=../selfbus-setup.sh
     source "$SETUP"
@@ -1609,6 +1674,11 @@ if [[ $RC == 0 ]] && grep -qF "Ninja 1.12.1 already in $DIR/tools/ninja-1.12.1" 
 else
     fail "rc $RC: $(grep '^ninja in PATH' "$DIR/picotool-cmake.log" 2>/dev/null | sort -u | tr '\n' ' ')"
 fi
+# The links themselves (rm does not follow them), with the folders that hold them
+for ((n = 1; n <= folders; n++)); do
+    rm -rf -- "$DIR/path $n"
+done
+printf '      removed the folders path 1 to path %d with links to the programs of PATH in %s\n' "$folders" "$DIR"
 
 # Interruption: kill -TERM while the picotool build runs, then the same command again
 start "term during step 4 is logged"
@@ -1947,6 +2017,7 @@ fi
 
 # Workspace in workspace/ of the setup folder
 CASE="json strings"
+OUT=""
 # shellcheck disable=SC2016
 if [[ "$(bash -c 'source "$1"; json_string "a \"b\" c\\d"' _ "$SETUP")" == '"a \"b\" c\\d"' ]] &&
    printf '{"a": [1, 2]}\n' > "$WORK/valid.json" && printf '{"a": 1, // comment\n}\n' > "$WORK/comment.json" &&
@@ -1959,6 +2030,7 @@ fi
 # The last line of a run that passed: without skipped steps (a first complete run) as before, otherwise the steps of
 # the earlier run; a full run that passes needs real tools, so the line is checked here alone
 CASE="finish line names the skipped steps"
+OUT=""
 # shellcheck disable=SC2016
 finish_none=$(bash -c 'source "$1"; finish_line' _ "$SETUP")
 # shellcheck disable=SC2016
@@ -2300,6 +2372,9 @@ else
     else
         fail "rc $RC or sudo was called"
     fi
+    # The link itself, not the installer of the fixtures
+    rm -f -- "$DIR/downloads/$MCUX_FILE"
+    printf '      removed the link %s to %s\n' "$DIR/downloads/$MCUX_FILE" "$FIX_MCUX/$MCUX_FILE"
 fi
 
 start "mcuxpresso without an answer runs no sudo"
@@ -3209,5 +3284,53 @@ start "dry run plans the probe check of the target"
 run --yes --dry-run --probe-check --probe-target lpc1115
 expect 0 "plan: (h) probe check of the lpc1115, openocd -f openocd/sbdap_lpc1115.cfg -c init -c targets -c shutdown"
 
+# Removes <path> if it is there (rm does not follow links); a program of a test may still hold a file for a while, so
+# it tries REMOVE_ATTEMPTS times a second apart and then writes a warning. Fails if <path> is still there.
+remove_created() {
+    local attempt
+    for ((attempt = 1; attempt <= REMOVE_ATTEMPTS; attempt++)); do
+        rm -rf -- "$1" 2> /dev/null || true
+        if [[ ! -e $1 && ! -L $1 ]]; then
+            return 0
+        fi
+        sleep 1
+    done
+    printf 'warning: could not remove %s\n' "$1"
+    return 1
+}
+
+# Clean up: only what the run created, and only after a run without a failed test and without --keep
+printf '\n'
+if ((KEEP == 1)); then
+    printf 'kept the work folder %s (--keep)\n' "$WORK"
+elif ((FAILED > 0)); then
+    printf '%s\n' "${FAILED_KEPT[@]}" | sort -u
+    printf 'kept the work folder %s\n' "$WORK"
+else
+    removed=1
+    for name in "${CREATED[@]}"; do
+        remove_created "$WORK/$name" || removed=0
+    done
+    for dir in "${CASE_DIRS[@]}"; do
+        for path in "$dir" "$dir".out "$dir".*.out; do
+            if [[ -n ${OUT_BEFORE[$path]:-} ]]; then
+                printf 'kept %s (there before the run)\n' "$path"
+            else
+                remove_created "$path" || removed=0
+            fi
+        done
+    done
+    for path in "${BEFORE[@]}"; do
+        printf 'kept %s (there before the run)\n' "$path"
+    done
+    if ((WORK_CREATED == 1)) && [[ -z "$(ls -A -- "$WORK")" ]]; then
+        rmdir -- "$WORK" || removed=0
+    fi
+    if ((WORK_CREATED == 1)) && [[ -d $WORK ]]; then
+        printf 'kept the work folder %s (not empty)\n' "$WORK"
+    elif ((removed == 1)); then
+        printf 'removed what the tests created in %s\n' "$WORK"
+    fi
+fi
 printf '\n%d passed, %d failed, %d skipped\n' "$PASSED" "$FAILED" "$SKIPPED"
 ((FAILED == 0))

@@ -2,12 +2,15 @@
 # Offline tests of script/setup/selfbus-setup.ps1 and its starter selfbus-setup.cmd: no network, no build. The
 # environment of the script is set with its test hooks (SB_SETUP_*), the repositories are local fixtures.
 #
-# Usage: pwsh -NoProfile -File script/setup/test/test-setup.ps1 [work folder] [name pattern]
+# Usage: pwsh -NoProfile -File script/setup/test/test-setup.ps1 [work folder] [name pattern] [-Keep]
 # The work folder (default: a new folder in TEMP) gets one subfolder per test, its name contains a space and an
-# umlaut. It must be new or empty, the tests remove nothing. With a name pattern (wildcards as in -like) only the
-# matching tests run.
+# umlaut. It must be new or empty. With a name pattern (wildcards as in -like) only the matching tests run.
+# After a run without a failed test the tests remove what they created in the work folder, and the work folder itself
+# if they created it and it is empty then (otherwise a line says that it stays). After a failed test, or with -Keep,
+# everything stays; after an abort too. The symbolic link of a test is always removed after the test (never its
+# target); if that fails, a warning says so.
 
-param([string]$Work = '', [string]$Pattern = '*')
+param([string]$Work = '', [string]$Pattern = '*', [switch]$Keep)
 
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
@@ -22,8 +25,9 @@ if ($Work -eq '') {
     $Work = Join-Path ([System.IO.Path]::GetTempPath()) ('sb-setup-test-' + [System.IO.Path]::GetRandomFileName())
 }
 if ((Test-Path -LiteralPath $Work) -and @(Get-ChildItem -LiteralPath $Work -Force).Count -gt 0) {
-    throw "the work folder $Work is not empty; the tests remove nothing, give a new one"
+    throw "the work folder $Work is not empty; give a new or empty one"
 }
+$WorkCreated = -not (Test-Path -LiteralPath $Work)
 $null = New-Item -ItemType Directory -Force -Path $Work
 $Work = (Resolve-Path -LiteralPath $Work).ProviderPath
 $Passed = 0
@@ -35,6 +39,10 @@ $Dir = ''
 $Out = ''
 $Output = ''
 $Rc = 0
+# Paths in Work that the run created, removed after a run without a failed test; the folders of failed tests
+$Created = [System.Collections.Generic.List[string]]::new()
+$FailedDirs = [System.Collections.Generic.List[string]]::new()
+$RemoveAttempts = 10
 $Git = @('-c', 'user.name=test', '-c', 'user.email=test@example.invalid', '-c', 'init.defaultBranch=main', '-c',
          'core.autocrlf=false')
 $Zeros = '0' * 64
@@ -70,6 +78,7 @@ $BaseEnv = @{
 # first and then writes "slept". SB_TEST_CMAKE_NOCTRL waits that many seconds in SB_TEST_PWSH, which ignores
 # Ctrl+C, and then writes "ignored"; SB_TEST_CMAKE_ORPHAN starts it in the background and ends 2 s later.
 $Stubs = Join-Path $Work 'stub tools'
+$Created.Add($Stubs)
 $null = New-Item -ItemType Directory -Force -Path $Stubs
 [System.IO.File]::WriteAllLines((Join-Path $Stubs 'cmake.cmd'), [string[]]@(
     '@echo off'
@@ -226,6 +235,7 @@ function Write-Pass {
 
 function Write-Fail([string]$Text) {
     $script:Failed++
+    $FailedDirs.Add($script:Dir)
     [Console]::Out.WriteLine("FAIL  ${script:Case}: $Text")
     if ($script:Out -ne '' -and (Test-Path -LiteralPath $script:Out)) {
         Get-Content -LiteralPath $script:Out -Tail 15 | ForEach-Object { [Console]::Out.WriteLine("      | $_") }
@@ -237,6 +247,18 @@ function Write-Skip([string]$Text) {
     [Console]::Out.WriteLine("SKIP  ${script:Case}: $Text")
 }
 
+# Notes the folder <dir> of a test and the files next to it (outputs, cmake log, USB list) as created by the run;
+# called before the folder is created. A test name with \ or / gives a folder in a new folder: that one too.
+function Add-CaseDir([string]$Dir) {
+    $top = Join-Path $Work ($Dir.Substring($Work.Length + 1) -split '[\\/]')[0]
+    if ($top -ne $Dir -and -not (Test-Path -LiteralPath $top)) {
+        $Created.Add($top)
+    }
+    foreach ($suffix in @('', '.out', '.starter.out', '.cmake.log', '.usb.txt')) {
+        $Created.Add("$Dir$suffix")
+    }
+}
+
 # Starts a test if its name matches the pattern: a new folder "<n> <name> with space ä" with a copy of the setup
 # script and its starter
 function Start-Case([string]$Name) {
@@ -246,6 +268,7 @@ function Start-Case([string]$Name) {
     }
     $script:Case = $Name
     $script:Dir = Join-Path $Work ('{0:d2} {1} with space ä' -f $script:Number, $Name.Replace(' ', '-'))
+    Add-CaseDir $script:Dir
     $null = New-Item -ItemType Directory -Force -Path $script:Dir
     Copy-Item -LiteralPath $Setup, $Starter -Destination $script:Dir
     $script:Out = "$script:Dir.out"
@@ -363,6 +386,7 @@ $FixSdk = Join-Path $Fix 'pico sdk'
 $FixZips = Join-Path $Work 'fixture zips'
 $FixZipsUrl = Get-FileUrl $FixZips
 $FixPwsh = Join-Path $Work 'fixture pwsh'
+$Created.AddRange([string[]]@($Fix, $FixZips, $FixPwsh))
 $FixVsix = Join-Path $FixZips 'vsix'
 $FixVscodeCommit = '0123456789abcdef0123456789abcdef01234567'
 $FixMcuxInstaller = Join-Path $Fix 'mcuxpresso\MCUXpressoIDE_9.9.99.exe'
@@ -376,6 +400,7 @@ function New-McuxInstall([string]$Dir, [string]$Version) {
     New-TextFile "$Dir\ide\mcuxpressoide.exe" 'test mcuxpressoide'
     New-TextFile "$Dir\unins000.exe" 'test uninstaller'
     $src = Join-Path $Work ("plugin " + [guid]::NewGuid().ToString('N'))
+    $Created.Add($src)
     New-TextFile "$src\about.mappings" "0=MCUXpresso IDE v$Version [2026-01-01]`n"
     $null = New-Item -ItemType Directory -Force -Path "$Dir\ide\plugins"
     New-Zip $src "$Dir\ide\plugins\com.nxp.mcuxpresso.ide_9.9.0.202601010000.jar"
@@ -944,6 +969,7 @@ if (Start-Case 'folder path at the limit warns only above it') {
         foreach ($folder in @(@{ Name = 'a'; Length = $LongFolderLimit; Warns = $false },
                               @{ Name = 'b'; Length = $LongFolderLimit + 1; Warns = $true })) {
             $Dir = Join-Path $Work ($folder.Name * ($folder.Length - $Work.Length - 1))
+            Add-CaseDir $Dir
             $null = New-Item -ItemType Directory -Force -Path $Dir
             Copy-Item -LiteralPath $Setup, $Starter -Destination $Dir
             foreach ($value in @('0', '1')) {
@@ -1217,6 +1243,7 @@ if (Start-Case 'mingit download that hangs stops') {
 function New-MinGitFixture([string]$Name, [string]$Inner) {
     $src = Join-Path $Work "$Name src"
     $zips = Join-Path $Work $Name
+    $Created.AddRange([string[]]@($src, $zips))
     if (-not (Test-Path -LiteralPath $zips)) {
         New-TextFile (Join-Path $src $Inner) 'test git'
         $null = New-Item -ItemType Directory -Force -Path $zips
@@ -1359,6 +1386,7 @@ if (Start-Case 'cmake archive without bin/cmake.exe') {
     $custom = Get-CustomArgs
     Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
     $bad = Join-Path $Work 'bad cmake'
+    $Created.Add($bad)
     if (-not (Test-Path -LiteralPath $bad)) {
         New-TextFile "$bad\src\cmake-9.9.9-windows-x86_64\bin\ctest.exe" 'ctest'
         $null = New-Item -ItemType Directory -Force -Path "$bad\zip"
@@ -1513,6 +1541,7 @@ if (Start-Case 'picotool without picotoolConfig.cmake') {
     $custom = Get-CustomArgs
     Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
     $bad = Join-Path $Work 'bad picotool'
+    $Created.Add($bad)
     if (-not (Test-Path -LiteralPath $bad)) {
         New-TextFile "$bad\src\picotool\picotool.exe" 'picotool'
         $null = New-Item -ItemType Directory -Force -Path "$bad\zip"
@@ -1732,6 +1761,7 @@ if (Start-Case 'openocd without a target configuration fails 7f') {
     $custom = Get-CustomArgs
     Invoke-Setup (@('--yes', '--stop-after', '3') + $custom)
     $bad = Join-Path $Work 'bad openocd'
+    $Created.Add($bad)
     if (-not (Test-Path -LiteralPath $bad)) {
         New-TextFile "$bad\src\xpack-openocd-0.12.0-7\bin\openocd.exe" 'openocd'
         New-TextFile "$bad\src\xpack-openocd-0.12.0-7\openocd\scripts\target\rp2350.cfg" "# test`n"
@@ -2453,18 +2483,36 @@ if (Start-Case 'mcuxpresso wrong hash stops before the installer') {
 if (Start-Case 'mcuxpresso link in downloads is refused') {
     Invoke-McuxBefore5
     $null = New-Item -ItemType Directory -Force -Path (Join-Path $Dir 'downloads')
+    $link = Join-Path $Dir 'downloads\MCUXpressoIDE_9.9.99.exe'
     $linked = $true
     try {
-        $null = New-Item -ItemType SymbolicLink -Path (Join-Path $Dir 'downloads\MCUXpressoIDE_9.9.99.exe') `
-                         -Target $FixMcuxInstaller -ErrorAction Stop
+        $null = New-Item -ItemType SymbolicLink -Path $link -Target $FixMcuxInstaller -ErrorAction Stop
     } catch {
         $linked = $false
     }
     if (-not $linked) {
         Write-Skip 'no right to create a symbolic link (developer mode or administrator)'
     } else {
-        Invoke-Setup @('--stop-after', '5') (Get-McuxEnv) "y`n"
-        Assert-Expect 2 '[5] ERROR: downloads\MCUXpressoIDE_9.9.99.exe is a link; copy the file itself into'
+        try {
+            Invoke-Setup @('--stop-after', '5') (Get-McuxEnv) "y`n"
+            Assert-Expect 2 '[5] ERROR: downloads\MCUXpressoIDE_9.9.99.exe is a link; copy the file itself into'
+        } finally {
+            # The link itself, not the installer of the fixtures; a failure is a warning and does not end the run
+            $entry = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+            $reason = 'it is still there'
+            try {
+                if ($null -ne $entry) {
+                    $entry.Delete()
+                }
+            } catch {
+                $reason = $_.Exception.Message
+            }
+            if ($null -eq (Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue)) {
+                [Console]::Out.WriteLine("      removed the link $link to $FixMcuxInstaller")
+            } else {
+                [Console]::Out.WriteLine("warning: could not remove the link ${link}: $reason")
+            }
+        }
     }
 }
 
@@ -3478,6 +3526,7 @@ if (Start-Case 'starter replaces a pwsh in PATH older than 7.6') {
     Set-StarterHash (Get-Sha256 "$FixPwsh\PowerShell-7.6.11-win-x64.zip")
     # A pwsh 7.5.4: the running pwsh, in whose command the version of PowerShell is replaced
     $old = Join-Path $Work 'old pwsh'
+    $Created.Add($old)
     New-TextFile "$old\pwsh.cmd" ("@echo off`r`nset `"SB_ARGS=%*`"`r`n" +
                                   "set `"SB_ARGS=%SB_ARGS:`$PSVersionTable.PSVersion=[version]'7.5.4'%`"`r`n" +
                                   "`"$Pwsh`" %SB_ARGS%`r`n")
@@ -3846,6 +3895,62 @@ if (Start-Case 'ctrl+c watch notes no child of a process whose ID is used again'
     }
 }
 
+# Removes the entry <entry> and what is in it. A link or junction is removed itself, never what it points to;
+# read-only files (git objects of the fixtures) are made writable first.
+function Remove-Entry([System.IO.FileSystemInfo]$Entry) {
+    $isLink = ($Entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -ne 0
+    if (-not $isLink -and $Entry -is [System.IO.DirectoryInfo]) {
+        foreach ($child in $Entry.EnumerateFileSystemInfos()) {
+            Remove-Entry $child
+        }
+    } elseif (-not $isLink -and ($Entry.Attributes -band [System.IO.FileAttributes]::ReadOnly) -ne 0) {
+        $Entry.Attributes = $Entry.Attributes -bxor [System.IO.FileAttributes]::ReadOnly
+    }
+    $Entry.Delete()
+}
+
+# Removes <path> if it is there; a program of a test may still hold a file for a while, so it tries
+# RemoveAttempts times a second apart and then writes a warning. Returns whether <path> is gone.
+function Remove-Created([string]$Path) {
+    for ($attempt = 1; $true; $attempt++) {
+        try {
+            if (Test-Path -LiteralPath $Path) {
+                Remove-Entry (Get-Item -LiteralPath $Path -Force)
+            }
+            return $true
+        } catch {
+            if ($attempt -ge $RemoveAttempts) {
+                [Console]::Out.WriteLine("warning: could not remove ${Path}: $($_.Exception.Message)")
+                return $false
+            }
+            Start-Sleep -Seconds 1
+        }
+    }
+}
+
+# Clean up: only what the run created, and only after a run without a failed test and without -Keep
+[Console]::Out.WriteLine('')
+if ($Keep) {
+    [Console]::Out.WriteLine("kept the work folder $Work (-Keep)")
+} elseif ($Failed -gt 0) {
+    foreach ($failedDir in $FailedDirs | Select-Object -Unique) {
+        [Console]::Out.WriteLine("kept the failed test $failedDir")
+    }
+    [Console]::Out.WriteLine("kept the work folder $Work")
+} else {
+    $removed = $true
+    foreach ($path in $Created | Select-Object -Unique) {
+        $removed = (Remove-Created $path) -and $removed
+    }
+    if ($WorkCreated -and @(Get-ChildItem -LiteralPath $Work -Force).Count -eq 0) {
+        $removed = (Remove-Created $Work) -and $removed
+    }
+    if ($WorkCreated -and (Test-Path -LiteralPath $Work)) {
+        [Console]::Out.WriteLine("kept the work folder $Work (not empty)")
+    } elseif ($removed) {
+        [Console]::Out.WriteLine("removed what the tests created in $Work")
+    }
+}
 [Console]::OutputEncoding = $SavedEncoding
 [Console]::Out.WriteLine('')
 [Console]::Out.WriteLine("$Passed passed, $Failed failed, $Skipped skipped")
