@@ -42,6 +42,22 @@ struct ReceivedFrame
 };
 
 /**
+ * @brief How the sending of the frame that a port took last ended, as the port of the medium tells it.
+ *
+ * @details The confirmation of the data link layer (L_Data.con, KNX 03_02_02 v01.03.03 2.4.2, p. 40) and the cases in
+ *          which the medium could not send the frame at all.
+ */
+enum class PortSendResult : uint8_t
+{
+    None,         //!< The port took no frame yet
+    Pending,      //!< The frame is being sent
+    Confirmed,    //!< Sent and acknowledged: L_Data.con with l_status = OK
+    NotConfirmed, //!< Sent with all repetitions of the data link layer, not acknowledged: l_status = not_ok
+    NotSent,      //!< Never sent completely, the medium was not free (e.g. collisions); another attempt may follow
+    Lost          //!< Discarded by the medium (stopped, too long) or the result is not known
+};
+
+/**
  * @brief One medium interface of a coupler or router: a TP line, the IP routing multicast group or a tunnel.
  *
  * @details A port takes frames to send, hands out the frames that it received in their order, tells whether it can
@@ -96,6 +112,12 @@ public:
      * @return True if @ref send would refuse a frame.
      */
     [[nodiscard]] virtual bool busy() const = 0;
+
+    /**
+     * @brief How the sending of the frame that @ref send took last ended.
+     * @return The result, Pending while it is sent, None before the first frame.
+     */
+    [[nodiscard]] virtual PortSendResult sendResult() const = 0;
 
     /**
      * @brief Whether the medium of the port has failed, e.g. no bus voltage on TP1.
