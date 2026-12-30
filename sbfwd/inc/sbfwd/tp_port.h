@@ -31,6 +31,13 @@
 #   error "sbfwd_tp needs the bus hooks SBLIB_BUS_ACK_FILTER, SBLIB_BUS_SEND_RESULT and SBLIB_BUS_SEND_KEEP_SOURCE"
 #endif
 
+/** @brief What a @ref TpPort does with a frame that the bus takes for the own device */
+enum class OwnFrames : uint8_t
+{
+    ToUpperLayers, //!< Release it to the upper layers of the bus, e.g. BcuBase on the bus of the BCU
+    Discard        //!< Discard it: no upper layer reads this bus
+};
+
 /**
  * @brief A TP1 line as a port of a coupler: a @ref ForwardingPort over a @ref Bus of the sblib.
  *
@@ -40,6 +47,14 @@
  *          (@ref CouplerNetworkLayer::acknowledge, KNX 03_03_03 v02.01.01 2.4.2.4.4, p. 14). The frames that the bus
  *          takes come out of its receive queue (@ref received). A frame is sent with the sender address that it
  *          carries (Bus::sendTelegramKeepSource), its result comes from Bus::sendStatus.
+ *
+ *          The port holds every frame that the bus takes (Bus::holdReceivedTelegrams): the coupler sees it first in
+ *          @ref received, the upper layers of the bus (BcuBase, TLayer4) don't. @ref discardReceived passes a frame
+ *          that the bus took for the own device (own address, group of the address table, broadcast) on to them,
+ *          as without the coupler, and discards a frame that the bus took only for the routing. The coupler
+ *          evaluates each frame for routing (KNX 03_03_03 v02.01.01 2.4.2.4.1 c, p. 13) and the own device gets
+ *          only its own frames, so in the main loop the coupler takes the frames of the port before BcuBase::loop
+ *          runs. Until the upper layers discard a released frame, @ref received tells none.
  */
 class TpPort : public ForwardingPort
 {
@@ -49,18 +64,22 @@ public:
      * @param bus      - The bus of the line; it must live as long as the port.
      * @param portSide - The side of the coupler on which the line is.
      * @param layer    - The network layer of the coupler; it must live as long as the port.
+     * @param ownFrames - What to do with a frame for the own device.
      */
-    TpPort(Bus& bus, PortSide portSide, const CouplerNetworkLayer& layer);
+    TpPort(Bus& bus, PortSide portSide, const CouplerNetworkLayer& layer, OwnFrames ownFrames);
 
     ~TpPort() override;
 
     TpPort(const TpPort&) = delete;
     TpPort& operator=(const TpPort&) = delete;
 
-    /** @brief Install the acknowledge filter of the port in the bus. Call once the bus is created. */
+    /**
+     * @brief Install the acknowledge filter of the port in the bus and hold the received frames. Call once the bus
+     *        is created.
+     */
     void begin();
 
-    /** @brief Remove the acknowledge filter of the port from the bus. */
+    /** @brief Remove the acknowledge filter of the port from the bus and pass the received frames at once again. */
     void end();
 
     /**
@@ -72,12 +91,15 @@ public:
     [[nodiscard]] bool send(const uint8_t* frame, uint16_t length) override;
 
     /**
-     * @brief The oldest frame of the receive queue of the bus.
+     * @brief The oldest frame of the receive queue of the bus that the port holds.
      * @return The frame without the check octet, octets nullptr if there is none.
      */
     [[nodiscard]] ReceivedFrame received() const override;
 
-    /** @brief The frame of @ref received is done. */
+    /**
+     * @brief The frame of @ref received is done: one for the own device goes on to the upper layers (with
+     *        OwnFrames::ToUpperLayers), any other one is discarded (Bus::discardReceivedTelegram).
+     */
     void discardReceived() override;
 
     /**
@@ -107,6 +129,7 @@ private:
 
     Bus& bus;                                    //!< The bus of the line
     const CouplerNetworkLayer& layer;            //!< The network layer of the coupler
+    OwnFrames ownFrames;                         //!< What to do with a frame for the own device
     uint8_t sendBuffer[TelegramBufferSize] = {}; //!< The frame being sent, the bus adds the check octet
     uint32_t sendCountBefore = 0;                //!< Bus::sendStatus count before the frame taken last
     bool sending = false;                        //!< A frame was taken

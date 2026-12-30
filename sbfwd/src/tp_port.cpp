@@ -27,10 +27,11 @@ namespace
     constexpr uint16_t SEND_LENGTH_MAX = TelegramBufferSize - LPDU_CHECKSUM_LENGTH;
 } // namespace
 
-TpPort::TpPort(Bus& bus, const PortSide portSide, const CouplerNetworkLayer& layer) :
+TpPort::TpPort(Bus& bus, const PortSide portSide, const CouplerNetworkLayer& layer, const OwnFrames ownFrames) :
     ForwardingPort(portSide),
     bus(bus),
-    layer(layer)
+    layer(layer),
+    ownFrames(ownFrames)
 {}
 
 TpPort::~TpPort()
@@ -41,11 +42,13 @@ TpPort::~TpPort()
 void TpPort::begin()
 {
     bus.setAckFilter(acknowledgeFilter, this);
+    bus.holdReceivedTelegrams(true);
 }
 
 void TpPort::end()
 {
     bus.setAckFilter(nullptr, nullptr);
+    bus.holdReceivedTelegrams(false);
 }
 
 bool TpPort::send(const uint8_t* frame, const uint16_t length)
@@ -65,7 +68,7 @@ bool TpPort::send(const uint8_t* frame, const uint16_t length)
 ReceivedFrame TpPort::received() const
 {
     ReceivedFrame frame;
-    if (!bus.telegramReceived())
+    if (!bus.telegramHeld())
     {
         return frame;
     }
@@ -76,6 +79,17 @@ ReceivedFrame TpPort::received() const
 
 void TpPort::discardReceived()
 {
+    if (!bus.telegramHeld())
+    {
+        return;
+    }
+    // The own device gets its frames as without the coupler; a frame taken only for the routing must not reach the
+    // transport layer
+    if (bus.telegramForOwnDevice() && (ownFrames == OwnFrames::ToUpperLayers))
+    {
+        bus.releaseReceivedTelegram();
+        return;
+    }
     bus.discardReceivedTelegram();
 }
 
