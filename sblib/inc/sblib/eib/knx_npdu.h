@@ -130,6 +130,23 @@ enum Hop_count_type {};
 }
 
 /**
+ * @brief A T_Data_Broadcast-PDU, see @ref lpduIsIndividualAddressBroadcast(). With SBLIB_MAX_APDU_LENGTH > 15 for
+ *        both frame formats; with the default 15 only standard frames are received and the octets of a standard
+ *        frame are checked.
+ * @param tel Pointer to the telegram buffer
+ * @return True if the frame is a T_Data_Broadcast-PDU
+ */
+[[nodiscard]] inline bool telegramIsIndividualAddressBroadcast(const uint8_t* tel)
+{
+    if constexpr (SBLIB_MAX_APDU_LENGTH > SBLIB_STANDARD_APDU_MAX_LENGTH)
+    {
+        return lpduIsIndividualAddressBroadcast(tel);
+    }
+    return telegramIsGroupAddress(tel) && (telegramDestinationAddress(tel) == PHY_ADDR_BROADCAST) &&
+           ((tel[LPDU_STANDARD_TPCI_INDEX] & LPDU_TPCI_TRANSPORT_CONTROL_Msk) == 0);
+}
+
+/**
  * Set the APDU length (number of octets after the TPCI octet) of a telegram to send for an individual
  * destination address, hop count 6. With SBLIB_MAX_APDU_LENGTH > 15 the frame format follows the length:
  * a standard frame up to 15 octets, an extended frame above (KNX 3/2/2 2.2.5.1), see

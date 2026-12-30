@@ -285,10 +285,15 @@ void TLayer4::processTelegramInternal(unsigned char* telegram, const TelegramLen
     const uint16_t destAddr = telegramDestinationAddress(telegram);
     const ApciCommand apciCmd = apciCommand(telegram);
 
-    if (destAddr == 0)
+    if (telegramIsIndividualAddressBroadcast(telegram))
     {
-        // a broadcast telegram
+        // a T_Data_Broadcast-PDU (KNX 03_03_04 v01.02.03 Figure 3, page 6)
         processBroadCastTelegram(apciCmd, telegram, telLength);
+        return;
+    }
+    else if (destAddr == 0)
+    {
+        // another frame to 0000h, with transport control bits or the address type individual, is dropped
         return;
     }
     else if (telegramIsGroupAddress(telegram))
