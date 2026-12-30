@@ -390,6 +390,18 @@ constexpr uint8_t LPDU_TPCI_TRANSPORT_CONTROL_Msk = 0x3F << LPDU_TPCI_TRANSPORT_
 }
 
 /**
+ * @brief Set the hop count of a standard or an extended frame.
+ * @param telegram Pointer to the telegram buffer, the frame type must be set
+ * @param hopCount The hop count 0..7, higher bits are ignored
+ */
+constexpr void lpduSetHopCount(uint8_t* telegram, const uint8_t hopCount)
+{
+    const uint8_t index = lpduAddressTypeIndex(telegram);
+    const uint8_t others = telegram[index] & static_cast<uint8_t>(~LPDU_HOP_COUNT_Msk);
+    telegram[index] = static_cast<uint8_t>(others | ((hopCount << LPDU_HOP_COUNT_Pos) & LPDU_HOP_COUNT_Msk));
+}
+
+/**
  * @brief Extended frame format (EFF) of an extended frame, CTRLE bits 0..3.
  * @param telegram Pointer to the telegram buffer
  * @return The extended frame format of an extended frame, 0 for a standard frame
