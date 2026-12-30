@@ -484,8 +484,7 @@ bool BCU2::processApci(const ApciCommand apciCmd, unsigned char* telegram, const
             index = telegram[telegramTpciIndex(telegram) + 2];
             id = telegram[telegramTpciIndex(telegram) + 3];
             count = telegram[telegramTpciIndex(telegram) + 4] >> 4;
-            address = ((telegram[telegramTpciIndex(telegram) + 4] & 0x0f) << 4);
-            address = (uint16_t)(address | (telegram[telegramTpciIndex(telegram) + 5]));
+            address = apduPropertyStartIndex(telegram + telegramTpciIndex(telegram));
 
             telegramSetApduLength(sendBuffer, 5);
             setApciCommand(sendBuffer, APCI_PROPERTY_VALUE_RESPONSE_PDU, 0);
