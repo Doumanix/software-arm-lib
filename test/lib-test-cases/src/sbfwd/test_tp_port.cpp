@@ -146,4 +146,26 @@ TEST_CASE("TP port: end() leaves no held frame behind", "[sbfwd][tpPort]")
     CHECK(answers.front()[APCI_LOW_INDEX] == DEVICE_DESCRIPTOR_RESPONSE_LOW);
 }
 
+TEST_CASE("TP port: the result of a sending stays when the BCU sends later", "[sbfwd][tpPort]")
+{
+    F f;
+    CouplerLines<PLACES> lines(f);
+    lines.mainModel.answerWith(TP1_ACK);
+    lines.lineModel.answerWith(TP1_ACK);
+
+    // a frame from the line is routed to the main line (Figure 8, p. 21) and acknowledged there
+    lines.onLine(groupWrite(ON_LINE, GROUP_ROUTED));
+    lines.mainLoop();
+    lines.runLines();
+    REQUIRE(lines.mainPort.sendResult() == PortSendResult::Confirmed);
+
+    // then the BCU answers a frame to the own address on the same bus: the result of the port stays confirmed
+    lines.onMainLine(deviceDescriptorRead(ON_MAIN_LINE, COUPLER));
+    lines.mainLoop();
+    lines.runLines();
+    REQUIRE(dataFrames(lines.mainModel).size() == 1);
+    CHECK(lines.mainPort.sendResult() == PortSendResult::Confirmed);
+    CHECK_FALSE(lines.mainPort.busy());
+}
+
 #endif

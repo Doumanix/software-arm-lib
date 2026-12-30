@@ -104,7 +104,7 @@ PortSendResult TpPort::sendResult() const
 {
     if (!sending)
     {
-        return PortSendResult::None;
+        return endResult;
     }
     const Bus::SendStatus status = bus.sendStatus();
     const uint32_t ended = (status.count - sendCountBefore) & Bus::SEND_COUNT_Msk;
@@ -112,6 +112,15 @@ PortSendResult TpPort::sendResult() const
     {
         return PortSendResult::Pending;
     }
+    // The sending has ended: its result stays as it is, later endings of the bus (e.g. frames of the own device, the
+    // count running round after 2^24) don't change it
+    sending = false;
+    endResult = resultOf(status, ended);
+    return endResult;
+}
+
+PortSendResult TpPort::resultOf(const Bus::SendStatus& status, const uint32_t ended)
+{
     // More than one ending: a later frame ended as well, its result hides the one of the port (Bus::sendStatus)
     if (ended > 1)
     {

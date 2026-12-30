@@ -115,8 +115,9 @@ public:
 
     /**
      * @brief How the sending of the frame taken last ended, from Bus::sendStatus.
-     * @details Lost if the bus ended another frame after it, e.g. one of the own device: then the result of the
-     *          frame of the port is not known.
+     * @details The first call after the end of the sending takes the result and keeps it until the next
+     *          @ref send. Lost if by then the bus has ended another frame as well, e.g. one of the own device: then
+     *          the result of the frame of the port is not known.
      * @return The result.
      */
     [[nodiscard]] PortSendResult sendResult() const override;
@@ -135,13 +136,19 @@ private:
      */
     static LinkAcknowledge acknowledgeFilter(void* context, const uint8_t* frame, uint16_t length);
 
+    /** The result of a sending of which @p ended sendings of the bus have ended since, with the status @p status */
+    [[nodiscard]] static PortSendResult resultOf(const Bus::SendStatus& status, uint32_t ended);
+
     Bus& bus;                                    //!< The bus of the line
     const CouplerNetworkLayer& layer;            //!< The network layer of the coupler
     OwnFrames ownFrames;                         //!< What to do with a frame for the own device
     const FrameQueue& routedQueue;               //!< The queue of the frames routed to the other side
     uint8_t sendBuffer[TelegramBufferSize] = {}; //!< The frame being sent, the bus adds the check octet
     uint32_t sendCountBefore = 0;                //!< Bus::sendStatus count before the frame taken last
-    bool sending = false;                        //!< A frame was taken
+    //! The frame taken last is being sent. Mutable with @ref endResult: @ref sendResult keeps the result once the
+    //! sending has ended.
+    mutable bool sending = false;
+    mutable PortSendResult endResult = PortSendResult::None; //!< The result of the frame taken last once it ended
 };
 
 #endif /* SBFWD_TP_PORT_H_ */
