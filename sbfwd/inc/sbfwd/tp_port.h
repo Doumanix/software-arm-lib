@@ -22,6 +22,7 @@
 
 #include "sbfwd/coupler_network_layer.h"
 #include "sbfwd/forwarding_port.h"
+#include "sbfwd/frame_queue.h"
 #include "sblib/eib/bcu_const.h"
 #include "sblib/eib/bus.h"
 #include "sblib/eib/link_acknowledge.h"
@@ -44,7 +45,8 @@ enum class OwnFrames : uint8_t
  * @details The bus does the medium specific part of TP1: the check octet, the repetitions and the layer-2
  *          acknowledge. For a frame that the bus does not take itself, the acknowledge filter of the bus asks the
  *          network layer of the coupler in the bus interrupt, from the side of this port
- *          (@ref CouplerNetworkLayer::acknowledge, KNX 03_03_03 v02.01.01 2.4.2.4.4, p. 14). The frames that the bus
+ *          (@ref CouplerNetworkLayer::acknowledge, KNX 03_03_03 v02.01.01 2.4.2.4.4, p. 14); a frame to route that
+ *          finds the queue of the other side full gets BUSY (see @ref acknowledgeFilter). The frames that the bus
  *          takes come out of its receive queue (@ref received). A frame is sent with the sender address that it
  *          carries (Bus::sendTelegramKeepSource), its result comes from Bus::sendStatus.
  *
@@ -65,8 +67,11 @@ public:
      * @param portSide - The side of the coupler on which the line is.
      * @param layer    - The network layer of the coupler; it must live as long as the port.
      * @param ownFrames - What to do with a frame for the own device.
+     * @param routedQueue - The queue of the frames that this port routes to the other side (@ref Forwarder); it must
+     *                      live as long as the port.
      */
-    TpPort(Bus& bus, PortSide portSide, const CouplerNetworkLayer& layer, OwnFrames ownFrames);
+    TpPort(Bus& bus, PortSide portSide, const CouplerNetworkLayer& layer, OwnFrames ownFrames,
+           const FrameQueue& routedQueue);
 
     ~TpPort() override;
 
@@ -124,12 +129,16 @@ public:
     [[nodiscard]] bool mediumFailure() const override;
 
 private:
-    /** The acknowledge filter of the bus (Bus::AckFilter), @p context is the port. Runs in the bus interrupt. */
+    /**
+     * The acknowledge filter of the bus (Bus::AckFilter), @p context is the port. Runs in the bus interrupt: the
+     * acknowledge of the network layer, BUSY instead for a frame to route when the queue of the other side is full.
+     */
     static LinkAcknowledge acknowledgeFilter(void* context, const uint8_t* frame, uint16_t length);
 
     Bus& bus;                                    //!< The bus of the line
     const CouplerNetworkLayer& layer;            //!< The network layer of the coupler
     OwnFrames ownFrames;                         //!< What to do with a frame for the own device
+    const FrameQueue& routedQueue;               //!< The queue of the frames routed to the other side
     uint8_t sendBuffer[TelegramBufferSize] = {}; //!< The frame being sent, the bus adds the check octet
     uint32_t sendCountBefore = 0;                //!< Bus::sendStatus count before the frame taken last
     bool sending = false;                        //!< A frame was taken

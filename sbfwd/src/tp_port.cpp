@@ -27,11 +27,13 @@ namespace
     constexpr uint16_t SEND_LENGTH_MAX = TelegramBufferSize - LPDU_CHECKSUM_LENGTH;
 } // namespace
 
-TpPort::TpPort(Bus& bus, const PortSide portSide, const CouplerNetworkLayer& layer, const OwnFrames ownFrames) :
+TpPort::TpPort(Bus& bus, const PortSide portSide, const CouplerNetworkLayer& layer, const OwnFrames ownFrames,
+               const FrameQueue& routedQueue) :
     ForwardingPort(portSide),
     bus(bus),
     layer(layer),
-    ownFrames(ownFrames)
+    ownFrames(ownFrames),
+    routedQueue(routedQueue)
 {}
 
 TpPort::~TpPort()
@@ -138,7 +140,17 @@ SBLIB_RAM_FUNCTION LinkAcknowledge TpPort::acknowledgeFilter(void* context, cons
 {
     // The bus asks only for frames that it does not take itself, at least 8 octets: the header is there
     const auto* port = static_cast<const TpPort*>(context);
-    return port->layer.acknowledge(frame, port->side());
+    const Decision decision = port->layer.decide(frame, port->side());
+    LinkAcknowledge result = port->layer.acknowledge(decision);
+    // No place in the queue of the other side: BUSY concerning the routing, it outweighs the ACK (KNX 03_03_03
+    // v02.01.01 2.4.2.4.4 Table 1 and EXAMPLE 1, p. 14); the sender repeats the frame after 150 bit times (KNX
+    // 03_02_02 v01.03.03 2.4.2, p. 40). 03_03_03 names a busload above 90 % as the reason for BUSY (2.4.2.1.2,
+    // p. 11), a full queue is not named there.
+    if (CouplerNetworkLayer::routes(decision.treatment) && port->routedQueue.full())
+    {
+        result = strongerAcknowledge(result, LinkAcknowledge::Busy);
+    }
+    return result;
 }
 
 /** @}*/

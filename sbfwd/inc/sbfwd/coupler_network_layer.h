@@ -77,7 +77,7 @@ struct RouteResult
  *          mode (2.4.2.4.5.7.1 and 2.4.2.4.5.7.2 Figure 15, p. 29-30).
  *          LTE group addresses are ignored totally: there is no LTE Address Routing Table (2.4.2.4.5.3, p. 19).
  *          Not covered: media with a route last flag (TP1/RF, ROUTE_INITIAL), the busy handling of 2.4.2.1.2 and the
- *          queues of the ports.
+ *          queues of the ports (they are in @ref Forwarder).
  */
 class CouplerNetworkLayer
 {
@@ -139,6 +139,21 @@ public:
      * @return The acknowledge of all courses of action of the frame.
      */
     [[nodiscard]] LinkAcknowledge acknowledge(const uint8_t* frame, PortSide from) const;
+
+    /**
+     * @brief The layer-2 acknowledge of a frame with the decision @p decision (KNX 03_03_03 v02.01.01 2.4.2.4.4,
+     *        p. 14), for a caller that needs the decision as well. Only reads, callable in the bus interrupt.
+     * @param decision - The decision for the frame, from @ref decide.
+     * @return The acknowledge of all courses of action of the decision.
+     */
+    [[nodiscard]] LinkAcknowledge acknowledge(const Decision& decision) const;
+
+    /**
+     * @brief Whether a course of action routes the frame to the other side. Callable in the bus interrupt.
+     * @param treatment - The course of action.
+     * @return True for ROUTE_DECREMENTED and ROUTE_LAST (2.4.2.4.5.1, p. 14-15).
+     */
+    [[nodiscard]] static bool routes(Treatment treatment);
 
     /**
      * @brief The layer-2 acknowledge that a course of action asks for (KNX 03_03_03 v02.01.01 2.4.2.4.5.1, p. 14-15).

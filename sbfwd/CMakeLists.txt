@@ -15,10 +15,14 @@ endif()
 
 add_library(sbfwd STATIC
     inc/sbfwd/coupler_network_layer.h
+    inc/sbfwd/forwarder.h
     inc/sbfwd/forwarding_port.h
+    inc/sbfwd/frame_queue.h
     inc/sbfwd/group_filter_table.h
     src/coupler_network_layer.cpp
+    src/forwarder.cpp
     src/forwarding_port.cpp
+    src/frame_queue.cpp
     src/group_filter_table.cpp
 )
 target_include_directories(sbfwd PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/inc)
