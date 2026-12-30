@@ -125,7 +125,8 @@ uint8_t* ComObjectsSYSTEMB::objectValuePtr(const int objno)
  *  From app: Called from sendGroupWriteTelegram or sendGroupReadTelegram
  *
  *  Scan the AssociationTable for the received GrpAdr for a valid association to a local object.
- *  A read request is answered on the sending address of the object, see processAssociation().
+ *  A read request is answered once, by the first object of the table that can answer, and on the sending address
+ *  of that object (KNX 03_03_07 v02.01.01 3.1.1 p. 12), see sendReadResponse().
  *
  *  In order to avoid an endless loop by updating we need to skip the triggering object from the app.
  *  In case of a received bus request the triggering objectnumber was set to an invalid value (-1).
@@ -186,7 +187,10 @@ void ComObjectsSYSTEMB::processGroupTelegram(const uint16_t addr, const int apci
             // We found an association for our addr.
             // The association table holds the ASAP, which starts at 1, the object number of the application at 0
             const int objno = makeWord(assoc[2], assoc[3]) - ASAP_OFFSET;
-            processAssociation(objno, numObjs, apci, tel, trg_objno);
+            if (processAssociation(objno, numObjs, apci, tel, trg_objno))
+            {
+                return; // one response to a read request, the other objects of the address are not asked
+            }
         }
     }
 }
@@ -197,16 +201,16 @@ bool ComObjectsSYSTEMB::isStandardAssociationTable() const
     return static_cast<SYSTEMB*>(bcu)->userEeprom->loadState(OBJECT_IDX_ASSOCIATION_TABLE) == LS_LOADED;
 }
 
-void ComObjectsSYSTEMB::processAssociation(const int objno, const int numObjs, const int apci, uint8_t* tel,
+bool ComObjectsSYSTEMB::processAssociation(const int objno, const int numObjs, const int apci, uint8_t* tel,
                                            const int trg_objno)
 {
     if ((objno < 0) || (objno >= numObjs))
     {
-        return; // ASAP not in the group object table
+        return false; // ASAP not in the group object table
     }
     if (objno == trg_objno)
     {
-        return; // no update of the object triggered by the app
+        return false; // no update of the object triggered by the app
     }
 
     // same byte as the former configTab[objno] with configTab = &objectConfig(0), both entries have 2 bytes
@@ -214,24 +218,45 @@ void ComObjectsSYSTEMB::processAssociation(const int objno, const int numObjs, c
 
     // Check if communication and write are enabled
     const bool writeEnabled = (objConf & COMCONF_WRITE_COMM) == COMCONF_WRITE_COMM;
-    // Check if communication and read are enabled
-    const bool readEnabled = (objConf & COMCONF_READ_COMM) == COMCONF_READ_COMM;
 
     if (((apci == APCI_GROUP_VALUE_WRITE_PDU) || (apci == APCI_GROUP_VALUE_RESPONSE_PDU)) && writeEnabled)
     {
         processGroupWriteTelegram(objno, tel); // set update flag and update value of object
+        return false;
     }
-    else if ((apci == APCI_GROUP_VALUE_READ_PDU) && readEnabled)
+    if (apci == APCI_GROUP_VALUE_READ_PDU)
     {
-        // The response goes to the sending address of the object, the address of its first association like the
-        // write of the object, not to the address of the read request (KNX 03_03_07 v02.01.01 3.1.1 p. 12). The own
-        // objects on the address of the response are updated by sendGroupWriteTelegram() as for a write.
-        const int responseAddr = firstObjectAddr(objno);
-        if (responseAddr != 0)
-        {
-            sendGroupWriteTelegram(objno, responseAddr, true);
-        }
+        return sendReadResponse(objno, objConf);
     }
+    return false;
+}
+
+bool ComObjectsSYSTEMB::sendReadResponse(const int objno, const int objConf)
+{
+    // Check if communication and read are enabled
+    if ((objConf & COMCONF_READ_COMM) != COMCONF_READ_COMM)
+    {
+        return false;
+    }
+
+    // The response goes to the sending address of the object, the address of its first association like the write of
+    // the object, not to the address of the read request (KNX 03_03_07 v02.01.01 3.1.1 p. 12)
+    const int responseAddr = firstObjectAddr(objno);
+    if (responseAddr == 0)
+    {
+        return false;
+    }
+
+    // The conditions under which sendGroupWriteTelegram() sends nothing: the value must be in the user RAM and the
+    // APDU, the APCI octet and the value, must fit into the frame. A response that is not sent does not count.
+    if ((objectValuePtr(objno) == nullptr) || (telegramObjectSize(objno) + 1 > SBLIB_MAX_APDU_LENGTH))
+    {
+        return false;
+    }
+
+    // The own objects on the address of the response are updated by sendGroupWriteTelegram() as after a write
+    sendGroupWriteTelegram(objno, responseAddr, true);
+    return true;
 }
 
 int ComObjectsSYSTEMB::standardGroupAddress(const int objno, const uint16_t addressCount) const
