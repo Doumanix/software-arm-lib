@@ -6,7 +6,8 @@
  * BcuBase::stopImmediately(). It must neither wait for the paused bus nor let the flush start the bus again.
  *
  * Before Bus::begin() the bus is stopped as well: Bus::end() and Bus::pause() return at once, Bus::resume() doesn't
- * start it. In INIT after begin() the bus timer ends the wait, there Bus::pause() still waits.
+ * start it. In INIT after begin() the bus timer ends the wait, there Bus::pause() still waits. A paused bus needs no
+ * further pause: BcuDefault::end() twice returns.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -288,4 +289,27 @@ TEST_CASE("Bus::pause() in INIT after Bus::begin() waits for the bus", "[bus][pa
     const WaitHook firstWait(endFirstWait);
 
     CHECK_THROWS_AS(bus.pause(true), WaitLimitReached);
+}
+
+TEST_CASE("BcuDefault::end() twice returns without waiting", "[bus][pause-shutdown][no_eeprom_pointer]")
+{
+    F f(std::vector<F::Range>{});
+    startBus(f);
+    const FlushPause pause; // flushUserMemory() pauses and resumes the bus like the device does
+    {
+        // The bus interrupt while pause() waits: with a source the bus reaches IDLE, without one it never comes
+        const WaitHook busTimer(
+                [&f](bool)
+                {
+                    if (!busTimerInterruptSource())
+                    {
+                        throw WaitLimitReached{};
+                    }
+                    startBus(f);
+                    return false;
+                });
+        CHECK_NOTHROW(f.bcu->end());
+        CHECK_NOTHROW(f.bcu->end());
+    }
+    CHECK_FALSE(busTimerInterruptSource()); // the restart after begin() or resume() checks the RP2350 bus test
 }
