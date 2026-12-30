@@ -51,7 +51,8 @@ uses `SOURCE_DATE_EPOCH=1735689600`, so the image hashes in `setup-report.txt` c
 the folder; `source selfbus-env.sh` sets `ARM_TOOLCHAIN_PATH`, `SB_PATH_TO_SBLIB_REPO` (the library for the CMake
 build of the apps) and `PATH`. A stopped run continues where it ended, `--restart` starts again. A run again in the
 same folder does not check the steps that are done already (its last line names them); `--restart` checks them again.
-`--help` lists all options. Offline tests: `bash script/setup/test/test-setup.sh`. A folder of an earlier setup
+`--help` lists all options. Offline tests: `bash script/setup/test/test-setup.sh` (after a run without a failed test
+it removes what it created, `--keep` keeps it). A folder of an earlier setup
 has the library in the former submodule path `repos/software-arm-incubation/software-arm-lib`: the script then stops
 before any step and changes nothing; move that clone to `repos/software-arm-lib` and run the script again with
 `--restart`. If both clones exist, it uses `repos/software-arm-lib` and warns about the old one. The profiles
