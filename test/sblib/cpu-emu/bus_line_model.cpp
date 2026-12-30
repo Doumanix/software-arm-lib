@@ -110,9 +110,11 @@ bool BusLineModel::runTo(const uint64_t end, const bool untilQuiet)
         }
         step(event);
     }
+    // The last step can end behind end: a capture runs InterruptLatency after its edge, a counter reset one tick
+    // after its match. The time doesn't run back, else advanceMillis() sees a negative time since its last call.
     if (!(quiet && untilQuiet))
     {
-        time = end;
+        time = std::max(time, end);
     }
     writeCounter();
     advanceMillis();
