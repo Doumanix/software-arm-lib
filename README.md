@@ -167,7 +167,8 @@ file names. Microsoft Defender scans every extracted file, so extracting the Arm
 takes a while; the script adds no exclusion. Windows 10 is not tested (the script continues after a yes or with
 `--force-distro`), ARM64 is not supported. Offline tests:
 `pwsh -NoProfile -File script/setup/test/test-setup.ps1 <new folder>`; give a short new folder (at most 17 characters,
-such as `C:\sbtest`), otherwise the test of the folder path limit is skipped.
+such as `C:\sbtest`), otherwise the test of the folder path limit is skipped. After a run without a failed test it
+removes what it created, `-Keep` keeps it.
 
 ### IDE (Windows)
 Step 5 sets up an IDE as on Linux: `--ide vscode` (default, also with `--yes`), `--ide clion`, `--ide mcuxpresso` (not
