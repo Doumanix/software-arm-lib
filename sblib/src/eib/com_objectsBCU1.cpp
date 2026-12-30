@@ -17,17 +17,29 @@
 #   include "sblib/serial.h"
 #endif
 
+namespace
+{
+    /** @return The size of the value of a group object of @p type in octets, -1 if the type has no size */
+    int typeSize(const int type)
+    {
+        // The size of the object types BIT_7...VARDATA in bytes
+        const uint8_t objectTypeSizes[10] = {1, 1, 2, 3, 4, 6, 8, 10, 14, 14};
+
+        if (type < BIT_7)
+        {
+            return 1;
+        }
+        if (type <= VARDATA)
+        {
+            return objectTypeSizes[type - BIT_7];
+        }
+        return -1;
+    }
+} // namespace
+
 int ComObjectsBCU1::objectSize(const int objno)
 {
-    // The size of the object types BIT_7...VARDATA in bytes
-    const uint8_t objectTypeSizes[10] = {1, 1, 2, 3, 4, 6, 8, 10, 14, 14};
-
-    const int type = objectType(objno);
-    if (type < BIT_7)
-        return 1;
-    if (type <= VARDATA)
-        return objectTypeSizes[type - BIT_7];
-    return -1;
+    return typeSize(objectType(objno));
 }
 
 uint8_t* ComObjectsBCU1::objectValuePtr(const int objno)
@@ -39,17 +51,35 @@ uint8_t* ComObjectsBCU1::objectValuePtr(const int objno)
         return (nullptr);
     }
     uint16_t addrObjValue = cfg->dataPtr;
-    uint8_t* objValuePtr;
     if (cfg->baseConfig.config & COMCONF_VALUE_TYPE) // 0 in user RAM, >0 in user EEPROM
     {
         addrObjValue += ((BcuDefault*)bcu)->userEeprom->startAddr();
-        objValuePtr = ((BcuDefault*)bcu)->userMemoryPtr(addrObjValue);
     }
-    else
+    return valuePtr(cfg->baseConfig.type, addrObjValue);
+}
+
+uint8_t* ComObjectsBCU1::valuePtr(const uint8_t type, const uint32_t valueAddress) const
+{
+    // the memory of the first octet, chosen like BcuDefault::userMemoryPtr() does
+    Memory* memory = static_cast<BcuDefault*>(bcu)->userEeprom;
+    if (!memory->inRange(valueAddress))
     {
-        objValuePtr = ((BcuDefault*)bcu)->userMemoryPtr(addrObjValue);
+        memory = bcu->userRam;
     }
-    return (objValuePtr);
+    if (!memory->inRange(valueAddress))
+    {
+        return nullptr;
+    }
+
+    // The whole value must be in this memory. The last octet is not calculated as valueAddress + size - 1, the
+    // octets left from valueAddress to the end of the memory are compared with the size.
+    const int size = typeSize(type);
+    const uint32_t octetsLeft = memory->endAddr() - valueAddress + 1;
+    if ((size < 0) || (static_cast<uint32_t>(size) > octetsLeft))
+    {
+        return nullptr;
+    }
+    return &(*memory)[valueAddress];
 }
 
 /*

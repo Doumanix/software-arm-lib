@@ -230,6 +230,18 @@ constexpr uint8_t PROPERTY_ACCESS_OFFSET = 8;              //!< read_level and w
 constexpr uint8_t PROPERTY_NR_OF_ELEM_Pos = 4;
 constexpr uint8_t PROPERTY_START_INDEX_HIGH_Msk = 0x0F;
 constexpr uint8_t PROPERTY_MAX_NR_OF_ELEM_HIGH_Msk = 0x0F;
+constexpr uint8_t PROPERTY_START_INDEX_HIGH_Pos = 8; //!< PROPERTY_START_INDEX_HIGH_Msk holds bit 11..8 of start_index
+
+/**
+ * Get the 12 bit start_index of A_PropertyValue_Read, A_PropertyValue_Write or A_PropertyValue_Response from an APDU
+ * that starts with the TPCI octet (KNX 03_03_07 v02.01.01 3.4.4.1 Figure 46, 3.4.4.2 Figure 48).
+ */
+[[nodiscard]] constexpr uint16_t apduPropertyStartIndex(const uint8_t* apdu)
+{
+    return static_cast<uint16_t>(
+            ((apdu[PROPERTY_NR_OF_ELEM_OFFSET] & PROPERTY_START_INDEX_HIGH_Msk) << PROPERTY_START_INDEX_HIGH_Pos) |
+            apdu[PROPERTY_START_INDEX_LOW_OFFSET]);
+}
 
 // A_UserMemory_Read, A_UserMemory_Write and A_UserMemory_Response, counted from the TPCI octet: the address extension
 // in bit 7..4 and the number in bit 3..0 of the octet behind the APCI, the 16 bit address, the data

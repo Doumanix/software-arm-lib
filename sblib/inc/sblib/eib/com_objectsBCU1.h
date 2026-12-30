@@ -57,6 +57,17 @@ public:
     [[nodiscard]] bool readObjectConfigTable(uint32_t offset, uint8_t* buffer, uint32_t length) override;
     uint8_t* objectFlagsTable() override;
     const ComConfigBCU1* objectConfigBCU1(int objno); ///\todo make protected again after ramLocation fix, see setup.cpp fixRamLoc(.) of 4sense-bcu1
+
+protected:
+    /**
+     * @brief Pointer to a value of a group object that lies completely in the user EEPROM or in the user RAM.
+     *
+     * @param type         Type octet of the group object (@ref ComType), it gives the size like @ref objectSize
+     * @param valueAddress Virtual address of the first octet of the value
+     * @return The pointer, nullptr if the type has no size or the value does not lie completely in the memory of its
+     *         first octet
+     */
+    [[nodiscard]] uint8_t* valuePtr(uint8_t type, uint32_t valueAddress) const;
 };
 
 #endif /* SBLIB_KNX_COM_OBJECTS_BCU1_H_ */
