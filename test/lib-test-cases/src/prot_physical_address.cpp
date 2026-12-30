@@ -269,22 +269,26 @@ static Telegram apciIndividualAddressNoBroadcastTelegrams[] =
     // 1. A_IndividualAddress_Write 1.1.12 in a T_Data_Connected-PDU (bit 6 numbered, sequence number 0)
     {TEL_RX, 10, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE3, 0x40, 0xC0, 0x11, 0x12}},
     {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
-    // 2. A_IndividualAddress_Write 1.1.12 with the control flag (bit 7), octet 6 80h is a T_Connect-PDU
+    // 2. A_IndividualAddress_Write 1.1.12 in a T_Data_Tag_Group-PDU (octet 6 04h, transport control bits 000001b,
+    //    KNX 03_03_04 v01.02.03 Figure 3 p. 6)
+    {TEL_RX, 10, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE3, 0x04, 0xC0, 0x11, 0x12}},
+    {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
+    // 3. A_IndividualAddress_Write 1.1.12 with the control flag (bit 7), octet 6 80h is a T_Connect-PDU
     {TEL_RX, 10, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE3, 0x80, 0xC0, 0x11, 0x12}},
     {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
-    // 3. A_IndividualAddress_Read in a T_Data_Connected-PDU (bit 6 numbered, sequence number 0)
+    // 4. A_IndividualAddress_Read in a T_Data_Connected-PDU (bit 6 numbered, sequence number 0)
     {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE1, 0x41, 0x00}},
     {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
-    // 4. A_IndividualAddress_Read with the control flag (bit 7), octet 6 81h is a T_Disconnect-PDU
+    // 5. A_IndividualAddress_Read with the control flag (bit 7), octet 6 81h is a T_Disconnect-PDU
     {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE1, 0x81, 0x00}},
     {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
-    // 5. A_IndividualAddress_Write 1.1.12 with the address type individual (octet 5 bit 7), a T_Data_Individual-PDU
+    // 6. A_IndividualAddress_Write 1.1.12 with the address type individual (octet 5 bit 7), a T_Data_Individual-PDU
     {TEL_RX, 10, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0x63, 0x00, 0xC0, 0x11, 0x12}},
     {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
-    // 6. A_IndividualAddress_Read with the address type individual (octet 5 bit 7), a T_Data_Individual-PDU
+    // 7. A_IndividualAddress_Read with the address type individual (octet 5 bit 7), a T_Data_Individual-PDU
     {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0x61, 0x01, 0x00}},
     {CHECK_TX_BUFFER, 0, 0, 0, nullptr, {}},
-    // 7. A_IndividualAddress_Read as T_Data_Broadcast-PDU is answered with the unchanged own address
+    // 8. A_IndividualAddress_Read as T_Data_Broadcast-PDU is answered with the unchanged own address
     {TEL_RX,  8, 0, 0, nullptr, {0xB0, 0x00, 0x01, 0x00, 0x00, 0xE1, 0x01, 0x00}},
     {TEL_TX,  8, 0, 0, nullptr, {0xB0, 0x11, 0xC9, 0x00, 0x00, 0xE1, 0x01, 0x40}},
     {END, 0, 0, 0, nullptr, {0}}
