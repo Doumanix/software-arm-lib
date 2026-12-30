@@ -173,7 +173,7 @@ enum class RestartType : uint8_t
 /**
  * Get the APCI of a received standard or extended frame, see telegramTpciIndex().
  */
-ApciCommand apciCommand(unsigned char* telegram);
+ApciCommand apciCommand(const uint8_t* telegram);
 
 /**
  * Write the APCI to the octets 6 and 7 of a standard frame send buffer.
