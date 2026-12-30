@@ -18,12 +18,14 @@
  */
 
 #include "sbfwd/forwarding_port.h"
+#include "sblib/ram_function.h"
 
 ForwardingPort::ForwardingPort(const PortSide portSide) :
     portSide(portSide)
 {}
 
-PortSide ForwardingPort::side() const
+// The acknowledge filter of a port asks for the side in the bus interrupt
+SBLIB_RAM_FUNCTION PortSide ForwardingPort::side() const
 {
     return portSide;
 }

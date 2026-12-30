@@ -1,0 +1,116 @@
+/**************************************************************************//**
+ * @addtogroup SBFWD_MAIN_GROUP Selfbus forwarding core
+ * @brief Forwarding core of couplers and routers, next to the sblib
+ * @details
+ *
+ *
+ * @{
+ *
+ * @file   tp_port.h
+ * @author Selfbus
+ * @bug No known bugs.
+ ******************************************************************************/
+
+/*
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License version 3 as
+ *  published by the Free Software Foundation.
+ */
+
+#ifndef SBFWD_TP_PORT_H_
+#define SBFWD_TP_PORT_H_
+
+#include "sbfwd/coupler_network_layer.h"
+#include "sbfwd/forwarding_port.h"
+#include "sblib/eib/bcu_const.h"
+#include "sblib/eib/bus.h"
+#include "sblib/eib/link_acknowledge.h"
+#include <cstdint>
+
+#if !defined(SBLIB_BUS_ACK_FILTER) || !defined(SBLIB_BUS_SEND_RESULT) || !defined(SBLIB_BUS_SEND_KEEP_SOURCE)
+#   error "sbfwd_tp needs the bus hooks SBLIB_BUS_ACK_FILTER, SBLIB_BUS_SEND_RESULT and SBLIB_BUS_SEND_KEEP_SOURCE"
+#endif
+
+/**
+ * @brief A TP1 line as a port of a coupler: a @ref ForwardingPort over a @ref Bus of the sblib.
+ *
+ * @details The bus does the medium specific part of TP1: the check octet, the repetitions and the layer-2
+ *          acknowledge. For a frame that the bus does not take itself, the acknowledge filter of the bus asks the
+ *          network layer of the coupler in the bus interrupt, from the side of this port
+ *          (@ref CouplerNetworkLayer::acknowledge, KNX 03_03_03 v02.01.01 2.4.2.4.4, p. 14). The frames that the bus
+ *          takes come out of its receive queue (@ref received). A frame is sent with the sender address that it
+ *          carries (Bus::sendTelegramKeepSource), its result comes from Bus::sendStatus.
+ */
+class TpPort : public ForwardingPort
+{
+public:
+    /**
+     * @brief The port of the line of @p bus on the side @p portSide of the coupler with the network layer @p layer.
+     * @param bus      - The bus of the line; it must live as long as the port.
+     * @param portSide - The side of the coupler on which the line is.
+     * @param layer    - The network layer of the coupler; it must live as long as the port.
+     */
+    TpPort(Bus& bus, PortSide portSide, const CouplerNetworkLayer& layer);
+
+    ~TpPort() override;
+
+    TpPort(const TpPort&) = delete;
+    TpPort& operator=(const TpPort&) = delete;
+
+    /** @brief Install the acknowledge filter of the port in the bus. Call once the bus is created. */
+    void begin();
+
+    /** @brief Remove the acknowledge filter of the port from the bus. */
+    void end();
+
+    /**
+     * @brief Take a frame to send on the line, with its sender address.
+     * @param frame  - The LPDU without the check octet.
+     * @param length - Number of octets in frame.
+     * @return True if the port took the frame, false if it is busy or the frame does not fit the bus.
+     */
+    [[nodiscard]] bool send(const uint8_t* frame, uint16_t length) override;
+
+    /**
+     * @brief The oldest frame of the receive queue of the bus.
+     * @return The frame without the check octet, octets nullptr if there is none.
+     */
+    [[nodiscard]] ReceivedFrame received() const override;
+
+    /** @brief The frame of @ref received is done. */
+    void discardReceived() override;
+
+    /**
+     * @brief Whether the port can't take a frame to send now.
+     * @return True while the frame taken last is sent or the bus sends a frame of its own.
+     */
+    [[nodiscard]] bool busy() const override;
+
+    /**
+     * @brief How the sending of the frame taken last ended, from Bus::sendStatus.
+     * @details Lost if the bus ended another frame after it, e.g. one of the own device: then the result of the
+     *          frame of the port is not known.
+     * @return The result.
+     */
+    [[nodiscard]] PortSendResult sendResult() const override;
+
+    /**
+     * @brief Whether the line has failed.
+     * @details The bus does not know the bus voltage: always false.
+     * @return False.
+     */
+    [[nodiscard]] bool mediumFailure() const override;
+
+private:
+    /** The acknowledge filter of the bus (Bus::AckFilter), @p context is the port. Runs in the bus interrupt. */
+    static LinkAcknowledge acknowledgeFilter(void* context, const uint8_t* frame, uint16_t length);
+
+    Bus& bus;                                    //!< The bus of the line
+    const CouplerNetworkLayer& layer;            //!< The network layer of the coupler
+    uint8_t sendBuffer[TelegramBufferSize] = {}; //!< The frame being sent, the bus adds the check octet
+    uint32_t sendCountBefore = 0;                //!< Bus::sendStatus count before the frame taken last
+    bool sending = false;                        //!< A frame was taken
+};
+
+#endif /* SBFWD_TP_PORT_H_ */
+/** @}*/

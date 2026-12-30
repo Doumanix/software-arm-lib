@@ -307,6 +307,11 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
     add_subdirectory(${SBFWD_PATH} sbfwd_x64)
     target_compile_options(sbfwd PRIVATE -m64 -Wall -Wextra -pedantic -g3 $<$<CONFIG:Debug>:-O0>
                            $<$<CONFIG:Release>:-Os>)
+    # The TP port exists only with the bus hooks it needs (preset x64_bus_options)
+    if(TARGET sbfwd_tp)
+        target_compile_options(sbfwd_tp PRIVATE -m64 -Wall -Wextra -pedantic -g3 $<$<CONFIG:Debug>:-O0>
+                               $<$<CONFIG:Release>:-Os>)
+    endif()
     set(TARGET_SBFWD sbfwd-test_x64)
     add_executable(${TARGET_SBFWD}
         ${SBLIB_CATCH_SRC}
