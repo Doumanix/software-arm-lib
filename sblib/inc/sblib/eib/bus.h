@@ -40,6 +40,14 @@ static_assert(SBLIB_BUS_MONITOR_DEPTH >= 1 && SBLIB_BUS_MONITOR_DEPTH <= 256 &&
 
 #ifdef SBLIB_BUS_ACK_FILTER
 #   include "sblib/eib/link_acknowledge.h"
+
+#   ifndef SBLIB_BUS_RX_QUEUE_SIZE
+#      define SBLIB_BUS_RX_QUEUE_SIZE 4
+#   endif
+constexpr uint8_t BUS_RX_QUEUE_SIZE_MIN = 2;  //!< A queue of one place is the single buffer without the option
+constexpr uint8_t BUS_RX_QUEUE_SIZE_MAX = 64; //!< The places are counted with 8 bit, two place numbers add up
+static_assert(SBLIB_BUS_RX_QUEUE_SIZE >= BUS_RX_QUEUE_SIZE_MIN && SBLIB_BUS_RX_QUEUE_SIZE <= BUS_RX_QUEUE_SIZE_MAX,
+              "SBLIB_BUS_RX_QUEUE_SIZE must be a number from 2 to 64");
 #endif
 
 #ifdef SBLIB_BUS_EXTRA_ADDRESSES
@@ -191,6 +199,9 @@ public:
     /**
      * Discard the received telegram. Call this method when you successfully
      * processed the telegram.
+     *
+     * @details With SBLIB_BUS_ACK_FILTER the next frame of the receive queue, if any, moves into @ref telegram and
+     *          @ref telegramLen. Interrupts are disabled for this short moment.
      */
     void discardReceivedTelegram();
 
@@ -310,12 +321,18 @@ public:
      *          v02.01.01 2.4.2.4.4, p. 14; NOTE 1, p. 12):
      *          - None: no acknowledge, the frame is not taken,
      *          - Ack: the frame is taken like one to the own address and passed in @ref telegram. If there is no room
-     *            for it, it gets no acknowledge, as a frame to the own address,
+     *            for it in the receive queue, it gets no acknowledge, as a frame to the own address,
      *          - Nack, Busy: this acknowledge is sent, the frame is not taken.
      *          A faulty frame (parity, stop bit, checksum) for which the filter tells an acknowledge gets a NACK, as
      *          a faulty frame to the own address (KNX 03_02_02 v01.03.03 2.4.2, p. 39). The rules of the link layer
      *          status (no acknowledge in bus monitor mode, none for poll frames) apply to all of them.
      *          Callable from the main program while the bus runs.
+     *          With the option every frame that the bus takes goes into a receive queue of SBLIB_BUS_RX_QUEUE_SIZE
+     *          places instead of the single buffer. @ref telegram and @ref telegramLen are its oldest frame;
+     *          @ref discardReceivedTelegram moves the next one up. A frame that finds the queue full gets no
+     *          acknowledge (KNX 03_02_02 v01.03.03 2.4.2, p. 39), the sender repeats it. The repetition of the frame
+     *          taken last is acknowledged and not taken again, as with the single buffer.
+     *          On the RP2350 the filter must run from RAM like the bus interrupt (SBLIB_RAM_FUNCTION).
      *
      * @param filter  - The filter, nullptr for none (default).
      * @param context - Passed to the filter on every call.
@@ -391,11 +408,19 @@ public:
     [[nodiscard]] uint32_t monitorSeen() const;
 #endif
 
+#ifdef SBLIB_BUS_ACK_FILTER
+    /**
+     * The received telegram, the oldest place of the receive queue (see @ref setAckFilter).
+     * The higher layer process should not change the telegram data in the buffer!
+     */
+    uint8_t* telegram = rxQueue[0];
+#else
     /**
      * The received telegram.
      * The higher layer process should not change the telegram data in the buffer!
      */
     uint8_t* telegram = new uint8_t[TelegramBufferSize]{};
+#endif
 
     /**
       * The total length of the received telegram in telegram[].
@@ -499,6 +524,29 @@ private:
     /** The filter of @ref setAckFilter and its context. Written with interrupts disabled, read by the bus interrupt. */
     AckFilter ackFilter = nullptr;
     void* ackFilterContext = nullptr;
+
+    /**
+     * Store the frame in rx_telegram in the receive queue. Only called in the bus interrupt.
+     * @return True if it was stored, false if the queue is full.
+     */
+    bool rxQueueStore();
+
+    /**
+     * The frame in @ref telegram is done: the next waiting frame moves into @ref telegram and @ref telegramLen,
+     * telegramLen is 0 if none waits. Called in the bus interrupt or with interrupts disabled.
+     */
+    void rxQueueNext();
+
+    /*
+     * The receive queue: a ring of places. @ref telegram is the place rxQueueHead, it holds a frame if telegramLen is
+     * not 0. The rxQueueWaiting frames behind it wait in the following places. Written by the bus interrupt and by
+     * the main program with interrupts disabled.
+     */
+    uint8_t rxQueue[SBLIB_BUS_RX_QUEUE_SIZE][TelegramBufferSize] = {}; //!< The places
+    TelegramLength rxQueueLength[SBLIB_BUS_RX_QUEUE_SIZE] = {};        //!< The length of the frame of each place
+    uint8_t rxQueueHead = 0;    //!< Place of @ref telegram
+    uint8_t rxQueueWaiting = 0; //!< Number of frames behind @ref telegram
+    uint8_t rxQueueLast = 0;    //!< Place of the frame stored last, for the check of a repetition
 #endif
     // End of members initialized in the constructor
 

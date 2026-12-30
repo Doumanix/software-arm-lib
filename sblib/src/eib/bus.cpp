@@ -91,6 +91,9 @@ void Bus::begin(const uint16_t physicalAddress)
 
     setOwnAddress(physicalAddress);
     telegramLen = 0;
+#ifdef SBLIB_BUS_ACK_FILTER
+    rxQueueWaiting = 0;
+#endif
     rx_error = RX_OK;
     tx_error = TX_OK;
 #ifdef SBLIB_BUS_SEND_RESULT
@@ -680,6 +683,29 @@ void Bus::handleTelegram(const bool valid)
 
         DB_TELEGRAM(telRXNotProcessed = !processTel);
 
+#   ifdef SBLIB_BUS_ACK_FILTER
+        if (processTel)
+        {
+            // The repetition of the frame stored last (repeat flag 0, same octets without the checksum) is acknowledged
+            // again but not taken twice (KNX 03_02_02 v01.03.03 2.4.2, p. 39), also when it was handled meanwhile
+            const uint8_t* last = rxQueue[rxQueueLast];
+            const bool repetition = !(rx_telegram[0] & SB_TEL_REPEAT_FLAG) &&
+                                    ((rx_telegram[0] & ~SB_TEL_REPEAT_FLAG) == (last[0] & ~SB_TEL_REPEAT_FLAG)) &&
+                                    (memcmp(&rx_telegram[1], &last[1], nextByteIndex - 2) == 0);
+            const bool stored = !repetition && rxQueueStore();
+            sendAck = SB_BUS_ACK;
+            if (stored)
+            {
+                rx_error = RX_OK;
+            }
+            if (!repetition && !stored)
+            {
+                // no place: no acknowledge, the sender repeats the frame (same page), as with the single buffer
+                sendAck = 0;
+                rx_error |= RX_BUFFER_BUSY;
+            }
+        }
+#   else
         if (processTel)
         {
             // check for repeated telegram, did we already receive it
@@ -728,6 +754,7 @@ void Bus::handleTelegram(const bool valid)
                 }
             }
         }
+#   endif
 
 #   ifdef SBLIB_BUS_ACK_FILTER
         // NACK and BUSY of the filter outweigh the ACK (KNX 03_03_03 v02.01.01 2.4.2.4.4 Table 1, p. 14). A faulty
@@ -1781,7 +1808,14 @@ bool Bus::telegramReceived() const
 
 void Bus::discardReceivedTelegram()
 {
+#ifdef SBLIB_BUS_ACK_FILTER
+    // The bus interrupt moves the places as well
+    noInterrupts();
+    rxQueueNext();
+    interrupts();
+#else
     telegramLen = 0;
+#endif
 }
 
 void Bus::end()
@@ -1812,6 +1846,65 @@ bool Bus::setExtraAddress(const uint8_t index, const uint16_t address)
 #endif
 
 #ifdef SBLIB_BUS_ACK_FILTER
+namespace
+{
+    /** The place @p distance places behind @p place in the ring of the receive queue (both below its size) */
+    uint8_t rxQueuePlace(const uint8_t place, const uint8_t distance)
+    {
+        uint8_t result = static_cast<uint8_t>(place + distance);
+        if (result >= SBLIB_BUS_RX_QUEUE_SIZE)
+        {
+            result -= SBLIB_BUS_RX_QUEUE_SIZE;
+        }
+        return result;
+    }
+} // namespace
+
+void Bus::rxQueueNext()
+{
+    if (rxQueueWaiting == 0)
+    {
+        telegramLen = 0;
+        return;
+    }
+    rxQueueHead = rxQueuePlace(rxQueueHead, 1);
+    rxQueueWaiting--;
+    telegram = rxQueue[rxQueueHead];
+    telegramLen = rxQueueLength[rxQueueHead];
+}
+
+bool Bus::rxQueueStore()
+{
+    // telegramLen 0 with waiting frames: telegram was handled without discardReceivedTelegram(), the next one moves up
+    if ((telegramLen == 0) && (rxQueueWaiting != 0))
+    {
+        rxQueueNext();
+    }
+    if (rxQueueWaiting == SBLIB_BUS_RX_QUEUE_SIZE - 1)
+    {
+        return false;
+    }
+    // An empty queue takes the frame into telegram, else it waits behind the last one
+    const bool empty = (telegramLen == 0);
+    uint8_t place = rxQueueHead;
+    if (!empty)
+    {
+        place = rxQueuePlace(rxQueueHead, rxQueueWaiting + 1);
+    }
+    memcpy(rxQueue[place], rx_telegram, nextByteIndex);
+    rxQueueLength[place] = nextByteIndex;
+    rxQueueLast = place;
+    if (empty)
+    {
+        telegramLen = nextByteIndex;
+    }
+    else
+    {
+        rxQueueWaiting++;
+    }
+    return true;
+}
+
 void Bus::setAckFilter(const AckFilter filter, void* context)
 {
     // The bus interrupt reads both, so they change together
