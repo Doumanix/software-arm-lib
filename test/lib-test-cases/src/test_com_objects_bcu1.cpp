@@ -389,3 +389,152 @@ TEST_CASE("BCU1 absent object table returns disabled configuration", "[com_objec
     CHECK(objects->objectValuePtr(0) == nullptr);
     CHECK(objects->objectConfig(0).config == 0);
 }
+
+namespace
+{
+    constexpr uint8_t VALUE_OBJECT = 0;
+    /// Config octet: write and communication enabled (KNX 03_05_01 4.18.4.1); with COMCONF_VALUE_TYPE the BCU1 adds
+    /// the start of the user EEPROM to the value pointer (typesBCU1.h, dataPtr)
+    constexpr uint8_t VALUE_CONFIG = COMCONF_WRITE_COMM | COMCONF_PRIO_LOW;
+    /// Type octet of a value of two octets and the first type octet without a size (KNX 03_05_01 4.18.3.1.2.1)
+    constexpr uint8_t TWO_OCTET_TYPE = BYTE_2;
+    constexpr uint8_t TWO_OCTETS = 2;
+    constexpr uint8_t TYPE_WITHOUT_SIZE = VARDATA + 1;
+    constexpr uint8_t ERASED_FLASH = 0xff;
+    constexpr unsigned int WRITTEN_VALUE = 0x1234;
+    constexpr uint8_t MARKER = 0xA5; //!< in the last octet of the memory, never a part of WRITTEN_VALUE
+
+    enum class ValueMemory : uint8_t
+    {
+        UserRam,
+        UserEeprom
+    };
+
+    /** BCU1 or BCU2 with one group object whose value lies at a given virtual address of the user RAM or EEPROM */
+    template<class BcuType>
+    struct ValueAddressFixture
+    {
+        BcuType bcu;
+
+        ValueAddressFixture()
+        {
+            IAP_Init_Flash(ERASED_FLASH);
+            comObjectsTables::locateTables(bcu);
+        }
+
+        /** @return The virtual address of the last octet of @p memory */
+        uint32_t lastOctet(const ValueMemory memory)
+        {
+            if (memory == ValueMemory::UserEeprom)
+            {
+                return bcu.userEeprom->endAddr();
+            }
+            return bcu.userRam->endAddr();
+        }
+
+        /** Writes the group object table with one object of @p type and its value at @p valueAddress in @p memory */
+        void writeObject(const ValueMemory memory, const uint32_t valueAddress, const uint8_t type)
+        {
+            uint32_t pointer = valueAddress;
+            uint8_t config = VALUE_CONFIG;
+            const bool bcu1 = (dynamic_cast<UserEepromBCU2*>(bcu.userEeprom) == nullptr);
+            if (bcu1 && (memory == ValueMemory::UserEeprom))
+            {
+                pointer -= bcu.userEeprom->startAddr();
+                config |= COMCONF_VALUE_TYPE;
+            }
+            std::vector<uint8_t> table{1};
+            if (bcu1)
+            {
+                comObjectsTables::appendPointer<ComConfigBCU1>(table, comObjectsTables::FlagsTableAddress);
+                comObjectsTables::appendPointer<ComConfigBCU1>(table, static_cast<uint16_t>(pointer));
+            }
+            else
+            {
+                comObjectsTables::appendPointer<ComConfigBCU2>(table, comObjectsTables::FlagsTableAddress);
+                comObjectsTables::appendPointer<ComConfigBCU2>(table, static_cast<uint16_t>(pointer));
+            }
+            table.push_back(config);
+            table.push_back(type);
+            comObjectsTables::writeTable(bcu, comObjectsTables::ObjectTableAddress, table);
+        }
+
+        uint8_t octet(const uint32_t address)
+        {
+            uint8_t value = 0;
+            REQUIRE(bcu.readUserMemory(address, &value, 1));
+            return value;
+        }
+    };
+
+    template<class BcuType>
+    void checkValueAtTheEnd(const ValueMemory memory)
+    {
+        ValueAddressFixture<BcuType> f;
+        const uint32_t last = f.lastOctet(memory);
+        ComObjects* objects = f.bcu.comObjects;
+
+        SECTION("the value ends at the last octet of the memory")
+        {
+            f.writeObject(memory, last - (TWO_OCTETS - 1), TWO_OCTET_TYPE);
+            objects->objectWrite(VALUE_OBJECT, WRITTEN_VALUE);
+            CHECK(objects->objectValuePtr(VALUE_OBJECT) != nullptr);
+            CHECK(objects->objectRead(VALUE_OBJECT) == WRITTEN_VALUE);
+        }
+
+        SECTION("the value ends one octet behind the memory: read 0, nothing written")
+        {
+            comObjectsTables::writeTable(f.bcu, last, {MARKER});
+            f.writeObject(memory, last, TWO_OCTET_TYPE);
+            CHECK(objects->objectValuePtr(VALUE_OBJECT) == nullptr);
+            CHECK(objects->objectRead(VALUE_OBJECT) == 0);
+            objects->objectWrite(VALUE_OBJECT, WRITTEN_VALUE);
+            // the write starts at the first octet of the value, so nothing behind the memory is written either
+            CHECK(f.octet(last) == MARKER);
+        }
+    }
+
+    /** A type without a size (ComObjectsBCU1::objectSize() returns -1) has no value */
+    template<class BcuType>
+    void checkTypeWithoutSize()
+    {
+        ValueAddressFixture<BcuType> f;
+        f.writeObject(ValueMemory::UserRam, comObjectsTables::ValuesAddress, TYPE_WITHOUT_SIZE);
+        ComObjects* objects = f.bcu.comObjects;
+        CHECK(objects->objectSize(VALUE_OBJECT) == -1);
+        CHECK(objects->objectValuePtr(VALUE_OBJECT) == nullptr);
+        CHECK(objects->objectRead(VALUE_OBJECT) == 0);
+    }
+} // namespace
+
+TEST_CASE("BCU1 group object value lies completely in the user RAM or EEPROM", "[com_objects_bcu1]")
+{
+    SECTION("user RAM")
+    {
+        checkValueAtTheEnd<BCU1>(ValueMemory::UserRam);
+    }
+    SECTION("user EEPROM")
+    {
+        checkValueAtTheEnd<BCU1>(ValueMemory::UserEeprom);
+    }
+    SECTION("type without size")
+    {
+        checkTypeWithoutSize<BCU1>();
+    }
+}
+
+TEST_CASE("BCU2 group object value lies completely in the user RAM or EEPROM", "[com_objects_bcu1]")
+{
+    SECTION("user RAM")
+    {
+        checkValueAtTheEnd<BCU2>(ValueMemory::UserRam);
+    }
+    SECTION("user EEPROM")
+    {
+        checkValueAtTheEnd<BCU2>(ValueMemory::UserEeprom);
+    }
+    SECTION("type without size")
+    {
+        checkTypeWithoutSize<BCU2>();
+    }
+}
