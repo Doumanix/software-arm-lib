@@ -1,7 +1,7 @@
 /*
  * The optional hooks of the bus on the line model: result of the sending processes (SBLIB_BUS_SEND_RESULT), the sender
  * address that stays (SBLIB_BUS_SEND_KEEP_SOURCE), additional physical addresses (SBLIB_BUS_EXTRA_ADDRESSES) and the
- * acknowledge filter of a coupler with its receive queue (SBLIB_BUS_ACK_FILTER)
+ * acknowledge filter of a coupler with its receive queue and its hold (SBLIB_BUS_ACK_FILTER)
  *
  * The cases of an option exist only if the library is built with it (preset x64_bus_options). Without the options
  * the file has no case. The bus monitor needs the edge capture time of the RP2350 and is tested in test/rp2350-host.
@@ -510,5 +510,62 @@ TEST_CASE("Bus options: the receive queue does not take the repetition of the fr
     CHECK(acknowledges(line.model) == Data{TP1_ACK});
     REQUIRE(bus.telegramReceived());
     CHECK(Data(bus.telegram, bus.telegram + bus.telegramLen) == other);
+}
+#endif
+
+#ifdef SBLIB_BUS_ACK_FILTER
+TEST_CASE("Bus options: a held frame waits for its release before the upper layers see it",
+          "[bus][busOptions][ackFilter][rxHold]")
+{
+    F f;
+    Line line(f);
+    Bus& bus = line.bus;
+    f.bcu->layerStatus() |= BCU_STATUS_LINK_LAYER | BCU_STATUS_TRANSPORT_LAYER;
+    FilterProbe probe;
+    probe.answer = LinkAcknowledge::Ack;
+    bus.setAckFilter(probeFilter, &probe);
+    const Data foreign = groupWrite(GROUP_ADDRESS);
+    const Data toOwn = frame(CONTROL_SYSTEM_PRIORITY, REMOTE_ADDRESS, F::OWN_ADDRESS, {LENGTH_PHYSICAL_0, T_CONNECT});
+
+    // counter-check: without the hold a frame is passed at once
+    line.transmit(foreign);
+    CHECK(bus.telegramReceived());
+    CHECK_FALSE(bus.telegramHeld());
+    bus.discardReceivedTelegram();
+
+    bus.holdReceivedTelegrams(true);
+    // a frame taken only on the ACK of the filter: held, not one for the own device, the BCU does not take it
+    line.transmit(foreign);
+    CHECK(acknowledges(line.model) == Data{TP1_ACK});
+    REQUIRE(bus.telegramHeld());
+    CHECK_FALSE(bus.telegramReceived());
+    CHECK_FALSE(bus.telegramForOwnDevice());
+    CHECK(Data(bus.telegram, bus.telegram + bus.telegramLen) == foreign);
+    f.bcu->loop();
+    CHECK(bus.telegramHeld());
+    bus.discardReceivedTelegram();
+    CHECK_FALSE(bus.telegramHeld());
+
+    // a frame to the own address (KNX 03_02_02 v01.03.03 2.4.2, p. 39): held as well, for the own device
+    line.transmit(toOwn);
+    REQUIRE(bus.telegramHeld());
+    CHECK(bus.telegramForOwnDevice());
+    f.bcu->loop();
+    CHECK(bus.telegramHeld());
+    // released, the BCU takes it and discards it
+    bus.releaseReceivedTelegram();
+    CHECK_FALSE(bus.telegramHeld());
+    REQUIRE(bus.telegramReceived());
+    f.bcu->loop();
+    CHECK_FALSE(bus.telegramReceived());
+
+    // hold off again: the next frame is passed at once. The loop of the BCU may have paused the bus (memory write),
+    // it waits for 50 quiet bit times before it receives again (state INIT of Bus)
+    REQUIRE(line.model.runUntilQuiet(QUIET_LIMIT_US));
+    bus.holdReceivedTelegrams(false);
+    line.transmit(foreign);
+    CHECK(acknowledges(line.model) == Data{TP1_ACK});
+    CHECK(bus.telegramReceived());
+    CHECK_FALSE(bus.telegramHeld());
 }
 #endif
