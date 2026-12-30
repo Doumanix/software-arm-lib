@@ -102,8 +102,8 @@ if(CMAKE_HOST_WIN32)
     set(SB_NINJA_FILE "${SBPIN_NINJA_WINDOWS_X86_64_FILE}")
     set(SB_NINJA_SHA256 "${SBPIN_NINJA_WINDOWS_X86_64_SHA256}")
 elseif(CMAKE_HOST_APPLE)
-    set(SB_ARM_MISSING_HASH "Download for macOS not pinned and not tested yet, install the Arm GNU Toolchain "
-                            "${SB_ARM_VERSION} and pass -DARM_TOOLCHAIN_PATH=<dir>")
+    string(CONCAT SB_ARM_MISSING_HASH "Download for macOS not pinned and not tested yet, install the Arm GNU Toolchain "
+                                      "${SB_ARM_VERSION} and pass -DARM_TOOLCHAIN_PATH=<dir>")
     set(SB_NINJA_MISSING_HASH "Download for macOS not pinned and not tested yet, install ninja or pass -DNINJA=<path>")
 elseif(_sb_host_arch MATCHES "^(x86_64|AMD64|amd64)$")
     set(SB_ARM_FILE "${SBPIN_ARM_GNU_LINUX_X86_64_FILE}")
@@ -111,8 +111,8 @@ elseif(_sb_host_arch MATCHES "^(x86_64|AMD64|amd64)$")
     set(SB_NINJA_FILE "${SBPIN_NINJA_LINUX_X86_64_FILE}")
     set(SB_NINJA_SHA256 "${SBPIN_NINJA_LINUX_X86_64_SHA256}")
 else()
-    set(SB_ARM_MISSING_HASH "Download for ${_sb_host_arch} not pinned yet, install the Arm GNU Toolchain "
-                            "${SB_ARM_VERSION} and pass -DARM_TOOLCHAIN_PATH=<dir>")
+    string(CONCAT SB_ARM_MISSING_HASH "Download for ${_sb_host_arch} not pinned yet, install the Arm GNU Toolchain "
+                                      "${SB_ARM_VERSION} and pass -DARM_TOOLCHAIN_PATH=<dir>")
     set(SB_NINJA_MISSING_HASH "Download for ${_sb_host_arch} not pinned yet, install ninja or pass -DNINJA=<path>")
 endif()
 if(SB_ARM_FILE AND NOT SB_ARM_MISSING_HASH)
@@ -128,11 +128,13 @@ if(NOT SB_NINJA_URL AND SB_NINJA_FILE)
     set(SB_NINJA_URL "${SB_NINJA_BASE_URL}/${SB_NINJA_FILE}")
 endif()
 
+set(SB_DOWNLOAD_INACTIVITY_SECONDS 60)
+
 # Downloads <url> to .toolchain/downloads/<file> and extracts it to .toolchain/<dir>. A failed download or a wrong
 # SHA-256 removes the partial file and stops before anything is extracted. A download that receives no data for
 # SB_DOWNLOAD_INACTIVITY_SECONDS fails; there is no limit for the whole download, so slow lines still finish.
+# The limit does not cover the TLS handshake; a handshake that hangs ends only with the connect timeout of curl.
 # The directory is the one below the extracted tree that contains <probe> (archives with or without a top folder).
-set(SB_DOWNLOAD_INACTIVITY_SECONDS 60)
 function(sb_download what url sha256 missingHashText dir probe)
     if(SB_NO_DOWNLOAD)
         message(FATAL_ERROR "${what} not found and downloads are switched off (-DSB_NO_DOWNLOAD=ON). "
