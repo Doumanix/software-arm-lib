@@ -43,6 +43,16 @@
 # Job lpc (LPC1115 images against the baseline) with scripts/lpc_check.py of the CI repository CI_REPO
 # (selfbus-rp235x-ci of the same owner) at the fixed commit CI_REPO_REF; anything but a full commit SHA (also the placeholder
 # SET_CI_REPO_REF) fails both jobs. ninja and the Arm GNU Toolchain come from the composite actions of that repository in both jobs.
+# Jobs script-tests-linux (ubuntu-24.04: script/test/test-build-lpc.cmake, script/setup/test/test-setup.sh) and script-tests-windows
+# (windows-latest: test-build-lpc.cmake, script/setup/test/test-setup.ps1): self tests of the build and setup scripts of the lib, only in
+# software-arm-lib (skipped in the app repository and in private repositories), lib checkout only, no needs (they never hold up cloud
+# or lpc). Ninja from script/tool-pins.txt of the lib ref (download with retries, SHA-256 checked before unpacking). Every test runs
+# through SCRIPT_TEST_RUN of the workflow env (one copy for both jobs): a test file missing on the lib ref (Selfbus refs) is a
+# ::warning:: and "skipped (warning)" in the summary; otherwise red on exit <> 0, without the count line "<p> passed, <f> failed,
+# <s> skipped" or with 0 cases, the FAIL lines go to the summary; more skipped cases than expected (Windows CMake: 2, the macOS cases)
+# are a warning. Duration per test in the summary; on failure the text logs as an artifact (7 days). test-setup.ps1 gets a work folder
+# of at most 17 characters (else its case "folder path at the limit" is skipped). Time limits about three times the measured run, so a
+# hang shows early: script-tests-linux 15 min (measured 49 s), script-tests-windows 30 min (measured 9 min 39 s, test-setup.ps1 557 s).
 # Every external action is pinned to a commit SHA, the tag stands in the comment.
 name: rp235x-ci
 
@@ -76,6 +86,45 @@ env:
   SB_PATH_TO_SBLIB_REPO: ${{ github.workspace }}/software-arm-lib
   CI_REPO: ${{ github.repository_owner }}/selfbus-rp235x-ci
   CI_REPO_REF: c6e1f699f315710f6fe7ff95376b8693fa720c68
+  # Runner of the script tests: bash -c "$SCRIPT_TEST_RUN" script-test <name> <test file> <expected skips> -- <command>.
+  # The command runs without PICO_SDK_PATH and SB_PATH_TO_SBLIB_REPO of this env (the setup tests read them).
+  SCRIPT_TEST_RUN: |
+    set -o pipefail
+    name=$1 file=$2 allowed=$3
+    shift 4
+    if [ ! -f "$file" ]; then
+      echo "::warning::$name: $file missing on lib ref ${LIB_REF}, not tested"
+      echo "$name: $file missing on lib ref ${LIB_REF}, skipped (warning)" | tee -a "$GITHUB_STEP_SUMMARY"
+      exit 0
+    fi
+    logs="$RUNNER_TEMP/script-test-logs"
+    mkdir -p "$logs"
+    log="$logs/$name.log"
+    start=$SECONDS
+    rc=0
+    env -u PICO_SDK_PATH -u SB_PATH_TO_SBLIB_REPO -u SCRIPT_TEST_RUN "$@" 2>&1 | tr -d '\r' | tee "$log" || rc=$?
+    took="$((SECONDS - start)) s"
+    count=$(sed -n -E 's/^(test-build-lpc: [0-9]+ cases, )?([0-9]+) passed, ([0-9]+) failed, ([0-9]+) skipped$/\2 \3 \4/p' "$log" | tail -1)
+    passed='' failed='' skipped=''
+    read -r passed failed skipped <<< "$count" || true
+    if [ "$rc" -ne 0 ] || [ "${failed:-0}" -ne 0 ]; then
+      echo "$name: FAILED (exit $rc${count:+, $passed passed, $failed failed, $skipped skipped}, $took)" | tee -a "$GITHUB_STEP_SUMMARY"
+      { grep -E '^FAIL ' "$log" | sed 's/^/- /' || true; } | tee -a "$GITHUB_STEP_SUMMARY"
+      exit 1
+    fi
+    if [ -z "$count" ]; then
+      echo "$name: FAILED (exit 0 but no count line, $took)" | tee -a "$GITHUB_STEP_SUMMARY"
+      exit 1
+    fi
+    if [ $((passed + failed + skipped)) -eq 0 ]; then
+      echo "$name: FAILED (0 cases, $took)" | tee -a "$GITHUB_STEP_SUMMARY"
+      exit 1
+    fi
+    echo "$name: $passed passed, $failed failed, $skipped skipped ($took)" | tee -a "$GITHUB_STEP_SUMMARY"
+    if [ "$skipped" -gt "$allowed" ]; then
+      echo "::warning::$name: $skipped cases skipped, expected at most $allowed"
+      { grep -E '^SKIP ' "$log" | sed 's/^/- /' || true; } | tee -a "$GITHUB_STEP_SUMMARY"
+    fi
 
 jobs:
   cloud:
@@ -85,13 +134,13 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Checkout apps
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ env.APP_REPO }}
           ref: ${{ env.APP_REF }}
           path: apps
       - name: Checkout sblib
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ env.LIB_REPO }}
           ref: ${{ env.LIB_REF }}
@@ -105,20 +154,20 @@ jobs:
             exit 1
           fi
       - name: Checkout CI repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ env.CI_REPO }}
           ref: ${{ env.CI_REPO_REF }}
           path: ci
       - name: Cache Pico SDK 2.2.0
         id: cache-pico-sdk
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: pico-sdk
           key: pico-sdk-a1438dff1d38bd9c65dbd693f0e5db4b9ae91779-${{ runner.os }}-v1
       - name: Checkout external Pico SDK 2.2.0
         if: steps.cache-pico-sdk.outputs.cache-hit != 'true'
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: raspberrypi/pico-sdk
           ref: 2.2.0
@@ -147,7 +196,7 @@ jobs:
 
       - name: Cache picotool
         id: cache-picotool
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/picotool
           key: picotool-${{ env.PICOTOOL_VERSION }}-ubuntu-24.04-v1
@@ -687,7 +736,7 @@ jobs:
           echo "in2-systemb-test: CTest passed (Release), $n test cases" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload out8 host test JUnit
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: out8-hosttest-junit
           path: ${{ runner.temp }}/out8-hosttest-junit
@@ -695,7 +744,7 @@ jobs:
           if-no-files-found: ignore
       - name: Upload rol-jal host test JUnit
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rol-jal-hosttest-junit
           path: ${{ runner.temp }}/rol-jal-hosttest-junit
@@ -703,7 +752,7 @@ jobs:
           if-no-files-found: ignore
       - name: Upload common host test JUnit
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: common-hosttest-junit
           path: ${{ runner.temp }}/common-hosttest-junit
@@ -711,7 +760,7 @@ jobs:
           if-no-files-found: ignore
       - name: Upload in16 host test JUnit
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: in16-hosttest-junit
           path: ${{ runner.temp }}/in16-hosttest-junit
@@ -719,7 +768,7 @@ jobs:
           if-no-files-found: ignore
       - name: Upload in8 host test JUnit
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: in8-hosttest-junit
           path: ${{ runner.temp }}/in8-hosttest-junit
@@ -727,7 +776,7 @@ jobs:
           if-no-files-found: ignore
       - name: Upload in4 host test JUnit
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: in4-hosttest-junit
           path: ${{ runner.temp }}/in4-hosttest-junit
@@ -735,7 +784,7 @@ jobs:
           if-no-files-found: ignore
       - name: Upload in2 host test JUnit
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: in2-hosttest-junit
           path: ${{ runner.temp }}/in2-hosttest-junit
@@ -808,7 +857,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Upload RP2350 Release images
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rp2350-release
           path: |
@@ -826,13 +875,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - name: Checkout apps
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ env.APP_REPO }}
           ref: ${{ env.APP_REF }}
           path: apps
       - name: Checkout sblib
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ env.LIB_REPO }}
           ref: ${{ env.LIB_REF }}
@@ -846,7 +895,7 @@ jobs:
             exit 1
           fi
       - name: Checkout CI repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ env.CI_REPO }}
           ref: ${{ env.CI_REPO_REF }}
@@ -876,7 +925,7 @@ jobs:
             --work-dir "$RUNNER_TEMP/lpc-check" --summary "$GITHUB_STEP_SUMMARY" --write-hashes "$RUNNER_TEMP/lpc-check/hashes.txt"
       - name: Upload LPC check logs and hashes
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: lpc-check
           path: |
@@ -884,3 +933,133 @@ jobs:
             ${{ runner.temp }}/lpc-check/hashes.txt
           retention-days: 14
           if-no-files-found: warn
+
+  script-tests-linux:
+    name: script-tests-linux (build and setup script tests)
+    if: ${{ !github.event.repository.private && endsWith(github.repository, '/software-arm-lib') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout sblib
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.LIB_REPO }}
+          ref: ${{ env.LIB_REF }}
+          path: software-arm-lib
+      - name: Pinned ninja (script/tool-pins.txt)
+        working-directory: software-arm-lib
+        shell: bash
+        run: |
+          # Ninja for the preset cases of test-build-lpc.cmake: base URL, file and SHA-256 from script/tool-pins.txt of the lib ref,
+          # download with retries, the hash is checked before unpacking. A lib ref without the pins file has none of the tests either.
+          pins=script/tool-pins.txt
+          if [ ! -f "$pins" ]; then
+            echo "ninja: $pins missing on lib ref ${LIB_REF}, not installed" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          pin() { sed -n "s/^$1=//p" "$pins" | tr -d '\r' | tail -1; }
+          base=$(pin NINJA_BASE_URL); file=$(pin NINJA_LINUX_X86_64_FILE); sha=$(pin NINJA_LINUX_X86_64_SHA256)
+          if [ -z "$base" ] || [ -z "$file" ] || ! [[ "$sha" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error::ninja: NINJA_BASE_URL, NINJA_LINUX_X86_64_FILE or NINJA_LINUX_X86_64_SHA256 missing or invalid in $pins"
+            exit 1
+          fi
+          zip="$RUNNER_TEMP/$file"
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o "$zip" "$base/$file"
+          echo "$sha  $zip" | sha256sum -c -
+          python3 -I -B -m zipfile -e "$zip" "$RUNNER_TEMP/ninja"
+          chmod +x "$RUNNER_TEMP/ninja/ninja"
+          "$RUNNER_TEMP/ninja/ninja" --version
+      - name: Script test (test-build-lpc.cmake)
+        if: ${{ !cancelled() }}
+        working-directory: software-arm-lib
+        shell: bash
+        run: |
+          # expected skips 0 (ninja given); T_WORK_DIR is only the parent of the test folder the test removes again
+          bash -c "$SCRIPT_TEST_RUN" script-test test-build-lpc script/test/test-build-lpc.cmake 0 -- \
+            cmake -DNINJA="$RUNNER_TEMP/ninja/ninja" -DT_WORK_DIR="$RUNNER_TEMP" -P script/test/test-build-lpc.cmake
+      - name: Script test (test-setup.sh)
+        if: ${{ !cancelled() }}
+        working-directory: software-arm-lib
+        shell: bash
+        run: |
+          # expected skips 0; the work folder is new, the test creates one folder per case below it
+          bash -c "$SCRIPT_TEST_RUN" script-test test-setup-sh script/setup/test/test-setup.sh 0 -- \
+            bash script/setup/test/test-setup.sh "$RUNNER_TEMP/setup-sh"
+      - name: Upload script test logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: script-tests-linux-logs
+          path: ${{ runner.temp }}/script-test-logs/*.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+  script-tests-windows:
+    name: script-tests-windows (build and setup script tests)
+    if: ${{ !github.event.repository.private && endsWith(github.repository, '/software-arm-lib') }}
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout sblib
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.LIB_REPO }}
+          ref: ${{ env.LIB_REF }}
+          path: software-arm-lib
+      - name: Pinned ninja (script/tool-pins.txt)
+        working-directory: software-arm-lib
+        shell: pwsh
+        run: |
+          # As in script-tests-linux with the Windows entries of script/tool-pins.txt; the hash is checked before unpacking.
+          $pinsFile = 'script/tool-pins.txt'
+          if (-not (Test-Path -LiteralPath $pinsFile)) {
+            "ninja: $pinsFile missing on lib ref $env:LIB_REF, not installed" | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+            exit 0
+          }
+          $pins = @{}
+          foreach ($line in Get-Content -LiteralPath $pinsFile) { if ($line -match '^([A-Z0-9_]+)=(.*)$') { $pins[$Matches[1]] = $Matches[2].Trim() } }
+          $base = $pins['NINJA_BASE_URL']; $file = $pins['NINJA_WINDOWS_X86_64_FILE']; $sha = $pins['NINJA_WINDOWS_X86_64_SHA256']
+          if (-not $base -or -not $file -or $sha -cnotmatch '^[0-9a-f]{64}$') {
+            "::error::ninja: NINJA_BASE_URL, NINJA_WINDOWS_X86_64_FILE or NINJA_WINDOWS_X86_64_SHA256 missing or invalid in $pinsFile"
+            exit 1
+          }
+          $zip = Join-Path $env:RUNNER_TEMP $file
+          Invoke-WebRequest -Uri "$base/$file" -OutFile $zip -MaximumRetryCount 5 -RetryIntervalSec 5
+          $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+          if ($got -cne $sha) {
+            "::error::ninja: SHA-256 of $file is $got, expected $sha"
+            exit 1
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath (Join-Path $env:RUNNER_TEMP 'ninja') -Force
+          & (Join-Path $env:RUNNER_TEMP 'ninja' 'ninja.exe') --version
+      - name: Script test (test-build-lpc.cmake)
+        if: ${{ !cancelled() }}
+        working-directory: software-arm-lib
+        shell: bash
+        run: |
+          # expected skips 2 (the two macOS cases need a host other than Windows)
+          bash -c "$SCRIPT_TEST_RUN" script-test test-build-lpc script/test/test-build-lpc.cmake 2 -- \
+            cmake -DNINJA="$RUNNER_TEMP/ninja/ninja.exe" -DT_WORK_DIR="$RUNNER_TEMP" -P script/test/test-build-lpc.cmake
+      - name: Script test (test-setup.ps1)
+        if: ${{ !cancelled() }}
+        working-directory: software-arm-lib
+        shell: bash
+        env:
+          SETUP_TEST_WORK: 'C:\sbt'
+        run: |
+          # expected skips 0 (the runner may create symbolic links); the work folder must be new or empty and at most 17 characters
+          # long, else the case "folder path at the limit warns only above it" is skipped
+          if [ "${#SETUP_TEST_WORK}" -gt 17 ]; then
+            echo "::error::test-setup-ps1: work folder $SETUP_TEST_WORK is longer than 17 characters"
+            exit 1
+          fi
+          bash -c "$SCRIPT_TEST_RUN" script-test test-setup-ps1 script/setup/test/test-setup.ps1 0 -- \
+            pwsh -NoProfile -File script/setup/test/test-setup.ps1 "$SETUP_TEST_WORK"
+      - name: Upload script test logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: script-tests-windows-logs
+          path: ${{ runner.temp }}/script-test-logs/*.log
+          retention-days: 7
+          if-no-files-found: ignore
