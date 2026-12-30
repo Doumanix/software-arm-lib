@@ -119,4 +119,31 @@ TEST_CASE("TP port: a frame to route gets BUSY while the queue of the other side
     CHECK(dataFrames(lines.lineModel) == std::vector<Data>{routed(second, HOP_COUNT_5)});
 }
 
+TEST_CASE("TP port: end() leaves no held frame behind", "[sbfwd][tpPort]")
+{
+    F f;
+    CouplerLines<PLACES> lines(f);
+    lines.mainModel.answerWith(TP1_ACK);
+    lines.lineModel.answerWith(TP1_ACK);
+    Bus& bus = *f.bcu->bus;
+
+    // a frame to route waits held for the coupler (Figure 6, p. 20), then the port ends before it routes it
+    lines.onMainLine(deviceDescriptorRead(ON_MAIN_LINE, ON_LINE));
+    REQUIRE(bus.telegramHeld());
+    lines.mainPort.end();
+    CHECK_FALSE(bus.telegramHeld());
+
+    // without the port the BCU works as a classic device: it discards that frame and answers one to its own address
+    // (KNX 03_03_07 v02.01.01 2.1 Table 1, p. 10)
+    f.bcu->loop();
+    lines.onMainLine(deviceDescriptorRead(ON_MAIN_LINE, COUPLER));
+    CHECK(acknowledges(lines.mainModel) == Data{TP1_ACK});
+    f.bcu->loop();
+    REQUIRE(lines.mainModel.runUntilQuiet(QUIET_LIMIT_US));
+    const std::vector<Data> answers = dataFrames(lines.mainModel);
+    REQUIRE(answers.size() == 1);
+    CHECK(address(answers.front(), SOURCE_HIGH_INDEX) == COUPLER);
+    CHECK(answers.front()[APCI_LOW_INDEX] == DEVICE_DESCRIPTOR_RESPONSE_LOW);
+}
+
 #endif

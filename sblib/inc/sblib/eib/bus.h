@@ -346,8 +346,9 @@ public:
      *          whether the own device gets it as well (KNX 03_03_03 v02.01.01 2.4.2.4.1 c, p. 13). With hold on, a
      *          frame that the bus takes waits in the receive queue: @ref telegramHeld is true for it, and
      *          @ref telegramReceived is false until @ref releaseReceivedTelegram, so the upper layers (e.g.
-     *          @ref BcuBase::loop) don't see it. @ref discardReceivedTelegram drops it at once. Frames taken
-     *          before the call are not changed. Off by default.
+     *          @ref BcuBase::loop) don't see it. @ref discardReceivedTelegram drops it at once. Off by default.
+     *          Switching hold on does not change the frames taken before. Switching it off releases every frame
+     *          that is still held, so that the upper layers handle or discard it and none blocks the queue.
      * @param hold - True to hold the frames, false to pass them to the upper layers at once.
      */
     void holdReceivedTelegrams(bool hold);

@@ -1926,7 +1926,18 @@ void Bus::setAckFilter(const AckFilter filter, void* context)
 
 void Bus::holdReceivedTelegrams(const bool hold)
 {
-    holdReceived = hold; // one store, the bus interrupt reads it once for each frame
+    // The bus interrupt reads holdReceived once for each frame and writes the marks of the place it stores
+    noInterrupts();
+    holdReceived = hold;
+    if (!hold)
+    {
+        // No frame stays held without a port that releases or discards it: the upper layers get them all
+        for (uint8_t place = 0; place < SBLIB_BUS_RX_QUEUE_SIZE; place++)
+        {
+            rxQueueHeld[place] = false;
+        }
+    }
+    interrupts();
 }
 
 bool Bus::telegramHeld() const
