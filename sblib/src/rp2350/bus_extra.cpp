@@ -44,13 +44,8 @@ ExtraBusTimer::ExtraBusTimer(const uint8_t aTimerNum, const PIO pio, const uint3
 
 namespace timer_emulation
 {
-    void busTxPinFunction(const uint32_t gpio, gpio_function_t& function)
+    void extraBusTxPinFunction(const uint32_t gpio, gpio_function_t& function)
     {
-        if (gpio == digitalPinToGpio(PIN_EIB_TX))
-        {
-            function = GPIO_FUNC_PIO0;
-            return;
-        }
         for (int index = 1; index < BUS_COUNT; ++index)
         {
             const BusLine& bus = busLines[index];

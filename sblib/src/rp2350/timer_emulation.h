@@ -10,14 +10,14 @@
 #ifndef SBLIB_SRC_RP2350_TIMER_EMULATION_H_
 #define SBLIB_SRC_RP2350_TIMER_EMULATION_H_
 
+#include "sblib/digital_pin.h"
+#include "sblib/io_pin_names.h"
 #include "sblib/timer.h"
 
+#include <hardware/gpio.h>
 #include <hardware/irq.h>
 #include <hardware/pio.h>
 #include <hardware/timer.h>
-#if SBLIB_BUS_COUNT > 1
-#   include <hardware/gpio.h>
-#endif
 
 // Time critical interrupt code runs from RAM (no flash cache misses); host simulation: normal code
 #if defined(__not_in_flash_func)
@@ -28,15 +28,15 @@
 
 namespace timer_emulation
 {
+    // Bus 0 and the further buses (CMake option SBLIB_BUS_COUNT, the define comes only with more than one bus)
 #if SBLIB_BUS_COUNT > 1
-    constexpr int BUS_COUNT = SBLIB_BUS_COUNT; // bus 0 and the further buses
-    // The timers of the further buses follow TIMER32_1 (TIMER_BUS1 ... in sblib/extra_bus.h, bus_extra.cpp)
-    constexpr int FIRST_EXTRA_BUS_TIMER = TIMER32_1 + 1;
-    constexpr int TimerCount = FIRST_EXTRA_BUS_TIMER + SBLIB_BUS_COUNT - 1;
+    constexpr int BUS_COUNT = SBLIB_BUS_COUNT;
 #else
     constexpr int BUS_COUNT = 1;
-    constexpr int TimerCount = 4;
 #endif
+    // The timers of the further buses follow TIMER32_1 (TIMER_BUS1 ... in sblib/extra_bus.h, bus_extra.cpp)
+    constexpr int FIRST_EXTRA_BUS_TIMER = TIMER32_1 + 1;
+    constexpr int TimerCount = FIRST_EXTRA_BUS_TIMER + BUS_COUNT - 1;
     constexpr int MatchChannels = 4;
     constexpr int CaptureChannels = 2;
     constexpr int PwmStartChannel = TIMER_MATCH_MAT0; // bus PWM: pulse start (TX HIGH)
@@ -226,22 +226,16 @@ namespace timer_emulation
 
     inline bool hasBusPins(const uint8_t timerNum)
     {
-#if SBLIB_BUS_COUNT > 1
-        return timerNum == TIMER16_1 || timerNum >= FIRST_EXTRA_BUS_TIMER;
-#else
-        return timerNum == TIMER16_1;
-#endif
+        return timerNum == TIMER16_1 || (BUS_COUNT > 1 && timerNum >= FIRST_EXTRA_BUS_TIMER);
     }
 
     // The bus of a bus timer (hasBusPins())
     inline BusLine& busOf(const uint8_t timerNum)
     {
-#if SBLIB_BUS_COUNT > 1
-        if (timerNum != TIMER16_1)
+        if (BUS_COUNT > 1 && timerNum != TIMER16_1)
         {
             return busLines[timerNum - FIRST_EXTRA_BUS_TIMER + 1];
         }
-#endif
         return busLines[0];
     }
 
@@ -272,10 +266,26 @@ namespace timer_emulation
     void busPinsBegin(uint8_t timerNum);
     void busPinsEnd(uint8_t timerNum);
 
-#if SBLIB_BUS_COUNT > 1
-    // Function of a TX pin of a bus with OUTPUT_MATCH (digital_pin.cpp): its PIO block; unchanged for another pin
-    void busTxPinFunction(uint32_t gpio, gpio_function_t& function);
-#endif
+    // Function of the TX pin of a further bus with OUTPUT_MATCH (bus_extra.cpp): its PIO block; unchanged for another
+    // pin
+    void extraBusTxPinFunction(uint32_t gpio, gpio_function_t& function);
+
+    /**
+     * Function of a TX pin of a bus with OUTPUT_MATCH (pinMode() in digital_pin.cpp): its PIO block; unchanged for
+     * another pin. Bus 0 needs no state of the timer emulation, so pinMode() also works without it.
+     */
+    inline void busTxPinFunction(const uint32_t gpio, gpio_function_t& function)
+    {
+        if (gpio == digitalPinToGpio(PIN_EIB_TX))
+        {
+            function = GPIO_FUNC_PIO0;
+            return;
+        }
+        if constexpr (BUS_COUNT > 1)
+        {
+            extraBusTxPinFunction(gpio, function);
+        }
+    }
 
 } // namespace timer_emulation
 
