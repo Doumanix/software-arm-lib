@@ -1,0 +1,60 @@
+/*
+ *  extra_bus.h - The further KNX buses of an RP2350 device (CMake option SBLIB_BUS_COUNT): the timer of a further bus
+ *                with the pins and the PIO block of its line.
+ *
+ *  This program is free software; you can redistribute it and/or modify
+ *  it under the terms of the GNU General Public License version 3 as
+ *  published by the Free Software Foundation.
+ */
+#ifndef SBLIB_EXTRA_BUS_H_
+#define SBLIB_EXTRA_BUS_H_
+
+#include "sblib/platform_detect.h"
+#include "sblib/timer.h"
+#include "sblib/types.h"
+
+#include <hardware/pio.h>
+
+#include <cstdint>
+
+#if !defined(SBLIB_PLATFORM_RP2350) || !defined(SBLIB_BUS_COUNT)
+#   error "sblib/extra_bus.h needs the RP2350 and the CMake option SBLIB_BUS_COUNT greater than 1"
+#endif
+
+constexpr uint8_t BUS_COUNT_MAX = 3; //!< The timer of each bus needs one of the three free alarms of TIMER0
+static_assert(SBLIB_BUS_COUNT >= 2 && SBLIB_BUS_COUNT <= BUS_COUNT_MAX, "SBLIB_BUS_COUNT must be a number from 2 to 3");
+
+constexpr uint8_t TIMER_BUS1 = TIMER32_1 + 1; //!< Number of the timer of bus 1, the first further bus
+constexpr uint8_t TIMER_BUS2 = TIMER32_1 + 2; //!< Number of the timer of bus 2 (SBLIB_BUS_COUNT 3)
+
+/**
+ * @brief The timer of a further bus of the device (bus 1 ... SBLIB_BUS_COUNT - 1) with the pins and the PIO block of
+ *        its line.
+ *
+ * @details Bus 0 is the bus of the BCU with timer16_1, PIN_EIB_RX and PIN_EIB_TX. A further bus works like it: a state
+ *          machine of @p pio switches the TX pin at the times of the bus PWM, a second one and two DMA channels take
+ *          the time of each falling edge of the RX pin as the capture CAP0. The state machines run the programs of
+ *          bus 0, so bus 0 begins first (BcuBase::begin) and ends last. Create the timer as a static object, give it
+ *          to the Bus of the line with the same pins and add the interrupt handler of the bus:
+ *          @code
+ *          ExtraBusTimer lineTimer(TIMER_BUS1, pio0, GPIO1, GPIO0);
+ *          Bus lineBus(&tables, lineTimer, GPIO1, GPIO0, CAP0, TIMER_MATCH_MAT0, &lineCallback);
+ *          BUS_TIMER_INTERRUPT_HANDLER(TIMER_BUS1_IRQHandler, lineBus)
+ *          @endcode
+ *          The handler of the timer TIMER_BUS2 is TIMER_BUS2_IRQHandler. A further bus takes two state machines of
+ *          @p pio (PIO0 has two free next to bus 0) and two DMA channels, its timer takes an alarm of TIMER0.
+ */
+class ExtraBusTimer : public Timer
+{
+public:
+    /**
+     * @brief The timer @p aTimerNum of a further bus on the line at @p rxPin and @p txPin.
+     * @param aTimerNum - TIMER_BUS1, or TIMER_BUS2 with SBLIB_BUS_COUNT 3; another number stops with fatalError().
+     * @param pio       - The PIO block of the state machines of the bus: pio0, pio1 or pio2.
+     * @param rxPin     - The pin for receiving from the line, e.g. GPIO1.
+     * @param txPin     - The pin for sending to the line, e.g. GPIO0.
+     */
+    ExtraBusTimer(uint8_t aTimerNum, PIO pio, uint32_t rxPin, uint32_t txPin);
+};
+
+#endif /* SBLIB_EXTRA_BUS_H_ */

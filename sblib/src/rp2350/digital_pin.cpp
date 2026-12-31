@@ -38,6 +38,9 @@
 #include "sblib/platform.h"
 #include "sblib/io_pin_names.h"
 #include "sblib/utils.h"
+#if SBLIB_BUS_COUNT > 1
+#   include "timer_emulation.h"
+#endif
 
 #include <hardware/timer.h>
 
@@ -237,6 +240,15 @@ void pinMode(const uint32_t pin, const uint32_t mode)
 
     // Function. gpio_set_function() also enables the input buffer and removes the pad isolation.
     // The output latch of the pin is not changed, as with the LPC11xx.
+#if SBLIB_BUS_COUNT > 1
+    // The TX pin of a bus: the TX state machine of the timer emulation in the PIO block of the bus drives it
+    gpio_function_t function = gpioFunction(getPinFunction(mode));
+    if (type == OUTPUT_MATCH)
+    {
+        timer_emulation::busTxPinFunction(gpio, function);
+    }
+    gpio_set_function(gpio, function);
+#else
     if (type == OUTPUT_MATCH && gpio == digitalPinToGpio(PIN_EIB_TX))
     {
         gpio_set_function(gpio, GPIO_FUNC_PIO0); // the TX state machine of the timer emulation drives the pin
@@ -245,6 +257,7 @@ void pinMode(const uint32_t pin, const uint32_t mode)
     {
         gpio_set_function(gpio, gpioFunction(getPinFunction(mode)));
     }
+#endif
 
     // As last step, set pin direction after the function is configured
     const bool isOutput = (type == OUTPUT) || (type == OUTPUT_MATCH);

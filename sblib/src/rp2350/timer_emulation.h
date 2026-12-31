@@ -15,6 +15,9 @@
 #include <hardware/irq.h>
 #include <hardware/pio.h>
 #include <hardware/timer.h>
+#if SBLIB_BUS_COUNT > 1
+#   include <hardware/gpio.h>
+#endif
 
 // Time critical interrupt code runs from RAM (no flash cache misses); host simulation: normal code
 #if defined(__not_in_flash_func)
@@ -25,7 +28,13 @@
 
 namespace timer_emulation
 {
+#if SBLIB_BUS_COUNT > 1
+    // The timers of the further buses follow TIMER32_1 (TIMER_BUS1 ... in sblib/extra_bus.h, bus_extra.cpp)
+    constexpr int FIRST_EXTRA_BUS_TIMER = TIMER32_1 + 1;
+    constexpr int TimerCount = FIRST_EXTRA_BUS_TIMER + SBLIB_BUS_COUNT - 1;
+#else
     constexpr int TimerCount = 4;
+#endif
     constexpr int MatchChannels = 4;
     constexpr int CaptureChannels = 2;
     constexpr int PwmStartChannel = TIMER_MATCH_MAT0; // bus PWM: pulse start (TX HIGH)
@@ -196,7 +205,11 @@ namespace timer_emulation
 
     inline bool hasBusPins(const uint8_t timerNum)
     {
+#if SBLIB_BUS_COUNT > 1
+        return timerNum == TIMER16_1 || timerNum >= FIRST_EXTRA_BUS_TIMER;
+#else
         return timerNum == TIMER16_1;
+#endif
     }
 
     // Timer emulation (timer.cpp)
@@ -219,6 +232,24 @@ namespace timer_emulation
     void pioRxBegin();
     void pioRxEnd();
     void pioRxDiscardEdges();
+
+#if SBLIB_BUS_COUNT > 1
+    // The DMA interrupt of the RX edges of the further buses, one for all of them (bus 0 keeps RxDmaIrq)
+    constexpr uint EXTRA_RX_DMA_IRQ = DMA_IRQ_1;
+
+    // The pins of a bus timer (bus_extra.cpp): bus 0 (timer16_1, the functions pio*() above) or a further bus
+    void busPinsBegin(uint8_t timerNum);
+    void busPinsEnd(uint8_t timerNum);
+    bool busTxRunning(uint8_t timerNum);
+    uint32_t busPlanTxEdge(uint8_t timerNum, uint32_t now);
+    bool busTxTakeOver(uint8_t timerNum, bool& rising, uint32_t& edgeUs, bool& confirmed);
+    bool busTxEndPlanned(uint8_t timerNum);
+    uint32_t busTxFirstPlannedUs(uint8_t timerNum);
+    void busRxDiscardEdges(uint8_t timerNum);
+    uint busRxDmaIrq(uint8_t timerNum);
+    // Function of a TX pin of a bus with OUTPUT_MATCH (digital_pin.cpp): its PIO block; unchanged for another pin
+    void busTxPinFunction(uint32_t gpio, gpio_function_t& function);
+#endif
 
 } // namespace timer_emulation
 

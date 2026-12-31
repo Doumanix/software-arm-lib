@@ -110,6 +110,10 @@ if(SBLIB_MCU STREQUAL "RP2350")
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     include(sblib.cmake)
     add_library(sblib_rp2350 STATIC ${SBLIB_RP2350_SRC})
+    # The further buses of the device (SBLIB_BUS_COUNT greater than 1): not built with one bus
+    if(NOT SBLIB_BUS_COUNT EQUAL 1)
+        target_sources(sblib_rp2350 PRIVATE inc/sblib/extra_bus.h src/rp2350/bus_extra.cpp)
+    endif()
     # One section per function and object, so that --gc-sections of the SDK link drops the unused parts of each
     # object (pico_standard_link sets the flags only for the program itself). The memory map copies the code of the
     # interrupt path to RAM per object, unused functions there cost RAM. PICO_NO_GC_SECTIONS turns off the flags and
