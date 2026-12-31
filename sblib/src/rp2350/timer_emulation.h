@@ -29,10 +29,12 @@
 namespace timer_emulation
 {
 #if SBLIB_BUS_COUNT > 1
+    constexpr int BUS_COUNT = SBLIB_BUS_COUNT; // bus 0 and the further buses
     // The timers of the further buses follow TIMER32_1 (TIMER_BUS1 ... in sblib/extra_bus.h, bus_extra.cpp)
     constexpr int FIRST_EXTRA_BUS_TIMER = TIMER32_1 + 1;
     constexpr int TimerCount = FIRST_EXTRA_BUS_TIMER + SBLIB_BUS_COUNT - 1;
 #else
+    constexpr int BUS_COUNT = 1;
     constexpr int TimerCount = 4;
 #endif
     constexpr int MatchChannels = 4;
@@ -92,7 +94,7 @@ namespace timer_emulation
     // The timers, index TIMER16_0 ... TIMER32_1
     extern TimerState timers[TimerCount];
 
-    // KNX bus by PIO: PIO0, because digital_pin.cpp gives PIN_EIB_TX the function of PIO0
+    // Bus 0 by PIO: PIO0, because digital_pin.cpp gives PIN_EIB_TX the function of PIO0
     PIO const BusPio = pio0;
     constexpr uint RxDmaIrq = DMA_IRQ_0;
 
@@ -100,7 +102,8 @@ namespace timer_emulation
      * TX by a state machine with its own copy of the system time (timer_pio_tx.cpp): X = -TIMERAWL, decremented once
      * per microsecond (TxCyclesPerUs cycles at clk_sys / divider). ISR holds the time of the next edge, OSR the one
      * after it (encoded -t, 0 = none): a pulse start with its end. When X reaches ISR, the state machine toggles
-     * PIN_EIB_TX, pushes -t as confirmation and continues with OSR. The emulation gives it pairs of edge times.
+     * the TX pin of its bus, pushes -t as confirmation and continues with OSR. The emulation gives it pairs of edge
+     * times.
      */
     struct PioTxEdge
     {
@@ -113,12 +116,11 @@ namespace timer_emulation
     {
         int sm = -1;
         int programOffset = -1;
+        bool ownProgram = false; // the bus loaded the program into its PIO block
         PioTxEdge planned[2]; // edges given to the state machine, in time order
         uint8_t plannedCount = 0;
         bool high = false; // TX level of the state machine after the last edge taken over
     };
-
-    extern PioTx pioTx;
 
     constexpr uint32_t TxCyclesPerUs = 10;
     // An edge time must be this far ahead: the state machine reads its TX FIFO once per microsecond
@@ -137,14 +139,15 @@ namespace timer_emulation
     extern uint16_t txProgramInstructions[TxProgramLength];
 
     /**
-     * RX by PIO and DMA (timer_pio_rx.cpp): the state machine pushes one word per falling edge of PIN_EIB_RX. DMA
-     * channel drainChannel takes it from the RX FIFO and triggers stampChannel, which copies TIMERAWL to edgeUs and
-     * triggers drainChannel again. The end of stampChannel raises RxDmaIrq.
+     * RX by PIO and DMA (timer_pio_rx.cpp): the state machine pushes one word per falling edge of the RX pin of its
+     * bus. DMA channel drainChannel takes it from the RX FIFO and triggers stampChannel, which copies TIMERAWL to
+     * edgeUs and triggers drainChannel again. The end of stampChannel raises the DMA interrupt of the bus.
      */
     struct PioRx
     {
         int sm = -1;
         int programOffset = -1;
+        bool ownProgram = false; // the bus loaded the program into its PIO block
         int drainChannel = -1;
         int stampChannel = -1;
         uint32_t drainSink = 0;       // the words of the RX FIFO (not used)
@@ -153,11 +156,29 @@ namespace timer_emulation
         uint32_t lastEdgeUs = 0;      // the last edge time processed
     };
 
-    extern PioRx pioRx;
-
     // RX program: one word into the RX FIFO per falling edge of the input pin (buildRxProgram() in timer_pio_rx.cpp)
     constexpr uint RxProgramLength = 3;
     extern uint16_t rxProgramInstructions[RxProgramLength];
+
+    /**
+     * A KNX bus of the device: bus 0 (timer16_1 with PIN_EIB_RX and PIN_EIB_TX in BusPio) or a further bus (the
+     * ExtraBusTimer of sblib/extra_bus.h with the pins and the PIO block of its line). The TX and RX functions below
+     * take it as parameter. The state machines of all buses run the same two programs, which are independent of the
+     * pins (the pins come from the configuration of the state machine), loaded once per PIO block.
+     */
+    struct BusLine
+    {
+        PIO pio = nullptr; // nullptr: a further bus without ExtraBusTimer
+        uint32_t rxGpio = 0;
+        uint32_t txGpio = 0;
+        uint8_t timerNum = 0;   // the timer of the bus
+        uint rxDmaIrqIndex = 0; // the DMA interrupt of the RX edges: DMA_IRQ_0 + rxDmaIrqIndex
+        PioTx tx;
+        PioRx rx;
+    };
+
+    // The buses: index 0 is bus 0, index n the further bus n
+    extern BusLine busLines[BUS_COUNT];
 
     inline uint32_t nowUs()
     {
@@ -212,6 +233,18 @@ namespace timer_emulation
 #endif
     }
 
+    // The bus of a bus timer (hasBusPins())
+    inline BusLine& busOf(const uint8_t timerNum)
+    {
+#if SBLIB_BUS_COUNT > 1
+        if (timerNum != TIMER16_1)
+        {
+            return busLines[timerNum - FIRST_EXTRA_BUS_TIMER + 1];
+        }
+#endif
+        return busLines[0];
+    }
+
     // Timer emulation (timer.cpp)
     void callIrqHandler(uint8_t timerNum);
     bool matchActive(uint8_t timerNum, int ch);
@@ -219,33 +252,30 @@ namespace timer_emulation
     uint32_t pioBusPulseEnd(uint32_t riseUs, uint32_t nominalEndUs);
     bool nextPwmEdge(uint8_t timerNum, uint32_t now, uint32_t& edgeUs, uint32_t& alarmUs, bool& rising);
 
-    // TX pulses of the bus timer by PIO (timer_pio_tx.cpp)
-    void pioTxBegin();
-    void pioTxEnd();
-    bool pioTxRunning();
-    uint32_t pioPlanTxEdge(uint8_t timerNum, uint32_t now);
-    bool pioTxTakeOver(bool& rising, uint32_t& edgeUs, bool& confirmed);
-    bool pioTxEndPlanned();
-    uint32_t pioTxFirstPlannedUs();
+    // TX pulses of a bus timer by PIO (timer_pio_tx.cpp)
+    void pioTxBegin(BusLine& bus);
+    void pioTxEnd(BusLine& bus);
+    bool pioTxRunning(const BusLine& bus);
+    uint32_t pioPlanTxEdge(BusLine& bus, uint8_t timerNum, uint32_t now);
+    bool pioTxTakeOver(BusLine& bus, bool& rising, uint32_t& edgeUs, bool& confirmed);
+    bool pioTxEndPlanned(const BusLine& bus);
+    uint32_t pioTxFirstPlannedUs(const BusLine& bus);
+    // Another running bus with the programs in the PIO block of bus, nullptr if none
+    BusLine* otherBusIn(const BusLine& bus);
 
-    // RX edges (capture CAP0 of the bus timer) by PIO and DMA (timer_pio_rx.cpp)
-    void pioRxBegin();
-    void pioRxEnd();
-    void pioRxDiscardEdges();
+    // RX edges (capture CAP0 of a bus timer) by PIO and DMA (timer_pio_rx.cpp)
+    void pioRxBegin(BusLine& bus);
+    void pioRxEnd(BusLine& bus);
+    void pioRxDiscardEdges(BusLine& bus);
+
+    // The pins of a bus timer (timer_pio_tx.cpp): TX and RX of its bus
+    void busPinsBegin(uint8_t timerNum);
+    void busPinsEnd(uint8_t timerNum);
 
 #if SBLIB_BUS_COUNT > 1
     // The DMA interrupt of the RX edges of the further buses, one for all of them (bus 0 keeps RxDmaIrq)
     constexpr uint EXTRA_RX_DMA_IRQ = DMA_IRQ_1;
 
-    // The pins of a bus timer (bus_extra.cpp): bus 0 (timer16_1, the functions pio*() above) or a further bus
-    void busPinsBegin(uint8_t timerNum);
-    void busPinsEnd(uint8_t timerNum);
-    bool busTxRunning(uint8_t timerNum);
-    uint32_t busPlanTxEdge(uint8_t timerNum, uint32_t now);
-    bool busTxTakeOver(uint8_t timerNum, bool& rising, uint32_t& edgeUs, bool& confirmed);
-    bool busTxEndPlanned(uint8_t timerNum);
-    uint32_t busTxFirstPlannedUs(uint8_t timerNum);
-    void busRxDiscardEdges(uint8_t timerNum);
     uint busRxDmaIrq(uint8_t timerNum);
     // Function of a TX pin of a bus with OUTPUT_MATCH (digital_pin.cpp): its PIO block; unchanged for another pin
     void busTxPinFunction(uint32_t gpio, gpio_function_t& function);

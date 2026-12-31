@@ -78,7 +78,7 @@ namespace timertest
 
     uint32_t txStateMachineStarts()
     {
-        return sim::pioSmStarts(static_cast<uint>(timer_emulation::pioTx.sm));
+        return sim::pioSmStarts(static_cast<uint>(timer_emulation::busOf(TIMER16_1).tx.sm));
     }
 
     uint64_t startBusPulse(const uint32_t pulseStart)

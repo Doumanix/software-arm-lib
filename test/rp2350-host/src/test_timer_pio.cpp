@@ -98,7 +98,7 @@ TEST_CASE("RP2350 timer PIO: a TX state machine that takes no edge times stops w
     }
     SECTION("halted: no room within PioSendWaitUs")
     {
-        sim::pioSmHalt(static_cast<uint>(timer_emulation::pioTx.sm));
+        sim::pioSmHalt(static_cast<uint>(timer_emulation::busOf(TIMER16_1).tx.sm));
         timer16_1.match(TIMER_MATCH_MAT0, 150);
         const auto sendUs = sim::now();
         // the exception of fatalError() (src/main.cpp), not one of the simulation (e.g. a write to a full TX FIFO)
@@ -124,7 +124,7 @@ TEST_CASE("RP2350 timer PIO: a pulse start due at once keeps its lead also after
     CHECK_NOTHROW(timer16_1.match(TIMER_MATCH_MAT0, 0));
 
     // The last pair written to the TX FIFO: the pulse start (encoded -t) and its end
-    const auto& puts = sim::pioPutLog(static_cast<uint>(timer_emulation::pioTx.sm));
+    const auto& puts = sim::pioPutLog(static_cast<uint>(timer_emulation::busOf(TIMER16_1).tx.sm));
     REQUIRE(puts.size() >= 2);
     const auto& first = puts[puts.size() - 2];
     const uint32_t startUs = 0u - first.word;
@@ -149,7 +149,7 @@ TEST_CASE("RP2350 timer PIO: a lost synchronisation sets TX LOW, the bus timer g
     // stays LOW. The match processing goes on and the next pulse is switched at its time.
     fresh();
     const auto t0 = startBusPulse(104);
-    const uint sm = static_cast<uint>(timer_emulation::pioTx.sm);
+    const uint sm = static_cast<uint>(timer_emulation::busOf(TIMER16_1).tx.sm);
     SECTION("confirmation missing: the state machine switches no edge")
     {
         sim::pioSmHalt(sm);
@@ -204,17 +204,17 @@ TEST_CASE("RP2350 timer PIO: the bus timer claims one alarm and the TX state mac
     fresh();
     timer16_1.begin();
     REQUIRE(timer_emulation::timers[TIMER16_1].alarmNum >= 0);
-    REQUIRE(timer_emulation::pioTx.sm >= 0);
-    const uint sm = static_cast<uint>(timer_emulation::pioTx.sm);
+    REQUIRE(timer_emulation::busOf(TIMER16_1).tx.sm >= 0);
+    const uint sm = static_cast<uint>(timer_emulation::busOf(TIMER16_1).tx.sm);
     CHECK(sim::pioSmClaimed(sm));
     CHECK(sim::pioSmEnabled(sm));
-    CHECK(static_cast<int>(sm) != timer_emulation::pioRx.sm);
+    CHECK(static_cast<int>(sm) != timer_emulation::busOf(TIMER16_1).rx.sm);
     CHECK(sim::pioProgramWordsUsed() == timer_emulation::TxProgramLength + timer_emulation::RxProgramLength);
     CHECK(sim::pioSmStarts(sm) == 1); // synchronised to TIMERAWL at the first attempt
     CHECK_FALSE(sim::pinLevel(PIN_EIB_TX));
 
     timer16_1.end();
-    CHECK(timer_emulation::pioTx.sm == -1);
+    CHECK(timer_emulation::busOf(TIMER16_1).tx.sm == -1);
     CHECK_FALSE(sim::pioSmClaimed(sm));
     CHECK(sim::pioProgramWordsUsed() == 0);
     // three alarms are free again
@@ -252,10 +252,10 @@ TEST_CASE("RP2350 timer PIO: begin() claims the RX state machine and two DMA cha
 {
     fresh();
     timer16_1.begin();
-    REQUIRE(timer_emulation::pioRx.sm >= 0);
-    const uint sm = static_cast<uint>(timer_emulation::pioRx.sm);
-    const uint drain = static_cast<uint>(timer_emulation::pioRx.drainChannel);
-    const uint stamp = static_cast<uint>(timer_emulation::pioRx.stampChannel);
+    REQUIRE(timer_emulation::busOf(TIMER16_1).rx.sm >= 0);
+    const uint sm = static_cast<uint>(timer_emulation::busOf(TIMER16_1).rx.sm);
+    const uint drain = static_cast<uint>(timer_emulation::busOf(TIMER16_1).rx.drainChannel);
+    const uint stamp = static_cast<uint>(timer_emulation::busOf(TIMER16_1).rx.stampChannel);
     CHECK(sim::pioSmClaimed(sm));
     CHECK(sim::pioSmEnabled(sm));
     CHECK(sim::pioProgramWordsUsed() == timer_emulation::RxProgramLength + timer_emulation::TxProgramLength);
@@ -264,7 +264,7 @@ TEST_CASE("RP2350 timer PIO: begin() claims the RX state machine and two DMA cha
     CHECK(drain != stamp);
 
     timer16_1.end();
-    CHECK(timer_emulation::pioRx.sm == -1);
+    CHECK(timer_emulation::busOf(TIMER16_1).rx.sm == -1);
     CHECK_FALSE(sim::pioSmClaimed(sm));
     CHECK(sim::pioProgramWordsUsed() == 0);
     CHECK_FALSE(sim::dmaChannelClaimed(drain));

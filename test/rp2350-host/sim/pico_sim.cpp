@@ -1730,6 +1730,39 @@ bool dma_channel_get_irq1_status(const uint channel)
     return (s.dmaInts1 & (1u << channel)) != 0 && s.dma[channel].irq1Enabled;
 }
 
+void dma_irqn_set_channel_enabled(const uint irq_index, const uint channel, const bool enabled)
+{
+    if (irq_index == 0)
+    {
+        dma_channel_set_irq0_enabled(channel, enabled);
+    }
+    else
+    {
+        dma_channel_set_irq1_enabled(channel, enabled);
+    }
+}
+
+void dma_irqn_acknowledge_channel(const uint irq_index, const uint channel)
+{
+    if (irq_index == 0)
+    {
+        dma_channel_acknowledge_irq0(channel);
+    }
+    else
+    {
+        dma_channel_acknowledge_irq1(channel);
+    }
+}
+
+bool dma_irqn_get_channel_status(const uint irq_index, const uint channel)
+{
+    if (irq_index == 0)
+    {
+        return (s.dmaInts0 & (1u << channel)) != 0 && s.dma[channel].irq0Enabled;
+    }
+    return dma_channel_get_irq1_status(channel);
+}
+
 // ---- simulation control ----
 namespace sim
 {

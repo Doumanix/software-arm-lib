@@ -1,16 +1,19 @@
 /*
- *  timer_pio_tx.cpp - RP2350 emulation of the LPC11xx timers: the PWM output of the bus timer (PIN_EIB_TX,
+ *  timer_pio_tx.cpp - RP2350 emulation of the LPC11xx timers: the PWM output of a bus timer (the TX pin of its bus,
  *                     MAT0 starts the pulse, the cycle reset by MAT2 ends it) by a PIO state machine.
  *
- *  The state machine has its own copy of the system time and switches PIN_EIB_TX at the planned edge times,
+ *  The state machine has its own copy of the system time and switches the TX pin at the planned edge times,
  *  independent of the interrupts, like the PWM hardware of the LPC11xx. The timer emulation (timer.cpp) plans
  *  the edges with pioPlanTxEdge() and takes a switched edge over in its alarm interrupt (pioTxTakeOver()).
+ *  The functions take the bus (BusLine) as parameter: bus 0 (timer16_1, PIN_EIB_TX in PIO0) and the further buses
+ *  (bus_extra.cpp) share them.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.
  */
 #include "timer_emulation.h"
+#include "sblib/digital_pin.h"
 #include "sblib/io_pin_names.h"
 #include "sblib/utils.h"
 
@@ -24,13 +27,18 @@ using namespace timer_emulation;
 
 namespace timer_emulation
 {
-    PioTx pioTx;
+    BusLine busLines[BUS_COUNT];
     uint16_t txProgramInstructions[TxProgramLength];
 }
 
 namespace
 {
     constexpr uint32_t TxSmHz = 1000000 * TxCyclesPerUs;
+    constexpr uint32_t MAX_SM_DIVIDER = 0xffffu; // integer part of the clock divider of a state machine
+    constexpr uint TX_FIFO_DEPTH = 4;            // words of the TX FIFO of a state machine (not joined)
+    constexpr uint PAIR_WORDS = 2;               // a pair of edge times
+    // The highest TX FIFO level with room for a pair
+    constexpr uint ROOM_FOR_PAIR = TX_FIFO_DEPTH - PAIR_WORDS;
     // The state machine switches an edge about 0.5 us into its microsecond: wait this long for the confirmation
     constexpr int32_t PioConfirmWaitUs = 3;
     constexpr int PioSyncAttempts = 5;
@@ -121,9 +129,9 @@ namespace
     }
 
     // Execute an instruction on the stopped TX state machine
-    void TIMER_RAM_FUNC(pioTxExec)(const uint instr)
+    void TIMER_RAM_FUNC(pioTxExec)(const BusLine& bus, const uint instr)
     {
-        pio_sm_exec(BusPio, static_cast<uint>(pioTx.sm), instr);
+        pio_sm_exec(bus.pio, static_cast<uint>(bus.tx.sm), instr);
         waitTicks(PioExecTicks);
     }
 
@@ -134,37 +142,37 @@ namespace
      * TX is LOW, no edge planned. Called with disabled interrupts.
      * @return true if the start was within the microsecond startUs
      */
-    bool TIMER_RAM_FUNC(pioTxStartSynchronised)()
+    bool TIMER_RAM_FUNC(pioTxStartSynchronised)(BusLine& bus)
     {
-        const uint sm = static_cast<uint>(pioTx.sm);
-        pio_sm_set_enabled(BusPio, sm, false);
-        pio_sm_clear_fifos(BusPio, sm);
-        pio_sm_restart(BusPio, sm);
-        pioTxExec(pio_encode_set(pio_pins, 0));
-        pioTxExec(pio_encode_mov(pio_isr, pio_null));
-        pioTxExec(pio_encode_jmp(static_cast<uint>(pioTx.programOffset) + TxProgramStart));
+        const uint sm = static_cast<uint>(bus.tx.sm);
+        pio_sm_set_enabled(bus.pio, sm, false);
+        pio_sm_clear_fifos(bus.pio, sm);
+        pio_sm_restart(bus.pio, sm);
+        pioTxExec(bus, pio_encode_set(pio_pins, 0));
+        pioTxExec(bus, pio_encode_mov(pio_isr, pio_null));
+        pioTxExec(bus, pio_encode_jmp(static_cast<uint>(bus.tx.programOffset) + TxProgramStart));
         const uint32_t startUs = nowUs() + PioSyncLeadUs;
-        pio_sm_put(BusPio, sm, 0u - startUs);
-        pioTxExec(pio_encode_pull(false, true));
-        pioTxExec(pio_encode_mov(pio_x, pio_osr));
-        pioTxExec(pio_encode_mov(pio_osr, pio_null));
+        pio_sm_put(bus.pio, sm, 0u - startUs);
+        pioTxExec(bus, pio_encode_pull(false, true));
+        pioTxExec(bus, pio_encode_mov(pio_x, pio_osr));
+        pioTxExec(bus, pio_encode_mov(pio_osr, pio_null));
         while (static_cast<int32_t>(startUs - nowUs()) > 0)
         {
             // wait for the tick of startUs
         }
-        pio_enable_sm_mask_in_sync(BusPio, 1u << sm);
+        pio_enable_sm_mask_in_sync(bus.pio, 1u << sm);
         const bool inTime = (nowUs() == startUs);
-        pioTx.plannedCount = 0;
-        pioTx.high = false;
+        bus.tx.plannedCount = 0;
+        bus.tx.high = false;
         return inTime;
     }
 
     // Start the TX state machine synchronised to TIMERAWL, several attempts. Called with disabled interrupts.
-    void TIMER_RAM_FUNC(pioTxSynchronise)()
+    void TIMER_RAM_FUNC(pioTxSynchronise)(BusLine& bus)
     {
         for (int attempt = 0; attempt < PioSyncAttempts; ++attempt)
         {
-            if (pioTxStartSynchronised())
+            if (pioTxStartSynchronised(bus))
             {
                 return;
             }
@@ -173,27 +181,28 @@ namespace
     }
 
     // Wait for room for a pair of edge times in the TX FIFO of the state machine
-    void TIMER_RAM_FUNC(pioTxWaitForRoom)()
+    void TIMER_RAM_FUNC(pioTxWaitForRoom)(const BusLine& bus)
     {
-        const uint sm = static_cast<uint>(pioTx.sm);
+        const uint sm = static_cast<uint>(bus.tx.sm);
         const uint32_t startUs = nowUs();
-        while (pio_sm_get_tx_fifo_level(BusPio, sm) > 2 && static_cast<int32_t>(nowUs() - startUs) < PioSendWaitUs)
+        while (pio_sm_get_tx_fifo_level(bus.pio, sm) > ROOM_FOR_PAIR &&
+               static_cast<int32_t>(nowUs() - startUs) < PioSendWaitUs)
         {
             // the state machine takes one pair per microsecond without an edge
         }
-        if (pio_sm_get_tx_fifo_level(BusPio, sm) > 2)
+        if (pio_sm_get_tx_fifo_level(bus.pio, sm) > ROOM_FOR_PAIR)
         {
             fatalError(); // the state machine takes no edge times (not expected)
         }
     }
 
     // Give the TX state machine a pair of edge times (encoded -t, 0 = none)
-    void TIMER_RAM_FUNC(pioTxSend)(const uint32_t first, const uint32_t second)
+    void TIMER_RAM_FUNC(pioTxSend)(const BusLine& bus, const uint32_t first, const uint32_t second)
     {
-        pioTxWaitForRoom();
-        const uint sm = static_cast<uint>(pioTx.sm);
-        pio_sm_put(BusPio, sm, first);
-        pio_sm_put(BusPio, sm, second);
+        pioTxWaitForRoom(bus);
+        const uint sm = static_cast<uint>(bus.tx.sm);
+        pio_sm_put(bus.pio, sm, first);
+        pio_sm_put(bus.pio, sm, second);
     }
 
     // Delay of the alarm that takes over a planned edge: one microsecond after it
@@ -241,11 +250,11 @@ namespace
 namespace timer_emulation
 {
     // A pulse end is planned in the TX state machine
-    bool TIMER_RAM_FUNC(pioTxEndPlanned)()
+    bool TIMER_RAM_FUNC(pioTxEndPlanned)(const BusLine& bus)
     {
-        for (uint8_t i = 0; i < pioTx.plannedCount; ++i)
+        for (uint8_t i = 0; i < bus.tx.plannedCount; ++i)
         {
-            if (!pioTx.planned[i].rising)
+            if (!bus.tx.planned[i].rising)
             {
                 return true;
             }
@@ -261,52 +270,52 @@ namespace timer_emulation
      * - TX HIGH without a pulse of the emulation (not expected) ends as soon as possible.
      * @return microseconds until the match processing takes over the first planned edge, 0 if none is planned
      */
-    uint32_t TIMER_RAM_FUNC(pioPlanTxEdge)(const uint8_t timerNum, const uint32_t now)
+    uint32_t TIMER_RAM_FUNC(pioPlanTxEdge)(BusLine& bus, const uint8_t timerNum, const uint32_t now)
     {
         const TimerState& st = timers[timerNum];
-        if (pioTx.plannedCount > 0 && static_cast<int32_t>(pioTx.planned[0].edgeUs - now) < PioTargetLeadUs)
+        if (bus.tx.plannedCount > 0 && static_cast<int32_t>(bus.tx.planned[0].edgeUs - now) < PioTargetLeadUs)
         {
-            return takeOverDelay(pioTx.planned[0].edgeUs, now);
+            return takeOverDelay(bus.tx.planned[0].edgeUs, now);
         }
 
         bool wanted = false;
         uint32_t wantedUs = 0;
         bool rising = false;
         uint32_t alarmUs = 0;
-        if (pioTx.high && !st.matchLevel[PwmStartChannel])
+        if (bus.tx.high && !st.matchLevel[PwmStartChannel])
         {
             wanted = true;
             wantedUs = now;
         }
-        else if (nextPwmEdge(timerNum, now, wantedUs, alarmUs, rising) && rising != pioTx.high)
+        else if (nextPwmEdge(timerNum, now, wantedUs, alarmUs, rising) && rising != bus.tx.high)
         {
             wanted = true; // (an edge to the level TX has already, after a resync, is not needed)
         }
 
         if (!wanted)
         {
-            if (pioTx.plannedCount > 0 && pioTx.planned[0].rising)
+            if (bus.tx.plannedCount > 0 && bus.tx.planned[0].rising)
             {
-                pioTxSend(0, 0);
-                pioTx.plannedCount = 0;
+                pioTxSend(bus, 0, 0);
+                bus.tx.plannedCount = 0;
             }
-            if (pioTx.plannedCount == 0)
+            if (bus.tx.plannedCount == 0)
             {
                 return 0;
             }
-            return takeOverDelay(pioTx.planned[0].edgeUs, now);
+            return takeOverDelay(bus.tx.planned[0].edgeUs, now);
         }
 
         uint32_t firstUs = wantedUs;
         // The lead counts from the write of the pair: wait for room in the TX FIFO first (pioTxSend() then writes at
         // once, interrupts are disabled). Also if no pair follows: the decisions below need the time after the wait,
         // and a FIFO still full after PioSendWaitUs means a state machine that takes nothing (not expected).
-        pioTxWaitForRoom();
+        pioTxWaitForRoom(bus);
         const uint32_t sendUs = nowUs();
         // The planned edge became fixed meanwhile (the time advanced while computing): keep it
-        if (pioTx.plannedCount > 0 && static_cast<int32_t>(pioTx.planned[0].edgeUs - sendUs) < PioTargetLeadUs)
+        if (bus.tx.plannedCount > 0 && static_cast<int32_t>(bus.tx.planned[0].edgeUs - sendUs) < PioTargetLeadUs)
         {
-            return takeOverDelay(pioTx.planned[0].edgeUs, now);
+            return takeOverDelay(bus.tx.planned[0].edgeUs, now);
         }
         if (static_cast<int32_t>(firstUs - sendUs) < PioTargetLeadUs)
         {
@@ -323,12 +332,12 @@ namespace timer_emulation
             secondUs = 1;
         }
 
-        const PioTxEdge& planned = pioTx.planned[0];
-        const bool sameFirst = pioTx.plannedCount > 0 && planned.rising == rising && planned.wantedUs == wantedUs;
-        bool sameSecond = (pioTx.plannedCount == 1 && !withEnd);
-        if (pioTx.plannedCount == 2 && withEnd)
+        const PioTxEdge& planned = bus.tx.planned[0];
+        const bool sameFirst = bus.tx.plannedCount > 0 && planned.rising == rising && planned.wantedUs == wantedUs;
+        bool sameSecond = (bus.tx.plannedCount == 1 && !withEnd);
+        if (bus.tx.plannedCount == 2 && withEnd)
         {
-            sameSecond = (pioTx.planned[1].edgeUs == secondUs);
+            sameSecond = (bus.tx.planned[1].edgeUs == secondUs);
         }
         if (sameFirst && sameSecond)
         {
@@ -340,17 +349,17 @@ namespace timer_emulation
         {
             encodedSecond = 0u - secondUs;
         }
-        pioTxSend(0u - firstUs, encodedSecond);
-        pioTx.planned[0].edgeUs = firstUs;
-        pioTx.planned[0].wantedUs = wantedUs;
-        pioTx.planned[0].rising = rising;
-        pioTx.plannedCount = 1;
+        pioTxSend(bus, 0u - firstUs, encodedSecond);
+        bus.tx.planned[0].edgeUs = firstUs;
+        bus.tx.planned[0].wantedUs = wantedUs;
+        bus.tx.planned[0].rising = rising;
+        bus.tx.plannedCount = 1;
         if (withEnd)
         {
-            pioTx.planned[1].edgeUs = secondUs;
-            pioTx.planned[1].wantedUs = secondUs;
-            pioTx.planned[1].rising = false;
-            pioTx.plannedCount = 2;
+            bus.tx.planned[1].edgeUs = secondUs;
+            bus.tx.planned[1].wantedUs = secondUs;
+            bus.tx.planned[1].rising = false;
+            bus.tx.plannedCount = 2;
         }
         return takeOverDelay(firstUs, now);
     }
@@ -362,98 +371,158 @@ namespace timer_emulation
      * @param confirmed false if the synchronisation was lost: TX is LOW now, also after a pulse start
      * @return true if an edge was taken over (rising, edgeUs, confirmed)
      */
-    bool TIMER_RAM_FUNC(pioTxTakeOver)(bool& rising, uint32_t& edgeUs, bool& confirmed)
+    bool TIMER_RAM_FUNC(pioTxTakeOver)(BusLine& bus, bool& rising, uint32_t& edgeUs, bool& confirmed)
     {
         const uint32_t entryUs = nowUs();
-        if (pioTx.plannedCount == 0 || static_cast<int32_t>(entryUs - pioTx.planned[0].edgeUs) < 0)
+        if (bus.tx.plannedCount == 0 || static_cast<int32_t>(entryUs - bus.tx.planned[0].edgeUs) < 0)
         {
             return false;
         }
-        const uint sm = static_cast<uint>(pioTx.sm);
-        rising = pioTx.planned[0].rising;
-        edgeUs = pioTx.planned[0].edgeUs;
-        pioTx.planned[0] = pioTx.planned[1];
-        --pioTx.plannedCount;
+        const uint sm = static_cast<uint>(bus.tx.sm);
+        rising = bus.tx.planned[0].rising;
+        edgeUs = bus.tx.planned[0].edgeUs;
+        bus.tx.planned[0] = bus.tx.planned[1];
+        --bus.tx.plannedCount;
 
-        while (pio_sm_is_rx_fifo_empty(BusPio, sm) && static_cast<int32_t>(nowUs() - edgeUs) < PioConfirmWaitUs)
+        while (pio_sm_is_rx_fifo_empty(bus.pio, sm) && static_cast<int32_t>(nowUs() - edgeUs) < PioConfirmWaitUs)
         {
             // wait for the confirmation of the edge
         }
         confirmed = false;
-        if (!pio_sm_is_rx_fifo_empty(BusPio, sm))
+        if (!pio_sm_is_rx_fifo_empty(bus.pio, sm))
         {
-            confirmed = (pio_sm_get(BusPio, sm) == 0u - edgeUs);
+            confirmed = (pio_sm_get(bus.pio, sm) == 0u - edgeUs);
         }
         if (confirmed)
         {
-            pioTx.high = rising;
+            bus.tx.high = rising;
         }
         else
         {
             const uint32_t irqState = save_and_disable_interrupts();
-            pioTxSynchronise(); // TX LOW, nothing planned
+            pioTxSynchronise(bus); // TX LOW, nothing planned
             restore_interrupts(irqState);
         }
         return true;
     }
 
-    // Start the TX state machine (Timer::begin() of the bus timer)
-    void pioTxBegin()
+    BusLine* otherBusIn(const BusLine& bus)
+    {
+        for (BusLine& other: busLines)
+        {
+            if (&other != &bus && other.pio == bus.pio && other.tx.sm >= 0)
+            {
+                return &other;
+            }
+        }
+        return nullptr;
+    }
+
+    // Start the TX state machine of the bus (Timer::begin() of the bus timer)
+    void pioTxBegin(BusLine& bus)
     {
         const uint32_t sysHz = clock_get_hz(clk_sys);
-        if (sysHz % TxSmHz != 0 || sysHz / TxSmHz > 0xffffu)
+        if (sysHz % TxSmHz != 0 || sysHz / TxSmHz > MAX_SM_DIVIDER)
         {
             fatalError(); // the state machine needs an integer divider to 10 MHz
         }
-        pioTx = PioTx{};
-        buildTxProgram();
-        pioTx.sm = pio_claim_unused_sm(BusPio, true);
-        pioTx.programOffset = pio_add_program(BusPio, &txProgram);
-        const uint sm = static_cast<uint>(pioTx.sm);
-        const uint offset = static_cast<uint>(pioTx.programOffset);
+        bus.tx = PioTx{};
+        bus.tx.sm = pio_claim_unused_sm(bus.pio, true);
+        // The program of another bus in the same PIO block, or a copy loaded now
+        const BusLine* other = otherBusIn(bus);
+        if (other != nullptr)
+        {
+            bus.tx.programOffset = other->tx.programOffset;
+        }
+        else
+        {
+            buildTxProgram();
+            bus.tx.programOffset = pio_add_program(bus.pio, &txProgram);
+            bus.tx.ownProgram = true;
+        }
+        const uint sm = static_cast<uint>(bus.tx.sm);
+        const uint offset = static_cast<uint>(bus.tx.programOffset);
 
         pio_sm_config smConfig = pio_get_default_sm_config();
         sm_config_set_wrap(&smConfig, offset + TxProgramStart, offset + TxProgramWrap);
-        sm_config_set_out_pins(&smConfig, PIN_EIB_TX, 1);
-        sm_config_set_set_pins(&smConfig, PIN_EIB_TX, 1);
-        sm_config_set_in_pins(&smConfig, PIN_EIB_TX);
-        sm_config_set_mov_status(&smConfig, STATUS_TX_LESSTHAN, 2);
+        sm_config_set_out_pins(&smConfig, bus.txGpio, 1);
+        sm_config_set_set_pins(&smConfig, bus.txGpio, 1);
+        sm_config_set_in_pins(&smConfig, bus.txGpio);
+        sm_config_set_mov_status(&smConfig, STATUS_TX_LESSTHAN, PAIR_WORDS);
         sm_config_set_clkdiv_int_frac(&smConfig, static_cast<uint16_t>(sysHz / TxSmHz), 0);
-        pio_sm_init(BusPio, sm, offset + TxProgramStart, &smConfig);
-        pio_sm_set_consecutive_pindirs(BusPio, sm, PIN_EIB_TX, 1, true);
-        pio_gpio_init(BusPio, PIN_EIB_TX);
+        pio_sm_init(bus.pio, sm, offset + TxProgramStart, &smConfig);
+        pio_sm_set_consecutive_pindirs(bus.pio, sm, bus.txGpio, 1, true);
+        pio_gpio_init(bus.pio, bus.txGpio);
 
         const uint32_t irqState = save_and_disable_interrupts();
-        pioTxSynchronise();
+        pioTxSynchronise(bus);
         restore_interrupts(irqState);
     }
 
-    // Stop the TX state machine, TX LOW by SIO (Timer::end() of the bus timer)
-    void pioTxEnd()
+    // Stop the TX state machine of the bus, TX LOW by SIO (Timer::end() of the bus timer)
+    void pioTxEnd(BusLine& bus)
     {
-        if (pioTx.sm < 0)
+        if (bus.tx.sm < 0)
         {
             return;
         }
-        const uint sm = static_cast<uint>(pioTx.sm);
-        pio_sm_set_enabled(BusPio, sm, false);
-        pioTxExec(pio_encode_set(pio_pins, 0));
-        gpio_set_function(PIN_EIB_TX, GPIO_FUNC_SIO);
-        pio_remove_program(BusPio, &txProgram, static_cast<uint>(pioTx.programOffset));
-        pio_sm_unclaim(BusPio, sm);
-        pioTx = PioTx{};
+        const uint sm = static_cast<uint>(bus.tx.sm);
+        pio_sm_set_enabled(bus.pio, sm, false);
+        pioTxExec(bus, pio_encode_set(pio_pins, 0));
+        gpio_set_function(bus.txGpio, GPIO_FUNC_SIO);
+        // The program stays for another bus in the same PIO block, which removes it then
+        BusLine* other = otherBusIn(bus);
+        if (other != nullptr && bus.tx.ownProgram)
+        {
+            other->tx.ownProgram = true;
+        }
+        else if (bus.tx.ownProgram)
+        {
+            pio_remove_program(bus.pio, &txProgram, static_cast<uint>(bus.tx.programOffset));
+        }
+        pio_sm_unclaim(bus.pio, sm);
+        bus.tx = PioTx{};
     }
 
-    // The TX state machine runs (between pioTxBegin() and pioTxEnd())
-    bool TIMER_RAM_FUNC(pioTxRunning)()
+    // The TX state machine of the bus runs (between pioTxBegin() and pioTxEnd())
+    bool TIMER_RAM_FUNC(pioTxRunning)(const BusLine& bus)
     {
-        return pioTx.sm >= 0;
+        return bus.tx.sm >= 0;
     }
 
     // Time of the first edge planned in the TX state machine (pioTxTakeOver() takes it over), if any
-    uint32_t TIMER_RAM_FUNC(pioTxFirstPlannedUs)()
+    uint32_t TIMER_RAM_FUNC(pioTxFirstPlannedUs)(const BusLine& bus)
     {
-        return pioTx.planned[0].edgeUs;
+        return bus.tx.planned[0].edgeUs;
+    }
+
+    void busPinsBegin(const uint8_t timerNum)
+    {
+        BusLine& bus = busOf(timerNum);
+        if (timerNum == TIMER16_1)
+        {
+            bus.pio = BusPio;
+            bus.rxGpio = digitalPinToGpio(PIN_EIB_RX);
+            bus.txGpio = digitalPinToGpio(PIN_EIB_TX);
+        }
+        if (bus.pio == nullptr)
+        {
+            fatalError(); // the timer of a further bus is an ExtraBusTimer with the hardware of its line
+        }
+        bus.timerNum = timerNum;
+        // SIO output latch LOW (no pulse) for the time the pin is not driven by the state machine. The direction
+        // is set by pinMode(<TX pin>, OUTPUT_MATCH).
+        gpio_put(bus.txGpio, false);
+        pioTxBegin(bus);
+        pioRxBegin(bus);
+    }
+
+    void busPinsEnd(const uint8_t timerNum)
+    {
+        BusLine& bus = busOf(timerNum);
+        pioTxEnd(bus);
+        pioRxEnd(bus);
+        gpio_put(bus.txGpio, false);
     }
 
 } // namespace timer_emulation

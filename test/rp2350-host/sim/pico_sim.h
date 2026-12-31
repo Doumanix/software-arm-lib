@@ -353,6 +353,10 @@ void dma_channel_set_irq1_enabled(uint channel, bool enabled);
 void dma_channel_acknowledge_irq1(uint channel);
 // INTS1 bit of the channel: its transfer ended with the interrupt 1 enabled
 bool dma_channel_get_irq1_status(uint channel);
+// The functions of DMA_IRQ_0 + irq_index (0 or 1), as in hardware/dma.h of the SDK
+void dma_irqn_set_channel_enabled(uint irq_index, uint channel, bool enabled);
+void dma_irqn_acknowledge_channel(uint irq_index, uint channel);
+bool dma_irqn_get_channel_status(uint irq_index, uint channel);
 
 // ---- simulation control for the tests ----
 namespace sim
