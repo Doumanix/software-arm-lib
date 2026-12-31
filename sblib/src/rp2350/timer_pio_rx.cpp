@@ -79,9 +79,9 @@ namespace
      */
     void TIMER_RAM_FUNC(pioRxIrq)()
     {
-        for (BusLine& bus: busLines)
+        for (int index = 0; index < BUS_COUNT; ++index)
         {
-            PioRx& rx = bus.rx;
+            PioRx& rx = busLines[index].rx;
             if (rx.sm < 0 || !dma_channel_get_irq0_status(static_cast<uint>(rx.stampChannel)))
             {
                 continue;
@@ -94,7 +94,7 @@ namespace
             }
             rx.hasEdge = true;
             rx.lastEdgeUs = edgeUs;
-            captureEventAt(bus.timerNum, CAP0, edgeUs);
+            captureEventAt(timerOfBus(index), CAP0, edgeUs);
         }
     }
 

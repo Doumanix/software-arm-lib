@@ -509,7 +509,6 @@ namespace timer_emulation
         {
             fatalError(); // the timer of a further bus is an ExtraBusTimer with the hardware of its line
         }
-        bus.timerNum = timerNum;
         // SIO output latch LOW (no pulse) for the time the pin is not driven by the state machine. The direction
         // is set by pinMode(<TX pin>, OUTPUT_MATCH).
         gpio_put(bus.txGpio, false);

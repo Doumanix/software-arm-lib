@@ -172,7 +172,6 @@ namespace timer_emulation
         PIO pio = nullptr; // nullptr: a further bus without ExtraBusTimer
         uint32_t rxGpio = 0;
         uint32_t txGpio = 0;
-        uint8_t timerNum = 0; // the timer of the bus
         PioTx tx;
         PioRx rx;
     };
@@ -237,6 +236,16 @@ namespace timer_emulation
             return busLines[timerNum - FIRST_EXTRA_BUS_TIMER + 1];
         }
         return busLines[0];
+    }
+
+    // The timer of the bus busLines[index] (the inverse of busOf()): a constant for bus 0 with one bus
+    inline uint8_t timerOfBus(const int index)
+    {
+        if (BUS_COUNT > 1 && index > 0)
+        {
+            return static_cast<uint8_t>(FIRST_EXTRA_BUS_TIMER + index - 1);
+        }
+        return TIMER16_1;
     }
 
     // Timer emulation (timer.cpp)
