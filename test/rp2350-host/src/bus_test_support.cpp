@@ -32,10 +32,10 @@ namespace bustest
     TestCallback callback;
     std::unique_ptr<TestBus> bus;
 
-    std::vector<Pulse> txPulses()
+    std::vector<Pulse> txPulses(const uint gpio)
     {
         std::vector<Pulse> result;
-        const auto& log = sim::pinLog(PIN_EIB_TX);
+        const auto& log = sim::pinLog(gpio);
         for (size_t i = 0; i + 1 < log.size(); ++i)
         {
             if (log[i].level && !log[i + 1].level)
@@ -44,6 +44,11 @@ namespace bustest
             }
         }
         return result;
+    }
+
+    std::vector<Pulse> txPulses()
+    {
+        return txPulses(PIN_EIB_TX);
     }
 
     std::vector<SentChar> decodePulses(const std::vector<Pulse>& pulses)
@@ -102,14 +107,19 @@ namespace bustest
         return decodePulses(txPulses());
     }
 
-    void remoteSend(const uint64_t startUs, const std::vector<uint8_t>& bytes)
+    std::vector<SentChar> decodeTx(const uint gpio)
+    {
+        return decodePulses(txPulses(gpio));
+    }
+
+    void remoteSend(const uint line, const uint64_t startUs, const std::vector<uint8_t>& bytes)
     {
         for (size_t n = 0; n < bytes.size(); ++n)
         {
             const uint64_t charStart = startUs + n * CharBits * BitTime;
             const uint8_t b = bytes[n];
             int ones = 0;
-            sim::remoteLow(charStart, PulseTime); // start bit
+            sim::remoteLow(line, charStart, PulseTime); // start bit
             for (uint32_t bit = 0; bit < 8; ++bit)
             {
                 if (b & (1u << bit))
@@ -118,14 +128,19 @@ namespace bustest
                 }
                 else
                 {
-                    sim::remoteLow(charStart + (bit + 1) * BitTime, PulseTime);
+                    sim::remoteLow(line, charStart + (bit + 1) * BitTime, PulseTime);
                 }
             }
             if (ones % 2 == 0) // even parity: parity bit 0
             {
-                sim::remoteLow(charStart + 9 * BitTime, PulseTime);
+                sim::remoteLow(line, charStart + 9 * BitTime, PulseTime);
             }
         }
+    }
+
+    void remoteSend(const uint64_t startUs, const std::vector<uint8_t>& bytes)
+    {
+        remoteSend(0, startUs, bytes);
     }
 
     std::vector<uint8_t> withChecksum(std::vector<uint8_t> tel)
