@@ -21,6 +21,8 @@
 
 sim_timer_hw_t sim_timer_hw = {};
 sim_pio_hw_t sim_pio0_hw = {};
+sim_pio_hw_t sim_pio1_hw = {};
+sim_pio_hw_t sim_pio2_hw = {};
 
 namespace
 {
@@ -87,6 +89,31 @@ namespace
         uint32_t remaining = 0; // transfers left in the running sequence
         bool busy = false;
         bool irq0Enabled = false;
+        bool irq1Enabled = false;
+    };
+
+    // A PIO block: instruction memory, state machines, its outputs to the GPIOs
+    struct PioBlock
+    {
+        uint16_t memory[PIO_INSTRUCTION_COUNT] = {};
+        uint32_t memoryUsed = 0;                           // bit per instruction word
+        uint8_t programLength[PIO_INSTRUCTION_COUNT] = {}; // length of the program loaded at an offset
+        bool dir[NUM_BANK0_GPIOS] = {};                    // output direction (pindirs)
+        bool out[NUM_BANK0_GPIOS] = {};                    // output value
+        PioSm sms[NUM_PIO_STATE_MACHINES];
+        std::vector<sim::PioPut> puts[NUM_PIO_STATE_MACHINES]; // sim::pioPutLog()
+    };
+
+    // A bus line (sim::connectBus(), sim::connectLine())
+    struct Line
+    {
+        uint tx = 0;
+        uint rx = 0;
+        uint32_t echoDelayUs = 0;
+        bool ownLow = false; // our transmitter pulls the bus low (after the echo delay)
+        int remoteLows = 0;  // number of other senders pulling the bus low
+        bool busLow = false;
+        std::vector<sim::PinEvent> log;
     };
 
     struct Event
@@ -134,27 +161,16 @@ namespace
         std::vector<Event> events;
         uint64_t eventSeq = 0;
 
-        bool busConnected = false;
-        uint busTx = 0;
-        uint busRx = 0;
-        uint32_t echoDelayUs = 0;
-        bool ownLow = false; // our transmitter pulls the bus low (after the echo delay)
-        int remoteLows = 0;  // number of other senders pulling the bus low
-        bool busLow = false;
-        std::vector<sim::PinEvent> busLog;
+        std::vector<Line> lines; // line 0: sim::connectBus()
 
         uint32_t sysClockHz = SYS_CLK_HZ;
-        uint16_t pioMemory[PIO_INSTRUCTION_COUNT] = {};
-        uint32_t pioMemoryUsed = 0;                           // bit per instruction word
-        uint8_t pioProgramLength[PIO_INSTRUCTION_COUNT] = {}; // length of the program loaded at an offset
-        bool pioOwned[GpioCount] = {};                        // GPIO with a PIO function
-        bool sioLatch[GpioCount] = {};                        // SIO output of such a GPIO
-        bool pioDir[GpioCount] = {};                          // PIO output direction (pindirs)
-        bool pioOut[GpioCount] = {};                          // PIO output value
-        PioSm sms[NUM_PIO_STATE_MACHINES];
-        std::vector<sim::PioPut> pioPuts[NUM_PIO_STATE_MACHINES]; // sim::pioPutLog()
+        PioBlock pios[NUM_PIOS];
+        bool pioOwned[GpioCount] = {}; // GPIO with a PIO function
+        uint pioOwner[GpioCount] = {}; // the PIO block of that function
+        bool sioLatch[GpioCount] = {}; // SIO output of such a GPIO
         DmaChannel dma[NUM_DMA_CHANNELS];
         uint32_t dmaInts0 = 0;
+        uint32_t dmaInts1 = 0;
     };
 
     State s;
@@ -231,6 +247,18 @@ namespace
                 }
             }
             return (s.dmaInts0 & enabledMask) != 0;
+        }
+        if (num == DMA_IRQ_1)
+        {
+            uint32_t enabledMask = 0;
+            for (uint32_t ch = 0; ch < NUM_DMA_CHANNELS; ++ch)
+            {
+                if (s.dma[ch].irq1Enabled)
+                {
+                    enabledMask |= 1u << ch;
+                }
+            }
+            return (s.dmaInts1 & enabledMask) != 0;
         }
         return false;
     }
@@ -428,24 +456,25 @@ namespace
 
     void pioFallingEdge(uint gpio);
 
-    void updateBus()
+    void updateBus(const uint line)
     {
-        const bool low = s.ownLow || s.remoteLows > 0;
-        if (low == s.busLow)
+        Line& l = s.lines[line];
+        const bool low = l.ownLow || l.remoteLows > 0;
+        if (low == l.busLow)
         {
             return;
         }
-        s.busLow = low;
-        s.busLog.push_back({s.nowUs, !low});
-        s.level[s.busRx] = !low;
+        l.busLow = low;
+        l.log.push_back({s.nowUs, !low});
+        s.level[l.rx] = !low;
         if (low)
         {
-            s.latched[s.busRx] |= GPIO_IRQ_EDGE_FALL;
-            pioFallingEdge(s.busRx);
+            s.latched[l.rx] |= GPIO_IRQ_EDGE_FALL;
+            pioFallingEdge(l.rx);
         }
         else
         {
-            s.latched[s.busRx] |= GPIO_IRQ_EDGE_RISE;
+            s.latched[l.rx] |= GPIO_IRQ_EDGE_RISE;
         }
     }
 
@@ -612,35 +641,39 @@ namespace
             }
         }
 
-        if (s.busConnected && gpio == s.busTx)
+        for (uint line = 0; line < s.lines.size(); ++line)
         {
-            auto apply = [value]()
+            if (gpio != s.lines[line].tx)
             {
-                s.ownLow = value;
-                updateBus();
+                continue;
+            }
+            auto apply = [line, value]()
+            {
+                s.lines[line].ownLow = value;
+                updateBus(line);
             };
-            if (s.echoDelayUs == 0)
+            if (s.lines[line].echoDelayUs == 0)
             {
                 apply();
             }
             else
             {
-                schedule(s.nowUs + s.echoDelayUs, true, apply);
+                schedule(s.nowUs + s.lines[line].echoDelayUs, true, apply);
             }
         }
     }
 
-    // PIO0 drives a GPIO only with the function PIO0 and its output direction (pindirs)
+    // A PIO block drives a GPIO only with its function (PIO0, PIO1, PIO2) and its output direction (pindirs)
     bool pioDrives(const uint gpio)
     {
-        return s.pioOwned[gpio] && s.pioDir[gpio];
+        return s.pioOwned[gpio] && s.pios[s.pioOwner[gpio]].dir[gpio];
     }
 
-    // Output of PIO0 to a GPIO: the pin follows only if PIO0 drives it
-    void pioWrite(const uint gpio, const bool value)
+    // Output of a PIO block to a GPIO: the pin follows only if this block drives it
+    void pioWrite(const uint block, const uint gpio, const bool value)
     {
-        s.pioOut[gpio] = value;
-        if (pioDrives(gpio))
+        s.pios[block].out[gpio] = value;
+        if (pioDrives(gpio) && s.pioOwner[gpio] == block)
         {
             driveLevel(gpio, value);
         }
@@ -654,10 +687,15 @@ void gpio_set_function(const uint gpio, const gpio_function_t fn)
     ++s.config[gpio].calls;
     s.config[gpio].function = fn;
     s.config[gpio].inputEnabled = true;
-    s.pioOwned[gpio] = (fn == GPIO_FUNC_PIO0);
+    s.pioOwned[gpio] = (fn == GPIO_FUNC_PIO0 || fn == GPIO_FUNC_PIO1 || fn == GPIO_FUNC_PIO2);
+    s.pioOwner[gpio] = 0;
+    if (s.pioOwned[gpio])
+    {
+        s.pioOwner[gpio] = static_cast<uint>(fn - GPIO_FUNC_PIO0);
+    }
     if (pioDrives(gpio))
     {
-        driveLevel(gpio, s.pioOut[gpio]);
+        driveLevel(gpio, s.pios[s.pioOwner[gpio]].out[gpio]);
     }
 }
 
@@ -942,20 +980,54 @@ namespace
 
     constexpr uint16_t RxEdgeProgram[] = {0x20a0, 0x2020, 0x8000}; // wait 1 pin 0, wait 0 pin 0, push noblock
 
-    PioSm& smOf(const PIO pio, const uint sm)
+    // A state machine is named by its slot: PIO block * NUM_PIO_STATE_MACHINES + state machine
+    uint slotOf(const uint block, const uint sm)
     {
-        if (pio != pio0 || sm >= NUM_PIO_STATE_MACHINES)
-        {
-            throw std::logic_error("pico_sim: only PIO0 SM 0..3 simulated");
-        }
-        return s.sms[sm];
+        return block * NUM_PIO_STATE_MACHINES + sm;
     }
 
-    bool programAt(const uint pc, const uint16_t* words, const uint32_t count)
+    uint blockOfSlot(const uint slot)
+    {
+        return slot / NUM_PIO_STATE_MACHINES;
+    }
+
+    PioSm& smOfSlot(const uint slot)
+    {
+        return s.pios[blockOfSlot(slot)].sms[slot % NUM_PIO_STATE_MACHINES];
+    }
+
+    uint blockOf(const PIO pio)
+    {
+        if (pio == pio0)
+        {
+            return 0;
+        }
+        if (pio == pio1)
+        {
+            return 1;
+        }
+        if (pio == pio2)
+        {
+            return 2;
+        }
+        throw std::logic_error("pico_sim: no PIO block");
+    }
+
+    PioSm& smOf(const PIO pio, const uint sm)
+    {
+        const uint block = blockOf(pio);
+        if (sm >= NUM_PIO_STATE_MACHINES)
+        {
+            throw std::logic_error("pico_sim: only SM 0..3 of a PIO block simulated");
+        }
+        return s.pios[block].sms[sm];
+    }
+
+    bool programAt(const PioBlock& block, const uint pc, const uint16_t* words, const uint32_t count)
     {
         for (uint32_t i = 0; i < count; ++i)
         {
-            if (pc + i >= PIO_INSTRUCTION_COUNT || s.pioMemory[pc + i] != words[i])
+            if (pc + i >= PIO_INSTRUCTION_COUNT || block.memory[pc + i] != words[i])
             {
                 return false;
             }
@@ -970,11 +1042,16 @@ namespace
         {
             return static_cast<uint32_t>(s.nowUs);
         }
-        for (uint sm = 0; sm < NUM_PIO_STATE_MACHINES; ++sm)
+        const PIO blocks[NUM_PIOS] = {pio0, pio1, pio2};
+        for (uint block = 0; block < NUM_PIOS; ++block)
         {
-            if (addr == static_cast<const volatile void*>(&sim_pio0_hw.rxf[sm]))
+            for (uint sm = 0; sm < NUM_PIO_STATE_MACHINES; ++sm)
             {
-                PioSm& st = s.sms[sm];
+                if (addr != static_cast<const volatile void*>(&blocks[block]->rxf[sm]))
+                {
+                    continue;
+                }
+                PioSm& st = s.pios[block].sms[sm];
                 if (st.rxFifo.empty())
                 {
                     throw std::logic_error("pico_sim: DMA read of an empty PIO RX FIFO");
@@ -992,15 +1069,20 @@ namespace
         *static_cast<volatile uint32_t*>(addr) = value;
     }
 
+    // The RX DREQs of the PIO blocks: DREQ_PIO0_RX0, DREQ_PIO1_RX0, DREQ_PIO2_RX0 + state machine
     bool dreqActive(const uint dreq)
     {
         if (dreq == DREQ_FORCE)
         {
             return true;
         }
-        if (dreq >= DREQ_PIO0_RX0 && dreq < DREQ_PIO0_RX0 + NUM_PIO_STATE_MACHINES)
+        const uint rxDreqs[NUM_PIOS] = {DREQ_PIO0_RX0, DREQ_PIO1_RX0, DREQ_PIO2_RX0};
+        for (uint block = 0; block < NUM_PIOS; ++block)
         {
-            return !s.sms[dreq - DREQ_PIO0_RX0].rxFifo.empty();
+            if (dreq >= rxDreqs[block] && dreq < rxDreqs[block] + NUM_PIO_STATE_MACHINES)
+            {
+                return !s.pios[block].sms[dreq - rxDreqs[block]].rxFifo.empty();
+            }
         }
         return false;
     }
@@ -1034,6 +1116,10 @@ namespace
                 {
                     s.dmaInts0 |= 1u << ch;
                 }
+                if (c.irq1Enabled)
+                {
+                    s.dmaInts1 |= 1u << ch;
+                }
                 if (c.config.chainTo != ch)
                 {
                     DmaChannel& next = s.dma[c.config.chainTo];
@@ -1058,9 +1144,9 @@ namespace
     }
 
     // The edge time ISR is compared from the microsecond fromUs on
-    void txScheduleEdge(const uint sm, const uint64_t fromUs)
+    void txScheduleEdge(const uint slot, const uint64_t fromUs)
     {
-        PioSm& st = s.sms[sm];
+        PioSm& st = smOfSlot(slot);
         ++st.edgeToken;
         if (st.isr == 0)
         {
@@ -1073,14 +1159,16 @@ namespace
         }
         const uint64_t token = st.edgeToken;
         schedule(fromUs + waitUs, true,
-                 [sm, token]()
+                 [slot, token]()
                  {
-                     PioSm& t = s.sms[sm];
+                     PioSm& t = smOfSlot(slot);
                      if (!t.enabled || t.halted || t.edgeToken != token)
                      {
                          return;
                      }
-                     pioWrite(t.config.outBase, !s.pioOut[t.config.outBase]); // mov pins, ~pins
+                     const uint block = blockOfSlot(slot);
+                     const uint pin = t.config.outBase;
+                     pioWrite(block, pin, !s.pios[block].out[pin]); // mov pins, ~pins
                      if (t.rxFifo.size() < FifoDepth)
                      {
                          uint32_t confirmation = t.isr;
@@ -1093,7 +1181,7 @@ namespace
                      }
                      t.isr = t.osr; // the edge after it, compared from the next microsecond on
                      t.osr = 0;
-                     txScheduleEdge(sm, s.nowUs + 1);
+                     txScheduleEdge(slot, s.nowUs + 1);
                  });
     }
 
@@ -1102,9 +1190,9 @@ namespace
      * microsecond w after the FIFO check of that microsecond is pulled in w + 1 (after its edge compare) and
      * compared from w + 2 on. One pair per microsecond.
      */
-    void txScheduleCommand(const uint sm)
+    void txScheduleCommand(const uint slot)
     {
-        PioSm& st = s.sms[sm];
+        PioSm& st = smOfSlot(slot);
         uint64_t atUs = s.nowUs + 1;
         if (atUs <= st.lastCommandUs)
         {
@@ -1114,9 +1202,9 @@ namespace
         ++st.pendingPairs;
         const uint64_t token = st.commandToken;
         schedule(atUs, true,
-                 [sm, token]()
+                 [slot, token]()
                  {
-                     PioSm& t = s.sms[sm];
+                     PioSm& t = smOfSlot(slot);
                      if (!t.enabled || t.halted || t.commandToken != token || t.txFifo.size() < 2)
                      {
                          return;
@@ -1126,36 +1214,36 @@ namespace
                      t.txFifo.pop_front();
                      t.osr = t.txFifo.front();
                      t.txFifo.pop_front();
-                     txScheduleEdge(sm, s.nowUs + 1);
+                     txScheduleEdge(slot, s.nowUs + 1);
                  });
     }
 
     // Schedule the take over of the complete pairs in the TX FIFO
-    void txScheduleCommands(const uint sm)
+    void txScheduleCommands(const uint slot)
     {
-        PioSm& st = s.sms[sm];
+        PioSm& st = smOfSlot(slot);
         while (st.txFifo.size() >= 2 * (st.pendingPairs + 1))
         {
-            txScheduleCommand(sm);
+            txScheduleCommand(slot);
         }
     }
 
-    void txEnable(const uint sm)
+    void txEnable(const uint slot)
     {
-        PioSm& st = s.sms[sm];
+        PioSm& st = smOfSlot(slot);
         st.enabled = true;
         st.enabledAtUs = s.nowUs;
         ++st.starts;
         st.lastCommandUs = 0;
         st.pendingPairs = 0;
         ++st.commandToken;
-        txScheduleCommands(sm);
-        txScheduleEdge(sm, s.nowUs);
+        txScheduleCommands(slot);
+        txScheduleEdge(slot, s.nowUs);
     }
 
-    void txDisable(const uint sm)
+    void txDisable(const uint slot)
     {
-        PioSm& st = s.sms[sm];
+        PioSm& st = smOfSlot(slot);
         st.x = txX(st, s.nowUs);
         st.enabled = false;
         ++st.edgeToken;
@@ -1166,12 +1254,16 @@ namespace
     void pioFallingEdge(const uint gpio)
     {
         bool pushed = false;
-        for (auto& st: s.sms)
+        for (auto& block: s.pios)
         {
-            if (st.enabled && st.model == SmModel::RxEdge && st.config.inBase == gpio && st.rxFifo.size() < FifoDepth)
+            for (auto& st: block.sms)
             {
-                st.rxFifo.push_back(0);
-                pushed = true;
+                if (st.enabled && st.model == SmModel::RxEdge && st.config.inBase == gpio &&
+                    st.rxFifo.size() < FifoDepth)
+                {
+                    st.rxFifo.push_back(0);
+                    pushed = true;
+                }
             }
         }
         if (pushed)
@@ -1181,6 +1273,16 @@ namespace
     }
 
 } // namespace
+
+uint pio_get_index(const PIO pio)
+{
+    return blockOf(pio);
+}
+
+uint pio_get_funcsel(const PIO pio)
+{
+    return GPIO_FUNC_PIO0 + blockOf(pio);
+}
 
 int pio_claim_unused_sm(const PIO pio, const bool required)
 {
@@ -1208,12 +1310,12 @@ void pio_sm_unclaim(const PIO pio, const uint sm)
 
 int pio_add_program(const PIO pio, const pio_program_t* program)
 {
-    (void)smOf(pio, 0);
+    PioBlock& block = s.pios[blockOf(pio)];
     const uint32_t mask = (1u << program->length) - 1u;
     // like the SDK: the highest free offset
     for (int offset = static_cast<int>(PIO_INSTRUCTION_COUNT - program->length); offset >= 0; --offset)
     {
-        if (s.pioMemoryUsed & (mask << offset))
+        if (block.memoryUsed & (mask << offset))
         {
             continue;
         }
@@ -1224,10 +1326,10 @@ int pio_add_program(const PIO pio, const pio_program_t* program)
             {
                 instr = static_cast<uint16_t>(instr + offset);
             }
-            s.pioMemory[offset + i] = instr;
+            block.memory[offset + i] = instr;
         }
-        s.pioMemoryUsed |= mask << offset;
-        s.pioProgramLength[offset] = program->length;
+        block.memoryUsed |= mask << offset;
+        block.programLength[offset] = program->length;
         return offset;
     }
     throw std::runtime_error("pico_sim: no space for the PIO program");
@@ -1235,8 +1337,7 @@ int pio_add_program(const PIO pio, const pio_program_t* program)
 
 void pio_remove_program(const PIO pio, const pio_program_t* program, const uint loaded_offset)
 {
-    (void)smOf(pio, 0);
-    s.pioMemoryUsed &= ~(((1u << program->length) - 1u) << loaded_offset);
+    s.pios[blockOf(pio)].memoryUsed &= ~(((1u << program->length) - 1u) << loaded_offset);
 }
 
 pio_sm_config pio_get_default_sm_config()
@@ -1286,18 +1387,20 @@ void sm_config_set_mov_status(pio_sm_config* c, const enum pio_mov_status_type s
 int pio_sm_init(const PIO pio, const uint sm, const uint initial_pc, const pio_sm_config* config)
 {
     PioSm& st = smOf(pio, sm);
+    const PioBlock& block = s.pios[blockOf(pio)];
     st.enabled = false;
     st.pc = initial_pc;
     st.config = *config;
     st.rxFifo.clear();
     st.txFifo.clear();
     st.model = SmModel::None;
-    if (programAt(initial_pc, RxEdgeProgram, 3) && config->wrapTarget == initial_pc && config->wrap == initial_pc + 2)
+    if (programAt(block, initial_pc, RxEdgeProgram, 3) && config->wrapTarget == initial_pc &&
+        config->wrap == initial_pc + 2)
     {
         st.model = SmModel::RxEdge;
     }
-    if (initial_pc >= TxEdgeStart && s.pioProgramLength[initial_pc - TxEdgeStart] == TxEdgeLength &&
-        s.pioMemory[initial_pc] == TxEdgeLoopWord && s.pioMemory[initial_pc + 3] == TxEdgeToggleWord &&
+    if (initial_pc >= TxEdgeStart && block.programLength[initial_pc - TxEdgeStart] == TxEdgeLength &&
+        block.memory[initial_pc] == TxEdgeLoopWord && block.memory[initial_pc + 3] == TxEdgeToggleWord &&
         config->wrapTarget == initial_pc && config->wrap == initial_pc - TxEdgeStart + TxEdgeWrap)
     {
         if (config->clkdivInt * 10000000ull != s.sysClockHz || config->clkdivFrac != 0 ||
@@ -1321,11 +1424,11 @@ void pio_sm_set_enabled(const PIO pio, const uint sm, const bool enabled)
     {
         if (enabled)
         {
-            txEnable(sm);
+            txEnable(slotOf(blockOf(pio), sm));
         }
         else
         {
-            txDisable(sm);
+            txDisable(slotOf(blockOf(pio), sm));
         }
         return;
     }
@@ -1347,12 +1450,13 @@ int pio_sm_set_consecutive_pindirs(const PIO pio, const uint sm, const uint pins
                                    const bool is_out)
 {
     (void)smOf(pio, sm);
+    const uint block = blockOf(pio);
     for (uint gpio = pins_base; gpio < pins_base + pin_count; ++gpio)
     {
-        s.pioDir[gpio] = is_out;
-        if (pioDrives(gpio))
+        s.pios[block].dir[gpio] = is_out;
+        if (pioDrives(gpio) && s.pioOwner[gpio] == block)
         {
-            driveLevel(gpio, s.pioOut[gpio]);
+            driveLevel(gpio, s.pios[block].out[gpio]);
         }
     }
     return 0;
@@ -1360,18 +1464,20 @@ int pio_sm_set_consecutive_pindirs(const PIO pio, const uint sm, const uint pins
 
 void pio_gpio_init(const PIO pio, const uint pin)
 {
-    (void)smOf(pio, 0);
-    gpio_set_function(pin, GPIO_FUNC_PIO0);
+    gpio_set_function(pin, static_cast<gpio_function_t>(pio_get_funcsel(pio)));
 }
 
 uint pio_get_dreq(const PIO pio, const uint sm, const bool is_tx)
 {
     (void)smOf(pio, sm);
+    const uint block = blockOf(pio);
+    const uint txDreqs[NUM_PIOS] = {DREQ_PIO0_TX0, DREQ_PIO1_TX0, DREQ_PIO2_TX0};
+    const uint rxDreqs[NUM_PIOS] = {DREQ_PIO0_RX0, DREQ_PIO1_RX0, DREQ_PIO2_RX0};
     if (is_tx)
     {
-        return DREQ_PIO0_TX0 + sm;
+        return txDreqs[block] + sm;
     }
-    return DREQ_PIO0_RX0 + sm;
+    return rxDreqs[block] + sm;
 }
 
 void pio_sm_exec(const PIO pio, const uint sm, const uint instr)
@@ -1383,7 +1489,7 @@ void pio_sm_exec(const PIO pio, const uint sm, const uint instr)
     }
     if ((instr & 0xffe0u) == 0xe000u) // set pins, v
     {
-        pioWrite(st.config.setBase, (instr & 1u) != 0);
+        pioWrite(blockOf(pio), st.config.setBase, (instr & 1u) != 0);
     }
     else if (instr == 0xa0c3u) // mov isr, null
     {
@@ -1424,10 +1530,10 @@ void pio_sm_put(const PIO pio, const uint sm, const uint32_t data)
         throw std::logic_error("pico_sim: write to a full PIO TX FIFO (the word would be lost)");
     }
     st.txFifo.push_back(data);
-    s.pioPuts[sm].push_back({s.nowUs, data});
+    s.pios[blockOf(pio)].puts[sm].push_back({s.nowUs, data});
     if (st.model == SmModel::TxEdge && st.enabled)
     {
-        txScheduleCommands(sm);
+        txScheduleCommands(slotOf(blockOf(pio), sm));
     }
     if (s.pioPutStallUs > 0)
     {
@@ -1591,8 +1697,10 @@ void dma_channel_cleanup(const uint channel)
 {
     DmaChannel& c = s.dma[channel];
     c.irq0Enabled = false;
+    c.irq1Enabled = false;
     c.busy = false;
     s.dmaInts0 &= ~(1u << channel);
+    s.dmaInts1 &= ~(1u << channel);
 }
 
 void dma_channel_set_irq0_enabled(const uint channel, const bool enabled)
@@ -1604,6 +1712,22 @@ void dma_channel_set_irq0_enabled(const uint channel, const bool enabled)
 void dma_channel_acknowledge_irq0(const uint channel)
 {
     s.dmaInts0 &= ~(1u << channel);
+}
+
+void dma_channel_set_irq1_enabled(const uint channel, const bool enabled)
+{
+    s.dma[channel].irq1Enabled = enabled;
+    deliverPending();
+}
+
+void dma_channel_acknowledge_irq1(const uint channel)
+{
+    s.dmaInts1 &= ~(1u << channel);
+}
+
+bool dma_channel_get_irq1_status(const uint channel)
+{
+    return (s.dmaInts1 & (1u << channel)) != 0 && s.dma[channel].irq1Enabled;
 }
 
 // ---- simulation control ----
@@ -1740,57 +1864,152 @@ namespace sim
 
     void connectBus(const uint txPin, const uint rxPin, const uint32_t echoDelayUs)
     {
-        s.busConnected = true;
-        s.busTx = txPin;
-        s.busRx = rxPin;
-        s.echoDelayUs = echoDelayUs;
+        Line line;
+        line.tx = txPin;
+        line.rx = rxPin;
+        line.echoDelayUs = echoDelayUs;
+        if (s.lines.empty())
+        {
+            s.lines.push_back(line);
+        }
+        else
+        {
+            s.lines[0] = line;
+        }
         s.level[rxPin] = true; // idle bus
+    }
+
+    uint connectLine(const uint txPin, const uint rxPin, const uint32_t echoDelayUs)
+    {
+        if (s.lines.empty())
+        {
+            throw std::logic_error("pico_sim: connectBus() first, it is line 0");
+        }
+        Line line;
+        line.tx = txPin;
+        line.rx = rxPin;
+        line.echoDelayUs = echoDelayUs;
+        s.lines.push_back(line);
+        s.level[rxPin] = true; // idle bus
+        return static_cast<uint>(s.lines.size() - 1);
+    }
+
+    void remoteLow(const uint line, const uint64_t startUs, const uint32_t durationUs)
+    {
+        if (line >= s.lines.size())
+        {
+            throw std::logic_error("pico_sim: no such line");
+        }
+        schedule(startUs, true,
+                 [line]()
+                 {
+                     ++s.lines[line].remoteLows;
+                     updateBus(line);
+                 });
+        schedule(startUs + durationUs, true,
+                 [line]()
+                 {
+                     --s.lines[line].remoteLows;
+                     updateBus(line);
+                 });
     }
 
     void remoteLow(const uint64_t startUs, const uint32_t durationUs)
     {
-        schedule(startUs, true,
-                 []()
-                 {
-                     ++s.remoteLows;
-                     updateBus();
-                 });
-        schedule(startUs + durationUs, true,
-                 []()
-                 {
-                     --s.remoteLows;
-                     updateBus();
-                 });
+        remoteLow(0, startUs, durationUs);
+    }
+
+    const std::vector<PinEvent>& busLog(const uint line)
+    {
+        if (line >= s.lines.size())
+        {
+            throw std::logic_error("pico_sim: no such line");
+        }
+        return s.lines[line].log;
     }
 
     const std::vector<PinEvent>& busLog()
     {
-        return s.busLog;
+        return busLog(0);
     }
 
     bool pioSmClaimed(const uint sm)
     {
-        return s.sms[sm].claimed;
+        return pioSmClaimed(pio0, sm);
+    }
+
+    bool pioSmClaimed(const PIO pio, const uint sm)
+    {
+        return smOf(pio, sm).claimed;
+    }
+
+    bool pioSmEnabled(const PIO pio, const uint sm)
+    {
+        return smOf(pio, sm).enabled;
+    }
+
+    uint pioSmInPin(const PIO pio, const uint sm)
+    {
+        return smOf(pio, sm).config.inBase;
+    }
+
+    uint pioSmOutPin(const PIO pio, const uint sm)
+    {
+        return smOf(pio, sm).config.outBase;
+    }
+
+    uint32_t pioProgramWordsUsed(const PIO pio)
+    {
+        const uint32_t used = s.pios[blockOf(pio)].memoryUsed;
+        uint32_t count = 0;
+        for (uint32_t i = 0; i < PIO_INSTRUCTION_COUNT; ++i)
+        {
+            if (used & (1u << i))
+            {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    uint dmaChannelDreq(const uint channel)
+    {
+        return s.dma[channel].config.dreq;
+    }
+
+    bool dmaChannelIrq0Enabled(const uint channel)
+    {
+        return s.dma[channel].irq0Enabled;
+    }
+
+    bool dmaChannelIrq1Enabled(const uint channel)
+    {
+        return s.dma[channel].irq1Enabled;
+    }
+
+    irq_handler_t irqHandler(const uint num)
+    {
+        return s.vector[num];
     }
 
     bool pioSmEnabled(const uint sm)
     {
-        return s.sms[sm].enabled;
+        return pioSmEnabled(pio0, sm);
     }
 
     uint32_t pioSmStarts(const uint sm)
     {
-        return s.sms[sm].starts;
+        return smOf(pio0, sm).starts;
     }
 
     void pioSmHalt(const uint sm)
     {
-        s.sms[sm].halted = true;
+        smOf(pio0, sm).halted = true;
     }
 
     void pioSmWrongConfirmation(const uint sm)
     {
-        s.sms[sm].wrongConfirm = true;
+        smOf(pio0, sm).wrongConfirm = true;
     }
 
     void stallNextPioPut(const uint32_t us)
@@ -1800,20 +2019,12 @@ namespace sim
 
     const std::vector<PioPut>& pioPutLog(const uint sm)
     {
-        return s.pioPuts[sm];
+        return s.pios[0].puts[sm];
     }
 
     uint32_t pioProgramWordsUsed()
     {
-        uint32_t count = 0;
-        for (uint32_t i = 0; i < PIO_INSTRUCTION_COUNT; ++i)
-        {
-            if (s.pioMemoryUsed & (1u << i))
-            {
-                ++count;
-            }
-        }
-        return count;
+        return pioProgramWordsUsed(pio0);
     }
 
     bool dmaChannelClaimed(const uint channel)
