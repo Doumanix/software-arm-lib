@@ -145,12 +145,18 @@ namespace bustest
     };
 
     std::vector<Pulse> txPulses();
+    // The pulses on the TX pin gpio of a bus (a further bus of a device with several buses)
+    std::vector<Pulse> txPulses(uint gpio);
     // Decode characters from TX pulses (a pulse within +-20 us of the bit raster is a 0 bit)
     std::vector<SentChar> decodePulses(const std::vector<Pulse>& pulses);
     // Decode the characters on the TX pin
     std::vector<SentChar> decodeTx();
+    // Decode the characters on the TX pin gpio of a bus
+    std::vector<SentChar> decodeTx(uint gpio);
     // Another device sends the bytes, first start bit at startUs, 13 bit times per character
     void remoteSend(uint64_t startUs, const std::vector<uint8_t>& bytes);
+    // The same on the line of the simulation (sim::connectLine(), line 0 is the one of startBus())
+    void remoteSend(uint line, uint64_t startUs, const std::vector<uint8_t>& bytes);
     std::vector<uint8_t> withChecksum(std::vector<uint8_t> tel);
     // Fresh simulation, bus started and idle
     void startBus(uint32_t echoDelayUs = 2);

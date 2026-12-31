@@ -7,16 +7,17 @@
  *  GPIO output levels, the GPIO interrupt of the application pins (digital_pin.cpp, raw IRQ
  *  handlers), the global interrupt enable (save_and_disable_interrupts...).
  *
- *  PIO0 with behaviour models of the state machines of the
+ *  PIO0, PIO1 and PIO2 with behaviour models of the state machines of the
  *  timer emulation (recognised by their program), and the DMA channels as far as the emulation uses
- *  them (32 bit single transfers, DREQ of a PIO RX FIFO or unpaced, chaining, IRQ 0). The RX state
+ *  them (32 bit single transfers, DREQ of a PIO RX FIFO or unpaced, chaining, IRQ 0 and IRQ 1). The RX state
  *  machine pushes one word per falling edge of its input pin. The TX state machine counts X down once per
  *  microsecond while enabled. Its TX FIFO takes pairs of edge times (ISR, OSR); a pair written in the
  *  microsecond w is compared from w + 2 on (worst case of the real program), at most one pair per microsecond.
  *  When X reaches ISR, the pin toggles, X is pushed as confirmation and OSR becomes the next edge time. An edge
- *  time that X already passed would wait for the 32 bit wrap of X (71 minutes): the simulation throws. PIO0 drives
- *  a GPIO only with the function PIO0 (pio_gpio_init, gpio_set_function) and the output direction of PIO0
- *  (pio_sm_set_consecutive_pindirs); with the function PIO0 gpio_put() changes just the SIO output latch.
+ *  time that X already passed would wait for the 32 bit wrap of X (71 minutes): the simulation throws. A PIO block
+ *  drives a GPIO only with its function (PIO0, PIO1, PIO2: pio_gpio_init, gpio_set_function) and its output direction
+ *  (pio_sm_set_consecutive_pindirs); with a PIO function gpio_put() changes just the SIO output latch.
+ *  Several bus lines (sim::connectLine()) each have their own pins and do not influence each other.
  *
  *  Interrupt model as the NVIC of the Cortex-M33: an interrupt runs if interrupts are enabled
  *  and its priority is higher (lower value) than the one of the running handler, so a higher
@@ -95,6 +96,7 @@ typedef enum irq_num_rp2350
     TIMER1_IRQ_2 = 6,
     TIMER1_IRQ_3 = 7,
     DMA_IRQ_0 = 10,
+    DMA_IRQ_1 = 11,
     IO_IRQ_BANK0 = 21,
     IRQ_COUNT = 52
 } irq_num_t;
@@ -131,6 +133,8 @@ enum gpio_function_rp2350
     GPIO_FUNC_I2C = 3,
     GPIO_FUNC_SIO = 5,
     GPIO_FUNC_PIO0 = 6,
+    GPIO_FUNC_PIO1 = 7,
+    GPIO_FUNC_PIO2 = 8,
     GPIO_FUNC_NULL = 0x1f
 };
 typedef enum gpio_function_rp2350 gpio_function_t;
@@ -234,8 +238,13 @@ struct sim_pio_hw_t
     uint32_t rxf[4];
 };
 extern sim_pio_hw_t sim_pio0_hw;
+extern sim_pio_hw_t sim_pio1_hw;
+extern sim_pio_hw_t sim_pio2_hw;
 typedef sim_pio_hw_t* PIO;
 #define pio0 (&sim_pio0_hw)
+#define pio1 (&sim_pio1_hw)
+#define pio2 (&sim_pio2_hw)
+#define NUM_PIOS 3u
 #define NUM_PIO_STATE_MACHINES 4u
 #define PIO_INSTRUCTION_COUNT 32u
 
@@ -269,6 +278,8 @@ typedef struct
     uint statusN;
 } pio_sm_config;
 
+uint pio_get_index(PIO pio);
+uint pio_get_funcsel(PIO pio);
 int pio_claim_unused_sm(PIO pio, bool required);
 void pio_sm_unclaim(PIO pio, uint sm);
 int pio_add_program(PIO pio, const pio_program_t* program);
@@ -298,6 +309,10 @@ void pio_sm_clear_fifos(PIO pio, uint sm);
 #define NUM_DMA_CHANNELS 16u
 #define DREQ_PIO0_TX0 0u
 #define DREQ_PIO0_RX0 4u
+#define DREQ_PIO1_TX0 8u
+#define DREQ_PIO1_RX0 12u
+#define DREQ_PIO2_TX0 16u
+#define DREQ_PIO2_RX0 20u
 #define DREQ_FORCE 63u
 
 typedef enum dma_channel_transfer_size
@@ -334,6 +349,10 @@ void dma_channel_start(uint channel);
 void dma_channel_cleanup(uint channel);
 void dma_channel_set_irq0_enabled(uint channel, bool enabled);
 void dma_channel_acknowledge_irq0(uint channel);
+void dma_channel_set_irq1_enabled(uint channel, bool enabled);
+void dma_channel_acknowledge_irq1(uint channel);
+// INTS1 bit of the channel: its transfer ended with the interrupt 1 enabled
+bool dma_channel_get_irq1_status(uint channel);
 
 // ---- simulation control for the tests ----
 namespace sim
@@ -436,9 +455,30 @@ namespace sim
     void remoteLow(uint64_t startUs, uint32_t durationUs);
     // Times when the bus went low / high (all senders)
     const std::vector<PinEvent>& busLog();
+    /**
+     * Several lines, each a bus model as connectBus() above with its own pins (a device with several buses). The line
+     * of connectBus() is line 0; connectLine() adds the next one and returns its number. The lines do not influence
+     * each other.
+     */
+    uint connectLine(uint txPin, uint rxPin, uint32_t echoDelayUs);
+    void remoteLow(uint line, uint64_t startUs, uint32_t durationUs);
+    const std::vector<PinEvent>& busLog(uint line);
 
-    // PIO0 and DMA
+    // PIO blocks and DMA (the functions without a PIO block: PIO0)
     bool pioSmClaimed(uint sm);
+    bool pioSmClaimed(PIO pio, uint sm);
+    bool pioSmEnabled(PIO pio, uint sm);
+    // Pins of the configuration of a state machine (pio_sm_init): input pin and output pin
+    uint pioSmInPin(PIO pio, uint sm);
+    uint pioSmOutPin(PIO pio, uint sm);
+    // Words of the instruction memory of a PIO block in use
+    uint32_t pioProgramWordsUsed(PIO pio);
+    // DREQ of a DMA channel and whether its interrupt 0 or 1 is enabled
+    uint dmaChannelDreq(uint channel);
+    bool dmaChannelIrq0Enabled(uint channel);
+    bool dmaChannelIrq1Enabled(uint channel);
+    // Handler of an interrupt in the vector table (irq_set_exclusive_handler), nullptr if none
+    irq_handler_t irqHandler(uint num);
     bool pioSmEnabled(uint sm);
     // Times the TX state machine was started (pio_sm_set_enabled), e.g. 1 after begin() without a resynchronisation
     uint32_t pioSmStarts(uint sm);

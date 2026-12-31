@@ -1,10 +1,11 @@
 cmake_minimum_required(VERSION 3.28)
 
 # Build check of the forwarding core on the RP2350: a BCU1 with the bus hooks of a coupler that links sbfwd and
-# sbfwd_tp, two TP ports and their forwarding. It is built, not run on a device: the RP2350 has one bus so far, the
-# port of the line has a Bus of its own that is never begun. The RAM check after linking
-# (cmake/rp2350/sblib_ram_check.cmake) follows the acknowledge filter of the TP port into sbfwd and fails the build
-# if a function of that interrupt path lies in the flash.
+# sbfwd_tp, two TP ports and their forwarding. The line is a second bus of the sblib (SBLIB_BUS_COUNT 2, bus 1 on the
+# pins of line B); the preset rp2350-pico2-3-lines builds it with a third bus (SBLIB_BUS_COUNT 3). It is built, not run
+# on a device. The RAM check after linking (cmake/rp2350/sblib_ram_check.cmake) follows the acknowledge filter of the
+# TP port into sbfwd and the interrupts of the further buses and fails the build if a function of that interrupt path
+# lies in the flash.
 
 set(SBLIB_MCU "RP2350" CACHE STRING "Target microcontroller")
 include(${CMAKE_CURRENT_LIST_DIR}/../../cmake/rp2350/pico_sdk_setup.cmake)
@@ -22,6 +23,8 @@ pico_sdk_init()
 set(SBLIB_BUS_ACK_FILTER ON CACHE BOOL "Acknowledge filter and receive queue of a coupler")
 set(SBLIB_BUS_SEND_RESULT ON CACHE BOOL "Result of the sending processes")
 set(SBLIB_BUS_SEND_KEEP_SOURCE ON CACHE BOOL "Send with the sender address of the frame")
+# The line is bus 1 of the device; 3 with the preset rp2350-pico2-3-lines
+set(SBLIB_BUS_COUNT 2 CACHE STRING "Number of buses of the device")
 
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../sblib sblib)
 set(SBFWD_SBLIB_TARGET sblib_rp2350)

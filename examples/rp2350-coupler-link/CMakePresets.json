@@ -19,11 +19,22 @@
                 "PICO_BOARD": "pico2",
                 "SBLIB_BOARD": "pico2_testboard"
             }
+        },
+        {
+            "name": "rp2350-pico2-3-lines",
+            "displayName": "RP2350 (Pico 2 test board), three buses",
+            "description": "as rp2350-pico2 with a third bus (SBLIB_BUS_COUNT 3): the alarms, state machines and DMA channels of three buses",
+            "inherits": "rp2350-pico2",
+            "cacheVariables": {
+                "SBLIB_BUS_COUNT": "3"
+            }
         }
     ],
     "buildPresets": [
         { "name": "debug-rp2350-pico2", "configurePreset": "rp2350-pico2", "configuration": "Debug" },
-        { "name": "release-rp2350-pico2", "configurePreset": "rp2350-pico2", "configuration": "Release" }
+        { "name": "release-rp2350-pico2", "configurePreset": "rp2350-pico2", "configuration": "Release" },
+        { "name": "debug-rp2350-pico2-3-lines", "configurePreset": "rp2350-pico2-3-lines", "configuration": "Debug" },
+        { "name": "release-rp2350-pico2-3-lines", "configurePreset": "rp2350-pico2-3-lines", "configuration": "Release" }
     ],
     "workflowPresets": [
         {
@@ -33,6 +44,15 @@
                 { "type": "configure", "name": "rp2350-pico2" },
                 { "type": "build", "name": "release-rp2350-pico2" },
                 { "type": "build", "name": "debug-rp2350-pico2" }
+            ]
+        },
+        {
+            "name": "build-rp2350-pico2-3-lines-all",
+            "displayName": "Build RP2350 Pico 2 with three buses (all configs)",
+            "steps": [
+                { "type": "configure", "name": "rp2350-pico2-3-lines" },
+                { "type": "build", "name": "release-rp2350-pico2-3-lines" },
+                { "type": "build", "name": "debug-rp2350-pico2-3-lines" }
             ]
         }
     ]

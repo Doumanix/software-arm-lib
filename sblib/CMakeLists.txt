@@ -76,6 +76,16 @@ if(SBLIB_BUS_ACK_FILTER AND (NOT SBLIB_BUS_RX_QUEUE_SIZE MATCHES "^[0-9]+$" OR S
     message(FATAL_ERROR "SBLIB_BUS_RX_QUEUE_SIZE (${SBLIB_BUS_RX_QUEUE_SIZE}) must be a number from 2 to 64")
 endif()
 
+# Number of KNX buses of the device, each on a line of its own: a coupler has two or three. Bus 0 is the bus of the BCU
+# (timer16_1, PIN_EIB_RX, PIN_EIB_TX); the application creates the further ones with the timer, the pins and the PIO
+# block of their line (sblib/extra_bus.h). For the RP2350 (sblib_rp2350) and the host tests (sblib_x64) only, the
+# LPC1115 has one bus. 3 at most: the timer of each bus needs one of the three free alarms of TIMER0 of the RP2350.
+# 1 is the default: the library is built as before.
+set(SBLIB_BUS_COUNT 1 CACHE STRING "Number of KNX buses of the device (1..3, RP2350 and x64 only, 1: one bus)")
+if(NOT SBLIB_BUS_COUNT MATCHES "^[1-3]$")
+    message(FATAL_ERROR "SBLIB_BUS_COUNT (${SBLIB_BUS_COUNT}) must be a number from 1 to 3")
+endif()
+
 if(SBLIB_MCU STREQUAL "RP2350")
     enable_language(C ASM)
     if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
@@ -100,6 +110,10 @@ if(SBLIB_MCU STREQUAL "RP2350")
     set(CMAKE_CXX_STANDARD_REQUIRED ON)
     include(sblib.cmake)
     add_library(sblib_rp2350 STATIC ${SBLIB_RP2350_SRC})
+    # The further buses of the device (SBLIB_BUS_COUNT greater than 1): not built with one bus
+    if(NOT SBLIB_BUS_COUNT EQUAL 1)
+        target_sources(sblib_rp2350 PRIVATE inc/sblib/extra_bus.h src/rp2350/bus_extra.cpp)
+    endif()
     # One section per function and object, so that --gc-sections of the SDK link drops the unused parts of each
     # object (pico_standard_link sets the flags only for the program itself). The memory map copies the code of the
     # interrupt path to RAM per object, unused functions there cost RAM. PICO_NO_GC_SECTIONS turns off the flags and
@@ -121,6 +135,7 @@ if(SBLIB_MCU STREQUAL "RP2350")
         $<$<BOOL:${SBLIB_BUS_MONITOR}>:SBLIB_BUS_MONITOR_DEPTH=${SBLIB_BUS_MONITOR_DEPTH}>
         $<$<BOOL:${SBLIB_BUS_ACK_FILTER}>:SBLIB_BUS_ACK_FILTER>
         $<$<BOOL:${SBLIB_BUS_ACK_FILTER}>:SBLIB_BUS_RX_QUEUE_SIZE=${SBLIB_BUS_RX_QUEUE_SIZE}>
+        $<$<NOT:$<STREQUAL:${SBLIB_BUS_COUNT},1>>:SBLIB_BUS_COUNT=${SBLIB_BUS_COUNT}>
     )
     target_link_libraries(sblib_rp2350 PUBLIC
         hardware_clocks
@@ -217,6 +232,12 @@ option(SBLIB_ROUTER "Enable to build a ROUTER." OFF)
 option(SBLIB_BUSMONITOR "Enables bus monitoring: dump of all bus traffic incl. timing info (no sending, no processing of rx-telegrams)." OFF)
 option(SBLIB_LOGGING "UNTESTED! Whether to log through the serial port" OFF)
 
+# Several buses in one device (SBLIB_BUS_COUNT above) only for the host tests here: the LPC1115 has one bus
+if(NOT SBLIB_BUS_COUNT EQUAL 1 AND NOT SBLIB_ARCHITECTURE STREQUAL "x64")
+    message(FATAL_ERROR "SBLIB_BUS_COUNT (${SBLIB_BUS_COUNT}) greater than 1 needs the RP2350 or the host tests (x64), "
+            "the LPC1115 (SBLIB_ARCHITECTURE ${SBLIB_ARCHITECTURE}) has one bus")
+endif()
+
 # sblib source code
 include(sblib.cmake) # list of all sblib source code files (*.h, *.cpp, ...)
 
@@ -253,6 +274,10 @@ foreach(target ${TARGET_ARM} ${TARGET_ARM_OG} ${TARGET_X86} ${TARGET_X64})
         $<$<BOOL:${SBLIB_BUS_ACK_FILTER}>:SBLIB_BUS_ACK_FILTER>
         $<$<BOOL:${SBLIB_BUS_ACK_FILTER}>:SBLIB_BUS_RX_QUEUE_SIZE=${SBLIB_BUS_RX_QUEUE_SIZE}>)
 endforeach()
+
+# Several buses: x64 only (the check above stops the configuration for the LPC1115)
+target_compile_definitions(${TARGET_X64} PUBLIC
+    $<$<NOT:$<STREQUAL:${SBLIB_BUS_COUNT},1>>:SBLIB_BUS_COUNT=${SBLIB_BUS_COUNT}>)
 
 # ARM includes
 foreach(target ${TARGET_ARM} ${TARGET_ARM_OG})

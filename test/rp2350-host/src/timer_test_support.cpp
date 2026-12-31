@@ -22,7 +22,8 @@ namespace timertest
 namespace
 {
 
-    const Timer* const timerObjects[timer_emulation::TimerCount] = {&timer16_0, &timer16_1, &timer32_0, &timer32_1};
+    // The four timers of the LPC11xx (the timers of further buses, SBLIB_BUS_COUNT, belong to their tests)
+    const Timer* const timerObjects[] = {&timer16_0, &timer16_1, &timer32_0, &timer32_1};
 
     void onTimerIrq(const uint8_t timerNum)
     {

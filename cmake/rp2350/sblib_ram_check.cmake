@@ -60,6 +60,9 @@ set(RAM_CHECK_ENTRIES
 #   (TLayer4::finishedSendingTelegram() sends the next telegram)
 # - the acknowledge filter of a coupler (Bus::setAckFilter(), option SBLIB_BUS_ACK_FILTER): TpPort::acknowledgeFilter()
 #   of the TP port (sbfwd/src/tp_port.cpp) and the network layer and queue of sbfwd behind it
+# - the further buses of a device (option SBLIB_BUS_COUNT, sblib/src/rp2350/bus_extra.cpp): extraBusRxIrq(), the DMA
+#   interrupt of their RX edges (registered with irq_set_exclusive_handler() for all of them), and the bus handlers
+#   TIMER_BUS1_IRQHandler and TIMER_BUS2_IRQHandler that the application defines (BUS_TIMER_INTERRUPT_HANDLER)
 # The classes are named: only the implementations that the interrupt reaches are entries.
 set(RAM_CHECK_ENTRY_PATTERNS
     "^_ZN[0-9]+[A-Za-z_][A-Za-z0-9_]*23finishedSendingTelegramEb$"
@@ -77,6 +80,8 @@ set(RAM_CHECK_ENTRY_PATTERNS
     "^_ZN10BcuDefault11layerStatusEv$"
     "^_ZN7BcuBase4sendEPht$"
     "^_ZN6TpPort17acknowledgeFilterEPvPKht$"
+    "^_ZN12_GLOBAL__N_113extraBusRxIrqEv$"
+    "^TIMER_BUS[12]_IRQHandler$"
 )
 # One pattern per class, so that a renamed class is not covered by the function of another one. A pattern of this list
 # must match only if the program has a function of the class given in RAM_CHECK_PATTERN_CLASSES at the same position.
@@ -95,6 +100,8 @@ set(RAM_CHECK_ENTRY_PATTERNS
 #   all three: with one of them renamed, the other two still make its patterns required (all three renamed at once
 #   would not). A class name in a parameter (e.g. Bus::setAddressTable(AddrTables*)) does not count.
 # - only a coupler has the TP port: TpPort::acknowledgeFilter() must match only if the program has a function of TpPort
+# - only a device with further buses has their RX interrupt and their handlers: extraBusRxIrq() and the pattern of
+#   TIMER_BUS1_IRQHandler must match only if the program has the constructor of ExtraBusTimer (sblib/extra_bus.h)
 set(RAM_CHECK_CONDITIONAL_PATTERNS
     "^_ZNK14UserEepromBCU29readBlockE[jm]Ph[jm]$"
     "^_ZNK14UserEepromBCU211addrTabAddrEv$"
@@ -105,6 +112,8 @@ set(RAM_CHECK_CONDITIONAL_PATTERNS
     "^_ZNK10UserEeprom9readBlockE[jm]Ph[jm]$"
     "^_ZN10BcuDefault11layerStatusEv$"
     "^_ZN6TpPort17acknowledgeFilterEPvPKht$"
+    "^_ZN12_GLOBAL__N_113extraBusRxIrqEv$"
+    "^TIMER_BUS[12]_IRQHandler$"
 )
 set(RAM_CHECK_PATTERN_CLASSES
     "^_ZNK?(14UserEepromBCU2|14AddrTablesBCU2)"
@@ -116,6 +125,8 @@ set(RAM_CHECK_PATTERN_CLASSES
     "^_ZNK?[0-9]+(AddrTables|UserEeprom|BcuDefault)"
     "^_ZNK?[0-9]+(AddrTables|UserEeprom|BcuDefault)"
     "^_ZNK?6TpPort"
+    "^_ZN13ExtraBusTimer"
+    "^_ZN13ExtraBusTimer"
 )
 # Not checked: timer interrupt handlers of an application (TIMER16_0_IRQHandler etc.). An application that needs one in
 # RAM places it there with __not_in_flash_func.

@@ -185,6 +185,61 @@ foreach(variant 15 56 only)
     add_test(NAME rp2350_bus_tests_monitor${variant} COMMAND rp2350_bus_tests_monitor${variant})
 endforeach()
 
+# Several buses in one device (CMake option SBLIB_BUS_COUNT of the sblib, 2 and 3): bus 0 and the further buses of
+# rp2350/bus_extra.cpp, each on a line of its own (src/test_bus_extra.cpp). The existing targets stay with one bus.
+foreach(count 2 3)
+    add_executable(rp2350_bus_tests_count${count}
+        src/main.cpp
+        src/test_bus_extra.cpp
+        src/bus_test_support.cpp
+        src/timer_test_support.cpp
+        sim/pico_sim.cpp
+        ${SBLIB_PATH}/src/rp2350/timer.cpp
+        ${SBLIB_PATH}/src/rp2350/timer_pio_rx.cpp
+        ${SBLIB_PATH}/src/rp2350/timer_pio_tx.cpp
+        ${SBLIB_PATH}/src/rp2350/bus_extra.cpp
+        ${SBLIB_PATH}/src/eib/bus.cpp
+        ${SBLIB_PATH}/src/eib/knx_lpdu.cpp
+        ${SBLIB_PATH}/src/eib/addr_tables.cpp
+    )
+    get_target_property(_includes rp2350_bus_tests INCLUDE_DIRECTORIES)
+    get_target_property(_definitions rp2350_bus_tests COMPILE_DEFINITIONS)
+    target_include_directories(rp2350_bus_tests_count${count} PRIVATE ${_includes})
+    target_compile_definitions(rp2350_bus_tests_count${count} PRIVATE ${_definitions} SBLIB_BUS_COUNT=${count})
+    target_compile_options(rp2350_bus_tests_count${count} PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    add_test(NAME rp2350_bus_tests_count${count} COMMAND rp2350_bus_tests_count${count})
+endforeach()
+# Both further buses in PIO1 (SBLIB_BUS_COUNT 3): the shared programs there (src/test_bus_extra_shared_pio.cpp)
+get_target_property(_sources rp2350_bus_tests_count3 SOURCES)
+list(REMOVE_ITEM _sources src/test_bus_extra.cpp)
+add_executable(rp2350_bus_tests_count3_shared_pio ${_sources} src/test_bus_extra_shared_pio.cpp)
+target_include_directories(rp2350_bus_tests_count3_shared_pio PRIVATE ${_includes})
+target_compile_definitions(rp2350_bus_tests_count3_shared_pio PRIVATE ${_definitions} SBLIB_BUS_COUNT=3)
+target_compile_options(rp2350_bus_tests_count3_shared_pio PRIVATE -Wall -Wextra -Wno-unused-parameter)
+add_test(NAME rp2350_bus_tests_count3_shared_pio COMMAND rp2350_bus_tests_count3_shared_pio)
+# The cases of bus 0 (the sources of rp2350_bus_tests) with SBLIB_BUS_COUNT 2: bus 0 behaves as with one bus when the
+# timer emulation takes the paths of several buses. Bus 1 is not begun; its handler only has to exist.
+get_target_property(_sources rp2350_bus_tests SOURCES)
+add_executable(rp2350_bus_tests_count2_bus0 ${_sources} src/bus1_handler.cpp ${SBLIB_PATH}/src/rp2350/bus_extra.cpp)
+target_include_directories(rp2350_bus_tests_count2_bus0 PRIVATE ${_includes})
+target_compile_definitions(rp2350_bus_tests_count2_bus0 PRIVATE ${_definitions} SBLIB_BUS_COUNT=2)
+target_compile_options(rp2350_bus_tests_count2_bus0 PRIVATE -Wall -Wextra -Wno-unused-parameter)
+add_test(NAME rp2350_bus_tests_count2_bus0 COMMAND rp2350_bus_tests_count2_bus0)
+# pinMode() of the TX pin of a further bus (rp2350/digital_pin.cpp with SBLIB_BUS_COUNT 2)
+add_executable(rp2350_pin_tests_count2 src/main.cpp src/test_pin_extra_bus.cpp src/timer_test_support.cpp sim/pico_sim.cpp
+    ${SBLIB_PATH}/src/rp2350/digital_pin.cpp
+    ${SBLIB_PATH}/src/rp2350/timer.cpp
+    ${SBLIB_PATH}/src/rp2350/timer_pio_rx.cpp
+    ${SBLIB_PATH}/src/rp2350/timer_pio_tx.cpp
+    ${SBLIB_PATH}/src/rp2350/bus_extra.cpp
+)
+target_include_directories(rp2350_pin_tests_count2 PRIVATE sim ${SBLIB_PATH}/inc ${SBLIB_PATH}/src ${CATCH_PATH}/inc
+    ${PICO_SDK_PIO_INCLUDE})
+target_compile_definitions(rp2350_pin_tests_count2 PRIVATE SBLIB_PLATFORM_DETECT_H_ SBLIB_PLATFORM_RP2350=1
+    SBLIB_BOARD_RP2350_PICO2_TESTBOARD SBLIB_BUS_COUNT=2)
+target_compile_options(rp2350_pin_tests_count2 PRIVATE -Wall -Wextra -Wno-unused-parameter)
+add_test(NAME rp2350_pin_tests_count2 COMMAND rp2350_pin_tests_count2)
+
 # Flash (rp2350/iap.cpp) and pin (rp2350/digital_pin.cpp) modules, linked against the SDK simulation
 foreach(module iap pin)
     add_executable(rp2350_${module}_tests src/main.cpp src/test_${module}.cpp sim/pico_sim.cpp)
