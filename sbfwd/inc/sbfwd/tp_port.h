@@ -131,6 +131,8 @@ public:
 
     /**
      * @brief Tell the port whether its line has failed, e.g. from a bus voltage input of the line.
+     * @details May be called from an interrupt, e.g. the GPIO interrupt of that input: the flag is volatile and read
+     *          once per call of @ref mediumFailure in the main loop.
      * @param failed - True while the line has failed, false once it is back.
      */
     void setMediumFailure(bool failed);
@@ -155,7 +157,7 @@ private:
     //! sending has ended.
     mutable bool sending = false;
     mutable PortSendResult endResult = PortSendResult::None; //!< The result of the frame taken last once it ended
-    bool lineFailed = false;                                 //!< The line has failed (@ref setMediumFailure)
+    volatile bool lineFailed = false; //!< The line has failed (@ref setMediumFailure, also from an interrupt)
 };
 
 #endif /* SBFWD_TP_PORT_H_ */
