@@ -217,6 +217,14 @@ target_include_directories(rp2350_bus_tests_count3_shared_pio PRIVATE ${_include
 target_compile_definitions(rp2350_bus_tests_count3_shared_pio PRIVATE ${_definitions} SBLIB_BUS_COUNT=3)
 target_compile_options(rp2350_bus_tests_count3_shared_pio PRIVATE -Wall -Wextra -Wno-unused-parameter)
 add_test(NAME rp2350_bus_tests_count3_shared_pio COMMAND rp2350_bus_tests_count3_shared_pio)
+# The cases of bus 0 (the sources of rp2350_bus_tests) with SBLIB_BUS_COUNT 2: bus 0 behaves as with one bus when the
+# timer emulation takes the paths of several buses. Bus 1 is not begun; its handler only has to exist.
+get_target_property(_sources rp2350_bus_tests SOURCES)
+add_executable(rp2350_bus_tests_count2_bus0 ${_sources} src/bus1_handler.cpp ${SBLIB_PATH}/src/rp2350/bus_extra.cpp)
+target_include_directories(rp2350_bus_tests_count2_bus0 PRIVATE ${_includes})
+target_compile_definitions(rp2350_bus_tests_count2_bus0 PRIVATE ${_definitions} SBLIB_BUS_COUNT=2)
+target_compile_options(rp2350_bus_tests_count2_bus0 PRIVATE -Wall -Wextra -Wno-unused-parameter)
+add_test(NAME rp2350_bus_tests_count2_bus0 COMMAND rp2350_bus_tests_count2_bus0)
 # pinMode() of the TX pin of a further bus (rp2350/digital_pin.cpp with SBLIB_BUS_COUNT 2)
 add_executable(rp2350_pin_tests_count2 src/main.cpp src/test_pin_extra_bus.cpp src/timer_test_support.cpp sim/pico_sim.cpp
     ${SBLIB_PATH}/src/rp2350/digital_pin.cpp
