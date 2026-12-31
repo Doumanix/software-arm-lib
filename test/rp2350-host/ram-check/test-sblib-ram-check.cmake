@@ -33,6 +33,9 @@
 #   ram-path-send-to-flash.dis          as clean, BcuBase::send() calls iapProgram() through the veneer
 #   ram-path-tp-port-to-flash.dis       as clean, with the acknowledge filter of the TP port of a coupler, whose
 #                                       CouplerNetworkLayer::decide() calls iapProgram() through the veneer
+#   ram-path-extra-bus-to-flash.dis     as clean, with a further bus (ExtraBusTimer, TIMER_BUS1_IRQHandler): the RX
+#                                       interrupt extraBusRxIrq() calls captureEventAt(), which calls the flash
+#   ram-path-extra-bus-handler-missing.dis  as extra-bus-to-flash, but without TIMER_BUS1_IRQHandler and the flash
 #   ram-path-bcu2-clean.dis             as clean, with UserEepromBCU2::readBlock() and addrTabAddr() (a BCU2)
 #   ram-path-bcu2-addr-tab-missing.dis  as bcu2-clean, but without UserEepromBCU2::addrTabAddr()
 #   ram-path-systemb-clean.dis          as bcu2-clean, plus UserEepromSYSTEMB::addrTabAddr() and AddrTablesSYSTEMB
@@ -203,6 +206,24 @@ ${_text}")
 string(FIND "${_text}" "called by _ZNK19CouplerNetworkLayer6decideEPKh8PortSide at 0x20002b3c" _pos)
 t_check("${_case}" "${_pos} GREATER -1" "decide() as caller missing:
 ${_text}")
+
+# Case 14b: the RX interrupt of the further buses is an entry by its name, the functions behind it are followed; the
+# fixtures without ExtraBusTimer pass without it and without TIMER_BUS1_IRQHandler (conditional patterns)
+set(_case "extra bus rx interrupt into flash")
+t_run(ram-path-extra-bus-to-flash.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:
+${_text}")
+string(FIND "${_text}" "called by _ZN12_GLOBAL__N_114captureEventAtEhim at 0x20002b54" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "captureEventAt() as caller missing:
+${_text}")
+
+# Case 14c: a program with a further bus but without its bus handler fails and names the pattern of the handler
+set(_case "extra bus handler missing")
+t_run(ram-path-extra-bus-handler-missing.dis _rc _text)
+t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:\n${_text}")
+set(_pattern "^TIMER_BUS[12]_IRQHandler$")
+string(FIND "${_text}" "entry patterns \"${_pattern}\" match no function" _pos)
+t_check("${_case}" "${_pos} GREATER -1" "pattern of the bus handler not named:\n${_text}")
 
 # Case 15: a BCU2 (function of UserEepromBCU2) with addrTabAddr() passes, addrTabAddr() is an entry
 set(_case "bcu2 clean")

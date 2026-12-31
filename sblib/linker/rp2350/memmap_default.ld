@@ -17,7 +17,8 @@
  * *.cpp.obj on Windows.
  *
  * - libsblib_rp2350.a: bus state machine, Timer emulation with the KNX bus by PIO (timer.cpp,
- *   timer_pio_tx.cpp, timer_pio_rx.cpp), millis(), the bus callbacks of the
+ *   timer_pio_tx.cpp, timer_pio_rx.cpp; bus_extra.cpp: the further buses with SBLIB_BUS_COUNT greater than 1, a
+ *   program with one bus has no such object file), millis(), the bus callbacks of the
  *   BCU (CallbackBcu, BcuBase, BcuDefault, TLayer4), user RAM/EEPROM and memory access,
  *   address tables, fatalError() and pinMode() of the error path, and the objects of the BCU
  *   types, which hold the inline functions of the user EEPROM classes (e.g. addrTabSize()), and the
@@ -106,6 +107,7 @@ SECTIONS
                       *hardware_timer*timer.c.o* *hardware_gpio*gpio.c.o* *libc.a:libc_a-mem*.o *libg.a:libc_a-mem*.o
                       *libsblib_rp2350.a:bus.cpp.o* *libsblib_rp2350.a:timer.cpp.o* *libsblib_rp2350.a:time.cpp.o*
                       *libsblib_rp2350.a:timer_pio_rx.cpp.o* *libsblib_rp2350.a:timer_pio_tx.cpp.o*
+                      *libsblib_rp2350.a:bus_extra.cpp.o*
                       *libsblib_rp2350.a:callback_bcu.cpp.o* *libsblib_rp2350.a:bcu_base.cpp.o*
                       *libsblib_rp2350.a:bcu_default.cpp.o* *libsblib_rp2350.a:knx_tlayer4.cpp.o*
                       *libsblib_rp2350.a:userRam.cpp.o* *libsblib_rp2350.a:userEeprom.cpp.o*
@@ -183,6 +185,7 @@ SECTIONS
                       *hardware_timer*timer.c.o* *hardware_gpio*gpio.c.o* *libc.a:libc_a-mem*.o *libg.a:libc_a-mem*.o
                       *libsblib_rp2350.a:bus.cpp.o* *libsblib_rp2350.a:timer.cpp.o* *libsblib_rp2350.a:time.cpp.o*
                       *libsblib_rp2350.a:timer_pio_rx.cpp.o* *libsblib_rp2350.a:timer_pio_tx.cpp.o*
+                      *libsblib_rp2350.a:bus_extra.cpp.o*
                       *libsblib_rp2350.a:callback_bcu.cpp.o* *libsblib_rp2350.a:bcu_base.cpp.o*
                       *libsblib_rp2350.a:bcu_default.cpp.o* *libsblib_rp2350.a:knx_tlayer4.cpp.o*
                       *libsblib_rp2350.a:userRam.cpp.o* *libsblib_rp2350.a:userEeprom.cpp.o*
