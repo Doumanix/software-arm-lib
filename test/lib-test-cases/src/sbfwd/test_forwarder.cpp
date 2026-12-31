@@ -67,12 +67,13 @@ namespace
 
         [[nodiscard]] PortSendResult sendResult() const override { return result; }
 
-        [[nodiscard]] bool mediumFailure() const override { return false; }
+        [[nodiscard]] bool mediumFailure() const override { return failed; }
 
         std::vector<Data> incoming;                   //!< the frames the port hands out, oldest first
         std::vector<Data> sent;                       //!< the frames taken by send()
         PortSendResult result = PortSendResult::None; //!< the result of the frame taken last
         bool refuse = false;                          //!< send() refuses every frame although the port is free
+        bool failed = false;                          //!< the medium of the port has failed
     };
 
     /** The network layer of the coupler 1.1.0 with GROUP_ROUTED and GROUP_SECOND in its filter table, two ports */
@@ -346,6 +347,38 @@ TEST_CASE("Forwarder: a frame that a free port refuses is dropped", "[sbfwd][for
     coupler.secondary.refuse = false;
     coupler.forwarder.loop();
     CHECK(coupler.secondary.sent == std::vector<Data>{groupWrite(ON_MAIN_LINE, GROUP_SECOND, HOP_COUNT_5)});
+}
+
+TEST_CASE("Forwarder: a port with a failed medium gets its frames in order once the medium is back",
+          "[sbfwd][forwarder]")
+{
+    // KNX 03_03_03 v02.01.01 has no rule for the queue of a coupler on a failed medium (2.4.2.1.2, p. 11, only an
+    // error message is recommended): the frames are kept. The queue is a FIFO (normal FIFO mode, as KNX 03_08_05
+    // v01.05.02 3.7.2, p. 13 asks of a router).
+    ScriptedCoupler coupler;
+    coupler.secondary.failed = true;
+    coupler.primary.incoming = {groupWrite(ON_MAIN_LINE, GROUP_ROUTED), groupWrite(ON_MAIN_LINE, GROUP_SECOND)};
+    const Data first = groupWrite(ON_MAIN_LINE, GROUP_ROUTED, HOP_COUNT_5);
+    const Data second = groupWrite(ON_MAIN_LINE, GROUP_SECOND, HOP_COUNT_5);
+
+    coupler.forwarder.loop();
+    coupler.forwarder.loop();
+    CHECK(coupler.secondary.sent.empty());
+    CHECK(coupler.primary.incoming.empty()); // both are taken into the queue
+    CHECK_FALSE(coupler.toSecondary.empty());
+
+    coupler.secondary.failed = false;
+    coupler.forwarder.loop();
+    CHECK(coupler.secondary.sent == std::vector<Data>{first});
+    coupler.secondary.result = PortSendResult::Confirmed;
+    coupler.forwarder.loop();
+    CHECK(coupler.secondary.sent == std::vector<Data>{first, second});
+
+    // the other way is not stopped by the failed port: only the queue to it waits
+    coupler.secondary.failed = true;
+    coupler.secondary.incoming = {groupWrite(ON_LINE, GROUP_ROUTED)};
+    coupler.forwarder.loop();
+    CHECK(coupler.primary.sent == std::vector<Data>{groupWrite(ON_LINE, GROUP_ROUTED, HOP_COUNT_5)});
 }
 
 #endif

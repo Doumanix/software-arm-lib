@@ -71,7 +71,11 @@ void Forwarder::sendQueued(Side& side)
             side.queue.pop();
         }
     }
-    if (side.queue.empty() || side.port.busy())
+    // A failed medium: the frames wait in the queue until the medium is back. For a coupler KNX 03_03_03 v02.01.01
+    // asks nothing for its queue then (2.4.2.1.2, p. 11, only recommends an error message on a power down of the
+    // primary side). Only a KNXnet/IP router discards its queue when the connection to the medium is lost (KNX
+    // 03_08_05 v01.05.02 3.7.2, p. 13), which belongs to its IP port, not to this forwarding of a coupler.
+    if (side.queue.empty() || side.port.busy() || side.port.mediumFailure())
     {
         return;
     }

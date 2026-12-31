@@ -36,6 +36,8 @@
  *          after a collision the data link layer shall make another attempt (KNX 03_02_02 v01.03.03 2.3.1, p. 35).
  *          A frame that was not confirmed is not sent again: the data link layer of the port has repeated it
  *          nak_retry or busy_retry times already, as many as the specification asks for (2.4.2, p. 40).
+ *          A port whose medium has failed (ForwardingPort::mediumFailure) gets no frame: its queue waits until the
+ *          medium is back, KNX 03_03_03 v02.01.01 asks nothing else of a coupler (2.4.2.1.2, p. 11).
  *          FORWARD_LOCALLY is left to the ports: a port passes a frame for the own device to the own management.
  */
 class Forwarder
