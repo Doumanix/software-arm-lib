@@ -123,11 +123,17 @@ public:
     [[nodiscard]] PortSendResult sendResult() const override;
 
     /**
-     * @brief Whether the line has failed.
-     * @details The bus does not know the bus voltage: always false.
-     * @return False.
+     * @brief Whether the line has failed, as the application set it last (@ref setMediumFailure).
+     * @details The bus does not know the bus voltage of its line; false until the application sets a failure.
+     * @return True while the line has failed.
      */
     [[nodiscard]] bool mediumFailure() const override;
+
+    /**
+     * @brief Tell the port whether its line has failed, e.g. from a bus voltage input of the line.
+     * @param failed - True while the line has failed, false once it is back.
+     */
+    void setMediumFailure(bool failed);
 
 private:
     /**
@@ -149,6 +155,7 @@ private:
     //! sending has ended.
     mutable bool sending = false;
     mutable PortSendResult endResult = PortSendResult::None; //!< The result of the frame taken last once it ended
+    bool lineFailed = false;                                 //!< The line has failed (@ref setMediumFailure)
 };
 
 #endif /* SBFWD_TP_PORT_H_ */

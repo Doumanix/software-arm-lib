@@ -87,6 +87,33 @@ TEST_CASE("TP port: a frame to route does not reach the transport layer", "[sbfw
     CHECK(dataFrames(lines.lineModel) == std::vector<Data>{routed(foreign, HOP_COUNT_5)});
 }
 
+TEST_CASE("TP port: the frames routed to a failed line wait until the application reports it back", "[sbfwd][tpPort]")
+{
+    F f;
+    CouplerLines<PLACES> lines(f);
+    lines.mainModel.answerWith(TP1_ACK);
+    lines.lineModel.answerWith(TP1_ACK);
+    CHECK_FALSE(lines.linePort.mediumFailure());
+    lines.linePort.setMediumFailure(true);
+    CHECK(lines.linePort.mediumFailure());
+    CHECK_FALSE(lines.mainPort.mediumFailure());
+
+    // Figure 5 (p. 18): a group of the filter table is routed, acknowledged on the main line and queued
+    const Data frame = groupWrite(ON_MAIN_LINE, GROUP_ROUTED);
+    lines.onMainLine(frame);
+    CHECK(acknowledges(lines.mainModel) == Data{TP1_ACK});
+    lines.mainLoop();
+    lines.runLines();
+    CHECK(dataFrames(lines.lineModel).empty());
+
+    // 2.4.2.1.2 (p. 11) asks nothing for the queue of a coupler on a failed medium: the frame is kept and sent later
+    lines.linePort.setMediumFailure(false);
+    CHECK_FALSE(lines.linePort.mediumFailure());
+    lines.mainLoop();
+    lines.runLines();
+    CHECK(dataFrames(lines.lineModel) == std::vector<Data>{routed(frame, HOP_COUNT_5)});
+}
+
 TEST_CASE("TP port: a frame to route gets BUSY while the queue of the other side is full", "[sbfwd][tpPort]")
 {
     F f;

@@ -141,7 +141,12 @@ PortSendResult TpPort::resultOf(const Bus::SendStatus& status, const uint32_t en
 
 bool TpPort::mediumFailure() const
 {
-    return false;
+    return lineFailed;
+}
+
+void TpPort::setMediumFailure(const bool failed)
+{
+    lineFailed = failed;
 }
 
 SBLIB_RAM_FUNCTION LinkAcknowledge TpPort::acknowledgeFilter(void* context, const uint8_t* frame,
