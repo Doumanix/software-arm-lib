@@ -35,11 +35,16 @@ constexpr uint8_t TIMER_BUS2 = TIMER32_1 + 2; //!< Number of the timer of bus 2 
  *          machine of @p pio switches the TX pin at the times of the bus PWM, a second one and two DMA channels take
  *          the time of each falling edge of the RX pin as the capture CAP0. The state machines run the programs of
  *          bus 0, so bus 0 begins first (BcuBase::begin) and ends last. Create the timer as a static object, give it
- *          to the Bus of the line with the same pins and add the interrupt handler of the bus:
+ *          to the Bus of the line with the same pins and add the interrupt handler of the bus. The handler runs in the
+ *          bus interrupt and belongs in RAM like the handler of bus 0 (the RAM check after linking fails otherwise),
+ *          so it is written out with SBLIB_RAM_FUNCTION (sblib/ram_function.h) instead of BUS_TIMER_INTERRUPT_HANDLER:
  *          @code
  *          ExtraBusTimer lineTimer(TIMER_BUS1, pio0, GPIO1, GPIO0);
  *          Bus lineBus(&tables, lineTimer, GPIO1, GPIO0, CAP0, TIMER_MATCH_MAT0, &lineCallback);
- *          BUS_TIMER_INTERRUPT_HANDLER(TIMER_BUS1_IRQHandler, lineBus)
+ *          extern "C" SBLIB_RAM_FUNCTION void TIMER_BUS1_IRQHandler()
+ *          {
+ *              lineBus.timerInterruptHandler();
+ *          }
  *          @endcode
  *          The handler of the timer TIMER_BUS2 is TIMER_BUS2_IRQHandler. A further bus takes two state machines of
  *          @p pio (PIO0 has two free next to bus 0) and two DMA channels, its timer takes an alarm of TIMER0.
