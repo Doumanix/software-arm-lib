@@ -61,8 +61,10 @@ namespace
         simLineC = sim::connectLine(LINE_C_TX, LINE_C_RX, ECHO_DELAY_US);
         callbackB = TestCallback{};
         callbackC = TestCallback{};
-        busB = std::make_unique<TestBus>(&tablesB, timerLineB, LINE_B_RX, LINE_B_TX, CAP0, TIMER_MATCH_MAT0, &callbackB);
-        busC = std::make_unique<TestBus>(&tablesC, timerLineC, LINE_C_RX, LINE_C_TX, CAP0, TIMER_MATCH_MAT0, &callbackC);
+        busB = std::make_unique<TestBus>(&tablesB, timerLineB, LINE_B_RX, LINE_B_TX, CAP0, TIMER_MATCH_MAT0,
+                                         &callbackB);
+        busC = std::make_unique<TestBus>(&tablesC, timerLineC, LINE_C_RX, LINE_C_TX, CAP0, TIMER_MATCH_MAT0,
+                                         &callbackC);
         busB->begin(LINE_B_ADDRESS);
         busC->begin(LINE_C_ADDRESS);
         sim::advance(BUS_IDLE_US);
