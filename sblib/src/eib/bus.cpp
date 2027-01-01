@@ -687,11 +687,20 @@ void Bus::handleTelegram(const bool valid)
 #endif
 
 #   ifdef SBLIB_BUS_ACK_FILTER
-        // A data frame that the bus does not take itself: the filter tells its acknowledge, as a coupler does
+        // A data frame that the bus does not take itself: the filter tells its acknowledge, as a coupler does. A frame
+        // to the own individual address is asked as well: a coupler may refuse it with NACK, "the Coupler shall be
+        // protected too" (PHYS_IACK, KNX 03_05_01 v01.10.01 4.5.5, p. 93). NACK or BUSY of the filter refuse it, any
+        // other answer leaves it to the bus.
+        const bool toOwnAddress = !lpduIsGroupAddress(rx_telegram) && (destAddr == ownAddress);
         LinkAcknowledge filterAcknowledge = LinkAcknowledge::None;
-        if (!processTel && (ackFilter != nullptr))
+        if ((!processTel || toOwnAddress) && (ackFilter != nullptr))
         {
             filterAcknowledge = ackFilter(ackFilterContext, rx_telegram, nextByteIndex);
+        }
+        const bool refused = (filterAcknowledge == LinkAcknowledge::Nack) || (filterAcknowledge == LinkAcknowledge::Busy);
+        if (toOwnAddress && refused)
+        {
+            processTel = false;
         }
         // the bus takes the frame for the own device, not only on the ACK of the filter
         const bool ownDevice = processTel;

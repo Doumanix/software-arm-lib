@@ -343,6 +343,9 @@ public:
      *          - Ack: the frame is taken like one to the own address and passed in @ref telegram. If there is no room
      *            for it in the receive queue, it gets no acknowledge, as a frame to the own address,
      *          - Nack, Busy: this acknowledge is sent, the frame is not taken.
+     *          A frame to the own individual address is given to the filter as well, so that a coupler can protect
+     *          itself (PHYS_IACK 3, KNX 03_05_01 v01.10.01 4.5.5, p. 93): Nack or Busy is sent and the frame is not
+     *          taken, None and Ack leave it taken and acknowledged as without filter.
      *          A faulty frame (parity, stop bit, checksum) for which the filter tells an acknowledge gets a NACK, as
      *          a faulty frame to the own address (KNX 03_02_02 v01.03.03 2.4.2, p. 39). The rules of the link layer
      *          status (no acknowledge in bus monitor mode, none for poll frames) apply to all of them.

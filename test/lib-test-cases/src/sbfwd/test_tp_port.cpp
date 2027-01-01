@@ -346,4 +346,36 @@ TEST_CASE("TP port: a frame of the own device sent before the coupler loop has t
     }
 }
 
+TEST_CASE("TP port: PHYS_IACK = 3 refuses a frame to the coupler on the line that holds its address",
+          "[sbfwd][tpPort][acknowledge]")
+{
+    // KNX 03_05_01 v01.10.01 4.5.5 (p. 93): PHYS_IACK 3, all frames in point-to-point communication mode get NACK,
+    // "the Coupler shall be protected too". The bus of the main line holds the address of the coupler.
+    F f;
+    CouplerLines<PLACES> lines(f);
+    lines.mainModel.answerWith(TP1_ACK);
+    lines.lineModel.answerWith(TP1_ACK);
+    CouplerNetworkLayer::Parameters parameters;
+    parameters.deviceObjectLoaded = true;
+    parameters.filterTableLoaded = true;
+    parameters.fromPrimary.physAck = PhysAck::Nack;
+    lines.layer.setParameters(parameters);
+
+    lines.onMainLine(deviceDescriptorRead(ON_MAIN_LINE, COUPLER));
+    CHECK(acknowledges(lines.mainModel) == Data{TP1_NAK});
+    lines.mainLoop();
+    lines.runLines();
+    CHECK(dataFrames(lines.mainModel).empty()); // the management does not answer
+    CHECK(dataFrames(lines.lineModel).empty());
+
+    // counter-check: PHYS_IACK 1 (normal mode, d), the management answers (KNX 03_03_07 v02.01.01 2.1 Table 1, p. 10)
+    parameters.fromPrimary.physAck = PhysAck::Normal;
+    lines.layer.setParameters(parameters);
+    lines.onMainLine(deviceDescriptorRead(ON_MAIN_LINE, COUPLER));
+    CHECK(acknowledges(lines.mainModel) == Data{TP1_ACK});
+    lines.mainLoop();
+    lines.runLines();
+    CHECK(dataFrames(lines.mainModel).size() == FIRST_SENDING);
+}
+
 #endif

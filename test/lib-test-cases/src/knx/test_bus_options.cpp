@@ -401,7 +401,7 @@ TEST_CASE("Bus options: the acknowledge filter tells the acknowledge of a foreig
     CHECK(probe.calls == 4);
 }
 
-TEST_CASE("Bus options: the acknowledge filter is not asked for a frame that the bus takes itself",
+TEST_CASE("Bus options: the acknowledge filter is not asked for a group frame that the bus takes itself",
           "[bus][busOptions][ackFilter]")
 {
     F f;
@@ -410,9 +410,8 @@ TEST_CASE("Bus options: the acknowledge filter is not asked for a frame that the
     FilterProbe probe;
     probe.answer = LinkAcknowledge::Nack;
     bus.setAckFilter(probeFilter, &probe);
-    const Data toOwn = frame(CONTROL_SYSTEM_PRIORITY, REMOTE_ADDRESS, F::OWN_ADDRESS, {LENGTH_PHYSICAL_0, T_CONNECT});
 
-    for (const Data& taken: {toOwn, groupWrite(F::GROUP_ADDRESS_1), groupWrite(BROADCAST_ADDRESS)})
+    for (const Data& taken: {groupWrite(F::GROUP_ADDRESS_1), groupWrite(BROADCAST_ADDRESS)})
     {
         line.transmit(taken);
         CHECK(acknowledges(line.model) == Data{TP1_ACK});
@@ -421,6 +420,43 @@ TEST_CASE("Bus options: the acknowledge filter is not asked for a frame that the
         bus.discardReceivedTelegram();
     }
     CHECK(probe.calls == 0);
+}
+
+TEST_CASE("Bus options: the acknowledge filter may refuse a frame to the own address",
+          "[bus][busOptions][ackFilter]")
+{
+    // PHYS_IACK 3: all frames in point-to-point communication mode are negatively acknowledged, "the Coupler shall
+    // be protected too" (KNX 03_05_01 v01.10.01 4.5.5, p. 93)
+    F f;
+    Line line(f);
+    Bus& bus = line.bus;
+    FilterProbe probe;
+    bus.setAckFilter(probeFilter, &probe);
+    const Data toOwn = frame(CONTROL_SYSTEM_PRIORITY, REMOTE_ADDRESS, F::OWN_ADDRESS, {LENGTH_PHYSICAL_0, T_CONNECT});
+
+    // NACK and BUSY of the filter are sent, the frame is not taken
+    probe.answer = LinkAcknowledge::Nack;
+    line.transmit(toOwn);
+    CHECK(probe.calls == 1);
+    CHECK(probe.lastFrame == toOwn);
+    CHECK(acknowledges(line.model) == Data{TP1_NAK});
+    CHECK_FALSE(bus.telegramReceived());
+    probe.answer = LinkAcknowledge::Busy;
+    line.transmit(toOwn);
+    CHECK(acknowledges(line.model) == Data{TP1_BUSY});
+    CHECK_FALSE(bus.telegramReceived());
+
+    // no acknowledge and ACK of the filter: taken and acknowledged as without the filter
+    for (const LinkAcknowledge answer: {LinkAcknowledge::None, LinkAcknowledge::Ack})
+    {
+        probe.answer = answer;
+        line.transmit(toOwn);
+        CHECK(acknowledges(line.model) == Data{TP1_ACK});
+        REQUIRE(bus.telegramReceived());
+        CHECK(Data(bus.telegram, bus.telegram + bus.telegramLen) == toOwn);
+        bus.discardReceivedTelegram();
+    }
+    CHECK(probe.calls == 4);
 }
 
 TEST_CASE("Bus options: a faulty frame that the acknowledge filter acknowledges gets a NAK",
