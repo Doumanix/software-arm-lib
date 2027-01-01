@@ -85,6 +85,11 @@ public:
      * @details A request that is too short for its address, index or number octets is ignored like a faulty one
      *          (SystemBServiceResult::NoResponse), before these octets are read: the spec defines no response to it,
      *          and a negative response would have to repeat octets that the request doesn't hold.
+     *          With the build option SBLIB_SYSTEMB_WRITE_GUARD a request that would write asks the host first
+     *          (@ref SystemBHost::writeAllowed). A refused one fails like one without access: A_Memory_Write and
+     *          A_UserMemory_Write like a failed write (the number 0 in verify mode, else no response),
+     *          A_PropertyValue_Write with nr_of_elem 0, a Master Reset with the Error Code 01h; A_Key_Write and the
+     *          basic restart are ignored.
      * @param apciCmd         the APCI of the request
      * @param apdu            the request
      * @param apduLength      octets of the request behind the TPCI octet
@@ -160,6 +165,11 @@ private:
     /// A_PropertyValue_Read and A_PropertyValue_Write (KNX 03_03_07 v02.01.01 3.4.4)
     SystemBServiceResult propertyValue(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                        uint8_t& responseLength);
+#   ifdef SBLIB_SYSTEMB_WRITE_GUARD
+    /// @return true if the property @p id of the object @p objectIdx is write enabled and the host refuses the write
+    ///         (@ref SystemBHost::writeAllowed)
+    [[nodiscard]] bool propertyWriteRefused(uint8_t objectIdx, PropertyID id);
+#   endif
     /// A_PropertyDescription_Read (KNX 03_03_07 v02.01.01 3.4.3)
     SystemBServiceResult propertyDescription(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                              uint8_t& responseLength);

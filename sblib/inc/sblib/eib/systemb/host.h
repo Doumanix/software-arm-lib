@@ -148,6 +148,22 @@ public:
      */
     virtual void setMaxRetry(uint8_t /* busy */, uint8_t /* nak */) {}
 
+#   ifdef SBLIB_SYSTEMB_WRITE_GUARD
+    /**
+     * @brief Asks whether the current request may change the device (build option SBLIB_SYSTEMB_WRITE_GUARD), e.g.
+     *        while a write protection of the device is released.
+     * @details The core asks at most once per request, and only for a request that is well formed and would change
+     *          the device otherwise, after the checks of its structure and length, right before the effect: a write
+     *          of the memory, the user memory, a key, a write enabled property or the individual address, a restart.
+     *          A read never asks. So the host may count the calls, e.g. extend a write window with each allowed one
+     *          and count the refused ones. A refused request fails like one that the device refuses for its access
+     *          rights; the services of @ref SystemBServices name the response. Without an override every request may
+     *          write.
+     * @return true if the request may change the device
+     */
+    [[nodiscard]] virtual bool writeAllowed() { return true; }
+#   endif
+
 protected:
     ~SystemBHost() = default;
 };
