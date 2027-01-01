@@ -9,6 +9,9 @@
 #
 # Linux, official Arm GNU Toolchain 14.2.rel1 (reference toolchain, before 13.2.rel1 as in MCUXpresso 24.9.25): host tests
 # (lib-test-cases x64, test/rp2350-host), RP2350 examples, out8-bcu1 RP2350 variants.
+# RP2350 examples: rp2350-smoke and rp2350-knx-bcu1 (build-rp2350-pico2-all), then rp2350-coupler-link with build-rp2350-pico2-all
+# and build-rp2350-pico2-3-lines-all under the rules of in4-bcu2 RP2350 (older lib ref: skipped, broken presets file or build: red);
+# the size summary and the artifact rp2350-release also take the Release images of rp2350-pico2-3-lines.
 # in4-bcu2 RP2350: cmake --workflow
 # --preset build-rp2350-pico2-all in apps/sensors/binary-inputs/in4-bcu2, after out8-bcu1 RP2350. A ref without CMakePresets.json
 # or without the text of that preset name in it = skipped (line in the summary), any other failure incl. a broken presets file is red;
@@ -1059,6 +1062,29 @@ jobs:
             (cd "software-arm-lib/examples/$ex" && cmake --workflow --preset build-rp2350-pico2-all)
             echo "::endgroup::"
           done
+          # rp2350-coupler-link with two and three buses (its link fails if a function of the checked interrupt path lies in the
+          # flash). As in4-bcu2 RP2350: a ref without CMakePresets.json or, in a valid presets file, without the preset name (older
+          # refs) is skipped with a line in the summary; a presets file that is not valid JSON or a failing build is red.
+          dir=software-arm-lib/examples/rp2350-coupler-link
+          if [ ! -f "$dir/CMakePresets.json" ]; then
+            echo "rp2350-coupler-link: no CMakePresets.json on lib ref ${LIB_REF} ($dir), skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if ! python3 -I -B -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8-sig"))' "$dir/CMakePresets.json"; then
+            echo "::error::rp2350-coupler-link: $dir/CMakePresets.json of lib ref ${LIB_REF} is not valid JSON"
+            echo "rp2350-coupler-link: FAILED (CMakePresets.json is not valid JSON)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          for wf in build-rp2350-pico2-all build-rp2350-pico2-3-lines-all; do
+            if ! grep -q "\"$wf\"" "$dir/CMakePresets.json"; then
+              echo "rp2350-coupler-link: no preset $wf on lib ref ${LIB_REF} ($dir), skipped" | tee -a "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            echo "::group::rp2350-coupler-link $wf"
+            (cd "$dir" && cmake --workflow --preset "$wf")
+            echo "::endgroup::"
+            echo "rp2350-coupler-link: $wf passed" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
       - name: out8-bcu1 RP2350
         working-directory: apps/actuators/outputs/out8-bcu1
         run: cmake --workflow --preset build-rp2350-pico2-all
@@ -1113,7 +1139,8 @@ jobs:
           {
             echo "### RP2350 Release (Arm GNU ${ARM_GNU_VERSION})"
             echo '```'
-            find apps software-arm-lib -path '*cmake-build/rp2350-pico2/Release/*.elf' -print0 | sort -z | \
+            find apps software-arm-lib \( -path '*cmake-build/rp2350-pico2/Release/*.elf' -o \
+              -path '*cmake-build/rp2350-pico2-3-lines/Release/*.elf' \) -print0 | sort -z | \
               xargs -0 -r "$ARM_TOOLCHAIN_PATH/bin/arm-none-eabi-size" | sed "s|$GITHUB_WORKSPACE/||"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
@@ -1126,6 +1153,8 @@ jobs:
             apps/**/cmake-build/rp2350-pico2/Release/*.uf2
             software-arm-lib/**/cmake-build/rp2350-pico2/Release/*.elf
             software-arm-lib/**/cmake-build/rp2350-pico2/Release/*.uf2
+            software-arm-lib/**/cmake-build/rp2350-pico2-3-lines/Release/*.elf
+            software-arm-lib/**/cmake-build/rp2350-pico2-3-lines/Release/*.uf2
           retention-days: 14
           if-no-files-found: warn
 
