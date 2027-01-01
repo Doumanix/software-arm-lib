@@ -461,15 +461,15 @@ TEST_CASE("Coupler network layer: the defaults of the parameters are the default
     const CouplerNetworkLayer::Parameters parameters;
     for (const CouplerNetworkLayer::SideParameters& side: {parameters.fromPrimary, parameters.fromSecondary})
     {
-        CHECK(side.physRouting == PhysRouting::Rout);       // PHYS_FRAME 3 PHYS_ROUT (d)
-        CHECK(side.physRepeat);                             // PHYS_REPEAT 1 (d)
-        CHECK_FALSE(side.broadcastLock);                    // BROADCAST_LOCK 0 normal (d)
-        CHECK(side.broadcastRepeat);                        // BROADCAST_REPEAT 1 (d)
-        CHECK_FALSE(side.groupAckAll);                      // GROUP_IACK_ROUT 1 normal mode (d)
-        CHECK(side.physAck == PhysAck::Normal);             // PHYS_IACK 1 normal mode (d)
-        CHECK(side.groupLow == GroupRouting::FilterTable);  // GROUP_6FFF 3 GROUP_ROUT6FFF (d)
-        CHECK(side.groupHigh == GroupRouting::Route);       // GROUP_7000 1 GROUP_UNLOCK7000 (d)
-        CHECK(side.groupRepeat);                            // GROUP_REPEAT 1 (d)
+        CHECK(side.physRouting == PhysRouting::Rout);      // PHYS_FRAME 3 PHYS_ROUT (d)
+        CHECK(side.physRepeat);                            // PHYS_REPEAT 1 (d)
+        CHECK_FALSE(side.broadcastLock);                   // BROADCAST_LOCK 0 normal (d)
+        CHECK(side.broadcastRepeat);                       // BROADCAST_REPEAT 1 (d)
+        CHECK_FALSE(side.groupAckAll);                     // GROUP_IACK_ROUT 1 normal mode (d)
+        CHECK(side.physAck == PhysAck::Normal);            // PHYS_IACK 1 normal mode (d)
+        CHECK(side.groupLow == GroupRouting::FilterTable); // GROUP_6FFF 3 GROUP_ROUT6FFF (d)
+        CHECK(side.groupHigh == GroupRouting::Route);      // GROUP_7000 1 GROUP_UNLOCK7000 (d)
+        CHECK(side.groupRepeat);                           // GROUP_REPEAT 1 (d)
     }
 }
 
@@ -559,8 +559,7 @@ TEST_CASE("Coupler network layer: PHYS_FRAME UNLOCK and LOCK on one side", "[sbf
         coupler.apply();
         CHECK(coupler.treatment(individualFrame(OTHER_LINE, HOP_COUNT_6), PortSide::Primary) ==
               Treatment::RouteDecremented);
-        CHECK(coupler.treatment(individualFrame(OTHER_LINE, HOP_COUNT_0), PortSide::Primary) ==
-              Treatment::IgnoreAcked);
+        CHECK(coupler.treatment(individualFrame(OTHER_LINE, HOP_COUNT_0), PortSide::Primary) == Treatment::IgnoreAcked);
         CHECK(coupler.treatment(individualFrame(LINE_COUPLER, HOP_COUNT_6), PortSide::Primary) ==
               Treatment::ForwardLocally);
         // the secondary side keeps PHYS_ROUT (Figure 8, p. 21)

@@ -308,8 +308,8 @@ SBLIB_RAM_FUNCTION Treatment CouplerNetworkLayer::individualTreatment(const uint
     return hopCountTreatment(hopCount);
 }
 
-SBLIB_RAM_FUNCTION const CouplerNetworkLayer::SideParameters& CouplerNetworkLayer::sideParameters(
-        const PortSide from) const
+SBLIB_RAM_FUNCTION const CouplerNetworkLayer::SideParameters&
+CouplerNetworkLayer::sideParameters(const PortSide from) const
 {
     if (from == PortSide::Secondary)
     {

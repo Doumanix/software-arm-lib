@@ -47,9 +47,9 @@ namespace
 
     //! The octet of PID 52/53 with all default values (d): PHYS_FRAME 3, PHYS_REPEAT 1, BROADCAST_LOCK 0,
     //! BROADCAST_REPEAT 1, GROUP_IACK_ROUT 1, PHYS_IACK 1
-    constexpr uint8_t CONFIG_DEFAULT = static_cast<uint8_t>((ROUT << PHYS_FRAME_Pos) | PHYS_REPEAT_Msk |
-                                                            BROADCAST_REPEAT_Msk | GROUP_IACK_ROUT_Msk |
-                                                            (IACK_NORMAL << PHYS_IACK_Pos));
+    constexpr uint8_t CONFIG_DEFAULT =
+            static_cast<uint8_t>((ROUT << PHYS_FRAME_Pos) | PHYS_REPEAT_Msk | BROADCAST_REPEAT_Msk |
+                                 GROUP_IACK_ROUT_Msk | (IACK_NORMAL << PHYS_IACK_Pos));
     //! The octet of PID 54/55 with all default values (d): GROUP_6FFF 3, GROUP_7000 1, GROUP_REPEAT 1
     constexpr uint8_t GROUP_CONFIG_DEFAULT =
             static_cast<uint8_t>((ROUT << GROUP_6FFF_Pos) | (UNLOCK << GROUP_7000_Pos) | GROUP_REPEAT_Msk);
@@ -78,7 +78,8 @@ namespace
     }
 
     /** Whether all fields of @p actual are those of @p expected */
-    bool sameSide(const CouplerNetworkLayer::SideParameters& actual, const CouplerNetworkLayer::SideParameters& expected)
+    bool sameSide(const CouplerNetworkLayer::SideParameters& actual,
+                  const CouplerNetworkLayer::SideParameters& expected)
     {
         return (actual.physRouting == expected.physRouting) && (actual.physRepeat == expected.physRepeat) &&
                (actual.broadcastLock == expected.broadcastLock) &&

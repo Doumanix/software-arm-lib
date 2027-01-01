@@ -899,8 +899,8 @@ TEST_CASE("bus monitor: with the acknowledge filter of a coupler every frame is 
             toIndividual(FOREIGN_NACKED, TPCI_OTHER),
             toIndividual(FOREIGN_BUSY),
     };
-    const Outcome o = play(inOrder(frames), true, TL_ON, true,
-                           [] { bus->setAckFilter(acknowledgeByDestination, nullptr); });
+    const Outcome o =
+            play(inOrder(frames), true, TL_ON, true, [] { bus->setAckFilter(acknowledgeByDestination, nullptr); });
     bus->setAckFilter(nullptr, nullptr);
     REQUIRE(o.frames.size() == frames.size());
     for (size_t i = 0; i < frames.size(); ++i)
