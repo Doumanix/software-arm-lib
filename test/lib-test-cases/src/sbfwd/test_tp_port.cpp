@@ -12,6 +12,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 
@@ -37,6 +38,7 @@ namespace
     // default 3 without an acknowledge (NACK_RETRY_DEFAULT of bus_const.h)
     constexpr size_t BUSY_REPETITIONS = 6;
     constexpr size_t NACK_REPETITIONS = 3;
+    constexpr size_t DEFAULT_BUSY_REPETITIONS = 3; //!< of the own frames: BUSY_RETRY_DEFAULT of bus_const.h
 
     /** The address in the two octets of @p octets from @p index on */
     uint16_t address(const Data& octets, const uint8_t index)
@@ -294,6 +296,54 @@ TEST_CASE("TP port: after a routed frame without repetitions the BCU repeats its
     lines.mainLoop();
     lines.runLines();
     CHECK(dataFrames(lines.mainModel).size() == FIRST_SENDING + NACK_REPETITIONS);
+}
+
+TEST_CASE("TP port: a frame of the own device sent before the coupler loop has the default repetitions",
+          "[sbfwd][tpPort][repeat]")
+{
+    // The main loop of the sblib runs BcuBase::loop before loop() of the application, so the own device may send
+    // its next frame before the Forwarder asks the port for the result of the routed frame. The repetitions of
+    // the own frame are those of the data link layer (BUSY_RETRY_DEFAULT, NACK_RETRY_DEFAULT of bus_const.h), not
+    // those of the routed frame (KNX 03_05_01 v01.10.01 4.5.5, p. 93, applies only to routed frames).
+    F f;
+    CouplerLines<PLACES> lines(f);
+    lines.lineModel.answerWith(TP1_ACK);
+    CouplerNetworkLayer::Parameters parameters;
+    parameters.deviceObjectLoaded = true;
+    parameters.filterTableLoaded = true;
+    Bus& bus = *f.bcu->bus;
+    const Data own = groupWrite(COUPLER, GROUP_ROUTED);
+    uint8_t buffer[TelegramBufferSize] = {};
+
+    SECTION("after a routed frame without repetitions")
+    {
+        parameters.fromSecondary.groupRepeat = false;
+        lines.layer.setParameters(parameters);
+        lines.mainModel.answerWith(NO_ANSWER);
+        lines.onLine(groupWrite(ON_LINE, GROUP_ROUTED));
+        lines.mainLoop();
+        lines.runLines();
+        REQUIRE(dataFrames(lines.mainModel).size() == FIRST_SENDING);
+        lines.mainModel.clearSent();
+        std::copy(own.begin(), own.end(), buffer);
+        bus.sendTelegram(buffer, static_cast<uint16_t>(own.size()));
+        lines.runLines();
+        CHECK(dataFrames(lines.mainModel).size() == FIRST_SENDING + NACK_REPETITIONS);
+    }
+    SECTION("after a routed frame with 6 repetitions after BUSY")
+    {
+        lines.layer.setParameters(parameters);
+        lines.mainModel.answerWith(TP1_BUSY);
+        lines.onLine(groupWrite(ON_LINE, GROUP_ROUTED));
+        lines.mainLoop();
+        lines.runLines();
+        REQUIRE(dataFrames(lines.mainModel).size() == FIRST_SENDING + BUSY_REPETITIONS);
+        lines.mainModel.clearSent();
+        std::copy(own.begin(), own.end(), buffer);
+        bus.sendTelegram(buffer, static_cast<uint16_t>(own.size()));
+        lines.runLines();
+        CHECK(dataFrames(lines.mainModel).size() == FIRST_SENDING + DEFAULT_BUSY_REPETITIONS);
+    }
 }
 
 #endif

@@ -68,7 +68,6 @@ void TpPort::end()
 {
     bus.setAckFilter(nullptr, nullptr);
     bus.holdReceivedTelegrams(false);
-    restoreRetries();
 }
 
 bool TpPort::send(const uint8_t* frame, const uint16_t length)
@@ -78,8 +77,8 @@ bool TpPort::send(const uint8_t* frame, const uint16_t length)
         return false;
     }
     memcpy(sendBuffer, frame, length);
-    // The repetition bit of the side on which the frame was received decides (CouplerNetworkLayer::repeats). Nothing
-    // is sent now (busy() is false), so the bus takes the numbers for this frame.
+    // The repetition bit of the side on which the frame was received decides (CouplerNetworkLayer::repeats). The
+    // numbers go with this frame only: the bus has its configured ones again for the next frame of the own device.
     uint8_t busyRetries = NO_RETRIES;
     uint8_t nackRetries = NO_RETRIES;
     if (layer.repeats(frame, otherSide(side())))
@@ -87,19 +86,11 @@ bool TpPort::send(const uint8_t* frame, const uint16_t length)
         busyRetries = ROUTED_BUSY_RETRIES;
         nackRetries = ROUTED_NACK_RETRIES;
     }
-    bus.maxSendBusyRetries(busyRetries);
-    bus.maxSendRetries(nackRetries);
     // The next count of the bus is the ending of this frame
     sendCountBefore = bus.sendStatus().count;
     sending = true;
-    bus.sendTelegramKeepSource(sendBuffer, length);
+    bus.sendTelegramKeepSource(sendBuffer, length, nackRetries, busyRetries);
     return true;
-}
-
-void TpPort::restoreRetries() const
-{
-    bus.maxSendBusyRetries(BUSY_RETRY_DEFAULT);
-    bus.maxSendRetries(NACK_RETRY_DEFAULT);
 }
 
 ReceivedFrame TpPort::received() const
@@ -148,11 +139,9 @@ PortSendResult TpPort::sendResult() const
         return PortSendResult::Pending;
     }
     // The sending has ended: its result stays as it is, later endings of the bus (e.g. frames of the own device, the
-    // count running round after 2^24) don't change it. The frames of the own device get the repetitions of the bus
-    // again.
+    // count running round after 2^24) don't change it
     sending = false;
     endResult = resultOf(status, ended);
-    restoreRetries();
     return endResult;
 }
 

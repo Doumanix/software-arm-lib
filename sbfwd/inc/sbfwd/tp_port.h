@@ -92,9 +92,9 @@ public:
      * @details The network layer tells whether the frame is repeated in case of transmission errors
      *          (@ref CouplerNetworkLayer::repeats, asked with the other side, on which the frame was received): the
      *          bus gets up to 6 repetitions after BUSY and 3 after other acknowledges (KNX 03_05_01 v01.10.01 4.5.5,
-     *          p. 93) or none for this frame (Bus::maxSendBusyRetries, Bus::maxSendRetries). Once the sending has
-     *          ended (@ref sendResult) and in @ref end the bus gets its defaults again (BUSY_RETRY_DEFAULT and
-     *          NACK_RETRY_DEFAULT of bus_const.h) for the frames of the own device: the port owns these numbers.
+     *          p. 93) or none. The numbers go with this frame only (Bus::sendTelegramKeepSource with repetitions):
+     *          the frames of the own device on the same bus keep those of Bus::maxSendRetries and
+     *          Bus::maxSendBusyRetries, also when they are sent before the port asks for the result.
      * @param frame  - The LPDU without the check octet.
      * @param length - Number of octets in frame.
      * @return True if the port took the frame, false if it is busy or the frame does not fit the bus.
@@ -152,9 +152,6 @@ private:
 
     /** The result of a sending of which @p ended sendings of the bus have ended since, with the status @p status */
     [[nodiscard]] static PortSendResult resultOf(const Bus::SendStatus& status, uint32_t ended);
-
-    /** Give the bus its default repetitions again, after a routed frame */
-    void restoreRetries() const;
 
     Bus& bus;                                    //!< The bus of the line
     const CouplerNetworkLayer& layer;            //!< The network layer of the coupler
