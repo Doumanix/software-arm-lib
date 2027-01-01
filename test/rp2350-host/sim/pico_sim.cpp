@@ -1714,6 +1714,11 @@ void dma_channel_acknowledge_irq0(const uint channel)
     s.dmaInts0 &= ~(1u << channel);
 }
 
+bool dma_channel_get_irq0_status(const uint channel)
+{
+    return (s.dmaInts0 & (1u << channel)) != 0 && s.dma[channel].irq0Enabled;
+}
+
 void dma_channel_set_irq1_enabled(const uint channel, const bool enabled)
 {
     s.dma[channel].irq1Enabled = enabled;

@@ -388,17 +388,10 @@ namespace
         uint32_t bestDelta = 0;
         bool found = false;
 
-#if SBLIB_BUS_COUNT > 1
-        if (hasBusPins(timerNum) && busTxRunning(timerNum))
+        if (hasBusPins(timerNum) && pioTxRunning(busOf(timerNum)))
         {
             // The match processing takes over the edge of the state machine one microsecond after it
-            const uint32_t takeOverUs = busPlanTxEdge(timerNum, now);
-#else
-        if (hasBusPins(timerNum) && pioTxRunning())
-        {
-            // The match processing takes over the edge of the state machine one microsecond after it
-            const uint32_t takeOverUs = pioPlanTxEdge(timerNum, now);
-#endif
+            const uint32_t takeOverUs = pioPlanTxEdge(busOf(timerNum), timerNum, now);
             if (takeOverUs > 0)
             {
                 found = true;
@@ -467,17 +460,10 @@ namespace
         bool rising = false;
         uint32_t edgeUs = 0;
         bool confirmed = false;
-#if SBLIB_BUS_COUNT > 1
-        if (!busTxTakeOver(timerNum, rising, edgeUs, confirmed))
+        if (!pioTxTakeOver(busOf(timerNum), rising, edgeUs, confirmed))
         {
             return;
         }
-#else
-        if (!pioTxTakeOver(rising, edgeUs, confirmed))
-        {
-            return;
-        }
-#endif
         if (rising)
         {
             edge.riseDone = true;
@@ -533,21 +519,13 @@ namespace
         // interrupt took the edge over (sync to a foreign edge captured just before our start): as on the
         // LPC11xx the output is HIGH already, the switched edge is the start of this pulse and the match is
         // consumed with it. A MAT0 after the planned pulse end is the next pulse.
-#if SBLIB_BUS_COUNT > 1
+        const BusLine& bus = busOf(timerNum);
         if (!pwmDue && edge.riseDone && st.pwmEnabled[PwmStartChannel] && matchActive(timerNum, PwmStartChannel) &&
-            static_cast<int32_t>(st.pwmArmedUs - edge.riseUs) >= 0 && busTxEndPlanned(timerNum) &&
-            static_cast<int32_t>(matchEventUs(timerNum, PwmStartChannel, pos, now) - busTxFirstPlannedUs(timerNum)) < 0)
+            static_cast<int32_t>(st.pwmArmedUs - edge.riseUs) >= 0 && pioTxEndPlanned(bus) &&
+            static_cast<int32_t>(matchEventUs(timerNum, PwmStartChannel, pos, now) - pioTxFirstPlannedUs(bus)) < 0)
         {
             pwmDue = true;
         }
-#else
-        if (!pwmDue && edge.riseDone && st.pwmEnabled[PwmStartChannel] && matchActive(timerNum, PwmStartChannel) &&
-            static_cast<int32_t>(st.pwmArmedUs - edge.riseUs) >= 0 && pioTxEndPlanned() &&
-            static_cast<int32_t>(matchEventUs(timerNum, PwmStartChannel, pos, now) - pioTxFirstPlannedUs()) < 0)
-        {
-            pwmDue = true;
-        }
-#endif
         if (pwmDue && !edge.riseDone)
         {
             // The state machine switches the pulse start at its planned time (PioTargetLeadUs later if MAT0 came
@@ -772,11 +750,7 @@ namespace
         const bool captureOn = st.initialized && (st.captureModeValue[CAP0] & FALLING_EDGE);
         if (captureOn)
         {
-#if SBLIB_BUS_COUNT > 1
-            busRxDiscardEdges(timerNum); // a pending DMA interrupt of an old edge finds no new edge time
-#else
-            pioRxDiscardEdges(); // a pending DMA interrupt of an old edge finds no new edge time
-#endif
+            pioRxDiscardEdges(busOf(timerNum)); // a pending DMA interrupt of an old edge finds no new edge time
         }
     }
 
@@ -789,12 +763,9 @@ namespace
         {
             // The state machine switches TX independent of the interrupts, like the PWM hardware of the LPC11xx.
             // Alarm and capture (DMA) interrupt with the priority of the timer: the capture interrupt must not
-            // interrupt the match interrupt and vice versa.
-#if SBLIB_BUS_COUNT > 1
-            irq_set_priority(busRxDmaIrq(timerNum), priority);
-#else
+            // interrupt the match interrupt and vice versa. All buses share the capture interrupt (RxDmaIrq), their
+            // timers have the same priority (Bus::begin(): highest).
             irq_set_priority(RxDmaIrq, priority);
-#endif
         }
         if (st.alarmNum >= 0)
         {
@@ -834,15 +805,7 @@ void Timer::begin() const
 
     if (hasBusPins(timerNum))
     {
-#if SBLIB_BUS_COUNT > 1
         busPinsBegin(timerNum);
-#else
-        // SIO output latch LOW (no pulse) for the time the pin is not driven by the state machine. The direction
-        // is set by pinMode(PIN_EIB_TX, OUTPUT_MATCH).
-        gpio_put(PIN_EIB_TX, false);
-        pioTxBegin();
-        pioRxBegin();
-#endif
     }
 
     applyPriority(timerNum);
@@ -867,13 +830,7 @@ void Timer::end() const
 
     if (hasBusPins(timerNum))
     {
-#if SBLIB_BUS_COUNT > 1
         busPinsEnd(timerNum);
-#else
-        pioTxEnd();
-        pioRxEnd();
-        gpio_put(PIN_EIB_TX, false);
-#endif
     }
 }
 

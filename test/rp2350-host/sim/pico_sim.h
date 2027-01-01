@@ -55,6 +55,7 @@
 #ifndef SBLIB_TEST_RP2350_PICO_SIM_H_
 #define SBLIB_TEST_RP2350_PICO_SIM_H_
 
+#include <atomic>
 #include <cstdint>
 #include <functional>
 #include <vector>
@@ -71,6 +72,12 @@ inline absolute_time_t from_us_since_boot(const uint64_t us)
 #define SYS_CLK_HZ 150000000u
 #define XIP_BASE 0x10000000u
 #define NUM_BANK0_GPIOS 48u
+
+// pico/platform/compiler.h: the compiler keeps the order of the memory accesses before and after it
+inline void __compiler_memory_barrier()
+{
+    std::atomic_signal_fence(std::memory_order_seq_cst);
+}
 
 // One iteration of a polling loop (waitForInterrupt() in Bus::pause()): counts like a time read
 // for the busy wait model (sim::setBusyWaitAdvance), so the loop terminates
@@ -349,6 +356,8 @@ void dma_channel_start(uint channel);
 void dma_channel_cleanup(uint channel);
 void dma_channel_set_irq0_enabled(uint channel, bool enabled);
 void dma_channel_acknowledge_irq0(uint channel);
+// INTS0 bit of the channel: its transfer ended with the interrupt 0 enabled
+bool dma_channel_get_irq0_status(uint channel);
 void dma_channel_set_irq1_enabled(uint channel, bool enabled);
 void dma_channel_acknowledge_irq1(uint channel);
 // INTS1 bit of the channel: its transfer ended with the interrupt 1 enabled

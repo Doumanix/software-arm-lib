@@ -336,16 +336,15 @@ TEST_CASE("several buses: state machines, DMA channels, interrupts and alarms of
     CHECK(sim::pioProgramWordsUsed(pio1) == wordsOfBothBuses);
 #endif
 
-    // Two DMA channels per bus; the stamp channel of bus 0 raises DMA_IRQ_0, those of the further buses DMA_IRQ_1
+    // Two DMA channels per bus; the stamp channels of all buses raise DMA_IRQ_0 with one handler, DMA_IRQ_1 stays free
     const DmaUse use = dmaUse();
     CHECK(use.claimed == SBLIB_BUS_COUNT * DMA_CHANNELS_PER_BUS);
-    CHECK(use.irq0 == 1);
-    CHECK(use.irq1 == EXTRA_LINES);
-    CHECK(sim::irqHandler(DMA_IRQ_1) != nullptr);
-    CHECK(sim::irqHandler(DMA_IRQ_1) != sim::irqHandler(DMA_IRQ_0));
-    CHECK(irq_is_enabled(DMA_IRQ_1));
-    // The same priority for the interrupts of all buses: none interrupts the other one
-    CHECK(sim::irqPriority(DMA_IRQ_1) == sim::irqPriority(DMA_IRQ_0));
+    CHECK(use.irq0 == SBLIB_BUS_COUNT);
+    CHECK(use.irq1 == 0);
+    CHECK(sim::irqHandler(DMA_IRQ_0) != nullptr);
+    CHECK(irq_is_enabled(DMA_IRQ_0));
+    CHECK(sim::irqHandler(DMA_IRQ_1) == nullptr);
+    CHECK_FALSE(irq_is_enabled(DMA_IRQ_1));
 
     // One alarm per bus timer; the default alarm pool of the SDK holds one more
     const int freeAlarm = hardware_alarm_claim_unused(false);
@@ -376,11 +375,8 @@ TEST_CASE("several buses: the end of a further bus releases its hardware, the ot
     CHECK(sim::pioProgramWordsUsed(pio0) == wordsBefore); // the programs of bus 0 stay
     CHECK(decodeTx(LINES[0].txPin).empty());
     CHECK_FALSE(sim::pinLevel(LINES[0].txPin)); // TX LOW: no pulse on the line
-#if SBLIB_BUS_COUNT > 2
-    CHECK(sim::irqHandler(DMA_IRQ_1) != nullptr); // bus 2 needs it
-#else
-    CHECK(sim::irqHandler(DMA_IRQ_1) == nullptr);
-#endif
+    CHECK(sim::irqHandler(DMA_IRQ_0) != nullptr); // the RX interrupt of the other buses
+    CHECK(irq_is_enabled(DMA_IRQ_0));
 
     const uint64_t startUs = sim::now() + REMOTE_START_DELAY_US;
     const std::vector<uint8_t> frame0 = remoteGroupWrite(0);
@@ -405,9 +401,29 @@ TEST_CASE("several buses: the end of the last bus in a PIO block removes its pro
     timerLineC.end();
     CHECK(claimedStateMachines(pio1) == 0);
     CHECK(sim::pioProgramWordsUsed(pio1) == 0);
-    CHECK(sim::irqHandler(DMA_IRQ_1) != nullptr); // bus 1 needs it
     timerLineB.end();
-    CHECK(sim::irqHandler(DMA_IRQ_1) == nullptr);
-    CHECK_FALSE(irq_is_enabled(DMA_IRQ_1));
+    CHECK(sim::irqHandler(DMA_IRQ_0) != nullptr); // bus 0 needs it
 }
 #endif
+
+TEST_CASE("several buses: the RX interrupt of all buses ends with the last bus, bus 0 may end first",
+          "[rp2350][bus][extra]")
+{
+    startBuses();
+    timer16_1.end();
+    CHECK(sim::irqHandler(DMA_IRQ_0) != nullptr);
+    CHECK(irq_is_enabled(DMA_IRQ_0));
+
+    // Bus 1 in PIO0 still receives: the programs of the block and the shared interrupt stay
+    remoteSend(simLines[0], sim::now() + REMOTE_START_DELAY_US, remoteGroupWrite(1));
+    sim::advance(FRAME_RUN_US);
+    CHECK(extraBuses[0]->telegramReceived());
+
+    for (const LineHardware& line: LINES)
+    {
+        line.timer->end();
+    }
+    CHECK(sim::irqHandler(DMA_IRQ_0) == nullptr);
+    CHECK_FALSE(irq_is_enabled(DMA_IRQ_0));
+    CHECK(sim::pioProgramWordsUsed(pio0) == 0);
+}

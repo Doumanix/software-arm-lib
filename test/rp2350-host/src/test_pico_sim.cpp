@@ -70,7 +70,7 @@ TEST_CASE("pico_sim: PIO0 drives the TX pin only with the function PIO0 and the 
     // and the output enable of PIO0 (pindirs). The bus tests see TX pulses only through this pin.
     fresh();
     const auto t0 = startBusPulse(104);
-    const uint sm = static_cast<uint>(timer_emulation::pioTx.sm);
+    const uint sm = static_cast<uint>(timer_emulation::busOf(TIMER16_1).tx.sm);
     SECTION("function PIO0 and output direction (pioTxBegin()): the pulse is on the pin")
     {
         sim::advance(300);

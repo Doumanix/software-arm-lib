@@ -34,7 +34,7 @@
 #   ram-path-tp-port-to-flash.dis       as clean, with the acknowledge filter of the TP port of a coupler, whose
 #                                       CouplerNetworkLayer::decide() calls iapProgram() through the veneer
 #   ram-path-extra-bus-to-flash.dis     as clean, with a further bus (ExtraBusTimer, TIMER_BUS1_IRQHandler): the RX
-#                                       interrupt extraBusRxIrq() calls captureEventAt(), which calls the flash
+#                                       interrupt of all buses pioRxIrq() calls captureEventAt(), which calls the flash
 #   ram-path-extra-bus-handler-missing.dis  as extra-bus-to-flash, but without TIMER_BUS1_IRQHandler and the flash
 #   ram-path-bcu2-clean.dis             as clean, with UserEepromBCU2::readBlock() and addrTabAddr() (a BCU2)
 #   ram-path-bcu2-addr-tab-missing.dis  as bcu2-clean, but without UserEepromBCU2::addrTabAddr()
@@ -207,9 +207,9 @@ string(FIND "${_text}" "called by _ZNK19CouplerNetworkLayer6decideEPKh8PortSide 
 t_check("${_case}" "${_pos} GREATER -1" "decide() as caller missing:
 ${_text}")
 
-# Case 14b: the RX interrupt of the further buses is an entry by its name, the functions behind it are followed; the
-# fixtures without ExtraBusTimer pass without it and without TIMER_BUS1_IRQHandler (conditional patterns)
-set(_case "extra bus rx interrupt into flash")
+# Case 14b: the RX interrupt of all buses is an entry by its name, the functions behind it are followed; the
+# fixtures without ExtraBusTimer pass without TIMER_BUS1_IRQHandler (conditional pattern)
+set(_case "rx interrupt of all buses into flash")
 t_run(ram-path-extra-bus-to-flash.dis _rc _text)
 t_check("${_case}" "NOT ${_rc} EQUAL 0" "exit code 0, expected an error:
 ${_text}")
