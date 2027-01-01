@@ -851,3 +851,71 @@ TEST_CASE("bus monitor: switched off in the middle of a frame and on again at on
     const Outcome both = playWithSwitches({{FIRST_FRAME_US, running, {}}, {nextAt, next, {}}}, {{0, true}});
     CHECK(both.frames.size() == 2);
 }
+
+#ifdef SBLIB_BUS_ACK_FILTER
+namespace
+{
+    // Foreign addresses, one for each answer of the acknowledge filter (Bus::setAckFilter); a coupler answers so for
+    // the frames it routes (KNX 03_03_03 v02.01.01 2.4.2.4.4, p. 14)
+    constexpr uint16_t FOREIGN_NOT_TAKEN = 0x1201; // 1.2.1, no acknowledge
+    constexpr uint16_t FOREIGN_TAKEN = 0x1202;     // 1.2.2, ACK: taken like a frame to the own address
+    constexpr uint16_t FOREIGN_NACKED = 0x1203;    // 1.2.3, NACK
+    constexpr uint16_t FOREIGN_BUSY = 0x1204;      // 1.2.4, BUSY
+    constexpr uint8_t DESTINATION_HIGH_INDEX = 3;  // octets 3 and 4: destination address (KNX 03_02_02 2.2.4)
+    constexpr uint8_t DESTINATION_LOW_INDEX = 4;
+    constexpr uint8_t BITS_PER_OCTET = 8;
+
+    // The filter: the acknowledge by the destination address of the frame
+    LinkAcknowledge acknowledgeByDestination(void* context, const uint8_t* frame, const uint16_t length)
+    {
+        const auto destination =
+                static_cast<uint16_t>((frame[DESTINATION_HIGH_INDEX] << BITS_PER_OCTET) | frame[DESTINATION_LOW_INDEX]);
+        if (destination == FOREIGN_TAKEN)
+        {
+            return LinkAcknowledge::Ack;
+        }
+        if (destination == FOREIGN_NACKED)
+        {
+            return LinkAcknowledge::Nack;
+        }
+        if (destination == FOREIGN_BUSY)
+        {
+            return LinkAcknowledge::Busy;
+        }
+        return LinkAcknowledge::None;
+    }
+} // namespace
+
+TEST_CASE("bus monitor: with the acknowledge filter of a coupler every frame is stored, whatever the acknowledge",
+          "[rp2350][bus][monitor][ackFilter]")
+{
+    // The monitor does not change the receive path (Bus::monitorMode): a frame that the filter acknowledges, refuses
+    // with NACK or BUSY or leaves without an acknowledge is a frame on the bus as any other one
+    const std::vector<std::vector<uint8_t>> frames = {
+            toIndividual(OwnAddress),
+            toGroup(GroupAddress, 1),
+            toIndividual(FOREIGN_NOT_TAKEN, TPCI_OTHER),
+            toIndividual(FOREIGN_TAKEN),
+            toIndividual(FOREIGN_NACKED, TPCI_OTHER),
+            toIndividual(FOREIGN_BUSY),
+    };
+    const Outcome o = play(inOrder(frames), true, TL_ON, true,
+                           [] { bus->setAckFilter(acknowledgeByDestination, nullptr); });
+    bus->setAckFilter(nullptr, nullptr);
+    REQUIRE(o.frames.size() == frames.size());
+    for (size_t i = 0; i < frames.size(); ++i)
+    {
+        checkEntry(o, i, frames[i], 0);
+    }
+    CHECK(o.seen == frames.size());
+    CHECK(o.lost == 0);
+    // the acknowledges of this device are sent as without the monitor and are no entries of it: ACK for the own
+    // address, the group of the address table and the frame the filter takes, then NACK and BUSY of the filter
+    const std::vector<std::vector<uint8_t>> acknowledges = {
+            {SB_BUS_ACK}, {SB_BUS_ACK}, {SB_BUS_ACK}, {SB_BUS_NACK}, {SB_BUS_BUSY}};
+    CHECK(o.ownFrames == acknowledges);
+    // the frame the filter takes is passed up with the own ones
+    const std::vector<std::vector<uint8_t>> taken = {frames[0], frames[1], frames[3]};
+    CHECK(o.taken == taken);
+}
+#endif

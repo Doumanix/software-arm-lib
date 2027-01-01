@@ -185,6 +185,21 @@ foreach(variant 15 56 only)
     add_test(NAME rp2350_bus_tests_monitor${variant} COMMAND rp2350_bus_tests_monitor${variant})
 endforeach()
 
+# Bus monitor with the acknowledge filter of a coupler (CMake option SBLIB_BUS_ACK_FILTER of the sblib, as the TP port
+# of sbfwd uses it): the bus tests above and the cases of src/test_bus_monitor.cpp, among them those of the filter.
+# Without the cases of test_bus_receive.cpp and test_bus_repetition.cpp: they expect the single receive buffer, the
+# option has a receive queue instead (Bus::setAckFilter).
+get_target_property(_sources rp2350_bus_tests SOURCES)
+get_target_property(_includes rp2350_bus_tests INCLUDE_DIRECTORIES)
+get_target_property(_definitions rp2350_bus_tests COMPILE_DEFINITIONS)
+list(REMOVE_ITEM _sources src/test_bus_receive.cpp src/test_bus_repetition.cpp)
+add_executable(rp2350_bus_tests_monitor_ackfilter ${_sources} src/test_bus_monitor.cpp)
+target_include_directories(rp2350_bus_tests_monitor_ackfilter PRIVATE ${_includes})
+target_compile_definitions(rp2350_bus_tests_monitor_ackfilter PRIVATE ${_definitions} SBLIB_BUS_MONITOR
+    SBLIB_BUS_MONITOR_DEPTH=16 SBLIB_BUS_ACK_FILTER SBLIB_MAX_APDU_LENGTH=15)
+target_compile_options(rp2350_bus_tests_monitor_ackfilter PRIVATE -Wall -Wextra -Wno-unused-parameter)
+add_test(NAME rp2350_bus_tests_monitor_ackfilter COMMAND rp2350_bus_tests_monitor_ackfilter)
+
 # Several buses in one device (CMake option SBLIB_BUS_COUNT of the sblib, 2 and 3): bus 0 and the further buses of
 # rp2350/bus_extra.cpp, each on a line of its own (src/test_bus_extra.cpp). The existing targets stay with one bus.
 foreach(count 2 3)
