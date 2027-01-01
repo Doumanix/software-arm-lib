@@ -167,9 +167,21 @@ private:
     /// A_PropertyValue_Read and A_PropertyValue_Write (KNX 03_03_07 v02.01.01 3.4.4)
     SystemBServiceResult propertyValue(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                        uint8_t& responseLength);
-    /// @return true if the property @p id of the object @p objectIdx is write enabled and the host refuses the write
-    ///         (@ref writeAllowed); always false without the write guard
-    [[nodiscard]] bool propertyWriteRefused(uint8_t objectIdx, PropertyID id);
+    /**
+     * @return true if the property @p id of the object @p objectIdx is write enabled and the host refuses the write
+     *         (@ref writeAllowed); always false without the write guard
+     * @details Inline, so that without the write guard, where propertyValue() doesn't call it, no code is generated.
+     */
+    [[nodiscard]] bool propertyWriteRefused(const uint8_t objectIdx, const PropertyID id)
+    {
+        if constexpr (!WRITE_GUARD)
+        {
+            return false;
+        }
+        // a property that is not there or not write enabled fails without the host, nothing would be written
+        const PropertyEntry* property = objects.property(objectIdx, id);
+        return (property != nullptr) && property->writable() && !writeAllowed();
+    }
     /// A_PropertyDescription_Read (KNX 03_03_07 v02.01.01 3.4.3)
     SystemBServiceResult propertyDescription(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                              uint8_t& responseLength);

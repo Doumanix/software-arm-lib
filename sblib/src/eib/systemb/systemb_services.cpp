@@ -557,19 +557,6 @@ SystemBServiceResult SystemBServices::userMemoryResponse(const uint32_t address,
     return SystemBServiceResult::Response;
 }
 
-bool SystemBServices::propertyWriteRefused(const uint8_t objectIdx, const PropertyID id)
-{
-    // without the write guard the function is not called and its section is dropped by --gc-sections, so it
-    // looks nothing up
-    if constexpr (!WRITE_GUARD)
-    {
-        return false;
-    }
-    // a property that is not there or not write enabled fails without the host, nothing would be written
-    const PropertyEntry* property = objects.property(objectIdx, id);
-    return (property != nullptr) && property->writable() && !writeAllowed();
-}
-
 bool SystemBServices::inUserMemory(const uint32_t address, const uint32_t count) const
 {
     const SystemBLayout& layout = store.memoryLayout();
