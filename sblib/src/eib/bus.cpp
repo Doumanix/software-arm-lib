@@ -410,7 +410,7 @@ void Bus::sendTelegramKeepSource(uint8_t* telegram, const uint16_t length)
         ;
     }
 
-#ifdef SBLIB_BUS_ACK_FILTER
+#   ifdef SBLIB_BUS_ACK_FILTER
     // The repetitions of this frame, if the caller gave some: the send queue is empty, so no frame uses the numbers
     // now; restoreConfiguredRetries() sets the configured ones again at the end of the frame
     if (frameRetriesPending)
@@ -419,7 +419,7 @@ void Bus::sendTelegramKeepSource(uint8_t* telegram, const uint16_t length)
         sendBusyRetriesMax = frameBusyRetriesMax;
         frameRetriesPending = false;
     }
-#endif
+#   endif
     sendCurTelegram = telegram;
 
     DB_TELEGRAM(
@@ -697,7 +697,8 @@ void Bus::handleTelegram(const bool valid)
         {
             filterAcknowledge = ackFilter(ackFilterContext, rx_telegram, nextByteIndex);
         }
-        const bool refused = (filterAcknowledge == LinkAcknowledge::Nack) || (filterAcknowledge == LinkAcknowledge::Busy);
+        const bool refused =
+                (filterAcknowledge == LinkAcknowledge::Nack) || (filterAcknowledge == LinkAcknowledge::Busy);
         if (toOwnAddress && refused)
         {
             processTel = false;

@@ -255,8 +255,8 @@ TEST_CASE("Bus options: the repetitions given with sendTelegramKeepSource() belo
         line.sendAndRun(routed, keepSource(NO_REPETITIONS, NO_REPETITIONS));
         CHECK(dataFrames(line.model).size() == ONE_TRANSMISSION);
         line.model.clearSent();
-        line.sendAndRun(routed, [&bus](uint8_t* data, unsigned short length)
-                        { bus.sendTelegramKeepSource(data, length); });
+        line.sendAndRun(routed,
+                        [&bus](uint8_t* data, unsigned short length) { bus.sendTelegramKeepSource(data, length); });
         CHECK(dataFrames(line.model).size() == ONE_TRANSMISSION + ONE_REPETITION);
         bus.maxSendRetries(NACK_RETRY_DEFAULT);
     }
@@ -422,8 +422,7 @@ TEST_CASE("Bus options: the acknowledge filter is not asked for a group frame th
     CHECK(probe.calls == 0);
 }
 
-TEST_CASE("Bus options: the acknowledge filter may refuse a frame to the own address",
-          "[bus][busOptions][ackFilter]")
+TEST_CASE("Bus options: the acknowledge filter may refuse a frame to the own address", "[bus][busOptions][ackFilter]")
 {
     // PHYS_IACK 3: all frames in point-to-point communication mode are negatively acknowledged, "the Coupler shall
     // be protected too" (KNX 03_05_01 v01.10.01 4.5.5, p. 93)
