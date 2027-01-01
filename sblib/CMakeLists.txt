@@ -59,8 +59,8 @@ endif()
 option(SBLIB_SYSTEMB_WRITE_GUARD "Ask SystemBHost::writeAllowed() before a service of the System B core writes." OFF)
 
 # Coupler specific services of the System B core for a KNXnet/IP router: A_FilterTable_Open, _Read and _Write on the
-# filter table of the device, SystemBHost::readFilterTable() and writeFilterTable(). OFF is the default: the library is
-# built as before.
+# filter table of the device, SystemBHost::readFilterTable() and writeFilterTable(), and A_NetworkParameter_Read of the
+# router object. OFF is the default: the library is built as before.
 option(SBLIB_SYSTEMB_COUPLER_SERVICES "Serve the coupler specific services in the System B core." OFF)
 
 # Bus monitor hook: every frame on the bus (also faulty ones and acknowledges) with its status and the time of its start

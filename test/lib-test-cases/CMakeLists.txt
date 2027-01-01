@@ -308,6 +308,7 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
         ${SBLIB_CATCH_SRC}
         src/systemb_core_main.cpp
         src/test_systemb_services_coupler.cpp
+        src/test_systemb_transport_coupler.cpp
         src/fatal_error_throws.cpp
         ${SYSTEMB_CORE_SRC}
     )

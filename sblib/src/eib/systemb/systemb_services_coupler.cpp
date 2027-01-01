@@ -30,6 +30,8 @@
 #   include "sblib/eib/userRam.h"
 #   include "systemb_services_apdu.h"
 #   include <algorithm>
+#   include <cstdint>
+#   include <cstring>
 
 using namespace systemBServicesApdu;
 
@@ -62,6 +64,19 @@ namespace
     {
         return address - FILTER_TABLE_START;
     }
+
+    /// A_NetworkParameter_Read of PID_OBJECT_TYPE: the test_info is the one octet 00h (KNX 03_05_01 v01.10.01 4.5.2.2)
+    constexpr uint8_t NETWORK_PARAMETER_READ_PDU_SIZE = NETWORK_PARAMETER_TEST_INFO_INDEX + 1;
+    constexpr uint8_t OBJECT_TYPE_TEST_INFO = 0x00;
+    /// The object type of the router object, 0006h (4.5.2.1)
+    constexpr auto ROUTER_OBJECT_TYPE = static_cast<uint16_t>(InterfaceObjectType::Router);
+    /// The test_result behind the test_info: the value of PID_OBJECT_TYPE, 2 octets (PDT_UNSIGNED_INT, 4.2.1)
+    constexpr uint8_t NETWORK_PARAMETER_TEST_RESULT_INDEX = NETWORK_PARAMETER_READ_PDU_SIZE;
+    constexpr uint8_t OBJECT_TYPE_SIZE = 2;
+    constexpr uint8_t NETWORK_PARAMETER_RESPONSE_LENGTH =
+            NETWORK_PARAMETER_TEST_RESULT_INDEX + OBJECT_TYPE_SIZE - TPCI_OCTET_COUNT;
+    /// The object index has one octet, the list has at most this many objects (KNX 03_03_07 v02.01.01 3.4.4.1)
+    constexpr uint16_t OBJECT_INDEX_COUNT = UINT8_MAX + 1;
 } // namespace
 
 SystemBServiceResult SystemBServices::filterTableService(const ApciCommand apciCmd, const uint8_t* apdu,
@@ -138,6 +153,45 @@ SystemBServiceResult SystemBServices::filterTableResponse(const uint16_t address
     response[FILTER_TABLE_ADDRESS_LOW_INDEX] = static_cast<uint8_t>(address);
     responseLength = static_cast<uint8_t>(count + FILTER_TABLE_DATA_INDEX - TPCI_OCTET_COUNT);
     return SystemBServiceResult::Response;
+}
+
+SystemBServiceResult SystemBServices::networkParameterRead(const uint8_t* apdu, const uint8_t apduLength,
+                                                           uint8_t* response, uint8_t& responseLength)
+{
+    // only the object type of the router object with the test_info 00h, anything else has no reaction (03_05_01
+    // v01.10.01 4.5.2.2, 03_03_07 v02.01.01 3.2.6 Table 2); the length is checked before the octets are read
+    const bool objectTypeRead = (apduLength + TPCI_OCTET_COUNT == NETWORK_PARAMETER_READ_PDU_SIZE) &&
+                                (bigEndian16(apdu + NETWORK_PARAMETER_OBJECT_TYPE_HIGH_INDEX) == ROUTER_OBJECT_TYPE) &&
+                                (apdu[NETWORK_PARAMETER_PID_INDEX] == PID_OBJECT_TYPE) &&
+                                (apdu[NETWORK_PARAMETER_TEST_INFO_INDEX] == OBJECT_TYPE_TEST_INFO);
+    if (!objectTypeRead || !readRouterObjectType(response + NETWORK_PARAMETER_TEST_RESULT_INDEX))
+    {
+        return SystemBServiceResult::NoResponse;
+    }
+
+    // the same service parameter values, the test_result is the property value (4.5.2.2)
+    apduSetApciCommand(response, APCI_NETWORKPARAMETER_RESPONSE_PDU, 0);
+    memcpy(response + NETWORK_PARAMETER_OBJECT_TYPE_HIGH_INDEX, apdu + NETWORK_PARAMETER_OBJECT_TYPE_HIGH_INDEX,
+           NETWORK_PARAMETER_READ_PDU_SIZE - NETWORK_PARAMETER_OBJECT_TYPE_HIGH_INDEX);
+    responseLength = NETWORK_PARAMETER_RESPONSE_LENGTH;
+    return SystemBServiceResult::Response;
+}
+
+bool SystemBServices::readRouterObjectType(uint8_t* value) const
+{
+    // any object index, an object without a handler or without the property is skipped
+    for (uint16_t objectIdx = 0; objectIdx < OBJECT_INDEX_COUNT; objectIdx++)
+    {
+        PropertyResponse objectType{value, OBJECT_TYPE_SIZE, 0, 1};
+        const bool readable =
+                objects.valueRead(static_cast<uint8_t>(objectIdx), PID_OBJECT_TYPE, 1, FIRST_ELEMENT, objectType) &&
+                (objectType.length == OBJECT_TYPE_SIZE);
+        if (readable && (bigEndian16(value) == ROUTER_OBJECT_TYPE))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 #endif /* SBLIB_SYSTEMB_COUPLER_SERVICES */

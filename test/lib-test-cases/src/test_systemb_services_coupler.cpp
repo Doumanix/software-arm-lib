@@ -1,7 +1,8 @@
 /*
  * Tests of the coupler specific services of SystemBServices (build option SBLIB_SYSTEMB_COUPLER_SERVICES):
  * A_FilterTable_Open, A_FilterTable_Read and A_FilterTable_Write (KNX 03_03_07 v02.01.01 3.6) on the Filter Table
- * Realisation Type 2 from 0200h to 21FFh (KNX 03_05_01 v01.10.01 5.2.1.2). The requests and responses are APDUs from
+ * Realisation Type 2 from 0200h to 21FFh (KNX 03_05_01 v01.10.01 5.2.1.2), A_NetworkParameter_Read of the router
+ * object (03_03_07 v02.01.01 3.2.6, 03_05_01 v01.10.01 4.5.2.2). The requests and responses are APDUs from
  * the TPCI octet on (the figures are named at each case); the lengths count the octets behind the TPCI octet. The
  * write guard is on as well, so a test sees how often the host is asked. Runs in the host test of the core with the
  * coupler services (systemb-coupler-test_x64).
@@ -287,4 +288,86 @@ TEST_CASE("SystemBServices A_FilterTable_Write", "[systemb][services][coupler]")
         CHECK(f.host.writeQuestions == 0);
         CHECK(f.host.filterTableWrites == 0);
     }
+}
+
+namespace
+{
+    // A_NetworkParameter_Read and _Response (KNX 03_03_07 3.2.6 Figures 15 and 16, APCI 03DAh and 03DBh) of
+    // PID_OBJECT_TYPE (PID 1) of the router object (object type 0006h), test_info 00h (03_05_01 4.5.2.2); the
+    // test_result is the property value, the object type 0006h
+    constexpr uint8_t NETWORK_PARAMETER_READ = 0xDA;
+    constexpr uint8_t NETWORK_PARAMETER_RESPONSE = 0xDB;
+    constexpr uint8_t TPCI_BROADCAST_APCI_3 = 0x03; //!< T_Data_Broadcast (03_03_04 Figure 3), APCI bits 9 and 8
+    constexpr uint8_t ROUTER_TYPE_HIGH = 0x00;
+    constexpr uint8_t ROUTER_TYPE_LOW = 0x06;
+    constexpr uint8_t DEVICE_TYPE_LOW = 0x00; //!< the device object (object type 0000h, 03_07_03 2.2)
+    constexpr uint8_t PID_OBJECT_TYPE_ID = 1;
+    constexpr uint8_t PID_LOAD_STATE_CONTROL_ID = 5; //!< a property of the router object (03_05_01 4.5.3)
+    constexpr uint8_t TEST_INFO = 0x00;
+    constexpr uint8_t OTHER_TEST_INFO = 0x01;
+} // namespace
+
+// KNX 03_05_01 4.5.2.2 p. 90: the coupler answers A_NetworkParameter_Read of the object type of the router object with
+// the same service parameters and the object type as the test_result; anything else has no reaction
+TEST_CASE("SystemBServices A_NetworkParameter_Read of the router object", "[systemb][services][coupler]")
+{
+    RouterServicesFixture f;
+
+    SECTION("PID_OBJECT_TYPE with the test_info 00h: the object type")
+    {
+        const uint8_t read[] = {TPCI_BROADCAST_APCI_3, NETWORK_PARAMETER_READ, ROUTER_TYPE_HIGH, ROUTER_TYPE_LOW,
+                                PID_OBJECT_TYPE_ID,    TEST_INFO};
+        REQUIRE(f.broadcast(APCI_NETWORKPARAMETER_READ_PDU, read, lengthOf(sizeof(read))) ==
+                SystemBServiceResult::Response);
+        const uint8_t expected[] = {RESPONSE_APCI_3,    NETWORK_PARAMETER_RESPONSE, ROUTER_TYPE_HIGH, ROUTER_TYPE_LOW,
+                                    PID_OBJECT_TYPE_ID, TEST_INFO,                  ROUTER_TYPE_HIGH, ROUTER_TYPE_LOW};
+        REQUIRE(f.responseLength == lengthOf(sizeof(expected)));
+        CHECK(memcmp(f.response, expected, sizeof(expected)) == 0);
+    }
+
+    SECTION("another test_info: no reaction")
+    {
+        const uint8_t read[] = {TPCI_BROADCAST_APCI_3, NETWORK_PARAMETER_READ, ROUTER_TYPE_HIGH, ROUTER_TYPE_LOW,
+                                PID_OBJECT_TYPE_ID,    OTHER_TEST_INFO};
+        CHECK(f.broadcast(APCI_NETWORKPARAMETER_READ_PDU, read, lengthOf(sizeof(read))) ==
+              SystemBServiceResult::NoResponse);
+    }
+
+    SECTION("another PID: no reaction")
+    {
+        const uint8_t read[] = {TPCI_BROADCAST_APCI_3,     NETWORK_PARAMETER_READ, ROUTER_TYPE_HIGH, ROUTER_TYPE_LOW,
+                                PID_LOAD_STATE_CONTROL_ID, TEST_INFO};
+        CHECK(f.broadcast(APCI_NETWORKPARAMETER_READ_PDU, read, lengthOf(sizeof(read))) ==
+              SystemBServiceResult::NoResponse);
+    }
+
+    SECTION("another object type: no reaction")
+    {
+        const uint8_t read[] = {TPCI_BROADCAST_APCI_3, NETWORK_PARAMETER_READ, ROUTER_TYPE_HIGH, DEVICE_TYPE_LOW,
+                                PID_OBJECT_TYPE_ID,    TEST_INFO};
+        CHECK(f.broadcast(APCI_NETWORKPARAMETER_READ_PDU, read, lengthOf(sizeof(read))) ==
+              SystemBServiceResult::NoResponse);
+    }
+
+    SECTION("without the test_info or with a longer one: no reaction")
+    {
+        const uint8_t shorter[] = {TPCI_BROADCAST_APCI_3, NETWORK_PARAMETER_READ, ROUTER_TYPE_HIGH, ROUTER_TYPE_LOW,
+                                   PID_OBJECT_TYPE_ID};
+        CHECK(f.broadcast(APCI_NETWORKPARAMETER_READ_PDU, shorter, lengthOf(sizeof(shorter))) ==
+              SystemBServiceResult::NoResponse);
+        const uint8_t longer[] = {TPCI_BROADCAST_APCI_3, NETWORK_PARAMETER_READ, ROUTER_TYPE_HIGH, ROUTER_TYPE_LOW,
+                                  PID_OBJECT_TYPE_ID,    TEST_INFO,              TEST_INFO};
+        CHECK(f.broadcast(APCI_NETWORKPARAMETER_READ_PDU, longer, lengthOf(sizeof(longer))) ==
+              SystemBServiceResult::NoResponse);
+    }
+}
+
+// KNX 03_05_01 4.5.2.2: only a coupler answers, that is a device whose list holds the router object
+TEST_CASE("SystemBServices A_NetworkParameter_Read without the router object", "[systemb][services][coupler]")
+{
+    ServicesFixture f;
+    const uint8_t read[] = {TPCI_BROADCAST_APCI_3, NETWORK_PARAMETER_READ, ROUTER_TYPE_HIGH, ROUTER_TYPE_LOW,
+                            PID_OBJECT_TYPE_ID,    TEST_INFO};
+    CHECK(f.services.processBroadcast(APCI_NETWORKPARAMETER_READ_PDU, read, lengthOf(sizeof(read)), f.response,
+                                      f.responseLength) == SystemBServiceResult::NoResponse);
 }

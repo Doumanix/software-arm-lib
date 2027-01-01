@@ -266,6 +266,14 @@ constexpr uint8_t FILTER_TABLE_ADDRESS_HIGH_INDEX = FILTER_TABLE_NUMBER_INDEX + 
 constexpr uint8_t FILTER_TABLE_ADDRESS_LOW_INDEX = FILTER_TABLE_NUMBER_INDEX + 2;
 constexpr uint8_t FILTER_TABLE_DATA_INDEX = FILTER_TABLE_NUMBER_INDEX + 3;
 
+// A_NetworkParameter_Read and A_NetworkParameter_Response, counted from the TPCI octet: the parameter_type behind the
+// APCI, that is the 16 bit object_type and the PID, then the test_info and in the response the test_result behind it
+// (KNX 03_03_07 v02.01.01: 3.2.6 Figures 15 and 16)
+constexpr uint8_t NETWORK_PARAMETER_OBJECT_TYPE_HIGH_INDEX = APCI_FIRST_DATA_OFFSET;
+constexpr uint8_t NETWORK_PARAMETER_OBJECT_TYPE_LOW_INDEX = NETWORK_PARAMETER_OBJECT_TYPE_HIGH_INDEX + 1;
+constexpr uint8_t NETWORK_PARAMETER_PID_INDEX = NETWORK_PARAMETER_OBJECT_TYPE_HIGH_INDEX + 2;
+constexpr uint8_t NETWORK_PARAMETER_TEST_INFO_INDEX = NETWORK_PARAMETER_OBJECT_TYPE_HIGH_INDEX + 3;
+
 // A_UserManufacturerInfo_Response, counted from the TPCI octet: the manufacturer identification in one octet and two
 // manufacturer specific octets behind the APCI (KNX 03_03_07 v02.01.01: 3.5.6.5 Figure 85)
 constexpr uint8_t MANUFACTURER_INFO_ID_INDEX = APCI_FIRST_DATA_OFFSET;

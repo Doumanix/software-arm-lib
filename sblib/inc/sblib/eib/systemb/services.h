@@ -122,6 +122,8 @@ public:
      *          as @ref SystemBTransport does). A device with a BCU serves these requests in the BCU.
      *          With the build option SBLIB_SYSTEMB_WRITE_GUARD a write that would be served asks the host last
      *          (@ref SystemBHost::writeAllowed); a refused one is ignored, the address stays.
+     *          With the build option SBLIB_SYSTEMB_COUPLER_SERVICES also A_NetworkParameter_Read of the object type of
+     *          the router object (KNX 03_05_01 v01.10.01 4.5.2.2), see networkParameterRead().
      */
     SystemBServiceResult processBroadcast(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength,
                                           uint8_t* response, uint8_t& responseLength);
@@ -240,6 +242,19 @@ private:
     /// A_FilterTable_Response with @p count octets read from @p address, the number 0 if they are not all readable
     SystemBServiceResult filterTableResponse(uint16_t address, uint8_t count, uint8_t* response,
                                              uint8_t& responseLength);
+    /**
+     * @brief A_NetworkParameter_Read (KNX 03_03_07 v02.01.01 3.2.6) as a broadcast, only in
+     *        systemb_services_coupler.cpp (build option SBLIB_SYSTEMB_COUPLER_SERVICES).
+     * @details Served is only the object type of the router object (KNX 03_05_01 v01.10.01 4.5.2.2): the object_type
+     *          0006h, the PID PID_OBJECT_TYPE and the test_info 00h, and only if the list holds an object of that type.
+     *          The response has the same service parameters and the property value as the test_result. Any other
+     *          request has no reaction, also one with another test_info or another length. The transport sends the
+     *          response with the hop count of the request if it had 7 (@ref SystemBTransport).
+     */
+    SystemBServiceResult networkParameterRead(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
+                                              uint8_t& responseLength);
+    /// @return true if the list holds an object of the type of the router object; its PID_OBJECT_TYPE at @p value
+    [[nodiscard]] bool readRouterObjectType(uint8_t* value) const;
 #   endif
 
     // The write guard (build option SBLIB_SYSTEMB_WRITE_GUARD): the services ask writeAllowed() right before a write.

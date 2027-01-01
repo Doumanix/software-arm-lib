@@ -20,6 +20,7 @@
 #include <sblib/eib/systemb/property_object_list.h>
 #include <sblib/eib/systemb/services.h>
 #include <sblib/eib/systemb/store.h>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -289,6 +290,62 @@ namespace systemBServicesFixture
 
         /// Sets the verify mode (PID_DEVICE_CONTROL bit 2), a memory write is answered with the data read back
         void setVerifyMode() { host.ram[static_cast<uint8_t>(SystemBRamValue::DeviceControl)] = DEVICE_CONTROL_VERIFY; }
+    };
+
+    // a KNXnet/IP router: the mask 091Ah (KNX 03_05_01 4.1) with the router object (object type 6, 4.5) as the object
+    // 8 behind two objects without a handler, as a user appends own objects to the objects of the core
+    constexpr uint16_t ROUTER_MASK_VERSION = 0x091A;
+    constexpr uint8_t ROUTER_OBJECT = 8;
+    constexpr uint8_t ROUTER_OBJECT_COUNT = ROUTER_OBJECT + 1;
+
+    /** Handler of the router object of the test: it has PID_OBJECT_TYPE only, which the list serves itself */
+    class ObjectTypeOnly final : public PropertyHandler
+    {
+    public:
+        bool read(uint8_t /* objectIdx */, const PropertyEntry& /* property */, uint8_t /* count */,
+                  uint16_t /* start */, PropertyResponse& /* response */) override
+        {
+            return false;
+        }
+
+        bool write(uint8_t /* objectIdx */, const PropertyEntry& /* property */, uint8_t /* count */,
+                   uint16_t /* start */, const uint8_t* /* data */, int /* dataLength */,
+                   PropertyResponse& /* response */) override
+        {
+            return false;
+        }
+    };
+
+    /// PID_OBJECT_TYPE of the router object, read only (KNX 03_05_01 4.5.2)
+    constexpr PropertyEntry ROUTER_PROPERTIES[] = {{PID_OBJECT_TYPE, PDT_UNSIGNED_INT, ACCESS_RO, 0, 0}};
+
+    /** The objects 0 to 5 of the core, two objects without a handler and the router object in a list */
+    struct RouterObjects
+    {
+        explicit RouterObjects(const SystemBProperties& properties)
+        {
+            std::copy_n(properties.objects(), SystemBProperties::OBJECT_COUNT, objects);
+            objects[ROUTER_OBJECT] = {InterfaceObjectType::Router, ROUTER_PROPERTIES, 1, &handler};
+        }
+
+        ObjectTypeOnly handler;
+        PropertyObject objects[ROUTER_OBJECT_COUNT] = {};
+        PropertyObjectList list{objects, ROUTER_OBJECT_COUNT};
+    };
+
+    /** The core with the router object in the list, the services and a response buffer */
+    struct RouterServicesFixture : CoreFixture
+    {
+        RouterObjects router{properties};
+        SystemBServices services{store, router.list, host, ROUTER_MASK_VERSION};
+        uint8_t response[APDU_SIZE] = {};
+        uint8_t responseLength = 0;
+
+        /// A broadcast request of @p apduLength octets behind the TPCI octet
+        SystemBServiceResult broadcast(const ApciCommand apciCmd, const uint8_t* apdu, const uint8_t apduLength)
+        {
+            return services.processBroadcast(apciCmd, apdu, apduLength, response, responseLength);
+        }
     };
 
     /// @return the octets behind the TPCI octet of an APDU of @p size octets
