@@ -195,6 +195,8 @@ namespace systemBServicesFixture
 
         uint16_t manufacturerSpecificInfo() const override { return specificInfo; }
 
+        bool linkIdle() override { return idle; }
+
 #ifdef SBLIB_SYSTEMB_WRITE_GUARD
         bool writeAllowed() override
         {
@@ -216,6 +218,7 @@ namespace systemBServicesFixture
         uint16_t ownAddress = 0;
         int writeQuestions = 0;    //!< calls of writeAllowed()
         bool writesAllowed = true; //!< the answer of writeAllowed()
+        bool idle = true;          //!< the answer of linkIdle()
         /// the association table of the test: 2 entries (length big endian, then TSAP and ASAP, 03_05_01 Table 82)
         uint8_t associationTable[TABLE_LENGTH_SIZE + 2 * ASSOCIATION_SIZE] = {0x00, 0x02, 0x00, 0x01, 0x00, 0x00,
                                                                               0x00, 0x02, 0x00, 0x01};

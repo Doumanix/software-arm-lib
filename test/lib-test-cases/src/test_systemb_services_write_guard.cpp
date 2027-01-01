@@ -67,6 +67,8 @@ namespace
     // the serial number of the device (PID_SERIAL_NUMBER of the device object) and another one
     constexpr uint8_t OWN_SERIAL_NUMBER[KNX_SERIAL_NUMBER_LENGTH] = {0x00, 0x4C, 0x11, 0x22, 0x33, 0x44};
     constexpr uint8_t OTHER_SERIAL_NUMBER_LAST = 0x45;
+    /// the reserved octets at the end of A_IndividualAddressSerialNumber_Write (03_03_07 3.2.5 Figure 14)
+    constexpr size_t SERIAL_NUMBER_WRITE_RESERVED_OCTETS = 4;
 
     /// The broadcast request @p apdu of @p size octets to the services of @p f
     SystemBServiceResult broadcast(ServicesFixture& f, const ApciCommand apciCmd, const uint8_t* apdu,
@@ -381,6 +383,13 @@ TEST_CASE("SystemBServices write guard A_IndividualAddress_Write", "[systemb][se
         CHECK(f.host.ownAddress == OLD_ADDRESS);
         CHECK(f.host.writeQuestions == 0);
     }
+
+    SECTION("too short for the new address: ignored, the host is not asked")
+    {
+        broadcast(f, APCI_INDIVIDUAL_ADDRESS_WRITE_PDU, write, sizeof(write) - 1);
+        CHECK(f.host.ownAddress == OLD_ADDRESS);
+        CHECK(f.host.writeQuestions == 0);
+    }
 }
 
 // KNX 03_03_07 3.2.5 Figure 14: A_IndividualAddressSerialNumber_Write (03DEh, serial number, new address, 4 reserved
@@ -412,6 +421,23 @@ TEST_CASE("SystemBServices write guard A_IndividualAddressSerialNumber_Write", "
     SECTION("another serial number: ignored, the host is not asked")
     {
         write[APCI_FIRST_DATA_OFFSET + KNX_SERIAL_NUMBER_LENGTH - 1] = OTHER_SERIAL_NUMBER_LAST;
+        broadcast(f, APCI_INDIVIDUALADDRESS_SERIALNUMBER_WRITE_PDU, write, sizeof(write));
+        CHECK(f.host.ownAddress == OLD_ADDRESS);
+        CHECK(f.host.writeQuestions == 0);
+    }
+
+    SECTION("too short for the new address: ignored, the host is not asked")
+    {
+        // without the 4 reserved octets and the low octet of the new address (Figure 14)
+        broadcast(f, APCI_INDIVIDUALADDRESS_SERIALNUMBER_WRITE_PDU, write,
+                  sizeof(write) - SERIAL_NUMBER_WRITE_RESERVED_OCTETS - 1);
+        CHECK(f.host.ownAddress == OLD_ADDRESS);
+        CHECK(f.host.writeQuestions == 0);
+    }
+
+    SECTION("the link is not idle: ignored, the host is not asked")
+    {
+        f.host.idle = false;
         broadcast(f, APCI_INDIVIDUALADDRESS_SERIALNUMBER_WRITE_PDU, write, sizeof(write));
         CHECK(f.host.ownAddress == OLD_ADDRESS);
         CHECK(f.host.writeQuestions == 0);
