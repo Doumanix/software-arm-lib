@@ -270,6 +270,14 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
     # need (e.g. reverse_copy.cpp) come from the static library, which adds only the objects that resolve a
     # reference. The map file lists them ("Archive member included"): no bus, BCU, properties or user EEPROM classes.
     # Built with lib-test-cases_x64, so every x64 preset runs it.
+    set(SYSTEMB_CORE_SRC
+        ${SBLIB_PATH}/src/eib/systemb/systemb_properties.cpp
+        ${SBLIB_PATH}/src/eib/systemb/systemb_property_object_list.cpp
+        ${SBLIB_PATH}/src/eib/systemb/systemb_services.cpp
+        ${SBLIB_PATH}/src/eib/systemb/systemb_services_broadcast.cpp
+        ${SBLIB_PATH}/src/eib/systemb/systemb_store.cpp
+        ${SBLIB_PATH}/src/eib/systemb/systemb_transport.cpp
+    )
     set(TARGET_SYSTEMB_CORE systemb-core-test_x64)
     add_executable(${TARGET_SYSTEMB_CORE}
         ${SBLIB_CATCH_SRC}
@@ -279,26 +287,34 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
         src/test_systemb_services_serial_number.cpp
         src/test_systemb_transport.cpp
         src/fatal_error_throws.cpp
-        ${SBLIB_PATH}/src/eib/systemb/systemb_properties.cpp
-        ${SBLIB_PATH}/src/eib/systemb/systemb_property_object_list.cpp
-        ${SBLIB_PATH}/src/eib/systemb/systemb_services.cpp
-        ${SBLIB_PATH}/src/eib/systemb/systemb_services_broadcast.cpp
-        ${SBLIB_PATH}/src/eib/systemb/systemb_store.cpp
-        ${SBLIB_PATH}/src/eib/systemb/systemb_transport.cpp
+        ${SYSTEMB_CORE_SRC}
     )
-    target_include_directories(${TARGET_SYSTEMB_CORE} PRIVATE
-        ${CATCH_PATH}/inc
-        ${SBLIB_PATH}/inc
-        ${SBLIB_TEST_PATH}/inc
+    # The same core with the write guard (SBLIB_SYSTEMB_WRITE_GUARD): the option changes the host interface of the
+    # core, so only this target defines it, the library and the other targets are built without it
+    set(TARGET_SYSTEMB_WRITE_GUARD systemb-write-guard-test_x64)
+    add_executable(${TARGET_SYSTEMB_WRITE_GUARD}
+        ${SBLIB_CATCH_SRC}
+        src/systemb_core_main.cpp
+        src/test_systemb_services_write_guard.cpp
+        src/fatal_error_throws.cpp
+        ${SYSTEMB_CORE_SRC}
     )
-    target_compile_options(${TARGET_SYSTEMB_CORE} PRIVATE -m64 -Wall -Wextra -pedantic -g3 $<$<CONFIG:Debug>:-O0>
-                           $<$<CONFIG:Release>:-Os>)
-    target_compile_definitions(${TARGET_SYSTEMB_CORE} PRIVATE SBLIB_TEST_FATAL_ERROR_THROWS)
-    target_link_options(${TARGET_SYSTEMB_CORE} PRIVATE -m64 -Wl,--wrap=_Z10fatalErrorv
-                        -Wl,-Map=$<TARGET_FILE_DIR:${TARGET_SYSTEMB_CORE}>/${TARGET_SYSTEMB_CORE}.map)
-    # the CPU emulation of sblib-test_x64 serves objects of sblib_x64, so it is named again behind it
-    target_link_libraries(${TARGET_SYSTEMB_CORE} sblib-test_x64 sblib_x64 sblib-test_x64)
-    add_dependencies(${TARGET_X64} ${TARGET_SYSTEMB_CORE})
+    target_compile_definitions(${TARGET_SYSTEMB_WRITE_GUARD} PRIVATE SBLIB_SYSTEMB_WRITE_GUARD)
+    foreach(target ${TARGET_SYSTEMB_CORE} ${TARGET_SYSTEMB_WRITE_GUARD})
+        target_include_directories(${target} PRIVATE
+            ${CATCH_PATH}/inc
+            ${SBLIB_PATH}/inc
+            ${SBLIB_TEST_PATH}/inc
+        )
+        target_compile_options(${target} PRIVATE -m64 -Wall -Wextra -pedantic -g3 $<$<CONFIG:Debug>:-O0>
+                               $<$<CONFIG:Release>:-Os>)
+        target_compile_definitions(${target} PRIVATE SBLIB_TEST_FATAL_ERROR_THROWS)
+        target_link_options(${target} PRIVATE -m64 -Wl,--wrap=_Z10fatalErrorv
+                            -Wl,-Map=$<TARGET_FILE_DIR:${target}>/${target}.map)
+        # the CPU emulation of sblib-test_x64 serves objects of sblib_x64, so it is named again behind it
+        target_link_libraries(${target} sblib-test_x64 sblib_x64 sblib-test_x64)
+        add_dependencies(${TARGET_X64} ${target})
+    endforeach()
 
     # The forwarding core of couplers and routers (sbfwd, next to the sblib) on its own: its target from its folder,
     # with the headers and definitions of sblib_x64, no BCU and no bus. Built with lib-test-cases_x64, so every x64
@@ -336,6 +352,11 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
         COMMAND ${TARGET_SYSTEMB_CORE}
                 --reporter junit --out $<TARGET_FILE_DIR:${TARGET_SYSTEMB_CORE}>/${TARGET_SYSTEMB_CORE}_result.xml
         WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_SYSTEMB_CORE}>
+    )
+    add_test(NAME ${TARGET_SYSTEMB_WRITE_GUARD}_junit
+        COMMAND ${TARGET_SYSTEMB_WRITE_GUARD} --reporter junit
+                --out $<TARGET_FILE_DIR:${TARGET_SYSTEMB_WRITE_GUARD}>/${TARGET_SYSTEMB_WRITE_GUARD}_result.xml
+        WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_SYSTEMB_WRITE_GUARD}>
     )
 else()
     message(FATAL_ERROR "Unknown architecture ${SBLIB_ARCHITECTURE}. (project ${PROJECT_NAME})")

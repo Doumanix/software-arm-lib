@@ -85,6 +85,11 @@ public:
      * @details A request that is too short for its address, index or number octets is ignored like a faulty one
      *          (SystemBServiceResult::NoResponse), before these octets are read: the spec defines no response to it,
      *          and a negative response would have to repeat octets that the request doesn't hold.
+     *          With the build option SBLIB_SYSTEMB_WRITE_GUARD a request that would write asks the host first
+     *          (@ref SystemBHost::writeAllowed). A refused one fails like one without access: A_Memory_Write and
+     *          A_UserMemory_Write like a failed write (the number 0 in verify mode, else no response),
+     *          A_PropertyValue_Write with nr_of_elem 0, a Master Reset with the Error Code 01h; A_Key_Write and the
+     *          basic restart are ignored.
      * @param apciCmd         the APCI of the request
      * @param apdu            the request
      * @param apduLength      octets of the request behind the TPCI octet
@@ -112,6 +117,8 @@ public:
      *          needed. The parameters are those of processApci(); the response is a T_Data_Broadcast with the
      *          priority system. The caller hands over only a T_Data_Broadcast-PDU (lpduIsIndividualAddressBroadcast(),
      *          as @ref SystemBTransport does). A device with a BCU serves these requests in the BCU.
+     *          With the build option SBLIB_SYSTEMB_WRITE_GUARD a write that would be served asks the host last
+     *          (@ref SystemBHost::writeAllowed); a refused one is ignored, the address stays.
      */
     SystemBServiceResult processBroadcast(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength,
                                           uint8_t* response, uint8_t& responseLength);
@@ -129,6 +136,9 @@ public:
      *          Number other than 00h is answered with the Error Code 03h (Table 5, exception handling (4)) and nothing
      *          is reset. The other Erase Codes are answered with the Error Code 02h. Vol 6 Profiles v02.01.01 9.1.2.5.1
      *          (the table of the KNX Secure profile) lists 01h, 02h, 07h as mandatory and serves only as orientation.
+     *          With the write guard a supported Erase Code with a valid Channel Number asks the host before anything
+     *          is remembered (@ref SystemBHost::writeAllowed); a refused one is answered with the Error Code 01h and
+     *          leaves a reset that is remembered already.
      * @return the Error Code of the A_Restart_Response
      */
     RestartPDUErrorcode masterResetErase(uint8_t eraseCode, uint8_t channelNumber);
@@ -160,6 +170,21 @@ private:
     /// A_PropertyValue_Read and A_PropertyValue_Write (KNX 03_03_07 v02.01.01 3.4.4)
     SystemBServiceResult propertyValue(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                        uint8_t& responseLength);
+    /**
+     * @return true if the property @p id of the object @p objectIdx is write enabled and the host refuses the write
+     *         (@ref writeAllowed); always false without the write guard
+     * @details Inline, so that without the write guard, where propertyValue() doesn't call it, no code is generated.
+     */
+    [[nodiscard]] bool propertyWriteRefused(const uint8_t objectIdx, const PropertyID id)
+    {
+        if constexpr (!WRITE_GUARD)
+        {
+            return false;
+        }
+        // a property that is not there or not write enabled fails without the host, nothing would be written
+        const PropertyEntry* property = objects.property(objectIdx, id);
+        return (property != nullptr) && property->writable() && !writeAllowed();
+    }
     /// A_PropertyDescription_Read (KNX 03_03_07 v02.01.01 3.4.3)
     SystemBServiceResult propertyDescription(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                              uint8_t& responseLength);
@@ -185,6 +210,22 @@ private:
     SystemBServiceResult userManufacturerInfo(const uint8_t* apdu, uint8_t* response, uint8_t& responseLength);
     /// Hands busy_retry and nak_retry of PID_MAX_RETRY_COUNT to the host
     void setMaxRetry();
+
+    // The write guard (build option SBLIB_SYSTEMB_WRITE_GUARD): the services ask writeAllowed() right before a write.
+    // Each question is written as WRITE_GUARD && ... (or !WRITE_GUARD || ...): a constexpr function is still called
+    // without optimization, the constant folds the question away, so without the option the services are built as
+    // before and the host has no further virtual method.
+#   ifdef SBLIB_SYSTEMB_WRITE_GUARD
+    static constexpr bool WRITE_GUARD = true;
+
+    /// @return true if the current request may change the device, see @ref SystemBHost::writeAllowed
+    [[nodiscard]] bool writeAllowed() { return host.writeAllowed(); }
+#   else
+    static constexpr bool WRITE_GUARD = false;
+
+    /// @return true, without the write guard every request may change the device
+    [[nodiscard]] static constexpr bool writeAllowed() { return true; }
+#   endif
 
     /// A_IndividualAddress_Read (KNX 03_03_07 v02.01.01 3.2.3), see processBroadcast()
     SystemBServiceResult individualAddressRead(uint8_t apduLength, uint8_t* response, uint8_t& responseLength);

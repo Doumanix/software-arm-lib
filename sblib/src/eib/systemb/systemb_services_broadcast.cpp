@@ -89,6 +89,10 @@ SystemBServiceResult SystemBServices::individualAddressWrite(const uint8_t* apdu
     {
         return SystemBServiceResult::NoResponse;
     }
+    if (WRITE_GUARD && !writeAllowed())
+    {
+        return SystemBServiceResult::NoResponse; // refused by the host, the address stays
+    }
 
     host.setOwnAddress(bigEndian16(apdu + INDIVIDUAL_ADDRESS_NEW_ADDRESS_HIGH_INDEX));
     return SystemBServiceResult::NoResponse;
@@ -120,6 +124,11 @@ SystemBServiceResult SystemBServices::serialNumberWrite(const uint8_t* apdu, con
         !host.linkIdle())
     {
         return SystemBServiceResult::NoResponse;
+    }
+    // asked after the link, a request that the core doesn't serve doesn't ask
+    if (WRITE_GUARD && !writeAllowed())
+    {
+        return SystemBServiceResult::NoResponse; // refused by the host, the address stays
     }
 
     host.setOwnAddress(bigEndian16(apdu + SERIAL_NUMBER_NEW_ADDRESS_HIGH_INDEX));
