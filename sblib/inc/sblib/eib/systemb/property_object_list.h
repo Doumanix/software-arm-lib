@@ -42,6 +42,7 @@ enum class InterfaceObjectType : uint16_t
     AssociationTable = 2,   //!< association table object
     ApplicationProgram = 3, //!< application program object
     InterfaceProgram = 4,   //!< interface program object
+    Router = 6,             //!< router object
     CemiServer = 8,         //!< cEMI server object
     GroupObjectTable = 9,   //!< group object table object
     KnxnetIpParameter = 11  //!< KNXnet/IP parameter object

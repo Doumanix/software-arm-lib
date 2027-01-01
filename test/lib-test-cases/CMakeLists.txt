@@ -275,6 +275,7 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
         ${SBLIB_PATH}/src/eib/systemb/systemb_property_object_list.cpp
         ${SBLIB_PATH}/src/eib/systemb/systemb_services.cpp
         ${SBLIB_PATH}/src/eib/systemb/systemb_services_broadcast.cpp
+        ${SBLIB_PATH}/src/eib/systemb/systemb_services_coupler.cpp
         ${SBLIB_PATH}/src/eib/systemb/systemb_store.cpp
         ${SBLIB_PATH}/src/eib/systemb/systemb_transport.cpp
     )
@@ -300,7 +301,20 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
         ${SYSTEMB_CORE_SRC}
     )
     target_compile_definitions(${TARGET_SYSTEMB_WRITE_GUARD} PRIVATE SBLIB_SYSTEMB_WRITE_GUARD)
-    foreach(target ${TARGET_SYSTEMB_CORE} ${TARGET_SYSTEMB_WRITE_GUARD})
+    # The same core with the coupler services (SBLIB_SYSTEMB_COUPLER_SERVICES) and the write guard, so that the tests
+    # see how often a service asks the host
+    set(TARGET_SYSTEMB_COUPLER systemb-coupler-test_x64)
+    add_executable(${TARGET_SYSTEMB_COUPLER}
+        ${SBLIB_CATCH_SRC}
+        src/systemb_core_main.cpp
+        src/test_systemb_services_coupler.cpp
+        src/test_systemb_transport_coupler.cpp
+        src/fatal_error_throws.cpp
+        ${SYSTEMB_CORE_SRC}
+    )
+    target_compile_definitions(${TARGET_SYSTEMB_COUPLER} PRIVATE
+        SBLIB_SYSTEMB_COUPLER_SERVICES SBLIB_SYSTEMB_WRITE_GUARD)
+    foreach(target ${TARGET_SYSTEMB_CORE} ${TARGET_SYSTEMB_WRITE_GUARD} ${TARGET_SYSTEMB_COUPLER})
         target_include_directories(${target} PRIVATE
             ${CATCH_PATH}/inc
             ${SBLIB_PATH}/inc
@@ -357,6 +371,11 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
         COMMAND ${TARGET_SYSTEMB_WRITE_GUARD} --reporter junit
                 --out $<TARGET_FILE_DIR:${TARGET_SYSTEMB_WRITE_GUARD}>/${TARGET_SYSTEMB_WRITE_GUARD}_result.xml
         WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_SYSTEMB_WRITE_GUARD}>
+    )
+    add_test(NAME ${TARGET_SYSTEMB_COUPLER}_junit
+        COMMAND ${TARGET_SYSTEMB_COUPLER} --reporter junit
+                --out $<TARGET_FILE_DIR:${TARGET_SYSTEMB_COUPLER}>/${TARGET_SYSTEMB_COUPLER}_result.xml
+        WORKING_DIRECTORY $<TARGET_FILE_DIR:${TARGET_SYSTEMB_COUPLER}>
     )
 else()
     message(FATAL_ERROR "Unknown architecture ${SBLIB_ARCHITECTURE}. (project ${PROJECT_NAME})")

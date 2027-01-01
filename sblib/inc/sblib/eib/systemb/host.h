@@ -164,6 +164,46 @@ public:
     [[nodiscard]] virtual bool writeAllowed() { return true; }
 #   endif
 
+#   ifdef SBLIB_SYSTEMB_COUPLER_SERVICES
+    /**
+     * @brief Reads @p count octets of the filter table from the octet @p offset for A_FilterTable_Read (KNX 03_03_07
+     *        v02.01.01 3.6.2) and for the verify of A_FilterTable_Write (build option SBLIB_SYSTEMB_COUPLER_SERVICES).
+     * @details The offset is the octet of the table: the core takes the filter_table_address of the request in the
+     *          range of the table and hands over the octet it names (KNX 03_05_01 v01.10.01 5.2.1.2). The octet n holds
+     *          the group addresses 8 * n to 8 * n + 7, the bit (address mod 8) each (5.2.1.3). Without an override the
+     *          device has no filter table.
+     * @return false if not all octets are readable
+     */
+    [[nodiscard]] virtual bool readFilterTable(uint32_t /* offset */, uint8_t* /* dst */, uint32_t /* count */)
+    {
+        return false;
+    }
+
+    /**
+     * @brief Writes @p count octets into the filter table from the octet @p offset for A_FilterTable_Write (KNX
+     *        03_03_07 v02.01.01 3.6.3), see @ref readFilterTable.
+     * @details The core calls it only for a request that may write (@ref writeAllowed with the write guard) and whose
+     *          response fits, so the host writes only what the core answers.
+     * @return false if not all octets are written
+     */
+    virtual bool writeFilterTable(uint32_t /* offset */, const uint8_t* /* src */, uint32_t /* count */)
+    {
+        return false;
+    }
+
+    /**
+     * @brief Resets what the device keeps outside of the core, e.g. the filter table and the parameters of a router,
+     *        to its ex-factory state after a Master Reset with the Erase Code @p eraseCode: 02h Factory Reset or 07h
+     *        Factory Reset without IA (KNX 03_05_02 v02.01.02 3.7.1.2.3.1 Table 4), build option
+     *        SBLIB_SYSTEMB_COUPLER_SERVICES.
+     * @details The core calls it once per reset in SystemBServices::afterResponseSent(), so after the response: when
+     *          it has reset its own resources and before it gives the device the default individual address (02h).
+     *          The Erase Code 01h and a refused Master Reset don't call it. Without an override the device has
+     *          nothing to reset.
+     */
+    virtual void resetToDefault(uint8_t /* eraseCode */) {}
+#   endif
+
 protected:
     ~SystemBHost() = default;
 };

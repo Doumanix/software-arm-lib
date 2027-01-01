@@ -20,6 +20,7 @@
 #include <sblib/eib/systemb/property_object_list.h>
 #include <sblib/eib/systemb/services.h>
 #include <sblib/eib/systemb/store.h>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -99,6 +100,11 @@ namespace systemBServicesFixture
     constexpr uint8_t APDU_SIZE = 1 + SBLIB_MAX_APDU_LENGTH;
 
     constexpr uint8_t DEVICE_CONTROL_VERIFY = 0x04; //!< PID_DEVICE_CONTROL bit 2, verify mode (KNX 03_05_01 4.2.14)
+
+    // the filter table of the fake host: the Filter Table Realisation Type 2 from 0200h to 21FFh (KNX 03_05_01 5.2.1.2)
+    constexpr uint16_t FILTER_TABLE_START = 0x0200;
+    constexpr uint16_t FILTER_TABLE_LAST = 0x21FF;
+    constexpr uint16_t FILTER_TABLE_SIZE = FILTER_TABLE_LAST - FILTER_TABLE_START + 1;
 
     /** Persist of the test: copies the writes into the mirror */
     class MirrorPersist final : public SystemBPersist
@@ -204,6 +210,36 @@ namespace systemBServicesFixture
             return writesAllowed;
         }
 #endif
+#ifdef SBLIB_SYSTEMB_COUPLER_SERVICES
+        bool readFilterTable(const uint32_t offset, uint8_t* dst, const uint32_t count) override
+        {
+            if (offset + count > sizeof(filterTable))
+            {
+                return false;
+            }
+            memcpy(dst, filterTable + offset, count);
+            return true;
+        }
+
+        bool writeFilterTable(const uint32_t offset, const uint8_t* src, const uint32_t count) override
+        {
+            filterTableWrites++;
+            if (rejectWrites || (offset + count > sizeof(filterTable)))
+            {
+                return false;
+            }
+            memcpy(filterTable + offset, src, count);
+            return true;
+        }
+
+        void resetToDefault(const uint8_t eraseCode) override
+        {
+            hostResets++;
+            resetEraseCode = eraseCode;
+            addressAtReset = ownAddress;
+            applicationStateAtReset = store.loadState(APPLICATION_PROGRAM_1);
+        }
+#endif
 
         SystemBStore& store;
         uint8_t memory[HOST_MEMORY_SIZE] = {};
@@ -219,6 +255,16 @@ namespace systemBServicesFixture
         int writeQuestions = 0;    //!< calls of writeAllowed()
         bool writesAllowed = true; //!< the answer of writeAllowed()
         bool idle = true;          //!< the answer of linkIdle()
+
+        // the coupler services
+        int filterTableWrites = 0;   //!< calls of writeFilterTable()
+        int hostResets = 0;          //!< calls of resetToDefault()
+        uint8_t resetEraseCode = 0;  //!< the Erase Code of the last call of resetToDefault()
+        uint16_t addressAtReset = 0; //!< the individual address at that call
+        /// the load state of the application program 1 at that call
+        uint8_t applicationStateAtReset = LOAD_STATE_LOADED;
+        /// the filter table, the octet 0 has the address 0200h
+        uint8_t filterTable[FILTER_TABLE_SIZE] = {};
         /// the association table of the test: 2 entries (length big endian, then TSAP and ASAP, 03_05_01 Table 82)
         uint8_t associationTable[TABLE_LENGTH_SIZE + 2 * ASSOCIATION_SIZE] = {0x00, 0x02, 0x00, 0x01, 0x00, 0x00,
                                                                               0x00, 0x02, 0x00, 0x01};
@@ -260,6 +306,62 @@ namespace systemBServicesFixture
 
         /// Sets the verify mode (PID_DEVICE_CONTROL bit 2), a memory write is answered with the data read back
         void setVerifyMode() { host.ram[static_cast<uint8_t>(SystemBRamValue::DeviceControl)] = DEVICE_CONTROL_VERIFY; }
+    };
+
+    // a KNXnet/IP router: the mask 091Ah (KNX 03_05_01 4.1) with the router object (object type 6, 4.5) as the object
+    // 8 behind two objects without a handler, as a user appends own objects to the objects of the core
+    constexpr uint16_t ROUTER_MASK_VERSION = 0x091A;
+    constexpr uint8_t ROUTER_OBJECT = 8;
+    constexpr uint8_t ROUTER_OBJECT_COUNT = ROUTER_OBJECT + 1;
+
+    /** Handler of the router object of the test: it has PID_OBJECT_TYPE only, which the list serves itself */
+    class ObjectTypeOnly final : public PropertyHandler
+    {
+    public:
+        bool read(uint8_t /* objectIdx */, const PropertyEntry& /* property */, uint8_t /* count */,
+                  uint16_t /* start */, PropertyResponse& /* response */) override
+        {
+            return false;
+        }
+
+        bool write(uint8_t /* objectIdx */, const PropertyEntry& /* property */, uint8_t /* count */,
+                   uint16_t /* start */, const uint8_t* /* data */, int /* dataLength */,
+                   PropertyResponse& /* response */) override
+        {
+            return false;
+        }
+    };
+
+    /// PID_OBJECT_TYPE of the router object, read only (KNX 03_05_01 4.5.2)
+    constexpr PropertyEntry ROUTER_PROPERTIES[] = {{PID_OBJECT_TYPE, PDT_UNSIGNED_INT, ACCESS_RO, 0, 0}};
+
+    /** The objects 0 to 5 of the core, two objects without a handler and the router object in a list */
+    struct RouterObjects
+    {
+        explicit RouterObjects(const SystemBProperties& properties)
+        {
+            std::copy_n(properties.objects(), SystemBProperties::OBJECT_COUNT, objects);
+            objects[ROUTER_OBJECT] = {InterfaceObjectType::Router, ROUTER_PROPERTIES, 1, &handler};
+        }
+
+        ObjectTypeOnly handler;
+        PropertyObject objects[ROUTER_OBJECT_COUNT] = {};
+        PropertyObjectList list{objects, ROUTER_OBJECT_COUNT};
+    };
+
+    /** The core with the router object in the list, the services and a response buffer */
+    struct RouterServicesFixture : CoreFixture
+    {
+        RouterObjects router{properties};
+        SystemBServices services{store, router.list, host, ROUTER_MASK_VERSION};
+        uint8_t response[APDU_SIZE] = {};
+        uint8_t responseLength = 0;
+
+        /// A broadcast request of @p apduLength octets behind the TPCI octet
+        SystemBServiceResult broadcast(const ApciCommand apciCmd, const uint8_t* apdu, const uint8_t apduLength)
+        {
+            return services.processBroadcast(apciCmd, apdu, apduLength, response, responseLength);
+        }
     };
 
     /// @return the octets behind the TPCI octet of an APDU of @p size octets

@@ -90,6 +90,9 @@ public:
      *          A_UserMemory_Write like a failed write (the number 0 in verify mode, else no response),
      *          A_PropertyValue_Write with nr_of_elem 0, a Master Reset with the Error Code 01h; A_Key_Write and the
      *          basic restart are ignored.
+     *          With the build option SBLIB_SYSTEMB_COUPLER_SERVICES also the coupler specific services
+     *          A_FilterTable_Open, A_FilterTable_Read and A_FilterTable_Write with verify (KNX 03_03_07 v02.01.01 3.6),
+     *          see filterTableService().
      * @param apciCmd         the APCI of the request
      * @param apdu            the request
      * @param apduLength      octets of the request behind the TPCI octet
@@ -119,6 +122,8 @@ public:
      *          as @ref SystemBTransport does). A device with a BCU serves these requests in the BCU.
      *          With the build option SBLIB_SYSTEMB_WRITE_GUARD a write that would be served asks the host last
      *          (@ref SystemBHost::writeAllowed); a refused one is ignored, the address stays.
+     *          With the build option SBLIB_SYSTEMB_COUPLER_SERVICES also A_NetworkParameter_Read of the object type of
+     *          the router object (KNX 03_05_01 v01.10.01 4.5.2.2), see networkParameterRead().
      */
     SystemBServiceResult processBroadcast(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength,
                                           uint8_t* response, uint8_t& responseLength);
@@ -146,6 +151,8 @@ public:
     /**
      * @brief Executes a Master Reset that masterResetErase() remembered; the device calls it when the response is
      *        sent, before it restarts (KNX 03_05_02 v02.01.02 3.7.1.2.2).
+     * @details With the build option SBLIB_SYSTEMB_COUPLER_SERVICES the host resets its own resources as well
+     *          (@ref SystemBHost::resetToDefault), after the core and before the default individual address.
      */
     void afterResponseSent();
 
@@ -210,6 +217,47 @@ private:
     SystemBServiceResult userManufacturerInfo(const uint8_t* apdu, uint8_t* response, uint8_t& responseLength);
     /// Hands busy_retry and nak_retry of PID_MAX_RETRY_COUNT to the host
     void setMaxRetry();
+
+#   ifdef SBLIB_SYSTEMB_COUPLER_SERVICES
+    /**
+     * @brief A_FilterTable_Open, A_FilterTable_Read and A_FilterTable_Write (KNX 03_03_07 v02.01.01 3.6.1 to 3.6.3)
+     *        with verify (KNX 03_05_01 v01.10.01 4.2.14), only T_Data_Connected (03_03_07 v02.01.01 Table 1) and
+     *        only in systemb_services_coupler.cpp (build option SBLIB_SYSTEMB_COUPLER_SERVICES).
+     * @details The checks in this order: the connection, the structure and the length of the request, the address
+     *          range of the table, the room of the response, with the write guard @ref SystemBHost::writeAllowed,
+     *          then the effect. A request that fails a check is not passed on to the next one.
+     *          - A_FilterTable_Open has no response (3.6.1) and changes nothing: the spec allows new implementations
+     *            to ignore it (footnotes 26 and 29), the load state of the table belongs to the host.
+     *          - A_FilterTable_Read is answered with the octets of the table, with the number 0 and no data if they
+     *            are not all in the table, not all readable or more than fit into the response (3.6.2 Error handling).
+     *          - A_FilterTable_Write writes all octets or none, a request whose number doesn't match its data is
+     *            ignored. In verify mode it is answered with the octets read back, a write that failed or was not
+     *            made with the number 0 (3.6.3); else it has no response.
+     *          The table is the Filter Table Realisation Type 2 at the addresses 0200h to 21FFh (KNX 03_05_01
+     *          v01.10.01 5.2.1.2), the host gets the octet in the table (@ref SystemBHost::readFilterTable).
+     */
+    SystemBServiceResult filterTableService(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength,
+                                            uint8_t* response, uint8_t& responseLength);
+    /// A_FilterTable_Write, see filterTableService()
+    SystemBServiceResult filterTableWrite(uint16_t address, uint8_t count, const uint8_t* apdu, uint8_t apduLength,
+                                          uint8_t* response, uint8_t& responseLength);
+    /// A_FilterTable_Response with @p count octets read from @p address, the number 0 if they are not all readable
+    SystemBServiceResult filterTableResponse(uint16_t address, uint8_t count, uint8_t* response,
+                                             uint8_t& responseLength);
+    /**
+     * @brief A_NetworkParameter_Read (KNX 03_03_07 v02.01.01 3.2.6) as a broadcast, only in
+     *        systemb_services_coupler.cpp (build option SBLIB_SYSTEMB_COUPLER_SERVICES).
+     * @details Served is only the object type of the router object (KNX 03_05_01 v01.10.01 4.5.2.2): the object_type
+     *          0006h, the PID PID_OBJECT_TYPE and the test_info 00h, and only if the list holds an object of that type.
+     *          The response has the same service parameters and the property value as the test_result. Any other
+     *          request has no reaction, also one with another test_info or another length. The transport sends the
+     *          response with the hop count of the request if it had 7 (@ref SystemBTransport).
+     */
+    SystemBServiceResult networkParameterRead(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
+                                              uint8_t& responseLength);
+    /// @return true if the list holds an object of the type of the router object; its PID_OBJECT_TYPE at @p value
+    [[nodiscard]] bool readRouterObjectType(uint8_t* value) const;
+#   endif
 
     // The write guard (build option SBLIB_SYSTEMB_WRITE_GUARD): the services ask writeAllowed() right before a write.
     // Each question is written as WRITE_GUARD && ... (or !WRITE_GUARD || ...): a constexpr function is still called
