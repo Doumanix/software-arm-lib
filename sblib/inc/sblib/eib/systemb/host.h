@@ -190,6 +190,18 @@ public:
     {
         return false;
     }
+
+    /**
+     * @brief Resets what the device keeps outside of the core, e.g. the filter table and the parameters of a router,
+     *        to its ex-factory state after a Master Reset with the Erase Code @p eraseCode: 02h Factory Reset or 07h
+     *        Factory Reset without IA (KNX 03_05_02 v02.01.02 3.7.1.2.3.1 Table 4), build option
+     *        SBLIB_SYSTEMB_COUPLER_SERVICES.
+     * @details The core calls it once per reset in SystemBServices::afterResponseSent(), so after the response: when
+     *          it has reset its own resources and before it gives the device the default individual address (02h).
+     *          The Erase Code 01h and a refused Master Reset don't call it. Without an override the device has
+     *          nothing to reset.
+     */
+    virtual void resetToDefault(uint8_t /* eraseCode */) {}
 #   endif
 
 protected:

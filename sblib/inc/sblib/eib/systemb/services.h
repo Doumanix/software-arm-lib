@@ -151,6 +151,8 @@ public:
     /**
      * @brief Executes a Master Reset that masterResetErase() remembered; the device calls it when the response is
      *        sent, before it restarts (KNX 03_05_02 v02.01.02 3.7.1.2.2).
+     * @details With the build option SBLIB_SYSTEMB_COUPLER_SERVICES the host resets its own resources as well
+     *          (@ref SystemBHost::resetToDefault), after the core and before the default individual address.
      */
     void afterResponseSent();
 

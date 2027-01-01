@@ -224,6 +224,9 @@ void SystemBServices::afterResponseSent()
     if (pendingEraseCode != 0)
     {
         resetToDefaultState();
+#   ifdef SBLIB_SYSTEMB_COUPLER_SERVICES
+        host.resetToDefault(pendingEraseCode); // what the host keeps, before the default individual address
+#   endif
     }
     if (pendingEraseCode == T_MASTERRESET_FACTORY_RESET)
     {

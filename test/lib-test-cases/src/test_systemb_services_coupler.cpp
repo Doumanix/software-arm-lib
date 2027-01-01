@@ -2,10 +2,10 @@
  * Tests of the coupler specific services of SystemBServices (build option SBLIB_SYSTEMB_COUPLER_SERVICES):
  * A_FilterTable_Open, A_FilterTable_Read and A_FilterTable_Write (KNX 03_03_07 v02.01.01 3.6) on the Filter Table
  * Realisation Type 2 from 0200h to 21FFh (KNX 03_05_01 v01.10.01 5.2.1.2), A_NetworkParameter_Read of the router
- * object (03_03_07 v02.01.01 3.2.6, 03_05_01 v01.10.01 4.5.2.2). The requests and responses are APDUs from
- * the TPCI octet on (the figures are named at each case); the lengths count the octets behind the TPCI octet. The
- * write guard is on as well, so a test sees how often the host is asked. Runs in the host test of the core with the
- * coupler services (systemb-coupler-test_x64).
+ * object (03_03_07 v02.01.01 3.2.6, 03_05_01 v01.10.01 4.5.2.2) and the reset of the host by a Master Reset (03_05_02
+ * v02.01.02 3.7.1.2). The requests and responses are APDUs from the TPCI octet on (the figures are named at each
+ * case); the lengths count the octets behind the TPCI octet. The write guard is on as well, so a test sees how often
+ * the host is asked. Runs in the host test of the core with the coupler services (systemb-coupler-test_x64).
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -370,4 +370,80 @@ TEST_CASE("SystemBServices A_NetworkParameter_Read without the router object", "
                             PID_OBJECT_TYPE_ID,    TEST_INFO};
     CHECK(f.services.processBroadcast(APCI_NETWORKPARAMETER_READ_PDU, read, lengthOf(sizeof(read)), f.response,
                                       f.responseLength) == SystemBServiceResult::NoResponse);
+}
+
+namespace
+{
+    // A_Restart with a Master Reset (03_03_07 3.4.2.2 Figure 40: APCI 0381h, Erase Code, Channel Number) and the
+    // Erase Codes 01h Confirmed Restart, 02h Factory Reset, 07h Factory Reset without IA (03_05_02 v02.01.02
+    // 3.7.1.2.3.1 Table 4); the Error Code of A_Restart_Response (Figure 41) and the default IA (Table 6, 2.18)
+    constexpr uint8_t MASTER_RESET = 0x81;
+    constexpr uint8_t CONFIRMED_RESTART = 0x01;
+    constexpr uint8_t FACTORY_RESET = 0x02;
+    constexpr uint8_t FACTORY_RESET_WITHOUT_IA = 0x07;
+    constexpr uint8_t CHANNEL_NUMBER = 0x00;
+    constexpr uint8_t RESTART_ERROR_CODE_OCTET = 2;
+    constexpr uint8_t RESTART_NO_ERROR = 0x00;
+    constexpr uint8_t RESTART_ACCESS_DENIED = 0x01;
+    constexpr uint16_t OLD_ADDRESS = 0x1101;
+    constexpr uint16_t DEFAULT_ADDRESS = 0xFFFF;
+
+    /// The Master Reset with @p eraseCode to the services of @p f, @return the Error Code of its response
+    uint8_t masterReset(ServicesFixture& f, const uint8_t eraseCode)
+    {
+        const uint8_t reset[] = {TPCI_CONNECTED_APCI_3, MASTER_RESET, eraseCode, CHANNEL_NUMBER};
+        REQUIRE(send(f, APCI_MASTER_RESET_PDU, reset, sizeof(reset)) == SystemBServiceResult::Response);
+        return f.response[RESTART_ERROR_CODE_OCTET];
+    }
+} // namespace
+
+// KNX 03_05_02 3.7.1.2.2: the Master Reset takes effect after the response; the Erase Codes 02h and 07h reset the
+// device to its ex-factory state (Table 4), which includes what the host keeps, 01h resets nothing
+TEST_CASE("SystemBServices Master Reset resets the host", "[systemb][services][coupler]")
+{
+    ServicesFixture f;
+    f.host.ownAddress = OLD_ADDRESS;
+    REQUIRE(f.store.setLoadState(APPLICATION_PROGRAM_1, LOAD_STATE_LOADED));
+
+    SECTION("02h: once after the response, after the core and before the default address")
+    {
+        REQUIRE(masterReset(f, FACTORY_RESET) == RESTART_NO_ERROR);
+        CHECK(f.host.hostResets == 0);
+        f.services.afterResponseSent();
+        CHECK(f.host.hostResets == 1);
+        CHECK(f.host.resetEraseCode == FACTORY_RESET);
+        CHECK(f.host.applicationStateAtReset == LOAD_STATE_UNLOADED);
+        CHECK(f.host.addressAtReset == OLD_ADDRESS);
+        CHECK(f.host.ownAddress == DEFAULT_ADDRESS);
+
+        f.services.afterResponseSent(); // the reset is done, a second call doesn't repeat it
+        CHECK(f.host.hostResets == 1);
+    }
+
+    SECTION("07h: once after the response, the address stays")
+    {
+        REQUIRE(masterReset(f, FACTORY_RESET_WITHOUT_IA) == RESTART_NO_ERROR);
+        CHECK(f.host.hostResets == 0);
+        f.services.afterResponseSent();
+        CHECK(f.host.hostResets == 1);
+        CHECK(f.host.resetEraseCode == FACTORY_RESET_WITHOUT_IA);
+        CHECK(f.host.applicationStateAtReset == LOAD_STATE_UNLOADED);
+        CHECK(f.host.ownAddress == OLD_ADDRESS);
+    }
+
+    SECTION("01h: no reset of the host")
+    {
+        REQUIRE(masterReset(f, CONFIRMED_RESTART) == RESTART_NO_ERROR);
+        f.services.afterResponseSent();
+        CHECK(f.host.hostResets == 0);
+    }
+
+    SECTION("02h refused by the write guard: no reset of the host")
+    {
+        f.host.writesAllowed = false;
+        REQUIRE(masterReset(f, FACTORY_RESET) == RESTART_ACCESS_DENIED);
+        f.services.afterResponseSent();
+        CHECK(f.host.hostResets == 0);
+        CHECK(f.host.writeQuestions == 1);
+    }
 }

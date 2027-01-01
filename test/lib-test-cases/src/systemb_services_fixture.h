@@ -231,6 +231,14 @@ namespace systemBServicesFixture
             memcpy(filterTable + offset, src, count);
             return true;
         }
+
+        void resetToDefault(const uint8_t eraseCode) override
+        {
+            hostResets++;
+            resetEraseCode = eraseCode;
+            addressAtReset = ownAddress;
+            applicationStateAtReset = store.loadState(APPLICATION_PROGRAM_1);
+        }
 #endif
 
         SystemBStore& store;
@@ -249,6 +257,10 @@ namespace systemBServicesFixture
         bool idle = true;          //!< the answer of linkIdle()
         int filterTableWrites = 0; //!< calls of writeFilterTable()
         uint8_t filterTable[FILTER_TABLE_SIZE] = {}; //!< the filter table, the octet 0 has the address 0200h
+        int hostResets = 0;                       //!< calls of resetToDefault()
+        uint8_t resetEraseCode = 0;               //!< the Erase Code of the last call
+        uint16_t addressAtReset = 0;              //!< the individual address at the last call
+        uint8_t applicationStateAtReset = LOAD_STATE_LOADED; //!< load state of the application program 1 then
         /// the association table of the test: 2 entries (length big endian, then TSAP and ASAP, 03_05_01 Table 82)
         uint8_t associationTable[TABLE_LENGTH_SIZE + 2 * ASSOCIATION_SIZE] = {0x00, 0x02, 0x00, 0x01, 0x00, 0x00,
                                                                               0x00, 0x02, 0x00, 0x01};
