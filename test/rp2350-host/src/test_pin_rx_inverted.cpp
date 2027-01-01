@@ -1,7 +1,8 @@
 /*
  *  test_pin_rx_inverted.cpp - Host tests of pinMode() (sblib/src/rp2350/digital_pin.cpp) with a bus coupler that gives
- *                             PIN_EIB_RX inverted (PIN_EIB_RX_INVERTED 1): every pinMode() of the pin inverts its
- *                             input in the pad again after gpio_set_function(), which ends the inversion.
+ *                             PIN_EIB_RX inverted (PIN_EIB_RX_INVERTED 1): every pinMode() of the pin sets its
+ *                             function and the inversion of its input in one write, so the inversion never ends
+ *                             (the RX state machine of a running bus would take an edge).
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
@@ -56,8 +57,9 @@ TEST_CASE("inverted RX of bus 0: a second pinMode() of PIN_EIB_RX keeps the inve
     startLine();
     pinMode(PIN_EIB_RX, INPUT_CAPTURE | HYSTERESIS);
     const uint32_t mode = GENERATE(as<uint32_t>{}, INPUT, INPUT_CAPTURE | HYSTERESIS, INPUT | PULL_UP);
-    pinMode(PIN_EIB_RX, mode); // gpio_set_function() again, which ends the inversion
+    pinMode(PIN_EIB_RX, mode);
     CHECK(sim::pinConfig(RX_GPIO).inputInverted);
+    CHECK(sim::pinConfig(RX_GPIO).inversionEnds == 0); // not even for a moment (gpio_set_function() would end it)
     CHECK(digitalRead(PIN_EIB_RX));
 }
 

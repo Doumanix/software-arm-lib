@@ -51,8 +51,9 @@ TEST_CASE("inverted RX of a further bus: each pinMode() of its RX pin inverts th
     CHECK(digitalRead(LINE_B_RX)); // the idle line reads HIGH, as with the LPC11xx
 
     const uint32_t mode = GENERATE(as<uint32_t>{}, INPUT, INPUT_CAPTURE | HYSTERESIS);
-    pinMode(LINE_B_RX, mode); // gpio_set_function() again, which ends the inversion
+    pinMode(LINE_B_RX, mode);
     CHECK(sim::pinConfig(LINE_B_RX_GPIO).inputInverted);
+    CHECK(sim::pinConfig(LINE_B_RX_GPIO).inversionEnds == 0); // not even for a moment
     CHECK(digitalRead(LINE_B_RX));
 }
 

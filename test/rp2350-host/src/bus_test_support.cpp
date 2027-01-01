@@ -27,7 +27,8 @@
 
 namespace
 {
-    constexpr uint BUS0_LINE = 0; // the line of sim::connectBus()
+    constexpr uint BUS0_LINE = 0;      // the line of sim::connectBus()
+    constexpr uint8_t ACK_CHAR = 0xCC; // KNX 03_02_02 v01.03.03 2.2.7, Figure 37, p. 32: short acknowledgement ACK
 }
 
 namespace bustest
@@ -265,6 +266,14 @@ namespace bustest
     uint64_t endOfStopBit(const uint64_t charStartUs)
     {
         return charStartUs + 11 * BitTime;
+    }
+
+    void checkAcknowledgeOnTime(const std::vector<SentChar>& chars, const uint64_t lastCharUs)
+    {
+        REQUIRE(chars.size() == 1);
+        CHECK(chars.front().value == ACK_CHAR);
+        const int64_t delayUs = static_cast<int64_t>(chars.front().startUs - endOfStopBit(lastCharUs));
+        CHECK(std::llabs(delayUs - static_cast<int64_t>(AckDelayUs)) <= ACK_EDGE_TOLERANCE_US);
     }
 
     void checkFrame(const std::vector<SentChar>& chars, const size_t first, const std::vector<uint8_t>& expected)

@@ -44,9 +44,6 @@ namespace
     constexpr uint16_t LINE_C_ADDRESS = 0x1301; // 1.3.1
     constexpr uint32_t ECHO_DELAY_US = 2;       // as startBus()
 
-    // KNX 03_02_02 v01.03.03 2.2.7, Figure 37, p. 32: short acknowledgement ACK
-    constexpr uint8_t ACK_CHAR = 0xCC;
-
     // RP2350 datasheet, 12.6 PIO: 4 state machines and 32 instruction words per PIO block; 11.4 TIMER: 4 alarms.
     constexpr uint STATE_MACHINES_PER_PIO = 4;
     constexpr uint32_t PIO_INSTRUCTION_WORDS = 32;
@@ -59,10 +56,17 @@ namespace
     constexpr uint64_t FRAME_RUN_US = 40000;      // a standard frame and its acknowledge with room
     constexpr uint64_t HALF_BIT_US = BitTime / 2; // the start of the frame on another line shifted by half a bit
 
-    // The bus couplers of the further lines give RX as the one of bus 0 (RX_INVERTED of bus_test_support.h)
+    // The bus couplers of the further lines give RX as the one of bus 0 (RX_INVERTED of bus_test_support.h), or
+    // inverted next to bus 0 without inversion (TEST_LINES_RX_INVERTED, the targets *_rx_inverted_lines)
+#if defined(TEST_LINES_RX_INVERTED)
+    constexpr bool LINES_RX_INVERTED = true;
+#else
+    constexpr bool LINES_RX_INVERTED = RX_INVERTED;
+#endif
+
     constexpr RxPolarity lineRxPolarity()
     {
-        if (RX_INVERTED)
+        if (LINES_RX_INVERTED)
         {
             return RxPolarity::Inverted;
         }
@@ -110,7 +114,7 @@ namespace
         for (size_t n = 0; n < EXTRA_LINES; ++n)
         {
             simLines[n] = sim::connectLine(LINES[n].txPin, LINES[n].rxPin, ECHO_DELAY_US);
-            if (RX_INVERTED)
+            if (LINES_RX_INVERTED)
             {
                 sim::invertLineRx(simLines[n]);
             }
@@ -129,15 +133,6 @@ namespace
         expected[SOURCE_HIGH_OCTET] = static_cast<uint8_t>(source >> 8);
         expected[SOURCE_LOW_OCTET] = static_cast<uint8_t>(source & 0xff);
         return withChecksum(expected);
-    }
-
-    /** The acknowledge of a frame whose last character started at @p lastCharUs: ACK in its slot */
-    void checkAcknowledge(const std::vector<SentChar>& chars, const uint64_t lastCharUs)
-    {
-        REQUIRE(chars.size() == 1);
-        CHECK(chars[0].value == ACK_CHAR);
-        const int64_t delayUs = static_cast<int64_t>(chars[0].startUs - endOfStopBit(lastCharUs));
-        CHECK(std::llabs(delayUs - static_cast<int64_t>(AckDelayUs)) <= AckSlotToleranceUs);
     }
 
     /** Number of claimed state machines of @p pio */
@@ -286,7 +281,7 @@ TEST_CASE("several buses: a frame on a further line reaches only its bus", "[rp2
     REQUIRE(extraBuses[0]->telegramReceived());
     REQUIRE(extraBuses[0]->telegramLen == frame.size());
     CHECK(std::vector<uint8_t>(extraBuses[0]->telegram, extraBuses[0]->telegram + extraBuses[0]->telegramLen) == frame);
-    checkAcknowledge(decodeTx(LINES[0].txPin), startUs + (frame.size() - 1) * RemoteCharUs);
+    checkAcknowledgeOnTime(decodeTx(LINES[0].txPin), startUs + (frame.size() - 1) * RemoteCharUs);
 
     CHECK_FALSE(bus->telegramReceived());
     CHECK(decodeTx(PIN_EIB_TX).empty());
@@ -316,14 +311,14 @@ TEST_CASE("several buses: frames on all lines at the same time are all received 
 
     REQUIRE(bus->telegramReceived());
     CHECK(std::vector<uint8_t>(bus->telegram, bus->telegram + bus->telegramLen) == frame0);
-    checkAcknowledge(decodeTx(PIN_EIB_TX), startUs + (frame0.size() - 1) * RemoteCharUs);
+    checkAcknowledgeOnTime(decodeTx(PIN_EIB_TX), startUs + (frame0.size() - 1) * RemoteCharUs);
     for (size_t n = 0; n < EXTRA_LINES; ++n)
     {
         INFO("line of the address " << LINES[n].address);
         REQUIRE(extraBuses[n]->telegramReceived());
         CHECK(std::vector<uint8_t>(extraBuses[n]->telegram, extraBuses[n]->telegram + extraBuses[n]->telegramLen) ==
               frames[n]);
-        checkAcknowledge(decodeTx(LINES[n].txPin), startUs + shiftUs + (frames[n].size() - 1) * RemoteCharUs);
+        checkAcknowledgeOnTime(decodeTx(LINES[n].txPin), startUs + shiftUs + (frames[n].size() - 1) * RemoteCharUs);
     }
 }
 
@@ -402,7 +397,7 @@ TEST_CASE("several buses: the end of a further bus releases its hardware, the ot
     }
     sim::advance(FRAME_RUN_US);
     REQUIRE(bus->telegramReceived());
-    checkAcknowledge(decodeTx(PIN_EIB_TX), startUs + (frame0.size() - 1) * RemoteCharUs);
+    checkAcknowledgeOnTime(decodeTx(PIN_EIB_TX), startUs + (frame0.size() - 1) * RemoteCharUs);
     for (size_t n = 1; n < EXTRA_LINES; ++n)
     {
         CHECK(extraBuses[n]->telegramReceived());
@@ -448,12 +443,19 @@ TEST_CASE("several buses: the pad of each RX pin inverts the input as its bus co
 {
     // RP2350 datasheet, GPIO0_CTRL.INOVER (9.11.1): the bus of a line with an inverting coupler inverts its RX input
     startBuses();
-    const uint32_t rxPins[] = {PIN_EIB_RX, LINES[0].rxPin, LINES[EXTRA_LINES - 1].rxPin};
-    for (const uint32_t rxPin: rxPins)
+    struct RxPinInversion
     {
-        INFO("RX pin GPIO" << digitalPinToGpio(rxPin));
-        CHECK(sim::pinConfig(digitalPinToGpio(rxPin)).inputInverted == RX_INVERTED);
-        CHECK(gpio_get(digitalPinToGpio(rxPin))); // idle: HIGH after the pad, as with the LPC11xx
+        uint32_t rxPin;
+        bool inverted;
+    };
+    const RxPinInversion rxPins[] = {{PIN_EIB_RX, RX_INVERTED},
+                                     {LINES[0].rxPin, LINES_RX_INVERTED},
+                                     {LINES[EXTRA_LINES - 1].rxPin, LINES_RX_INVERTED}};
+    for (const RxPinInversion& pin: rxPins)
+    {
+        INFO("RX pin GPIO" << digitalPinToGpio(pin.rxPin));
+        CHECK(sim::pinConfig(digitalPinToGpio(pin.rxPin)).inputInverted == pin.inverted);
+        CHECK(gpio_get(digitalPinToGpio(pin.rxPin))); // idle: HIGH after the pad, as with the LPC11xx
     }
     const uint32_t txPins[] = {PIN_EIB_TX, LINES[0].txPin, LINES[EXTRA_LINES - 1].txPin};
     for (const uint32_t txPin: txPins)

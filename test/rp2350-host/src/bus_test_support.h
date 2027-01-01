@@ -181,6 +181,15 @@ namespace bustest
     constexpr uint64_t StopEndUs = 11 * BitTime;          // start bit to end of stop bit
     constexpr uint64_t FrameGapUs = CharTimeUs + 120;     // no TX pulse for this long: our frame has ended
     constexpr int64_t AckSlotToleranceUs = 150;           // our acknowledge must start within AckDelayUs +- this
+    // The acknowledge follows the received edges: this close to AckDelayUs, as checkReceived() of
+    // test_bus_receive.cpp. A line read without the inversion of its bus coupler moves every edge by a pulse
+    // (PulseTime).
+    constexpr int64_t ACK_EDGE_TOLERANCE_US = 5;
+    /**
+     * The only character sent is ACK, AckDelayUs (+- ACK_EDGE_TOLERANCE_US) after the end of the stop bit of the last
+     * character of the received frame, which started at @p lastCharUs
+     */
+    void checkAcknowledgeOnTime(const std::vector<SentChar>& chars, uint64_t lastCharUs);
     // Octets of a standard frame to an individual address, KNX 03_02_02 2.2.2 to 2.2.4: control field, source address,
     // destination address, length octet, TPCI octet
     constexpr size_t CONTROL_OCTET = 0;

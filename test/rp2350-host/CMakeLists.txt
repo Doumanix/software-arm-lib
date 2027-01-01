@@ -331,7 +331,8 @@ add_test(NAME rp2350_store_tests COMMAND rp2350_store_tests)
 
 # Bus couplers that give RX inverted (PIN_EIB_RX_INVERTED of the board header, RxPolarity::Inverted of ExtraBusTimer),
 # on simulated lines that invert RX (sim::invertLineRx()): all bus tests of bus 0 plus src/test_bus_rx_inverted.cpp,
-# the tests of several buses (SBLIB_BUS_COUNT 2 and 3) with every line inverted, and pinMode() of the RX pins
+# the tests of several buses (SBLIB_BUS_COUNT 2 and 3) with every line or only the further lines inverted, and pinMode()
+# of the RX pins
 get_target_property(_sources rp2350_bus_tests SOURCES)
 get_target_property(_includes rp2350_bus_tests INCLUDE_DIRECTORIES)
 get_target_property(_definitions rp2350_bus_tests COMPILE_DEFINITIONS)
@@ -348,6 +349,14 @@ foreach(count 2 3)
         SBLIB_BUS_COUNT=${count} PIN_EIB_RX_INVERTED=1)
     target_compile_options(rp2350_bus_tests_count${count}_rx_inverted PRIVATE -Wall -Wextra -Wno-unused-parameter)
     add_test(NAME rp2350_bus_tests_count${count}_rx_inverted COMMAND rp2350_bus_tests_count${count}_rx_inverted)
+    # Mixed: bus 0 without inversion, the further lines inverted (TEST_LINES_RX_INVERTED of src/test_bus_extra.cpp)
+    add_executable(rp2350_bus_tests_count${count}_rx_inverted_lines ${_sources})
+    target_include_directories(rp2350_bus_tests_count${count}_rx_inverted_lines PRIVATE ${_includes})
+    target_compile_definitions(rp2350_bus_tests_count${count}_rx_inverted_lines PRIVATE ${_definitions}
+        SBLIB_BUS_COUNT=${count} TEST_LINES_RX_INVERTED)
+    target_compile_options(rp2350_bus_tests_count${count}_rx_inverted_lines PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    add_test(NAME rp2350_bus_tests_count${count}_rx_inverted_lines
+        COMMAND rp2350_bus_tests_count${count}_rx_inverted_lines)
 endforeach()
 add_executable(rp2350_pin_tests_rx_inverted src/main.cpp src/test_pin_rx_inverted.cpp sim/pico_sim.cpp
     ${SBLIB_PATH}/src/rp2350/digital_pin.cpp)

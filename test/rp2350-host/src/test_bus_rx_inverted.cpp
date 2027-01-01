@@ -31,14 +31,19 @@ namespace
 
     const uint RX_GPIO = digitalPinToGpio(PIN_EIB_RX);
 
-    /** A frame of another device reaches the bus as it was sent */
+    /**
+     * A frame of another device reaches the bus as it was sent, and the bus acknowledges it in time with the edges:
+     * read without the inversion, the edges would come a pulse later (the ACK too)
+     */
     void checkReceives()
     {
         const std::vector<uint8_t> frame = remoteGroupWrite(1);
-        remoteSend(sim::now() + REMOTE_START_DELAY_US, frame);
+        const uint64_t startUs = sim::now() + REMOTE_START_DELAY_US;
+        remoteSend(startUs, frame);
         sim::advance(FRAME_AND_ACK_DONE_US);
         REQUIRE(bus->telegramReceived());
         CHECK(std::vector<uint8_t>(bus->telegram, bus->telegram + bus->telegramLen) == frame);
+        checkAcknowledgeOnTime(decodeTx(), startUs + (frame.size() - 1) * RemoteCharUs);
     }
 
 } // namespace
@@ -55,8 +60,8 @@ TEST_CASE("inverted RX of bus 0: the pad inverts the line back, the bus receives
 
 TEST_CASE("inverted RX of bus 0: a new start of the bus timer inverts the input again", "[rp2350][bus][rx_inverted]")
 {
-    // A new setup of the pin ends the inversion (gpio_set_function() writes the whole GPIOx_CTRL register, as the
-    // pinMode() in Bus::begin() does); the new start of the RX state machine inverts it again
+    // A new setup of the pin with gpio_set_function() ends the inversion (it writes the whole GPIOx_CTRL register); the
+    // new start of the RX state machine inverts it again
     startBus();
     timer16_1.end();
     gpio_set_function(RX_GPIO, GPIO_FUNC_SIO);
