@@ -158,6 +158,9 @@ namespace bustest
     // The same on the line of the simulation (sim::connectLine(), line 0 is the one of startBus())
     void remoteSend(uint line, uint64_t startUs, const std::vector<uint8_t>& bytes);
     std::vector<uint8_t> withChecksum(std::vector<uint8_t> tel);
+    // The bus couplers of the simulated device give RX inverted (PIN_EIB_RX_INVERTED of the board header, set by the
+    // targets *_rx_inverted): startBus() and the tests of further lines invert the RX pins of their lines
+    constexpr bool RX_INVERTED = PIN_EIB_RX_INVERTED != 0;
     // Fresh simulation, bus started and idle
     void startBus(uint32_t echoDelayUs = 2);
     // Duration of the timer interrupt handler of the bus before and after bus.cpp (busy wait), like

@@ -25,6 +25,11 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
+namespace
+{
+    constexpr uint BUS0_LINE = 0; // the line of sim::connectBus()
+}
+
 namespace bustest
 {
 
@@ -161,6 +166,10 @@ namespace bustest
         timertest::fresh();
         timertest::handlerHook = busTimerInterrupt;
         sim::connectBus(PIN_EIB_TX, PIN_EIB_RX, echoDelayUs);
+        if (RX_INVERTED)
+        {
+            sim::invertLineRx(BUS0_LINE);
+        }
         callback = TestCallback{};
         bus = std::make_unique<TestBus>(&addrTables, timer16_1, PIN_EIB_RX, PIN_EIB_TX, CAP0, TIMER_MATCH_MAT0,
                                         &callback);

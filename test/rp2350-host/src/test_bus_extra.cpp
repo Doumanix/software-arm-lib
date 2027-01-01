@@ -14,6 +14,7 @@
  */
 #include "bus_test_support.h"
 
+#include "sblib/digital_pin.h"
 #include "sblib/eib/bus.h"
 #include "sblib/extra_bus.h"
 #include "sblib/io_pin_names.h"
@@ -58,9 +59,19 @@ namespace
     constexpr uint64_t FRAME_RUN_US = 40000;      // a standard frame and its acknowledge with room
     constexpr uint64_t HALF_BIT_US = BitTime / 2; // the start of the frame on another line shifted by half a bit
 
-    ExtraBusTimer timerLineB(TIMER_BUS1, pio0, LINE_B_RX, LINE_B_TX);
+    // The bus couplers of the further lines give RX as the one of bus 0 (RX_INVERTED of bus_test_support.h)
+    constexpr RxPolarity lineRxPolarity()
+    {
+        if (RX_INVERTED)
+        {
+            return RxPolarity::Inverted;
+        }
+        return RxPolarity::Normal;
+    }
+
+    ExtraBusTimer timerLineB(TIMER_BUS1, pio0, LINE_B_RX, LINE_B_TX, lineRxPolarity());
 #if SBLIB_BUS_COUNT > 2
-    ExtraBusTimer timerLineC(TIMER_BUS2, pio1, LINE_C_RX, LINE_C_TX);
+    ExtraBusTimer timerLineC(TIMER_BUS2, pio1, LINE_C_RX, LINE_C_TX, lineRxPolarity());
 #endif
 
     // A further bus with the hardware of its line
@@ -99,6 +110,10 @@ namespace
         for (size_t n = 0; n < EXTRA_LINES; ++n)
         {
             simLines[n] = sim::connectLine(LINES[n].txPin, LINES[n].rxPin, ECHO_DELAY_US);
+            if (RX_INVERTED)
+            {
+                sim::invertLineRx(simLines[n]);
+            }
             extraCallbacks[n] = TestCallback{};
             extraBuses[n] = std::make_unique<TestBus>(&extraTables[n], *LINES[n].timer, LINES[n].rxPin, LINES[n].txPin,
                                                       CAP0, TIMER_MATCH_MAT0, &extraCallbacks[n]);
@@ -426,4 +441,24 @@ TEST_CASE("several buses: the RX interrupt of all buses ends with the last bus, 
     CHECK(sim::irqHandler(DMA_IRQ_0) == nullptr);
     CHECK_FALSE(irq_is_enabled(DMA_IRQ_0));
     CHECK(sim::pioProgramWordsUsed(pio0) == 0);
+}
+
+TEST_CASE("several buses: the pad of each RX pin inverts the input as its bus coupler needs, the TX pins keep theirs",
+          "[rp2350][bus][extra][rx_inverted]")
+{
+    // RP2350 datasheet, GPIO0_CTRL.INOVER (9.11.1): the bus of a line with an inverting coupler inverts its RX input
+    startBuses();
+    const uint32_t rxPins[] = {PIN_EIB_RX, LINES[0].rxPin, LINES[EXTRA_LINES - 1].rxPin};
+    for (const uint32_t rxPin: rxPins)
+    {
+        INFO("RX pin GPIO" << digitalPinToGpio(rxPin));
+        CHECK(sim::pinConfig(digitalPinToGpio(rxPin)).inputInverted == RX_INVERTED);
+        CHECK(gpio_get(digitalPinToGpio(rxPin))); // idle: HIGH after the pad, as with the LPC11xx
+    }
+    const uint32_t txPins[] = {PIN_EIB_TX, LINES[0].txPin, LINES[EXTRA_LINES - 1].txPin};
+    for (const uint32_t txPin: txPins)
+    {
+        INFO("TX pin GPIO" << digitalPinToGpio(txPin));
+        CHECK_FALSE(sim::pinConfig(digitalPinToGpio(txPin)).inputInverted);
+    }
 }

@@ -255,6 +255,14 @@ TEST_CASE_METHOD(PinFixture, "Pin OUTPUT_MATCH gives PIN_EIB_TX to the TX state 
     REQUIRE(sim::pinConfig(digitalPinToGpio(PIN_EIB_TX)).output);
 }
 
+TEST_CASE_METHOD(PinFixture, "Pin PIN_EIB_RX keeps its input without PIN_EIB_RX_INVERTED", "[pin]")
+{
+    // The bus coupler of the test board gives PIN_EIB_RX with the polarity of the LPC11xx (board header)
+    static_assert(PIN_EIB_RX_INVERTED == 0, "the test board does not invert PIN_EIB_RX");
+    pinMode(PIN_EIB_RX, INPUT_CAPTURE | HYSTERESIS);
+    CHECK_FALSE(sim::pinConfig(digitalPinToGpio(PIN_EIB_RX)).inputInverted);
+}
+
 TEST_CASE_METHOD(PinFixture, "Pin invalid pins have no SDK effects", "[pin]")
 {
     for (const uint32_t pin: {NotConnectedPin, FirstPinAfterGpios, PinOutOfRange})
