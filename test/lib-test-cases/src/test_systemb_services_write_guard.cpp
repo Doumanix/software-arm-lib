@@ -11,8 +11,10 @@
  */
 #include "systemb_services_fixture.h"
 #include <sblib/eib/apci.h>
+#include <sblib/eib/serial_number.h>
 #include <sblib/eib/systemb/services.h>
 #include <sblib/eib/systemb/store.h>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 
@@ -56,9 +58,22 @@ namespace
     constexpr uint8_t USER_MEMORY_VALUE_1 = 0x22;
     constexpr uint8_t USER_MEMORY_SIZE = 2;
 
-    // the individual address of the device before a Master Reset and after the Factory Reset
+    // the individual address of the device before a write or a Master Reset, the written one and the one after the
+    // Factory Reset
     constexpr uint16_t OLD_ADDRESS = 0x1101;
+    constexpr uint16_t NEW_ADDRESS = 0x1105;
     constexpr uint16_t DEFAULT_ADDRESS = 0xFFFF; //!< after the Factory Reset 02h (03_05_02 Table 6)
+
+    // the serial number of the device (PID_SERIAL_NUMBER of the device object) and another one
+    constexpr uint8_t OWN_SERIAL_NUMBER[KNX_SERIAL_NUMBER_LENGTH] = {0x00, 0x4C, 0x11, 0x22, 0x33, 0x44};
+    constexpr uint8_t OTHER_SERIAL_NUMBER_LAST = 0x45;
+
+    /// The broadcast request @p apdu of @p size octets to the services of @p f
+    SystemBServiceResult broadcast(ServicesFixture& f, const ApciCommand apciCmd, const uint8_t* apdu,
+                                   const size_t size)
+    {
+        return f.services.processBroadcast(apciCmd, apdu, lengthOf(size), f.response, f.responseLength);
+    }
 } // namespace
 
 // KNX 03_03_07 3.5.4 Figure 76: A_Memory_Write (0280h | number, address, data); in verify mode (03_05_01 4.2.14)
@@ -329,6 +344,76 @@ TEST_CASE("SystemBServices write guard A_Restart Master Reset", "[systemb][servi
     SECTION("a request without the Channel Number: ignored, the host is not asked")
     {
         CHECK(f.request(APCI_MASTER_RESET_PDU, reset, lengthOf(sizeof(reset)) - 1) == SystemBServiceResult::NoResponse);
+        CHECK(f.host.writeQuestions == 0);
+    }
+}
+
+// KNX 03_03_07 3.2.2: A_IndividualAddress_Write (00C0h, new address) is a broadcast that only a device in programming
+// mode serves; it has no response
+TEST_CASE("SystemBServices write guard A_IndividualAddress_Write", "[systemb][services][write-guard]")
+{
+    ServicesFixture f;
+    f.host.ownAddress = OLD_ADDRESS;
+    f.host.programming = true;
+    const uint8_t write[] = {0x00, 0xC0, 0x11, 0x05};
+
+    SECTION("refused: the address stays")
+    {
+        f.host.writesAllowed = false;
+        CHECK(broadcast(f, APCI_INDIVIDUAL_ADDRESS_WRITE_PDU, write, sizeof(write)) ==
+              SystemBServiceResult::NoResponse);
+        CHECK(f.host.ownAddress == OLD_ADDRESS);
+        CHECK(f.host.writeQuestions == 1);
+    }
+
+    SECTION("allowed: the host gets the new address")
+    {
+        CHECK(broadcast(f, APCI_INDIVIDUAL_ADDRESS_WRITE_PDU, write, sizeof(write)) ==
+              SystemBServiceResult::NoResponse);
+        CHECK(f.host.ownAddress == NEW_ADDRESS);
+        CHECK(f.host.writeQuestions == 1);
+    }
+
+    SECTION("not in programming mode: ignored, the host is not asked")
+    {
+        f.host.programming = false;
+        broadcast(f, APCI_INDIVIDUAL_ADDRESS_WRITE_PDU, write, sizeof(write));
+        CHECK(f.host.ownAddress == OLD_ADDRESS);
+        CHECK(f.host.writeQuestions == 0);
+    }
+}
+
+// KNX 03_03_07 3.2.5 Figure 14: A_IndividualAddressSerialNumber_Write (03DEh, serial number, new address, 4 reserved
+// octets) is served only by the device with the serial number; it has no response
+TEST_CASE("SystemBServices write guard A_IndividualAddressSerialNumber_Write", "[systemb][services][write-guard]")
+{
+    ServicesFixture f;
+    f.host.ownAddress = OLD_ADDRESS;
+    REQUIRE(f.store.write(START + SERIAL_NUMBER_OFFSET, OWN_SERIAL_NUMBER, sizeof(OWN_SERIAL_NUMBER)));
+    uint8_t write[] = {0x03, 0xDE, 0x00, 0x4C, 0x11, 0x22, 0x33, 0x44, 0x11, 0x05, 0x00, 0x00, 0x00, 0x00};
+
+    SECTION("refused: the address stays")
+    {
+        f.host.writesAllowed = false;
+        CHECK(broadcast(f, APCI_INDIVIDUALADDRESS_SERIALNUMBER_WRITE_PDU, write, sizeof(write)) ==
+              SystemBServiceResult::NoResponse);
+        CHECK(f.host.ownAddress == OLD_ADDRESS);
+        CHECK(f.host.writeQuestions == 1);
+    }
+
+    SECTION("allowed: the host gets the new address")
+    {
+        CHECK(broadcast(f, APCI_INDIVIDUALADDRESS_SERIALNUMBER_WRITE_PDU, write, sizeof(write)) ==
+              SystemBServiceResult::NoResponse);
+        CHECK(f.host.ownAddress == NEW_ADDRESS);
+        CHECK(f.host.writeQuestions == 1);
+    }
+
+    SECTION("another serial number: ignored, the host is not asked")
+    {
+        write[APCI_FIRST_DATA_OFFSET + KNX_SERIAL_NUMBER_LENGTH - 1] = OTHER_SERIAL_NUMBER_LAST;
+        broadcast(f, APCI_INDIVIDUALADDRESS_SERIALNUMBER_WRITE_PDU, write, sizeof(write));
+        CHECK(f.host.ownAddress == OLD_ADDRESS);
         CHECK(f.host.writeQuestions == 0);
     }
 }

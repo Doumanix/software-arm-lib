@@ -117,6 +117,8 @@ public:
      *          needed. The parameters are those of processApci(); the response is a T_Data_Broadcast with the
      *          priority system. The caller hands over only a T_Data_Broadcast-PDU (lpduIsIndividualAddressBroadcast(),
      *          as @ref SystemBTransport does). A device with a BCU serves these requests in the BCU.
+     *          With the build option SBLIB_SYSTEMB_WRITE_GUARD a write that would be served asks the host last
+     *          (@ref SystemBHost::writeAllowed); a refused one is ignored, the address stays.
      */
     SystemBServiceResult processBroadcast(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength,
                                           uint8_t* response, uint8_t& responseLength);
