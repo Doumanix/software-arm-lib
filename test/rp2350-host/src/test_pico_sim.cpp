@@ -198,3 +198,38 @@ TEST_CASE("pico_sim: the input override INVERT inverts the input of a GPIO to SI
                           "pico_sim: gpio_set_inover() simulates only NORMAL and INVERT");
     }
 }
+
+TEST_CASE("pico_sim: a write of GPIOx_CTRL sets the function and the input override at once", "[rp2350][pico_sim]")
+{
+    // RP2350 datasheet, GPIO0_CTRL (9.11.1): FUNCSEL bits 4:0 and INOVER bits 17:16 of one register
+    const uint rxGpio = digitalPinToGpio(PIN_EIB_RX);
+    fresh();
+    gpio_set_inover(rxGpio, GPIO_OVERRIDE_INVERT);
+    REQUIRE(sim::pinConfig(rxGpio).inputInverted);
+
+    SECTION("one write with INOVER INVERT: the inversion does not end")
+    {
+        io_bank0_hw->io[rxGpio].ctrl = (GPIO_FUNC_SIO << IO_BANK0_GPIO0_CTRL_FUNCSEL_LSB) |
+                                       (GPIO_OVERRIDE_INVERT << IO_BANK0_GPIO0_CTRL_INOVER_LSB);
+        CHECK(sim::pinConfig(rxGpio).function == GPIO_FUNC_SIO);
+        CHECK(sim::pinConfig(rxGpio).inputInverted);
+        CHECK(sim::pinConfig(rxGpio).inversionEnds == 0);
+        CHECK(io_bank0_hw->io[rxGpio].ctrl == ((GPIO_FUNC_SIO << IO_BANK0_GPIO0_CTRL_FUNCSEL_LSB) |
+                                               (GPIO_OVERRIDE_INVERT << IO_BANK0_GPIO0_CTRL_INOVER_LSB)));
+    }
+    SECTION("gpio_set_function() and then gpio_set_inover(): the inversion ends for a moment, counted")
+    {
+        gpio_set_function(rxGpio, GPIO_FUNC_SIO);
+        gpio_set_inover(rxGpio, GPIO_OVERRIDE_INVERT);
+        CHECK(sim::pinConfig(rxGpio).inputInverted);
+        CHECK(sim::pinConfig(rxGpio).inversionEnds == 1);
+        CHECK((pads_bank0_hw->io[rxGpio] & PADS_BANK0_GPIO0_IE_BITS) != 0);
+        CHECK((pads_bank0_hw->io[rxGpio] & PADS_BANK0_GPIO0_ISO_BITS) == 0);
+    }
+    SECTION("the other overrides are not simulated")
+    {
+        constexpr uint32_t OUTOVER_INVERT = 1u << 12; // GPIO0_CTRL bits 13:12 OUTOVER
+        CHECK_THROWS_WITH(io_bank0_hw->io[rxGpio].ctrl = OUTOVER_INVERT,
+                          "pico_sim: GPIOx_CTRL simulates only FUNCSEL and INOVER NORMAL or INVERT");
+    }
+}

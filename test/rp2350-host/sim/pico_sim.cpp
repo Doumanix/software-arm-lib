@@ -484,6 +484,10 @@ namespace
     void setInputInverted(const uint gpio, const bool inverted)
     {
         const bool inputBefore = peripheralInput(gpio);
+        if (s.config[gpio].inputInverted && !inverted)
+        {
+            ++s.config[gpio].inversionEnds;
+        }
         s.config[gpio].inputInverted = inverted;
         if (inputBefore && !peripheralInput(gpio))
         {
@@ -708,24 +712,85 @@ namespace
 
 } // namespace
 
+namespace
+{
+
+    // A write of GPIOx_CTRL: the function and the input override at once
+    void writeControl(const uint gpio, const gpio_function_t fn, const bool inputInverted)
+    {
+        ++s.gpioCalls;
+        ++s.config[gpio].calls;
+        setInputInverted(gpio, inputInverted);
+        s.config[gpio].function = fn;
+        s.pioOwned[gpio] = (fn == GPIO_FUNC_PIO0 || fn == GPIO_FUNC_PIO1 || fn == GPIO_FUNC_PIO2);
+        s.pioOwner[gpio] = 0;
+        if (s.pioOwned[gpio])
+        {
+            s.pioOwner[gpio] = static_cast<uint>(fn - GPIO_FUNC_PIO0);
+        }
+        if (pioDrives(gpio))
+        {
+            driveLevel(gpio, s.pios[s.pioOwner[gpio]].out[gpio]);
+        }
+    }
+
+} // namespace
+
+sim_io_bank0_hw_t sim_io_bank0_hw;
+sim_pads_bank0_hw_t sim_pads_bank0_hw;
+
+sim_io_bank0_hw_t::sim_io_bank0_hw_t()
+{
+    for (uint gpio = 0; gpio < NUM_BANK0_GPIOS; ++gpio)
+    {
+        io[gpio].ctrl.gpio = gpio;
+    }
+}
+
+sim_gpio_ctrl_t& sim_gpio_ctrl_t::operator=(const uint32_t value)
+{
+    constexpr uint32_t SIMULATED_BITS = IO_BANK0_GPIO0_CTRL_FUNCSEL_BITS | IO_BANK0_GPIO0_CTRL_INOVER_BITS;
+    const uint32_t inover = (value & IO_BANK0_GPIO0_CTRL_INOVER_BITS) >> IO_BANK0_GPIO0_CTRL_INOVER_LSB;
+    if ((value & ~SIMULATED_BITS) != 0 || inover > GPIO_OVERRIDE_INVERT)
+    {
+        throw std::logic_error("pico_sim: GPIOx_CTRL simulates only FUNCSEL and INOVER NORMAL or INVERT");
+    }
+    const uint32_t funcsel = (value & IO_BANK0_GPIO0_CTRL_FUNCSEL_BITS) >> IO_BANK0_GPIO0_CTRL_FUNCSEL_LSB;
+    writeControl(gpio, static_cast<gpio_function_t>(funcsel), inover == GPIO_OVERRIDE_INVERT);
+    s.config[gpio].inputEnabled = (sim_pads_bank0_hw.io[gpio] & PADS_BANK0_GPIO0_IE_BITS) != 0;
+    return *this;
+}
+
+sim_gpio_ctrl_t::operator uint32_t() const
+{
+    uint32_t inover = GPIO_OVERRIDE_NORMAL;
+    if (s.config[gpio].inputInverted)
+    {
+        inover = GPIO_OVERRIDE_INVERT;
+    }
+    return (static_cast<uint32_t>(s.config[gpio].function) << IO_BANK0_GPIO0_CTRL_FUNCSEL_LSB) |
+           (inover << IO_BANK0_GPIO0_CTRL_INOVER_LSB);
+}
+
+void hw_write_masked(volatile uint32_t* reg, const uint32_t values, const uint32_t mask)
+{
+    *reg = (*reg & ~mask) | (values & mask);
+}
+
+void hw_clear_bits(volatile uint32_t* reg, const uint32_t mask)
+{
+    *reg = *reg & ~mask;
+}
+
 void gpio_set_function(const uint gpio, const gpio_function_t fn)
 {
-    ++s.gpioCalls;
-    ++s.config[gpio].calls;
-    // The SDK writes the whole CTRL register with the function: the input override ends
-    setInputInverted(gpio, false);
-    s.config[gpio].function = fn;
+    // Input enable on, output disable off, the CTRL register with the function only (the input override ends), the
+    // pad isolation off (hardware_gpio/gpio.c)
+    hw_write_masked(&sim_pads_bank0_hw.io[gpio], PADS_BANK0_GPIO0_IE_BITS,
+                    PADS_BANK0_GPIO0_IE_BITS | PADS_BANK0_GPIO0_OD_BITS);
+    writeControl(gpio, fn, false);
     s.config[gpio].inputEnabled = true;
-    s.pioOwned[gpio] = (fn == GPIO_FUNC_PIO0 || fn == GPIO_FUNC_PIO1 || fn == GPIO_FUNC_PIO2);
-    s.pioOwner[gpio] = 0;
-    if (s.pioOwned[gpio])
-    {
-        s.pioOwner[gpio] = static_cast<uint>(fn - GPIO_FUNC_PIO0);
-    }
-    if (pioDrives(gpio))
-    {
-        driveLevel(gpio, s.pios[s.pioOwner[gpio]].out[gpio]);
-    }
+    hw_clear_bits(&sim_pads_bank0_hw.io[gpio], PADS_BANK0_GPIO0_ISO_BITS);
 }
 
 void gpio_set_inover(const uint gpio, const uint value)
@@ -1797,6 +1862,10 @@ namespace sim
     {
         s = State{};
         s.nowUs = startUs;
+        for (auto& pad: sim_pads_bank0_hw.io)
+        {
+            pad = PADS_BANK0_GPIO0_ISO_BITS; // after reset: input buffer off, isolation latched (datasheet 9.3)
+        }
         s.alarms[DefaultPoolAlarm].claimed = true; // runtime_init_default_alarm_pool() before main()
         for (auto& prio: s.irqPrio)
         {
@@ -2127,6 +2196,14 @@ void gpio_set_input_enabled(const uint gpio, const bool enabled)
     ++s.gpioCalls;
     ++s.config[gpio].calls;
     s.config[gpio].inputEnabled = enabled;
+    if (enabled)
+    {
+        sim_pads_bank0_hw.io[gpio] = sim_pads_bank0_hw.io[gpio] | PADS_BANK0_GPIO0_IE_BITS;
+    }
+    else
+    {
+        hw_clear_bits(&sim_pads_bank0_hw.io[gpio], PADS_BANK0_GPIO0_IE_BITS);
+    }
 }
 uint32_t time_us_32()
 {
