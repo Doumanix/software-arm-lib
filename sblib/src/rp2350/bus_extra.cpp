@@ -87,17 +87,17 @@ namespace timer_emulation
         }
     }
 
-    void extraBusRxPinInversion(const uint32_t gpio)
+    bool extraBusRxPinInverted(const uint32_t gpio)
     {
         for (int index = 1; index < BUS_COUNT; ++index)
         {
             const BusLine& bus = busLines[index];
             if (bus.pio != nullptr && bus.rxInverted && bus.rxGpio == gpio)
             {
-                gpio_set_inover(gpio, GPIO_OVERRIDE_INVERT);
-                return;
+                return true;
             }
         }
+        return false;
     }
 
 } // namespace timer_emulation

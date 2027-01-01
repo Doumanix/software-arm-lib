@@ -290,9 +290,8 @@ namespace timer_emulation
     // pin
     void extraBusTxPinFunction(uint32_t gpio, gpio_function_t& function);
 
-    // Inversion of the input of the RX pin of a further bus with an inverting bus coupler (bus_extra.cpp, see
-    // busRxPinInversion()); nothing for another pin
-    void extraBusRxPinInversion(uint32_t gpio);
+    // A further bus has the RX pin gpio and an inverting bus coupler (bus_extra.cpp, see busRxPinInverted())
+    [[nodiscard]] bool extraBusRxPinInverted(uint32_t gpio);
 
     /**
      * Function of a TX pin of a bus with OUTPUT_MATCH (pinMode() in digital_pin.cpp): its PIO block; unchanged for
@@ -312,22 +311,32 @@ namespace timer_emulation
     }
 
     /**
-     * Input of the RX pin of a bus whose bus coupler gives it inverted (HIGH during a 0 bit): the pad inverts it back
+     * The RX pin of a bus whose bus coupler gives it inverted (HIGH during a 0 bit): the pad inverts its input back
      * (INOVER of GPIOx_CTRL, before the RX state machine and the SIO take it), so the library sees the polarity of the
-     * LPC11xx. gpio_set_function() ends the inversion, so this follows each one of the pin (pinMode() in
-     * digital_pin.cpp) and comes before the start of the RX state machine (busPinsBegin()). Nothing for another pin.
-     * Bus 0: PIN_EIB_RX_INVERTED, a further bus: RxPolarity::Inverted of its ExtraBusTimer (sblib/extra_bus.h).
+     * LPC11xx. Bus 0: PIN_EIB_RX_INVERTED, a further bus: RxPolarity::Inverted of its ExtraBusTimer
+     * (sblib/extra_bus.h). gpio_set_function() ends the inversion, so pinMode() (digital_pin.cpp) writes the function
+     * and the inversion of such a pin in one write of GPIOx_CTRL instead.
      */
-    inline void busRxPinInversion(const uint32_t gpio)
+    [[nodiscard]] inline bool busRxPinInverted(const uint32_t gpio)
     {
         if (BUS0_RX_INVERTED && gpio == digitalPinToGpio(PIN_EIB_RX))
         {
-            gpio_set_inover(gpio, GPIO_OVERRIDE_INVERT);
-            return;
+            return true;
         }
         if constexpr (BUS_COUNT > 1)
         {
-            extraBusRxPinInversion(gpio);
+            return extraBusRxPinInverted(gpio);
+        }
+        return false;
+    }
+
+    // Inversion of the input of an inverted RX pin (busRxPinInverted()) before its RX state machine starts
+    // (busPinsBegin()); nothing for another pin
+    inline void busRxPinInversion(const uint32_t gpio)
+    {
+        if (busRxPinInverted(gpio))
+        {
+            gpio_set_inover(gpio, GPIO_OVERRIDE_INVERT);
         }
     }
 

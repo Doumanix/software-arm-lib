@@ -40,6 +40,8 @@
 #include "sblib/utils.h"
 #include "timer_emulation.h"
 
+#include <hardware/structs/io_bank0.h>
+#include <hardware/structs/pads_bank0.h>
 #include <hardware/timer.h>
 
 uint64_t openDrainGpios = 0;
@@ -210,6 +212,20 @@ namespace
     constexpr uint32_t AllInterruptEvents =
             GPIO_IRQ_LEVEL_LOW | GPIO_IRQ_LEVEL_HIGH | GPIO_IRQ_EDGE_FALL | GPIO_IRQ_EDGE_RISE;
 
+    /**
+     * gpio_set_function() with the input inverted, same pad settings (hardware_gpio/gpio.c of the Pico SDK):
+     * FUNCSEL and INOVER in one write of GPIOx_CTRL, so a running RX state machine never sees the input without the
+     * inversion
+     */
+    void setFunctionInputInverted(const uint32_t gpio, const gpio_function_t function)
+    {
+        hw_write_masked(&pads_bank0_hw->io[gpio], PADS_BANK0_GPIO0_IE_BITS,
+                        PADS_BANK0_GPIO0_IE_BITS | PADS_BANK0_GPIO0_OD_BITS);
+        io_bank0_hw->io[gpio].ctrl = (static_cast<uint32_t>(function) << IO_BANK0_GPIO0_CTRL_FUNCSEL_LSB) |
+                                     (GPIO_OVERRIDE_INVERT << IO_BANK0_GPIO0_CTRL_INOVER_LSB);
+        hw_clear_bits(&pads_bank0_hw->io[gpio], PADS_BANK0_GPIO0_ISO_BITS);
+    }
+
 } // namespace
 
 void pinMode(const uint32_t pin, const uint32_t mode)
@@ -244,9 +260,16 @@ void pinMode(const uint32_t pin, const uint32_t mode)
     {
         timer_emulation::busTxPinFunction(gpio, function);
     }
-    gpio_set_function(gpio, function);
-    // gpio_set_function() ended an inversion of the input: the RX pin of a bus with an inverting coupler gets it back
-    timer_emulation::busRxPinInversion(gpio);
+    // gpio_set_function() would end an inversion of the input: the RX pin of a bus with an inverting coupler gets its
+    // function and the inversion in one write
+    if (timer_emulation::busRxPinInverted(gpio))
+    {
+        setFunctionInputInverted(gpio, function);
+    }
+    else
+    {
+        gpio_set_function(gpio, function);
+    }
 
     // As last step, set pin direction after the function is configured
     const bool isOutput = (type == OUTPUT) || (type == OUTPUT_MATCH);
