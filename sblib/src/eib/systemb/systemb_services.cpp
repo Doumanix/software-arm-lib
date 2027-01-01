@@ -170,6 +170,13 @@ SystemBServiceResult SystemBServices::processApci(const ApciCommand apciCmd, con
         case APCI_USER_MANUFACTURER_INFO_READ_PDU:
             return userManufacturerInfo(apdu, response, responseLength);
 
+#   ifdef SBLIB_SYSTEMB_COUPLER_SERVICES
+        case APCI_FILTER_TABLE_OPEN_PDU:
+        case APCI_FILTER_TABLE_READ_PDU:
+        case APCI_FILTER_TABLE_WRITE_PDU:
+            return filterTableService(apciCmd, apdu, apduLength, response, responseLength);
+#   endif
+
         default:
             return SystemBServiceResult::NotHandled;
     }

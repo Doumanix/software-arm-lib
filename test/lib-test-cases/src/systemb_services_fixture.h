@@ -100,6 +100,11 @@ namespace systemBServicesFixture
 
     constexpr uint8_t DEVICE_CONTROL_VERIFY = 0x04; //!< PID_DEVICE_CONTROL bit 2, verify mode (KNX 03_05_01 4.2.14)
 
+    // the filter table of the fake host: the Filter Table Realisation Type 2 from 0200h to 21FFh (KNX 03_05_01 5.2.1.2)
+    constexpr uint16_t FILTER_TABLE_START = 0x0200;
+    constexpr uint16_t FILTER_TABLE_LAST = 0x21FF;
+    constexpr uint16_t FILTER_TABLE_SIZE = FILTER_TABLE_LAST - FILTER_TABLE_START + 1;
+
     /** Persist of the test: copies the writes into the mirror */
     class MirrorPersist final : public SystemBPersist
     {
@@ -204,6 +209,28 @@ namespace systemBServicesFixture
             return writesAllowed;
         }
 #endif
+#ifdef SBLIB_SYSTEMB_COUPLER_SERVICES
+        bool readFilterTable(const uint32_t offset, uint8_t* dst, const uint32_t count) override
+        {
+            if (offset + count > sizeof(filterTable))
+            {
+                return false;
+            }
+            memcpy(dst, filterTable + offset, count);
+            return true;
+        }
+
+        bool writeFilterTable(const uint32_t offset, const uint8_t* src, const uint32_t count) override
+        {
+            filterTableWrites++;
+            if (rejectWrites || (offset + count > sizeof(filterTable)))
+            {
+                return false;
+            }
+            memcpy(filterTable + offset, src, count);
+            return true;
+        }
+#endif
 
         SystemBStore& store;
         uint8_t memory[HOST_MEMORY_SIZE] = {};
@@ -219,6 +246,8 @@ namespace systemBServicesFixture
         int writeQuestions = 0;    //!< calls of writeAllowed()
         bool writesAllowed = true; //!< the answer of writeAllowed()
         bool idle = true;          //!< the answer of linkIdle()
+        int filterTableWrites = 0; //!< calls of writeFilterTable()
+        uint8_t filterTable[FILTER_TABLE_SIZE] = {}; //!< the filter table, the octet 0 has the address 0200h
         /// the association table of the test: 2 entries (length big endian, then TSAP and ASAP, 03_05_01 Table 82)
         uint8_t associationTable[TABLE_LENGTH_SIZE + 2 * ASSOCIATION_SIZE] = {0x00, 0x02, 0x00, 0x01, 0x00, 0x00,
                                                                               0x00, 0x02, 0x00, 0x01};

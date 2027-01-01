@@ -109,7 +109,11 @@ enum ApciCommand
     APCI_MASTER_RESET_RESPONSE_PDU = 0x3A1, //!< A_Restart_Response-PDU , connection-oriented
 
 
-    // 0x3C0 -> 0x3D0 coupler specific?
+    // the coupler specific services (KNX 03_03_07 v02.01.01 3.6), the APCI has 10 bits without additional data
+    APCI_FILTER_TABLE_OPEN_PDU = 0x3C0,     //!< A_FilterTable_Open-PDU, connection-oriented
+    APCI_FILTER_TABLE_READ_PDU = 0x3C1,     //!< A_FilterTable_Read-PDU, connection-oriented
+    APCI_FILTER_TABLE_RESPONSE_PDU = 0x3C2, //!< A_FilterTable_Response-PDU, connection-oriented
+    APCI_FILTER_TABLE_WRITE_PDU = 0x3C3,    //!< A_FilterTable_Write-PDU, connection-oriented
 
     APCI_AUTHORIZE_REQUEST_PDU = 0x3d1,  //!< A_Authorize_Request-PDU, connection-oriented
     APCI_AUTHORIZE_RESPONSE_PDU = 0x3d2, //!< A_Authorize_Response-PDU, connection-oriented
@@ -253,6 +257,14 @@ constexpr uint8_t USER_MEMORY_DATA_INDEX = USER_MEMORY_EXTENSION_NUMBER_INDEX + 
 constexpr uint8_t USER_MEMORY_ADDRESS_EXTENSION_Pos = 4;
 constexpr uint8_t USER_MEMORY_NUMBER_Msk = 0x0F;
 constexpr uint32_t USER_MEMORY_EXTENSION_ADDRESS_Pos = 16; //!< the extension is bit 19..16 of the 20 bit address
+
+// A_FilterTable_Read, A_FilterTable_Write and A_FilterTable_Response, counted from the TPCI octet: the number in the
+// octet behind the APCI, the 16 bit filter_table_address, the data (KNX 03_03_07 v02.01.01: 3.6.2 Figures 92 and 93,
+// 3.6.3 Figure 94)
+constexpr uint8_t FILTER_TABLE_NUMBER_INDEX = APCI_FIRST_DATA_OFFSET;
+constexpr uint8_t FILTER_TABLE_ADDRESS_HIGH_INDEX = FILTER_TABLE_NUMBER_INDEX + 1;
+constexpr uint8_t FILTER_TABLE_ADDRESS_LOW_INDEX = FILTER_TABLE_NUMBER_INDEX + 2;
+constexpr uint8_t FILTER_TABLE_DATA_INDEX = FILTER_TABLE_NUMBER_INDEX + 3;
 
 // A_UserManufacturerInfo_Response, counted from the TPCI octet: the manufacturer identification in one octet and two
 // manufacturer specific octets behind the APCI (KNX 03_03_07 v02.01.01: 3.5.6.5 Figure 85)
