@@ -54,6 +54,8 @@ class ExtraBusTimer : public Timer
 public:
     /**
      * @brief The timer @p aTimerNum of a further bus on the line at @p rxPin and @p txPin.
+     * @details A timer of another ExtraBusTimer, or a pin of bus 0 (PIN_EIB_RX, PIN_EIB_TX) or of another further bus
+     *          stops with fatalError().
      * @param aTimerNum - TIMER_BUS1, or TIMER_BUS2 with SBLIB_BUS_COUNT 3; another number stops with fatalError().
      * @param pio       - The PIO block of the state machines of the bus: pio0, pio1 or pio2.
      * @param rxPin     - The pin for receiving from the line, e.g. GPIO1.

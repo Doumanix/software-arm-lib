@@ -29,6 +29,28 @@
 
 using namespace timer_emulation;
 
+namespace
+{
+    // The GPIO is a pin of bus 0 or of a further bus with an ExtraBusTimer
+    bool pinOfABus(const uint32_t gpio)
+    {
+        if (gpio == digitalPinToGpio(PIN_EIB_RX) || gpio == digitalPinToGpio(PIN_EIB_TX))
+        {
+            return true;
+        }
+        for (int index = 1; index < BUS_COUNT; ++index)
+        {
+            const BusLine& bus = busLines[index];
+            if (bus.pio != nullptr && (bus.rxGpio == gpio || bus.txGpio == gpio))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+} // namespace
+
 ExtraBusTimer::ExtraBusTimer(const uint8_t aTimerNum, const PIO pio, const uint32_t rxPin, const uint32_t txPin) :
     Timer(aTimerNum)
 {
@@ -37,9 +59,15 @@ ExtraBusTimer::ExtraBusTimer(const uint8_t aTimerNum, const PIO pio, const uint3
         fatalError(); // no further bus has this timer
     }
     BusLine& bus = busOf(aTimerNum);
+    const uint32_t rxGpio = digitalPinToGpio(rxPin);
+    const uint32_t txGpio = digitalPinToGpio(txPin);
+    if (bus.pio != nullptr || pinOfABus(rxGpio) || pinOfABus(txGpio))
+    {
+        fatalError(); // the timer or a pin belongs to another bus already
+    }
     bus.pio = pio;
-    bus.rxGpio = digitalPinToGpio(rxPin);
-    bus.txGpio = digitalPinToGpio(txPin);
+    bus.rxGpio = rxGpio;
+    bus.txGpio = txGpio;
 }
 
 namespace timer_emulation

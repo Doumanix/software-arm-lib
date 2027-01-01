@@ -243,6 +243,22 @@ target_compile_definitions(rp2350_pin_tests_count2 PRIVATE SBLIB_PLATFORM_DETECT
     SBLIB_BOARD_RP2350_PICO2_TESTBOARD SBLIB_BUS_COUNT=2)
 target_compile_options(rp2350_pin_tests_count2 PRIVATE -Wall -Wextra -Wno-unused-parameter)
 add_test(NAME rp2350_pin_tests_count2 COMMAND rp2350_pin_tests_count2)
+# The constructor of ExtraBusTimer (rp2350/bus_extra.cpp with SBLIB_BUS_COUNT 3): a timer or pin of another bus stops
+add_executable(rp2350_extra_bus_timer_tests_count3 src/main.cpp src/test_extra_bus_timer.cpp src/bus1_handler.cpp
+    src/timer_test_support.cpp sim/pico_sim.cpp
+    ${SBLIB_PATH}/src/rp2350/timer.cpp
+    ${SBLIB_PATH}/src/rp2350/timer_pio_rx.cpp
+    ${SBLIB_PATH}/src/rp2350/timer_pio_tx.cpp
+    ${SBLIB_PATH}/src/rp2350/bus_extra.cpp
+)
+target_include_directories(rp2350_extra_bus_timer_tests_count3 PRIVATE sim ${SBLIB_PATH}/inc ${SBLIB_PATH}/src
+    ${CATCH_PATH}/inc ${PICO_SDK_PIO_INCLUDE})
+target_compile_definitions(rp2350_extra_bus_timer_tests_count3 PRIVATE SBLIB_PLATFORM_DETECT_H_ SBLIB_PLATFORM_RP2350=1
+    SBLIB_BOARD_RP2350_PICO2_TESTBOARD SBLIB_BUS_COUNT=3)
+target_compile_options(rp2350_extra_bus_timer_tests_count3 PRIVATE -Wall -Wextra -Wno-unused-parameter)
+# The case that takes the free timer of bus 2 in a process of its own, the other cases with that timer free
+add_test(NAME rp2350_extra_bus_timer_tests_count3 COMMAND rp2350_extra_bus_timer_tests_count3 "~[takes]")
+add_test(NAME rp2350_extra_bus_timer_tests_count3_takes COMMAND rp2350_extra_bus_timer_tests_count3 "[takes]")
 
 # Flash (rp2350/iap.cpp) and pin (rp2350/digital_pin.cpp) modules, linked against the SDK simulation
 foreach(module iap pin)
