@@ -43,6 +43,12 @@ namespace
     constexpr uint8_t GROUP_VALUE_WRITE_LOW = 0x81;
     constexpr uint8_t T_CONNECT = 0x80;               //!< TPCI of a connection request
     constexpr size_t TRANSMISSIONS_WITHOUT_ACK = 4;   //!< first transmission and 3 repetitions (KNX 03_02_02 2.4.2)
+    constexpr size_t ONE_TRANSMISSION = 1;            //!< the frame itself, without repetitions
+    constexpr uint8_t NO_REPETITIONS = 0;             //!< nak_retry or busy_retry 0 (KNX 03_02_02 2.4.2, p. 40)
+    constexpr uint8_t ONE_REPETITION = 1;
+    //! The repetitions of a routed frame: up to 3, up to 6 after BUSY (KNX 03_05_01 v01.10.01 4.5.5, p. 93)
+    constexpr uint8_t NACK_REPETITIONS = 3;
+    constexpr uint8_t BUSY_REPETITIONS = 6;
     constexpr uint64_t QUIET_LIMIT_US = 2000000;      //!< the line must become quiet within this time
     constexpr unsigned BITS_PER_OCTET = 8;
 
@@ -202,6 +208,58 @@ TEST_CASE("Bus options: sendTelegramKeepSource() sends the sender address of the
     REQUIRE(replaced.size() == 1);
     CHECK(replaced.front() == frame(CONTROL_LOW_PRIORITY, F::OWN_ADDRESS, GROUP_ADDRESS,
                                {LENGTH_GROUP_1, GROUP_VALUE_WRITE_HIGH, GROUP_VALUE_WRITE_LOW}));
+}
+#endif
+
+#if defined(SBLIB_BUS_ACK_FILTER) && defined(SBLIB_BUS_SEND_KEEP_SOURCE)
+TEST_CASE("Bus options: the repetitions given with sendTelegramKeepSource() belong to that frame only",
+          "[bus][busOptions][keepSource][ackFilter]")
+{
+    // nak_retry and busy_retry (KNX 03_02_02 v01.03.03 2.4.2, p. 40): a frame is sent once and repeated up to
+    // nak_retry times without an acknowledge, busy_retry times after BUSY
+    F f;
+    Line line(f);
+    Bus& bus = line.bus;
+    const auto keepSource = [&bus](const uint8_t nackRetries, const uint8_t busyRetries)
+    {
+        return [&bus, nackRetries, busyRetries](uint8_t* data, unsigned short length)
+        { bus.sendTelegramKeepSource(data, length, nackRetries, busyRetries); };
+    };
+    const auto own = [&bus](uint8_t* data, unsigned short length) { bus.sendTelegram(data, length); };
+    const Data routed = groupWriteWithoutChecksum(FOREIGN_SOURCE);
+    const Data ownFrame = groupWriteWithoutChecksum(F::OWN_ADDRESS);
+
+    SECTION("no repetitions for the frame, the configured ones for the next frame at once")
+    {
+        line.model.answerWith(0);
+        line.sendAndRun(routed, keepSource(NO_REPETITIONS, NO_REPETITIONS));
+        CHECK(dataFrames(line.model).size() == ONE_TRANSMISSION);
+        // the own frame right after the end of that frame, with no other call of the bus in between
+        line.model.clearSent();
+        line.sendAndRun(ownFrame, own);
+        CHECK(dataFrames(line.model).size() == TRANSMISSIONS_WITHOUT_ACK);
+    }
+    SECTION("6 repetitions after BUSY for the frame, the configured 3 for the own frame")
+    {
+        line.model.answerWith(SB_BUS_BUSY);
+        line.sendAndRun(routed, keepSource(NACK_REPETITIONS, BUSY_REPETITIONS));
+        CHECK(dataFrames(line.model).size() == ONE_TRANSMISSION + BUSY_REPETITIONS);
+        line.model.clearSent();
+        line.sendAndRun(ownFrame, own);
+        CHECK(dataFrames(line.model).size() == ONE_TRANSMISSION + BUSY_RETRY_DEFAULT);
+    }
+    SECTION("the numbers of maxSendRetries() stay the configured ones")
+    {
+        bus.maxSendRetries(ONE_REPETITION);
+        line.model.answerWith(0);
+        line.sendAndRun(routed, keepSource(NO_REPETITIONS, NO_REPETITIONS));
+        CHECK(dataFrames(line.model).size() == ONE_TRANSMISSION);
+        line.model.clearSent();
+        line.sendAndRun(routed, [&bus](uint8_t* data, unsigned short length)
+                        { bus.sendTelegramKeepSource(data, length); });
+        CHECK(dataFrames(line.model).size() == ONE_TRANSMISSION + ONE_REPETITION);
+        bus.maxSendRetries(NACK_RETRY_DEFAULT);
+    }
 }
 #endif
 

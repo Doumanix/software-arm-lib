@@ -176,6 +176,25 @@ public:
     void sendTelegramKeepSource(uint8_t* telegram, uint16_t length);
 #endif
 
+#if defined(SBLIB_BUS_ACK_FILTER) && defined(SBLIB_BUS_SEND_KEEP_SOURCE)
+    /**
+     * @brief Send a telegram with its sender address and repetitions of its own, for a port of a coupler.
+     *
+     * @details Works as @ref sendTelegramKeepSource, but the frame is repeated up to @p nackRetries times after a
+     *          missing or negative acknowledge and up to @p busyRetries times after BUSY (nak_retry and busy_retry,
+     *          KNX 03_02_02 v01.03.03 2.4.2, p. 40), instead of the numbers of @ref maxSendRetries and
+     *          @ref maxSendBusyRetries. The numbers belong to this frame only: the bus takes them when the frame
+     *          gets the place of the send queue and has the configured numbers again once the frame has ended or
+     *          the bus is started again, so a frame of the own device always has them.
+     *
+     * @param telegram    - the telegram to be sent, with the sender address.
+     * @param length      - the length of the telegram in telegram[], without the checksum
+     * @param nackRetries - the repetitions after a missing or negative acknowledge, 0 for none
+     * @param busyRetries - the repetitions after BUSY, 0 for none
+     */
+    void sendTelegramKeepSource(uint8_t* telegram, uint16_t length, uint8_t nackRetries, uint8_t busyRetries);
+#endif
+
     /**
      * This method is called by the timer interrupt handler.
      * Consider it to be a private method and do not call it.
@@ -618,6 +637,19 @@ private:
     uint8_t sendRetriesMax = NACK_RETRY_DEFAULT;     //!< The maximum number of repeats when sending a telegram.
     uint8_t sendBusyRetries = 0;                     //!< The number of busy repeats when sending a telegram
     uint8_t sendBusyRetriesMax = BUSY_RETRY_DEFAULT; //!< The maximum number of busy repeats when sending a telegram.
+#ifdef SBLIB_BUS_ACK_FILTER
+    // The numbers of maxSendRetries() and maxSendBusyRetries(); sendRetriesMax and sendBusyRetriesMax are those of the
+    // frame being sent, which may have numbers of its own (sendTelegramKeepSource with repetitions)
+    uint8_t configuredRetriesMax = NACK_RETRY_DEFAULT;
+    uint8_t configuredBusyRetriesMax = BUSY_RETRY_DEFAULT;
+    // The numbers for the next frame of sendTelegramKeepSource(), valid while frameRetriesPending is true
+    uint8_t frameRetriesMax = 0;
+    uint8_t frameBusyRetriesMax = 0;
+    bool frameRetriesPending = false;
+
+    /** The frame being sent has ended or is dropped: the next frame has the configured repetitions again */
+    void restoreConfiguredRetries();
+#endif
     uint8_t sendAck = 0;                             //!< Send an acknowledgment or not-acknowledge byte if != 0
     uint16_t nextByteIndex = 0;                      //!< The number of the next byte in the telegram
     uint16_t currentByte = 0;        //!< The current byte that is received/sent, including the parity bit

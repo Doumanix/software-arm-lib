@@ -108,6 +108,9 @@ void Bus::begin(const uint16_t physicalAddress)
 #else
     sendCurTelegram = nullptr;
 #endif
+#ifdef SBLIB_BUS_ACK_FILTER
+    restoreConfiguredRetries();
+#endif
     hold = Hold::None;
     prepareForSending();
     //initialize bus-timer( e.g. defined as 16bit timer1)
@@ -242,6 +245,9 @@ void Bus::stopImmediately()
     }
 #endif
     sendCurTelegram = nullptr; // begin() prepares the next sending
+#ifdef SBLIB_BUS_ACK_FILTER
+    restoreConfiguredRetries();
+#endif
     hold = Hold::Stopped;
     interrupts();
 }
@@ -404,6 +410,16 @@ void Bus::sendTelegramKeepSource(uint8_t* telegram, const uint16_t length)
         ;
     }
 
+#ifdef SBLIB_BUS_ACK_FILTER
+    // The repetitions of this frame, if the caller gave some: the send queue is empty, so no frame uses the numbers
+    // now; restoreConfiguredRetries() sets the configured ones again at the end of the frame
+    if (frameRetriesPending)
+    {
+        sendRetriesMax = frameRetriesMax;
+        sendBusyRetriesMax = frameBusyRetriesMax;
+        frameRetriesPending = false;
+    }
+#endif
     sendCurTelegram = telegram;
 
     DB_TELEGRAM(
@@ -427,6 +443,27 @@ void Bus::sendTelegramKeepSource(uint8_t* telegram, const uint16_t length)
         startSendingImmediately();
     }
     interrupts();
+}
+#endif
+
+#if defined(SBLIB_BUS_ACK_FILTER) && defined(SBLIB_BUS_SEND_KEEP_SOURCE)
+void Bus::sendTelegramKeepSource(uint8_t* telegram, const uint16_t length, const uint8_t nackRetries,
+                                 const uint8_t busyRetries)
+{
+    frameRetriesMax = nackRetries;
+    frameBusyRetriesMax = busyRetries;
+    frameRetriesPending = true;
+    sendTelegramKeepSource(telegram, length);
+    // A frame refused for its length never took the numbers: they must not go to the next frame
+    frameRetriesPending = false;
+}
+#endif
+
+#ifdef SBLIB_BUS_ACK_FILTER
+void Bus::restoreConfiguredRetries()
+{
+    sendRetriesMax = configuredRetriesMax;
+    sendBusyRetriesMax = configuredBusyRetriesMax;
 }
 #endif
 
@@ -900,6 +937,10 @@ void Bus::finishSendingTelegram()
         }
 #endif
         sendCurTelegram = nullptr;
+#ifdef SBLIB_BUS_ACK_FILTER
+        // The next frame, e.g. one of the own device, has the configured repetitions again
+        restoreConfiguredRetries();
+#endif
         callBack->finishedSendingTelegram(!(tx_error & TX_RETRY_ERROR));
     }
 
@@ -1791,11 +1832,17 @@ bool Bus::repeatLimitReached() const
 void Bus::maxSendRetries(const uint8_t retries)
 {
     sendRetriesMax = retries;
+#ifdef SBLIB_BUS_ACK_FILTER
+    configuredRetriesMax = retries;
+#endif
 }
 
 void Bus::maxSendBusyRetries(const uint8_t retries)
 {
     sendBusyRetriesMax = retries;
+#ifdef SBLIB_BUS_ACK_FILTER
+    configuredBusyRetriesMax = retries;
+#endif
 }
 
 bool Bus::sendingFrame() const
