@@ -7,6 +7,7 @@
  *
  *  Bus coupler polarity is the same as with the LPC11xx controllers:
  *  PIN_EIB_TX idle LOW, HIGH during a 0-bit pulse; PIN_EIB_RX LOW during a 0-bit.
+ *  A bus coupler that gives PIN_EIB_RX inverted needs PIN_EIB_RX_INVERTED 1 (below); TX has no such switch.
  *
  *  Reserved by the Pico 2 itself: GPIO23 (SMPS mode), GPIO24 (USB VBUS sense),
  *  GPIO25 (LED), GPIO29 (VSYS/3 ADC).
@@ -23,6 +24,12 @@
 // KNX bus coupler
 #define PIN_EIB_TX  GPIO27
 #define PIN_EIB_RX  GPIO28
+
+// PIN_EIB_RX_INVERTED 1: the bus coupler gives PIN_EIB_RX inverted (HIGH during a 0-bit, LOW when idle), the library
+// inverts the input of the pin back in its pad. 0: the polarity above, as with this test setup.
+#ifndef PIN_EIB_RX_INVERTED
+#   define PIN_EIB_RX_INVERTED 0
+#endif
 
 // Programming button and LED (combined on one pin as with the LPC11xx controllers).
 // Note: GPIO0 can't be used for PIN_PROG, BcuBase treats pin value 0 as "no programming pin".

@@ -51,7 +51,8 @@ namespace
 
 } // namespace
 
-ExtraBusTimer::ExtraBusTimer(const uint8_t aTimerNum, const PIO pio, const uint32_t rxPin, const uint32_t txPin) :
+ExtraBusTimer::ExtraBusTimer(const uint8_t aTimerNum, const PIO pio, const uint32_t rxPin, const uint32_t txPin,
+                             const RxPolarity rxPolarity) :
     Timer(aTimerNum)
 {
     if (aTimerNum < FIRST_EXTRA_BUS_TIMER || aTimerNum >= TimerCount)
@@ -68,6 +69,7 @@ ExtraBusTimer::ExtraBusTimer(const uint8_t aTimerNum, const PIO pio, const uint3
     bus.pio = pio;
     bus.rxGpio = rxGpio;
     bus.txGpio = txGpio;
+    bus.rxInverted = (rxPolarity == RxPolarity::Inverted);
 }
 
 namespace timer_emulation
@@ -83,6 +85,19 @@ namespace timer_emulation
                 return;
             }
         }
+    }
+
+    bool extraBusRxPinInverted(const uint32_t gpio)
+    {
+        for (int index = 1; index < BUS_COUNT; ++index)
+        {
+            const BusLine& bus = busLines[index];
+            if (bus.pio != nullptr && bus.rxInverted && bus.rxGpio == gpio)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
 } // namespace timer_emulation

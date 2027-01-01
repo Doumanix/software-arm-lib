@@ -28,6 +28,15 @@ constexpr uint8_t TIMER_BUS1 = TIMER32_1 + 1; //!< Number of the timer of bus 1,
 constexpr uint8_t TIMER_BUS2 = TIMER32_1 + 2; //!< Number of the timer of bus 2 (SBLIB_BUS_COUNT 3)
 
 /**
+ * @brief The level of the RX pin of a further bus as its bus coupler gives it.
+ */
+enum class RxPolarity : uint8_t
+{
+    Normal,  //!< LOW during a 0 bit, HIGH when idle, as PIN_EIB_RX with the LPC11xx
+    Inverted //!< HIGH during a 0 bit, LOW when idle; the library inverts the input of the pin back in its pad
+};
+
+/**
  * @brief The timer of a further bus of the device (bus 1 ... SBLIB_BUS_COUNT - 1) with the pins and the PIO block of
  *        its line.
  *
@@ -52,6 +61,9 @@ constexpr uint8_t TIMER_BUS2 = TIMER32_1 + 2; //!< Number of the timer of bus 2 
  *          @endcode
  *          The handler of the timer TIMER_BUS2 is TIMER_BUS2_IRQHandler. A further bus takes two state machines of
  *          @p pio (PIO0 has two free next to bus 0) and two DMA channels, its timer takes an alarm of TIMER0.
+ *          The pins have the polarity of bus 0: TX HIGH during a pulse, RX LOW during a 0 bit. A bus coupler that
+ *          gives RX inverted needs RxPolarity::Inverted, e.g.
+ *          ExtraBusTimer lineTimer(TIMER_BUS1, pio0, GPIO1, GPIO0, RxPolarity::Inverted).
  */
 class ExtraBusTimer : public Timer
 {
@@ -64,8 +76,11 @@ public:
      * @param pio       - The PIO block of the state machines of the bus: pio0, pio1 or pio2.
      * @param rxPin     - The pin for receiving from the line, e.g. GPIO1.
      * @param txPin     - The pin for sending to the line, e.g. GPIO0.
+     * @param rxPolarity - The level of @p rxPin as the bus coupler gives it: RxPolarity::Normal (default) or
+     *                     RxPolarity::Inverted.
      */
-    ExtraBusTimer(uint8_t aTimerNum, PIO pio, uint32_t rxPin, uint32_t txPin);
+    ExtraBusTimer(uint8_t aTimerNum, PIO pio, uint32_t rxPin, uint32_t txPin,
+                  RxPolarity rxPolarity = RxPolarity::Normal);
 };
 
 #endif /* SBLIB_EXTRA_BUS_H_ */

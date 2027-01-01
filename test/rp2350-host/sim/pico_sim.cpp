@@ -113,6 +113,7 @@ namespace
         bool ownLow = false; // our transmitter pulls the bus low (after the echo delay)
         int remoteLows = 0;  // number of other senders pulling the bus low
         bool busLow = false;
+        bool rxInverted = false; // the bus coupler gives the RX pin inverted (sim::invertLineRx())
         std::vector<sim::PinEvent> log;
     };
 
@@ -456,6 +457,44 @@ namespace
 
     void pioFallingEdge(uint gpio);
 
+    // The input of a GPIO to SIO and PIO: the pad level after the input override INOVER
+    bool peripheralInput(const uint gpio)
+    {
+        return s.level[gpio] != s.config[gpio].inputInverted;
+    }
+
+    // The pad level of an input changes: the GPIO interrupt sees the pad, the RX state machines the input after INOVER
+    void setPadLevel(const uint gpio, const bool high)
+    {
+        const bool inputBefore = peripheralInput(gpio);
+        s.level[gpio] = high;
+        uint32_t padEdge = GPIO_IRQ_EDGE_FALL;
+        if (high)
+        {
+            padEdge = GPIO_IRQ_EDGE_RISE;
+        }
+        s.latched[gpio] |= padEdge;
+        if (inputBefore && !peripheralInput(gpio))
+        {
+            pioFallingEdge(gpio);
+        }
+    }
+
+    // INOVER of a GPIO on (INVERT) or off (NORMAL): a falling input reaches the RX state machines as an edge
+    void setInputInverted(const uint gpio, const bool inverted)
+    {
+        const bool inputBefore = peripheralInput(gpio);
+        if (s.config[gpio].inputInverted && !inverted)
+        {
+            ++s.config[gpio].inversionEnds;
+        }
+        s.config[gpio].inputInverted = inverted;
+        if (inputBefore && !peripheralInput(gpio))
+        {
+            pioFallingEdge(gpio);
+        }
+    }
+
     void updateBus(const uint line)
     {
         Line& l = s.lines[line];
@@ -466,16 +505,8 @@ namespace
         }
         l.busLow = low;
         l.log.push_back({s.nowUs, !low});
-        s.level[l.rx] = !low;
-        if (low)
-        {
-            s.latched[l.rx] |= GPIO_IRQ_EDGE_FALL;
-            pioFallingEdge(l.rx);
-        }
-        else
-        {
-            s.latched[l.rx] |= GPIO_IRQ_EDGE_RISE;
-        }
+        // The pad: HIGH when idle, LOW with an inverting bus coupler
+        setPadLevel(l.rx, low == l.rxInverted);
     }
 
 } // namespace
@@ -681,22 +712,95 @@ namespace
 
 } // namespace
 
+namespace
+{
+
+    // A write of GPIOx_CTRL: the function and the input override at once
+    void writeControl(const uint gpio, const gpio_function_t fn, const bool inputInverted)
+    {
+        ++s.gpioCalls;
+        ++s.config[gpio].calls;
+        setInputInverted(gpio, inputInverted);
+        s.config[gpio].function = fn;
+        s.pioOwned[gpio] = (fn == GPIO_FUNC_PIO0 || fn == GPIO_FUNC_PIO1 || fn == GPIO_FUNC_PIO2);
+        s.pioOwner[gpio] = 0;
+        if (s.pioOwned[gpio])
+        {
+            s.pioOwner[gpio] = static_cast<uint>(fn - GPIO_FUNC_PIO0);
+        }
+        if (pioDrives(gpio))
+        {
+            driveLevel(gpio, s.pios[s.pioOwner[gpio]].out[gpio]);
+        }
+    }
+
+} // namespace
+
+sim_io_bank0_hw_t sim_io_bank0_hw;
+sim_pads_bank0_hw_t sim_pads_bank0_hw;
+
+sim_io_bank0_hw_t::sim_io_bank0_hw_t()
+{
+    for (uint gpio = 0; gpio < NUM_BANK0_GPIOS; ++gpio)
+    {
+        io[gpio].ctrl.gpio = gpio;
+    }
+}
+
+sim_gpio_ctrl_t& sim_gpio_ctrl_t::operator=(const uint32_t value)
+{
+    constexpr uint32_t SIMULATED_BITS = IO_BANK0_GPIO0_CTRL_FUNCSEL_BITS | IO_BANK0_GPIO0_CTRL_INOVER_BITS;
+    const uint32_t inover = (value & IO_BANK0_GPIO0_CTRL_INOVER_BITS) >> IO_BANK0_GPIO0_CTRL_INOVER_LSB;
+    if ((value & ~SIMULATED_BITS) != 0 || inover > GPIO_OVERRIDE_INVERT)
+    {
+        throw std::logic_error("pico_sim: GPIOx_CTRL simulates only FUNCSEL and INOVER NORMAL or INVERT");
+    }
+    const uint32_t funcsel = (value & IO_BANK0_GPIO0_CTRL_FUNCSEL_BITS) >> IO_BANK0_GPIO0_CTRL_FUNCSEL_LSB;
+    writeControl(gpio, static_cast<gpio_function_t>(funcsel), inover == GPIO_OVERRIDE_INVERT);
+    s.config[gpio].inputEnabled = (sim_pads_bank0_hw.io[gpio] & PADS_BANK0_GPIO0_IE_BITS) != 0;
+    return *this;
+}
+
+sim_gpio_ctrl_t::operator uint32_t() const
+{
+    uint32_t inover = GPIO_OVERRIDE_NORMAL;
+    if (s.config[gpio].inputInverted)
+    {
+        inover = GPIO_OVERRIDE_INVERT;
+    }
+    return (static_cast<uint32_t>(s.config[gpio].function) << IO_BANK0_GPIO0_CTRL_FUNCSEL_LSB) |
+           (inover << IO_BANK0_GPIO0_CTRL_INOVER_LSB);
+}
+
+void hw_write_masked(volatile uint32_t* reg, const uint32_t values, const uint32_t mask)
+{
+    *reg = (*reg & ~mask) | (values & mask);
+}
+
+void hw_clear_bits(volatile uint32_t* reg, const uint32_t mask)
+{
+    *reg = *reg & ~mask;
+}
+
 void gpio_set_function(const uint gpio, const gpio_function_t fn)
 {
-    ++s.gpioCalls;
-    ++s.config[gpio].calls;
-    s.config[gpio].function = fn;
+    // Input enable on, output disable off, the CTRL register with the function only (the input override ends), the
+    // pad isolation off (hardware_gpio/gpio.c)
+    hw_write_masked(&sim_pads_bank0_hw.io[gpio], PADS_BANK0_GPIO0_IE_BITS,
+                    PADS_BANK0_GPIO0_IE_BITS | PADS_BANK0_GPIO0_OD_BITS);
+    writeControl(gpio, fn, false);
     s.config[gpio].inputEnabled = true;
-    s.pioOwned[gpio] = (fn == GPIO_FUNC_PIO0 || fn == GPIO_FUNC_PIO1 || fn == GPIO_FUNC_PIO2);
-    s.pioOwner[gpio] = 0;
-    if (s.pioOwned[gpio])
+    hw_clear_bits(&sim_pads_bank0_hw.io[gpio], PADS_BANK0_GPIO0_ISO_BITS);
+}
+
+void gpio_set_inover(const uint gpio, const uint value)
+{
+    ++s.gpioCalls;
+    if (value != GPIO_OVERRIDE_NORMAL && value != GPIO_OVERRIDE_INVERT)
     {
-        s.pioOwner[gpio] = static_cast<uint>(fn - GPIO_FUNC_PIO0);
+        throw std::logic_error("pico_sim: gpio_set_inover() simulates only NORMAL and INVERT");
     }
-    if (pioDrives(gpio))
-    {
-        driveLevel(gpio, s.pios[s.pioOwner[gpio]].out[gpio]);
-    }
+    setInputInverted(gpio, value == GPIO_OVERRIDE_INVERT);
 }
 
 void gpio_put(const uint gpio, const bool value)
@@ -716,9 +820,9 @@ bool gpio_get(const uint gpio)
     countPoll("gpio_get()");
     if (s.inputModel[gpio])
     {
-        return s.inputModel[gpio]();
+        return s.inputModel[gpio]() != s.config[gpio].inputInverted;
     }
-    return s.level[gpio];
+    return peripheralInput(gpio);
 }
 
 bool gpio_get_out_level(const uint gpio)
@@ -1758,6 +1862,10 @@ namespace sim
     {
         s = State{};
         s.nowUs = startUs;
+        for (auto& pad: sim_pads_bank0_hw.io)
+        {
+            pad = PADS_BANK0_GPIO0_ISO_BITS; // after reset: input buffer off, isolation latched (datasheet 9.3)
+        }
         s.alarms[DefaultPoolAlarm].claimed = true; // runtime_init_default_alarm_pool() before main()
         for (auto& prio: s.irqPrio)
         {
@@ -1924,6 +2032,17 @@ namespace sim
         remoteLow(0, startUs, durationUs);
     }
 
+    void invertLineRx(const uint line)
+    {
+        if (line >= s.lines.size())
+        {
+            throw std::logic_error("pico_sim: no such line");
+        }
+        Line& l = s.lines[line];
+        l.rxInverted = true;
+        s.level[l.rx] = l.busLow; // the pad is HIGH while the bus is low
+    }
+
     const std::vector<PinEvent>& busLog(const uint line)
     {
         if (line >= s.lines.size())
@@ -2077,6 +2196,14 @@ void gpio_set_input_enabled(const uint gpio, const bool enabled)
     ++s.gpioCalls;
     ++s.config[gpio].calls;
     s.config[gpio].inputEnabled = enabled;
+    if (enabled)
+    {
+        sim_pads_bank0_hw.io[gpio] = sim_pads_bank0_hw.io[gpio] | PADS_BANK0_GPIO0_IE_BITS;
+    }
+    else
+    {
+        hw_clear_bits(&sim_pads_bank0_hw.io[gpio], PADS_BANK0_GPIO0_IE_BITS);
+    }
 }
 uint32_t time_us_32()
 {

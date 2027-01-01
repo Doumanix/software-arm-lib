@@ -512,6 +512,8 @@ namespace timer_emulation
         // SIO output latch LOW (no pulse) for the time the pin is not driven by the state machine. The direction
         // is set by pinMode(<TX pin>, OUTPUT_MATCH).
         gpio_put(bus.txGpio, false);
+        // The RX state machine sees the polarity of the LPC11xx from its start, also before pinMode() of the RX pin
+        busRxPinInversion(bus.rxGpio);
         pioTxBegin(bus);
         pioRxBegin(bus);
     }

@@ -25,6 +25,12 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
+namespace
+{
+    constexpr uint BUS0_LINE = 0;      // the line of sim::connectBus()
+    constexpr uint8_t ACK_CHAR = 0xCC; // KNX 03_02_02 v01.03.03 2.2.7, Figure 37, p. 32: short acknowledgement ACK
+} // namespace
+
 namespace bustest
 {
 
@@ -161,6 +167,10 @@ namespace bustest
         timertest::fresh();
         timertest::handlerHook = busTimerInterrupt;
         sim::connectBus(PIN_EIB_TX, PIN_EIB_RX, echoDelayUs);
+        if (RX_INVERTED)
+        {
+            sim::invertLineRx(BUS0_LINE);
+        }
         callback = TestCallback{};
         bus = std::make_unique<TestBus>(&addrTables, timer16_1, PIN_EIB_RX, PIN_EIB_TX, CAP0, TIMER_MATCH_MAT0,
                                         &callback);
@@ -256,6 +266,14 @@ namespace bustest
     uint64_t endOfStopBit(const uint64_t charStartUs)
     {
         return charStartUs + 11 * BitTime;
+    }
+
+    void checkAcknowledgeOnTime(const std::vector<SentChar>& chars, const uint64_t lastCharUs)
+    {
+        REQUIRE(chars.size() == 1);
+        CHECK(chars.front().value == ACK_CHAR);
+        const int64_t delayUs = static_cast<int64_t>(chars.front().startUs - endOfStopBit(lastCharUs));
+        CHECK(std::llabs(delayUs - static_cast<int64_t>(AckDelayUs)) <= ACK_EDGE_TOLERANCE_US);
     }
 
     void checkFrame(const std::vector<SentChar>& chars, const size_t first, const std::vector<uint8_t>& expected)

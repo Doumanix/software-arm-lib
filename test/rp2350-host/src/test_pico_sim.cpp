@@ -150,3 +150,87 @@ TEST_CASE("pico_sim: a polling loop on gpio_get() without the time advancing thr
     CHECK(calls == PollLimit);
     CHECK(sim::now() == startUs);
 }
+
+TEST_CASE("pico_sim: the input override INVERT inverts the input of a GPIO to SIO and PIO, gpio_set_function() ends it",
+          "[rp2350][timer][pio][pico_sim]")
+{
+    // RP2350 datasheet, Figure 44 (9.1) and GPIO0_CTRL.INOVER (9.11.1): the override inverts the input between the pad
+    // and the function select, where SIO and PIO take it. gpio_set_function() of the SDK writes the whole CTRL
+    // register (hardware_gpio/gpio.c), which ends the override.
+    constexpr uint32_t EDGE_US = 10;
+    constexpr uint32_t AFTER_EDGE_US = 100;
+    constexpr uint32_t ECHO_DELAY_US = 0;
+    constexpr uint BUS_LINE = 0; // the line of connectBus()
+    const uint rxGpio = digitalPinToGpio(PIN_EIB_RX);
+    fresh();
+    sim::connectBus(PIN_EIB_TX, PIN_EIB_RX, ECHO_DELAY_US);
+    sim::invertLineRx(BUS_LINE);
+    CHECK_FALSE(gpio_get(rxGpio)); // idle line: the pad is LOW
+    gpio_set_inover(rxGpio, GPIO_OVERRIDE_INVERT);
+    CHECK(gpio_get(rxGpio));
+    CHECK(sim::pinConfig(rxGpio).inputInverted);
+
+    timer16_1.begin();
+    timer16_1.captureMode(CAP0, FALLING_EDGE | INTERRUPT);
+    timer16_1.interrupts();
+    timer16_1.restart();
+    const uint64_t edgeUs = sim::now() + EDGE_US;
+    sim::remoteLow(edgeUs, BitPulseTime); // the pad rises: the falling edge of the input
+    sim::advance(AFTER_EDGE_US);
+    REQUIRE(calls.size() == 1);
+    CHECK(calls.front().timeUs == edgeUs);
+
+    SECTION("gpio_set_function() ends the override: the input falls, the state machine takes it as an edge")
+    {
+        gpio_set_function(rxGpio, GPIO_FUNC_SIO);
+        const uint64_t functionUs = sim::now();
+        CHECK_FALSE(sim::pinConfig(rxGpio).inputInverted);
+        CHECK_FALSE(gpio_get(rxGpio));
+        sim::advance(AFTER_EDGE_US);
+        REQUIRE(calls.size() == 2);
+        CHECK(calls.back().timeUs == functionUs);
+    }
+    SECTION("GPIO_OVERRIDE_NORMAL ends it as well, the other values are not simulated")
+    {
+        gpio_set_inover(rxGpio, GPIO_OVERRIDE_NORMAL);
+        CHECK_FALSE(gpio_get(rxGpio));
+        CHECK_THROWS_WITH(gpio_set_inover(rxGpio, GPIO_OVERRIDE_LOW),
+                          "pico_sim: gpio_set_inover() simulates only NORMAL and INVERT");
+    }
+}
+
+TEST_CASE("pico_sim: a write of GPIOx_CTRL sets the function and the input override at once", "[rp2350][pico_sim]")
+{
+    // RP2350 datasheet, GPIO0_CTRL (9.11.1): FUNCSEL bits 4:0 and INOVER bits 17:16 of one register
+    const uint rxGpio = digitalPinToGpio(PIN_EIB_RX);
+    fresh();
+    gpio_set_inover(rxGpio, GPIO_OVERRIDE_INVERT);
+    REQUIRE(sim::pinConfig(rxGpio).inputInverted);
+
+    SECTION("one write with INOVER INVERT: the inversion does not end")
+    {
+        io_bank0_hw->io[rxGpio].ctrl = (GPIO_FUNC_SIO << IO_BANK0_GPIO0_CTRL_FUNCSEL_LSB) |
+                                       (GPIO_OVERRIDE_INVERT << IO_BANK0_GPIO0_CTRL_INOVER_LSB);
+        CHECK(sim::pinConfig(rxGpio).function == GPIO_FUNC_SIO);
+        CHECK(sim::pinConfig(rxGpio).inputInverted);
+        CHECK(sim::pinConfig(rxGpio).inversionEnds == 0);
+        CHECK(io_bank0_hw->io[rxGpio].ctrl == ((GPIO_FUNC_SIO << IO_BANK0_GPIO0_CTRL_FUNCSEL_LSB) |
+                                               (GPIO_OVERRIDE_INVERT << IO_BANK0_GPIO0_CTRL_INOVER_LSB)));
+    }
+    SECTION("gpio_set_function() and then gpio_set_inover(): the inversion ends for a moment, counted")
+    {
+        gpio_set_function(rxGpio, GPIO_FUNC_SIO);
+        gpio_set_inover(rxGpio, GPIO_OVERRIDE_INVERT);
+        CHECK(sim::pinConfig(rxGpio).inputInverted);
+        CHECK(sim::pinConfig(rxGpio).inversionEnds == 1);
+        CHECK((pads_bank0_hw->io[rxGpio] & PADS_BANK0_GPIO0_IE_BITS) != 0);
+        CHECK((pads_bank0_hw->io[rxGpio] & PADS_BANK0_GPIO0_ISO_BITS) == 0);
+    }
+    SECTION("the other overrides are not simulated")
+    {
+        constexpr uint32_t OUTOVER_LSB = 12; // GPIO0_CTRL bits 13:12 OUTOVER
+        constexpr uint32_t OUTOVER_INVERT = GPIO_OVERRIDE_INVERT << OUTOVER_LSB;
+        CHECK_THROWS_WITH(io_bank0_hw->io[rxGpio].ctrl = OUTOVER_INVERT,
+                          "pico_sim: GPIOx_CTRL simulates only FUNCSEL and INOVER NORMAL or INVERT");
+    }
+}

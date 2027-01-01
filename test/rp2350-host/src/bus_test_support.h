@@ -158,6 +158,9 @@ namespace bustest
     // The same on the line of the simulation (sim::connectLine(), line 0 is the one of startBus())
     void remoteSend(uint line, uint64_t startUs, const std::vector<uint8_t>& bytes);
     std::vector<uint8_t> withChecksum(std::vector<uint8_t> tel);
+    // The bus couplers of the simulated device give RX inverted (PIN_EIB_RX_INVERTED of the board header, set by the
+    // targets *_rx_inverted): startBus() and the tests of further lines invert the RX pins of their lines
+    constexpr bool RX_INVERTED = PIN_EIB_RX_INVERTED != 0;
     // Fresh simulation, bus started and idle
     void startBus(uint32_t echoDelayUs = 2);
     // Duration of the timer interrupt handler of the bus before and after bus.cpp (busy wait), like
@@ -178,6 +181,15 @@ namespace bustest
     constexpr uint64_t StopEndUs = 11 * BitTime;          // start bit to end of stop bit
     constexpr uint64_t FrameGapUs = CharTimeUs + 120;     // no TX pulse for this long: our frame has ended
     constexpr int64_t AckSlotToleranceUs = 150;           // our acknowledge must start within AckDelayUs +- this
+    // The acknowledge follows the received edges: this close to AckDelayUs, as checkReceived() of
+    // test_bus_receive.cpp. A line read without the inversion of its bus coupler moves every edge by a pulse
+    // (PulseTime).
+    constexpr int64_t ACK_EDGE_TOLERANCE_US = 5;
+    /**
+     * The only character sent is ACK, AckDelayUs (+- ACK_EDGE_TOLERANCE_US) after the end of the stop bit of the last
+     * character of the received frame, which started at @p lastCharUs
+     */
+    void checkAcknowledgeOnTime(const std::vector<SentChar>& chars, uint64_t lastCharUs);
     // Octets of a standard frame to an individual address, KNX 03_02_02 2.2.2 to 2.2.4: control field, source address,
     // destination address, length octet, TPCI octet
     constexpr size_t CONTROL_OCTET = 0;
