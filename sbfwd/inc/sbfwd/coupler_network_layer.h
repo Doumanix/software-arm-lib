@@ -205,6 +205,17 @@ public:
     [[nodiscard]] LinkAcknowledge acknowledge(const Decision& decision) const;
 
     /**
+     * @brief Whether a routed frame is repeated in case of transmission errors when it is sent on the other side.
+     * @details The bit of the side @p from on which the frame was received decides, by the address type:
+     *          PHYS_REPEAT, BROADCAST_REPEAT (PID 52/53) or GROUP_REPEAT (PID 54/55) (KNX 03_05_01 v01.10.01 4.5.5,
+     *          p. 93, and 4.5.6, p. 94). The port that sends the frame asks for it, e.g. @ref TpPort.
+     * @param frame - The LPDU, standard or extended frame (at least the header).
+     * @param from  - The side on which the frame was received, the other side of the port that sends it.
+     * @return True if the frame is repeated, false for no repetitions.
+     */
+    [[nodiscard]] bool repeats(const uint8_t* frame, PortSide from) const;
+
+    /**
      * @brief Whether a course of action routes the frame to the other side. Callable in the bus interrupt.
      * @param treatment - The course of action.
      * @return True for ROUTE_DECREMENTED and ROUTE_LAST (2.4.2.4.5.1, p. 14-15).

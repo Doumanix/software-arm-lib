@@ -687,3 +687,42 @@ TEST_CASE("Coupler network layer: without a coupler address only broadcast frame
         }
     }
 }
+
+TEST_CASE("Coupler network layer: repeats() takes the repetition bit of the address type and the side",
+          "[sbfwd][networkLayer][parameters][repeat]")
+{
+    // PHYS_REPEAT (bit 2) and BROADCAST_REPEAT (bit 4) of PID 52/53, GROUP_REPEAT (bit 4) of PID 54/55, 1 by default
+    // (KNX 03_05_01 v01.10.01 4.5.5, p. 93, and 4.5.6, p. 94); the bits of the side on which the frame was received
+    Coupler coupler(LINE_COUPLER);
+    const Frame individual = individualFrame(IN_LINE, HOP_COUNT_6);
+    const Frame extendedIndividual = extendedFrame(IN_LINE, HOP_COUNT_6);
+    const Frame group = groupFrame(GROUP_IN_TABLE, HOP_COUNT_6);
+    const Frame lte = extendedGroupFrame(BROADCAST, HOP_COUNT_6, EFF_LTE);
+    const Frame broadcast = groupFrame(BROADCAST, HOP_COUNT_6);
+    for (const PortSide from: {PortSide::Primary, PortSide::Secondary})
+    {
+        for (const Frame& frame: {individual, extendedIndividual, group, lte, broadcast})
+        {
+            CHECK(coupler.layer.repeats(frame.data(), from));
+        }
+    }
+
+    coupler.parameters.fromPrimary.physRepeat = false;
+    coupler.parameters.fromSecondary.groupRepeat = false;
+    coupler.parameters.fromSecondary.broadcastRepeat = false;
+    coupler.apply();
+    CHECK_FALSE(coupler.layer.repeats(individual.data(), PortSide::Primary));
+    CHECK_FALSE(coupler.layer.repeats(extendedIndividual.data(), PortSide::Primary));
+    CHECK(coupler.layer.repeats(group.data(), PortSide::Primary));
+    CHECK(coupler.layer.repeats(broadcast.data(), PortSide::Primary));
+    CHECK(coupler.layer.repeats(individual.data(), PortSide::Secondary));
+    CHECK_FALSE(coupler.layer.repeats(group.data(), PortSide::Secondary));
+    // an LTE address to 0000h is a multicast frame (KNX 03_03_03 v02.01.01 2.4.2.4.5.3, p. 19), not a broadcast one
+    CHECK_FALSE(coupler.layer.repeats(lte.data(), PortSide::Secondary));
+    CHECK_FALSE(coupler.layer.repeats(broadcast.data(), PortSide::Secondary));
+
+    coupler.parameters.fromSecondary.groupRepeat = true;
+    coupler.apply();
+    CHECK(coupler.layer.repeats(lte.data(), PortSide::Secondary));
+    CHECK_FALSE(coupler.layer.repeats(broadcast.data(), PortSide::Secondary));
+}

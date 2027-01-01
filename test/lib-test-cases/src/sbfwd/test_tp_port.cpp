@@ -12,6 +12,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <cstddef>
 #include <cstdint>
 
 #if defined(SBLIB_BUS_ACK_FILTER) && defined(SBLIB_BUS_SEND_RESULT) && defined(SBLIB_BUS_SEND_KEEP_SOURCE)
@@ -30,6 +31,12 @@ namespace
     constexpr uint16_t GROUP_SECOND = 0x0A03;     //!< 1/2/3, a second group of the filter table
     constexpr uint8_t SOURCE_HIGH_INDEX = 1;      //!< octets 1 and 2: source address (KNX 03_02_02 Figure 30, p. 27)
     constexpr uint8_t DESTINATION_HIGH_INDEX = 3; //!< octets 3 and 4: destination address
+    constexpr uint8_t NO_ANSWER = 0;              //!< the other device does not acknowledge (BusLineModel::answerWith)
+    constexpr size_t FIRST_SENDING = 1;           //!< the frame itself, before the repetitions
+    // The repetitions of a repeated frame (KNX 03_05_01 v01.10.01 4.5.5, p. 93), of the own frames of the BCU by
+    // default 3 without an acknowledge (NACK_RETRY_DEFAULT of bus_const.h)
+    constexpr size_t BUSY_REPETITIONS = 6;
+    constexpr size_t NACK_REPETITIONS = 3;
 
     /** The address in the two octets of @p octets from @p index on */
     uint16_t address(const Data& octets, const uint8_t index)
@@ -193,6 +200,100 @@ TEST_CASE("TP port: the result of a sending stays when the BCU sends later", "[s
     REQUIRE(dataFrames(lines.mainModel).size() == 1);
     CHECK(lines.mainPort.sendResult() == PortSendResult::Confirmed);
     CHECK_FALSE(lines.mainPort.busy());
+}
+
+TEST_CASE("TP port: a routed frame is repeated by the repetition bit of the side it came from",
+          "[sbfwd][tpPort][repeat]")
+{
+    // KNX 03_05_01 v01.10.01 4.5.5 (p. 93) and 4.5.6 (p. 94): 1 = repeated in case of transmission errors, "up to 6
+    // times for BUSY acknowledged frames and up to 3 times for other acknowledged or not acknowledged frames" (d),
+    // 0 = no repetition. The properties of the side on which the frame was received apply (PID_MAIN_* for the
+    // primary side, p. 92).
+    F f;
+    CouplerLines<PLACES> lines(f);
+    lines.mainModel.answerWith(TP1_ACK);
+    CouplerNetworkLayer::Parameters parameters;
+    parameters.deviceObjectLoaded = true;
+    parameters.filterTableLoaded = true;
+    const Data group = groupWrite(ON_MAIN_LINE, GROUP_ROUTED);
+    const Data individual = deviceDescriptorRead(ON_MAIN_LINE, ON_LINE);
+    const Data broadcast = individualAddressRead(ON_MAIN_LINE);
+
+    /** The frames on the line for @p frame from the main line, the line answering with @p answer */
+    const auto framesOnLine = [&lines, &parameters](const Data& frame, const uint8_t answer)
+    {
+        lines.layer.setParameters(parameters);
+        lines.lineModel.answerWith(answer);
+        lines.onMainLine(frame);
+        lines.mainLoop();
+        lines.runLines();
+        lines.mainLoop();
+        return dataFrames(lines.lineModel).size();
+    };
+
+    SECTION("the defaults repeat 3 times without an acknowledge and 6 times after BUSY")
+    {
+        CHECK(framesOnLine(group, NO_ANSWER) == FIRST_SENDING + NACK_REPETITIONS);
+        CHECK(framesOnLine(group, TP1_BUSY) == FIRST_SENDING + BUSY_REPETITIONS);
+        CHECK(framesOnLine(individual, TP1_NAK) == FIRST_SENDING + NACK_REPETITIONS);
+        CHECK(framesOnLine(broadcast, NO_ANSWER) == FIRST_SENDING + NACK_REPETITIONS);
+    }
+    SECTION("GROUP_REPEAT = 0 of the primary side")
+    {
+        parameters.fromPrimary.groupRepeat = false;
+        CHECK(framesOnLine(group, NO_ANSWER) == FIRST_SENDING);
+        CHECK(framesOnLine(group, TP1_BUSY) == FIRST_SENDING);
+        CHECK(framesOnLine(individual, NO_ANSWER) == FIRST_SENDING + NACK_REPETITIONS);
+    }
+    SECTION("PHYS_REPEAT = 0 of the primary side")
+    {
+        parameters.fromPrimary.physRepeat = false;
+        CHECK(framesOnLine(individual, NO_ANSWER) == FIRST_SENDING);
+        CHECK(framesOnLine(group, NO_ANSWER) == FIRST_SENDING + NACK_REPETITIONS);
+    }
+    SECTION("BROADCAST_REPEAT = 0 of the primary side")
+    {
+        parameters.fromPrimary.broadcastRepeat = false;
+        CHECK(framesOnLine(broadcast, NO_ANSWER) == FIRST_SENDING);
+        CHECK(framesOnLine(group, NO_ANSWER) == FIRST_SENDING + NACK_REPETITIONS);
+    }
+    SECTION("the bits of the secondary side do not apply to frames from the primary side")
+    {
+        parameters.fromSecondary.groupRepeat = false;
+        parameters.fromSecondary.physRepeat = false;
+        parameters.fromSecondary.broadcastRepeat = false;
+        CHECK(framesOnLine(group, NO_ANSWER) == FIRST_SENDING + NACK_REPETITIONS);
+        CHECK(framesOnLine(individual, NO_ANSWER) == FIRST_SENDING + NACK_REPETITIONS);
+        CHECK(framesOnLine(broadcast, NO_ANSWER) == FIRST_SENDING + NACK_REPETITIONS);
+    }
+}
+
+TEST_CASE("TP port: after a routed frame without repetitions the BCU repeats its own frames again",
+          "[sbfwd][tpPort][repeat]")
+{
+    F f;
+    CouplerLines<PLACES> lines(f);
+    lines.lineModel.answerWith(TP1_ACK);
+    CouplerNetworkLayer::Parameters parameters;
+    parameters.deviceObjectLoaded = true;
+    parameters.filterTableLoaded = true;
+    parameters.fromSecondary.groupRepeat = false;
+    lines.layer.setParameters(parameters);
+
+    // a group frame from the line to the main line without repetitions (GROUP_REPEAT = 0 of the secondary side)
+    lines.mainModel.answerWith(NO_ANSWER);
+    lines.onLine(groupWrite(ON_LINE, GROUP_ROUTED));
+    lines.mainLoop();
+    lines.runLines();
+    lines.mainLoop();
+    CHECK(dataFrames(lines.mainModel).size() == FIRST_SENDING);
+
+    // the answer of the own management on the same bus gets the default repetitions of the data link layer again
+    // (BUSY_RETRY_DEFAULT, NACK_RETRY_DEFAULT): 3 without an acknowledge
+    lines.onMainLine(deviceDescriptorRead(ON_MAIN_LINE, COUPLER));
+    lines.mainLoop();
+    lines.runLines();
+    CHECK(dataFrames(lines.mainModel).size() == FIRST_SENDING + NACK_REPETITIONS);
 }
 
 #endif

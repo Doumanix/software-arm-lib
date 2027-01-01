@@ -146,6 +146,22 @@ SBLIB_RAM_FUNCTION LinkAcknowledge CouplerNetworkLayer::acknowledgeOf(const Trea
     return LinkAcknowledge::Ack;
 }
 
+bool CouplerNetworkLayer::repeats(const uint8_t* frame, const PortSide from) const
+{
+    const SideParameters& side = sideParameters(from);
+    if (!lpduIsGroupAddress(frame))
+    {
+        return side.physRepeat;
+    }
+    // A broadcast frame is a standard frame to 0000h with the group address type (KNX 03_03_03 v02.01.01 2.2.3,
+    // p. 8); an LTE group address with EFF <> 0000b is a multicast frame (2.4.2.4.5.3, p. 19)
+    if ((lpduDestinationAddress(frame) == PHY_ADDR_BROADCAST) && (lpduExtendedFrameFormat(frame) == 0))
+    {
+        return side.broadcastRepeat;
+    }
+    return side.groupRepeat;
+}
+
 SBLIB_RAM_FUNCTION bool CouplerNetworkLayer::routes(const Treatment treatment)
 {
     return (treatment == Treatment::RouteDecremented) || (treatment == Treatment::RouteLast);
