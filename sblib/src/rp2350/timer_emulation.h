@@ -94,7 +94,8 @@ namespace timer_emulation
     // The timers, index TIMER16_0 ... TIMER32_1
     extern TimerState timers[TimerCount];
 
-    // Bus 0 by PIO: PIO0, because digital_pin.cpp gives PIN_EIB_TX the function of PIO0
+    // Bus 0 by PIO: PIO0, because digital_pin.cpp gives PIN_EIB_TX the function of PIO0. The DMA interrupt of the
+    // RX edges of all buses (timer_pio_rx.cpp): DMA_IRQ_1 stays free for the application.
     PIO const BusPio = pio0;
     constexpr uint RxDmaIrq = DMA_IRQ_0;
 
@@ -141,7 +142,7 @@ namespace timer_emulation
     /**
      * RX by PIO and DMA (timer_pio_rx.cpp): the state machine pushes one word per falling edge of the RX pin of its
      * bus. DMA channel drainChannel takes it from the RX FIFO and triggers stampChannel, which copies TIMERAWL to
-     * edgeUs and triggers drainChannel again. The end of stampChannel raises the DMA interrupt of the bus.
+     * edgeUs and triggers drainChannel again. The end of stampChannel raises RxDmaIrq.
      */
     struct PioRx
     {
@@ -171,8 +172,7 @@ namespace timer_emulation
         PIO pio = nullptr; // nullptr: a further bus without ExtraBusTimer
         uint32_t rxGpio = 0;
         uint32_t txGpio = 0;
-        uint8_t timerNum = 0;   // the timer of the bus
-        uint rxDmaIrqIndex = 0; // the DMA interrupt of the RX edges: DMA_IRQ_0 + rxDmaIrqIndex
+        uint8_t timerNum = 0; // the timer of the bus
         PioTx tx;
         PioRx rx;
     };
@@ -273,10 +273,6 @@ namespace timer_emulation
     void busPinsEnd(uint8_t timerNum);
 
 #if SBLIB_BUS_COUNT > 1
-    // The DMA interrupt of the RX edges of the further buses, one for all of them (bus 0 keeps RxDmaIrq)
-    constexpr uint EXTRA_RX_DMA_IRQ = DMA_IRQ_1;
-
-    uint busRxDmaIrq(uint8_t timerNum);
     // Function of a TX pin of a bus with OUTPUT_MATCH (digital_pin.cpp): its PIO block; unchanged for another pin
     void busTxPinFunction(uint32_t gpio, gpio_function_t& function);
 #endif

@@ -18,7 +18,9 @@ Disassembly of section .data:
 20000c40:	4770      	bx	lr
 
 20001684 <_ZN12_GLOBAL__N_18pioRxIrqEv>:
-20001684:	4770      	bx	lr
+20001684:	b510      	push	{r4, lr}
+20001686:	f001 fa65 	bl	20002b54 <_ZN12_GLOBAL__N_114captureEventAtEhim>
+2000168a:	bd10      	pop	{r4, pc}
 
 20002a90 <TIMER16_1_IRQHandler>:
 20002a90:	f000 b805 	b.w	20002a9e <_ZN3Bus21timerInterruptHandlerEv>
@@ -73,11 +75,6 @@ Disassembly of section .data:
 
 20002b44 <TIMER_BUS1_IRQHandler>:
 20002b44:	f7ff bfab 	b.w	20002a9e <_ZN3Bus21timerInterruptHandlerEv>
-
-20002b48 <_ZN12_GLOBAL__N_113extraBusRxIrqEv>:
-20002b48:	b510      	push	{r4, lr}
-20002b4a:	f000 f803 	bl	20002b54 <_ZN12_GLOBAL__N_114captureEventAtEhim>
-20002b4e:	bd10      	pop	{r4, pc}
 
 20002b54 <_ZN12_GLOBAL__N_114captureEventAtEhim>:
 20002b54:	f7ff ffb0 	bl	20002ab8 <___Z10iapProgramPhPKhj_veneer>

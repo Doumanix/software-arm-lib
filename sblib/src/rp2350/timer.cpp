@@ -763,12 +763,9 @@ namespace
         {
             // The state machine switches TX independent of the interrupts, like the PWM hardware of the LPC11xx.
             // Alarm and capture (DMA) interrupt with the priority of the timer: the capture interrupt must not
-            // interrupt the match interrupt and vice versa.
-#if SBLIB_BUS_COUNT > 1
-            irq_set_priority(busRxDmaIrq(timerNum), priority);
-#else
+            // interrupt the match interrupt and vice versa. All buses share the capture interrupt (RxDmaIrq), their
+            // timers have the same priority (Bus::begin(): highest).
             irq_set_priority(RxDmaIrq, priority);
-#endif
         }
         if (st.alarmNum >= 0)
         {

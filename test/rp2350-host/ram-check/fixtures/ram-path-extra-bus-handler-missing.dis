@@ -70,6 +70,3 @@ Disassembly of section .data:
 
 20002b40 <_ZN13ExtraBusTimerC2EhP8pio_hw_tmm>:
 20002b40:	4770      	bx	lr
-
-20002b48 <_ZN12_GLOBAL__N_113extraBusRxIrqEv>:
-20002b48:	4770      	bx	lr

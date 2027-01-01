@@ -11,8 +11,8 @@
  *  - RX: a state machine pushes one word per falling edge of the RX pin, two DMA channels take it and copy the system
  *    time of the edge (TIMERAWL); the DMA interrupt then latches the capture CAP0 of the timer.
  *  The state machines of the buses in one PIO block run the programs that the first bus there loaded.
- *  The DMA interrupts of the further buses come on EXTRA_RX_DMA_IRQ (DMA_IRQ_1), bus 0 keeps its handler on DMA_IRQ_0:
- *  one handler for all further buses finds the bus by the interrupt status bit (INTS1) of its stamp channel.
+ *  The DMA interrupt of the RX edges of all buses is DMA_IRQ_0 (RxDmaIrq): one handler finds the bus by the
+ *  interrupt status bit (INTS0) of its stamp channel.
  *
  *  This program is free software; you can redistribute it and/or modify
  *  it under the terms of the GNU General Public License version 3 as
@@ -29,11 +29,6 @@
 
 using namespace timer_emulation;
 
-namespace
-{
-    constexpr uint EXTRA_RX_DMA_IRQ_INDEX = EXTRA_RX_DMA_IRQ - DMA_IRQ_0;
-}
-
 ExtraBusTimer::ExtraBusTimer(const uint8_t aTimerNum, const PIO pio, const uint32_t rxPin, const uint32_t txPin) :
     Timer(aTimerNum)
 {
@@ -45,21 +40,10 @@ ExtraBusTimer::ExtraBusTimer(const uint8_t aTimerNum, const PIO pio, const uint3
     bus.pio = pio;
     bus.rxGpio = digitalPinToGpio(rxPin);
     bus.txGpio = digitalPinToGpio(txPin);
-    bus.rxDmaIrqIndex = EXTRA_RX_DMA_IRQ_INDEX;
 }
 
 namespace timer_emulation
 {
-    uint busRxDmaIrq(const uint8_t timerNum)
-    {
-        uint irq = RxDmaIrq;
-        if (timerNum != TIMER16_1)
-        {
-            irq = EXTRA_RX_DMA_IRQ;
-        }
-        return irq;
-    }
-
     void busTxPinFunction(const uint32_t gpio, gpio_function_t& function)
     {
         if (gpio == digitalPinToGpio(PIN_EIB_TX))

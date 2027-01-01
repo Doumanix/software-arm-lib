@@ -73,70 +73,38 @@ namespace
     }
 
     /**
-     * The DMA interrupt of the RX edges of the bus raised its interrupt: the time stamp of the last falling edge.
-     * Several edges before this interrupt: only the last one counts, as with the capture register.
+     * DMA interrupt of the RX edges of all buses (RxDmaIrq, capture CAP0 of their timers): each bus whose stamp
+     * channel raised it (its bit in INTS0) gets the time stamp of its last falling edge, bus 0 first. Several edges
+     * of a bus before this interrupt: only the last one counts, as with the capture register.
      */
-    void TIMER_RAM_FUNC(rxEdgeIrq)(BusLine& bus)
-    {
-        PioRx& rx = bus.rx;
-        dma_irqn_acknowledge_channel(bus.rxDmaIrqIndex, static_cast<uint>(rx.stampChannel));
-        const uint32_t edgeUs = rx.edgeUs;
-        if (rx.hasEdge && edgeUs == rx.lastEdgeUs)
-        {
-            return;
-        }
-        rx.hasEdge = true;
-        rx.lastEdgeUs = edgeUs;
-        captureEventAt(bus.timerNum, CAP0, edgeUs);
-    }
-
-    // DMA interrupt of the RX edges of bus 0 (capture CAP0 of timer16_1)
     void TIMER_RAM_FUNC(pioRxIrq)()
     {
-        rxEdgeIrq(busLines[0]);
-    }
-
-#if SBLIB_BUS_COUNT > 1
-    // DMA interrupt of the RX edges of the further buses (EXTRA_RX_DMA_IRQ): each bus whose stamp channel raised it
-    void TIMER_RAM_FUNC(extraBusRxIrq)()
-    {
-        for (int index = 1; index < BUS_COUNT; ++index)
+        for (BusLine& bus: busLines)
         {
-            BusLine& bus = busLines[index];
-            const uint stamp = static_cast<uint>(bus.rx.stampChannel);
-            if (bus.rx.sm >= 0 && dma_irqn_get_channel_status(bus.rxDmaIrqIndex, stamp))
+            PioRx& rx = bus.rx;
+            if (rx.sm < 0 || !dma_channel_get_irq0_status(static_cast<uint>(rx.stampChannel)))
             {
-                rxEdgeIrq(bus);
+                continue;
             }
+            dma_channel_acknowledge_irq0(static_cast<uint>(rx.stampChannel));
+            const uint32_t edgeUs = rx.edgeUs;
+            if (rx.hasEdge && edgeUs == rx.lastEdgeUs)
+            {
+                continue;
+            }
+            rx.hasEdge = true;
+            rx.lastEdgeUs = edgeUs;
+            captureEventAt(bus.timerNum, CAP0, edgeUs);
         }
     }
-#endif
 
-    // The DMA interrupt of the RX edges of the bus and its handler
-    uint rxDmaIrqOf(const BusLine& bus)
-    {
-        return DMA_IRQ_0 + bus.rxDmaIrqIndex;
-    }
-
-    irq_handler_t rxDmaHandlerOf(const BusLine& bus)
-    {
-        irq_handler_t handler = pioRxIrq;
-#if SBLIB_BUS_COUNT > 1
-        if (rxDmaIrqOf(bus) == EXTRA_RX_DMA_IRQ)
-        {
-            handler = extraBusRxIrq;
-        }
-#endif
-        return handler;
-    }
-
-    // Number of buses with a running RX edge detection on the DMA interrupt of bus (it is on while there is one)
-    int runningRxCount(const BusLine& bus)
+    // Number of buses with a running RX edge detection (the DMA interrupt is on while there is one)
+    int runningRxCount()
     {
         int count = 0;
-        for (const BusLine& other: busLines)
+        for (const BusLine& bus: busLines)
         {
-            if (other.rx.sm >= 0 && other.rxDmaIrqIndex == bus.rxDmaIrqIndex)
+            if (bus.rx.sm >= 0)
             {
                 ++count;
             }
@@ -163,7 +131,9 @@ namespace timer_emulation
     {
         PioRx& rx = bus.rx;
         rx = PioRx{};
-        rx.sm = pio_claim_unused_sm(bus.pio, true);
+        // The handler of all buses (pioRxIrq()) reads the DMA channels of a bus as soon as rx.sm is set: the state
+        // machine and the channels are claimed into locals first, rx.sm comes last
+        const int claimedSm = pio_claim_unused_sm(bus.pio, true);
         // The program of another bus in the same PIO block, or a copy loaded now
         const BusLine* other = otherBusIn(bus);
         if (other != nullptr)
@@ -176,7 +146,7 @@ namespace timer_emulation
             rx.programOffset = pio_add_program(bus.pio, &rxProgram);
             rx.ownProgram = true;
         }
-        const uint sm = static_cast<uint>(rx.sm);
+        const uint sm = static_cast<uint>(claimedSm);
         const uint offset = static_cast<uint>(rx.programOffset);
 
         pio_sm_config smConfig = pio_get_default_sm_config();
@@ -185,10 +155,10 @@ namespace timer_emulation
         sm_config_set_clkdiv_int_frac(&smConfig, 1, 0);
         pio_sm_init(bus.pio, sm, offset, &smConfig);
 
-        rx.drainChannel = dma_claim_unused_channel(true);
-        rx.stampChannel = dma_claim_unused_channel(true);
-        const uint drain = static_cast<uint>(rx.drainChannel);
-        const uint stamp = static_cast<uint>(rx.stampChannel);
+        const int drainChannel = dma_claim_unused_channel(true);
+        const int stampChannel = dma_claim_unused_channel(true);
+        const uint drain = static_cast<uint>(drainChannel);
+        const uint stamp = static_cast<uint>(stampChannel);
 
         dma_channel_config drainConfig = dma_channel_get_default_config(drain);
         channel_config_set_transfer_data_size(&drainConfig, DMA_SIZE_32);
@@ -208,13 +178,17 @@ namespace timer_emulation
         channel_config_set_high_priority(&stampConfig, true);
         dma_channel_configure(stamp, &stampConfig, &rx.edgeUs, &timer_hw->timerawl, 1, false);
 
-        dma_irqn_acknowledge_channel(bus.rxDmaIrqIndex, stamp);
-        dma_irqn_set_channel_enabled(bus.rxDmaIrqIndex, stamp, true);
-        // The first bus on the DMA interrupt installs its handler
-        if (runningRxCount(bus) == 1)
+        rx.drainChannel = drainChannel;
+        rx.stampChannel = stampChannel;
+        __compiler_memory_barrier(); // the channels before rx.sm
+        rx.sm = claimedSm;
+        dma_channel_acknowledge_irq0(stamp);
+        dma_channel_set_irq0_enabled(stamp, true);
+        // The first bus installs the handler of all of them
+        if (runningRxCount() == 1)
         {
-            irq_set_exclusive_handler(rxDmaIrqOf(bus), rxDmaHandlerOf(bus));
-            irq_set_enabled(rxDmaIrqOf(bus), true);
+            irq_set_exclusive_handler(RxDmaIrq, pioRxIrq);
+            irq_set_enabled(RxDmaIrq, true);
         }
 
         dma_channel_start(drain); // waits for the first word of the state machine
@@ -234,13 +208,16 @@ namespace timer_emulation
         const uint stamp = static_cast<uint>(rx.stampChannel);
 
         pio_sm_set_enabled(bus.pio, sm, false);
-        dma_irqn_set_channel_enabled(bus.rxDmaIrqIndex, stamp, false);
-        // The last bus on the DMA interrupt removes its handler
-        if (runningRxCount(bus) == 1)
+        dma_channel_set_irq0_enabled(stamp, false);
+        // The last bus removes the handler of all of them
+        if (runningRxCount() == 1)
         {
-            irq_set_enabled(rxDmaIrqOf(bus), false);
-            irq_remove_handler(rxDmaIrqOf(bus), rxDmaHandlerOf(bus));
+            irq_set_enabled(RxDmaIrq, false);
+            irq_remove_handler(RxDmaIrq, pioRxIrq);
         }
+        // From here the handler of all buses skips the bus (its channels are released below)
+        rx.sm = -1;
+        __compiler_memory_barrier();
         // No chaining anymore before the abort (an aborted channel must not trigger the other one)
         dma_channel_config drainConfig = dma_get_channel_config(drain);
         channel_config_set_chain_to(&drainConfig, drain);
@@ -250,7 +227,7 @@ namespace timer_emulation
         dma_channel_set_config(stamp, &stampConfig, false);
         dma_channel_cleanup(drain);
         dma_channel_cleanup(stamp);
-        dma_irqn_acknowledge_channel(bus.rxDmaIrqIndex, stamp);
+        dma_channel_acknowledge_irq0(stamp);
         dma_channel_unclaim(drain);
         dma_channel_unclaim(stamp);
 
