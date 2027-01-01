@@ -19,11 +19,13 @@ add_library(sbfwd STATIC
     inc/sbfwd/forwarding_port.h
     inc/sbfwd/frame_queue.h
     inc/sbfwd/group_filter_table.h
+    inc/sbfwd/router_parameter_codec.h
     src/coupler_network_layer.cpp
     src/forwarder.cpp
     src/forwarding_port.cpp
     src/frame_queue.cpp
     src/group_filter_table.cpp
+    src/router_parameter_codec.cpp
 )
 target_include_directories(sbfwd PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/inc)
 target_link_libraries(sbfwd PUBLIC ${SBFWD_SBLIB_TARGET})
