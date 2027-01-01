@@ -243,6 +243,7 @@ void pinMode(const uint32_t pin, const uint32_t mode)
     if (type == INPUT_ANALOG)
     {
         // same as adc_gpio_init(), without the dependency on hardware_adc
+        // On the RX pin of a bus with an inverting bus coupler this ends the inversion of its input (input off then)
         gpio_set_function(gpio, GPIO_FUNC_NULL);
         gpio_disable_pulls(gpio);
         gpio_set_input_enabled(gpio, false);
