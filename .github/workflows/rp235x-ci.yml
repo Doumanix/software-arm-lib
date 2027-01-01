@@ -702,10 +702,10 @@ jobs:
           export LC_ALL=C
           # every test case must be in exactly one group
           groups=(
-            '[blinds],[blinds-pair],[values-state],[lock],[taps],[group-pair],[blinds-group],[logic-output]'
-            '[dimming],[dimming-pair],[blinds-lock],[toggle],[toggle-values],[short-long-pair]'
+            '[blinds],[blinds-pair],[values-state],[lock],[taps],[group-pair],[blinds-group],[logic-output],[counter]'
+            '[dimming],[dimming-pair],[blinds-lock],[toggle],[toggle-values],[short-long-pair],[counter-rate]'
             '[blinds-pressed],[scene],[state],[start],[shift],[short-long]'
-            '[values],[values-pair],[switch],[dimming-lock],[switch-pair],[toggle-pair],[group],[logic]'
+            '[values],[values-pair],[switch],[dimming-lock],[switch-pair],[toggle-pair],[group],[logic],[sequence]'
           )
           # What CTest registered: the test names and, of in2_complete_suite, working directory, arguments, environment, time limit.
           ctest --test-dir cmake-build/x64 -C Release --show-only=json-v1 > "$run/ctest.json"
