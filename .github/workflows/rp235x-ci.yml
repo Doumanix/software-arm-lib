@@ -94,7 +94,7 @@ env:
   PICO_SDK_PATH: ${{ github.workspace }}/pico-sdk
   SB_PATH_TO_SBLIB_REPO: ${{ github.workspace }}/software-arm-lib
   CI_REPO: ${{ github.repository_owner }}/selfbus-rp235x-ci
-  CI_REPO_REF: 46dfe37b1001d00ad219ac376ba691bb5306a088
+  CI_REPO_REF: 46dc92f285d9154af699422e625a7bb21bb020ae
   # Runner of the script tests: bash -c "$SCRIPT_TEST_RUN" script-test <name> <test file> <expected skips> -- <command>.
   # The command runs without PICO_SDK_PATH and SB_PATH_TO_SBLIB_REPO of this env (the setup tests read them).
   SCRIPT_TEST_RUN: |
