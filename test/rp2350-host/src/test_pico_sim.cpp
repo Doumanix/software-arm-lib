@@ -150,3 +150,51 @@ TEST_CASE("pico_sim: a polling loop on gpio_get() without the time advancing thr
     CHECK(calls == PollLimit);
     CHECK(sim::now() == startUs);
 }
+
+TEST_CASE("pico_sim: the input override INVERT inverts the input of a GPIO to SIO and PIO, gpio_set_function() ends it",
+          "[rp2350][timer][pio][pico_sim]")
+{
+    // RP2350 datasheet, Figure 44 (9.1) and GPIO0_CTRL.INOVER (9.11.1): the override inverts the input between the pad
+    // and the function select, where SIO and PIO take it. gpio_set_function() of the SDK writes the whole CTRL
+    // register (hardware_gpio/gpio.c), which ends the override.
+    constexpr uint32_t EDGE_US = 10;
+    constexpr uint32_t AFTER_EDGE_US = 100;
+    constexpr uint32_t ECHO_DELAY_US = 0;
+    constexpr uint BUS_LINE = 0; // the line of connectBus()
+    const uint rxGpio = digitalPinToGpio(PIN_EIB_RX);
+    fresh();
+    sim::connectBus(PIN_EIB_TX, PIN_EIB_RX, ECHO_DELAY_US);
+    sim::invertLineRx(BUS_LINE);
+    CHECK_FALSE(gpio_get(rxGpio)); // idle line: the pad is LOW
+    gpio_set_inover(rxGpio, GPIO_OVERRIDE_INVERT);
+    CHECK(gpio_get(rxGpio));
+    CHECK(sim::pinConfig(rxGpio).inputInverted);
+
+    timer16_1.begin();
+    timer16_1.captureMode(CAP0, FALLING_EDGE | INTERRUPT);
+    timer16_1.interrupts();
+    timer16_1.restart();
+    const uint64_t edgeUs = sim::now() + EDGE_US;
+    sim::remoteLow(edgeUs, BitPulseTime); // the pad rises: the falling edge of the input
+    sim::advance(AFTER_EDGE_US);
+    REQUIRE(calls.size() == 1);
+    CHECK(calls.front().timeUs == edgeUs);
+
+    SECTION("gpio_set_function() ends the override: the input falls, the state machine takes it as an edge")
+    {
+        gpio_set_function(rxGpio, GPIO_FUNC_SIO);
+        const uint64_t functionUs = sim::now();
+        CHECK_FALSE(sim::pinConfig(rxGpio).inputInverted);
+        CHECK_FALSE(gpio_get(rxGpio));
+        sim::advance(AFTER_EDGE_US);
+        REQUIRE(calls.size() == 2);
+        CHECK(calls.back().timeUs == functionUs);
+    }
+    SECTION("GPIO_OVERRIDE_NORMAL ends it as well, the other values are not simulated")
+    {
+        gpio_set_inover(rxGpio, GPIO_OVERRIDE_NORMAL);
+        CHECK_FALSE(gpio_get(rxGpio));
+        CHECK_THROWS_WITH(gpio_set_inover(rxGpio, GPIO_OVERRIDE_LOW),
+                          "pico_sim: gpio_set_inover() simulates only NORMAL and INVERT");
+    }
+}

@@ -18,6 +18,10 @@
  *  drives a GPIO only with its function (PIO0, PIO1, PIO2: pio_gpio_init, gpio_set_function) and its output direction
  *  (pio_sm_set_consecutive_pindirs); with a PIO function gpio_put() changes just the SIO output latch.
  *  Several bus lines (sim::connectLine()) each have their own pins and do not influence each other.
+ *  The input of a GPIO to SIO and PIO (gpio_get(), the RX state machine) is the pad level after the input override
+ *  INOVER of GPIOx_CTRL (gpio_set_inover(): NORMAL or INVERT); gpio_set_function() ends it, as the SDK writes the
+ *  whole register. The GPIO interrupt takes the pad level (RP2350 datasheet, Figure 44: its own override IRQOVER,
+ *  not simulated). The bus coupler of a line may give its RX pin inverted (sim::invertLineRx()).
  *
  *  Interrupt model as the NVIC of the Cortex-M33: an interrupt runs if interrupts are enabled
  *  and its priority is higher (lower value) than the one of the running handler, so a higher
@@ -146,12 +150,23 @@ enum gpio_function_rp2350
 };
 typedef enum gpio_function_rp2350 gpio_function_t;
 
+// Values of the overrides of GPIOx_CTRL (RP2350 datasheet, 9.11.1, GPIO0_CTRL)
+enum gpio_override
+{
+    GPIO_OVERRIDE_NORMAL = 0,
+    GPIO_OVERRIDE_INVERT = 1,
+    GPIO_OVERRIDE_LOW = 2,
+    GPIO_OVERRIDE_HIGH = 3,
+};
+
 void gpio_set_dir(uint gpio, bool output);
 void gpio_set_pulls(uint gpio, bool up, bool down);
 void gpio_disable_pulls(uint gpio);
 void gpio_set_input_enabled(uint gpio, bool enabled);
 uint32_t time_us_32();
 void gpio_set_function(uint gpio, gpio_function_t fn);
+// Input override INOVER of the GPIO, simulated: GPIO_OVERRIDE_NORMAL and GPIO_OVERRIDE_INVERT (others throw)
+void gpio_set_inover(uint gpio, uint value);
 void gpio_put(uint gpio, bool value);
 bool gpio_get(uint gpio);
 // Output latch of the SIO (the value of gpio_put()), also while the pin is an input or driven by PIO0
@@ -374,6 +389,7 @@ namespace sim
         bool pullUp = false;
         bool pullDown = false;
         bool inputEnabled = false;
+        bool inputInverted = false; // INOVER INVERT (gpio_set_inover()), ended by gpio_set_function()
         uint32_t calls = 0;
     };
     const PinConfig& pinConfig(uint gpio);
@@ -472,6 +488,11 @@ namespace sim
     uint connectLine(uint txPin, uint rxPin, uint32_t echoDelayUs);
     void remoteLow(uint line, uint64_t startUs, uint32_t durationUs);
     const std::vector<PinEvent>& busLog(uint line);
+    /**
+     * The bus coupler of the line gives its RX pin inverted: the pad is HIGH while the bus is low (0 bit) and LOW when
+     * idle. Call it after connectBus() or connectLine() of the line, before the bus begins.
+     */
+    void invertLineRx(uint line);
 
     // PIO blocks and DMA (the functions without a PIO block: PIO0)
     bool pioSmClaimed(uint sm);
