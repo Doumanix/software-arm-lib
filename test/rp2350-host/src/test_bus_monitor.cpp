@@ -16,6 +16,7 @@
 
 #include "sblib/eib/bus.h"
 #include "sblib/eib/bus_const.h"
+#include "sblib/eib/knx_lpdu.h"
 #include "sblib/eib/knx_tpdu.h"
 #include "sblib/io_pin_names.h"
 
@@ -861,15 +862,11 @@ namespace
     constexpr uint16_t FOREIGN_TAKEN = 0x1202;     // 1.2.2, ACK: taken like a frame to the own address
     constexpr uint16_t FOREIGN_NACKED = 0x1203;    // 1.2.3, NACK
     constexpr uint16_t FOREIGN_BUSY = 0x1204;      // 1.2.4, BUSY
-    constexpr uint8_t DESTINATION_HIGH_INDEX = 3;  // octets 3 and 4: destination address (KNX 03_02_02 2.2.4)
-    constexpr uint8_t DESTINATION_LOW_INDEX = 4;
-    constexpr uint8_t BITS_PER_OCTET = 8;
 
     // The filter: the acknowledge by the destination address of the frame
     LinkAcknowledge acknowledgeByDestination(void* context, const uint8_t* frame, const uint16_t length)
     {
-        const auto destination =
-                static_cast<uint16_t>((frame[DESTINATION_HIGH_INDEX] << BITS_PER_OCTET) | frame[DESTINATION_LOW_INDEX]);
+        const uint16_t destination = lpduDestinationAddress(frame);
         if (destination == FOREIGN_TAKEN)
         {
             return LinkAcknowledge::Ack;
