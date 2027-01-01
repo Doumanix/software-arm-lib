@@ -33,11 +33,15 @@ constexpr uint8_t TIMER_BUS2 = TIMER32_1 + 2; //!< Number of the timer of bus 2 
  *
  * @details Bus 0 is the bus of the BCU with timer16_1, PIN_EIB_RX and PIN_EIB_TX. A further bus works like it: a state
  *          machine of @p pio switches the TX pin at the times of the bus PWM, a second one and two DMA channels take
- *          the time of each falling edge of the RX pin as the capture CAP0. The state machines run the programs of
- *          bus 0, so bus 0 begins first (BcuBase::begin) and ends last. Create the timer as a static object, give it
- *          to the Bus of the line with the same pins and add the interrupt handler of the bus. The handler runs in the
- *          bus interrupt and belongs in RAM like the handler of bus 0 (the RAM check after linking fails otherwise),
- *          so it is written out with SBLIB_RAM_FUNCTION (sblib/ram_function.h) instead of BUS_TIMER_INTERRUPT_HANDLER:
+ *          the time of each falling edge of the RX pin as the capture CAP0. All buses share the code and the programs
+ *          of the state machines (loaded once per PIO block by the first bus there), and one DMA interrupt
+ *          (DMA_IRQ_0) for the RX edges; bus 0 may also end before a further bus. That interrupt has the priority of
+ *          the bus timer begun or changed last: Bus::begin() gives every bus timer the highest one, so a lower
+ *          priority of one bus timer would lower the capture of all buses. Create the timer as a static
+ *          object, give it to the Bus of the line with the same pins and add the interrupt handler of the bus. The
+ *          handler runs in the bus interrupt and belongs in RAM like the handler of bus 0 (the RAM check after linking
+ *          fails otherwise), so it is written out with SBLIB_RAM_FUNCTION (sblib/ram_function.h) instead of
+ *          BUS_TIMER_INTERRUPT_HANDLER:
  *          @code
  *          ExtraBusTimer lineTimer(TIMER_BUS1, pio0, GPIO1, GPIO0);
  *          Bus lineBus(&tables, lineTimer, GPIO1, GPIO0, CAP0, TIMER_MATCH_MAT0, &lineCallback);
