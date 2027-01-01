@@ -228,7 +228,8 @@ TEST_CASE("pico_sim: a write of GPIOx_CTRL sets the function and the input overr
     }
     SECTION("the other overrides are not simulated")
     {
-        constexpr uint32_t OUTOVER_INVERT = 1u << 12; // GPIO0_CTRL bits 13:12 OUTOVER
+        constexpr uint32_t OUTOVER_LSB = 12; // GPIO0_CTRL bits 13:12 OUTOVER
+        constexpr uint32_t OUTOVER_INVERT = GPIO_OVERRIDE_INVERT << OUTOVER_LSB;
         CHECK_THROWS_WITH(io_bank0_hw->io[rxGpio].ctrl = OUTOVER_INVERT,
                           "pico_sim: GPIOx_CTRL simulates only FUNCSEL and INOVER NORMAL or INVERT");
     }

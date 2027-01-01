@@ -29,7 +29,7 @@ namespace
 {
     constexpr uint BUS0_LINE = 0;      // the line of sim::connectBus()
     constexpr uint8_t ACK_CHAR = 0xCC; // KNX 03_02_02 v01.03.03 2.2.7, Figure 37, p. 32: short acknowledgement ACK
-}
+} // namespace
 
 namespace bustest
 {
