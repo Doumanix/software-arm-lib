@@ -108,9 +108,9 @@ SystemBServiceResult SystemBServices::filterTableService(const ApciCommand apciC
     return filterTableWrite(address, count, apdu, apduLength, response, responseLength);
 }
 
-SystemBServiceResult SystemBServices::filterTableWrite(const uint16_t address, const uint8_t count,
-                                                       const uint8_t* apdu, const uint8_t apduLength,
-                                                       uint8_t* response, uint8_t& responseLength)
+SystemBServiceResult SystemBServices::filterTableWrite(const uint16_t address, const uint8_t count, const uint8_t* apdu,
+                                                       const uint8_t apduLength, uint8_t* response,
+                                                       uint8_t& responseLength)
 {
     // ignored if the number doesn't match the data
     const auto dataLength = static_cast<uint8_t>(apduLength + TPCI_OCTET_COUNT - FILTER_TABLE_DATA_INDEX);

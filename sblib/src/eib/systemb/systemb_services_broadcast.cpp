@@ -62,10 +62,10 @@ SystemBServiceResult SystemBServices::processBroadcast(const ApciCommand apciCmd
         case APCI_INDIVIDUALADDRESS_SERIALNUMBER_WRITE_PDU:
             return serialNumberWrite(apdu, apduLength);
 
-#   ifdef SBLIB_SYSTEMB_COUPLER_SERVICES
+#ifdef SBLIB_SYSTEMB_COUPLER_SERVICES
         case APCI_NETWORKPARAMETER_READ_PDU:
             return networkParameterRead(apdu, apduLength, response, responseLength);
-#   endif
+#endif
 
         default:
             return SystemBServiceResult::NotHandled;

@@ -33,7 +33,7 @@ namespace
     /// A broadcast response: the TPCI octet and an APDU of up to SBLIB_MAX_APDU_LENGTH octets behind it
     constexpr uint16_t BROADCAST_RESPONSE_SIZE = TPCI_OCTET_COUNT + SBLIB_MAX_APDU_LENGTH;
 
-#   ifdef SBLIB_SYSTEMB_COUPLER_SERVICES
+#ifdef SBLIB_SYSTEMB_COUPLER_SERVICES
     /// The hop count 7, the largest one (KNX 03_03_03 v02.01.01 2.2: hop_count_type 7 or Network Layer parameter)
     constexpr uint8_t HOP_COUNT_7 = LPDU_HOP_COUNT_Msk >> LPDU_HOP_COUNT_Pos;
 
@@ -50,7 +50,7 @@ namespace
         }
         return LPDU_HOP_COUNT_DEFAULT;
     }
-#   endif
+#endif
 } // namespace
 
 SystemBTransport::SystemBTransport(SystemBServices& services) :
@@ -158,10 +158,10 @@ bool SystemBTransport::processBroadCastTelegram(const ApciCommand apciCmd, unsig
     lpduInitStandardFrame(sendBuffer, PRIORITY_SYSTEM, ownAddress(), PHY_ADDR_BROADCAST, true,
                           LPDU_HOP_COUNT_DEFAULT, 0);
     telegramSetGroupApduLength(sendBuffer, responseLength);
-#   ifdef SBLIB_SYSTEMB_COUPLER_SERVICES
+#ifdef SBLIB_SYSTEMB_COUPLER_SERVICES
     // the priority system holds for A_NetworkParameter_Response as well (03_03_07 v02.01.01 3.2.6)
     lpduSetHopCount(sendBuffer, responseHopCount(apciCmd, telegram));
-#   endif
+#endif
     memcpy(sendBuffer + telegramTpciIndex(sendBuffer), response, TPCI_OCTET_COUNT + responseLength);
     sendPreparedTelegram();
     return true;

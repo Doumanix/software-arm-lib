@@ -53,8 +53,8 @@ namespace
     /// The broadcast frame @p frame with the hop count @p hopCount
     Frame withHopCount(Frame frame, const uint8_t hopCount)
     {
-        frame[ADDRESS_TYPE_OCTET] = static_cast<uint8_t>((frame[ADDRESS_TYPE_OCTET] & ~HOP_COUNT_Msk) |
-                                                         (hopCount << HOP_COUNT_Pos));
+        frame[ADDRESS_TYPE_OCTET] =
+                static_cast<uint8_t>((frame[ADDRESS_TYPE_OCTET] & ~HOP_COUNT_Msk) | (hopCount << HOP_COUNT_Pos));
         return frame;
     }
 
@@ -91,7 +91,8 @@ namespace
         /// The broadcast A_NetworkParameter_Read with @p testInfo and @p hopCount comes over the way @p link
         void receive(FakeLink& link, const uint8_t testInfo, const uint8_t hopCount)
         {
-            const Frame frame = withHopCount(broadcastFrame(CLIENT_ADDRESS, networkParameterReadApdu(testInfo)), hopCount);
+            const Frame request = broadcastFrame(CLIENT_ADDRESS, networkParameterReadApdu(testInfo));
+            const Frame frame = withHopCount(request, hopCount);
             transport.process(link, frame.data(), static_cast<TelegramLength>(frame.size()));
         }
     };

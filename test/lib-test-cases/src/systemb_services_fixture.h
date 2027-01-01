@@ -255,12 +255,16 @@ namespace systemBServicesFixture
         int writeQuestions = 0;    //!< calls of writeAllowed()
         bool writesAllowed = true; //!< the answer of writeAllowed()
         bool idle = true;          //!< the answer of linkIdle()
-        int filterTableWrites = 0; //!< calls of writeFilterTable()
-        uint8_t filterTable[FILTER_TABLE_SIZE] = {}; //!< the filter table, the octet 0 has the address 0200h
-        int hostResets = 0;                       //!< calls of resetToDefault()
-        uint8_t resetEraseCode = 0;               //!< the Erase Code of the last call
-        uint16_t addressAtReset = 0;              //!< the individual address at the last call
-        uint8_t applicationStateAtReset = LOAD_STATE_LOADED; //!< load state of the application program 1 then
+
+        // the coupler services
+        int filterTableWrites = 0;   //!< calls of writeFilterTable()
+        int hostResets = 0;          //!< calls of resetToDefault()
+        uint8_t resetEraseCode = 0;  //!< the Erase Code of the last call of resetToDefault()
+        uint16_t addressAtReset = 0; //!< the individual address at that call
+        /// the load state of the application program 1 at that call
+        uint8_t applicationStateAtReset = LOAD_STATE_LOADED;
+        /// the filter table, the octet 0 has the address 0200h
+        uint8_t filterTable[FILTER_TABLE_SIZE] = {};
         /// the association table of the test: 2 entries (length big endian, then TSAP and ASAP, 03_05_01 Table 82)
         uint8_t associationTable[TABLE_LENGTH_SIZE + 2 * ASSOCIATION_SIZE] = {0x00, 0x02, 0x00, 0x01, 0x00, 0x00,
                                                                               0x00, 0x02, 0x00, 0x01};

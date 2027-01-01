@@ -170,12 +170,12 @@ SystemBServiceResult SystemBServices::processApci(const ApciCommand apciCmd, con
         case APCI_USER_MANUFACTURER_INFO_READ_PDU:
             return userManufacturerInfo(apdu, response, responseLength);
 
-#   ifdef SBLIB_SYSTEMB_COUPLER_SERVICES
+#ifdef SBLIB_SYSTEMB_COUPLER_SERVICES
         case APCI_FILTER_TABLE_OPEN_PDU:
         case APCI_FILTER_TABLE_READ_PDU:
         case APCI_FILTER_TABLE_WRITE_PDU:
             return filterTableService(apciCmd, apdu, apduLength, response, responseLength);
-#   endif
+#endif
 
         default:
             return SystemBServiceResult::NotHandled;
@@ -224,9 +224,9 @@ void SystemBServices::afterResponseSent()
     if (pendingEraseCode != 0)
     {
         resetToDefaultState();
-#   ifdef SBLIB_SYSTEMB_COUPLER_SERVICES
+#ifdef SBLIB_SYSTEMB_COUPLER_SERVICES
         host.resetToDefault(pendingEraseCode); // what the host keeps, before the default individual address
-#   endif
+#endif
     }
     if (pendingEraseCode == T_MASTERRESET_FACTORY_RESET)
     {
