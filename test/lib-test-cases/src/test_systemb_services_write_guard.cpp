@@ -348,6 +348,29 @@ TEST_CASE("SystemBServices write guard A_Restart Master Reset", "[systemb][servi
         CHECK(f.request(APCI_MASTER_RESET_PDU, reset, lengthOf(sizeof(reset)) - 1) == SystemBServiceResult::NoResponse);
         CHECK(f.host.writeQuestions == 0);
     }
+
+    // a refused request changes nothing: the Factory Reset that is confirmed already is executed after the response
+    SECTION("refused after an allowed Factory Reset: the first reset is executed")
+    {
+        REQUIRE(f.request(APCI_MASTER_RESET_PDU, reset, lengthOf(sizeof(reset))) == SystemBServiceResult::Response);
+        REQUIRE(f.response[RESTART_ERROR_CODE_OCTET] == T_RESTART_NO_ERROR);
+
+        f.host.writesAllowed = false;
+        const uint8_t confirmedRestart[] = {0x03, 0x81, 0x01, 0x00};
+        REQUIRE(f.request(APCI_MASTER_RESET_PDU, confirmedRestart, lengthOf(sizeof(confirmedRestart))) ==
+                SystemBServiceResult::Response);
+        CHECK(f.response[RESTART_ERROR_CODE_OCTET] == T_RESTART_ACCESS_DENIED);
+        const uint8_t bootloader[] = {0x03, 0x81, BOOTLOADER_ERASE_CODE, BOOTLOADER_CHANNEL};
+        REQUIRE(f.request(APCI_MASTER_RESET_PDU, bootloader, lengthOf(sizeof(bootloader))) ==
+                SystemBServiceResult::Response);
+        CHECK(f.response[RESTART_ERROR_CODE_OCTET] == T_RESTART_ACCESS_DENIED);
+
+        f.services.afterResponseSent();
+        CHECK(f.host.ownAddress == DEFAULT_ADDRESS);
+        CHECK(f.host.restarts == 1);
+        CHECK(f.host.restartType == RestartType::Master);
+        CHECK(f.host.writeQuestions == 3);
+    }
 }
 
 // KNX 03_03_07 3.2.2: A_IndividualAddress_Write (00C0h, new address) is a broadcast that only a device in programming

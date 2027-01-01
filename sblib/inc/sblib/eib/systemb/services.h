@@ -136,6 +136,9 @@ public:
      *          Number other than 00h is answered with the Error Code 03h (Table 5, exception handling (4)) and nothing
      *          is reset. The other Erase Codes are answered with the Error Code 02h. Vol 6 Profiles v02.01.01 9.1.2.5.1
      *          (the table of the KNX Secure profile) lists 01h, 02h, 07h as mandatory and serves only as orientation.
+     *          With the write guard a supported Erase Code with a valid Channel Number asks the host before anything
+     *          is remembered (@ref SystemBHost::writeAllowed); a refused one is answered with the Error Code 01h and
+     *          leaves a reset that is remembered already.
      * @return the Error Code of the A_Restart_Response
      */
     RestartPDUErrorcode masterResetErase(uint8_t eraseCode, uint8_t channelNumber);

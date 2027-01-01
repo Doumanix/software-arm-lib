@@ -186,7 +186,11 @@ RestartPDUErrorcode SystemBServices::masterResetErase(const uint8_t eraseCode, c
             {
                 return T_RESTART_INVALID_CHANNEL_NUMBER;
             }
-            pendingEraseCode = 0; // the last request counts
+            if (WRITE_GUARD && !writeAllowed())
+            {
+                return T_RESTART_ACCESS_DENIED; // refused by the host, nothing changes
+            }
+            pendingEraseCode = 0; // the last allowed request counts
             return T_RESTART_NO_ERROR;
 
         case T_MASTERRESET_FACTORY_RESET:
@@ -194,6 +198,10 @@ RestartPDUErrorcode SystemBServices::masterResetErase(const uint8_t eraseCode, c
             if (channelNumber != 0)
             {
                 return T_RESTART_INVALID_CHANNEL_NUMBER; // no application channels
+            }
+            if (WRITE_GUARD && !writeAllowed())
+            {
+                return T_RESTART_ACCESS_DENIED; // refused by the host, nothing changes
             }
             pendingEraseCode = eraseCode;
             return T_RESTART_NO_ERROR;
@@ -303,12 +311,11 @@ SystemBServiceResult SystemBServices::masterReset(const uint8_t* apdu, const uin
         errorCode = masterResetErase(eraseCode, channelNumber);
         restartType = RestartType::Master;
     }
-    // Only a reset that would be carried out asks the host. A refused one is answered with the Error Code 01h Access
-    // denied (03_05_02 v02.01.02 3.7.1.2.3.1 Table 5), nothing is reset: the last request counts
-    if (WRITE_GUARD && (errorCode == T_RESTART_NO_ERROR) && !writeAllowed())
+    else if (WRITE_GUARD && !writeAllowed())
     {
+        // The way into the bootloader asks the host here, a Master Reset in masterResetErase(). A refused one is
+        // answered with the Error Code 01h Access denied (03_05_02 v02.01.02 3.7.1.2.3.1 Table 5) and changes nothing
         errorCode = T_RESTART_ACCESS_DENIED;
-        pendingEraseCode = 0;
     }
 
     // a negative confirmation does not restart the device and has the process time 0000h (03_05_02 v02.01.02 3.7.1.2.2)
