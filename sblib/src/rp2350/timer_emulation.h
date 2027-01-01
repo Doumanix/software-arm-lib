@@ -99,6 +99,14 @@ namespace timer_emulation
     PIO const BusPio = pio0;
     constexpr uint RxDmaIrq = DMA_IRQ_0;
 
+    // The bus coupler of bus 0 gives PIN_EIB_RX inverted (PIN_EIB_RX_INVERTED of the board header; not defined or 0:
+    // the polarity of the LPC11xx)
+#if defined(PIN_EIB_RX_INVERTED) && PIN_EIB_RX_INVERTED
+    constexpr bool BUS0_RX_INVERTED = true;
+#else
+    constexpr bool BUS0_RX_INVERTED = false;
+#endif
+
     /**
      * TX by a state machine with its own copy of the system time (timer_pio_tx.cpp): X = -TIMERAWL, decremented once
      * per microsecond (TxCyclesPerUs cycles at clk_sys / divider). ISR holds the time of the next edge, OSR the one
@@ -293,6 +301,20 @@ namespace timer_emulation
         if constexpr (BUS_COUNT > 1)
         {
             extraBusTxPinFunction(gpio, function);
+        }
+    }
+
+    /**
+     * Input of the RX pin of a bus whose bus coupler gives it inverted (HIGH during a 0 bit): the pad inverts it back
+     * (INOVER of GPIOx_CTRL, before the RX state machine and the SIO take it), so the library sees the polarity of the
+     * LPC11xx. gpio_set_function() ends the inversion, so this follows each one of the pin (pinMode() in
+     * digital_pin.cpp) and comes before the start of the RX state machine (busPinsBegin()). Nothing for another pin.
+     */
+    inline void busRxPinInversion(const uint32_t gpio)
+    {
+        if (BUS0_RX_INVERTED && gpio == digitalPinToGpio(PIN_EIB_RX))
+        {
+            gpio_set_inover(gpio, GPIO_OVERRIDE_INVERT);
         }
     }
 

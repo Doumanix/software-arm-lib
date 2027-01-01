@@ -24,6 +24,12 @@
 #define PIN_EIB_TX  GPIO27
 #define PIN_EIB_RX  GPIO28
 
+// PIN_EIB_RX_INVERTED 1: the bus coupler gives PIN_EIB_RX inverted (HIGH during a 0-bit, LOW when idle), the library
+// inverts the input of the pin back in its pad. 0: the polarity above, as with this test setup.
+#ifndef PIN_EIB_RX_INVERTED
+#   define PIN_EIB_RX_INVERTED 0
+#endif
+
 // Programming button and LED (combined on one pin as with the LPC11xx controllers).
 // Note: GPIO0 can't be used for PIN_PROG, BcuBase treats pin value 0 as "no programming pin".
 #define PIN_PROG    GPIO22

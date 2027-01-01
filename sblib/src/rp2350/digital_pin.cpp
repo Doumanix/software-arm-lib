@@ -245,6 +245,8 @@ void pinMode(const uint32_t pin, const uint32_t mode)
         timer_emulation::busTxPinFunction(gpio, function);
     }
     gpio_set_function(gpio, function);
+    // gpio_set_function() ended an inversion of the input: the RX pin of a bus with an inverting coupler gets it back
+    timer_emulation::busRxPinInversion(gpio);
 
     // As last step, set pin direction after the function is configured
     const bool isOutput = (type == OUTPUT) || (type == OUTPUT_MATCH);
