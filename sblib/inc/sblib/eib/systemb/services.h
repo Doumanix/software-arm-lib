@@ -167,11 +167,9 @@ private:
     /// A_PropertyValue_Read and A_PropertyValue_Write (KNX 03_03_07 v02.01.01 3.4.4)
     SystemBServiceResult propertyValue(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                        uint8_t& responseLength);
-#   ifdef SBLIB_SYSTEMB_WRITE_GUARD
     /// @return true if the property @p id of the object @p objectIdx is write enabled and the host refuses the write
-    ///         (@ref SystemBHost::writeAllowed)
+    ///         (@ref writeAllowed); always false without the write guard
     [[nodiscard]] bool propertyWriteRefused(uint8_t objectIdx, PropertyID id);
-#   endif
     /// A_PropertyDescription_Read (KNX 03_03_07 v02.01.01 3.4.3)
     SystemBServiceResult propertyDescription(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                              uint8_t& responseLength);
@@ -197,6 +195,22 @@ private:
     SystemBServiceResult userManufacturerInfo(const uint8_t* apdu, uint8_t* response, uint8_t& responseLength);
     /// Hands busy_retry and nak_retry of PID_MAX_RETRY_COUNT to the host
     void setMaxRetry();
+
+    // The write guard (build option SBLIB_SYSTEMB_WRITE_GUARD): the services ask writeAllowed() right before a write.
+    // Each question is written as WRITE_GUARD && ... (or !WRITE_GUARD || ...): a constexpr function is still called
+    // without optimization, the constant folds the question away, so without the option the services are built as
+    // before and the host has no further virtual method.
+#   ifdef SBLIB_SYSTEMB_WRITE_GUARD
+    static constexpr bool WRITE_GUARD = true;
+
+    /// @return true if the current request may change the device, see @ref SystemBHost::writeAllowed
+    [[nodiscard]] bool writeAllowed() { return host.writeAllowed(); }
+#   else
+    static constexpr bool WRITE_GUARD = false;
+
+    /// @return true, without the write guard every request may change the device
+    [[nodiscard]] static constexpr bool writeAllowed() { return true; }
+#   endif
 
     /// A_IndividualAddress_Read (KNX 03_03_07 v02.01.01 3.2.3), see processBroadcast()
     SystemBServiceResult individualAddressRead(uint8_t apduLength, uint8_t* response, uint8_t& responseLength);

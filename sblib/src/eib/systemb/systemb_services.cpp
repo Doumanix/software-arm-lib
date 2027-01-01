@@ -140,12 +140,10 @@ SystemBServiceResult SystemBServices::processApci(const ApciCommand apciCmd, con
             return SystemBServiceResult::Response;
 
         case APCI_BASIC_RESTART_PDU:
-#ifdef SBLIB_SYSTEMB_WRITE_GUARD
-            if (!host.writeAllowed())
+            if (WRITE_GUARD && !writeAllowed())
             {
                 return SystemBServiceResult::NoResponse; // the device doesn't restart
             }
-#endif
             host.requestRestart(RestartType::Basic); // the basic restart has no response (03_03_07 v02.01.01 3.4.2.2)
             return SystemBServiceResult::NoResponse;
 
@@ -255,12 +253,8 @@ SystemBServiceResult SystemBServices::memoryWrite(const uint16_t address, const 
 
     // verify mode: a successful write is answered with the data read back, a failed one with the number 0
     const bool verify = (host.ramValue(SystemBRamValue::DeviceControl) & DEVCTRL_MEM_AUTO_RESPONSE) != 0;
-#ifdef SBLIB_SYSTEMB_WRITE_GUARD
     // a write that the host refuses is not written and fails like any other (3.5.4)
-    const bool written = host.writeAllowed() && host.writeMemory(address, apdu + MEMORY_DATA_INDEX, count);
-#else
-    const bool written = host.writeMemory(address, apdu + MEMORY_DATA_INDEX, count);
-#endif
+    const bool written = (!WRITE_GUARD || writeAllowed()) && host.writeMemory(address, apdu + MEMORY_DATA_INDEX, count);
     if (!verify)
     {
         return SystemBServiceResult::NoResponse;
@@ -309,15 +303,13 @@ SystemBServiceResult SystemBServices::masterReset(const uint8_t* apdu, const uin
         errorCode = masterResetErase(eraseCode, channelNumber);
         restartType = RestartType::Master;
     }
-#ifdef SBLIB_SYSTEMB_WRITE_GUARD
     // Only a reset that would be carried out asks the host. A refused one is answered with the Error Code 01h Access
     // denied (03_05_02 v02.01.02 3.7.1.2.3.1 Table 5), nothing is reset: the last request counts
-    if ((errorCode == T_RESTART_NO_ERROR) && !host.writeAllowed())
+    if (WRITE_GUARD && (errorCode == T_RESTART_NO_ERROR) && !writeAllowed())
     {
         errorCode = T_RESTART_ACCESS_DENIED;
         pendingEraseCode = 0;
     }
-#endif
 
     // a negative confirmation does not restart the device and has the process time 0000h (03_05_02 v02.01.02 3.7.1.2.2)
     uint8_t processTime = RESTART_PROCESS_TIME;
@@ -381,12 +373,10 @@ SystemBServiceResult SystemBServices::keyWrite(const uint8_t* apdu, const uint8_
     {
         responseLevel = KEY_RESPONSE_LEVEL_FAILED;
     }
-#ifdef SBLIB_SYSTEMB_WRITE_GUARD
-    else if (!host.writeAllowed())
+    else if (WRITE_GUARD && !writeAllowed())
     {
         return SystemBServiceResult::NoResponse; // ignored like a refusal of the access rights, nothing is stored
     }
-#endif
     else if (!store.setAccessKey(level, key))
     {
         failHardInDebug();
@@ -434,12 +424,10 @@ SystemBServiceResult SystemBServices::propertyValue(const ApciCommand apciCmd, c
     {
         found = objects.valueRead(objectIdx, id, count, start, value);
     }
-#ifdef SBLIB_SYSTEMB_WRITE_GUARD
-    else if (propertyWriteRefused(objectIdx, id))
+    else if (WRITE_GUARD && propertyWriteRefused(objectIdx, id))
     {
         found = false; // nothing is written, the request fails like any other
     }
-#endif
     else
     {
         // the value follows the start index, the request may have no value octets (then dataLength is 0)
@@ -534,13 +522,9 @@ SystemBServiceResult SystemBServices::userMemoryService(const ApciCommand apciCm
 
     // all octets or none (3.5.6.3 Error handling); in verify mode the data are read back, a failed write is answered
     // with the number 0
-#ifdef SBLIB_SYSTEMB_WRITE_GUARD
     // only a write into the user memory asks the host, a refused one fails like any other
-    const bool written = inUserMemory(address, count) && host.writeAllowed() &&
+    const bool written = inUserMemory(address, count) && (!WRITE_GUARD || writeAllowed()) &&
                          store.write(address, apdu + USER_MEMORY_DATA_INDEX, count);
-#else
-    const bool written = inUserMemory(address, count) && store.write(address, apdu + USER_MEMORY_DATA_INDEX, count);
-#endif
     const bool verify = (host.ramValue(SystemBRamValue::DeviceControl) & DEVCTRL_MEM_AUTO_RESPONSE) != 0;
     if (!verify)
     {
@@ -573,14 +557,18 @@ SystemBServiceResult SystemBServices::userMemoryResponse(const uint32_t address,
     return SystemBServiceResult::Response;
 }
 
-#ifdef SBLIB_SYSTEMB_WRITE_GUARD
 bool SystemBServices::propertyWriteRefused(const uint8_t objectIdx, const PropertyID id)
 {
+    // without the write guard the function is not called and its section is dropped by --gc-sections, so it
+    // looks nothing up
+    if constexpr (!WRITE_GUARD)
+    {
+        return false;
+    }
     // a property that is not there or not write enabled fails without the host, nothing would be written
     const PropertyEntry* property = objects.property(objectIdx, id);
-    return (property != nullptr) && property->writable() && !host.writeAllowed();
+    return (property != nullptr) && property->writable() && !writeAllowed();
 }
-#endif
 
 bool SystemBServices::inUserMemory(const uint32_t address, const uint32_t count) const
 {
