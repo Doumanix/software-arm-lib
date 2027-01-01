@@ -61,6 +61,9 @@ enum class RxPolarity : uint8_t
  *          @endcode
  *          The handler of the timer TIMER_BUS2 is TIMER_BUS2_IRQHandler. A further bus takes two state machines of
  *          @p pio (PIO0 has two free next to bus 0) and two DMA channels, its timer takes an alarm of TIMER0.
+ *          The pins have the polarity of bus 0: TX HIGH during a pulse, RX LOW during a 0 bit. A bus coupler that
+ *          gives RX inverted needs RxPolarity::Inverted, e.g.
+ *          ExtraBusTimer lineTimer(TIMER_BUS1, pio0, GPIO1, GPIO0, RxPolarity::Inverted).
  */
 class ExtraBusTimer : public Timer
 {

@@ -7,6 +7,7 @@
  *
  *  Bus coupler polarity is the same as with the LPC11xx controllers:
  *  PIN_EIB_TX idle LOW, HIGH during a 0-bit pulse; PIN_EIB_RX LOW during a 0-bit.
+ *  A bus coupler that gives PIN_EIB_RX inverted needs PIN_EIB_RX_INVERTED 1 (below); TX has no such switch.
  *
  *  Reserved by the Pico 2 itself: GPIO23 (SMPS mode), GPIO24 (USB VBUS sense),
  *  GPIO25 (LED), GPIO29 (VSYS/3 ADC).
