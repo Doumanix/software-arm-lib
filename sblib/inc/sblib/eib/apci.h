@@ -67,6 +67,24 @@ enum ApciCommand
     APCI_SYSTEM_NETWORK_PARAMETER_WRITE_PDU = 0x1CA,    //!< A_SystemNetworkParameter_Write-PDU, system broadcast
     APCI_SYSTEM_NETWORK_PARAMETER_RESERVED_PDU = 0x1CB, //!< planned for future system broadcast service, system broadcast
 
+    // Table 1 gives no communication mode for the extended property services
+    APCI_PROPERTY_EXT_VALUE_READ_PDU = 0x1CC,          //!< A_PropertyExtValue_Read-PDU
+    APCI_PROPERTY_EXT_VALUE_RESPONSE_PDU = 0x1CD,      //!< A_PropertyExtValue_Response-PDU
+    APCI_PROPERTY_EXT_VALUE_WRITE_CON_PDU = 0x1CE,     //!< A_PropertyExtValue_WriteCon-PDU
+    APCI_PROPERTY_EXT_VALUE_WRITE_CON_RES_PDU = 0x1CF, //!< A_PropertyExtValue_WriteConRes-PDU
+    APCI_PROPERTY_EXT_VALUE_WRITE_UN_CON_PDU = 0x1D0,  //!< A_PropertyExtValue_WriteUnCon-PDU
+    APCI_PROPERTY_EXT_VALUE_INFO_REPORT_PDU = 0x1D1,   //!< A_PropertyExtValue_InfoReport-PDU
+    APCI_PROPERTY_EXT_DESCRIPTION_READ_PDU = 0x1D2,     //!< A_PropertyExtDescription_Read-PDU
+    APCI_PROPERTY_EXT_DESCRIPTION_RESPONSE_PDU = 0x1D3, //!< A_PropertyExtDescription_Response-PDU
+    APCI_FUNCTION_PROPERTY_EXT_COMMAND_PDU = 0x1D4,        //!< A_FunctionPropertyExtCommand-PDU
+    APCI_FUNCTION_PROPERTY_EXT_STATE_READ_PDU = 0x1D5,     //!< A_FunctionPropertyExtState_Read-PDU
+    APCI_FUNCTION_PROPERTY_EXT_STATE_RESPONSE_PDU = 0x1D6, //!< A_FunctionPropertyExtState_Response-PDU
+
+    APCI_MEMORY_EXT_WRITE_PDU = 0x1FB,          //!< A_MemoryExtended_Write-PDU
+    APCI_MEMORY_EXT_WRITE_RESPONSE_PDU = 0x1FC, //!< A_MemoryExtended_WriteResponse-PDU
+    APCI_MEMORY_EXT_READ_PDU = 0x1FD,           //!< A_MemoryExtended_Read-PDU
+    APCI_MEMORY_EXT_READ_RESPONSE_PDU = 0x1FE,  //!< A_MemoryExtended_ReadResponse-PDU
+
     APCI_MEMORY_READ_PDU = 0x200,     //!< A_Memory_Read-PDU, connection-oriented
     APCI_MEMORY_RESPONSE_PDU = 0x240, //!< A_Memory_Response-PDU, connection-oriented
     APCI_MEMORY_WRITE_PDU = 0x280,    //!< A_Memory_Write-PDU, connection-oriented
@@ -246,6 +264,122 @@ constexpr uint8_t PROPERTY_START_INDEX_HIGH_Pos = 8; //!< PROPERTY_START_INDEX_H
             ((apdu[PROPERTY_NR_OF_ELEM_OFFSET] & PROPERTY_START_INDEX_HIGH_Msk) << PROPERTY_START_INDEX_HIGH_Pos) |
             apdu[PROPERTY_START_INDEX_LOW_OFFSET]);
 }
+
+/**
+ * Octets of the extended property services, counted from the TPCI octet (telegramTpciIndex()): the APCI takes the
+ * octets 0 and 1, the interface object type the octets 2 and 3. The object instance and the property id have 12 bit
+ * each and share the octets 4 to 6, nr_of_elem and the 16 bit start_index follow. KNX 03_03_07 v02.01.01:
+ * A_PropertyExtValue_Read 3.4.5.1 Figure 49, A_PropertyExtValue_Response Figure 50.
+ */
+constexpr uint8_t PROPERTY_EXT_OBJECT_TYPE_HIGH_OFFSET = 2;         //!< interface_object_type, high octet
+constexpr uint8_t PROPERTY_EXT_OBJECT_TYPE_LOW_OFFSET = 3;          //!< interface_object_type, low octet
+constexpr uint8_t PROPERTY_EXT_INSTANCE_HIGH_OFFSET = 4;            //!< object_instance bit 11..4
+constexpr uint8_t PROPERTY_EXT_INSTANCE_LOW_ID_HIGH_OFFSET = 5;     //!< object_instance bit 3..0, property_id bit 11..8
+constexpr uint8_t PROPERTY_EXT_ID_LOW_OFFSET = 6;                   //!< property_id bit 7..0
+constexpr uint8_t PROPERTY_EXT_NR_OF_ELEM_OFFSET = 7;               //!< nr_of_elem, 8 bit
+constexpr uint8_t PROPERTY_EXT_START_INDEX_HIGH_OFFSET = 8;         //!< start_index, high octet
+constexpr uint8_t PROPERTY_EXT_START_INDEX_LOW_OFFSET = 9;          //!< start_index, low octet
+constexpr uint8_t PROPERTY_EXT_DATA_OFFSET = 10;                    //!< first octet of the data, of the Return Code
+constexpr uint8_t PROPERTY_EXT_ADDRESS_LENGTH =
+        PROPERTY_EXT_NR_OF_ELEM_OFFSET - PROPERTY_EXT_OBJECT_TYPE_HIGH_OFFSET; //!< type, instance and id
+
+// the object instance in bit 7..4 of the octet PROPERTY_EXT_INSTANCE_LOW_ID_HIGH_OFFSET, the property id in bit 3..0
+constexpr uint8_t PROPERTY_EXT_INSTANCE_LOW_Pos = 4;
+constexpr uint8_t PROPERTY_EXT_ID_HIGH_Msk = 0x0F;
+constexpr uint8_t PROPERTY_EXT_ID_HIGH_Pos = 8;          //!< the high octet of the property id is bit 11..8
+constexpr uint8_t PROPERTY_EXT_OBJECT_TYPE_HIGH_Pos = 8; //!< the high octet of the object type is bit 15..8
+
+/// @return the interface object type of an extended property request, an APDU that starts with the TPCI octet
+[[nodiscard]] constexpr uint16_t apduExtObjectType(const uint8_t* apdu)
+{
+    return static_cast<uint16_t>((apdu[PROPERTY_EXT_OBJECT_TYPE_HIGH_OFFSET] << PROPERTY_EXT_OBJECT_TYPE_HIGH_Pos) |
+                                 apdu[PROPERTY_EXT_OBJECT_TYPE_LOW_OFFSET]);
+}
+
+/// @return the 12 bit object instance of an extended property request
+[[nodiscard]] constexpr uint16_t apduExtInstance(const uint8_t* apdu)
+{
+    return static_cast<uint16_t>((apdu[PROPERTY_EXT_INSTANCE_HIGH_OFFSET] << PROPERTY_EXT_INSTANCE_LOW_Pos) |
+                                 (apdu[PROPERTY_EXT_INSTANCE_LOW_ID_HIGH_OFFSET] >> PROPERTY_EXT_INSTANCE_LOW_Pos));
+}
+
+/// @return the 12 bit property id of an extended property request
+[[nodiscard]] constexpr uint16_t apduExtPropertyId(const uint8_t* apdu)
+{
+    return static_cast<uint16_t>(((apdu[PROPERTY_EXT_INSTANCE_LOW_ID_HIGH_OFFSET] & PROPERTY_EXT_ID_HIGH_Msk)
+                                  << PROPERTY_EXT_ID_HIGH_Pos) |
+                                 apdu[PROPERTY_EXT_ID_LOW_OFFSET]);
+}
+
+/**
+ * Octets of A_PropertyExtDescription_Read and A_PropertyExtDescription_Response (type 0), counted from the TPCI octet;
+ * the object type, the instance and the property id are at the octets above. KNX 03_03_07 v02.01.01 3.4.3.2:
+ * Figure 44 (the request), Figure 45 (the response). The octets 9 to 12 hold the DPT main and sub
+ * number, 16 bit each.
+ */
+constexpr uint8_t PROPERTY_EXT_DESCRIPTION_TYPE_INDEX_OFFSET = 7;     //!< description type in bit 7..4, index bit 11..8
+constexpr uint8_t PROPERTY_EXT_DESCRIPTION_INDEX_LOW_OFFSET = 8;      //!< property_index bit 7..0
+constexpr uint8_t PROPERTY_EXT_DESCRIPTION_TYPE_OFFSET = 13;          //!< write enable flag in bit 7, PDT in bit 5..0
+constexpr uint8_t PROPERTY_EXT_DESCRIPTION_MAX_ELEM_HIGH_OFFSET = 14; //!< max_nr_of_elem, high octet
+constexpr uint8_t PROPERTY_EXT_DESCRIPTION_MAX_ELEM_LOW_OFFSET = 15;  //!< max_nr_of_elem, low octet
+constexpr uint8_t PROPERTY_EXT_DESCRIPTION_ACCESS_OFFSET = 16;        //!< read level in bit 7..4, write level 3..0
+constexpr uint8_t PROPERTY_EXT_DESCRIPTION_INDEX_HIGH_Msk = 0x0F;
+constexpr uint8_t PROPERTY_EXT_DESCRIPTION_INDEX_HIGH_Pos = 8; //!< the high octet of the property index is bit 11..8
+
+/// @return the 12 bit property index of an A_PropertyExtDescription_Read
+[[nodiscard]] constexpr uint16_t apduExtDescriptionIndex(const uint8_t* apdu)
+{
+    return static_cast<uint16_t>(
+            ((apdu[PROPERTY_EXT_DESCRIPTION_TYPE_INDEX_OFFSET] & PROPERTY_EXT_DESCRIPTION_INDEX_HIGH_Msk)
+             << PROPERTY_EXT_DESCRIPTION_INDEX_HIGH_Pos) |
+            apdu[PROPERTY_EXT_DESCRIPTION_INDEX_LOW_OFFSET]);
+}
+
+/**
+ * Octets of the extended memory services, counted from the TPCI octet: a request holds the number of data octets, the
+ * response the Return Code in the same place; both have the 24 bit address behind it, the high octet first, and the
+ * data behind the address. KNX 03_03_07 v02.01.01 3.4.9: A_MemoryExtended_Read Figure 66,
+ * A_MemoryExtended_Read_Response Figures 67 and 68, A_MemoryExtended_Write Figure 69, A_MemoryExtended_Write_Response
+ * Figures 70 and 71.
+ */
+constexpr uint8_t MEMORY_EXT_COUNT_OFFSET = APCI_FIRST_DATA_OFFSET;       //!< number of data octets, 8 bit
+constexpr uint8_t MEMORY_EXT_RETURN_CODE_OFFSET = APCI_FIRST_DATA_OFFSET; //!< Return Code of a response
+constexpr uint8_t MEMORY_EXT_ADDRESS_OFFSET = APCI_FIRST_DATA_OFFSET + 1; //!< address, bit 23..16
+constexpr uint8_t MEMORY_EXT_ADDRESS_MIDDLE_OFFSET = MEMORY_EXT_ADDRESS_OFFSET + 1; //!< address, bit 15..8
+constexpr uint8_t MEMORY_EXT_ADDRESS_LOW_OFFSET = MEMORY_EXT_ADDRESS_OFFSET + 2;    //!< address, bit 7..0
+constexpr uint8_t MEMORY_EXT_ADDRESS_LENGTH = 3;
+constexpr uint8_t MEMORY_EXT_DATA_OFFSET = MEMORY_EXT_ADDRESS_OFFSET + MEMORY_EXT_ADDRESS_LENGTH; //!< first data octet
+constexpr uint32_t MEMORY_EXT_ADDRESS_MAX = 0xFFFFFF; //!< the largest 24 bit address
+constexpr uint8_t MEMORY_EXT_ADDRESS_HIGH_Pos = 16;
+constexpr uint8_t MEMORY_EXT_ADDRESS_MIDDLE_Pos = 8;
+
+/// @return the 24 bit address of an extended memory request or response
+[[nodiscard]] constexpr uint32_t apduMemoryExtAddress(const uint8_t* apdu)
+{
+    return (static_cast<uint32_t>(apdu[MEMORY_EXT_ADDRESS_OFFSET]) << MEMORY_EXT_ADDRESS_HIGH_Pos) |
+           (static_cast<uint32_t>(apdu[MEMORY_EXT_ADDRESS_MIDDLE_OFFSET]) << MEMORY_EXT_ADDRESS_MIDDLE_Pos) |
+           apdu[MEMORY_EXT_ADDRESS_LOW_OFFSET];
+}
+
+/**
+ * Octets of A_FunctionPropertyExtCommand, A_FunctionPropertyExtState_Read and A_FunctionPropertyExtState_Response,
+ * counted from the TPCI octet; the object type, the instance and the property id are at the octets of the other
+ * extended property services above. KNX 03_03_07 v02.01.01 3.4.8.1 and 3.4.8.2: the request up to the input data
+ * (Figure 63), the response with the return_code and the output data (Figure 64).
+ */
+constexpr uint8_t FUNCTION_PROPERTY_EXT_INPUT_OFFSET = 7;       //!< first octet of the input data of a request
+constexpr uint8_t FUNCTION_PROPERTY_EXT_RETURN_CODE_OFFSET = 7; //!< return_code of the response
+constexpr uint8_t FUNCTION_PROPERTY_EXT_OUTPUT_OFFSET = 8;      //!< first octet of the output data of the response
+
+/**
+ * Octets of A_FunctionPropertyCommand, A_FunctionPropertyState_Read and A_FunctionPropertyState_Response, counted from
+ * the TPCI octet; the object index and the property id are at the octets of the property services above. KNX 03_03_07
+ * v02.01.01 3.4.7.1 and 3.4.7.2: the request up to the input data (Figures 59 and 60), the response with the
+ * return_code and the output data (Figure 61).
+ */
+constexpr uint8_t FUNCTION_PROPERTY_INPUT_OFFSET = 4;       //!< first octet of the input data of a request
+constexpr uint8_t FUNCTION_PROPERTY_RETURN_CODE_OFFSET = 4; //!< return_code of the response
+constexpr uint8_t FUNCTION_PROPERTY_OUTPUT_OFFSET = 5;      //!< first octet of the output data of the response
 
 // A_UserMemory_Read, A_UserMemory_Write and A_UserMemory_Response, counted from the TPCI octet: the address extension
 // in bit 7..4 and the number in bit 3..0 of the octet behind the APCI, the 16 bit address, the data

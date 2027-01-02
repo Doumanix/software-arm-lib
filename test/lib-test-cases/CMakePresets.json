@@ -53,6 +53,18 @@
             }
         },
         {
+            "name": "x64_systemb_extended",
+            "displayName": "x64 System B extended property services Target",
+            "description": "x64 with SBLIB_MAX_APDU_LENGTH 254 and the extended property services of the System B core",
+            "hidden": false,
+            "inherits": [
+                "x64_lf254"
+            ],
+            "cacheVariables": {
+                "SBLIB_SYSTEMB_EXTENDED_SERVICES": "ON"
+            }
+        },
+        {
             "name": "x64_nomirror",
             "displayName": "x64 without user EEPROM pointers",
             "description": "operator[] and userMemoryPtr() on the user EEPROM fail, runs the MASK0701 and BCU2 suites",
@@ -209,6 +221,30 @@
             ]
         },
         {
+            "name": "debug-x64-systemb-extended",
+            "configurePreset": "x64_systemb_extended",
+            "configuration": "Debug",
+            "displayName": "x64 System B extended property services Debug Build",
+            "description": "Build the x64 target with the extended property services in Debug configuration",
+            "hidden": false,
+            "verbose": true,
+            "targets": [
+                "lib-test-cases_x64"
+            ]
+        },
+        {
+            "name": "release-x64-systemb-extended",
+            "configurePreset": "x64_systemb_extended",
+            "configuration": "Release",
+            "displayName": "x64 System B extended property services Release Build",
+            "description": "Build the x64 target with the extended property services in Release configuration",
+            "hidden": false,
+            "verbose": true,
+            "targets": [
+                "lib-test-cases_x64"
+            ]
+        },
+        {
             "name": "debug-x64-nomirror",
             "configurePreset": "x64_nomirror",
             "configuration": "Debug",
@@ -332,6 +368,28 @@
             "configuration": "Debug",
             "displayName": "x64 bus options Debug Test",
             "description": "Run tests for the x64 target with the optional bus hooks in Debug configuration",
+            "hidden": false,
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "test-debug-x64-systemb-extended",
+            "configurePreset": "x64_systemb_extended",
+            "configuration": "Debug",
+            "displayName": "x64 System B extended property services Debug Test",
+            "description": "Run tests for the x64 target with the extended property services in Debug configuration",
+            "hidden": false,
+            "output": {
+                "outputOnFailure": true
+            }
+        },
+        {
+            "name": "test-release-x64-systemb-extended",
+            "configurePreset": "x64_systemb_extended",
+            "configuration": "Release",
+            "displayName": "x64 System B extended property services Release Test",
+            "description": "Run tests for the x64 target with the extended property services in Release configuration",
             "hidden": false,
             "output": {
                 "outputOnFailure": true

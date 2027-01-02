@@ -64,6 +64,17 @@ option(SBLIB_SYSTEMB_WRITE_GUARD "Ask SystemBHost::writeAllowed() before a servi
 # before.
 option(SBLIB_SYSTEMB_COUPLER_SERVICES "Serve the coupler specific services in the System B core." OFF)
 
+# Extended services of the System B core: A_PropertyExtValue_Read, _WriteCon, _WriteUnCon, _InfoReport,
+# A_PropertyExtDescription_Read, A_FunctionPropertyExtCommand, A_FunctionPropertyExtState_Read, A_FunctionPropertyCommand,
+# A_FunctionPropertyState_Read (KNX 03_03_07 3.4.3.2, 3.4.5, 3.4.7, 3.4.8) and A_MemoryExtended_Read and _Write (3.4.9),
+# see systemb_services_extended.cpp and systemb_services_extended_memory.cpp. A KNXnet/IP router needs them for its
+# function property. OFF is the default: the library is built as before.
+option(SBLIB_SYSTEMB_EXTENDED_SERVICES "Serve the extended services in the System B core." OFF)
+if(SBLIB_SYSTEMB_EXTENDED_SERVICES AND SBLIB_MAX_APDU_LENGTH LESS 16)
+    message(FATAL_ERROR "SBLIB_SYSTEMB_EXTENDED_SERVICES needs SBLIB_MAX_APDU_LENGTH 16 or more (found ${SBLIB_MAX_APDU_LENGTH}): "
+            "the A_PropertyExtDescription_Response has 16 octets behind the TPCI octet, more than a standard frame holds")
+endif()
+
 # Bus monitor hook: every frame on the bus (also faulty ones and acknowledges) with its status and the time of its start
 # bit, Bus::monitorMode(), Bus::monitorRead(). RP2350 only (the time comes from its edge capture).
 # OFF is the default: the library is built as before. The ring holds SBLIB_BUS_MONITOR_DEPTH entries (a power of 2).
@@ -143,6 +154,7 @@ if(SBLIB_MCU STREQUAL "RP2350")
         $<$<NOT:$<STREQUAL:${SBLIB_SYSTEMB_USER_EEPROM_SIZE},3072>>:SBLIB_SYSTEMB_USER_EEPROM_SIZE=${SBLIB_SYSTEMB_USER_EEPROM_SIZE}>
         $<$<BOOL:${SBLIB_SYSTEMB_WRITE_GUARD}>:SBLIB_SYSTEMB_WRITE_GUARD>
         $<$<BOOL:${SBLIB_SYSTEMB_COUPLER_SERVICES}>:SBLIB_SYSTEMB_COUPLER_SERVICES>
+        $<$<BOOL:${SBLIB_SYSTEMB_EXTENDED_SERVICES}>:SBLIB_SYSTEMB_EXTENDED_SERVICES>
         $<$<BOOL:${SBLIB_BUS_MONITOR}>:SBLIB_BUS_MONITOR>
         $<$<BOOL:${SBLIB_BUS_MONITOR}>:SBLIB_BUS_MONITOR_DEPTH=${SBLIB_BUS_MONITOR_DEPTH}>
         $<$<BOOL:${SBLIB_BUS_ACK_FILTER}>:SBLIB_BUS_ACK_FILTER>
@@ -279,7 +291,8 @@ foreach(target ${TARGET_ARM} ${TARGET_ARM_OG} ${TARGET_X86} ${TARGET_X64})
         $<$<NOT:$<STREQUAL:${SBLIB_BUS_EXTRA_ADDRESSES},0>>:SBLIB_BUS_EXTRA_ADDRESSES=${SBLIB_BUS_EXTRA_ADDRESSES}>
         $<$<NOT:$<STREQUAL:${SBLIB_SYSTEMB_USER_EEPROM_SIZE},3072>>:SBLIB_SYSTEMB_USER_EEPROM_SIZE=${SBLIB_SYSTEMB_USER_EEPROM_SIZE}>
         $<$<BOOL:${SBLIB_SYSTEMB_WRITE_GUARD}>:SBLIB_SYSTEMB_WRITE_GUARD>
-        $<$<BOOL:${SBLIB_SYSTEMB_COUPLER_SERVICES}>:SBLIB_SYSTEMB_COUPLER_SERVICES>)
+        $<$<BOOL:${SBLIB_SYSTEMB_COUPLER_SERVICES}>:SBLIB_SYSTEMB_COUPLER_SERVICES>
+        $<$<BOOL:${SBLIB_SYSTEMB_EXTENDED_SERVICES}>:SBLIB_SYSTEMB_EXTENDED_SERVICES>)
     # The LPC targets stop with an #error in bus.h when the option is on
     target_compile_definitions(${target} PUBLIC
         $<$<BOOL:${SBLIB_BUS_MONITOR}>:SBLIB_BUS_MONITOR>

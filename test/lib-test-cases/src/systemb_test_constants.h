@@ -1,6 +1,6 @@
 /*
  * Values of the interface objects of SYSTEM B that the tests of the System B core and the protocol tests of SYSTEM B
- * send and expect: load states, load events, error codes and access octets.
+ * send and expect: load states, load events, error codes, Return Codes and access octets.
  *
  * This program is free software; you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -22,6 +22,24 @@ constexpr uint8_t LOAD_EVENT_START = 0x01;
 constexpr uint8_t LOAD_EVENT_COMPLETED = 0x02;
 constexpr uint8_t LOAD_EVENT_ADDITIONAL = 0x03; //!< Additional Load Controls
 constexpr uint8_t LOAD_EVENT_UNLOAD = 0x04;
+
+// Return Codes of the extended services (KNX 03_03_07 v02.01.01 3.4.5.5)
+constexpr uint8_t RETURN_CODE_SUCCESS = 0x00;          //!< E_SUCCESS
+constexpr uint8_t RETURN_CODE_MEMORY_ERROR = 0xF1;     //!< E_MEMORY_ERROR
+constexpr uint8_t RETURN_CODE_COMMAND_INVALID = 0xF2;  //!< E_COMMAND_INVALID
+constexpr uint8_t RETURN_CODE_LENGTH_EXCEEDS = 0xF4;   //!< E_LENGTH_EXCEEDS_MAX_APDU_LENGTH
+constexpr uint8_t RETURN_CODE_DATA_MIN = 0xF6;         //!< E_DATA_MIN
+constexpr uint8_t RETURN_CODE_DATA_VOID = 0xF8;        //!< E_DATA_VOID
+constexpr uint8_t RETURN_CODE_WRITE_ONLY = 0xFA;       //!< E_ACCESS_WRITE_ONLY
+constexpr uint8_t RETURN_CODE_READ_ONLY = 0xFB;        //!< E_ACCESS_READ_ONLY
+constexpr uint8_t RETURN_CODE_ACCESS_DENIED = 0xFC;    //!< E_ACCESS_DENIED
+constexpr uint8_t RETURN_CODE_VOID = 0xFD;             //!< E_ADDRESS_VOID
+constexpr uint8_t RETURN_CODE_ERROR = 0xFF;            //!< E_ERROR
+
+// the data of a write to a PDT_CONTROL property, a load event (KNX 03_05_01 v01.10.01 4.2.5), and the run event Restart
+// of PID_RUN_STATE_CONTROL (4.24.2.3.2 Table 96)
+constexpr uint8_t CONTROL_EVENT_SIZE = 10;
+constexpr uint8_t RUN_EVENT_RESTART = 1;
 
 // PID_ERROR_CODE (KNX 03_05_01 4.2.28) and its values (DPT_ErrorClass_System, 03_07_02 20.011)
 constexpr uint8_t PID_ERROR_CODE_TEST = 0x1C;

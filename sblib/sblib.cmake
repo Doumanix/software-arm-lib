@@ -120,6 +120,7 @@ set(SBLIB_KNX_SRC
         inc/sblib/eib/property_types.h
         inc/sblib/eib/serial_number.h
         inc/sblib/eib/systemb.h
+        inc/sblib/eib/systemb/access.h
         inc/sblib/eib/systemb/host.h
         inc/sblib/eib/systemb/layout.h
         inc/sblib/eib/systemb/management_link.h
@@ -191,6 +192,7 @@ set(SBLIB_KNX_SRC
         src/eib/systemb.cpp
         src/eib/systemb/systemb_properties.cpp
         src/eib/systemb/systemb_property_object_list.cpp
+        src/eib/systemb/systemb_property_object_list_extended.cpp
         src/eib/systemb/systemb_services.cpp
         src/eib/systemb/systemb_services_broadcast.cpp
         src/eib/systemb/systemb_services_coupler.cpp

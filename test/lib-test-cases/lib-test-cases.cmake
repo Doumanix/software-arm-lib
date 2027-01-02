@@ -156,6 +156,20 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_spi_eeprom.cpp
 )
 include(${CMAKE_CURRENT_LIST_DIR}/src/knx/mask0705_tests.cmake)
+# The extended services of the System B core (option SBLIB_SYSTEMB_EXTENDED_SERVICES, preset
+# x64_systemb_extended); without the option the core does not serve them
+if(SBLIB_SYSTEMB_EXTENDED_SERVICES)
+    # the frames of these tests hold the largest APDU of the preset x64_systemb_extended
+    if(NOT SBLIB_MAX_APDU_LENGTH EQUAL 254)
+        message(FATAL_ERROR "The tests of the extended services need SBLIB_MAX_APDU_LENGTH 254 (found ${SBLIB_MAX_APDU_LENGTH}), "
+                "use the preset x64_systemb_extended")
+    endif()
+    list(APPEND SBLIB_LIB_TEST_CASES_SRC
+        src/test_systemb_property_object_list_instance.cpp
+    )
+else()
+    list(APPEND SBLIB_LIB_TEST_CASES_SRC src/test_systemb_services_extended_off.cpp)
+endif()
 # Group objects with values above 14 octets need L_Data_Extended frames (preset x64_lf254)
 if(SBLIB_MAX_APDU_LENGTH GREATER 15)
     list(APPEND SBLIB_LIB_TEST_CASES_SRC src/test_com_objects_lf.cpp src/test_prot_framework_lf.cpp)

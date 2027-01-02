@@ -23,6 +23,7 @@
 #define SBLIB_EIB_SYSTEMB_PROPERTY_OBJECT_LIST_H_
 
 #include <sblib/eib/property_types.h>
+#include <sblib/eib/systemb/access.h>
 #include <cstdint>
 
 /**
@@ -178,6 +179,20 @@ public:
 
     /// @return the property @p id of the object @p objectIdx, nullptr if there is none
     [[nodiscard]] const PropertyEntry* property(uint8_t objectIdx, PropertyID id) const;
+
+    /**
+     * @brief Finds an interface object by its type and its instance (KNX 03_03_07 v02.01.01 3.4.5.1, the addressing
+     *        of the extended property services).
+     * @details The instance is the position among the objects of the type in the order of the list, the first one has
+     *          the instance 1. An object without a handler counts as not there and has no instance.
+     *          Defined in systemb_property_object_list_extended.cpp, which the CMake option
+     *          SBLIB_SYSTEMB_EXTENDED_SERVICES builds.
+     * @param objectType  the object type, any value of the 16 bit field of the request
+     * @param instance    the object instance, 12 bit in the request
+     * @param objectIdx   the index of the object, only set if it is found
+     * @return false if the instance is 0 or the list has fewer objects of the type
+     */
+    [[nodiscard]] bool objectIndex(InterfaceObjectType objectType, uint16_t instance, uint8_t& objectIdx) const;
 
     /**
      * @brief A_PropertyValue_Read (KNX 03_03_07 v02.01.01 3.4.4.1).
