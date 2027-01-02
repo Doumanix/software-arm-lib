@@ -79,6 +79,21 @@ namespace
                 returnCode};
     }
 
+    /// The request A_FunctionPropertyExtCommand or _State_Read (3.4.8.1, 3.4.8.2) of the property @p propertyId of the
+    /// object type @p typeHigh, @p typeLow, with one octet of input data
+    Octets functionRequest(const uint8_t apci, const uint8_t typeHigh = USER_TYPE_HIGH,
+                           const uint8_t typeLow = USER_TYPE_LOW, const uint8_t propertyId = PID_FUNCTION_OCTET)
+    {
+        return {TPCI_EXT, apci, typeHigh, typeLow, INSTANCE_HIGH, INSTANCE_1_ID_HIGH_0, propertyId, FUNCTION_INPUT};
+    }
+
+    /// The response A_FunctionPropertyExtState_Response (3.4.8.3 Figure 64) with the Return Code and no output data
+    Octets functionResponse(const uint8_t returnCode)
+    {
+        return {TPCI_EXT,      APCI_EXT_FUNCTION_RESPONSE, USER_TYPE_HIGH,     USER_TYPE_LOW,
+                INSTANCE_HIGH, INSTANCE_1_ID_HIGH_0,       PID_FUNCTION_OCTET, returnCode};
+    }
+
     /// @return the response of the last request of @p f, empty if there is none
     template<class Fixture>
     Octets answer(const Fixture& f, const SystemBServiceResult result)
@@ -90,6 +105,57 @@ namespace
         return Octets(f.response, f.response + f.responseLength + 1);
     }
 
+    /// The request A_FunctionPropertyCommand or _State_Read (3.4.7.1, 3.4.7.2) of the function test property
+    Octets oldFunctionRequest(const ApciCommand apci, const uint8_t propertyId = PID_FUNCTION_OCTET)
+    {
+        return {static_cast<uint8_t>(apci >> APCI_HIGH_Pos), static_cast<uint8_t>(apci), FIRST_USER_OBJECT, propertyId,
+                FUNCTION_INPUT};
+    }
+
+    /// The response A_FunctionPropertyState_Response (3.4.7.3) with the Return Code and the output data
+    Octets oldFunctionResponse(const uint8_t returnCode, const Octets& output = {})
+    {
+        Octets response = {static_cast<uint8_t>(APCI_FUNCTIONPROPERTY_STATE_RESPONSE_PDU >> APCI_HIGH_Pos),
+                           static_cast<uint8_t>(APCI_FUNCTIONPROPERTY_STATE_RESPONSE_PDU), FIRST_USER_OBJECT,
+                           PID_FUNCTION_OCTET, returnCode};
+        response.insert(response.end(), output.begin(), output.end());
+        return response;
+    }
+
+    // the address table object (object type 1) with PID_LOAD_STATE_CONTROL (PDT_CONTROL), which a load event changes
+    constexpr uint8_t ADDRESS_TABLE_TYPE_LOW = 0x01;
+    constexpr auto PID_LOAD_STATE_CONTROL_OCTET = static_cast<uint8_t>(PID_LOAD_STATE_CONTROL);
+
+    /// The request A_FunctionPropertyExtCommand of the load state control of the address table with the load event
+    /// Start Loading (3.4.8.4, 03_05_01 4.2.5: the 10 octets of a Load Control)
+    Octets loadEventRequest()
+    {
+        Octets request = {TPCI_EXT,
+                          APCI_EXT_FUNCTION_COMMAND,
+                          DEVICE_TYPE_HIGH,
+                          ADDRESS_TABLE_TYPE_LOW,
+                          INSTANCE_HIGH,
+                          INSTANCE_1_ID_HIGH_0,
+                          PID_LOAD_STATE_CONTROL_OCTET,
+                          LOAD_EVENT_START};
+        request.resize(request.size() + CONTROL_EVENT_SIZE - 1, 0);
+        return request;
+    }
+
+    /// The response of the load state control of the address table: the Return Code and the state, if there is one
+    Octets loadStateResponse(const uint8_t returnCode, const Octets& state)
+    {
+        Octets response = {TPCI_EXT,
+                           APCI_EXT_FUNCTION_RESPONSE,
+                           DEVICE_TYPE_HIGH,
+                           ADDRESS_TABLE_TYPE_LOW,
+                           INSTANCE_HIGH,
+                           INSTANCE_1_ID_HIGH_0,
+                           PID_LOAD_STATE_CONTROL_OCTET,
+                           returnCode};
+        response.insert(response.end(), state.begin(), state.end());
+        return response;
+    }
 } // namespace
 
 // 3.4.5.2: A_PropertyExtValue_WriteCon to PID_RANGE of the user object (TSSJ 4.2.12) is answered with nr_of_elem and
@@ -194,6 +260,166 @@ TEST_CASE("SystemBServices write guard A_PropertyExtValue_WriteUnCon", "[systemb
     {
         CHECK(f.request(APCI_PROPERTY_EXT_VALUE_WRITE_UN_CON_PDU, write.data(), lengthOf(write.size() - 4)) ==
               SystemBServiceResult::NoResponse);
+        CHECK(f.host.writeQuestions == 0);
+    }
+}
+
+// 3.4.8.1: A_FunctionPropertyExtCommand calls the function; a command that the host refuses is answered with
+// E_ACCESS_DENIED and no output data, and the function is not called. 3.4.8.2:
+// A_FunctionPropertyExtState_Read only reads, so it never asks
+TEST_CASE("SystemBServices write guard A_FunctionPropertyExtCommand", "[systemb][services][ext][write-guard]")
+{
+    ExtendedFixture f;
+    const Octets command = functionRequest(APCI_EXT_FUNCTION_COMMAND);
+
+    SECTION("allowed: the function is called, asked once")
+    {
+        const Octets response =
+                answer(f, f.request(APCI_FUNCTION_PROPERTY_EXT_COMMAND_PDU, command.data(), lengthOf(command.size())));
+        REQUIRE(response.size() > 1);
+        CHECK(response[response.size() - 2] == RETURN_CODE_SUCCESS);
+        CHECK(f.firstHandler.functionCalls == 1);
+        CHECK(f.host.writeQuestions == 1);
+    }
+
+    SECTION("refused: E_ACCESS_DENIED without data, the function is not called, asked once")
+    {
+        f.host.writesAllowed = false;
+        CHECK(answer(f, f.request(APCI_FUNCTION_PROPERTY_EXT_COMMAND_PDU, command.data(), lengthOf(command.size()))) ==
+              functionResponse(RETURN_CODE_ACCESS_DENIED));
+        CHECK(f.firstHandler.functionCalls == 0);
+        CHECK(f.host.writeQuestions == 1);
+    }
+
+    SECTION("the state read of a refusing host: the function is called, the host is not asked")
+    {
+        f.host.writesAllowed = false;
+        const Octets stateRead = functionRequest(APCI_EXT_FUNCTION_STATE_READ);
+        REQUIRE(f.request(APCI_FUNCTION_PROPERTY_EXT_STATE_READ_PDU, stateRead.data(), lengthOf(stateRead.size())) ==
+                SystemBServiceResult::Response);
+        CHECK(f.firstHandler.functionCalls == 1);
+        CHECK(f.firstHandler.lastAccess == SystemBFunctionAccess::StateRead);
+        CHECK(f.host.writeQuestions == 0);
+    }
+
+    SECTION("a property that is no function: E_DATA_TYPE_CONFLICT, the host is not asked")
+    {
+        const Octets noFunction =
+                functionRequest(APCI_EXT_FUNCTION_COMMAND, USER_TYPE_HIGH, USER_TYPE_LOW, PID_TABLE_OCTET);
+        REQUIRE(f.request(APCI_FUNCTION_PROPERTY_EXT_COMMAND_PDU, noFunction.data(), lengthOf(noFunction.size())) ==
+                SystemBServiceResult::Response);
+        CHECK(f.firstHandler.functionCalls == 0);
+        CHECK(f.host.writeQuestions == 0);
+    }
+
+    SECTION("an object that is not there: E_ADDRESS_VOID, the host is not asked")
+    {
+        const Octets notThere =
+                functionRequest(APCI_EXT_FUNCTION_COMMAND, DEVICE_TYPE_HIGH, NOT_THERE_TYPE_LOW, PID_FUNCTION_OCTET);
+        const Octets response = answer(
+                f, f.request(APCI_FUNCTION_PROPERTY_EXT_COMMAND_PDU, notThere.data(), lengthOf(notThere.size())));
+        REQUIRE(response.size() > 1);
+        CHECK(response[response.size() - 1] == RETURN_CODE_VOID);
+        CHECK(f.host.writeQuestions == 0);
+    }
+
+    SECTION("a request without the input data octets: ignored, the host is not asked")
+    {
+        CHECK(f.request(APCI_FUNCTION_PROPERTY_EXT_COMMAND_PDU, command.data(), lengthOf(command.size() - 4)) ==
+              SystemBServiceResult::NoResponse);
+        CHECK(f.host.writeQuestions == 0);
+    }
+}
+
+// 3.4.7.1: the old A_FunctionPropertyCommand and 3.4.7.2 the State_Read, as the extended services
+TEST_CASE("SystemBServices write guard A_FunctionPropertyCommand", "[systemb][services][function][write-guard]")
+{
+    ExtendedFixture f;
+    const Octets command = oldFunctionRequest(APCI_FUNCTIONPROPERTY_COMMAND_PDU);
+
+    SECTION("allowed: the function is called, asked once")
+    {
+        // the function answers its input data as output data
+        CHECK(answer(f, f.request(APCI_FUNCTIONPROPERTY_COMMAND_PDU, command.data(), lengthOf(command.size()))) ==
+              oldFunctionResponse(RETURN_CODE_SUCCESS, {FUNCTION_INPUT}));
+        CHECK(f.firstHandler.functionCalls == 1);
+        CHECK(f.host.writeQuestions == 1);
+    }
+
+    SECTION("refused: E_ACCESS_DENIED without data, the function is not called, asked once")
+    {
+        f.host.writesAllowed = false;
+        CHECK(answer(f, f.request(APCI_FUNCTIONPROPERTY_COMMAND_PDU, command.data(), lengthOf(command.size()))) ==
+              oldFunctionResponse(RETURN_CODE_ACCESS_DENIED));
+        CHECK(f.firstHandler.functionCalls == 0);
+        CHECK(f.host.writeQuestions == 1);
+    }
+
+    SECTION("the state read of a refusing host: the function is called, the host is not asked")
+    {
+        f.host.writesAllowed = false;
+        const Octets stateRead = oldFunctionRequest(APCI_FUNCTIONPROPERTY_STATE_READ_PDU);
+        REQUIRE(f.request(APCI_FUNCTIONPROPERTY_STATE_READ_PDU, stateRead.data(), lengthOf(stateRead.size())) ==
+                SystemBServiceResult::Response);
+        CHECK(f.firstHandler.functionCalls == 1);
+        CHECK(f.host.writeQuestions == 0);
+    }
+
+    SECTION("a property that is no function: no Return Code, the host is not asked")
+    {
+        const Octets noFunction = oldFunctionRequest(APCI_FUNCTIONPROPERTY_COMMAND_PDU, PID_TABLE_OCTET);
+        REQUIRE(f.request(APCI_FUNCTIONPROPERTY_COMMAND_PDU, noFunction.data(), lengthOf(noFunction.size())) ==
+                SystemBServiceResult::Response);
+        CHECK(f.firstHandler.functionCalls == 0);
+        CHECK(f.host.writeQuestions == 0);
+    }
+
+    SECTION("a request without the property id: ignored, the host is not asked")
+    {
+        CHECK(f.request(APCI_FUNCTIONPROPERTY_COMMAND_PDU, command.data(), lengthOf(command.size() - 2)) ==
+              SystemBServiceResult::NoResponse);
+        CHECK(f.host.writeQuestions == 0);
+    }
+}
+
+// 3.4.8.4: A_FunctionPropertyExtCommand to a PDT_CONTROL property carries out the load event; a command that the host
+// refuses is E_ACCESS_DENIED without the state, and the load state stays. The state read of the property reads only
+TEST_CASE("SystemBServices write guard A_FunctionPropertyExtCommand to a PDT_CONTROL property",
+          "[systemb][services][ext][function][write-guard]")
+{
+    ExtendedFixture f;
+    const Octets command = loadEventRequest();
+
+    SECTION("allowed: the load event is carried out, asked once")
+    {
+        CHECK(answer(f, f.request(APCI_FUNCTION_PROPERTY_EXT_COMMAND_PDU, command.data(), lengthOf(command.size()))) ==
+              loadStateResponse(RETURN_CODE_SUCCESS, {LOAD_STATE_LOADING}));
+        CHECK(f.store.loadState(ADDRESS_TABLE) == LOAD_STATE_LOADING);
+        CHECK(f.host.writeQuestions == 1);
+    }
+
+    SECTION("refused: E_ACCESS_DENIED, the load state stays, asked once")
+    {
+        f.host.writesAllowed = false;
+        CHECK(answer(f, f.request(APCI_FUNCTION_PROPERTY_EXT_COMMAND_PDU, command.data(), lengthOf(command.size()))) ==
+              loadStateResponse(RETURN_CODE_ACCESS_DENIED, {}));
+        CHECK(f.store.loadState(ADDRESS_TABLE) == LOAD_STATE_UNLOADED);
+        CHECK(f.host.writeQuestions == 1);
+    }
+
+    SECTION("the state read of a refusing host: the state is read, the host is not asked")
+    {
+        f.host.writesAllowed = false;
+        const Octets stateRead = {TPCI_EXT,
+                                  APCI_EXT_FUNCTION_STATE_READ,
+                                  DEVICE_TYPE_HIGH,
+                                  ADDRESS_TABLE_TYPE_LOW,
+                                  INSTANCE_HIGH,
+                                  INSTANCE_1_ID_HIGH_0,
+                                  PID_LOAD_STATE_CONTROL_OCTET};
+        CHECK(answer(f, f.request(APCI_FUNCTION_PROPERTY_EXT_STATE_READ_PDU, stateRead.data(),
+                                  lengthOf(stateRead.size()))) ==
+              loadStateResponse(RETURN_CODE_SUCCESS, {LOAD_STATE_UNLOADED}));
         CHECK(f.host.writeQuestions == 0);
     }
 }

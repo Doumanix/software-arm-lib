@@ -58,6 +58,15 @@ namespace
     constexpr uint8_t PROPERTY_EXT_RETURN_CODE_LENGTH = 1;
     /// A_PropertyExtValue_WriteConRes: the Return Code is the octet behind the start index (3.4.5.2 Figure 52)
     constexpr uint8_t PROPERTY_EXT_WRITE_RESPONSE_LENGTH = PROPERTY_EXT_DATA_OFFSET + 1 - TPCI_OCTET_COUNT;
+
+    // The function property services: a request has the octets up to the property id and no input data at least
+    // (3.4.8.1 Figure 62, 3.4.8.2 Figure 63), the response the Return Code in front of the output data (Figure 64)
+    constexpr uint8_t FUNCTION_PROPERTY_EXT_PDU_SIZE = FUNCTION_PROPERTY_EXT_INPUT_OFFSET;
+
+    // The same for the old services (3.4.7.1, 3.4.7.2 Figures 59 and 60, 3.4.7.3, Figure 61); a response without a hit
+    // ends behind the property id
+    constexpr uint8_t FUNCTION_PROPERTY_PDU_SIZE = FUNCTION_PROPERTY_INPUT_OFFSET;
+    constexpr uint8_t FUNCTION_PROPERTY_NO_HIT_LENGTH = FUNCTION_PROPERTY_RETURN_CODE_OFFSET - TPCI_OCTET_COUNT;
 } // namespace
 
 SystemBServiceResult SystemBServices::extendedService(const ApciCommand apciCmd, const uint8_t* apdu,
@@ -79,6 +88,18 @@ SystemBServiceResult SystemBServices::extendedService(const ApciCommand apciCmd,
 
         case APCI_PROPERTY_EXT_DESCRIPTION_READ_PDU:
             return propertyExtDescription(apdu, apduLength, response, responseLength);
+
+        case APCI_FUNCTION_PROPERTY_EXT_COMMAND_PDU:
+            return functionPropertyExt(SystemBFunctionAccess::Command, apdu, apduLength, response, responseLength);
+
+        case APCI_FUNCTION_PROPERTY_EXT_STATE_READ_PDU:
+            return functionPropertyExt(SystemBFunctionAccess::StateRead, apdu, apduLength, response, responseLength);
+
+        case APCI_FUNCTIONPROPERTY_COMMAND_PDU:
+            return functionProperty(SystemBFunctionAccess::Command, apdu, apduLength, response, responseLength);
+
+        case APCI_FUNCTIONPROPERTY_STATE_READ_PDU:
+            return functionProperty(SystemBFunctionAccess::StateRead, apdu, apduLength, response, responseLength);
 
         default:
             return SystemBServiceResult::NotHandled;
@@ -236,6 +257,87 @@ SystemBServiceResult SystemBServices::propertyExtDescription(const uint8_t* apdu
     response[PROPERTY_EXT_DESCRIPTION_MAX_ELEM_LOW_OFFSET] = static_cast<uint8_t>(description.maxElements);
     response[PROPERTY_EXT_DESCRIPTION_ACCESS_OFFSET] = description.access;
     return SystemBServiceResult::Response;
+}
+
+SystemBServiceResult SystemBServices::functionPropertyExt(const SystemBFunctionAccess access, const uint8_t* apdu,
+                                                          const uint8_t apduLength, uint8_t* response,
+                                                          uint8_t& responseLength)
+{
+    if (tooShort(apduLength, FUNCTION_PROPERTY_EXT_PDU_SIZE))
+    {
+        return SystemBServiceResult::NoResponse;
+    }
+
+    apduSetApciCommand(response, APCI_FUNCTION_PROPERTY_EXT_STATE_RESPONSE_PDU, 0);
+    std::copy_n(apdu + PROPERTY_EXT_OBJECT_TYPE_HIGH_OFFSET, PROPERTY_EXT_ADDRESS_LENGTH,
+                response + PROPERTY_EXT_OBJECT_TYPE_HIGH_OFFSET);
+
+    uint8_t objectIdx = 0;
+    PropertyID id = PropertyObjectList::SELECT_BY_INDEX;
+    const auto objectType = static_cast<InterfaceObjectType>(apduExtObjectType(apdu));
+    const auto instance = apduExtInstance(apdu);
+    SystemBReturnCode code = objects.extFunctionLocate(objectType, instance, apduExtPropertyId(apdu), objectIdx, id);
+    // the access level of the property is not checked, as in the old services
+    // the host is asked last, for a command that would call the function: found and a function
+    if (WRITE_GUARD && (code == SystemBReturnCode::Success) && functionRefused(access))
+    {
+        code = SystemBReturnCode::AccessDenied;
+    }
+    const auto inputLength = static_cast<int>(apduLength + TPCI_OCTET_COUNT - FUNCTION_PROPERTY_EXT_INPUT_OFFSET);
+    responseLength = functionOutput(code, access, objectIdx, id, apdu + FUNCTION_PROPERTY_EXT_INPUT_OFFSET, inputLength,
+                                    response, FUNCTION_PROPERTY_EXT_RETURN_CODE_OFFSET);
+    return SystemBServiceResult::Response;
+}
+
+SystemBServiceResult SystemBServices::functionProperty(const SystemBFunctionAccess access, const uint8_t* apdu,
+                                                       const uint8_t apduLength, uint8_t* response,
+                                                       uint8_t& responseLength)
+{
+    if (tooShort(apduLength, FUNCTION_PROPERTY_PDU_SIZE))
+    {
+        return SystemBServiceResult::NoResponse;
+    }
+
+    const uint8_t objectIdx = apdu[PROPERTY_OBJECT_INDEX_OFFSET];
+    const auto id = static_cast<PropertyID>(apdu[PROPERTY_ID_OFFSET]);
+    apduSetApciCommand(response, APCI_FUNCTIONPROPERTY_STATE_RESPONSE_PDU, 0);
+    response[PROPERTY_OBJECT_INDEX_OFFSET] = objectIdx;
+    response[PROPERTY_ID_OFFSET] = apdu[PROPERTY_ID_OFFSET];
+
+    // An object or a property that is not there, or one that is no function, has no Return Code (3.4.7.3).
+    if (!objects.isFunctionProperty(objectIdx, id))
+    {
+        responseLength = FUNCTION_PROPERTY_NO_HIT_LENGTH;
+        return SystemBServiceResult::Response;
+    }
+
+    // the host is asked last, for a command that would call the function
+    SystemBReturnCode code = SystemBReturnCode::Success;
+    if (WRITE_GUARD && functionRefused(access))
+    {
+        code = SystemBReturnCode::AccessDenied;
+    }
+
+    const auto inputLength = static_cast<int>(apduLength + TPCI_OCTET_COUNT - FUNCTION_PROPERTY_INPUT_OFFSET);
+    responseLength = functionOutput(code, access, objectIdx, id, apdu + FUNCTION_PROPERTY_INPUT_OFFSET, inputLength,
+                                    response, FUNCTION_PROPERTY_RETURN_CODE_OFFSET);
+    return SystemBServiceResult::Response;
+}
+
+uint8_t SystemBServices::functionOutput(SystemBReturnCode located, const SystemBFunctionAccess access,
+                                        const uint8_t objectIdx, const PropertyID id, const uint8_t* input,
+                                        const int inputLength, uint8_t* response, const uint8_t returnCodeOffset)
+{
+    const auto fixedLength = static_cast<uint8_t>(returnCodeOffset + 1 - TPCI_OCTET_COUNT);
+    PropertyResponse output{response + returnCodeOffset + 1, responseRoom(fixedLength), 0, 0};
+    if (located == SystemBReturnCode::Success)
+    {
+        located = objects.extFunction(objectIdx, id, access, input, inputLength, output);
+    }
+
+    // a request that fails has no output data; the function answers its own Return Code with data (3.4.8.3)
+    response[returnCodeOffset] = static_cast<uint8_t>(located);
+    return static_cast<uint8_t>(fixedLength + output.length);
 }
 
 #endif /* SBLIB_SYSTEMB_EXTENDED_SERVICES */

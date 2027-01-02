@@ -155,6 +155,26 @@ public:
     [[nodiscard]] virtual SystemBReturnCode writeFailure(uint8_t objectIdx, const PropertyEntry& property,
                                                          uint8_t count, uint16_t start, const uint8_t* data,
                                                          int dataLength);
+
+    /**
+     * @brief Calls the function property or reads its state (KNX 03_03_07 v02.01.01 3.4.8.1, 3.4.8.2), asked by the
+     *        extended function property services for a property of the data type PDT_FUNCTION.
+     * @details The services check the object, the property and its data type themselves; the handler does the
+     *          function and names the Return Code, which is function specific and can be any value (3.4.8.3, Note 12).
+     *          It writes the output data to @ref PropertyResponse::data and sets @ref PropertyResponse::length, with
+     *          a Return Code that is an error too: a function can answer an error with data. It must not write more
+     *          than @ref PropertyResponse::capacity octets, a larger length is answered as
+     *          SystemBReturnCode::LengthExceedsMaxApduLength without data. The default does nothing and is
+     *          SystemBReturnCode::CommandInvalid, "the command is not supported by this server".
+     * @param access      whether the function is called or its state is read
+     * @param data        the input data of the request
+     * @param dataLength  octets of @p data, 0 if the request has none
+     * @param response    the output data, @ref PropertyResponse::length is 0 on the call
+     * @return the Return Code of the function
+     */
+    [[nodiscard]] virtual SystemBReturnCode functionProperty(uint8_t objectIdx, const PropertyEntry& property,
+                                                             SystemBFunctionAccess access, const uint8_t* data,
+                                                             int dataLength, PropertyResponse& response);
 #endif
 
 protected:
@@ -334,6 +354,38 @@ public:
      */
     [[nodiscard]] bool extDescriptionRead(InterfaceObjectType objectType, uint16_t instance, uint16_t propertyId,
                                           uint16_t index, PropertyDescription& description) const;
+
+    /**
+     * @brief Finds the property of an extended function property request and checks its data type (KNX 03_03_07
+     *        v02.01.01 3.4.8.3 Figure 65, up to the access rights, which are not checked).
+     * @details Finds the object and the property like extLocate(), the property id has 12 bit and is never cut. The
+     *          property must have the data type PDT_FUNCTION or PDT_CONTROL. The text of 3.4.8.3 is followed, not the
+     *          branch of Figure 65 for the data type, which has Yes and No swapped. The access rights of the property
+     *          are not checked, as in the old services (Figure 65 checks them after this call).
+     * @param objectIdx  the index of the object, only set for SystemBReturnCode::Success
+     * @param id         the property id of the object, only set for SystemBReturnCode::Success
+     * @return SystemBReturnCode::Success, AddressVoid (the object or the property is not there) or DataTypeConflict
+     *         (the property is of another data type)
+     */
+    [[nodiscard]] SystemBReturnCode extFunctionLocate(InterfaceObjectType objectType, uint16_t instance,
+                                                      uint16_t propertyId, uint8_t& objectIdx, PropertyID& id) const;
+
+    /**
+     * @brief A_FunctionPropertyExtCommand and A_FunctionPropertyExtState_Read (KNX 03_03_07 v02.01.01 3.4.8.1,
+     *        3.4.8.2) of the property that extFunctionLocate() found.
+     * @details A PDT_FUNCTION property is left to PropertyHandler::functionProperty(). A PDT_CONTROL property
+     *          (3.4.8.4) is written with extValueWrite(): the command takes exactly the 10 octets of a write, the
+     *          response holds the state that the write returns; the state read takes no data and reads the property
+     *          with extValueRead(). A PDT_CONTROL property that fails has no output data.
+     * @param response  @ref PropertyResponse::capacity is the room for the output data; @ref PropertyResponse::length
+     *                  is the length of the output data, also for a Return Code that is an error
+     * @return the Return Code of the function, SystemBReturnCode::DataVoid (the data of a PDT_CONTROL property are not
+     *         what 3.4.8.4 names), LengthExceedsMaxApduLength (the output data do not fit), AccessReadOnly (a
+     *         command to a PDT_CONTROL property that is not write enabled) or what extValueWrite() and extValueRead()
+     *         return
+     */
+    [[nodiscard]] SystemBReturnCode extFunction(uint8_t objectIdx, PropertyID id, SystemBFunctionAccess access,
+                                                const uint8_t* data, int dataLength, PropertyResponse& response) const;
 #endif
 
 private:

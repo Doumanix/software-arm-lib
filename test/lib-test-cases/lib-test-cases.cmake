@@ -45,6 +45,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_systemb_property_object_list.cpp
         src/test_systemb_services.cpp
         src/test_systemb_services_short_requests.cpp
+        src/test_systemb_services_function_property.cpp
         src/test_systemb_services_user_manufacturer_info.cpp
         src/test_systemb_services_user_memory.cpp
         src/test_systemb_store.cpp
@@ -172,6 +173,11 @@ if(SBLIB_SYSTEMB_EXTENDED_SERVICES)
         src/test_systemb_services_extended_read.cpp
         src/test_systemb_services_extended_write.cpp
         src/test_systemb_services_extended_control_element.cpp
+        src/test_systemb_property_object_list_function.cpp
+        src/test_systemb_services_extended_function.cpp
+        src/test_systemb_services_extended_function_state.cpp
+        src/test_systemb_services_extended_function_data.cpp
+        src/test_systemb_services_function_property_old.cpp
     )
 else()
     list(APPEND SBLIB_LIB_TEST_CASES_SRC src/test_systemb_services_extended_off.cpp)

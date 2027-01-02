@@ -56,5 +56,12 @@ enum class SystemBPropertyAccess : uint8_t
     Write
 };
 
+/// What a request of the extended function property services asks of a function property
+enum class SystemBFunctionAccess : uint8_t
+{
+    Command,  //!< A_FunctionPropertyExtCommand: calls the function with the input data
+    StateRead //!< A_FunctionPropertyExtState_Read: reads the state of the function
+};
+
 #endif /* SBLIB_EIB_SYSTEMB_ACCESS_H_ */
 /** @}*/

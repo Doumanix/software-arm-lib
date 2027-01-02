@@ -199,6 +199,20 @@ private:
         const PropertyEntry* property = objects.property(objectIdx, id);
         return (property != nullptr) && property->writable() && !writeAllowed();
     }
+    /**
+     * @return true if @p access is a command and the host refuses it (@ref writeAllowed); always false without the
+     *         write guard. A state read never asks.
+     * @details Inline, so that without the write guard, where the function services don't call it, no code is
+     *          generated.
+     */
+    [[nodiscard]] bool functionRefused(const SystemBFunctionAccess access)
+    {
+        if constexpr (!WRITE_GUARD)
+        {
+            return false;
+        }
+        return (access == SystemBFunctionAccess::Command) && !writeAllowed();
+    }
     /// A_PropertyDescription_Read (KNX 03_03_07 v02.01.01 3.4.3)
     SystemBServiceResult propertyDescription(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                              uint8_t& responseLength);
@@ -227,6 +241,36 @@ private:
     /// A_PropertyExtDescription_Read (KNX 03_03_07 v02.01.01 3.4.3.2)
     SystemBServiceResult propertyExtDescription(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                                 uint8_t& responseLength);
+    /**
+     * @brief A_FunctionPropertyExtCommand and A_FunctionPropertyExtState_Read (KNX 03_03_07 v02.01.01 3.4.8.1,
+     *        3.4.8.2): the response is an A_FunctionPropertyExtState_Response with the Return Code and the output data.
+     * @details With the write guard a command asks the host when the function would be called, a refusal is
+     *          E_ACCESS_DENIED without output data; the state read never asks.
+     */
+    SystemBServiceResult functionPropertyExt(SystemBFunctionAccess access, const uint8_t* apdu, uint8_t apduLength,
+                                             uint8_t* response, uint8_t& responseLength);
+    /**
+     * @brief A_FunctionPropertyCommand and A_FunctionPropertyState_Read (KNX 03_03_07 v02.01.01 3.4.7.1, 3.4.7.2): the
+     *        response is an A_FunctionPropertyState_Response, built as the one of the extended services.
+     * @details The object is addressed by its index and the property by its id; the id 0 selects nothing here. An
+     *          object or a property that is not there, or one that is not PDT_FUNCTION (a PDT_CONTROL property too),
+     *          is answered with the object index and the property id only (3.4.7.3). With the write guard a command
+     *          asks the host when the function would be called, as in the extended service.
+     */
+    SystemBServiceResult functionProperty(SystemBFunctionAccess access, const uint8_t* apdu, uint8_t apduLength,
+                                          uint8_t* response, uint8_t& responseLength);
+    /**
+     * @brief What both function services have in common: the call of the function and the Return Code and the output
+     *        data of the response.
+     * @param located         the result of finding the property; the function is only called for
+     *                        SystemBReturnCode::Success, any other code is the Return Code, without output data
+     * @param returnCodeOffset  the octet of the Return Code in the response, counted from the TPCI octet; the output
+     *                          data follow it
+     * @return the length of the response behind the TPCI octet
+     */
+    [[nodiscard]] uint8_t functionOutput(SystemBReturnCode located, SystemBFunctionAccess access, uint8_t objectIdx,
+                                         PropertyID id, const uint8_t* input, int inputLength, uint8_t* response,
+                                         uint8_t returnCodeOffset);
     /**
      * @brief A_UserMemory_Read and A_UserMemory_Write (KNX 03_03_07 v02.01.01 3.5.6.2, 3.5.6.3) with verify (KNX
      *        03_05_01 v01.10.01 4.2.14), only T_Data_Connected (03_03_07 v02.01.01 Table 1); see the user memory in the

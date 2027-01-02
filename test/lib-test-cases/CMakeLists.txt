@@ -319,6 +319,10 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
     )
     target_compile_definitions(${TARGET_SYSTEMB_COUPLER} PRIVATE
         SBLIB_SYSTEMB_COUPLER_SERVICES SBLIB_SYSTEMB_WRITE_GUARD)
+    # with the extended services too, all three options are built together, as the core of a router is
+    if(SBLIB_SYSTEMB_EXTENDED_SERVICES)
+        target_sources(${TARGET_SYSTEMB_COUPLER} PRIVATE src/test_systemb_services_function_property_coupler.cpp)
+    endif()
     foreach(target ${TARGET_SYSTEMB_CORE} ${TARGET_SYSTEMB_WRITE_GUARD} ${TARGET_SYSTEMB_COUPLER})
         target_include_directories(${target} PRIVATE
             ${CATCH_PATH}/inc

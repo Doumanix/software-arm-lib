@@ -248,6 +248,83 @@ PropertyHandler::writeFailure([[maybe_unused]] const uint8_t objectIdx, [[maybe_
     return SystemBReturnCode::DataVoid;
 }
 
+SystemBReturnCode PropertyObjectList::extFunctionLocate(const InterfaceObjectType objectType, const uint16_t instance,
+                                                        const uint16_t propertyId, uint8_t& objectIdx,
+                                                        PropertyID& id) const
+{
+    uint8_t foundIdx = 0;
+    const PropertyEntry* const entry = extProperty(objectType, instance, propertyId, foundIdx);
+    if (entry == nullptr)
+    {
+        return SystemBReturnCode::AddressVoid;
+    }
+    if ((entry->type != PDT_FUNCTION) && (entry->type != PDT_CONTROL))
+    {
+        return SystemBReturnCode::DataTypeConflict;
+    }
+
+    objectIdx = foundIdx;
+    id = entry->id;
+    return SystemBReturnCode::Success;
+}
+
+SystemBReturnCode PropertyObjectList::extFunction(const uint8_t objectIdx, const PropertyID id,
+                                                  const SystemBFunctionAccess access, const uint8_t* data,
+                                                  const int dataLength, PropertyResponse& response) const
+{
+    const PropertyEntry* const entry = property(objectIdx, id);
+    if (entry == nullptr)
+    {
+        return SystemBReturnCode::AddressVoid;
+    }
+
+    response.length = 0;
+    if (entry->type != PDT_CONTROL)
+    {
+        const SystemBReturnCode code =
+                objects[objectIdx].handler->functionProperty(objectIdx, *entry, access, data, dataLength, response);
+        if (response.length > response.capacity)
+        {
+            response.length = 0;
+            return SystemBReturnCode::LengthExceedsMaxApduLength;
+        }
+        return code;
+    }
+
+    // PDT_CONTROL (3.4.8.4): the command has the 10 octets of a write, the state read has no data
+    const bool commandData = (access == SystemBFunctionAccess::Command) && (dataLength == CONTROL_WRITE_SIZE);
+    SystemBReturnCode code = SystemBReturnCode::DataVoid;
+    if ((access == SystemBFunctionAccess::StateRead) && (dataLength == 0))
+    {
+        code = extValueRead(objectIdx, id, 1, FIRST_ELEMENT, response);
+    }
+    else if (commandData && entry->writable())
+    {
+        code = extValueWrite(objectIdx, id, 1, FIRST_ELEMENT, data, dataLength, response);
+    }
+    else if (commandData)
+    {
+        code = SystemBReturnCode::AccessReadOnly;
+    }
+
+    // a negative Return Code has no output data
+    if (code != SystemBReturnCode::Success)
+    {
+        response.length = 0;
+    }
+    return code;
+}
+
+SystemBReturnCode PropertyHandler::functionProperty([[maybe_unused]] const uint8_t objectIdx,
+                                                    [[maybe_unused]] const PropertyEntry& property,
+                                                    [[maybe_unused]] const SystemBFunctionAccess access,
+                                                    [[maybe_unused]] const uint8_t* data,
+                                                    [[maybe_unused]] const int dataLength,
+                                                    [[maybe_unused]] PropertyResponse& response)
+{
+    return SystemBReturnCode::CommandInvalid;
+}
+
 bool PropertyObjectList::extDescriptionRead(const InterfaceObjectType objectType, const uint16_t instance,
                                             const uint16_t propertyId, const uint16_t index,
                                             PropertyDescription& description) const

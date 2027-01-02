@@ -183,6 +183,10 @@ SystemBServiceResult SystemBServices::processApci(const ApciCommand apciCmd, con
         case APCI_PROPERTY_EXT_VALUE_WRITE_UN_CON_PDU:
         case APCI_PROPERTY_EXT_VALUE_INFO_REPORT_PDU:
         case APCI_PROPERTY_EXT_DESCRIPTION_READ_PDU:
+        case APCI_FUNCTION_PROPERTY_EXT_COMMAND_PDU:
+        case APCI_FUNCTION_PROPERTY_EXT_STATE_READ_PDU:
+        case APCI_FUNCTIONPROPERTY_COMMAND_PDU:
+        case APCI_FUNCTIONPROPERTY_STATE_READ_PDU:
             return extendedService(apciCmd, apdu, apduLength, response, responseLength);
 #endif
 

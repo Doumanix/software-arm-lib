@@ -154,11 +154,14 @@ public:
      *        while a write protection of the device is released.
      * @details The core asks at most once per request, and only for a request that is well formed and would change
      *          the device otherwise, after the checks of its structure and length, right before the effect: a write
-     *          of the memory, the user memory, a key, a write enabled property or the individual address, a restart.
-     *          A read never asks. So the host may count the calls, e.g. extend a write window with each allowed one
-     *          and count the refused ones. A refused request fails like one that the device refuses for its access
-     *          rights; the services of @ref SystemBServices name the response. Without an override every request may
-     *          write.
+     *          of the memory, the user memory, a key, a write enabled property or the individual address, a command to
+     *          a function property, a restart. A read and a state read never ask. So the host may count the calls, e.g.
+     *          extend a write window with each allowed one and count the refused ones. A refused request fails like
+     *          one that the device refuses for its access rights (E_ACCESS_DENIED in the extended services, an
+     *          unconfirmed write stays without a response); the services of @ref SystemBServices name the response.
+     *          A check that only the handler of a property or of a function makes (the length or the range of a value)
+     *          comes after the question, so the host can be asked for a request that then writes nothing. Without an
+     *          override every request may write.
      * @return true if the request may change the device
      */
     [[nodiscard]] virtual bool writeAllowed() { return true; }

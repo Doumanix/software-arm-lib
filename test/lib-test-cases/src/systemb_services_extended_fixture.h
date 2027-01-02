@@ -109,6 +109,41 @@ namespace systemBServicesExtendedFixture
             return false;
         }
 
+        SystemBReturnCode functionProperty([[maybe_unused]] const uint8_t objectIdx,
+                                           [[maybe_unused]] const PropertyEntry& property,
+                                           const SystemBFunctionAccess access, const uint8_t* data,
+                                           const int dataLength, PropertyResponse& response) override
+        {
+            calls++;
+            if (access == SystemBFunctionAccess::Command)
+            {
+                response.data[0] = MODE_SERVICE_ID;
+                response.length = 1;
+                if ((dataLength != MODE_COMMAND_SIZE) || ((data[MODE_INDEX] != MODE_OFF) &&
+                                                              (data[MODE_INDEX] != MODE_ON)))
+                {
+                    return SystemBReturnCode::DataVoid;
+                }
+                mode = data[MODE_INDEX];
+                return SystemBReturnCode::Success;
+            }
+
+            if (dataLength != MODE_READ_SIZE)
+            {
+                return SystemBReturnCode::DataVoid;
+            }
+            if (data[1] != MODE_READ_SERVICE_ID)
+            {
+                response.data[0] = data[1];
+                response.length = 1;
+                return SystemBReturnCode::CommandInvalid;
+            }
+            response.data[0] = MODE_SERVICE_ID;
+            response.data[1] = mode;
+            response.length = MODE_READ_SIZE;
+            return SystemBReturnCode::Success;
+        }
+
         uint8_t mode = MODE_OFF;
         int calls = 0;
         int reads = 0;
@@ -201,12 +236,28 @@ namespace systemBServicesExtendedFixture
             return SystemBReturnCode::Success;
         }
 
+        /// The function answers the input data as output data: it copies what fits and reports the length of its
+        /// input, so that an input that does not fit is a length above the room, which the caller has to catch
+        SystemBReturnCode functionProperty([[maybe_unused]] const uint8_t objectIdx,
+                                           [[maybe_unused]] const PropertyEntry& property,
+                                           const SystemBFunctionAccess access, const uint8_t* data,
+                                           const int dataLength, PropertyResponse& response) override
+        {
+            functionCalls++;
+            lastAccess = access;
+            std::copy_n(data, std::min<int>(dataLength, response.capacity), response.data);
+            response.length = static_cast<uint8_t>(dataLength);
+            return SystemBReturnCode::Success;
+        }
+
         uint8_t range = RANGE_MIN;
         uint16_t lastStart = 0; //!< the start index of the last read or write that reached the handler
         int lastDataLength = 0; //!< the data length of the last write that reached the handler
         bool acceptElementZero = false; //!< a write of the element 0 succeeds instead of the range check
         int reads = 0;
         int writes = 0;
+        int functionCalls = 0;
+        SystemBFunctionAccess lastAccess = SystemBFunctionAccess::Command;
 
     private:
         const uint8_t pattern;
