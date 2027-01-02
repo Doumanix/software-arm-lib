@@ -188,6 +188,10 @@ SystemBServiceResult SystemBServices::processApci(const ApciCommand apciCmd, con
         case APCI_FUNCTIONPROPERTY_COMMAND_PDU:
         case APCI_FUNCTIONPROPERTY_STATE_READ_PDU:
             return extendedService(apciCmd, apdu, apduLength, response, responseLength);
+
+        case APCI_MEMORY_EXT_READ_PDU:
+        case APCI_MEMORY_EXT_WRITE_PDU:
+            return extendedMemoryService(apciCmd, apdu, apduLength, response, responseLength);
 #endif
 
         default:

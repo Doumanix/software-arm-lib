@@ -126,7 +126,7 @@ namespace systemBServicesFixture
      * HOST_MEMORY_START, the volatile values, the association table, the address and the manufacturer specific
      * information; counts the effects
      */
-    class FakeHost final : public SystemBHost
+    class FakeHost : public SystemBHost
     {
     public:
         explicit FakeHost(SystemBStore& store) :

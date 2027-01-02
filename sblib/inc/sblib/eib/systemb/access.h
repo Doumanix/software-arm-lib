@@ -63,5 +63,12 @@ enum class SystemBFunctionAccess : uint8_t
     StateRead //!< A_FunctionPropertyExtState_Read: reads the state of the function
 };
 
+/// The direction of a request of the extended memory services, see @ref SystemBHost::memoryAccess
+enum class SystemBMemoryAccess : uint8_t
+{
+    Read,
+    Write
+};
+
 #endif /* SBLIB_EIB_SYSTEMB_ACCESS_H_ */
 /** @}*/

@@ -23,6 +23,7 @@
 #define SBLIB_EIB_SYSTEMB_HOST_H_
 
 #include "sblib/eib/apci.h"
+#include "sblib/eib/systemb/access.h"
 #include <cstdint>
 
 /**
@@ -114,6 +115,41 @@ public:
      * @return false if not all octets are written
      */
     virtual bool writeMemory(uint32_t /* address */, const uint8_t* /* src */, uint32_t /* count */) { return false; }
+    /// The last address that A_Memory_Read and A_Memory_Write reach, they have a 16 bit address (KNX 03_03_07
+    /// v02.01.01 3.5.3, 3.5.4)
+    static constexpr uint32_t MEMORY_ADDRESS_16_BIT_MAX = 0xFFFF;
+
+    // The CMake option SBLIB_SYSTEMB_EXTENDED_SERVICES guards only what changes the layout or the vtable of a class
+    // (virtual functions, data members). Declarations of other functions, constants and types are always there.
+#   ifdef SBLIB_SYSTEMB_EXTENDED_SERVICES
+    /**
+     * @brief Tells whether the memory of the device accepts a request of the extended memory services (KNX 03_03_07
+     *        v02.01.01 3.4.9) for @p count octets from @p address, before the core calls @ref readMemory or
+     *        @ref writeMemory.
+     * @details The address has 24 bit. The answer is the Return Code of the request: Success if the whole range is
+     *          there and allowed, AddressVoid if an octet is not there, AccessWriteOnly for a read and
+     *          AccessReadOnly for a write of an octet that doesn't allow it. For a range with several faults the
+     *          fault of the first octet counts. A write is only served after Success, so a range that is partly
+     *          not allowed is not written at all. @ref readMemory and @ref writeMemory don't change.
+     *
+     *          Without an override the device reaches what A_Memory_Read and A_Memory_Write reach: a range up to
+     *          FFFFh is Success, so @ref readMemory and @ref writeMemory decide (the core answers Memory Error if
+     *          they fail), a range with an address above FFFFh is AddressVoid. Their addresses are 32 bit, but a
+     *          device written for the 16 bit address of those services could cut a larger one and serve a wrong
+     *          memory, so a device overrides this method before it serves more.
+     * @param count  the number of octets, at least 1
+     * @param access the direction of the request
+     */
+    [[nodiscard]] virtual SystemBReturnCode memoryAccess(const uint32_t address, const uint32_t count,
+                                                         const SystemBMemoryAccess /* access */)
+    {
+        if ((address > MEMORY_ADDRESS_16_BIT_MAX) || (count > MEMORY_ADDRESS_16_BIT_MAX + 1 - address))
+        {
+            return SystemBReturnCode::AddressVoid;
+        }
+        return SystemBReturnCode::Success;
+    }
+#   endif
 
     /// Sets the individual address of the device; without an override the device keeps its address
     virtual void setOwnAddress(uint16_t /* address */) {}

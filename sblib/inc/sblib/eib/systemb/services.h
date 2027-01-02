@@ -272,6 +272,26 @@ private:
                                          PropertyID id, const uint8_t* input, int inputLength, uint8_t* response,
                                          uint8_t returnCodeOffset);
     /**
+     * @brief The extended memory services (KNX 03_03_07 v02.01.01 3.4.9), defined in
+     *        systemb_services_extended_memory.cpp, which the CMake option SBLIB_SYSTEMB_EXTENDED_SERVICES builds.
+     * @return SystemBServiceResult::NotHandled if @p apciCmd is not one of them
+     */
+    SystemBServiceResult extendedMemoryService(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength,
+                                               uint8_t* response, uint8_t& responseLength);
+    /// A_MemoryExtended_Read (KNX 03_03_07 v02.01.01 3.4.9.1)
+    SystemBServiceResult memoryExtRead(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
+                                       uint8_t& responseLength);
+    /// A_MemoryExtended_Write (KNX 03_03_07 v02.01.01 3.4.9.2); with the write guard the host is asked for a range that
+    /// it allowed, a refusal is E_ACCESS_DENIED and nothing is written
+    SystemBServiceResult memoryExtWrite(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
+                                        uint8_t& responseLength);
+    /**
+     * @brief The range of a request of the extended memory services.
+     * @return the Return Code of the request: E_ERROR for a number of 0, E_ADDRESS_VOID if the range ends behind the
+     *         24 bit address space, otherwise what SystemBHost::memoryAccess() answers
+     */
+    [[nodiscard]] SystemBReturnCode memoryExtRange(uint32_t address, uint8_t count, SystemBMemoryAccess access);
+    /**
      * @brief A_UserMemory_Read and A_UserMemory_Write (KNX 03_03_07 v02.01.01 3.5.6.2, 3.5.6.3) with verify (KNX
      *        03_05_01 v01.10.01 4.2.14), only T_Data_Connected (03_03_07 v02.01.01 Table 1); see the user memory in the
      *        description of the class.

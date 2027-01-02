@@ -122,6 +122,37 @@ namespace
         return response;
     }
 
+    /// A_MemoryExtended_Write from the TPCI octet on (3.4.9.2 Figure 69): the number, the 24 bit address, the data
+    Octets memoryWriteRequest(const uint8_t count, const uint32_t address, const Octets& data)
+    {
+        Octets request = {TPCI_EXT,
+                          APCI_MEMORY_EXT_WRITE_LOW,
+                          count,
+                          static_cast<uint8_t>(address >> ADDRESS_HIGH_Pos),
+                          static_cast<uint8_t>(address >> ADDRESS_MIDDLE_Pos),
+                          static_cast<uint8_t>(address)};
+        request.insert(request.end(), data.begin(), data.end());
+        return request;
+    }
+
+    /// A_MemoryExtended_Write_Response (3.4.9.2 Figure 71): the Return Code and the address of the request
+    Octets memoryWriteResponse(const uint8_t returnCode, const uint32_t address)
+    {
+        return {TPCI_EXT,
+                APCI_MEMORY_EXT_WRITE_RESPONSE_LOW,
+                returnCode,
+                static_cast<uint8_t>(address >> ADDRESS_HIGH_Pos),
+                static_cast<uint8_t>(address >> ADDRESS_MIDDLE_Pos),
+                static_cast<uint8_t>(address)};
+    }
+
+    constexpr uint32_t MEMORY_ADDRESS = HOST_MEMORY_START;
+    constexpr uint8_t MEMORY_COUNT = 2;
+    constexpr uint8_t MEMORY_VALUE_0 = 0xA5;
+    constexpr uint8_t MEMORY_VALUE_1 = 0x5A;
+    constexpr uint32_t MEMORY_BEHIND = 0x01000000; //!< behind the 24 bit address space
+    constexpr size_t MEMORY_OFFSET_1 = 1;
+
     // the address table object (object type 1) with PID_LOAD_STATE_CONTROL (PDT_CONTROL), which a load event changes
     constexpr uint8_t ADDRESS_TABLE_TYPE_LOW = 0x01;
     constexpr auto PID_LOAD_STATE_CONTROL_OCTET = static_cast<uint8_t>(PID_LOAD_STATE_CONTROL);
@@ -377,6 +408,64 @@ TEST_CASE("SystemBServices write guard A_FunctionPropertyCommand", "[systemb][se
     SECTION("a request without the property id: ignored, the host is not asked")
     {
         CHECK(f.request(APCI_FUNCTIONPROPERTY_COMMAND_PDU, command.data(), lengthOf(command.size() - 2)) ==
+              SystemBServiceResult::NoResponse);
+        CHECK(f.host.writeQuestions == 0);
+    }
+}
+
+// 3.4.9.2: A_MemoryExtended_Write is answered with the Return Code and the address; a write that the host refuses is
+// E_ACCESS_DENIED and changes nothing
+TEST_CASE("SystemBServices write guard A_MemoryExtended_Write", "[systemb][services][ext][memory][write-guard]")
+{
+    ServicesFixture f;
+    const Octets write = memoryWriteRequest(MEMORY_COUNT, MEMORY_ADDRESS, {MEMORY_VALUE_0, MEMORY_VALUE_1});
+
+    SECTION("allowed: written, asked once")
+    {
+        CHECK(answer(f, f.request(APCI_MEMORY_EXT_WRITE_PDU, write.data(), lengthOf(write.size()))) ==
+              memoryWriteResponse(RETURN_CODE_SUCCESS, MEMORY_ADDRESS));
+        CHECK(f.host.memory[0] == MEMORY_VALUE_0);
+        CHECK(f.host.memory[MEMORY_OFFSET_1] == MEMORY_VALUE_1);
+        CHECK(f.host.writeQuestions == 1);
+    }
+
+    SECTION("refused: E_ACCESS_DENIED, nothing is written, asked once")
+    {
+        f.host.writesAllowed = false;
+        CHECK(answer(f, f.request(APCI_MEMORY_EXT_WRITE_PDU, write.data(), lengthOf(write.size()))) ==
+              memoryWriteResponse(RETURN_CODE_ACCESS_DENIED, MEMORY_ADDRESS));
+        CHECK(f.host.memory[0] == 0);
+        CHECK(f.host.memory[MEMORY_OFFSET_1] == 0);
+        CHECK(f.host.writeQuestions == 1);
+    }
+
+    SECTION("a number that is not the number of the data octets: E_ERROR, the host is not asked")
+    {
+        const Octets mismatch = memoryWriteRequest(MEMORY_COUNT + 1, MEMORY_ADDRESS, {MEMORY_VALUE_0, MEMORY_VALUE_1});
+        CHECK(answer(f, f.request(APCI_MEMORY_EXT_WRITE_PDU, mismatch.data(), lengthOf(mismatch.size()))) ==
+              memoryWriteResponse(RETURN_CODE_ERROR, MEMORY_ADDRESS));
+        CHECK(f.host.writeQuestions == 0);
+    }
+
+    SECTION("the number 0: E_ERROR, the host is not asked")
+    {
+        const Octets none = memoryWriteRequest(0, MEMORY_ADDRESS, {});
+        CHECK(answer(f, f.request(APCI_MEMORY_EXT_WRITE_PDU, none.data(), lengthOf(none.size()))) ==
+              memoryWriteResponse(RETURN_CODE_ERROR, MEMORY_ADDRESS));
+        CHECK(f.host.writeQuestions == 0);
+    }
+
+    SECTION("a range behind the address space: E_ADDRESS_VOID, the host is not asked")
+    {
+        const Octets behind = memoryWriteRequest(MEMORY_COUNT, MEMORY_BEHIND - 1, {MEMORY_VALUE_0, MEMORY_VALUE_1});
+        CHECK(answer(f, f.request(APCI_MEMORY_EXT_WRITE_PDU, behind.data(), lengthOf(behind.size()))) ==
+              memoryWriteResponse(RETURN_CODE_VOID, MEMORY_BEHIND - 1));
+        CHECK(f.host.writeQuestions == 0);
+    }
+
+    SECTION("a request without the address: ignored, the host is not asked")
+    {
+        CHECK(f.request(APCI_MEMORY_EXT_WRITE_PDU, write.data(), lengthOf(write.size() - 4)) ==
               SystemBServiceResult::NoResponse);
         CHECK(f.host.writeQuestions == 0);
     }

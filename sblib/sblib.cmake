@@ -195,6 +195,7 @@ set(SBLIB_KNX_SRC
         src/eib/systemb/systemb_property_object_list_extended.cpp
         src/eib/systemb/systemb_services.cpp
         src/eib/systemb/systemb_services_extended.cpp
+        src/eib/systemb/systemb_services_extended_memory.cpp
         src/eib/systemb/systemb_services_broadcast.cpp
         src/eib/systemb/systemb_services_coupler.cpp
         src/eib/systemb/systemb_store.cpp

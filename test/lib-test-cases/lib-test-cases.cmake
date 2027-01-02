@@ -97,6 +97,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_prot_app_program.cpp
         src/test_prot_tlayer4.cpp
         src/test_prot_tlayer4_lf.cpp
+        src/prot_frames.h
         src/test_tlayer4.cpp
         src/test_prot_memory_lf.cpp
         src/test_prot_mask0701_offsets.cpp
@@ -167,6 +168,11 @@ if(SBLIB_SYSTEMB_EXTENDED_SERVICES)
     endif()
     list(APPEND SBLIB_LIB_TEST_CASES_SRC
         src/test_systemb_property_object_list_instance.cpp
+        src/test_systemb_host_memory_access.cpp
+        src/systemb_services_extended_memory_fixture.h
+        src/test_systemb_services_extended_memory_read.cpp
+        src/test_systemb_services_extended_memory_write.cpp
+        src/test_prot_memory_ext_systemb.cpp
         src/systemb_services_extended_fixture.h
         src/test_systemb_property_object_list_extended.cpp
         src/test_systemb_services_extended_description.cpp

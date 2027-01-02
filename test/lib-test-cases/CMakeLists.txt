@@ -276,6 +276,7 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
         ${SBLIB_PATH}/src/eib/systemb/systemb_property_object_list_extended.cpp
         ${SBLIB_PATH}/src/eib/systemb/systemb_services.cpp
         ${SBLIB_PATH}/src/eib/systemb/systemb_services_extended.cpp
+        ${SBLIB_PATH}/src/eib/systemb/systemb_services_extended_memory.cpp
         ${SBLIB_PATH}/src/eib/systemb/systemb_services_broadcast.cpp
         ${SBLIB_PATH}/src/eib/systemb/systemb_services_coupler.cpp
         ${SBLIB_PATH}/src/eib/systemb/systemb_store.cpp
