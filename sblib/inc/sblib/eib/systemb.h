@@ -189,6 +189,17 @@ private:
         [[nodiscard]] bool readMemory(uint32_t address, uint8_t* dst, uint32_t count) override;
         /// See readMemory(), SYSTEMB::processApciMemoryWritePDU()
         bool writeMemory(uint32_t address, const uint8_t* src, uint32_t count) override;
+#ifdef SBLIB_SYSTEMB_EXTENDED_SERVICES
+        /**
+         * The memory that readMemory() and writeMemory() reach, and not more: no address above FFFFh, as A_Memory_Read
+         * and A_Memory_Write have a 16 bit address. The extension, the user EEPROM, the user RAM (with the status
+         * address alone) and the mapper allow a read and a write alike, no range of the BCU is read only or write
+         * only, so the answer is Success or AddressVoid. A range that is not there in whole is AddressVoid, so a
+         * write doesn't change a part of it.
+         */
+        [[nodiscard]] SystemBReturnCode memoryAccess(uint32_t address, uint32_t count,
+                                                     SystemBMemoryAccess access) override;
+#endif
         void setOwnAddress(uint16_t address) override;
         /// The manufacturing data of the user EEPROM (UserEeprom::manuDataH(), UserEeprom::manuDataL(), the octets
         /// 1 and 2 of the BCU memory map)
@@ -197,6 +208,18 @@ private:
         void setMaxRetry(uint8_t busy, uint8_t nak) override;
 
     private:
+#ifdef SBLIB_SYSTEMB_EXTENDED_SERVICES
+        /**
+         * Finds the memory of the BCU that holds @p start: the mapper, the user EEPROM, the user RAM or the extension.
+         * The order has no influence: all of them allow a read and a write alike. A_Memory_Read and A_Memory_Write
+         * ask the extension first (BCU2::processApciMemoryReadPDU()), the others in
+         * BcuDefault::processApciMemoryOperation().
+         * @param last      the last address of the request
+         * @param pieceLast the last address of the piece that the memory holds, at most @p last
+         * @return false if no memory holds @p start
+         */
+        [[nodiscard]] bool memoryPiece(uint32_t start, uint32_t last, uint32_t& pieceLast);
+#endif
         SYSTEMB& owner;
     };
 

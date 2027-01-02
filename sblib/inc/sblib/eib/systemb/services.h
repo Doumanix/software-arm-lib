@@ -93,6 +93,13 @@ public:
      *          With the build option SBLIB_SYSTEMB_COUPLER_SERVICES also the coupler specific services
      *          A_FilterTable_Open, A_FilterTable_Read and A_FilterTable_Write with verify (KNX 03_03_07 v02.01.01 3.6),
      *          see filterTableService().
+     *          With the build option SBLIB_SYSTEMB_EXTENDED_SERVICES also the extended services:
+     *          A_PropertyExtValue_Read, _WriteCon, _WriteUnCon and _InfoReport, A_PropertyExtDescription_Read,
+     *          A_FunctionPropertyExtCommand, A_FunctionPropertyExtState_Read, A_FunctionPropertyCommand,
+     *          A_FunctionPropertyState_Read (3.4.3.2, 3.4.5, 3.4.7, 3.4.8) and A_MemoryExtended_Read and _Write
+     *          (3.4.9). A write of them asks the host once, right before the write, and is answered E_ACCESS_DENIED
+     *          if the host refuses (an unconfirmed write stays without a response); a command to a function property
+     *          asks when the function would be called, a state read never asks.
      * @param apciCmd         the APCI of the request
      * @param apdu            the request
      * @param apduLength      octets of the request behind the TPCI octet
@@ -192,9 +199,98 @@ private:
         const PropertyEntry* property = objects.property(objectIdx, id);
         return (property != nullptr) && property->writable() && !writeAllowed();
     }
+    /**
+     * @return true if @p access is a command and the host refuses it (@ref writeAllowed); always false without the
+     *         write guard. A state read never asks.
+     * @details Inline, so that without the write guard, where the function services don't call it, no code is
+     *          generated.
+     */
+    [[nodiscard]] bool functionRefused(const SystemBFunctionAccess access)
+    {
+        if constexpr (!WRITE_GUARD)
+        {
+            return false;
+        }
+        return (access == SystemBFunctionAccess::Command) && !writeAllowed();
+    }
     /// A_PropertyDescription_Read (KNX 03_03_07 v02.01.01 3.4.3)
     SystemBServiceResult propertyDescription(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
                                              uint8_t& responseLength);
+    /**
+     * @brief The extended property services (KNX 03_03_07 v02.01.01 3.4.5 and 3.4.3.2), defined in
+     *        systemb_services_extended.cpp, which the CMake option SBLIB_SYSTEMB_EXTENDED_SERVICES builds.
+     * @return SystemBServiceResult::NotHandled if @p apciCmd is not one of them
+     */
+    SystemBServiceResult extendedService(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength,
+                                         uint8_t* response, uint8_t& responseLength);
+    /// A_PropertyExtValue_Read (KNX 03_03_07 v02.01.01 3.4.5.1)
+    SystemBServiceResult propertyExtValueRead(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
+                                              uint8_t& responseLength);
+    /// A_PropertyExtValue_WriteCon and A_PropertyExtValue_WriteUnCon (KNX 03_03_07 v02.01.01 3.4.5.2, 3.4.5.3)
+    SystemBServiceResult propertyExtValueWrite(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength,
+                                               uint8_t* response, uint8_t& responseLength);
+    /**
+     * @brief The write of both services: finds the property, writes the elements and does what a write of the
+     *        property triggers.
+     * @details With the write guard the host is asked after the property was found and is write enabled, a refusal
+     *          is E_ACCESS_DENIED.
+     * @param value  the value read back, nr_of_elem of the request in @ref PropertyResponse::count on the call
+     * @return the Return Code of the request
+     */
+    SystemBReturnCode propertyExtWrite(const uint8_t* apdu, uint8_t apduLength, PropertyResponse& value);
+    /// A_PropertyExtDescription_Read (KNX 03_03_07 v02.01.01 3.4.3.2)
+    SystemBServiceResult propertyExtDescription(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
+                                                uint8_t& responseLength);
+    /**
+     * @brief A_FunctionPropertyExtCommand and A_FunctionPropertyExtState_Read (KNX 03_03_07 v02.01.01 3.4.8.1,
+     *        3.4.8.2): the response is an A_FunctionPropertyExtState_Response with the Return Code and the output data.
+     * @details With the write guard a command asks the host when the function would be called, a refusal is
+     *          E_ACCESS_DENIED without output data; the state read never asks.
+     */
+    SystemBServiceResult functionPropertyExt(SystemBFunctionAccess access, const uint8_t* apdu, uint8_t apduLength,
+                                             uint8_t* response, uint8_t& responseLength);
+    /**
+     * @brief A_FunctionPropertyCommand and A_FunctionPropertyState_Read (KNX 03_03_07 v02.01.01 3.4.7.1, 3.4.7.2): the
+     *        response is an A_FunctionPropertyState_Response, built as the one of the extended services.
+     * @details The object is addressed by its index and the property by its id; the id 0 selects nothing here. An
+     *          object or a property that is not there, or one that is not PDT_FUNCTION (a PDT_CONTROL property too),
+     *          is answered with the object index and the property id only (3.4.7.3). With the write guard a command
+     *          asks the host when the function would be called, as in the extended service.
+     */
+    SystemBServiceResult functionProperty(SystemBFunctionAccess access, const uint8_t* apdu, uint8_t apduLength,
+                                          uint8_t* response, uint8_t& responseLength);
+    /**
+     * @brief What both function services have in common: the call of the function and the Return Code and the output
+     *        data of the response.
+     * @param located         the result of finding the property; the function is only called for
+     *                        SystemBReturnCode::Success, any other code is the Return Code, without output data
+     * @param returnCodeOffset  the octet of the Return Code in the response, counted from the TPCI octet; the output
+     *                          data follow it
+     * @return the length of the response behind the TPCI octet
+     */
+    [[nodiscard]] uint8_t functionOutput(SystemBReturnCode located, SystemBFunctionAccess access, uint8_t objectIdx,
+                                         PropertyID id, const uint8_t* input, int inputLength, uint8_t* response,
+                                         uint8_t returnCodeOffset);
+    /**
+     * @brief The extended memory services (KNX 03_03_07 v02.01.01 3.4.9), defined in
+     *        systemb_services_extended_memory.cpp, which the CMake option SBLIB_SYSTEMB_EXTENDED_SERVICES builds.
+     * @return SystemBServiceResult::NotHandled if @p apciCmd is not one of them
+     */
+    SystemBServiceResult extendedMemoryService(ApciCommand apciCmd, const uint8_t* apdu, uint8_t apduLength,
+                                               uint8_t* response, uint8_t& responseLength);
+    /// A_MemoryExtended_Read (KNX 03_03_07 v02.01.01 3.4.9.1)
+    SystemBServiceResult memoryExtRead(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
+                                       uint8_t& responseLength);
+    /// A_MemoryExtended_Write (KNX 03_03_07 v02.01.01 3.4.9.2); with the write guard the host is asked for a range that
+    /// it allowed, a refusal is E_ACCESS_DENIED and nothing is written
+    SystemBServiceResult memoryExtWrite(const uint8_t* apdu, uint8_t apduLength, uint8_t* response,
+                                        uint8_t& responseLength);
+    /**
+     * @brief The range of a request of the extended memory services.
+     * @return the Return Code of the request: E_ERROR for a number of 0, E_ADDRESS_VOID if the range ends behind the
+     *         24 bit address space, otherwise what SystemBHost::memoryAccess() answers
+     */
+    [[nodiscard]] SystemBReturnCode memoryExtRange(uint32_t address, uint8_t count, SystemBMemoryAccess access);
     /**
      * @brief A_UserMemory_Read and A_UserMemory_Write (KNX 03_03_07 v02.01.01 3.5.6.2, 3.5.6.3) with verify (KNX
      *        03_05_01 v01.10.01 4.2.14), only T_Data_Connected (03_03_07 v02.01.01 Table 1); see the user memory in the
@@ -275,6 +371,33 @@ private:
     [[nodiscard]] static constexpr bool writeAllowed() { return true; }
 #   endif
 
+    // The extended services (build option SBLIB_SYSTEMB_EXTENDED_SERVICES): the changes in the services that exist
+    // without the option are made under this constant with `if constexpr`, so without the option they are built as
+    // before.
+#   ifdef SBLIB_SYSTEMB_EXTENDED_SERVICES
+    static constexpr bool EXTENDED_SERVICES = true;
+#   else
+    static constexpr bool EXTENDED_SERVICES = false;
+#   endif
+
+    /**
+     * @return true if the property is a function property, which the data property services answer as any other
+     *         error (KNX 03_03_07 v02.01.01 3.4.7.3); always false without the extended services
+     * @details Inline, so that without the extended services, where the list has no such function, no code is
+     *          generated.
+     */
+    [[nodiscard]] bool isFunctionProperty(const uint8_t objectIdx, const PropertyID id) const
+    {
+        if constexpr (!EXTENDED_SERVICES)
+        {
+            return false;
+        }
+        else
+        {
+            return objects.isFunctionProperty(objectIdx, id);
+        }
+    }
+
     /// A_IndividualAddress_Read (KNX 03_03_07 v02.01.01 3.2.3), see processBroadcast()
     SystemBServiceResult individualAddressRead(uint8_t apduLength, uint8_t* response, uint8_t& responseLength);
     /// A_IndividualAddress_Write (KNX 03_03_07 v02.01.01 3.2.2), see processBroadcast()
@@ -300,6 +423,28 @@ private:
      *          are reset is implementation dependent (03_05_02 v02.01.02 3.7.1.2.3.1 Table 4 p. 82).
      */
     void resetToDefaultState();
+
+    /// @return the octets that remain for data behind @p fixedOctets of a response of @p limit octets, 0 if even the
+    ///         fixed ones do not fit
+    [[nodiscard]] static constexpr uint8_t roomBehind(const uint8_t limit, const uint8_t fixedOctets)
+    {
+        if (limit < fixedOctets)
+        {
+            return 0;
+        }
+        return static_cast<uint8_t>(limit - fixedOctets);
+    }
+
+    // The services ask these functions for the limit of the response, octets behind the TPCI octet: a response is
+    // never longer than SBLIB_MAX_APDU_LENGTH
+    /// @return the octets that the response may have
+    [[nodiscard]] static constexpr uint8_t responseLimit() { return SBLIB_MAX_APDU_LENGTH; }
+
+    /// @return the octets that remain for data behind @p fixedOctets of the response, 0 if even these do not fit
+    [[nodiscard]] static constexpr uint8_t responseRoom(const uint8_t fixedOctets)
+    {
+        return roomBehind(responseLimit(), fixedOctets);
+    }
 
     SystemBStore& store;
     const PropertyObjectList& objects;

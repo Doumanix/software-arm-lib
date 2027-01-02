@@ -39,7 +39,6 @@ namespace
 
     constexpr uint8_t VALUE_CAPACITY = 10;     //!< value octets of a standard frame (KNX 03_03_07 3.4.4.1)
     constexpr int LOAD_CONTROL_LENGTH = 10;    //!< PID_LOAD_STATE_CONTROL write (KNX 03_05_01 4.2.5)
-    constexpr uint8_t RUN_EVENT_RESTART = 1;   //!< run state event Restart (KNX 03_05_01 4.24.2.3.2 Table 96)
     constexpr uint8_t RUN_EVENT_STOP = 2;      //!< run state event Stop (KNX 03_05_01 4.24.2.3.2 Table 96)
     constexpr uint32_t MCB_ELEMENT_SIZE = 8;   //!< KNX 03_05_01 Table 12
     // the CRC is the last 2 octets of an MCB element, high octet first (KNX 03_05_01 v01.10.01 Table 12)

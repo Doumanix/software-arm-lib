@@ -45,6 +45,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_systemb_property_object_list.cpp
         src/test_systemb_services.cpp
         src/test_systemb_services_short_requests.cpp
+        src/test_systemb_services_function_property.cpp
         src/test_systemb_services_user_manufacturer_info.cpp
         src/test_systemb_services_user_memory.cpp
         src/test_systemb_store.cpp
@@ -96,6 +97,7 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_prot_app_program.cpp
         src/test_prot_tlayer4.cpp
         src/test_prot_tlayer4_lf.cpp
+        src/prot_frames.h
         src/test_tlayer4.cpp
         src/test_prot_memory_lf.cpp
         src/test_prot_mask0701_offsets.cpp
@@ -156,6 +158,36 @@ set(SBLIB_LIB_TEST_CASES_SRC
         src/test_spi_eeprom.cpp
 )
 include(${CMAKE_CURRENT_LIST_DIR}/src/knx/mask0705_tests.cmake)
+# The extended services of the System B core (option SBLIB_SYSTEMB_EXTENDED_SERVICES, preset
+# x64_systemb_extended); without the option the core does not serve them
+if(SBLIB_SYSTEMB_EXTENDED_SERVICES)
+    # the frames of these tests hold the largest APDU of the preset x64_systemb_extended
+    if(NOT SBLIB_MAX_APDU_LENGTH EQUAL 254)
+        message(FATAL_ERROR "The tests of the extended services need SBLIB_MAX_APDU_LENGTH 254 (found ${SBLIB_MAX_APDU_LENGTH}), "
+                "use the preset x64_systemb_extended")
+    endif()
+    list(APPEND SBLIB_LIB_TEST_CASES_SRC
+        src/test_systemb_property_object_list_instance.cpp
+        src/test_systemb_host_memory_access.cpp
+        src/systemb_services_extended_memory_fixture.h
+        src/test_systemb_services_extended_memory_read.cpp
+        src/test_systemb_services_extended_memory_write.cpp
+        src/test_prot_memory_ext_systemb.cpp
+        src/systemb_services_extended_fixture.h
+        src/test_systemb_property_object_list_extended.cpp
+        src/test_systemb_services_extended_description.cpp
+        src/test_systemb_services_extended_read.cpp
+        src/test_systemb_services_extended_write.cpp
+        src/test_systemb_services_extended_control_element.cpp
+        src/test_systemb_property_object_list_function.cpp
+        src/test_systemb_services_extended_function.cpp
+        src/test_systemb_services_extended_function_state.cpp
+        src/test_systemb_services_extended_function_data.cpp
+        src/test_systemb_services_function_property_old.cpp
+    )
+else()
+    list(APPEND SBLIB_LIB_TEST_CASES_SRC src/test_systemb_services_extended_off.cpp)
+endif()
 # Group objects with values above 14 octets need L_Data_Extended frames (preset x64_lf254)
 if(SBLIB_MAX_APDU_LENGTH GREATER 15)
     list(APPEND SBLIB_LIB_TEST_CASES_SRC src/test_com_objects_lf.cpp src/test_prot_framework_lf.cpp)

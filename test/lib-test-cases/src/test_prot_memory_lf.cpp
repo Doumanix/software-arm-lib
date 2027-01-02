@@ -6,6 +6,7 @@
  *  it under the terms of the GNU General Public License version 3 as
  *  published by the Free Software Foundation.
  */
+#include "prot_frames.h"
 #include <protocol.h>
 #include <bus_irq_probe.h>
 #include <sblib/eib/bus_const.h>
@@ -17,43 +18,10 @@
 
 #include <catch.hpp> // If possible, include catch.hpp as last header
 
+using namespace protFrames;
+
 namespace
 {
-
-    using Frame = std::vector<uint8_t>;
-
-    void (*scenario)() = nullptr; //!< test steps that run on the initialized BCU under test
-
-    void runScenario([[maybe_unused]] void* state, [[maybe_unused]] const unsigned int param)
-    {
-        scenario();
-    }
-
-    void tcSetup(Telegram* tel, const uint16_t telCount)
-    {
-        bcuUnderTest->setOwnAddress(0xA000); // 10.0.0
-        telegramPreparation(bcuUnderTest, tel, telCount);
-    }
-
-    Telegram scenarioTelegrams[] =
-    {
-        {LOOP, 0, 0, 0, runScenario, {}},
-        {END, 0, 0, 0, nullptr, {0}}
-    };
-
-    Test_Case scenarioTestCase =
-    {
-        "management services with long APDUs",
-        0x0004, 0x2060, 0x01,
-        0,       // powerOnDelay
-        nullptr, // eepromSetup
-        tcSetup,
-        nullptr,
-        nullptr,
-        nullptr,
-        scenarioTelegrams
-    };
-
     /**
      * @brief Run test steps on a new BCU of the given type.
      * @param bcuType BCU type
@@ -61,134 +29,7 @@ namespace
      */
     void run(const BcuType bcuType, void (*steps)())
     {
-        scenario = steps;
-        executeTest(bcuType, &scenarioTestCase);
-        scenario = nullptr;
-    }
-
-    /**
-     * @brief Frame from 10.0.1 to 10.0.0, system priority, hop count 6.
-     * @param extended True for an L_Data_Extended frame, false for a standard frame
-     * @param tpdu     TPCI octet and the following APDU octets
-     */
-    Frame request(const bool extended, const Frame& tpdu)
-    {
-        Frame frame;
-        const auto apduLength = static_cast<uint8_t>(tpdu.size() - 1);
-        if (extended)
-        {
-            frame = {0x30, 0x60, 0xA0, 0x01, 0xA0, 0x00, apduLength};
-        }
-        else
-        {
-            frame = {0xB0, 0xA0, 0x01, 0xA0, 0x00, static_cast<uint8_t>(0x60 | apduLength)};
-        }
-        frame.insert(frame.end(), tpdu.begin(), tpdu.end());
-        return frame;
-    }
-
-    /**
-     * @brief Expected frame from 10.0.0 to 10.0.1, system priority, hop count 6.
-     * @param extended True for an L_Data_Extended frame, false for a standard frame
-     * @param tpdu     TPCI octet and the following APDU octets
-     */
-    Frame response(const bool extended, const Frame& tpdu)
-    {
-        Frame frame;
-        const auto apduLength = static_cast<uint8_t>(tpdu.size() - 1);
-        if (extended)
-        {
-            frame = {0x30, 0x60, 0xA0, 0x00, 0xA0, 0x01, apduLength};
-        }
-        else
-        {
-            frame = {0xB0, 0xA0, 0x00, 0xA0, 0x01, static_cast<uint8_t>(0x60 | apduLength)};
-        }
-        frame.insert(frame.end(), tpdu.begin(), tpdu.end());
-        return frame;
-    }
-
-    /**
-     * @brief Let the BCU under test receive a frame, the checksum is added.
-     * @param frame Frame without the checksum
-     */
-    void receive(Frame frame)
-    {
-        Bus* bus = bcuUnderTest->bus;
-        uint8_t checksum = 0xff;
-        for (const uint8_t octet : frame)
-        {
-            checksum ^= octet;
-        }
-        frame.push_back(checksum);
-        REQUIRE(frame.size() <= TelegramBufferSize);
-
-        LPC_TMR16B1->IR = 0x00;
-        memcpy(bus->telegram, frame.data(), frame.size());
-        bus->telegramLen = static_cast<TelegramLength>(frame.size());
-        bcuUnderTest->processTelegram(bus->telegram, bus->telegramLen);
-        REQUIRE(bus->telegramLen == 0);
-    }
-
-    /**
-     * @brief The frame the bus of the BCU under test sends next. Sending finishes with an acknowledge.
-     * @return The frame without the checksum, empty if the bus sends nothing
-     */
-    Frame sent()
-    {
-        Bus* bus = bcuUnderTest->bus;
-        LPC_TMR16B1->IR = 0x00;
-        if (bus->state == Bus::WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE)
-        {
-            busTimerInterrupt(*bus);
-        }
-        if (bus->sendCurTelegram == nullptr)
-        {
-            return {};
-        }
-
-        const Frame frame(bus->sendCurTelegram, bus->sendCurTelegram + telegramSize(bus->sendCurTelegram));
-
-        // the same as _handleBusSendingInterrupt() in protocol.cpp
-        if (bus->state == Bus::SEND_START_BIT)
-        {
-            _LPC_TMR16B1.TC += 10;
-            bus->state = Bus::SEND_END_OF_TX;
-            busTimerInterrupt(*bus);
-            if (bus->state == Bus::SEND_WAIT_FOR_RX_ACK_WINDOW)
-            {
-                bus->telegram[0] = bus->currentByte = SB_BUS_ACK;
-                bus->telegramLen = 1;
-                bus->state = Bus::RECV_WAIT_FOR_STARTBIT_OR_TELEND;
-                bus->nextByteIndex = 1;
-                bus->parity = 1;
-                _LPC_TMR16B1.IR = 0;
-                busTimerInterrupt(*bus);
-                bus->telegramLen = 0;
-                LPC_TMR16B1->IR = 0x00;
-            }
-        }
-        REQUIRE(((bus->state == Bus::IDLE) || (bus->state == Bus::WAIT_50BT_FOR_NEXT_RX_OR_PENDING_TX_OR_IDLE)));
-        REQUIRE(bus->sendCurTelegram == nullptr);
-        return frame;
-    }
-
-    /**
-     * @brief Open a connection and send one T_Data_Connected with sequence number 0.
-     * @param extended True for L_Data_Extended frames, false for standard frames
-     * @param tpdu     TPCI octet (APCI bits only) and the following APDU octets
-     * @return The response of the BCU under test, empty if there is none
-     */
-    Frame connectedRequest(const bool extended, Frame tpdu)
-    {
-        receive(request(extended, {0x80})); // T_Connect
-        CHECK(sent().empty());
-
-        tpdu[0] |= 0x40; // T_Data_Connected, sequence number 0
-        receive(request(extended, tpdu));
-        CHECK(sent() == Frame({0xB0, 0xA0, 0x00, 0xA0, 0x01, 0x60, 0xC2})); // T_ACK, sequence number 0
-        bcuUnderTest->loop();
-        return sent();
+        runProtocolScenario(bcuType, "management services with long APDUs", steps);
     }
 
     /**

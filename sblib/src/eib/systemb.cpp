@@ -312,6 +312,61 @@ bool SYSTEMB::Host::writeMemory(const uint32_t address, const uint8_t* src, cons
                                            static_cast<int>(count));
 }
 
+#ifdef SBLIB_SYSTEMB_EXTENDED_SERVICES
+bool SYSTEMB::Host::memoryPiece(const uint32_t start, const uint32_t last, uint32_t& pieceLast)
+{
+    // the mapper maps by pages that the walk asks for octet by octet
+    if ((owner.memMapper != nullptr) && owner.memMapper->isMapped(start))
+    {
+        pieceLast = start;
+        return true;
+    }
+
+    const Memory* memory = owner.userEeprom;
+    if (!memory->inRange(start))
+    {
+        memory = owner.userRam;
+    }
+    if (!memory->inRange(start))
+    {
+        memory = owner.userMemoryExtension();
+    }
+    if ((memory != nullptr) && memory->inRange(start))
+    {
+        pieceLast = std::min(last, memory->endAddr());
+        return true;
+    }
+
+    // the status address of the user RAM is no part of a longer range outside of the RAM
+    pieceLast = start;
+    return (start == last) && owner.userRam->isStatusAddress(start);
+}
+
+SystemBReturnCode SYSTEMB::Host::memoryAccess(const uint32_t address, const uint32_t count,
+                                              const SystemBMemoryAccess access)
+{
+    const SystemBReturnCode legacyCode = SystemBHost::memoryAccess(address, count, access);
+    if ((legacyCode != SystemBReturnCode::Success) || (count == 0))
+    {
+        return legacyCode;
+    }
+
+    // the range ends at FFFFh at the latest
+    const uint32_t last = address + count - 1;
+    uint32_t start = address;
+    uint32_t pieceLast = 0;
+    while (start <= last)
+    {
+        if (!memoryPiece(start, last, pieceLast))
+        {
+            return SystemBReturnCode::AddressVoid;
+        }
+        start = pieceLast + 1;
+    }
+    return SystemBReturnCode::Success;
+}
+#endif
+
 void SYSTEMB::Host::setOwnAddress(const uint16_t address)
 {
     owner.setOwnAddress(address);

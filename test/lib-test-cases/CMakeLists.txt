@@ -273,7 +273,10 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
     set(SYSTEMB_CORE_SRC
         ${SBLIB_PATH}/src/eib/systemb/systemb_properties.cpp
         ${SBLIB_PATH}/src/eib/systemb/systemb_property_object_list.cpp
+        ${SBLIB_PATH}/src/eib/systemb/systemb_property_object_list_extended.cpp
         ${SBLIB_PATH}/src/eib/systemb/systemb_services.cpp
+        ${SBLIB_PATH}/src/eib/systemb/systemb_services_extended.cpp
+        ${SBLIB_PATH}/src/eib/systemb/systemb_services_extended_memory.cpp
         ${SBLIB_PATH}/src/eib/systemb/systemb_services_broadcast.cpp
         ${SBLIB_PATH}/src/eib/systemb/systemb_services_coupler.cpp
         ${SBLIB_PATH}/src/eib/systemb/systemb_store.cpp
@@ -300,6 +303,9 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
         src/fatal_error_throws.cpp
         ${SYSTEMB_CORE_SRC}
     )
+    if(SBLIB_SYSTEMB_EXTENDED_SERVICES)
+        target_sources(${TARGET_SYSTEMB_WRITE_GUARD} PRIVATE src/test_systemb_services_write_guard_extended.cpp)
+    endif()
     target_compile_definitions(${TARGET_SYSTEMB_WRITE_GUARD} PRIVATE SBLIB_SYSTEMB_WRITE_GUARD)
     # The same core with the coupler services (SBLIB_SYSTEMB_COUPLER_SERVICES) and the write guard, so that the tests
     # see how often a service asks the host
@@ -314,6 +320,10 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
     )
     target_compile_definitions(${TARGET_SYSTEMB_COUPLER} PRIVATE
         SBLIB_SYSTEMB_COUPLER_SERVICES SBLIB_SYSTEMB_WRITE_GUARD)
+    # with the extended services too, all three options are built together, as the core of a router is
+    if(SBLIB_SYSTEMB_EXTENDED_SERVICES)
+        target_sources(${TARGET_SYSTEMB_COUPLER} PRIVATE src/test_systemb_services_function_property_coupler.cpp)
+    endif()
     foreach(target ${TARGET_SYSTEMB_CORE} ${TARGET_SYSTEMB_WRITE_GUARD} ${TARGET_SYSTEMB_COUPLER})
         target_include_directories(${target} PRIVATE
             ${CATCH_PATH}/inc

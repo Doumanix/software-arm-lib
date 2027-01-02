@@ -177,6 +177,23 @@ SystemBServiceResult SystemBServices::processApci(const ApciCommand apciCmd, con
             return filterTableService(apciCmd, apdu, apduLength, response, responseLength);
 #endif
 
+#ifdef SBLIB_SYSTEMB_EXTENDED_SERVICES
+        case APCI_PROPERTY_EXT_VALUE_READ_PDU:
+        case APCI_PROPERTY_EXT_VALUE_WRITE_CON_PDU:
+        case APCI_PROPERTY_EXT_VALUE_WRITE_UN_CON_PDU:
+        case APCI_PROPERTY_EXT_VALUE_INFO_REPORT_PDU:
+        case APCI_PROPERTY_EXT_DESCRIPTION_READ_PDU:
+        case APCI_FUNCTION_PROPERTY_EXT_COMMAND_PDU:
+        case APCI_FUNCTION_PROPERTY_EXT_STATE_READ_PDU:
+        case APCI_FUNCTIONPROPERTY_COMMAND_PDU:
+        case APCI_FUNCTIONPROPERTY_STATE_READ_PDU:
+            return extendedService(apciCmd, apdu, apduLength, response, responseLength);
+
+        case APCI_MEMORY_EXT_READ_PDU:
+        case APCI_MEMORY_EXT_WRITE_PDU:
+            return extendedMemoryService(apciCmd, apdu, apduLength, response, responseLength);
+#endif
+
         default:
             return SystemBServiceResult::NotHandled;
     }
@@ -437,7 +454,11 @@ SystemBServiceResult SystemBServices::propertyValue(const ApciCommand apciCmd, c
 
     PropertyResponse value{response + PROPERTY_VALUE_OFFSET, PROPERTY_VALUE_CAPACITY, 0, count};
     bool found;
-    if (read)
+    if (isFunctionProperty(objectIdx, id))
+    {
+        found = false; // a function property is no data property, the request fails like any other (3.4.7.3)
+    }
+    else if (read)
     {
         found = objects.valueRead(objectIdx, id, count, start, value);
     }
@@ -482,6 +503,10 @@ SystemBServiceResult SystemBServices::propertyDescription(const uint8_t* apdu, c
     PropertyDescription description{};
     const bool found = objects.descriptionRead(objectIdx, static_cast<PropertyID>(apdu[PROPERTY_ID_OFFSET]),
                                                propertyIndex, description);
+    if constexpr (EXTENDED_SERVICES)
+    {
+        PropertyObjectList::describeFunctionAsOneElement(description, false); // 3.4.7.3
+    }
 
     apduSetApciCommand(response, APCI_PROPERTY_DESCRIPTION_RESPONSE_PDU, 0);
     response[PROPERTY_OBJECT_INDEX_OFFSET] = objectIdx;

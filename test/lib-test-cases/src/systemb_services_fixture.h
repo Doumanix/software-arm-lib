@@ -126,7 +126,7 @@ namespace systemBServicesFixture
      * HOST_MEMORY_START, the volatile values, the association table, the address and the manufacturer specific
      * information; counts the effects
      */
-    class FakeHost final : public SystemBHost
+    class FakeHost : public SystemBHost
     {
     public:
         explicit FakeHost(SystemBStore& store) :
@@ -199,6 +199,13 @@ namespace systemBServicesFixture
 
         void setOwnAddress(const uint16_t address) override { ownAddress = address; }
 
+        void setMaxRetry(const uint8_t busy, const uint8_t nak) override
+        {
+            maxRetryUpdates++;
+            maxRetryBusy = busy;
+            maxRetryNak = nak;
+        }
+
         uint16_t manufacturerSpecificInfo() const override { return specificInfo; }
 
         bool linkIdle() override { return idle; }
@@ -252,6 +259,9 @@ namespace systemBServicesFixture
         int restarts = 0;
         RestartType restartType = RestartType::None;
         uint16_t ownAddress = 0;
+        int maxRetryUpdates = 0;
+        uint8_t maxRetryBusy = 0;
+        uint8_t maxRetryNak = 0;
         int writeQuestions = 0;    //!< calls of writeAllowed()
         bool writesAllowed = true; //!< the answer of writeAllowed()
         bool idle = true;          //!< the answer of linkIdle()
