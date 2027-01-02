@@ -25,6 +25,23 @@ namespace
 {
     //! The longest frame to send: the bus stores the check octet behind it in the buffer
     constexpr uint16_t SEND_LENGTH_MAX = TelegramBufferSize - LPDU_CHECKSUM_LENGTH;
+
+    // The repetitions of a routed frame that is repeated: "up to 6 times for BUSY acknowledged frames and up to 3
+    // times for other acknowledged or not acknowledged frames" (KNX 03_05_01 v01.10.01 4.5.5, p. 93, and 4.5.6,
+    // p. 94), busy_retry and nak_retry of the data link layer (KNX 03_02_02 v01.03.03 2.4.2, p. 40)
+    constexpr uint8_t ROUTED_BUSY_RETRIES = 6;
+    constexpr uint8_t ROUTED_NACK_RETRIES = 3;
+    constexpr uint8_t NO_RETRIES = 0; //!< A routed frame that is not repeated
+
+    /** The side on which the frames that a port of the side @p portSide sends were received */
+    PortSide otherSide(const PortSide portSide)
+    {
+        if (portSide == PortSide::Primary)
+        {
+            return PortSide::Secondary;
+        }
+        return PortSide::Primary;
+    }
 } // namespace
 
 TpPort::TpPort(Bus& bus, const PortSide portSide, const CouplerNetworkLayer& layer, const OwnFrames ownFrames,
@@ -60,10 +77,19 @@ bool TpPort::send(const uint8_t* frame, const uint16_t length)
         return false;
     }
     memcpy(sendBuffer, frame, length);
-    // Nothing is sent now (busy() is false), so the next count of the bus is the ending of this frame
+    // The repetition bit of the side on which the frame was received decides (CouplerNetworkLayer::repeats). The
+    // numbers go with this frame only: the bus has its configured ones again for the next frame of the own device.
+    uint8_t busyRetries = NO_RETRIES;
+    uint8_t nackRetries = NO_RETRIES;
+    if (layer.repeats(frame, otherSide(side())))
+    {
+        busyRetries = ROUTED_BUSY_RETRIES;
+        nackRetries = ROUTED_NACK_RETRIES;
+    }
+    // The next count of the bus is the ending of this frame
     sendCountBefore = bus.sendStatus().count;
     sending = true;
-    bus.sendTelegramKeepSource(sendBuffer, length);
+    bus.sendTelegramKeepSource(sendBuffer, length, nackRetries, busyRetries);
     return true;
 }
 

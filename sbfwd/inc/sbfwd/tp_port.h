@@ -89,6 +89,12 @@ public:
 
     /**
      * @brief Take a frame to send on the line, with its sender address.
+     * @details The network layer tells whether the frame is repeated in case of transmission errors
+     *          (@ref CouplerNetworkLayer::repeats, asked with the other side, on which the frame was received): the
+     *          bus gets up to 6 repetitions after BUSY and 3 after other acknowledges (KNX 03_05_01 v01.10.01 4.5.5,
+     *          p. 93) or none. The numbers go with this frame only (Bus::sendTelegramKeepSource with repetitions):
+     *          the frames of the own device on the same bus keep those of Bus::maxSendRetries and
+     *          Bus::maxSendBusyRetries, also when they are sent before the port asks for the result.
      * @param frame  - The LPDU without the check octet.
      * @param length - Number of octets in frame.
      * @return True if the port took the frame, false if it is busy or the frame does not fit the bus.

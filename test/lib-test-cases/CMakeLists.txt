@@ -351,6 +351,7 @@ elseif(SBLIB_ARCHITECTURE STREQUAL "x64")
         src/sbfwd/sbfwd_test_main.cpp
         src/sbfwd/test_coupler_network_layer.cpp
         src/sbfwd/test_group_filter_table.cpp
+        src/sbfwd/test_router_parameter_codec.cpp
     )
     target_include_directories(${TARGET_SBFWD} PRIVATE ${CATCH_PATH}/inc)
     target_compile_options(${TARGET_SBFWD} PRIVATE -m64 -Wall -Wextra -pedantic -g3 $<$<CONFIG:Debug>:-O0>
