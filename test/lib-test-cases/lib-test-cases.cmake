@@ -166,6 +166,12 @@ if(SBLIB_SYSTEMB_EXTENDED_SERVICES)
     endif()
     list(APPEND SBLIB_LIB_TEST_CASES_SRC
         src/test_systemb_property_object_list_instance.cpp
+        src/systemb_services_extended_fixture.h
+        src/test_systemb_property_object_list_extended.cpp
+        src/test_systemb_services_extended_description.cpp
+        src/test_systemb_services_extended_read.cpp
+        src/test_systemb_services_extended_write.cpp
+        src/test_systemb_services_extended_control_element.cpp
     )
 else()
     list(APPEND SBLIB_LIB_TEST_CASES_SRC src/test_systemb_services_extended_off.cpp)

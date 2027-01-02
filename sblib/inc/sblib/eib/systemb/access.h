@@ -49,5 +49,12 @@ enum class SystemBReturnCode : uint8_t
     Error = 0xFF                       //!< E_ERROR, failed without a closer indication
 };
 
+/// What a request of the extended property services does with the elements of a property
+enum class SystemBPropertyAccess : uint8_t
+{
+    Read,
+    Write
+};
+
 #endif /* SBLIB_EIB_SYSTEMB_ACCESS_H_ */
 /** @}*/

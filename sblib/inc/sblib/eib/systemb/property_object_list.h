@@ -101,6 +101,7 @@ struct PropertyDescription
     uint8_t access;       //!< read level in bit 7..4, write level in bit 3..0
 
     static constexpr uint8_t WRITE_ENABLE_Msk = 0x80; //!< write enable flag of @ref type
+    static constexpr uint8_t TYPE_Msk = 0x3F;         //!< data type of @ref type
 };
 
 /**
@@ -140,6 +141,21 @@ public:
      */
     virtual bool write(uint8_t objectIdx, const PropertyEntry& property, uint8_t count, uint16_t start,
                        const uint8_t* data, int dataLength, PropertyResponse& response) = 0;
+
+#ifdef SBLIB_SYSTEMB_EXTENDED_SERVICES
+    /**
+     * @brief The Return Code of a write() that returned false (KNX 03_03_07 v02.01.01 3.4.5.5), asked by the extended
+     *        property services.
+     * @details The services check the object, the property, its write enable flag, the number and the start index of
+     *          the elements and the length of the data themselves; the handler names what only it can judge, the
+     *          value: SystemBReturnCode::DataMin, DataMax or DataVoid (Figure 55). The default is
+     *          SystemBReturnCode::DataVoid, "the data is not valid for this receiver". The arguments are those of the
+     *          write that failed.
+     */
+    [[nodiscard]] virtual SystemBReturnCode writeFailure(uint8_t objectIdx, const PropertyEntry& property,
+                                                         uint8_t count, uint16_t start, const uint8_t* data,
+                                                         int dataLength);
+#endif
 
 protected:
     ~PropertyHandler() = default;
@@ -220,9 +236,118 @@ public:
      */
     bool descriptionRead(uint8_t objectIdx, PropertyID id, uint8_t index, PropertyDescription& description) const;
 
+    /**
+     * @brief Tells whether the property is a function property, which the data property services answer as any other
+     *        error (KNX 03_03_07 v02.01.01 3.4.7.3: A_PropertyValue_Read and _Write).
+     * @return true if the property of the object is of the data type PDT_FUNCTION, false if it is of another type or
+     *         not there
+     */
+    [[nodiscard]] bool isFunctionProperty(const uint8_t objectIdx, const PropertyID id) const
+    {
+        const PropertyEntry* const entry = property(objectIdx, id);
+        return (entry != nullptr) && (entry->type == PDT_FUNCTION);
+    }
+
+    /**
+     * @brief Sets max_nr_of_elem of the description of a function property to 1 (KNX 03_03_07 v02.01.01 3.4.7.3,
+     *        3.4.8.3).
+     * @param description  the description of a property that is there
+     * @param control      the description of a PDT_CONTROL property too: the extended service names it (3.4.8.3), the
+     *                     old one PDT_FUNCTION only
+     */
+    static void describeFunctionAsOneElement(PropertyDescription& description, const bool control)
+    {
+        // A PDT_FUNCTION and a PDT_CONTROL property have one element in their description (3.4.7.3, 3.4.8.3)
+        constexpr uint16_t FUNCTION_ELEMENTS = 1;
+        const auto type = static_cast<PropertyDataType>(description.type & PropertyDescription::TYPE_Msk);
+        if ((type == PDT_FUNCTION) || (control && (type == PDT_CONTROL)))
+        {
+            description.maxElements = FUNCTION_ELEMENTS;
+        }
+    }
+
+#ifdef SBLIB_SYSTEMB_EXTENDED_SERVICES
+    // The extended property services: defined in systemb_property_object_list_extended.cpp, which the CMake option
+    // SBLIB_SYSTEMB_EXTENDED_SERVICES builds
+
+    /**
+     * @brief Finds the property of an extended property request and checks what the request needs of it (KNX
+     *        03_03_07 v02.01.01 3.4.5.5 Figure 55, up to the access rights, which are not checked).
+     * @details The property id has 12 bit in the request and is never cut to the 8 bit of PropertyID: an id above
+     *          255 is not there. A PDT_CONTROL property is no type conflict, deviating from Figure 55: TSSJ v1.11 4.2.1
+     *          writes the 10 octets of a load event to it, 3.8.7.1, 3.8.7.4 and 3.8.13.2 read its state. extValueRead()
+     *          and extValueWrite() check the elements. A PDT_FUNCTION property is a data type conflict.
+     *          The access rights of the property, @ref PropertyEntry::access, are not checked, as in the old services
+     *          (Figure 55 checks them after this call).
+     * @param objectType  the object type of the request
+     * @param instance    the object instance of the request
+     * @param propertyId  the property id of the request
+     * @param access      whether the request reads or writes the elements
+     * @param objectIdx   the index of the object, only set for SystemBReturnCode::Success
+     * @param id          the property id of the object, only set for SystemBReturnCode::Success
+     * @return SystemBReturnCode::Success, AddressVoid (the object or the property is not there), DataTypeConflict (a
+     *         PDT_FUNCTION property) or AccessReadOnly (a write to a property that is not write enabled)
+     */
+    [[nodiscard]] SystemBReturnCode extLocate(InterfaceObjectType objectType, uint16_t instance, uint16_t propertyId,
+                                              SystemBPropertyAccess access, uint8_t& objectIdx, PropertyID& id) const;
+
+    /**
+     * @brief A_PropertyExtValue_Read (KNX 03_03_07 v02.01.01 3.4.5.1) of the property that extLocate() found.
+     * @details Checks the number and the start index of the elements against the current number of elements and the
+     *          length against @ref PropertyResponse::capacity, and reads with valueRead(). The start index 0 reads
+     *          the current number of elements as one element, whatever nr_of_elem is (3.4.5.1). A PDT_CONTROL property
+     *          is read as its state, the element 1 with nr_of_elem 1; any other read of it is a type conflict (Figure
+     *          55).
+     * @return SystemBReturnCode::Success (the response holds the elements), AddressVoid (no element or elements that
+     *         are not there), DataTypeConflict (a PDT_CONTROL property read other than as its state),
+     *         LengthExceedsMaxApduLength (the elements do not fit into the response) or Error (the handler can't read
+     *         the elements)
+     */
+    [[nodiscard]] SystemBReturnCode extValueRead(uint8_t objectIdx, PropertyID id, uint8_t count, uint16_t start,
+                                                 PropertyResponse& response) const;
+
+    /**
+     * @brief A_PropertyExtValue_WriteCon and _WriteUnCon (KNX 03_03_07 v02.01.01 3.4.5.2, 3.4.5.3) to the property that
+     *        extLocate() found, with valueWrite().
+     * @details Checks the number and the start index of the elements against max_nr_of_elem and the length of the data:
+     *          nr_of_elem * the size of the element (the 2 octets of the element 0, the 10 octets of a PDT_CONTROL
+     *          property, a type without a size is left to the handler). The handler of a write that fails names the
+     *          Return Code with PropertyHandler::writeFailure(). @ref PropertyResponse::count of @p response is
+     *          @p count if the write succeeds. A PDT_CONTROL property is written as a load event only, the element 1
+     *          with nr_of_elem 1; any other write to it is a type conflict, before the number of elements is looked at
+     *          (Figure 55). The element 0 of another property is written with nr_of_elem 1 only.
+     * @return SystemBReturnCode::Success, AddressVoid (no element or elements that are not there), DataTypeConflict
+     *         (the data have not the length of the elements, a write to a PDT_CONTROL property other than the element
+     *         1 with nr_of_elem 1, or the start index 0 with nr_of_elem above 1) or the Return Code of the handler
+     */
+    [[nodiscard]] SystemBReturnCode extValueWrite(uint8_t objectIdx, PropertyID id, uint8_t count, uint16_t start,
+                                                  const uint8_t* data, int dataLength,
+                                                  PropertyResponse& response) const;
+
+    /**
+     * @brief A_PropertyExtDescription_Read (KNX 03_03_07 v02.01.01 3.4.3.2) of the property @p propertyId, or of the
+     *        property at the index @p index if @p propertyId is 0, with descriptionRead().
+     * @details The property id and the property index have 12 bit in the request and are never cut to the 8 bit of
+     *          PropertyID and of descriptionRead(): an id or an index above 255 is not there. The index is ignored
+     *          if @p propertyId is not 0.
+     * @return false if the object or the property are not there
+     */
+    [[nodiscard]] bool extDescriptionRead(InterfaceObjectType objectType, uint16_t instance, uint16_t propertyId,
+                                          uint16_t index, PropertyDescription& description) const;
+#endif
+
 private:
     /// @return the object @p objectIdx, nullptr if there is none or it has no handler
     [[nodiscard]] const PropertyObject* object(uint8_t objectIdx) const;
+
+#ifdef SBLIB_SYSTEMB_EXTENDED_SERVICES
+    /// @return the property of an extended request, nullptr if the object or the property is not there
+    [[nodiscard]] const PropertyEntry* extProperty(InterfaceObjectType objectType, uint16_t instance,
+                                                   uint16_t propertyId, uint8_t& objectIdx) const;
+
+    /// @return the current number of elements of the property @p entry of the object @p objectIdx
+    [[nodiscard]] uint16_t currentElementsOf(uint8_t objectIdx, const PropertyEntry& entry) const;
+#endif
 
     const PropertyObject* const objects;
     const uint8_t count;
